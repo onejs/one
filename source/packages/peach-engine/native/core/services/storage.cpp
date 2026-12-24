@@ -32,7 +32,12 @@ Reply StorageSync::apply(WorkerStorage* storage, std::function<Reply(Value)> hos
   uint64_t last = 0;
   for (;;) {
     std::function<void(const Value&)> next; uint64_t sequence = 0;
-    for (const auto& [key, listener] : listeners_) if (listener.sequence > last) { next = listener.callback; sequence = listener.sequence; break; }
+    for (const auto& [key, listener] : listeners_) {
+      if (listener.sequence > last && (!next || listener.sequence < sequence)) {
+        next = listener.callback;
+        sequence = listener.sequence;
+      }
+    }
     if (!next) break;
     next(message); last = sequence;
   }

@@ -53,8 +53,9 @@ namespace margelo::nitro::one {
     public:
       // Methods
       virtual std::function<void()> addInvocationListener(const std::string& identifier, const std::function<void(const AppIntentInvocation& /* invocation */)>& listener) = 0;
+      virtual std::function<void()> addEndListener(const std::function<void(const std::string& /* executionId */, const std::string& /* reason */)>& listener) = 0;
       virtual std::vector<AppIntentInvocation> claimPending(const std::string& identifier) = 0;
-      virtual void complete(const std::string& executionId, bool success, const std::string& output) = 0;
+      virtual bool complete(const std::string& executionId, bool success, const std::string& output) = 0;
 
     protected:
       // Hybrid Setup

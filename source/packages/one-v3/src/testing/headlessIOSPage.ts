@@ -31,7 +31,7 @@ export function registerHeadlessIOS(
         cancel: scheduler.schedule(work),
       }),
       unstable_cancelCallback: (task: { cancel(): void }) => task.cancel(),
-      unstable_shouldYield: scheduler.shouldYield,
+      unstable_shouldYield: () => scheduler.shouldYield(true),
     }
     const device: PeachDevice = {
       width: options.width ?? 402,
@@ -46,6 +46,7 @@ export function registerHeadlessIOS(
       safeBottom: 34,
     }
     const events: TestEvent[] = []
+    const documents = new Map<number, AbortController>()
     let route = options.path ?? '/'
     let keyboardFrame: () => NativeState['keyboardFrame'] = () => null
     return mountHeadless(
@@ -111,6 +112,49 @@ export function registerHeadlessIOS(
                 return 'data:application/octet-stream;base64,' + args[1]
               case 'bundleURL':
                 return 'file:///app.js'
+              case 'webViewRelease':
+              case 'webView': {
+                const [node, config] = args
+                if (typeof node !== 'number') throw new Error('Invalid web view node')
+                documents.get(node)?.abort()
+                documents.delete(node)
+                if (operation === 'webViewRelease') return
+                if (typeof config !== 'string')
+                  throw new Error('Invalid web view configuration')
+                const { source } = JSON.parse(config)
+                const inline = typeof source?.html === 'string'
+                const url = inline ? (source.baseUrl ?? 'about:blank') : source?.uri
+                if (typeof url !== 'string') throw new Error('Invalid web view source')
+                const load = new AbortController()
+                documents.set(node, load)
+                const emit = (event: string, payload: object) => {
+                  if (!load.signal.aborted)
+                    globalThis.peachWebViewEvent(
+                      String(node),
+                      event,
+                      JSON.stringify(payload),
+                    )
+                }
+                const navigation = { url, canGoBack: false, canGoForward: false }
+                // headless loads the document through the test's fetch stubs, without running page scripts.
+                queueMicrotask(async () => {
+                  if (load.signal.aborted) return
+                  emit('onLoadingStart', navigation)
+                  if (!inline) {
+                    try {
+                      const response = await fetch(url, { signal: load.signal })
+                      if (!response.ok)
+                        emit('onHttpError', { statusCode: response.status })
+                      await response.arrayBuffer()
+                    } catch (error) {
+                      emit('onLoadingError', { description: String(error) })
+                      return
+                    }
+                  }
+                  emit('onLoadingFinish', navigation)
+                })
+                return
+              }
               case 'safeAreaProvider': {
                 const [node, insets, attachment] = args
                 if (typeof node !== 'number')
@@ -140,6 +184,9 @@ export function registerHeadlessIOS(
                 return typeof args[0] === 'string' && args[0].startsWith('OneNative')
                   ? { commands: [], props: [] }
                   : null
+              // headless draws no pixels, and null is the api's answer for no picture
+              case 'captureElement':
+                return null
               case 'diagnosticsRoute': {
                 const href = args[1]
                 if (typeof href !== 'string')

@@ -1,3 +1,4 @@
+// every file here is named from the project's root with /, on windows too
 import { posix } from 'node:path'
 import { platformSuffixes } from '@one/route-manifest'
 import { checkStylesheet } from './css'
@@ -10,6 +11,8 @@ import {
   type ModuleInfo,
 } from './javascript'
 import type { Diagnostic, Fix, Report, Target, SourceParsers } from './types'
+
+const { dirname, join } = posix
 
 export const ignored = new Set([
   'node_modules',
@@ -90,9 +93,8 @@ export function findModule(
   target: Target | 'all',
 ) {
   if (!specifier.startsWith('.')) return
-  const path = posix.join(posix.dirname(from), specifier)
-  const candidates = [path, path.replace(/\.[cm]?jsx?$/, ''), posix.join(path, 'index')]
-  for (const candidate of candidates) {
+  const path = join(dirname(from), specifier)
+  for (const candidate of [path, path.replace(/\.[cm]?jsx?$/, ''), join(path, 'index')]) {
     const direct = lookup(candidate)
     if (direct) return direct
     const platform =
@@ -116,6 +118,29 @@ export function isCheckFile(file: string) {
     // nested one can be a route)
     !/(?:^|\/)__tests__\/|^tests?\//.test(file)
   )
+}
+
+export function checkSourceDiff(
+  files: Record<string, string>,
+  changed: readonly string[],
+  parsers: SourceParsers,
+) {
+  const exists = (path: string) => Object.hasOwn(files, path)
+  const paths = changed.filter(
+    (path) =>
+      exists(path) &&
+      isCheckFile(path) &&
+      !path
+        .split('/')
+        .some((part) => !part || part.startsWith('.') || ignored.has(part)) &&
+      !insideNestedProject(path, exists),
+  )
+  return checkSources({
+    files: Object.keys(files),
+    paths,
+    read: (path) => files[path]!,
+    parsers,
+  })
 }
 
 export async function checkSources(options: {

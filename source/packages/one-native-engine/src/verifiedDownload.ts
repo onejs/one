@@ -80,6 +80,67 @@ class DownloadHttpError extends Error {
   }
 }
 
+/** the server could not be reached, or the connection broke off. */
+export class DownloadConnectionError extends Error {}
+
+function connectionFailed(url: string, signal?: AbortSignal) {
+  return (err: unknown): never => {
+    if (signal?.aborted) throw err
+    const message = err instanceof Error ? err.message : String(err)
+    const host = new URL(url).host
+    throw new DownloadConnectionError(
+      message.includes(host) ? message : `download from ${host} failed: ${message}`,
+      { cause: err },
+    )
+  }
+}
+
+const STALLED_MS = 30_000
+
+/** fetch, given up once the server sends nothing for 30 seconds. only the wait for
+ *  bytes counts, so a caller may take its time with the ones it has. */
+export async function fetchUnlessStalled(
+  url: string,
+  init: RequestInit = {},
+  stalledMs = STALLED_MS,
+): Promise<Response> {
+  const stalled = new AbortController()
+  const signal = init.signal
+    ? AbortSignal.any([init.signal, stalled.signal])
+    : stalled.signal
+  const waitForServer = async <T>(answer: Promise<T>): Promise<T> => {
+    const timer = setTimeout(
+      () =>
+        stalled.abort(
+          new DownloadConnectionError(
+            `${new URL(url).host} sent nothing for ${stalledMs / 1000} seconds`,
+          ),
+        ),
+      stalledMs,
+    )
+    try {
+      return await answer
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const response = await waitForServer(fetch(url, { ...init, signal }))
+  if (!response.body) return response
+  const reader = response.body.getReader()
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const { done, value } = await waitForServer(reader.read())
+        if (done) controller.close()
+        else controller.enqueue(value)
+      },
+      cancel: (reason) => reader.cancel(reason),
+    },
+    { highWaterMark: 0 },
+  )
+  return new Response(body, response)
+}
+
 async function waitRetryDelay(ms: number, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted()
   await new Promise<void>((resolve, reject) => {
@@ -114,7 +175,9 @@ export async function downloadToFile(
     let handle: fs.promises.FileHandle | undefined
     let completed = false
     try {
-      const res = await fetch(url, { signal, headers })
+      const res = await fetchUnlessStalled(url, { signal, headers }).catch(
+        connectionFailed(url, signal),
+      )
       if (!res.ok || !res.body) {
         throw new DownloadHttpError(res.status, res.statusText, url)
       }
@@ -123,7 +186,7 @@ export async function downloadToFile(
       let written = 0
       for (;;) {
         signal?.throwIfAborted()
-        const { done, value } = await reader.read()
+        const { done, value } = await reader.read().catch(connectionFailed(url, signal))
         if (done) break
         let offset = 0
         while (offset < value.byteLength) {
@@ -162,15 +225,7 @@ export async function downloadToFile(
         )
       const nonRetryable =
         proxyRefused || (err instanceof DownloadHttpError && !err.retryable)
-      if (signal?.aborted || nonRetryable || attempt === 4) {
-        if (!signal?.aborted && !(err instanceof DownloadHttpError)) {
-          const host = URL.canParse(url) ? new URL(url).host : ''
-          if (host && !message.includes(host)) {
-            throw new Error(`download from ${host} failed: ${message}`, { cause: err })
-          }
-        }
-        throw err
-      }
+      if (signal?.aborted || nonRetryable || attempt === 4) throw err
       await waitRetryDelay(250 * attempt, signal)
     }
   }
@@ -241,14 +296,14 @@ export interface VerifiedTarball {
   installedMarker: string
   // throws unless the unpacked tree, at the staging dir it is passed, may land
   verify?(dir: string): void | Promise<void>
+  extractZip?(archive: string, dir: string): Promise<void>
   // leading path components to drop, as `tar --strip-components`
   stripComponents?: number
   // names the artifact in errors
   label: string
 }
 
-/** download a .tar.gz or .tar.zst (or, on macOS, a ditto .zip, which keeps an app bundle's
- *  signature intact), refuse it unless its digest matches, unpack it beside
+/** download a .tar.gz, .tar.zst or .zip, refuse it unless its digest matches, unpack it beside
  *  destDir, and move it into place only once its marker file is there. several
  *  processes may install the same tree at once: each unpacks into its own
  *  staging dir and lands it by rename, so the tree in place is always one
@@ -298,7 +353,8 @@ async function installVerifiedTarballLocked(
       }
     }
     const { pathname } = new URL(url)
-    if (pathname.endsWith('.zip')) await extractZip(archivePath, tmpDir, signal)
+    if (pathname.endsWith('.zip'))
+      await (tarball.extractZip ?? extractZip)(archivePath, tmpDir, signal)
     else
       await extractTarball(
         archivePath,
@@ -358,6 +414,7 @@ function extractZip(
   destDir: string,
   signal?: AbortSignal,
 ): Promise<void> {
+  // ditto preserves the app signature.
   // runner-toolchain-platform: darwin
   return runExtractor('ditto', ['-x', '-k', zipPath, destDir], signal)
 }
@@ -369,7 +426,8 @@ async function extractTarball(
   stripComponents: number,
   signal?: AbortSignal,
 ): Promise<void> {
-  const args = [zstd ? '-xf' : '-xzf', '-']
+  // tar run as root restores each file's owner, which many containers refuse
+  const args = [zstd ? '-xf' : '-xzf', '-', '--no-same-owner']
   if (stripComponents > 0) args.push(`--strip-components=${stripComponents}`)
   // not every system tar reads zstd (macOS bsdtar does not), and archives packed
   // with a long-distance window need the decoder's window raised to match.
@@ -405,13 +463,18 @@ async function runExtractor(
   const stdio: StdioOptions = [
     typeof stdin === 'function' ? 'pipe' : (stdin ?? 'ignore'),
     'inherit',
-    'inherit',
+    'pipe',
   ]
   const child = spawn(command, args, {
     cwd: input?.cwd,
     stdio,
     detached: process.platform !== 'win32',
     windowsHide: true,
+  })
+  let said = ''
+  child.stderr?.on('data', (chunk: Buffer) => {
+    process.stderr.write(chunk)
+    said = (said + chunk.toString()).slice(-2000)
   })
   const fed = typeof stdin === 'function' && child.stdin ? stdin(child.stdin) : undefined
   // a broken feed ends the extractor's input; its own error is reported below.
@@ -428,7 +491,7 @@ async function runExtractor(
       child.on('error', (error) => {
         failure = error
       })
-      child.on('close', (code) => {
+      child.on('close', (code, endedBy) => {
         if (signal?.aborted) {
           const reason: unknown = signal.reason
           reject(
@@ -438,7 +501,17 @@ async function runExtractor(
           )
         } else if (failure) reject(failure)
         else if (code === 0) resolve()
-        else reject(new Error(`${command} exited with code ${code}`))
+        else {
+          const ended = endedBy ? `was stopped by ${endedBy}` : `exited with code ${code}`
+          const why = said.trim().split(/\r?\n/)[0]
+          reject(
+            Object.assign(new Error(`${command} ${ended}${why ? `: ${why}` : ''}`), {
+              cmd: command,
+              status: code,
+              signal: endedBy,
+            }),
+          )
+        }
       })
       signal?.addEventListener('abort', abort, { once: true })
       if (signal?.aborted) abort()

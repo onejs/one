@@ -149,19 +149,26 @@ final class PeachEdgeFade extends FrameLayout {
     if (scroll instanceof PeachDrawnSurface) {
       if (!((PeachDrawnSurface) scroll).hiddenContent(into)) Arrays.fill(into, 0);
     } else if (scroll != null) {
-      ViewGroup platform = (ViewGroup) scroll;
-      boolean horizontal = platform instanceof HorizontalScrollView;
-      View content = platform.getChildAt(0);
-      int scrollX = platform.getScrollX(), scrollY = platform.getScrollY();
-      into[TOP] = horizontal ? 0 : scrollY;
-      into[BOTTOM] = horizontal || content == null ? 0
-          : content.getBottom() - scrollY - (platform.getHeight() - platform.getPaddingBottom());
-      into[LEFT] = horizontal ? scrollX : 0;
-      into[RIGHT] = !horizontal || content == null ? 0
-          : content.getRight() - scrollX - (platform.getWidth() - platform.getPaddingRight());
+      Arrays.fill(into, 0);
+      // a box that scrolls both ways holds its sideways view in the vertical one
+      for (View view = scroll; view instanceof ScrollView || view instanceof HorizontalScrollView;
+           view = ((ViewGroup) view).getChildAt(0)) readHidden((ViewGroup) view, into);
     }
     for (int edge = 0; edge < 4; edge++)
       into[edge] = scroll == null ? sizes[edge] : Math.min(sizes[edge], Math.max(0, into[edge]));
+  }
+
+  // px of content past each edge of a platform scroll view along its axis
+  private static void readHidden(ViewGroup scroll, float[] into) {
+    View content = scroll.getChildAt(0);
+    if (content == null) return;
+    if (scroll instanceof HorizontalScrollView) {
+      into[LEFT] = scroll.getScrollX();
+      into[RIGHT] = content.getRight() - scroll.getScrollX() - (scroll.getWidth() - scroll.getPaddingRight());
+    } else {
+      into[TOP] = scroll.getScrollY();
+      into[BOTTOM] = content.getBottom() - scroll.getScrollY() - (scroll.getHeight() - scroll.getPaddingBottom());
+    }
   }
 
   void scrolled() {

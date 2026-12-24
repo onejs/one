@@ -4,6 +4,9 @@ import CoreGraphics
 import ObjectiveC
 import Combine
 import Observation
+#if os(iOS)
+import UIKit
+#endif
 
 // the fixed half of the generated sdk bindings. generated tables decode each
 // argument with `call.arg(i)`, letting swift infer the parameter's type, and
@@ -1135,6 +1138,30 @@ extension NSRange: OneSDKBridged {
   }
   public func toJS(_ call: OneSDKCall) -> Any { ["location": Double(location), "length": Double(length)] }
 }
+
+#if os(iOS)
+extension UIEdgeInsets: OneSDKBridged {
+  public static func fromJS(_ value: Any, _ call: OneSDKCall) throws -> UIEdgeInsets {
+    if let insets = value as? UIEdgeInsets { return insets }
+    let v = try OneSDKConvert.fields(value, ["top", "left", "bottom", "right"])
+    return UIEdgeInsets(top: v[0], left: v[1], bottom: v[2], right: v[3])
+  }
+  public func toJS(_ call: OneSDKCall) -> Any {
+    ["top": Double(top), "left": Double(left), "bottom": Double(bottom), "right": Double(right)]
+  }
+}
+
+extension NSDirectionalEdgeInsets: OneSDKBridged {
+  public static func fromJS(_ value: Any, _ call: OneSDKCall) throws -> NSDirectionalEdgeInsets {
+    if let insets = value as? NSDirectionalEdgeInsets { return insets }
+    let v = try OneSDKConvert.fields(value, ["top", "leading", "bottom", "trailing"])
+    return NSDirectionalEdgeInsets(top: v[0], leading: v[1], bottom: v[2], trailing: v[3])
+  }
+  public func toJS(_ call: OneSDKCall) -> Any {
+    ["top": Double(top), "leading": Double(leading), "bottom": Double(bottom), "trailing": Double(trailing)]
+  }
+}
+#endif
 
 
 // generated enums map case names both ways

@@ -95,6 +95,14 @@ const swiftUIHostedProps: Readonly<Record<string, readonly SwiftUIProp[]>> = {
     ['hidesLabel', 'boolean'],
     ['disabled', 'boolean'],
     ['hint', 'string'],
+    ['tint', 'color'],
+  ],
+  OneNativeSystemRadio: [
+    ['value', 'boolean'],
+    ['label', 'string'],
+    ['hint', 'string'],
+    ['disabled', 'boolean'],
+    ['tint', 'color'],
   ],
   OneNativeSystemSlider: [
     ['value', 'number'],
@@ -103,9 +111,11 @@ const swiftUIHostedProps: Readonly<Record<string, readonly SwiftUIProp[]>> = {
     ['minimum', 'number'],
     ['maximum', 'number'],
     ['step', 'number'],
+    ['ticks', 'boolean'],
     ['label', 'string'],
     ['hint', 'string'],
     ['disabled', 'boolean'],
+    ['tint', 'color'],
   ],
   OneNativeSystemDatePicker: [
     ['value', 'number'],

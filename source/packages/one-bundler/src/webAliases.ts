@@ -21,6 +21,8 @@ for (const [name, entry] of Object.entries(onePackage.exports)) {
     name !== './code' &&
     name !== './crypto' &&
     name !== './database' &&
+    name !== './dom' &&
+    name !== './dom/client' &&
     name !== './game' &&
     name !== './gestures' &&
     name !== './ios' &&

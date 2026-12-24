@@ -36,7 +36,12 @@ class Controls {
     XamlIsland island{nullptr};
     std::optional<peach_rect> frame;
     uint32_t eventCount = 0;
-    bool updating = false, composing = false;
+    bool updating = false, composing = false, focused = false;
+    // a web view's latest spec, what it shows and its document-end script, applied once
+    // WebView2 has its core
+    JsonObject web{nullptr};
+    winrt::hstring shown, script, scriptId;
+    bool webReady = false;
   };
 
  public:
@@ -65,6 +70,8 @@ class Controls {
     emit_(node, name, properties);
   }
   Element create(peach_node node, Control& control);
+  void startWebView(peach_node node, Control& control);
+  void showWebView(peach_node node, Control& control);
   void installFocusNavigation(const ChildSiteLink& link);
   void textChanged(peach_node node, const winrt::hstring& value);
   void composition(peach_node node, peach_dom_edit_kind phase, const winrt::hstring& text, int start, int length);

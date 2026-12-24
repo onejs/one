@@ -499,7 +499,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       if (animatedHeaderImport.test(specifier))
         return { kind: 'file', path: animatedHeaderContext(projectRequire) }
       if (
-        platform === 'ios' &&
+        (platform === 'ios' || platform === 'android') &&
         importerPath.includes('/@react-navigation/elements/') &&
         /^\.\/(?:Header\/)?Header(?:Height|Shown)Context(?:\.[jt]sx?)?$/.test(specifier)
       ) {
@@ -571,11 +571,17 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
         if (file) return { kind: 'file', path: file }
       }
       if (
-        platform === 'ios' &&
+        (platform === 'ios' || platform === 'android') &&
         /\/NativeStackView(?:\.native)?(?:\.js)?$/.test(specifier) &&
         importerPath.includes('/@react-navigation/native-stack/')
       )
-        return { kind: 'file', path: join(here, 'native-stack.tsx') }
+        return {
+          kind: 'file',
+          path:
+            platform === 'android'
+              ? join(abi, 'react-native/android-native-stack.tsx')
+              : join(here, 'native-stack.tsx'),
+        }
       if (isFrameworkApp && specifier.startsWith('one/')) {
         // resolve the runtime export beside the compiler, outside the app's editor type paths.
         const { path } = resolveFramework(
@@ -611,9 +617,11 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       : undefined
   const staticTemplates =
     (styles && plain) || (platform === 'macos' && nativeOptions?.reactNative !== true)
+  // the app's export conditions apply to native builds as they do to the web build
+  const conditions = [...(plain ? ['one-native'] : []), ...(oneOptions?.bun?.conditions ?? [])]
   return {
     bunPlugins: oneOptions?.bun?.plugins,
-    conditions: plain ? ['one-native'] : undefined,
+    conditions: conditions.length ? conditions : undefined,
     define: {
       ...Object.fromEntries(
         Object.entries(environment).map(([key, value]) => [

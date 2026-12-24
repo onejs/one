@@ -21,6 +21,7 @@ namespace peach_paint { struct PaintStyleFacts; struct PaintValue; }
 namespace peach_style_store {
 
 struct GradientPaint;
+inline thread_local uint64_t perceptualRamps = 0;
 std::array<double, 4> gradientLinearPoints(const GradientPaint& style, double width, double height);
 std::array<double, 4> gradientRadialGeometry(const GradientPaint& style, double width, double height);
 bool gradientUsesTileStops(int slot, size_t layer);
@@ -126,6 +127,8 @@ std::shared_ptr<peach_gradient::Background>& gradientPainter(int slot);
 struct BackgroundImageBytes {
   std::span<const uint8_t> data;
   bool encoded = false;
+  // set when the data is a drawn svg
+  const ImageIntrinsicSize* svg = nullptr;
 };
 void publishBackgroundImages(int slot, std::span<const BackgroundImageBytes> images);
 bool hasAnyBackgroundImages();

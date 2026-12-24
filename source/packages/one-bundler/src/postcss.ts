@@ -1,16 +1,26 @@
 import { existsSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { isBunEmbedded } from '@one/host-paths'
 import {
   systemColorLightDark,
   systemColorPalette,
 } from '../../one-v3/src/platform/color/systemColorPalette'
-import { bunExecutable, bunEnvironment } from './bunProcess'
+import { bunExecutable, bunEnvironment, isBunEmbedded } from './bunProcess'
 import { scanStylesheet } from './cssSyntax'
 import { resolvePath } from './resolvePath'
 import type { BuildEnvironment, CompilerPlugin } from './types'
-import type { AcceptedPlugin, ProcessOptions } from 'postcss'
+
+type PostcssPlugin = unknown
+type PostcssProcessOptions = Record<string, unknown> & { from?: string; map?: boolean }
+type PostcssRunner = (plugins: PostcssPlugin[]) => {
+  process(
+    css: string,
+    options: PostcssProcessOptions,
+  ): Promise<{
+    css: string
+    messages: Array<{ type?: string; file?: string; dir?: string }>
+  }>
+}
 
 const systemColors = new Map(
   Object.values(
@@ -75,7 +85,7 @@ async function processProjectPostcss(
   const { plugins: pluginConfig = [], ...settings } = options
   if (!Array.isArray(pluginConfig) && !isObject(pluginConfig))
     throw new Error(`Invalid PostCSS plugins: ${file}`)
-  const plugins: AcceptedPlugin[] = Array.isArray(pluginConfig)
+  const plugins: PostcssPlugin[] = Array.isArray(pluginConfig)
     ? pluginConfig.filter(Boolean)
     : await Promise.all(
         Object.entries(pluginConfig)
@@ -90,10 +100,10 @@ async function processProjectPostcss(
   for (const key of ['parser', 'syntax', 'stringifier']) {
     if (typeof settings[key] === 'string') settings[key] = await fromConfig(settings[key])
   }
-  const { default: postcss }: typeof import('postcss') = await import(
+  const { default: postcss }: { default: PostcssRunner } = await import(
     resolvePath('postcss', root)
   )
-  const processOptions: ProcessOptions = { ...settings, from, map: false }
+  const processOptions: PostcssProcessOptions = { ...settings, from, map: false }
   const result = await postcss(plugins).process(contents, processOptions)
   const watchFiles = [file]
   const watchDirectories: string[] = []

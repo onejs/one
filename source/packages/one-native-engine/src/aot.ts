@@ -245,6 +245,7 @@ export async function writeNativeAotGraph(
   graph: NativeAotGraph,
   output: string,
   hostPrelude?: NativeAotModule,
+  reactNative = false,
 ) {
   const receipt = join(output, 'aot-emitted-modules.json')
   const lastEmit: unknown =
@@ -746,6 +747,8 @@ export async function writeNativeAotGraph(
     JSON.stringify({
       compilerOptions: {
         target: 'ESNext',
+        // match the native babel preset: type-only fields must not shadow inherited methods.
+        useDefineForClassFields: !reactNative,
         module: 'Preserve',
         moduleResolution: 'Bundler',
         jsx: 'react-jsx',

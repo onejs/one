@@ -88,6 +88,15 @@ struct LayoutScrollAnchor {
 };
 enum class CssTextPaint : uint8_t { None, Tint, Face, Decoration };
 enum class CssInterfaceStyle : uint8_t { Inherit, Light, Dark, SystemLight, SystemDark };
+// rare per-node data kept out-of-line so plain nodes stay compact
+struct ColdRare {
+  std::vector<uint8_t> vector;
+  uint64_t vectorRevision = 0;
+  std::vector<uint8_t> accessibility;
+  uint64_t accessibilityRevision = 0;
+  std::vector<peach_style_entry> authoredStyle;
+  std::vector<Motion> motions;
+};
 // per-node data the scene lanes do not hold
 struct Cold {
   uint32_t observe = 0;
@@ -100,12 +109,7 @@ struct Cold {
   uint64_t inlineTextRevision = 0;
   uint64_t inlineInkRevision = 0;
   CssTextPaint cssTextPaint = CssTextPaint::None;
-  std::vector<uint8_t> vector;
-  uint64_t vectorRevision = 0;
-  std::vector<uint8_t> accessibility;
-  uint64_t accessibilityRevision = 0;
-  std::vector<peach_style_entry> authoredStyle;
-  std::vector<Motion> motions;
+  std::unique_ptr<ColdRare> rare;
   double localPaintRevision = 0;
   bool hasTransform = false;
   peach_layout::InlineTransformChildren inlineTransformChildren{};
@@ -125,6 +129,30 @@ struct Cold {
 #endif
   // its text or face changed since the last commit
   bool inlineDirty = false;
+
+  ColdRare& ensureRare() {
+    if (!rare) rare = std::make_unique<ColdRare>();
+    return *rare;
+  }
+  const std::vector<uint8_t>& vector() const {
+    static const std::vector<uint8_t> kEmpty;
+    return rare ? rare->vector : kEmpty;
+  }
+  uint64_t vectorRevision() const { return rare ? rare->vectorRevision : 0; }
+  const std::vector<uint8_t>& accessibility() const {
+    static const std::vector<uint8_t> kEmpty;
+    return rare ? rare->accessibility : kEmpty;
+  }
+  uint64_t accessibilityRevision() const { return rare ? rare->accessibilityRevision : 0; }
+  const std::vector<peach_style_entry>& authoredStyle() const {
+    static const std::vector<peach_style_entry> kEmpty;
+    return rare ? rare->authoredStyle : kEmpty;
+  }
+  const std::vector<Motion>& motions() const {
+    static const std::vector<Motion> kEmpty;
+    return rare ? rare->motions : kEmpty;
+  }
+  bool hasMotions() const { return rare && !rare->motions.empty(); }
 };
 struct Painter;
 // the resources extension (native/core/resources.h)
@@ -201,6 +229,9 @@ struct Surface {
   std::optional<LayoutBatch> layoutBatch;
   uint64_t transactionGeneration = 0;
   uint64_t mountAppearanceGeneration = 0;
+#if defined(__ANDROID__)
+  double nativeScrollGeneration = 0;
+#endif
   std::vector<int32_t> nativeScrollNodes;
 #if defined(__APPLE__)
   uint32_t hiddenActivityRoots = 0;
@@ -220,12 +251,20 @@ struct Surface {
     bool recording = false;
   } backingWrites;
   std::set<int32_t> textNodes;
+  std::unordered_set<int32_t> recycledImages;
   std::vector<int32_t> cssTextPaint;
   std::unordered_map<int32_t, peach_core_impl::ScrollAnchor> scrollAnchors;
   std::unordered_map<int32_t, peach_core_impl::LayoutScrollAnchor> layoutScrollAnchors;
   bool captureAnchorsFromFrames = false;
   std::unordered_map<int32_t, double> scrollShifts, scrollKeyboardInsets;
   std::vector<peach_core_impl::CssScroll> cssScrolls;
+  struct CssContentExtentCache {
+    double left = 0, top = 0, right = 0, bottom = 0;
+    double boundsGen = -1, subGen = -1;
+    int32_t tag = -1;
+    uint8_t key = 0;
+  };
+  std::vector<CssContentExtentCache> cssContentExtents;
   // a native leaf changed size outside a transaction; the next frame or layout read lays out once
   bool leafLayoutPending = false;
   bool commitLayoutPending = false;
@@ -273,6 +312,7 @@ struct Surface {
   peach_core_impl::Focus focus;
   bool hostScroll = false;
   bool hostCssScroll = false;
+  std::function<void(peach_node, double, double)> requestScroll;
   std::unordered_set<int32_t> inputPagers;
   void* inputPageHost = nullptr;
   bool (*readInputPage)(void*, peach_node, double&, double&) = nullptr;
@@ -330,6 +370,8 @@ struct peach_core {
   peach_nested_scroll_handler nestedHandler = nullptr;
   void* nestedUser = nullptr;
   peach::recognizers::CoreState recognizers;
+  // asked when geometry is read: where uikit placed a node a native container hosts (DomTree::hostPlacement)
+  std::function<bool(peach_node, double&, double&)> hostPlacement;
   peach_motion_presenter motionPresenter = nullptr;
   void* motionPresenterUser = nullptr;
   peach_property_motion_presenter propertyMotionPresenter = nullptr;
@@ -377,12 +419,17 @@ void intersectionsDestroy(peach_core* core);
 bool domTextSize(peach_core* core, int slot, double width, double* out);
 peach_rect projectNodeBox(peach_core* core, int slot, peach_rect box);
 bool live(peach_core* core, int slot);
+// the element a ::before, ::after or other generated box belongs to; any other slot is its own.
+int originSlot(peach_core* core, int slot);
+// css direction inherits: the nearest ancestor that sets it decides
+bool rightToLeft(peach_core* core, int slot);
 uint64_t livenessRevision(peach_core* core);
 int capacity(peach_core* core);
 int surfaceSlot(peach_core* core, peach_node handle);
 bool surfaceOwns(const peach_core* core, int slot);
 size_t drainSurfaceEvents(peach_core* core, peach_surface id, peach_event* out, size_t cap);
 int domPointerTarget(peach_core*, int slot);
+bool domHearsMotion(peach_core*, int slot);
 class SurfaceScope {
  public:
   SurfaceScope(peach_core* core, peach_surface id);
@@ -460,6 +507,8 @@ void captureScrollAnchors(peach_core*, std::span<const peach_layout::NativeFrame
 // focus/focus.cpp
 void focusApply(peach_core* core, int slot, uint32_t flags, int32_t tabIndex);
 void focusRetire(peach_core* core, int slot);
+void focusClear(peach_core* core);
+bool takeImageReset(peach_core* core, peach_node node);
 void focusCommitted(peach_core* core);
 void focusPointers(peach_core* core, peach_pointer_phase phase, std::span<const peach_pointer_point> points,
     int hit, double time, size_t queued);

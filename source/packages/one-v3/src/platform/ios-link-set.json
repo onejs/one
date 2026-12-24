@@ -263,7 +263,7 @@
     },
     "web": {
       "frameworks": ["WebKit"],
-      "components": ["OneNativeWebView", "OneDOMHost"],
+      "components": ["OneNativeWebView"],
       "hybrids": [],
       "uses": ["WebView", "createDOMComponent"],
       "modifiers": [

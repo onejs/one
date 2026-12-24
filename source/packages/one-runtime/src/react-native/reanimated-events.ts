@@ -1,4 +1,5 @@
 import { instanceForTag, tagForInstance } from '@one/runtime/native/tags'
+import { runOnUISync } from './worklet-runtime'
 import type { PeachNode } from '@one/runtime/web/coreContract'
 import type { PeachInstance } from '@one/runtime/web/react-client'
 
@@ -64,13 +65,13 @@ export function dispatchAnimatedEvent(
   const handlers = nodes.get(host.node)?.get(name)
   if (!handlers) return
   const event = { target: tagForInstance(host), ...payload, eventName: name }
-  handlers.forEach(({ handler }) => handler(event))
+  handlers.forEach(({ handler }) => runOnUISync(handler, event))
 }
 
 export function animatedEventHandler(value: unknown):
   | {
       registerForEvents(tag: number, name: string): void
-      unregisterFromEvents(tag: number): void
+      unregisterFromEvents(tag: number, name: string): void
     }
   | undefined {
   if (!value || typeof value !== 'object' || !('workletEventHandler' in value)) return
@@ -83,8 +84,8 @@ export function animatedEventHandler(value: unknown):
     registerForEvents(tag, name) {
       register.call(handler, tag, name)
     },
-    unregisterFromEvents(tag) {
-      unregister.call(handler, tag)
+    unregisterFromEvents(tag, name) {
+      unregister.call(handler, tag, name)
     },
   }
 }

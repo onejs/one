@@ -27,14 +27,10 @@ export type WebAudit = {
   passed: boolean
 }
 
-export async function auditWeb(
-  app: WebApp,
-  path: string,
-  width: number,
-  appearance: WebAudit['appearance'],
-): Promise<WebAudit> {
-  const { page } = app
-  await page.evaluate(async () => {
+const SETTLE_MS = 3000
+
+async function settle(page: WebApp['page'], limit: number) {
+  await page.evaluate(async (limit) => {
     await document.fonts.ready
     // css animations have a timeline, while motion writes the element's inline style.
     let quiet = 0
@@ -44,9 +40,10 @@ export async function auditWeb(
     changes.observe(document.body, {
       subtree: true,
       attributes: true,
+      childList: true,
       attributeFilter: ['style', 'class'],
     })
-    const deadline = performance.now() + 3000
+    const deadline = performance.now() + limit
     while (quiet < 2 && performance.now() < deadline) {
       await new Promise(requestAnimationFrame)
       const animating = document
@@ -59,8 +56,27 @@ export async function auditWeb(
       quiet = animating ? 0 : quiet + 1
     }
     changes.disconnect()
-  })
-  const accessibility = await app.accessibility()
+  }, limit)
+}
+
+export async function auditWeb(
+  app: WebApp,
+  path: string,
+  width: number,
+  appearance: WebAudit['appearance'],
+): Promise<WebAudit> {
+  const { page } = app
+  // a page whose first content arrives after load is quiet while it is still empty
+  const deadline = performance.now() + SETTLE_MS
+  let accessibility: AccessibilityNode[]
+  let hasContent: boolean
+  do {
+    await settle(page, deadline - performance.now())
+    accessibility = await app.accessibility()
+    hasContent = accessibility.some(
+      ({ role }) => !['RootWebArea', 'generic', 'none', ''].includes(role),
+    )
+  } while (!hasContent && performance.now() < deadline)
   const requiredNames = new Set([
     'button',
     'checkbox',
@@ -78,9 +94,6 @@ export async function auditWeb(
       const nearby = describeAccessibility(accessibility, node)
       return `${node.role} #${node.id} has no accessible name. Nearby roles and names: ${nearby.join(', ') || '(none)'}`
     })
-  const hasContent = accessibility.some(
-    ({ role }) => !['RootWebArea', 'generic', 'none', ''].includes(role),
-  )
 
   const layout = async (scale: number) =>
     page.evaluate((factor) => {
@@ -286,6 +299,8 @@ export async function auditWeb(
   }
   const dynamicTypeOverflow = await layout(2)
   const pageErrors = [...app.errors]
+  if (!hasContent)
+    pageErrors.push(`page has no accessible content after ${SETTLE_MS / 1000} s`)
   return {
     path,
     appearance,
@@ -297,7 +312,6 @@ export async function auditWeb(
     pageErrors,
     scroll,
     passed:
-      hasContent &&
       !unnamedControls.length &&
       !overflow.length &&
       !dynamicTypeOverflow.length &&

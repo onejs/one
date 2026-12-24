@@ -8,6 +8,7 @@ import UIKit
   private var minimumValue = 0.0
   private var maximumValue = 100.0
   private var stepValue = 1.0
+  private var showsTicks = false
   private var span: Double { maximumValue - minimumValue }
   private var stepCount: Double { span / stepValue }
   private var lastStep: Double { stepCount.rounded(.down) }
@@ -26,18 +27,20 @@ import UIKit
 
   public func configure(
     _ value: Double, acknowledgedEvent: Int, revision: Int, minimum: Double, maximum: Double,
-    step: Double, label: String, hint: String, disabled: Bool
+    step: Double, ticks: Bool, label: String, hint: String, disabled: Bool, tint: UIColor?
   ) {
     if let next = controlled.applying(value, acknowledged: acknowledgedEvent, revision: revision) {
       controlled = next
     }
-    if minimumValue != minimum || maximumValue != maximum || stepValue != step {
+    if minimumValue != minimum || maximumValue != maximum || stepValue != step || showsTicks != ticks {
       minimumValue = minimum
       maximumValue = maximum
       stepValue = step
+      showsTicks = ticks
       configureTrack()
     }
     control.isEnabled = !disabled
+    if control.minimumTrackTintColor != tint { control.minimumTrackTintColor = tint }
     control.accessibilityLabel = label
     control.accessibilityHint = hint.isEmpty ? nil : hint
     updateValue()
@@ -58,7 +61,7 @@ import UIKit
   private func configureTrack() {
     guard #available(iOS 26.0, *) else { return }
     // dense ranges still snap without allocating one tick per step.
-    guard lastStep >= 1, lastStep <= 10_000 else { control.trackConfiguration = nil; return }
+    guard showsTicks, lastStep >= 1, lastStep <= 10_000 else { control.trackConfiguration = nil; return }
     let ticks = (0...Int(lastStep)).map {
       UISlider.TrackConfiguration.Tick(position: Float(Double($0) / stepCount))
     }

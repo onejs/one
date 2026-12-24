@@ -46,7 +46,9 @@ export const Contacts = Object.freeze({
       return {
         identifier: '',
         givenName: contact.name?.[0] ?? '',
+        middleName: '',
         familyName: '',
+        displayName: contact.name?.[0] ?? '',
         phoneNumbers: contact.tel ?? [],
         emailAddresses: contact.email ?? [],
         postalAddresses: (contact.address ?? []).map((address) => ({

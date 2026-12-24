@@ -519,7 +519,7 @@ class BridgeCommit {
         if constexpr (!Host::kHasCss) {
           status_ = PEACH_E_STATE;
         } else {
-          status_ = row[11] >= PEACH_CSS_SHEET_ADD && row[11] <= PEACH_CSS_SHEET_APPEND
+          status_ = row[11] >= PEACH_CSS_SHEET_ADD && row[11] <= PEACH_CSS_SHEET_ADD_COMPLETE
               ? peach_txn_css_sheet(txn_, static_cast<peach_css_sheet_op>(row[11]),
                   row[3], static_cast<int32_t>(row[7]), bytes + row[9], row[10])
               : PEACH_E_INVALID;

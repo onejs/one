@@ -173,8 +173,12 @@ export function createObjectCompiler({
     source: string,
     object: string,
     sourceFlags: string[],
-    sourceExtra: string[],
+    extraFlags: string[],
   ) => {
+    // -MMD leaves headers found through -isystem out of the depfile, so an edit to
+    // one would reuse an object built against its old layout.
+    const systemIncludes = [...sourceFlags, ...extraFlags].includes('-isystem')
+    const sourceExtra = systemIncludes ? [...extraFlags, '-MD'] : extraFlags
     const dependencies = object + '.d'
     const receipt = object + '.inputs'
     const normFlags = sourceFlags.map(normalizeBuildPath)
@@ -229,7 +233,8 @@ export function createObjectCompiler({
     ) {
       return false
     }
-    rmSync(receipt, { force: true })
+    // rewriting a file in place waits on its old blocks, up to a second each on a busy disk.
+    for (const stale of [receipt, object, dependencies]) rmSync(stale, { force: true })
     const sourceDigest = digestFile(source)
     const legacyKey = createHash('sha256')
       .update(
@@ -286,7 +291,7 @@ export function createObjectCompiler({
     await run(compiler, [
       ...sourceFlags,
       ...sourceExtra,
-      '-MMD',
+      ...(systemIncludes ? [] : ['-MMD']),
       '-MF',
       dependencies,
       '-c',

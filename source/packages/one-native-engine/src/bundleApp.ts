@@ -11,7 +11,6 @@ import {
 } from '@one/native-engine'
 import {
   bindIOSModuleUpdates,
-  domBuildId,
   moduleContractHash,
   type IOSModuleUpdateBindings,
 } from '../../one-v3/src/updates/iosModuleUpdates'
@@ -188,10 +187,10 @@ export async function buildCoreAppRelease(
   input: CoreAppBundleInput & { appEntry?: string },
   nativeAssets?: Map<string, Uint8Array>,
 ) {
-  const { root, platform, routerRoot, oneOptions, dependencyRoot } = input
+  const { root, platform, routerRoot, oneOptions } = input
   const dom =
-    platform === 'ios' && routerRoot !== undefined && oneOptions
-      ? createDOMBundle(root, oneOptions, 'production', dependencyRoot)
+    routerRoot !== undefined && oneOptions
+      ? createDOMBundle(root, oneOptions, 'production')
       : undefined
   const release = await buildNativeBundle(
     coreAppBundleOptions({
@@ -202,12 +201,13 @@ export async function buildCoreAppRelease(
     }),
   )
   verifyNativeModules(oneOptions, release.aot.modules, input.appEntry)
-  return { ...release, domAssets: await dom?.build() }
+  return release
 }
 
 // bundle a production AOT module graph into one tree-shaken, minified IIFE so
 // shipped bundles drop unused framework exports and per-module ESM interop helpers.
 export async function bundleReleaseAot(aot: NativeAotGraph): Promise<string> {
+  const oneSource = frameworkFile('packages/one-v3/src') + '/'
   const byId = new Map(aot.modules.map((module) => [module.id, module]))
   const result = await Bun.build({
     entrypoints: [aot.entry],
@@ -233,7 +233,13 @@ export async function bundleReleaseAot(aot: NativeAotGraph): Promise<string> {
                 `Unresolved release import ${JSON.stringify(args.path)} from ${args.importer}`,
               )
             }
-            return { path: target, namespace: 'aot' }
+            // bun reads no package.json for these modules, so repeat what one's says:
+            // its source modules are free to drop when nothing reads them
+            return {
+              path: target,
+              namespace: 'aot',
+              sideEffects: !(target.startsWith(oneSource) && /\.[jt]sx?$/.test(target)),
+            }
           })
           build.onLoad({ filter: /.*/, namespace: 'aot-dead' }, (args) => ({
             contents: `throw new Error(${JSON.stringify('Unresolved optional require: ' + args.path)});`,
@@ -242,7 +248,18 @@ export async function bundleReleaseAot(aot: NativeAotGraph): Promise<string> {
           build.onLoad({ filter: /.*/, namespace: 'aot' }, (args) => {
             const mod = byId.get(args.path)
             if (!mod) throw new Error(`Missing release module: ${args.path}`)
-            return { contents: mod.contents, loader: mod.loader }
+            // the graph resolved jsx through the project's tsconfig, which Bun does not
+            // read for these modules, so each names its own import source
+            const jsx = Object.keys(mod.dependencies).find(
+              (id) => id.endsWith('/jsx-runtime') && !id.startsWith('\0'),
+            )
+            const contents =
+              jsx &&
+              jsx !== 'react/jsx-runtime' &&
+              !mod.contents.includes('@jsxImportSource')
+                ? `/** @jsxImportSource ${jsx.slice(0, -'/jsx-runtime'.length)} */ ${mod.contents}`
+                : mod.contents
+            return { contents, loader: mod.loader }
           })
         },
       },
@@ -263,10 +280,10 @@ export function createCoreAppDevEngine(
       'serverUrl' | 'hotPath' | 'deferredRouteUrl' | 'onUpdate' | 'define'
     >,
 ) {
-  const { root, platform, routerRoot, oneOptions, dependencyRoot } = input
+  const { root, platform, routerRoot, oneOptions } = input
   const dom =
-    platform === 'ios' && routerRoot !== undefined && oneOptions
-      ? createDOMBundle(root, oneOptions, 'development', dependencyRoot)
+    routerRoot !== undefined && oneOptions
+      ? createDOMBundle(root, oneOptions, 'development')
       : undefined
   const options = coreAppBundleOptions({
     ...input,
@@ -310,7 +327,6 @@ export async function bundleCoreApp({
   const { root, output, platform } = input
   let inputs: string[]
   let graph: NativeAotGraph | undefined
-  let domAssets: Map<string, Blob> | undefined
   let workers: ReadonlyMap<string, string> | undefined
   let moduleContract: string | undefined
   const nativeAssets =
@@ -324,12 +340,9 @@ export async function bundleCoreApp({
     const macCatalog = input.oneOptions?.alias?.macos?.one
     if (platform === 'macos' && macCatalog && !moduleUpdates)
       pruneMacPlatformCatalog(graph, macCatalog)
-    domAssets = release.domAssets
     workers = release.workerEntries
     if (moduleUpdates) {
-      const contract = JSON.stringify(
-        bindIOSModuleUpdates(graph, root, moduleUpdates, await domBuildId(domAssets)),
-      )
+      const contract = JSON.stringify(bindIOSModuleUpdates(graph, root, moduleUpdates))
       await writeFile(join(output, 'one-module-update-contract.json'), contract)
       moduleContract = moduleContractHash(contract)
     }
@@ -361,7 +374,7 @@ export async function bundleCoreApp({
       sdkUsage.diagnostics.usedInstanceMembers.includes('constructor'),
     )
   const nativeOptions = input.oneOptions?.native
-  const needsWeb = !nativeOptions || Boolean(domAssets?.size)
+  const needsWeb = !nativeOptions
   const oneLinkSet =
     graph && (platform === 'ios' || platform === 'macos' || platform === 'android')
       ? discoverOneLinkSet(
@@ -394,6 +407,7 @@ export async function bundleCoreApp({
             dependencies: {},
           }
         : undefined,
+      nativeOptions && nativeOptions.reactNative,
     )
     const workerEntries = await Promise.all(
       Array.from(workers ?? [], async ([name, contents]) => {
@@ -407,7 +421,6 @@ export async function bundleCoreApp({
   return {
     aot,
     moduleContract,
-    domAssets,
     nativeAssets,
     nativeModules: inputs.includes(nativeAppInput(reactNativeRegistry)),
     // the catalog is the Apple Nitro registry

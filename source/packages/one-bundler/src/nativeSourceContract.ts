@@ -158,8 +158,12 @@ function fail(file: string, token: Token | undefined, message: string): never {
 
 // only declarations are read. strings and comments cannot supply a marker,
 // method, brace, or type; native compilers validate every emitted call.
+// of a Swift #if block only the first branch is read, so a method each branch
+// declares is one export; a branch that differs fails its native compile
 function tokens(file: string, source: string): Token[] {
   const result: Token[] = []
+  // whether each enclosing #if block is past its first branch
+  const branches: boolean[] = []
   let offset = 0
   let line = 0
   let column = 0
@@ -209,6 +213,15 @@ function tokens(file: string, source: string): Token[] {
       for (let n = 0; n < quote.length; n++) advance()
       continue
     }
+    const directive =
+      char === '#' && /^#(if|elseif|else|endif)\b/.exec(source.slice(offset, offset + 8))
+    if (directive) {
+      if (directive[1] === 'if') branches.push(false)
+      else if (directive[1] === 'endif') branches.pop()
+      else if (branches.length) branches[branches.length - 1] = true
+      while (offset < source.length && source[offset] !== '\n') advance()
+      continue
+    }
     const start = offset
     const startLine = line
     const startColumn = column
@@ -218,11 +231,12 @@ function tokens(file: string, source: string): Token[] {
       advance()
       advance()
     } else advance()
-    result.push({
-      text: source.slice(start, offset),
-      line: startLine,
-      column: startColumn,
-    })
+    if (!branches.includes(true))
+      result.push({
+        text: source.slice(start, offset),
+        line: startLine,
+        column: startColumn,
+      })
   }
   return result
 }

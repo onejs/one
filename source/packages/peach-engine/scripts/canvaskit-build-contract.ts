@@ -29,7 +29,6 @@ export function productionArtifacts(backend: string): [string, string][] {
 }
 export const recipePins = {
   objectsRecipeSha256: 'canvaskit-compile-inputs.ts',
-  siteSeedRecipeSha256: 'native-artifacts.ts',
   skottieRecipeSha256: 'canvaskit-skottie-build.ts',
   gifRecipeSha256: 'canvaskit-gif.ts',
   usdRecipeSha256: 'canvaskit-usd.ts',

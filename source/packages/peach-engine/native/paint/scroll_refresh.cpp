@@ -105,8 +105,10 @@ void drawTitle(SkCanvas& canvas, const std::string& title, double fontSize, SkCo
 #endif
     style.setTextStyle(text);
     auto builder = para::ParagraphBuilder::make(style, sk_ref_sp(frame.fonts), SkUnicodes::ICU::Make());
+    if (!builder) return;
     builder->addText(title.c_str(), title.size());
     auto paragraph = builder->Build();
+    if (!paragraph) return;
     paragraph->layout(static_cast<float>(w));
     paragraph->paint(&canvas, static_cast<float>(x), static_cast<float>(y));
 }
@@ -121,7 +123,7 @@ bool peach_paint::refreshShows(int slot) {
 namespace peach_paint {
 static bool renderRefresh(SkCanvas* canvas, int slot, double x, double y, double w, double h,
                           const RefreshFrame& frame, peach_damage::Damage* bounds) {
-    if (!refreshShows(slot)) return false;
+    if ((!bounds && !canvas) || !refreshShows(slot)) return false;
     const auto& facts = nodeFacts(slot);
     const bool holding = (facts.flags & kNodeRefreshHolding) != 0;
     const double progress = std::isnan(facts.refreshPull) ? 0 : facts.refreshPull;
@@ -140,16 +142,21 @@ static bool renderRefresh(SkCanvas* canvas, int slot, double x, double y, double
     const auto& titleValue = props.get("__refreshTitle");
     const bool hasTitle = titleValue.truthy();
     const auto& fontValue = props.get("__refreshTitleFontSize");
-    const double fontSize =
+    const double rawFontSize =
             fontValue.defined() && fontValue.kind != kNull ? fontValue.numericValue() : kTitleFontSize;
+    const double fontSize = std::isfinite(rawFontSize) && rawFontSize > 0 ? rawFontSize : kTitleFontSize;
     const auto& sizeValue = props.get("__refreshSize");
     const int size = sizeValue.kind == kString && sizeValue.text == "large" ? 1
                      : sizeValue.kind == kNumber && sizeValue.number == 0 ? 2
                                                                           : 0;
     const auto* record = peach_core_scene::sceneSlots().record(node);
-    const bool hasScroll = record && !record->scrollConfig.empty();
-    const double progressOffset = hasScroll ? record->scrollConfig[kScrollRefreshProgressViewOffset] : 0;
-    const int colors = static_cast<int>(props.get("__refreshColorBits").number);
+    const double rawProgressOffset =
+            record && record->scrollConfig.size() > kScrollRefreshProgressViewOffset
+                    ? record->scrollConfig[kScrollRefreshProgressViewOffset]
+                    : 0;
+    const double progressOffset = std::isfinite(rawProgressOffset) ? rawProgressOffset : 0;
+    const double rawColorBits = props.get("__refreshColorBits").number;
+    const int colors = std::isfinite(rawColorBits) ? static_cast<int>(rawColorBits) : 0;
     const SkColor4f tint = schemeColor(props.get("__refreshTint"), frame.dark);
     const SkColor4f titleColor =
             colors & 4 ? schemeColor(props.get("__refreshTitleColor"), frame.dark) : SkColor4f{0, 0, 0, 1};
@@ -159,10 +166,14 @@ static bool renderRefresh(SkCanvas* canvas, int slot, double x, double y, double
                          : SkColor4f{26.f / 255, 115.f / 255, 232.f / 255, 1};
     const SkColor4f background =
             colors & 16 ? schemeColor(props.get("__refreshBackground"), frame.dark) : SkColor4f{1, 1, 1, 1};
-    const double inset = hasScroll ? record->scrollConfig[kScrollRefreshBaseTopInset] : 0;
-    const double offset = peach_scene::scene_doubles[slot * peach_scene::kF64Stride + peach_scene::kScrollY];
+    const double rawInset = record && record->scrollConfig.size() > kScrollRefreshBaseTopInset
+                                    ? record->scrollConfig[kScrollRefreshBaseTopInset]
+                                    : 0;
+    const double inset = std::isfinite(rawInset) ? rawInset : 0;
+    const double rawOffset = peach_scene::scene_doubles[slot * peach_scene::kF64Stride + peach_scene::kScrollY];
+    const double offset = std::isfinite(rawOffset) ? rawOffset : 0;
     const int platform = frame.android ? PEACH_PERSONALITY_ANDROID : PEACH_PERSONALITY_IOS;
-    const double scale = frame.scale;
+    const double scale = std::isfinite(frame.scale) && frame.scale > 0 ? frame.scale : 1;
 
     const ScrollPersonality scroll(static_cast<peach_personality>(platform));
     const double minOffset = scroll_start_offset(platform, inset);
@@ -196,9 +207,13 @@ static bool renderRefresh(SkCanvas* canvas, int slot, double x, double y, double
         paint.setStrokeWidth(stroke);
         paint.setColor4f(androidColor, nullptr);
         if (holding || progress >= 1) {
-            if (!state.refresh_started) state.refresh_started = frame.now;
-            arc(*canvas, paint, cx, cy, radius - stroke,
-                std::fmod((frame.now - *state.refresh_started) / 5, 360) - 90, 270);
+            if (std::isfinite(frame.now)) {
+                if (!state.refresh_started) state.refresh_started = frame.now;
+                const double elapsed = std::max(0.0, frame.now - *state.refresh_started);
+                arc(*canvas, paint, cx, cy, radius - stroke, std::fmod(elapsed / 5, 360) - 90, 270);
+            } else {
+                arc(*canvas, paint, cx, cy, radius - stroke, -90, 270);
+            }
             return true;
         }
         const double clamped = jmin(1, progress);
@@ -252,7 +267,8 @@ static bool renderRefresh(SkCanvas* canvas, int slot, double x, double y, double
             petals(*canvas, paint, effectiveTint, cx, cy, rotation, seed, 1, instanceAlpha,
                    static_cast<double>(0.08f) * (1 - instanceAlpha));
         }
-    } else if (overscroll > kRefreshHiddenHeight && state.refresh_reveal_pull) {
+    } else if (overscroll > kRefreshHiddenHeight && state.refresh_reveal_pull && maximum > 0 &&
+               std::isfinite(maximum)) {
         const double time = std::min(1.0, overscroll / maximum);
         const double begin = std::min(1.0, *state.refresh_reveal_pull / maximum);
         const double reveal = peach_motion::sampleCubicBezierEasing(
@@ -261,7 +277,7 @@ static bool renderRefresh(SkCanvas* canvas, int slot, double x, double y, double
     }
     if (hasTitle && titleValue.kind == kString && frame.text && frame.fonts) {
         const double titleAlpha =
-                holding ? 1 : jmin(1, overscroll / maximum);
+                holding ? 1 : (maximum > 0 && std::isfinite(maximum) ? jmin(1, overscroll / maximum) : 0);
         drawTitle(*canvas, titleValue.text, fontSize, alpha(titleColor, titleAlpha), x,
                   cy - 50 + std::ceil(36.5 * scale) / scale + 32, w, frame);
     }
@@ -277,16 +293,23 @@ void advanceRefreshPaint(double now, const peach::scroll::ChromeDamage& damage) 
     const auto& device = peach_core_scene::sceneDevice();
     RefreshFrame frame{device.personality == PEACH_PERSONALITY_ANDROID, false, false, now,
                        device.scale > 0 ? device.scale : 1, nullptr};
+    auto& slots = peach_core_scene::sceneSlots();
     for (auto it = refreshPaintBoxes.begin(); it != refreshPaintBoxes.end();) {
         const int slot = it->first;
+        if (slot < 0 || static_cast<size_t>(slot) >= slots.capacity() ||
+            slots.resolve(slots.handle(slot)) != slot) {
+            it = refreshPaintBoxes.erase(it);
+            continue;
+        }
         const auto& b = it->second;
         const peach_damage::Damage previous{b[0], b[1], b[2], b[3], false, b[2] <= b[0] || b[3] <= b[1]};
         auto next = peach_damage::kNoDamage;
         const double* d = peach_scene::scene_doubles + slot * peach_scene::kF64Stride;
-        renderRefresh(nullptr, slot, 0, 0, d[peach_scene::kWidth], d[peach_scene::kHeight], frame, &next);
+        const bool active = renderRefresh(
+            nullptr, slot, 0, 0, d[peach_scene::kWidth], d[peach_scene::kHeight], frame, &next);
         damage(slot, peach_damage::join(previous, next));
         const auto& facts = nodeFacts(slot);
-        if (!(facts.flags & kNodeRefreshHolding) && !(facts.refreshPull > 0)) {
+        if (!active && !(facts.flags & kNodeRefreshHolding) && !(facts.refreshPull > 0)) {
             it = refreshPaintBoxes.erase(it);
         } else {
             it->second = {next.left, next.top, next.right, next.bottom};

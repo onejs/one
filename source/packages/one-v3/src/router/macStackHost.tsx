@@ -83,6 +83,9 @@ export function AppKitNavigatorScreens({
             if (view) screenViews.current.set(screen.key, view)
             else screenViews.current.delete(screen.key)
           }}
+          // appkit hides the native view, but clicks and focus run in the core where kept screens overlap
+          pointerEvents={hidden ? 'none' : 'auto'}
+          focusInert={hidden}
           style={keptScreenStyle}
         >
           <HostInactiveBoundary hidden={hidden} inactive={screen.options.inactive}>
@@ -224,14 +227,16 @@ function MacRouteArea({
   view: Ref<PeachInstance>
   children: ReactNode
 }) {
-  const { metrics, update } = useSafeAreaMetrics({}, initialWindowMetrics)
+  const { metrics, frameStore, update } = useSafeAreaMetrics({}, initialWindowMetrics)
   return (
     <NativeSafeAreaProviderHost
       ref={view}
       style={routeStyle}
       onNativeInsetsChange={({ nativeEvent }) => update(safeAreaMetrics(nativeEvent))}
     >
-      <SafeAreaMetricsProvider metrics={metrics}>{children}</SafeAreaMetricsProvider>
+      <SafeAreaMetricsProvider metrics={metrics} frameStore={frameStore}>
+        {children}
+      </SafeAreaMetricsProvider>
     </NativeSafeAreaProviderHost>
   )
 }

@@ -19,10 +19,12 @@ import {
   isSameOriginDevRequest,
   nativeDevStatus,
   nativeSwiftInputsParam,
+  peachReleasePath,
   serveDeferredRoute,
   type NativeSocketData,
 } from './nativeDevRequest'
 import { openEditor } from './openEditor'
+import { lazySdkFacadeGlobals } from './sdkFacadeGlobals'
 import type { NativeAppManifest } from '@one/bundler/project-options'
 
 async function readStack(request: Request) {
@@ -157,9 +159,12 @@ export function createNativeDevRoutes(
 ) {
   const clients = new Set<NativeClient>()
   const compileErrors = new Map<Set<NativeClient>, string>()
+  // clients that joined from an older revision during a compile error reload once it clears
+  const staleClients = new Set<NativeClient>()
   const url = options.serverUrl
   // each platform generates its own entry and owns its route revisions and hot socket.
   const previews = { ios: preview('ios'), android: preview('android') }
+  const releaseFiles = new Map<string, Blob>()
   const hosted = Object.values(previews)
   const clientGroups = [clients, ...hosted.map(({ targets }) => targets)]
   function preview(platform: 'ios' | 'android') {
@@ -209,31 +214,44 @@ export function createNativeDevRoutes(
       if (compileErrors.get(targets) === update.message) return
       compileErrors.set(targets, update.message)
       console.error(update.message)
-    } else if (update.type !== 'building' && compileErrors.delete(targets)) {
-      update = { type: 'reload' }
+    } else if (update.type !== 'building') {
+      compileErrors.delete(targets)
     }
     const data = JSON.stringify(
       update.type === 'update' ? { type: 'update', code: update.bundle.code } : update,
     )
-    for (const client of targets) client.send(data)
+    const resolved = update.type === 'update' || update.type === 'reload'
+    for (const client of targets)
+      client.send(resolved && staleClients.delete(client) ? '{"type":"reload"}' : data)
   }
   const noStore = { 'cache-control': 'no-store' }
   const assets = new Map<string, Blob>()
   const splash = options.nativeApp?.splash
-  const splashAssets = new Map<string, string>()
-  const splashImage = (source: string | undefined) => {
-    if (!source) return undefined
+  const fonts = options.nativeApp?.fonts ?? []
+  const launchAssets = new Map<string, string>()
+  const launchAsset = (source: string, suffix = extname(source)) => {
     const file = resolve(options.root, source)
-    const key = createHash('sha256').update(file).digest('hex') + extname(file)
-    splashAssets.set(`/assets/${key}`, file)
+    const key = createHash('sha256').update(file).digest('hex') + suffix
+    launchAssets.set(`/assets/${key}`, file)
     return key
   }
-  const launchManifest = splash && {
+  const splashImage = (source: string | undefined) => source && launchAsset(source)
+  const bundleIdentifier = options.nativeApp?.ios?.bundleId
+  const launchManifest = (splash || fonts.length > 0 || bundleIdentifier) && {
     metadata: { oneNativeApp: true },
     extra: {
       expoClient: {
         userInterfaceStyle: options.nativeApp?.userInterfaceStyle,
-        splash: {
+        // a shared host keeps each app's data in a container named by this
+        ios: bundleIdentifier ? { bundleIdentifier } : undefined,
+        // the binary's embedded faces, under the file names their families fall back to
+        plugins: [
+          [
+            'expo-font',
+            { fonts: fonts.map((file) => launchAsset(file, '/' + basename(file))) },
+          ],
+        ],
+        splash: splash && {
           image: splashImage(splash.source),
           backgroundColor: splash.backgroundColor,
           backgroundImage: splashImage(splash.backgroundImage),
@@ -277,7 +295,11 @@ module.exports = url.href;`,
     (device ??= createNativeDevEngine({
       ...options,
       serverUrl: url,
-      plugins: [serveAssets, ...(options.plugins ?? [])],
+      plugins: [
+        serveAssets,
+        { name: 'one:sdk-globals', syntax: lazySdkFacadeGlobals },
+        ...(options.plugins ?? []),
+      ],
       onUpdate(update) {
         send(clients, update)
         options.onUpdate?.(update)
@@ -315,9 +337,9 @@ module.exports = url.href;`,
       }
       if (pathname === '/manifest' && launchManifest)
         return Response.json(launchManifest, { headers: peachHeaders })
-      const splashAsset = splashAssets.get(pathname)
-      if (splashAsset)
-        return nativeAssetResponse(request, Bun.file(splashAsset), peachHeaders)
+      const launchFile = launchAssets.get(pathname)
+      if (launchFile)
+        return nativeAssetResponse(request, Bun.file(launchFile), peachHeaders)
       if (options.serveDOM && pathname.startsWith('/_one/dom/')) {
         await ready()
         const file = await options.serveDOM(pathname)
@@ -336,6 +358,35 @@ module.exports = url.href;`,
         if (!sourceFile) return new Response(null, { status: 404, headers: noStore })
         openEditor(sourceFile, options.editor)
         return new Response(null, { status: 204, headers: noStore })
+      }
+      if (peach && pathname === peachReleasePath) {
+        const { buildPeachHostedRelease } = await import('./peachHosted')
+        const { code, files, server, serverPaths } = await buildPeachHostedRelease({
+          root: options.root,
+          platform: peach,
+          output: join(options.cacheDir, 'peach-release', peach),
+          bun: options.bun ?? bunExecutable,
+          dependencyRoot: options.dependencyRoot,
+          origin: url,
+        })
+        for (const [path, file] of files) releaseFiles.set(path, file)
+        return Response.json(
+          {
+            code,
+            // where the release reads each file, and where this server has it now
+            files: [
+              ...[...files.keys()].map((path) => ({
+                url: url + path,
+                source: url + path,
+              })),
+              ...[...serverPaths].map((path) => ({
+                url: new URL(path, server).href,
+                source: url + path,
+              })),
+            ],
+          },
+          { headers: peachHeaders },
+        )
       }
       if (peach && (pathname === '/native.bundle' || pathname === deferredRoutePath)) {
         const flavor = await previews[peach].ready()
@@ -372,7 +423,10 @@ module.exports = url.href;`,
           'cache-control': 'public, max-age=31536000, immutable',
         })
       }
-      const file = previews.ios.file(pathname) ?? previews.android.file(pathname)
+      const file =
+        previews.ios.file(pathname) ??
+        previews.android.file(pathname) ??
+        releaseFiles.get(pathname)
       if (file) return nativeAssetResponse(request, file, peachHeaders)
       if (pathname !== '/native.bundle' && pathname !== '/native.map') return
       const bundle = await (await ready()).getBundle()
@@ -410,9 +464,11 @@ module.exports = url.href;`,
             if (client.readyState !== WebSocket.OPEN) return
             const targets = preview ? preview.targets : clients
             const message = compileErrors.get(targets)
-            if (message !== undefined)
+            const stale = data.epoch !== epoch || data.sequence !== String(sequence)
+            if (message !== undefined) {
               client.send(JSON.stringify({ type: 'error', message }))
-            else if (data.epoch !== epoch || data.sequence !== String(sequence)) {
+              if (stale) staleClients.add(client)
+            } else if (stale) {
               client.send('{"type":"reload"}')
               return
             }
@@ -422,6 +478,7 @@ module.exports = url.href;`,
       },
       close(client: NativeClient) {
         for (const targets of clientGroups) targets.delete(client)
+        staleClients.delete(client)
       },
       message(client: NativeClient, data: string | Buffer) {
         if (typeof data !== 'string') return

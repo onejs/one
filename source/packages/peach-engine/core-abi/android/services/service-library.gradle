@@ -44,6 +44,7 @@ dependencies {
     rootProject.ext.composeLibraries.each { implementation it }
     implementation 'androidx.graphics:graphics-shapes:1.1.0'
     if ('OneSecureStore' in oneAndroidServices) implementation 'androidx.biometric:biometric:1.1.0'
+    implementation 'androidx.fragment:fragment:1.9.2'
     implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
     implementation 'androidx.transition:transition:1.7.2'
     implementation 'androidx.window:window:1.5.1'

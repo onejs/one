@@ -126,6 +126,8 @@ void PeachDiagnosticFrame(double timestamp, double interval, double previous, do
 void PeachDiagnosticTouch(PeachDiagnosticTouchPhase phase, double timestamp);
 // a native scroll view's drag, momentum or scroll to top phase
 void PeachDiagnosticScroll(peach_core* core, peach_node node, peach_scroll_phase phase);
+// a finger or a native scroll view moved: keep watching frames
+void PeachDiagnosticMotion();
 // how far a native scroll view moved along its axis in one callback
 void PeachDiagnosticScrollStep(UIView* view, double points);
 bool PeachMeasurePresentationMarker(UIWindow* window, double milliseconds, void (^complete)(NSDictionary*));

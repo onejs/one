@@ -16,7 +16,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { posixSeparators } from '@one/host-paths'
 import { nativeSkiaSourcesSha256 } from '../../scripts/canvaskit-manifest.ts'
-import { androidNdkVersion, androidSdk } from '../android/sdk.ts'
+import { androidBunNdk, androidSdk } from '../android/sdk.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const engine = resolve(here, '../..')
@@ -230,7 +230,7 @@ export function nativeSkiaLibraries(target: string) {
 }
 
 function androidNdk(sdk = androidSdk()) {
-  return join(sdk, 'ndk', androidNdkVersion)
+  return join(sdk, 'ndk', androidBunNdk)
 }
 
 export function nativeSkiaAndroidNdk(libraries: string) {

@@ -313,7 +313,8 @@ export async function linkAndroidHost({
         ...(sharedNitro ? [] : ['-static-libstdc++']),
         '-Wl,--no-undefined',
         '-Wl,-O2,--gc-sections',
-        '-Wl,--strip-all',
+        // the app strips it, keeping this copy to symbolicate the crashes of its build
+        '-Wl,--build-id=sha1',
         '-Wl,--pack-dyn-relocs=android+relr',
         '-Wl,-z,max-page-size=16384',
         '-Wl,--version-script=' + join(host, 'exports.map'),

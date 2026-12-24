@@ -738,9 +738,14 @@ bool StyleDocument::moveSheet(uint32_t id, int32_t position) {
 }
 
 bool StyleDocument::addSheet(uint32_t id, int32_t position, std::span<const uint8_t> bytes,
-                             CascadeOrigin origin) {
+                             CascadeOrigin origin, bool completeRules) {
   if (sheet(id)) return bytes.empty() ? moveSheet(id, position) : false;
-  auto loaded = loadRuleSet(bytes, schema_, atoms_);
+  return addSheet(id, position, loadRuleSet(bytes, atoms_), origin, completeRules);
+}
+
+bool StyleDocument::addSheet(uint32_t id, int32_t position, std::unique_ptr<SheetChunk> loaded,
+                             CascadeOrigin origin, bool completeRules) {
+  if (sheet(id)) return !loaded ? moveSheet(id, position) : false;
   if (!loaded) return false;
   loaded->identity = nextChunkIdentity_++;
   auto where = sheets_.begin();
@@ -751,18 +756,31 @@ bool StyleDocument::addSheet(uint32_t id, int32_t position, std::span<const uint
   const bool changesLayers = !loaded->layers.empty();
   const uint64_t identity = loaded->identity;
   added.chunks.push_back(std::move(loaded));
-  if (sheetActivity_) sheetActivity_(sheetContext_, *added.chunks.front(), true);
+  const auto& chunk = *added.chunks.front();
+  if (sheetActivity_) sheetActivity_(sheetContext_, chunk, true);
   indexDirty_ = true;
-  if (changesLayers) pendingInvalidateAll_ = true;
-  else pendingInvalidateChunks_.insert(identity);
+  if (changesLayers) {
+    pendingInvalidateAll_ = true;
+  } else if (completeRules) {
+    // an element with a class that is already defined has this rule's values
+    for (const auto& rule : chunk.rules) {
+      const Feature key = chunk.selectors[rule.selector].key;
+      if (key.op != SelectorOp::Class || completeClasses_.insert(key.atom).second) invalidateBucket(key);
+    }
+  } else {
+    pendingInvalidateChunks_.insert(identity);
+  }
   return true;
 }
 
 bool StyleDocument::appendSheet(uint32_t id, std::span<const uint8_t> bytes) {
+  if (!sheet(id)) return false;
+  return appendSheet(id, loadRuleSet(bytes, atoms_));
+}
+
+bool StyleDocument::appendSheet(uint32_t id, std::unique_ptr<SheetChunk> loaded) {
   auto* owner = sheet(id);
-  if (!owner) return false;
-  auto loaded = loadRuleSet(bytes, schema_, atoms_);
-  if (!loaded) return false;
+  if (!owner || !loaded) return false;
   loaded->identity = nextChunkIdentity_++;
   const auto& chunk = *loaded;
   const auto index = owner->chunks.size();
@@ -814,17 +832,27 @@ bool StyleDocument::appendSheet(uint32_t id, std::span<const uint8_t> bytes) {
   return true;
 }
 
+void StyleDocument::retireChunk(const SheetChunk& chunk) {
+  for (const auto& rule : chunk.rules)
+    if (const Feature key = chunk.selectors[rule.selector].key; key.op == SelectorOp::Class)
+      completeClasses_.erase(key.atom);
+  invalidateChunk(chunk);
+}
+
 bool StyleDocument::replaceSheet(uint32_t id, std::span<const uint8_t> bytes) {
+  if (!sheet(id)) return false;
+  return replaceSheet(id, loadRuleSet(bytes, atoms_));
+}
+
+bool StyleDocument::replaceSheet(uint32_t id, std::unique_ptr<SheetChunk> loaded) {
   auto* owner = sheet(id);
-  if (!owner) return false;
-  auto loaded = loadRuleSet(bytes, schema_, atoms_);
-  if (!loaded) return false;
+  if (!owner || !loaded) return false;
   loaded->identity = nextChunkIdentity_++;
   bool changesLayers = !loaded->layers.empty();
   for (const auto& chunk : owner->chunks) {
     changesLayers |= !chunk->layers.empty();
     if (owner->enabled) {
-      invalidateChunk(*chunk);
+      retireChunk(*chunk);
       if (sheetActivity_) sheetActivity_(sheetContext_, *chunk, false);
     }
   }
@@ -848,7 +876,7 @@ bool StyleDocument::removeSheet(uint32_t id) {
   if (enabled) {
     for (const auto& chunk : where->chunks) {
       changesLayers |= !chunk->layers.empty();
-      invalidateChunk(*chunk);
+      retireChunk(*chunk);
       if (sheetActivity_) sheetActivity_(sheetContext_, *chunk, false);
     }
   }
@@ -865,7 +893,7 @@ bool StyleDocument::enableSheet(uint32_t id, bool enabled) {
   if (!owner) return false;
   if (owner->enabled == enabled) return true;
   if (!enabled)
-    for (const auto& chunk : owner->chunks) invalidateChunk(*chunk);
+    for (const auto& chunk : owner->chunks) retireChunk(*chunk);
   owner->enabled = enabled;
   indexDirty_ = true;
   bool changesLayers = false;

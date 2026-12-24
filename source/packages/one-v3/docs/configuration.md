@@ -253,7 +253,7 @@ export default {
 } satisfies OneProjectOptions
 ```
 
-- `native.app.splash`: the launch screen, `{ source, backgroundColor, width?, resizeMode?, backgroundImage?, dark? }`. `source` is the centered artwork (PNG or SVG) drawn `width` points wide; `resizeMode: 'cover'` fills the iOS launch screen with it instead. `backgroundImage` adds a full-bleed image under the artwork on iOS, and `dark` takes its own `backgroundColor`, `source` and `backgroundImage` for dark appearance. Android's system splash shows the centered artwork on the color. Hold it past the first frame with [`One.LaunchScreen`](native/launch-screen.md).
+- `native.app.splash`: the launch screen, `{ source, backgroundColor, width?, resizeMode?, backgroundImage?, dark? }`. `source` is the centered artwork (PNG or SVG) drawn `width` points wide; `resizeMode: 'cover'` fills the iOS launch screen with it instead. `backgroundImage` adds a full-bleed image under the artwork on iOS, and `dark` takes its own `backgroundColor`, `source` and `backgroundImage` for dark appearance. Android's system splash shows the centered artwork on the color, cut to a 192 dp circle. Hold it past the first frame with [`One.LaunchScreen`](native/launch-screen.md).
 - `native.app.ios.teamId`: the Apple developer team that signs the app. It needs `bundleId` beside it.
 - `native.css`: `true` by default. Set `false` to skip compiling app stylesheets for native targets.
 - `native.reactNative`: `false` by default, which runs One's own native host. Set `true` for the React Native host while migrating a React Native iOS app; the [upgrade guide](./upgrade.md) lists which libraries work. The first native build with `true` downloads the React Native runtime; apps that leave it `false` never download it. Each One release builds one React Native version, and the build names it when the app carries another, so add that `react-native` version before building.
@@ -312,7 +312,7 @@ export default {
 
 - `concurrency`: how many static pages render at once.
 - `workers`: `false` renders static pages on the main thread.
-- `securityScan`: scan client bundles for credentials: `'warn'` (the default), `'error'`, `false`, or `{ level, safePatterns }`.
+- `securityScan`: scan client bundles for credentials: `'warn'` (the default), `'error'`, `false`, or `{ level, safePatterns }`. A finding that contains a `safePatterns` string, or matches one of its regular expressions, is not reported.
 
 ## environmentGuards
 

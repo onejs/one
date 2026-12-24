@@ -149,6 +149,11 @@ export function withKernelLock<T>(
   return withWaitingLock(file, fn, 'wait', startTimeoutMs)
 }
 
+/** holds the exclusive lock on `file` until the returned release runs. */
+export async function holdKernelLock(file: string): Promise<() => Promise<void>> {
+  return (await acquire(file, 'wait')).release
+}
+
 /** runs `fn` alongside other readers while keeping exclusive writers out. */
 export function withSharedKernelLock<T>(
   file: string,

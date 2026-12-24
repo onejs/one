@@ -14,6 +14,8 @@ export { texture, textureSlot } from "./scene/texture.js";
 export { Instance, prefab } from "./scene/prefab.js";
 export { renderTarget } from "./scene/renderTarget.js";
 export { effect, Effect } from "./scene/effects.js";
+export { buffer, bufferSlot, readBuffer, writeBuffer } from "./scene/buffers.js";
+export { compute, Compute, ComputeInput } from "./scene/compute.js";
 export { EffectInput, sampleSceneColor, sampleSceneDepth } from "./scene/effectInput.js";
 export { Instances } from "./scene/instances.js";
 export { Particles } from "./scene/particles.js";

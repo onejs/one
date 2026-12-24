@@ -17,8 +17,8 @@ import {
   androidModuleArchiveDirectory,
   buildAndroidKotlinSources,
 } from './native-sources'
-import { androidNdkVersion } from './sdk'
-import { androidServiceLibraries } from './service-inputs'
+import { androidBunNdk } from './sdk'
+import { resolveAndroidServices } from './service-inputs'
 
 const args = process.argv.slice(2)
 const unsigned = args.includes('--unsigned')
@@ -89,7 +89,7 @@ if (peachActivity && !oneActivity && !standaloneKotlin) {
     app: root,
     sources: [],
     inputs,
-    ndk: process.env.ANDROID_NDK_ROOT ?? androidNdkVersion,
+    ndk: process.env.ANDROID_NDK_ROOT ?? androidBunNdk,
     appModules: { sources: [], archives: [], maven: [] },
   })
 }
@@ -112,7 +112,7 @@ if (peachActivity) {
   if (!oneActivity) archives.push(...(await androidEffectArchives()))
   if (oneActivity) archives.push(...(await androidCredentialArchives(false)))
   // a service library may need one an unlinked feature leaves out
-  const libraries = await androidServiceLibraries(
+  const { libraries } = await resolveAndroidServices(
     androidLinkedServices
       .filter((service) => linked[service.name])
       .map((service) => service.library),

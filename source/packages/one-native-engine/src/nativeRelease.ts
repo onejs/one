@@ -4,6 +4,9 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
+  statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { mkdtemp, rename, rm } from 'node:fs/promises'
@@ -111,8 +114,10 @@ function releaseLocation(releaseRoot: URL) {
   return { commit: release.sourceCommit, cache, origin: nativeReleaseOrigin() }
 }
 
+// a release adds windows after its other platforms, so windows reads a pin of its own
 export async function releaseArchives(commit: string, origin: string) {
-  const response = await fetch(`${origin}/pins/${commit}.json`, {
+  const pin = process.platform === 'win32' ? commit + '-windows-x64' : commit
+  const response = await fetch(`${origin}/pins/${pin}.json`, {
     signal: AbortSignal.timeout(10_000),
   })
   if (!response.ok)
@@ -120,6 +125,29 @@ export async function releaseArchives(commit: string, origin: string) {
       `The One build support download is unavailable (HTTP ${response.status})`,
     )
   return pinnedArchives(await response.json(), commit)
+}
+
+const unusedReleaseMs = 30 * 24 * 60 * 60_000
+
+function markUsed(path: string) {
+  const now = new Date()
+  if (existsSync(path)) utimesSync(path, now, now)
+}
+
+// every one version pins its own archives and installs, so an upgrade would leave
+// the last one behind for good
+function removeUnusedReleases(cache: string) {
+  for (const kept of ['*.tgz', '{installed,headless,stage}/*'])
+    for (const path of new Bun.Glob(kept).scanSync({
+      cwd: cache,
+      absolute: true,
+      onlyFiles: false,
+    }))
+      if (
+        !path.endsWith('.lock') &&
+        Date.now() - statSync(path).mtimeMs > unusedReleaseMs
+      )
+        rmSync(path, { recursive: true, force: true })
 }
 
 async function downloadReleaseArchives(
@@ -149,6 +177,8 @@ async function downloadReleaseArchives(
     )
     await Promise.all(pending.map(downloadVerifiedFile))
   }
+  for (const { destPath } of files) markUsed(destPath)
+  if (pending.length) removeUnusedReleases(cache)
   return files.map(({ destPath }) => destPath)
 }
 
@@ -169,6 +199,7 @@ export async function installNativeRelease(
   const marker = (name: string) =>
     join(installRoot, 'node_modules', name, '.one-installed')
   return withRuntimeInstallLock(installRoot, async () => {
+    markUsed(installRoot)
     const missing = packages.filter((name) => !existsSync(marker(name)))
     if (!missing.length) return installRoot
     const archives = await releaseArchives(commit, origin)
@@ -210,7 +241,10 @@ export async function installWebRuntime(releaseRoot: URL, kind: 'headless' | 'st
   const { commit, cache, origin } = releaseLocation(releaseRoot)
   const runtime = join(cache, kind, commit)
   return withRuntimeInstallLock(runtime, async () => {
-    if (existsSync(runtime)) return runtime
+    if (existsSync(runtime)) {
+      markUsed(runtime)
+      return runtime
+    }
     const archive = (await releaseArchives(commit, origin)).find(({ name }) =>
       name.startsWith(prefix),
     )
@@ -330,18 +364,24 @@ export function runNativeProgram(root: string, args: string[], failure: string) 
   if (!result.success) {
     const stderr = result.stderr.toString()
     const lines = [...stderr.split('\n'), ...output.split('\n')]
+    // a failed command or a tool's exit code only wraps the output that explains it
+    const wrapper = (line: string) =>
+      /^(?:error|Error): (?:Command failed:|.* exited (?:\d+|null)$)/.test(line)
     const diagnostic =
       lines.find(
-        (line) =>
-          !/^(?:error|Error): Command failed:/.test(line) &&
-          /^(?:error: |[^ ]+:\d+(?::\d+)?: error: )/.test(line),
+        (line) => !wrapper(line) && /^(?:error: |[^ ]+:\d+(?::\d+)?: error: )/.test(line),
       ) ??
       lines.find(
         (line) =>
-          !/^(?:error|Error): Command failed:/.test(line) &&
-          /^(?:[A-Z][A-Za-z0-9_]*Error|E[A-Z]{2,}): /.test(line),
+          !wrapper(line) && /^(?:[A-Z][A-Za-z0-9_]*Error|E[A-Z]{2,}): /.test(line),
       )
-    if (diagnostic) throw new Error(diagnostic.trim().replace(/^error: /, ''))
+    if (diagnostic) {
+      // the message's own indented lines follow it, up to the stack
+      const rest = lines.slice(lines.indexOf(diagnostic) + 1)
+      const end = rest.findIndex((line) => !/^\s+(?!at )\S/.test(line))
+      const message = [diagnostic, ...(end < 0 ? rest : rest.slice(0, end))].join('\n')
+      throw new Error(message.trim().replace(/^error: /, ''))
+    }
 
     const toolOutput = [stderr.trim(), output.trim()].filter(Boolean).join('\n')
     const summary = `${failure} (exit ${result.exitCode})`

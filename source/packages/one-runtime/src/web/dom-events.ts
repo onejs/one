@@ -44,7 +44,10 @@ export function addListener(
   if (init.signal?.aborted) return
   const capture = !!init.capture
   let list = listeners.get(target)
-  if (!list) listeners.set(target, (list = []))
+  if (!list) {
+    hasAnyListeners = true
+    listeners.set(target, (list = []))
+  }
   if (
     list.some((l) => l.type === type && l.callback === callback && l.capture === capture)
   )
@@ -91,7 +94,10 @@ function removeListener(target: object, listener: Listener) {
   listener.changed?.()
 }
 
+let hasAnyListeners = false
+
 export function hasListener(target: object, type?: string) {
+  if (!hasAnyListeners) return false
   const own = listeners.get(target)
   return type === undefined
     ? !!own?.length
@@ -100,11 +106,13 @@ export function hasListener(target: object, type?: string) {
 
 // whether a listener for the type can prevent its default
 export function hasBlockingListener(target: object, type: string) {
+  if (!hasAnyListeners) return false
   return !!listeners.get(target)?.some((l) => l.type === type && !l.passive)
 }
 
 // whether anything on the target listens for one of the types
 export function listensFor(target: object, types: ReadonlySet<string>) {
+  if (!hasAnyListeners) return false
   return !!listeners.get(target)?.some((l) => types.has(l.type))
 }
 
@@ -189,6 +197,43 @@ export class Event {
     return this.propagationStopped
   }
   persist() {}
+}
+
+export type ErrorEventInit = EventInit & {
+  message?: string
+  filename?: string
+  lineno?: number
+  colno?: number
+  error?: unknown
+}
+
+export class ErrorEvent extends Event {
+  readonly message: string
+  readonly filename: string
+  readonly lineno: number
+  readonly colno: number
+  readonly error: unknown
+  constructor(type: string, init?: ErrorEventInit) {
+    super(type, init)
+    this.message = init?.message ?? ''
+    this.filename = init?.filename ?? ''
+    this.lineno = init?.lineno ?? 0
+    this.colno = init?.colno ?? 0
+    this.error = init?.error
+  }
+}
+
+export class PromiseRejectionEvent extends Event {
+  readonly promise: Promise<unknown>
+  readonly reason: unknown
+  constructor(
+    type: string,
+    init: EventInit & { promise: Promise<unknown>; reason?: unknown },
+  ) {
+    super(type, init)
+    this.promise = init.promise
+    this.reason = init.reason
+  }
 }
 
 export class CustomEvent<Detail = unknown> extends Event {
@@ -551,9 +596,35 @@ export class ToggleEvent extends Event {
   }
 }
 
+export class AnimationEvent extends Event {
+  readonly animationName: string
+  readonly elapsedTime: number
+  readonly pseudoElement: string
+  constructor(type: string, init?: AnimationEventInit) {
+    super(type, init)
+    this.animationName = init?.animationName ?? ''
+    this.elapsedTime = init?.elapsedTime ?? 0
+    this.pseudoElement = init?.pseudoElement ?? ''
+  }
+}
+
+export class TransitionEvent extends Event {
+  readonly propertyName: string
+  readonly elapsedTime: number
+  readonly pseudoElement: string
+  constructor(type: string, init?: TransitionEventInit) {
+    super(type, init)
+    this.propertyName = init?.propertyName ?? ''
+    this.elapsedTime = init?.elapsedTime ?? 0
+    this.pseudoElement = init?.pseudoElement ?? ''
+  }
+}
+
 export const EVENT_CLASSES = {
   Event,
   CustomEvent,
+  ErrorEvent,
+  PromiseRejectionEvent,
   UIEvent,
   MouseEvent,
   PointerEvent,
@@ -567,12 +638,48 @@ export const EVENT_CLASSES = {
   KeyboardEvent,
   SubmitEvent,
   ToggleEvent,
+  AnimationEvent,
+  TransitionEvent,
 }
 
 // the window installs these as its globals, so an app's `new Event()` is the
 // class this client dispatches
 export function installEventGlobals(scope: object) {
-  Object.assign(scope, EVENT_CLASSES)
+  Object.assign(scope, EVENT_CLASSES, {
+    reportError(error: unknown) {
+      if (!dispatchUncaught(error)) console.error(error)
+    },
+    // the native hosts report uncaught errors and rejections through these before they log
+    __oneReportError: dispatchUncaught,
+    __oneReportRejection: dispatchUnhandledRejection,
+  })
+}
+
+let reporting = false
+// what JavaScript leaves uncaught reaches the window as in a browser, where a listener that
+// cancels the event keeps it out of the log; true when one did. an error an error listener
+// throws is only logged, as a browser does not report it again
+export function dispatchUncaught(error: unknown) {
+  if (reporting) return false
+  reporting = true
+  try {
+    const message = error instanceof Error ? error.message : String(error)
+    const event = new ErrorEvent('error', { error, message, cancelable: true })
+    event.isTrusted = true
+    return !dispatchOuter(event, globalThis)
+  } finally {
+    reporting = false
+  }
+}
+
+export function dispatchUnhandledRejection(promise: Promise<unknown>, reason: unknown) {
+  const event = new PromiseRejectionEvent('unhandledrejection', {
+    promise,
+    reason,
+    cancelable: true,
+  })
+  event.isTrusted = true
+  return !dispatchOuter(event, globalThis)
 }
 
 // React's prop for a native event type: the capture variant adds Capture.
@@ -594,7 +701,9 @@ for (const [types, target] of [
       'touchcancel:TouchCancel wheel:Wheel input:Input change:Change ' +
       'compositionstart:CompositionStart compositionupdate:CompositionUpdate compositionend:CompositionEnd ' +
       'beforeinput:BeforeInput paste:Paste select:Select submit:Submit reset:Reset invalid:Invalid ' +
-      'keydown:KeyDown keyup:KeyUp keypress:KeyPress focusin:Focus focusout:Blur',
+      'keydown:KeyDown keyup:KeyUp keypress:KeyPress focusin:Focus focusout:Blur ' +
+      'animationstart:AnimationStart animationiteration:AnimationIteration animationend:AnimationEnd ' +
+      'transitionrun:TransitionRun transitionstart:TransitionStart transitionend:TransitionEnd transitioncancel:TransitionCancel',
     false,
   ],
   [

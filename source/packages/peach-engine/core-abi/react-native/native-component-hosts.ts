@@ -32,7 +32,6 @@ import { NativePortal, NativePortalHost } from '@one/runtime/react-native/native
 import { NativeText } from '@one/runtime/react-native/native-text'
 import { NativeView } from '@one/runtime/react-native/native-view'
 import { NativeActivityIndicator } from '../ios/native-activity-indicator'
-import { NativeDOMHost } from '../ios/native-dom-host'
 import { NativeMask, NativeBlur, NativeEdgeFade } from '../ios/native-effects'
 import { NativeInputAccessory } from '../ios/native-input-accessory'
 import { nativeKeyboardViews } from '../ios/native-keyboard-views'
@@ -154,7 +153,6 @@ export function supportedNativeComponent(name: string) {
     }: typeof import('../android/web-view') = require('../android/web-view')
     return AndroidWebView
   }
-  if (name === 'OneDOMHost' && process.env.VXRN_PLATFORM === 'ios') return NativeDOMHost
   if (name === 'RNSScrollViewMarker') return NativeScrollScope
   if (name === 'PullToRefreshView') return NativeRefreshControl
   if (name === 'RCTImageView') return NativeImage
@@ -234,7 +232,7 @@ export function supportedNativeComponent(name: string) {
     }: typeof import('../android/video-player') = require('../android/video-player')
     return AndroidVideoPlayer
   }
-  if (name === 'OneNativePager') return NativePager
+  if (name === 'OneNativePager' || name === 'RNCViewPager') return NativePager
   if (name === 'OneNativePictureInPicture') return NativePictureInPicture
   if (name === 'OneToolbarHost') return NativeToolbarHost
   if (name === 'OneToolbarItem') return NativeToolbarItem

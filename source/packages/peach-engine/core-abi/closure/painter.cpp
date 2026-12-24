@@ -6,6 +6,7 @@
 #include "../../native/paint/paint_facts.h"
 #include "../../native/paint/border_image.h"
 #include "../../native/paint/css_clip.h"
+#include "../../native/paint/css_font_data.h"
 #include "../../native/paint/css_view_transition.h"
 #include "../../native/paint/css_backdrop.h"
 #if defined(__APPLE__)
@@ -76,6 +77,7 @@
 #include "../../native/text/paragraph_shaper.h"
 #include "include/ports/SkFontMgr_android_ndk.h"
 #include "include/ports/SkFontScanner_FreeType.h"
+#include <future>
 #endif
 #if defined(SK_BUILD_FOR_IOS) || defined(SK_BUILD_FOR_MAC)
 #include "include/ports/SkFontMgr_mac_ct.h"
@@ -237,7 +239,7 @@ struct InlineSource final : peach_inline::Source {
   struct InlineFamilies {
     uint64_t generation = 0;
     uint32_t atom = 0;
-    uint32_t personality = 0;
+    peach_personality personality = PEACH_PERSONALITY_NONE;
     peach_inline::FontFamilies names;
   };
   std::array<InlineFamilies, 16> resolvedInlineFamilies;
@@ -719,8 +721,20 @@ namespace peach_core_impl {
 #if defined(__ANDROID__)
 static peach_text::ShapeAndPlaceParagraph shapeAndPlaceSkia;
 
+namespace {
+const std::shared_future<sk_sp<SkFontMgr>>& androidFontsScan() {
+  static const auto scan = std::async(std::launch::async, [] {
+    return SkFontMgr_New_AndroidNDK(true, SkFontScanner_Make_FreeType());
+  }).share();
+  return scan;
+}
+}  // namespace
+
+void prepareAndroidFonts() { androidFontsScan(); }
+sk_sp<SkFontMgr> androidFonts() { return androidFontsScan().get(); }
+
 void painterUseAndroidFonts(peach_core* core) {
-  core->painter->platformFonts = SkFontMgr_New_AndroidNDK(true, SkFontScanner_Make_FreeType());
+  core->painter->platformFonts = androidFonts();
   core->painter->shapeAndPlace = shapeAndPlaceSkia;
   updateFonts(core);
 }
@@ -954,9 +968,22 @@ extern "C" void peach_scene_child_order_changed(int slot);
 
 void painterStackingParent(int slot, int previous, int parent) {
   auto& members = peach_paint::cssStackingMembers;
-  if (previous >= 0) std::erase(members[previous], slot);
+  static std::vector<uint32_t> memberPos;
+  if (previous >= 0 && size_t(slot) < memberPos.size()) {
+    if (const uint32_t entry = memberPos[slot]; entry != 0) {
+      auto& list = members[previous];
+      const size_t idx = entry - 1;
+      const int last = list.back();
+      list[idx] = last;
+      memberPos[last] = entry;
+      list.pop_back();
+      memberPos[slot] = 0;
+    }
+  }
   if (parent >= 0) {
     if (size_t(parent) >= members.size()) members.resize(size_t(parent) + 1);
+    if (size_t(slot) >= memberPos.size()) memberPos.resize(size_t(slot) + 1);
+    memberPos[slot] = static_cast<uint32_t>(members[parent].size() + 1);
     members[parent].push_back(slot);
   }
   if (previous >= 0) peach_scene_child_order_changed(previous);
@@ -2594,11 +2621,16 @@ peach_status painterDecoded(peach_core* core, const Resource& resource, const ui
   installPaintImage(core, resource.id, std::move(image));
   return PEACH_OK;
 }
-peach_status painterEncoded(peach_core* core, Resource& resource, const uint8_t* bytes, size_t length) {
+std::shared_ptr<peach_paint::SvgImage> decodeSvg(const uint8_t* bytes, size_t length, std::string_view url) {
   size_t first = length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf ? 3 : 0;
   while (first < length && (bytes[first] == ' ' || bytes[first] == '\t' ||
       bytes[first] == '\r' || bytes[first] == '\n')) ++first;
-  if (first == length || bytes[first] != '<') {
+  if (first == length || bytes[first] != '<') return {};
+  return ImageSvg::decode(bytes, length, url);
+}
+peach_status painterEncoded(peach_core* core, Resource& resource, const uint8_t* bytes, size_t length) {
+  if (!resource.svg) resource.svg = decodeSvg(bytes, length, resource.url);
+  if (!resource.svg) {
 #if defined(__ANDROID__)
     auto image = SkImages::DeferredFromEncodedData(SkData::MakeWithCopy(bytes, length));
     if (image) {
@@ -2610,15 +2642,9 @@ peach_status painterEncoded(peach_core* core, Resource& resource, const uint8_t*
 #endif
     return PEACH_E_INVALID;
   }
-  auto image = ImageSvg::decode(bytes, length, resource.url);
-  if (!image) return PEACH_E_INVALID;
-  const auto& size = image->intrinsic;
-  const double width = size.width.value_or(size.ratio > 0 && size.height
-      ? *size.height * size.ratio : size.ratio > 0 ? std::min(300.0, 150 * size.ratio) : 300);
-  const double height = size.height.value_or(size.ratio > 0 ? width / size.ratio : 150);
-  resource.width = std::clamp(std::ceil(width), 1.0, 4096.0);
-  resource.height = std::clamp(std::ceil(height), 1.0, 4096.0);
-  resource.svg = std::move(image);
+  const auto size = resource.svg->size();
+  resource.width = size.width();
+  resource.height = size.height();
   return PEACH_OK;
 }
 sk_sp<SkImage> painterSvgRaster(peach_core* core, peach_resource id, SkSize viewport, double scale) {
@@ -2701,7 +2727,7 @@ bool painterCssFonts(peach_core* core, std::span<const CssFontSource> sources) {
     const auto& id = surface.cssFontOrder[i - 1];
     const auto known = surface.cssFaces.find(id);
     auto face = known != surface.cssFaces.end() ? known->second.typeface :
-        manager->makeFromData(SkData::MakeWithCopy(source.bytes.data(), source.bytes.size()));
+        manager->makeFromData(peach_paint::cssFontData(source));
     faces.emplace(id, SurfacePaint::CssFace{SkString(source.family.data(), source.family.size()), std::move(face)});
   }
   surface.cssFaces = std::move(faces);
@@ -2971,11 +2997,13 @@ peach_status painterFrame(peach_core* core, double time) {
     auto& built = core->painter->vectors[slot];
     const double width = geometry[peach_scene::kWidth], height = geometry[peach_scene::kHeight];
     const bool viewportClip = core->table->integers(slot)[peach_scene::kOverflowClipAxis] == peach_scene::ClipBoth;
-    if (built.revision != content.vectorRevision || built.width != width || built.height != height ||
+    const auto vecRev = content.vectorRevision();
+    if (built.revision != vecRev || built.width != width || built.height != height ||
         built.viewportClip != viewportClip) {
-      const auto picture = peachVectorPicture(content.vector.data(), content.vector.size(), width, height, viewportClip);
+      const auto& vec = content.vector();
+      const auto picture = peachVectorPicture(vec.data(), vec.size(), width, height, viewportClip);
       peach_scene_set_picture_contents(slot, peach::pointerLane(picture.get()));
-      built = {content.vectorRevision, width, height, viewportClip};
+      built = {vecRev, width, height, viewportClip};
     }
     core->table->integers(slot)[peach_scene::kPaintKind] = peach_scene::kKindPicture;
   }
@@ -3466,6 +3494,11 @@ peach_status peach_core_gpu::attach(peach_core* core, peach_surface surface, WGP
   surfacePaint(core).frameRevision = -1;
   return PEACH_OK;
 }
+void peach_core_gpu::trim(peach_core* core, peach_surface surface, bool full) {
+  const SurfaceScope scope(core, surface);
+  if (!scope) return;
+  if (auto& gpu = surfacePaint(core).gpu) peach_core_gpu::trim(*gpu, full);
+}
 extern "C" peach_status peach_gpu_attach(peach_core* core, peach_surface surface, WGPUDevice device,
     WGPUTextureFormat format) {
   return peach_core_gpu::attach(core, surface, device, format, nullptr, false, false);
@@ -3640,7 +3673,7 @@ bool transparentMountWrapper(peach_core* core, int slot) {
 }
 bool mountHasTransform(peach_core* core, int slot) {
   if (core->table->integers(slot)[peach_scene::kFlags] & peach_scene::kTransform) return true;
-  for (const auto& motion : core->cold[slot].motions)
+  for (const auto& motion : core->cold[slot].motions())
     if (motion.property <= PEACH_MOTION_ROTATE_Z) return true;
   return false;
 }

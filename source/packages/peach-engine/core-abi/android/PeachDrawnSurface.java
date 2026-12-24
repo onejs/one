@@ -9,9 +9,8 @@ import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeProvider;
 import java.util.function.LongFunction;
 
-final class PeachDrawnSurface extends TextureView implements TextureView.SurfaceTextureListener {
+final class PeachDrawnSurface extends PeachTextureView implements TextureView.SurfaceTextureListener {
   private final PeachActivity activity;
-  private final View surfaceRoot;
   private final long core;
   private final int surface;
   private final long node;
@@ -21,37 +20,16 @@ final class PeachDrawnSurface extends TextureView implements TextureView.Surface
   private SurfaceTexture targetTexture;
   private Surface target;
 
-  PeachDrawnSurface(PeachActivity activity, View surfaceRoot, long core, int surface, long node,
+  PeachDrawnSurface(PeachActivity activity, long core, int surface, long node,
                     LongFunction<View> realPeer) {
     super(activity);
     this.activity = activity;
-    this.surfaceRoot = surfaceRoot;
     this.core = core;
     this.surface = surface;
     this.node = node;
     this.realPeer = realPeer;
-    setOpaque(false);
     setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
     setSurfaceTextureListener(this);
-  }
-
-  @Override protected void onAttachedToWindow() {
-    super.onAttachedToWindow();
-    prepareSurfaceTexture();
-  }
-
-  @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-    super.onLayout(changed, left, top, right, bottom);
-    prepareSurfaceTexture();
-  }
-
-  private void prepareSurfaceTexture() {
-    final int width = getWidth(), height = getHeight();
-    if (isAvailable() || !isHardwareAccelerated() || width <= 0 || height <= 0) return;
-    SurfaceTexture texture = new SurfaceTexture(false);
-    texture.setDefaultBufferSize(width, height);
-    setSurfaceTexture(texture);
-    onSurfaceTextureSizeChanged(texture, width, height);
   }
 
   void position(int x, int y) {
@@ -69,7 +47,7 @@ final class PeachDrawnSurface extends TextureView implements TextureView.Surface
 
   private PeachDrawnAccessibility accessibility() {
     if (accessibility == null)
-      accessibility = new PeachDrawnAccessibility(this, surfaceRoot, core, surface, node, realPeer);
+      accessibility = new PeachDrawnAccessibility(this, core, surface, node, realPeer);
     return accessibility;
   }
 

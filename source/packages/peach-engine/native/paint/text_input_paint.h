@@ -4,17 +4,24 @@ class SkCanvas;
 namespace peach_text_input {
 enum class PaintStage { highlight, readonlyHighlight, handles, caret };
 enum PaintFlags : uint32_t { omitCaret = 1, inputHandlesOnly = 2, textHandlesOnly = 4 };
-constexpr int kSelectionRecordSize = 33;
+constexpr int kSelectionRecordSize = 35;
 void prepareSelection(int slot, const double* paragraph, double* out);
 bool prepareSelectionParagraph(uint64_t node);
 bool prepareSelectionGeometry(uint64_t node);
 bool isFocused(int slot);
 // the text of the focused input draws its caret live every frame
 bool holdsCaret(int slot);
+// what the slot draws for editing, its selection and caret; 0 when it draws neither
+uint64_t editingPaintKey(int slot);
 bool isField(int slot);
 int textFieldOwner(int paragraph);
 // a childless node of another kind that holds its own string paints it as a text leaf
 bool ownsString(int slot);
+struct ClearButton {
+  double font = 0, centerX = 0, centerY = 0, left = 0;
+  void (*paint)(SkCanvas*, double, double, double) = nullptr;
+};
+inline ClearButton (*clearButton)(int slot) = nullptr;
 // an android field's underline, between its background and its border
 void paintUnderline(SkCanvas* canvas, int slot, double x, double y, double w, double h,
                     double opacity);

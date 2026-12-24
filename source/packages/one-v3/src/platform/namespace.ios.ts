@@ -1,12 +1,3 @@
-import { AppState } from './appState.ios'
-import { Contacts } from './contacts/index.native'
-import { Keyboard } from './keyboard.ios'
-import { LanguageModel } from './language-model/host.apple'
-import { Linking, openSettings } from './linking.ios'
-import { Passkeys } from './passkeys/host'
-import { platform } from './platformName.ios'
-import { platformServices } from './platformServices'
-import { Zoom } from './zoom/reactNativeSource.native'
 export {
   useSizeClass,
   getSizeClass,
@@ -20,23 +11,26 @@ export {
 } from './adaptive/index.native'
 export type * from './adaptive/types'
 export { useFonts } from './fonts/index.native'
-export * from './platformServices'
+export {
+  useAudioPlayer,
+  useAudioPlayerStatus,
+  useAudioSampleListener,
+} from './audio/hooks'
+export {
+  useBatteryLevel,
+  useBatteryState,
+  useLowPowerMode,
+  usePowerState,
+} from './battery/index'
+export { AESEncryptionKey, AESSealedData } from './crypto/index'
+export { useKeepAwake } from './keep-awake/index'
+export { useCalendars, useLocales } from './localization/index'
+export { useNetworkState } from './network/index'
+export { usePreventScreenCapture } from './screen-capture/index'
+export { openShare } from './open/index'
 export { useNativeState } from './syncNativeState'
-
-export const One = /* @__PURE__ */ Object.freeze({
-  platform,
-  openSettings,
-  AppState,
-  ...platformServices,
-  LanguageModel,
-  Passkeys,
-  Contacts,
-  Keyboard,
-  Linking,
-  Zoom,
-})
-
-export { platform }
+export * as One from './oneNamespace.ios'
+export { platform } from './platformName.ios'
 
 export type {
   GestureEvent,

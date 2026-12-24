@@ -57,6 +57,7 @@
     "./globals/flatten-style": "./src/globals/flatten-style.ts",
     "./globals/fnv1a": "./src/globals/fnv1a.ts",
     "./globals/observe-drawing": "./src/globals/observe-drawing.ts",
+    "./globals/row-pool": "./src/globals/row-pool.ts",
     "./globals/swift-ui-fields": "./src/globals/swift-ui-fields.ts",
     "./ios/bar-appearance": "./src/ios/bar-appearance.ts",
     "./ios/bar-color": "./src/ios/bar-color.ts",

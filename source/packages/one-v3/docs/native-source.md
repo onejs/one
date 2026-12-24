@@ -129,6 +129,22 @@ fun Level(value: Double, onChange: (Double) -> Unit, modifier: Modifier = Modifi
 }
 ```
 
+In One's own Android host, `OneAppContext.applicationContext` is the app's `Context`, and `OneAppContext.currentActivity` is the host `FragmentActivity` while it lives, for SDKs that open their own screens, such as billing, sign-in and review flows. Its `lifecycle`, `activityResultRegistry` and `addOnNewIntentListener` cover resume, pause, activity results and new intents:
+
+```kotlin fileName=native/Wifi.kt
+import android.content.Intent
+import android.provider.Settings
+import dev.onejs.one.app.OneAppContext
+import dev.onejs.one.source.OneModule
+
+object Wifi : OneModule {
+    fun openSettings() {
+        val activity = OneAppContext.currentActivity ?: error("One's activity has closed")
+        activity.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+    }
+}
+```
+
 ## Boundary types
 
 | Swift | Kotlin | TypeScript |

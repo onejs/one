@@ -10,7 +10,6 @@ export const frameworks = ['PhotosUI', 'WebKit', 'PassKit'] as const
 // native hosts with handwritten Fabric specs live outside SDK view generation.
 export const handwrittenComponents = [
   'OneNativePager',
-  'OneDOMHost',
   'OneSwiftHost',
   'OneNativeArrangementView',
   'OneNativeArrangementSlot',

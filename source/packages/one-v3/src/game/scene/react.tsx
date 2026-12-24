@@ -25,6 +25,7 @@ import {
 } from './nativeScene'
 import {
   computeBackingSize,
+  dynamicScaler,
   resolveQuality,
   type FrameStats,
   type Quality,
@@ -79,6 +80,7 @@ export function View({
     dprMax,
     renderScale,
     pixelBudget,
+    dynamicScale,
     msaa,
     antialias,
     shadowAtlas,
@@ -88,12 +90,17 @@ export function View({
     effects,
     frameRate,
   } = resolveQuality(quality)
+  const { min: scaleMin, max: scaleMax, frameMs: scaleFrameMs } = dynamicScale ?? {}
   const resolvedQuality = useMemo(
     () => ({
       dprMin,
       dprMax,
       renderScale,
       pixelBudget,
+      dynamicScale:
+        scaleMin === undefined || scaleFrameMs === undefined
+          ? undefined
+          : { min: scaleMin, max: scaleMax, frameMs: scaleFrameMs },
       msaa,
       antialias,
       shadowAtlas,
@@ -108,6 +115,9 @@ export function View({
       dprMax,
       renderScale,
       pixelBudget,
+      scaleMin,
+      scaleMax,
+      scaleFrameMs,
       msaa,
       antialias,
       shadowAtlas,
@@ -125,6 +135,7 @@ export function View({
     present === 'on-demand' ||
     (frameRate !== 'display' && !!globalThis.__peachStartWorldRenderer)
   const latest = useRef({ onFrame, onReady, onError, present, drawOnDemand })
+  const drawnRef = useRef<((interval: number) => void) | undefined>(undefined)
   const backingRef = useRef({
     width: 0,
     height: 0,
@@ -148,6 +159,8 @@ export function View({
   useLayoutEffect(() => {
     const element = canvas.current
     if (!element) return
+    const scaler =
+      resolvedQuality.dynamicScale && dynamicScaler(resolvedQuality.dynamicScale)
     const resize = () => {
       const cssW = element.clientWidth || globalThis.innerWidth || 1
       const cssH = element.clientHeight || globalThis.innerHeight || 1
@@ -157,7 +170,13 @@ export function View({
         typeof renderDpr === 'number' && renderDpr > 0
           ? Math.min(hostDpr, renderDpr)
           : hostDpr
-      const sized = computeBackingSize(cssW, cssH, displayDpr, qualityRef.current)
+      const sized = computeBackingSize(
+        cssW,
+        cssH,
+        displayDpr,
+        qualityRef.current,
+        scaler?.scale,
+      )
       if (element.width !== sized.width) element.width = sized.width
       if (element.height !== sized.height) element.height = sized.height
       const resized =
@@ -182,6 +201,11 @@ export function View({
       world.requestRender()
     }
     resize()
+    drawnRef.current =
+      scaler &&
+      ((interval) => {
+        if (scaler.frame(interval)) resize()
+      })
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(resize)
     observer.observe(element)
@@ -287,8 +311,11 @@ export function View({
         let lastTickAt = performance.now()
         const reportFrames = (sim: number) => {
           const report = latest.current.onFrame
-          if (report || readiness === 'settled') {
+          const drawn = drawnRef.current
+          if (report || drawn || readiness === 'settled') {
             const rows = player(2)
+            if (drawn && readiness === 'fired')
+              for (let i = 0; i < rows.length; i += 9) drawn(rows[i])
             if (rows.length >= 9 && readiness === 'settled') {
               readiness = 'fired'
               setPresented(true)
@@ -321,7 +348,11 @@ export function View({
           }
         }
         const armWake = () =>
-          player(11, receive, Boolean(latest.current.onFrame) || readiness !== 'fired')
+          player(
+            11,
+            receive,
+            Boolean(latest.current.onFrame || drawnRef.current) || readiness !== 'fired',
+          )
         const receive = () => {
           if (!live || frame !== undefined) return
           reportFrames(0)

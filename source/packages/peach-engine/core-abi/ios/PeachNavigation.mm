@@ -18,6 +18,7 @@
 #endif
 #include "One-Swift.h"
 #include "PeachSwiftUILink.h"
+#include "../../native/core/input/touch_action.h"
 
 using peach_container::StackHeader;
 using peach_container::StackHeaderItem;
@@ -325,10 +326,18 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
     }
   }];
 }
+- (void)didReceiveMemoryWarning {
+  [super didReceiveMemoryWarning];
+  PeachDiscardDetachedRasters(self.viewIfLoaded);
+}
 - (void)viewDidDisappear:(BOOL)animated {
   [super viewDidDisappear:animated];
-  // a covered or removed route drops its rasters; the top route of a stack whose tab hides keeps them
-  if (self.navigationController.topViewController != self) PeachDiscardDetachedRasters(self.viewIfLoaded);
+  // the route one step back keeps its text rasters, as uikit keeps a label's contents, so going back
+  // never redraws them inside the transition. a removed route and the ones further back drop theirs.
+  NSArray<UIViewController*>* stack = self.navigationController.viewControllers;
+  const NSUInteger index = stack ? [stack indexOfObjectIdenticalTo:self] : NSNotFound;
+  if (index == NSNotFound || index + 2 < stack.count) PeachDiscardDetachedRasters(self.viewIfLoaded);
+  else if (index && index + 1 < stack.count) PeachDiscardDetachedRasters(stack[index - 1].viewIfLoaded);
   PeachDiagnosticRoute(PeachDiagnosticKind::TransitionOutEnd, _routeName);
   if (self.changed) self.changed(@"transitionEnd", YES);
   // custom delegates can dismiss through uikit without an adaptive presentation callback.
@@ -583,6 +592,27 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
 
 @interface PeachNavigation () <UINavigationControllerDelegate, UIGestureRecognizerDelegate>
 @end
+static UISemanticContentAttribute documentDirection = UISemanticContentAttributeUnspecified;
+NSNotificationName const PeachDocumentDirectionChanged = @"PeachDocumentDirectionChanged";
+
+UISemanticContentAttribute PeachDocumentDirection(void) { return documentDirection; }
+
+void PeachSetDocumentDirection(UIWindowScene* scene, NSString* dir) {
+  const BOOL rtl = [dir isEqualToString:@"rtl"];
+  const UISemanticContentAttribute next = rtl ? UISemanticContentAttributeForceRightToLeft
+    : [dir isEqualToString:@"ltr"] ? UISemanticContentAttributeForceLeftToRight
+    : UISemanticContentAttributeUnspecified;
+  // reading an unset override raises, so check before clearing it
+  if (next != UISemanticContentAttributeUnspecified)
+    scene.traitOverrides.layoutDirection = rtl ? UITraitEnvironmentLayoutDirectionRightToLeft
+      : UITraitEnvironmentLayoutDirectionLeftToRight;
+  else if ([scene.traitOverrides containsTrait:UITraitLayoutDirection.class])
+    [scene.traitOverrides removeTrait:UITraitLayoutDirection.class];
+  if (next == documentDirection) return;
+  documentDirection = next;
+  [NSNotificationCenter.defaultCenter postNotificationName:PeachDocumentDirectionChanged object:nil];
+}
+
 @implementation PeachNavigation {
   UINavigationController* _controller;
   __weak id<PeachViewLookup> _views;
@@ -597,6 +627,7 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
   void (^_changed)(NSString*, NSString*, BOOL);
   PeachContainerEmit _emit;
   std::vector<StackRoute> _specRoutes;
+  UIUserInterfaceStyle _barStyle;
   BOOL _dirty;
   NSMutableArray<PeachRouteController*>* _presented;
   NSArray<PeachRouteController*>* _modals;
@@ -620,6 +651,9 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
   if (self) {
     _controller = [[UINavigationController alloc] initWithNavigationBarClass:PeachNavigationBar.class toolbarClass:nil];
     _controller.delegate = self;
+    if (PeachDocumentDirection() != UISemanticContentAttributeUnspecified) [self followDocumentDirection];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(followDocumentDirection)
+                                               name:PeachDocumentDirectionChanged object:nil];
     _routes = [NSMutableDictionary dictionary];
     _retiring = [NSMutableDictionary dictionary];
     _transitionViews = [NSMutableSet set];
@@ -629,6 +663,10 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
   }
   return self;
 }
+- (void)followDocumentDirection {
+  _controller.view.semanticContentAttribute = PeachDocumentDirection();
+  _controller.navigationBar.semanticContentAttribute = PeachDocumentDirection();
+}
 - (void)configureRecord:(NSData*)record emit:(PeachContainerEmit)emit {
   auto spec = peach_container::readStack({static_cast<const uint8_t*>(record.bytes), record.length});
   if (!spec) [NSException raise:NSInvalidArgumentException format:@"invalid stack record"];
@@ -637,6 +675,8 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
     return;
   }
   _specRoutes = std::move(spec->routes);
+  _barStyle = spec->userInterfaceStyle == "dark" ? UIUserInterfaceStyleDark
+      : spec->userInterfaceStyle == "light" ? UIUserInterfaceStyleLight : UIUserInterfaceStyleUnspecified;
   _emit = emit;
   _changed = ^(NSString* key, NSString* event, BOOL closing) { emit(event, @{@"key": key, @"closing": @(closing)}); };
   _dirty = YES;
@@ -837,9 +877,7 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
   if (!_controller.parentViewController) {
     UIViewController* parent = PeachContainingController(container);
     NSAssert(parent, @"navigation requires a containing view controller");
-    [parent addChildViewController:_controller];
-    [container addSubview:_controller.view];
-    [_controller didMoveToParentViewController:parent];
+    PeachAttachController(parent, _controller, container, false);
     _controller.interactivePopGestureRecognizer.delegate = self;
     if (@available(iOS 26.0, *)) {
       UIGestureRecognizer* contentPop = _controller.interactiveContentPopGestureRecognizer;
@@ -1262,6 +1300,7 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
     } else [_controller setViewControllers:controllers animated:animated];
   }
   if (!animated || !_controller.transitionCoordinator) [self showHeader:controllers.lastObject animated:NO];
+  else [self syncGestureRecognizersForRoute:controllers.lastObject navigation:_controller];
   if (initialAttach && _controller.viewIfLoaded.window) {
     // attach the initial root view into the window now so safe-area observers settle before commit.
     PeachDisableActionsScope noActions;
@@ -1399,7 +1438,7 @@ static const char kPeachAppliedHeaderAppearanceKey = 0;
 static const char kPeachAppliedBarTintKey = 0;
 
 static void applyHeaderAppearance(PeachRouteController* route, UINavigationItem* item,
-                                  UINavigationController* navigation) {
+                                  UINavigationController* navigation, UIUserInterfaceStyle barStyle) {
   UINavigationBar* bar = navigation.navigationBar;
   // UINavigationBar.tintColor never returns nil; track authored tint to skip redundant tree walks.
   UIColor* nextTint = PeachRecordColor(route->colors.tint);
@@ -1411,6 +1450,7 @@ static void applyHeaderAppearance(PeachRouteController* route, UINavigationItem*
   }
   const StackHeader header = PeachResolveStackHeader(route->cssCore, route->routeNode, route->header);
   const BOOL nativeDefaults = header.nativeDefaults;
+  if (bar.overrideUserInterfaceStyle != barStyle) bar.overrideUserInterfaceStyle = barStyle;
   if ([bar isKindOfClass:PeachNavigationBar.class]) {
     const BOOL hasBackground = route->colors.backgroundExplicit;
     const BOOL transparent = header.transparent.value_or(false) ||
@@ -1520,7 +1560,7 @@ static void applyHeaderAppearance(PeachRouteController* route, UINavigationItem*
     UINavigationController* nav = route.modalNavigation ?: route.navigationController ?: _controller;
     if (nav && !route.headerHidden) {
       UINavigationItem* item = (route.contentController ?: route).navigationItem;
-      applyHeaderAppearance(route, item, nav);
+      applyHeaderAppearance(route, item, nav, _barStyle);
     }
   }
 }
@@ -1567,7 +1607,7 @@ static void applyHeaderAppearance(PeachRouteController* route, UINavigationItem*
       route.headerScrollView = scroll;
     }
   }
-  if (!route.headerHidden) applyHeaderAppearance(route, item, navigation);
+  if (!route.headerHidden) applyHeaderAppearance(route, item, navigation, _barStyle);
   if (navigation.navigationBarHidden != route.headerHidden)
     [navigation setNavigationBarHidden:route.headerHidden animated:animated];
   const BOOL toolbarVisible = PeachToolbarVisible(screen);
@@ -1576,11 +1616,16 @@ static void applyHeaderAppearance(PeachRouteController* route, UINavigationItem*
   [self syncGestureRecognizersForRoute:route navigation:navigation];
 }
 - (void)syncGestureRecognizersForRoute:(PeachRouteController*)route navigation:(UINavigationController*)navigation {
-  PeachRouteController* popRoute = navigation == _controller ? [self interactivePopRoute] : nil;
+  [self syncGestureRecognizersForRoute:route navigation:navigation
+                              popRoute:navigation == _controller ? [self interactivePopRoute] : nil];
+}
+- (void)syncGestureRecognizersForRoute:(PeachRouteController*)route navigation:(UINavigationController*)navigation
+                              popRoute:(PeachRouteController*)popRoute {
   PeachRouteController* active = popRoute ?: route;
   BOOL fullScreen = NO;
   const BOOL custom = [self usesCustomGestureForRoute:active fullScreen:&fullScreen];
-  const BOOL edgePopEnabled = active.gestureEnabled && !custom;
+  // uikit relates every enabled recognizer above a touch, so a stack with nothing to pop keeps its two disabled.
+  const BOOL edgePopEnabled = active.gestureEnabled && !custom && (popRoute || navigation != _controller);
   if (navigation.interactivePopGestureRecognizer.enabled != edgePopEnabled)
     navigation.interactivePopGestureRecognizer.enabled = edgePopEnabled;
   if (@available(iOS 26.0, *)) {
@@ -1679,7 +1724,9 @@ static void applyHeaderAppearance(PeachRouteController* route, UINavigationItem*
     [self scheduleRetireRoutes:40];
   }
   PeachRouteController* route = static_cast<PeachRouteController*>(controller);
-  [self syncGestureRecognizersForRoute:route navigation:navigation];
+  // uikit still reports the finished transition here, so the settled stack says whether anything can pop.
+  [self syncGestureRecognizersForRoute:route navigation:navigation
+                              popRoute:navigation == _controller && navigation.viewControllers.count > 1 ? route : nil];
   [self reportNativePopTo:route retaining:nil];
   _reportedNativePop = NO;
 }
@@ -1821,7 +1868,12 @@ static void applyHeaderAppearance(PeachRouteController* route, UINavigationItem*
   if ([route.contentView isKindOfClass:PeachInputView.class]) {
     auto* content = static_cast<PeachInputView*>(route.contentView);
     // css projection can place the touched descendant outside its gesture peer's uikit view.
-    if ((systemContentGesture || customPan) && PeachGestureOwnsDrag(content, recognizer)) return NO;
+    if (systemContentGesture || customPan) {
+      using namespace peach::input;
+      const uint8_t direction = customPan && route.verticalGesture ? touch_action::kPanUp
+          : rtl ? touch_action::kPanRight : touch_action::kPanLeft;
+      if (PeachContentOwnsPan(content, recognizer, direction)) return NO;
+    }
     // uikit can ask whether content pop may begin before a competing pan wins.
     if (!systemContentGesture) PeachCancelTouchesInView(content);
   }
@@ -1861,9 +1913,7 @@ static void applyHeaderAppearance(PeachRouteController* route, UINavigationItem*
     [contentPop removeTarget:self action:@selector(contentPopChanged:)];
   }
   if (_presented.count) [_controller dismissViewControllerAnimated:NO completion:nil];
-  [_controller willMoveToParentViewController:nil];
-  [_controller.view removeFromSuperview];
-  [_controller removeFromParentViewController];
+  PeachDetachController(_controller);
   _changed = nil;
   _emit = nil;
 }

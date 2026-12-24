@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Rect;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.view.ContextThemeWrapper;
@@ -23,6 +24,7 @@ import com.google.android.material.tabs.TabLayout;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -401,31 +403,38 @@ final class PeachTabs extends FrameLayout {
     emit("tabSelected", "isRepeated", repeated, "hasTriggeredSpecialEffect", scrolled, "actionOrigin", origin);
   }
 
-  private boolean scrollToTop(View view) {
-    ScrollView scroll = markedScrollView(view);
-    if (scroll == null) {
-      while (view instanceof FrameLayout && ((FrameLayout) view).getChildCount() > 0)
-        view = ((FrameLayout) view).getChildAt(0);
-      if (view instanceof ScrollView) scroll = (ScrollView) view;
-    }
+  // false where there is nothing to scroll, or its top shows already
+  private static boolean scrollToTop(View screen) {
+    ScrollView scroll = shownScrollView(screen, true);
+    if (scroll == null) scroll = shownScrollView(screen, false);
     if (scroll == null || scroll.getScrollY() <= 0) return false;
     scroll.smoothScrollTo(scroll.getScrollX(), 0);
     return true;
   }
 
-  private ScrollView markedScrollView(View view) {
-    if (view.getVisibility() != VISIBLE || !(view instanceof ViewGroup)
-        || view instanceof PeachTabs)
-      return null;
-    ViewGroup parent = (ViewGroup) view;
-    for (int index = 0; index < parent.getChildCount(); index++) {
-      View child = parent.getChildAt(index);
-      if (view instanceof PeachMount.ScrollMarker && child instanceof ScrollView)
-        return (ScrollView) child;
-      ScrollView found = markedScrollView(child);
-      if (found != null) return found;
+  // the one that shows most of those its screen marked, or else of those with something to scroll, and the
+  // outermost of equals: a row that scrolls sideways is a ScrollView too, and a pager keeps the pages beside the
+  // shown one attached, where rounding can leave an edge of one on the screen
+  private static ScrollView shownScrollView(View screen, boolean marked) {
+    ArrayDeque<View> views = new ArrayDeque<>();
+    views.add(screen);
+    ScrollView most = null;
+    long area = 0;
+    Rect rect = new Rect();
+    while (!views.isEmpty()) {
+      View view = views.remove();
+      // tabs inside the screen scroll their own
+      if (view.getVisibility() != VISIBLE || view instanceof PeachTabs || !(view instanceof ViewGroup)) continue;
+      if (view instanceof ScrollView && view.getGlobalVisibleRect(rect) && (long) rect.width() * rect.height() > area
+          && (marked ? view.getParent() instanceof PeachMount.ScrollMarker
+              : view.canScrollVertically(-1) || view.canScrollVertically(1))) {
+        most = (ScrollView) view;
+        area = (long) rect.width() * rect.height();
+      }
+      ViewGroup parent = (ViewGroup) view;
+      for (int index = 0; index < parent.getChildCount(); index++) views.add(parent.getChildAt(index));
     }
-    return null;
+    return most;
   }
 
   private void updateBar() {

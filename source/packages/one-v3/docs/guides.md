@@ -10,7 +10,7 @@ description: "Step-by-step guides for One's runtime architecture, CSS, deploymen
   <Card href="/docs/guides-ota-updates" title="Over-the-air updates" category="Native" />
   <Card href="/docs/guides-ios-native" title="Build and run native iOS apps" category="Native" />
   <Card href="/docs/guides-ios-apis" title="Calling iOS SDK APIs (one/ios/*)" category="Native" />
-  <Card href="/docs/guides-android-native" title="Android builds" category="Native" />
+  <Card href="/docs/guides-android-native" title="Android setup, emulator, phone and release" category="Native" />
   <Card href="/docs/guides-android-apis" title="Calling Android SDK APIs (one/android/*)" category="Native" />
   <Card href="/docs/guides-linux-apis" title="Calling GNOME APIs on Linux (one/linux/*)" category="Native" />
   <Card href="/docs/guides-desktop-native" title="Native macOS and Linux desktop apps" category="Desktop" />

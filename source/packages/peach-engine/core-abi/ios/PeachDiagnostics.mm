@@ -883,7 +883,7 @@ uint8_t stallPhaseForKind(PeachDiagnosticKind kind) {
     _previousDisplayInterval = interval;
   }
   const double now = CACurrentMediaTime();
-  if (now >= _frameObserverUntil && PeachDiagnosticsInteraction(now).idle) [self pauseFrameObserver];
+  if (now >= _frameObserverUntil) [self pauseFrameObserver];
 }
 
 - (NSData*)previousTimeline {
@@ -896,16 +896,17 @@ uint8_t stallPhaseForKind(PeachDiagnosticKind kind) {
 - (void)didReceiveMetricPayloads:(NSArray<MXMetricPayload*>*)payloads {
   dispatch_async(_queue, ^{
     for (MXMetricPayload* payload in payloads) {
-      NSMeasurement<NSUnit*>* ratio = payload.animationMetrics.scrollHitchTimeRatio;
-      if (!ratio || !std::isfinite(ratio.doubleValue)) continue;
+      // cpu, gpu, display, network and foreground time for the day, as apple measured them
+      NSDictionary* metrics = [NSJSONSerialization JSONObjectWithData:payload.JSONRepresentation options:0 error:nullptr];
+      if (!metrics) continue;
       const uint64_t from = uint64_t(payload.timeStampBegin.timeIntervalSince1970 * 1000);
       const uint64_t until = uint64_t(payload.timeStampEnd.timeIntervalSince1970 * 1000);
-      [self writeReport:@"metric-kit-scroll-hitch" at:0 hangMs:0 stacks:@[] source:nullptr overrides:@{
+      [self writeReport:@"metric-kit-day" at:0 hangMs:0 stacks:@[] source:nullptr overrides:@{
         @"build": @"unknown", @"timeMs": @(until),
         @"metricKitWindowStartMs": @(from), @"metricKitWindowEndMs": @(until),
         @"metricKitLatestApplicationVersion": payload.latestApplicationVersion,
         @"metricKitIncludesMultipleApplicationVersions": @(payload.includesMultipleApplicationVersions),
-        @"scrollHitchTimeRatio": @(ratio.doubleValue), @"scrollHitchTimeRatioUnit": ratio.unit.symbol,
+        @"metrics": metrics,
       }];
     }
   });
@@ -1280,8 +1281,7 @@ std::atomic_bool PeachStallPhaseAttributed{false};
 - (void)recordTimestamp:(double)ts interval:(double)interval {
   if (!_observing || ts <= _prevTs) return;
   if (!_continuous) {
-    const double now = CACurrentMediaTime();
-    if (now >= _observeUntil && PeachDiagnosticsInteraction(now).idle) {
+    if (CACurrentMediaTime() >= _observeUntil) {
       [self stopObserving];
       return;
     }
@@ -1753,8 +1753,17 @@ bool PeachMeasurePresentationMarker(UIWindow* window, double milliseconds, void 
 }
 @end
 
+// the frame watchers hold the display at 120 hz, so they follow movement: a finger resting
+// on a still screen, or a gesture whose end never arrives, lets them stop.
+void PeachDiagnosticMotion() {
+  [profilerDisplayLink observeInteraction];
+  if (PeachDiagnosticsEnabled) [recorder observeFramesFor:interactionFrameWindow];
+}
+
 void PeachDiagnosticScrollStep(UIView* view, double points) {
-  if (!PeachDiagnosticsEnabled || points == 0) return;
+  if (points == 0) return;
+  if (scrollDragging || scrollDecelerating) PeachDiagnosticMotion();
+  if (!PeachDiagnosticsEnabled) return;
   const double tenths = std::clamp(std::round(points * 10), -double(signedValueBias - 1), double(signedValueBias - 1));
   append(Kind::ScrollStep, uint32_t(int32_t(tenths) + int32_t(signedValueBias)), clockMs());
   UIWindow* window = view.window;

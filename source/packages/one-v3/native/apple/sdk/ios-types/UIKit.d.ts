@@ -64280,10 +64280,6 @@ export declare const UIUserNotificationActionResponseTypedTextKey: string;
  * @deprecated iOS 10.0
  */
 export declare const UIUserNotificationTextInputActionButtonTitleKey: string;
-/** var NSLAYOUTANCHOR_H: Int32 { get } */
-export declare const NSLAYOUTANCHOR_H: number;
-/** var NSLAYOUTCONSTRAINT_H: Int32 { get } */
-export declare const NSLAYOUTCONSTRAINT_H: number;
 /** var UIKIT_HAS_UIFOUNDATION_SYMBOLS: Int32 { get } */
 export declare const UIKIT_HAS_UIFOUNDATION_SYMBOLS: number;
 export {};

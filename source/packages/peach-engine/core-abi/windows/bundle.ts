@@ -31,7 +31,7 @@ export async function bundleWindowsApp({
     platform: 'windows',
     dependencyRoot,
   })
-  return code
+  return { code, nativeApp: app.options.native ? app.options.native.app : undefined }
 }
 
 if (import.meta.main) {
@@ -50,7 +50,7 @@ if (import.meta.main) {
   const config = await nativeBundleOptions(values.config, resolve(values.project))
   const output = resolve(values.out)
   mkdirSync(output, { recursive: true })
-  const code = await bundleWindowsApp({
+  const { code } = await bundleWindowsApp({
     root: config.projectRoot,
     output,
     routes: values.routes,

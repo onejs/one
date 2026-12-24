@@ -1475,6 +1475,14 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
       _containers[key] || _splits[key] || _presentations[key] || _tables[key]);
 }
 - (NSView*)view:(peach_node)node { return findObj(_viewIndex, node); }
+- (BOOL)tableRow:(peach_node)node origin:(NSPoint*)origin {
+  NSView* row = [self view:node];
+  NSView* cell = row.superview;
+  if (![cell isKindOfClass:PeachMacTableCell.class] || ((PeachMacTableCell*)cell).node != node ||
+      !cell.window || cell.window != _root.window) return NO;
+  *origin = [cell convertPoint:row.frame.origin toView:_root];
+  return YES;
+}
 - (NSView*)videoView:(NSNumber*)key {
 #if PEACH_NATIVE_VIDEO
   return _videos[key].view;
@@ -1894,7 +1902,7 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
         glass.contentView = content;
       }
       glass.cornerRadius = spec->radius;
-      glass.effectIsInteractive = spec->interactive;
+      if (@available(macOS 27.0, *)) glass.effectIsInteractive = spec->interactive;
       break;
     }
     case kMacTabs: {
@@ -2159,7 +2167,7 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
   if (!std::equal(identity, identity + 16, model.fields + kMatrix)) return NO;
   const auto& cold = _core->cold[slot];
   const auto* values = _core->values;
-  if (cold.listRow || cold.hasTransform || !cold.motions.empty() ||
+  if (cold.listRow || cold.hasTransform || cold.hasMotions() ||
       (values && uint32_t(node) < values->bindings.size() && !values->bindings[uint32_t(node)].empty()) ||
       (size_t(slot) < peach_paint::paintNodeFacts.size() && peach_paint::paintNodeFacts[slot].cssBlendIsolation) ||
       peach_core_impl::layersHasPlatformFact(_core, node, peach_core_impl::LayerPlatformFact::attachment)) return NO;
@@ -3236,7 +3244,7 @@ static bool retainsOpaqueBackground(CALayer* root, CALayer* paint) {
     const int slot = int((layer - 2) / 2);
     if (slot < 0 || size_t(slot) >= _core->cold.size()) return false;
     const auto& cold = _core->cold[slot];
-    if (cold.hasTransform || !cold.motions.empty()) return false;
+    if (cold.hasTransform || cold.hasMotions()) return false;
     const auto kind = _core->table->slot(slot).kind;
     const int paintBits = _core->table->integers(slot)[peach_scene::kPaintBits];
     if (!cold.listRow && kind != PEACH_NODE_TEXT && kind != PEACH_NODE_SCROLL &&

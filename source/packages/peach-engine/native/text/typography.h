@@ -39,6 +39,7 @@ struct Typography {
          uikitLabelCenteredShrink = false, fieldLine = false, textKitCodeBackground = false;
     std::optional<double> lineAscent, lineLeading, minimumScaleFactor, hyphenationFactor;
     double baselineOffset = 0, inlineImageBaselineOffset = 0;
+    double paragraphSpacing = 0, paragraphSpacingBefore = 0;
     std::string androidTextSize, fontVariationSettings, hyphenationLocale;
 
     peach_paint::PaintValue paragraphStyle;
@@ -59,7 +60,7 @@ struct ParagraphLineHeight {
          hasAttachment = false,
          attachmentsStandOnBaseline = false, attachmentsMayGrow = false;
     double leading = 0, maxFontLineHeight = 0;
-    std::vector<float> textKitLineHeights;
+    std::vector<float> textKitLineHeights, paragraphGaps;
     double textKitBaselineOffset = 0;
     std::vector<std::pair<int32_t, double>> runAscents;
     int32_t firstTextSlot = -1;

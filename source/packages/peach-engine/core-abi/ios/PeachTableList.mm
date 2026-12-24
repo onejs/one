@@ -849,7 +849,7 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
 }
 
 - (void)syncControlledSelectionAnimated:(BOOL)animated {
-  if (!_table || !_selectedControlled) return;
+  if (!_table) return;
   NSIndexPath* current = _table.indexPathForSelectedRow;
   if (!_selectedKey.length) {
     if (current) [_table deselectRowAtIndexPath:current animated:animated];
@@ -1102,7 +1102,13 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
     if (_headerView && _headerView != nextHeaderView && _headerView.superview == _headerHost)
       [_headerView removeFromSuperview];
     if (nextHeaderView && nextHeaderView.superview != _headerHost) [_headerHost addSubview:nextHeaderView];
-    const CGRect childFrame = CGRectMake(0, _paddingTop, w, headerContentH);
+    // projected input reads points in host coordinates, so the padding sits above the header origin.
+    CGRect bounds = _headerHost.bounds;
+    if (bounds.origin.y != -_paddingTop) {
+      bounds.origin.y = -_paddingTop;
+      _headerHost.bounds = bounds;
+    }
+    const CGRect childFrame = CGRectMake(0, 0, w, headerContentH);
     const BOOL sizeChanged = std::abs(_headerHost.frame.size.height - headerTotalH) > 0.5 ||
                              std::abs(_headerHost.frame.size.width - w) > 0.5;
     if (sizeChanged || _table.tableHeaderView != _headerHost) {
@@ -1285,13 +1291,18 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   BOOL flushedRowHeights = NO;
   // a list off screen behind a push diffs its rows too, so the cells it keeps are
   // not all rebuilt as it returns at the start of the pop.
-  const BOOL diffKeys = _hasMountedTable && keysChanged && (_motion.flags || !_table.window);
+  // uikit counts rows lazily, so a table that never laid out its mounted keys counts
+  // the next ones and has nothing to diff from.
+  const BOOL diffKeys = _hasMountedTable && keysChanged && (_motion.flags || !_table.window) &&
+    [_table numberOfRowsInSection:0] == (NSInteger)_mountedKeys.count;
   NSMutableArray<NSIndexPath*>* inserted = diffKeys ? [NSMutableArray array] : nil;
   BOOL removedVisible = NO;
   if (!_hasMountedTable || keysChanged) {
     NSString* priorSelectedKey = nil;
     if (_selectedControlled) {
       priorSelectedKey = _selectedKey;
+    } else if (_selectionDirty) {
+      [self syncControlledSelectionAnimated:NO];
     } else if (_hasMountedTable && _table.indexPathForSelectedRow) {
       const NSInteger prevRow = _table.indexPathForSelectedRow.row;
       if (prevRow >= 0 && prevRow < (NSInteger)_mountedKeys.count) priorSelectedKey = _mountedKeys[prevRow];

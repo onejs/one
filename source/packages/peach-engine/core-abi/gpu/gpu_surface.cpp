@@ -3,6 +3,7 @@
 #include <webgpu/webgpu_cpp.h>
 
 #include <algorithm>
+#include <chrono>
 #include <list>
 #include <unordered_map>
 #include <vector>
@@ -79,6 +80,10 @@ class ImageProvider final : public skgpu::graphite::ImageProvider {
     bytes += size;
     return texture;
   }
+  void clear() {
+    images.clear();
+    bytes = 0;
+  }
 };
 
 const WebGpuProcs kProcs;
@@ -109,6 +114,7 @@ struct Surface {
 #endif
   std::unique_ptr<skgpu::graphite::Context> context;
   std::unique_ptr<skgpu::graphite::Recorder> recorder;
+  sk_sp<ImageProvider> imageProvider;
   std::unordered_map<uint32_t, Backing> backings;
   bool pendingPaint = false, lost = false;
   // the last compose drew a still tree; another draws the same pixels until
@@ -153,7 +159,8 @@ void SurfaceDelete::operator()(Surface* surface) const {
 static void makeDrawingContext(const wgpu::Device& device,
     std::unique_ptr<skgpu::graphite::Context>& context,
     std::unique_ptr<skgpu::graphite::Recorder>& recorder, size_t imageBytes,
-    bool tessellatePaths, skgpu::graphite::ContextOptions options = {}) {
+    bool tessellatePaths, skgpu::graphite::ContextOptions options = {},
+    sk_sp<ImageProvider>* imageProviderOut = nullptr) {
   skgpu::graphite::DawnBackendContext backend;
 #if !defined(__EMSCRIPTEN__)
   backend.fInstance = device.GetAdapter().GetInstance();
@@ -172,7 +179,9 @@ static void makeDrawingContext(const wgpu::Device& device,
   if (!context) return;
   skgpu::graphite::RecorderOptions recorderOptions;
   recorderOptions.fRequireOrderedRecordings = true;
-  recorderOptions.fImageProvider = sk_make_sp<ImageProvider>(imageBytes);
+  auto provider = sk_make_sp<ImageProvider>(imageBytes);
+  recorderOptions.fImageProvider = provider;
+  if (imageProviderOut) *imageProviderOut = std::move(provider);
   recorder = context->makeRecorder(recorderOptions);
 }
 
@@ -190,8 +199,19 @@ SurfacePtr make(WGPUDevice device, WGPUTextureFormat format, [[maybe_unused]] Pi
     pipelineKeys->observe(options);
   }
 #endif
-  makeDrawingContext(surface->device, surface->context, surface->recorder, kImageCacheBytes, false, options);
+#if defined(__ANDROID__)
+  constexpr size_t imageCacheBytes = 16 << 20;
+  constexpr size_t budgetBytes = 32 << 20;
+#else
+  constexpr size_t imageCacheBytes = kImageCacheBytes;
+#endif
+  makeDrawingContext(surface->device, surface->context, surface->recorder, imageCacheBytes, false, options,
+                     &surface->imageProvider);
   if (!surface->recorder) return nullptr;
+#if defined(__ANDROID__)
+  surface->context->setMaxBudgetedBytes(budgetBytes);
+  surface->recorder->setMaxBudgetedBytes(budgetBytes);
+#endif
 #if !defined(__EMSCRIPTEN__)
   if (pipelineKeys) pipelineKeys->queue(*surface->context);
 #endif
@@ -576,6 +596,18 @@ static int submit(Surface& s) {
 
 bool submitFrame(Surface& s) {
   return !s.pendingPaint || submit(s) >= 0;
+}
+
+void trim(Surface& s, bool full) {
+  if (s.lost || !s.context || !s.recorder) return;
+  if (full) {
+    if (s.imageProvider) s.imageProvider->clear();
+    s.recorder->freeGpuResources();
+    s.context->freeGpuResources();
+  } else {
+    s.context->performDeferredCleanup(std::chrono::seconds(1));
+    s.recorder->performDeferredCleanup(std::chrono::seconds(1));
+  }
 }
 
 }  // namespace peach_core_gpu

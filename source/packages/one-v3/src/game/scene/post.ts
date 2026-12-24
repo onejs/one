@@ -213,9 +213,8 @@ type PostDeviceCache = {
   bloomFormat: GPUTextureFormat
   extract: Promise<GPURenderPipeline>
   spread: Promise<GPURenderPipeline>
-  composites: Map<GPUTextureFormat, Promise<GPURenderPipeline>>
   customModules: Map<string, GPUShaderModule>
-  customPipelines: Map<string, Promise<GPURenderPipeline>>
+  pipelines: PostPipelines
 }
 
 const postDeviceCaches = new WeakMap<GPUDevice, PostDeviceCache>()
@@ -322,12 +321,46 @@ function getPostDeviceCache(device: GPUDevice): PostDeviceCache {
     bloomFormat,
     extract: makeBase('extract'),
     spread: makeBase('spread'),
-    composites: new Map(),
     customModules: new Map(),
-    customPipelines: new Map(),
+    pipelines: new PostPipelines(),
   }
   postDeviceCaches.set(device, cache)
   return cache
+}
+
+// effects can bake values into wgsl, so let their pipelines expire with the asset.
+export class PostPipelines {
+  private readonly groups = new WeakMap<object, Map<string, Promise<GPURenderPipeline>>>()
+
+  load(key: string, compile: () => Promise<GPURenderPipeline>, owner: object = this) {
+    let pipelines = this.groups.get(owner)
+    if (!pipelines) {
+      pipelines = new Map()
+      this.groups.set(owner, pipelines)
+    }
+    let pending = pipelines.get(key)
+    if (!pending) {
+      pending = compile().catch((error) => {
+        pipelines.delete(key)
+        throw error
+      })
+      pipelines.set(key, pending)
+    }
+    return pending
+  }
+}
+
+export function cachedPostPipeline(
+  device: GPUDevice,
+  key: string,
+  descriptor: () => GPURenderPipelineDescriptor,
+  owner?: object,
+) {
+  return getPostDeviceCache(device).pipelines.load(
+    key,
+    () => device.createRenderPipelineAsync(descriptor()),
+    owner,
+  )
 }
 
 export class PostStack {
@@ -347,29 +380,19 @@ export class PostStack {
     sceneFormat: GPUTextureFormat = hdrFormat,
   ) {
     const cache = getPostDeviceCache(device)
-    let compositePromise = cache.composites.get(output)
-    if (!compositePromise) {
-      compositePromise = device
-        .createRenderPipelineAsync({
-          label: 'post:composite',
-          layout: cache.compositePipelineLayout,
-          vertex: { module: cache.module, entryPoint: 'fullscreen' },
-          fragment: {
-            module: cache.module,
-            entryPoint: 'composite',
-            targets: [{ format: output }],
-          },
-        })
-        .catch((error) => {
-          cache.composites.delete(output)
-          throw error
-        })
-      cache.composites.set(output, compositePromise)
-    }
     const [extract, spread, composite] = await Promise.all([
       cache.extract,
       cache.spread,
-      compositePromise,
+      cachedPostPipeline(device, `composite/${output}`, () => ({
+        label: 'post:composite',
+        layout: cache.compositePipelineLayout,
+        vertex: { module: cache.module, entryPoint: 'fullscreen' },
+        fragment: {
+          module: cache.module,
+          entryPoint: 'composite',
+          targets: [{ format: output }],
+        },
+      })),
     ])
     return new PostStack(device, cache, extract, spread, composite, sceneFormat)
   }
@@ -448,19 +471,9 @@ export class PostStack {
     filter = false,
   ) {
     const key = `${format}\0${entryPoint}\0${filter ? 1 : 0}\0${code}`
-    let pending = this.cache.customPipelines.get(key)
-    if (!pending) {
-      pending = this.device
-        .createRenderPipelineAsync(
-          this.pipelineDescriptor(format, entryPoint, code, filter),
-        )
-        .catch((error) => {
-          this.cache.customPipelines.delete(key)
-          throw error
-        })
-      this.cache.customPipelines.set(key, pending)
-    }
-    return pending
+    return cachedPostPipeline(this.device, key, () =>
+      this.pipelineDescriptor(format, entryPoint, code, filter),
+    )
   }
 
   filterGroup(source: GPUTextureView) {

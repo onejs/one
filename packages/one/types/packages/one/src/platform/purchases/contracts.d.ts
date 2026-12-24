@@ -1,4 +1,7 @@
 export type PurchaseProductType = 'consumable' | 'nonConsumable' | 'nonRenewable' | 'autoRenewable' | 'other';
+export interface PurchaseFinishOptions {
+    consume?: boolean;
+}
 export interface PurchaseProduct {
     id: string;
     type: PurchaseProductType;

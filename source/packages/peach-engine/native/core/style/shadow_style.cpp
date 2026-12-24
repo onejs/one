@@ -223,23 +223,28 @@ bool readLength(const peach_style_entry& entry, double& out) {
 }
 
 bool readBoxItem(const peach_style_entry* entry, size_t count, BoxShadowItem& item) {
+  if (count < 2) return false;
   const peach_style_entry* end = entry + count;
   const peach_style_entry* child = entry + 1;
   double lengths[4];
   for (int i = 0; i < 4; ++i) {
-    if (!readLength(*child, lengths[i])) return false;
-    child += styleSpan(child, static_cast<size_t>(end - child));
+    if (child >= end || !readLength(*child, lengths[i])) return false;
+    const size_t span = styleSpan(child, static_cast<size_t>(end - child));
+    if (!span) return false;
+    child += span;
   }
-  if (lengths[2] < 0) return false;
+  if (child >= end || lengths[2] < 0) return false;
   item.offsetX = lengths[0];
   item.offsetY = lengths[1];
   item.blur = lengths[2];
   item.spread = lengths[3];
   item.inset = entry->value[1] != 0;
   if (entry->value[3] == 1) {
+    const size_t lightSpan = styleSpan(child, static_cast<size_t>(end - child));
+    if (!lightSpan || child + lightSpan >= end) return false;
     item.colorExplicit = 2;
     readStyleColorSource(*child, item.light);
-    readStyleColorSource(*(child + styleSpan<false>(child, end - child)), item.dark);
+    readStyleColorSource(*(child + lightSpan), item.dark);
     return true;
   }
   if (child->unit == PEACH_STYLE_UNSET) return true;
@@ -260,26 +265,35 @@ bool readBoxItem(const peach_style_entry* entry, size_t count, BoxShadowItem& it
 }
 
 bool validBoxItem(const peach_style_entry* entry, size_t count) {
-  if (entry->unit != PEACH_STYLE_LIST || entry->value[0] != 6 ||
+  if (count < 2 || entry->unit != PEACH_STYLE_LIST || entry->value[0] != 6 ||
       (entry->value[1] != 0 && entry->value[1] != 1) ||
       (entry->value[2] != 0 && entry->value[2] != 1) ||
       (entry->value[3] != 0 && entry->value[3] != 1)) return false;
   const peach_style_entry* end = entry + count;
   const peach_style_entry* child = entry + 1;
   for (int i = 0; i < 4; ++i) {
-    if (child->unit != PEACH_STYLE_UNSET && child->unit != PEACH_STYLE_NUMBER &&
-        child->unit != PEACH_STYLE_TEXT) return false;
-    child += styleSpan(child, static_cast<size_t>(end - child));
+    if (child >= end || (child->unit != PEACH_STYLE_UNSET && child->unit != PEACH_STYLE_NUMBER &&
+        child->unit != PEACH_STYLE_TEXT)) return false;
+    const size_t span = styleSpan(child, static_cast<size_t>(end - child));
+    if (!span) return false;
+    child += span;
   }
+  if (child >= end) return false;
   if (entry->value[3] == 1) {
-    const auto* dark = child + styleSpan<false>(child, end - child);
-    return entry->value[2] == 0 && isStyleColorSource(*child) && isStyleColorSource(*dark);
+    const size_t lightSpan = styleSpan(child, static_cast<size_t>(end - child));
+    if (!lightSpan || child + lightSpan >= end) return false;
+    const auto* dark = child + lightSpan;
+    const size_t darkSpan = styleSpan(dark, static_cast<size_t>(end - dark));
+    return entry->value[2] == 0 && darkSpan > 0 && dark + darkSpan == end &&
+        isStyleColorSource(*child) && isStyleColorSource(*dark);
   }
   if (child->unit != PEACH_STYLE_UNSET && child->unit != PEACH_STYLE_TEXT &&
       child->unit != PEACH_STYLE_NUMBER) return false;
   const bool color = child->unit == PEACH_STYLE_NUMBER;
   if (entry->value[2] == 1 && !color) return false;
-  child += styleSpan(child, static_cast<size_t>(end - child));
+  const size_t lightSpan = styleSpan(child, static_cast<size_t>(end - child));
+  if (!lightSpan) return false;
+  child += lightSpan;
   return child + 1 == end && (color ? child->unit == PEACH_STYLE_DARK : child->unit == PEACH_STYLE_UNSET);
 }
 }  // namespace
@@ -487,7 +501,7 @@ bool shadowStyleValid(const peach_style_entry* entry, size_t count) {
     const peach_style_entry* end = entry + count;
     for (const peach_style_entry* child = entry + 1; child < end;) {
       const size_t length = styleSpan(child, static_cast<size_t>(end - child));
-      if (!validBoxItem(child, length)) return false;
+      if (!length || !validBoxItem(child, length)) return false;
       child += length;
     }
     return true;
@@ -516,7 +530,7 @@ void shadowStyleSet(int slot, const peach_style_entry* entry, size_t count) {
       for (const peach_style_entry* child = entry + 1; child < entry + count;) {
         const size_t length = styleSpan(child, static_cast<size_t>(entry + count - child));
         BoxShadowItem item;
-        if (!readBoxItem(child, length, item)) { rec.boxShadows.clear(); return; }
+        if (!length || !readBoxItem(child, length, item)) { rec.boxShadows.clear(); return; }
         rec.boxShadows.push_back(item);
         child += length;
       }

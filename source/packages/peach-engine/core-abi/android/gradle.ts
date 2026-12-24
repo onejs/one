@@ -132,9 +132,10 @@ export function gradleCommand(
 
 // the services build's Android Gradle plugin needs Gradle 9.5, newer than the
 // version React Native's Kotlin plugin builds with
+export const servicesGradleVersion = '9.5.0'
 export const androidServicesGradle = () =>
   androidGradle(
-    '9.5.0',
+    servicesGradleVersion,
     '553c78f50dafcd54d65b9a444649057857469edf836431389695608536d6b746',
   )
 

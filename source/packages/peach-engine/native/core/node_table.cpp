@@ -2,6 +2,7 @@
 #include "one_surface.h"
 #include "tenant_counters.h"
 #include "node_kinds.h"
+#include "node_paint_state.h"
 #include "scene_slots.h"
 #include "scene_import.h"
 #include "scene_publish.h"
@@ -223,12 +224,7 @@ std::unique_ptr<NodeRecord> readRecord(SnapshotReader& in) {
   }
   record->values = in.value<decltype(record->values)>();
   record->extendedValuesDirty = true;
-  if (!std::isnan(record->values[kSelectionStart]) || !std::isnan(record->values[kSelectionEnd]) ||
-      record->values[kSelectionHandlesHidden] != 0 || !std::isnan(record->values[kTextFontScale]) ||
-      !std::isnan(record->values[kAccessibilityTextScale]) ||
-      !std::isnan(record->values[kAccessibilityBoldText])) {
-    anyPaintStateWrittenRef() = true;
-  }
+  if (peach_node_paint_state::hasAny(*record)) anyPaintStateWrittenRef() = true;
   if (!std::isnan(record->values[kSharedLayoutSlot])) anySharedLayoutSlotWrittenRef() = true;
   record->scalarBits = in.value<uint32_t>();
   if (in.value<bool>()) {
@@ -382,7 +378,7 @@ void Table::clearLanes(int slot) {
     d[kSelfGen] = 0;
     d[kSubGen] = 0;
     d[kBoundsGen] = 0;
-    d[kZoomScale] = 0;
+    d[peach_scene::kZoomScale] = 0;
     d[kStickyHidden] = 0;
     d[kPaintInputStamp] = -1;
     d[kShadowOpacity] = 1;
@@ -421,7 +417,7 @@ bool Table::ensureFreeSlots(size_t count) {
 // adds a quarter, stepping to half past multi-tile canvas scale to curb realloc storms
 constexpr size_t kQuarterGrowthSlots = 2048;
 constexpr size_t kHalfGrowthSlots = 8192;
-constexpr size_t kRecordPoolLimit = 8192;
+constexpr size_t kRecordPoolLimit = 512;
 
 size_t Table::grownCapacity() const {
   const size_t from = slots_.size();
@@ -607,18 +603,15 @@ peach::scroll::ChromeState* Table::scrollChrome(peach_node node, bool create) {
   return state.get();
 }
 
-void Table::beginWireBatch() {
-  if (++wireBatchDepth_ == 1) {
-    wireBatchRevision_ = 0;
-    styleBatchEpoch_ = 0;
+Table::WireBatch::WireBatch(Table& table) : table_(table) {
+  if (++table_.wireBatchDepth_ == 1) {
+    table_.wireBatchRevision_ = 0;
+    table_.styleBatchEpoch_ = 0;
   }
 }
 
-void Table::endWireBatch() {
-  if (wireBatchDepth_ && --wireBatchDepth_ == 0) {
-    wireBatchRevision_ = 0;
-    styleBatchEpoch_ = 0;
-  }
+Table::WireBatch::~WireBatch() {
+  --table_.wireBatchDepth_;
 }
 
 double Table::nextWireRevision() {
@@ -700,13 +693,10 @@ double Table::ancestorFrameRevision(peach_node node) {
   return revision;
 }
 
-bool Table::canInsert(peach_node parent, peach_node child) {
-  for (peach_node ancestor = parent; ancestor;) {
-    if (ancestor == child) return false;
-    NodeRecord* entry = record(ancestor);
-    ancestor = entry ? entry->parent : PEACH_NODE_NONE;
-  }
-  return true;
+bool Table::within(peach_node node, peach_node ancestor) {
+  for (; const auto* entry = record(node); node = entry->parent)
+    if (node == ancestor) return true;
+  return false;
 }
 
 int Table::editChildren(peach_node parent, peach_node child, peach_node before, int op) {
@@ -1486,8 +1476,19 @@ peach_status Txn::commitStaged(int root, Apply apply, void* user, bool requireAt
     // `before` holds the previous sibling for insertAfter
     if (target == slot) return refuseState(peach_trace::kCycle);
     if (t.stages_[nodeIdx].first >= 0)
-      for (int ancestor = parentAfter(target); ancestor >= 0; ancestor = parentAfter(ancestor))
-        if (ancestor == slot) return refuseState(peach_trace::kCycle);
+      for (int ancestor = parentAfter(target); ancestor >= 0; ancestor = parentAfter(ancestor)) {
+        if (ancestor != slot) continue;
+        // a transaction applies whole, so a link one of its later commands replaces is no cycle:
+        // recycled views can trade places, the old child taking its old parent
+        const auto later = commands_.begin() + static_cast<ptrdiff_t>(failed_) + 1;
+        int moving = target;
+        while (moving != slot && std::none_of(later, commands_.end(), [&](const Command& next) {
+                 return t.resolve(next.node) == moving;
+               })) moving = parentAfter(moving);
+        if (moving == slot) return refuseState(peach_trace::kCycle);
+        t.detach(moving);
+        break;
+      }
     if (t.stages_[nodeIdx].parent >= 0) t.detach(slot);
     const bool authored = !(t.slots_[slot].record->flags & kGeneratedRecord);
     const int targetIdx = t.stageIndex(target);

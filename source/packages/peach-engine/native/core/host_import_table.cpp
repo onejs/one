@@ -348,18 +348,6 @@ double fn_peach_rotation_surface(void*, const double*, int) { return -1.0; }
 
 // --- Phase 4: Boot ---
 
-double fn_peach_site_origin(void*, const double* a, int n) {
-  char* buf = static_cast<char*>(argPtr(a, n, 0));
-  const int cap = argI32(a, n, 1);
-  static constexpr char kOrigin[] = "peach-desktop";
-  const int len = static_cast<int>(sizeof(kOrigin) - 1);
-  if (buf && cap > 0) {
-    const int copyLen = std::min(len, cap - 1);
-    std::memcpy(buf, kOrigin, static_cast<size_t>(copyLen));
-    buf[copyLen] = '\0';
-  }
-  return static_cast<double>(len);
-}
 double fn_peach_app_config_resolve(void*, const double*, int) { return framedUndefined(); }
 
 // Shared answer for optional browser services and legacy hooks that are
@@ -389,6 +377,7 @@ double fn_zero(void*, const double*, int) { return 0.0; }
   X(peach_backings_surface_pointer, PEACH_HOST_PHASE_FRAME, fn_peach_backings_surface_pointer) \
   X(peach_font_locale_compare, PEACH_HOST_PHASE_FRAME, fn_peach_font_locale_compare) \
   X(peach_host_now, PEACH_HOST_PHASE_FRAME, fn_peach_host_now)                       \
+  X(peach_keyboard_transition, PEACH_HOST_PHASE_TOUCH, fn_zero)                     \
   X(peach_language_font_fetch, PEACH_HOST_PHASE_FRAME, fn_peach_language_font_fetch) \
   X(peach_rotation_dirty, PEACH_HOST_PHASE_FRAME, fn_zero)                           \
   X(peach_rotation_layout, PEACH_HOST_PHASE_FRAME, fn_peach_rotation_layout)         \
@@ -397,7 +386,6 @@ double fn_zero(void*, const double*, int) { return 0.0; }
   X(peach_rotation_surface, PEACH_HOST_PHASE_FRAME, fn_peach_rotation_surface)       \
   X(peach_rotation_surfaces, PEACH_HOST_PHASE_FRAME, fn_peach_rotation_surfaces)     \
   X(peach_shell_notification_tap, PEACH_HOST_PHASE_TOUCH, fn_zero)                   \
-  X(peach_site_origin, PEACH_HOST_PHASE_BOOT, fn_peach_site_origin)                  \
   X(peach_symbol_fetch, PEACH_HOST_PHASE_FRAME, fn_zero)                             \
   X(peach_system_font_fetch, PEACH_HOST_PHASE_FRAME, fn_peach_system_font_fetch)
 

@@ -16,8 +16,9 @@ sk_sp<SkImage> sharedPixelRaster(const peach_pixel_surface::Pin& pixels);
 bool publishNativeLiveImage(std::string_view channel, SkImage* image,
                             void (*damage)(void*, int slot), void* context);
 SkImage* findNativeLiveImage(std::string_view channel);
+// `slot` is the node showing the channel, or -1 when several do
 void visitNativeLiveFrames(int root, void* context,
-                           void (*visit)(void*, std::string_view, SkImage*));
+                           void (*visit)(void*, std::string_view, SkImage*, int slot));
 std::string scopedLiveFrameChannel(std::string_view scope, std::string_view channel);
 bool installNativeLiveFrame(std::string_view channel, const uint8_t* bytes, uint32_t length,
                             uint32_t width, uint32_t height, bool opaque,

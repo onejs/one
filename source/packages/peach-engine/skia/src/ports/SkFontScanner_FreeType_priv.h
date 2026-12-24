@@ -19,6 +19,7 @@ public:
     ~SkFontScanner_FreeType() override;
 
     bool scanFile(SkStreamAsset* stream, int* numFaces) const override;
+    bool scanFile(SkStreamAsset* stream, int* numFaces, sk_sp<SkData>* decodedFont) const;
     bool scanFace(SkStreamAsset* stream, int faceIndex, int* numInstances) const override;
     bool scanInstance(SkStreamAsset* stream,
                       int faceIndex,

@@ -75,6 +75,14 @@ verify with Apple before it grants anything stored on the server.
 payment and delivery never loses a purchase. Finish only after you have
 delivered.
 
+**Consumables.** Google Play has no consumable type: it reports every
+one-time product as `nonConsumable` and lets each be bought once until the
+app consumes it. Finish a consumable with
+`finishTransaction(id, { consume: true })`, which consumes it on Android so
+it can be bought again and drops it from entitlements. A purchase an earlier
+finish only acknowledged can still be consumed this way. iOS ignores
+`consume`, because StoreKit already knows which products are consumables.
+
 **Updates.** `addTransactionListener` hears transactions that arrive outside
 a `purchase` call: approved Ask to Buy requests, subscription renewals,
 purchases made on another device, and refunds. All listeners share one
@@ -99,7 +107,7 @@ it only from a Restore Purchases button.
 | `purchase(id, accountToken?)` | The purchase result |
 | `getCurrentEntitlements()` | Owned and active transactions |
 | `getUnfinishedTransactions()` | Transactions not yet finished |
-| `finishTransaction(id)` | When StoreKit has finished it |
+| `finishTransaction(id, { consume? })` | When the store has finished it |
 | `addTransactionListener(onUpdate)` | A function that removes it, at once |
 | `sync()` | When the App Store sync ends |
 | `showManageSubscriptions()` | When the system subscription sheet closes |
@@ -231,7 +239,8 @@ JavaScript numbers cannot always hold exactly.
   approved purchase arrives later through the listener, possibly after a
   relaunch.
 - **Consumables need your own records.** Entitlements leave them out, so
-  keep the balance yourself and finish each consumable once it is credited.
+  keep the balance yourself and finish each consumable with
+  `{ consume: true }` once it is credited.
 - **One bad entitlement fails the read.** If any current entitlement fails
   verification, `getCurrentEntitlements` rejects with
   `E_PURCHASE_UNVERIFIED` instead of returning the rest.

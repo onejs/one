@@ -113,8 +113,8 @@ using SheetActivity = void (*)(void* context, const SheetChunk& chunk, bool acti
 
 class StyleDocument {
 public:
-  explicit StyleDocument(uint32_t schema, SheetActivity activity = nullptr, void* context = nullptr)
-    : schema_(schema), sheetActivity_(activity), sheetContext_(context) {}
+  explicit StyleDocument(SheetActivity activity = nullptr, void* context = nullptr)
+    : sheetActivity_(activity), sheetContext_(context) {}
   StyleDocument(const StyleDocument&) = delete;
   StyleDocument& operator=(const StyleDocument&) = delete;
 
@@ -135,6 +135,10 @@ public:
     return generatedMask_ & (1u << uint8_t(pseudo));
   }
   std::string_view placeholder(Node origin) const;
+  // an input button's label, which html draws from its value; empty elsewhere
+  std::string_view buttonLabel(const Element&) const;
+  bool isButton(const Element&) const;
+  bool isInputButton(const Element&) const;
   void retire(Node node);
   void retireBatch(std::span<Node> nodes);
   void children(Node parent, std::span<const Node> children, bool hasText);
@@ -147,12 +151,17 @@ public:
   void hover(Node target);
   void active(Node target);
   void focus(Node target, bool visible);
+  void clearInteractionInSubtree(Slot root);
 
   bool addSheet(uint32_t id, int32_t position, std::span<const uint8_t> bytes,
-                CascadeOrigin origin = CascadeOrigin::Author);
+                CascadeOrigin origin = CascadeOrigin::Author, bool completeRules = false);
+  bool addSheet(uint32_t id, int32_t position, std::unique_ptr<SheetChunk> loaded,
+                CascadeOrigin origin = CascadeOrigin::Author, bool completeRules = false);
   bool moveSheet(uint32_t id, int32_t position);
   bool replaceSheet(uint32_t id, std::span<const uint8_t> bytes);
+  bool replaceSheet(uint32_t id, std::unique_ptr<SheetChunk> loaded);
   bool appendSheet(uint32_t id, std::span<const uint8_t> bytes);
+  bool appendSheet(uint32_t id, std::unique_ptr<SheetChunk> loaded);
   bool removeSheet(uint32_t id);
   bool enableSheet(uint32_t id, bool enabled);
   void flushSheets();
@@ -351,6 +360,7 @@ private:
   static void indexFeature(ElementIndex& index, Slot slot, Feature feature, bool add);
   void changeFeature(Slot slot, Feature feature);
   void invalidateChunk(const SheetChunk& chunk);
+  void retireChunk(const SheetChunk& chunk);
   void invalidateBucket(Feature key);
   bool reached(Slot candidate, Slot changed, std::span<const Relation> route) const;
   bool holds(Slot slot, Feature feature) const;
@@ -374,17 +384,19 @@ private:
   bool discardDetached(std::span<const Node> nodes);
   std::vector<Node> childNodes(const Element& parent) const;
 
-  uint32_t schema_;
   SheetActivity sheetActivity_;
   void* sheetContext_;
   std::array<uint32_t, 3> rootLayers_{};
   uint64_t nextChunkIdentity_ = 1;
+  // the classes live complete-rule sheets define, each by rules that never vary
+  std::unordered_set<Atom> completeClasses_;
   uint64_t sheetRevision_ = 0;
   uint64_t fontMetricsRevision_ = 0;
   AtomTable atoms_;
   struct ClassRecipe { Atom text = 0; std::vector<Atom> names; };
   std::array<ClassRecipe, 256> classRecipes_;
   const Atom placeholderAttribute_ = atoms_.intern("placeholder");
+  const Atom valueAttribute_ = atoms_.intern("value");
   const Atom langAttribute_ = atoms_.intern("lang");
   const Atom rnTag_ = atoms_.intern("#rn");
   struct ChildScratch {

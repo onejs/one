@@ -5,6 +5,7 @@
 #include "src/core/SkChecksum.h"
 #include "src/core/SkResourceCache.h"
 #include <cstring>
+#include <string>
 
 extern "C" int peach_image_kit_version();
 
@@ -13,13 +14,14 @@ namespace peach_decoded_resource {
 template <typename T>
 struct Entry final : SkResourceCache::Rec {
     struct Key final : SkResourceCache::Key {
-        Key(const void* bytes, size_t length) {
-            static int resourceNamespace;
-            const auto hash = SkChecksum::Hash64(bytes, length);
+        Key(const void* bytes, size_t length, const std::string* scope) {
+            static int local, remote;
+            const auto seed = scope ? SkChecksum::Hash64(scope->data(), scope->size()) : 0;
+            const auto hash = SkChecksum::Hash64(bytes, length, seed);
             fields[0] = static_cast<uint32_t>(hash);
             fields[1] = static_cast<uint32_t>(hash >> 32);
             fields[2] = static_cast<uint32_t>(peach_image_kit_version());
-            init(&resourceNamespace, 0, sizeof fields);
+            init(scope ? &remote : &local, 0, sizeof fields);
         }
 
         uint32_t fields[3];
@@ -57,11 +59,11 @@ struct Entry final : SkResourceCache::Rec {
 
 template <typename T, typename Decode, typename DecodedSize>
 sk_sp<T> get(const void* bytes, size_t length, const char* category,
-             Decode decode, DecodedSize decodedSize) {
+             Decode decode, DecodedSize decodedSize, const std::string* scope = nullptr) {
     if (!length) return nullptr;
     const auto limit = SkResourceCache::GetEffectiveSingleAllocationByteLimit();
     if (length > limit / 2) return decode();
-    const typename Entry<T>::Key key(bytes, length);
+    const typename Entry<T>::Key key(bytes, length, scope);
     typename Entry<T>::Lookup lookup{bytes, length, {}};
     if (SkResourceCache::Find(key, Entry<T>::find, &lookup)) return lookup.resource;
     lookup.resource = decode();

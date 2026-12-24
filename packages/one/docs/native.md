@@ -287,6 +287,19 @@ export async function rankMatches(items: { id: string; text: string }[], query: 
 
 Parameters and return values must be serializable (`structuredClone`), and the body may reference only local variables, parameters, worker globals (`fetch`, `crypto`, `URL`, `TextEncoder`, etc.), and static imports from worker-safe modules. See [Background Computation](native/background-computation.md) for the full compiler rules and concurrency patterns with `startTransition`.
 
+## Uncaught errors
+
+On iOS and Android, an error a handler, timer or promise leaves uncaught reaches `globalThis` as it does in a browser. Errors arrive as an `error` event, an `ErrorEvent` whose `error` holds what was thrown. Unhandled rejections arrive as an `unhandledrejection` event, a `PromiseRejectionEvent` with `promise` and `reason`. So `globalThis.addEventListener('error', …)` reports crashes from every platform, and crash reporters that listen for these events work unchanged. Calling `preventDefault()` keeps the error out of the device log.
+
+```ts
+globalThis.addEventListener('error', (event) => {
+  if (event instanceof ErrorEvent) report(event.error)
+})
+globalThis.addEventListener('unhandledrejection', (event) => {
+  report((event as PromiseRejectionEvent).reason)
+})
+```
+
 ## Over-the-air updates
 
 Publish signed updates for iOS release builds from your static host or CDN. One matches the runtime version and bundle ID, verifies the signed manifest and downloads the asset for the installed binary. Pass the binary’s module contract to keep unchanged modules compiled. Native changes require a new binary and runtime version. See the [Over-the-air updates guide](guides-ota-updates.md) and the [Updates API reference](native/updates.md).
@@ -298,7 +311,7 @@ Publish signed updates for iOS release builds from your static host or CDN. One 
 | Web | `one dev`, `one build`, `one serve`, and `one export`. |
 | iOS device and simulator | On an Apple Silicon Mac with Xcode, run `one build --target ios` or `--target ios-simulator`. Device builds also require signing. |
 | macOS | On an Apple Silicon Mac, run `one build --target macos`. |
-| Android | On Linux x86_64 or an Apple Silicon Mac, `one dev --target android` runs the app on a device or emulator with saved edits reloading in place. On Linux x86_64, Windows through WSL 2 or an Apple Silicon Mac, run `one build --target android` for an ARM64 APK, or `--target android-x86_64` for an x86_64 emulator. Add `--signing-key` for a release APK and Play App Bundle. |
+| Android | On Linux x86_64, Windows through WSL 2 or an Apple Silicon Mac, `one dev --target android` runs the app on a phone or emulator, and `one build --target android` writes an ARM64 APK (`--target android-x86_64` for an x86_64 emulator). See [Android apps](guides-android-native.md). |
 | Linux x86_64 | Run `one build --target linux` to use the pinned compiler and GTK runtime. It writes the app bundle beside the prebuilt GTK host and a `run` launcher. The app runs in a Wayland session with the viewporter protocol and a Vulkan driver, and needs GTK 4 (4.12 or newer), libadwaita (1.4 or newer), WebKitGTK 6.0, VTE for GTK 4, libsecret, Fontconfig and GStreamer. Flatpak builds use the matching GNOME SDK. |
 
 An iOS build links a privacy framework only for a service the app uses. When it links one whose usage description the app did not set, the build adds a short description naming what the permission allows. Set the matching `native.app` field to write your own. App Store archives, Mac App Store builds and signed Android releases need `app.icon`, since an app without one shows the One icon. The archive step stops before signing when the app has no icon, lacks a usage description, or embeds a framework or extension whose `Info.plist` App Store Connect would reject.

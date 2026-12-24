@@ -8,7 +8,11 @@ import NitroModules
 final class HybridMacOneSecureStore: HybridOneSecureStoreSpec {
   private static let defaultService = "One.SecureStore"
   private let lock = NSLock()
-  private let isolatedFileURL: URL? = OneMacIsolatedAppHome()?.appendingPathComponent("one-secure-store.json")
+  // a hosted app's entries sit in its own container, beside its files
+  private let isolatedFileURL: URL? = OneMacIsolatedAppHome().map { home in
+    (OneMacHostedAppIdentifier().map { OneMacBundleDirectory(.applicationSupportDirectory, $0) } ?? home)
+      .appendingPathComponent("one-secure-store.json")
+  }
   private lazy var keychain = HybridOneSecureStore()
 
   private static func storageKey(key: String, options: SecureStoreOptions) -> String {

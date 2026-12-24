@@ -42,7 +42,6 @@ export const ContainerKind = {
   video: 0x21f,
   zoomMarker: 0x220,
   reservedRegions: 0x221,
-  domHost: 0x222,
   textControl: 0x223,
   popover: 0x224,
   tableList: 0x225,
@@ -65,6 +64,7 @@ export const ContainerKind = {
   androidCompose: 0x266,
   androidMap: 0x267,
   androidRangeInput: 0x268,
+  androidCheckable: 0x269,
 } as const
 
 // container_record.h BarImage

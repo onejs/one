@@ -1,1 +1,1 @@
-import{createPlayer as n}from"../platform/audio/player.js";import{playSound as i}from"./playSound.js";function r(o){typeof Audio=="function"&&i(o,n)}export{r as playSkinSound};
+function r(o){if(typeof Audio!="function"||!o.src.trim())return;let e=new Audio(o.src);e.volume=o.volume??1;let n=()=>{e.removeAttribute("src"),e.load()};e.onended=n,e.play().then(()=>{e.onerror=n},n)}export{r as playSkinSound};

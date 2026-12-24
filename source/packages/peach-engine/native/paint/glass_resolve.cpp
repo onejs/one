@@ -224,7 +224,9 @@ void boxShadow(Writer& out, const Record& r, double x, double y, double w, doubl
 }
 
 int contourCount(const Record& r) {
-  return static_cast<int>(orZero(r(Field::Contour)));
+  const double count = orZero(r(Field::Contour));
+  if (!std::isfinite(count) || count <= 0) return 0;
+  return std::min(static_cast<int>(count), kMergeContours);
 }
 Shadow contourAt(const Record& r, int index) {
   return {r.at(Field::Contour) + 1 + index * kContourWidth};
@@ -331,6 +333,7 @@ int material(const Record& r, const Environment& env, Writer& out, double corner
   input[48] = r.get(Field::BodyOpacity, 1);
   input[49] = r.get(Field::InteractionGlow, 0);
   input[peach_glass_input::kUIKitCoveredFlattening] = r.get(Field::CoveredFlattening, 0);
+  input[peach_glass_input::kUIKitDisableShadow] = Shadow{r.at(Field::Shadow)}.opacity(dark) == 0;
   const bool darkTint = dark && r.has(Field::MaterialTintDarkOpacity);
   const Field matrix = darkTint ? Field::MaterialTintDark : Field::MaterialTint;
   const Field matrixOpacity = darkTint ? Field::MaterialTintDarkOpacity : Field::MaterialTintOpacity;
@@ -714,6 +717,7 @@ int refraction(const Record& r, const Environment& env, Writer& out,
   input[39] = magnification;
   input[41] = env.backdropNumbered ? 1 : 0;
   input[42] = env.backdropKeyed || merged ? 1 : 0;
+  input[50] = r.get(Field::WideBlurSigma, 0);
   std::copy(u.data(), end, input + 64);
   out.sink().op(4, x, y, w, h);
   if (!merged) contour(out, r, x, y, w, h, corners, dark);

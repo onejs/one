@@ -190,6 +190,7 @@ function SystemSlider({ slider }: { slider: SliderContextValue }) {
       minimum={min}
       maximum={max}
       step={step}
+      ticks
       label={label ?? ''}
       hint={hint ?? ''}
       disabled={disabled}

@@ -50,13 +50,13 @@ To develop on macOS, run:
 one dev --target macos
 ```
 
-To develop on Android, install the Android SDK with Android Studio (or set `ANDROID_HOME` to another SDK) and run, on Linux x86_64 or an Apple Silicon Mac:
+To develop on Android, [install the Android tools](guides-android-native.md#install-the-android-tools), connect a phone or create an emulator, and run:
 
 ```sh
 one dev --target android
 ```
 
-One uses the connected device or emulator, or starts the first emulator the SDK lists, builds for its ARM64 or x86_64 processor, and reaches the dev server through `adb reverse`. Until `native.app.android.applicationId` is set, the development app uses the identifier iOS derives from the app name.
+Until `native.app.android.applicationId` is set, the development app uses the identifier iOS derives from the app name.
 
 The first run downloads what the build needs, then opens the app. Leave the command running while you edit. Saving a file updates the open app. On iOS, editing an imported Swift module rebuilds and reinstalls the app. Restart the command after changing other native modules or app configuration.
 

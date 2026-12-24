@@ -50,7 +50,7 @@ function normalizeFrames(source: Keyframe[] | PropertyIndexedKeyframes | null) {
     if (!offsets.length) return frames
     offsets[offsets.length - 1] ??= 1
     offsets[0] ??= 0
-    for (let start = 0; start < offsets.length - 1; ) {
+    for (let start = 0; start < offsets.length - 1;) {
       let end = start + 1
       while (offsets[end] === null) end++
       for (let index = start + 1; index < end; index++)
@@ -238,7 +238,10 @@ export function animateElement(
     target,
   })
   let effects = animations.get(target)
-  if (!effects) animations.set(target, (effects = new Map()))
+  if (!effects) {
+    hasAnimations = true
+    animations.set(target, (effects = new Map()))
+  }
   effects.set(handle, animation)
   return animation
 }
@@ -253,6 +256,9 @@ export function finishAnimation(target: AnimationTarget, id: number) {
   animations.get(target)?.get(id)?.sync()
 }
 
+let hasAnimations = false
+
 export function releaseAnimations(target: AnimationTarget) {
+  if (!hasAnimations) return
   animations.get(target)?.forEach((animation) => animation.cancel())
 }

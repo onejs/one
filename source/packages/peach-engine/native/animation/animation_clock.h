@@ -76,7 +76,6 @@ double peach_frame_time_ms(void);
 double peach_frame_next_due_ms(void);
 double peach_frame_status_backdrop();
 void peach_frame_publish_status_backdrop(double luminance);
-bool peach_frame_keyboard_shown(uint32_t surface);
 // Coherent seqlock read of (N, T) from the shared FrameRecord.
 // Returns 1 when a frame (N > 0) has been published, 0 before frame 1.
 int32_t peach_frame_snapshot(uint64_t* out_frame_number, double* out_display_time_ms);
@@ -132,6 +131,7 @@ void bindDisplayClockMemory(DisplayClockMemory memory);
 bool boundFrameSnapshot(uint64_t& frame_number, double& display_time_ms);
 void setHeadlessHostClock(bool active);
 bool headlessHostClock();
+bool zeroMotion();
 void setLockstepClock(bool active, double epoch_ms);
 void setSteppedFrameClock(bool stepped, double host_ms);
 
@@ -146,14 +146,17 @@ inline bool displayLinkPaused = false;
 struct DisplayFrame { double published, timestamp; };
 inline std::vector<DisplayFrame> displayFrames;
 inline double presentationTime(double epoch) {
-  if (displayFrames.empty() || epoch > displayFrames.back().published) return epoch;
+  if (displayFrames.empty() || epoch > displayFrames.back().published + 1e-3) return epoch;
   const auto next = std::upper_bound(displayFrames.begin(), displayFrames.end(), epoch,
-      [](double time, const DisplayFrame& frame) { return time < frame.published; });
-  return next == displayFrames.begin() ? epoch : (next - 1)->timestamp;
+      [](double time, const DisplayFrame& frame) { return time + 1e-3 < frame.published; });
+  return next == displayFrames.begin()
+      ? std::min(epoch, displayFrames.front().timestamp)
+      : (next - 1)->timestamp;
 }
 void awaitCoalescedInput(bool (*has_input)(void*), void* ctx);
 void awaitUiInput(uint64_t frameNumber);
 void releaseUiInput(uint64_t frameNumber);
+void signalProducerProgress();
 double frameTimeOriginMs(double host_origin_ms);
 double pageEventFrameTimeMs(double page_time_ms, double page_origin_ms);
 double inputEventTimeMs();

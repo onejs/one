@@ -4,13 +4,15 @@ import {
   startTransition,
   useCallback,
   useContext,
+  useInsertionEffect,
   useMemo,
   useLayoutEffect,
   useState,
+  type Context,
   type ReactNode,
-  type ComponentType,
   type Ref,
 } from 'react'
+import { createRowPool } from '../globals/row-pool'
 import { style, type StyleEntry } from './client'
 import {
   AccessibilityFlag,
@@ -33,7 +35,8 @@ import {
 
 export type ListProps<T> = Omit<ScrollViewProps, 'children'> & {
   data: readonly T[]
-  keyExtractor: (item: T, index: number) => string
+  keyExtractor: (item: T, index: number) => string | number
+  itemType?: (item: T, index: number) => string | number
   renderItem: (item: T, index: number) => ReactNode
   estimate: number
   lead?: number
@@ -50,10 +53,11 @@ const PLAN_ONLY = 0x80000000
 
 type Model<T> = {
   data: readonly T[]
-  keyExtractor: (item: T, index: number) => string
-  keys: string[]
-  identities?: Map<string, number>
-  positions: Map<string, number>
+  keyExtractor: (item: T, index: number) => string | number
+  length: number
+  numeric: boolean
+  keys?: string[]
+  positions?: Map<string, number>
   next: number
   props: {
     keys: Uint32Array
@@ -63,23 +67,76 @@ type Model<T> = {
   }
 }
 
+type MountedState = {
+  ids: Uint32Array
+  keys?: string[]
+  numeric: boolean
+  rows: readonly number[]
+  first: number
+  end: number
+}
+
+function parseCanonicalUint(s: string): number {
+  const len = s.length
+  if (len === 0 || len > 10) return -1
+  const c0 = s.charCodeAt(0)
+  if (c0 === 48) return len === 1 ? 0 : -1
+  if (c0 < 49 || c0 > 57) return -1
+  let n = c0 - 48
+  for (let i = 1; i < len; i++) {
+    const c = s.charCodeAt(i)
+    if (c < 48 || c > 57) return -1
+    n = n * 10 + (c - 48)
+  }
+  return n <= 0x3fffffff ? n : -1
+}
+
+function keyAt<T>(model: Model<T>, index: number): string | undefined {
+  if (index < 0 || index >= model.length) return undefined
+  return model.numeric ? String(model.props.keys[index]! - 1) : model.keys![index]
+}
+
+function mountedKeyAt(mounted: MountedState, index: number): string | undefined {
+  if (index < 0 || index >= mounted.ids.length) return undefined
+  return mounted.numeric ? String(mounted.ids[index]! - 1) : mounted.keys![index]
+}
+
+function lookupNumericPositions(
+  ids: Uint32Array,
+  wantedKeys: Iterable<string>,
+): Map<string, number> {
+  const result = new Map<string, number>()
+  const wantedIds = new Map<number, string>()
+  for (const key of wantedKeys) {
+    if (result.has(key)) continue
+    const num = parseCanonicalUint(key)
+    if (num >= 0) wantedIds.set(num + 1, key)
+  }
+  let remaining = wantedIds.size
+  if (remaining === 0) return result
+  for (let i = 0; i < ids.length; i++) {
+    const key = wantedIds.get(ids[i]!)
+    if (key !== undefined) {
+      result.set(key, i)
+      if (--remaining === 0) break
+    }
+  }
+  return result
+}
+
 function listModel<T>(
   data: readonly T[],
-  keyExtractor: (item: T, index: number) => string,
+  keyExtractor: (item: T, index: number) => string | number,
   estimate: number,
   lead: number,
   followEnd: boolean,
   previous?: Model<T>,
 ): Model<T> {
-  const keys = data.map(keyExtractor)
-  if (
-    previous &&
-    previous.keys.length === keys.length &&
-    keys.every((key, i) => key === previous.keys[i])
-  ) {
-    const props = previous.props
+  const n = data.length
+  const sameProps = (prev: Model<T>) => {
+    const props = prev.props
     return {
-      ...previous,
+      ...prev,
       data,
       keyExtractor,
       props:
@@ -90,31 +147,105 @@ function listModel<T>(
           : { keys: props.keys, estimate, lead, followEnd },
     }
   }
+  if (!previous || previous.numeric) {
+    const maxLimit = Math.min(0x3fffffff, Math.max(n * 4, 65536))
+    const ids = new Uint32Array(n)
+    let seen = new Uint32Array(
+      Math.max(16, (Math.min(maxLimit, Math.max(n * 2, 1024)) + 31) >>> 5),
+    )
+    let maxNum = 0
+    let ok = true
+    for (let i = 0; i < n; i++) {
+      const raw = keyExtractor(data[i]!, i)
+      let num: number
+      if (typeof raw === 'number') {
+        if (raw < 0 || raw >= maxLimit || (raw | 0) !== raw) {
+          ok = false
+          break
+        }
+        num = raw
+      } else {
+        num = parseCanonicalUint(raw)
+        if (num < 0 || num >= maxLimit) {
+          ok = false
+          break
+        }
+      }
+      const word = num >>> 5
+      if (word >= seen.length) {
+        let nextLen = seen.length
+        while (word >= nextLen) nextLen <<= 1
+        const grown = new Uint32Array(nextLen)
+        grown.set(seen)
+        seen = grown
+      }
+      const bit = 1 << (num & 31)
+      if (seen[word]! & bit) throw new Error(`duplicate list key ${raw}`)
+      seen[word]! |= bit
+      ids[i] = num + 1
+      if (num > maxNum) maxNum = num
+    }
+    if (ok) {
+      if (previous && previous.numeric && previous.props.keys.length === n) {
+        const prevIds = previous.props.keys
+        let same = true
+        for (let i = 0; i < n; i++) {
+          if (ids[i] !== prevIds[i]) {
+            same = false
+            break
+          }
+        }
+        if (same) return sameProps(previous)
+      }
+      return {
+        data,
+        keyExtractor,
+        length: n,
+        numeric: true,
+        next: Math.max(previous?.next ?? 0, maxNum + 1),
+        props: { keys: ids, estimate, lead, followEnd },
+      }
+    }
+  }
+  const keys = new Array<string>(n)
+  for (let i = 0; i < n; i++) keys[i] = String(keyExtractor(data[i]!, i))
+  if (
+    previous &&
+    !previous.numeric &&
+    previous.keys!.length === keys.length &&
+    keys.every((key, i) => key === previous.keys![i])
+  ) {
+    return sameProps(previous)
+  }
   const positions = new Map<string, number>(),
-    identities = previous ? new Map<string, number>() : undefined,
     ids = new Uint32Array(keys.length)
+  let prevNumericSet: Set<number> | undefined
+  if (previous?.numeric) {
+    prevNumericSet = new Set<number>()
+    const prevIds = previous.props.keys
+    for (let i = 0; i < prevIds.length; i++) prevNumericSet.add(prevIds[i]!)
+  }
   let next = previous?.next ?? keys.length
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i]!
-    if (positions.has(key)) throw new Error(`duplicate list key ${key}`)
     positions.set(key, i)
-    let id = i + 1
-    if (identities) {
-      const p = previous!.identities?.get(key)
-      id =
-        p ??
-        (previous!.identities || !previous!.positions.has(key)
-          ? ++next
-          : previous!.positions.get(key)! + 1)
-      identities.set(key, id)
+    if (positions.size === i) throw new Error(`duplicate list key ${key}`)
+    if (!previous) {
+      ids[i] = i + 1
+    } else if (prevNumericSet) {
+      const num = parseCanonicalUint(key)
+      ids[i] = num >= 0 && prevNumericSet.has(num + 1) ? num + 1 : ++next
+    } else {
+      const at = previous.positions!.get(key)
+      ids[i] = at === undefined ? ++next : previous.props.keys[at]!
     }
-    ids[i] = id
   }
   return {
     data,
     keyExtractor,
+    length: keys.length,
+    numeric: false,
     keys,
-    identities,
     positions,
     next,
     props: { keys: ids, estimate, lead, followEnd },
@@ -124,6 +255,7 @@ function listModel<T>(
 export function List<T>({
   data,
   keyExtractor,
+  itemType,
   renderItem,
   estimate,
   lead,
@@ -139,6 +271,7 @@ export function List<T>({
     h(ListItems<T>, {
       data,
       keyExtractor,
+      itemType,
       renderItem,
       estimate,
       lead,
@@ -154,6 +287,7 @@ type ItemsProps<T> = Pick<
   ListProps<T>,
   | 'data'
   | 'keyExtractor'
+  | 'itemType'
   | 'renderItem'
   | 'estimate'
   | 'lead'
@@ -175,11 +309,8 @@ type ItemsProps<T> = Pick<
   windowed?: boolean
   motion?: CoreListProps['motion']
   followThreshold?: CoreListProps['followThreshold']
-  decorateRow?: ComponentType<{
-    children: ReactNode
-    getHost: () => PeachInstance | null
-  }>
-  onProjection?: (
+  rowContext?: Context<string | null>
+  onChildListProjection?: (
     event: PeachListProjectionEvent,
     host: PeachInstance,
     release?: () => void,
@@ -219,35 +350,54 @@ function useListModel<T>({
   }
   const pinned = useMemo(() => {
     const indices = new Set<number>()
-    for (let index = 0; index < Math.min(model.keys.length, retainInitialCount); ++index)
+    for (let index = 0; index < Math.min(model.length, retainInitialCount); ++index)
       indices.add(index)
     for (const index of pinnedIndices) {
       if (!Number.isInteger(index) || index < 0)
         throw new Error('invalid pinned list index')
-      if (index < model.keys.length) indices.add(index)
+      if (index < model.length) indices.add(index)
     }
     return indices
-  }, [model.keys.length, pinnedIndices, retainInitialCount])
-  const [mounted, setMounted] = useState(() => {
+  }, [model.length, pinnedIndices, retainInitialCount])
+  const [mounted, setMounted] = useState<MountedState>(() => {
     const rows = new Set(pinned)
-    const end = Math.min(model.keys.length, initialIndex + initialCount)
+    const end = Math.min(model.length, initialIndex + initialCount)
     for (let index = initialIndex; index < end; ++index) rows.add(index)
     const indices: readonly number[] = [...rows].sort((a, b) => a - b)
-    return { model: model.keys, rows: indices, first: initialIndex, end }
+    return {
+      ids: model.props.keys,
+      keys: model.keys,
+      numeric: model.numeric,
+      rows: indices,
+      first: initialIndex,
+      end,
+    }
   })
   const [removed, setRemoved] = useState(new Map<string, { item: T; index: number }>())
   if (!retainExits && removed.size) setRemoved(new Map())
-  if (retainExits && current.keys !== model.keys) {
-    let exiting = removed
+  if (retainExits && current.props.keys !== model.props.keys) {
+    const wanted: string[] = []
     for (let index = mounted.first; index < mounted.end; index++) {
-      const key = mounted.model[index]
-      if (key === undefined || model.positions.has(key) || removed.has(key)) continue
-      const oldIndex = current.positions.get(key)
-      if (oldIndex === undefined) continue
-      if (exiting === removed) exiting = new Map(removed)
-      exiting.set(key, { item: current.data[oldIndex]!, index: oldIndex })
+      const key = mountedKeyAt(mounted, index)
+      if (key !== undefined && !removed.has(key)) wanted.push(key)
     }
-    if (exiting !== removed) setRemoved(exiting)
+    if (wanted.length) {
+      const nextPos = model.numeric
+        ? lookupNumericPositions(model.props.keys, wanted)
+        : model.positions!
+      const prevPos = current.numeric
+        ? lookupNumericPositions(current.props.keys, wanted)
+        : current.positions!
+      let exiting = removed
+      for (const key of wanted) {
+        if (nextPos.has(key)) continue
+        const oldIndex = prevPos.get(key)
+        if (oldIndex === undefined) continue
+        if (exiting === removed) exiting = new Map(removed)
+        exiting.set(key, { item: current.data[oldIndex]!, index: oldIndex })
+      }
+      if (exiting !== removed) setRemoved(exiting)
+    }
   }
   return { model, pinned, mounted, setMounted, removed, setRemoved }
 }
@@ -256,61 +406,73 @@ export function ListItems<T>(props: ItemsProps<T>) {
   return h(ListWindow<T>, { ...props, ...useListModel(props) })
 }
 
-const WindowRow = memo(function WindowRow<T>({
+const PlainWindowRow = memo(function PlainWindowRow<T>({
   item,
   index,
   pinned,
+  rowKey,
   renderItem,
   rowStyle,
-  onRowFrame,
-  decorateRow,
-  onProjection,
-  release,
+  rowContext,
 }: {
   item: T
   index: number
   pinned: boolean
+  rowKey: string
+  renderItem(item: T, index: number): ReactNode
+  rowStyle?: readonly StyleEntry[]
+  rowContext?: Context<string | null>
+}) {
+  const child = renderItem(item, index)
+  return h<ListRowProps>(
+    ListRow,
+    {
+      listIndex: index + (pinned ? 0x80000000 : 0),
+      listKey: rowKey,
+      style: rowStyle,
+    },
+    rowContext ? h(rowContext, { value: rowKey }, child) : child,
+  )
+})
+
+const WindowRow = memo(function WindowRow<T>({
+  item,
+  index,
+  pinned,
+  rowKey,
+  renderItem,
+  rowStyle,
+  rowContext,
+  onRowFrame,
+  exiting,
+}: {
+  item: T
+  index: number
+  pinned: boolean
+  rowKey: string
   // memo erases the generic; listwindow pairs each item with its renderer.
   renderItem(item: T, index: number): ReactNode
   rowStyle?: readonly StyleEntry[]
+  rowContext?: Context<string | null>
   onRowFrame?: (index: number, event: PeachFrameEvent) => void
-  decorateRow?: ItemsProps<T>['decorateRow']
-  onProjection?: ItemsProps<T>['onProjection']
-  release?: () => void
+  exiting?: boolean
 }) {
-  const [{ attach, getHost }] = useState(() => {
-    let node: PeachInstance | null = null
-    return {
-      attach(next: PeachInstance | null) {
-        node = next
-      },
-      getHost: () => node,
-    }
-  })
   const onFrame = useMemo(
     () => (onRowFrame ? (event: PeachFrameEvent) => onRowFrame(index, event) : undefined),
     [index, onRowFrame],
-  )
-  const reportProjection = useCallback(
-    (event: PeachListProjectionEvent) => {
-      const node = getHost()
-      if (node) onProjection?.(event, node, release)
-    },
-    [getHost, onProjection, release],
   )
   const child = renderItem(item, index)
   return h<ListRowProps>(
     ListRow,
     {
-      ref: decorateRow ? attach : undefined,
-      listIndex: index + (release ? 0x40000000 : pinned ? 0x80000000 : 0),
+      listIndex: index + (exiting ? 0x40000000 : pinned ? 0x80000000 : 0),
+      listKey: rowKey,
       style: rowStyle,
-      onFrame: release ? undefined : onFrame,
-      focusInert: Boolean(release),
-      accessibility: release ? { flags: AccessibilityFlag.hidden } : undefined,
-      onListProjection: onProjection ? reportProjection : undefined,
+      onFrame: exiting ? undefined : onFrame,
+      focusInert: Boolean(exiting),
+      accessibility: exiting ? { flags: AccessibilityFlag.hidden } : undefined,
     },
-    decorateRow ? h(decorateRow, { getHost, children: child }) : child,
+    rowContext ? h(rowContext, { value: rowKey }, child) : child,
   )
 })
 
@@ -321,6 +483,7 @@ function ListWindow<T>({
   setMounted,
   removed,
   setRemoved,
+  itemType,
   renderItem,
   rowStyle,
   onRowFrame,
@@ -334,8 +497,8 @@ function ListWindow<T>({
   windowed = true,
   motion,
   followThreshold,
-  decorateRow,
-  onProjection,
+  rowContext,
+  onChildListProjection,
   retainExits,
 }: ItemsProps<T> & ReturnType<typeof useListModel<T>>) {
   const core = useContext(CoreContext)
@@ -348,15 +511,14 @@ function ListWindow<T>({
         ? {
             pinned: [...pinned].sort((a, b) => a - b),
             prefetchLookahead:
-              Math.floor(Math.min(model.keys.length, Math.max(0, prefetchLookahead))) ||
-              0,
+              Math.floor(Math.min(model.length, Math.max(0, prefetchLookahead))) || 0,
             reserve: process.env.VXRN_PLATFORM === 'ios',
           }
         : undefined,
     }),
     [
       model.props,
-      model.keys.length,
+      model.length,
       motion,
       followThreshold,
       pinned,
@@ -376,11 +538,13 @@ function ListWindow<T>({
       if (!planOnly) onRange?.(event)
       const publish = (rows?: readonly number[]) => {
         setMounted((current) => {
-          const first = planOnly ? current.first : event.visibleFirst
-          const end = planOnly ? current.end : event.visibleEnd
+          const first = event.visibleFirst
+          const end = event.visibleEnd
           if (!rows && first === current.first && end === current.end) return current
           return {
-            model: rows ? model.keys : current.model,
+            ids: rows ? model.props.keys : current.ids,
+            keys: rows ? model.keys : current.keys,
+            numeric: rows ? model.numeric : current.numeric,
             rows: rows ?? current.rows,
             first,
             end,
@@ -388,9 +552,13 @@ function ListWindow<T>({
         })
         if (rows && retainExits)
           setRemoved((current) => {
+            if (!current.size) return current
+            const pos = model.numeric
+              ? lookupNumericPositions(model.props.keys, current.keys())
+              : model.positions!
             let next = current
             for (const key of current.keys()) {
-              if (!model.positions.has(key)) continue
+              if (!pos.has(key)) continue
               if (next === current) next = new Map(current)
               next.delete(key)
             }
@@ -405,47 +573,81 @@ function ListWindow<T>({
     [core, model, onPrefetch, onRange, retainExits, setMounted, setRemoved, windowed],
   )
   let indices = mounted.rows
-  if (windowed && mounted.model !== model.keys) {
+  let removedPos: Map<string, number> | undefined
+  if (windowed && mounted.ids !== model.props.keys) {
+    const { first, end } = mounted
+    const prevLen = mounted.ids.length
+    const span = end - first
+    const reach = Math.max(0, first - span)
+    const lookEnd = Math.min(prevLen, end + span)
+    let positions: Map<string, number>
+    if (model.numeric) {
+      const wanted: string[] = []
+      for (const previous of indices) {
+        const k = mountedKeyAt(mounted, previous)
+        if (k !== undefined) wanted.push(k)
+      }
+      if (reach === 0 && prevLen) {
+        const k = mountedKeyAt(mounted, 0)
+        if (k !== undefined) wanted.push(k)
+      }
+      for (let old = reach; old < lookEnd; old++) {
+        const k = mountedKeyAt(mounted, old)
+        if (k !== undefined) wanted.push(k)
+      }
+      for (const key of removed.keys()) wanted.push(key)
+      positions = lookupNumericPositions(model.props.keys, wanted)
+      removedPos = positions
+    } else {
+      positions = model.positions!
+    }
     const remapped = new Set<number>()
     for (const previous of indices) {
-      const index = model.positions.get(mounted.model[previous]!)
+      const index = positions.get(mountedKeyAt(mounted, previous)!)
       if (index !== undefined) remapped.add(index)
     }
+    const full = remapped.size + span
     // fill the slots the core already put on screen before native layout measures
     // this update. a large batch adds at most one visible window of new rows.
-    const { model: keys, first, end } = mounted
-    let low = model.keys.length
+    let low = model.length
     let high = 0
     for (let old = first; old < end; old++) {
-      const index = model.positions.get(keys[old]!)
+      const index = positions.get(mountedKeyAt(mounted, old)!)
       if (index === undefined) continue
       low = Math.min(low, index)
       high = Math.max(high, index + 1)
     }
-    if (model.props.followEnd && end === keys.length && low < high) {
-      high = model.keys.length
+    if (model.props.followEnd && end === prevLen && low < high) {
+      high = model.length
       low = Math.max(low, high - (end - first))
     }
-    const span = end - first
     const limit = Math.min(high, low + span)
-    for (let index = low; index < limit; index++) remapped.add(index)
+    for (let index = low; index < limit && remapped.size < full; index++)
+      remapped.add(index)
     // the core anchors on the row at the viewport's edge when the update lands, up
     // to a window from the last published one; rows inserted after a kept row
     // there, or before the first row of a reader at the start, come on screen with it.
-    const reach = Math.max(0, first - span)
-    const head = reach === 0 && keys.length ? model.positions.get(keys[0]!) : undefined
+    // a cleared filter opens a gap after most kept rows, so fill the nearest up to a window.
+    const head =
+      reach === 0 && prevLen ? positions.get(mountedKeyAt(mounted, 0)!) : undefined
     if (head !== undefined)
-      for (let index = Math.max(0, head - span); index < head; index++)
+      for (
+        let index = Math.max(0, head - span);
+        index < head && remapped.size < full;
+        index++
+      )
         remapped.add(index)
-    for (let old = reach; old + 1 < Math.min(keys.length, end + span); old++) {
-      const at = model.positions.get(keys[old]!)
-      const next = model.positions.get(keys[old + 1]!)
-      if (at === undefined || next === undefined) continue
-      for (let index = at + 1; index < Math.min(next, at + 1 + span); index++)
-        remapped.add(index)
-    }
+    for (let away = 0; away < 2 * span && remapped.size < full; away++)
+      for (const old of [first + away, first - away - 1]) {
+        if (old < reach || old + 1 >= lookEnd) continue
+        const at = positions.get(mountedKeyAt(mounted, old)!)
+        const next = positions.get(mountedKeyAt(mounted, old + 1)!)
+        if (at === undefined || next === undefined) continue
+        for (let index = at + 1; index < next && remapped.size < full; index++)
+          remapped.add(index)
+      }
     for (const key of removed.keys()) {
-      const index = model.positions.get(key)
+      const index = positions.get(key)
       if (index !== undefined) remapped.add(index)
     }
     indices = [...remapped].sort((a, b) => a - b)
@@ -456,49 +658,107 @@ function ListWindow<T>({
   }, [planned, onWindowCommit])
   if (measureIndices?.length)
     indices = [...new Set([...indices, ...measureIndices])].sort((a, b) => a - b)
+  const [rowPool] = useState(createRowPool)
+  const recycledPlan =
+    itemType && !motion && !retainExits && windowed
+      ? rowPool.plan(
+          indices,
+          (index) => keyAt(model, index),
+          (index) => {
+            const raw = itemType(model.data[index]!, index)
+            return `${typeof raw}:${raw}`
+          },
+          (index) => pinned.has(index),
+        )
+      : undefined
+  const nextPool = recycledPlan?.next
+  useInsertionEffect(() => {
+    rowPool.commit(nextPool)
+  }, [rowPool, nextPool])
   const rows: ReactNode[] = []
-  const count = windowed ? indices.length : model.keys.length
-  for (let row = 0; row < count; row++) {
-    const index = windowed ? indices[row]! : row
-    const key = model.keys[index]
-    if (key === undefined) continue
+  const plainRow = !onRowFrame
+  const entries = recycledPlan
+    ? recycledPlan.rows
+    : (() => {
+        const list: Array<{ slot: string; key: string; index: number }> = []
+        const count = windowed ? indices.length : model.length
+        for (let row = 0; row < count; row++) {
+          const index = windowed ? indices[row]! : row
+          const key = keyAt(model, index)
+          if (key !== undefined) list.push({ slot: key, key, index })
+        }
+        return list
+      })()
+  for (let row = 0; row < entries.length; row++) {
+    const { slot, key, index } = entries[row]!
     rows.push(
-      h(WindowRow, {
-        key,
-        item: model.data[index]!,
-        index,
-        pinned: pinned.has(index),
-        renderItem,
-        rowStyle,
-        onRowFrame,
-        decorateRow,
-        onProjection,
-      }),
+      plainRow
+        ? h(PlainWindowRow, {
+            key: slot,
+            rowKey: key,
+            item: model.data[index]!,
+            index,
+            pinned: pinned.has(index),
+            renderItem,
+            rowStyle,
+            rowContext,
+          })
+        : h(WindowRow, {
+            key: slot,
+            rowKey: key,
+            item: model.data[index]!,
+            index,
+            pinned: pinned.has(index),
+            renderItem,
+            rowStyle,
+            rowContext,
+            onRowFrame,
+          }),
     )
   }
-  if (retainExits)
+  if (retainExits && removed.size) {
+    const activeRemoved =
+      removedPos ??
+      (model.numeric
+        ? lookupNumericPositions(model.props.keys, removed.keys())
+        : model.positions!)
     for (const [key, retired] of removed) {
-      if (model.positions.has(key)) continue
+      if (activeRemoved.has(key)) continue
       rows.push(
         h(WindowRow, {
           key,
+          rowKey: key,
           item: retired.item,
           index: retired.index,
           pinned: false,
           renderItem,
           rowStyle,
-          decorateRow,
-          onProjection,
-          release: () =>
-            setRemoved((current) => {
-              if (current.get(key) !== retired) return current
-              const next = new Map(current)
-              next.delete(key)
-              return next
-            }),
+          rowContext,
+          exiting: true,
         }),
       )
     }
+  }
+  const handleChildProjection = useCallback(
+    (event: PeachListProjectionEvent, row: PeachInstance) => {
+      if (!onChildListProjection) return
+      const key = row.props.listKey
+      const exiting =
+        row.props.listIndex !== undefined && (row.props.listIndex & 0x40000000) !== 0
+      const release =
+        exiting && key !== undefined
+          ? () =>
+              setRemoved((current) => {
+                if (!current.has(key)) return current
+                const next = new Map(current)
+                next.delete(key)
+                return next
+              })
+          : undefined
+      onChildListProjection(event, row, release)
+    },
+    [onChildListProjection, setRemoved],
+  )
   return h(
     ListContent,
     {
@@ -508,6 +768,7 @@ function ListWindow<T>({
       style: CONTENT,
       accessibility: ACCESSIBILITY,
       onListRange,
+      onChildListProjection: onChildListProjection ? handleChildProjection : undefined,
     },
     rows,
   )

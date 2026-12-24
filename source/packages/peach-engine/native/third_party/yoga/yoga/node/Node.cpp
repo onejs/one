@@ -410,7 +410,10 @@ void Node::processDimensions() {
   for (auto dim : {Dimension::Width, Dimension::Height}) {
     if (style_.maxDimension(dim).isDefined() &&
         yoga::inexactEquals(
-            style_.maxDimension(dim), style_.minDimension(dim))) {
+            style_.maxDimension(dim), style_.minDimension(dim)) &&
+        // a relative limit resolves to nothing while the owner is measured, and a
+        // length is clamped to it once it resolves
+        !(style_.maxDimension(dim).isRelative() && style_.dimension(dim).isPoints())) {
       processedDimensions_[yoga::to_underlying(dim)] = style_.maxDimension(dim);
     } else {
       processedDimensions_[yoga::to_underlying(dim)] = style_.dimension(dim);

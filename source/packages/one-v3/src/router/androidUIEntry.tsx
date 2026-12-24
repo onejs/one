@@ -1,8 +1,5 @@
 import { AndroidStack } from '@one/runtime/android/native-stack'
-import {
-  androidLinking as Linking,
-  setAndroidBackHandler,
-} from '@one/runtime/android/navigation'
+import { androidLinking as Linking } from '@one/runtime/android/navigation'
 import { androidSceneReady, startAndroidRoot } from '@one/runtime/android/root'
 import { nativeCssColor } from '@one/runtime/ios/native-color'
 import { PictureInPictureHost } from '../platform/ui/PictureInPicture.plain.android'
@@ -18,7 +15,7 @@ import {
 } from './routeContext'
 import { SafeAreaRoot } from './safeAreaRoot.native'
 import { StackHostContext } from './Stack'
-import { systemBack } from './systemBack'
+import { connectSystemBack } from './systemBack'
 import { TabsHostContext } from './tabsHostContext'
 import type {} from '../platform/updates/nativeUpdates'
 import type { Navigation } from './navigation'
@@ -75,16 +72,10 @@ export async function createApp({
       if (href !== undefined && href !== navigation.entry().location.href)
         void navigation.push(href).catch(console.error)
     })
-    const updateBack = () => setAndroidBackHandler(systemBack(navigation) ? onBack : null)
-    function onBack(phase: number) {
-      if (phase === 3) systemBack(navigation)?.()
-    }
-    const unsubscribe = navigation.subscribe(updateBack)
-    updateBack()
+    const back = connectSystemBack(navigation)
     return () => {
       unsubscribeCommit()
-      unsubscribe()
-      setAndroidBackHandler(null)
+      back.remove()
       unsubscribeLinks()
       detach()
     }

@@ -50,7 +50,7 @@ import {
 } from '../android/dom-input'
 import { configureAndroidPresentation } from '../android/dom-presentation'
 import { clearDesktopInput, configureDesktopInput } from '../native/desktop-input'
-import { iframeContainer } from '../native/iframe-container'
+import { androidIFrameContainer, iframeContainer } from '../native/iframe-container'
 import { packedListRecord, type PeachListPlan } from '../native/list-record'
 import { EVENT_BYTES, EVENT_CAP, readEvents } from '../web/event-record'
 import { handleOf } from '../web/handle'
@@ -86,6 +86,18 @@ import type { NativeMeasurement, SafeAreaValues } from '../../native/hostCallCon
 import type { PlatformConstants } from '../../native/hostCallContract'
 import type { AppleAppState } from '../../one/apple-lifecycle.ios'
 import type { AnyHybridObject } from 'react-native-nitro-modules'
+
+type ContainerSpec = Parameters<typeof observeNativeContainer>[1]
+
+function observeAndSendContainer(
+  node: PeachNode,
+  spec: ContainerSpec,
+  previous?: ContainerSpec,
+) {
+  observeNativeContainer(node, spec)
+  if (!sameContainerSpec(spec, previous))
+    sendNativeContainer(node, spec.kind, containerSpecPayload(spec, previous))
+}
 
 type EncodedEvent<E extends PeachEvent> = E extends { type: 5 }
   ? Omit<E, 'node' | 'recognizer'> & { node: string; recognizer: string }
@@ -156,6 +168,7 @@ type Results = {
   computedValue: string
   fontZeroAdvance: number
   hitTest: Handle
+  accessibilityName: [string, string]
   domRoute: number
   focus: [previous: Handle, next: Handle, visible: boolean]
   focused: [node: Handle, visible: boolean]
@@ -417,6 +430,10 @@ export function createNativeCore(
     },
     hitTest: (x: number, y: number, _surface: PeachSurface, root = 0) =>
       unpackHandle(call('hitTest', x, y, root)),
+    accessibilityName(node) {
+      const [name, description] = call('accessibilityName', node)
+      return { name, description }
+    },
     domRoute: (target, type, flags, out, related = 0) =>
       call('domRoute', target, type, flags, out, related),
     focused() {
@@ -514,6 +531,9 @@ export function createNativeCore(
     ...((platform === 'macos' || platform === 'ios') && {
       resizeBox: (node: PeachNode) => call('resizeBox', node),
     }),
+    ...(platform === 'ios' && {
+      documentDirection: (dir: string) => __peachCall('documentDirection', dir),
+    }),
     styleViewport: bridge?.styleViewport ?? styleViewport,
     observeStyleViewport: bridge?.observeStyleViewport ?? observeStyleViewport,
     pointerType: () =>
@@ -528,6 +548,7 @@ export function createNativeCore(
     ...(platform === 'android' && {
       supportsInput: supportsAndroidInput,
       configureInput: configureAndroidInput,
+      configureButton: (node: PeachNode) => __peachCall('systemButton', node),
       configureSelect: configureAndroidSelect,
       configurePresentation: configureAndroidPresentation,
       presentationContentSlot: false,
@@ -536,6 +557,9 @@ export function createNativeCore(
         clearAndroidInput(node)
         releaseNativeContainer(node)
       },
+      iframeContainer: androidIFrameContainer,
+      observeNativeContainer: observeAndSendContainer,
+      releaseNativeContainer,
     }),
     ...((desktop || platform === 'macos') && {
       configureInput: configureDesktopInput,
@@ -546,19 +570,19 @@ export function createNativeCore(
       animateScroll: (node: PeachNode, x: number, y: number) =>
         __peachCall('animateScroll', node, x, y),
     }),
+    ...(platform === 'windows' && {
+      iframeContainer,
+      observeNativeContainer: observeAndSendContainer,
+      releaseNativeContainer(node: PeachNode) {
+        releaseNativeContainer(node)
+        __peachCall('removeWindowsControl', node)
+      },
+    }),
     ...((platform === 'linux' || platform === 'macos') && {
       configurePresentation: configureDesktopPresentation,
       clearPresentation: clearDesktopPresentation,
       iframeContainer,
-      observeNativeContainer(
-        node: PeachNode,
-        spec: Parameters<typeof observeNativeContainer>[1],
-        previous?: Parameters<typeof observeNativeContainer>[1],
-      ) {
-        observeNativeContainer(node, spec)
-        if (!sameContainerSpec(spec, previous))
-          sendNativeContainer(node, spec.kind, containerSpecPayload(spec, previous))
-      },
+      observeNativeContainer: observeAndSendContainer,
       releaseNativeContainer(node: PeachNode) {
         releaseNativeContainer(node)
         __peachCall(platform === 'linux' ? 'linuxIFrameRelease' : 'webViewRelease', node)
@@ -613,12 +637,16 @@ export function createNativeCore(
             animateScroll: (node: PeachNode, x: number, y: number) =>
               __peachCall('scrollTo', node, x, y, 1),
             configureSelect,
+            supportsInput: () => true,
             configureInput,
             configureProgress,
+            configureButton: (node: PeachNode) =>
+              __peachCall('container', node, 'systemButton', new Uint8Array()),
             configureDisclosure,
             configurePresentation,
             clearDOMControl: clearControl,
             clearPresentation: clearControl,
+            iframeContainer,
             queueNativeContainer,
             observeNativeContainer,
             releaseNativeContainer,
@@ -628,12 +656,15 @@ export function createNativeCore(
           | 'fontZeroAdvance'
           | 'animateScroll'
           | 'configureSelect'
+          | 'supportsInput'
           | 'configureInput'
           | 'configureProgress'
+          | 'configureButton'
           | 'configureDisclosure'
           | 'configurePresentation'
           | 'clearDOMControl'
           | 'clearPresentation'
+          | 'iframeContainer'
           | 'queueNativeContainer'
           | 'observeNativeContainer'
           | 'releaseNativeContainer'
@@ -646,7 +677,7 @@ export function createNativeCore(
         'setNestedScrollHandler',
         !handler
           ? 0
-          : platform === 'ios' || platform === 'macos' || platform === 'linux'
+          : platform !== 'android'
             ? (event: Uint8Array) =>
                 handler(
                   nestedEvent(
@@ -749,7 +780,7 @@ export function createNativeCore(
       call(
         'motion',
         node,
-        platform === 'android' ? JSON.stringify(kernel) : motionRecord(kernel, output),
+        motionRecord(kernel, output),
         output,
         scroll?.node ?? 0,
         scroll?.axis === 'x' ? 1 : 0,

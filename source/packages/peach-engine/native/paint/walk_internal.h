@@ -74,6 +74,7 @@
 #include "webview_frame.h"
 #endif
 #include "../core/style/shadow_style.h"
+#include "../core/style/slot_records.h"
 #include "../core/style/border_style.h"
 #include "../core/style/layout_style.h"
 #include "../core/style/visual_style.h"
@@ -186,7 +187,6 @@ extern "C" double* peach_scene_bookkeeping_clock();
 #include "src/core/SkPicturePriv.h"
 #include "src/shaders/SkShaderBase.h"
 
-#include "../site_gate.h"
 
 #include "../core/host_import.h"
 #include "../core/host_now.h"
@@ -298,7 +298,7 @@ void peach_box_shadow_inset(SkCanvas* canvas, float r, float g, float b, float a
 void peach_box_layer_shadow(SkCanvas* canvas, float r, float g, float b, float a,
                             double squircle, double sigma, double x, double y, double w,
                             double h, double tl, double tr, double br, double bl,
-                            double offsetX, double offsetY, int motion);
+                            double offsetX, double offsetY, int motion, double grid);
 void peach_box_clip_difference(SkCanvas* canvas, double x, double y, double w, double h,
                                double tl, double tr, double br, double bl, double squircle);
 void peach_box_cached_outer_shadow(SkCanvas* canvas, float r, float g, float b, float a,
@@ -306,6 +306,16 @@ void peach_box_cached_outer_shadow(SkCanvas* canvas, float r, float g, float b, 
                                    double sh, double stl, double str, double sbr, double sbl,
                                    const SkPixmap* composite = nullptr, int motion = 0,
                                    double divisor = 0);
+int peach_box_cached_inset_shadow(SkCanvas* canvas, float r, float g, float b, float a,
+                                  double sigma, double squircle, double x, double y, double w,
+                                  double h, double tl, double tr, double br, double bl,
+                                  const double* widths, double offsetX, double offsetY,
+                                  double spread, int motion = 0);
+void peach_box_cached_blurred_border(SkCanvas* canvas, float r, float g, float b, float a,
+                                     double sigma, double squircle, double borderWidth,
+                                     double x, double y, double w, double h,
+                                     double tl, double tr, double br, double bl, int motion = 0,
+                                     int borderImage = 0, double dpr = 1);
 void peach_box_outline(SkCanvas* canvas, float r, float g, float b, float a, double x, double y,
                        double w, double h, double width, double offset, double tl, double tr,
                        double br, double bl, double squircle, int style);
@@ -961,6 +971,7 @@ struct PictureRecord {
     double wireRevision = -1, ckVersion = -1, deviceScale = -1, paintWidth = -1, paintHeight = -1;
     bool live = false;
     bool contentsOnly = false;
+    bool inlineTextRaster = false;
     double boxWidth = 0, boxHeight = 0;
     sk_sp<SkPicture> picture;
     double fontGeneration = -1;
@@ -1195,7 +1206,8 @@ extern uint64_t hostedPortalsVersion;
 
 void elevationReach(int slot, double elevation, double scale, double lightX, double lightZ,
                     double radius, double& horizontal, double& vertical);
-void effectOutsets(int slot, double w, double h, bool clips, bool elevation, double out[4]);
+void effectOutsets(int slot, double w, double h, bool clips, bool elevation, double out[4],
+                   bool includeFilter = true);
 
 constexpr int kMaterialRecipe = 11;
 constexpr int kMaterialMirror = 1;
@@ -1386,12 +1398,6 @@ struct ExtentParameterKey {
     }
 };
 // the newest own generation among a node's ancestors
-struct AncestorGenEntry {
-    uint64_t epoch = 0;
-    double clock = -1;
-    double value = 0;
-};
-extern std::vector<AncestorGenEntry> ancestorGenCache;
 double ancestorGeneration(int slot);
 ExtentParameterKey extentParameterKey(int slot, double w, double h,
                                       const ExtentParameterKey& previous,
@@ -1490,11 +1496,14 @@ struct RetainedPaint {
     bool viewport = false;
     // whether this record or any static descendant paints text (depends on fontGeneration)
     bool hasText = false;
-    // finite paint-extent bounds for viewport-culling a live program while its
-    // subtree bounds generation stays unchanged
+    // finite paint-extent bounds for viewport-culling a live program, placed at
+    // the origin it recorded at. an edit below a live site keeps the program,
+    // so the full subtree revision measures them again
     bool hasCullBounds = false;
     SkRect cullBounds = SkRect::MakeEmpty();
+    double cullX = 0, cullY = 0;
     double cullBoundsGen = 0;
+    uint64_t cullRevision = 0;
     bool hasProgram() const { return program != nullptr || !directChildren.empty(); }
     ~RetainedPaint();
 };
@@ -1526,10 +1535,12 @@ const double* extentLayoutMatrix(int slot);
 InkExtent placePaintExtent(const IntrinsicPaintExtent& record, int slot,
                            double x, double y, double w, double h, bool skipPortalViews,
                            bool subtree, bool transform, bool includeChildren,
-                           double ancestors = NAN);
+                           double ancestors = NAN, bool applyFilter = true,
+                           bool skipPromoted = false);
 InkExtent computePaintExtent(int slot, double x, double y, double w, double h,
                              bool skipPortalViews, bool subtree, bool transform = true,
-                             bool includeChildren = true, double ancestors = NAN);
+                             bool includeChildren = true, double ancestors = NAN,
+                             bool applyFilter = true, bool skipPromoted = false);
 InkExtent paintExtent(int slot, double x, double y, double w, double h,
                       bool skipPortalViews, bool subtree, double ancestors = NAN);
 int layerBounds(const Walk& walk, int slot, double x, double y, double w, double h,
@@ -1565,6 +1576,9 @@ struct CssBlendBackdrop {
     ~CssBlendBackdrop() { cssBlendBackdrop = enclosing; }
 };
 void eraseBackdropStreaksForPrefix(const std::string& prefix);
+bool canFuseBlendedBackdropBlur(const Walk& walk, int slot);
+bool paintBlendedBackdropBlur(Walk& walk, int slot, double x, double y, double w, double h,
+                              const double* radii, double shape, bool antialias, bool caRounded);
 void paintMaterial(Walk& walk, int slot, double x, double y, double w, double h,
                    FilterRecord* foreground = nullptr);
 uint32_t paintUIMaterial(SkCanvas* canvas, SkSurface* surface, int damageId, double dpr,
@@ -1694,7 +1708,7 @@ struct LiveImageCache {
     std::shared_ptr<const peach_image::DeviceFrameSlot> frameSlot;
     ImageRecord record;
 };
-extern std::vector<LiveImageCache> liveImages;
+extern peach_style_store::SlotPool<LiveImageCache> liveImages;
 extern std::vector<double> imageLastChangeMs;
 #endif
 
@@ -2185,9 +2199,15 @@ sk_sp<SkShader> glassInkShader(double id, double offsetX, double offsetY);
 sk_sp<SkShader> inkShader(const Walk& walk, int slot, double w, double h);
 peach_glass::Key glassKey(const Walk& walk, int slot, double x, double y, double w, double h,
                           double pathGen);
-sk_sp<SkImageFilter> contentShadowFilter(int slot, double& reach);
+sk_sp<SkImageFilter> contentShadowFilter(int slot);
+// how far past its content a content shadow paints, 0 without one
+double contentShadowReach(int slot);
+// whether a core animation shadow falls from the content, which needs no box
+bool castsLayerShadow(int slot);
 constexpr double kLittleGlowReach = 4;
 const SkGradient& littleGlowProfile();
+// bound the overview warm list and lookups even for tiny rim masks.
+constexpr size_t kRimShadowImages = 64;
 void paintShadows(SkCanvas* canvas, int damageId, int slot, int kind, double x, double y, double w,
                   double h, const double* radii, double opacity, double rootScale,
                   double motionMs = -1, bool glass = false);
@@ -2221,7 +2241,8 @@ void paintParagraph(SkCanvas* canvas, const TextRecord& record, float x, float y
 void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
               double pendingDeviceScale, int slot, double walkDpr, int flags = 0);
 void drawFieldHandles(SkCanvas* canvas, int slot, double x, double y, double dpr);
-SkRect measureTextInk(const TextRecord& record);
+// `drawn` leaves out the room the font reserves for letters this text does not have
+SkRect measureTextInk(const TextRecord& record, bool drawn = false);
 const SkRect& textInk(TextRecord& record);
 int textLayoutOrigin(int slot, double& x, double& y, bool& transformed);
 bool textCurrent(int slot, double dpr, double fontGeneration, int flags);
@@ -2238,7 +2259,7 @@ void drawImage(const Walk& walk, SkCanvas* canvas, const ImageRecord& record, do
                double y, double w, double h, const double* radii);
 #ifndef PEACH_STANDALONE_CORE
 bool paintNativeLiveImage(Walk& walk, int slot, double x, double y, double w, double h);
-void refreshReplayedLiveImage(int slot, ImageRecord& rec, double frameMs);
+void refreshReplayedLiveImage(const Walk& walk, int slot, ImageRecord& rec);
 bool importedImageLeaf(const Walk& walk, int slot);
 #endif
 const ImageRecord* opaqueImageRecord(int slot);
@@ -2251,7 +2272,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                              int fillAA, int fillCaRounded, const CoverChain& cover);
 
 // Scroll & frame table (walk_scroll_table.cpp)
-bool opaqueBackground(int slot, SkColor4f& color);
+bool opaqueBackground(int slot, SkColor4f& color, double inset = 0);
 bool tickIndicator(int slot, double now);
 void dropIndicator(int slot, bool release);
 peach_damage::Damage indicatorDamage(int slot, bool chrome);
@@ -2553,6 +2574,11 @@ bool coversClip(const Walk& walk, int slot, double x, double y, double pathGen);
 bool holdsProjection(int slot);
 int findRetainedKey(const Walk& walk, int slot, double parentX, double parentY, double pathGen,
                     double key[kRetainedKeys]);
+inline SkRect picturePaintBounds(int slot, const SkRect& cull, double w, double h) {
+    if (!cull.isEmpty() && peach_style_store::visualResizeMode(slot) == PEACH_ENUM_resizeMode_stretch)
+        return SkRect::MakeWH(w, h);
+    return cull;
+}
 bool paintLeaf(Walk& walk, int slot, int kind, double x, double y, double w, double h);
 void clearHostOverflowClipMemo();
 sk_sp<SkRuntimeEffect> uikitGlassEffect(int index);

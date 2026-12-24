@@ -526,6 +526,7 @@ inline void readRecord(Reader& in, StackRoute& out) {
 struct Stack {
   std::optional<StackSearchCommand> searchCommand;
   std::vector<StackRoute> routes;
+  std::optional<std::string> userInterfaceStyle;
   bool operator==(const Stack&) const = default;
 };
 
@@ -537,6 +538,9 @@ inline void readRecord(Reader& in, Stack& out) {
       auto& item1 = out.routes.emplace_back();
       readRecord(in, item1);
     }
+  }
+  if (in.hasFields()) {
+    if (const auto value = in.string()) out.userInterfaceStyle = std::string(*value);
   }
 }
 

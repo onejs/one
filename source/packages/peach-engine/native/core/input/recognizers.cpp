@@ -366,8 +366,9 @@ void domGestures(CoreState& coreState, Table& table, peach::input::PointerArena&
     auto& config = recognizer.config;
     config.kind = static_cast<Kind>(kind);
     config.cancels_touches_in_view = Toggle::kOff;
-    // a touch that leaves the slop is no longer a click
+    // a touch that leaves the slop is no longer a click, but a press held any length still is
     config.fails_past_touch_slop = kind == PEACH_RECOGNIZER_TAP;
+    if (kind == PEACH_RECOGNIZER_TAP) config.max_duration_ms = peach::input::gesture::kInfinity;
     auto& nodeOwned = table.byNode[slot];
     nodeOwned.insert(std::ranges::lower_bound(nodeOwned, index), index);
     ++coreState.revision;

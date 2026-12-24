@@ -80,6 +80,7 @@ class SceneImports {
                                       const uint8_t* bytes, uint32_t length);
   using ApplyFreshBatch = size_t (*)(void* user, const ImportedRecord* records, size_t count,
                                      const peach_node* handles, uint32_t fastFlags);
+  using Reparent = void (*)(void* user, int slot, peach_node node);
   static constexpr uint32_t kFastSkipCreatedFrame = 1u << 0;
   static constexpr uint32_t kFastSkipGuestViewApply = 1u << 1;
   static constexpr uint32_t kFastAdoptHitDirect = 1u << 2;
@@ -94,7 +95,7 @@ class SceneImports {
                Observe observe = nullptr, const int32_t* exits = nullptr, size_t exitCount = 0,
                ClassifyLayerMotion classifyLayerMotion = nullptr, bool skipNonVisual = false,
                uint32_t fastApplyFlags = 0, bool* freshTreeOut = nullptr,
-               ApplyFreshBatch applyFresh = nullptr);
+               ApplyFreshBatch applyFresh = nullptr, Reparent onReparent = nullptr);
   // the receiver can drop one generation or all surfaces of an ended publisher
   peach_status forget(const peach_scene_owner& scope);
   peach_node mountRetained(const peach_scene_owner& scope, int32_t tag, const peach_rect& frame);

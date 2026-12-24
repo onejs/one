@@ -4,18 +4,83 @@
 // encodings share serialization, replacement and parsing below. module path
 // identity is read by the guest router and must remain an executable last line.
 
+export const PEACH_CONFIGURED_FILES_HOOK = '__peachInstallConfiguredFiles'
+
+// the installer occupies the start of the first line. the guest can
+// contain its own factories and installers on subsequent lines.
+export function stripConfiguredBundlePrefix(source: string): string {
+  if (!source.startsWith('(function(){')) return source
+  const newline = source.indexOf('\n')
+  const first = newline < 0 ? source : source.slice(0, newline)
+  const hook = first.indexOf(
+    'globalThis[' + JSON.stringify(PEACH_CONFIGURED_FILES_HOOK) + ']',
+  )
+  if (hook < 0) return source
+  const end = /install\(loaded\);?\}\)\(\);/.exec(first.slice(hook))
+  return end ? source.slice(hook + end.index + end[0].length) : source
+}
+
+interface FooterIndex {
+  source: string
+  blockStart: number
+  stopNewline: number
+  lines: ReadonlyArray<{ newline: number; line: number }>
+}
+
+let footerCache: FooterIndex[] = []
+let footerCacheTimer: unknown
+
+function getFooterIndex(source: string): FooterIndex {
+  for (let i = 0; i < footerCache.length; i++) {
+    if (footerCache[i]!.source === source) return footerCache[i]!
+  }
+  const lines: { newline: number; line: number }[] = []
+  let end = source.length
+  let stopNewline = -1
+  while (end > 0) {
+    const newline = source.lastIndexOf('\n', end - 1)
+    if (newline < 0) break
+    const line = newline + 1
+    if (!isFooterBlockLine(source, line, end)) {
+      stopNewline = newline
+      break
+    }
+    lines.push({ newline, line })
+    end = newline
+  }
+  const entry: FooterIndex = { source, blockStart: end, stopNewline, lines }
+  if (footerCache.length >= 2) footerCache.shift()
+  footerCache.push(entry)
+  // release strong references shortly after boot so multi-MB bundle strings can be GC'd
+  if (footerCacheTimer === undefined && typeof setTimeout === 'function') {
+    const timer: unknown = setTimeout(() => {
+      footerCache = []
+      footerCacheTimer = undefined
+    }, 500)
+    footerCacheTimer = timer
+    if (
+      timer !== null &&
+      typeof timer === 'object' &&
+      'unref' in timer &&
+      typeof timer.unref === 'function'
+    ) {
+      timer.unref()
+    }
+  }
+  return entry
+}
+
 // footer writers append assignments or comments ahead of module path identity.
 // walking that block from the end finds a footer, or proves it absent, without
 // reading the whole bundle. returns the newline before the footer, or -1.
 export function findBundleFooter(source: string, prefix: string): number {
-  let end = source.length
-  while (end > 0) {
-    const newline = source.lastIndexOf('\n', end - 1)
-    if (newline < 0) return -1
-    const line = newline + 1
-    if (source.startsWith(prefix, line)) return newline
-    if (!isFooterBlockLine(source, line, end)) return -1
-    end = newline
+  const index = getFooterIndex(source)
+  for (let i = 0; i < index.lines.length; i++) {
+    const entry = index.lines[i]!
+    if (source.startsWith(prefix, entry.line)) return entry.newline
+  }
+  if (index.stopNewline >= 0 && source.startsWith(prefix, index.stopNewline + 1)) {
+    return index.stopNewline
   }
   return -1
 }
@@ -36,13 +101,68 @@ export function splitBundleFooterBlock(source: string): {
   code: string
   footers: string
 } {
-  let end = source.length
-  while (end > 0) {
-    const newline = source.lastIndexOf('\n', end - 1)
-    if (newline < 0 || !isFooterBlockLine(source, newline + 1, end)) break
-    end = newline
+  const { blockStart } = getFooterIndex(source)
+  return { code: source.slice(0, blockStart), footers: source.slice(blockStart) }
+}
+
+function bytesMatchAscii(bytes: Uint8Array, offset: number, ascii: string): boolean {
+  if (offset < 0 || offset + ascii.length > bytes.byteLength) return false
+  for (let i = 0; i < ascii.length; i++) {
+    if (bytes[offset + i] !== ascii.charCodeAt(i)) return false
   }
-  return { code: source.slice(0, end), footers: source.slice(end) }
+  return true
+}
+
+function isFooterBlockLineBytes(bytes: Uint8Array, line: number, end: number): boolean {
+  return (
+    line === end ||
+    bytesMatchAscii(bytes, line, 'globalThis.') ||
+    bytesMatchAscii(bytes, line, '//')
+  )
+}
+
+// byte-level equivalent of stripHostBundleFooters + getFooterIndex so constrained
+// hosts can decode the executable body once without allocating a full unstripped string.
+export function splitHostFooterBytes(
+  bytes: Uint8Array,
+  hostOnlyPrefixes: readonly string[],
+): { bodyEnd: number; footerBlockStart: number } {
+  let end = bytes.byteLength
+  while (end > 0) {
+    const b = bytes[end - 1]!
+    if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d) end--
+    else break
+  }
+  let pos = end
+  const findPrevNewline = (from: number) => {
+    for (let i = from - 1; i >= 0; i--) {
+      if (bytes[i] === 0x0a) return i
+    }
+    return -1
+  }
+  const lastNl = findPrevNewline(pos)
+  if (lastNl >= 0 && bytesMatchAscii(bytes, lastNl + 1, '//# sourceMappingURL=')) {
+    pos = lastNl
+  }
+  let stripped = false
+  for (;;) {
+    const nl = findPrevNewline(pos)
+    if (nl < 0) break
+    const lineStart = nl + 1
+    if (!hostOnlyPrefixes.some((prefix) => bytesMatchAscii(bytes, lineStart, prefix)))
+      break
+    pos = nl
+    stripped = true
+  }
+  const bodyEnd = stripped ? pos : bytes.byteLength
+  let footerBlockStart = pos
+  while (footerBlockStart > 0) {
+    const nl = findPrevNewline(footerBlockStart)
+    if (nl < 0) break
+    if (!isFooterBlockLineBytes(bytes, nl + 1, footerBlockStart)) break
+    footerBlockStart = nl
+  }
+  return { bodyEnd, footerBlockStart }
 }
 
 function readFooter(

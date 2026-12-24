@@ -152,6 +152,8 @@ export async function androidNitroInputs(
     '-I',
     jsi,
     '-I',
+    join(reactNative, 'ReactCommon'),
+    '-I',
     join(compiled.directory, 'one/nitrogen/generated/shared/c++'),
     ...compiled.objects,
   ]

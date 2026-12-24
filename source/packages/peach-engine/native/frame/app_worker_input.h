@@ -32,11 +32,9 @@ struct TenantAuxSurfaceConfig {
 };
 
 struct TenantDrainReceipt {
-  int status_mask = 0;
-  int rings_drained = 0;
   bool woke_scroll = false;
   bool woke_frame = false;
-  bool pointer_idle = false;
+  bool discrete = false;
 };
 
 struct TenantPointerSample {

@@ -4,12 +4,16 @@ import { bunExecutable } from '@one/bundler/bun-process'
 import { frameworkFile } from '@one/bundler/framework-files'
 import { buildCoreAppRelease } from '@one/native-engine/bundle-app'
 import { lazySdkFacadeGlobals } from '@one/native-engine/sdk-facade-globals'
+import { installBackgroundWorkers } from 'peach-engine/core-abi/native/background-workers'
 import { generateIOSApp } from '../build/iosApp'
 import { prepareHeadless } from './headlessDriver'
 import type { CompilerPlugin } from '@one/bundler'
 
 export function prepareHeadlessIOS(root: string, runtime?: string) {
-  return prepareHeadless(root, runtime, (outdir) => buildHeadlessIOS(root, outdir))
+  return prepareHeadless(root, runtime, {
+    build: (outdir) => buildHeadlessIOS(root, outdir),
+    installWorkers: (entry) => installBackgroundWorkers(false, entry),
+  })
 }
 
 async function buildHeadlessIOS(root: string, outdir: string) {
@@ -61,6 +65,11 @@ registerHeadlessIOS(() => import(${JSON.stringify(app.entry)}).then(({ start }) 
     linkedSwiftRoutes: false,
     host,
   })
-  await writeFile(join(outdir, 'client.js'), release.code)
+  await Promise.all([
+    writeFile(join(outdir, 'client.js'), release.code),
+    ...Array.from(release.workerEntries ?? [], ([name, code]) =>
+      writeFile(join(outdir, name), code),
+    ),
+  ])
   return { entry: 'client.js', css: [], routeCss: {} }
 }

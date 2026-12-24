@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -23,6 +24,7 @@ import { embeddedUpdate } from '../../../one-v3/src/updates/embeddedUpdate'
 import { readZipEntry, readZipFile } from '../build/zip'
 import { compileBunProgram } from '../closure/bun-program'
 import { androidArchiveClasses } from './archive-inputs'
+import { packageExpoHost } from './expo-host'
 import {
   androidAppNativeSources,
   androidConfiguredServices,
@@ -47,8 +49,8 @@ import {
   readAndroidRuntime,
   type AndroidRuntimeTarget,
 } from './runtime'
+import { androidNdkTool, requireJdk } from './sdk'
 import { androidServiceLibraries } from './service-inputs'
-import { androidNdkTool } from './sdk'
 
 export async function assembleInstalledAndroidApp({
   root,
@@ -84,7 +86,14 @@ export async function assembleInstalledAndroidApp({
     output,
     join(toolDirectory, 'bin/one-linux-vm'),
   )
+  requireJdk()
   const { sdk } = sdkTools(37, process.env.ANDROID_NDK_ROOT ? undefined : runtime.ndk)
+  const ndk = process.env.ANDROID_NDK_ROOT || join(sdk, 'ndk', runtime.ndk)
+  const strip = androidNdkTool(ndk, 'llvm-strip')
+  if (!existsSync(strip))
+    throw new Error(
+      `Missing Android NDK tool ${strip}. Set ANDROID_NDK_ROOT to an installed NDK or install ndk;${runtime.ndk} and unset ANDROID_NDK_ROOT.`,
+    )
   // gradle and the sdk tools the build starts find the same sdk
   process.env.ANDROID_HOME = sdk
   const app = await generateAndroidApp(root, output)
@@ -212,14 +221,35 @@ export async function assembleInstalledAndroidApp({
     )
   } else rmSync(updatesConfig, { force: true })
   const libraries = join(inputs, 'lib', androidABI(target))
+  rmSync(join(inputs, 'lib'), { recursive: true, force: true })
   mkdirSync(libraries, { recursive: true })
-  const ndk = process.env.ANDROID_NDK_ROOT ?? join(sdk, 'ndk', runtime.ndk)
-  execFileSync(
-    androidNdkTool(ndk, 'llvm-strip'),
-    ['--strip-all', '-o', join(libraries, 'libbun.so'), program],
-    { stdio: 'inherit', windowsHide: true },
-  )
-  copyFileSync(host, join(libraries, 'libpeach.so'))
+  for (const [name, library] of [
+    ['libbun.so', program],
+    ['libpeach.so', host],
+  ] as const)
+    execFileSync(strip, ['--strip-all', '-o', join(libraries, name), library], {
+      stdio: 'inherit',
+      windowsHide: true,
+    })
+  // a release build keeps the unstripped libraries so its native crash frames can be symbolicated
+  const symbols = devURL === undefined ? join(inputs, 'symbols') : undefined
+  rmSync(join(inputs, 'symbols'), { recursive: true, force: true })
+  if (symbols) {
+    mkdirSync(join(symbols, androidABI(target)), { recursive: true })
+    copyFileSync(program, join(symbols, androidABI(target), 'libbun.so'))
+    copyFileSync(host, join(symbols, androidABI(target), 'libpeach.so'))
+  }
+  // development and React Native apps carry no link set and keep every optional feature
+  const linkSet = reactNative ? undefined : graph.oneLinkSet
+  const linked = {
+    billing: !reactNative && !linkSet?.omittedServices.has('OnePurchases'),
+    review: !reactNative && !linkSet?.omittedServices.has('OneStoreReview'),
+    camera: !linkSet || linkSet.groups.includes('media'),
+    video: !linkSet || linkSet.groups.includes('video'),
+    ...services,
+  }
+  // an app or package keeps its own copy of a library the runtime ships but this app leaves out
+  const shipped = androidLinkedArchives(runtime.archives, linked)
   const nitro = graph.nitroPackages.length
     ? await nitroPackageInputs({
         root,
@@ -228,10 +258,12 @@ export async function assembleInstalledAndroidApp({
         target,
         packages: graph.nitroPackages,
         ndk,
+        shipped,
       })
     : null
-  if (nitro) {
+  if (reactNative || nitro)
     copyFileSync(runtime.nitro.library, join(libraries, 'libpeachnitro.so'))
+  if (nitro) {
     // packages may bundle their own C++ runtime; the add-on links react-android's, and
     // React Native's Gradle plugin likewise keeps one
     writeFileSync(
@@ -253,23 +285,16 @@ export async function assembleInstalledAndroidApp({
           ndk,
           modules: appModules ?? { sources: [], archives: [], maven: [] },
           routes: kotlinRoutes,
+          shipped,
         })
       : []
-  // development and React Native apps carry no link set and keep every optional feature
-  const linkSet = reactNative ? undefined : graph.oneLinkSet
-  const linked = {
-    billing: !reactNative && !linkSet?.omittedServices.has('OnePurchases'),
-    review: !reactNative && !linkSet?.omittedServices.has('OneStoreReview'),
-    camera: !linkSet || linkSet.groups.includes('media'),
-    video: !linkSet || linkSet.groups.includes('video'),
-    ...services,
-  }
   // a service library may need one an unlinked feature leaves out
   const runtimeLibraries = await androidServiceLibraries(
     androidLinkedServices
       .filter((service) => linked[service.name])
       .map((service) => service.library),
-    androidLinkedArchives(runtime.archives, linked),
+    shipped,
+    runtime.serviceLock,
   )
   const serviceClasses = androidLinkedServices.map((service) => {
     const classes = runtime.services.get(service.name)
@@ -277,6 +302,25 @@ export async function assembleInstalledAndroidApp({
     return linked[service.name] ? classes.linked : classes.unlinked
   })
   const appPath = join(output, unsigned ? 'app-release-unsigned.apk' : 'app.apk')
+  const nativeSources = appKotlin.length
+    ? androidAppNativeSources(linked)
+    : androidNoNativeSources(linked)
+  if (graph.reactNativeLibraries.some((path) => basename(path) === 'expo-modules-core')) {
+    packageExpoHost({
+      root,
+      inputs,
+      runtime,
+      abi: androidABI(target),
+      nativeSources,
+      appPath,
+      applicationId: manifest.android.applicationId,
+      version: manifest.version,
+      versionCode: manifest.android.versionCode,
+      unsigned,
+      signing,
+    })
+    return { appPath, manifest }
+  }
   await packageAndroidHost({
     manifest,
     root,
@@ -287,9 +331,7 @@ export async function assembleInstalledAndroidApp({
         ? 'dev.peach.core.PeachReactActivity'
         : 'dev.peach.core.PeachActivity',
     reactActivity: reactNative,
-    nativeSources: appKotlin.length
-      ? androidAppNativeSources(linked)
-      : androidNoNativeSources(linked),
+    nativeSources,
     output: appPath,
     unsigned,
     signing,
@@ -306,6 +348,7 @@ export async function assembleInstalledAndroidApp({
     ),
     excludeNativeLibraries: nitro ? ['libc++_shared.so'] : [],
     development: devURL !== undefined,
+    nativeSymbols: symbols,
   })
   return { appPath, manifest }
 }
@@ -333,6 +376,7 @@ async function nitroPackageInputs({
   target,
   packages,
   ndk,
+  shipped,
 }: {
   root: string
   output: string
@@ -340,6 +384,7 @@ async function nitroPackageInputs({
   target: AndroidRuntimeTarget
   packages: readonly string[]
   ndk: string
+  shipped: string[]
 }) {
   const nitroRoot = dirname(
     createRequire(join(root, 'package.json')).resolve(
@@ -367,9 +412,7 @@ async function nitroPackageInputs({
   // the runtime's own archives win over Gradle's copy of the same artifact
   // the runtime's archives already resolved newer copies of the AndroidX and Facebook
   // libraries a package's Gradle graph also pulls in, sometimes under renamed artifacts
-  const installed = new Set(
-    runtime.archives.flatMap((file) => androidArchiveClasses(file)),
-  )
+  const installed = new Set(shipped.flatMap((file) => androidArchiveClasses(file)))
   const reactAndroid = built.files.find(
     (file) => basename(file) === `react-android-${runtime.nitro.reactNative}-release.aar`,
   )
@@ -393,6 +436,7 @@ async function appKotlinInputs({
   ndk,
   modules,
   routes,
+  shipped,
 }: {
   root: string
   output: string
@@ -400,6 +444,7 @@ async function appKotlinInputs({
   ndk: string
   modules: NonNullable<ReturnType<typeof androidModuleInputs>>
   routes: string[]
+  shipped: string[]
 }) {
   const inputs = join(output, 'app-kotlin')
   const { archive } = await buildAndroidKotlinSources({
@@ -408,18 +453,13 @@ async function appKotlinInputs({
     inputs,
     ndk,
     appModules: modules,
-    installed: {
-      compileOnly: runtime.archives,
-      work: join(output, 'app-kotlin-work'),
-    },
+    installed: { compileOnly: runtime.archives },
   })
   const directory = join(inputs, androidModuleArchiveDirectory)
   const files = readdirSync(directory)
     .sort()
     .map((file) => join(directory, file))
-  const installed = new Set(
-    runtime.archives.flatMap((file) => androidArchiveClasses(file)),
-  )
+  const installed = new Set(shipped.flatMap((file) => androidArchiveClasses(file)))
   return files.filter(
     (file) =>
       basename(file) === basename(archive) ||

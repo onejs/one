@@ -1,9 +1,14 @@
 // minimal S3v4-signed upload for R2 — no external deps
 import { createHash, createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { brotliDecompressSync, gunzipSync } from 'node:zlib'
+import { promisify } from 'node:util'
+import { brotliDecompressSync, gunzip, gunzipSync } from 'node:zlib'
+
+const gunzipAsync = promisify(gunzip)
 
 export const BUILDER_ARCHIVE_BUCKET = 'soot-cf-demo-files'
 
@@ -38,17 +43,33 @@ function decodeXmlText(value: string): string {
     .replace(/&apos;/g, "'")
 }
 
-function getConfig() {
+function getConfig(bucket?: string) {
+  const useArchive =
+    bucket === BUILDER_ARCHIVE_BUCKET &&
+    Boolean(process.env.R2_ARCHIVE_ACCESS_KEY && process.env.R2_ARCHIVE_SECRET_KEY)
   return {
     endpoint: process.env.R2_ENDPOINT || '',
     bucket: process.env.R2_BUCKET || 'sootbean-files',
-    accessKey: process.env.R2_ACCESS_KEY || '',
-    secretKey: process.env.R2_SECRET_KEY || '',
+    accessKey:
+      (useArchive ? process.env.R2_ARCHIVE_ACCESS_KEY : process.env.R2_ACCESS_KEY) || '',
+    secretKey:
+      (useArchive ? process.env.R2_ARCHIVE_SECRET_KEY : process.env.R2_SECRET_KEY) || '',
+    sessionToken:
+      (useArchive
+        ? process.env.R2_ARCHIVE_SESSION_TOKEN
+        : process.env.R2_SESSION_TOKEN) || '',
     region: 'auto',
   }
 }
 
 const BUILDER_R2_KEYS = ['R2_ENDPOINT', 'R2_ACCESS_KEY', 'R2_SECRET_KEY'] as const
+const OPTIONAL_BUILDER_R2_KEYS = [
+  'R2_SESSION_TOKEN',
+  'R2_READ_ONLY',
+  'R2_ARCHIVE_ACCESS_KEY',
+  'R2_ARCHIVE_SECRET_KEY',
+  'R2_ARCHIVE_SESSION_TOKEN',
+] as const
 // Team Machine windows and remote jobs do not pass the parent environment, so every fleet
 // builder keeps the three credentials here, beast included.
 const BUILDER_R2_ENV = join(homedir(), '.team-machine/native-capture-drainer/r2.env')
@@ -65,7 +86,12 @@ export function loadBuilderR2Credentials() {
     const match = line.match(/^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*?)\s*$/)
     if (!match) continue
     const key = match[1]
-    if (!key || !BUILDER_R2_KEYS.some((name) => name === key) || process.env[key])
+    if (
+      !key ||
+      (!BUILDER_R2_KEYS.some((name) => name === key) &&
+        !OPTIONAL_BUILDER_R2_KEYS.some((name) => name === key)) ||
+      process.env[key]
+    )
       continue
     const value = (match[2] ?? '').replace(/^(['"])(.*)\1$/, '$2')
     if (value) process.env[key] = value
@@ -73,9 +99,16 @@ export function loadBuilderR2Credentials() {
   return BUILDER_R2_KEYS.every((key) => process.env[key])
 }
 
-export function requireR2Config() {
+// a rented builder holds a credential that only reads: it restores what the fleet
+// published and builds the rest itself, taking no lease and publishing nothing
+export function builderR2ReadOnly() {
   loadBuilderR2Credentials()
-  const config = getConfig()
+  return process.env.R2_READ_ONLY === '1'
+}
+
+export function requireR2Config(bucket?: string) {
+  loadBuilderR2Credentials()
+  const config = getConfig(bucket)
   if (!config.endpoint || !config.accessKey || !config.secretKey) {
     throw new Error('missing R2 credentials (R2_ENDPOINT, R2_ACCESS_KEY, R2_SECRET_KEY)')
   }
@@ -89,7 +122,7 @@ function signR2Request(
   body: Buffer | string,
   extraHeaders: Record<string, string> = {},
 ): Record<string, string> {
-  const config = requireR2Config()
+  const config = requireR2Config(path.split('/')[1])
   const now = new Date()
   const date = now
     .toISOString()
@@ -103,6 +136,7 @@ function signR2Request(
     host: new URL(config.endpoint).host,
     'x-amz-content-sha256': payloadHash,
     'x-amz-date': date,
+    ...(config.sessionToken ? { 'x-amz-security-token': config.sessionToken } : {}),
   }
 
   const headerKeys = Object.keys(headers).sort()
@@ -220,7 +254,33 @@ export async function uploadToR2(
   contentEncoding?: string,
   timeoutMs = 300_000,
 ): Promise<string> {
-  const config = requireR2Config()
+  // a native image is read by every host, so an address only its builder's bridge answers is a 404
+  if (key.startsWith('native/') && key.endsWith('.json') && !contentEncoding) {
+    let text = body.toString()
+    // an escaped quote is text inside a value, such as a url in a header's comment.
+    const local =
+      /(?<!\\)"(?:\/__peach\/|https?:\/\/(?:[^"/]*\.)?(?:localhost|127\.0\.0\.1)[:/])[^"]*"/g
+    // ios-rn.json is a relocatable archive. its reader serves the listed assets on each host.
+    const bundled = new Set<string>()
+    if (key.startsWith('native/ios-rn/') && key.endsWith('/ios-rn.json')) {
+      const archive = JSON.parse(text)
+      const { assets } = archive
+      // expo's default Metro origin is an app setting. keep checking every file path.
+      const plist = archive.metadata?.expoSwift?.nativeAppIdentity?.infoPlist
+      const launcher = plist?.DEV_CLIENT_DEFAULT_LAUNCHER_URL
+      if (typeof launcher === 'string' && /^https?:\/\/[^/?#]+\/?$/.test(launcher)) {
+        delete plist.DEV_CLIENT_DEFAULT_LAUNCHER_URL
+        text = JSON.stringify(archive)
+      }
+      if (Array.isArray(assets))
+        for (const asset of assets)
+          if (typeof asset?.path === 'string') bundled.add('/' + asset.path)
+    }
+    for (const [url] of text.matchAll(local))
+      if (!bundled.has(url.slice(1, -1)))
+        throw new Error(`${key} names a file on the machine that built it: ${url}`)
+  }
+  const config = requireR2Config(bucket)
 
   const method = 'PUT'
   const path = `/${bucket ?? config.bucket}/${encodeKeyPath(key)}`
@@ -244,6 +304,7 @@ export async function uploadToR2(
     host,
     'x-amz-content-sha256': payloadHash,
     'x-amz-date': date,
+    ...(config.sessionToken ? { 'x-amz-security-token': config.sessionToken } : {}),
   }
 
   const headerKeys = Object.keys(headers).sort()
@@ -327,9 +388,13 @@ export async function uploadToR2Immutable(
   {
     bucket,
     cacheControl = 'public, max-age=31536000',
+    unpublished = false,
   }: {
     bucket?: string
     cacheControl?: string
+    // the key belongs to an entry whose completion marker is absent, so differing
+    // bytes are an interrupted writer's leftover that nothing serves yet
+    unpublished?: boolean
   } = {},
 ): Promise<string> {
   // try a conditional put directly for small payloads (1 RTT on the common new-key
@@ -372,10 +437,21 @@ export async function uploadToR2Immutable(
     existing.bytes[1] === 0x8b
       ? gunzipSync(existing.bytes)
       : existing.bytes
-  if (!existingDecoded.equals(expected))
+  if (!existingDecoded.equals(expected)) {
+    if (unpublished)
+      return uploadToR2(
+        key,
+        body,
+        contentType,
+        cacheControl,
+        false,
+        bucket,
+        contentEncoding,
+      )
     throw new R2ImmutableConflict(
       `${key} already holds different bytes: refusing to overwrite`,
     )
+  }
   if ((existing.contentEncoding ?? undefined) !== contentEncoding)
     return uploadToR2(
       key,
@@ -404,6 +480,153 @@ export async function readR2Object(
   return (await readR2ObjectWithMetadata(key, timeoutMs, bucket))?.bytes ?? null
 }
 
+const PARALLEL_R2_MIN_BYTES = 32 * 1024 * 1024
+const PARALLEL_R2_CHUNK_BYTES = 16 * 1024 * 1024
+const PARALLEL_R2_CONCURRENCY = 8
+
+// raw byte-range GET over node:https/http so neither Bun nor Node auto-decompresses
+// partial gzip slices (Node 24 undici fetch auto-gunzips 206 responses).
+function fetchRawR2Range(
+  endpointUrl: URL,
+  path: string,
+  key: string,
+  start: number,
+  end: number,
+  etag: string | null,
+  stallMs: number,
+): Promise<Buffer> {
+  const expected = end - start + 1
+  const requester = endpointUrl.protocol === 'http:' ? httpRequest : httpsRequest
+  return new Promise((resolve, reject) => {
+    const extra: Record<string, string> = { range: `bytes=${start}-${end}` }
+    if (etag) extra['if-match'] = etag
+    const headers = signR2Request('GET', path, '', '', extra)
+    let settled = false
+    let received = 0
+    const finish = (error: Error | null, buffer?: Buffer) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (error) reject(error)
+      else resolve(buffer!)
+    }
+    const req = requester(
+      {
+        hostname: endpointUrl.hostname,
+        port: endpointUrl.port || undefined,
+        path,
+        method: 'GET',
+        headers,
+      },
+      (res) => {
+        const status = res.statusCode ?? 0
+        if (status !== 206) {
+          res.resume()
+          finish(new Error(`R2 range download for ${key} returned HTTP ${status}`))
+          return
+        }
+        const chunks: Buffer[] = []
+        res.on('data', (chunk: Buffer) => {
+          clearTimeout(timer)
+          timer = setTimeout(onStall, stallMs)
+          received += chunk.length
+          chunks.push(chunk)
+        })
+        res.on('end', () => {
+          if (received !== expected) {
+            finish(
+              new Error(
+                `R2 range download for ${key} truncated (${received}/${expected} bytes)`,
+              ),
+            )
+            return
+          }
+          finish(null, Buffer.concat(chunks, received))
+        })
+        res.on('error', (error) => finish(error))
+      },
+    )
+    const onStall = () => {
+      const error = new Error(
+        `R2 range download for ${key} stalled for ${stallMs}ms (${received}/${expected} bytes)`,
+      )
+      req.destroy(error)
+      finish(error)
+    }
+    let timer = setTimeout(onStall, stallMs)
+    req.on('error', (error) => finish(error))
+    req.end()
+  })
+}
+
+export async function readR2ObjectParallel(
+  key: string,
+  timeoutMs = 180_000,
+  bucket?: string,
+): Promise<Buffer | null> {
+  const head = await headR2Object(key, Math.min(timeoutMs, 30_000), bucket)
+  if (!head) return null
+  const contentLength = head.contentLength
+  const encoding = head.contentEncoding?.toLowerCase() ?? null
+  if (
+    !contentLength ||
+    contentLength < PARALLEL_R2_MIN_BYTES ||
+    head.acceptRanges !== 'bytes' ||
+    (encoding !== null && encoding !== 'gzip')
+  ) {
+    return readR2Object(key, timeoutMs, bucket)
+  }
+
+  const config = requireR2Config()
+  const endpointUrl = new URL(config.endpoint)
+  const path = `/${bucket ?? config.bucket}/${encodeKeyPath(key)}`
+  const stallMs = Math.min(timeoutMs, 25_000)
+  const ranges: [number, number][] = []
+  for (let start = 0; start < contentLength; start += PARALLEL_R2_CHUNK_BYTES) {
+    ranges.push([start, Math.min(contentLength - 1, start + PARALLEL_R2_CHUNK_BYTES - 1)])
+  }
+  const parts: Buffer[] = new Array(ranges.length)
+  let next = 0
+  let firstError: unknown
+  const workers = Array.from(
+    { length: Math.min(PARALLEL_R2_CONCURRENCY, ranges.length) },
+    async () => {
+      while (next < ranges.length && firstError === undefined) {
+        const index = next++
+        const [start, end] = ranges[index]!
+        try {
+          for (let attempt = 0; ; attempt++) {
+            try {
+              parts[index] = await fetchRawR2Range(
+                endpointUrl,
+                path,
+                key,
+                start,
+                end,
+                head.etag,
+                stallMs,
+              )
+              break
+            } catch (error) {
+              if (attempt === r2Attempts - 1) throw error
+              await new Promise((r) => setTimeout(r, r2BackoffMs(attempt)))
+            }
+          }
+        } catch (error) {
+          if (firstError === undefined) firstError = error
+        }
+      }
+    },
+  )
+  await Promise.all(workers)
+  if (firstError !== undefined) {
+    // if the object changed mid-download (412) or range failed, fall back cleanly to full GET.
+    return readR2Object(key, timeoutMs, bucket)
+  }
+  const raw = Buffer.concat(parts, contentLength)
+  return encoding === 'gzip' ? gunzipAsync(raw) : raw
+}
+
 export function headR2Object(key: string, timeoutMs = 5000, bucket?: string) {
   return requestR2Object('HEAD', key, timeoutMs, bucket)
 }
@@ -429,6 +652,8 @@ async function requestR2Object(
   bytes: Buffer
   lastModified: string | null
   contentEncoding: string | null
+  contentLength?: number | null
+  acceptRanges?: string | null
   etag: string | null
 } | null> {
   const config = requireR2Config()
@@ -477,10 +702,14 @@ async function requestR2Object(
           received += chunk.value.byteLength
           chunks.push(Buffer.from(chunk.value))
         }
+        const lengthHeader = response.headers.get('content-length')
+        const parsedLength = lengthHeader ? Number(lengthHeader) : Number.NaN
         return {
           bytes: Buffer.concat(chunks, received),
           lastModified: response.headers.get('last-modified'),
           contentEncoding: response.headers.get('content-encoding'),
+          contentLength: Number.isFinite(parsedLength) ? parsedLength : null,
+          acceptRanges: response.headers.get('accept-ranges'),
           etag: response.headers.get('etag')?.replace(/^W\//, '') ?? null,
         }
       }
@@ -612,9 +841,9 @@ export async function listR2Prefixes(prefix: string, bucket?: string): Promise<s
   return prefixes
 }
 
-export async function deleteFromR2(key: string): Promise<void> {
-  const config = requireR2Config()
-  const path = `/${config.bucket}/${encodeKeyPath(key)}`
+export async function deleteFromR2(key: string, bucket?: string): Promise<void> {
+  const config = requireR2Config(bucket)
+  const path = `/${bucket ?? config.bucket}/${encodeKeyPath(key)}`
   const headers = signR2Request('DELETE', path, '', '')
   const response = await fetch(`${config.endpoint}${path}`, {
     method: 'DELETE',

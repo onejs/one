@@ -98,10 +98,8 @@ Atom AtomTable::lower(Atom atom) {
   return result;
 }
 
-std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes,
-                                      uint32_t schema, AtomTable& atoms) {
-  if (bytes.size() < 16 || word(bytes, 0) != magic || word(bytes, 4) != version ||
-      word(bytes, 8) != schema) return {};
+std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes, AtomTable& atoms) {
+  if (bytes.size() < 16 || word(bytes, 0) != magic || word(bytes, 4) != version) return {};
   const uint32_t sectionCount = word(bytes, 12);
   size_t next = 16 + sectionCount * size_t(12);
   if (sectionCount > FontData || next > bytes.size()) return {};
@@ -141,7 +139,9 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes,
       if (!consume(data.subspan(at, widths[kind]))) return false;
     return true;
   };
+  const auto sectionCountOf = [&](Section kind) { return sections[kind].size() / widths[kind]; };
 
+  sheet.tokens.reserve(sectionCountOf(Tokens));
   if (!read(Tokens, [&](auto bytes) {
     const uint32_t kind = word(bytes, 0), atom = word(bytes, 4);
     if (!(kind & 0xff) || (kind & 0xff) > uint8_t(TokenKind::Bad) ||
@@ -149,6 +149,7 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes,
     sheet.tokens.push_back({TokenKind(kind & 0xff), uint8_t(kind >> 8), atom, number(bytes, 8), word(bytes, 16)});
     return true;
   })) return {};
+  sheet.declarations.reserve(sectionCountOf(Declarations));
   if (!read(Declarations, [&](auto bytes) {
     const uint32_t flags = word(bytes, 0);
     const Atom name = word(bytes, 4);
@@ -157,12 +158,14 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes,
     sheet.declarations.push_back({uint16_t(flags), uint8_t(flags >> 16), name, range});
     return true;
   })) return {};
+  sheet.blocks.reserve(sectionCountOf(Blocks));
   if (!read(Blocks, [&](auto bytes) {
     const Range block{word(bytes, 0), word(bytes, 4)};
     if (!within(block, sheet.declarations.size())) return false;
     sheet.blocks.push_back(block);
     return true;
   })) return {};
+  sheet.code.reserve(sectionCountOf(Instructions));
   if (!read(Instructions, [&](auto bytes) {
     const uint32_t opcode = word(bytes, 0);
     if (!opcode || opcode > uint8_t(SelectorOp::Lang)) return false;
@@ -179,7 +182,8 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes,
     sheet.code.push_back(instruction);
     return true;
   })) return {};
-  const size_t selectorCount = sections[Selectors].size() / widths[Selectors];
+  const size_t selectorCount = sectionCountOf(Selectors);
+  sheet.selectorLists.reserve(sectionCountOf(SelectorLists));
   if (!read(SelectorLists, [&](auto bytes) {
     const uint32_t id = word(bytes, 0);
     if (id >= selectorCount) return false;
@@ -187,6 +191,8 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes,
     return true;
   })) return {};
   std::vector<uint32_t> depths;
+  depths.reserve(selectorCount);
+  sheet.selectors.reserve(selectorCount);
   if (!read(Selectors, [&](auto bytes) {
     if (word(bytes, 8) > uint8_t(SelectorOp::Scope)) return false;
     Selector selector{{word(bytes, 0), word(bytes, 4)},
@@ -231,6 +237,7 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes,
     sheet.selectors.push_back(selector);
     return true;
   })) return {};
+  sheet.layers.reserve(sectionCountOf(Layers));
   if (!read(Layers, [&](auto bytes) {
     const Layer layer{word(bytes, 0), word(bytes, 4)};
     if (layer.parent > sheet.layers.size() || layer.name >= strings.size()) return false;
@@ -239,6 +246,7 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes,
   })) return {};
 
   sheet.programs.assign(sections[Programs].begin(), sections[Programs].end());
+  sheet.conditions.reserve(sectionCountOf(Conditions));
   if (!read(Conditions, [&](auto bytes) {
     const uint32_t kind = word(bytes, 0), parent = word(bytes, 4);
     const Range prelude{word(bytes, 8), word(bytes, 12)}, program{word(bytes, 20), word(bytes, 24)};
@@ -251,6 +259,7 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes,
   const auto conditionValid = [&](uint32_t id, ConditionKind kind) {
     return !id || (id <= sheet.conditions.size() && sheet.conditions[id - 1].kind == kind);
   };
+  sheet.rules.reserve(sectionCountOf(Rules));
   if (!read(Rules, [&](auto bytes) {
     const auto flags = word(bytes, 24);
     const Rule rule{word(bytes, 0), word(bytes, 4), word(bytes, 8), word(bytes, 12),
@@ -261,12 +270,14 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes,
     sheet.rules.push_back(rule);
     return true;
   })) return {};
+  sheet.frames.reserve(sectionCountOf(Frames));
   if (!read(Frames, [&](auto bytes) {
     const Frame frame{number(bytes, 0), word(bytes, 8)};
     if (!(frame.offset >= 0 && frame.offset <= 1) || frame.block >= sheet.blocks.size()) return false;
     sheet.frames.push_back(frame);
     return true;
   })) return {};
+  sheet.keyframes.reserve(sectionCountOf(KeyframeRules));
   if (!read(KeyframeRules, [&](auto bytes) {
     const Keyframes keyframes{word(bytes, 0), word(bytes, 4), word(bytes, 8),
       {word(bytes, 12), word(bytes, 16)}};
@@ -276,6 +287,7 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes,
     sheet.keyframes.push_back(keyframes);
     return true;
   })) return {};
+  sheet.registrations.reserve(sectionCountOf(Properties));
   if (!read(Properties, [&](auto bytes) {
     const auto flags = word(bytes, 8);
     const Registration property{word(bytes, 0), word(bytes, 4), (flags & 1) != 0, (flags & 2) != 0,
@@ -286,6 +298,7 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes,
     return true;
   })) return {};
 
+  sheet.fonts.reserve(sectionCountOf(FontFaces));
   if (!read(FontFaces, [&](auto bytes) {
     const Atom family = word(bytes, 0);
     const Range source{word(bytes, 4), word(bytes, 8)};
@@ -293,10 +306,13 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes,
     sheet.fonts.push_back({family, source});
     return true;
   })) return {};
-  sheet.fontData.assign(sections[FontData].begin(), sections[FontData].end());
+  if (!sheet.fonts.empty())
+    sheet.fontData = std::make_shared<const std::vector<uint8_t>>(sections[FontData].begin(), sections[FontData].end());
 
+  sheet.localAtoms.reserve(strings.size());
   sheet.localAtoms.push_back(0);
   for (size_t i = 1; i < strings.size(); ++i) sheet.localAtoms.push_back(atoms.intern(strings[i]));
+  sheet.queries.reserve(sheet.conditions.size());
   for (auto& condition : sheet.conditions) {
     auto decoded = decodeCSSQueries(condition.program.in(sheet.programs), sheet.localAtoms);
     const auto domain = condition.kind == ConditionKind::Media ? QueryDomain::Media : QueryDomain::Container;

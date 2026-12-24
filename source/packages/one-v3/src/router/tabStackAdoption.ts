@@ -22,6 +22,7 @@ interface TabsStackPartition {
 }
 
 export interface ParentTabStack {
+  stagedCard?: ScreenEntry
   tabsLayoutFile: string | undefined
   activeTab: string | undefined
   tabActiveEntry: ReadonlyMap<string, Entry>
@@ -36,6 +37,7 @@ export interface ParentTabStack {
 }
 
 export interface NestedTabStack {
+  stagedCard?: ScreenEntry
   tabName: string
   tabDepth: number
   tabLayoutFile: string

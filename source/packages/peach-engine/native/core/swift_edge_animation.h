@@ -221,9 +221,11 @@ class Motion {
     const double stiffness = spring_.stiffness / spring_.mass;
     const double damping = spring_.damping / spring_.mass;
     double& velocity = clock_.lastVelocity;
-    while (clock_.frameTime < elapsed) {
+    int steps = 0;
+    while (clock_.frameTime < elapsed && steps < 4096) {
       peach_spring::stepFluid(to_, stiffness, damping, value_, velocity);
       clock_.frameTime += peach_spring::kFluidStepSeconds;
+      ++steps;
       if (peach_spring::atRest(spring_, to_, value_, velocity)) {
         value_ = to_;
         velocity = 0;
@@ -231,6 +233,7 @@ class Motion {
         break;
       }
     }
+    if (!done_ && clock_.frameTime < elapsed) clock_.frameTime = elapsed;
     clock_.lastTime = now;
   }
 
@@ -258,7 +261,7 @@ class Channel {
  public:
   // a change while at rest. nullopt keeps the channel at rest
   static std::optional<Channel> start(const RepeatAnimation& animation, double from, double to) {
-    if (from == to) return std::nullopt;
+    if (!std::isfinite(from) || !std::isfinite(to) || from == to) return std::nullopt;
     Channel channel{to};
     channel.base_.emplace(animation, from, to, baseVelocity(animation.base, from, to));
     channel.fluidBase_ = isPlainFluid(animation);
@@ -330,15 +333,17 @@ class Channel {
   void retarget(const Animation& animation, double to) { retarget(RepeatAnimation{animation}, to); }
 
   // true while it still moves; at rest the output is the target
-  bool step(double now) {
+  bool step(double now, bool snap = false) {
     if (!base_) return false;
     base_->step(now);
     for (auto& op : ops_)
       if (op.blend) op.blend->step(now);
     const auto& newest = newest_ < 0 ? *base_ : *ops_[size_t(newest_)].blend;
-    if (!newest.done()) return true;
+    if (!newest.done() && (!snap || newest.infinite())) return true;
     base_.reset();
     ops_.clear();
+    fluidBase_ = false;
+    newest_ = -1;
     return false;
   }
 
@@ -414,6 +419,22 @@ bool exiting(peach_node node);
 
 // one display tick on the controls clock; true while a channel moves
 bool frame(double now);
+
+// geometry readers read SwiftUI's model layout, as on iOS, while animated
+// layout dimensions present in-between values. a pass over presented
+// dimensions notifies no reader; after a commit while one animates, the scene
+// lays out once with every animated dimension at its model value first
+bool presentsLayout();
+bool beginModelLayout();
+void endModelLayout();
+template <class Layout>
+void layoutModelFirst(Layout&& layout) {
+  if (beginModelLayout()) {
+    layout();
+    endModelLayout();
+  }
+  layout();
+}
 
 void reset();
 

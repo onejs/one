@@ -22,6 +22,7 @@ import {
   formatAotCoverage,
   readAotCoverage,
 } from '../../../one-native-engine/src/aotCoverage'
+import { compiledProgramRange } from '../../../one-native-engine/src/machO'
 import { appleTarget, type AppleSDK } from '../apple/link'
 import { type BunCompiler, type BunEnvironment, hostBunCompiler } from './bun-compiler'
 
@@ -272,7 +273,7 @@ function createBunStamper({
       '--outfile=' + compiled,
     ])
     const image = macho(compiled),
-      refSection = image.section('__BUN', '__bun'),
+      refSection = compiledProgramRange(image.bytes),
       reference = image.bytes.subarray(
         refSection.offset,
         refSection.offset + refSection.size,
@@ -665,7 +666,7 @@ function finalizeCompiledBunProgram({
   cache?: { key: string; shareable: boolean }
 }) {
   const image = macho(compiled),
-    section = image.section('__BUN', '__bun')
+    section = compiledProgramRange(image.bytes)
   const programAddress = section.address,
     bytes = image.bytes.subarray(section.offset, section.offset + section.size)
   const programSha256 = createHash('sha256').update(bytes).digest('hex')
@@ -678,7 +679,7 @@ function finalizeCompiledBunProgram({
       windowsHide: true,
     })
     symbols = Array.from(
-      names.matchAll(/^([0-9a-f]+) \(__BUN,__bun\) non-external (.+)$/gm),
+      names.matchAll(/^([0-9a-f]+) \(__BUN\w*,__bun\w*\) non-external (.+)$/gm),
       ([, address, name]) => ({
         offset: Number.parseInt(address, 16) - programAddress,
         name,

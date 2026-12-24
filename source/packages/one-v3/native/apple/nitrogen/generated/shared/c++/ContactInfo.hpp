@@ -44,14 +44,16 @@ namespace margelo::nitro::one {
   public:
     std::string identifier     SWIFT_PRIVATE;
     std::string givenName     SWIFT_PRIVATE;
+    std::string middleName     SWIFT_PRIVATE;
     std::string familyName     SWIFT_PRIVATE;
+    std::string displayName     SWIFT_PRIVATE;
     std::vector<std::string> phoneNumbers     SWIFT_PRIVATE;
     std::vector<std::string> emailAddresses     SWIFT_PRIVATE;
     std::vector<ContactPostalAddress> postalAddresses     SWIFT_PRIVATE;
 
   public:
     ContactInfo() = default;
-    explicit ContactInfo(std::string identifier, std::string givenName, std::string familyName, std::vector<std::string> phoneNumbers, std::vector<std::string> emailAddresses, std::vector<ContactPostalAddress> postalAddresses): identifier(identifier), givenName(givenName), familyName(familyName), phoneNumbers(phoneNumbers), emailAddresses(emailAddresses), postalAddresses(postalAddresses) {}
+    explicit ContactInfo(std::string identifier, std::string givenName, std::string middleName, std::string familyName, std::string displayName, std::vector<std::string> phoneNumbers, std::vector<std::string> emailAddresses, std::vector<ContactPostalAddress> postalAddresses): identifier(identifier), givenName(givenName), middleName(middleName), familyName(familyName), displayName(displayName), phoneNumbers(phoneNumbers), emailAddresses(emailAddresses), postalAddresses(postalAddresses) {}
 
   public:
     friend bool operator==(const ContactInfo& lhs, const ContactInfo& rhs) = default;
@@ -69,7 +71,9 @@ namespace margelo::nitro {
       return margelo::nitro::one::ContactInfo(
         JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "identifier"))),
         JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "givenName"))),
+        JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "middleName"))),
         JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "familyName"))),
+        JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "displayName"))),
         JSIConverter<std::vector<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "phoneNumbers"))),
         JSIConverter<std::vector<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "emailAddresses"))),
         JSIConverter<std::vector<margelo::nitro::one::ContactPostalAddress>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "postalAddresses")))
@@ -79,7 +83,9 @@ namespace margelo::nitro {
       jsi::Object obj(runtime);
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "identifier"), JSIConverter<std::string>::toJSI(runtime, arg.identifier));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "givenName"), JSIConverter<std::string>::toJSI(runtime, arg.givenName));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "middleName"), JSIConverter<std::string>::toJSI(runtime, arg.middleName));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "familyName"), JSIConverter<std::string>::toJSI(runtime, arg.familyName));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "displayName"), JSIConverter<std::string>::toJSI(runtime, arg.displayName));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "phoneNumbers"), JSIConverter<std::vector<std::string>>::toJSI(runtime, arg.phoneNumbers));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "emailAddresses"), JSIConverter<std::vector<std::string>>::toJSI(runtime, arg.emailAddresses));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "postalAddresses"), JSIConverter<std::vector<margelo::nitro::one::ContactPostalAddress>>::toJSI(runtime, arg.postalAddresses));
@@ -95,7 +101,9 @@ namespace margelo::nitro {
       }
       if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "identifier")))) return false;
       if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "givenName")))) return false;
+      if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "middleName")))) return false;
       if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "familyName")))) return false;
+      if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "displayName")))) return false;
       if (!JSIConverter<std::vector<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "phoneNumbers")))) return false;
       if (!JSIConverter<std::vector<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "emailAddresses")))) return false;
       if (!JSIConverter<std::vector<margelo::nitro::one::ContactPostalAddress>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "postalAddresses")))) return false;

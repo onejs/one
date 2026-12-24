@@ -1,4 +1,4 @@
-import type { StyleProp, ViewStyle } from "../style/nativeStyleTypes.js";
+import type { CSSProperties } from 'react';
 export type DOMValue = null | boolean | number | string | DOMValue[] | {
     [key: string]: DOMValue;
 };
@@ -17,7 +17,7 @@ export type DOMErrorEvent = DOMError & {
     epoch?: string;
 };
 export type DOMProps = {
-    style?: StyleProp<ViewStyle>;
+    style?: CSSProperties;
     scrollEnabled?: boolean;
     matchContents?: boolean;
     onLoad?: (event: DOMLoadEvent) => void;

@@ -1,10 +1,11 @@
 import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { installDOMStorage } from '@one/runtime/core/web/dom-storage'
+import { handleHigh, handleLow } from '@one/runtime/core/web/handle'
 import { opCode } from '@one/runtime/core/web/op-code'
 import { Personality } from '@one/runtime/web/coreContract'
 import type { NativeCoreOperate, NativeResult } from '@one/runtime/core/ios/native-core'
@@ -48,7 +49,7 @@ function deviceMetrics(
 }
 
 const {
-  positionals: [title = 'One'],
+  positionals: [requestedTitle],
   values,
 } = parseArgs({
   args: process.argv.slice(2),
@@ -57,6 +58,14 @@ const {
 })
 
 const hostDirectory = dirname(process.execPath)
+// a built app sits beside its host, so opening the executable opens it
+const built = join(hostDirectory, 'app.js')
+const appFile = values.app ? resolve(values.app) : existsSync(built) ? built : undefined
+const title =
+  requestedTitle ??
+  (appFile === built
+    ? JSON.parse(readFileSync(join(hostDirectory, 'app.json'), 'utf8')).name
+    : 'One')
 process.env.MICROSOFT_WINDOWSAPPRUNTIME_BASE_DIRECTORY = hostDirectory
 const host: WindowsHost = require(join(hostDirectory, 'peach-windows.node'))
 function commit<K extends string>(op: number, ...args: CoreArgument[]): NativeResult<K>
@@ -71,6 +80,7 @@ function commit(op: number | Uint32Array, ...args: CoreArgument[]) {
 globalThis.__peachCommit = commit
 Object.assign(globalThis, {
   __peachValue: host.value,
+  __peachDesktop: (op: string, ...args: unknown[]) => host.call(op, ...args),
   __peachCall(op: string, ...args: unknown[]) {
     if (op === 'deviceMetrics') return deviceMetrics(...host.metrics())
     if (op === 'assetURL') return 'data:application/octet-stream;base64,' + args[1]
@@ -115,8 +125,14 @@ host.onEvent((node, name, payload) => {
     return
   }
   queueMicrotask(() => {
+    if (name === 'iframeLoad') {
+      const id = Number(node)
+      globalThis.peachContainerEvent(handleLow(id), handleHigh(id), 'load', '{}')
+      return
+    }
     globalThis.peachTextInputEvent?.(node, name, payload)
     globalThis.peachWindowsControlEvent?.(Number(node), name, payload)
+    globalThis.peachWebViewEvent?.(node, name, payload)
   })
 })
 console.log(`One core ABI ${abi >>> 16}.${abi & 0xffff}, Bun ${Bun.version}`)
@@ -135,15 +151,14 @@ try {
     safeLeft: 0,
     cornerRadii: [0, 0, 0, 0],
   }
-  if (values.app) {
+  if (appFile) {
     const windows = process.env.WINDIR
     if (!windows) throw new Error('the Windows system fonts directory is unavailable')
     const font = await Bun.file(join(windows, 'Fonts', 'segoeui.ttf')).bytes()
     host.operate(opCode('font'), font, '')
-    const app = resolve(values.app)
     const local = process.env.LOCALAPPDATA
     if (!local) throw new Error('the Windows local app data directory is unavailable')
-    const data = join(local, 'One', createHash('sha256').update(app).digest('hex'))
+    const data = join(local, 'One', createHash('sha256').update(appFile).digest('hex'))
     mkdirSync(data, { recursive: true })
     const database = (storage = new Database(join(data, 'storage.sqlite')))
     database.run(
@@ -176,7 +191,7 @@ try {
         database.run('delete from storage')
       },
     })
-    await import(pathToFileURL(app).href)
+    await import(pathToFileURL(appFile).href)
   }
 } catch (error) {
   finish()

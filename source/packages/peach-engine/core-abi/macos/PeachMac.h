@@ -43,6 +43,7 @@ BOOL PeachMacLookUpKey(NSEvent* event, NSWindow* window);
 // whether the held window needs another frame
 - (BOOL)settleHold;
 - (NSView*)view:(peach_node)node;
+- (BOOL)tableRow:(peach_node)node origin:(NSPoint*)origin;
 - (void)nativeView:(peach_node)node view:(NSView*)view;
 - (NSView*)nativeViewForNode:(peach_node)node;
 @property(nonatomic, copy) NSView* (^portalView)(NSString* name);

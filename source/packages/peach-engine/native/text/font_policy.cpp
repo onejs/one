@@ -221,18 +221,21 @@ double FontTypography::weightAxis(double weight, std::string_view family) const 
 double FontTypography::opticalSizeAxis(double size, std::string_view family) const {
   const auto* value = design(family);
   const auto range = value && value->opticalSize ? *value->opticalSize : std::array<double, 2>{17, 28};
-  return std::isfinite(size) ? std::clamp(size, range[0], range[1]) : range[1];
+  const double lo = std::min(range[0], range[1]), hi = std::max(range[0], range[1]);
+  return std::isfinite(size) && std::isfinite(lo) && std::isfinite(hi) ? std::clamp(size, lo, hi) : hi;
 }
 std::vector<FontVariation> FontTypography::systemAxes(double weight, double size, std::string_view family) const {
   std::vector<FontVariation> result;
   const auto* value = design(family);
   if (value) {
-    for (const auto& axis : value->weightAxes) result.push_back({axis.axis, namedAxis(weight, axis.values)});
+    for (const auto& axis : value->weightAxes)
+      if (!axis.values.empty()) result.push_back({axis.axis, namedAxis(weight, axis.values)});
   } else result.push_back({"wght", weightAxis(weight, family)});
   if (!value || value->opticalSize) result.push_back({"opsz", opticalSizeAxis(size, family)});
   return result;
 }
 double FontTypography::tracking(double size, double weight, std::string_view family, bool compactKeycap) const {
+  if (!std::isfinite(size)) return 0;
   if (const auto* value = design(family)) return value->tracking.empty() ? 0 : trackingFor(value->tracking, size);
   if (family == "SF Pro Rounded") return trackingFor(SF_ROUNDED_TRAK, size);
   if (family == "SF Compact" || compactKeycap) return trackingFor(SF_COMPACT_TRAK, size);
@@ -275,6 +278,7 @@ double fontTrackingUnits(const FontCurve& curve, double size) {
 double sfProTrackingUnits(double size) { return trackingUnitsFor(SF_PRO_TRAK, size); }
 double sfRoundedTrackingUnits(double size) { return trackingUnitsFor(SF_ROUNDED_TRAK, size); }
 double sfProTracking(double size, bool wholeUnits) {
+  if (!std::isfinite(size)) return 0;
   if (wholeUnits) return trackingFor(SF_PRO_TRAK, size);
   double tracking = SF_PRO_TRAK.front()[1];
   for (size_t i = 1; i < SF_PRO_TRAK.size(); ++i) {
@@ -288,6 +292,7 @@ double sfProTracking(double size, bool wholeUnits) {
 }
 double systemTighteningLimit(double size) { return sfProTracking(size) - trackingFor(SF_PRO_TIGHT_TRAK, size); }
 double iosEmojiGlyphBearing(double size, bool system) {
+  if (!std::isfinite(size)) return 0.5;
   const FontCurveView curve =
       system ? FontCurveView(SYSTEM_EMOJI_TRACKING) : FontCurveView(NAMED_EMOJI_TRACKING);
   double tracking = curve.front()[1];

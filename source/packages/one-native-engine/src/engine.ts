@@ -21,13 +21,15 @@ import {
   type LoadedModule,
 } from '@one/bundler'
 import { createBunPlugin } from '@one/bundler/bun'
-import { bunExecutable, bunEnvironment } from '@one/bundler/bun-process'
+import { bunExecutable, bunEnvironment, isBunEmbedded } from '@one/bundler/bun-process'
 import { frameworkFile, frameworkModule } from '@one/bundler/framework-files'
 import {
   createModuleResolver,
   type ModuleResolveOptions,
 } from '@one/bundler/module-resolver'
 import {
+  hideTopLevelAwaits,
+  restoreTopLevelAwaits,
   scanModuleInput,
   scanModuleOutput,
   scanSource,
@@ -47,6 +49,7 @@ import { userBunPlugins } from '@one/bundler/user-bun-plugins'
 import { createServerCss } from '@one/bundler/web-css'
 import { platformSuffixes } from '@one/route-manifest'
 import {
+  composeSourceMaps,
   parseFlatSourceMap,
   remapSourceMap,
   SourceMapTrace,
@@ -56,7 +59,6 @@ import { nativeTypeScriptSource } from './aot'
 import { applyRegisteredAotSources } from './aot-typed-packages'
 import { hasNativeAssetPlugin, nativeAssetUrls, servedNativeAssetPlugin } from './assets'
 import { commandLineBatches } from './commandLine'
-import { isBunEmbedded, posixSeparators } from '@one/host-paths'
 import { removeRetrying } from '@one/host-paths/files'
 import { jsonArray, jsonObject, jsonRecord, jsonString } from './json'
 import type {
@@ -356,6 +358,8 @@ async function createNativeEngine(
         'process.env.ONE_SERVER_URL': JSON.stringify(options.serverUrl),
       }),
   }
+  // hosted previews use production React and reload the app on edits
+  const reactFastRefresh = dev && define['process.env.NODE_ENV'] !== '"production"'
   const compiler = options.platform === 'ios' && Bun.which(bun)
   const compilerStat = compiler ? statSync(compiler) : undefined
   const compilerKey =
@@ -769,7 +773,6 @@ async function createNativeEngine(
             sources,
             `${createHash('sha256').update(id).digest('hex')}.${loader}`,
           )
-          if (!buildInProcess) await writeFile(file, loaded.contents)
           let scanned: ReturnType<typeof scanSource> | undefined
           if (web && loader !== 'json') {
             if (typeof loaded.contents !== 'string')
@@ -781,12 +784,37 @@ async function createNativeEngine(
               scanned = result.source
             }
           }
+          const syntax =
+            scanned ??
+            (loader !== 'json' &&
+            typeof loaded.contents === 'string' &&
+            loaded.contents.includes('await')
+              ? (await scanInput(file, loaded, loaded.contents)).source
+              : undefined)
+          const hidden =
+            syntax && typeof loaded.contents === 'string'
+              ? hideTopLevelAwaits(id, loaded.contents, syntax)
+              : undefined
+          const bunContents = hidden?.toString() ?? loaded.contents
+          if (!buildInProcess) await writeFile(file, bunContents)
           return {
             id,
             file,
             contents: loaded.contents,
+            bunContents,
+            hidden,
             get map() {
               return loaded.map
+            },
+            get bunMap() {
+              if (!hidden) return loaded.map
+              const source = virtual ? id : pathToFileURL(id).href
+              return composeSourceMaps(
+                hidden
+                  .generateMap({ source, includeContent: true, hires: true })
+                  .toString(),
+                loaded.map,
+              )
             },
             background: loaded.background,
             watchFiles: [...(virtual ? [] : [id]), ...(loaded.watchFiles ?? [])],
@@ -828,12 +856,15 @@ async function createNativeEngine(
       if (buildInProcess) {
         const built = await buildInProcess({
           entrypoints,
-          files: Object.fromEntries(inputs.map(({ file, contents }) => [file, contents])),
+          files: Object.fromEntries(
+            inputs.map(({ file, bunContents }) => [file, bunContents]),
+          ),
           root: sourceRoot,
           target: 'browser',
           format: 'cjs',
           external,
-          ...(dev ? { reactFastRefresh: true } : { minify: true }),
+          reactFastRefresh,
+          minify: !dev,
           sourcemap: 'external',
           metafile: true,
           define,
@@ -848,7 +879,8 @@ async function createNativeEngine(
           '--target=browser',
           '--format=cjs',
           ...external.map((item) => `--external=${item}`),
-          ...(dev ? ['--react-fast-refresh'] : ['--production', '--minify']),
+          ...(reactFastRefresh ? ['--react-fast-refresh'] : []),
+          ...(!dev ? ['--production', '--minify'] : []),
           '--sourcemap=external',
           `--outdir=${output}`,
           ...Object.entries(define).map(([key, value]) => `--define=${key}=${value}`),
@@ -916,6 +948,7 @@ async function createNativeEngine(
                 ? await runOxcInBackground({ operation: 'output', args })
                 : scanModuleOutput(...args)
               const rewritten = new SourceEdits(code)
+              if (sourceInput.hidden) restoreTopLevelAwaits(outputFile, code, rewritten)
               for (const { start, literal } of imports) {
                 if (literal) rewritten.overwrite(start, start + 6, '__import')
                 else if (!web) {
@@ -1086,7 +1119,7 @@ async function createNativeEngine(
                 map.sources = map.sources.map((path) =>
                   path === inputUrl ? source : path,
                 )
-                const inputMap = sourceInput.map
+                const inputMap = sourceInput.bunMap
                 if (inputMap) {
                   const file = source === id ? pathToFileURL(root + '/').href : source
                   map = remapSourceMap(map, (path) =>
@@ -1099,7 +1132,8 @@ async function createNativeEngine(
                 throw new Error(`native source must be text: ${id}`)
               const result: CompiledModule = {
                 id,
-                topLevelAwait: scanned?.topLevelAwait ?? false,
+                topLevelAwait:
+                  sourceInput.hidden !== undefined || (scanned?.topLevelAwait ?? false),
                 code: rewritten.toString(),
                 get map() {
                   finalizeMap?.()
@@ -1421,7 +1455,7 @@ async function createNativeEngine(
     for (const file of watchOwners.keys())
       if (
         file.startsWith(root + sep) &&
-        !posixSeparators(file).includes('/node_modules/') &&
+        !file.includes(`${sep}node_modules${sep}`) &&
         !revisions.has(file)
       )
         revisions.set(file, revision(file))
@@ -1642,6 +1676,21 @@ globalThis.__oneConnectReactDevTools = () => {
         }
       }
       const updated = [...staged.values()]
+      // the retry after a failed edit recollects the whole graph; the client still runs
+      // the last applied revision, so it needs only what differs from it
+      const sent = failedUpdate
+        ? updated.filter((module) => {
+            const previous = modules.get(module.id)
+            return (
+              !previous ||
+              previous.code !== module.code ||
+              !sameList(
+                Object.values(previous.dependencies),
+                Object.values(module.dependencies),
+              )
+            )
+          })
+        : updated
       const graphChanged = updated.some((module) => {
         const previous = modules.get(module.id)
         return (
@@ -1683,11 +1732,11 @@ globalThis.__oneConnectReactDevTools = () => {
       const bundle = serialize(
         'update',
         `globalThis.__oneNative.apply(${JSON.stringify(revision)},[\n`,
-        updated.filter(({ id }) => modules.has(id)),
+        sent.filter(({ id }) => modules.has(id)),
         `],${JSON.stringify(removed)});\n`,
       )
       if (!closed) {
-        if (options.rebuildSwiftHost && updated.some(({ id }) => id.endsWith('.swift')))
+        if (options.rebuildSwiftHost && sent.some(({ id }) => id.endsWith('.swift')))
           await options.rebuildSwiftHost()
         else options.onUpdate?.({ type: 'update', bundle })
       }

@@ -1,7 +1,9 @@
 #include "provider_policy.h"
 
-#include <unordered_map>
+#include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <unordered_map>
 
 namespace peach::services {
 Value nativeUIProviderPolicy(const Value& command) {
@@ -9,7 +11,8 @@ Value nativeUIProviderPolicy(const Value& command) {
     auto token = [](const Value& bytes) {
       std::string result;
       for (const auto& item : bytes.items) {
-        const auto byte = static_cast<unsigned char>(item.number);
+        const double raw = std::isfinite(item.number) ? std::clamp(item.number, 0.0, 255.0) : 0.0;
+        const auto byte = static_cast<unsigned char>(raw);
         if ((byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z') ||
             (byte >= '0' && byte <= '9') || (byte && std::strchr("!$&'*+-._~", byte)))
           result.push_back(byte);
@@ -17,7 +20,9 @@ Value nativeUIProviderPolicy(const Value& command) {
       }
       return result;
     };
-    return token(command.get("name")) + "/" + token(command.get("version")) + " CFNetwork/3896.100.1.2.1 Darwin/27.0.0";
+    const auto version = token(command.get("version"));
+    return token(command.get("name")) + (version.empty() ? " (unknown version)" : "/" + version) +
+           " CFNetwork/3896.100.1.2.1 Darwin/27.0.0";
   }
   const auto& query = command.get("query");
   const auto& permission = command.get("permission");
@@ -39,7 +44,8 @@ Value nativeUIProviderPolicy(const Value& command) {
       cursorFound = true;
     }
   }
-  const double first = std::max(0.0, query.get("first").number);
+  const double rawFirst = query.get("first").number;
+  const double first = std::isfinite(rawFirst) ? std::max(0.0, rawFirst) : 0.0;
   const double end = static_cast<double>(start) + first;
   const size_t stop = std::isnan(end) ? 0 : end >= readable.size() ? readable.size() : static_cast<size_t>(end);
   auto indices = Value::array();

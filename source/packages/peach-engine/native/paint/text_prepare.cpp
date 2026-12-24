@@ -3,6 +3,7 @@
 #include "../core/text_record.h"
 #include "../core/scene_slots.h"
 extern "C" const char16_t* peach_selection_collect(int slot);
+extern "C" int peach_is_constrained_memory();
 #include "text_geometry.h"
 #include "text_input_paint.h"
 #include "text_overlay.h"
@@ -44,6 +45,8 @@ PEACH_LEGACY_HOST_IMPORT(int, peach_host_rasterize_emoji,
                          (const char16_t* text, int len, int strike, uint8_t* dst, int dstCap),
                          (text, len, strike, dst, dstCap))
 #endif
+
+namespace peach_paint { bool paintClips(int slot); }
 
 namespace peach_text_prepare {
 namespace {
@@ -87,11 +90,13 @@ hb_face_t* harfBuzzFace(const SkTypeface& typeface) {
 ShapedEmoji shapeEmoji(const SkTypeface& typeface, std::u16string_view text, double size, bool ios) {
     ShapedEmoji out;
     auto* face = harfBuzzFace(typeface);
-    if (!face || text.empty()) return out;
+    if (!face || text.empty() || !std::isfinite(size) || !(size > 0)) return out;
+    const unsigned upem = hb_face_get_upem(face);
+    if (!upem) return out;
     auto* font = hb_font_create(face);
     hb_ot_font_set_funcs(font);
-    const double unit = size / (double(hb_face_get_upem(face)) * 64);
-    hb_font_set_scale(font, int(hb_face_get_upem(face)) * 64, int(hb_face_get_upem(face)) * 64);
+    const double unit = size / (double(upem) * 64);
+    hb_font_set_scale(font, int(upem) * 64, int(upem) * 64);
     if (ios) {
         // the full-cell face locates the artwork independently of typographic line spacing.
         hb_codepoint_t reference;
@@ -123,6 +128,8 @@ ShapedEmoji shapeEmoji(const SkTypeface& typeface, std::u16string_view text, dou
 
 sk_sp<SkImage> rasterizeIosEmoji(sk_sp<SkTypeface> face, std::u16string_view text, double size,
                                   double dpr, bool system, bool bitmap, double& origin, double& baseline) {
+    if (!face || !std::isfinite(size) || !(size > 0) || !std::isfinite(dpr) || !(dpr > 0))
+        return nullptr;
     std::u16string drawable(text);
     std::erase(drawable, u'\ufe0e');
     std::erase(drawable, u'\ufe0f');
@@ -273,9 +280,12 @@ sk_sp<SkImage> rasterizeBundledEmoji(const BrowserEmojiCache& cache, std::u16str
         auto paragraph = buildProgram(cache.flagsCollection, program.data(), program.size());
         if (!paragraph) return nullptr;
         paragraph->layout(kNoLineBreakLayoutWidth);
-        const int w = int(std::ceil(paragraph->getMaxIntrinsicWidth() * dpr)) + 2;
-        const int h = int(std::ceil(paragraph->getHeight() * dpr)) + 2;
-        if (w < 1 || w > 4096 || h < 1 || h > 4096) return nullptr;
+        const double rawW = std::ceil(paragraph->getMaxIntrinsicWidth() * dpr) + 2;
+        const double rawH = std::ceil(paragraph->getHeight() * dpr) + 2;
+        if (!std::isfinite(rawW) || !std::isfinite(rawH) || rawW < 1 || rawW > 4096 || rawH < 1 || rawH > 4096)
+            return nullptr;
+        const int w = static_cast<int>(rawW);
+        const int h = static_cast<int>(rawH);
         auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(w, h));
         if (!surface) return nullptr;
         const double originX = 1.0 / dpr;
@@ -319,9 +329,12 @@ sk_sp<SkImage> rasterizeBundledEmoji(const BrowserEmojiCache& cache, std::u16str
     }
     const double originX = (1.0 - std::floor(left * dpr)) / dpr;
     const double baseline = (1.0 - std::floor(top * dpr)) / dpr;
-    const int surfW = int(std::ceil((originX + right) * dpr)) + 1;
-    const int surfH = int(std::ceil((baseline + bottom) * dpr)) + 1;
-    if (surfW < 1 || surfW > 4096 || surfH < 1 || surfH > 4096) return nullptr;
+    const double rawW = std::ceil((originX + right) * dpr) + 1;
+    const double rawH = std::ceil((baseline + bottom) * dpr) + 1;
+    if (!std::isfinite(rawW) || !std::isfinite(rawH) || rawW < 1 || rawW > 4096 || rawH < 1 || rawH > 4096)
+        return nullptr;
+    const int surfW = static_cast<int>(rawW);
+    const int surfH = static_cast<int>(rawH);
     auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(surfW, surfH));
     if (!surface) return nullptr;
     SkPaint paint;
@@ -345,8 +358,9 @@ sk_sp<SkImage> rasterizeHostIosEmoji(std::u16string_view text, double size, doub
     if (!(size > 0) || !std::isfinite(size) || !(dpr > 0) || !std::isfinite(dpr) || text.empty())
         return nullptr;
     const double cellSize = iosEmojiMetrics(size, false).ascent;
-    const int cellPixels = int(std::round(cellSize * dpr));
-    if (cellPixels < 1 || cellPixels > 4096) return nullptr;
+    const double scaledCell = std::round(cellSize * dpr);
+    if (!std::isfinite(scaledCell) || scaledCell < 1 || scaledCell > 4096) return nullptr;
+    const int cellPixels = static_cast<int>(scaledCell);
     // ios color emoji ships 40, 64, 96 and 160 ppem sbix strikes.
     const int strike = cellPixels <= 40 ? 40 : cellPixels <= 64 ? 64 : cellPixels <= 96 ? 96 : 160;
     const size_t byteCount = size_t(strike) * size_t(strike) * 4;
@@ -374,7 +388,14 @@ bool resolveBrowserEmoji(int slot, const double* emojiReq, double dpr, double* r
                          sk_sp<SkImage>& imageOut) {
     const double size = emojiReq[2];
     const bool system = emojiReq[3] != 0;
-    const std::u16string_view text(peach::lanePointer<char16_t>(emojiReq[4]), size_t(emojiReq[5]));
+    const auto* ptr = peach::lanePointer<char16_t>(emojiReq[4]);
+    const size_t len = std::isfinite(emojiReq[5]) && emojiReq[5] > 0 && emojiReq[5] <= 256
+        ? static_cast<size_t>(emojiReq[5]) : 0;
+    if (!ptr || !len) {
+        imageOut.reset();
+        return true;
+    }
+    const std::u16string_view text(ptr, len);
     auto& cache = browserEmojiCache();
     auto held = std::find_if(cache.entries.begin(), cache.entries.end(), [&](const auto& entry) {
         return entry.size == size && entry.dpr == dpr && entry.system == system &&
@@ -414,8 +435,10 @@ bool resolveBrowserEmoji(int slot, const double* emojiReq, double dpr, double* r
             cache.pixels += size_t(entry.image->width()) * size_t(entry.image->height());
         }
         cache.entries.push_front(std::move(entry));
-        constexpr size_t kPixelBudget = 8 * 1024 * 1024;
-        while (cache.entries.size() > 512 || (cache.pixels > kPixelBudget && cache.entries.size() > 1)) {
+        const bool constrained = peach_is_constrained_memory() != 0;
+        const size_t maxEntries = constrained ? 128 : 512;
+        const size_t pixelBudget = constrained ? 2 * 1024 * 1024 : 8 * 1024 * 1024;
+        while (cache.entries.size() > maxEntries || (cache.pixels > pixelBudget && cache.entries.size() > 1)) {
             const auto& oldest = cache.entries.back().image;
             if (oldest) cache.pixels -= size_t(oldest->width()) * size_t(oldest->height());
             cache.entries.pop_back();
@@ -467,6 +490,9 @@ std::array<double,15> geometryInputs(int slot, const ParagraphInputs& inputs, do
             : (parent >= 0 && ((nodeFacts(parent).flags & kNodeTextInput) || nodeProps(parent).get("_isTextInput").truthy())
                     ? parent : -1);
     const bool input = inputOwner >= 0;
+    // a text view's own box clips its text. a line-limited field relies on the text's clip
+    const bool textView = policyStyle(slot,"_textViewBlock").truthy();
+    const bool multiline = input && ((textView && paintClips(inputOwner)) || nodeProps(inputOwner).get("multiline").truthy());
     const int flags = (style.coreTextLine ? g::kCoreText : 0) | (style.swiftUIText ? g::kSwiftUI : 0) |
             (policyStyle(slot,"_textBackingRaster").truthy() ? g::kBacking : 0) |
             (policyStyle(slot,"_swiftUIPickerValue").truthy() ? g::kPicker : 0) |
@@ -474,11 +500,12 @@ std::array<double,15> geometryInputs(int slot, const ParagraphInputs& inputs, do
             (!inputs.text.empty() ? g::kText : 0) |
             (inputs.numberOfLines == 1 && inputs.ellipsize == Ellipsis::clip ? g::kClipLine : 0) |
             (style.fieldLine ? g::kField : 0) | (!apple ? g::kInputPadding : 0) |
-            (input && nodeProps(inputOwner).get("multiline").truthy() ? g::kMultiline : 0) |
-            (input ? g::kInput : 0) | (policyStyle(slot,"_textViewBlock").truthy() ? g::kTextView : 0) |
+            (multiline ? g::kMultiline : 0) |
+            (input ? g::kInput : 0) | (textView ? g::kTextView : 0) |
             (fits ? g::kFit : 0) | (isCompressed ? g::kCompressed : 0) |
             (inputs.clipToHostBounds ? g::kHostClip : 0) |
             (inputs.swiftPlaceholder ? g::kSwiftPlaceholder : 0) |
+            (style.uikitLabel ? g::kLabel : 0) |
             (inputs.numberOfLines > 0 && inputs.ellipsize == Ellipsis::clip ? g::kOverflowLines : 0);
     return {double(flags),width,height,layoutWidth,inputs.rasterScale,inputs.pad.left,inputs.pad.top,inputs.offsetY,
             inputs.letterSpacing,double(style.textAlign == 3 ? 2 : style.textAlign == 2 ? 1 : style.textAlign == 6 ? 5 : style.textAlign == 5 || style.textAlign == 0 ? 4 : 0),0,0,0,0,0};
@@ -610,8 +637,17 @@ bool Plan::prepare(int slot, double dpr, double boxWidth) {
     built = *result;
     const auto& style = inputs.style;
     const bool apple = textPlatform().appleText();
+    const auto& props = nodeProps(slot);
+    if (apple && dpr > 0 && inputs.lineHeight.hasExplicitLineHeight && inputs.lineHeight.height && style.systemFont &&
+        props.get("_isTextInput").truthy() && !props.get("multiline").truthy()) {
+        std::vector<skia::textlayout::LineMetrics> lines;
+        if (built.attributed) lines = built.attributed->lines();
+        else built.paragraph->getLineMetrics(lines);
+        if (!lines.empty())
+            inputs.offsetY = iosFieldLineBaseline(inputs.fontSize, *inputs.lineHeight.height, height, dpr) -
+                             lines.front().fBaseline;
     // ios uitextfield snaps its vertically centered line fragment to the view pixel scale
-    if (style.textAlignVertical == 3) {
+    } else if (style.textAlignVertical == 3) {
         double centered = std::max(0.0, height - paragraphHeight()) / 2;
         if (apple && dpr > 0) centered = std::round(centered * dpr) / dpr;
         inputs.offsetY += centered;

@@ -1,11 +1,16 @@
 import tgpu from 'typegpu'
-import { recordOf } from '../assets'
 import { EffectInput } from './effectInput'
 import { effectStore } from './effects'
-import { textureShader, type MaterialMap } from './materialTextures'
+import {
+  bufferMaps,
+  mapLayoutEntries,
+  readOnly,
+  textureShader,
+  type MaterialMap,
+} from './materialTextures'
+import { cachedPostPipeline, type PostStack } from './post'
 import { unrollLoops } from './unrollLoops'
 import type { motionGpu } from './motionGpu'
-import type { PostStack } from './post'
 import type { TextureUploads } from './textureGpu'
 
 const displayPasses = /* wgsl */ `
@@ -119,7 +124,10 @@ export class EffectGpu {
   }
 
   needsTextures(ids: Iterable<number>) {
-    for (const id of ids) if (effectStore.resolve(id)?.value.textures?.length) return true
+    for (const id of ids) {
+      const value = effectStore.resolve(id)?.value
+      if (value?.textures?.length || value?.buffers?.length) return true
+    }
     return false
   }
 
@@ -140,19 +148,15 @@ export class EffectGpu {
       }
       const { pipeline, layout, maps } = gpu
       if (maps.length && !uploads) continue
+      const bound = uploads && maps.map((map) => uploads.bind(map, requestTarget))
+      if (bound?.includes(undefined)) continue
       list.push({
         id,
         pipeline,
         layout,
         display: item.value.stage === 'display',
         depth: Boolean(item.value.reads?.sceneDepth),
-        maps: uploads
-          ? maps.map((map) => {
-              const target = recordOf(map.id)?.kind === 'renderTarget' ? map.id : 0
-              if (target) requestTarget(target)
-              return { ...uploads.get(map, Boolean(target)), target }
-            })
-          : [],
+        maps: bound ?? [],
       })
     }
     return list
@@ -172,63 +176,71 @@ export class EffectGpu {
   }
 
   postPipeline(entryPoint: string, code: string, extra?: GPUBindGroupLayout) {
-    const module = this.device.createShaderModule({
-      code: effectShaderInput(this.msaa) + code,
-    })
-    return this.device.createRenderPipelineAsync({
-      layout: this.device.createPipelineLayout({
-        bindGroupLayouts: extra
-          ? [this.postPipelines.input, extra]
-          : [this.postPipelines.input],
-      }),
-      vertex: { module, entryPoint: 'fullscreen' },
-      fragment: { module, entryPoint, targets: [{ format: this.sceneFormat }] },
-    })
+    return this.pipeline(
+      entryPoint,
+      effectShaderInput(this.msaa) + code,
+      extra,
+      this.device,
+    )
+  }
+
+  private pipeline(
+    entryPoint: string,
+    code: string,
+    extra: GPUBindGroupLayout | undefined,
+    owner: object,
+  ) {
+    const key = `${this.sceneFormat}/${entryPoint}/${code}`
+    return cachedPostPipeline(
+      this.device,
+      key,
+      () => {
+        const module = this.device.createShaderModule({ code })
+        return {
+          layout: this.device.createPipelineLayout({
+            bindGroupLayouts: extra
+              ? [this.postPipelines.input, extra]
+              : [this.postPipelines.input],
+          }),
+          vertex: { module, entryPoint: 'fullscreen' },
+          fragment: { module, entryPoint, targets: [{ format: this.sceneFormat }] },
+        }
+      },
+      owner,
+    )
   }
 
   private compileAsync(id: number, descriptor: Descriptor) {
     const existing = this.pending.get(id)
     if (existing) return existing
-    const { fragment, uniforms, textures, reads } = descriptor
-    const maps = (textures ?? []).map(
-      ({ slot, texture }): MaterialMap => ({
+    const { fragment, uniforms, textures, buffers, reads } = descriptor
+    const maps = [
+      ...(textures ?? []).map(({ slot, texture }): MaterialMap => ({
         id: texture,
         kind: slot.kind,
         srgb: false,
         slot,
-      }),
-    )
-    const { config, declarations } = textureShader(maps, 0)
+      })),
+      ...bufferMaps(buffers, 'Scene.effect'),
+    ]
+    readOnly(maps, 'Scene.effect')
+    const { config, declarations, externals, bindings } = textureShader(maps, 0)
     const values =
       uniforms && tgpu.const(uniforms.schema, uniforms.schema(uniforms.value))
-    const entries: GPUBindGroupLayoutEntry[] = []
-    for (const [index, { kind }] of maps.entries()) {
-      entries.push(
-        {
-          binding: index * 2,
-          visibility: GPUShaderStage.FRAGMENT,
-          texture: { viewDimension: kind },
-        },
-        {
-          binding: index * 2 + 1,
-          visibility: GPUShaderStage.FRAGMENT,
-          sampler: { type: 'filtering' },
-        },
-      )
-    }
+    const entries = mapLayoutEntries(maps, bindings, () => GPUShaderStage.FRAGMENT)
     const layout = entries.length
       ? this.device.createBindGroupLayout({ entries })
       : undefined
-    const module = this.device.createShaderModule({
-      code: unrollLoops(
-        tgpu.resolve({
-          config,
-          externals: {
-            EffectInput,
-            userEffect: fragment,
-            ...(values && { effectValues: values }),
-          },
-          template: /* wgsl */ `
+    const code = unrollLoops(
+      tgpu.resolve({
+        config,
+        externals: {
+          ...externals,
+          EffectInput,
+          userEffect: fragment,
+          ...(values && { effectValues: values }),
+        },
+        template: /* wgsl */ `
 ${effectShaderInput(this.msaa)}
 ${declarations}
 
@@ -244,17 +256,9 @@ ${declarations}
   return mix(color, result, frame.timeWeight.y);
 }
 `,
-        }),
-      ),
-    })
-    const bindGroupLayouts = [this.postPipelines.input]
-    if (layout) bindGroupLayouts.push(layout)
-    const work = this.device
-      .createRenderPipelineAsync({
-        layout: this.device.createPipelineLayout({ bindGroupLayouts }),
-        vertex: { module, entryPoint: 'fullscreen' },
-        fragment: { module, entryPoint: 'run', targets: [{ format: this.sceneFormat }] },
-      })
+      }),
+    )
+    const work = this.pipeline('run', code, layout, descriptor)
       .then((pipeline) => {
         if (this.pending.get(id) === work) {
           this.pending.delete(id)

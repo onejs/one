@@ -1,8 +1,9 @@
 import { Appearance, AppState } from 'react-native'
 import { Storage } from '../storage/index'
 import { createNativeSchemeProvider } from './nativeSchemeProvider'
-import { createSchemeStore, schemeKey, type MetaThemeProps } from './schemeStore'
+import { createSchemeStore, schemeKey } from './schemeStore'
 
+export { MetaTheme } from './nativeSchemeProvider'
 export type { Scheme, SchemeSetting, UserScheme } from './schemeStore'
 
 const store = createSchemeStore({
@@ -33,7 +34,3 @@ export const {
 } = store
 
 export const SchemeProvider = createNativeSchemeProvider(store.applyProvider)
-
-export function MetaTheme(_props: MetaThemeProps) {
-  return null
-}

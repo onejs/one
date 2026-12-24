@@ -86,6 +86,11 @@ void peach_core_impl::focusRetire(peach_core* core, int slot) {
   focusRetire(host, slot);
 }
 
+void peach_core_impl::focusClear(peach_core* core) {
+  ClosureFocusHost host(core);
+  focusSet(host, -1, PEACH_FOCUS_ORIGIN_SCRIPT);
+}
+
 void peach_core_impl::focusCommitted(peach_core* core) {
   ClosureFocusHost host(core);
   focusCommitted(host);

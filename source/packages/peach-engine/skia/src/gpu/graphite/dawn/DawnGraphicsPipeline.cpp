@@ -12,6 +12,7 @@
 #include "include/gpu/graphite/dawn/DawnGraphiteTypes.h"
 #include "include/private/SkLog.h"
 #include "include/private/SkTArray.h"
+#include "src/core/SkChecksum.h"
 #include "src/core/SkTBlockList.h"
 #include "src/core/SkTraceEvent.h"
 #include "src/gpu/SkSLToBackend.h"
@@ -43,6 +44,37 @@ using namespace skia_private;
 namespace skgpu::graphite {
 
 namespace {
+
+bool compile_vertex_module(const DawnSharedContext* sharedContext,
+                           const SkSL::ShaderCaps* shaderCaps,
+                           const std::string& sksl,
+                           const SkSL::ProgramSettings& settings,
+                           const char* label,
+                           wgpu::ShaderModule* module,
+                           ShaderErrorHandler* errorHandler,
+                           [[maybe_unused]] SkSL::NativeShader* testCode) {
+    const DawnSharedContext::VertexKey key{SkChecksum::Hash64(sksl.data(), sksl.size()),
+                                           sksl.size(),
+                                           settings.fForceHighPrecision};
+#if !defined(GPU_TEST_UTILS)
+    if ((*module = sharedContext->findVertexModule(key))) {
+        return true;
+    }
+#endif
+    SkSL::NativeShader code;
+    SkSL::ProgramInterface interface;
+    if (!skgpu::SkSLToWGSL(shaderCaps, sksl, SkSL::ProgramKind::kGraphiteVertex, settings,
+                           &code, &interface, errorHandler) ||
+        !DawnCompileWGSLShaderModule(sharedContext, label, code, module, errorHandler)) {
+        return false;
+    }
+#if defined(GPU_TEST_UTILS)
+    *testCode = std::move(code);
+#else
+    sharedContext->addVertexModule(key, *module);
+#endif
+    return true;
+}
 
 inline wgpu::VertexFormat attribute_type_to_dawn(VertexAttribType type) {
     switch (type) {
@@ -344,8 +376,6 @@ sk_sp<DawnGraphicsPipeline> DawnGraphicsPipeline::Make(
     const DawnCaps& caps = *static_cast<const DawnCaps*>(sharedContext->caps());
     const auto& device = sharedContext->device();
 
-    SkSL::Program::Interface vsInterface, fsInterface;
-
     SkSL::ProgramSettings settings;
     settings.fSharpenTextures = true;
     settings.fForceNoRTFlip = true;
@@ -383,6 +413,7 @@ sk_sp<DawnGraphicsPipeline> DawnGraphicsPipeline::Make(
 
     const bool hasFragmentSkSL = !fsSkSL.empty();
     if (hasFragmentSkSL) {
+        SkSL::ProgramInterface fsInterface;
         if (!skgpu::SkSLToWGSL(caps.shaderCaps(),
                                fsSkSL,
                                SkSL::ProgramKind::kGraphiteFragment,
@@ -398,18 +429,9 @@ sk_sp<DawnGraphicsPipeline> DawnGraphicsPipeline::Make(
         }
     }
 
-    const std::string& vsSkSL = shaderInfo->vertexSkSL();
-    if (!skgpu::SkSLToWGSL(caps.shaderCaps(),
-                           vsSkSL,
-                           SkSL::ProgramKind::kGraphiteVertex,
-                           settings,
-                           &vsCode,
-                           &vsInterface,
-                           errorHandler)) {
-        return {};
-    }
-    if (!DawnCompileWGSLShaderModule(sharedContext, shaderInfo->vsLabel().c_str(), vsCode,
-                                     &vsModule, errorHandler)) {
+    if (!compile_vertex_module(sharedContext, caps.shaderCaps(), shaderInfo->vertexSkSL(),
+                               settings, shaderInfo->vsLabel().c_str(), &vsModule, errorHandler,
+                               &vsCode)) {
         return {};
     }
 

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <bitset>
+#include <cmath>
 
 namespace peach_core_impl {
 namespace {
@@ -54,7 +55,7 @@ std::optional<std::vector<peach::css::Records>> matchTransformChannels(std::span
   auto validGroup = [group](TransformRecords list) {
     std::bitset<PEACH_TRANSFORM_TRANSLATE_Y_PERCENT + 1> used;
     for (const auto& operation : list) {
-      if (family(operation.unit) != group || used[operation.unit]) return false;
+      if (family(operation.unit) != group || operation.unit >= used.size() || used[operation.unit]) return false;
       used[operation.unit] = true;
     }
     return true;
@@ -108,7 +109,8 @@ TransformInterpolation interpolateTransforms(TransformRecords from, TransformRec
   TransformInterpolation result{{}, {}, 0};
   const auto primitive = [](TransformRecords operations) {
     if (operations.empty() || operations.front().unit < PEACH_TRANSFORM_TRANSLATE_X) return TransformRecords{};
-    const auto count = size_t(std::clamp(operations.front().value[3], 1.0, double(operations.size())));
+    const double raw = operations.front().value[3];
+    const auto count = size_t(std::isfinite(raw) ? std::clamp(raw, 1.0, double(operations.size())) : 1.0);
     return operations.first(count);
   };
   while (!from.empty() || !to.empty()) {
@@ -118,7 +120,7 @@ TransformInterpolation interpolateTransforms(TransformRecords from, TransformRec
     if (!matching) break;
     for (auto& part : *matching) {
       for (auto& operation : part) operation.value[3] = 0;
-      part.front().value[3] = part.size();
+      if (!part.empty()) part.front().value[3] = part.size();
     }
     result.from.insert(result.from.end(), (*matching)[0].begin(), (*matching)[0].end());
     result.to.insert(result.to.end(), (*matching)[1].begin(), (*matching)[1].end());
@@ -141,20 +143,21 @@ bool TransformInterpolation::interpolates(double width, double height) const {
 }
 
 void TransformInterpolation::sample(peach::css::Records& records, double progress, double width, double height) const {
+  const double t = std::isfinite(progress) ? progress : 0.0;
   records.assign(from.begin(), from.begin() + direct);
   for (size_t i = 0; i < direct; ++i)
-    records[i].value[0] = std::lerp(from[i].value[0], to[i].value[0], progress);
+    records[i].value[0] = std::lerp(from[i].value[0], to[i].value[0], t);
   if (direct == from.size() && direct == to.size()) return;
   const auto a = peach_transform::operationsMatrix(TransformRecords(from).subspan(direct), width, height);
   const auto b = peach_transform::operationsMatrix(TransformRecords(to).subspan(direct), width, height);
-  if (auto matrix = peach_transform::mixMatrices(a, b, progress, peach_transform::Projection::normalize)) {
+  if (auto matrix = peach_transform::mixMatrices(a, b, t, peach_transform::Projection::normalize)) {
     for (size_t col = 0; col < 4; ++col) {
       auto& entry = records.emplace_back(peach_style_entry{PEACH_FIELD_transform,
           uint32_t(PEACH_TRANSFORM_MATRIX_0 + col), {}});
       std::copy_n(matrix->begin() + 4 * col, 4, entry.value);
     }
   } else {
-    const auto& discrete = progress < .5 ? from : to;
+    const auto& discrete = t < .5 ? from : to;
     records.insert(records.end(), discrete.begin() + direct, discrete.end());
   }
 }

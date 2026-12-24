@@ -39,9 +39,12 @@ export type ChromiumQueue = {
   tickets: string[]
 }
 
-// a replay that reserves builder cores reserves this many per Linux browser
-// it opens, the rate readChromiumQueue admits them at.
+// replay launchers reserve this many builder cores per Linux browser so
+// heavy app replays never outrun the machine-wide browser queue below.
 export const LINUX_CORES_PER_BROWSER = 6
+// a recorded Telegram replay averages 2.8 cores on Apple silicon, where the GPU draws.
+export const REPLAY_CORES_PER_BROWSER =
+  process.platform === 'darwin' ? 3 : LINUX_CORES_PER_BROWSER
 
 // reads the machine's queue, pruning tickets whose process died. `verified`
 // caches each ticket's pid start-time match across reads, and `own` is never
@@ -58,13 +61,48 @@ export function readChromiumQueue(
     'chromium-admission',
   )
   fs.mkdirSync(dir, { recursive: true })
-  // one GPU chrome per two cores on hardware-GPU hosts, and one per six cores
-  // on Linux where software SwiftShader holds multiple CPU threads per browser
-  // (~5-6 cores for a busy sim). the queue is machine-wide, so every caller
-  // ranks against the machine's cores: a caller pinned to a few cpus must not
-  // read a smaller limit than the rest
-  const coresPerBrowser = process.platform === 'linux' ? LINUX_CORES_PER_BROWSER : 2
-  const limit = Math.max(2, Math.floor(os.cpus().length / coresPerBrowser))
+  // one GPU chrome per two cores on hardware-GPU hosts. on Linux software
+  // SwiftShader hosts, bound the shared host queue by both CPU (3 cores/browser)
+  // and the shared slice or cgroup root memory ceiling (5 GiB/browser — live
+  // beast/beast2 PSS peaks at ~1.3-2.5 GiB — skipping per-job *.scope and
+  // per-runner *.service limits so every caller in the FIFO ranks against one
+  // common cap): ~42 slots on beast2 (cpu-bound at 128/3) and ~16 on beast
+  // (81 GiB runners.slice; 10-11 under gate/remotebuild slices).
+  let limit: number
+  if (process.platform === 'linux') {
+    const cpuCap = Math.floor(os.cpus().length / 3)
+    let memBytes = os.totalmem()
+    if (fs.existsSync('/proc/self/cgroup')) {
+      try {
+        const cgroup = fs.readFileSync('/proc/self/cgroup', 'utf8')
+        const match = /^0::(\/.*)$/m.exec(cgroup)
+        if (match?.[1]) {
+          let rel = match[1]
+          while (true) {
+            if (rel === '/' || path.basename(rel).endsWith('.slice')) {
+              const cgroupDir =
+                rel === '/' ? '/sys/fs/cgroup' : path.join('/sys/fs/cgroup', rel)
+              for (const file of ['memory.high', 'memory.max']) {
+                const limitPath = path.join(cgroupDir, file)
+                if (!fs.existsSync(limitPath)) continue
+                const bytes = Number(fs.readFileSync(limitPath, 'utf8').trim())
+                if (Number.isFinite(bytes) && bytes > 0 && bytes < memBytes)
+                  memBytes = bytes
+              }
+            }
+            if (rel === '/' || rel === '.') break
+            rel = path.dirname(rel)
+          }
+        }
+      } catch {
+        memBytes = os.totalmem()
+      }
+    }
+    const memCap = Math.floor(memBytes / (5 * 1024 ** 3))
+    limit = Math.max(2, Math.min(cpuCap, memCap))
+  } else {
+    limit = Math.max(2, Math.floor(os.cpus().length / 2))
+  }
 
   // a pid alone can be reused, and a reused pid belongs to a process that
   // started after the holder died. so a ticket is stale only when its pid

@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -18,6 +20,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputConnectionWrapper;
@@ -41,6 +44,9 @@ final class PeachEditText extends EditText {
   private final EventListener events;
   private final LongPredicate canStartTouch;
   private final Runnable takeTouch;
+  private final int touchSlop;
+  private float pressX, pressY;
+  private boolean dragged;
   private int eventCount;
   private int nativeTag = -1;
   private int domRevision = -1;
@@ -111,6 +117,7 @@ final class PeachEditText extends EditText {
     this.events = events;
     this.canStartTouch = canStartTouch;
     this.takeTouch = takeTouch;
+    touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
     domEdits = this::filterDOMEdit;
     addTextChangedListener(new TextWatcher() {
       @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
@@ -430,12 +437,24 @@ final class PeachEditText extends EditText {
   }
 
   @Override public boolean onTouchEvent(MotionEvent event) {
-    if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+    int action = event.getActionMasked();
+    if (action == MotionEvent.ACTION_DOWN) {
       if (!canStartTouch.test(node)) return false;
       if (isEnabled() && isFocused()) getParent().requestDisallowInterceptTouchEvent(true);
-    }
-    if (isEnabled()) takeTouch.run();
+      pressX = event.getX();
+      pressY = event.getY();
+      dragged = false;
+    } else if (action == MotionEvent.ACTION_MOVE)
+      dragged |= Math.hypot(event.getX() - pressX, event.getY() - pressY) > touchSlop;
+    // the page hears a tap too; a drag or a long press is the field's own, to scroll or select
+    if (dragged && isEnabled()) takeTouch.run();
     return super.onTouchEvent(event);
+  }
+
+  @Override public boolean performLongClick() {
+    boolean handled = super.performLongClick();
+    dragged |= handled;
+    return handled;
   }
 
   void configure(JSONObject props) {
@@ -465,6 +484,12 @@ final class PeachEditText extends EditText {
     submitBehavior = props.optString("submitBehavior", multiline ? "newline" : "blurAndSubmit");
     setShowSoftInputOnFocus(!readOnly && props.optBoolean("showSoftInputOnFocus", true));
     setCursorVisible(!readOnly && !props.optBoolean("caretHidden"));
+    // caret-color; transparent tints the caret away. auto keeps the theme's accent
+    Drawable cursor = Build.VERSION.SDK_INT >= 29 ? getTextCursorDrawable() : null;
+    if (cursor != null) {
+      if (props.has("cursorColor")) cursor.mutate().setTint(props.optInt("cursorColor"));
+      else cursor.setTintList(null);
+    }
     setSelectAllOnFocus(props.optBoolean("selectTextOnFocus"));
     String hint = props.optString("placeholder", "");
     if (!TextUtils.equals(getHint(), hint)) setParagraphHint(hint);

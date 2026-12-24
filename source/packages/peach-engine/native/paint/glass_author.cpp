@@ -31,8 +31,7 @@ class SkSurface;
 extern "C" void peach_glass_program_frame(SkSurface* surface, double id, double dpr, double now);
 extern "C" int peach_glass_program_draw(SkCanvas* canvas, int slot, double tag, double x,
                                         double y, double w, double h, int portal, int layered);
-extern "C" void peach_glass_publish(int slot, double flattening, bool tenant,
-                                     double image, double scale);
+extern "C" void peach_glass_publish(int slot, double flattening, bool tenant);
 extern "C" void peach_transform_translate(int slot, double width, double height);
 extern "C" double* peach_glass_program_input();
 extern "C" void peach_glass_program_begin(int slot, double id, double tag, double w, double h,
@@ -1252,12 +1251,13 @@ void authorAt(int slot, double x, double y) {
                           slot);
         }
         if (clip && !cornered) command(2, gx, gy, gw, gh);
-        const auto& rim = glass.get("outerRim");
-        if (present(rim) && !cornered)
+        if (!std::isnan(get(config, Field::OuterRim)) && !cornered) {
+            const int scheme = darkScheme(config, traits);
             command(5, gx, gy, gw, gh,
-                    {number(rim.get("width")), number(rim.get("wallOpacity")),
-                     number(rim.get("endOpacity")), radii[0], radii[1], radii[2], radii[3],
-                     squircle()});
+                    {get(config, Field::OuterRim), get(config, Field::OuterRim, 1 + scheme),
+                     get(config, Field::OuterRim, 3 + scheme), radii[0], radii[1], radii[2],
+                     radii[3], squircle()});
+        }
         command(12, gx, gy, gw, gh);
     }
     if (morph) {
@@ -1288,8 +1288,7 @@ void authorAt(int slot, double x, double y) {
     }
     endProgram();
     if (drawsGlass)
-        peach_glass_publish(slot, flattening, glass.get("backdropSource").text == "tenant",
-                            tenantSource.image, number(v["tenantScale"]));
+        peach_glass_publish(slot, flattening, glass.get("backdropSource").text == "tenant");
 }
 
 }  // namespace

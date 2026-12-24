@@ -44,6 +44,7 @@ constexpr int kGlassAppearanceMaterial = 1 << 1;
 constexpr int kGlassAppearanceContrast = 1 << 2;
 int setGlassAppearance(double tint, bool reduceTransparency, bool increaseContrast);
 void glassSlotsInRoot(int rootSlot, std::vector<int>& out);
+void tenantGlassSlotsInRoot(int rootSlot, std::vector<int>& out);
 void glassDamageOutsets(int slot, double w, double h, double out[4]);
 int walkPinnedColorScheme();
 bool effectiveDark();
@@ -366,6 +367,16 @@ inline bool policyUnretainedScrollAncestor(int slot) {
 
 inline bool policyAutoRetained(int slot) {
     return policyAutoRetainedBase(slot, false) && policyUnretainedScrollAncestor(slot) && !policyTextInputSubtree(slot);
+}
+
+inline bool policyHasDirectViewInk(const PaintNodeFacts& facts, uint32_t policyBits) {
+    if ((facts.flags & (kNodeTextInput | kNodeTextContent | kNodePlaceholder |
+                        kNodeFileImage | kNodeSymbolNamed)) ||
+        facts.pictureContents || facts.imageContents ||
+        facts.webViewCapture || facts.canvasOutline)
+        return true;
+    return (policyBits &
+            (kPolicySkipFillEffect | kPolicyActivityIndicator | kPolicyGlassMaterialTint)) != 0;
 }
 
 inline bool policyNoInkChild(int slot) {

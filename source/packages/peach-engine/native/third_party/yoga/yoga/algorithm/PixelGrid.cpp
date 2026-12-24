@@ -54,8 +54,9 @@ static bool roundSubtree(
   const double nodeLeft = layout.position(PhysicalEdge::Left);
   const double nodeTop = layout.position(PhysicalEdge::Top);
 
-  const double nodeWidth = layout.dimension(Dimension::Width);
-  const double nodeHeight = layout.dimension(Dimension::Height);
+  // rounding an already rounded size again can grow it a pixel on every pass.
+  const double nodeWidth = layout.rawDimension(Dimension::Width);
+  const double nodeHeight = layout.rawDimension(Dimension::Height);
 
   const double absoluteNodeLeft = absoluteLeft + nodeLeft;
   const double absoluteNodeTop = absoluteTop + nodeTop;
@@ -106,6 +107,7 @@ static bool roundSubtree(
       layout.setPosition(PhysicalEdge::Top, top);
       layout.setDimension(Dimension::Width, width);
       layout.setDimension(Dimension::Height, height);
+      node->setHasNewLayout(true);
     }
   }
 
@@ -114,6 +116,7 @@ static bool roundSubtree(
     node->roundedOrigin() = {absoluteLeft, absoluteTop, fixed};
     return fixed;
   }
+  bool childChanged = false;
   for (yoga::Node* child : node->getChildren()) {
     if (child->getOwner() != node || child->isOmittedFromLayout()) {
       continue;
@@ -126,8 +129,12 @@ static bool roundSubtree(
         memo.left == absoluteNodeLeft && memo.top == absoluteNodeTop) {
       continue;
     }
-    fixed = roundSubtree(child, absoluteNodeLeft, absoluteNodeTop) && fixed;
+    if (!roundSubtree(child, absoluteNodeLeft, absoluteNodeTop)) {
+      fixed = false;
+      childChanged = true;
+    }
   }
+  if (childChanged) node->setHasNewLayout(true);
   node->roundedOrigin() = {absoluteLeft, absoluteTop, fixed};
   return fixed;
 }

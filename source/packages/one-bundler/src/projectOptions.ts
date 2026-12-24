@@ -188,7 +188,9 @@ export interface OneProjectOptions {
         public?: boolean | string[]
       }
   web?: {
-    renderer?: 'dom' | 'canvas'
+    // 'dom', 'canvas', or a module exporting createApp and createServerApp
+    renderer?: 'dom' | 'canvas' | (string & {})
+    plugins?: { client?: readonly CompilerPlugin[]; server?: readonly CompilerPlugin[] }
     defaultRenderMode?: RenderMode
     redirects?: WebServerBuild['redirects']
     deploy?: DeployTarget | { target: DeployTarget; url?: string }
@@ -292,6 +294,26 @@ export function appEnvironment(app: OneAppOptions | undefined): Record<string, s
   if (!app) return {}
   const { name, scheme, url, version, meta } = app
   return { ONE_APP: JSON.stringify({ name, scheme, url, version, meta }) }
+}
+
+// the web renderer module and compiler plugins: a call's renderer before the project's, and the
+// project's plugins ahead of the call's
+export function webRendering(
+  oneOptions: OneProjectOptions,
+  options: {
+    renderer?: string
+    clientPlugins?: readonly CompilerPlugin[]
+    serverPlugins?: readonly CompilerPlugin[]
+  },
+) {
+  const { renderer, plugins } = oneOptions.web ?? {}
+  return {
+    renderer:
+      options.renderer ??
+      (renderer === 'dom' || renderer === 'canvas' ? undefined : renderer),
+    clientPlugins: [...(plugins?.client ?? []), ...(options.clientPlugins ?? [])],
+    serverPlugins: [...(plugins?.server ?? []), ...(options.serverPlugins ?? [])],
+  }
 }
 
 export async function loadOneOptions(root: string): Promise<LoadedOneProjectOptions> {

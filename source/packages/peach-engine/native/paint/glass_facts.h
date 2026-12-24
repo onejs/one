@@ -6,6 +6,7 @@
 #include "walk_order.h"
 #include "../scene_table.h"
 #include "../core/js_math.h"
+#include "../core/style/effect_style.h"
 #include <array>
 
 namespace peach_paint {
@@ -224,6 +225,7 @@ inline std::vector<int> syncGlassState(int slot) {
 }
 
 inline bool glassNeedsJsPaint(int slot) {
+    if (peach_style_store::effectRecord(slot).containerUiKit) return true;
     const auto found = glassContainerFacts.find(slot);
     return found != glassContainerFacts.end() && found->second.state.jsPaint;
 }

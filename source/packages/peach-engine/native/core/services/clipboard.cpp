@@ -1,4 +1,5 @@
 #include "clipboard.h"
+#include <cmath>
 namespace peach::services {
 namespace {
 Value list(std::initializer_list<Value> entries) { auto value = Value::array(); value.items = entries; return value; }
@@ -84,7 +85,7 @@ Future Clipboard::run(ClipboardOperation operation, Value args) {
       return host_.request(operation == ClipboardOperation::ReadImage ? ClipboardIO::ReadImage : ClipboardIO::ReadBytes, payload).map([operation, payload, scale](const Reply& reply) {
         if (reply.error) return reply;
         auto image = record({{"bytes", operation == ClipboardOperation::ReadImage ? reply.value.get("bytes") : reply.value}});
-        if (operation == ClipboardOperation::ReadImage) { image.set("mimeType", payload.get("mime")); for (size_t i = 0; i < reply.value.keys.size(); ++i) if (reply.value.keys[i] != "bytes") image.set(reply.value.keys[i], reply.value.items[i]); }
+        if (operation == ClipboardOperation::ReadImage) { image.set("mimeType", payload.get("mime")); for (size_t i = 0; i < reply.value.keys.size() && i < reply.value.items.size(); ++i) if (reply.value.keys[i] != "bytes") image.set(reply.value.keys[i], reply.value.items[i]); }
         image.set("scale", scale); return Reply{std::move(image), {}};
       });
     }
@@ -100,10 +101,17 @@ Future Clipboard::run(ClipboardOperation operation, Value args) {
         auto types = args.get("types");
         if (!types.defined() || types.kind == PEACH_SERVICE_NULL) types = args.get("kind").text == "bitmap" ? list({"com.apple.uikit.image", "public.png", "public.jpeg"}) : list({nativeType(args.get("mimeType").text)});
         const auto scale = args.get("scale");
-        self->commit(reply.value, std::move(types), scale.defined() && scale.kind != PEACH_SERVICE_NULL ? scale.number : 1); return Reply{};
+        const double imageScale = scale.defined() && scale.kind == PEACH_SERVICE_NUMBER && std::isfinite(scale.number) && scale.number > 0 ? scale.number : 1;
+        self->commit(reply.value, std::move(types), imageScale); return Reply{};
       });
     }
-    case ClipboardOperation::WriteImageData: { const auto scale = args.get("scale"); auto blob = args.get("payload"); commit(blob, blob.kind == PEACH_SERVICE_NULL ? Value::array() : list({"com.apple.uikit.image", "public.png", "public.jpeg"}), scale.defined() && scale.kind != PEACH_SERVICE_NULL ? scale.number : 1); return resolved(); }
+    case ClipboardOperation::WriteImageData: {
+      const auto scale = args.get("scale");
+      const double imageScale = scale.defined() && scale.kind == PEACH_SERVICE_NUMBER && std::isfinite(scale.number) && scale.number > 0 ? scale.number : 1;
+      auto blob = args.get("payload");
+      commit(blob, blob.kind == PEACH_SERVICE_NULL ? Value::array() : list({"com.apple.uikit.image", "public.png", "public.jpeg"}), imageScale);
+      return resolved();
+    }
   }
   auto types = args.get("strings").items.empty() ? Value::array() : list({"public.utf8-plain-text"});
   if (args.get("url").defined()) types.items.push_back("public.url");

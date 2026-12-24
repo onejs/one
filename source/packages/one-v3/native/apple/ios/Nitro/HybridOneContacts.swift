@@ -131,6 +131,7 @@ final class HybridOneContacts: HybridOneContactsSpec {
         return
       }
       let given = input.givenName.trimmingCharacters(in: .whitespacesAndNewlines)
+      let middle = (input.middleName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
       let family = input.familyName.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !given.isEmpty || !family.isEmpty else {
         promise.reject(withError: Self.error(
@@ -145,6 +146,7 @@ final class HybridOneContacts: HybridOneContactsSpec {
       }
       let contact = CNMutableContact()
       contact.givenName = given
+      contact.middleName = middle
       contact.familyName = family
       contact.phoneNumbers = Self.phones(input.phoneNumbers)
       contact.emailAddresses = Self.emails(input.emailAddresses)
@@ -176,7 +178,7 @@ final class HybridOneContacts: HybridOneContactsSpec {
         return
       }
       guard !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-        changes.givenName != nil || changes.familyName != nil ||
+        changes.givenName != nil || changes.middleName != nil || changes.familyName != nil ||
           changes.phoneNumbers != nil || changes.emailAddresses != nil ||
           changes.postalAddresses != nil else {
         promise.reject(withError: Self.error(
@@ -219,6 +221,9 @@ final class HybridOneContacts: HybridOneContactsSpec {
         }
         if let given = changes.givenName {
           contact.givenName = given.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let middle = changes.middleName {
+          contact.middleName = middle.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         if let family = changes.familyName {
           contact.familyName = family.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -288,6 +293,8 @@ final class HybridOneContacts: HybridOneContactsSpec {
   private static let keys: [CNKeyDescriptor] = [
     CNContactIdentifierKey as CNKeyDescriptor,
     CNContactGivenNameKey as CNKeyDescriptor,
+    CNContactMiddleNameKey as CNKeyDescriptor,
+    CNContactFormatter.descriptorForRequiredKeys(for: .fullName),
     CNContactFamilyNameKey as CNKeyDescriptor,
     CNContactPhoneNumbersKey as CNKeyDescriptor,
     CNContactEmailAddressesKey as CNKeyDescriptor,
@@ -298,7 +305,9 @@ final class HybridOneContacts: HybridOneContactsSpec {
     ContactInfo(
       identifier: contact.identifier,
       givenName: contact.givenName,
+      middleName: contact.middleName,
       familyName: contact.familyName,
+      displayName: CNContactFormatter.string(from: contact, style: .fullName) ?? "",
       phoneNumbers: contact.phoneNumbers.map { $0.value.stringValue },
       emailAddresses: contact.emailAddresses.map { String($0.value) },
       postalAddresses: contact.postalAddresses.map { item in

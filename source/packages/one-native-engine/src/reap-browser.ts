@@ -40,7 +40,7 @@
 // sim tab + reload, and launch GPU Chrome for Testing, not headless_shell.
 
 import * as childProcess from 'node:child_process'
-import { execFileSync, execSync } from 'node:child_process'
+import { execFileSync, execSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
@@ -48,7 +48,7 @@ import * as path from 'node:path'
 import { acquireChromiumAdmission, readChromiumQueue } from './chromium-admission.ts'
 import { currentHeadlessHost, resolveHeadless } from './headless-policy.ts'
 import { startLaunchDeadline } from './launch-deadline.ts'
-import { listProcessChildren, terminateProcessTreeSync } from './process-group.ts'
+import { listProcessChildren } from './process-group.ts'
 import { windowsProcessLines } from './process-table.ts'
 
 export type BrowserLaunchRuntime = {
@@ -79,7 +79,13 @@ export function unattendedMediaChromeArgs(
 ): string[] {
   const headless = opts.headless !== false
   const ci = Boolean(runtime.env.CI || runtime.env.GITHUB_ACTIONS)
-  return headless || ci ? [...UNATTENDED_MEDIA_CHROME_ARGS] : []
+  if (!headless && !ci) return []
+  // the fake chooser selects a monitor stream that cannot be restricted to an element.
+  const tabCapture =
+    Array.isArray(opts.args) && opts.args.includes('--auto-accept-this-tab-capture')
+  return tabCapture
+    ? [UNATTENDED_MEDIA_CHROME_ARGS[0]]
+    : [...UNATTENDED_MEDIA_CHROME_ARGS]
 }
 
 export type BrowserLaunchPolicy = {
@@ -91,6 +97,8 @@ export type BrowserLaunchPolicy = {
   // does: GPU-less Linux and Windows servers use the bundled browser in
   // software, a Mac requires its GPU. unset keeps softwareChromeAllowed.
   software?: boolean
+  // only the CLI provisioner selects an executable after platform policy.
+  provisionedExecutable?: string
 }
 
 export type ChromiumLaunchAdmission = {
@@ -160,24 +168,22 @@ function processCommand(pid: number): string {
     return windowsProcessLines(`ProcessId=${pid}`, '$_.CommandLine').join('\n')
   return execFileSync('/bin/ps', ['-p', String(pid), '-o', 'command='], {
     encoding: 'utf8',
-    windowsHide: true,
   }).trim()
 }
 
-// a process's start and command line: a reused pid names another process
-const windowsIdentity =
-  "$_.CreationDate.ToUniversalTime().ToString('o') + ' ' + $_.CommandLine"
-
 export function processIdentity(pid: number): string | null {
   try {
-    const identity = (
-      process.platform === 'win32'
-        ? windowsProcessLines(`ProcessId=${pid}`, windowsIdentity).join('\n')
-        : execFileSync(
-            '/bin/ps',
-            ['-p', String(pid), '-o', 'lstart=', '-o', 'command='],
-            { encoding: 'utf8', windowsHide: true },
-          )
+    if (process.platform === 'win32')
+      return (
+        windowsProcessLines(
+          `ProcessId=${pid}`,
+          "$_.CreationDate.ToUniversalTime().ToString('o') + ' ' + $_.CommandLine",
+        ).join('\n') || null
+      )
+    const identity = execFileSync(
+      '/bin/ps',
+      ['-p', String(pid), '-o', 'lstart=', '-o', 'command='],
+      { encoding: 'utf8' },
     ).trim()
     return identity || null
   } catch {
@@ -261,7 +267,7 @@ export function assertGpuBrowserCommand(
       .filter((feature) => !kept.has(feature))
     if (dropped.length > 0) {
       throw new Error(
-        `[reap-browser] Chrome keeps only its last ${name.slice(0, -1)} switch, which dropped ${dropped.join(',')}; add them to the merged list in packages/one-native-engine/src/reap-browser.ts`,
+        `[reap-browser] Chrome keeps only its last ${name.slice(0, -1)} switch, which dropped ${dropped.join(',')}`,
       )
     }
   }
@@ -370,7 +376,14 @@ export function rootChromePid(b: unknown): number | null {
 // launch, so we walk the tree at reap time to catch them all. postorder: kill
 // children BEFORE the root so reparenting can't strand them.
 export function killTree(pid: number): void {
-  if (process.platform === 'win32') return terminateProcessTreeSync(pid)
+  if (process.platform === 'win32') {
+    // runner-toolchain-platform: win32
+    spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    })
+    return
+  }
   let kids: number[] = []
   try {
     kids = listProcessChildren([pid])
@@ -545,22 +558,23 @@ function installReaper(): void {
     for (const tracked of reapPids.values()) killOwnedTree(tracked)
   }
   // node runs every listener for a signal in ONE synchronous pass, so a
-  // process.exit(0) in here terminates the process before any later listener
+  // process.exit in here terminates the process before any later listener
   // runs and before any awaited work in one gets a turn of the event loop. that
   // silently destroyed the evidence of every killed wave: the driver's own
-  // handler is registered after this one, so it never ran, and the run ended at
-  // exit 0 with no closeout, no verdict, and a leaked wave lock. reaping first
+  // handler is registered after this one, so it never ran, and the run ended
+  // with no closeout, no verdict, and a leaked wave lock. reaping first
   // would be just as wrong for a claimed shutdown, since closeout still needs
   // the browser for its final capture. the exit sweep below covers both cases,
   // including the driver's hard-exit fallback.
+  // a signalled run did not succeed: a crashed app thread ends its capture this way.
   if (!signalShutdownClaimed) {
     process.on('SIGTERM', () => {
       reap()
-      process.exit(0)
+      process.exit(143)
     })
     process.on('SIGINT', () => {
       reap()
-      process.exit(0)
+      process.exit(130)
     })
   }
   process.on('exit', reap)
@@ -924,17 +938,17 @@ function platformChromeLaunch<B>(
 ): () => Promise<B> {
   return async () => {
     const runtime = policy.runtime ?? currentRuntime()
-    if (policy.software ?? softwareChromeAllowed(runtime)) {
-      return launchWithPauseAwareDeadline(
-        launch,
-        softwareChromeLaunchOptions(opts, runtime),
-      )
-    }
-    const gpuOptions = chromeLaunchOptions(opts, runtime)
+    const software = policy.software ?? softwareChromeAllowed(runtime)
+    const options = software
+      ? softwareChromeLaunchOptions(opts, runtime)
+      : chromeLaunchOptions(opts, runtime)
+    if (policy.provisionedExecutable)
+      options.executablePath = policy.provisionedExecutable
     let browser: B
     try {
-      browser = await launchWithPauseAwareDeadline(launch, gpuOptions)
+      browser = await launchWithPauseAwareDeadline(launch, options)
     } catch (err) {
+      if (policy.provisionedExecutable || software) throw err
       const msg = err instanceof Error ? err.message : String(err)
       const missing =
         /not found at|not installed|Chromium distribution|Executable doesn't exist|No such file/i.test(
@@ -946,6 +960,7 @@ function platformChromeLaunch<B>(
         { cause: err },
       )
     }
+    if (software) return browser
     try {
       await validateLaunchedGpuBrowser(
         browser,

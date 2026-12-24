@@ -83,19 +83,33 @@ function useObservedSafeArea(initial: SafeAreaInitialProps, ref: RefObject<unkno
     readWindowMetrics,
     () => initialWindowMetrics,
   )
-  const { metrics: observed, update } = useSafeAreaMetrics(initial, windowMetrics)
+  const {
+    metrics: observed,
+    frameStore,
+    update,
+  } = useSafeAreaMetrics(initial, windowMetrics)
   const delivered = useRef<SafeAreaMetrics['insets'] | null>(null)
-  const [fullWindow, setFullWindow] = useState(
-    () =>
-      observed.frame.x === 0 &&
-      observed.frame.y === 0 &&
-      observed.frame.width === windowMetrics.frame.width &&
-      observed.frame.height === windowMetrics.frame.height,
-  )
+  const [fullWindow, setFullWindow] = useState(() => {
+    const f = frameStore.get()
+    return (
+      f.x === 0 &&
+      f.y === 0 &&
+      f.width === windowMetrics.frame.width &&
+      f.height === windowMetrics.frame.height
+    )
+  })
+  const fullWindowRef = useRef(fullWindow)
   const priorWindow = useRef({
     width: windowMetrics.frame.width,
     height: windowMetrics.frame.height,
   })
+  useLayoutEffect(() => {
+    fullWindowRef.current = fullWindow
+    if (fullWindow) frameStore.set(windowMetrics.frame)
+    return subscribeWindowMetrics(() => {
+      if (fullWindowRef.current) frameStore.set(readWindowMetrics().frame)
+    })
+  }, [fullWindow, frameStore, windowMetrics.frame])
   useLayoutEffect(() => {
     const target = ref.current
     if (!(target instanceof PeachInstance))
@@ -113,13 +127,19 @@ function useObservedSafeArea(initial: SafeAreaInitialProps, ref: RefObject<unkno
         next.frame.width === priorWindow.current.width &&
         next.frame.height === priorWindow.current.height
       if (isCurrentWindow) {
-        setFullWindow(true)
+        if (!fullWindowRef.current) {
+          fullWindowRef.current = true
+          setFullWindow(true)
+        }
         priorWindow.current = {
           width: currentWindowMetrics.frame.width,
           height: currentWindowMetrics.frame.height,
         }
       } else if (!isPriorWindow && next.frame.width > 0 && next.frame.height > 0) {
-        setFullWindow(false)
+        if (fullWindowRef.current) {
+          fullWindowRef.current = false
+          setFullWindow(false)
+        }
       }
       // new insets answer in the commit after the layout that produced them, as
       // viewSafeAreaInsetsDidChange does on iOS; a frame-only move stays interruptible
@@ -132,19 +152,25 @@ function useObservedSafeArea(initial: SafeAreaInitialProps, ref: RefObject<unkno
       startTransition(() => update(next))
     })
   }, [ref, update])
+  const currentFrame = frameStore.get()
   const matchesWindow =
-    observed.frame.width === windowMetrics.frame.width &&
-    observed.frame.height === windowMetrics.frame.height
+    currentFrame.width === windowMetrics.frame.width &&
+    currentFrame.height === windowMetrics.frame.height
   // keep full-window providers tear-free with useWindowSize() during rotation/posture changes
-  return fullWindow && !matchesWindow ? windowMetrics : observed
+  return {
+    metrics: fullWindow && !matchesWindow ? windowMetrics : observed,
+    frameStore,
+  }
 }
 
 export function SafeAreaRoot({ children }: { children: ReactNode }) {
   const instance = useRef<PeachInstance>(null)
-  const metrics = useObservedSafeArea({}, instance)
+  const { metrics, frameStore } = useObservedSafeArea({}, instance)
   return (
     <Box ref={instance} style={fill} observe={Observe.frame}>
-      <SafeAreaMetricsProvider metrics={metrics}>{children}</SafeAreaMetricsProvider>
+      <SafeAreaMetricsProvider metrics={metrics} frameStore={frameStore}>
+        {children}
+      </SafeAreaMetricsProvider>
     </Box>
   )
 }
@@ -161,7 +187,10 @@ export function SafeAreaProvider({
   pointerEvents?: CSSProperties['pointerEvents']
 }) {
   const ref = useRef<HTMLDivElement>(null)
-  const metrics = useObservedSafeArea({ initialMetrics, initialSafeAreaInsets }, ref)
+  const { metrics, frameStore } = useObservedSafeArea(
+    { initialMetrics, initialSafeAreaInsets },
+    ref,
+  )
   return (
     <div
       ref={ref}
@@ -169,11 +198,15 @@ export function SafeAreaProvider({
         display: 'flex',
         flexDirection: 'column',
         flex: 1,
+        minWidth: 0,
+        minHeight: 0,
         ...style,
         pointerEvents: pointerEvents ?? style?.pointerEvents,
       }}
     >
-      <SafeAreaMetricsProvider metrics={metrics}>{children}</SafeAreaMetricsProvider>
+      <SafeAreaMetricsProvider metrics={metrics} frameStore={frameStore}>
+        {children}
+      </SafeAreaMetricsProvider>
     </div>
   )
 }

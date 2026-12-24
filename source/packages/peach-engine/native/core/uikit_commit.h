@@ -14,10 +14,18 @@ namespace peach_pixel_surface { struct Entry; }
 
 namespace peach_uikit {
 inline uint64_t readinessRevision = 0;
+// a display frame stepped for playback alone (display links, forever-repeating
+// animations), whose commits do not hold readiness
+inline bool playbackFrame = false;
+bool isPlaybackMovedNode(peach_node node);
+void forgetPlaybackMovedNode(peach_node node);
 
-// little-endian version, reserved, record count, then 8-byte aligned records
+// little-endian version, flags, record count, then 8-byte aligned records
 // with a kind, payload size and generation-checked node handle
 inline constexpr uint16_t kVersion = 1;
+// a packet holding only the changes of a re-arming timer's playback, which
+// readiness does not wait on, as a playback frame's
+inline constexpr uint16_t kPlaybackPacket = 1;
 inline constexpr uint32_t kHeaderBytes = 8;
 inline constexpr uint32_t kMaxBytes = 64 * 1024 * 1024;
 inline constexpr uint64_t kGuestNode = uint64_t{1} << 63;
@@ -47,8 +55,8 @@ enum class Field : uint32_t {
   lifecycle = 60,
   presence = 65,
   metalEffect = 70, materialEffect = 71, maskComposition = 72, textTraits = 73, geometryEffect = 74,
-  frameworkHost = 75, portalHost,
-  hostMetadata = 80, inputTarget = 81, touchCancellation = 86,
+  frameworkHost = 75, portalHost, overAppPortal,
+  hostMetadata = 80, inputTarget = 81, touchCancellation = 86, touchClaim = 87,
   bitmap = 82, bitmapRelease = 83, bitmapContents = 84, onePlacement = 85,
   layerAnimation = 90, layerAnimationRemove = 91, layerModel = 93, geometryReader = 94,
 };
@@ -80,7 +88,7 @@ struct RepeatAnimation {
 struct EventSlot { uint32_t root, handler; };
 struct PressEvents { EventSlot action; uint32_t pressIn, pressOut; };
 struct LongPressSlot { EventSlot event; double delayMs, maximumDistance; };
-enum class InputTargetKind : uint32_t { clear, touch, scroll };
+enum class InputTargetKind : uint32_t { clear, touch, scroll, hitTest };
 struct InputTarget { uint32_t root; InputTargetKind kind; };
 enum class OnePlacementRole : uint32_t { hostView = 1, contentView, fabricChild };
 struct OnePlacement {
@@ -130,7 +138,7 @@ struct PanSample {
 enum class Input : uint32_t {
   touch, pan, beginDrag, scroll, endDrag, rest, zoom, editor, momentumBegin, scrollToTop, action,
   scrollPhaseChange, accessibilityEnabled, devicePose, keyboardPresentation = 14,
-  flushTouchMoves = 17, geometryChanges, scrollTarget,
+  flushTouchMoves = 17, geometryChanges, scrollTarget, hitTest,
 };
 static_assert(static_cast<uint32_t>(Input::action) == 10);
 static_assert(static_cast<uint32_t>(Input::accessibilityEnabled) == 12);
@@ -211,7 +219,7 @@ void setScrollArena(uint32_t base, uint32_t end);
 int32_t input(peach_node node, Input operation, uint32_t phase, std::span<std::byte> payload,
               bool permitBatch = false);
 void touch(peach_node node, uint32_t phase, double timestamp, std::span<const TouchSample> samples,
-           peach_node* hitControl = nullptr);
+           peach_node* hitControl = nullptr, bool permitBatch = true);
 bool deferTouchMoves(bool defer);
 void flushDeferredTouchMoves();
 bool flushTouchMovesBeforeHit();
@@ -249,6 +257,10 @@ peach_status stageScroll(peach_txn* txn, peach_node node, const uint8_t* data, s
 peach_status stageLayer(peach_txn* txn, peach_node node, const Layer& layer);
 peach_status stageContents(peach_txn* txn, peach_node node, peach_node source);
 std::vector<uint8_t> bitmapContentsRecord(std::string_view key, const BitmapContents& contents);
+// `holder` as the last published scene drew it. commit it no later than the change that takes
+// the content out
+std::vector<uint8_t> pageCopyRecord(peach_node holder, double scale);
+inline bool pageCopyRequested = false;
 peach_status stageEventSlot(peach_txn* txn, peach_node node, PressEvents events);
 peach_status stageLongPressSlot(peach_txn* txn, peach_node node, LongPressSlot gesture);
 peach_status stageInputTarget(peach_txn* txn, peach_node node, InputTarget target);

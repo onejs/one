@@ -24,13 +24,16 @@ export interface ContactPostalAddressInput {
 export interface ContactInfo {
     identifier: string;
     givenName: string;
+    middleName: string;
     familyName: string;
+    displayName: string;
     phoneNumbers: string[];
     emailAddresses: string[];
     postalAddresses: ContactPostalAddress[];
 }
 export interface ContactInput {
     givenName: string;
+    middleName?: string;
     familyName: string;
     phoneNumbers: string[];
     emailAddresses: string[];
@@ -38,6 +41,7 @@ export interface ContactInput {
 }
 export interface ContactChanges {
     givenName?: string;
+    middleName?: string;
     familyName?: string;
     phoneNumbers?: string[];
     emailAddresses?: string[];

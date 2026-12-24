@@ -15,7 +15,7 @@ std::vector<int> liveTags;
 std::vector<double> styleWrites, refreshedAt;
 
 double inputStamp(int slot) {
-    return slot < static_cast<int>(styleWrites.size()) ? styleWrites[slot] : 0;
+    return slot >= 0 && slot < static_cast<int>(styleWrites.size()) ? styleWrites[slot] : 0;
 }
 
 bool current(int slot) {
@@ -44,10 +44,11 @@ void styleWritten(int slot) {
 }
 
 bool liveRefreshCurrent(int slot) {
-    return slot < static_cast<int>(refreshedAt.size()) && refreshedAt[slot] == inputStamp(slot);
+    return slot >= 0 && slot < static_cast<int>(refreshedAt.size()) && refreshedAt[slot] == inputStamp(slot);
 }
 
 void liveRefreshed(int slot) {
+    if (slot < 0) return;
     if (slot >= static_cast<int>(refreshedAt.size())) refreshedAt.resize(slot + 1, -1);
     refreshedAt[slot] = inputStamp(slot);
 }

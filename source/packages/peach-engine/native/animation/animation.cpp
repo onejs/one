@@ -1043,8 +1043,7 @@ void peach_animation::installPresentationLaneWrites(int id, int slot, int surfac
   using namespace peach_style_store;
   peach_border_read(slot, 0);
   const auto* border = outputBuffer();
-  const double smoothing = border[kOutSmoothing];
-  entry.smoothing = std::isfinite(smoothing) ? std::clamp(smoothing, 0., 1.) : 1.;
+  entry.smoothing = border[kOutSmoothing];
   entry.geometryFlags = (writer.geometry || writer.layoutFrame ? 1 : 0) |
       (policyText(policyStyle(slot, "borderCurve"), "continuous") ? 2 : 0) |
       (border[kOutSquircle] ? 4 : 0) | (!border[kOutStrokeCode] ? 8 : 0) |

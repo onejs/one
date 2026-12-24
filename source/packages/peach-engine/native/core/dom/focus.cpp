@@ -58,7 +58,7 @@ void notify(FocusHost& host, const peach_focus_change& change) {
   }
   focus.delivering = true;
   focus.client.focus(focus.client.user, &change);
-  for (size_t at = 0; at < focus.pending.size(); ++at) {
+  for (size_t at = 0; at < focus.pending.size() && at < 1024; ++at) {
     const auto next = focus.pending[at];
     focus.client.focus(focus.client.user, &next);
   }
@@ -175,12 +175,13 @@ peach_focus_change move(FocusHost& host, int slot, peach_focus_origin origin, bo
 }
 
 // the first focusable node under root in tree order
-int firstFocusable(FocusHost& host, int root) {
+int firstFocusable(FocusHost& host, int root, unsigned depth = 0) {
+  if (depth >= 512) return -1;
   for (int child = host.firstChild(root); child >= 0;
        child = host.nextSibling(child)) {
     if (displayNone(host, child) || (host.focusFlags(child) & PEACH_FOCUS_INERT)) continue;
     if (focusable(host, child)) return child;
-    if (const int found = firstFocusable(host, child); found >= 0) return found;
+    if (const int found = firstFocusable(host, child, depth + 1); found >= 0) return found;
   }
   return -1;
 }
@@ -211,7 +212,8 @@ struct Navigation {
   double position = 0;
   int counter = 0;
 
-  void visit(FocusHost& host, int slot, bool hidden) {
+  void visit(FocusHost& host, int slot, bool hidden, unsigned depth = 0) {
+    if (depth >= 512) return;
     const double at = counter++;
     const uint32_t flags = host.focusFlags(slot);
     const int32_t tab = host.tabIndex(slot);
@@ -224,7 +226,7 @@ struct Navigation {
       order.push_back({at, slot, tab});
     for (int child = host.firstChild(slot); child >= 0;
          child = host.nextSibling(child))
-      visit(host, child, hidden);
+      visit(host, child, hidden, depth + 1);
     if (slot == start && mode == Focus::StartMode::afterSubtree) {
       found = true;
       position = counter - 0.5;
@@ -292,7 +294,8 @@ int sequential(FocusHost& host, int start, Focus::StartMode mode, bool backward)
 bool modifier(const peach_key_event& key, uint32_t mask) { return key.modifiers & mask; }
 
 bool keyIs(const peach_key_event& key, std::string_view name) {
-  return std::string_view(key.key, key.key_len) == name;
+  if (!key.key && key.key_len) return false;
+  return std::string_view(key.key ? key.key : "", key.key_len) == name;
 }
 
 void normalize(std::u16string& value, uint32_t flags) {
@@ -428,11 +431,13 @@ void peach_core_impl::focusCommitted(FocusHost& host) {
     if (restore >= 0 && focusable(host, restore)) move(host, restore, PEACH_FOCUS_ORIGIN_SCRIPT, false);
   }
   // a modal that opened focuses its delegate
-  for (auto& layer : focus.layers) {
-    if (layer.opened) continue;
-    layer.opened = true;
-    if (layer.modal && layer.slot == topModal(host))
-      move(host, modalDelegate(host, layer.slot), PEACH_FOCUS_ORIGIN_SCRIPT, false);
+  for (size_t at = 0; at < focus.layers.size(); ++at) {
+    if (focus.layers[at].opened) continue;
+    focus.layers[at].opened = true;
+    const bool modal = focus.layers[at].modal;
+    const int layerSlot = focus.layers[at].slot;
+    if (modal && layerSlot == topModal(host))
+      move(host, modalDelegate(host, layerSlot), PEACH_FOCUS_ORIGIN_SCRIPT, false);
   }
   settleStart(host);
   // the focus fixup rule: a focused node that left, hid or went inert loses focus
@@ -497,9 +502,11 @@ void peach_core_impl::focusPointers(FocusHost& host, peach_pointer_phase phase,
       focus.visible = false;
       showFocus(host);
     }
-    // a control never takes first responder, so the keyboard stays and its click lands
+    // a control never takes first responder, so the keyboard stays and its click lands.
+    // the walk stops below the root, where document and window listeners hang and make
+    // it pressable without making the page a control
     bool keeps = false;
-    for (int at = hit; at >= 0; at = parentOf(host, at)) {
+    for (int at = hit; at >= 0 && at != host.root(); at = parentOf(host, at)) {
       const uint32_t flags = host.focusFlags(at);
       if (flags & PEACH_FOCUS_TYPED) break;
       if ((flags & PEACH_FOCUS_PRESS_KEEPS) || host.pressable(at)) {
@@ -573,6 +580,7 @@ bool peach_core_impl::inputCloseRequest(FocusHost& host) {
 }
 
 void peach_core_impl::inputKey(FocusHost& host, const peach_key_event& key, uint32_t* handled) {
+  if (!handled) return;
   *handled = 0;
   auto& focus = host.focus;
   const bool down = key.phase == PEACH_KEY_DOWN;
@@ -619,7 +627,8 @@ void peach_core_impl::inputKey(FocusHost& host, const peach_key_event& key, uint
   if (!(flags & PEACH_FOCUS_TYPED) &&
       (key.modifiers & (PEACH_KEY_SHIFT | PEACH_KEY_CONTROL | PEACH_KEY_ALT | PEACH_KEY_META)) ==
           copyModifier &&
-      std::string_view(key.code, key.code_len) == "KeyC" && host.copySelection()) {
+      (key.code || !key.code_len) &&
+      std::string_view(key.code ? key.code : "", key.code_len) == "KeyC" && host.copySelection()) {
     *handled = 1;
     return;
   }
@@ -653,7 +662,7 @@ void peach_core_impl::inputKey(FocusHost& host, const peach_key_event& key, uint
     return;
   }
   if (!command && !modifier(key, PEACH_KEY_HOST_TEXT) && !host.hostScroll() &&
-      personality != PEACH_PERSONALITY_ANDROID && domTextKey(host, current, key)) {
+      domTextKey(host, current, key)) {
     *handled = 1;
     return;
   }
@@ -744,10 +753,10 @@ size_t peach_core_impl::domText(FocusHost& host, int slot, peach_dom_text_comman
           if (start > end) return 0;
           start = std::min(start, length);
           end = std::min(end, length);
+          normalize(value, field.flags);
           const uint32_t inserted = static_cast<uint32_t>(value.size());
           const uint32_t newEnd = start + inserted;
           field.value.replace(start, end - start, value);
-          normalize(field.value, field.flags);
           switch (mode & 3) {
             case 1: end = newEnd; break;
             case 2: end = start; break;
@@ -796,6 +805,7 @@ void peach_core_impl::domTextDidEdit(FocusHost& host, int slot, const uint16_t* 
                                      size_t valueLength, uint32_t start, uint32_t end,
                                      peach_dom_edit_kind kind, const uint16_t* data,
                                      size_t length) {
+  if ((!value && valueLength) || (!data && length)) return;
   auto found = host.fields.find(slot);
   if (found == host.fields.end()) return;
   auto& field = found->second;
@@ -883,7 +893,7 @@ bool peach_core_impl::domTextKey(FocusHost& host, int slot, const peach_key_even
   if (name.empty() || name.size() > 4) return false;
   const auto first = static_cast<uint8_t>(name.front());
   const size_t units = first < 0x80 ? 1 : first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4;
-  if (name.size() != units || first < 0x20) return false;
+  if (name.size() != units || first < 0x20 || first == 0x7f) return false;
   edit(host, node, start, end, PEACH_DOM_EDIT_INSERT, peach::utf16(name));
   return true;
 }

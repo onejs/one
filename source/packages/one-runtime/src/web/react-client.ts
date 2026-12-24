@@ -68,6 +68,11 @@ import {
   transferRegistrations,
 } from '../core/web/dom-mutations'
 import {
+  domControlName,
+  forgetDOMControlName,
+  renamedDOMControls,
+} from '../core/web/dom-name'
+import {
   deliverResizeObservations,
   markResizeCommit,
   markResizeTarget,
@@ -88,6 +93,7 @@ import {
   DomListenFlag,
   DomRouteFlag,
   DomStep,
+  MOTION_TYPES,
   sameDomListen,
   type DomListen,
 } from '../core/web/dom-route-record'
@@ -125,6 +131,8 @@ import {
   bindText,
   bindStyleValue,
   batchBindings,
+  flushValues,
+  hasLiveValues,
   styleBindingField,
   isValue,
   isStyleBinding,
@@ -182,6 +190,7 @@ import {
   type PeachListProjectionEvent,
   type AccessibilityProps,
   type AccessibilityDetails,
+  type PeachCssMotionEvent,
   type PeachAccessibilityActionEvent,
   type PeachHostKey,
   type PeachFocusChange,
@@ -204,6 +213,7 @@ import {
   outerListenerMasks,
   outerTargetList,
   outerListensFor,
+  REACT_PROP_TYPES,
   reactHandler,
   removeEventListenerFrom,
   Event as WebEvent,
@@ -211,6 +221,8 @@ import {
   ClipboardEvent as WebClipboardEvent,
   CompositionEvent as WebCompositionEvent,
   PointerEvent as WebPointerEvent,
+  AnimationEvent as WebAnimationEvent,
+  TransitionEvent as WebTransitionEvent,
   WheelEvent as WebWheelEvent,
   SubmitEvent as WebSubmitEvent,
   KeyboardEvent as WebKeyboardEvent,
@@ -451,9 +463,10 @@ export type ListContentProps = HostProps &
   Pick<BoxProps, 'nativeContainer'> & {
     list: ListProps
     onListRange: (event: PeachListRangeEvent) => void
+    onChildListProjection?: (event: PeachListProjectionEvent, row: PeachInstance) => void
     children?: ReactNode
   }
-export type ListRowProps = BoxProps & { listIndex: number }
+export type ListRowProps = BoxProps & { listIndex: number; listKey?: string }
 export type BoxProps = HostProps & {
   children?: ReactNode
   polyline?: PolylineProps
@@ -482,6 +495,7 @@ type Props = Omit<BoxProps, 'children'> &
   Omit<Partial<ListContentProps>, 'children'> & {
     children?: ReactNode | Value<unknown>
     listIndex?: number
+    listKey?: string
     svgRoot?: SvgRoot
     svgShape?: SvgShape
   }
@@ -528,11 +542,18 @@ type DOMProps = VideoProps &
     disabled?: boolean
     href?: string
     src?: string
+    // an iframe's document, sandbox, permissions policy and referrer policy
+    srcDoc?: string
+    sandbox?: string
+    allow?: string
+    referrerPolicy?: string
+    title?: string
     poster?: string
     alt?: string
     width?: number | string
     height?: number | string
     viewBox?: string
+    preserveAspectRatio?: string
     transform?: string | readonly number[]
     transformOrigin?: string | number
     'transform-origin'?: string | number
@@ -804,6 +825,7 @@ export class PeachInstance extends ElementImage {
   host?: { type: string; props: object }
   private appliedCSSFacts?: ReturnType<typeof elementFacts<DOMProps>>
   private documentId = ''
+  hasEventListener = false
   video?: DOMVideo
   declare nativeContent?: NativeContent
   beforeRemove?: (removeNow: () => void) => boolean
@@ -865,6 +887,12 @@ export class PeachInstance extends ElementImage {
     }
   }
 
+  setRnStyle(txn: Commit, style: RnStyleDeclarations) {
+    const nextFacts = { style }
+    txn.setCssElement(this.node, '#rn', nextFacts, this.rnStyleFacts)
+    this.rnStyleFacts = nextFacts
+  }
+
   isWindowDetached() {
     return !this.windowAttached
   }
@@ -911,7 +939,7 @@ export class PeachInstance extends ElementImage {
         ? { ...dom.props, open: this.presentation.open }
         : dom.props,
     )
-    this.setDocumentId(authored.id ?? '')
+    if (authored.id || this.documentId) this.setDocumentId(authored.id ?? '')
     if (!this.container.nativeCSS) return
     const facts =
       this.presentation?.open === false
@@ -1011,7 +1039,11 @@ export class PeachInstance extends ElementImage {
 
   seedTemplateCSS(props: DOMProps) {
     this.appliedCSSFacts = props
-    this.setDocumentId(props.id ?? '')
+    if (props.id || this.documentId) this.setDocumentId(props.id ?? '')
+  }
+
+  refreshUnchangedCSS(prior: DOMProps, next: DOMProps) {
+    if (this.appliedCSSFacts === prior) this.appliedCSSFacts = next
   }
 
   get ownerDocument() {
@@ -1502,12 +1534,14 @@ export class PeachInstance extends ElementImage {
   }
 
   addEventListener(...args: Parameters<EventTarget['addEventListener']>) {
+    this.hasEventListener = true
     addListener(this, ...args)
     refreshDOMListeners(this, args[0])
   }
 
   removeEventListener(...args: Parameters<EventTarget['removeEventListener']>) {
     removeEventListenerFrom(this, ...args)
+    this.hasEventListener = hasListener(this)
     refreshDOMListeners(this, args[0])
   }
 
@@ -1866,20 +1900,19 @@ function typedInput({ dom }: PeachInstance) {
 function configureDOMInput(instance: PeachInstance) {
   commitDOMInput(
     instance,
-    () => dispatchDOMValue(instance),
+    () => {
+      if (inputType(instance.dom?.props.type) === 'checkbox')
+        runDiscreteSync(() => dispatchDOMClick(instance))
+      else dispatchDOMValue(instance)
+    },
     (focused) => nativeFieldFocus(instance, focused),
     () => {
-      const previous = priority
-      priority = DiscreteEventPriority
-      try {
+      runDiscreteSync(() => {
         dispatchDOMEvent(
           domEvent('select', instance, undefined, false),
           (props, capture) => (capture ? props.onSelectCapture : props.onSelect),
         )
-      } finally {
-        priority = previous
-        flushSyncWork()
-      }
+      })
     },
     () => {
       const key = {
@@ -1893,19 +1926,14 @@ function configureDOMInput(instance: PeachInstance) {
         isComposing: false,
       }
       const { container, node } = instance
-      const previous = priority
-      priority = DiscreteEventPriority
-      try {
+      runDiscreteSync(() => {
         if (
           !dispatchKey(container, node, { ...key, type: 'keydown' }) &&
           instance.dom?.tag === 'input'
         )
           submitFromField(instance)
         dispatchKey(container, node, { ...key, type: 'keyup' })
-      } finally {
-        priority = previous
-        flushSyncWork()
-      }
+      })
     },
     (items) => {
       const event = asDOMEvent(
@@ -1919,14 +1947,9 @@ function configureDOMInput(instance: PeachInstance) {
         instance,
       )
       event.isTrusted = true
-      const previous = priority
-      priority = DiscreteEventPriority
-      try {
+      runDiscreteSync(() => {
         dispatchDOMEvent(event)
-      } finally {
-        priority = previous
-        flushSyncWork()
-      }
+      })
       return event.defaultPrevented
     },
   )
@@ -2048,9 +2071,7 @@ function attachFocusClient(container: Container) {
         instance,
       )
       event.isTrusted = true
-      const previous = priority
-      priority = DiscreteEventPriority
-      try {
+      runDiscreteSync(() => {
         dispatchDOMEvent(event)
         if (!before)
           runWithInput(() =>
@@ -2059,10 +2080,7 @@ function attachFocusClient(container: Container) {
               ...ancestors(instance).filter((node) => node.dom),
             ]),
           )
-      } finally {
-        priority = previous
-        flushSyncWork()
-      }
+      })
       // a synchronous commit may have already reconciled the native field.
       if (
         reconcileEdit &&
@@ -2087,15 +2105,10 @@ function attachFocusClient(container: Container) {
     close(target) {
       const instance = container.nodes.get(target)
       if (!instance) return
-      const previous = priority
-      priority = DiscreteEventPriority
-      try {
+      runDiscreteSync(() => {
         if (instance.presentation?.kind === 'popover') instance.hidePopover()
         else instance.requestClose()
-      } finally {
-        priority = previous
-        flushSyncWork()
-      }
+      })
     },
   })
 }
@@ -2226,7 +2239,6 @@ type Container = {
   nativeCSS?: {
     dirtySheets?: Set<PeachInstance>
     registeredSheets?: readonly NativeStylesheet[]
-    refreshing?: boolean
     releaseStylesheets?: () => void
     sheets: Map<
       PeachInstance | string,
@@ -2400,9 +2412,7 @@ function syncRnStyle(
   )
   instance.rnStyleBindings = resolved.bindings
   reconcileRnStyleSources(instance, resolved.sources)
-  const nextFacts = { style: resolved.declarations }
-  txn.setCssElement(instance.node, '#rn', nextFacts, instance.rnStyleFacts)
-  instance.rnStyleFacts = nextFacts
+  instance.setRnStyle(txn, resolved.declarations)
 }
 
 function desiredBindings(props: Props, extra?: readonly StyleBinding[]) {
@@ -2740,8 +2750,14 @@ function applyProps(
   if (next.scroll && !sameScrollProps(next.scroll, previous?.scroll))
     txn.setScroll(node, next.scroll)
   if (next.list && next.list !== previous?.list) txn.setList(node, next.list)
-  if (next.listIndex !== undefined && next.listIndex !== previous?.listIndex)
+  const reboundKey = previous != null && next.listKey !== previous.listKey
+  if (
+    next.listIndex !== undefined &&
+    (next.listIndex !== previous?.listIndex || reboundKey)
+  ) {
+    if (reboundKey) txn.bindList(node, 0xffffffff)
     txn.bindList(node, next.listIndex)
+  }
   const bits = observed(next, instance.parent, instance)
   if (bits !== (previous ? observed(previous, instance.parent, instance) : 0))
     txn.observe(node, bits)
@@ -2780,6 +2796,28 @@ function isDOMInput(tag: string | undefined) {
   return tag === 'input' || tag === 'textarea'
 }
 
+function isDOMButton(dom: PeachInstance['dom']) {
+  if (dom?.tag !== 'input') return dom?.tag === 'button'
+  const type = inputType(dom.props.type)
+  return type === 'button' || type === 'submit' || type === 'reset'
+}
+
+// the button elements the host has been told about
+const hostButtons = new WeakSet<PeachInstance>()
+
+function configureDOMButton(instance: PeachInstance) {
+  const { core } = instance.container
+  const button = !!core.configureButton && isDOMButton(instance.dom)
+  if (button === hostButtons.has(instance)) return
+  if (button) {
+    hostButtons.add(instance)
+    core.configureButton?.(instance.node)
+  } else {
+    hostButtons.delete(instance)
+    core.clearDOMControl?.(instance.node)
+  }
+}
+
 function markDOMControl(instance: Parent | null, includeAncestors = true) {
   if (!(instance instanceof PeachInstance) || (!includeAncestors && !instance.dom)) return
   const { core, domControls } = instance.container
@@ -2792,6 +2830,7 @@ function markDOMControl(instance: Parent | null, includeAncestors = true) {
     if (node.presentation) domControls.add(node)
     if (
       (node.dom.tag === 'select' && core.configureSelect) ||
+      (node.dom.tag === 'button' && core.configureButton) ||
       (isDOMInput(node.dom.tag) &&
         (core.domText ||
           core.configureInput ||
@@ -2940,32 +2979,22 @@ function commitDetails(instance: PeachInstance) {
       )
         return
       state.acknowledged = count
-      const previous = priority
-      priority = DiscreteEventPriority
-      try {
+      runDiscreteSync(() => {
         const target = detailsSummary(instance)
         if (!target || !dispatchDOMClick(target).defaultPrevented)
           setDetailsOpen(instance, open, false)
         container.domControls.add(instance)
         flushCoreCommit(container)
-      } finally {
-        priority = previous
-        flushSyncWork()
-      }
+      })
     },
   )
 }
 
 function dispatchDOMValue(instance: PeachInstance) {
-  const previous = priority
-  priority = DiscreteEventPriority
-  try {
+  runDiscreteSync(() => {
     for (const type of ['input', 'change'] as const)
       dispatchDOMEvent(domEvent(type, instance, undefined, false))
-  } finally {
-    priority = previous
-    flushSyncWork()
-  }
+  })
 }
 
 function dispatchPresentationEvent(
@@ -3083,12 +3112,17 @@ function preparePresentation(instance: PeachInstance) {
   const pointerEvents = style.ordinal('pointerEvents', state.open ? 'box-none' : 'none')
   if (state.contentBox) txn.setStyle(state.contentBox.node, styleRecord([pointerEvents]))
   const entries = [pointerEvents]
-  if (registerBack) {
+  if (registerBack || (state.kind === 'dialog' && state.open))
+    entries.push(style.percent('width', 100), style.percent('height', 100))
+  // the dialog's auto margins center it in the screen
+  if (!registerBack && state.kind === 'dialog' && state.open)
     entries.push(
-      style.percent('width', 100),
-      style.percent('height', 100),
-      style.number('zIndex', 1_000_000),
+      style.ordinal('display', 'flex'),
+      style.ordinal('flexDirection', 'column'),
+      style.ordinal('alignItems', 'flex-start'),
     )
+  if (registerBack) {
+    entries.push(style.number('zIndex', 1_000_000))
     if (state.outsidePress) {
       txn.setStyle(
         state.outsidePress.node,
@@ -3198,9 +3232,7 @@ function commitPresentation(instance: PeachInstance) {
       )
         return
       state.acknowledged = count
-      const previous = priority
-      priority = DiscreteEventPriority
-      try {
+      runDiscreteSync(() => {
         if (
           state.open &&
           (state.kind === 'popover' ||
@@ -3214,24 +3246,16 @@ function commitPresentation(instance: PeachInstance) {
           if (state.kind === 'popover') queueDOMToggle(instance, state, true)
           else queueDialogClose(instance)
         } else commitPresentation(instance)
-      } finally {
-        priority = previous
-        flushSyncWork()
-      }
+      })
     },
     (revision) => {
       if (instance.presentation !== state || !state.open || revision !== state.revision)
         return false
-      const previous = priority
-      priority = DiscreteEventPriority
-      try {
+      return runDiscreteSync(() => {
         const approved = !dispatchPresentationEvent(instance, 'cancel').defaultPrevented
         state.approvedDismissal = approved ? revision : undefined
         return approved
-      } finally {
-        priority = previous
-        flushSyncWork()
-      }
+      })
     },
   )
 }
@@ -3375,16 +3399,11 @@ function submitFromField(field: PeachInstance) {
     )
       submitter = control
   }
-  const previous = priority
-  priority = DiscreteEventPriority
-  try {
+  runDiscreteSync(() => {
     if (submitter) {
       if (!domDisabled(submitter)) dispatchDOMClick(submitter)
     } else if (implicitBlockers === 1) submitForm(form, null)
-  } finally {
-    priority = previous
-    flushSyncWork()
-  }
+  })
 }
 
 // the reset event, then each control of the form back to its default
@@ -3562,6 +3581,23 @@ function dispatchDOMScroll(
   else dispatchOuter(event, target)
 }
 
+function dispatchDOMMotion(target: PeachInstance, motion: PeachCssMotionEvent) {
+  const { kind, name, elapsed } = motion
+  const type = MOTION_TYPES[kind]
+  if (!type) return
+  const init = { bubbles: true, cancelable: true, elapsedTime: elapsed }
+  const event = asDOMEvent(
+    type.startsWith('animation')
+      ? new WebAnimationEvent(type, { ...init, animationName: name })
+      : new WebTransitionEvent(type, { ...init, propertyName: name }),
+    type,
+    target,
+  )
+  event.timeStamp = motion.timeMs
+  event.isTrusted = true
+  dispatchDOMEvent(event)
+}
+
 function dispatchDOMClick(
   target: PeachInstance,
   native?: PeachGestureEvent | PeachAccessibilityActionEvent,
@@ -3719,7 +3755,8 @@ function dispatchDOMLongPress(instance: PeachInstance, event: PeachGestureEvent)
 function dispatchDOMTap(instance: PeachInstance, event: PeachGestureEvent) {
   if (event.state !== GestureState.ended) return
   const { core, nodes, surface } = instance.container
-  const hit = core.hitTest?.(event.surfaceX, event.surfaceY, surface, instance.node)
+  const { surfaceX: x, surfaceY: y } = event
+  const hit = core.hitTest?.(x, y, surface, instance.node)
   if (hit === undefined) {
     dispatchDOMClick(instance, event)
     return
@@ -3755,7 +3792,6 @@ function dispatchDOMTap(instance: PeachInstance, event: PeachGestureEvent) {
 
 // the element the core hit tests at a surface point
 function hitElement(container: Container, x: number, y: number, root?: PeachNode) {
-  // the root's walk skips a child a stacking context above it paints, so its touch tests the surface
   const hit = container.core.hitTest?.(
     x,
     y,
@@ -3888,8 +3924,9 @@ function pointerCrossing(
       fromPath.pop()
       toPath.pop()
     }
-    return { left: fromPath, entered: toPath.reverse() }
+    return { left: fromPath, entered: toPath.reverse(), hears: () => true }
   }
+  const unheard = new Map<PeachInstance, number>()
   const target = from?.node ?? NODE_NONE
   const related = to?.node ?? NODE_NONE
   let count = core.domRoute(
@@ -3909,8 +3946,14 @@ function pointerCrossing(
     if (!node) continue
     if (boundaryBuffer.view.getUint32(offset + 8, true) === DomStep.leave) left.push(node)
     else entered.push(node)
+    unheard.set(node, boundaryBuffer.view.getUint32(offset + 12, true))
   }
-  return { left, entered }
+  return {
+    left,
+    entered,
+    hears: (node: PeachInstance, type: string) =>
+      ((unheard.get(node)! >>> DOM_ROUTE_INDEX.get(type)!) & 1) === 0,
+  }
 }
 
 // runs a routed type at target through the handlers the core says it reaches
@@ -3977,14 +4020,7 @@ function refreshStylesheets(container: Container) {
   if (!native) return
   // styles created during render join the same core commit as their elements.
   const previousSheets = native.registeredSheets
-  if (previousSheets || container.stylesheetDirty) {
-    native.refreshing = true
-    try {
-      flushNativeStylesheetUpdates()
-    } finally {
-      native.refreshing = false
-    }
-  }
+  if (previousSheets || container.stylesheetDirty) flushNativeStylesheetUpdates()
   const registeredSheets = getNativeStylesheets()
   const registryChanged =
     previousSheets !== undefined && previousSheets !== registeredSheets
@@ -4033,7 +4069,14 @@ function refreshStylesheets(container: Container) {
                 .buffer,
             )
         : content
-    transaction(container).setCssSheet(append ? 6 : previous ? 2 : 1, id, index, bytes)
+    // compiled files repeat classes, and a repeat needs no restyle.
+    const compiled = completeRules && typeof source !== 'string'
+    transaction(container).setCssSheet(
+      append ? 6 : previous ? 2 : compiled ? 7 : 1,
+      id,
+      index,
+      bytes,
+    )
     native.sheets.set(identity, { id, index, source, completeRules })
   }
   if (orderChanged) {
@@ -4283,7 +4326,12 @@ function nativeDOMProps(instance: PeachInstance, dom: DOMInstance): Props {
     tag === 'svg' &&
     !sameSvgSource(props, dom.svg?.input.attributes, svgRootSourceKeys)
   ) {
-    const { children: _children, ...attributes } = props
+    const attributes = {
+      viewBox: props.viewBox,
+      preserveAspectRatio: props.preserveAspectRatio,
+      width: props.width,
+      height: props.height,
+    }
     const width = domSvgDimension(props.width)
     const height = domSvgDimension(props.height)
     configureSvg(instance, dom, {
@@ -4323,7 +4371,7 @@ function nativeDOMProps(instance: PeachInstance, dom: DOMInstance): Props {
       tag === 'br'
         ? [LINE_BREAK]
         : instance.presentation?.kind === 'dialog' && core.configurePresentation
-          ? PRESENTATION_CONTENT
+          ? DIALOG_CONTENT
           : combinedStyle,
     children: tag === 'br' ? '\n' : undefined,
     // an attribute holds a string, so a bundler's numeric asset id loads as one
@@ -4377,11 +4425,15 @@ function isHttpURL(value: string | undefined): value is string {
 
 function resolveDocumentBaseURI(): string | undefined {
   if (isHttpURL(globalThis.__oneServerURL)) return globalThis.__oneServerURL
-  if (typeof document !== 'undefined' && isHttpURL(document.baseURI))
-    return document.baseURI
   // literal `process.env.ONE_SERVER_URL` (no optional chaining) so Bun's define inlines it
   const envUrl =
     typeof process !== 'undefined' && process.env ? process.env.ONE_SERVER_URL : undefined
+  // a simulated app's document is the simulator's page, so its bundle names its server
+  const bundleURL =
+    typeof __peachCall === 'function' ? __peachCall('bundleURL') : undefined
+  if (isHttpURL(bundleURL)) return isHttpURL(envUrl) ? envUrl : bundleURL
+  if (typeof document !== 'undefined' && isHttpURL(document.baseURI))
+    return document.baseURI
   return isHttpURL(envUrl) ? envUrl : undefined
 }
 
@@ -4425,13 +4477,130 @@ function sameSvgSource(
   return prior !== undefined && keys.every((key) => Object.is(next[key], prior[key]))
 }
 
+const specialBoxTags = new Set([
+  '#text',
+  'br',
+  'canvas',
+  'details',
+  'dialog',
+  'iframe',
+  'img',
+  'input',
+  'progress',
+  'select',
+  'style',
+  'svg',
+  'textarea',
+  'video',
+])
+
+// React event props that nativeDOMProps or syncHostState act on; pure tap/focus/form
+// handlers live solely in the CSS element record's listen words.
+const nativeHandlerProps = new Set<string>()
+{
+  const nativeEventTypes = new Set<string>([
+    ...POINTER_TYPES,
+    ...MOUSE_TYPES,
+    'wheel',
+    'scroll',
+    'scrollend',
+    'keydown',
+    'keyup',
+  ])
+  for (const [prop, type] of REACT_PROP_TYPES) {
+    if (nativeEventTypes.has(type)) nativeHandlerProps.add(prop)
+  }
+}
+
+const EMPTY_PROPS: Props = {}
+const EMPTY_DOM_PROPS: DOMProps = {}
+const EMPTY_SVG_CHILDREN: SvgNode[] = []
+
+function hasNoKeys(obj: object) {
+  if (obj === EMPTY_PROPS || obj === EMPTY_DOM_PROPS) return true
+  for (const _ in obj) return false
+  return true
+}
+
+function hasOnlyChildrenString(props: Props) {
+  if (typeof props.children !== 'string') return false
+  for (const key in props) if (key !== 'children') return false
+  return true
+}
+
+function sameDOMProps(prior: DOMProps, next: DOMProps): boolean {
+  if (prior === next) return true
+  const a: unknown = prior
+  const b: unknown = next
+  if (!isObjectRecord(a) || !isObjectRecord(b)) return false
+  let count = 0
+  for (const key in a) {
+    ++count
+    const av = a[key]
+    const bv = b[key]
+    if (key === 'children') {
+      if (av === bv) continue
+      if (
+        typeof av === 'string' ||
+        typeof av === 'number' ||
+        typeof av === 'bigint' ||
+        typeof bv === 'string' ||
+        typeof bv === 'number' ||
+        typeof bv === 'bigint'
+      )
+        return false
+      continue
+    }
+    if (Object.is(av, bv)) continue
+    if (
+      key === 'style' &&
+      isObjectRecord(av) &&
+      isObjectRecord(bv) &&
+      !Array.isArray(av) &&
+      !Array.isArray(bv)
+    ) {
+      let sc = 0
+      for (const field in av) {
+        ++sc
+        if (!Object.is(av[field], bv[field])) return false
+      }
+      for (const _ in bv) --sc
+      if (sc !== 0) return false
+      continue
+    }
+    return false
+  }
+  for (const _ in b) --count
+  return count === 0
+}
+
+function isObjectRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null
+}
+
+// 0: needs nativeDOMProps/applyProps, 1: only className/style/children/ref, 2: plain with HTML attributes or tap/focus handlers
+function classifyPlainProps(props: DOMProps): 0 | 1 | 2 {
+  const record: unknown = props
+  if (!isObjectRecord(record)) return 0
+  let simple = true
+  for (const key in record) {
+    if (key === 'className' || key === 'style' || key === 'children' || key === 'ref')
+      continue
+    if (key === 'motion' || key === 'canvasStyle' || key === 'popover') return 0
+    if (typeof record[key] === 'function' && nativeHandlerProps.has(key)) return 0
+    simple = false
+  }
+  return simple ? 1 : 2
+}
+
 function materialize(
   container: Container,
   txn: Commit,
   instance: PeachInstance,
   includeControlAncestors = true,
   detached?: 'root' | 'child',
-  appendTo?: { parent: PeachNode; previous: PeachNode },
+  parentNode: PeachNode = NODE_NONE,
+  previousNode: PeachNode = NODE_NONE,
 ) {
   const dom = instance.dom
   const native = container.nativeCSS
@@ -4537,43 +4706,46 @@ function materialize(
     native &&
     !instance.presentation &&
     !instance.preparedTree &&
-    !hasListener(instance) &&
+    !instance.hasEventListener &&
     !resizeObserve(instance) &&
     elementFacts(instance, dom.props) === dom.props &&
     Object.getPrototypeOf(dom.props) === Object.prototype
-  const plainBox =
+  const plainBoxKind =
     plain &&
-    (dom.tag === 'div' || dom.tag === 'span') &&
     instance.kind === NodeKind.box &&
-    Object.keys(instance.props).length === 0 &&
-    Object.getOwnPropertyNames(dom.props).every(
-      (key) =>
-        key === 'className' || key === 'style' || key === 'children' || key === 'ref',
-    )
+    !specialBoxTags.has(dom.tag) &&
+    hasNoKeys(instance.props)
+      ? classifyPlainProps(dom.props)
+      : 0
+  const plainBox = plainBoxKind !== 0
   const plainText =
     plain &&
     dom.tag === '#text' &&
     instance.kind === NodeKind.text &&
-    Object.keys(dom.props).length === 0 &&
-    Object.keys(instance.props).length === 1 &&
-    typeof instance.props.children === 'string'
+    hasNoKeys(dom.props) &&
+    hasOnlyChildrenString(instance.props)
   const packed =
-    txn.packsCssCreation && appendTo && appendTo.parent < 0 && (plainBox || plainText)
+    !!dom && txn.packsCssCreation && parentNode < 0 && (plainBox || plainText)
   // svg shape styles belong to the vector's cascade, outside the layout tree
-  instance.node = packed
-    ? txn.createCssNode(
-        instance.kind,
-        dom.tag,
-        dom.props,
-        dom.tag === '#text' ? textOf(instance.props.children) : undefined,
-        appendTo.parent,
-        appendTo.previous,
-      )
-    : txn.create(instance.kind, detached === 'root' || !!instance.svgFacts)
+  instance.node =
+    packed && dom
+      ? txn.createCssNode(
+          instance.kind,
+          dom.tag,
+          dom.props,
+          dom.tag === '#text' ? textOf(instance.props.children) : undefined,
+          parentNode,
+          previousNode,
+          plainText || plainBoxKind === 1,
+        )
+      : txn.create(instance.kind, detached === 'root' || !!instance.svgFacts)
   container.nodes.set(instance.node, instance)
   if (native && dom?.tag === 'svg') instance.svgStyleReference = ++native.nextVectorStyle
-  if (packed) instance.seedTemplateCSS(dom.props)
-  else instance.syncCSS(txn)
+  if (packed && dom) {
+    instance.seedTemplateCSS(dom.props)
+    if (plainBoxKind === 2 && txn.payload.listen)
+      instance.reactListen = txn.payload.listen
+  } else instance.syncCSS(txn)
   const shape = instance.props.svgShape
   if (native && shape?.tag && instance.svgFacts) {
     const reference = ++native.nextVectorStyle
@@ -4586,14 +4758,18 @@ function materialize(
       false,
       reference,
     )
-    instance.props = { ...instance.props, style: [DISPLAY] }
-  }
-  markDOMControl(instance, includeControlAncestors)
-  if (packed || plainBox) {
+    if (includeControlAncestors) markDOMControl(instance, true)
+    txn.setStyle(instance.node, DISPLAY_NONE_RECORD, true)
     container.pending.add(instance)
-    const bits = observed(instance.props, instance.parent, instance)
-    if (bits) txn.observe(instance.node, bits)
+  } else if (packed || plainBox) {
+    if (includeControlAncestors) markDOMControl(instance, true)
+    else if (dom?.tag === 'button' && container.core.configureButton)
+      container.domControls.add(instance)
+    container.pending.add(instance)
+    if (instance.parent instanceof PeachInstance && instance.parent.props.onChildFrame)
+      txn.observe(instance.node, Observe.frame)
   } else {
+    markDOMControl(instance, includeControlAncestors)
     const props = dom ? nativeDOMProps(instance, dom) : instance.props
     applyProps(container, txn, instance, null, props)
   }
@@ -4614,8 +4790,17 @@ function materialize(
     // the parent walk already marked the controls above this child.
     const tree = child.preparedTree
     if (tree?.root !== child || !tree.intact) {
-      const placement = target ? undefined : { parent: instance.node, previous: sibling }
-      if (materialize(container, txn, child, false, undefined, placement)) {
+      if (
+        materialize(
+          container,
+          txn,
+          child,
+          false,
+          undefined,
+          target ? NODE_NONE : instance.node,
+          target ? NODE_NONE : sibling,
+        )
+      ) {
         sibling = child.node
         continue
       }
@@ -4673,8 +4858,9 @@ function release(
     )
       return
   }
-  for (const [child, removeNow] of container.retained)
-    if (child.parent === instance) removeNow()
+  if (container.retained.size)
+    for (const [child, removeNow] of container.retained)
+      if (child.parent === instance) removeNow()
   for (const child of instance.children)
     release(container, txn, child, retiredOwner, retirement)
   releaseInstance(container, txn, instance, retirement)
@@ -4707,10 +4893,10 @@ function releaseInstance(
   )
     retirement.detachable = false
   instance.preparedTree = undefined
-  preparedBranchOwners.delete(instance)
+  if (hasPreparedBranches) preparedBranchOwners.delete(instance)
   releaseAnimations(instance)
-  container.pending.delete(instance)
-  container.domControls.delete(instance)
+  if (container.pending.size) container.pending.delete(instance)
+  if (container.domControls.size) container.domControls.delete(instance)
   container.pointers?.removed(instance)
   if (instance.props.svgRoot) container.dirtyVectors.delete(instance)
   if (instance.details) {
@@ -4733,6 +4919,7 @@ function releaseInstance(
     instance.presentation = undefined
   }
   if (instance.dom?.tag === 'style') container.stylesheetDirty = true
+  forgetDOMControlName(instance)
   if (instance.dom?.tag === 'select') releaseDOMSelect(instance)
   if (isDOMInput(instance.dom?.tag)) releaseDOMInput(instance)
   if (instance.valueBindings) {
@@ -4754,10 +4941,12 @@ function releaseInstance(
     }
   } else txn.release(instance.node)
   container.nodes.delete(instance.node)
-  container.scrolling?.delete(instance.node)
-  container.gesturing?.delete(instance.recognizer)
-  container.gesturing?.delete(`${instance.node}:${DOM_TAP}`)
-  container.gesturing?.delete(`${instance.node}:${DOM_LONG_PRESS}`)
+  if (container.scrolling?.size) container.scrolling.delete(instance.node)
+  if (container.gesturing?.size) {
+    container.gesturing.delete(instance.recognizer)
+    container.gesturing.delete(`${instance.node}:${DOM_TAP}`)
+    container.gesturing.delete(`${instance.node}:${DOM_LONG_PRESS}`)
+  }
   instance.setDocumentId('')
   // held refs and observers can outlive the native handle.
   instance.node = NODE_NONE
@@ -4781,7 +4970,11 @@ function enqueueDetachedRetirement(
       const next = pending[0]
       if (!next) return
       if (!next(detachedNodesPerCommit)) pending.shift()
-    } while (pending.length && performance.now() < deadline && !scheduler.shouldYield())
+    } while (
+      pending.length &&
+      performance.now() < deadline &&
+      !scheduler.shouldYield(false)
+    )
     if (pending.length) return drain
   }
   scheduler.schedule(drain)
@@ -4798,6 +4991,7 @@ const detachedProps = new Set([
   'testID',
 ])
 const preparedBranchOwners = new WeakMap<PeachInstance, Map<PeachInstance, () => void>>()
+let hasPreparedBranches = false
 type PreparedTree = {
   root: PeachInstance
   owner: PeachInstance
@@ -4984,7 +5178,10 @@ function prepareDetachedBranch(
     }
     while (container.core.prepareCommitSlots?.(0) === false) yield 'native'
     let retirements = preparedBranchOwners.get(tree.owner)
-    if (!retirements) preparedBranchOwners.set(tree.owner, (retirements = new Map()))
+    if (!retirements) {
+      hasPreparedBranches = true
+      preparedBranchOwners.set(tree.owner, (retirements = new Map()))
+    }
     retirements.set(root, discard)
   }
 
@@ -5028,37 +5225,31 @@ function vectorChildren(
   instance: PeachInstance,
   place?: (node: PeachNode, reference: number, parent: number, index: number) => void,
 ): SvgNode[] {
-  type Frame = {
-    parent: PeachInstance
-    index: number
-    nodes?: SvgNode[]
-    reference?: number
-  }
   const nodes: SvgNode[] = []
-  const stack: Frame[] = [
-    { parent: instance, index: 0, nodes, reference: place && instance.svgStyleReference },
-  ]
-  while (stack.length) {
-    const frame = stack[stack.length - 1]!
-    if (frame.index >= frame.parent.children.length) {
-      stack.pop()
-      continue
+  const visit = (
+    parent: PeachInstance,
+    out: SvgNode[] | undefined,
+    parentReference: number | undefined,
+  ) => {
+    const children = parent.children
+    for (let index = 0; index < children.length; index++) {
+      const child = children[index]!
+      const shape = child.props.svgShape
+      if (!shape) continue
+      const reference = parentReference && shape.styleReference
+      if (place && parentReference && reference)
+        place(child.node, reference, parentReference, index)
+      const hasChildren = child.children.length > 0
+      let descendants: SvgNode[] | undefined
+      if (out && !child.offscreen) {
+        descendants = hasChildren ? [] : EMPTY_SVG_CHILDREN
+        out.push({ ...shape, children: descendants })
+      }
+      if (hasChildren && (descendants || reference))
+        visit(child, descendants, reference || undefined)
     }
-    const index = frame.index++
-    const child = frame.parent.children[index]!
-    const shape = child.props.svgShape
-    if (!shape) continue
-    const reference = frame.reference && shape.styleReference
-    if (place && frame.reference && reference)
-      place(child.node, reference, frame.reference, index)
-    let descendants: SvgNode[] | undefined
-    if (frame.nodes && !child.offscreen) {
-      descendants = []
-      frame.nodes.push({ ...shape, children: descendants })
-    }
-    if (child.children.length && (descendants || reference))
-      stack.push({ parent: child, index: 0, nodes: descendants, reference })
   }
+  visit(instance, nodes, place && instance.svgStyleReference)
   return nodes
 }
 
@@ -5196,11 +5387,15 @@ function nativeSibling(
   }
 }
 
-function remove(container: Container, parent: Parent, child: PeachInstance) {
+function remove(
+  container: Container,
+  parent: Parent,
+  child: PeachInstance,
+  index = parent.children.indexOf(child),
+) {
   markChildrenChanged(container, parent)
   container.dirtyContainerHosts.delete(child)
   invalidatePreparedTree(parent)
-  const index = parent.children.indexOf(child)
   recordChildListMutation(parent, child, index, 'remove')
   parent.children.splice(index, 1)
   if (parent instanceof PeachInstance) notifyHostChildren(parent)
@@ -5403,6 +5598,7 @@ function flushCoreCommit(container: Container) {
         container.coreCommitting = false
       }
       if (container.hover !== undefined) container.hover = txn.recognizer(container.hover)
+      let needsBindings = false
       for (const instance of container.pending) {
         const { node, recognizer, resource } = instance
         if (node < 0) {
@@ -5414,6 +5610,16 @@ function flushCoreCommit(container: Container) {
         }
         if (recognizer < 0) instance.recognizer = txn.recognizer(recognizer)
         if (resource < 0) instance.resource = txn.resource(resource)
+        if (
+          !needsBindings &&
+          (instance.valueBindings ||
+            instance.props.style !== undefined ||
+            instance.props.styleBindings !== undefined ||
+            instance.rnStyleBindings !== undefined ||
+            (typeof instance.props.children === 'object' &&
+              instance.props.children !== null))
+        )
+          needsBindings = true
         // the native host needs the control once this node enters its parent’s child list.
         const spec = instance.props.nativeContainer
         const previousSpec = instance.nativeContainer
@@ -5430,9 +5636,11 @@ function flushCoreCommit(container: Container) {
         else container.core.releaseNativeContainer?.(instance.node)
         instance.nativeContainer = spec
       }
-      batchBindings(container.core, (begin) => {
-        for (const instance of container.pending) reconcileValueBindings(instance, begin)
-      })
+      if (needsBindings)
+        batchBindings(container.core, (begin) => {
+          for (const instance of container.pending)
+            reconcileValueBindings(instance, begin)
+        })
       container.pending.clear()
       container.spareTxn = txn
     }
@@ -5442,16 +5650,22 @@ function flushCoreCommit(container: Container) {
       container.dirtyContainerHosts.delete(instance)
       writeContainerHost(container, instance)
     }
+    for (const instance of renamedDOMControls(container))
+      container.domControls.add(instance)
     for (const instance of container.domControls) {
       const change = () => dispatchDOMValue(instance)
+      configureDOMButton(instance)
       if (isDOMInput(instance.dom?.tag)) {
         if (commitDOMChecked(instance)) uncheckRadioGroup(instance)
         configureDOMInput(instance)
       } else if (instance.dom?.tag === 'progress')
-        container.core.configureProgress?.(instance.node, domProgress(instance))
+        container.core.configureProgress?.(instance.node, {
+          ...domProgress(instance),
+          ...domControlName(instance),
+        })
       else if (instance.dom?.tag === 'details') commitDetails(instance)
       else if (instance.presentation) commitPresentation(instance)
-      else commitDOMSelect(instance, change)
+      else if (instance.dom?.tag === 'select') commitDOMSelect(instance, change)
     }
     container.domControls.clear()
     if (container.focusChanges.length)
@@ -5462,6 +5676,7 @@ function flushCoreCommit(container: Container) {
 }
 
 const DISPLAY = style.ordinal('display', 'none')
+const DISPLAY_NONE_RECORD = styleRecord([DISPLAY])
 const retainActivityBackings = process.env.ONE_PLATFORM === 'ios'
 const FILTER_FIELD = styleField('filter')
 const BACKDROP_FILTER_FIELD = styleField('backdropFilter')
@@ -5478,6 +5693,17 @@ const PRESENTATION_CONTENT = [
   style.point('left', 0),
   style.point('top', 0),
 ]
+// placed as a browser places a dialog, except in the sheet uikit presents
+const DIALOG_CONTENT =
+  process.env.ONE_PLATFORM === 'ios'
+    ? PRESENTATION_CONTENT
+    : [
+        style.ordinal('position', 'relative'),
+        style.auto('marginTop'),
+        style.auto('marginRight'),
+        style.auto('marginBottom'),
+        style.auto('marginLeft'),
+      ]
 const TOP_LAYER_DISMISS = [
   ...PRESENTATION_CONTENT,
   style.percent('width', 100),
@@ -5532,9 +5758,19 @@ export function runWithDiscreteEventPriority<T>(callback: () => T, input = true)
   const previous = priority
   priority = DiscreteEventPriority
   try {
-    return input && oneRenderer ? runWithInput(callback) : callback()
+    const result = input && oneRenderer ? runWithInput(callback) : callback()
+    if (previous === NoEventPriority) flushValues()
+    return result
   } finally {
     priority = previous
+  }
+}
+
+function runDiscreteSync<T>(callback: () => T): T {
+  try {
+    return runWithDiscreteEventPriority(callback, false)
+  } finally {
+    flushSyncWork()
   }
 }
 
@@ -5668,7 +5904,10 @@ const reactHost = {
               : type === 'textarea'
                 ? NodeKind.leaf
                 : NodeKind.box
-      const instance = new PeachInstance(domKind, {}, container, { tag: type, props })
+      const instance = new PeachInstance(domKind, EMPTY_PROPS, container, {
+        tag: type,
+        props,
+      })
       const text = directText(type, props)
       if (text) {
         const child = directTextNode(text, container)
@@ -5692,7 +5931,7 @@ const reactHost = {
     const dom =
       context === TEXT_CONTEXT || !container.nativeCSS
         ? undefined
-        : { tag: '#text', props: {} }
+        : { tag: '#text', props: EMPTY_DOM_PROPS }
     return new PeachInstance(NodeKind.text, { children: text }, container, dom)
   },
   commitTextUpdate(instance: PeachInstance, previous: string, next: string) {
@@ -5813,6 +6052,16 @@ const reactHost = {
   removeChild(parent: PeachInstance, child: PeachInstance) {
     remove(parent.container, parent, child)
   },
+  // from the end, so each child is found and spliced off without shifting the rest
+  removeChildren(parent: PeachInstance, children: readonly PeachInstance[]) {
+    for (let i = children.length - 1; i >= 0; i--)
+      remove(
+        parent.container,
+        parent,
+        children[i]!,
+        parent.children.lastIndexOf(children[i]!),
+      )
+  },
   appendChildToContainer(container: Container, child: PeachInstance) {
     place(container, container.root, child, null)
   },
@@ -5843,6 +6092,19 @@ const reactHost = {
       if (!isDOMProps(type, next)) throw new Error(`invalid DOM update for ${type}`)
       const prior = instance.dom.props
       const props: DOMProps = next
+      if (
+        type !== 'style' &&
+        type !== 'select' &&
+        type !== 'details' &&
+        type !== 'progress' &&
+        !isDOMInput(type) &&
+        !instance.presentation &&
+        sameDOMProps(prior, props)
+      ) {
+        instance.dom.props = props
+        instance.refreshUnchangedCSS(prior, props)
+        return
+      }
       const previousAttributes = observesMutation(instance, 'attributes')
         ? attributes(instance, instance.dom)
         : undefined
@@ -6047,6 +6309,10 @@ function createOneRenderer() {
     scheduled: boolean
   }
   const live = new WeakMap<PeachInstance, LiveProps>()
+  let hasLiveProps = false
+
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value)
 
   function sampleProps(props: ReactHostProps): LiveSample | undefined {
     let sampled: Record<string, unknown> | undefined
@@ -6054,19 +6320,16 @@ function createOneRenderer() {
     for (const name in props) {
       if (name === 'children') continue
       const value = props[name]
+      if (typeof value !== 'object' || value === null) continue
       if (isValue(value)) {
         ;(sources ??= new Set()).add(value)
         ;(sampled ??= { ...props })[name] = value.get()
-      } else if (
-        name === 'style' &&
-        typeof value === 'object' &&
-        value !== null &&
-        !Array.isArray(value)
-      ) {
+      } else if (name === 'style' && isRecord(value)) {
         let style: Record<string, unknown> | undefined
         for (const field in value) {
-          const property: unknown = Reflect.get(value, field)
-          if (!isValue(property)) continue
+          const property = value[field]
+          if (typeof property !== 'object' || property === null || !isValue(property))
+            continue
           ;(sources ??= new Set()).add(property)
           ;(style ??= { ...value })[field] = property.get()
         }
@@ -6082,7 +6345,7 @@ function createOneRenderer() {
     props: ReactHostProps,
     sample: LiveSample | undefined,
   ) {
-    let binding = live.get(instance)
+    let binding = hasLiveProps ? live.get(instance) : undefined
     if (!binding) {
       if (!sample) return
       binding = {
@@ -6092,6 +6355,7 @@ function createOneRenderer() {
         sources: new Map(),
         scheduled: false,
       }
+      hasLiveProps = true
       live.set(instance, binding)
     }
     binding.authored = props
@@ -6142,6 +6406,7 @@ function createOneRenderer() {
       appendChild: reactHost.appendChild,
       insertBefore: reactHost.insertBefore,
       removeChild: reactHost.removeChild,
+      removeChildren: reactHost.removeChildren,
       appendChildToContainer: reactHost.appendChildToContainer,
       insertInContainerBefore: reactHost.insertInContainerBefore,
       removeChildFromContainer: reactHost.removeChildFromContainer,
@@ -6156,18 +6421,22 @@ function createOneRenderer() {
         process.env.ONE_PLATFORM === 'ios' || process.env.ONE_PLATFORM === 'macos'
           ? (type, props, container, context) => {
               if (type === 'form') return null
-              for (const name of Object.keys(props)) {
+              for (const name in props) {
                 if (name === 'children') continue
                 const value = props[name]
+                if (typeof value !== 'object' || value === null) continue
                 if (isValue(value)) return null
-                if (
-                  name === 'style' &&
-                  typeof value === 'object' &&
-                  value !== null &&
-                  !Array.isArray(value) &&
-                  Object.values(value).some(isValue)
-                )
-                  return null
+                if (name === 'style' && isRecord(value)) {
+                  for (const field in value) {
+                    const property = value[field]
+                    if (
+                      typeof property === 'object' &&
+                      property !== null &&
+                      isValue(property)
+                    )
+                      return null
+                  }
+                }
               }
               return reactHost.createInstance(type, props, container, context)
             }
@@ -6180,7 +6449,7 @@ function createOneRenderer() {
                 : prepareDetachedTree(root, scheduler, kind === 'hidden')
           : undefined,
       createInstance(type, props, container, context) {
-        const sampled = sampleProps(props)
+        const sampled = hasLiveValues() ? sampleProps(props) : undefined
         const instance = reactHost.createInstance(
           type,
           sampled?.props ?? props,
@@ -6191,16 +6460,17 @@ function createOneRenderer() {
         return instance
       },
       commitUpdate(instance, type, previous, props) {
-        const sampled = sampleProps(props)
+        const sampled = hasLiveValues() ? sampleProps(props) : undefined
         reactHost.commitUpdate(
           instance,
           type,
-          live.get(instance)?.sampled ?? previous,
+          (hasLiveProps ? live.get(instance)?.sampled : undefined) ?? previous,
           sampled?.props ?? props,
         )
-        bindProps(instance, type, props, sampled)
+        if (sampled || hasLiveProps) bindProps(instance, type, props, sampled)
       },
       disposeInstance(instance) {
+        if (!hasLiveProps) return
         const binding = live.get(instance)
         if (!binding) return
         live.delete(instance)
@@ -6389,7 +6659,6 @@ function attachNativeStylesheetSync(container: Container) {
       container.committing ||
       container.coreCommitting ||
       container.unmounting ||
-      native.refreshing ||
       !native.registeredSheets ||
       native.registeredSheets === getNativeStylesheets()
     )
@@ -6431,8 +6700,12 @@ function rootHandle(
       }
       protected attributesWritten(name: string) {
         const css = container.nativeCSS
-        if (name !== 'style' || !css) return
+        if ((name !== 'style' && name !== 'dir') || !css) return
+        // the document element's dir sets the page's direction, as a browser's does
+        const dir = html.dir === 'auto' ? '' : (html.dir ?? '')
+        if (name === 'dir') container.core.documentDirection?.(dir)
         css.documentStyle = new Map([
+          ...(dir ? [['direction', { value: dir, important: false }] as const] : []),
           ...(elementFacts(html, html.dom.props).inlineStyle ?? []),
           ...(elementFacts(body, body.dom.props).inlineStyle ?? []),
         ])
@@ -6691,6 +6964,8 @@ function rootHandle(
             )
           else if (event.type === EventType.animationFinish)
             finishAnimation(instance, event.id)
+          else if (event.type === EventType.cssMotion)
+            handle(event, (motion) => dispatchDOMMotion(instance, motion))
           else if (event.type === EventType.gesture)
             handle(
               event,
@@ -6717,9 +6992,14 @@ function rootHandle(
                 ),
               )
           } else if (event.type === EventType.listRange) handle(event, props.onListRange)
-          else if (event.type === EventType.listProjection)
+          else if (event.type === EventType.listProjection) {
             handle(event, props.onListProjection)
-          else if (event.type === EventType.accessibilityActionInvoked)
+            const parent = instance.parent
+            if (parent instanceof PeachInstance && parent.props.onChildListProjection)
+              handle(event, (projection) =>
+                parent.props.onChildListProjection?.(projection, instance),
+              )
+          } else if (event.type === EventType.accessibilityActionInvoked)
             // the core offers an element's activation when it takes taps
             handle(
               event,

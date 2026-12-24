@@ -27,7 +27,8 @@ class GPU {
     std::function<void()> release;
     ~CameraFrame() { release(); }
   };
-  GPU();
+  // queued runs on the host thread before the window draw that is to take a view's new frame
+  explicit GPU(std::function<void(peach_node)> queued);
   ~GPU();
   void setCacheDirectory(const char* directory);
   const wgpu::Instance& instance();
@@ -58,6 +59,12 @@ class GPU {
             const std::function<bool(peach_node, peach_node)>& descendant,
             const std::function<void(peach_node, peach_node, bool)>& showEffect,
             const std::function<void()>& wake);
+  bool hasShaderFrames() const;
+  // before the window draws, ms after its vsync: lets the shader worker draw what draw() left, where the
+  // next window draw may not leave it the time after this one
+  void startShaders(double spent, double refresh);
+  // once the window has drawn: lets it show them
+  void presentShaders();
   bool skinRipple(const char* source, const void* pixels, uint32_t width, uint32_t height, uint32_t stride);
   void rippleWindow(ANativeWindow* window);
   bool drawRipple(float elapsed);
@@ -96,6 +103,8 @@ class GPU {
     std::vector<Binding> bindings;
     std::shared_ptr<std::atomic_bool> needsRedraw = std::make_shared<std::atomic_bool>(false);
     std::shared_ptr<std::atomic_bool> presented = std::make_shared<std::atomic_bool>(false);
+    // the worker was given a frame, or queued one, since the view was last told
+    std::shared_ptr<std::atomic_bool> queued = std::make_shared<std::atomic_bool>(false);
     std::shared_ptr<CameraFrame> cameraFrame;
     peach_node content = PEACH_NODE_NONE, source = PEACH_NODE_NONE, veiled = PEACH_NODE_NONE;
     uint64_t activeValue = 0;
@@ -122,6 +131,7 @@ class GPU {
                                 uint32_t width, uint32_t height, bool opaque);
   static wgpu::Texture drawable(const wgpu::Instance&, View&, const wgpu::Device&,
                                 uint32_t width, uint32_t height, bool opaque);
+  const std::function<void(peach_node)> queued_;
   gpu::DawnDiskCache* diskCache_ = nullptr;
   std::string cacheDirectory_;
   wgpu::Instance instance_;

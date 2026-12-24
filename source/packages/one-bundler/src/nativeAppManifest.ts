@@ -226,18 +226,31 @@ export interface NativeAppManifest {
       refresh?: string[]
       processing?: string[]
     }
+    // swift packages the app links when no TypeScript import reaches them,
+    // each the project-relative directory holding a Package.swift. their App
+    // Intents types (AppIntent, AppEntity, EntityQuery, AppShortcutsProvider)
+    // reach the app's metadata and their shortcut phrases are trained. iOS
+    // reads one AppShortcutsProvider per app: when one of these packages has
+    // one, the build generates none.
+    swiftPackages?: string[]
     // statically compiled App Intents for One.AppIntents. handlers live
     // in the native setupFile so Shortcuts can start the app in the background.
     appIntents?: {
-      actions: Array<{
+      actions?: Array<{
         id: string
-        title: string
+        // an action without a title generates no intent: the app's own Swift
+        // runs its handler with OneAppIntents.dispatch.
+        title?: string
         description?: string
         textParameterTitle?: string
-        shortcutPhrase: string
+        // an action without phrases still appears in the Shortcuts app
+        shortcutPhrase?: string
         shortcutPhrases?: string[]
         systemImageName?: string
         openAppWhenRun?: boolean
+        // false finishes the action without showing its result as a dialog.
+        // the result is still the action's output in the Shortcuts app.
+        resultDialog?: boolean
       }>
     }
   }

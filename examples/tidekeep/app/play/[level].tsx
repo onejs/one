@@ -6,6 +6,9 @@ import * as C from '../../game/components'
 import { levels } from '../../game/levels'
 import { createTidekeep } from '../../game/tidekeep'
 
+// a slow graphics card gets a softer picture instead of a slow night
+const quality = { ...Scene.quality.high, dynamicScale: { min: 0.4, frameMs: 17 } }
+
 export function generateStaticParams() {
   return levels.map(({ id }) => ({ level: id }))
 }
@@ -60,7 +63,7 @@ export default function Play() {
       <Scene.View
         world={world}
         cameras={camera}
-        quality={Scene.quality.high}
+        quality={quality}
         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
       />
       {over ? (

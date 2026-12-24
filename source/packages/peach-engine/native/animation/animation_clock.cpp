@@ -286,6 +286,14 @@ bool boundFrameSnapshot(uint64_t& frame_number, double& display_time_ms) {
 void setHeadlessHostClock(bool active) { clockState().headless_host_clock = active; }
 bool headlessHostClock() { return clockState().headless_host_clock; }
 
+bool zeroMotion() {
+  const auto& state = clockState();
+  // headless-frame-presentation.ts owns the spare word beside the guest clock wake.
+  constexpr size_t offset = kFrameRecordBytes + 20;
+  return state.table_relay.bound() && state.table_relay.load_i32(state.fieldOffset(offset)) &&
+      peach_frame_mode() == kFrameModeRealtime;
+}
+
 void setLockstepClock(bool active, double epoch_ms) {
   auto& state = clockState();
   state.deterministic = active;
@@ -640,7 +648,7 @@ EMSCRIPTEN_KEEPALIVE void peach_frame_register_producer(uint32_t producer_id, in
   } else {
     state.frAndU32(offsetof(peach::animation::FrameRecord, registered_mask), rec.registered_mask,
                    ~bit);
-    state.frSignal(offsetof(peach::animation::FrameRecord, ack_wake), rec.ack_wake);
+    peach::animation::signalProducerProgress();
   }
 }
 
@@ -702,7 +710,7 @@ EMSCRIPTEN_KEEPALIVE void peach_frame_answer(uint32_t producer_id, uint64_t fram
     state.frMergeNextDue(next_due_ms);
   state.frStoreU64(offsetof(FrameRecord, answered) + producer_id * sizeof(uint64_t),
                    rec.answered[producer_id], frame_number);
-  state.frSignal(offsetof(FrameRecord, ack_wake), rec.ack_wake);
+  peach::animation::signalProducerProgress();
 }
 
 // the shared frame page's guest and display clocks occupy bytes 128 through 191.
@@ -735,18 +743,11 @@ peach::animation::AppKeyboard peach::animation::appKeyboard(uint32_t surface) {
                          state.local_keyboard_shown[surface - 1]));
 }
 
-bool peach_frame_keyboard_shown(uint32_t surface) {
-  return peach::animation::appKeyboard(surface).shown;
-}
-
 void peach::animation::publishAppKeyboard(uint32_t surface, AppKeyboard keyboard) {
   if (surface < 1 || surface > 2) return;
-  const auto previous = appKeyboard(surface);
-  if (std::bit_cast<uint64_t>(previous) == std::bit_cast<uint64_t>(keyboard)) return;
   auto& state = peach::animation::clockState();
   state.frStoreU64(kKeyboardShownOffset + (surface - 1) * 8, state.local_keyboard_shown[surface - 1],
                    std::bit_cast<uint64_t>(keyboard));
-  if (previous.shown != keyboard.shown) peach_frame_request(kDemandShellChrome);
 }
 
 extern "C" {
@@ -1139,6 +1140,11 @@ void awaitUiInput(uint64_t frameNumber) {
 void releaseUiInput(uint64_t frameNumber) {
   auto& state = clockState();
   state.frStoreU64(kUiInputOffset, state.local_ui_input, frameNumber);
+  signalProducerProgress();
+}
+
+void signalProducerProgress() {
+  auto& state = clockState();
   state.frSignal(offsetof(FrameRecord, ack_wake), state.record().ack_wake);
 }
 }  // namespace peach::animation

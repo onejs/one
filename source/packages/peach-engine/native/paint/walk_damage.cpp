@@ -3,9 +3,10 @@
 using namespace peach_walk;
 using namespace peach_scene;
 
-peach_box::ClipFrame::ClipFrame(int damageId) {
-    active = damageId ? &damages.at(damageId).clips : nullptr;
-    if (active) active->begin();
+peach_box::ClipFrame::ClipFrame(int damageId, double dpr)
+    : history(damageId ? &damages.at(damageId).clips : nullptr), damageId(damageId), dpr(dpr) {
+    active = history ? this : nullptr;
+    if (history) history->begin();
 }
 
 namespace peach_walk {
@@ -18,7 +19,8 @@ bool projectionMatchesTree(int slot, bool insideDamageSubtree) {
     if (projection.host < 0 || projection.containing == slot) return false;
     const int complex = kTransform | kTransformStyle | kTransformUnbounded | kPresentedBox |
         kStickyHeader | kPortalView | kSourceLayerProjection | (insideDamageSubtree ? kOverflowClip : 0);
-    for (int at = ints(slot)[kParent]; at >= 0; at = ints(at)[kParent]) {
+    int steps = 0;
+    for (int at = ints(slot)[kParent]; at >= 0 && steps < 512; at = ints(at)[kParent], ++steps) {
         if (at == projection.host) return true;
         if (ints(at)[kFlags] & complex) return false;
         const auto* d = doubles(at);
@@ -75,16 +77,20 @@ extern "C" EMSCRIPTEN_KEEPALIVE double* peach_paint_subtree_damage(int slot, int
         paintDamageOutput[0]++;
     };
     int target = slot;
-    bool coveredActive = coveredCount > 0;
+    const size_t safeCovered = coveredCount > 0
+        ? std::min(static_cast<size_t>(coveredCount), paintStyleInput.size()) : 0;
+    bool coveredActive = safeCovered > 0;
     const auto& node = nodeFacts(slot);
     const bool anchor = node.noteScale == CanvasNoteScale::anchor;
     bool checkHoists = anchor || (ints(slot)[kFlags] & kHoistFlags);
     bool projectionSafe = !(ints(slot)[kFlags] & kSourceLayerProjection) && projectionMatchesTree(slot);
     const auto covered = [&](int parent) {
         return coveredActive && std::binary_search(
-            paintStyleInput.begin(), paintStyleInput.begin() + coveredCount, parent);
+            paintStyleInput.begin(), paintStyleInput.begin() + safeCovered, parent);
     };
-    for (int child = slot, parent; (parent = nativeInputParent(child)) >= 0; child = parent) {
+    int walkSteps = 0;
+    for (int child = slot, parent; walkSteps < 512 && (parent = nativeInputParent(child)) >= 0;
+         child = parent, ++walkSteps) {
         const auto& pf = nodeFacts(parent);
         if (pf.kind == paintField("portal-view")) break;
         // a mounted fabric subtree paints at its uikit host's origin.
@@ -134,7 +140,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE double* peach_paint_subtree_damage(int slot, int
         // paintExtent applies the target's own transform.
         absolutePosition(target, false, x, y);
         const auto* d = doubles(target);
-        emit(target,keep && target == slot,paintExtent(target,x,y,d[kWidth],d[kHeight],true,true));
+        const bool presented = (ints(target)[kFlags] & kPresentedBox) != 0;
+        emit(target,keep && target == slot,paintExtent(target,x,y,
+            d[presented ? kPresentedWidth : kWidth],
+            d[presented ? kPresentedHeight : kHeight],true,true));
     }
     for (int portal : peach_portals::subtreePortals(target)) {
         const auto* d = doubles(portal);
@@ -153,7 +162,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_paint_resize_damage(int slot) {
         kOverflowClip | kTransform | kTransformStyle | kLayoutTransform | kPresentedBox | kPresentationStyle |
         kMaskSlot | kStickyHeader | kHoistHost | kLiquidGlassStyle | kDisplayContents | kSourceLayerProjection;
     if ((ints(slot)[kFlags] & flags) || nativePlacementParent(slot) >= 0) return 0;
-    for (int parent = ints(slot)[kParent]; parent >= 0; parent = ints(parent)[kParent]) {
+    int steps = 0;
+    for (int parent = ints(slot)[kParent]; parent >= 0 && steps < 512; parent = ints(parent)[kParent], ++steps) {
         const auto& node = nodeFacts(parent);
         const double zoom = doubles(parent)[kZoomScale];
         if (nativePlacementParent(parent) >= 0 ||
@@ -213,8 +223,157 @@ extern "C" const double* peach_portal_plan(int query, int slot, double tree, dou
                                           double layoutResult);
 
 extern "C" double peach_node_clock(int column, double delta);
+
+static bool nodeMayCover(int slot, int depth, bool portal) {
+    using namespace peach_paint;
+    const auto& facts = nodeFacts(slot);
+    if ((facts.flags & (kNodeHidden | kNodeDetached | kNodePromoted | kNodeLayoutAnimation |
+                        kNodeMaskSlot | kNodeViewMask)) ||
+        facts.gradientMask || policyRawText(slot) ||
+        policyText(policyStyle(slot, "display"), "none"))
+        return false;
+    const int32_t* i = ints(slot);
+    const double* d = doubles(slot);
+    if (peach_style_store::transformActive(slot) || (i[kFlags] & (kTransform | kTransformStyle))) {
+        // a sheet keeps its slide binding after the card has come to rest.
+        constexpr std::array<double, 9> identity{1, 0, 0, 0, 1, 0, 0, 0, 1};
+        if (!portal || !(i[kFlags] & kPresentationLayerTransform) ||
+            peach_style_store::transformHasNonTranslate(slot) ||
+            !std::equal(identity.begin(), identity.end(), d + kMatrix)) return false;
+    }
+    return !(d[kOpacity] != 1 || (d[kZoomScale] != 0 && d[kZoomScale] != 1) ||
+        d[kTranslateX] != 0 || d[kTranslateY] != 0 ||
+        (depth > 0 && d[kZIndex] < 0) ||
+        !peach_style_store::effectRecord(slot).filterOps.empty() ||
+        ((i[kFlags] & kPortalView) && (!portal || depth > 0)) ||
+        (i[kFlags] & (kTransformUnbounded | kHoisted | kStickyHeader | kPresentedBox |
+                      kDisplayContents | kSwiftUIOpacity)) ||
+        (i[kPaintBits] & (kPaintBlendLayer | kPaintMixBlend | kPaintViewMask |
+                          kPaintMaskSamplesBackdrop | kPaintMaskSeedsBackdrop)));
+}
+
+static bool nodeClips(int slot) {
+    using namespace peach_paint;
+    return (ints(slot)[kFlags] & kOverflowClip) != 0 || (ints(slot)[kPaintBits] & kPaintClip) != 0 ||
+           policyText(policyStyle(slot, "overflow"), "hidden");
+}
+
+static bool nodeRounds(int slot) {
+    const double* d = doubles(slot);
+    return d[kRadii] != 0 || d[kRadii + 1] != 0 || d[kRadii + 2] != 0 || d[kRadii + 3] != 0;
+}
+
+static bool portalCoversRect(int slot, const peach_damage::Rect& rect, int depth, int& budget) {
+    using namespace peach_paint;
+    if (slot < 0 || budget == 0 || peach_paint::paintNodeSkips(slot) || nativePlacementParent(slot) >= 0)
+        return false;
+    --budget;
+    if (!nodeMayCover(slot, depth, true)) return false;
+    double x = 0, y = 0;
+    absolutePosition(slot, true, x, y);
+    const double* d = doubles(slot);
+    const double inset = std::min({rect.left - x, rect.top - y,
+                                   x + d[kWidth] - rect.right, y + d[kHeight] - rect.bottom});
+    const bool covers = inset >= 1;
+    SkColor4f fill;
+    if (covers && opaqueBackground(slot, fill, inset - 1)) return true;
+    if (nodeClips(slot) && (!covers || nodeRounds(slot))) return false;
+    for (int child = ints(slot)[kFirstChild]; child >= 0 && budget; child = ints(child)[kNextSibling])
+        if (portalCoversRect(child, rect, depth + 1, budget)) return true;
+    return false;
+}
+
+// the opaque areas later siblings paint, collected once for a batch of damage:
+// a map moves hundreds of siblings together, and each asks about all the later ones.
+struct LaterOpaqueAreas {
+    struct Level {
+        size_t from = 0;
+        bool started = false;
+        std::vector<std::pair<size_t, peach_damage::Rect>> areas;
+    };
+    std::unordered_map<int, Level> levels;
+
+    bool cover(int parent, int child, const peach_damage::Rect& rect) {
+        const auto& order = peach_paint::paintOrder(parent);
+        const auto at = std::find(order.begin(), order.end(), child);
+        if (at == order.end()) return false;
+        const size_t after = size_t(at - order.begin()) + 1;
+        auto& level = levels[parent];
+        if (!level.started) { level.started = true; level.from = order.size(); }
+        while (level.from > after) {
+            --level.from;
+            collect(order[level.from], 0, {-INFINITY, -INFINITY, INFINITY, INFINITY, true}, level);
+        }
+        constexpr double kEps = 1e-3;
+        for (const auto& [index, area] : level.areas)
+            if (index >= after && rect.left >= area.left - kEps && rect.top >= area.top - kEps &&
+                rect.right <= area.right + kEps && rect.bottom <= area.bottom + kEps) return true;
+        return false;
+    }
+
+private:
+    static void collect(int slot, int depth, peach_damage::Rect clip, Level& level) {
+        using namespace peach_paint;
+        if (slot < 0 || depth > 5 || !nodeMayCover(slot, depth, false)) return;
+        double x = 0, y = 0;
+        absolutePosition(slot, true, x, y);
+        const double* d = doubles(slot);
+        const auto own = peach_damage::box(std::max(clip.left, x), std::max(clip.top, y),
+            std::min(clip.right, x + d[kWidth]), std::min(clip.bottom, y + d[kHeight]));
+        SkColor4f fill;
+        if (own.right > own.left && own.bottom > own.top && opaqueBackground(slot, fill, 0))
+            level.areas.emplace_back(level.from, own);
+        if (nodeClips(slot)) {
+            if (nodeRounds(slot)) return;
+            clip = own;
+        }
+        for (int child = ints(slot)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling])
+            collect(child, depth + 1, clip, level);
+    }
+};
+
+static bool untransformedAncestorChain(int slot) {
+    using namespace peach_paint;
+    int steps = 0;
+    for (int anc = slot; anc >= 0 && steps < 512; anc = ints(anc)[kParent], ++steps) {
+        const int32_t* i = ints(anc);
+        const double* d = doubles(anc);
+        if ((i[kFlags] & (kTransform | kTransformStyle | kTransformUnbounded | kPresentedBox |
+                          kHoisted | kPortalView | kPortalHost | kSourceLayerProjection |
+                          kStickyHeader)) ||
+            peach_style_store::transformActive(anc) ||
+            (d[kZoomScale] != 0 && d[kZoomScale] != 1) ||
+            d[kTranslateX] != 0 || d[kTranslateY] != 0 ||
+            nativePlacementParent(anc) >= 0)
+            return false;
+    }
+    return true;
+}
+
+static bool occludedByLaterSibling(int target, const peach_damage::Rect& rect, LaterOpaqueAreas& later) {
+    using namespace peach_paint;
+    if (target < 0 || !rect.has || !std::isfinite(rect.left) || !std::isfinite(rect.top) ||
+        !std::isfinite(rect.right) || !std::isfinite(rect.bottom) ||
+        rect.right <= rect.left || rect.bottom <= rect.top)
+        return false;
+    if (!subtreeProjectionMatchesTree(target)) return false;
+    int steps = 0;
+    for (int child = target, parent = nativeInputParent(child); parent >= 0 && steps < 512;
+         child = parent, parent = nativeInputParent(child), ++steps) {
+        const auto& cf = nodeFacts(child);
+        const int32_t cflags = ints(child)[kFlags];
+        if ((cf.flags & (kNodePromoted | kNodeLiveCapture)) ||
+            (cflags & (kHoisted | kPortalView | kPortalHost | kSourceLayerProjection)) ||
+            nativePlacementParent(child) >= 0)
+            return false;
+        if (!untransformedAncestorChain(parent)) continue;
+        if (later.cover(parent, child, rect)) return true;
+    }
+    return false;
+}
+
 static int damageBatch(int op, int batch, int slot, int flags, double left, double top,
-                       double right, double bottom) {
+                       double right, double bottom, LaterOpaqueAreas* shared = nullptr) {
     if (!kClientPaintWalk) return 0;
     static std::unordered_map<int, std::vector<double>> batches;
     static int last = 0;
@@ -237,10 +396,15 @@ static int damageBatch(int op, int batch, int slot, int flags, double left, doub
     } else if (op == 1) {
         const double* out = peach_paint_subtree_damage(slot, flags, int(left));
         const std::vector<double> rows(out + 1, out + 1 + int(out[0]) * 7);
+        LaterOpaqueAreas own;
+        auto& later = shared ? *shared : own;
         for (size_t at = 0; at < rows.size(); at += 7) {
             const double* row = rows.data() + at;
-            append(int(row[0]), int(row[1]), row[2] ? peach_damage::box(row[3], row[4], row[5], row[6])
-                                                   : peach_damage::fullRect());
+            const int target = int(row[0]);
+            const auto rect = row[2] ? peach_damage::box(row[3], row[4], row[5], row[6])
+                                     : peach_damage::fullRect();
+            if (row[2] && occludedByLaterSibling(target, rect, later)) continue;
+            append(target, int(row[1]), rect);
         }
     } else if (op == 2) {
         const int result = peach_paint_resize_damage(slot);
@@ -262,7 +426,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_damage_batch(int op, int batch, int sl
     if (op == 0)
         return damageBatch(op, batch, slot, flags, damageOut[0], damageOut[1], damageOut[2], damageOut[3]);
     if (op == 1 || op == 2) peach_paint::syncClassificationContext(0, false);
-    if (op == 1) std::sort(paintStyleInput.begin(), paintStyleInput.begin() + flags);
+    if (op == 1) {
+        const size_t safeCount = flags > 0
+            ? std::min(static_cast<size_t>(flags), paintStyleInput.size()) : 0;
+        std::sort(paintStyleInput.begin(), paintStyleInput.begin() + safeCount);
+        return damageBatch(op, batch, slot, 0, static_cast<double>(safeCount), 0, 0, 0);
+    }
     return damageBatch(op, batch, slot, 0, flags, 0, 0, 0);
 }
 
@@ -271,8 +440,9 @@ int peach_paint_import_damage(int batch, std::vector<int> slots) {
     std::sort(slots.begin(), slots.end());
     slots.erase(std::unique(slots.begin(), slots.end()), slots.end());
     paintStyleInput.assign(slots.begin(), slots.end());
+    LaterOpaqueAreas later;
     for (const int slot : slots)
-        batch = damageBatch(1, batch, slot, 0, slots.size(), 0, 0, 0);
+        batch = damageBatch(1, batch, slot, 0, slots.size(), 0, 0, 0, &later);
     return batch;
 }
 
@@ -301,6 +471,20 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_damage_glass_read(int id, int index) {
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE double* peach_damage_out() { return damageOut; }
+
+// leave covered damage in the base until the next draw, including a reveal.
+bool peach_damage::presentationCovered(int id) {
+    const auto& a = damages.at(id);
+    if (a.root < 0 || a.forceFull || a.sourceUnknown || !a.source.has || isEmpty(a.source) ||
+        !isFinite(a.source) || a.portal.has || a.glassAnimation.has || a.glassContentTouched ||
+        !a.lastBackdropSamplesFinite || Accumulator::overlapsAny(a.lastBackdropSamples, a.source))
+        return false;
+    const auto& plan = peach_portals::framePlan(a.root);
+    if (!plan.overApp || plan.app.size() < 2) return false;
+    const int portal = plan.app[plan.app.size() - 2];
+    int budget = 64;
+    return peach_portals::overAppPortal(portal) && portalCoversRect(portal, a.source, 0, budget);
+}
 
 peach_damage::Rect peach_damage::lastPaintClip(int id) {
     return id > 0 ? damages.at(id).lastClip : Rect{};
@@ -454,6 +638,7 @@ static SkIRect damageDeviceRect(const peach_damage::Rect& rect, double dpr) {
 // level, inside the clip this leaves on `canvas`, which the caller restores
 // before the next step
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_base(int id, SkCanvas* canvas) {
+    if (!canvas) return;
     peach_damage::Accumulator& a = damages.at(id);
     if (a.phase >= a.top) peach_fatal("a base step past the surface's levels");
     const int level = ++a.phase;
@@ -504,36 +689,40 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_base(int id, SkCanvas* canvas)
         }
         if (next) {
             auto* into = next->getCanvas();
-            if (created)
-                into->drawImage(base, 0, 0, SkSamplingOptions(), &copy);
-            const SkIRect surfBounds = SkIRect::MakeWH(surface->width(), surface->height());
-            bool ok = true;
-            for (const peach_damage::Rect& box : a.level0Clips) {
-                SkIRect piece = damageDeviceRect(box, a.frameDpr);
-                if (!piece.intersect(surfBounds) || piece.isEmpty()) continue;
-                sk_sp<SkImage> patch = peach_surface_snapshot::snapshot(surface, piece);
-                if (!patch) {
-                    ok = false;
-                    break;
-                }
-                into->save();
-                into->clipIRect(piece);
-                into->drawImage(patch, static_cast<float>(piece.left()),
-                                static_cast<float>(piece.top()), SkSamplingOptions(), &copy);
-                into->restore();
-            }
-            if (!ok) {
+            if (!into) {
                 base = nullptr;
             } else {
-#ifdef SK_GRAPHITE
-                if (surface->recorder()) {
-                    if (created) {
-                        retained.target = std::move(created);
-                        base = SkSurfaces::AsImage(retained.target);
+                if (created)
+                    into->drawImage(base, 0, 0, SkSamplingOptions(), &copy);
+                const SkIRect surfBounds = SkIRect::MakeWH(surface->width(), surface->height());
+                bool ok = true;
+                for (const peach_damage::Rect& box : a.level0Clips) {
+                    SkIRect piece = damageDeviceRect(box, a.frameDpr);
+                    if (!piece.intersect(surfBounds) || piece.isEmpty()) continue;
+                    sk_sp<SkImage> patch = peach_surface_snapshot::snapshot(surface, piece);
+                    if (!patch) {
+                        ok = false;
+                        break;
                     }
-                } else
+                    into->save();
+                    into->clipIRect(piece);
+                    into->drawImage(patch, static_cast<float>(piece.left()),
+                                    static_cast<float>(piece.top()), SkSamplingOptions(), &copy);
+                    into->restore();
+                }
+                if (!ok) {
+                    base = nullptr;
+                } else {
+#ifdef SK_GRAPHITE
+                    if (surface->recorder()) {
+                        if (created) {
+                            retained.target = std::move(created);
+                            base = SkSurfaces::AsImage(retained.target);
+                        }
+                    } else
 #endif
-                    base = peach_surface_snapshot::take(std::move(created));
+                        base = peach_surface_snapshot::take(std::move(created));
+                }
             }
         } else {
             base = nullptr;
@@ -554,18 +743,22 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_base(int id, SkCanvas* canvas)
             }
             if (next) {
                 auto* into = next->getCanvas();
-                if (created)
-                    into->drawImage(base, 0, 0, SkSamplingOptions(), &copy);
-                drawDamage(into, patch, painted.left(), painted.top());
+                if (!into) {
+                    base = nullptr;
+                } else {
+                    if (created)
+                        into->drawImage(base, 0, 0, SkSamplingOptions(), &copy);
+                    drawDamage(into, patch, painted.left(), painted.top());
 #ifdef SK_GRAPHITE
-                if (surface->recorder()) {
-                    if (created) {
-                        retained.target = std::move(created);
-                        base = SkSurfaces::AsImage(retained.target);
-                    }
-                } else
+                    if (surface->recorder()) {
+                        if (created) {
+                            retained.target = std::move(created);
+                            base = SkSurfaces::AsImage(retained.target);
+                        }
+                    } else
 #endif
-                    base = peach_surface_snapshot::take(std::move(created));
+                        base = peach_surface_snapshot::take(std::move(created));
+                }
             } else {
                 base = nullptr;
             }
@@ -607,6 +800,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_base(int id, SkCanvas* canvas)
 }
 
 extern "C" int peach_damage_level0_clips(int id, double* out, int maxRects) {
+    if (!out || maxRects <= 0) return 0;
     const auto& clips = damages.at(id).level0Clips;
     const int count = std::min(static_cast<int>(clips.size()), maxRects);
     for (int i = 0; i < count; ++i) {
@@ -671,7 +865,9 @@ peach_damage::Damage peach_composite::joinLayerInkDamage(int slot, peach_damage:
     bool scaledAncestor = false;
     bool canProject = !(ints(slot)[kFlags] & (kHoisted | kSourceLayerProjection | kPortalView |
         kPresentedBox | kLiquidGlassStyle));
-    for (int parent = ints(slot)[kParent]; canProject && parent >= 0; parent = ints(parent)[kParent]) {
+    int steps = 0;
+    for (int parent = ints(slot)[kParent]; canProject && parent >= 0 && steps < 512;
+         parent = ints(parent)[kParent], ++steps) {
         const int flags = ints(parent)[kFlags];
         if (flags & kPortalView) break;
         constexpr int kResolvedLayerComplex =
@@ -723,7 +919,9 @@ void peach_composite::publishLayerDamage(int slot, int id, bool keep,
 }
 
 int peach_composite::appendLayerSubtreeDamage(int batch, int slot, bool keep, int covered) {
-    std::sort(paintStyleInput.begin(), paintStyleInput.begin() + covered);
-    return damageBatch(1, batch, slot, keep, covered, 0, 0, 0);
+    const size_t safeCovered = covered > 0
+        ? std::min(static_cast<size_t>(covered), paintStyleInput.size()) : 0;
+    std::sort(paintStyleInput.begin(), paintStyleInput.begin() + safeCovered);
+    return damageBatch(1, batch, slot, keep, static_cast<double>(safeCovered), 0, 0, 0);
 }
 

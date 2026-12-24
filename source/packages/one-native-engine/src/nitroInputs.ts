@@ -79,14 +79,15 @@ export function oneSpecFiles(specs: string[]) {
 
 export type OneSwiftImplementation = { source: string; className: string }
 
-function activeSwiftImports(source: string, isMacOS: boolean): string[] {
-  const imports: string[] = []
+// the lines the platform compiles
+function activeSwift(source: string, isMacOS: boolean): string {
+  const lines: string[] = []
   const stack: Array<{ parentActive: boolean; active: boolean; matched: boolean }> = []
   const isActive = () => stack.length === 0 || stack[stack.length - 1]!.active
   const evalCondition = (expr: string): boolean | undefined => {
     const trimmed = expr.trim()
-    if (trimmed === 'os(macOS)') return isMacOS
-    if (trimmed === 'os(iOS)') return !isMacOS
+    if (trimmed === 'os(macOS)' || trimmed === '!os(iOS)') return isMacOS
+    if (trimmed === 'os(iOS)' || trimmed === '!os(macOS)') return !isMacOS
     return undefined
   }
   for (const line of source.split('\n')) {
@@ -116,11 +117,9 @@ function activeSwiftImports(source: string, isMacOS: boolean): string[] {
       stack.pop()
       continue
     }
-    if (!isActive()) continue
-    const match = line.match(/^import\s+(\w+)/)
-    if (match) imports.push(match[1]!)
+    if (isActive()) lines.push(line)
   }
-  return imports
+  return lines.join('\n')
 }
 
 export function oneSwiftServiceInputs(
@@ -234,8 +233,8 @@ export function oneSwiftServiceInputs(
           }
         }
       }
-      const source = contents.get(file)!
-      for (const module of activeSwiftImports(source, isMacOS)) {
+      const source = activeSwift(contents.get(file)!, isMacOS)
+      for (const [, module] of source.matchAll(/^import\s+(\w+)/gm)) {
         if (module === 'NitroModules' || module === 'React') continue
         if (!hasModule(module)) failure = 'missing Apple host SDK module ' + module
       }

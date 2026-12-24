@@ -78,6 +78,8 @@ namespace peach_layout_roots {
 void retireMeasuresAt(int32_t slot);
 void retireAt(int32_t slot);
 bool hasAny();
+// whether a root lays out from this slot in a tree of its own, not a borrowed one
+bool laysOut(int32_t slot);
 
 // the root state of a held node the tree driver frees, which loses its tree
 void resetAt(int32_t slot);

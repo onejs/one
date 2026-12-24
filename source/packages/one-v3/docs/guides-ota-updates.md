@@ -102,6 +102,8 @@ dist-ota/
     └── <manifest-sha256>.sig       # 64-byte raw Ed25519 signature over manifest.json
 ```
 
+Beside it, `dist-ota.sourcemaps/<update id>/` holds `app.js.map`, plus `modules.js.map` for a module update. Upload them to your crash reporter, not to the update host, to symbolicate stack traces from that update.
+
 `manifest.json` identifies the update, its target runtime and bundle ID, and its content-addressed launch asset:
 
 ```json

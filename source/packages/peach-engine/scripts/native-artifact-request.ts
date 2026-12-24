@@ -6,6 +6,7 @@ import {
   reportIterationTiming,
 } from '../../../scripts/lib/iteration-timing.ts'
 import {
+  builderR2ReadOnly,
   loadBuilderR2Credentials,
   readR2ObjectWithMetadata,
   R2PreconditionFailed,
@@ -22,6 +23,8 @@ interface R2Lease {
   heartbeatAtMs: number
   ttlMs: number
   priority?: number
+  // the producer's build failed; requesters that waited on it share the error
+  failure?: string
 }
 
 // kept dependency-free because self-contained remote build scripts import builder-archive without node_modules
@@ -49,6 +52,9 @@ function parseR2Lease(body: unknown): R2Lease {
     (typeof rawPriority !== 'number' || !Number.isInteger(rawPriority))
   )
     throw new Error('invalid R2 lease: expected integer for priority')
+  const failure: unknown = Reflect.get(body, 'failure')
+  if (failure !== undefined && typeof failure !== 'string')
+    throw new Error('invalid R2 lease: expected string for failure')
   return {
     schema: 'r2-single-flight-v1',
     id: nonEmpty('id'),
@@ -59,6 +65,7 @@ function parseR2Lease(body: unknown): R2Lease {
     heartbeatAtMs: positiveInt('heartbeatAtMs'),
     ttlMs: positiveInt('ttlMs'),
     ...(rawPriority !== undefined ? { priority: rawPriority } : {}),
+    ...(failure !== undefined ? { failure } : {}),
   }
 }
 
@@ -70,6 +77,24 @@ function isLocalOwnerDead(owner: R2Lease): boolean {
   } catch (error) {
     return error instanceof Error && 'code' in error && error.code === 'ESRCH'
   }
+}
+
+// a lease names a live producer until its heartbeat ages past its ttl.
+export async function r2LeaseHeld(
+  leaseKey: string,
+  bucket = 'soot-cf-demo-files',
+): Promise<boolean> {
+  loadBuilderR2Credentials()
+  const object = await readR2ObjectWithMetadata(leaseKey, 10_000, bucket)
+  if (!object) return false
+  const body: unknown = JSON.parse(object.bytes.toString('utf8'))
+  if (body === null) return false
+  const owner = parseR2Lease(body)
+  return (
+    owner.failure === undefined &&
+    Date.now() - owner.heartbeatAtMs <= owner.ttlMs &&
+    !isLocalOwnerDead(owner)
+  )
 }
 
 export async function withR2SingleFlight<T>({
@@ -87,6 +112,7 @@ export async function withR2SingleFlight<T>({
   checkReady,
   build,
   signal,
+  requestedAtMs = Date.now(),
 }: {
   bucket?: string
   leaseKey: string
@@ -102,9 +128,12 @@ export async function withR2SingleFlight<T>({
   checkReady: () => Promise<T | undefined>
   build: (signal: AbortSignal) => Promise<T>
   signal?: AbortSignal
+  // a request made before a producer recorded its failure shares that failure
+  requestedAtMs?: number
 }): Promise<T> {
   signal?.throwIfAborted()
-  loadBuilderR2Credentials()
+  if (builderR2ReadOnly())
+    return (await checkReady()) ?? build(signal ?? new AbortController().signal)
 
   const readLease = async () => {
     const object = await readR2ObjectWithMetadata(leaseKey, 10_000, bucket)
@@ -164,7 +193,12 @@ export async function withR2SingleFlight<T>({
       leaveQueue(0)
       return hit
     }
-    const { etag, owner } = await readLease()
+    const { etag, owner: current } = await readLease()
+    if (current?.failure !== undefined && current.heartbeatAtMs > requestedAtMs)
+      throw new Error(
+        `${label} failed on its producer ${current.host}:${current.pid}: ${current.failure}`,
+      )
+    const owner = current?.failure === undefined ? current : undefined
     const now = Date.now()
     const ownerPriority = owner?.priority ?? 0
     const canPreempt =
@@ -202,17 +236,28 @@ export async function withR2SingleFlight<T>({
       }
 
       let preemptedBy: R2Lease | undefined
+      let failure: string | undefined
       const updateOwnedLease = async (action: 'renew' | 'release') => {
-        const current = await readLease()
-        if (current.owner?.id !== lease.id) {
-          if (current.owner) preemptedBy = current.owner
-          return
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const current = await readLease()
+          if (current.owner?.id !== lease.id) {
+            if (current.owner) preemptedBy = current.owner
+            return
+          }
+          // reading the owner can take several heartbeat intervals under build load.
+          const next =
+            action === 'renew'
+              ? { ...lease, heartbeatAtMs: Date.now() }
+              : failure === undefined
+                ? null
+                : { ...lease, heartbeatAtMs: Date.now(), failure }
+          if (await replaceLease(next, current.etag)) return next?.heartbeatAtMs
+          const latest = await readLease()
+          if (latest.owner?.id !== lease.id) {
+            if (latest.owner) preemptedBy = latest.owner
+            return
+          }
         }
-        // reading the owner can take several heartbeat intervals under build load.
-        const next = action === 'renew' ? { ...lease, heartbeatAtMs: Date.now() } : null
-        if (await replaceLease(next, current.etag)) return next?.heartbeatAtMs
-        const latest = await readLease()
-        if (latest.owner && latest.owner.id !== lease.id) preemptedBy = latest.owner
       }
       const controller = new AbortController()
       const buildSignal = signal
@@ -226,18 +271,25 @@ export async function withR2SingleFlight<T>({
               : `lost the R2 lease for ${label} during its build`,
           ),
         )
-      // stop the compiler before another requester can take an expired claim.
-      const expiry = (heartbeatAtMs: number) =>
-        setTimeout(
-          lostLease,
-          Math.max(0, heartbeatAtMs + ttlMs - heartbeatMs - Date.now()),
-        )
-      let expires = expiry(now)
+      // stop the compiler before another requester can take an expired claim,
+      // checking R2 once at expiry so a stalled event loop renews an uncontested
+      // lease or discovers a new owner to wait on.
+      let expires: ReturnType<typeof setTimeout>
       let heartbeatPending: Promise<void> | undefined
-      const timer = setInterval(() => {
-        if (controller.signal.aborted || heartbeatPending) return
+      const armHardExpiry = (ms: number) => {
+        clearTimeout(expires)
+        expires = setTimeout(lostLease, Math.max(0, ms))
+      }
+      const renew = (onExpired: boolean) => {
+        if (controller.signal.aborted) return
+        if (heartbeatPending) {
+          if (onExpired) armHardExpiry(heartbeatMs)
+          return
+        }
+        if (onExpired) armHardExpiry(heartbeatMs)
         heartbeatPending = updateOwnedLease('renew')
           .then((heartbeatAtMs) => {
+            if (controller.signal.aborted) return
             if (heartbeatAtMs !== undefined) {
               clearTimeout(expires)
               expires = expiry(heartbeatAtMs)
@@ -246,11 +298,19 @@ export async function withR2SingleFlight<T>({
           .catch((error: unknown) => {
             const message = error instanceof Error ? error.message : String(error)
             console.error(`[shared-cache] lease heartbeat warning (${label}): ${message}`)
+            if (onExpired) lostLease()
           })
           .finally(() => {
             heartbeatPending = undefined
           })
-      }, heartbeatMs)
+      }
+      const expiry = (heartbeatAtMs: number) =>
+        setTimeout(
+          () => renew(true),
+          Math.max(0, heartbeatAtMs + ttlMs - heartbeatMs - Date.now()),
+        )
+      expires = expiry(now)
+      const timer = setInterval(() => renew(false), heartbeatMs)
       try {
         const hitBeforeBuild = await checkReady()
         if (hitBeforeBuild !== undefined) return hitBeforeBuild
@@ -260,6 +320,7 @@ export async function withR2SingleFlight<T>({
         try {
           result = await build(buildSignal)
         } catch (error: unknown) {
+          signal?.throwIfAborted()
           // report delivery can fail after a producer has published the artifact.
           const published = await checkReady()
           if (published !== undefined) return published
@@ -269,6 +330,10 @@ export async function withR2SingleFlight<T>({
             )
             continue
           }
+          failure = (error instanceof Error ? error.message : String(error)).slice(
+            0,
+            2000,
+          )
           throw error
         }
         if (controller.signal.aborted) {

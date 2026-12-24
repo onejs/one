@@ -2,14 +2,43 @@
 
 ### Features
 
-- Give useScreen() the screen's own key (onejs/one#1464)
-- Type each navigator's screen options strictly, with CustomScreenOptions for app-read names (onejs/one#1469, onejs/one#1472, onejs/one#1476)
+- Add windows x64 to a released one version
+- App-owned GPU buffers, compute passes, writable textures and GPU instance counts
+- Upgrade the one executable in place on windows
 
 ### Fixes
 
-- Subscribe class components to their declared React context
-- Leave Android native crashes to the system crash reporter, with Bun's report in the log (onejs/one#1483)
-- Paint a scroll box's background, border and shadow on its first frame (onejs/one#1481)
-- Share React Native environment setup with Expo in compatibility mode
+- Redraw a list whose store changed while a stale transition reran
+- The frame core accepts the schema published bundles send
+- Follow imports in one check on windows by @YevheniiKotyrlo
+- Keep the cursor in a multi-line windows text field
+- Start one from npm scripts on windows
+- Send CSS animation and transition events in apps #1460
+- Let screen readers into a named menu, toolbar, tab list and the like #1465
+- Delete the debug files of old simulator builds #1607 by @dennytosp
+- Fit a card to its content where the system runs it to the bottom edge
+- Build a Mac app from source again
+- Keep focus in a windows text field
+- Say to open the app again when it gains a Swift module while open
+- Keep the motion record of rows mounted with their list
+- Answer every core call on windows from the shared table
+- Scroll the list that shows most when its tab is pressed by @YevheniiKotyrlo
+- Keep the old skin until its ripple starts #1605 by @YevheniiKotyrlo
+- Keep a scroller's view while its content changes #1604 by @YevheniiKotyrlo
+- Scroll a pressed tab's list to its top #1606 by @YevheniiKotyrlo
+- Bring back a still picture in a sheet or a dialog #1603 by @YevheniiKotyrlo
+- Place an absolute child against its positioned inline ancestor
+- Mark the windows-only browser programs
+- Run one test on windows by @YevheniiKotyrlo
+- Run the compiled one executable on windows by @YevheniiKotyrlo
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.12.0...v3.13.0
+### Performance
+
+- Track the visible rows on plan-only list ranges
+
+### Contributors
+
+- @YevheniiKotyrlo
+- @dennytosp
+
+**Full changelog**: https://github.com/onejs/one/compare/v3.21.1...v3.22.0

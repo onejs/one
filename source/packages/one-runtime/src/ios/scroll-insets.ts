@@ -44,7 +44,9 @@ export function useScrollInsets(
     automaticallyAdjustKeyboardInsets: props.automaticallyAdjustKeyboardInsets ?? false,
     keyboardDismissMode: KEYBOARD_DISMISS_MODES[props.keyboardDismissMode ?? 'none'],
     scrollsToTop: props.scrollsToTop ?? true,
-    scrollEventThrottle: props.scrollEventThrottle,
+    scrollEventThrottle: hostOptions?.reportsOneScroll
+      ? props.scrollEventThrottle
+      : undefined,
     showsHorizontalScrollIndicator: props.showsHorizontalScrollIndicator ?? true,
     showsVerticalScrollIndicator: props.showsVerticalScrollIndicator ?? true,
     automaticallyAdjustsScrollIndicatorInsets:

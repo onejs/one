@@ -29,6 +29,10 @@ class ClosureRouteTree final : public peach_core_impl::DomRouteTree {
 };
 }  // namespace
 
+bool peach_core_impl::domHearsMotion(peach_core* core, int slot) {
+  return domHears(core->domListen, ClosureRouteTree(core), slot, PEACH_DOM_MOTION);
+}
+
 int peach_core_impl::domPointerTarget(peach_core* core, int slot) {
 #if defined(PEACH_NO_CSS_CASCADE)
   ClosureRouteTree tree(core);

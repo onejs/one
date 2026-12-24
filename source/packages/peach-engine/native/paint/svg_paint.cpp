@@ -1015,7 +1015,7 @@ bool gradientShader(const Draw& d, SkPaint& paint, const Brush& ref, const Ctx& 
         // react-native-svg draws a circular shader in y-normalized coordinates,
         // then scales it from the origin before applying gradientTransform
         std::optional<Mat> local;
-        if (ratio != 1) local = g.matrix ? multiply(scaled(1, ratio), *g.matrix) : scaled(1, ratio);
+        if (ratio != 1) local = g.matrix ? multiply(*g.matrix, scaled(1, ratio)) : scaled(1, ratio);
         else local = g.matrix;
         const SkMatrix lm = local ? skMatrix(*local) : SkMatrix();
         shader = SkShaders::TwoPointConicalGradient({static_cast<float>(fx), static_cast<float>(fy / ratio)},
@@ -1040,7 +1040,14 @@ std::optional<SkPaint> fillPaint(Draw& d, Ctx& ctx, const Box* box) {
     paint.setStyle(SkPaint::kFill_Style);
     paint.setAntiAlias(true);
     if (fill.kind == Brush::kUrl && fill.url.rfind("url(#", 0) == 0) {
-        if (gradientShader(d, paint, fill, ctx, box)) return paint;
+        if (gradientShader(d, paint, fill, ctx, box)) {
+            const double opacity = authoredOpacity(d, ctx, true) * ctx.paintOpacity.value_or(1);
+            if (opacity < 1) {
+                paint.setAlphaf(static_cast<float>(opacity));
+                sourceOver(d, paint);
+            }
+            return paint;
+        }
         if (patternShader(d, paint, fill, ctx, ctx.fillOpacity, box)) return paint;
     }
     const SkColor4f color = pick(d, brushColor(fill, black()));
@@ -1062,14 +1069,28 @@ void applyStrokeGeometry(SkPaint& paint, const Ctx& ctx, double unitScale) {
         paint.setStrokeJoin(ctx.linejoin == 0   ? SkPaint::kMiter_Join
                             : ctx.linejoin == 1 ? SkPaint::kRound_Join
                                                 : SkPaint::kBevel_Join);
-    if (ctx.dash.kind == Dash::kArray && ctx.dash.values.size() >= 2 &&
-        ctx.dash.values.size() % 2 == 0) {
-        std::vector<float> intervals;
+    std::vector<float> intervals;
+    if (ctx.dash.kind == Dash::kNumber && ctx.dash.number > 0) {
+        const float v = static_cast<float>(ctx.dash.number * unitScale);
+        intervals = {v, v};
+    } else if (ctx.dash.kind == Dash::kArray && !ctx.dash.values.empty()) {
+        intervals.reserve(ctx.dash.values.size() * (ctx.dash.values.size() % 2 == 1 ? 2 : 1));
         for (double v : ctx.dash.values) intervals.push_back(static_cast<float>(v * unitScale));
-        const double offset = ctx.dashOffset && !std::isnan(*ctx.dashOffset) ? *ctx.dashOffset : 0;
-        if (auto effect = SkDashPathEffect::Make({intervals.data(), intervals.size()},
-                                                 static_cast<float>(offset * unitScale)))
-            paint.setPathEffect(effect);
+        if (intervals.size() % 2 == 1) {
+            const size_t n = intervals.size();
+            for (size_t i = 0; i < n; ++i) intervals.push_back(intervals[i]);
+        }
+    }
+    if (intervals.size() >= 2) {
+        double sum = 0;
+        for (float v : intervals) sum += v;
+        if (sum > 0) {
+            const double offset =
+                ctx.dashOffset && !std::isnan(*ctx.dashOffset) ? *ctx.dashOffset : 0;
+            if (auto effect = SkDashPathEffect::Make({intervals.data(), intervals.size()},
+                                                     static_cast<float>(offset * unitScale)))
+                paint.setPathEffect(effect);
+        }
     }
 }
 
@@ -1082,8 +1103,9 @@ std::optional<SkPaint> strokePaint(Draw& d, Ctx& ctx, const Box* box) {
     paint.setAntiAlias(ctx.strokeAntialias);
     if (stroke.kind == Brush::kUrl && stroke.url.rfind("url(#", 0) == 0) {
         if (gradientShader(d, paint, stroke, ctx, box)) {
-            if (ctx.strokeOpacity && *ctx.strokeOpacity < 1) {
-                paint.setAlphaf(static_cast<float>(*ctx.strokeOpacity));
+            const double opacity = authoredOpacity(d, ctx, false) * ctx.paintOpacity.value_or(1);
+            if (opacity < 1) {
+                paint.setAlphaf(static_cast<float>(opacity));
                 sourceOver(d, paint);
             }
         } else if (!patternShader(d, paint, stroke, ctx, ctx.strokeOpacity, box)) {
@@ -1468,11 +1490,17 @@ void drawTextPath(Draw& d, int slot, Ctx& ctx) {
                         const double across = glyphRun.positions[i].fY - line.baseline + run.crossOffset;
                         const double mid = offset + cursor + shapedX + advance / 2;
                         if (mid < startOfRendering || mid > endOfRendering) continue;
+                        double distance = mid;
+                        if (closed) {
+                            distance = std::fmod(distance, length);
+                            if (distance < 0) distance += length;
+                        }
                         size_t index = contours.size() - 1;
-                        while (index > 0 && mid < starts[index]) --index;
+                        while (index > 0 && distance < starts[index]) --index;
                         SkPoint pos{0, 0};
                         SkVector tan{0, 0};
-                        (void)contours[index]->getPosTan(static_cast<float>(mid - starts[index]), &pos, &tan);
+                        (void)contours[index]->getPosTan(
+                                static_cast<float>(distance - starts[index]), &pos, &tan);
                         const double cos = tan.fX, sin = tan.fY, half = advance / 2;
                         placed.push_back(glyphRun.glyphs[i]);
                         xforms.push_back(SkRSXform::Make(

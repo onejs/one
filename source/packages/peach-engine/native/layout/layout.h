@@ -78,6 +78,10 @@ bool hasAuthoredMeasureText(int32_t slot);
 bool hasMeasureContent(int32_t slot, bool ios);
 bool hasInlineAttachments(int32_t slot);
 void invalidateFontWaiters(std::span<const uint64_t> nodes);
+// a bar changed a scroll view's insets after layout, which its content may be sized or placed from
+void swiftScrollInsetsChanged(int32_t slot);
+// a swift scroll view whose default anchor is its bottom edge
+bool swiftScrollAnchorsEnd(int32_t slot);
 void invalidateTextFonts();
 bool passBinding(int slot, bool portal, double& width, double& height);
 #ifndef PEACH_GUEST
@@ -101,7 +105,7 @@ bool holdsPortal(int32_t slot);
 bool measureDetached(int32_t slot);
 bool layoutRasterRoot(uint64_t root, double width, double height, double scale,
                       const peach_text::TextMeasureEnvironment& environment);
-void layoutMeasuredHost(uint64_t host, double width, double height);
+bool layoutMeasuredHost(uint64_t host, double width, double height);
 #if !defined(PEACH_GUEST) && !defined(PEACH_STANDALONE_CORE)
 void layoutImportedHost(uint64_t host, const peach_device& device, double fontManager, int textFlags);
 void layoutImportedUIKitHosts(uint64_t window);
@@ -111,6 +115,8 @@ void layoutSharedRoot(uint64_t root, const peach_device& device, int textFlags);
 #endif
 void layoutSize(int32_t slot, double* size);
 double listRowExtent(int32_t slot, bool horizontal, double placedExtent);
+// rounds a list row on css's grid, as its content is, instead of to whole pixels.
+void placeListRowExactly(int32_t slot);
 bool placeDetached(int32_t slot, double x, double y, bool restore);
 
 // the scene slot a layout node is bound to, or -1
@@ -155,6 +161,7 @@ void retireCssLengthCalculations(int32_t slot);
 bool setOutsideMarker(int32_t slot, bool outside);
 bool setInlineStaticPosition(int32_t slot, bool enabled);
 void setSingleLinePlaceholder(int32_t slot);
+bool setCentersContent(int32_t slot, bool centers);
 bool setFixedContainingBlock(int32_t slot, bool establishes);
 void setSizeContainment(int32_t slot, uint8_t axes);
 void setIntrinsicSize(int32_t slot, float width, float height);
@@ -182,6 +189,11 @@ const peach_block::InlineRect* replacedContent(int32_t slot);
 bool inBlockFlow(int32_t slot);
 bool inlineElided(int32_t slot);
 bool establishesBlockFlow(int32_t slot);
+// a css box that starts its own lines: a block-level box or a flex or grid item, unlike
+// an inline-level box, whose content stays in its parent's lines
+bool blockLevel(int32_t slot);
+// a css inline-level box: inline, inline-block, inline-grid or inline-table outside a flex or grid
+bool inlineLevel(int32_t slot);
 bool stopsTextDecoration(int32_t slot);
 // an inline box or text run's rectangles on each line, relative to its frame
 const std::vector<peach_block::InlineRect>* inlineFragments(int32_t slot);

@@ -46,6 +46,7 @@
   X(nodeContentSize) \
   X(fontZeroAdvance) \
   X(hitTest) \
+  X(accessibilityName) \
   X(setFocusClient) \
   X(openDOMLink) \
   X(setScrollOffset) \

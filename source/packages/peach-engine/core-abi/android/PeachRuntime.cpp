@@ -37,7 +37,10 @@
 #include "../../native/core/style/color_parse.h"
 #include "../../native/scene_table.h"
 #include "../closure/android-text.h"
+#include "../paint/svg_images.h"
+#include "../gpu/gpu_surface.h"
 #include "PeachGPU.h"
+extern "C" void peach_paint_set_constrained_memory(int constrained);
 #include "PeachJava.h"
 #include <android/hardware_buffer_jni.h>
 #include <charconv>
@@ -46,6 +49,7 @@
 #include "../native/BunContext.h"
 #include "../native/JscDOMSelector.h"
 #include "../native/JscDOMText.h"
+#include "../../native/core/host_now.h"
 #include "../../native/core/utf.h"
 #include "../../native/text/sf_pro_metrics.h"
 #include "../gpu/webgpu_host_jsc.h"
@@ -64,6 +68,7 @@
 #include <android/looper.h>
 #include <android/native_window_jni.h>
 #include <jni.h>
+#include <malloc.h>
 #include <time.h>
 #include <algorithm>
 #include <array>
@@ -81,6 +86,8 @@
 #include <vector>
 
 extern "C" int bun_embed_poll_fd();
+extern "C" void bun_embed_collect_idle();
+extern "C" void bun_embed_collect_full();
 
 namespace {
 namespace host = peach::host;
@@ -97,6 +104,7 @@ double now(void*) {
 
 JSValueRef startWorldRenderer(JSContextRef context, JSObjectRef, JSObjectRef, size_t count, const JSValueRef args[],
     JSValueRef* exception);
+bool nextFrame(double* nowSec, double* targetSec, double* intervalSec);
 
 void defineGlobal(JSContextRef context, const char* name, JSObjectRef value) {
   const auto key = JSStringCreateWithUTF8CString(name);
@@ -235,6 +243,8 @@ struct Runtime {
   jmethodID pagerPageOffset = nullptr;
   jmethodID configureGPU = nullptr;
   jmethodID isShaderVisible = nullptr;
+  jmethodID frameQueued = nullptr;
+  jmethodID scheduleShaders = nullptr;
   jmethodID captureSkinRipple = nullptr;
   jmethodID captureElement = nullptr;
   std::unordered_map<int, JSObjectRef> elementCaptures;
@@ -248,10 +258,10 @@ struct Runtime {
   std::unique_ptr<peach::android::Drawing> drawing;
   jmethodID configureDrawing = nullptr, invalidateDrawing = nullptr;
 #endif
-  jmethodID initialURL = nullptr, handleIntent = nullptr, setBackEnabled = nullptr, finish = nullptr, commandRole = nullptr;
+  jmethodID initialURL = nullptr, handleIntent = nullptr, setBackEnabled = nullptr, defaultBack = nullptr, commandRole = nullptr;
   jmethodID setCommandKeysEnabled = nullptr;
   jmethodID copySelection = nullptr;
-  jmethodID materialColor = nullptr;
+  jmethodID materialColor = nullptr, showSystemButton = nullptr;
   jmethodID appInfo = nullptr, androidStorage = nullptr;
   jmethodID speechCapability = nullptr, motionAvailability = nullptr, serviceSync = nullptr;
   jmethodID localAuthenticationStatus = nullptr, authenticateLocally = nullptr;
@@ -266,6 +276,7 @@ struct Runtime {
   jmethodID configureInput = nullptr, commandInput = nullptr, releaseInput = nullptr;
   jmethodID configureDateInput = nullptr;
   jmethodID configureRangeInput = nullptr;
+  jmethodID configureCheckable = nullptr;
   jmethodID configureSelect = nullptr;
   jmethodID configureKeyboardGesture = nullptr;
   jmethodID configureScroll = nullptr, commandScroll = nullptr;
@@ -287,6 +298,8 @@ struct Runtime {
   jmethodID statusBar = nullptr, embeddedAssetURL = nullptr, accessibilityInfo = nullptr;
   jmethodID isFontLoaded = nullptr;
   jmethodID launchScreen = nullptr;
+  jmethodID scheduleIdleTrim = nullptr;
+  jmethodID scheduleWarmDrawn = nullptr;
   JSGlobalContextRef context = nullptr;
   void* nitro = nullptr;
 #ifdef PEACH_ANDROID_SQLITE
@@ -295,7 +308,6 @@ struct Runtime {
   std::unique_ptr<host::Loop, decltype(&host::loopDestroy)> loop{nullptr, host::loopDestroy};
   bool scrolling = false;
   JSObjectRef backCallback = nullptr, linkCallback = nullptr;
-  bool predictiveBack = true;
   JSObjectRef commandKeyCallback = nullptr;
   JSObjectRef focusCallback = nullptr;
   bool focusRan = false;
@@ -326,13 +338,6 @@ struct Runtime {
   std::map<peach_node, SafeArea> safeAreas;
   std::map<peach_node, VirtualView> virtualViews;
   std::set<peach_node> keyboardControllers;
-  struct CoreScrollHold {
-    bool holdX = false;
-    bool holdY = false;
-    double x = 0;
-    double y = 0;
-  };
-  std::map<peach_node, CoreScrollHold> coreScrollHolds;
   std::map<peach_node, ScrollOptions> scrollOptions;
   struct CommitChanges {
     std::map<peach_node, ScrollOptions> scroll;
@@ -345,17 +350,65 @@ struct Runtime {
   // the activity's views, so an activity that replaces a destroyed one receives them again
   std::map<std::pair<peach_node, std::string>, std::vector<JSValueRef>> configurations;
   std::optional<bool> statusBarHidden, statusBarDarkContent;
+  // the visible stack screen's statusBarHidden, which wins over the app's own while it is set
+  std::optional<bool> routeStatusBarHidden;
   bool preparingDrawn = false;
+  bool firstFramePending = true;
+  uint32_t framesSinceIdleTrim = 0;
+  uint32_t retiredSinceIdleTrim = 0;
   wgpu::Device readyDrawnDevice;
   peach_surface drawnSurface = 0;
   uint64_t drawnRevision = 0;
   std::vector<peach_layer_peer> drawnChanges;
   // join the shader worker before destroying the host task queue.
-  peach::android::GPU gpu;
+  peach::android::GPU gpu{[this](peach_node node) {
+    env->CallVoidMethod(activity, frameQueued, static_cast<jlong>(node));
+  }};
   struct CameraZoom { peach_value value; double applied = NAN; };
   std::unordered_map<peach_node, CameraZoom> cameraZooms;
+  // each button element and the peach_system_button its view last showed
+  std::unordered_map<peach_node, uint32_t> systemButtons;
+  uint64_t systemButtonGeneration = 0;
   // each one/game world's frame, drawn on the page's device and copied into its canvas
   std::unordered_map<peach_node, wgpu::Texture> worldTargets;
+
+  // the label colors of android's material button, light then dark
+  static inline std::array<std::array<uint32_t, 2>, 2> buttonText{};
+  uint32_t paletteRevision = 0;
+
+  void readMaterialText() {
+    const auto previous = buttonText;
+    constexpr const char* roles[]{"onSecondaryContainer", "onSurface"};
+    for (size_t role = 0; role < 2; ++role)
+      for (const bool dark : {false, true}) {
+        const auto name = env->NewStringUTF(roles[role]);
+        const auto color = static_cast<jstring>(env->CallObjectMethod(activity, materialColor, name,
+            jboolean(true), jboolean(dark)));
+        env->DeleteLocalRef(name);
+        if (!color) continue;
+        const char* text = env->GetStringUTFChars(color, nullptr);
+        buttonText[role][dark] = uint32_t(std::strtoul(text + 1, nullptr, 16));
+        env->ReleaseStringUTFChars(color, text);
+        env->DeleteLocalRef(color);
+      }
+    if (buttonText != previous) ++paletteRevision;
+  }
+
+  // the revision sits above the trait bits, so styles resolved from an older palette resolve again
+  void publishMaterialColors() {
+    peach_css_platform_colors(core, materialText,
+        (highContrast ? PEACH_CSS_COLOR_HIGH_CONTRAST : 0) | paletteRevision << 8);
+  }
+
+  static uint32_t materialText(const char* name, size_t size, uint32_t dark, uint32_t, double rgba[4]) {
+    const std::string_view keyword(name, size);
+    const bool disabled = keyword == "-android-disabled-text";
+    if (!disabled && keyword != "-android-button-text") return 0;
+    const uint32_t color = buttonText[disabled][dark != 0];
+    for (int i = 0; i < 3; ++i) rgba[i] = ((color >> (16 - 8 * i)) & 255) / 255.0;
+    rgba[3] = disabled ? 0.38 : 1;
+    return 1;
+  }
 
   void prepareDrawn() {
     if (preparingDrawn) return;
@@ -525,8 +578,8 @@ struct Runtime {
 
   void applyStatusBar() {
     if (!activity) return;
-    if (statusBarHidden)
-      env->CallVoidMethod(activity, statusBar, JNI_TRUE, static_cast<jboolean>(*statusBarHidden));
+    if (const auto hidden = routeStatusBarHidden ? routeStatusBarHidden : statusBarHidden)
+      env->CallVoidMethod(activity, statusBar, JNI_TRUE, static_cast<jboolean>(*hidden));
     if (statusBarDarkContent)
       env->CallVoidMethod(activity, statusBar, JNI_FALSE, static_cast<jboolean>(*statusBarDarkContent));
   }
@@ -957,6 +1010,17 @@ struct Runtime {
   }
 
   void reportException(JSValueRef error) {
+    // the window's error listeners hear it first, as in a browser; one that cancels it keeps it out of logcat
+    const auto global = JSContextGetGlobalObject(context);
+    const auto report = get(context, global, "__oneReportError");
+    if (JSValueIsObject(context, report)) {
+      const auto function = JSValueToObject(context, report, nullptr);
+      JSValueRef thrown = nullptr;
+      if (function && JSObjectIsFunction(context, function)) {
+        const auto handled = JSObjectCallAsFunction(context, function, global, 1, &error, &thrown);
+        if (!thrown && handled && JSValueToBoolean(context, handled)) return;
+      }
+    }
     logLines(ANDROID_LOG_ERROR, string(context, error));
     if (!JSValueIsObject(context, error)) return;
     const auto stack = get(context, JSValueToObject(context, error, nullptr), "stack");
@@ -985,39 +1049,6 @@ struct Runtime {
     for (const auto& info : infos)
       if (info.recognizer == handle) return info.node;
     return 0;
-  }
-
-  void pinCoreScrollHolds() {
-    if (!core || !surface || coreScrollHolds.empty()) return;
-    for (const auto& [target, hold] : coreScrollHolds) {
-      peach_element_geometry geometry{};
-      if (peach_node_read_geometry(core, target, &geometry) != PEACH_OK) continue;
-      const double nextX = hold.holdX ? hold.x : geometry.scroll_left;
-      const double nextY = hold.holdY ? hold.y : geometry.scroll_top;
-      if (nextX != geometry.scroll_left || nextY != geometry.scroll_top)
-        peach_core_scroll_to(core, target, nextX, nextY, false);
-    }
-  }
-
-  void finishCoreScrollHolds() {
-    if (!core || !surface || coreScrollHolds.empty()) {
-      coreScrollHolds.clear();
-      return;
-    }
-    const peach_core_impl::SurfaceScope scope(core, surface);
-    for (const auto& [target, hold] : coreScrollHolds) {
-      if (scope) {
-        const int slot = peach_core_impl::slotOf(core, target);
-        if (slot >= 0) core->active->input->stop_scroll(slot);
-      }
-      peach_element_geometry geometry{};
-      if (peach_node_read_geometry(core, target, &geometry) == PEACH_OK) {
-        peach_core_scroll_to(core, target,
-            hold.holdX ? hold.x : geometry.scroll_left,
-            hold.holdY ? hold.y : geometry.scroll_top, false);
-      }
-    }
-    coreScrollHolds.clear();
   }
 
   JSValueRef call(size_t count, const JSValueRef* args, JSValueRef* error);
@@ -1090,6 +1121,9 @@ struct Runtime {
     host::LoopHost loopHost;
     loopHost.user = this;
     loopHost.displayNowMs = [] { return now(nullptr); };
+    // react renders in turns that end before the display's next frame, as on ios
+    loopHost.schedulerSliceMs = 2;
+    loopHost.schedulerFrameClock = nextFrame;
     loopHost.armFrame = [](void* user, double delay) {
       static_cast<Runtime*>(user)->scheduleDisplayOnUI(delay);
     };
@@ -1142,9 +1176,10 @@ struct Runtime {
       runtime.env->DeleteLocalRef(description);
     };
     if (peach_core_create(&services, &core) != PEACH_OK) return false;
+    peach_paint_set_constrained_memory(1);
     peach_core_impl::painterUseAndroidFonts(core);
     peach_css_set_reduced_motion(core, reducedMotion);
-    peach_css_platform_colors(core, nullptr, highContrast ? PEACH_CSS_COLOR_HIGH_CONTRAST : 0);
+    publishMaterialColors();
     const peach_gesture_host gestures{this,
       [](void* user, peach_recognizer, const peach_gesture_event* gesture, double time,
           uint32_t compatibility) {
@@ -1673,6 +1708,16 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     }
     return result;
   }
+  if (op == "routeStatusBarHidden") {
+    const auto value = arg(1);
+    routeStatusBarHidden = JSValueIsBoolean(context, value)
+        ? std::optional<bool>(JSValueToBoolean(context, value)) : std::nullopt;
+    // a screen that stops overriding hands the bar back to the app, which shows it unless it hid it
+    if (!routeStatusBarHidden && !statusBarHidden && activity)
+      env->CallVoidMethod(activity, statusBar, JNI_TRUE, JNI_FALSE);
+    applyStatusBar();
+    return result;
+  }
   if (op == "statusBarHidden" || op == "statusBarDarkContent") {
     (op == "statusBarHidden" ? statusBarHidden : statusBarDarkContent) = JSValueToBoolean(context, arg(1));
     applyStatusBar();
@@ -1777,6 +1822,11 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       env->DeleteLocalRef(inputs);
     }
     if (name) env->DeleteLocalRef(name);
+    return result;
+  }
+  if (op == "systemButton") {
+    systemButtons.try_emplace(node(1), 0);
+    systemButtonGeneration = 0;
     return result;
   }
   if (op == "textInputRelease") {
@@ -1908,6 +1958,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       case peach_container::kAndroidKotlinSource: method = configureKotlinSource; break;
       case peach_container::kAndroidDateInput: method = configureDateInput; break;
       case peach_container::kAndroidRangeInput: method = configureRangeInput; break;
+      case peach_container::kAndroidCheckable: method = configureCheckable; break;
       case peach_container::kAndroidSelect: method = configureSelect; break;
       case peach_container::kAndroidToolbar: method = configureToolbar; break;
       case peach_container::kAndroidCompose: method = configureCompose; break;
@@ -2065,15 +2116,42 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     return JSObjectMakeArray(context, frame.size(), frame.data(), error);
   }
   if (op == "configureAndroidStack") {
-    if (activity) env->CallVoidMethod(activity, configureStack,
-        static_cast<jlong>(node(1)), static_cast<jlong>(node(2)), static_cast<jlong>(node(3)),
-        static_cast<jlong>(node(4)), static_cast<jboolean>(JSValueToBoolean(context, arg(5))));
-    return JSValueMakeUndefined(context);
+    if (!JSValueIsArray(context, arg(2)) || !JSValueIsArray(context, arg(3)) ||
+        !JSValueIsArray(context, arg(5))) {
+      *error = text(context, "Invalid Android stack");
+      return result;
+    }
+    if (!activity) return JSValueMakeBoolean(context, true);
+    const auto numbers = [&](int index) -> jlongArray {
+      const auto list = JSValueToObject(context, arg(index), error);
+      const auto length = JSValueToUInt64(context, get(context, list, "length"), error);
+      if (*error || length > INT32_MAX) return nullptr;
+      std::vector<jlong> values(length);
+      for (uint32_t i = 0; i < length; i++)
+        values[i] = JSValueToUInt64(context,
+            JSObjectGetPropertyAtIndex(context, list, i, error), error);
+      if (*error) return nullptr;
+      const auto array = env->NewLongArray(length);
+      if (array && length) env->SetLongArrayRegion(array, 0, length, values.data());
+      return array;
+    };
+    const auto screens = numbers(2);
+    const auto leaving = numbers(3);
+    const auto animations = numbers(5);
+    if (screens && leaving && animations &&
+        env->GetArrayLength(screens) == env->GetArrayLength(animations))
+      env->CallVoidMethod(activity, configureStack, static_cast<jlong>(node(1)), screens, leaving,
+          static_cast<jboolean>(JSValueToBoolean(context, arg(4))), animations);
+    else if (!*error)
+      *error = text(context, "Invalid Android stack screens");
+    env->DeleteLocalRef(animations);
+    env->DeleteLocalRef(screens);
+    env->DeleteLocalRef(leaving);
+    return JSValueMakeBoolean(context, true);
   }
   if (op == "setBackHandler" && replaceCallback(backCallback, arg(1), error)) {
-    predictiveBack = count < 3 || JSValueToBoolean(context, arg(2));
     if (activity) env->CallVoidMethod(activity, setBackEnabled,
-        static_cast<jboolean>(backCallback != nullptr), static_cast<jboolean>(predictiveBack));
+        static_cast<jboolean>(backCallback != nullptr));
     return result;
   }
   if (op == "initialURL" && activity) {
@@ -2259,8 +2337,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     if (reason) env->DeleteLocalRef(reason);
     return value;
   }
-  if (op == "exitApp" && activity) {
-    env->CallVoidMethod(activity, finish);
+  if (op == "defaultBack" && activity) {
+    env->CallVoidMethod(activity, defaultBack);
     return result;
   }
   if (op == "showShare" && activity) {
@@ -2429,7 +2507,12 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
   if (code == PeachCoreOp::createSurface) {
     plainSurface = JSValueToBoolean(context, arg(1));
     // a plain app's links open through the platform (native-core.ts openLink)
-    peach_css_set_dom_capabilities(core, plainSurface ? PEACH_DOM_OPENS_LINKS : 0);
+    peach_css_set_dom_capabilities(core, plainSurface ? PEACH_DOM_OPENS_LINKS | PEACH_DOM_ANDROID_CHECKABLES |
+        PEACH_DOM_ANDROID_BUTTON : 0);
+    if (plainSurface) {
+      readMaterialText();
+      publishMaterialColors();
+    }
     status = peach_surface_create(core, &device, &surface);
     if (status == PEACH_OK) status = peach_scroll_host(core, surface, PEACH_SCROLL_HOST_PLATFORM);
     if (status == PEACH_OK && keyboardOverlaysContent)
@@ -2450,10 +2533,10 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     keyboardControllers.clear();
     for (const auto& entry : scrollOptions) publishScrollOptions(entry.first, nullptr);
     scrollOptions.clear();
-    coreScrollHolds.clear();
     pendingCommitChanges.clear();
     retiredMounts.clear();
     cameraZooms.clear();
+    systemButtons.clear();
     markdownHost.reset();
 
 #ifdef PEACH_ANDROID_DRAWING
@@ -2616,6 +2699,15 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
                                            : peach_node_frame(core, node(1), &frame);
     result = rect(frame);
   } else if (code == PeachCoreOp::hitTest) return text(context, std::to_string(peach_mount_hit_test_in_root(core, surface, node(3), value(1), value(2))));
+  else if (code == PeachCoreOp::accessibilityName) {
+    const auto read = [&](auto property) {
+      std::string value(property(core, node(1), nullptr, 0), '\0');
+      if (!value.empty()) property(core, node(1), value.data(), value.size());
+      return text(context, value);
+    };
+    const JSValueRef name[]{read(peach_accessibility_label), read(peach_accessibility_description)};
+    result = JSObjectMakeArray(context, 2, name, error);
+  }
   else if (op == "scrollAnchor") {
     const double index = value(3), threshold = value(4);
     if (!(index >= 0 && index <= UINT32_MAX && index == std::floor(index)) || !std::isfinite(threshold))
@@ -2623,7 +2715,11 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     else status = peach_mount_scroll_anchor(core, node(1), node(2), static_cast<uint32_t>(index), threshold);
   }
   else if (code == PeachCoreOp::setScrollOffset) status = peach_core_scroll_to(core, node(1), value(2), value(3), value(4));
-  else if (code == PeachCoreOp::setFocus) {
+  else if (code == PeachCoreOp::motion) {
+    const auto input = bytes(2);
+    const peach::MotionRecord kernel(input.data(), input.size());
+    status = kernel.bind(core, node(1), value(3), node(4), value(5));
+  } else if (code == PeachCoreOp::setFocus) {
     const peach_focus_record record{static_cast<uint32_t>(value(2)), static_cast<int32_t>(value(3))};
     status = peach_txn_set_focus(transaction, node(1), &record);
   } else if (code == PeachCoreOp::setFocusClient) {
@@ -2677,6 +2773,10 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
 
 Runtime runtime;
 
+bool nextFrame(double* nowSec, double* targetSec, double* intervalSec) {
+  return host::loopNextFrame(runtime.loop.get(), nowSec, targetSec, intervalSec);
+}
+
 // a one/game world drawn on the page's WebGPU device into its node's canvas each surface frame. no native
 // recognizer reads the canvas's touches, so the page forwards its pointer events
 JSValueRef startWorldRenderer(JSContextRef context, JSObjectRef, JSObjectRef, size_t count, const JSValueRef args[],
@@ -2728,6 +2828,11 @@ extern "C" __attribute__((visibility("default"))) void peach_android_set_nitro(
   nitroHooks = hooks;
 }
 
+extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM*, void*) {
+  peach_core_impl::prepareAndroidFonts();
+  return JNI_VERSION_1_6;
+}
+
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     JNIEnv* env, jobject activity, jfloat width, jfloat height, jfloat windowHeight, jfloat density,
     jfloat top, jfloat right, jfloat bottom, jfloat left, jboolean dark, jfloat fontScale,
@@ -2750,11 +2855,13 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.finishDisplayFrame = env->GetMethodID(type, "finishDisplayFrame", "(D)Z");
     runtime.configureGPU = env->GetMethodID(type, "configureGPU", "(J)V");
     runtime.isShaderVisible = env->GetMethodID(type, "isShaderVisible", "(J)Z");
+    runtime.frameQueued = env->GetMethodID(type, "frameQueued", "(J)V");
+    runtime.scheduleShaders = env->GetMethodID(type, "scheduleShaders", "()V");
     runtime.captureSkinRipple = env->GetMethodID(type, "captureSkinRipple", "(Ljava/lang/String;D)V");
     runtime.captureElement = env->GetMethodID(type, "captureElement", "(IJZDDDDD)V");
     runtime.embeddedAssetURL = env->GetMethodID(type, "embeddedAssetURL", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.isFontLoaded = env->GetMethodID(type, "isFontLoaded", "(Ljava/lang/String;)Z");
-    runtime.publish = env->GetMethodID(type, "publish", "(JI[JJ)V");
+    runtime.publish = env->GetMethodID(type, "publish", "(JI[JZ)V");
     runtime.platformAttachments = env->GetMethodID(type, "platformAttachments", "(Z)[J");
     runtime.pagerPageOffset = env->GetMethodID(type, "pagerPageOffset", "(J)[D");
     runtime.measureWindow = env->GetMethodID(type, "measureWindow", "(J)[D");
@@ -2772,6 +2879,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.handleIntent = env->GetMethodID(type, "handleIntent", "(ILjava/lang/String;)Z");
     runtime.openFile = env->GetMethodID(type, "openFile",
         "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+    runtime.showSystemButton = env->GetMethodID(type, "showSystemButton", "(JI)V");
     runtime.materialColor = env->GetMethodID(type, "materialColor", "(Ljava/lang/String;ZZ)Ljava/lang/String;");
     runtime.speechCapability = env->GetMethodID(type, "speechCapability", "(Z)I");
     runtime.motionAvailability = env->GetMethodID(type, "motionAvailability", "()I");
@@ -2783,8 +2891,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
         "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.requestNotificationPermission = env->GetMethodID(type, "requestNotificationPermission", "()Z");
     runtime.notificationsPushEnabled = env->GetMethodID(type, "notificationsPushEnabled", "()Z");
-    runtime.setBackEnabled = env->GetMethodID(type, "setBackEnabled", "(ZZ)V");
-    runtime.finish = env->GetMethodID(type, "finish", "()V");
+    runtime.setBackEnabled = env->GetMethodID(type, "setBackEnabled", "(Z)V");
+    runtime.defaultBack = env->GetMethodID(type, "defaultBack", "()V");
     runtime.commandRole = env->GetMethodID(type, "commandRole", "(Ljava/lang/String;Z)Z");
     runtime.setCommandKeysEnabled = env->GetMethodID(type, "setCommandKeysEnabled", "(Z)V");
     runtime.copySelection = env->GetMethodID(type, "copySelection", "(Ljava/lang/String;)V");
@@ -2801,6 +2909,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.configureInput = env->GetMethodID(type, "configureInput", "(JLjava/lang/String;)V");
     runtime.configureDateInput = env->GetMethodID(type, "configureDateInput", "(J[B)V");
     runtime.configureRangeInput = env->GetMethodID(type, "configureRangeInput", "(J[B)V");
+    runtime.configureCheckable = env->GetMethodID(type, "configureCheckable", "(J[B)V");
     runtime.configureSelect = env->GetMethodID(type, "configureSelect", "(J[B)V");
     runtime.commandInput = env->GetMethodID(type, "commandInput", "(JLjava/lang/String;Ljava/lang/String;)V");
     runtime.releaseInput = env->GetMethodID(type, "releaseInput", "(J)V");
@@ -2830,7 +2939,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.configureDOMPresentation = env->GetMethodID(type, "configureDOMPresentation", "(J[B)V");
     runtime.configureTooltip = env->GetMethodID(type, "configureTooltip", "(J[B)V");
     runtime.configureSwipeRow = env->GetMethodID(type, "configureSwipeRow", "(J[B)V");
-    runtime.configureStack = env->GetMethodID(type, "configureStack", "(JJJJZ)V");
+    runtime.configureStack = env->GetMethodID(type, "configureStack", "(J[J[JZ[J)V");
     runtime.configureToolbar = env->GetMethodID(type, "configureToolbar", "(J[B)V");
     runtime.configureViewFeedback = env->GetMethodID(type, "configureViewFeedback", "(JLjava/lang/String;)V");
     runtime.updateViewHotspot = env->GetMethodID(type, "updateViewHotspot", "(JDD)V");
@@ -2844,6 +2953,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.accessibilityInfo = env->GetMethodID(type, "androidAccessibilityInfo",
         "(Ljava/lang/String;DLjava/lang/String;)D");
     runtime.launchScreen = env->GetMethodID(type, "launchScreen", "(ZZ)V");
+    runtime.scheduleIdleTrim = env->GetMethodID(type, "scheduleIdleTrim", "()V");
+    runtime.scheduleWarmDrawn = env->GetMethodID(type, "scheduleWarmDrawn", "()V");
     env->DeleteLocalRef(type);
     for (const auto& [node, options] : runtime.scrollOptions)
       runtime.publishScrollOptions(node, &options);
@@ -2854,8 +2965,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     if (runtime.drawing)
       for (const auto& entry : runtime.drawing->views) runtime.mountDrawing(entry.first, true);
 #endif
-    if (runtime.backCallback) env->CallVoidMethod(activity, runtime.setBackEnabled,
-        JNI_TRUE, static_cast<jboolean>(runtime.predictiveBack));
+    if (runtime.backCallback) env->CallVoidMethod(activity, runtime.setBackEnabled, JNI_TRUE);
     if (runtime.commandKeyCallback) env->CallVoidMethod(activity, runtime.setCommandKeysEnabled, JNI_TRUE);
     if (!runtime.replayConfigurations()) {
       if (!env->ExceptionCheck())
@@ -2863,6 +2973,10 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
             "One could not restore an Android view configuration");
       return;
     }
+    // the new activity's views show no button yet, and a wallpaper change brings new colors
+    for (auto& [node, shown] : runtime.systemButtons) shown = 0;
+    runtime.systemButtonGeneration = 0;
+    if (runtime.plainSurface) runtime.readMaterialText();
     runtime.applyStatusBar();
   }
   const bool appearanceChanged = runtime.device.dark != dark;
@@ -2872,20 +2986,29 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
       runtime.device.scale != density;
   runtime.windowHeight = windowHeight;
   runtime.measuredHeight = height;
-  runtime.device = {PEACH_PERSONALITY_ANDROID, width, runtime.viewportHeight(), density,
+  const double viewportHeight = runtime.viewportHeight();
+  // the root attaches on every layout pass. republishing the device repaints every surface and
+  // tells js its dimensions changed, so only a changed device publishes.
+  const bool metricsChanged = windowResized || appearanceChanged || contrastChanged ||
+      textEnvironmentChanged || runtime.reducedMotion != reducedMotion ||
+      runtime.device.height != viewportHeight || runtime.device.safe_top != top ||
+      runtime.device.safe_right != right || runtime.device.safe_bottom != bottom ||
+      runtime.device.safe_left != left;
+  runtime.device = {PEACH_PERSONALITY_ANDROID, width, viewportHeight, density,
       top, right, bottom, left, dark};
   runtime.fontScale = fontScale;
   runtime.reducedMotion = reducedMotion;
   runtime.highContrast = highContrast;
   runtime.appState(resumed);
   runtime.appFocus(focused);
-  runtime.prepareDrawn();
   if (!runtime.context) {
     if (!runtime.start(hasHingeSensor, hingeAngle)) {
       env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "One runtime startup failed");
       return;
     }
   } else {
+    // the root a headless runtime deferred reads initialURL itself when it starts
+    const bool rootDeferred = runtime.headless;
     // a runtime a background job started opens its window: the root it deferred starts now
     if (runtime.headless) {
       runtime.headless = false;
@@ -2898,11 +3021,9 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
       runtime.invoke("peachAttachScene", 0, nullptr);
       host::loopRuntimeTurn(runtime.loop.get());
     }
-    if (runtime.surface) {
+    if (runtime.surface && metricsChanged) {
       peach_css_set_reduced_motion(runtime.core, runtime.reducedMotion);
-      if (contrastChanged)
-        peach_css_platform_colors(runtime.core, nullptr,
-            runtime.highContrast ? PEACH_CSS_COLOR_HIGH_CONTRAST : 0);
+      if (contrastChanged || activityChanged) runtime.publishMaterialColors();
       runtime.publishDevice();
       if (textEnvironmentChanged) {
         peachAndroidTextInvalidate();
@@ -2917,6 +3038,15 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
       }
     }
     if (runtime.nitro) nitroHooks->window(width, height);
+    // the app outlived its last activity, so the link that opened this one arrives as onNewIntent's do
+    if (activityChanged && !rootDeferred) {
+      if (const auto url = static_cast<jstring>(env->CallObjectMethod(activity, runtime.initialURL))) {
+        const JSValueRef value = jsString(env, runtime.context, url);
+        env->DeleteLocalRef(url);
+        runtime.invoke(runtime.linkCallback, 1, &value);
+        host::loopRuntimeTurn(runtime.loop.get());
+      }
+    }
   }
   if (!runtime.registerRuntimeTasks())
     env->ThrowNew(env->FindClass("java/lang/IllegalStateException"),
@@ -2929,8 +3059,37 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_requestDispl
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_frame(
-    JNIEnv* env, jobject activity, jdouble time) {
-  if (env->IsSameObject(runtime.activity, activity)) host::loopFrame(runtime.loop.get(), time);
+    JNIEnv* env, jobject activity, jdouble time, jdouble refresh) {
+  if (env->IsSameObject(runtime.activity, activity)) host::loopFrame(runtime.loop.get(), time, refresh);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_trimMemory(
+    JNIEnv* env, jobject activity, jboolean full) {
+  if (!env->IsSameObject(runtime.activity, activity)) return;
+  const bool hide = full == JNI_TRUE;
+  if (runtime.core && runtime.surface) {
+    peach_core_gpu::trim(runtime.core, runtime.surface, hide);
+    if (hide) peach_core_impl::painterPurgeTextCaches(runtime.core);
+  }
+  if (runtime.context) {
+    if (hide) bun_embed_collect_full();
+    else bun_embed_collect_idle();
+  }
+#ifdef M_PURGE
+  if (android_get_device_api_level() >= 28) mallopt(M_PURGE, 0);
+#endif
+  runtime.framesSinceIdleTrim = 0;
+  runtime.retiredSinceIdleTrim = 0;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_prepareDrawnSurface(
+    JNIEnv* env, jobject activity) {
+  if (env->IsSameObject(runtime.activity, activity)) runtime.prepareDrawn();
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_presentShaders(
+    JNIEnv* env, jobject activity) {
+  if (env->IsSameObject(runtime.activity, activity)) runtime.gpu.presentShaders();
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachCameraView_setFrameSource(
@@ -3065,17 +3224,42 @@ host::FrameResult Runtime::mountFrame(double time) {
   if (!surface) return {};
   const auto status = peach_mount_frame(core, surface, time);
   if (status != PEACH_OK) return {-status};
+  if (const auto generation = peach_css_generation(core); generation != systemButtonGeneration) {
+    systemButtonGeneration = generation;
+    for (auto it = systemButtons.begin(); it != systemButtons.end();) {
+      auto& [node, shown] = *it;
+      if (peach_core_impl::slotOf(core, node) < 0) {
+        if (shown) env->CallVoidMethod(activity, showSystemButton, jlong(node), jint(0));
+        it = systemButtons.erase(it);
+        continue;
+      }
+      ++it;
+      const auto state = peach_node_system_button(core, node);
+      if (state == shown) continue;
+      shown = state;
+      env->CallVoidMethod(activity, showSystemButton, jlong(node), jint(state));
+    }
+  }
   jlongArray retired = nullptr;
   if (!retiredMounts.empty()) {
     const auto count = static_cast<jsize>(retiredMounts.size());
+    retiredSinceIdleTrim += static_cast<uint32_t>(count);
     retired = env->NewLongArray(count);
     if (!retired) return {-PEACH_E_NO_MEMORY};
     env->SetLongArrayRegion(retired, 0, count, retiredMounts.data());
     retiredMounts.clear();
   }
   const auto revision = projectDrawn();
+  if (!scrollOptions.empty()) {
+    prepareDrawn();
+  } else if (firstFramePending && !preparingDrawn) {
+    env->CallVoidMethod(activity, scheduleWarmDrawn);
+  }
+  firstFramePending = false;
+  if (++framesSinceIdleTrim >= 40 || retiredSinceIdleTrim >= 32)
+    env->CallVoidMethod(activity, scheduleIdleTrim);
   env->CallVoidMethod(activity, publish, reinterpret_cast<jlong>(core), surface, retired,
-      static_cast<jlong>(revision));
+      static_cast<jboolean>(revision != 0));
   if (retired) env->DeleteLocalRef(retired);
   if (env->ExceptionCheck()) return {-PEACH_E_INVALID};
   for (auto it = cameraZooms.begin(); it != cameraZooms.end();) {
@@ -3110,6 +3294,10 @@ host::FrameResult Runtime::mountFrame(double time) {
   }, [this](peach_node shader, peach_node camera, bool shown) {
     env->CallVoidMethod(activity, showShaderEffect, jlong(shader), jlong(camera), jboolean(shown));
   }, [this] { requestFrame(host::kFramePaint); });
+  if (gpu.hasShaderFrames()) {
+    gpu.startShaders(now(nullptr) - time, peach::currentFrameRefreshIntervalMs());
+    env->CallVoidMethod(activity, scheduleShaders);
+  }
   if (!pendingMeasurements.empty()) {
     if (mountedMeasurements.empty())
       env->CallVoidMethod(activity, scheduleMeasurements);
@@ -3119,7 +3307,6 @@ host::FrameResult Runtime::mountFrame(double time) {
   }
   updateSafeAreas();
   updateVirtualViews();
-  pinCoreScrollHolds();
   const bool overlayAnimating = env->CallBooleanMethod(activity, finishDisplayFrame, time) == JNI_TRUE;
   const bool worldsAnimating = peach::world::playerFrames(time);
   double next = NAN;
@@ -3174,9 +3361,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverLink(
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverBack(
-    JNIEnv*, jobject, jint phase, jfloat progress, jint edge) {
-  const JSValueRef args[] = {runtime.number(phase), runtime.number(progress), runtime.number(edge)};
-  runtime.invoke(runtime.backCallback, 3, args);
+    JNIEnv*, jobject) {
+  runtime.invoke(runtime.backCallback, 0, nullptr);
   host::loopRuntimeTurn(runtime.loop.get());
 }
 
@@ -3201,7 +3387,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_deliverK
   const auto name = string(context, jsString(env, context, key));
   const auto location = string(context, jsString(env, context, code));
   const peach_key_event event{action == 0 ? PEACH_KEY_DOWN : PEACH_KEY_UP,
-      static_cast<uint32_t>(modifiers), repeat, composing, name.data(), name.size(),
+      static_cast<uint32_t>(modifiers) | PEACH_KEY_HOST_TEXT, repeat, composing, name.data(), name.size(),
       location.data(), location.size(), static_cast<double>(time)};
   uint32_t handled = 0;
   runtime.focusRan = false;
@@ -3413,7 +3599,6 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverTouch
   const auto previous = peach_focus_current(runtime.core, runtime.surface, nullptr);
   peach_mount_input_pointers_in_root(runtime.core, runtime.surface, root, static_cast<peach_pointer_phase>(phase),
       points.data(), points.size(), time);
-  runtime.pinCoreScrollHolds();
   if (previous != peach_focus_current(runtime.core, runtime.surface, nullptr))
     runtime.invoke("peachCommandStateChanged", 0, nullptr);
 }
@@ -3426,65 +3611,6 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_cancelSc
   if (slot < 0) return JNI_FALSE;
   runtime.core->active->input->cancel_scroll_touches(slot, now(nullptr));
   return runtime.core->active->input->has_simultaneous_scroll_recognizer(slot) ? JNI_TRUE : JNI_FALSE;
-}
-
-extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachActivity_findCoreScroll(
-    JNIEnv*, jobject, jlong inputRoot, jlong hostNode, jint axis, jfloat x, jfloat y) {
-  const peach_core_impl::SurfaceScope scope(runtime.core, runtime.surface);
-  if (!scope || (axis != 0 && axis != 1)) return 0;
-  const auto hit = peach_mount_hit_test_in_root(
-      runtime.core, runtime.surface, static_cast<peach_node>(inputRoot), x, y);
-  const int hostSlot = hostNode ? peach_core_impl::slotOf(runtime.core, static_cast<peach_node>(hostNode)) : -1;
-  const uint8_t axisMask = static_cast<uint8_t>(1 << axis);
-  peach_node fallback = 0;
-  for (int slot = peach_core_impl::slotOf(runtime.core, hit); slot >= 0;
-       slot = runtime.core->table->integers(slot)[peach_scene::kParent]) {
-    const auto handle = runtime.core->table->handle(slot);
-    if (runtime.core->table->slot(slot).kind != PEACH_NODE_SCROLL) {
-      if (const auto* css = peach_core_impl::cssScrollFor(runtime.core, slot);
-          css && (css->userAxes & axisMask)) {
-        peach_element_geometry geometry{};
-        if (peach_node_read_geometry(runtime.core, handle, &geometry) == PEACH_OK) {
-          const double max = axis == 0
-              ? geometry.scroll_width - geometry.client_width
-              : geometry.scroll_height - geometry.client_height;
-          if (max > 1.0) return static_cast<jlong>(handle);
-          if (!fallback) fallback = handle;
-        }
-      }
-    }
-    if (hostSlot >= 0 && slot == hostSlot) break;
-  }
-  return static_cast<jlong>(fallback);
-}
-
-extern "C" JNIEXPORT jdoubleArray JNICALL Java_dev_peach_core_PeachActivity_coreScrollOffset(
-    JNIEnv* env, jobject, jlong node) {
-  peach_element_geometry geometry{};
-  if (!runtime.core || peach_node_read_geometry(runtime.core, static_cast<peach_node>(node), &geometry) != PEACH_OK)
-    return nullptr;
-  const jdouble pair[2] = {geometry.scroll_left, geometry.scroll_top};
-  auto result = env->NewDoubleArray(2);
-  if (result) env->SetDoubleArrayRegion(result, 0, 2, pair);
-  return result;
-}
-
-extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_coreScrollHold(
-    JNIEnv*, jobject, jlong node, jboolean holdX, jdouble x, jboolean holdY, jdouble y) {
-  if (!runtime.core || !runtime.surface || (!holdX && !holdY)) return;
-  const auto handle = static_cast<peach_node>(node);
-  runtime.coreScrollHolds[handle] = {holdX != JNI_FALSE, holdY != JNI_FALSE, x, y};
-  runtime.pinCoreScrollHolds();
-}
-
-extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_coreScrollRelease(
-    JNIEnv*, jobject, jlong node) {
-  runtime.coreScrollHolds.erase(static_cast<peach_node>(node));
-}
-
-extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_coreScrollFinishAll(
-    JNIEnv*, jobject) {
-  runtime.finishCoreScrollHolds();
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachActivity_hitTestInput(
@@ -3529,13 +3655,21 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportScroll
     jdouble vx, jdouble vy, jdouble time) {
   if (!runtime.surface) return;
   const auto handle = static_cast<peach_node>(node);
+  auto source = PEACH_SCROLL_PROGRAMMATIC;
+  {
+    const peach_core_impl::SurfaceScope scope(runtime.core, runtime.surface);
+    const int slot = scope ? peach_core_impl::slotOf(runtime.core, handle) : -1;
+    x -= peach_core_impl::hostedCssScrollOrigin(runtime.core, slot);
+    // a css scroller's view reports only what the reader moved
+    if (peach_core_impl::hostedCssScrollAxis(runtime.core, slot) >= 0) source = PEACH_SCROLL_USER;
+  }
   peach_scroll_report(runtime.core, runtime.surface, handle,
-      static_cast<peach_scroll_phase>(phase), x, y, vx, vy, time, PEACH_SCROLL_PROGRAMMATIC);
+      static_cast<peach_scroll_phase>(phase), x, y, vx, vy, time, source);
   static bool publishingScroll = false;
   if (!publishingScroll && peach_core_impl::valuesObserveScroll(runtime.core, handle)) {
     publishingScroll = true;
     env->CallVoidMethod(activity, runtime.publish, reinterpret_cast<jlong>(runtime.core), runtime.surface,
-        nullptr, static_cast<jlong>(runtime.drawnRevision));
+        nullptr, static_cast<jboolean>(runtime.drawnRevision != 0));
     publishingScroll = false;
   }
 }
@@ -3560,6 +3694,21 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_scrollSeekSt
     JNIEnv* env, jobject activity, jlong node) {
   if (runtime.surface && env->IsSameObject(runtime.activity, activity))
     peach_list_scroll_seek_stop(runtime.core, static_cast<peach_node>(node));
+}
+
+// where css snapping rests a scroll that would stop at `rest`
+extern "C" JNIEXPORT jdouble JNICALL Java_dev_peach_core_PeachActivity_cssScrollRest(
+    JNIEnv*, jobject, jlong node, jboolean horizontal, jdouble rest, jdouble from) {
+  const peach_core_impl::SurfaceScope scope(runtime.core, runtime.surface);
+  const auto handle = static_cast<peach_node>(node);
+  const int slot = scope ? peach_core_impl::slotOf(runtime.core, handle) : -1;
+  if (slot < 0) return rest;
+  const double origin = horizontal ? peach_core_impl::hostedCssScrollOrigin(runtime.core, slot) : 0;
+  const auto* d = runtime.core->table->doubles(slot);
+  double x = horizontal ? rest - origin : d[peach_scene::kScrollX];
+  double y = horizontal ? d[peach_scene::kScrollY] : rest;
+  peach_core_impl::cssScrollTarget(runtime.core, handle, horizontal ? 1 : 2, x, y, from - origin, from);
+  return horizontal ? x + origin : y;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_scrollJoinsEnd(
@@ -3907,9 +4056,13 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_register
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_imageReady(
-    JNIEnv* env, jobject activity, jint image, jint width, jint height, jbyteArray encoded) {
+    JNIEnv* env, jobject activity, jint image, jint width, jint height, jbyteArray encoded, jlong svg) {
+  const std::unique_ptr<std::shared_ptr<peach_paint::SvgImage>> parsed(
+      reinterpret_cast<std::shared_ptr<peach_paint::SvgImage>*>(svg));
   if (!env->IsSameObject(runtime.activity, activity)) return JNI_FALSE;
   const auto resource = static_cast<peach_resource>(image);
+  if (auto* loading = parsed ? peach_core_impl::resourceOf(runtime.core, resource) : nullptr;
+      loading && loading->state == peach_core_impl::Resource::loading) loading->svg = *parsed;
   if (encoded) {
     const auto size = env->GetArrayLength(encoded);
     const auto bytes = env->GetByteArrayElements(encoded, nullptr);

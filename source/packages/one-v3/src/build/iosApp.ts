@@ -31,7 +31,9 @@ import type { IOSModuleUpdateBindings } from '../updates/iosModuleUpdates'
 
 const FILE_INPUT_PATTERN =
   /type\s*=\s*["']file["']|type\s*:\s*["']file["']|\bshowPicker\b|\bHTMLInputElement\b/
-const CLIPBOARD_PATTERN = /\bnavigator\.clipboard\b|\bClipboardItem\b/
+const CLIPBOARD_ITEM_PATTERN = /\bClipboardItem\b/
+const NAVIGATOR_PATTERN = /\bnavigator\b/
+const CLIPBOARD_PROP_PATTERN = /\bclipboard\b/
 const SKIP_SCAN_DIRS = new Set([
   'node_modules',
   '.git',
@@ -62,7 +64,12 @@ function scanProjectWebFeatures(root: string): {
       if (!entry.isFile() || !/\.(?:[cm]?[jt]sx?)$/.test(entry.name)) continue
       const contents = readFileSync(join(directory, entry.name), 'utf8')
       if (!fileInput && FILE_INPUT_PATTERN.test(contents)) fileInput = true
-      if (!clipboard && CLIPBOARD_PATTERN.test(contents)) clipboard = true
+      if (
+        !clipboard &&
+        (CLIPBOARD_ITEM_PATTERN.test(contents) ||
+          (NAVIGATOR_PATTERN.test(contents) && CLIPBOARD_PROP_PATTERN.test(contents)))
+      )
+        clipboard = true
       if (fileInput && clipboard) break
     }
   }

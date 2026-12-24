@@ -36,9 +36,9 @@ static WKWebViewConfiguration* webConfiguration(NSDictionary* props) {
   else [self.nextResponder scrollWheel:event];
 }
 @end
+#endif
 
 static WKContentWorld* iframeWorld() { return [WKContentWorld worldWithName:@"OneIFrame"]; }
-#endif
 
 @implementation PeachWebView {
   WKWebView* _web;
@@ -47,9 +47,7 @@ static WKContentWorld* iframeWorld() { return [WKContentWorld worldWithName:@"On
   NSURL* _pendingLocalSourceURL;
   NSMutableSet<NSNumber*>* _policies;
   BOOL _closed;
-#if TARGET_OS_OSX
   NSString* _iframeHTML;
-#endif
 }
 
 + (void)policy:(NSInteger)identifier allowed:(BOOL)allowed {
@@ -93,6 +91,7 @@ static WKContentWorld* iframeWorld() { return [WKContentWorld worldWithName:@"On
 - (void)setScrollEnabled:(BOOL)enabled {
   static_cast<PeachWKWebView*>(_web).scrollEnabled = enabled;
 }
+#endif
 
 - (void)configureIFrame:(NSString*)html title:(NSString*)title {
   [_web setAccessibilityLabel:title];
@@ -101,7 +100,7 @@ static WKContentWorld* iframeWorld() { return [WKContentWorld worldWithName:@"On
     WKUserContentController* content = _web.configuration.userContentController;
     [content addScriptMessageHandler:self contentWorld:iframeWorld() name:@"oneFrameLoad"];
     [content addUserScript:[[WKUserScript alloc] initWithSource:
-      @"addEventListener('load', event => {"
+      @"document.addEventListener('load', event => {"
        "if (event.isTrusted && event.target instanceof HTMLIFrameElement)"
        "window.webkit.messageHandlers.oneFrameLoad.postMessage(null);"
        "}, true);"
@@ -111,7 +110,6 @@ static WKContentWorld* iframeWorld() { return [WKContentWorld worldWithName:@"On
   _iframeHTML = [html copy];
   [_web loadHTMLString:html baseURL:nil];
 }
-#endif
 
 - (NSDictionary*)event {
   return @{@"url": _web.URL.absoluteString ?: @"", @"title": _web.title ?: @"",
@@ -166,7 +164,7 @@ static WKContentWorld* iframeWorld() { return [WKContentWorld worldWithName:@"On
       injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
     if ([props[@"messagingEnabled"] boolValue]) {
       [content addScriptMessageHandler:self name:@"ReactNativeWebView"];
-      [content addUserScript:[[WKUserScript alloc] initWithSource:@"window.ReactNativeWebView = window.ReactNativeWebView || {}; window.ReactNativeWebView.postMessage = function(data) { window.webkit.messageHandlers.ReactNativeWebView.postMessage(String(data)); };"
+      [content addUserScript:[[WKUserScript alloc] initWithSource:@"window.ReactNativeWebView = window.ReactNativeWebView || {}; window.ReactNativeWebView.postMessage = function(data) { window.webkit.messageHandlers.ReactNativeWebView.postMessage(String(data)); }; window.oneWebView = window.ReactNativeWebView;"
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
     }
     for (NSString* key in @[@"injectedJavaScriptBeforeContentLoaded", @"injectedJavaScript"])
@@ -291,12 +289,10 @@ static WKContentWorld* iframeWorld() { return [WKContentWorld worldWithName:@"On
 }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView*)web { [self send:@"onContentProcessDidTerminate" extra:@{}]; }
 - (void)userContentController:(WKUserContentController*)content didReceiveScriptMessage:(WKScriptMessage*)message {
-#if TARGET_OS_OSX
   if ([message.name isEqualToString:@"oneFrameLoad"]) {
     if (!_closed && self.emit && message.frameInfo.mainFrame) self.emit(@"load", @{});
     return;
   }
-#endif
   if ([message.name isEqualToString:@"ReactNativeHistoryShim"])
     [self send:@"onLoadingFinish" extra:@{@"navigationType": message.body}];
   else [self send:@"onMessage" extra:@{@"data": [message.body description], @"url": message.frameInfo.request.URL.absoluteString ?: @""}];
@@ -325,10 +321,8 @@ static WKContentWorld* iframeWorld() { return [WKContentWorld worldWithName:@"On
   [_web removeObserver:self forKeyPath:@"estimatedProgress"];
   [_web.configuration.userContentController removeScriptMessageHandlerForName:@"ReactNativeWebView"];
   [_web.configuration.userContentController removeScriptMessageHandlerForName:@"ReactNativeHistoryShim"];
-#if TARGET_OS_OSX
   if (_iframeHTML)
     [_web.configuration.userContentController removeScriptMessageHandlerForName:@"oneFrameLoad" contentWorld:iframeWorld()];
-#endif
   _web.navigationDelegate = nil; _web.UIDelegate = nil;
 #if !TARGET_OS_OSX
   _web.scrollView.delegate = nil;

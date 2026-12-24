@@ -51,6 +51,8 @@ const NEVER_MEMBER =
 const DOCUMENTATION_CATALOG = /\.docc(?:\/|$)/
 // a folder reference and a scenekit asset catalog copy as one directory of that name.
 const FOLDER_REFERENCE = /^(?:folder|wrapper\.scnassets)$/
+// a compiled core ml model is a directory the app opens by name.
+const COMPILED_MODEL = /\.mlmodelc$/i
 const BUNDLE_DIR =
   /\.(xcassets|bundle|lproj|xcdatamodeld|scnassets|spriteatlas|rcproject|storyboardc|icon)$/
 
@@ -234,14 +236,21 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
           const root = file.replace(/\/+$/, '')
           // xcode copies the reference's spelling even when the disk lookup folded case.
           let folder: string | undefined
-          if (FOLDER_REFERENCE.test(type)) {
+          const members = filesUnder(file)
+          // xcode also copies a plain directory whole when its reference has no type (tuist
+          // writes these) or the bare `wrapper` it gives a directory with an unknown extension.
+          const plainFolder =
+            (!type || type === 'wrapper') &&
+            !BUNDLE_DIR.test(root) &&
+            members.some((inner) => inner !== root)
+          if (plainFolder || FOLDER_REFERENCE.test(type) || COMPILED_MODEL.test(root)) {
             const name = root.split('/').pop()
             const declared = isDict(ref)
               ? str(ref.path)?.split('/').filter(Boolean).pop()
               : undefined
             folder = declared?.toLowerCase() === name?.toLowerCase() ? declared : name
           }
-          for (const inner of filesUnder(file))
+          for (const inner of members)
             visit(
               inner,
               'resource',
@@ -298,19 +307,25 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
           !include(file)
         )
           continue
-        const type = isDict(group.explicitFileTypes)
-          ? str(group.explicitFileTypes[relative])
-          : undefined
+        const type =
+          isDict(group.explicitFileTypes) &&
+          Object.hasOwn(group.explicitFileTypes, relative)
+            ? str(group.explicitFileTypes[relative])
+            : undefined
         if (file.endsWith('.swift') || file.endsWith('.intentdefinition')) {
           if (!relative.split('/').some((segment) => BUNDLE_DIR.test(segment)))
             visit(file, 'source', undefined, undefined, type)
-        } else if (/\.(h|hh|hpp|hxx|pch)$/.test(file)) {
+        } else if (/\.(h|hh|hpp|hxx|pch)$/i.test(file)) {
           if (relative.split('/').some((segment) => BUNDLE_DIR.test(segment)))
             visit(file, 'resource')
           else visit(file, 'header', undefined, published.get(relative))
-        } else if (/\.(m|mm|c|cc|cpp|cxx|metal)$/.test(file)) {
+        } else if (/\.(m|mm|c|cc|cpp|cxx|metal)$/i.test(file)) {
           visit(file, 'source', undefined, undefined, type)
-        } else visit(file, 'resource')
+        } else {
+          const segments = relative.split('/')
+          const model = segments.findIndex((segment) => COMPILED_MODEL.test(segment))
+          visit(file, 'resource', model < 0 ? undefined : segments.slice(model).join('/'))
+        }
       }
     }
   }

@@ -88,6 +88,47 @@ class GlassPrograms {
         matrix.preTranslate(static_cast<float>(x), static_cast<float>(y));
         for (int i = 0; i < 9; i++) out[i] = matrix.get(i);
     }
+    // a container's glass reads what lies behind the container, not the glass drawn before it
+    struct HeldBackdrop {
+        SkIRect crop = SkIRect::MakeEmpty();
+        sk_sp<SkImage> image;
+    };
+    HeldBackdrop holdBackdrop(SkIRect crop) {
+        HeldBackdrop outer = std::exchange(held_, {});
+        if (surface_ && crop.intersect(SkIRect::MakeWH(surface_->width(), surface_->height()))) {
+            held_ = {crop, captureGlass(crop)};
+            // a repaint of any of it repaints it all, or the rest still holds the last frame's glass
+            glasses_.sample(peach_damage::box(crop.left() / dpr_, crop.top() / dpr_,
+                                              crop.right() / dpr_, crop.bottom() / dpr_));
+        }
+        return outer;
+    }
+    void restoreBackdrop(HeldBackdrop outer) { held_ = std::move(outer); }
+    // a layer glass paints in. a seeded one starts from what is beneath it, another starts empty
+    struct GlassLayer {
+        sk_sp<SkDevice> device;
+        bool seeded;
+    };
+    using GlassLayers = std::vector<GlassLayer>;
+    // `from` is the device a seeded layer opened in. one that glass does not read, such as a portal's
+    // scrim, seeds only itself, so the glass keeps reading what is beneath that.
+    GlassLayers enterLayer(SkCanvas* canvas, bool seeded = true, SkDevice* from = nullptr) {
+        auto outer = layers_;
+        if (!surface_ || canvas->getSurface() != surface_) {
+            layers_.clear();
+            return outer;
+        }
+        if (from && !(layers_.empty() ? peach_backdrop::persistentDevice(canvas, from)
+                                      : layers_.back().device.get() == from))
+            return outer;
+        auto device = sk_ref_sp(SkCanvasPriv::TopDevice(canvas));
+        // a seeded layer copies the one it opened in, so it stands in for it
+        if (seeded && !layers_.empty()) layers_.back().device = std::move(device);
+        else layers_.push_back({std::move(device), seeded});
+        return outer;
+    }
+    void leaveLayer(GlassLayers outer) { layers_ = std::move(outer); }
+    bool inLayer() const { return !layers_.empty(); }
     void frame(SkSurface* surface, double id, double dpr, double now) {
         surface_ = surface;
         surfaceId_ = id;
@@ -178,8 +219,8 @@ class GlassPrograms {
         const SkMatrix translate = SkMatrix::Translate(
                 static_cast<float>(matrixBackdrop_.bounds.x()),
                 static_cast<float>(matrixBackdrop_.bounds.y()));
-        return SkImageShader::MakeSubset(matrixBackdrop_.image,
-                SkRect::Make(matrixBackdrop_.bounds.size()), SkTileMode::kClamp, SkTileMode::kClamp,
+        return matrixBackdrop_.image->makeShader(
+                SkTileMode::kClamp, SkTileMode::kClamp,
                 SkSamplingOptions(SkFilterMode::kNearest), &translate);
     }
     void noteMatrixBackdropDraw(const SkIRect& need) {
@@ -280,6 +321,9 @@ class GlassPrograms {
     }
     bool hasAdaptiveInk(int slot, double tag) const {
         return hasProgram(slot, tag) && programs_[slot]->adaptiveInk;
+    }
+    bool lacksInkReader(int slot, double tag) const {
+        return hasAdaptiveInk(slot, tag) && !hasInkReader(programs_[slot]->id);
     }
     // the uikit block the slot's program last published for the glass `tag` names, or null
     const double* uikit(int slot, double tag) const {
@@ -579,7 +623,7 @@ class GlassPrograms {
                     if (values[4] > 0 && v[15] > 0)
                         peach_popover_shadow::draw(canvas, x, y, w, h, values, v + 11);
                     else if (values[4] > 0)
-                        drawShadow(canvas, x, y, w, h, values, v[19]);
+                        drawShadow(canvas, x, y, w, h, values, v[19], key.appMotion ? 1 : 0);
                     if (values[4] > 0) {
                         const double pad = std::max(
                             3 * v[5] + v[7] + v[15],
@@ -886,13 +930,40 @@ class GlassPrograms {
         // a narrowed image's rounded blur sigma and tenths of a pixel; -1 for a capture
         int sigma = -1, narrow = -1;
         double merge = 0;
+        uintptr_t layer = 0;
         bool operator==(const SharpKey&) const = default;
     };
+    HeldBackdrop held_;
+    GlassLayers layers_;
+    // the first `count` layers over the surface
+    sk_sp<SkImage> captureLayers(const SkIRect& crop, size_t count) {
+        if (!count) return peach_surface_snapshot::snapshot(surface_, crop);
+        const auto& [device, seeded] = layers_[count - 1];
+        const SkIRect wanted = crop.makeOffset(-device->getOrigin());
+        SkIRect part = SkIRect::MakeSize(device->imageInfo().dimensions());
+        if (!part.intersect(wanted)) return captureLayers(crop, count - 1);
+        const auto pixels = device->snapSpecial(part, true);
+        if (!pixels) return nullptr;
+        if (seeded && part == wanted) return pixels->asImage();
+        const auto joined = surface_->makeSurface(surface_->imageInfo().makeWH(crop.width(), crop.height()));
+        if (!joined) return nullptr;
+        SkPaint copy;
+        copy.setBlendMode(SkBlendMode::kSrc);
+        joined->getCanvas()->drawImage(captureLayers(crop, count - 1), 0, 0, {}, &copy);
+        if (!seeded) copy.setBlendMode(SkBlendMode::kSrcOver);
+        joined->getCanvas()->drawImage(pixels->asImage(), static_cast<float>(part.left() - wanted.left()),
+                                       static_cast<float>(part.top() - wanted.top()), {}, &copy);
+        return peach_surface_snapshot::snapshot(joined.get());
+    }
     sk_sp<SkImage> captureGlass(const SkIRect& crop) {
+        if (held_.image && held_.crop.contains(crop))
+            return held_.image->makeSubset(surface_->baseRecorder(),
+                                           crop.makeOffset(-held_.crop.topLeft()), {});
+        if (inLayer()) return captureLayers(crop, layers_.size());
 #if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
         // snapSpecial copies the top device into budgeted scratch storage. a
         // saveLayer can replace that device while the backdrop still reads the root.
-        if (peach_graphite_reuses_glass_fields(surface_->recorder())) {
+        if (peach_graphite_reuses_glass_captures(surface_->recorder())) {
             auto canvas = surface_->getCanvas();
             if (peach_backdrop::persistentDevice(canvas, SkCanvasPriv::TopDevice(canvas)))
                 return peach_backdrop::snapshot(canvas, crop);
@@ -916,7 +987,8 @@ class GlassPrograms {
         const double merge = op.kind == Refract && op.values[34] ? op.values[14]
                              : op.kind == UIKit && op.values[53] ? op.values[55] : 0;
         const SharpKey key = {x, y, w, h, handle(source), scale,
-                              merge ? 0 : surface_->generationID(), -1, -1, merge};
+                              merge ? 0 : surface_->generationID(), -1, -1, merge,
+                              inLayer() ? handle(layers_.back().device.get()) : 0};
         const auto crop = SkIRect::MakeXYWH(x, y, w, h);
         if (auto found = framed(key)) return found;
         auto image = source ? blur_.captureTenant(surface_, x, y, w, h, source, scale)
@@ -929,7 +1001,7 @@ class GlassPrograms {
     // member's backdrop, as their shared capture does
     peach_uikit_glass::LevelBackdrops::Level* levelBackdrop(const Operation& op, double merge,
                                                             bool allowScrim = false) {
-        if (op.values[21] != 0) return nullptr;
+        if (op.values[21] != 0 || inLayer()) return nullptr;
         auto& levels = uikit_.levels();
         if (merge) {
             for (const auto& [id, based] : merges_) {
@@ -944,11 +1016,11 @@ class GlassPrograms {
         return level;
     }
     sk_sp<SkImage> levelBlur(peach_uikit_glass::LevelBackdrops::Level& level, double sigma,
-                             double scale) {
-        const std::array<double, 2> key = {sigma, scale};
+                             double wide, double scale) {
+        const std::array<double, 3> key = {sigma, wide, scale};
         for (const auto& [at, image] : level.blurs)
             if (at == key) return image;
-        auto image = blur_.draw(surface_, level.base.get(), level.base->bounds(), sigma, scale);
+        auto image = blur_.draw(surface_, level.base.get(), level.base->bounds(), sigma, wide, scale);
         if (!image) return nullptr;
         if (level.blurs.size() >= 4) level.blurs.erase(level.blurs.begin());
         level.blurs.push_back({key, image});
@@ -1250,7 +1322,7 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
         }
     }
 
-    const double sigma = v[2] * px;
+    const double sigma = v[2] * px, wide = v[50] * px;
     const int sigmaRound = static_cast<int>(std::floor(sigma + 0.5));
     std::string snapshot;
     snapshot.reserve(32);
@@ -1259,6 +1331,10 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
     appendInt(snapshot, cw); snapshot.push_back(',');
     appendInt(snapshot, ch); snapshot.push_back(',');
     appendInt(snapshot, sigmaRound);
+    if (wide) {
+        snapshot.push_back('+');
+        appendInt(snapshot, static_cast<int>(wide + 0.5));
+    }
     std::string motionKey;
     motionKey.reserve(24);
     motionKey.append("number:");
@@ -1297,7 +1373,7 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
         frozen = cache_.motionStatus()[1] == 1;
     }
     // a level's glasses share one blur of its base, sampled like a frozen one
-    if (!blurred && level && sigma >= 1) blurred = levelBlur(*level, sigma, std::min(0.25, 2 / sigma));
+    if (!blurred && level && sigma >= 1) blurred = levelBlur(*level, sigma, wide, std::min(0.25, 2 / sigma));
     const bool frozenImage = blurred != nullptr;
     const bool layered = key.layered || materialLayered;
     bool changed = true, persistent = false;
@@ -1374,7 +1450,7 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
             return;
         }
         blurred = sigma < 1 ? source : blur_.draw(surface_, source.get(),
-                                                  SkIRect::MakeXYWH(bx, by, bw, bh), sigma, scale);
+                                                  SkIRect::MakeXYWH(bx, by, bw, bh), sigma, wide, scale);
         if (!blurred) {
             flat(canvas, op, x, y, w, h);
             return;
@@ -1509,8 +1585,11 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
     // root-surface composites cannot replace pixels drawn into a sibling.
     // the source proof covers blur inputs, not the destination outside the
     // crop or a shared appearance probe. shade those live on every visit.
+    // inside an open layer the surface does not hold this glass yet.
     const bool compositeable = persistent && !exact && !skipped && !merged && !layered &&
-                               captureSpaces_.empty() && peach_capture::clips.empty();
+                               captureSpaces_.empty() && peach_capture::clips.empty() &&
+                               canvas->getSurface() == surface_ &&
+                               peach_backdrop::persistentDevice(canvas, SkCanvasPriv::TopDevice(canvas));
     const std::string compositeKey =
         std::to_string(handle(op.effect.get())) + ":" +
         std::string(reinterpret_cast<const char*>(material.uniforms.data()), count * sizeof(float));
@@ -1622,7 +1701,7 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
     const size_t sampleIndex = glasses_.samples().size();
     const auto packed = peach_glass_input::packUIKit(
             v, x, y, w, h, matrix, dpr_, surface_->width(), surface_->height(),
-            [&](const peach_glass_input::UIKitFrame& frame, bool levels) {
+            [&](peach_glass_input::UIKitFrame& frame, bool levels) {
                 // a glass the damage clip excludes captures nothing
                 SkRect outputClip;
                 const bool hasOutputClip = captureOutputClip(key.slot, outputClip);
@@ -1641,9 +1720,9 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
                     if (level) {
                         backdrop = level->base;
                     } else {
-                        const int width = frame.right - frame.left;
-                        const int height = frame.bottom - frame.top;
-                        const SkIRect crop = SkIRect::MakeXYWH(frame.left, frame.top, width, height);
+                        int width = frame.right - frame.left;
+                        int height = frame.bottom - frame.top;
+                        SkIRect crop = SkIRect::MakeXYWH(frame.left, frame.top, width, height);
                         groupCrop = crop;
                         const bool readsTenant = v[21] != 0;
                         if (grouped && merge != 0 && !readsTenant) {
@@ -1703,6 +1782,10 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
                             auto& snapshot = snapshotStorage.value;
                             bool proven = false;
                             bool skipStore = false;
+                            bool paddedMotion = false;
+                            bool paddedReused = false;
+                            bool paddedFresh = false;
+                            const peach_glass_input::UIKitFrame origFrame = frame;
                             if (eligible) {
                                 cacheKey.clear();
                                 cacheKey.reserve(24);
@@ -1710,6 +1793,76 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
                                 appendInt(cacheKey, key.slot);
                                 cacheKey.push_back(':');
                                 appendU64(cacheKey, key.operation);
+                                if (key.appMotion && !grouped && levels && frame.f > 0) {
+                                    const auto applyPadded = [&](double px0, double py0, double px1,
+                                                                 double py1, bool requireDamage) {
+                                        const int pl = static_cast<int>(std::max(0.0, px0));
+                                        const int pt = static_cast<int>(std::max(0.0, py0));
+                                        const int pr = static_cast<int>(
+                                                std::min(static_cast<double>(surface_->width()), px1));
+                                        const int pb = static_cast<int>(
+                                                std::min(static_cast<double>(surface_->height()), py1));
+                                        if (pr <= pl || pb <= pt) return false;
+                                        const SkIRect paddedCrop =
+                                                SkIRect::MakeLTRB(pl, pt, pr, pb);
+                                        if (requireDamage) {
+                                            const peach_damage::Damage padDmg{
+                                                    pl / dpr_, pt / dpr_, pr / dpr_, pb / dpr_,
+                                                    false, false};
+                                            if (!peach_backdrop::withinDamage(padDmg)) return false;
+                                        }
+                                        const bool paddedReplayed = !requireDamage || key.damaged ||
+                                                (canvas->isClipRect() &&
+                                                 canvas->getDeviceClipBounds().contains(paddedCrop));
+                                        if (!paddedReplayed) return false;
+                                        frame.X0 = px0;
+                                        frame.Y0 = py0;
+                                        frame.X1 = px1;
+                                        frame.Y1 = py1;
+                                        frame.left = pl;
+                                        frame.top = pt;
+                                        frame.right = pr;
+                                        frame.bottom = pb;
+                                        width = pr - pl;
+                                        height = pb - pt;
+                                        crop = paddedCrop;
+                                        groupCrop = paddedCrop;
+                                        proofDev = paddedCrop;
+                                        coversPainted = false;
+                                        paddedMotion = true;
+                                        return true;
+                                    };
+                                    double px0 = 0, py0 = 0, px1 = 0, py1 = 0;
+                                    if (cache_.paddedRect(surfaceId_, cacheKey,
+                                                          static_cast<int64_t>(key.tag), frame.f,
+                                                          frame.X0, frame.Y0, frame.X1, frame.Y1,
+                                                          px0, py0, px1, py1)) {
+                                        if (applyPadded(px0, py0, px1, py1, false))
+                                            paddedReused = true;
+                                    } else {
+                                        const double pad = std::ceil(24.0 * dpr_ / frame.f) * frame.f;
+                                        const double sw = static_cast<double>(surface_->width());
+                                        const double sh = static_cast<double>(surface_->height());
+                                        px0 = frame.X0 >= 0 ? std::max(0.0, frame.X0 - pad) : frame.X0;
+                                        py0 = frame.Y0 >= 0 ? std::max(0.0, frame.Y0 - pad) : frame.Y0;
+                                        px1 = frame.X1 <= sw
+                                                ? std::min(std::ceil(sw / frame.f) * frame.f, frame.X1 + pad)
+                                                : frame.X1;
+                                        py1 = frame.Y1 <= sh
+                                                ? std::min(std::ceil(sh / frame.f) * frame.f, frame.Y1 + pad)
+                                                : frame.Y1;
+                                        const int pw = static_cast<int>(std::min(sw, px1)) -
+                                                static_cast<int>(std::max(0.0, px0));
+                                        const int ph = static_cast<int>(std::min(sh, py1)) -
+                                                static_cast<int>(std::max(0.0, py0));
+                                        if (pw > 0 && ph > 0 &&
+                                            static_cast<int64_t>(pw) * ph <=
+                                                    static_cast<int64_t>(width) * height * 3 &&
+                                            applyPadded(px0, py0, px1, py1, true)) {
+                                            paddedFresh = true;
+                                        }
+                                    }
+                                }
                                 snapshot.reserve(coversPainted ? 72 : 40);
                                 appendInt(snapshot, static_cast<int64_t>(key.tag));
                                 snapshot.push_back(':');
@@ -1741,13 +1894,36 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
                                         streaks_.erase(streak);
                                         streak = streaks_.end();
                                     }
+                                } else if (paddedFresh) {
+                                    if (streak != streaks_.end()) {
+                                        streaks_.erase(streak);
+                                        streak = streaks_.end();
+                                    }
                                 } else if (streak != streaks_.end() && streak->second.skip > 0) {
-                                    streak->second.skip--;
-                                    skipped = true;
-                                } else if ((streak != streaks_.end() &&
-                                            !streak->second.lastSnapshot.empty() &&
-                                            streak->second.lastSnapshot != snapshot) ||
-                                           cache_.snapshotMismatch(surfaceId_, cacheKey, snapshot)) {
+                                    if (streak->second.lastSnapshot == snapshot) {
+                                        streaks_.erase(streak);
+                                        streak = streaks_.end();
+                                    } else {
+                                        streak->second.lastSnapshot = snapshot;
+                                        streak->second.skip--;
+                                        skipped = true;
+                                    }
+                                } else if (streak != streaks_.end() &&
+                                           !streak->second.lastSnapshot.empty()) {
+                                    if (streak->second.lastSnapshot == snapshot) {
+                                        streaks_.erase(streak);
+                                        streak = streaks_.end();
+                                    } else {
+                                        snapshotMiss = true;
+                                        Streak& run = streak->second;
+                                        run.misses = std::min(run.misses + 1, 4);
+                                        run.lastSnapshot = snapshot;
+                                        if (run.misses >= 2) {
+                                            run.skip = 1 << (run.misses - 2);
+                                            skipped = true;
+                                        }
+                                    }
+                                } else if (cache_.snapshotMismatch(surfaceId_, cacheKey, snapshot)) {
                                     snapshotMiss = true;
                                     if (streaks_.size() > 256) streaks_.clear();
                                     Streak& run = streaks_[streakKey];
@@ -1766,7 +1942,9 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
                                         proofDev.top() / dpr_, proofDev.right() / dpr_,
                                         proofDev.bottom() / dpr_, false, false};
                                     bool clean = cache_.clean(surfaceId_, cacheKey, snapshot, false);
-                                    proven = peach_backdrop::captureDependencies(key.slot, sourceCrop, inputs, !clean);
+                                    proven = peach_backdrop::captureDependencies(
+                                            key.slot, sourceCrop, inputs, !clean, false, false,
+                                            false, paddedReused);
                                     if (!proven && coversPainted) {
                                         coversPainted = false;
                                         proofDev = crop;
@@ -1774,7 +1952,9 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
                                         const peach_damage::Damage cropOnly{frame.left / dpr_, frame.top / dpr_,
                                             frame.right / dpr_, frame.bottom / dpr_, false, false};
                                         clean = cache_.clean(surfaceId_, cacheKey, snapshot, false);
-                                        proven = peach_backdrop::captureDependencies(key.slot, cropOnly, inputs, !clean);
+                                        proven = peach_backdrop::captureDependencies(
+                                                key.slot, cropOnly, inputs, !clean, false, false,
+                                                false, paddedReused);
                                     }
                                     if (proven && clean &&
                                         !cache_.clean(surfaceId_, cacheKey, snapshot, false, &inputs)) {
@@ -1782,14 +1962,17 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
                                         const peach_damage::Damage activeCrop{proofDev.left() / dpr_,
                                             proofDev.top() / dpr_, proofDev.right() / dpr_,
                                             proofDev.bottom() / dpr_, false, false};
-                                        proven = peach_backdrop::captureDependencies(key.slot, activeCrop, inputs);
+                                        proven = peach_backdrop::captureDependencies(
+                                                key.slot, activeCrop, inputs, true, false, false,
+                                                false, paddedReused);
                                     }
                                     if (proven && !clean && key.appMotion && hasCompositeOutput()) {
                                         const peach_damage::Damage aliasCrop{proofDev.left() / dpr_,
                                             proofDev.top() / dpr_, proofDev.right() / dpr_,
                                             proofDev.bottom() / dpr_, false, false};
                                         if (peach_backdrop::captureDependencies(key.slot, aliasCrop, alternateInputs,
-                                                                               true, false, false, true)) {
+                                                                               true, false, false, true,
+                                                                               paddedReused)) {
                                             aliased = cache_.uikitAlias(surfaceId_, cacheKey, snapshot,
                                                                         alternateInputs, aliasPyramid);
                                         } else {
@@ -1806,7 +1989,7 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
                                         if (grouped && merge != 0)
                                             sharp_.push_back({{frame.left, frame.top, width, height, 0, 1,
                                                                0, -1, -1, merge}, backdrop});
-                                    } else if (key.appMotion && cache_.refused() && !snapshotMiss) {
+                                    } else if (!aliased && key.appMotion && cache_.refused() && !snapshotMiss) {
                                         if (streaks_.size() > 256) streaks_.clear();
                                         Streak& run = streaks_[streakKey];
                                         run.misses = std::min(run.misses + 1, 4);
@@ -1828,6 +2011,25 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
                                     backdrop = std::move(aliased);
                                     retainedPyramid = std::move(aliasPyramid);
                                 } else {
+                                    if (paddedReused) {
+                                        const peach_damage::Damage padDmg{
+                                                frame.left / dpr_, frame.top / dpr_,
+                                                frame.right / dpr_, frame.bottom / dpr_,
+                                                false, false};
+                                        if (skipStore || !peach_backdrop::withinDamage(padDmg)) {
+                                            frame = origFrame;
+                                            width = frame.right - frame.left;
+                                            height = frame.bottom - frame.top;
+                                            crop = SkIRect::MakeXYWH(frame.left, frame.top, width, height);
+                                            groupCrop = crop;
+                                            proofDev = crop;
+                                            paddedMotion = false;
+                                            paddedReused = false;
+                                            cacheKey.clear();
+                                            skipStore = true;
+                                            proven = false;
+                                        }
+                                    }
                                     backdrop = sharp(frame.left, frame.top, width, height, op);
                                 }
                                 if (skipStore || !proven || !backdrop ||
@@ -1836,8 +2038,14 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
                                                   proofDev.height(), key.portal != 0, false, &inputs,
                                                   static_cast<int64_t>(key.tag))) {
                                     cacheKey.clear();
-                                } else if (!alternateInputs.empty()) {
-                                    cache_.noteUIKitAlias(surfaceId_, cacheKey, std::move(alternateInputs));
+                                } else {
+                                    if (paddedMotion)
+                                        cache_.setPaddedRect(surfaceId_, cacheKey, frame.f,
+                                                             frame.X0, frame.Y0, frame.X1,
+                                                             frame.Y1);
+                                    if (!alternateInputs.empty())
+                                        cache_.noteUIKitAlias(surfaceId_, cacheKey,
+                                                              std::move(alternateInputs));
                                 }
                             }
                         }
@@ -1916,7 +2124,7 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
         localToDevice.preConcat(canvas->getTotalMatrix());
         localToDevice.preTranslate(static_cast<float>(x), static_cast<float>(y));
         SkIRect crop = bounds;
-        if (!image && hasInkReader(program.id)) {
+        if (!image && (key.contentUnclassified || hasInkReader(program.id))) {
             SkRect mapped = localToDevice.mapRect(SkRect::MakeWH(w, h));
             if (backdropIsDst) mapped.outset(2, 2);
             crop = mapped.roundOut();

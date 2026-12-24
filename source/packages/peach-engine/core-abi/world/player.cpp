@@ -308,7 +308,7 @@ JSValueRef startPlayer(JSContextRef context, size_t count, const JSValueRef args
   RenderResources resource;
   if (count != 5 || !jsc::integer(context, args[0], 9007199254740991.0, value) || !value ||
       !JSValueIsString(context, args[2]) ||
-      !Object{context, args[3], exception}.typed(kJSTypedArrayTypeUint32Array, ids) ||
+      !Object{context, args[3], exception}.words(ids, RenderSchema::published) ||
       !std::all_of(ids.begin(), ids.end(), [](uint32_t id) { return id < 256; }) ||
       !resources(Object{context, args[4], exception}, resource))
     return *exception ? JSValueMakeUndefined(context) : jsc::failure(context, exception, PEACH_E_INVALID);

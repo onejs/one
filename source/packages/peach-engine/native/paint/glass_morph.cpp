@@ -29,6 +29,7 @@ struct Frame { Pose glass, content; };
 
 double step(double t, double response, double damping) {
     if (t <= 0) return 0;
+    if (!(response > 0 && std::isfinite(response))) return 1;
     const double w = 2 * M_PI / response;
     if (damping >= 1) return 1 - (1 + w * t) * std::exp(-w * t);
     const double wd = w * std::sqrt(1 - damping * damping);
@@ -36,8 +37,9 @@ double step(double t, double response, double damping) {
         (std::cos(wd * t) + damping * w / wd * std::sin(wd * t));
 }
 double impulse(double t, double response, double damping) {
-    if (t <= 0) return 0;
+    if (t <= 0 || !(response > 0 && std::isfinite(response))) return 0;
     const double w = 2 * M_PI / response;
+    if (damping >= 1) return w * t * std::exp(-w * t);
     return std::exp(-damping * w * t) * std::sin(w * std::sqrt(1 - damping * damping) * t);
 }
 double landed(double u) {

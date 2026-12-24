@@ -9,6 +9,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
+#include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -343,7 +346,11 @@ template <class Procs>
 class FrameProgram {
  public:
   FrameProgram(const Procs& procs, WGPUDevice device, WGPUTextureFormat target)
-      : procs_(procs), device_(device), glass_(procs, device, target), format_(target) {
+      : procs_(procs),
+        device_(device),
+        glass_(procs, device, target),
+        cache_(sharedFor(procs, device, target)),
+        format_(target) {
     procs_.deviceAddRef(device_);
     queue_ = procs_.deviceGetQueue(device_);
   }
@@ -352,30 +359,48 @@ class FrameProgram {
     releaseOffscreens();
     releaseBound();
     if (uniforms_) procs_.bufferRelease(uniforms_);
-    if (colorMatrixPipeline_) procs_.renderPipelineRelease(colorMatrixPipeline_);
-    if (matrixLayout_) procs_.bindGroupLayoutRelease(matrixLayout_);
-    for (auto pipeline : quadPipelines_) {
-      if (pipeline) procs_.renderPipelineRelease(pipeline);
-    }
-    if (sampler_) procs_.samplerRelease(sampler_);
-    if (layout_) procs_.bindGroupLayoutRelease(layout_);
+    cache_.reset();
     procs_.queueRelease(queue_);
     procs_.deviceRelease(device_);
   }
   // drops the bind group of a view its owner is about to release. emdawnwebgpu's bind group holds
   // the javascript view, not the handle, so a freed handle's address can name the next view made
   void forget(WGPUTextureView view) {
-    const auto found = bound_.find(view);
-    if (found == bound_.end()) return;
-    procs_.bindGroupRelease(found->second.group);
-    bound_.erase(found);
+    for (auto it = bound_.begin(); it != bound_.end();) {
+      if (it->first.texture == view || it->first.ink == view) {
+        procs_.bindGroupRelease(it->second.group);
+        it = bound_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    for (auto it = matrixBound_.begin(); it != matrixBound_.end();) {
+      if (it->first.texture == view || it->first.ink == view) {
+        procs_.bindGroupRelease(it->second.group);
+        it = matrixBound_.erase(it);
+      } else {
+        ++it;
+      }
+    }
   }
-  void warmGlass() { glass_.warm(); }
+  bool warmGlass(bool all = true, int atOnce = std::numeric_limits<int>::max()) {
+    warmPipelines();
+    return glass_.warm(all, atOnce);
+  }
 
   // lets go of the offscreens, bind groups and glass captures, which the next encode makes again
   void trim() {
     releaseOffscreens();
     glass_.trim();
+  }
+
+  // frees the offscreens of a surface at rest, whose encodes no longer age them. every encode
+  // that drew into them must be submitted.
+  void releaseIdleOffscreens() {
+    for (const Pooled& pooled : pool_) procs_.textureDestroy(pooled.offscreen.texture);
+    if (under_.texture) procs_.textureDestroy(under_.texture);
+    releaseOffscreens();
+    glass_.trim(true);
   }
 
   FrameProgram(const FrameProgram&) = delete;
@@ -406,6 +431,9 @@ class FrameProgram {
     ops_.clear();
     staging_.clear();
     materialOps_.clear();
+    backdropTrackers_.clear();
+    backdropMaxDepth_.clear();
+    nextBackdropSlot_ = 0;
     inkRows_.clear();
     displacementOps_.clear();
     colorMatrixOps_.clear();
@@ -465,7 +493,8 @@ class FrameProgram {
     }
     if (!staging_.empty()) procs_.queueWriteBuffer(queue_, uniforms_, 0, staging_.data(), staging_.size());
 
-    // merge consecutive plain draw passes that share the same target and scissor
+    // merge consecutive plain draw passes that share the same target, switching scissor inline
+    // inside one render pass to avoid TBDR tile store/reload breaks across clipped subtrees
     size_t outOps = 0;
     for (size_t i = 0; i < ops_.size(); ++i) {
       Op& op = ops_[i];
@@ -476,8 +505,7 @@ class FrameProgram {
         Op& prev = ops_[outOps - 1];
         const bool prevPlain = prev.material < 0 && !prev.seed && prev.displacement < 0 &&
                                prev.colorMatrix < 0 && !prev.blur && !prev.mask && !prev.recipe;
-        if (prevPlain && prev.target == op.target &&
-            std::memcmp(prev.scissor, op.scissor, sizeof(prev.scissor)) == 0) {
+        if (prevPlain && prev.target == op.target) {
           prev.draws.insert(prev.draws.end(), op.draws.begin(), op.draws.end());
           continue;
         }
@@ -490,12 +518,14 @@ class FrameProgram {
     for (const Op& op : ops_) {
       if (op.material >= 0) {
         const MaterialOp& m = materialOps_[op.material];
-        glass_.encode(encoder, m.ordinal, m.generation, *m.material, layers[m.row].fields, m.affine, m.clip,
-                      m.under, m.underTexture, m.target, op.target, m.width, m.height, m.layered,
-                      m.material->capture ? m.reads : m.area);
+        const int minDepth =
+            m.backdropSlot < backdropMaxDepth_.size() ? backdropMaxDepth_[m.backdropSlot] : 0;
+        glass_.encode(encoder, m.ordinal, m.backdropSlot, minDepth, m.generation, *m.material,
+                      layers[m.row].fields, m.affine, m.clip, m.under, m.underTexture, m.target,
+                      op.target, m.width, m.height, m.layered, m.material->capture ? m.reads : m.area);
         if (m.ink.texture) {
           WGPUTexelCopyTextureInfo source = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-          source.texture = m.target;
+          source.texture = m.layered ? glass_.layerTexture(m.width, m.height) : m.target;
           source.origin = {m.ink.x, m.ink.y, 0};
           WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
           destination.texture = m.ink.texture;
@@ -538,13 +568,27 @@ class FrameProgram {
       passDesc.colorAttachmentCount = 1;
       passDesc.colorAttachments = &attachment;
       WGPURenderPassEncoder pass = procs_.commandEncoderBeginRenderPass(encoder, &passDesc);
-      procs_.renderPassEncoderSetScissorRect(pass, op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]);
-      if (draws) procs_.renderPassEncoderSetPipeline(pass, pipeline);
+      uint32_t activeScissor[4] = {op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]};
+      bool scissorSet = false;
+      if (!draws) {
+        procs_.renderPassEncoderSetScissorRect(pass, activeScissor[0], activeScissor[1], activeScissor[2],
+                                               activeScissor[3]);
+        scissorSet = true;
+      } else {
+        procs_.renderPassEncoderSetPipeline(pass, pipeline);
+      }
       for (const Draw& draw : op.draws) {
-        const auto group = draw.ink ? createBindGroup(draw.texture, draw.ink) : bindGroup(draw.texture);
+        const uint32_t* sc = draw.hasScissor ? draw.scissor : op.scissor;
+        if (sc[2] == 0 || sc[3] == 0) continue;
+        if (!scissorSet || std::memcmp(activeScissor, sc, sizeof(activeScissor)) != 0) {
+          std::memcpy(activeScissor, sc, sizeof(activeScissor));
+          procs_.renderPassEncoderSetScissorRect(pass, activeScissor[0], activeScissor[1], activeScissor[2],
+                                                 activeScissor[3]);
+          scissorSet = true;
+        }
+        const auto group = bindGroup(draw.texture, draw.ink ? draw.ink : draw.texture);
         procs_.renderPassEncoderSetBindGroup(pass, 0, group, 1, &draw.offset);
         procs_.renderPassEncoderDraw(pass, op.blur || op.recipe ? 3 : 4, 1, 0, 0);
-        if (draw.ink) procs_.bindGroupRelease(group);
       }
       procs_.renderPassEncoderEnd(pass);
       procs_.renderPassEncoderRelease(pass);
@@ -605,6 +649,15 @@ class FrameProgram {
         it = bound_.erase(it);
       }
     }
+    for (auto it = matrixBound_.begin(); it != matrixBound_.end();) {
+      if (it->second.used) {
+        it->second.used = false;
+        ++it;
+      } else {
+        procs_.bindGroupRelease(it->second.group);
+        it = matrixBound_.erase(it);
+      }
+    }
     // an offscreen no group drew into for a while goes; its bind group went with the encode it
     // last drew in
     for (auto it = pool_.begin(); it != pool_.end();) {
@@ -627,6 +680,8 @@ class FrameProgram {
     uint32_t offset;
     WGPUTextureView texture;
     WGPUTextureView ink = nullptr;
+    uint32_t scissor[4] = {0, 0, 0, 0};
+    bool hasScissor = false;
   };
   // a render pass: its target, whether it clears it, its scissor and its draws, or a material
   // row's glass (materialOps_[material]) drawn into its target
@@ -672,6 +727,7 @@ class FrameProgram {
   };
   struct MaterialOp {
     size_t row, ordinal;
+    size_t backdropSlot = 0;
     uint64_t generation;
     const GlassMaterial* material;
     WGPUTexture target;
@@ -686,6 +742,12 @@ class FrameProgram {
     Target ink;
     // a capture's pixels of what is under it that its variable blurs sample
     int reads[4] = {0, 0, 0, 0};
+  };
+  struct BackdropTracker {
+    size_t slot = 0;
+    uint64_t generation = 0;
+    bool dirtyAll = false;
+    std::vector<std::array<int, 4>> dirty;
   };
   // a seeded group's copy of what is under it, brought over only where its readers sample it:
   // its own quad, the glass in it and the seeded groups in it (left, top, right, bottom)
@@ -735,6 +797,17 @@ class FrameProgram {
         material(current, at, target, scissor);
       } else if (kind == kGroupLayer) {
         const double effect = layer.fields[kTexture];
+        if (effect == kBlurGroup && layer.fields[kEffectParams] <= 0.0 &&
+            layer.fields[kOpacity] == 1.0 && layer.fields[kShadowSigma] == 0.0 &&
+            layer.fields[kShadowColor + 3] == 0.0 && layer.fields[kRecolor + 10] <= 0.0 &&
+            (!whole_[at] || !target.reads || target.reads == target.view)) {
+          ++at;
+          const bool passClear = current.clear && current.draws.empty();
+          if (passClear) current.clear = false;
+          else flush();
+          build(layers, textures, at, end, target, passClear, scissor);
+          continue;
+        }
         if (effect == kPlainGroup && (!whole_[at] || !target.reads || target.reads == target.view)) {
           Layer plainQuad = layer;
           if (plainQuad.fields[kEffectParams + 2] > 0 && plainQuad.fields[kEffectParams + 3] > 0) {
@@ -1008,7 +1081,8 @@ class FrameProgram {
     for (int k = 0; k < 4; k++) u.color[k] = static_cast<float>(f[kShadowColor + k]);
     if (f[kShadowSigma] > 0 || f[kShadowColor + 3] > 0) {
       u.shadow = 1;
-      op.draws.push_back({stage(&u, sizeof(u)), texture});
+      op.draws.push_back({stage(&u, sizeof(u)), texture, nullptr,
+                          {op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]}, true});
       u.shadow = 0;
     }
     WGPUTextureView ink = nullptr;
@@ -1028,7 +1102,64 @@ class FrameProgram {
         ink = crop.view;
       }
     }
-    op.draws.push_back({stage(&u, sizeof(u)), texture, ink});
+    op.draws.push_back({stage(&u, sizeof(u)), texture, ink,
+                        {op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]}, true});
+    if (!backdropTrackers_.empty()) {
+      auto tracker = backdropTrackers_.find(target.texture);
+      if (tracker != backdropTrackers_.end() && !tracker->second.dirtyAll) {
+        const double margin = (f[kShadowSigma] > 0 || f[kShadowColor + 3] > 0)
+            ? 3.0 * f[kShadowSigma] + std::max(std::fabs(f[kShadowX]), std::fabs(f[kShadowY])) + 2.0
+            : 1.0;
+        double left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;
+        bool valid = true;
+        for (int corner = 0; corner < 4; corner++) {
+          const double x = (corner & 1) * f[kWidth], y = (corner >> 1) * f[kHeight];
+          const double w = clip[3] * x + clip[7] * y + clip[15];
+          if (!(w > 1e-6)) { valid = false; break; }
+          const double px = (clip[0] * x + clip[4] * y + clip[12]) / w;
+          const double py = (clip[1] * x + clip[5] * y + clip[13]) / w;
+          const double sx = (px + 1.0) * 0.5 * target.width;
+          const double sy = (1.0 - py) * 0.5 * target.height;
+          left = std::min(left, sx);
+          right = std::max(right, sx);
+          top = std::min(top, sy);
+          bottom = std::max(bottom, sy);
+        }
+        if (!valid) {
+          tracker->second.dirtyAll = true;
+        } else {
+          const int sl = static_cast<int>(op.scissor[0]), st = static_cast<int>(op.scissor[1]);
+          const int sr = static_cast<int>(op.scissor[0] + op.scissor[2]);
+          const int sb = static_cast<int>(op.scissor[1] + op.scissor[3]);
+          const int rect[4] = {
+              std::max(sl, static_cast<int>(std::floor(left - margin))),
+              std::max(st, static_cast<int>(std::floor(top - margin))),
+              std::min(sr, static_cast<int>(std::ceil(right + margin))),
+              std::min(sb, static_cast<int>(std::ceil(bottom + margin))),
+          };
+          markTargetDirty(target.texture, rect);
+        }
+      }
+    }
+  }
+
+  void markTargetDirty(WGPUTexture texture, const int rect[4]) {
+    if (backdropTrackers_.empty() || rect[2] <= rect[0] || rect[3] <= rect[1]) return;
+    auto it = backdropTrackers_.find(texture);
+    if (it == backdropTrackers_.end() || it->second.dirtyAll) return;
+    if (it->second.dirty.size() >= 32) {
+      int merged[4] = {rect[0], rect[1], rect[2], rect[3]};
+      for (const auto& r : it->second.dirty) grow(merged, r.data());
+      it->second.dirty.assign(1, {merged[0], merged[1], merged[2], merged[3]});
+      return;
+    }
+    it->second.dirty.push_back({rect[0], rect[1], rect[2], rect[3]});
+  }
+
+  void markTargetDirtyAll(WGPUTexture texture) {
+    if (backdropTrackers_.empty()) return;
+    auto it = backdropTrackers_.find(texture);
+    if (it != backdropTrackers_.end()) it->second.dirtyAll = true;
   }
 
   // `rect` (left, top, right, bottom) grows `region` to cover it
@@ -1099,7 +1230,7 @@ class FrameProgram {
       prefixHash_ = (prefixHash_ ^ textureWord) * 1099511628211ull;
     }
     const uint64_t generation = prefixHash_;
-    MaterialOp m{row, materialOps_.size(), generation, found->second.get(), texture,
+    MaterialOp m{row, materialOps_.size(), 0, generation, found->second.get(), texture,
                  into.reads ? into.reads : root_, into.reads ? into.readsTexture : rootTexture_,
                  into.width, into.height, {}, {},
                  layer.fields[kOpacity] < 1, {}};
@@ -1117,7 +1248,41 @@ class FrameProgram {
       return;
     }
     placement(layer, scissor, m.affine, m.clip);
-    if (!glass_.area(*m.material, layer.fields, m.affine, m.clip, m.width, m.height, m.area)) return;
+    int halo = 0, depth = 0;
+    if (!glass_.area(*m.material, layer.fields, m.affine, m.clip, m.width, m.height, m.area, &halo,
+                     &depth))
+      return;
+    // share one full-screen blur pyramid across non-overlapping uikit glasses over the same
+    // underTexture whenever nothing drawn since that pyramid's capture enters this glass's support
+    if (m.material->variable.empty()) {
+      auto& tracker = backdropTrackers_[m.underTexture];
+      bool canReuse = !backdropMaxDepth_.empty() && tracker.slot < backdropMaxDepth_.size() &&
+                      tracker.generation != 0 && !tracker.dirtyAll;
+      if (canReuse) {
+        const int rl = m.area[0] - halo, rt = m.area[1] - halo;
+        const int rr = m.area[2] + halo, rb = m.area[3] + halo;
+        for (const auto& d : tracker.dirty) {
+          if (d[0] < rr && d[2] > rl && d[1] < rb && d[3] > rt) {
+            canReuse = false;
+            break;
+          }
+        }
+      }
+      if (canReuse) {
+        m.backdropSlot = tracker.slot;
+        m.generation = tracker.generation;
+      } else {
+        m.backdropSlot = nextBackdropSlot_++;
+        m.generation = generation;
+        tracker.slot = m.backdropSlot;
+        tracker.generation = m.generation;
+        tracker.dirtyAll = false;
+        tracker.dirty.clear();
+        backdropMaxDepth_.push_back(0);
+      }
+      if (depth > backdropMaxDepth_[m.backdropSlot]) backdropMaxDepth_[m.backdropSlot] = depth;
+    }
+    markTargetDirty(m.target, m.area);
     // what it samples: a variable blur its crop of its own target's reads or of its group's
     // capture, other glass the capture's whole pyramid; and the target where it draws, which its
     // layers and ink copy
@@ -1135,7 +1300,7 @@ class FrameProgram {
       sample(into.readsSeed, {crop[0], crop[1], crop[2], crop[3]});
     }
     const auto ink = inkRows_.find(found->first);
-    if (ink != inkRows_.end() && !m.layered && m.material->values[peach_glass_input::kUIKitHasInk] == 1) {
+    if (ink != inkRows_.end() && m.material->values[peach_glass_input::kUIKitHasInk] == 1) {
       const uint32_t w = m.area[2] - m.area[0], h = m.area[3] - m.area[1];
       m.ink = take(w, h, m.area[0], m.area[1]);
       ink->second = m.ordinal;
@@ -1143,7 +1308,6 @@ class FrameProgram {
     Op glass{target, false, false, {scissor[0], scissor[1], scissor[2], scissor[3]}, {}};
     glass.material = static_cast<int>(m.ordinal);
     const bool layered = m.layered;
-    const size_t ordinal = m.ordinal;
     materialOps_.push_back(m);
     ops_.push_back(std::move(current));
     ops_.push_back(std::move(glass));
@@ -1159,7 +1323,7 @@ class FrameProgram {
     over.fields[kMatrix + 13] = area[1];
     over.fields[kWidth] = area[2] - area[0];
     over.fields[kHeight] = area[3] - area[1];
-    quad(current, over, glass_.layer(ordinal, m.width, m.height), into, true);
+    quad(current, over, glass_.layer(m.width, m.height), into, true);
   }
 
   // a color matrix group: what is drawn so far, the group's coverage through its shape and opacity
@@ -1167,6 +1331,7 @@ class FrameProgram {
   void colorMatrix(Op& current, size_t row, const Target& content, const Target& spare,
                    WGPUTexture texture, WGPUTextureView target, const std::array<uint32_t, 4>& scissor,
                    const std::array<uint32_t, 4>& bounds) {
+    markTargetDirtyAll(texture);
     const Layer& layer = (*layers_)[row];
     ops_.push_back(std::move(current));
     Op mask{spare.view, true, false, {bounds[0], bounds[1], bounds[2], bounds[3]}, {}};
@@ -1203,9 +1368,64 @@ class FrameProgram {
       {WGPUBlendOperation_Add, WGPUBlendFactor_Zero, WGPUBlendFactor_SrcAlpha},
       {WGPUBlendOperation_Add, WGPUBlendFactor_Zero, WGPUBlendFactor_SrcAlpha}};
 
-  WGPURenderPipeline makePipeline(WGPUBindGroupLayout layout, const char* shader,
-                                  WGPUPrimitiveTopology topology = WGPUPrimitiveTopology_TriangleList,
-                                  const WGPUBlendState* blend = nullptr) {
+  struct SharedCache {
+    Procs procs;
+    WGPUDevice device;
+    WGPUTextureFormat format;
+    std::mutex mu;
+    WGPUBindGroupLayout layout = nullptr;
+    WGPUSampler sampler = nullptr;
+    WGPUBindGroupLayout matrixLayout = nullptr;
+    std::array<WGPURenderPipeline, 4> quadPipelines{};
+    std::array<bool, 4> quadRequested{};
+    WGPURenderPipeline colorMatrixPipeline = nullptr;
+    bool colorMatrixRequested = false;
+
+    SharedCache(const Procs& procs, WGPUDevice device, WGPUTextureFormat format)
+        : procs(procs), device(device), format(format) {
+      procs.deviceAddRef(device);
+    }
+    ~SharedCache() {
+      if (colorMatrixPipeline) procs.renderPipelineRelease(colorMatrixPipeline);
+      if (matrixLayout) procs.bindGroupLayoutRelease(matrixLayout);
+      for (auto pipeline : quadPipelines) {
+        if (pipeline) procs.renderPipelineRelease(pipeline);
+      }
+      if (sampler) procs.samplerRelease(sampler);
+      if (layout) procs.bindGroupLayoutRelease(layout);
+      procs.deviceRelease(device);
+    }
+  };
+
+  struct CacheKey {
+    WGPUDevice device;
+    WGPUTextureFormat format;
+    bool operator==(const CacheKey&) const = default;
+  };
+  struct CacheKeyHash {
+    size_t operator()(const CacheKey& k) const noexcept {
+      return std::hash<uintptr_t>{}(reinterpret_cast<uintptr_t>(k.device)) ^
+             (static_cast<size_t>(k.format) * 0x9e3779b97f4a7c15ULL);
+    }
+  };
+
+  static std::shared_ptr<SharedCache> sharedFor(const Procs& procs, WGPUDevice device,
+                                                WGPUTextureFormat format) {
+    static std::mutex mu;
+    static std::unordered_map<CacheKey, std::weak_ptr<SharedCache>, CacheKeyHash> byKey;
+    std::lock_guard<std::mutex> lock(mu);
+    const CacheKey key{device, format};
+    if (auto it = byKey.find(key); it != byKey.end()) {
+      if (auto existing = it->second.lock()) return existing;
+    }
+    auto created = std::make_shared<SharedCache>(procs, device, format);
+    byKey[key] = created;
+    return created;
+  }
+
+  template <class Make>
+  void describePipeline(WGPUBindGroupLayout layout, const char* shader,
+                        WGPUPrimitiveTopology topology, const WGPUBlendState* blend, Make make) {
     WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
     wgsl.code = {shader, WGPU_STRLEN};
     WGPUShaderModuleDescriptor moduleDesc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
@@ -1225,18 +1445,29 @@ class FrameProgram {
     fragment.targetCount = 1;
     fragment.targets = &color;
     WGPURenderPipelineDescriptor desc = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+    desc.label = {"peach-frame", WGPU_STRLEN};
     desc.layout = pipelineLayout;
     desc.vertex.module = module;
     desc.vertex.entryPoint = {"vertexMain", WGPU_STRLEN};
     desc.primitive.topology = topology;
     desc.fragment = &fragment;
-    const auto pipeline = procs_.deviceCreateRenderPipeline(device_, &desc);
+    make(desc);
     procs_.pipelineLayoutRelease(pipelineLayout);
     procs_.shaderModuleRelease(module);
+  }
+
+  WGPURenderPipeline makePipeline(WGPUBindGroupLayout layout, const char* shader,
+                                  WGPUPrimitiveTopology topology = WGPUPrimitiveTopology_TriangleList,
+                                  const WGPUBlendState* blend = nullptr) {
+    WGPURenderPipeline pipeline = nullptr;
+    describePipeline(layout, shader, topology, blend, [&](const WGPURenderPipelineDescriptor& desc) {
+      pipeline = procs_.deviceCreateRenderPipeline(device_, &desc);
+    });
     return pipeline;
   }
 
   void prepareQuadLayout() {
+    if (cache_->layout) return;
     WGPUBindGroupLayoutEntry entries[4] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
                                            WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
                                            WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
@@ -1258,34 +1489,42 @@ class FrameProgram {
     WGPUBindGroupLayoutDescriptor layoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
     layoutDesc.entryCount = 4;
     layoutDesc.entries = entries;
-    layout_ = procs_.deviceCreateBindGroupLayout(device_, &layoutDesc);
+    cache_->layout = procs_.deviceCreateBindGroupLayout(device_, &layoutDesc);
 
     WGPUSamplerDescriptor samplerDesc = WGPU_SAMPLER_DESCRIPTOR_INIT;
     samplerDesc.magFilter = WGPUFilterMode_Linear;
     samplerDesc.minFilter = WGPUFilterMode_Linear;
-    sampler_ = procs_.deviceCreateSampler(device_, &samplerDesc);
+    cache_->sampler = procs_.deviceCreateSampler(device_, &samplerDesc);
   }
 
+  struct QuadProgram {
+    const char* shader;
+    WGPUPrimitiveTopology topology;
+    const WGPUBlendState* blend;
+  };
+  static constexpr std::array<QuadProgram, 4> kQuadPrograms{{
+      {kFrameShader, WGPUPrimitiveTopology_TriangleStrip, &kSourceOver},
+      {kFrameShader, WGPUPrimitiveTopology_TriangleStrip, &kKeepByAlpha},
+      {kBlurShader, WGPUPrimitiveTopology_TriangleList, nullptr},
+      {kMaterialShader, WGPUPrimitiveTopology_TriangleList, nullptr},
+  }};
+
   WGPURenderPipeline quadPipeline(QuadKind kind) {
-    struct Program {
-      const char* shader;
-      WGPUPrimitiveTopology topology;
-      const WGPUBlendState* blend;
-    };
-    static constexpr std::array<Program, 4> programs{{
-        {kFrameShader, WGPUPrimitiveTopology_TriangleStrip, &kSourceOver},
-        {kFrameShader, WGPUPrimitiveTopology_TriangleStrip, &kKeepByAlpha},
-        {kBlurShader, WGPUPrimitiveTopology_TriangleList, nullptr},
-        {kMaterialShader, WGPUPrimitiveTopology_TriangleList, nullptr},
-    }};
     const size_t index = static_cast<size_t>(kind);
-    auto& pipeline = quadPipelines_[index];
-    if (!pipeline) {
-      if (!layout_) prepareQuadLayout();
-      const auto& program = programs[index];
-      pipeline = makePipeline(layout_, program.shader, program.topology, program.blend);
+    {
+      std::lock_guard<std::mutex> lock(cache_->mu);
+      if (cache_->quadPipelines[index]) return cache_->quadPipelines[index];
     }
-    return pipeline;
+    prepareQuadLayout();
+    const auto& program = kQuadPrograms[index];
+    WGPURenderPipeline made = makePipeline(cache_->layout, program.shader, program.topology, program.blend);
+    std::lock_guard<std::mutex> lock(cache_->mu);
+    if (!cache_->quadPipelines[index]) {
+      cache_->quadPipelines[index] = made;
+    } else if (made) {
+      procs_.renderPipelineRelease(made);
+    }
+    return cache_->quadPipelines[index];
   }
 
   WGPURenderPipeline drawPipeline(const Op& op) {
@@ -1295,7 +1534,8 @@ class FrameProgram {
     return quadPipeline(QuadKind::plain);
   }
 
-  void makeColorMatrixPipeline() {
+  void prepareColorMatrixLayout() {
+    if (cache_->matrixLayout) return;
     WGPUBindGroupLayoutEntry matrixEntries[3] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
                                                  WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
                                                  WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT};
@@ -1313,20 +1553,110 @@ class FrameProgram {
     WGPUBindGroupLayoutDescriptor layoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
     layoutDesc.entryCount = 3;
     layoutDesc.entries = matrixEntries;
-    matrixLayout_ = procs_.deviceCreateBindGroupLayout(device_, &layoutDesc);
-    colorMatrixPipeline_ = makePipeline(matrixLayout_, kColorMatrixShader);
+    cache_->matrixLayout = procs_.deviceCreateBindGroupLayout(device_, &layoutDesc);
+  }
+
+  WGPURenderPipeline colorMatrixPipeline() {
+    {
+      std::lock_guard<std::mutex> lock(cache_->mu);
+      if (cache_->colorMatrixPipeline) return cache_->colorMatrixPipeline;
+    }
+    prepareColorMatrixLayout();
+    WGPURenderPipeline made = makePipeline(cache_->matrixLayout, kColorMatrixShader);
+    std::lock_guard<std::mutex> lock(cache_->mu);
+    if (!cache_->colorMatrixPipeline) {
+      cache_->colorMatrixPipeline = made;
+    } else if (made) {
+      procs_.renderPipelineRelease(made);
+    }
+    return cache_->colorMatrixPipeline;
+  }
+
+  struct PendingPipeline {
+    std::weak_ptr<SharedCache> cache;
+    Procs procs;
+    int quadIndex;  // 0..3 for quadPipelines, -1 for colorMatrixPipeline
+  };
+
+  void warmPipelines() {
+    prepareQuadLayout();
+    for (size_t i = 0; i < kQuadPrograms.size(); ++i) {
+      {
+        std::lock_guard<std::mutex> lock(cache_->mu);
+        if (cache_->quadPipelines[i] || cache_->quadRequested[i]) continue;
+        cache_->quadRequested[i] = true;
+      }
+      const auto& program = kQuadPrograms[i];
+      describePipeline(cache_->layout, program.shader, program.topology, program.blend,
+                       [&](const WGPURenderPipelineDescriptor& desc) {
+                         WGPUCreateRenderPipelineAsyncCallbackInfo cb =
+                             WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
+                         cb.mode = WGPUCallbackMode_AllowSpontaneous;
+                         cb.callback = [](WGPUCreatePipelineAsyncStatus status,
+                                          WGPURenderPipeline made, WGPUStringView, void* data,
+                                          void*) {
+                           std::unique_ptr<PendingPipeline> p(static_cast<PendingPipeline*>(data));
+                           if (status != WGPUCreatePipelineAsyncStatus_Success) return;
+                           if (auto c = p->cache.lock()) {
+                             std::lock_guard<std::mutex> lock(c->mu);
+                             auto& slot = c->quadPipelines[static_cast<size_t>(p->quadIndex)];
+                             if (!slot) {
+                               slot = made;
+                               return;
+                             }
+                           }
+                           p->procs.renderPipelineRelease(made);
+                         };
+                         cb.userdata1 = new PendingPipeline{cache_, procs_, static_cast<int>(i)};
+                         procs_.deviceCreateRenderPipelineAsync(device_, &desc, cb);
+                       });
+    }
+    bool needMatrix = false;
+    {
+      std::lock_guard<std::mutex> lock(cache_->mu);
+      if (!cache_->colorMatrixPipeline && !cache_->colorMatrixRequested) {
+        cache_->colorMatrixRequested = true;
+        needMatrix = true;
+      }
+    }
+    if (needMatrix) {
+      prepareColorMatrixLayout();
+      describePipeline(cache_->matrixLayout, kColorMatrixShader, WGPUPrimitiveTopology_TriangleList,
+                       nullptr, [&](const WGPURenderPipelineDescriptor& desc) {
+                         WGPUCreateRenderPipelineAsyncCallbackInfo cb =
+                             WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
+                         cb.mode = WGPUCallbackMode_AllowSpontaneous;
+                         cb.callback = [](WGPUCreatePipelineAsyncStatus status,
+                                          WGPURenderPipeline made, WGPUStringView, void* data,
+                                          void*) {
+                           std::unique_ptr<PendingPipeline> p(static_cast<PendingPipeline*>(data));
+                           if (status != WGPUCreatePipelineAsyncStatus_Success) return;
+                           if (auto c = p->cache.lock()) {
+                             std::lock_guard<std::mutex> lock(c->mu);
+                             if (!c->colorMatrixPipeline) {
+                               c->colorMatrixPipeline = made;
+                               return;
+                             }
+                           }
+                           p->procs.renderPipelineRelease(made);
+                         };
+                         cb.userdata1 = new PendingPipeline{cache_, procs_, -1};
+                         procs_.deviceCreateRenderPipelineAsync(device_, &desc, cb);
+                       });
+    }
   }
 
   // copies what is under a color matrix group out of its target, then recolors it in place
   void recolor(WGPUCommandEncoder encoder, const Op& op, const ColorMatrixOp& c) {
     if (op.scissor[2] == 0 || op.scissor[3] == 0) return;
-    if (!colorMatrixPipeline_) makeColorMatrixPipeline();
+    const auto cmPipeline = colorMatrixPipeline();
     WGPUTextureView underView = c.sourceView;
     if (!underView) {
       // a surface larger than the frame recolors past the frame's edge
       const uint32_t needWidth = std::max(offscreenWidth_, op.scissor[0] + op.scissor[2]);
       const uint32_t needHeight = std::max(offscreenHeight_, op.scissor[1] + op.scissor[3]);
       if (under_.texture && (underWidth_ < needWidth || underHeight_ < needHeight)) {
+        forget(under_.view);
         procs_.textureViewRelease(under_.view);
         procs_.textureRelease(under_.texture);
         under_ = {};
@@ -1351,20 +1681,7 @@ class FrameProgram {
       procs_.commandEncoderCopyTextureToTexture(encoder, &source, &destination, &extent);
       underView = under_.view;
     }
-    WGPUBindGroupEntry entries[3] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
-                                     WGPU_BIND_GROUP_ENTRY_INIT};
-    entries[0].binding = 0;
-    entries[0].buffer = uniforms_;
-    entries[0].size = 80;
-    entries[1].binding = 1;
-    entries[1].textureView = c.coverage;
-    entries[2].binding = 2;
-    entries[2].textureView = underView;
-    WGPUBindGroupDescriptor groupDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-    groupDesc.layout = matrixLayout_;
-    groupDesc.entryCount = 3;
-    groupDesc.entries = entries;
-    WGPUBindGroup group = procs_.deviceCreateBindGroup(device_, &groupDesc);
+    WGPUBindGroup group = matrixBindGroup(c.coverage, underView);
     WGPURenderPassColorAttachment attachment = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
     attachment.view = op.target;
     attachment.loadOp = op.clear ? WGPULoadOp_Clear : WGPULoadOp_Load;
@@ -1375,18 +1692,18 @@ class FrameProgram {
     passDesc.colorAttachments = &attachment;
     WGPURenderPassEncoder pass = procs_.commandEncoderBeginRenderPass(encoder, &passDesc);
     procs_.renderPassEncoderSetScissorRect(pass, op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]);
-    procs_.renderPassEncoderSetPipeline(pass, colorMatrixPipeline_);
+    procs_.renderPassEncoderSetPipeline(pass, cmPipeline);
     procs_.renderPassEncoderSetBindGroup(pass, 0, group, 1, &c.uniforms);
     procs_.renderPassEncoderDraw(pass, 3, 1, 0, 0);
     procs_.renderPassEncoderEnd(pass);
     procs_.renderPassEncoderRelease(pass);
-    procs_.bindGroupRelease(group);
   }
 
   // a displacement group: what is drawn so far, then its content warped through the group's
   // union field
   void displacement(Op& current, size_t row, WGPUTexture content, const Target& target,
                     const std::array<uint32_t, 4>& scissor) {
+    markTargetDirtyAll(target.texture);
     DisplacementOp d{row, content, target.width, target.height, {}, {}};
     placement((*layers_)[row], scissor, d.affine, d.clip);
     Op warp{target.view, false, false, {scissor[0], scissor[1], scissor[2], scissor[3]}, {}};
@@ -1562,11 +1879,23 @@ class FrameProgram {
             static_cast<uint32_t>(b - t)};
   }
 
+  struct BindKey {
+    WGPUTextureView texture;
+    WGPUTextureView ink;
+    bool operator==(const BindKey&) const = default;
+  };
+  struct BindKeyHash {
+    size_t operator()(const BindKey& k) const noexcept {
+      return std::hash<uintptr_t>{}(reinterpret_cast<uintptr_t>(k.texture)) ^
+             (std::hash<uintptr_t>{}(reinterpret_cast<uintptr_t>(k.ink)) * 0x9e3779b97f4a7c15ULL);
+    }
+  };
+
   // a texture's quad bind group, kept while encodes keep drawing it
-  WGPUBindGroup bindGroup(WGPUTextureView texture) {
-    Bound& bound = bound_[texture];
+  WGPUBindGroup bindGroup(WGPUTextureView texture, WGPUTextureView ink) {
+    Bound& bound = bound_[{texture, ink}];
     bound.used = true;
-    if (!bound.group) bound.group = createBindGroup(texture, texture);
+    if (!bound.group) bound.group = createBindGroup(texture, ink);
     return bound.group;
   }
 
@@ -1580,19 +1909,41 @@ class FrameProgram {
     entries[1].binding = 1;
     entries[1].textureView = texture;
     entries[2].binding = 2;
-    entries[2].sampler = sampler_;
+    entries[2].sampler = cache_->sampler;
     entries[3].binding = 3;
     entries[3].textureView = ink;
     WGPUBindGroupDescriptor groupDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-    groupDesc.layout = layout_;
+    groupDesc.layout = cache_->layout;
     groupDesc.entryCount = 4;
     groupDesc.entries = entries;
     return procs_.deviceCreateBindGroup(device_, &groupDesc);
   }
 
+  WGPUBindGroup matrixBindGroup(WGPUTextureView coverage, WGPUTextureView under) {
+    Bound& entry = matrixBound_[{coverage, under}];
+    entry.used = true;
+    if (entry.group) return entry.group;
+    WGPUBindGroupEntry entries[3] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
+                                     WGPU_BIND_GROUP_ENTRY_INIT};
+    entries[0].binding = 0;
+    entries[0].buffer = uniforms_;
+    entries[0].size = 80;
+    entries[1].binding = 1;
+    entries[1].textureView = coverage;
+    entries[2].binding = 2;
+    entries[2].textureView = under;
+    WGPUBindGroupDescriptor groupDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    groupDesc.layout = cache_->matrixLayout;
+    groupDesc.entryCount = 3;
+    groupDesc.entries = entries;
+    return entry.group = procs_.deviceCreateBindGroup(device_, &groupDesc);
+  }
+
   void releaseBound() {
     for (const auto& [_, bound] : bound_) procs_.bindGroupRelease(bound.group);
     bound_.clear();
+    for (const auto& [_, bound] : matrixBound_) procs_.bindGroupRelease(bound.group);
+    matrixBound_.clear();
   }
 
   Offscreen createOffscreen(uint32_t width, uint32_t height) {
@@ -1624,8 +1975,12 @@ class FrameProgram {
   const Procs& procs_;
   WGPUDevice device_;
   GlassRows<Procs> glass_;
+  std::shared_ptr<SharedCache> cache_;
   // this encode's material rows and what they read
   std::vector<MaterialOp> materialOps_;
+  std::unordered_map<WGPUTexture, BackdropTracker> backdropTrackers_;
+  std::vector<int> backdropMaxDepth_;
+  size_t nextBackdropSlot_ = 0;
   std::unordered_map<uint32_t, size_t> inkRows_;
   std::vector<DisplacementOp> displacementOps_;
   const GlassMaterials* materials_ = nullptr;
@@ -1637,20 +1992,16 @@ class FrameProgram {
   WGPUTextureView root_ = nullptr;
   WGPUTexture rootTexture_ = nullptr;
   WGPUQueue queue_ = nullptr;
-  std::array<WGPURenderPipeline, 4> quadPipelines_{};
-  WGPURenderPipeline colorMatrixPipeline_ = nullptr;
-  WGPUBindGroupLayout matrixLayout_ = nullptr;
   // what is under a color matrix group, copied out of its target
   Offscreen under_;
   std::vector<ColorMatrixOp> colorMatrixOps_;
   WGPUTextureFormat format_ = WGPUTextureFormat_Undefined;
-  WGPUBindGroupLayout layout_ = nullptr;
-  WGPUSampler sampler_ = nullptr;
   WGPUBuffer uniforms_ = nullptr;
   uint64_t capacity_ = 0;
   std::vector<uint8_t> staging_;
   std::vector<Op> ops_;
-  std::unordered_map<WGPUTextureView, Bound> bound_;
+  std::unordered_map<BindKey, Bound, BindKeyHash> bound_;
+  std::unordered_map<BindKey, Bound, BindKeyHash> matrixBound_;
   // group offscreens by size, each drawn by one group at a time
   std::vector<Pooled> pool_;
   static constexpr uint32_t kPoolBucket = 64;

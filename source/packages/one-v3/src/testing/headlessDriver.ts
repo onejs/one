@@ -29,7 +29,7 @@ declare global {
 export async function prepareHeadless(
   root: string,
   runtime: string | undefined,
-  buildIOS?: HeadlessIOSBuilder,
+  ios?: { build: HeadlessIOSBuilder; installWorkers(entry: string): () => void },
 ) {
   const renderer = runtime
     ? resolve(runtime, 'headless.cjs')
@@ -43,7 +43,7 @@ export async function prepareHeadless(
   const fontFile = runtime
     ? resolve(runtime, 'font.ttf')
     : frameworkFile('packages/peach-conformance/src/assets/fonts/Figtree-Regular.ttf')
-  if ((!buildIOS && !existsSync(renderer)) || !existsSync(wasmFile))
+  if ((!ios && !existsSync(renderer)) || !existsSync(wasmFile))
     throw new Error('one test requires --runtime <One Stage companion directory>')
   const outdir = await realpath(await mkdtemp(join(tmpdir(), 'one-test-')))
   const wallNow = performance.now.bind(performance)
@@ -53,8 +53,8 @@ export async function prepareHeadless(
         .arrayBuffer()
         .then((bytes) => WebAssembly.compile(bytes)),
       Bun.file(fontFile).bytes(),
-      buildIOS
-        ? buildIOS(outdir)
+      ios
+        ? ios.build(outdir)
         : (async () => {
             const oneOptions = await loadOneOptions(root)
             const projectRoutes = await loadProjectRoutes(root, oneOptions)
@@ -71,9 +71,9 @@ export async function prepareHeadless(
             return build.assets
           })(),
     ])
-    const files = buildIOS
-      ? [build.entry]
-      : [...new Bun.Glob('**/*').scanSync({ cwd: outdir, dot: true })]
+    const files = [
+      ...new Bun.Glob(ios ? '*.js' : '**/*').scanSync({ cwd: outdir, dot: true }),
+    ]
     const kernels = new Map(
       files
         .filter((file) => file.endsWith('.wasm'))
@@ -93,10 +93,12 @@ export async function prepareHeadless(
         if (active) throw new Error('Only one headless app can be open at a time')
         active = true
         const globals = installGlobals()
-        const clock = virtualClock({ waitForDeferredTimers: !buildIOS })
+        const clock = virtualClock({ waitForDeferredTimers: !ios })
         const stubs = headlessStubs(options, kernels)
         let instance: string | undefined
+        let closeWorkers: (() => void) | undefined
         async function restore() {
+          closeWorkers?.()
           globals.restore()
           active = false
           if (instance) await rm(instance, { recursive: true, force: true })
@@ -105,7 +107,7 @@ export async function prepareHeadless(
           globals.set({
             ...clock.globals,
             ...stubs.globals,
-            ...(buildIOS && { BroadcastChannel: undefined }),
+            ...(ios && { BroadcastChannel: undefined }),
           })
           // keep lazy route chunks and their module state local to each open app
           instance = await mkdtemp(join(outdir, 'app-'))
@@ -114,8 +116,9 @@ export async function prepareHeadless(
             await mkdir(dirname(path), { recursive: true })
             await link(join(outdir, file), path)
           }
-          const entry = pathToFileURL(join(instance, build.entry)).href
-          const page: HeadlessPage = await import(entry)
+          const entry = join(instance, build.entry)
+          closeWorkers = ios?.installWorkers(entry)
+          const page: HeadlessPage = await import(pathToFileURL(entry).href)
           const host = {
             wasm,
             font,
@@ -126,7 +129,7 @@ export async function prepareHeadless(
             trace,
           }
           let driver: Driver
-          if (buildIOS) {
+          if (ios) {
             const mount = globalThis.oneHeadlessIOSMount
             if (!mount) throw new Error('The iOS bundle did not register a test app')
             driver = await mount(host)

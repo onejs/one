@@ -37,7 +37,8 @@ double wheel_exp(double x) {
   return poly * std::bit_cast<double>(scale_bits);
 }
 
-double pick(double value, double fallback) { return std::isfinite(value) ? value : fallback; }
+// an unset field is NaN; an infinite one is no limit
+double pick(double value, double fallback) { return std::isnan(value) ? fallback : value; }
 
 bool terminal(int state) { return state == kEnded || state == kFailed || state == kCancelled; }
 
@@ -294,7 +295,7 @@ void Arena::remove(int tag) {
   }
   cleanup(*r);
   if (r->timers) std::erase(armed_timers_, r);
-  order_.erase(std::find(order_.begin(), order_.end(), r));
+  std::erase(order_, r);
   recognizers_->by_tag.erase(tag);
   for (auto& [pointer, tags] : hovers_) std::erase(tags, tag);
 }
@@ -330,7 +331,7 @@ double Arena::transform_velocity(int tag) const {
 
 void Arena::set_pinch_scale(int tag, double scale) {
   Recognizer* r = find(tag);
-  if (!r) return;
+  if (!r || !std::isfinite(scale) || scale <= 0) return;
   if (r->anchored) r->start_distance = r->last_scale * r->start_distance / scale;
   r->initial_scale = r->last_scale = scale;
 }
@@ -342,18 +343,18 @@ double Arena::rotation(int tag) const {
 
 void Arena::set_rotation(int tag, double value) {
   Recognizer* r = find(tag);
-  if (!r) return;
+  if (!r || !std::isfinite(value)) return;
   r->rotation = value;
-  r->initial_angle = value + r->last_angle;
-  r->rotation_count = 0;
-  while (r->initial_angle > std::numbers::pi) {
-    r->initial_angle -= 2 * std::numbers::pi;
-    ++r->rotation_count;
-  }
-  while (r->initial_angle < -std::numbers::pi) {
-    r->initial_angle += 2 * std::numbers::pi;
-    --r->rotation_count;
-  }
+  const double raw = value + r->last_angle;
+  if (!std::isfinite(raw)) return;
+  constexpr double kTwoPi = 2 * std::numbers::pi;
+  const double turns = std::round(raw / kTwoPi);
+  r->initial_angle = raw - turns * kTwoPi;
+  r->rotation_count =
+      turns >= static_cast<double>(std::numeric_limits<int>::min()) &&
+              turns <= static_cast<double>(std::numeric_limits<int>::max())
+          ? static_cast<int>(turns)
+          : 0;
 }
 
 PanValues Arena::pan_values(int tag) const {
@@ -465,7 +466,7 @@ void Arena::emit_state(Event event) {
 }
 
 void Arena::schedule(Recognizer& r, int timer, double at) {
-  if (std::isnan(at)) {
+  if (!std::isfinite(at)) {
     clear_timer(r, timer);
   } else {
     if (!r.timers) armed_timers_.push_back(&r);
@@ -2308,7 +2309,10 @@ void Arena::uikit_two_touch(Recognizer& r, const PointerEvent& event, Phase phas
       }
       r.start_distance += (r.start_distance > distance ? -kIosPinchSpan : kIosPinchSpan) / r.initial_scale;
     } else {
-      const float degrees = 5 + 5 * std::sqrt(std::min(std::fabs(distance - r.anchor_distance) / r.anchor_distance, 1.0));
+      const double ratio = r.anchor_distance > 0
+          ? std::min(std::fabs(distance - r.anchor_distance) / r.anchor_distance, 1.0)
+          : 1.0;
+      const float degrees = 5 + 5 * std::sqrt(ratio);
       const float hysteresis = degrees * static_cast<float>(std::numbers::pi / 180);
       if (std::fabs(r.initial_angle - angle) <= hysteresis) return;
       r.initial_angle += r.initial_angle > angle ? -hysteresis : hysteresis;
@@ -2322,7 +2326,7 @@ void Arena::uikit_two_touch(Recognizer& r, const PointerEvent& event, Phase phas
   r.focal_x = fx;
   r.focal_y = fy;
   if (pinch) {
-    if (dominant == 2) r.last_scale = distance / r.start_distance;
+    if (dominant == 2 && r.start_distance > 0) r.last_scale = distance / r.start_distance;
     else { r.start_distance = distance / r.last_scale; r.two_velocity = 0; }
     if (dt > 0) r.last_dt = dt;
     else if (dt == 0) dt = r.last_dt;

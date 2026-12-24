@@ -200,6 +200,13 @@ struct MotionRecord {
       && record.array(record.read<uint32_t>(8), record.read<uint32_t>(12), 16, pool);
     value = {code.data(), code.size(), pool.data(), pool.size()};
   }
+
+  peach_status bind(peach_core* core, peach_node target, uint32_t output,
+                    peach_node scroll, uint32_t horizontal) const {
+    if (!valid) return PEACH_E_INVALID;
+    return scroll ? peach_closure_scroll_motion(core, target, scroll, horizontal, &value, output)
+                  : peach_closure_motion(core, target, &value, output);
+  }
 };
 
 struct RecognizerRecord {

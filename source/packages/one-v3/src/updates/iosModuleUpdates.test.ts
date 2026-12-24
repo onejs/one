@@ -17,7 +17,7 @@ function module(id: string, dependencies: Record<string, string> = {}): NativeAo
 
 function bind(modules: NativeAotModule[]) {
   const graph: NativeAotGraph = { entry: app, define: {}, modules }
-  return bindIOSModuleUpdates(graph, root, { bindings, app, output }, null)
+  return bindIOSModuleUpdates(graph, root, { bindings, app, output })
 }
 
 test('module keys are `/`-separated and name where each module lives, on every host', () => {

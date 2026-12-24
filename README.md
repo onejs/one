@@ -77,6 +77,8 @@ bun install
    bun scripts/ops/one-v3-release/produce.ts /tmp/one-out --android
    ```
 
+   The Linux runtime builds the same way with `--linux`, on a machine with the packages in `scripts/ops/one-v3-release/linux-host.Dockerfile`.
+
 2. Copy `~/builders/cache/one-v3-release/runtimes` to the same path on the Mac.
 3. On the Mac, build the web framework, the CLI, the iOS and macOS runtimes, the Stage runtime and the native compiler:
 

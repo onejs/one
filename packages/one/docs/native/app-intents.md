@@ -9,7 +9,9 @@ define their handlers in the native setup file, so a Shortcuts run that
 starts the app from cold can reach them.
 
 The iOS build generates a Swift `AppIntent` for each action, with its
-shortcut phrases. Packaged iOS builds require a JavaScript root layout and
+shortcut phrases, and trains those phrases for Siri. Intents that need more
+than a string can be [written in Swift](#swift-intents). Packaged iOS builds
+require a JavaScript root layout and
 a One runtime with headless support. If the build reports that your runtime
 lacks headless support, upgrade One and rebuild the app.
 
@@ -46,10 +48,14 @@ export default {
 
 IDs and titles must be nonempty, and IDs unique. Each phrase must contain
 `{app}`, which becomes the app's name; Apple requires the name in every
-shortcut phrase. Without `textParameterTitle` the action takes no input and
-the handler receives null. Each action also takes an optional `description`,
-extra `shortcutPhrases`, a `systemImageName` for its tile (default
-`bolt.fill`), and `openAppWhenRun` to bring the app forward.
+shortcut phrase. An action without `shortcutPhrase` is still an action in
+the Shortcuts app; it has no spoken phrase and no tile. Without
+`textParameterTitle` the action takes no input and the handler receives
+null. Each action also takes an optional `description`, extra
+`shortcutPhrases`, a `systemImageName` for its tile (default `bolt.fill`),
+and `openAppWhenRun` to bring the app forward. When the action finishes, the
+system shows the handler's result as a dialog; `resultDialog: false`
+finishes quietly, and the result is still the action's output.
 
 ```ts fileName=app-intents-setup.ts
 import { One } from 'one'
@@ -59,9 +65,10 @@ One.AppIntents.defineAction('com.example.myapp.echo', async (text) => {
 })
 ```
 
-The handler returns a string or a promise of one. `defineAction` returns a
-remover that is safe to call twice; normally the registration lives as long
-as the app.
+The handler returns a string or a promise of one. Its second argument
+describes the run: an id, the deadline, and a signal that aborts when the
+run ends early. `defineAction` returns a remover that is safe to call twice;
+normally the registration lives as long as the app.
 
 ## How it works
 
@@ -78,8 +85,166 @@ yet, One holds the request in memory until registration or timeout.
 A missing, throwing, or stalled handler fails the Shortcuts run. Native
 gives each invocation 20 seconds, startup included, and reports a timeout
 past that; a thrown error or a non-string result reports a handler error.
-Siri voice invocation, app entities, and typed parameters are outside this
-API.
+The system shows the message the handler threw, as written. When the system
+cancels a run, the invocation is cancelled and the handler's signal aborts.
+App entities and typed parameters are outside `defineAction`; write those
+intents in Swift.
+
+## Swift intents
+
+An app can define its own `AppIntent`, `AppEntity`, `EntityQuery` and
+`AppShortcutsProvider` types in Swift. Put them in a Swift package of the
+app, which is a directory holding a `Package.swift`, and list that
+directory under `native.app.ios.swiftPackages`:
+
+```ts fileName=one.config.ts
+import type { OneProjectOptions } from 'one'
+
+export default {
+  native: {
+    app: {
+      ios: {
+        bundleId: 'com.example.myapp',
+        swiftPackages: ['./native/MyIntents'],
+      },
+    },
+  },
+} satisfies OneProjectOptions
+```
+
+```swift fileName=native/MyIntents/OpenPlace.swift
+import AppIntents
+
+struct Place: AppEntity {
+  static let typeDisplayRepresentation: TypeDisplayRepresentation = "Place"
+  static let defaultQuery = Places()
+  let id: String
+  let name: String
+  var displayRepresentation: DisplayRepresentation {
+    DisplayRepresentation(title: "\(name)")
+  }
+}
+
+struct Places: EnumerableEntityQuery {
+  func entities(for identifiers: [String]) async throws -> [Place] {
+    try await allEntities().filter { identifiers.contains($0.id) }
+  }
+  func allEntities() async throws -> [Place] {
+    [Place(id: "harbor", name: "Harbor")]
+  }
+}
+
+struct OpenPlace: AppIntent {
+  static let title: LocalizedStringResource = "Open Place"
+  @Parameter(title: "Place") var place: Place
+  func perform() async throws -> some IntentResult & ReturnsValue<String> {
+    .result(value: place.name)
+  }
+}
+```
+
+The package compiles as its own module, the same one a JavaScript import of
+its Swift files uses, and links into the app executable. List it even when
+TypeScript imports from it: the build reads App Intents only from listed
+packages. The build reads
+the module's intents, entities and queries into the app's
+`Metadata.appintents` beside the generated actions, then trains every
+shortcut phrase. One reads nothing else from the package: what an entity
+stores and how a query finds it stay in your Swift.
+
+iOS reads one `AppShortcutsProvider` per app. One generates a provider for
+the phrases in `actions`, so with your own provider, leave the phrases off
+`actions`. Yours is then the only one, and it owns every App Shortcut:
+
+```swift fileName=native/MyIntents/Shortcuts.swift
+import AppIntents
+
+struct MyShortcuts: AppShortcutsProvider {
+  static var appShortcuts: [AppShortcut] {
+    AppShortcut(
+      intent: OpenPlace(),
+      phrases: ["Open \(\.$place) in \(.applicationName)"],
+      shortTitle: "Open Place",
+      systemImageName: "mappin"
+    )
+  }
+}
+```
+
+The generated intents live in the app's main module, where your provider
+cannot name them. So with your own provider, an action in `actions` that
+still declares `shortcutPhrase` or `shortcutPhrases` stops the build
+instead of losing the phrase; without phrases it stays available in the
+Shortcuts app. A second provider in the listed packages also stops the
+build.
+
+### Send a Swift intent to JavaScript
+
+A Swift intent can hand its work to a JavaScript handler. Declare an
+action with only an `id`. An action without a title generates no intent and
+no shortcut; your Swift runs its handler:
+
+```ts fileName=one.config.ts
+import type { OneProjectOptions } from 'one'
+
+export default {
+  native: {
+    app: {
+      ios: {
+        bundleId: 'com.example.myapp',
+        swiftPackages: ['./native/MyIntents'],
+        appIntents: {
+          actions: [{ id: 'com.example.myapp.open-place' }],
+        },
+      },
+    },
+  },
+} satisfies OneProjectOptions
+```
+
+In Swift, `OneAppIntents.dispatch` sends a string and waits for the
+handler's result. It reaches a running handler directly, or starts
+JavaScript without a window and holds the request, the same as a generated
+action:
+
+```swift fileName=native/MyIntents/OpenPlace.swift
+func perform() async throws -> some IntentResult & ProvidesDialog {
+  let reply = try await OneAppIntents.dispatch(
+    "com.example.myapp.open-place", payload: place.id)
+  return .result(dialog: "\(reply)")
+}
+```
+
+Every handler takes `{ signal, deadline }` as a second argument. Like a
+BackgroundTasks handler, it finishes by returning, fails by throwing, and
+watches `signal` to stop early:
+
+```ts fileName=setup.ts
+One.AppIntents.defineAction(
+  'com.example.myapp.open-place',
+  async (placeId, { signal }) => {
+    const place = await loadPlace(placeId, { signal })
+    return place.name
+  },
+)
+```
+
+`signal` aborts when the invocation is cancelled or its deadline passes;
+`signal.reason` is `'cancelled'` or `'expired'`. The handler returns a string;
+return `''` for an empty result.
+
+`dispatch` throws `OneAppIntentError`. `.failed` carries the message the
+handler threw, `.expired` means no handler finished in time, `.cancelled`
+means the invocation was cancelled, and `.notConfigured` means the
+identifier isn't one of the app's actions. Each describes itself as a plain sentence, so the
+system shows a rethrown one as written. An error your intent throws itself
+never passes through One.
+
+Cancelling the task that called `dispatch` cancels the invocation, which
+is what the system does when it cancels the intent.
+`OneAppIntents.cancel(identifier)` cancels every unfinished invocation of
+an identifier from anywhere in your Swift. `timeout:` shortens the 20
+second limit and cannot extend it.
 
 ## API reference
 
@@ -94,7 +259,24 @@ API.
   ]}
 />
 
-The handler is `(text: string | null) => string | Promise<string>`.
+The handler is `(text: string | null, context: AppIntentContext) =>
+string | Promise<string>`.
+
+<PropsTable
+  title="AppIntentContext"
+  data={[
+    {
+      "name": "deadline",
+      "type": "number",
+      "description": "Epoch milliseconds after which the system is told the run timed out."
+    },
+    {
+      "name": "signal",
+      "type": "AbortSignal",
+      "description": "Aborts when the run is cancelled or its deadline passes. Its reason is 'cancelled' or 'expired'."
+    }
+  ]}
+/>
 
 ## Platform differences
 
@@ -102,6 +284,8 @@ The handler is `(text: string | null) => string | Promise<string>`.
 | --- | --- | --- | --- |
 | Actions | Shortcuts app | None | None |
 | Declare | At build | Ignored | Ignored |
+| Swift intents | Listed packages | Ignored | Ignored |
+| Swift dispatch | Untitled actions | Ignored | Ignored |
 | Handler | Setup file | Never called | Never called |
 | Timeout | 20 seconds | Never runs | Never runs |
 
@@ -113,12 +297,22 @@ The handler is `(text: string | null) => string | Promise<string>`.
   result. Anything richer must be serialized into those.
 - **Twenty seconds in total.** Startup counts against the limit. A timeout
   ends the Shortcuts request. JavaScript already running can still produce
-  side effects, and One ignores its late result.
+  side effects, and One ignores its late result. Watch `signal` to stop
+  early.
+- **Cancellation is a request to stop.** The system gets its answer when an
+  invocation is cancelled. The handler keeps running until it reads the
+  signal.
 - **Duplicates throw.** Defining the same identifier twice throws. Remove
   the first definition before defining it again.
 - **Discovery needs a rebuild.** Rebuild and reinstall the app after
-  changing action definitions. An over-the-air update can change handlers
-  for existing actions but cannot add new actions to Shortcuts.
+  changing action definitions or Swift intents. An over-the-air update can
+  change handlers for existing actions but cannot add new actions to
+  Shortcuts.
+- **One shortcuts provider.** Your own `AppShortcutsProvider` replaces the
+  generated one. Generated actions cannot have phrases beside it.
+- **Swift intent packages link into the app.** A listed package that
+  declares App Intents types cannot be one that loads later as a deferred
+  framework; the system looks up an intent's type in the app executable.
 - **Headless launches defer update trials.** A headless launch uses a
   previously confirmed update or the embedded app. A staged update can
   start on a foreground cold launch or a foreground `One.Updates.reload()`.

@@ -154,7 +154,7 @@ if (import.meta.main) {
     if (sharedMemory) writeFileSync(glue, bindWasmExportsAtRun(source))
     execFileSync(
       process.execPath,
-      [join(dirname(fileURLToPath(import.meta.url)), './minify-js.mjs'), directory],
+      [join(dirname(fileURLToPath(import.meta.url)), './minify-js.mjs'), glue],
       { stdio: 'inherit', windowsHide: true },
     )
     writeFileSync(

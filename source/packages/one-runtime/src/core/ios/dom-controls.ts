@@ -124,6 +124,7 @@ export function configureSelect(
 
 const inputControls = {
   checkbox: { control: 'OneNativeSystemSwitch', event: 'toggleChanged' },
+  radio: { control: 'OneNativeSystemRadio', event: undefined },
   color: { control: 'OneNativeSystemColorPicker', event: 'onSystemColorChange' },
   date: { control: 'OneNativeSystemDatePicker', event: 'onSystemDateChange' },
   range: { control: 'OneNativeSystemSlider', event: 'onSystemSliderChange' },
@@ -190,10 +191,19 @@ export function configureInput(
   let fields: Record<string, unknown>
   switch (spec.kind) {
     case 'checkbox':
-      fields = { acknowledged: spec.acknowledged, hidesLabel: true }
+      fields = { acknowledged: spec.acknowledged, hidesLabel: true, tint: spec.tint }
+      break
+    case 'radio':
+      fields = { tint: spec.tint }
       break
     case 'range':
-      fields = { minimum: spec.min, maximum: spec.max, step: spec.step }
+      fields = {
+        minimum: spec.min,
+        maximum: spec.max,
+        step: spec.step,
+        ticks: false,
+        tint: spec.tint,
+      }
       break
     case 'date':
       fields = {

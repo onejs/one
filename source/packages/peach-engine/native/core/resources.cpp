@@ -4,6 +4,7 @@
 #include "../layout/block_layout.h"
 #include "../layout/layout.h"
 #include "../scene_table.h"
+#include "style/slot_records.h"
 #include "style/style_entries.h"
 #include "style/visual_style.h"
 #include "utf.h"
@@ -77,7 +78,7 @@ struct Store {
   // the id map owns the resources and the strings indexed here.
   std::unordered_map<std::string_view, Resource*> byUrl;
   peach_resource next = 1;
-  std::vector<ImageNode> nodes;
+  peach_style_store::SlotRecords<ImageNode> nodes;
   std::set<int> fading;
   struct AppearanceWatch {
     peach_resource resource;
@@ -93,8 +94,8 @@ struct Store {
 namespace {
 
 ImageNode& nodeOf(Store& store, int slot) {
-  if (slot >= static_cast<int>(store.nodes.size())) store.nodes.resize(size_t(slot) + 1);
-  return store.nodes[slot];
+  if (static_cast<size_t>(slot) >= store.nodes.size()) store.nodes.resize(static_cast<size_t>(slot) + 1);
+  return store.nodes.write(static_cast<size_t>(slot));
 }
 
 void dropUnused(Store& store, Host& host, Resource* resource) {
@@ -133,9 +134,11 @@ void settle(Store& store, Host& host, Resource& resource, uint32_t width, uint32
   resource.height = height;
   if (first) host.onSettled(resource.id);
   std::set<peach_surface> changedLayouts;
-  const int cap = static_cast<int>(store.nodes.size());
-  for (int slot = 0; slot < cap; ++slot) {
-    if (!host.slotLive(slot) || store.nodes[slot].image != resource.id) continue;
+  std::vector<int> matching;
+  store.nodes.forEach([&](int slot, const ImageNode& node) {
+    if (node.image == resource.id && host.slotLive(slot)) matching.push_back(slot);
+  });
+  for (const int slot : matching) {
     const auto surface = host.slotSurface(slot);
     const bool layoutChanged = peach_layout::setReplacedSize(
         slot, resource.state == Resource::loaded ? width : 0,
@@ -256,6 +259,7 @@ peach_status sized(Store& store, Host& host, peach_resource id, uint32_t width, 
 }
 
 void show(Store& store, Host& host, int slot, peach_resource image, bool startNow) {
+  if (slot < 0) return;
   auto& shownNode = nodeOf(store, slot);
   if (shownNode.image == image) return;
   store.appearances.erase(slot);
@@ -289,13 +293,13 @@ bool ensureLoaded(Store& store, Host& host, int slot) {
 }
 
 void retireNode(Store& store, Host& host, int slot) {
-  if (slot < 0 || static_cast<size_t>(slot) >= store.nodes.size()) return;
+  if (slot < 0 || !store.nodes.find(static_cast<size_t>(slot))) return;
   show(store, host, slot, 0);
-  store.nodes[slot] = ImageNode{};
+  store.nodes.reset(static_cast<size_t>(slot));
 }
 
 peach_resource shown(const Store& store, int slot) {
-  return slot >= 0 && static_cast<size_t>(slot) < store.nodes.size() ? store.nodes[slot].image : 0;
+  return slot >= 0 ? store.nodes.read(static_cast<size_t>(slot)).image : 0;
 }
 
 void watchAppearance(Store& store, Host& host, int slot, bool resize, ImageAppearance appearance) {
@@ -315,15 +319,22 @@ void watchAppearance(Store& store, Host& host, int slot, bool resize, ImageAppea
 
 void applyAppearance(Store& store, Host& host, peach_core* core, peach_surface surface) {
   if (store.readyAppearances.empty()) return;
+  std::vector<int> ready(store.readyAppearances.begin(), store.readyAppearances.end());
   std::vector<int> applied;
   peach_txn* txn = nullptr;
-  for (const int slot : store.readyAppearances) {
+  for (const int slot : ready) {
     if (host.slotSurface(slot) != surface) continue;
-    auto& watch = store.appearances.at(slot);
-    const auto* resource = find(store, watch.resource);
+    const auto found = store.appearances.find(slot);
+    if (found == store.appearances.end()) {
+      applied.push_back(slot);
+      continue;
+    }
+    const auto watchResource = found->second.resource;
+    const auto stage = found->second.stage;
+    const auto* resource = find(store, watchResource);
     if (resource) {
       if (!txn && peach_txn_begin(core, surface, &txn) != PEACH_OK) return;
-      const auto status = watch.stage(txn, *resource);
+      const auto status = stage(txn, *resource);
       if (status != PEACH_OK) {
         peach_txn_abandon(txn);
         return;
@@ -350,12 +361,18 @@ bool styleValid(const peach_closure_style_entry& entry) {
             entry.value[0] == static_cast<uint32_t>(entry.value[0]));
   if (entry.field == field("tintColor"))
     return entry.unit == PEACH_STYLE_UNSET || validColorEntry(entry);
-  if (entry.field == field("objectPosition"))
-    return entry.unit == PEACH_STYLE_UNSET || entry.unit == PEACH_STYLE_NUMBER;
+  if (entry.field == field("objectPosition")) {
+    if (entry.unit == PEACH_STYLE_UNSET) return true;
+    if (entry.unit != PEACH_STYLE_NUMBER) return false;
+    for (double component : entry.value)
+      if (!std::isfinite(component)) return false;
+    return true;
+  }
   return false;
 }
 
 bool applyStyle(Store& store, int slot, const peach_closure_style_entry& entry) {
+  if (slot < 0) return false;
   using peach_style_store::field;
   auto& image = nodeOf(store, slot);
   if (entry.field == field("resizeMode")) {
@@ -376,8 +393,9 @@ bool applyStyle(Store& store, int slot, const peach_closure_style_entry& entry) 
 }
 
 bool draw(Store& store, Host& host, int slot, ImageDraw& out) {
-  if (slot < 0 || static_cast<size_t>(slot) >= store.nodes.size()) return false;
-  auto& image = store.nodes[slot];
+  auto* imagePtr = slot >= 0 ? store.nodes.find(static_cast<size_t>(slot)) : nullptr;
+  if (!imagePtr) return false;
+  auto& image = *imagePtr;
   const auto* resource = find(store, image.image);
   const auto* d = host.table().doubles(slot);
   if (!resource || resource->state != Resource::loaded || resource->width <= 0 ||
@@ -436,9 +454,10 @@ bool draw(Store& store, Host& host, int slot, ImageDraw& out) {
       image.fade = ImageNode::drawn;
       store.fading.insert(slot);
     }
+    const double elapsed = (host.timeFor(surface) - image.fadeStart) / kFadeMs;
     out.alpha = image.fade == ImageNode::drawn
                     ? 0
-                    : std::min(1.0, (host.timeFor(surface) - image.fadeStart) / kFadeMs);
+                    : std::isfinite(elapsed) ? std::clamp(elapsed, 0.0, 1.0) : 1.0;
   }
   return true;
 }
@@ -452,20 +471,27 @@ bool pixelated(const Store& store, int slot) {
 void frame(Store& store, Host& host) {
   const auto surface = host.activeSurface();
   const double time = host.timeFor(surface);
+  std::vector<int> changed;
   for (auto it = store.fading.begin(); it != store.fading.end();) {
     const int slot = *it;
+    auto* imagePtr = slot >= 0 ? store.nodes.find(static_cast<size_t>(slot)) : nullptr;
+    if (!imagePtr) {
+      it = store.fading.erase(it);
+      continue;
+    }
     if (!host.slotOnActiveSurface(slot)) { ++it; continue; }
-    auto& image = store.nodes[slot];
+    auto& image = *imagePtr;
     if (image.fade == ImageNode::drawn) {
       image.fade = ImageNode::fading;
       image.fadeStart = time;
     }
-    if (time - image.fadeStart >= kFadeMs) {
+    if (!std::isfinite(time) || time - image.fadeStart >= kFadeMs) {
       image.fade = ImageNode::shown;
       it = store.fading.erase(it);
     } else ++it;
-    host.onNodeFadeChanged(slot);
+    changed.push_back(slot);
   }
+  for (const int slot : changed) host.onNodeFadeChanged(slot);
 }
 
 bool animating(const Store& store, Host& host) {

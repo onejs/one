@@ -129,7 +129,7 @@ class ValuesHost : public DomTree {
     return status;
   }
   virtual int capacity() const = 0;
-  virtual std::vector<Motion>* motions(int slot) = 0;
+  virtual std::vector<Motion>* motions(int slot, bool create = false) = 0;
   virtual bool presents(bool legacy) const = 0;
   // the presenter can run the motion on the node's own layer
   virtual bool presentable(peach_node, const Motion&) const = 0;

@@ -157,14 +157,7 @@ async function prepareCoreDev(options: CoreDevOptions & { daemonPort?: boolean }
       dependencyRoot: options.dependencyRoot,
     })
     const dom =
-      app &&
-      createDOMBundle(
-        root,
-        app.options,
-        'development',
-        options.dependencyRoot ?? root,
-        app.projectRoutes,
-      )
+      app && createDOMBundle(root, app.options, 'development', app.projectRoutes)
     // react devtools loads only when the project installs it; `devtools: true` requires it
     const reactDevtools =
       options.platform === 'ios' && app?.options.devtools !== false

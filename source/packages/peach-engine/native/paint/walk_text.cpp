@@ -14,7 +14,7 @@ void paintParagraph(SkCanvas* canvas, const TextRecord& record, float x, float y
                 style.localBaselineScale(), style.coreTextHorizontalPhases());
         const auto lines = paragraph.lines();
         for (size_t index = 0; index < lines.size(); ++index)
-            lines[index].paint(&painter, x + shifts[index], y);
+            lines[index].paint(&painter, x + (index < shifts.size() ? shifts[index] : 0.0f), y);
         return;
     }
     record.paragraph->paint(canvas, x, y, scale);
@@ -45,7 +45,9 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
     if (!rich) selection(PaintStage::highlight);
     x += record.padLeft;
     y += record.padTop;
-    const bool clips = record.clip || inputPadding;
+    const auto button = inlineField && peach_text_input::clearButton
+        ? peach_text_input::clearButton(slot) : peach_text_input::ClearButton{};
+    const bool clips = record.clip || inputPadding || button.paint;
     if (clips) {
         double left = x, top = y, width = record.maxWidth, height = record.contentHeight;
         if (input) {
@@ -65,6 +67,7 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
             }
         }
         canvas->save();
+        if (button.paint) width = std::min(width, boxX + button.left - left);
         canvas->clipRect(SkRect::MakeLTRB(left, top, left + width, top + height), SkClipOp::kIntersect, false);
     }
     const double originX = x + record.clipOffset + record.offsetX;
@@ -111,7 +114,8 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
         if (record.backing) {
             // sample in backing coordinates so a fractional translation keeps the same phase across the line.
             const auto& image = record.backing->image;
-            const auto rect = SkRect::MakeXYWH(x, y, image->width() / record.dpr, image->height() / record.dpr);
+            const double dpr = std::isfinite(record.dpr) && record.dpr > 0 ? record.dpr : 1.0;
+            const auto rect = SkRect::MakeXYWH(x, y, image->width() / dpr, image->height() / dpr);
             const auto local = SkMatrix::RectToRectOrIdentity(SkRect::Make(image->dimensions()), rect);
             SkPaint paint;
             paint.setShader(image->makeShader(SkTileMode::kDecal, SkTileMode::kDecal,
@@ -138,6 +142,7 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
     }
     selection(PaintStage::readonlyHighlight);
     if (clips) canvas->restore();
+    if (button.paint) button.paint(canvas, boxX + button.centerX, boxY + button.centerY, button.font);
     selection(PaintStage::handles,
               inlineField && paintFieldSelection(slot) != slot ? 0 : peach_text_input::textHandlesOnly);
     if (!(flags & 7)) selection(PaintStage::caret);
@@ -158,12 +163,12 @@ void drawFieldHandles(SkCanvas* canvas, int slot, double x, double y, double dpr
 
 // the node's own matrix under the canvas's, at its painted origin
 
-SkRect measureTextInk(const TextRecord& record) {
+SkRect measureTextInk(const TextRecord& record, bool drawn) {
     if (!record.paragraph && !record.attributed) return SkRect::MakeEmpty();
     SkRect ink = record.attributed ? record.attributed->inkBounds() : SkRect::MakeEmpty();
     if (record.paragraph) {
     std::vector<skia::textlayout::LineMetrics> lines;
-    record.paragraph->getLineMetrics(lines);
+    if (!drawn) record.paragraph->getLineMetrics(lines);
     for (const skia::textlayout::LineMetrics& line : lines) {
         const float left = static_cast<float>(line.fLeft);
         const float right = static_cast<float>(line.fLeft + line.fWidth);
@@ -218,18 +223,24 @@ const SkRect& textInk(TextRecord& record) {
 }
 
 
+bool translatedPresentationLayer(int flags, const double* values) {
+    return (flags & kPresentationLayerTransform) && (flags & kTransform) &&
+            values[kMatrix + 2] != 0;
+}
+
 int textLayoutOrigin(int slot, double& x, double& y, bool& transformed) {
     x = y = 0;
     transformed = false;
     bool backingPath = true;
     int root = slot;
-    for (int at = slot; at >= 0; at = ints(at)[kParent]) {
+    int steps = 0;
+    for (int at = slot; at >= 0 && steps < 512; at = ints(at)[kParent], ++steps) {
         const double* d = doubles(at);
         x += d[kX];
         y += d[kY];
         if (backingPath) {
             const double* m = d + kMatrix;
-            transformed |= d[kZoomScale] != 0 ||
+            transformed |= d[kZoomScale] != 0 || translatedPresentationLayer(ints(at)[kFlags], d) ||
                     ((ints(at)[kFlags] & kTransform) &&
                      (m[0] != 1 || m[1] != 0 || m[3] != 0 || m[4] != 1));
             if (ints(at)[kFlags] & kPortalView) backingPath = false;
@@ -310,7 +321,8 @@ void textBranchEmbeds(int slot, std::vector<int>& embeds) {
     peach_core_scene::sceneInlineEmbeds(slot, embeds);
     std::erase_if(embeds, [slot](int embed) {
         int branch = embed;
-        while (ints(branch)[kParent] >= 0 && ints(branch)[kParent] != slot)
+        for (int steps = 0; steps < 512 && ints(branch)[kParent] >= 0 && ints(branch)[kParent] != slot;
+             ++steps)
             branch = ints(branch)[kParent];
         return ints(branch)[kParent] != slot || !(ints(branch)[kFlags] & kTextNode);
     });
@@ -437,10 +449,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE double* peach_paragraph_ink(double handle) {
 
 bool textLeafTransformedBacking(int slot, bool swift) {
     if (paintPersonality != 1) return false;
-    for (int at = slot; at >= 0; at = ints(at)[kParent]) {
+    int steps = 0;
+    for (int at = slot; at >= 0 && steps < 512; at = ints(at)[kParent], ++steps) {
         const double* values = peach_core_scene::sceneRecordValues(at);
-        if (swift && values[peach_core_scene::kZoomScaleSet] &&
-                values[peach_core_scene::kZoomScale] != 1) return true;
+        if (swift && (translatedPresentationLayer(ints(at)[kFlags], doubles(at)) ||
+                     (values[peach_core_scene::kZoomScaleSet] &&
+                      values[peach_core_scene::kZoomScale] != 1))) return true;
         if (peach_style_store::transformSamplesTextBacking(at, swift)) return true;
         if (ints(at)[kFlags] & kPortalView) break;
     }
@@ -512,28 +526,33 @@ extern "C" void peach_paint_text_record(
     record.contentHeight = contentHeight;
     record.overlay = sk_ref_sp(peach::lanePointer<SkPicture>(overlay));
     if (!retainBacking) record.backing.reset();
-    if ((clip & 2) && (record.paragraph || record.attributed) && !retainBacking) {
-        const int width = static_cast<int>(std::ceil(maxWidth * dpr - 1.0 / 1024));
-        const int height = static_cast<int>(std::ceil(contentHeight * dpr - 1.0 / 1024));
-        if (width > 0 && height > 0) {
+    if ((clip & 2) && (record.paragraph || record.attributed) && !retainBacking &&
+        std::isfinite(dpr) && dpr > 0 && std::isfinite(maxWidth) && std::isfinite(contentHeight)) {
+        const double rawW = std::ceil(maxWidth * dpr - 1.0 / 1024);
+        const double rawH = std::ceil(contentHeight * dpr - 1.0 / 1024);
+        if (rawW > 0 && rawH > 0 && rawW <= 16384 && rawH <= 16384) {
+            const int width = static_cast<int>(rawW);
+            const int height = static_cast<int>(rawH);
             const SkSurfaceProps iosProps(SkSurfaceProps::kIosTextMask_Flag, kUnknown_SkPixelGeometry, 0, 1);
             auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height),
                     paintPersonality == 1 ? &iosProps : nullptr);
-            if (!surface) abort();
-            SkCanvas* local = surface->getCanvas();
-            local->clear(SK_ColorTRANSPARENT);
-            local->scale(static_cast<float>(dpr), static_cast<float>(dpr));
-            const double localX = clipOffset + offsetX;
-            const double localY = offsetY;
-            if (record.attributed) {
-                record.attributed->draw(local, localX, localY, 1);
-            } else paintParagraph(local, record, localX, localY, 1);
-            if (record.overlay) {
-                local->translate(localX, localY);
-                local->drawPicture(record.overlay);
+            if (surface) {
+                SkCanvas* local = surface->getCanvas();
+                local->clear(SK_ColorTRANSPARENT);
+                local->scale(static_cast<float>(dpr), static_cast<float>(dpr));
+                const double localX = clipOffset + offsetX;
+                const double localY = offsetY;
+                if (record.attributed) {
+                    record.attributed->draw(local, localX, localY, 1);
+                } else paintParagraph(local, record, localX, localY, 1);
+                if (record.overlay) {
+                    local->translate(localX, localY);
+                    local->drawPicture(record.overlay);
+                }
+                if (auto snapshot = surface->makeImageSnapshot())
+                    record.backing = std::make_unique<TextBackingRaster>(
+                            std::move(snapshot), width, height);
             }
-            record.backing = std::make_unique<TextBackingRaster>(
-                    surface->makeImageSnapshot(), width, height);
         }
     }
     record.inked = false;
@@ -601,12 +620,19 @@ void placeText(int slot, TextRecord& record, double* data) {
         if (std::abs(px - std::round(px)) > 1e-3 || std::abs(py - std::round(py)) > 1e-3)
             transformedBacking = true;
     }
+    const double baseline = [&]() -> double {
+        if (!uikit) return 0;
+        if (record.geometryAttributed) {
+            auto* ap = peach::lanePointer<peach_text::AttributedParagraph>(data[0]);
+            return ap ? ap->alphabeticBaseline() : 0;
+        }
+        auto* p = peach::lanePointer<skia::textlayout::Paragraph>(data[0]);
+        return p ? p->getAlphabeticBaseline() : 0;
+    }();
     const peach_text_paint::LeafMetrics metrics{
         g[peach_text_paint::kWidth], g[peach_text_paint::kHeight], data[1], g[peach_text_paint::kPadLeft], g[peach_text_paint::kPadTop], data[4], data[5],
         data[3], g[peach_text_paint::kOffsetY], g[peach_text_paint::kShiftX], g[peach_text_paint::kShiftY], g[peach_text_paint::kClipOffset], g[peach_text_paint::kFittedHeight],
-        uikit ? record.geometryAttributed
-            ? peach::lanePointer<peach_text::AttributedParagraph>(data[0])->alphabeticBaseline()
-            : peach::lanePointer<skia::textlayout::Paragraph>(data[0])->getAlphabeticBaseline() : 0,
+        baseline,
         g[peach_text_paint::kClips] != 0, bool(flags & peach_text_paint::kHostClip),
         uikit,
         bool(flags & peach_text_paint::kBacking), swift, bool(flags & peach_text_paint::kCoreText), input,
@@ -845,8 +871,9 @@ bool textShaderBounds(int slot, double dpr, double* out) {
     double offsetX = plan.inputs.offsetX;
     if (policyLayoutFlag(slot, "_swiftUIText") || policyLayoutFlag(slot, "_uikitLabel"))
         offsetX -= plan.built.tighteningDelta / 2;
+    const double safeDpr = std::isfinite(dpr) && dpr > 0 ? dpr : 1.0;
     // glyph floor bias affects paint only; the shader uses the shaped origin
-    const double x = plan.inputs.pad.left + geometry[peach_text_paint::kClipOffset] + offsetX + 0.5 / dpr;
+    const double x = plan.inputs.pad.left + geometry[peach_text_paint::kClipOffset] + offsetX + 0.5 / safeDpr;
     const double y = plan.inputs.pad.top + plan.inputs.offsetY;
     const double left = std::floor(x + inkX - 1), top = std::floor(y + inkY - 1);
     out[0] = left;
@@ -883,8 +910,9 @@ bool metalFilterOnly(int slot) {
 }
 
 // kDrawnUnplaced when the subtree draws somewhere a rect walk cannot place
-int growDrawnBounds(DrawnBounds& bounds, int slot, double x, double y, double dpr, bool root) {
+int growDrawnBounds(DrawnBounds& bounds, int slot, double x, double y, double dpr, bool root, int depth = 0) {
     using namespace peach_paint;
+    if (depth >= 256) return kDrawnUnplaced;
     if ((nodeFacts(slot).flags & kNodeHidden) || peach_style_store::visualDisplay(slot) == 1)
         return kDrawnPlaced;
     if (!root) {
@@ -938,7 +966,7 @@ int growDrawnBounds(DrawnBounds& bounds, int slot, double x, double y, double dp
     DrawnBounds& into = clips ? inner : bounds;
     for (int child = ints(slot)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling]) {
         if (policyRawText(child)) continue;
-        const int status = growDrawnBounds(into, child, x + doubles(child)[kX], y + doubles(child)[kY], dpr, false);
+        const int status = growDrawnBounds(into, child, x + doubles(child)[kX], y + doubles(child)[kY], dpr, false, depth + 1);
         if (status != kDrawnPlaced) return status;
     }
     if (clips && inner.minX < inner.maxX && inner.minY < inner.maxY)
@@ -963,6 +991,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE double* peach_color_effect_bounds_lanes() {
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE int peach_color_effect_bounds(int slot, double dpr) {
+    if (slot < 0) return kDrawnUnplaced;
     double* out = peach_color_effect_bounds_lanes();
     DrawnBounds bounds;
     const int status = growDrawnBounds(bounds, slot, 0, 0, dpr, true);
@@ -981,6 +1010,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_color_effect_bounds(int slot, double d
 
 extern "C" EMSCRIPTEN_KEEPALIVE double peach_scene_text(
         uint64_t node, int operation, double* data) {
+    if (!data) return 0;
     if (operation == 19) {
         if (data[0] == 2 && !peach_scene_node_valid(node)) return 0;
         return peach_text_receipt::operation(node, data[0], data + 1);
@@ -993,7 +1023,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE double peach_scene_text(
     }
     if (operation == 18 && data[0] == 2) {
         auto picture = peach_text_overlay::record(data + 2);
-        if (picture) peach::lanePointer<SkCanvas>(data[1])->drawPicture(picture);
+        if (picture) {
+            if (auto* target = peach::lanePointer<SkCanvas>(data[1])) target->drawPicture(picture);
+        }
         return 1;
     }
     if (operation == 43)
@@ -1072,9 +1104,10 @@ bool current_text(uint64_t node, double dpr, double fontGeneration, double paint
 }
 
 int paint(uint64_t node, SkSurface* surface, bool glyph, double dpr, double scale, int flags) {
-    if (!peach_scene_node_valid(node)) return 0;
+    if (!surface || !peach_scene_node_valid(node)) return 0;
     const int slot = static_cast<uint32_t>(node);
     auto* canvas = surface->getCanvas();
+    if (!canvas) return 0;
     if (glyph) {
         const TextRecord* rec = textRecord(slot);
         if (!rec) return 0;

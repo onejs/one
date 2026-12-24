@@ -40,6 +40,12 @@ struct ExtentSum {
 struct Sums {
   std::vector<ExtentSum> tree;
   size_t leaves = 1, count = 0;
+  void clear() {
+    tree.clear();
+    tree.shrink_to_fit();
+    leaves = 1;
+    count = 0;
+  }
   void reset(const std::vector<double>& values) {
     count = values.size();
     leaves = 1;
@@ -81,6 +87,228 @@ struct Sums {
       if (extent <= offset) { offset -= extent; ++at; }
     }
     return std::min(at - leaves, count ? count - 1 : 0);
+  }
+};
+
+// sparse extent table for large virtualized lists where only a tiny viewport of rows is measured;
+// promotes to the dense segment tree once measured/awaiting entries exceed kSparseLimit.
+struct Extents {
+  static constexpr size_t kSparseLimit = 1024;
+  size_t count = 0;
+  bool dense = false;
+  std::vector<std::pair<uint32_t, double>> sparse;
+  struct SparseSum {
+    double measured = 0;
+    uint32_t mCount = 0, aCount = 0;
+  };
+  mutable std::vector<SparseSum> sparsePrefix;
+  mutable bool sparsePrefixDirty = true;
+  double measuredSum = 0;
+  uint32_t measuredCount = 0, awaitingCount = 0;
+  std::vector<double> values;
+  Sums sums;
+
+  void ensureSparsePrefix() const {
+    if (!sparsePrefixDirty) return;
+    sparsePrefix.resize(sparse.size() + 1);
+    SparseSum acc;
+    sparsePrefix[0] = acc;
+    for (size_t i = 0; i < sparse.size(); ++i) {
+      const double val = sparse[i].second;
+      if (val >= 0) { acc.measured += val; ++acc.mCount; }
+      else if (val == kAwaitingRow) ++acc.aCount;
+      sparsePrefix[i + 1] = acc;
+    }
+    sparsePrefixDirty = false;
+  }
+
+  double at(size_t index) const {
+    if (dense) return values[index];
+    const auto it = std::lower_bound(sparse.begin(), sparse.end(), uint32_t(index),
+        [](const auto& e, uint32_t k) { return e.first < k; });
+    return it != sparse.end() && it->first == index ? it->second : NAN;
+  }
+  void promoteToDense() {
+    if (dense) return;
+    values.assign(count, NAN);
+    for (const auto& [idx, val] : sparse) values[idx] = val;
+    sums.reset(values);
+    sparse.clear();
+    sparse.shrink_to_fit();
+    sparsePrefix.clear();
+    sparsePrefix.shrink_to_fit();
+    sparsePrefixDirty = true;
+    dense = true;
+  }
+  void resetEmpty(size_t n) {
+    count = n;
+    dense = false;
+    values.clear();
+    values.shrink_to_fit();
+    sums.clear();
+    sparse.clear();
+    sparsePrefix.clear();
+    sparsePrefixDirty = true;
+    measuredSum = 0;
+    measuredCount = 0;
+    awaitingCount = 0;
+  }
+  void resetDense(std::vector<double>&& next) {
+    count = next.size();
+    dense = true;
+    sparse.clear();
+    sparse.shrink_to_fit();
+    sparsePrefix.clear();
+    sparsePrefix.shrink_to_fit();
+    sparsePrefixDirty = true;
+    values = std::move(next);
+    sums.reset(values);
+  }
+  void resetSparse(size_t n, std::vector<std::pair<uint32_t, double>>&& next) {
+    std::sort(next.begin(), next.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    size_t out = 0;
+    for (size_t i = 0; i < next.size(); ++i) {
+      if (std::isnan(next[i].second)) continue;
+      if (i + 1 < next.size() && next[i].first == next[i + 1].first) continue;
+      next[out++] = next[i];
+    }
+    next.resize(out);
+    if (next.size() > kSparseLimit) {
+      std::vector<double> full(n, NAN);
+      for (const auto& [idx, val] : next) full[idx] = val;
+      resetDense(std::move(full));
+      return;
+    }
+    count = n;
+    dense = false;
+    values.clear();
+    values.shrink_to_fit();
+    sums.clear();
+    sparse = std::move(next);
+    sparsePrefixDirty = true;
+    measuredSum = 0;
+    measuredCount = 0;
+    awaitingCount = 0;
+    for (const auto& [idx, val] : sparse) {
+      if (val >= 0) { measuredSum += val; ++measuredCount; }
+      else if (val == kAwaitingRow) ++awaitingCount;
+    }
+  }
+  void set(size_t index, double value) {
+    if (dense) {
+      values[index] = value;
+      sums.set(index, value);
+      return;
+    }
+    const auto it = std::lower_bound(sparse.begin(), sparse.end(), uint32_t(index),
+        [](const auto& e, uint32_t k) { return e.first < k; });
+    if (it != sparse.end() && it->first == index) {
+      const double prev = it->second;
+      if (prev >= 0) measuredSum += value - prev;
+      else {
+        if (prev == kAwaitingRow) --awaitingCount;
+        ++measuredCount;
+        measuredSum += value;
+      }
+      it->second = value;
+      sparsePrefixDirty = true;
+      return;
+    }
+    sparse.insert(it, {uint32_t(index), value});
+    sparsePrefixDirty = true;
+    ++measuredCount;
+    measuredSum += value;
+    if (sparse.size() > kSparseLimit) promoteToDense();
+  }
+  double estimate(double fallback) const {
+    if (dense) return sums.estimate(fallback);
+    if (count < 4) return fallback;
+    return measuredCount >= 4 && measuredSum > 0 ? measuredSum / measuredCount : fallback;
+  }
+  bool hasUnknown() const {
+    return dense ? sums.hasUnknown() : count > measuredCount;
+  }
+  double prefix(size_t end, double est, bool placed) const {
+    if (dense) return sums.prefix(end, est, placed);
+    if (sparse.empty()) return double(end) * est;
+    ensureSparsePrefix();
+    const size_t k = size_t(std::lower_bound(sparse.begin(), sparse.end(), uint32_t(end),
+        [](const auto& e, uint32_t v) { return e.first < v; }) - sparse.begin());
+    const auto& s = sparsePrefix[k];
+    const uint32_t unknown = uint32_t(end) - s.mCount;
+    return s.measured + (unknown - (placed ? s.aCount : 0)) * est;
+  }
+  size_t find(double offset, double est) const {
+    if (dense) return sums.find(offset, est);
+    if (!count) return 0;
+    if (est == 0) {
+      if (measuredSum == 0) return 0;
+      offset = std::min(offset, std::nextafter(measuredSum, 0.0));
+    }
+    size_t pos = 0;
+    double rem = offset;
+    const auto stepGap = [&](size_t gap) -> std::optional<size_t> {
+      if (!gap) return std::nullopt;
+      const double total = double(gap) * est;
+      if (total <= rem) {
+        rem -= total;
+        pos += gap;
+        return std::nullopt;
+      }
+      if (est <= 0) return pos;
+      size_t step = static_cast<size_t>(std::floor(rem / est));
+      if (step >= gap) step = gap - 1;
+      while (step + 1 < gap && double(step + 1) * est <= rem) ++step;
+      while (step > 0 && double(step) * est > rem) --step;
+      return std::min(pos + step, count - 1);
+    };
+    for (const auto& [idx, val] : sparse) {
+      if (const auto hit = stepGap(idx - pos)) return *hit;
+      const double e = val >= 0 ? val : est;
+      if (e <= rem) {
+        rem -= e;
+        pos = size_t(idx) + 1;
+      } else {
+        return idx;
+      }
+    }
+    if (const auto hit = stepGap(count - pos)) return *hit;
+    return count - 1;
+  }
+};
+
+struct RowMap {
+  std::vector<std::pair<uint32_t, int>> entries;
+  uint32_t listCount = 0;
+  bool ready = false;
+  void reset(uint32_t count) {
+    entries.clear();
+    listCount = count;
+    ready = true;
+  }
+  void push(uint32_t index, int row) { entries.emplace_back(index, row); }
+  void finish() {
+    std::stable_sort(entries.begin(), entries.end(),
+        [](const auto& a, const auto& b) { return a.first < b.first; });
+    if (entries.size() > 1) {
+      size_t out = 0;
+      for (size_t i = 0; i < entries.size(); ++i) {
+        if (i + 1 < entries.size() && entries[i].first == entries[i + 1].first) continue;
+        entries[out++] = entries[i];
+      }
+      entries.resize(out);
+    }
+  }
+  bool matches(uint32_t count) const { return ready && listCount == count; }
+  int get(uint32_t index) const {
+    const auto it = std::lower_bound(entries.begin(), entries.end(), index,
+        [](const auto& e, uint32_t k) { return e.first < k; });
+    return it != entries.end() && it->first == index ? it->second : -1;
+  }
+  void eraseIf(uint32_t index, int row) {
+    const auto it = std::lower_bound(entries.begin(), entries.end(), index,
+        [](const auto& e, uint32_t k) { return e.first < k; });
+    if (it != entries.end() && it->first == index && it->second == row) entries.erase(it);
   }
 };
 
@@ -229,11 +457,10 @@ struct List {
   uint32_t count = 0;
   double estimate = 0, lead = 0, velocity = 0, rangeVelocity = 0;
   // unknown rows use estimates. a new row inside the painted window waits for its first measure.
-  std::vector<double> extent;
   std::vector<uint64_t> keys;
-  Sums sums;
+  Extents extents;
   // the row bound to each item, -1 for none
-  std::vector<int> rowOf;
+  RowMap rowOf;
   uint32_t first = 0, end = 0, sequence = 0;
   uint32_t visibleFirst = 0, visibleEnd = 0;
   uint32_t prependAnchor = PEACH_LIST_UNBOUND;
@@ -253,10 +480,11 @@ struct List {
 #ifndef PEACH_STANDALONE_WASM_LISTS
   std::unique_ptr<PlannedWindow> planned;
 #endif
-  double estimatedExtent() const { return estimate == 0 ? 0 : sums.estimate(estimate); }
-  double value(size_t index) const { return extent[index] >= 0 ? extent[index] : estimatedExtent(); }
-  double prefix(size_t end, bool placed = false) const { return sums.prefix(end, estimatedExtent(), placed); }
-  size_t find(double offset) const { return sums.find(offset, estimatedExtent()); }
+  double estimatedExtent() const { return estimate == 0 ? 0 : extents.estimate(estimate); }
+  double extentAt(size_t index) const { return extents.at(index); }
+  double value(size_t index) const { const double e = extentAt(index); return e >= 0 ? e : estimatedExtent(); }
+  double prefix(size_t end, bool placed = false) const { return extents.prefix(end, estimatedExtent(), placed); }
+  size_t find(double offset) const { return extents.find(offset, estimatedExtent()); }
 };
 
 #ifndef PEACH_STANDALONE_WASM_LISTS
@@ -297,15 +525,16 @@ void planRows(const Lists& lists, Host& host, int slot, List& list) {
     const auto found = lists.rows.find(row);
     if (found == lists.rows.end()) continue;
     const auto index = found->second.index;
-    if (index < list.rowOf.size() && list.rowOf[index] == row) mounted.push_back(index);
+    if (index < list.count && list.rowOf.matches(list.count) && list.rowOf.get(index) == row)
+      mounted.push_back(index);
   }
   std::sort(mounted.begin(), mounted.end());
   const RowWindow window{{list.first, list.end}, {list.visibleFirst, list.visibleEnd}};
   const bool keepExtraRows = list.lead > 0;
   plan.plan.rows = plan.retention.apply(
       window, true, keepExtraRows && plan.reserve, mounted, plan.pinned, keepExtraRows ? 2 : 0);
-  if (list.estimate == 0 && list.sums.hasUnknown()) {
-    const auto unknown = [&](uint32_t i) { return !(list.extent[i] >= 0); };
+  if (list.estimate == 0 && list.extents.hasUnknown()) {
+    const auto unknown = [&](uint32_t i) { return !(list.extentAt(i) >= 0); };
     std::erase_if(plan.plan.rows.urgent, unknown);
     if (plan.plan.rows.rows) std::erase_if(*plan.plan.rows.rows, unknown);
   }
@@ -352,7 +581,7 @@ struct AnchorGrid {
     const size_t first = index(list, from);
     double start = list.prefix(first);
     for (size_t row = first; row < list.count && start < to - origin; ++row) {
-      if (list.extent[row] >= 0 && survives(row)) return row;
+      if (list.extentAt(row) >= 0 && survives(row)) return row;
       start += list.value(row);
     }
     return first;
@@ -393,7 +622,7 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
   // a list with no scroll viewport has nothing to window; layout and scrolling re-arm it
   list.pending = false;
   const int scroll = scrollOf(host, slot);
-  if (scroll < 0 || list.rowOf.size() != list.count) return;
+  if (scroll < 0 || !list.rowOf.matches(list.count)) return;
   auto& table = host.table();
   const bool horizontal = host.horizontal(scroll);
   const double* s = table.doubles(scroll);
@@ -425,9 +654,9 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
       uint32_t end = at(edge) + 1;
       // find() clamps below measured total when estimate == 0 so trailing unmeasured rows stay out;
       // keep measured zero-height rows at that edge mounted so they can grow in place.
-      if (list.estimate == 0 && end < list.count && list.extent[end] == 0 &&
+      if (list.estimate == 0 && end < list.count && list.extentAt(end) == 0 &&
           list.prefix(end) <= std::max(0.0, edge)) {
-        while (end < list.count && list.extent[end] == 0) ++end;
+        while (end < list.count && list.extentAt(end) == 0) ++end;
       }
       return end;
     };
@@ -435,14 +664,14 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
     const uint32_t wantedFirst = at(start), wantedEnd = endAt(finish);
     bool covered = true;
     for (uint32_t i = wantedFirst; covered && i < wantedEnd; ++i)
-      covered = list.rowOf[i] >= 0;
+      covered = list.rowOf.get(i) >= 0;
     // a seed or a larger viewport can leave surplus rows outside the covered window.
     const bool contracted = list.requested &&
         (viewport < list.requestedViewport || list.lead < list.requestedLead) &&
         (wantedFirst > list.first || wantedEnd < list.end);
     trim = covered && (list.sequence == 0 || contracted) &&
-        ((wantedFirst > 0 && list.rowOf[wantedFirst - 1] >= 0) ||
-         (wantedEnd < list.count && list.rowOf[wantedEnd] >= 0));
+        ((wantedFirst > 0 && list.rowOf.get(wantedFirst - 1) >= 0) ||
+         (wantedEnd < list.count && list.rowOf.get(wantedEnd) >= 0));
     if (covered && !trim && !needsPlan) { list.firstFrame = false; return; }
 #ifndef PEACH_STANDALONE_WASM_LISTS
     planOnly = covered && !trim;
@@ -458,12 +687,12 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
       for (uint32_t i = list.first; i < list.end && outstanding < limit; ++i) {
         if ((i >= visibleFirst && i < visibleEnd) ||
             (i >= list.visibleFirst && i < list.visibleEnd)) continue;
-        outstanding += list.rowOf[i] < 0;
+        outstanding += list.rowOf.get(i) < 0;
       }
       list.budget = std::min(list.budget, limit - outstanding);
     }
     const auto extend = [&](uint32_t index) {
-      if (list.firstFrame || list.rowOf[index] >= 0 ||
+      if (list.firstFrame || list.rowOf.get(index) >= 0 ||
           (list.requested && index >= list.first && index < list.end)) return true;
       if (fromScroll || !list.budget) return false;
       --list.budget;
@@ -485,7 +714,7 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
     if (visibleFirst == list.visibleFirst && visibleEnd == list.visibleEnd) return;
     bool covered = true;
     for (uint32_t i = visibleFirst; covered && i < visibleEnd; ++i)
-      covered = list.rowOf[i] >= 0;
+      covered = list.rowOf.get(i) >= 0;
     if (covered) return;
   }
   list.first = first;
@@ -519,8 +748,21 @@ uint64_t keyAt(const uint8_t* keys, size_t index) {
 
 class ListKeyIndex {
 public:
-  ListKeyIndex(const uint8_t* keys, uint32_t count)
-      : keys_(keys), mask_(std::bit_ceil(size_t(count) * 2) - 1) {
+  ListKeyIndex(const uint8_t* keys, uint32_t count) : keys_(keys) {
+    if (count > 64) {
+      uint64_t maxKey = 0;
+      bool valid = true;
+      for (uint32_t i = 0; i < count; ++i) {
+        const uint64_t key = keyAt(keys, i);
+        if (!key) { valid = false; break; }
+        if (key > maxKey) maxKey = key;
+      }
+      if (valid && maxKey <= std::max<uint64_t>(uint64_t(count) * 2, 4096)) {
+        dense_.assign(size_t(maxKey) + 1, 0);
+        return;
+      }
+    }
+    mask_ = std::bit_ceil(size_t(count) * 2) - 1;
     if (mask_ >= local_.size()) overflow_.resize(mask_ + 1);
     buckets_ = overflow_.empty() ? local_.data() : overflow_.data();
   }
@@ -529,6 +771,15 @@ public:
 
   bool build(uint32_t count) {
     const auto* keys = keys_;
+    if (!dense_.empty()) {
+      auto* dense = dense_.data();
+      for (uint32_t index = 0; index < count; ++index) {
+        const uint64_t key = keyAt(keys, index);
+        if (dense[key]) return false;
+        dense[key] = index + 1;
+      }
+      return true;
+    }
     const auto mask = mask_;
     auto* buckets = buckets_;
     for (uint32_t index = 0; index < count; ++index) {
@@ -539,6 +790,10 @@ public:
   }
 
   uint32_t find(uint64_t key) const {
+    if (!dense_.empty()) {
+      const uint32_t entry = key < dense_.size() ? dense_[size_t(key)] : 0;
+      return entry ? entry - 1 : PEACH_LIST_UNBOUND;
+    }
     const uint32_t entry = probe<false>(key, keys_, buckets_, mask_, 0);
     return entry ? entry - 1 : PEACH_LIST_UNBOUND;
   }
@@ -562,10 +817,11 @@ private:
   }
 
   const uint8_t* keys_;
-  size_t mask_;
+  size_t mask_ = 0;
   std::array<uint32_t, 64> local_{};
   std::vector<uint32_t> overflow_;
-  uint32_t* buckets_;
+  std::vector<uint32_t> dense_;
+  uint32_t* buckets_ = nullptr;
 };
 
 peach_status validateKeys(const peach_list_props& props, const uint8_t* keys) {
@@ -587,6 +843,26 @@ peach_status validateKeys(const peach_list_props& props, const uint8_t* keys) {
         : kind == 6 && p.size() == 1;
     if (!valid || !std::all_of(p.begin(), p.end(), [](double n) { return std::isfinite(n); }))
       return PEACH_E_INVALID;
+  }
+  if (props.count > 64) {
+    uint64_t maxKey = 0;
+    for (uint32_t i = 0; i < props.count; ++i) {
+      const uint64_t key = keyAt(keys, i);
+      if (!key) return PEACH_E_INVALID;
+      if (key > maxKey) maxKey = key;
+    }
+    const uint64_t bitsetCap = std::max<uint64_t>(uint64_t(props.count) * 4, 4096);
+    if (maxKey <= bitsetCap) {
+      std::vector<uint64_t> seen((size_t(maxKey) >> 6) + 1, 0);
+      for (uint32_t i = 0; i < props.count; ++i) {
+        const uint64_t key = keyAt(keys, i);
+        const uint64_t bit = uint64_t(1) << (key & 63);
+        auto& word = seen[size_t(key) >> 6];
+        if (word & bit) return PEACH_E_INVALID;
+        word |= bit;
+      }
+      return PEACH_OK;
+    }
   }
   ListKeyIndex index(keys, props.count);
   return index.build(props.count) ? PEACH_OK : PEACH_E_INVALID;
@@ -746,34 +1022,79 @@ void apply(Lists& lists, Host& host, int slot, const ListRecord& record) {
       anchor = list.keys[kept];
       oldStart = grid.start(list, kept);
     }
-    std::vector<double> extents(props.count, kAwaitingRow);
-    uint32_t first = props.count, end = 0;
-    for (uint32_t i = 0; i < list.count; ++i) {
-      const auto next = positions->find(list.keys[i]);
-      if (next == PEACH_LIST_UNBOUND) continue;
-      extents[next] = list.extent[i];
-      if (i >= list.first && i < list.end) {
+    if (!list.extents.dense) {
+      uint32_t first = props.count, end = 0;
+      std::unordered_set<uint32_t> survivingWindow;
+      const uint32_t winEnd = std::min(list.end, list.count);
+      for (uint32_t i = list.first; i < winEnd; ++i) {
+        const auto next = positions->find(list.keys[i]);
+        if (next == PEACH_LIST_UNBOUND) continue;
         first = std::min(first, next);
         end = std::max(end, next + 1);
+        survivingWindow.insert(next);
       }
+      if (end) {
+        const uint32_t capacity = list.end - list.first;
+        if (list.following && list.end == list.count) {
+          end = props.count;
+          first = std::max(first, end - std::min(end, capacity));
+        } else end = std::min(end, first + capacity);
+      }
+      std::vector<std::pair<uint32_t, double>> nextSparse;
+      nextSparse.reserve(list.extents.sparse.size() + (end > first ? end - first : 0));
+      for (const auto& [i, val] : list.extents.sparse) {
+        const auto next = positions->find(list.keys[i]);
+        if (next == PEACH_LIST_UNBOUND) continue;
+        if (val == kAwaitingRow && (next < first || next >= end)) continue;
+        nextSparse.emplace_back(next, val);
+        if (next >= first && next < end) survivingWindow.insert(next);
+      }
+      // any index in [first, end) not yet matched from old window/sparse may be a newly inserted key
+      if (first < end && survivingWindow.size() < end - first) {
+        std::unordered_map<uint64_t, uint32_t> candidates;
+        for (uint32_t j = first; j < end; ++j)
+          if (!survivingWindow.contains(j)) candidates.emplace(keyAt(record.keyBytes, j), j);
+        for (uint32_t i = 0; i < list.count && !candidates.empty(); ++i)
+          candidates.erase(list.keys[i]);
+        for (const auto& [k, j] : candidates) nextSparse.emplace_back(j, kAwaitingRow);
+      }
+      for (int row = table.integers(slot)[kFirstChild]; row >= 0; row = table.integers(row)[kNextSibling]) {
+        auto found = lists.rows.find(row);
+        if (found == lists.rows.end() || found->second.index >= list.count || lists.bound.count(row)) continue;
+        const auto next = positions->find(list.keys[found->second.index]);
+        found->second.index = next;
+      }
+      list.extents.resetSparse(props.count, std::move(nextSparse));
+    } else {
+      std::vector<double> extents(props.count, kAwaitingRow);
+      uint32_t first = props.count, end = 0;
+      for (uint32_t i = 0; i < list.count; ++i) {
+        const auto next = positions->find(list.keys[i]);
+        if (next == PEACH_LIST_UNBOUND) continue;
+        extents[next] = list.extents.values[i];
+        if (i >= list.first && i < list.end) {
+          first = std::min(first, next);
+          end = std::max(end, next + 1);
+        }
+      }
+      if (end) {
+        const uint32_t capacity = list.end - list.first;
+        if (list.following && list.end == list.count) {
+          end = props.count;
+          first = std::max(first, end - std::min(end, capacity));
+        } else end = std::min(end, first + capacity);
+      }
+      for (uint32_t i = 0; i < props.count; ++i)
+        if (extents[i] == kAwaitingRow && (i < first || i >= end)) extents[i] = NAN;
+      for (int row = table.integers(slot)[kFirstChild]; row >= 0; row = table.integers(row)[kNextSibling]) {
+        auto found = lists.rows.find(row);
+        if (found == lists.rows.end() || found->second.index >= list.count || lists.bound.count(row)) continue;
+        const auto next = positions->find(list.keys[found->second.index]);
+        found->second.index = next;
+      }
+      list.extents.resetDense(std::move(extents));
     }
-    if (end) {
-      const uint32_t capacity = list.end - list.first;
-      if (list.following && list.end == list.count) {
-        end = props.count;
-        first = std::max(first, end - std::min(end, capacity));
-      } else end = std::min(end, first + capacity);
-    }
-    for (uint32_t i = 0; i < props.count; ++i)
-      if (extents[i] == kAwaitingRow && (i < first || i >= end)) extents[i] = NAN;
-    for (int row = table.integers(slot)[kFirstChild]; row >= 0; row = table.integers(row)[kNextSibling]) {
-      auto found = lists.rows.find(row);
-      if (found == lists.rows.end() || found->second.index >= list.count || lists.bound.count(row)) continue;
-      const auto next = positions->find(list.keys[found->second.index]);
-      found->second.index = next;
-    }
-    list.extent = std::move(extents);
-  } else if (reordered) list.extent.resize(props.count, NAN);
+  } else if (reordered) list.extents.resetEmpty(props.count);
   const bool hadItems = list.count > 0;
   list.count = props.count;
   list.estimate = props.estimate;
@@ -784,7 +1105,6 @@ void apply(Lists& lists, Host& host, int slot, const ListRecord& record) {
   if (reordered) {
     list.keys.resize(props.count);
     if (keySize) std::memcpy(list.keys.data(), record.keyBytes, keySize);
-    list.sums.reset(list.extent);
     list.requested = false;
     // css scroll anchoring suppresses adjustment while resting at the leading edge. a list that
     // follows its end pages older rows in when its reader reaches that edge, so it keeps a kept row in place.
@@ -885,9 +1205,8 @@ void retire(Lists& lists, Host& host, int slot) {
   lists.seeking.erase(slot);
   if (const auto row = lists.rows.find(slot); row != lists.rows.end()) {
     if (const auto list = lists.lists.find(row->second.placedList);
-        list != lists.lists.end() && row->second.placedIndex < list->second.rowOf.size() &&
-        list->second.rowOf[row->second.placedIndex] == slot) {
-      list->second.rowOf[row->second.placedIndex] = -1;
+        list != lists.lists.end() && row->second.placedIndex < list->second.count) {
+      list->second.rowOf.eraseIf(row->second.placedIndex, slot);
     }
     lists.rows.erase(row);
     lists.dirty = true;
@@ -903,7 +1222,7 @@ bool place(Lists& lists, Host& host) {
     const int scroll = scrollOf(host, slot);
     if (scroll < 0) continue;
     const bool horizontal = host.horizontal(scroll);
-    list.rowOf.assign(list.count, -1);
+    list.rowOf.reset(list.count);
     for (int row = table.integers(slot)[kFirstChild]; row >= 0; row = table.integers(row)[kNextSibling]) {
       const auto bound = lists.rows.find(row);
       if (bound == lists.rows.end()) continue;
@@ -936,9 +1255,10 @@ bool place(Lists& lists, Host& host) {
       binding.placedEpoch = binding.epoch;
       binding.placedList = slot;
       binding.placedIndex = index;
-      list.rowOf[index] = row;
+      list.rowOf.push(index, row);
       host.placeRow(row, horizontal, list.prefix(index, true));
     }
+    list.rowOf.finish();
     host.placeExtent(slot, horizontal, list.prefix(list.count, true));
   }
   lists.bound.clear();
@@ -967,7 +1287,7 @@ bool measured(Lists& lists, Host& host) {
     size_t anchor = list.count ? grid.index(list, position + leading) : 0;
     bool anchoredMeasured = false;
     if (prepended) anchor = list.prependAnchor;
-    else if (list.count && (!list.following || !canAnchor) && !seeking && !(list.extent[anchor] >= 0) &&
+    else if (list.count && (!list.following || !canAnchor) && !seeking && !(list.extentAt(anchor) >= 0) &&
              (list.followEnd || pastLeading)) {
       // when scrolling back into unmeasured rows, anchor on the first already-measured
       // visible row so newly measured rows above it cannot push visible content away.
@@ -998,9 +1318,10 @@ bool measured(Lists& lists, Host& host) {
       if (binding.epoch != binding.placedEpoch || binding.key != list.keys[index]) continue;
       const double extent = peach_layout::listRowExtent(row, horizontal,
           table.doubles(row)[horizontal ? kWidth : kHeight]);
-      const double previous = list.extent[index];
+      const double previous = list.extentAt(index);
+      bool ownsResize = false;
       if (binding.transition) {
-        const bool ownsResize = binding.ownResize && canAnchor &&
+        ownsResize = binding.ownResize && canAnchor &&
             lists.frame - binding.transition->frame <= 2;
         if (previous >= 0 && extent != previous &&
             (!binding.ownResize || ownsResize)) {
@@ -1020,12 +1341,11 @@ bool measured(Lists& lists, Host& host) {
       }
       if (extent == previous) continue;
       if (index < anchor && !(previous >= 0)) measuredUnmeasuredAbove = true;
-      if (binding.ownResize && list.motion) list.resizeDrivers[binding.key] = {};
-      list.extent[index] = extent;
-      list.sums.set(index, extent);
+      if (binding.ownResize && !ownsResize && list.motion) list.resizeDrivers[binding.key] = {};
+      list.extents.set(index, extent);
       measuredChange |= extent != (previous == kAwaitingRow ? 0 : std::isnan(previous) ? oldEstimate : previous);
     }
-    measuredChange |= list.sums.hasUnknown() && list.estimatedExtent() != oldEstimate;
+    measuredChange |= list.extents.hasUnknown() && list.estimatedExtent() != oldEstimate;
     lists.dirty |= measuredChange;
     double shift = measuredChange ? grid.start(list, anchor) - oldStart : 0;
     const double originShift = !seeking && std::isfinite(priorOrigin) ? grid.origin - priorOrigin : 0;
@@ -1290,7 +1610,7 @@ void present(Lists& lists, Host& host) {
       const auto index = it->second.index;
       const RowPosition estimated{-1, index, start + list.prefix(index), list.value(index)};
       if (!animate || motion.before.contains(it->first) ||
-          (list.extent[index] != kAwaitingRow && !onScreen(estimated, visibleOffset, visibleExtent)))
+          (list.extentAt(index) != kAwaitingRow && !onScreen(estimated, visibleOffset, visibleExtent)))
         it = motion.inserted.erase(it);
       else ++it;
     }
@@ -1499,12 +1819,12 @@ static bool scrollCovered(const Lists& lists, Host& host, int scroll) {
   const double viewport = host.table().doubles(scroll)[horizontal ? kWidth : kHeight];
   for (const auto& [slot, list] : lists.lists) {
     if (!list.count || scrollOf(host, slot) != scroll) continue;
-    if (list.rowOf.size() != list.count) return false;
+    if (!list.rowOf.matches(list.count)) return false;
     const double offset = host.scrollOffset(scroll, horizontal) - origin(host, slot, scroll, horizontal);
     const auto first = static_cast<uint32_t>(list.find(std::max(0.0, offset)));
     const auto end = static_cast<uint32_t>(list.find(std::max(0.0, offset + viewport))) + 1;
     for (uint32_t index = first; index < end; ++index)
-      if (list.rowOf[index] < 0) return false;
+      if (list.rowOf.get(index) < 0) return false;
   }
   return true;
 }
@@ -1626,10 +1946,10 @@ peach_status readItem(const Lists& lists, Host& host, int listSlot, ItemTarget& 
   const auto* d = table.doubles(listSlot);
   const double start = origin(host, listSlot, scroll, horizontal) + list.prefix(index, true);
   const double cross = origin(host, listSlot, scroll, !horizontal);
-  const int row = index < list.rowOf.size() ? list.rowOf[index] : -1;
+  const int row = list.rowOf.matches(list.count) ? list.rowOf.get(index) : -1;
   *out = {horizontal ? peach_rect{start, cross, list.value(index), d[kHeight]}
                      : peach_rect{cross, start, d[kWidth], list.value(index)},
-          row >= 0 ? table.handle(row) : 0, uint32_t(list.extent[index] >= 0)};
+          row >= 0 ? table.handle(row) : 0, uint32_t(list.extentAt(index) >= 0)};
   return PEACH_OK;
 }
 

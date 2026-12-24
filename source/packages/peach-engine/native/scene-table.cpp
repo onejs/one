@@ -31,8 +31,20 @@ extern "C" int peach_scene_flags_write(int slot, int kind, int value, int on);
 
 namespace peach_paint {
 namespace {
+std::vector<uint32_t> cssStackingMemberPos;
+
 void leaveCssHost(int32_t slot, int32_t host) {
-    std::erase(cssStackingMembers[host], slot);
+    if (static_cast<size_t>(slot) < cssStackingMemberPos.size()) {
+        if (const uint32_t entry = cssStackingMemberPos[slot]; entry != 0) {
+            auto& list = cssStackingMembers[host];
+            const size_t idx = entry - 1;
+            const int32_t last = list.back();
+            list[idx] = last;
+            cssStackingMemberPos[last] = entry;
+            list.pop_back();
+            cssStackingMemberPos[slot] = 0;
+        }
+    }
     syncHoistFlags(host);
     peach_scene_child_order_changed(host);
 }
@@ -51,6 +63,8 @@ bool setCssPaintParent(int32_t slot, CssPaintParent next) {
     if (next.host >= 0) {
         const auto size = static_cast<size_t>(next.host) + 1;
         if (cssStackingMembers.size() < size) cssStackingMembers.resize(size);
+        if (cssStackingMemberPos.size() <= static_cast<size_t>(slot)) cssStackingMemberPos.resize(static_cast<size_t>(slot) + 1);
+        cssStackingMemberPos[slot] = static_cast<uint32_t>(cssStackingMembers[next.host].size() + 1);
         cssStackingMembers[next.host].push_back(slot);
         syncHoistFlags(next.host);
         peach_scene_child_order_changed(next.host);
@@ -67,6 +81,7 @@ void retireCssPaintParent(int32_t slot) {
     const auto members = std::move(cssStackingMembers[slot]);
     cssStackingMembers[slot].clear();
     for (const int32_t member : members) {
+        if (static_cast<size_t>(member) < cssStackingMemberPos.size()) cssStackingMemberPos[member] = 0;
         cssPaintParents[member] = {};
         syncHoistFlags(member);
         peach_scene_child_order_changed(peach_scene::scene_integers[member * peach_scene::kI32Stride + peach_scene::kParent]);
@@ -326,33 +341,30 @@ double resolveOrigin(double mode, double value, double offset, double size) {
 
 void absolutePosition(int slot, bool self, double& outX, double& outY,
                       bool ignorePresentation, double (*sticky)(int)) {
-  const double* d = scene_doubles + slot * kF64Stride;
-  double x = d[kX];
-  double y = d[kY];
-  if (self && !(ignorePresentation &&
-                (scene_integers[slot * kI32Stride + kFlags] & kPresentationLayerTransform))) {
-    x += d[kTranslateX];
-    y += d[kTranslateY];
-  }
-  if (sticky && (scene_integers[slot * kI32Stride + kFlags] & kStickyHeader)) y += sticky(slot);
-  if ((scene_integers[slot * kI32Stride + kFlags] & kPortalView) == 0) {
-    for (int parent = scene_integers[slot * kI32Stride + kParent]; parent >= 0;
-         parent = scene_integers[parent * kI32Stride + kParent]) {
-      const double* p = scene_doubles + parent * kF64Stride;
-      if ((scene_integers[parent * kI32Stride + kFlags] & kPortalView) != 0) {
-        x += p[kX] + p[kTranslateX];
-        y += p[kY] + p[kTranslateY];
-        break;
-      }
-      x += p[kX] - p[kScrollX];
-      y += p[kY] - p[kScrollY];
-      const int flags = scene_integers[parent * kI32Stride + kFlags];
-      if (!(ignorePresentation && (flags & kPresentationLayerTransform))) {
-        x += p[kTranslateX];
-        y += p[kTranslateY];
-      }
-      if (sticky && (flags & kStickyHeader)) y += sticky(parent);
+  double x = 0, y = 0;
+  for (int at = slot; at >= 0;) {
+    const int32_t* i = scene_integers + at * kI32Stride;
+    const double* d = scene_doubles + at * kF64Stride;
+    const int flags = i[kFlags];
+    const int placed = peach_paint::nativePlacementParent(at);
+    // a native placement supplies both the parent and the fabric child's origin.
+    const bool presented = !ignorePresentation && (flags & kPresentedBox) != 0;
+    const double left = placed < 0 ? d[presented ? kPresentedX : kX] : 0;
+    const double top = placed < 0 ? d[presented ? kPresentedY : kY] : 0;
+    if (at != slot && (flags & kPortalView)) {
+      x += left + d[kTranslateX];
+      y += top + d[kTranslateY];
+      break;
     }
+    x += at == slot ? left : left - d[kScrollX];
+    y += at == slot ? top : top - d[kScrollY];
+    if ((at != slot || self) && !(ignorePresentation && (flags & kPresentationLayerTransform))) {
+      x += d[kTranslateX];
+      y += d[kTranslateY];
+    }
+    if (sticky && (flags & kStickyHeader)) y += sticky(at);
+    if (flags & kPortalView) break;
+    at = placed >= 0 ? placed : i[kParent];
   }
   outX = x;
   outY = y;
@@ -415,7 +427,8 @@ static Damage overflowClipBounds(int slot, const int32_t* i, const double* d) {
 }
 
 static Damage visualBox(int slot, double left, double top, double right, double bottom,
-                        bool clip, int isolatedRoot, bool backing = false) {
+                        bool clip, int isolatedRoot, bool backing = false,
+                        bool skipSelfTransform = false) {
   bool reachedRoot = false;
   bool transformed = false;
   double l = left, t = top, r = right, b = bottom;
@@ -434,7 +447,9 @@ static Damage visualBox(int slot, double left, double top, double right, double 
       if (backing) x = y = 0;
       else absolutePosition(current, false, x, y);
     }
-    const bool hasTransform = (i[kFlags] & kTransform) != 0 && !(backing && reachedRoot);
+    const bool hasTransform =
+        (i[kFlags] & kTransform) != 0 && !(backing && reachedRoot) &&
+        !(skipSelfTransform && current == slot);
     if (!transformed && !hasTransform) {
       if (current != slot) {
         const double zoom = d[kZoomScale];
@@ -516,14 +531,14 @@ Damage visualDamage(int slot, double left, double top, double right, double bott
   return visualBox(slot, left, top, right, bottom, clip, isolatedRoot);
 }
 
-static Damage presentedBox(peach_node node, bool empty) {
+static Damage presentedBox(peach_node node, bool empty, bool skipSelfTransform = false) {
   auto& scene = peach_core_scene::sceneSlots();
   const int slot = scene.resolve(node);
   if (slot < 0) return kNoDamage;
   const double* layout = scene.doubles(slot);
   const double width = layout[kWidth], height = layout[kHeight];
   if (!empty && !(width > 0 && height > 0)) return kNoDamage;
-  return visualBox(slot, 0, 0, width, height, false, -1);
+  return visualBox(slot, 0, 0, width, height, false, -1, false, skipSelfTransform);
 }
 
 Damage clipToOverflowAncestors(int slot, Damage damage, bool clipEmpty) {
@@ -589,6 +604,16 @@ extern "C" void peach_scene_bounds(int slot, int hasExtent, double left,
 
 bool peach_core_scene::readPresentedBounds(peach_node node, double* rect) {
   const auto bounds = peach_scene::presentedBox(node, true);
+  if (bounds.none || bounds.full) return false;
+  rect[0] = bounds.left;
+  rect[1] = bounds.top;
+  rect[2] = bounds.right - bounds.left;
+  rect[3] = bounds.bottom - bounds.top;
+  return true;
+}
+
+bool peach_core_scene::readRestingBounds(peach_node node, double* rect) {
+  const auto bounds = peach_scene::presentedBox(node, true, true);
   if (bounds.none || bounds.full) return false;
   rect[0] = bounds.left;
   rect[1] = bounds.top;

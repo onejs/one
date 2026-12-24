@@ -48,6 +48,8 @@ export interface MutationHost<Instance, Container, Context> {
   appendChild(parent: Instance, instance: Instance): void
   insertBefore(parent: Instance, instance: Instance, before: Instance): void
   removeChild(parent: Instance, instance: Instance): void
+  // every child React placed in parent, in order, once a commit leaves it none
+  removeChildren(parent: Instance, children: readonly Instance[]): void
   appendChildToContainer(container: Container, instance: Instance): void
   insertInContainerBefore(
     container: Container,
@@ -82,5 +84,6 @@ export type Work = (timedOut: boolean) => Work | void
 
 export interface RuntimeScheduler {
   schedule(work: Work): () => void
-  shouldYield(): boolean
+  // the app's code can take any time, so the clock is read after it. a renderer's own work shares a read.
+  shouldYield(ranAppCode: boolean): boolean
 }

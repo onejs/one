@@ -87,7 +87,7 @@ void deviceMatrix(const Target& t, double out[9]) {
 bool invert(const double m[9], double out[9]) {
     const double det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) +
                        m[2] * (m[3] * m[7] - m[4] * m[6]);
-    if (!det) return false;
+    if (!std::isfinite(det) || det == 0) return false;
     const double inverse[9] = {
         (m[4] * m[8] - m[5] * m[7]) / det, (m[2] * m[7] - m[1] * m[8]) / det,
         (m[1] * m[5] - m[2] * m[4]) / det, (m[5] * m[6] - m[3] * m[8]) / det,
@@ -180,13 +180,17 @@ void strokeOnGrid(const Target& t, int slot, SkPaint& paint, double x, double y,
 std::map<std::tuple<int, int, int, int>, sk_sp<SkImage>> tiles;
 
 sk_sp<SkShader> ditherShader(const Target& t, const SkColor4f& color, double density) {
-    if (!(density > 0)) return nullptr;
+    if (!std::isfinite(density) || !(density > 0)) return nullptr;
     // one diagonal every `period` pixels covers 1/period of them
     const int period = static_cast<int>(std::min<double>(
         kTile, std::max(1.0, std::pow(2.0, jsRound(std::log2(1 / density))))));
-    const int r = static_cast<int>(jsRound(color.fR * 255));
-    const int g = static_cast<int>(jsRound(color.fG * 255));
-    const int b = static_cast<int>(jsRound(color.fB * 255));
+    const auto channel = [](float value) {
+        return std::isfinite(value) ? std::clamp(static_cast<int>(jsRound(value * 255.0)), 0, 255) : 0;
+    };
+    const int r = channel(color.fR);
+    const int g = channel(color.fG);
+    const int b = channel(color.fB);
+    if (tiles.size() >= 256 && !tiles.contains({r, g, b, period})) tiles.clear();
     auto& tile = tiles[{r, g, b, period}];
     if (!tile) {
         uint8_t pixels[kTile * kTile * 4] = {};
@@ -256,8 +260,9 @@ bool matchesNearestPaintedAncestorSurface(int slot, const float surface[4], bool
     double left = policyNumber(slot, kX), top = policyNumber(slot, kY);
     const double width = policyNumber(slot, kWidth), height = policyNumber(slot, kHeight);
     int child = slot;
-    for (int ancestor = peach_paint::policyParent(slot); ancestor >= 0;
-         ancestor = peach_paint::policyParent(ancestor)) {
+    for (int ancestor = peach_paint::policyParent(slot), depth = 0;
+         ancestor >= 0 && depth < 512;
+         ancestor = peach_paint::policyParent(ancestor), ++depth) {
         const Effects effects = surfaceEffects(ancestor);
         // a gradient, material or shadow separates this node from every more
         // distant card, so none of those may erase it as a redundant fill
@@ -265,8 +270,9 @@ bool matchesNearestPaintedAncestorSurface(int slot, const float surface[4], bool
         // an earlier sibling painted under this node is the surface right
         // behind it, as a painted ancestor would be: a switch's knob over its
         // track must not be erased as the card behind the row's own fill
-        for (int sibling = peach_paint::policyInteger(ancestor, kFirstChild);
-             sibling >= 0 && sibling != child; sibling = peach_paint::policyInteger(sibling, kNextSibling)) {
+        for (int sibling = peach_paint::policyInteger(ancestor, kFirstChild), sibs = 0;
+             sibling >= 0 && sibling != child && sibs < 4096;
+             sibling = peach_paint::policyInteger(sibling, kNextSibling), ++sibs) {
             if (peach_paint::policyRawText(sibling) || !paintsOwnSurface(sibling, dark)) continue;
             const double bx = policyNumber(sibling, kX), by = policyNumber(sibling, kY);
             if (left < bx + policyNumber(sibling, kWidth) && left + width > bx &&

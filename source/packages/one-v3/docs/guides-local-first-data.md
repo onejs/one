@@ -9,10 +9,11 @@ One ships no required database or backend. It gives you local storage (`one/data
 
 | Need | Tool | Platforms |
 | --- | --- | --- |
-| Full relational queries, message caches, offline queues | `new Database()` | iOS, macOS |
-| Fast synchronous per-feature drafts or caches | `Database.openKeyValue()` | iOS, macOS, Web |
+| Full relational queries, message caches, offline queues | `new Database()` | iOS, macOS, Android |
+| Fast synchronous per-feature drafts or caches | `Database.openKeyValue()` | iOS, macOS, Android, Web |
 | Simple app-wide settings and flags | `One.Storage` | All platforms |
-| Session tokens, API keys, refresh tokens | `One.SecureStore` / `One.ProtectedStore` | iOS, Android, macOS, Web |
+| Session tokens, API keys, refresh tokens | `One.SecureStore` | iOS, macOS, Android |
+| Secrets that need biometrics or the passcode to read | `One.ProtectedStore` | iOS, macOS |
 | Multi-device real-time sync and permissions | Your sync engine ([plugging one in](data.md#plugging-in-a-sync-engine)) | All platforms |
 | Server-fetched page data and mutations | Route `loader` + `+api.ts` | Web and native (via `ONE_SERVER_URL`) |
 
@@ -79,6 +80,16 @@ export function DraftInput({ threadId }: { threadId: string }) {
       }}
     />
   )
+}
+```
+
+The store lives on the device. A web prerender has no `localStorage`, so `Database.openKeyValue` refuses to open there and stops `one build` on an `ssg` or `ssr` route. Render the routes that use it on the client with a `+spa` suffix:
+
+```tsx fileName=routes/drafts+spa.tsx
+import { DraftInput } from '../components/DraftInput'
+
+export default function Drafts() {
+  return <DraftInput threadId="welcome" />
 }
 ```
 

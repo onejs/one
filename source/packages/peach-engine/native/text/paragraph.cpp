@@ -24,16 +24,19 @@ namespace {
 namespace para = skia::textlayout;
 
 #ifndef PEACH_STANDALONE_CORE
-bool regularSystemTextStyle(const para::TextStyle& style) {
+peach_text::SystemTextFace importedTextFace(const para::TextStyle& style) {
+    for (const auto& family : style.getFontFamilies())
+        if (const auto face = peach_text::pingFangFamilyFace({family.c_str(), family.size()}); face.weight) return face;
     const auto face = style.getFontStyle();
-    return style.getFontSize() < 20 && face.weight() == SkFontStyle::kNormal_Weight &&
+    const bool regular = style.getFontSize() < 20 && face.weight() == SkFontStyle::kNormal_Weight &&
         face.slant() == SkFontStyle::kUpright_Slant;
+    return {regular ? 400 : 0, false};
 }
 void demandImportedTextFonts(std::u16string_view text, const para::TextStyle& style) {
     if (!peach_text::lazyFontScope()) return;
     if (!std::any_of(text.begin(), text.end(), [](char16_t unit) { return unit >= 0x80; })) return;
     const bool android = peach::controls::device().personality == PEACH_PERSONALITY_ANDROID;
-    peach_text::demandNativeTextFonts(text, android, regularSystemTextStyle(style) ? 2 : 1);
+    peach_text::demandNativeTextFonts(text, android, importedTextFace(style).style());
 }
 #endif
 
@@ -196,7 +199,7 @@ struct Reader {
             if (record) record->variations.push_back({std::string(axis.c_str(), axis.size()), value});
             if (axis.size() == 4) coordinates.push_back({SkSetFourByteTag(axis[0], axis[1], axis[2], axis[3]), value});
         }
-        if (variations) {
+        if (!coordinates.empty()) {
             SkFontArguments::VariationPosition position{coordinates.data(), static_cast<int>(coordinates.size())};
             style.setFontArguments(SkFontArguments().setVariationDesignPosition(position));
         }
@@ -236,6 +239,10 @@ struct Reader {
         for (uint32_t i = 0; i < lines && valid; ++i) heights.push_back(scalar());
         if (record) { record->textKitBaselineOffset = baseline; record->textKitLineHeights = heights; }
         if (lines) { style.setTextKitLineHeights(std::move(heights)); style.setTextKitBaselineOffset(baseline); }
+        std::vector<SkScalar> gaps;
+        for (uint32_t i = 0, size = count(); i < size && valid; ++i) gaps.push_back(scalar());
+        if (record) record->paragraphGaps = gaps;
+        style.setParagraphGaps(std::move(gaps));
         const auto ellipsis = text();
         style.setEllipsis(ellipsis);
         if (record) record->ellipsis = std::string(ellipsis.c_str(), ellipsis.size());

@@ -23,26 +23,27 @@ import java.util.function.LongFunction;
 final class PeachDrawnAccessibility extends AccessibilityNodeProvider {
   private static final int NONE = Integer.MIN_VALUE;
   private static final int WORDS = 7;
+  // a row's last word. a named box is there for its test id alone, and assistive tech passes over it
+  private static final int ELEMENT = 0, TEXT = 1, NAMED = 2;
 
   private static final class Node {
     final long handle;
     final int id;
     final long parent;
     final Rect bounds;
-    final boolean text;
+    final int kind;
     final ArrayList<Node> children = new ArrayList<>();
 
-    Node(long handle, int id, long parent, Rect bounds, boolean text) {
+    Node(long handle, int id, long parent, Rect bounds, int kind) {
       this.handle = handle;
       this.id = id;
       this.parent = parent;
       this.bounds = bounds;
-      this.text = text;
+      this.kind = kind;
     }
   }
 
   private final View host;
-  private final View surfaceView;
   private final LongFunction<View> realPeer;
   private final AccessibilityManager manager;
   private final long core;
@@ -58,10 +59,9 @@ final class PeachDrawnAccessibility extends AccessibilityNodeProvider {
   private int focused = NONE;
   private int hovered = NONE;
 
-  PeachDrawnAccessibility(View host, View surfaceView, long core, int surface, long scope,
+  PeachDrawnAccessibility(View host, long core, int surface, long scope,
                           LongFunction<View> realPeer) {
     this.host = host;
-    this.surfaceView = surfaceView;
     this.core = core;
     this.surface = surface;
     this.scope = scope;
@@ -72,7 +72,7 @@ final class PeachDrawnAccessibility extends AccessibilityNodeProvider {
   private void update() {
     long[] rows = read(core, surface, scope, revision);
     if (rows == null) return;
-    float density = surfaceView.getResources().getDisplayMetrics().density;
+    float density = host.getResources().getDisplayMetrics().density;
     LongSparseArray<Node> previous = handles.clone();
     handles.clear();
     ids.clear();
@@ -86,7 +86,7 @@ final class PeachDrawnAccessibility extends AccessibilityNodeProvider {
       int bottom = Math.round((float) Double.longBitsToDouble(rows[at + 5]) * density);
       Node prior = previous.get(handle);
       Node node = new Node(handle, prior == null ? nextId++ : prior.id, parent,
-          new Rect(left, top, right, bottom), rows[at + 6] != 0);
+          new Rect(left, top, right, bottom), (int) rows[at + 6]);
       handles.put(handle, node);
       ids.put(node.id, node);
       paintOrder.add(node);
@@ -115,14 +115,15 @@ final class PeachDrawnAccessibility extends AccessibilityNodeProvider {
     if (description == null) return null;
     AccessibilityNodeInfo info = AccessibilityNodeInfo.obtain(host, node.id);
     info.setPackageName(host.getContext().getPackageName());
-    info.setClassName(node.text ? TextView.class.getName() : View.class.getName());
+    info.setClassName(node.kind == TEXT ? TextView.class.getName() : View.class.getName());
     info.setEnabled(host.isEnabled());
     Node parent = handles.get(node.parent);
     if (parent == null) info.setParent(host);
     else info.setParent(host, parent.id);
     for (Node child : node.children) info.addChild(host, child.id);
-    PeachAccessibility.populate(info, description);
-    if (node.text && info.getContentDescription() == null) {
+    if (node.kind == NAMED) info.setViewIdResourceName(description.field(3));
+    else PeachAccessibility.populate(info, description);
+    if (node.kind == TEXT && info.getContentDescription() == null) {
       byte[] text = readText(core, node.handle);
       if (text != null) info.setText(new String(text, StandardCharsets.UTF_8));
     }
@@ -139,30 +140,32 @@ final class PeachDrawnAccessibility extends AccessibilityNodeProvider {
         break;
       }
     }
-    info.setScreenReaderFocusable(node.text ||
+    info.setScreenReaderFocusable(node.kind == TEXT || node.kind == ELEMENT &&
         (description.flags & (PeachAccessibility.ELEMENT | PeachAccessibility.GROUP)) != 0);
-    info.setFocusable(info.isScreenReaderFocusable() || info.isClickable());
+    info.setFocusable(info.isFocusable() || info.isScreenReaderFocusable() || info.isClickable());
     info.setAccessibilityFocused(focused == node.id);
     info.addAction(focused == node.id ? AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS
         : AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS);
     Rect bounds = new Rect(node.bounds);
-    surfaceView.getLocationOnScreen(screen);
+    host.getLocationOnScreen(screen);
     bounds.offset(screen[0], screen[1]);
     info.setBoundsInScreen(bounds);
-    if (parent == null) host.getLocationOnScreen(screen);
-    else {
+    if (parent != null) {
       screen[0] += parent.bounds.left;
       screen[1] += parent.bounds.top;
     }
     bounds.offset(-screen[0], -screen[1]);
     info.setBoundsInParent(bounds);
-    info.setVisibleToUser(host.isShown() && !bounds.isEmpty());
+    // an element clipped to nothing, such as a visually hidden input, stays reachable as on the page
+    info.setVisibleToUser(host.isShown());
     return info;
   }
 
   @Override public AccessibilityNodeInfo findFocus(int focus) {
-    if (focus != AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) return null;
-    return createAccessibilityNodeInfo(focused);
+    if (focus == AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) return createAccessibilityNodeInfo(focused);
+    update();
+    Node node = handles.get(focus(core, surface));
+    return node == null ? null : info(node);
   }
 
   @Override public List<AccessibilityNodeInfo> findAccessibilityNodeInfosByText(String text, int id) {
@@ -215,11 +218,11 @@ final class PeachDrawnAccessibility extends AccessibilityNodeProvider {
     update();
     int id = NONE;
     if (event.getActionMasked() != MotionEvent.ACTION_HOVER_EXIT) {
-      surfaceView.getLocationOnScreen(screen);
+      host.getLocationOnScreen(screen);
       int x = (int) event.getRawX() - screen[0], y = (int) event.getRawY() - screen[1];
       for (int at = paintOrder.size() - 1; at >= 0; --at) {
         Node node = paintOrder.get(at);
-        if (node.bounds.contains(x, y)) {
+        if (node.kind != NAMED && node.bounds.contains(x, y)) {
           id = node.id;
           break;
         }
@@ -252,4 +255,5 @@ final class PeachDrawnAccessibility extends AccessibilityNodeProvider {
 
   private static native long[] read(long core, int surface, long scope, long[] revision);
   private static native byte[] readText(long core, long node);
+  private static native long focus(long core, int surface);
 }

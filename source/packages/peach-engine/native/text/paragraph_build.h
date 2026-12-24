@@ -177,6 +177,7 @@ MeasuredParagraph buildMeasureParagraph(int32_t root, double maxWidth, const Par
 void dropWidgetFontParagraphs(uintptr_t owner);
 void setFontCollection(sk_sp<skia::textlayout::FontCollection> collection);
 void bindLayoutFontProvider(uintptr_t provider);
+sk_sp<SkTypeface> pictureAlias(const char* family, SkFontStyle style);
 void setCssFontManager(sk_sp<SkFontMgr> manager, std::vector<std::string> families);
 sk_sp<skia::textlayout::FontCollection> fontCollection();
 #ifdef PEACH_GUEST

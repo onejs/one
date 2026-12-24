@@ -1657,9 +1657,7 @@ ${cases.join('\n')}
       ...(hasModel ? [`  @ObservedObject var model: ${short}Model`] : []),
       ...(leaf ? [] : ['  @ObservedObject var children: OneNativeChildren']),
       '  @ObservedObject var style: OneNativeContainerStyle',
-      ...(environment
-        ? ['  @ObservedObject var environment: OneNativeEnvironmentModel']
-        : []),
+      ...(environment ? ['  let environment: OneNativeEnvironmentModel'] : []),
       ...(leaf ? [] : ['  let standalone: Bool']),
       ...(scheme ? ['  @ObservedObject var bridge: OneNativeSchemeBridge'] : []),
     ]
@@ -1681,12 +1679,8 @@ ${cases.join('\n')}
     const measure = measuresScroll ? 'oneNativeMeasureScrollContent' : 'oneNativeMeasured'
     const body = [
       (items ? 'let mounted = model.mounted(children.items)\n    ' : '') +
-        indent(
-          environment
-            ? `OneNativeEnvironment(model: environment, content: ${styled})`
-            : styled,
-          4,
-        ),
+        indent(styled, 4),
+      ...(environment ? ['    .modifier(OneNativeEnvironment(model: environment))'] : []),
       ...(measured ? [`    .${measure}(${measuredWhen}, model.onHeight)`] : []),
       ...(scheme ? ['    .oneNativeScheme(standalone, bridge.scheme)'] : []),
     ]

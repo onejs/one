@@ -38,6 +38,41 @@ first one directly. The hooks are named imports from `one`, not methods on
 `One.Localization`. Your app supplies the translations; this API tells you
 which language and formats to use.
 
+## Right-to-left layouts
+
+Set the document element's `dir` attribute to lay the app out in its language's
+direction, as on the web:
+
+```tsx
+import { One } from 'one'
+
+const [locale] = One.Localization.getLocales()
+document.documentElement?.setAttribute('dir', locale.textDirection)
+```
+
+Pages follow it. On iOS the tab bar, stack and sheets follow it too: tab
+order, the back swipe edge, and push and sheet animations. Remove the
+attribute to follow the system again.
+
+iOS starts an app right to left only for a language its Info.plist lists in
+`CFBundleLocalizations`, so list the languages your app supports:
+
+```ts fileName=one.config.ts
+import type { OneProjectOptions } from 'one'
+
+export default {
+  app: { name: 'Atlas' },
+  native: {
+    app: {
+      ios: {
+        bundleId: 'com.example.atlas',
+        infoPlist: { CFBundleLocalizations: ['en', 'ar', 'he'] },
+      },
+    },
+  },
+} satisfies OneProjectOptions
+```
+
 ## API reference
 
 <PropsTable

@@ -177,11 +177,12 @@ struct SheetChunk {
   std::vector<Frame> frames;
   std::vector<Registration> registrations;
   std::vector<FontFace> fonts;
-  std::vector<uint8_t> fontData;
+  std::shared_ptr<const std::vector<uint8_t>> fontData;
 };
 
-std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes,
-                                      uint32_t schema, AtomTable& atoms);
+// a sheet names its properties, so the style schema it was compiled against (word 2)
+// does not change how it reads
+std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes, AtomTable& atoms);
 
 enum class CascadeOrigin : uint8_t { UserAgent, User, Author };
 

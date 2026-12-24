@@ -31,6 +31,9 @@ const lazy = (name: string, load: () => unknown) =>
 const lazyFrom = (names: string, load: () => Record<string, unknown>) =>
   names.split(' ').forEach((name) => lazy(name, () => load()[name]))
 module.exports.TurboModuleRegistry = TurboModuleRegistry
+module.exports.unstable_batchedUpdates = <T>(fn: (value: T) => void, value: T) => {
+  fn(value)
+}
 lazyFrom(
   'Easing NativeEventEmitter findNodeHandle UIManager BackHandler I18nManager AppState Appearance Linking Alert processColor PlatformColor DynamicColorIOS',
   () => require('./native-modules'),
@@ -53,6 +56,12 @@ const direct: Record<string, () => unknown> = {
   NativeText: () => require('@one/runtime/react-native/native-text').NativeText,
   DeviceEventEmitter: () => require('./native-events').DeviceEventEmitter,
   NativeModules: () => require('./native-registry').NativeModules,
+  Networking: () => def(require('react-native/Libraries/Network/RCTNetworking')),
+  AssetRegistry: () =>
+    require('react-native/src/private/assets/AssetRegistry').AssetRegistry,
+  LayoutAnimation: () =>
+    def(require('react-native/Libraries/LayoutAnimation/LayoutAnimation')),
+  Modal: () => def(require('react-native/Libraries/Modal/Modal')),
   Platform: () => def(require('react-native/Libraries/Utilities/Platform')),
   RefreshControl: () =>
     def(require('react-native/Libraries/Components/RefreshControl/RefreshControl')),

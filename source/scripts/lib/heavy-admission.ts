@@ -118,6 +118,13 @@ export function releaseHeavyWindowIfHeld(): void {
   if (nativeWindowAdmission()?.kind === 'heavy') releaseHeavyWindow()
 }
 
+// for a command whose remaining work runs elsewhere. a window that a wider script holds
+// still covers what that script runs next.
+export function releaseOwnHeavyWindow(): void {
+  const admission = nativeWindowAdmission()
+  if (admission?.kind === 'heavy' && admission.own) releaseHeavyWindow()
+}
+
 export function releaseOwnedHeavyCoreGrant(scriptFile: string): boolean {
   if (process.env.PEACH_HEAVY_GRANT_REEXEC !== scriptFile) return false
   delete process.env.PEACH_HEAVY_GRANT_REEXEC
@@ -139,18 +146,10 @@ export function heavyCommand(
   if (process.env.CI === 'true' || heavyAdmission() || !teamMachineInstalled()) {
     return [command[0]!, command.slice(1)]
   }
+  const bounded = boundedHeavyCores(cores)
   return [
     'tm',
-    [
-      'run',
-      '--window',
-      'heavy',
-      '--wait',
-      '--cores',
-      String(boundedHeavyCores(cores)),
-      '--',
-      ...command,
-    ],
+    ['run', '--window', 'heavy', '--wait', '--cores', String(bounded), '--', ...command],
   ]
 }
 

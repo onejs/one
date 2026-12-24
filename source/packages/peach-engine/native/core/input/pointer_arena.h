@@ -17,6 +17,7 @@
 #include <optional>
 #include <unordered_map>
 #include <utility>
+#include <unordered_set>
 #include <vector>
 
 #include "../peach_core.h"
@@ -62,6 +63,10 @@ struct Host {
   // the observer's moves inside the slop arrive as PEACH_TOUCH_MOVED_IN_SLOP
   bool (*holds_touch_slop)(void* user, int slot) = nullptr;
   const double* (*css_hit_slop)(void* user, int slot) = nullptr;
+  // a right-to-left css scroller rests at its right edge, so scrollLeft runs negative toward the start
+  bool (*right_to_left)(void* user, int slot) = nullptr;
+  // the element whose children the native view at slot holds, or -1
+  int (*content_owner)(void* user, int slot) = nullptr;
 };
 
 // a container's content is its children, the way react native's scroll view
@@ -135,6 +140,14 @@ class PointerArena {
   bool retains(int slot) const;
   void retained_slots(std::vector<int>& slots) const;
   bool has_active_drag(uint32_t pointer) const { return inspect_drag(pointer, nullptr); }
+  // whether a page gesture must leave this pan to the content: a recognizer is dragging, or the
+  // touch began where touch-action leaves the pan to the page's own pointer handlers
+  bool owns_pan(uint32_t pointer, uint8_t direction) const;
+  // a touch that lands on this node starts no tap, here or on the nodes around it
+  void set_owns_tap(int slot, bool owns) {
+    if (owns) own_taps_.insert(slot);
+    else if (!own_taps_.empty()) own_taps_.erase(slot);
+  }
   const std::vector<int>* tracked_pointers(int tag) const { return arbitration_.tracked_pointers(tag); }
   bool track_pending_rightward_pans(uint32_t pointer, std::vector<int>& tags) const {
     return inspect_drag(pointer, &tags);
@@ -212,6 +225,7 @@ class PointerArena {
   bool stop_nested(int slot);
   // touches feed every recognizer on the path but hover ones, the hover stream only those
   std::vector<int> recognizers_on(const std::vector<int>& path, bool hover = false) const;
+  std::unordered_set<int> own_taps_;
   int owner(int tag) const;
   void feed(gesture::Phase phase, const std::vector<Contact>& changed, double time,
             ScrollClaim claim = ScrollClaim::kNone, int claim_slot = -1);
@@ -244,6 +258,9 @@ class PointerArena {
   std::set<int> animating_;
   struct TimedScroll { double from_x, from_y, x, y, start; };
   std::map<int, TimedScroll> timed_;
+  int advancing_timed_slot_ = -1;
+  bool advancing_timed_interrupted_ = false;
+  bool advancing_timed_step_ = false;
   void end_timed(int slot, double time);
   std::unordered_map<int, scroll::ScrollProps> props_;
   std::set<int> pending_content_offsets_;

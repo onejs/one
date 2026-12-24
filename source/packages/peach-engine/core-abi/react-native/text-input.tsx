@@ -38,6 +38,7 @@ type TextInputViewProps = NativeAccessibilityProps &
     style?: StyleProp<SootSimStyle>
     placeholderTextColor?: ColorValue
     selectionColor?: ColorValue
+    cursorColor?: ColorValue
     editable?: boolean
     onLayout?: ViewProps['onLayout']
     onContentSizeChange?: unknown
@@ -94,6 +95,7 @@ function viewProps(props: TextInputViewProps) {
   }
   result.placeholderTextColor = processColor(props.placeholderTextColor) ?? undefined
   result.selectionColor = processColor(props.selectionColor) ?? undefined
+  result.cursorColor = processColor(props.cursorColor) ?? undefined
   if (
     process.env.VXRN_PLATFORM === 'android' &&
     typeof props.onContentSizeChange === 'function'

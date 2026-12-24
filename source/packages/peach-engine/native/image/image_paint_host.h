@@ -82,10 +82,7 @@ uintptr_t registerLiveBitmap(std::string_view sourceKey, int revision, void* ext
                              const uint8_t* pixels, uint32_t byteLength,
                              uint32_t width, uint32_t height, bool bgra, bool holdUpload);
 void releaseLiveBitmap(std::string_view sourceKey);
-bool completeNodeDecode(int nodeId, double token, std::string_view requestKey,
-                        std::string_view uri, uintptr_t imagePtr, double bytes,
-                        double pixels, double scale, double intrinsicWidth);
-void failNodeDecode(int nodeId, std::string_view requestKey);
+void holdDecodedImage(int nodeId, const std::string& key, SkImage* image);
 
 // App snapshot & WebView / live-frame native registration.
 int queueAppSnapshotCopy(std::string_view appId, uint32_t srcTargetId,
@@ -103,7 +100,8 @@ void clearLiveFrame(std::string_view channel);
 bool enqueueDecodeRequest(const PendingDecodeRequest& req);
 std::vector<PendingDecodeRequest> takePendingDecodeRequests();
 int pendingDecodeRequestCount();
-int visiblePendingDecodeCount();
+uint64_t pageDecodeChecks();
+int visiblePendingDecodeCount(std::string_view surface = {});
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
 bool canDecodeEncodedOffThread();
 sk_sp<SkImage> offThreadDecodedImage(const uint8_t* bytes, size_t length, SkISize size,

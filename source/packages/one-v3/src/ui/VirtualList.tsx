@@ -1,8 +1,10 @@
+import { createRowPool } from '@one/runtime/globals/row-pool'
 import {
   memo,
   startTransition,
   useCallback,
   useImperativeHandle,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useReducer,
@@ -134,7 +136,7 @@ function targetOffset(
 function scrollPosition(node: HTMLElement, viewport: HTMLElement) {
   let x = 0
   let y = 0
-  for (let parent = node; parent !== viewport; ) {
+  for (let parent = node; parent !== viewport;) {
     x += parent.offsetLeft
     y += parent.offsetTop
     const next = parent.offsetParent
@@ -178,6 +180,24 @@ function readMotionRows(
   return rows
 }
 
+const ListRowContent = memo(function ListRowContent<T>({
+  binding,
+  item,
+  index,
+  render,
+}: {
+  binding: {
+    transition(intent: RowTransition): void
+    ownResize(): () => void
+    afterProjection(untilRemoved: AbortSignal): PromiseLike<void>
+  }
+  item: T
+  index: number
+  render(item: T, index: number): ReactNode
+}) {
+  return <ItemProjection value={binding}>{render(item, index)}</ItemProjection>
+})
+
 const ListRow = memo(function ListRow<T>({
   item,
   index,
@@ -188,6 +208,7 @@ const ListRow = memo(function ListRow<T>({
   render,
   stage,
   wait,
+  top,
   exit,
 }: {
   item: T
@@ -199,9 +220,26 @@ const ListRow = memo(function ListRow<T>({
   render(item: T, index: number): ReactNode
   stage(key: string, element: HTMLElement, intent: RowTransition): void
   wait(element: HTMLElement, untilRemoved: AbortSignal): PromiseLike<void>
+  top?: number
   exit?: boolean
 }) {
   const element = useRef<HTMLDivElement>(null)
+  const prevRowKey = useRef(rowKey)
+  useLayoutEffect(() => {
+    if (prevRowKey.current === rowKey) return
+    prevRowKey.current = rowKey
+    const node = element.current
+    if (!node) return
+    if (
+      document.activeElement instanceof HTMLElement &&
+      node.contains(document.activeElement)
+    )
+      document.activeElement.blur()
+    for (const anim of node.getAnimations?.({ subtree: true }) ?? []) {
+      if (typeof CSSTransition !== 'undefined' && anim instanceof CSSTransition)
+        anim.cancel()
+    }
+  }, [rowKey])
   const binding = useMemo(
     () => ({
       transition(intent: RowTransition) {
@@ -248,10 +286,18 @@ const ListRow = memo(function ListRow<T>({
               right: 0,
               pointerEvents: 'none',
             }
-          : rowStyle
+          : top !== undefined
+            ? {
+                ...rowStyle,
+                position: 'absolute',
+                top,
+                left: 0,
+                right: 0,
+              }
+            : rowStyle
       }
     >
-      <ItemProjection value={binding}>{render(item, index)}</ItemProjection>
+      <ListRowContent binding={binding} item={item} index={index} render={render} />
     </div>
   )
 })
@@ -274,6 +320,7 @@ function WebVirtualList<T>(props: VirtualListProps<T>) {
 function BrowserList<T>({
   items,
   itemKey,
+  itemType,
   renderItem,
   estimatedRowHeight = 0,
   measurement,
@@ -319,7 +366,10 @@ function BrowserList<T>({
   const footerRef = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const [revision, resized] = useReducer((value: number) => value + 1, 0)
-  const itemKeys = useMemo(() => items.map(itemKey), [items, itemKey])
+  const itemKeys = useMemo(
+    () => items.map((item, index) => String(itemKey(item, index))),
+    [items, itemKey],
+  )
   const [previousModel, setModel] = useState<ListModel>(() => ({
     keys: itemKeys,
     revision: 0,
@@ -1165,36 +1215,80 @@ function BrowserList<T>({
     [atEnd],
   )
 
+  const [rowPool] = useState(createRowPool)
+  const pinSet = useMemo(() => (pins.length ? new Set(pins) : null), [pins])
+  const recycledPlan =
+    itemType && !motionEnabled
+      ? rowPool.plan(
+          mounted,
+          (index) => keys[index],
+          (index) => {
+            const raw = itemType(items[index]!, index)
+            return `${typeof raw}:${raw}`
+          },
+          (index) => Boolean(pinSet?.has(index)),
+        )
+      : undefined
+  const nextPool = recycledPlan?.next
+  useInsertionEffect(() => {
+    rowPool.commit(nextPool)
+  }, [rowPool, nextPool])
+
   if (loadError) throw loadError
 
   const rows: ReactNode[] = []
-  let next = 0
-  for (const index of mounted) {
-    const gap = index === next ? 0 : heights.offset(index) - heights.offset(next)
-    const key = keys[index]!
-    if (gap > 0)
-      rows.push(<div key={`gap:${index}`} aria-hidden style={{ height: gap }} />)
-    const item = items[index]!
-    const selectable =
-      Boolean(onSelectItem) && (isItemSelectable ? isItemSelectable(item, index) : true)
-    const selected = selectedKey != null && selectedKey === key
-    rows.push(
-      <ListRow
-        key={`row:${key}`}
-        item={item}
-        index={index}
-        rowKey={key}
-        selectable={selectable}
-        selected={selected}
-        onClick={handleRowClick}
-        render={renderItem}
-        stage={stageTransition}
-        wait={waitForProjection}
-      />,
-    )
-    next = index + 1
+  let tail = 0
+  if (recycledPlan) {
+    for (const { slot, key, index } of recycledPlan.rows) {
+      const item = items[index]!
+      const selectable =
+        Boolean(onSelectItem) && (isItemSelectable ? isItemSelectable(item, index) : true)
+      const selected = selectedKey != null && selectedKey === key
+      rows.push(
+        <ListRow
+          key={slot}
+          item={item}
+          index={index}
+          rowKey={key}
+          top={heights.offset(index)}
+          selectable={selectable}
+          selected={selected}
+          onClick={handleRowClick}
+          render={renderItem}
+          stage={stageTransition}
+          wait={waitForProjection}
+        />,
+      )
+    }
+  } else {
+    let next = 0
+    for (const index of mounted) {
+      const gap = index === next ? 0 : heights.offset(index) - heights.offset(next)
+      const key = keys[index]!
+      if (gap > 0)
+        rows.push(<div key={`gap:${index}`} aria-hidden style={{ height: gap }} />)
+      const item = items[index]!
+      const selectable =
+        Boolean(onSelectItem) && (isItemSelectable ? isItemSelectable(item, index) : true)
+      const selected = selectedKey != null && selectedKey === key
+      rows.push(
+        <ListRow
+          key={`row:${key}`}
+          item={item}
+          index={index}
+          rowKey={key}
+          selectable={selectable}
+          selected={selected}
+          onClick={handleRowClick}
+          render={renderItem}
+          stage={stageTransition}
+          wait={waitForProjection}
+        />,
+      )
+      next = index + 1
+    }
+    tail = heights.offset(items.length) - heights.offset(next)
   }
-  const tail = heights.offset(items.length) - heights.offset(next)
   for (const [key, retired] of exits) {
     if (!canRetain) break
     if (itemsByKey.has(key)) continue
@@ -1227,7 +1321,16 @@ function BrowserList<T>({
       onScroll={observeScroll ? enqueueScroll : undefined}
     >
       <div ref={headerRef}>{header}</div>
-      <div ref={body} style={motionEnabled ? motionBodyStyle : bodyStyle}>
+      <div
+        ref={body}
+        style={
+          motionEnabled
+            ? motionBodyStyle
+            : recycledPlan && items.length > 0
+              ? { ...bodyStyle, height: heights.offset(items.length) }
+              : bodyStyle
+        }
+      >
         {rows}
         {tail > 0 ? <div aria-hidden style={{ height: tail }} /> : null}
         {items.length === 0 ? empty : null}

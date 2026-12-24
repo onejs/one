@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import {
   copyFile,
   cp,
@@ -16,6 +16,7 @@ import { buildServer } from './buildServer'
 import { writeNodeListener, writeVercelOutput } from './deployment'
 import {
   loadOneOptions,
+  webRendering,
   loadProjectRoutes,
   type OneProjectOptions,
   type WebAppFlags,
@@ -55,6 +56,7 @@ export async function buildApp(options: BuildAppOptions) {
   // the project need the project's real path too
   const root = realpathSync(resolve(options.root))
   const oneOptions = options.oneOptions ?? (await loadOneOptions(root))
+  const rendering = webRendering(oneOptions, options)
   const deploy = oneOptions.web?.deploy
   const platform = typeof deploy === 'string' ? deploy : deploy?.target
   const staticExport = options.target === 'static'
@@ -80,6 +82,19 @@ export async function buildApp(options: BuildAppOptions) {
   const server = resolve(options.outdir, 'server')
   const publicRoot = resolve(root, options.publicDir ?? 'public')
   checkAssetsDirectory(publicRoot, assets)
+  // files left from an earlier build would deploy with this one; a static export
+  // already builds into a fresh staging folder
+  if (!staticExport) {
+    const out = resolve(options.outdir)
+    const toRoot = relative(existsSync(out) ? realpathSync(out) : out, root)
+    if (toRoot === '' || !leavesFolder(toRoot))
+      throw new Error('the build output folder must not contain the project')
+    await Promise.all(
+      [assets, server].map((path) =>
+        removeRetrying(path, { recursive: true, force: true }),
+      ),
+    )
+  }
   const common = {
     root,
     projectRoutes: await loadProjectRoutes(root, oneOptions, options.routerRoot),
@@ -87,7 +102,7 @@ export async function buildApp(options: BuildAppOptions) {
     cacheKey: options.cacheKey,
     flags: options.flags,
     publicDir: options.publicDir,
-    renderer: options.renderer,
+    renderer: rendering.renderer,
     basePath,
   }
   const background = createWebBackground({ root, development: false, basePath })
@@ -97,7 +112,7 @@ export async function buildApp(options: BuildAppOptions) {
       outdir: assets,
       keepComponentNames: options.keepComponentNames,
       environment: options.clientEnvironment,
-      plugins: options.clientPlugins,
+      plugins: rendering.clientPlugins,
     },
     background,
   )
@@ -110,7 +125,7 @@ export async function buildApp(options: BuildAppOptions) {
       outdir: server,
       target,
       environment: options.serverEnvironment,
-      plugins: options.serverPlugins,
+      plugins: rendering.serverPlugins,
       client: client.assets,
       staticAssets: {
         directory: assets,

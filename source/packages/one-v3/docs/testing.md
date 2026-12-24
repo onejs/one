@@ -72,14 +72,14 @@ test('a downward drag closes the keyboard', async () => {
 | Headless (default) | `one test` (downloads the Stage runtime on first use, or `--runtime <dir>` for an unpacked one; add `--trace` for native-core commit traces) |
 | Headless iOS bundle | `one test --platform ios` (compiles with the One native compiler and runs on the Stage runtime, with a virtual clock and a modeled keyboard) |
 | Web (Chromium) | `one test --target web --fps` (uses Playwright Chromium; pass `--url http://...` to test a running server) |
-| iOS Simulator | `one test --target ios --device <UDID> --app <app bundle>` (or `--bundle-id <id>`; requires a One development app and the One-enabled AXe build on a booted simulator) |
+| iOS Simulator | `one test --target ios --device <UDID> --app <app bundle>` (or `--bundle-id <id>`; requires a One development app on a booted simulator) |
 | macOS | `one test --target macos --app <app bundle>` (requires Accessibility permission) |
 | Android | `one test --target android --device <ADB serial> --bundle-id <app ID>` (optional `--app <APK>`) |
 | Linux | `one test --target linux --app <built launcher>` (optional `--bundle-id <app ID>`; runs on Linux under Wayland/Sway) |
 
 Add `--json` for machine-readable output, `--fps` on a real target for frame rate, p95 and CPU, and `--scheme <scheme>` when a native test opens a deep link.
 
-For a compiled simulator test app, set `native.app.ios.diagnostics` to `true` in the test build. Put an AXe executable built with One test input on your PATH. In the One workspace, `bash scripts/lib/axe-input.sh --prepare` builds that executable and prints its path. Use `--scheme` with fixture deep links to keep the app running across cases.
+For a compiled simulator test app, set `native.app.ios.diagnostics` to `true` in the test build. The first tap downloads One's build of [AXe](https://github.com/cameroncooke/AXe) into `~/.one/axe` and checks its SHA-256; [build-one-axe.ts](https://github.com/onejs/one/blob/main/source/packages/one-native-engine/scripts/build-one-axe.ts) rebuilds it from source. Use `--scheme` with fixture deep links to keep the app running across cases.
 
 ## Auditing with `one verify`
 

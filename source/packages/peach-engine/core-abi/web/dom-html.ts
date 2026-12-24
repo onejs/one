@@ -44,6 +44,7 @@ export const htmlTags = [
   'hgroup',
   'hr',
   'i',
+  'iframe',
   'img',
   'input',
   'ins',

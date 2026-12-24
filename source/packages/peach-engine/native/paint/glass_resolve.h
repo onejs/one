@@ -103,6 +103,7 @@ namespace peach_glass_resolve {
   F(VibrancyLuma, "vibrancyLuma=rec601|rec709", 1)                                    \
   F(CapturePadding, "capturePadding", 1)                                              \
   F(BlurSigma, "blurSigma", 1)                                                        \
+  F(WideBlurSigma, "wideBlurSigma", 1)                                                \
   F(ChromaticAberration, "chromaticAberration", 1)                                    \
   F(RefractionInset, "refractionInset", 1)                                            \
   F(RefractionExponent, "refractionExponent", 1)                                      \
@@ -132,6 +133,7 @@ namespace peach_glass_resolve {
                         "adaptiveForeground.darkMaterial.baseLevel;"                  \
                         "adaptiveForeground.darkMaterial.levelLumaSlope;"             \
                         "adaptiveForeground.darkMaterial.chromaGain", 6)              \
+  F(OuterRim, "outerRim.width;outerRim.wallOpacity/2;outerRim.endOpacity/2", 5)       \
   F(StaticBackdrop, "staticBackdrop", 1)
 
 // a shadow, contour ring, rim lighting and body curve, each a run of fields
@@ -226,10 +228,10 @@ peach_paint::PaintValue writeGlassEffect(bool clear, int scheme, double radius,
 void writeToolbarButton(double radius, double* record, peach_paint::PaintValue* paintOut = nullptr);
 void writeSheet(double* record);
 void writeRegularGlass(double radius, double* record, peach_paint::PaintValue* paintOut = nullptr);
-void writeActionSheet(double radius, bool darkAlert, double* record,
-                      peach_paint::PaintValue* paintOut = nullptr, bool permission = false);
+void writeActionSheet(double radius, double* record,
+                      peach_paint::PaintValue* paintOut = nullptr);
 void writeToolbarCapsule(double radius, bool prominent, const double* tint, double* record,
-                         peach_paint::PaintValue* paintOut = nullptr, int colorScheme = 0);
+                         peach_paint::PaintValue* paintOut = nullptr, int colorScheme = 0, bool enabled = true);
 peach_paint::PaintValue writeButtonGlass(double radius, bool prominent, bool enabled, bool uiKit,
     int scheme, double bodyScale, const std::array<double, 4>* tint, double* record);
 void writeSidebar(double radius, double* record);
@@ -237,6 +239,10 @@ void drawToolbarOverlay(SkCanvas*, SkSurface*, double surfaceId, double dpr, dou
                         double x, double y, double w, double h, double radius,
                         bool dark, bool reduceTransparency, bool increaseContrast, double tintAmount,
                         SkImage* tenant, double tenantScale);
+// the clear lens of the text magnifier, bending the edge of what `surface` already shows
+// by `bend`, 0 to 1
+void drawMagnifierLens(SkCanvas*, SkSurface*, double dpr, double now, double w, double h,
+                       double radius, double bend);
 
 // the shapes a glass bridges with (glass-paint.ts LiquidGlassMerge), written to
 // out as bounds x y w h, centre x y, then per member x y w h radius earlier

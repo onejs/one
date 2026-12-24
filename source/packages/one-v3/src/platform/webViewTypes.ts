@@ -11,39 +11,67 @@ export type WebViewHandle = {
   goBack(): void
   goForward(): void
   reload(): void
-  evaluateJavaScript(source: string): void
+  evaluate(script: string): void
+  // reaches the page's window as a message event
+  postMessage(data: string): void
 }
 
 type WebViewEvents = {
-  onNavigationStateChange?(state: WebViewNavigation): void
+  onNavigate?(state: WebViewNavigation): void
   onLoadStart?(): void
   onLoadEnd?(): void
-  onError?(description: string): void
+  onError?(message: string): void
   onHttpError?(statusCode: number): void
-  onScroll?(offset: { x: number; y: number }): void
+  // the page sends with window.oneWebView.postMessage(data)
   onMessage?(data: string): void
   onProcessTerminate?(): void
+  // the page's scroll offset in points; ios, android, and an html source on the web
+  onScroll?(offset: WebViewScroll): void
 }
+
+export type WebViewScroll = { x: number; y: number }
+
+export type WebViewInset = {
+  top?: number
+  right?: number
+  bottom?: number
+  left?: number
+}
+
+// a page's url, or a document with the origin its relative links resolve against
+export type WebViewSource = string | { html: string; baseUrl?: string }
 
 export type WebViewProps = WebViewEvents & {
-  source: { uri: string } | { html: string; baseUrl?: string }
+  source: WebViewSource
+  // runs in every page at document end
+  script?: string
   style?: CSSProperties
-  testID?: string
+  // space the page scrolls under, such as a translucent header; ios
+  inset?: WebViewInset
+  // edge swipes go back and forward; ios and macos
+  swipeNavigation?: boolean
+  id?: string
   ref?: Ref<WebViewHandle>
-  injectedJavaScript?: string
 }
 
+export function nativeWebViewSource(source: WebViewSource) {
+  return typeof source === 'string' ? { uri: source } : source
+}
+
+export function postMessageScript(data: string) {
+  return `window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(data)}}))`
+}
 export function webViewEventOptions(events: WebViewEvents) {
   return {
-    onLoadingStart: !!(events.onLoadStart || events.onNavigationStateChange),
-    onLoadingFinish: !!(events.onLoadEnd || events.onNavigationStateChange),
+    onLoadingStart: !!(events.onLoadStart || events.onNavigate),
+    onLoadingFinish: !!(events.onLoadEnd || events.onNavigate),
     onLoadingError: !!(events.onError || events.onLoadEnd),
     onHttpError: !!events.onHttpError,
-    onScroll: !!events.onScroll,
     messagingEnabled: !!events.onMessage,
     onMessage: !!events.onMessage,
     onContentProcessDidTerminate: !!events.onProcessTerminate,
     onRenderProcessGone: !!events.onProcessTerminate,
+    onScroll: !!events.onScroll,
   }
 }
 
@@ -61,7 +89,7 @@ export function dispatchWebViewEvent(
       typeof canGoBack === 'boolean' &&
       typeof canGoForward === 'boolean'
     )
-      props.onNavigationStateChange?.({
+      props.onNavigate?.({
         url,
         ...(typeof title === 'string' && { title }),
         canGoBack,
@@ -74,21 +102,21 @@ export function dispatchWebViewEvent(
     if (typeof payload.statusCode === 'number') props.onHttpError?.(payload.statusCode)
   } else if (event === 'onMessage') {
     if (typeof payload.data === 'string') props.onMessage?.(payload.data)
-  } else if (
-    event === 'onRenderProcessGone' ||
-    event === 'onContentProcessDidTerminate'
-  ) {
-    props.onProcessTerminate?.()
   } else if (event === 'onScroll') {
     const offset = payload.contentOffset
     if (
-      offset &&
       typeof offset === 'object' &&
+      offset !== null &&
       'x' in offset &&
       'y' in offset &&
       typeof offset.x === 'number' &&
       typeof offset.y === 'number'
     )
       props.onScroll?.({ x: offset.x, y: offset.y })
+  } else if (
+    event === 'onRenderProcessGone' ||
+    event === 'onContentProcessDidTerminate'
+  ) {
+    props.onProcessTerminate?.()
   }
 }

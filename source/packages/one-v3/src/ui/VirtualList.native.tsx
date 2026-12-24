@@ -7,17 +7,24 @@ import {
   type PeachInstance,
 } from '@one/runtime/web/react-client'
 import { ListItems } from '@one/runtime/web/react-list'
-import { useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef } from 'react'
+import {
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { observeNativeFontLoads } from '../platform/fonts/createNativeFonts'
 import { Scroll, type ScrollEvent, type ScrollHandle } from '../platform/Scroll.ios'
 import { ExactList, type ExactListPlatform, type MeasuredListProps } from './exactList'
+import { ListRowProjection, RowKeyContext } from './itemProjection'
 import { ItemTransition } from './ItemTransition'
 import { edgeDistances, followEndContent, useListEdges } from './listEdges'
 import {
-  handleNativeListProjection,
+  createListProjectionManager,
   nativeListMotion,
-  NativeListMotionPolicy,
-  NativeListMotionRow,
+  type ListProjectionManager,
 } from './nativeListMotion'
 import { NativeTableList } from './nativeTableList'
 import { changeMotion, followThreshold } from './virtualListPolicy'
@@ -117,6 +124,7 @@ export const VirtualList = Object.assign(NativeVirtualList, { ItemTransition })
 function ScrollVirtualList<T>({
   items,
   itemKey,
+  itemType,
   renderItem,
   estimatedRowHeight = 0,
   measurement,
@@ -157,6 +165,26 @@ function ScrollVirtualList<T>({
 }: MeasuredListProps<T> & { macTable: boolean }) {
   const scroll = useRef<ScrollHandle>(null)
   const content = useRef<PeachInstance>(null)
+  const [projections] = useState(createListProjectionManager)
+  useLayoutEffect(() => {
+    projections.sync(motion)
+  })
+  const handleChildProjection = useCallback(
+    (
+      event: Parameters<ListProjectionManager['handle']>[0],
+      node: PeachInstance,
+      release?: () => void,
+    ) => projections.handle(event, node, release),
+    [projections],
+  )
+  const handleWindowCommit = useCallback(
+    (indices: readonly number[]) => {
+      projections.commit(content.current)
+      onWindowCommit?.(indices)
+    },
+    [projections, onWindowCommit],
+  )
+  useLayoutEffect(() => () => projections.close(), [projections])
   const listMotion = useMemo(() => nativeListMotion(motion), [motion])
   const threshold = useMemo(() => followThreshold(followEnd, 1), [followEnd])
   const hasItems = items.length > 0 || !!listMotion || !!threshold
@@ -345,7 +373,7 @@ function ScrollVirtualList<T>({
       const contentNode = renderItem(item, index)
       if (!onSelectItem) return contentNode
       const selectable = isItemSelectable ? isItemSelectable(item, index) : true
-      const selected = selectedKey != null && selectedKey === itemKey(item, index)
+      const selected = selectedKey != null && selectedKey === String(itemKey(item, index))
       return (
         <div
           data-selected={selected ? '' : undefined}
@@ -362,7 +390,7 @@ function ScrollVirtualList<T>({
     () =>
       macTable
         ? items.map((item, index) => ({
-            key: itemKey(item, index),
+            key: String(itemKey(item, index)),
             selectable: isItemSelectable?.(item, index) ?? true,
           }))
         : undefined,
@@ -411,10 +439,11 @@ function ScrollVirtualList<T>({
     >
       {header}
       {hasItems ? (
-        <NativeListMotionPolicy value={motion}>
+        <ListRowProjection value={projections.row}>
           <ListItems
             data={items}
             keyExtractor={itemKey}
+            itemType={itemType}
             renderItem={onSelectItem && !macTable ? renderSelectableItem : renderItem}
             nativeContainer={
               tableRecord
@@ -431,7 +460,7 @@ function ScrollVirtualList<T>({
                         index < items.length
                       ) {
                         const item = items[index]!
-                        if (itemKey(item, index) === key) {
+                        if (String(itemKey(item, index)) === key) {
                           runWithDiscreteEventPriority(() => onSelectItem?.(item, index))
                           flushSyncWork()
                         }
@@ -451,7 +480,7 @@ function ScrollVirtualList<T>({
                 : undefined
             }
             measureIndices={measureIndices}
-            onWindowCommit={onWindowCommit}
+            onWindowCommit={handleWindowCommit}
             estimate={measurement === 'exact' ? 0 : estimatedRowHeight}
             lead={
               overscan ??
@@ -465,8 +494,8 @@ function ScrollVirtualList<T>({
             followEnd={Boolean(followEnd)}
             followThreshold={threshold}
             motion={listMotion}
-            decorateRow={NativeListMotionRow}
-            onProjection={handleNativeListProjection}
+            rowContext={RowKeyContext}
+            onChildListProjection={handleChildProjection}
             retainExits={Boolean(changeMotion(motion, 'remove'))}
             pinnedIndices={pinnedIndices}
             contentRef={content}
@@ -475,7 +504,7 @@ function ScrollVirtualList<T>({
             onPrefetch={prefetchItem ? prefetchRows : undefined}
             onRowFrame={onRowFrame ? handleRowFrame : undefined}
           />
-        </NativeListMotionPolicy>
+        </ListRowProjection>
       ) : null}
       {items.length === 0 ? empty : null}
       {footer}

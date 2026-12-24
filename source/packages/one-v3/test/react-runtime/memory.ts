@@ -79,6 +79,9 @@ export const memoryHost = {
   appendChild: insert,
   insertBefore: insert,
   removeChild: remove,
+  removeChildren(parent, children) {
+    for (const child of children) remove(parent, child)
+  },
   appendChildToContainer: insert,
   insertInContainerBefore: insert,
   removeChildFromContainer: remove,

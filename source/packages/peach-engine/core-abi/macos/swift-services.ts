@@ -13,8 +13,11 @@ const abi = dirname(here)
 
 const macServiceClasses = new Map([
   ['OneAdaptive', 'HybridOneAdaptive'],
+  ['OneBrowser', 'HybridMacOneBrowser'],
   ['OneDevice', 'HybridOneDevice'],
   ['OneHaptics', 'HybridOneHaptics'],
+  ['OneMotion', 'HybridMacOneMotion'],
+  ['OnePurchases', 'HybridMacOnePurchases'],
   ['OneScreenCapture', 'HybridOneScreenCapture'],
   ['OneSecureStore', 'HybridMacOneSecureStore'],
   ['OneSpeech', 'HybridMacOneSpeech'],
@@ -26,6 +29,7 @@ export const macSwiftServiceNames = new Set([
   'OneAudio',
   'OneFetch',
   'OneFileSystem',
+  'OneImagePicker',
   'OneNativeModules',
   'OneNotifications',
   'OneProtectedStore',
@@ -124,6 +128,7 @@ export async function buildMacSwiftServices(
       relative(output, inputs.bridgeHeader),
       relative(output, inputs.serviceHeader),
       'PeachMacAdaptive.h',
+      'PeachMacPresenter.h',
       'macos/OneMacAppHome.h',
       ...(simulators ? ['workspace/PeachSimulators.h'] : []),
     ]
@@ -135,6 +140,7 @@ export async function buildMacSwiftServices(
     inputs.bridgeHeader,
     inputs.serviceHeader,
     adaptiveHeader,
+    join(here, 'PeachMacPresenter.h'),
     appHomeHeader,
   ]
   const nitro = await swiftModule(

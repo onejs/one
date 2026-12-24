@@ -251,10 +251,9 @@ private:
 
     std::unique_ptr<Statement> expressionStatement();
 
-    using BinaryParseFn = std::unique_ptr<Expression> (Parser::*)();
     [[nodiscard]] bool operatorRight(AutoDepth& depth,
                                      Operator::Kind op,
-                                     BinaryParseFn rightFn,
+                                     OperatorPrecedence precedence,
                                      std::unique_ptr<Expression>& expr);
 
     std::unique_ptr<Expression> poison(Position pos);
@@ -267,27 +266,7 @@ private:
 
     std::unique_ptr<Expression> ternaryExpression();
 
-    std::unique_ptr<Expression> logicalOrExpression();
-
-    std::unique_ptr<Expression> logicalXorExpression();
-
-    std::unique_ptr<Expression> logicalAndExpression();
-
-    std::unique_ptr<Expression> bitwiseOrExpression();
-
-    std::unique_ptr<Expression> bitwiseXorExpression();
-
-    std::unique_ptr<Expression> bitwiseAndExpression();
-
-    std::unique_ptr<Expression> equalityExpression();
-
-    std::unique_ptr<Expression> relationalExpression();
-
-    std::unique_ptr<Expression> shiftExpression();
-
-    std::unique_ptr<Expression> additiveExpression();
-
-    std::unique_ptr<Expression> multiplicativeExpression();
+    std::unique_ptr<Expression> binaryExpression(OperatorPrecedence limit);
 
     std::unique_ptr<Expression> unaryExpression();
 

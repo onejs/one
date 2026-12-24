@@ -46,6 +46,7 @@ struct WebGpuProcs {
   PEACH_PROC(samplerRelease, wgpuSamplerRelease)
   PEACH_PROC(shaderModuleRelease, wgpuShaderModuleRelease)
   PEACH_PROC(textureCreateView, wgpuTextureCreateView)
+  PEACH_PROC(textureDestroy, wgpuTextureDestroy)
   PEACH_PROC(textureRelease, wgpuTextureRelease)
   PEACH_PROC(textureViewRelease, wgpuTextureViewRelease)
 #undef PEACH_PROC

@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
-import { homedir } from 'node:os'
+import { availableParallelism, homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { leavesFolder, posixSeparators } from '@one/host-paths'
 import { fileHash } from '../../packages/peachsim/scripts/library-inputs.ts'
@@ -805,4 +805,42 @@ export function writeRecordedHostCheck(
   } catch {
     rmSync(tmp, { force: true })
   }
+}
+
+/**
+ * Collect every non-node_modules repo file loaded by a TypeScript project
+ * (including `import type`, `export type`, `/// <reference>`, and ambient `.d.ts`
+ * files) using the pinned TypeScript 7 compiler. Returns `null` on failure so
+ * callers fail closed.
+ */
+export function collectTsconfigProgramFiles(
+  repoRoot: string,
+  tsconfigPath: string,
+): string[] | null {
+  const realRoot = realpathSync(repoRoot)
+  const tscBin = join(realRoot, 'node_modules/.bin/tsc')
+  if (!existsSync(tscBin)) return null
+  const result = spawnSync(tscBin, ['--project', tsconfigPath, '--listFilesOnly'], {
+    cwd: realRoot,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    env: {
+      ...process.env,
+      GOMAXPROCS:
+        process.env.GOMAXPROCS ??
+        String(Math.min(4, Math.max(1, availableParallelism()))),
+    },
+    windowsHide: true,
+  })
+  if (result.status !== 0) return null
+  const files = new Set<string>()
+  const dirRealpathCache = new Map<string, string>()
+  for (const line of result.stdout.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const rel = normalizeRepoPath(realRoot, trimmed, dirRealpathCache)
+    if (!rel || rel.split('/').includes('node_modules')) continue
+    files.add(rel)
+  }
+  return files.size > 0 ? [...files].sort() : null
 }

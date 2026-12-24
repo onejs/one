@@ -10,7 +10,11 @@ import { imageData } from '@one/bundler/image-data'
 import { importMetaGlob } from '@one/bundler/import-meta-glob'
 import { loaderClient } from '@one/bundler/loader-client'
 import { postcssPlugin } from '@one/bundler/postcss'
-import { loadOneOptions, loadProjectRoutes } from '@one/bundler/project-options'
+import {
+  loadOneOptions,
+  loadProjectRoutes,
+  webRendering,
+} from '@one/bundler/project-options'
 import { rawResource } from '@one/bundler/raw-resource'
 import { resolveEditorFilePath, sourceInspector } from '@one/bundler/source-inspector'
 import { createUrlResource } from '@one/bundler/url-resource'
@@ -69,6 +73,7 @@ export async function createWebDevServer(options: {
   // bun names modules by their real path, and source locations are relative to the root
   const root = realpathSync(resolve(options.root))
   const oneOptions = options.oneOptions ?? (await loadOneOptions(root))
+  const rendering = webRendering(oneOptions, options)
   const projectRoutes = await loadProjectRoutes(root, oneOptions, options.routerRoot)
   const { routerRoot } = projectRoutes
   const publicRoot = resolve(root, options.publicDir ?? 'public')
@@ -89,7 +94,7 @@ export async function createWebDevServer(options: {
     flags: options.flags,
     development: true,
     cacheKey: developmentCacheKey,
-    renderer: options.renderer,
+    renderer: rendering.renderer,
     registerWorker: background.register,
   })
   let signature = entry.signature()
@@ -361,7 +366,7 @@ export async function createWebDevServer(options: {
     const plugins = [
       entry.plugin,
       ...(await userBunPlugins(oneOptions.bun?.plugins, root, 'browser')),
-      ...(options.clientPlugins ?? []),
+      ...rendering.clientPlugins,
       ...(inspector ? [sourceInspector(root)] : []),
       environmentAliases(root, oneOptions.alias),
       css.plugin,
@@ -415,8 +420,8 @@ export async function createWebDevServer(options: {
       publicDir: options.publicDir,
       environment: options.serverEnvironment,
       serverUrl,
-      plugins: options.serverPlugins,
-      renderer: options.renderer,
+      plugins: rendering.serverPlugins,
+      renderer: rendering.renderer,
       beforeBuild: engine.waitForUpdates,
       onUpdate(_affected, routes) {
         if (routes.refetch.length || routes.reload.length) {

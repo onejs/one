@@ -17,15 +17,3 @@ const packageRoot = /^(.*\/node_modules\/(?:@[^/]+\/)?[^/@][^/]*)\//
 export function installedPackageRoot(file: string) {
   return packageRoot.exec(posixSeparators(file))?.[1]
 }
-
-// a Bun executable serves the files it embeds below this root: `B:/~BUN/root/` on Windows,
-// `/$bunfs/root/` on every other host (https://bun.com/docs/bundler/executables)
-export function bunEmbeddedRoot(platform: NodeJS.Platform) {
-  return platform === 'win32' ? 'B:/~BUN/root/' : '/$bunfs/root/'
-}
-
-// whether a module path names a file embedded in the running Bun executable, on any host
-export function isBunEmbedded(path: string) {
-  const posixPath = posixSeparators(path)
-  return posixPath.startsWith('/$bunfs/') || posixPath.startsWith('B:/~BUN/')
-}

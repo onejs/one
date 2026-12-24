@@ -99,6 +99,7 @@ export async function finishIOSApp({
   oneApp,
   widgetSources,
   headless,
+  intentPackages,
   devURL,
   react,
   compiled,
@@ -110,7 +111,6 @@ export async function finishIOSApp({
   font,
   resources: appResources,
   replaceResources,
-  domAssets,
   nativeAssets,
   aot,
   moduleContract,
@@ -128,6 +128,7 @@ export async function finishIOSApp({
   oneApp?: Awaited<ReturnType<typeof generateIOSApp>>
   widgetSources?: ReturnType<typeof iosShell.prepareIOSWidgetSources>
   headless?: ReturnType<typeof iosShell.prepareIOSHeadlessServices>
+  intentPackages?: ReturnType<typeof iosShell.prepareIOSAppIntentPackages>
   devURL: URL | null
   react: boolean
   compiled: boolean
@@ -139,7 +140,6 @@ export async function finishIOSApp({
   font?: string
   resources: string[]
   replaceResources: readonly string[]
-  domAssets?: Awaited<ReturnType<typeof bundleCoreApp>>['domAssets']
   nativeAssets?: Awaited<ReturnType<typeof bundleCoreApp>>['nativeAssets']
   aot?: Awaited<ReturnType<typeof bundleCoreApp>>['aot']
   moduleContract?: string
@@ -176,13 +176,6 @@ export async function finishIOSApp({
     rmSync(join(bundle, resource), { recursive: true, force: true })
   for (const resource of appResources)
     cpSync(resource, join(bundle, basename(resource)), { recursive: true })
-  const domDirectory = join(bundle, 'one-dom')
-  rmSync(domDirectory, { recursive: true, force: true })
-  for (const [name, content] of domAssets ?? []) {
-    const path = join(domDirectory, name)
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, Buffer.from(await content.arrayBuffer()))
-  }
   writeNativeAssets(bundle, nativeAssets)
   const fontFiles = iosShell.installIOSAppResources({
     app: manifest,
@@ -227,10 +220,12 @@ export async function finishIOSApp({
   })
   iosShell.buildIOSAppIntentsMetadata({
     bundle,
+    output,
     sdk,
     sdkPath,
     deploymentTarget: iosDeploymentTarget,
     intent: headless?.intent,
+    packages: intentPackages,
   })
   if (target && compiled) {
     if (!compiledFrames || !aot) throw new Error('the iOS app has no compiled frames')
@@ -258,6 +253,8 @@ export async function finishIOSApp({
       )
       rmSync(debug.symbols, { recursive: true, force: true })
       renameSync(dsym, debug.symbols)
+      // a device build may ship, and its crash reports need these files later
+      if (sdk === 'iphonesimulator') iosShell.pruneIOSAppDebugFiles(output, imageUUID)
       execFileSync('xcrun', ['strip', '-S', '-x', target], {
         stdio: 'inherit',
         windowsHide: true,

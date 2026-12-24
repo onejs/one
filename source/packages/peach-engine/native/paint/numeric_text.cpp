@@ -1,7 +1,6 @@
 #include "numeric_text.h"
 
 #include "../pointer_lane.h"
-#include "../scene_table.h"
 #include "../text/attributed_paragraph.h"
 #include "../text/grapheme_boundaries.h"
 #include "modules/skparagraph/include/Paragraph.h"
@@ -16,7 +15,6 @@
 #include <unordered_set>
 
 extern "C" int peach_scene_node_valid(uint64_t node);
-extern "C" uintptr_t peach_scene_slots_lanes(int);
 
 namespace peach_numeric_text {
 namespace {
@@ -74,6 +72,7 @@ bool isNumber(const std::u16string& text) {
 // lines split midway between the upper line's descent and the lower ascent.
 std::vector<Glyph> glyphGeometry(uintptr_t pointer, bool attributed, const std::u16string& text,
                                  double x, double y, double height) {
+    if (!pointer) return {};
     auto* ordinary = reinterpret_cast<para::Paragraph*>(pointer);
     auto* rich = reinterpret_cast<peach_text::AttributedParagraph*>(pointer);
     std::vector<para::LineMetrics> lines;
@@ -180,10 +179,12 @@ void begin(State& state, Snapshot& next, double x, double fontSize, double speed
     }
     // ios spreads the changed glyphs' starts over one fixed interval, so each
     // glyph's offset shrinks as more of them change.
+    const double safeSpeed = std::isfinite(speed) && speed > 0 ? speed : 1.0;
+    const double safeDelay = std::isfinite(delay) && delay >= 0 ? delay : 0.0;
     parameters[4] = kStaggerSpread / std::max(1, changed - 1);
-    state.speed = speed;
+    state.speed = safeSpeed;
     state.startedAt = now;
-    state.duration = (1.5 + delay + (changed > 1 ? kStaggerSpread : 0)) / speed;
+    state.duration = (1.5 + safeDelay + (changed > 1 ? kStaggerSpread : 0)) / safeSpeed;
 }
 
 State* held(uint64_t node) {
@@ -202,16 +203,16 @@ void retire(int slot) {
 bool hasAny() { return !states.empty() || !active.empty(); }
 
 double operation(uint64_t node, int operation, double* data) {
-    // the frame's tick: data[0] is the animation time. the tags of the texts
+    // the frame's tick: data[0] is the animation time. the slots of the texts
     // mid transition come back, their count at data[0], and a finished one
     // is listed once more so its settled text paints
     if (operation == 10) {
-        static std::vector<int32_t> tags;
-        tags.clear();
+        if (!data) return 0;
+        static std::vector<int32_t> slots;
+        slots.clear();
         const double now = data[0];
         frameTime = now;
         frameRevision++;
-        const auto* integers = reinterpret_cast<const int32_t*>(peach_scene_slots_lanes(1));
         for (auto at = states.begin(); at != states.end();) {
             if (!peach_scene_node_valid(at->second.node)) {
                 active.erase(at->first);
@@ -224,12 +225,12 @@ double operation(uint64_t node, int operation, double* data) {
                     state.paint.reset();
                     active.erase(at->first);
                 }
-                tags.push_back(integers[at->first * peach_scene::kI32Stride + peach_scene::kTag]);
+                slots.push_back(at->first);
             }
             ++at;
         }
-        data[0] = static_cast<double>(tags.size());
-        return static_cast<double>(reinterpret_cast<uintptr_t>(tags.data()));
+        data[0] = static_cast<double>(slots.size());
+        return static_cast<double>(reinterpret_cast<uintptr_t>(slots.data()));
     }
     if (operation == 11) return static_cast<double>(active.size());
     if (!peach_scene_node_valid(node)) return 0;
@@ -241,12 +242,20 @@ double operation(uint64_t node, int operation, double* data) {
     // whether the text needs a new recording: data holds its utf16 text and
     // snapshot key as pointer and length pairs
     if (operation == 7) {
-        pendingText.assign(peach::lanePointer<char16_t>(data[0]), static_cast<size_t>(data[1]));
-        pendingKey.assign(peach::lanePointer<char16_t>(data[2]), static_cast<size_t>(data[3]));
+        if (!data) return 0;
+        const auto assignUtf16 = [](std::u16string& target, double ptrLane, double lenLane) {
+            const auto* ptr = peach::lanePointer<char16_t>(ptrLane);
+            const size_t len =
+                std::isfinite(lenLane) && lenLane > 0 ? static_cast<size_t>(lenLane) : 0;
+            if (ptr && len > 0) target.assign(ptr, len);
+            else target.clear();
+        };
+        assignUtf16(pendingText, data[0], data[1]);
+        assignUtf16(pendingKey, data[2], data[3]);
         const State* state = held(node);
         return !state || state->snapshot.key != pendingKey;
     }
-    if (operation != 8) return 0;
+    if (operation != 8 || !data) return 0;
     // data: canvas, x, y, animation time, then for a new recording its
     // picture, paragraph, attributed, text offset x and y, content height,
     // font size, speed (0 when the change does not animate), delay, direction
@@ -264,7 +273,7 @@ double operation(uint64_t node, int operation, double* data) {
         } else {
             state->paint.reset();
             active.erase(slot);
-            if (state->snapshot.text != next.text && data[11] > 0) {
+            if (state->snapshot.text != next.text && std::isfinite(data[11]) && data[11] > 0) {
                 begin(*state, next, x, data[10], data[11], data[12], data[13], now);
                 active.insert(slot);
             }
@@ -275,12 +284,14 @@ double operation(uint64_t node, int operation, double* data) {
     state->snapshot.x = x;
     if (!state->paint) return 0;
     const double elapsed = (now - state->startedAt) / 1000;
-    if (elapsed >= state->duration) {
+    if (!std::isfinite(elapsed) || elapsed >= state->duration) {
         state->paint.reset();
         active.erase(slot);
         return 0;
     }
-    state->paint->draw(peach::lanePointer<SkCanvas>(data[0]), x, data[2], elapsed * state->speed);
+    SkCanvas* canvas = peach::lanePointer<SkCanvas>(data[0]);
+    if (!canvas) return 0;
+    state->paint->draw(canvas, x, data[2], elapsed * state->speed);
     return 1;
 }
 

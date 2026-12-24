@@ -1,17 +1,21 @@
 import { Component, lazy, Suspense } from 'react'
 import { devMenuEnabled, useDevMenuOptions } from './config'
 import { recordDevError } from './errors'
-import { getDevMenuOverlay } from './overlaySlot'
+import { getDevMenuOverlay, type DevMenuOverlayComponent } from './overlaySlot'
 import type { ReactNode } from 'react'
 
-const DefaultOverlay =
-  process.env.NODE_ENV !== 'production' && process.env.PEACH_DEV_MENU !== '0'
-    ? lazy(() =>
-        import('./DevMenuOverlay.ios').then(({ DevMenuOverlay }) => ({
-          default: DevMenuOverlay,
-        })),
-      )
-    : null
+let DefaultOverlay: DevMenuOverlayComponent | null = null
+// keep the NODE_ENV guard as a standalone braced `if` so contrast-bundler
+// strips DevMenuOverlay and its platform services from production bundles.
+if (process.env.NODE_ENV !== 'production') {
+  if (process.env.PEACH_DEV_MENU !== '0') {
+    DefaultOverlay = lazy(() =>
+      import('./DevMenuOverlay.ios').then(({ DevMenuOverlay }) => ({
+        default: DevMenuOverlay,
+      })),
+    )
+  }
+}
 
 // keeps the menu alive when the app's own tree throws during render
 class AppBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {

@@ -38,6 +38,7 @@ enum GeometryReads : uint32_t {
 };
 
 struct GeometryWindowSafeAreaSource {
+  static constexpr uint64_t absorbedBottom = 4;
   static constexpr uint64_t hosted = 16;
   uint64_t host = 0, flags = 0;
   std::array<double, 4> insets{};
@@ -103,7 +104,7 @@ struct LayoutPacket {
 
 enum class Query : uint32_t {
   measure, place, raster, rasterPixels, rasterSymbol, measureParagraph, layerPresentation, rasterNode, windowFrames, windowOrigin,
-  geometryReads, canvasSymbol, toolbarItemFrame, hyphenation, dimensions
+  geometryReads, canvasSymbol, toolbarItemFrame, hyphenation, dimensions, sheetFrames
 };
 
 struct WindowFrame {

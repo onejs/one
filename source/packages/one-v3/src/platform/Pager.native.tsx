@@ -1,4 +1,5 @@
 import { Children, isValidElement, useMemo } from 'react'
+import { markGreedyContainer } from './containerChildren.native'
 import { useControlled } from './controlled'
 import { sdkValueText } from './generated/swiftStyleNative.native'
 import NativePager from './specs/OneNativeSwiftPagerNativeComponent.native'
@@ -98,3 +99,4 @@ export function Pager({
     </NativePager>
   )
 }
+markGreedyContainer(Pager, 'iOS.Pager')

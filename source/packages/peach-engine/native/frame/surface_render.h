@@ -58,8 +58,6 @@ struct SurfaceRender {
   // a client drives the frame: its walk context, bookkeeping and callbacks
   bool client = false;
   int imageOwner = 0;
-  // the client draws text interaction overlays over the frame
-  bool overlays = false;
   // a prewarm search, which classifies at its visits
   bool search = false;
   bool appMotion = false;

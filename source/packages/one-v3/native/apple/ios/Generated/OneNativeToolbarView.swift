@@ -44,6 +44,29 @@ struct OneNativeToolbarEntries: ToolbarContent {
   }
 }
 
+// swiftui attaches a toolbar's keyboard items only to its own text inputs, so inputs
+// inside a toolbar that has them render in swiftui instead of uikit.
+struct OneNativeKeyboardToolbar: UITraitDefinition, UITraitBridgedEnvironmentKey {
+  static let defaultValue = false
+
+  static func read(from traits: UITraitCollection) -> Bool { traits[Self.self] }
+  static func write(to traits: inout UIMutableTraits, value: Bool) { traits[Self.self] = value }
+}
+
+private extension EnvironmentValues {
+  var oneNativeKeyboardToolbar: Bool {
+    get { self[OneNativeKeyboardToolbar.self] }
+    set { self[OneNativeKeyboardToolbar.self] = newValue }
+  }
+}
+
+extension View {
+  func oneNativeToolbar(_ entries: [OneNativeToolbarEntry]) -> some View {
+    toolbar { OneNativeToolbarEntries(entries: entries) }
+      .environment(\.oneNativeKeyboardToolbar, entries.contains { $0.placement == "keyboard" })
+  }
+}
+
 // a group is labelled when it carries a label and plain otherwise: the two initializers
 // SwiftUI declares for ToolbarItemGroup.
 struct OneNativeToolbarEntryContent: ToolbarContent {

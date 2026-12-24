@@ -1,4 +1,5 @@
 import * as d from 'typegpu/data'
+import { bufferStore, countBuffers } from './buffers'
 import { InstanceBatch, materialStore, standard } from './components'
 import type { TgpuFn } from 'typegpu'
 
@@ -13,17 +14,17 @@ export const Instances = /* @__PURE__ */ Object.assign(
   }: {
     mesh: number
     material: number
-    count: number
+    count: number | { buffer: number; offset?: number }
     place: TgpuFn
   }) {
-    if (!Number.isInteger(count) || count < 0 || count > 0xffffffff)
+    if (typeof count === 'object') {
+      const { buffer, offset = 0 } = count
+      const bytes = bufferStore.get(buffer)?.bytes
+      if (!bytes || !Number.isInteger(offset) || offset < 0 || offset * 4 + 4 > bytes)
+        throw new RangeError('Scene.Instances count needs a u32 inside a buffer asset')
+      countBuffers.add(buffer)
+    } else if (!Number.isInteger(count) || count < 0 || count > 0xffffffff)
       throw new RangeError('Scene.Instances count must be a nonnegative u32')
-    if (
-      place.shell.argTypes.length !== 1 ||
-      place.shell.argTypes[0] !== d.u32 ||
-      place.shell.returnType !== d.mat4x4f
-    )
-      throw new TypeError('Scene.Instances place must take a u32 and return a mat4x4f')
     const source = material || standard
     const entry = materialStore.resolve(source)
     if (!entry) throw new RangeError('Scene.Instances requires a material asset')
@@ -37,7 +38,18 @@ export const Instances = /* @__PURE__ */ Object.assign(
       )
       byMaterial.set(source, variant)
     }
-    return InstanceBatch({ mesh, material: variant, count })
+    // a batch needs a nonzero count to exist; the GPU value replaces it at draw time
+    return InstanceBatch(
+      typeof count === 'object'
+        ? {
+            mesh,
+            material: variant,
+            count: 1,
+            countBuffer: count.buffer,
+            countOffset: count.offset ?? 0,
+          }
+        : { mesh, material: variant, count },
+    )
   },
   { kind: InstanceBatch.kind, id: InstanceBatch.id, fields: InstanceBatch.fields },
 )

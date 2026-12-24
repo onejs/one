@@ -442,6 +442,10 @@ export type TooltipTriggerProps<Payload> = PartProps<TooltipTriggerState> &
     payload?: Payload
   }
 
+// chrome sends pointerenter to a control laid out under a still pointer, so a
+// hover starts at the first move over the trigger, as it does natively
+const hoveredTriggers = new WeakSet<Element>()
+
 export function Trigger<Payload>({
   handle,
   payload,
@@ -475,13 +479,16 @@ export function Trigger<Payload>({
       type: 'button',
       'aria-describedby': active && !snapshot.disabled ? snapshot.popupId : undefined,
       style: { anchorName: active ? snapshot.anchorName : undefined },
-      onPointerEnter: (event: PointerEvent<HTMLElement>) => {
-        if (event.pointerType !== 'touch') store.root?.enter(id, event, own)
-      },
       onPointerMove: (event: PointerEvent<HTMLElement>) => {
-        if (event.pointerType !== 'touch') store.root?.rest(id, event, own)
+        if (event.pointerType === 'touch') return
+        if (hoveredTriggers.has(event.currentTarget)) store.root?.rest(id, event, own)
+        else {
+          hoveredTriggers.add(event.currentTarget)
+          store.root?.enter(id, event, own)
+        }
       },
       onPointerLeave: (event: PointerEvent<HTMLElement>) => {
+        hoveredTriggers.delete(event.currentTarget)
         if (event.pointerType !== 'touch') store.root?.leave(event, own)
       },
       onPointerDown: (event: PointerEvent<HTMLElement>) => store.root?.press(event),

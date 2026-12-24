@@ -32,6 +32,11 @@ struct ValueBlock {
 struct StyleHints {
   std::string_view tag;
   std::string_view inputType;
+  // a checkbox or radio the host draws at android's size
+  bool androidCheckable = false;
+  bool uikitSwitch = false;
+  // peach_system_button, for a button on a host that draws its own
+  uint8_t systemButton = 0;
   std::string_view direction;
   std::string_view width;
   std::string_view height;
@@ -49,6 +54,8 @@ struct StyleHints {
   bool marker = false;
   bool placeholder = false;
   bool placeholderMultiline = false;
+  // the text an input button's label starts from
+  std::string_view buttonLabel;
   uint64_t svgPresentationMask = 0;
   uint32_t svgPresentation = 0;
 
@@ -175,6 +182,7 @@ struct ComputedStyle {
   uint8_t touchAction = input::touch_action::kAuto;
   bool fieldSizingContent = false;
   std::optional<std::array<float, 2>> controlIntrinsicSize;
+  uint8_t systemButton = 0;
   std::shared_ptr<const AnchorStyle> anchor;
   std::shared_ptr<const std::string> viewTransitionName;
   std::shared_ptr<const TransitionList> transitions;

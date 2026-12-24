@@ -55,8 +55,6 @@ test('a package’s generated outputs leave its inventory from a Windows path', 
     true,
   )
   expect(isGeneratedInventoryEntry(path, false, file('package.json'))).toBe(false)
-  const scripts = repositoryDirectory('packages\\peach-engine\\scripts').path
-  expect(isGeneratedInventoryEntry(scripts, false, file('site-seed.h'))).toBe(true)
 })
 
 test('a bare command on Windows is the PATH file its PATHEXT suffix names', () => {

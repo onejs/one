@@ -88,6 +88,9 @@ const svgPresentation = new Set([
   'wordSpacing',
   'writingMode',
 ])
+// attributes whose true and false are words, as react writes them: an empty
+// draggable means the element's own default
+const wordProperties = new Set(['draggable', 'contentEditable', 'spellCheck'])
 const booleanProperties = new Set([
   'checked',
   'defaultChecked',
@@ -267,6 +270,10 @@ function setDOMProp(node: Element, name: string, value: unknown, previous: unkno
       setBinding(node, name, value, () => restoreForm(node), false)
     return
   }
+  const words =
+    attribute.startsWith('aria-') ||
+    attribute.startsWith('data-') ||
+    wordProperties.has(name)
   setBinding(node, name, value, (sample) => {
     if (
       node.namespaceURI === HTML &&
@@ -278,20 +285,11 @@ function setDOMProp(node: Element, name: string, value: unknown, previous: unkno
       sample == null ||
       typeof sample === 'function' ||
       typeof sample === 'symbol' ||
-      (sample === false &&
-        !attribute.startsWith('aria-') &&
-        !attribute.startsWith('data-'))
+      (sample === false && !words)
     ) {
       node.removeAttribute(attribute)
     } else {
-      node.setAttribute(
-        attribute,
-        sample === true &&
-          !attribute.startsWith('aria-') &&
-          !attribute.startsWith('data-')
-          ? ''
-          : String(sample),
-      )
+      node.setAttribute(attribute, sample === true && !words ? '' : String(sample))
     }
   })
 }
@@ -434,6 +432,10 @@ const host: MutationHost<DOMNode, DOMContainer, DOMHostContext> = {
   },
   removeChild: (parent, child) => {
     parent.removeChild(child)
+  },
+  removeChildren(parent, children) {
+    if (parent.childNodes.length === children.length) parent.textContent = ''
+    else for (const child of children) parent.removeChild(child)
   },
   appendChildToContainer(container, child) {
     if (container instanceof Document && child === container.documentElement) return

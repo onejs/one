@@ -3,6 +3,7 @@ import { AssetStore, type AssetOptions, touchAsset } from '../assets'
 import {
   assetField,
   boolField,
+  component,
   entityField,
   enumField,
   js,
@@ -11,7 +12,7 @@ import {
   type Bundle,
 } from '../world'
 import type { Vec2Tuple, Vec3Tuple, Vec4Tuple } from '../math'
-import type { ParticleProgram } from './particles'
+import type { BufferBinding } from './buffers'
 import type { TextureBinding } from './texture'
 import type { TgpuFn } from 'typegpu'
 
@@ -43,16 +44,19 @@ export const Model = renderComponent(
 )
 
 export const InstanceBatch = renderComponent(
-  { mesh: assetField, material: assetField, count: d.u32 },
+  {
+    mesh: assetField,
+    material: assetField,
+    count: d.u32,
+    countBuffer: assetField,
+    countOffset: d.u32,
+  },
   {},
   'Instances',
 )
 
-export const ParticleBatch = renderComponent(
-  { mesh: assetField, material: assetField, maxCount: d.u32 },
-  {},
-  'Particles',
-)
+/** marks an emitter so Scene.Particles stays queryable; its kernel and batch are separate components */
+export const ParticleEmitter = component({ maxCount: d.u32 }, {}, 'Particles')
 
 export const Layers = renderComponent({ mask: d.u32 }, { mask: 1 }, 'Layers')
 
@@ -510,6 +514,7 @@ type MaterialTextures = {
   normalScale?: number
   emissiveTexture?: number
   textures?: readonly TextureBinding[]
+  buffers?: readonly BufferBinding[]
 }
 
 export type MaterialOptions = MaterialTextures & {
@@ -577,7 +582,7 @@ export type Material = MaterialTextures &
     surface?: TgpuFn
     light?: TgpuFn
     instances?: { source: number; place: TgpuFn }
-    particles?: ParticleProgram
+    particles?: { source: number; placement: string; buffer: number }
     gltf?: {
       occlusion: number
       strength: number
@@ -723,6 +728,7 @@ export function registerMaterial(
     normalScale: options.normalScale,
     emissiveTexture: options.emissiveTexture,
     textures: options.textures?.map(({ slot, texture }) => ({ slot, texture })),
+    buffers: options.buffers?.map(({ slot, buffer }) => ({ slot, buffer })),
     roughness,
     metalness,
     emissive: [e[0], e[1], e[2]],
@@ -751,6 +757,7 @@ export function registerMaterial(
       if (mat.emissiveTexture) visit(mat.emissiveTexture)
       if (mat.gltf?.occlusion) visit(mat.gltf.occlusion)
       if (mat.textures) for (const binding of mat.textures) visit(binding.texture)
+      if (mat.buffers) for (const binding of mat.buffers) visit(binding.buffer)
     },
   })
 }
@@ -779,6 +786,8 @@ export function setMaterial(id: number, update: Partial<MaterialUpdate>) {
   if (update.emissiveTexture !== undefined) mat.emissiveTexture = update.emissiveTexture
   if (update.textures !== undefined)
     mat.textures = update.textures.map(({ slot, texture }) => ({ slot, texture }))
+  if (update.buffers !== undefined)
+    mat.buffers = update.buffers.map(({ slot, buffer }) => ({ slot, buffer }))
   Object.assign(mat, response(update, mat))
   touchAsset(id)
 }

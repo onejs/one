@@ -178,14 +178,17 @@ bool readBoxItem(const peach_style_entry* entry, size_t count, BoxShadowItem& it
     item = numericBoxShadow(entry);
     return item.blur >= 0;
   }
+  if (count < 2) return false;
   const peach_style_entry* end = entry + count;
   const peach_style_entry* child = entry + 1;
   double lengths[4];
   for (int i = 0; i < 4; ++i) {
-    if (!readLength(*child, lengths[i])) return false;
-    child += styleSpan(child, static_cast<size_t>(end - child));
+    if (child >= end || !readLength(*child, lengths[i])) return false;
+    const size_t span = styleSpan(child, static_cast<size_t>(end - child));
+    if (!span) return false;
+    child += span;
   }
-  if (lengths[2] < 0) return false;
+  if (child >= end || lengths[2] < 0) return false;
   item.offsetX = lengths[0];
   item.offsetY = lengths[1];
   item.blur = lengths[2];
@@ -199,27 +202,34 @@ bool readBoxItem(const peach_style_entry* entry, size_t count, BoxShadowItem& it
     return std::all_of(channels, channels + 4, [](float value) { return value >= 0 && value <= 1; });
   };
   if (!read(*child, item.light)) return false;
-  child += styleSpan(child, static_cast<size_t>(end - child));
-  if (child->unit == PEACH_STYLE_UNSET)
+  const size_t lightSpan = styleSpan(child, static_cast<size_t>(end - child));
+  if (!lightSpan) return false;
+  child += lightSpan;
+  if (child >= end || child->unit == PEACH_STYLE_UNSET)
     std::copy_n(item.light, 4, item.dark);
   else if (!read(*child, item.dark)) return false;
   return true;
 }
 
 bool validBoxItem(const peach_style_entry* entry, size_t count, bool react = false) {
-  if (entry->unit != PEACH_STYLE_LIST || entry->value[0] != 6 ||
+  if (count < 2 || entry->unit != PEACH_STYLE_LIST || entry->value[0] != 6 ||
       (entry->value[1] != 0 && entry->value[1] != 1)) return false;
   const peach_style_entry* end = entry + count;
   const peach_style_entry* child = entry + 1;
   for (int i = 0; i < 4; ++i) {
-    if (child->unit != PEACH_STYLE_UNSET && child->unit != PEACH_STYLE_NUMBER &&
-        child->unit != PEACH_STYLE_TEXT) return false;
-    child += styleSpan(child, static_cast<size_t>(end - child));
+    if (child >= end || (child->unit != PEACH_STYLE_UNSET && child->unit != PEACH_STYLE_NUMBER &&
+        child->unit != PEACH_STYLE_TEXT)) return false;
+    const size_t span = styleSpan(child, static_cast<size_t>(end - child));
+    if (!span) return false;
+    child += span;
   }
-  if (child->unit != PEACH_STYLE_UNSET && child->unit != PEACH_STYLE_TEXT &&
-      child->unit != PEACH_STYLE_NUMBER) return false;
+  if (child >= end || (child->unit != PEACH_STYLE_UNSET && child->unit != PEACH_STYLE_TEXT &&
+      child->unit != PEACH_STYLE_NUMBER)) return false;
   const auto light = child->unit;
-  child += styleSpan(child, static_cast<size_t>(end - child));
+  const size_t lightSpan = styleSpan(child, static_cast<size_t>(end - child));
+  if (!lightSpan) return false;
+  child += lightSpan;
+  if (child >= end) return false;
   if (!react) return child + 1 == end &&
       (light == PEACH_STYLE_NUMBER ? child->unit == PEACH_STYLE_DARK : child->unit == PEACH_STYLE_UNSET);
   if (light == PEACH_STYLE_UNSET) return child->unit == PEACH_STYLE_UNSET;

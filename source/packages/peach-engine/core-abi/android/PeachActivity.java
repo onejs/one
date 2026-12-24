@@ -5,7 +5,6 @@ import dev.onejs.onenative.OneNativeMaskView;
 
 import android.app.AlertDialog;
 import android.app.UiModeManager;
-import android.animation.ValueAnimator;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -44,7 +43,7 @@ import android.util.SparseArray;
 import android.util.SparseIntArray;
 import android.util.TypedValue;
 import android.view.ActionMode;
-import android.view.Choreographer;
+import android.view.Display;
 import android.view.Surface;
 import android.view.ContextThemeWrapper;
 import android.view.InputDevice;
@@ -55,7 +54,6 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.PixelCopy;
-import android.view.TextureView;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
@@ -65,18 +63,14 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityManager;
 import android.view.inputmethod.BaseInputConnection;
-import android.window.BackEvent;
-import android.window.OnBackAnimationCallback;
-import android.window.OnBackInvokedCallback;
-import android.window.OnBackInvokedDispatcher;
 import android.webkit.ValueCallback;
 import android.webkit.WebView;
 import android.webkit.WebChromeClient.FileChooserParams;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
-import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -141,11 +135,14 @@ public class PeachActivity extends PeachActivityBase {
       COMMAND_KEYS.put(code, "f" + (code - KeyEvent.KEYCODE_F1 + 1));
   }
 
-  private final SparseArray<PeachImageLoader.Picture> images = new SparseArray<>();
   private final WeakHashMap<InputDevice, SparseIntArray> physicalKeys = new WeakHashMap<>();
   private boolean commandKeysEnabled;
   private CancellationSignal localAuthentication;
-  private final PeachPasskeys passkeys = new PeachPasskeys(this);
+  private PeachPasskeys passkeys;
+  private PeachPasskeys passkeys() {
+    if (passkeys == null) passkeys = new PeachPasskeys(this);
+    return passkeys;
+  }
   private static final int NOTIFICATION_PERMISSION = 37103;
   private boolean notificationPermissionPending;
   private org.json.JSONObject lastNotificationResponse;
@@ -417,17 +414,20 @@ public class PeachActivity extends PeachActivityBase {
   private AccessibilityManager accessibility;
   private boolean attached;
   private boolean resumed;
-  private boolean inDisplayCallback;
-  private volatile double displayDelay = Double.NaN;
-  private boolean interceptBack;
+  private PeachWindowRate windowRate;
+  private final Runnable idleTrim = () -> { if (attached) trimMemory(false); };
+  private final Runnable warmDrawn = () -> { if (attached) prepareDrawnSurface(); };
   private boolean reactKeyboardVisible;
   private int reactKeyboardHeight;
   private WeakReference<PeachEditText> lastKeyboardEditor = new WeakReference<>(null);
   private MotionEvent dispatchingTouch;
   private float dispatchingTouchX;
+  private float pressX, pressY;
   private long touchRoot;
   private float dispatchingTouchY;
   private boolean nativeOwnsTouch;
+  // reports from native fields the page has not heard yet
+  private int inputReports;
   private boolean scrollClaimedCoreTouch;
   private float panX;
   private float panY;
@@ -438,20 +438,13 @@ public class PeachActivity extends PeachActivityBase {
 
   private static final class GestureScrollTarget {
     final WeakReference<View> viewRef;
-    final long coreNode;
 
     GestureScrollTarget(View view) {
       this.viewRef = new WeakReference<>(view);
-      this.coreNode = 0;
-    }
-
-    GestureScrollTarget(long coreNode) {
-      this.viewRef = null;
-      this.coreNode = coreNode;
     }
 
     View view() {
-      return viewRef == null ? null : viewRef.get();
+      return viewRef.get();
     }
   }
 
@@ -478,7 +471,13 @@ public class PeachActivity extends PeachActivityBase {
 
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
   };
-  private OnBackInvokedCallback back;
+  // on while the page decides a back press; otherwise the stacks' fragment managers take it
+  private final OnBackPressedCallback pageBack = new OnBackPressedCallback(false) {
+    @Override public void handleOnBackPressed() {
+      deliverBack();
+      requestFrame();
+    }
+  };
   private AlertDialog alert;
   private int webFileRequestCode = 0x7000;
 
@@ -510,13 +509,133 @@ public class PeachActivity extends PeachActivityBase {
   }
   private PeachWebView webFileOwner;
   private ValueCallback<Uri[]> webFileResult;
-  private final PeachMenu menu = new PeachMenu();
-  private final Choreographer.FrameCallback render = this::renderFrame;
-  private int skinSwap;
-  private FrameLayout skinRipple;
-  private long rippleStart;
-  private double rippleDuration;
-  private boolean rippleSurface;
+  private PeachMenu menu;
+  private PeachMenu menu() {
+    if (menu == null) menu = new PeachMenu();
+    return menu;
+  }
+  private PeachMediaPicker media() {
+    if (media == null) media = new PeachMediaPicker(this);
+    return media;
+  }
+  private PeachDevice device() {
+    if (device == null) device = new PeachDevice(this, this::emitNativeSourceEvent);
+    return device;
+  }
+  private PeachBattery battery() {
+    if (battery == null) battery = new PeachBattery(this, this::emitNativeSourceEvent);
+    return battery;
+  }
+  private PeachNetwork network() {
+    if (network == null) network = new PeachNetwork(this, this::emitNativeSourceEvent);
+    return network;
+  }
+  private PeachDisplay display() {
+    if (display == null) display = new PeachDisplay(this, this::emitNativeSourceEvent);
+    return display;
+  }
+  private PeachShare share() {
+    if (share == null) share = new PeachShare(this);
+    return share;
+  }
+  private PeachClipboard clipboard() {
+    if (clipboard == null) clipboard = new PeachClipboard(this, this::emitNativeSourceEvent);
+    return clipboard;
+  }
+  private PeachMotion motion() {
+    if (motion == null) motion = new PeachMotion(sensors, this::emitNativeSourceEvent);
+    return motion;
+  }
+  private PeachLocation location() {
+    if (location == null) location = new PeachLocation(this, this::emitNativeSourceEvent);
+    return location;
+  }
+  private PeachContacts contacts() {
+    if (contacts == null) contacts = new PeachContacts(this);
+    return contacts;
+  }
+  private PeachCalendar calendar() {
+    if (calendar == null) calendar = new PeachCalendar(this);
+    return calendar;
+  }
+  private PeachQuickActions quickActions() {
+    if (quickActions == null) quickActions = new PeachQuickActions(this, this::emitNativeSourceEvent);
+    return quickActions;
+  }
+  private PeachShareTarget shareTarget() {
+    if (shareTarget == null) shareTarget = new PeachShareTarget(this);
+    return shareTarget;
+  }
+  private PeachDeviceAttestation deviceAttestation() {
+    if (deviceAttestation == null) deviceAttestation = new PeachDeviceAttestation(this);
+    return deviceAttestation;
+  }
+  private PeachPhotoLibrary photoLibrary() {
+    if (photoLibrary == null) photoLibrary = new PeachPhotoLibrary(this);
+    return photoLibrary;
+  }
+  private PeachPictureInPicture pictureInPicture() {
+    if (pictureInPicture == null) pictureInPicture = new PeachPictureInPicture(this, this::emitNativeSourceEvent);
+    return pictureInPicture;
+  }
+  private PeachSecureStore secureStore() {
+    if (secureStore == null) secureStore = new PeachSecureStore(this);
+    return secureStore;
+  }
+  private PeachSpeech speech() {
+    if (speech == null) speech = new PeachSpeech(this, this::emitNativeSourceEvent);
+    return speech;
+  }
+  private PeachSpeechSynthesis synthesis() {
+    if (synthesis == null) synthesis = new PeachSpeechSynthesis(this, this::emitNativeSourceEvent);
+    return synthesis;
+  }
+  private PeachAudio audio() {
+    if (audio == null) audio = new PeachAudio(this, this::emitNativeSourceEvent);
+    return audio;
+  }
+  private PeachLanguageModel languageModel() {
+    if (languageModel == null) languageModel = new PeachLanguageModel();
+    return languageModel;
+  }
+  private PeachScreenCapture screenCapture() {
+    if (screenCapture == null) {
+      screenCapture = new PeachScreenCapture(this, mount::view, this::emitNativeSourceEvent);
+      if (started) screenCapture.setStarted(true);
+    }
+    return screenCapture;
+  }
+  private PeachWindowRate windowRate() {
+    if (windowRate == null) windowRate = new PeachWindowRate(getWindow());
+    return windowRate;
+  }
+  private boolean started;
+  private final PeachFrameLoop frames = new PeachFrameLoop(
+      time -> { if (attached) frame(time / 1_000_000.0, displayRefreshMs()); },
+      // an ask lays the window out, and the first frame is drawn in a layout
+      () -> { if (!root.isInLayout()) windowRate().moved(); });
+
+  @SuppressWarnings("deprecation")
+  private double displayRefreshMs() {
+    Display current = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        ? getDisplay()
+        : getWindowManager().getDefaultDisplay();
+    float hz = current != null ? current.getRefreshRate() : 0;
+    return hz > 0 ? 1000.0 / hz : 0;
+  }
+  private PeachSkinRipple skinRipple;
+  private PeachSkinRipple skinRipple() {
+    if (skinRipple == null) skinRipple = new PeachSkinRipple(root, frames, new PeachSkinRipple.Shader() {
+      @Override public boolean prepare(Bitmap image, String source) { return prepareSkinRipple(image, source); }
+      @Override public void setSurface(Surface surface) {
+        setSkinRippleSurface(surface);
+        requestFrame();
+      }
+      @Override public boolean draw(float seconds) { return drawSkinRipple(seconds); }
+      @Override public void release() { releaseSkinRipple(); }
+    });
+    return skinRipple;
+  }
   private final Handler runtimeHandler = new Handler(Looper.getMainLooper());
   private final AccessibilityManager.AccessibilityStateChangeListener accessibilityChanged =
       enabled -> requestFrame();
@@ -551,8 +670,9 @@ public class PeachActivity extends PeachActivityBase {
   }
 
   protected class RootFrame extends HardwareKeyFrame {
-    private final Drawable firstHandle = selectionHandle(android.R.attr.textSelectHandleLeft);
-    private final Drawable lastHandle = selectionHandle(android.R.attr.textSelectHandleRight);
+    private Drawable firstHandle;
+    private Drawable lastHandle;
+    private boolean handlesLoaded;
     protected RootFrame() { super(PeachActivity.this); }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
@@ -564,6 +684,11 @@ public class PeachActivity extends PeachActivityBase {
     @Override protected void dispatchDraw(Canvas canvas) {
       super.dispatchDraw(canvas);
       if (documentHandles == null) return;
+      if (!handlesLoaded) {
+        handlesLoaded = true;
+        firstHandle = selectionHandle(android.R.attr.textSelectHandleLeft);
+        lastHandle = selectionHandle(android.R.attr.textSelectHandleRight);
+      }
       drawHandle(canvas, firstHandle, 0, true);
       drawHandle(canvas, lastHandle, 4, false);
     }
@@ -596,8 +721,9 @@ public class PeachActivity extends PeachActivityBase {
     super.onCreate(state);
     host = PeachHost.get(this);
     browser = new PeachBrowser(this);
-    readNotificationResponse(getIntent());
-    PeachNotifications.restore(this);
+    Intent launchIntent = getIntent();
+    if (launchIntent != null && launchIntent.getExtras() != null)
+      readNotificationResponse(launchIntent);
     accessibility = getSystemService(AccessibilityManager.class);
     accessibility.addAccessibilityStateChangeListener(accessibilityChanged);
     getContentResolver().registerContentObserver(
@@ -622,48 +748,32 @@ public class PeachActivity extends PeachActivityBase {
     }
     root = createRootView();
     touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
-    media = new PeachMediaPicker(this);
-    device = new PeachDevice(this, this::emitNativeSourceEvent);
-    battery = new PeachBattery(this, this::emitNativeSourceEvent);
-    network = new PeachNetwork(this, this::emitNativeSourceEvent);
-    display = new PeachDisplay(this, this::emitNativeSourceEvent);
-    share = new PeachShare(this);
-    clipboard = new PeachClipboard(this, this::emitNativeSourceEvent);
-    motion = new PeachMotion(sensors, this::emitNativeSourceEvent);
-    location = new PeachLocation(this, this::emitNativeSourceEvent);
-    contacts = new PeachContacts(this);
-    calendar = new PeachCalendar(this);
-    quickActions = new PeachQuickActions(this, this::emitNativeSourceEvent);
     PeachBackgroundTasks.attach(this::emitNativeSourceEvent);
     PeachWidgets.attach(this::emitNativeSourceEvent);
-    shareTarget = new PeachShareTarget(this);
-    deviceAttestation = new PeachDeviceAttestation(this);
-    photoLibrary = new PeachPhotoLibrary(this);
-    pictureInPicture = new PeachPictureInPicture(this, this::emitNativeSourceEvent);
-    shareTarget.receive(getIntent());
-    secureStore = new PeachSecureStore(this);
-    speech = new PeachSpeech(this, this::emitNativeSourceEvent);
-    synthesis = new PeachSpeechSynthesis(this, this::emitNativeSourceEvent);
-    audio = new PeachAudio(this, this::emitNativeSourceEvent);
-    languageModel = new PeachLanguageModel();
-    nativeSources = PeachAppNativeSources.attach(getApplicationContext(), this::emitNativeSourceEvent);
+    String launchAction = launchIntent == null ? null : launchIntent.getAction();
+    if (Intent.ACTION_SEND.equals(launchAction) || Intent.ACTION_SEND_MULTIPLE.equals(launchAction))
+      shareTarget().receive(launchIntent);
+    nativeSources = PeachAppNativeSources.attach(this, this::emitNativeSourceEvent);
     imageLoader = new PeachImageLoader(this, this::deliverImageRequest);
-    mount = new PeachMount(root, images::get, imageLoader, this::takeNativeTouch,
+    mount = new PeachMount(root, host.images::get, imageLoader, this::takeNativeTouch,
         this::canStartNativeInput,
         this::takeNativeTouch, this::scrollMoved,
-        (node, name, payload) -> root.post(() -> {
-          if (attached) {
-            deliverInput(node, name, payload);
-            requestFrame();
-          }
-        }),
+        (node, name, payload) -> {
+          ++inputReports;
+          root.post(() -> {
+            --inputReports;
+            if (attached) {
+              deliverInput(node, name, payload);
+              requestFrame();
+            }
+          });
+        },
         (node, name, payload) -> root.post(() -> {
           if (attached) {
             deliverContainer(node, name, payload);
             requestFrame();
           }
         }));
-    screenCapture = new PeachScreenCapture(this, mount::view, this::emitNativeSourceEvent);
     root.addOnLayoutChangeListener((view, left, top, right, bottom,
                                     oldLeft, oldTop, oldRight, oldBottom) -> attachDevice());
     new PeachKeyboard(root, (phase, height, progress, duration, target) ->
@@ -681,6 +791,9 @@ public class PeachActivity extends PeachActivityBase {
       uiMode.addContrastChangeListener(getMainExecutor(), contrastChanged);
     }
     setContentView(root);
+    root.post(() -> {
+      if (!isDestroyed()) PeachNotifications.restore(this);
+    });
   }
 
   protected void onKeyboardTransition(int phase, float height, long duration, int target) {}
@@ -714,18 +827,22 @@ public class PeachActivity extends PeachActivityBase {
 
   @Override protected void onStart() {
     super.onStart();
-    screenCapture.setStarted(true);
+    started = true;
+    frames.setVisible(true);
+    if (screenCapture != null) screenCapture.setStarted(true);
   }
 
   @Override protected void onStop() {
-    screenCapture.setStarted(false);
+    started = false;
+    frames.setVisible(false);
+    if (screenCapture != null) screenCapture.setStarted(false);
     super.onStop();
   }
 
   @Override protected void onResume() {
     super.onResume();
     browser.onResume();
-    display.resume();
+    if (display != null) display.resume();
     resumed = true;
     if (purchases != null) purchases.resume();
     PeachNotifications.resume(this);
@@ -747,6 +864,21 @@ public class PeachActivity extends PeachActivityBase {
     if (!focused && mount != null) mount.cancelContextPress();
     if (attached) reportAppFocus(focused);
     if (attached && commandKeysEnabled) commandStateChanged();
+  }
+
+  private void scheduleIdleTrim() {
+    runtimeHandler.removeCallbacks(idleTrim);
+    runtimeHandler.postDelayed(idleTrim, 2200);
+  }
+
+  private void scheduleWarmDrawn() {
+    runtimeHandler.removeCallbacks(warmDrawn);
+    runtimeHandler.postDelayed(warmDrawn, 400);
+  }
+
+  @Override public void onTrimMemory(int level) {
+    super.onTrimMemory(level);
+    if (attached && level >= TRIM_MEMORY_UI_HIDDEN) trimMemory(true);
   }
 
   private void attachDevice() {
@@ -773,33 +905,17 @@ public class PeachActivity extends PeachActivityBase {
     boolean firstAttach = !attached;
     attached = true;
     if (firstAttach) {
-      displayDelay = 0;
-      postDisplay();
+      frames.runNow(System.nanoTime());
+    } else {
+      requestFrame();
     }
-    requestFrame();
   }
 
   final void requestFrame() {
     if (attached) requestDisplay();
   }
 
-  private void scheduleDisplay(double delay) {
-    displayDelay = delay;
-    if (Looper.myLooper() == Looper.getMainLooper()) applyDisplaySchedule();
-    else runtimeHandler.post(this::applyDisplaySchedule);
-  }
-
-  private void applyDisplaySchedule() {
-    if (!inDisplayCallback && attached) {
-      Choreographer.getInstance().removeFrameCallback(render);
-      postDisplay();
-    }
-  }
-
-  private void postDisplay() {
-    if (attached && !Double.isNaN(displayDelay))
-      Choreographer.getInstance().postFrameCallbackDelayed(render, (long) Math.ceil(displayDelay));
-  }
+  private void scheduleDisplay(double delay) { frames.schedule(delay); }
 
   protected final boolean hasAttachedRuntime() { return attached; }
 
@@ -814,17 +930,6 @@ public class PeachActivity extends PeachActivityBase {
     requestFrame();
   }
 
-  private void renderFrame(long time) {
-    if (!attached) return;
-    inDisplayCallback = true;
-    try {
-      frame(time / 1_000_000.0);
-    } finally {
-      inDisplayCallback = false;
-      postDisplay();
-    }
-  }
-
   private boolean stepFrameScroll() {
     return mount.stepScrollSeeks();
   }
@@ -832,80 +937,11 @@ public class PeachActivity extends PeachActivityBase {
   private boolean finishDisplayFrame(double displayTime) {
     long time = Math.round(displayTime * 1_000_000);
     refreshDocumentSelection();
-    if (skinRipple != null && rippleSurface) {
-      if (rippleStart == 0) rippleStart = time;
-      double elapsed = (time - rippleStart) / 1_000_000.0;
-      if (!ValueAnimator.areAnimatorsEnabled() || elapsed >= rippleDuration ||
-          skinRipple.getWidth() != root.getWidth() || skinRipple.getHeight() != root.getHeight() ||
-          !drawSkinRipple((float) (elapsed / 1000))) clearSkinRipple();
-      else return true;
-    }
-    return false;
-  }
-
-  private void clearSkinRipple() {
-    if (skinRipple == null) return;
-    root.removeView(skinRipple);
-    skinRipple = null;
-    rippleSurface = false;
-    releaseSkinRipple();
+    return skinRipple != null && skinRipple.step(time);
   }
 
   private void captureSkinRipple(String source, double duration) {
-    if (Build.VERSION.SDK_INT < 26) return;
-    int swap = ++skinSwap;
-    if (!ValueAnimator.areAnimatorsEnabled()) {
-      clearSkinRipple();
-      return;
-    }
-    int width = root.getWidth(), height = root.getHeight();
-    if (!root.isShown() || !root.hasWindowFocus() || width == 0 || height == 0) return;
-    int[] location = new int[2];
-    root.getLocationInWindow(location);
-    Rect rect = new Rect(location[0], location[1], location[0] + width, location[1] + height);
-    Bitmap image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-    try {
-      PixelCopy.request(getWindow(), rect, image, result -> {
-        if (result != PixelCopy.SUCCESS || swap != skinSwap || !attached ||
-            width != root.getWidth() || height != root.getHeight() || !ValueAnimator.areAnimatorsEnabled()) {
-          image.recycle();
-          return;
-        }
-        clearSkinRipple();
-        if (!prepareSkinRipple(image, source)) return;
-        FrameLayout overlay = new FrameLayout(this);
-        overlay.setTranslationZ(Float.MAX_VALUE);
-        overlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        TextureView gpu = new TextureView(this);
-        gpu.setOpaque(false);
-        ImageView held = new ImageView(this);
-        held.setImageBitmap(image);
-        held.setScaleType(ImageView.ScaleType.FIT_XY);
-        FrameLayout.LayoutParams fill = new FrameLayout.LayoutParams(width, height);
-        overlay.addView(gpu, fill);
-        overlay.addView(held, new FrameLayout.LayoutParams(width, height));
-        gpu.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
-          @Override public void onSurfaceTextureAvailable(SurfaceTexture texture, int w, int h) {
-            Surface surface = new Surface(texture);
-            setSkinRippleSurface(surface);
-            surface.release();
-            rippleSurface = true;
-            requestFrame();
-          }
-          @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int w, int h) {}
-          @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) { return true; }
-          @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {
-            if (held.getParent() == overlay) overlay.removeView(held);
-          }
-        });
-        rippleStart = 0;
-        rippleDuration = duration;
-        skinRipple = overlay;
-        root.addView(overlay, new FrameLayout.LayoutParams(width, height));
-      }, root.getHandler());
-    } catch (IllegalArgumentException unavailable) {
-      image.recycle();
-    }
+    skinRipple().start(getWindow(), source, duration);
   }
 
   private void captureElement(int request, long node, boolean hasRect,
@@ -981,10 +1017,9 @@ public class PeachActivity extends PeachActivityBase {
       PeachImageLoader.Picture decoded = load == null ? null : load.picture;
       int width = decoded == null ? 0 : decoded.width;
       int height = decoded == null ? 0 : decoded.height;
-      if (!imageReady(resource, width, height, load == null ? null : load.encoded)) return;
-      // the core decodes what android cannot, an svg, and draws it for the views
-      PeachImageLoader.Picture image = decoded != null || load == null ? decoded : mount.svgPicture(resource);
-      if (image != null) images.put(resource, image);
+      if (!imageReady(resource, width, height, load == null ? null : load.encoded, load == null ? 0 : load.svg))
+        return;
+      if (decoded != null) host.images.put(resource, decoded);
       requestFrame();
     });
   }
@@ -1008,50 +1043,50 @@ public class PeachActivity extends PeachActivityBase {
               appIcon.call(method, options, resumed, reply);
               break;
             case "@one/Browser": browser.call(method, options, reply); break;
-            case "@one/Device": device.call(method, reply); break;
-            case "@one/Network": network.call(method, reply); break;
-            case "@one/Battery": battery.call(method, reply); break;
-            case "@one/Brightness": display.brightness(method, options, reply); break;
-            case "@one/KeepAwake": display.keepAwake(method, options, reply); break;
-            case "@one/Share": share.share(options.getJSONArray("items"), resumed, reply); break;
+            case "@one/Device": device().call(method, reply); break;
+            case "@one/Network": network().call(method, reply); break;
+            case "@one/Battery": battery().call(method, reply); break;
+            case "@one/Brightness": display().brightness(method, options, reply); break;
+            case "@one/KeepAwake": display().keepAwake(method, options, reply); break;
+            case "@one/Share": share().share(options.getJSONArray("items"), resumed, reply); break;
             case "@one/StoreReview": PeachAppNativeSources.requestReview(this, reply); break;
             case "@one/BackgroundTasks": PeachBackgroundTasks.call(this, method, options, reply); break;
-            case "@one/DeviceAttestation": deviceAttestation.call(method, options, reply); break;
-            case "@one/Calendar": calendar.call(method, options, resumed, reply); break;
-            case "@one/Clipboard": clipboard.call(method, options, reply); break;
-            case "@one/Contacts": contacts.call(method, options, resumed, reply); break;
+            case "@one/DeviceAttestation": deviceAttestation().call(method, options, reply); break;
+            case "@one/Calendar": calendar().call(method, options, resumed, reply); break;
+            case "@one/Clipboard": clipboard().call(method, options, reply); break;
+            case "@one/Contacts": contacts().call(method, options, resumed, reply); break;
             case "@one/FileSystem": host.fileSystem().call(method, options, reply); break;
             case "@one/Fonts": fonts.call(method, options, reply); break;
             case "@one/ImageManipulator":
               if (imageManipulator == null) imageManipulator = new PeachImageManipulator(this);
               imageManipulator.call(method, options, reply);
               break;
-            case "@one/Location": location.call(method, options, resumed, reply); break;
-            case "@one/Media": media.call(method, options, reply); break;
+            case "@one/Location": location().call(method, options, resumed, reply); break;
+            case "@one/Media": media().call(method, options, reply); break;
             case "@one/Print":
               if (print == null) print = new PeachPrint(this);
               print.call(method, options, resumed, reply);
               break;
-            case "@one/Motion": motion.call(method, options, reply); break;
+            case "@one/Motion": motion().call(method, options, reply); break;
             case "@one/Purchases":
               if (purchases == null) purchases = PeachAppNativeSources.purchases(this, () -> resumed, this::emitNativeSourceEvent);
               purchases.call(method, options, reply);
               break;
-            case "@one/PhotoLibrary": photoLibrary.call(method, options, resumed, reply); break;
-            case "@one/PictureInPicture": pictureInPicture.call(method, options, reply); break;
-            case "@one/QuickActions": quickActions.call(method, options, reply); break;
-            case "@one/ScreenCapture": screenCapture.call(method, options, reply); break;
-            case "@one/ShareTarget": shareTarget.call(method, options, reply); break;
+            case "@one/PhotoLibrary": photoLibrary().call(method, options, resumed, reply); break;
+            case "@one/PictureInPicture": pictureInPicture().call(method, options, reply); break;
+            case "@one/QuickActions": quickActions().call(method, options, reply); break;
+            case "@one/ScreenCapture": screenCapture().call(method, options, reply); break;
+            case "@one/ShareTarget": shareTarget().call(method, options, reply); break;
             case "@one/Widgets": PeachWidgets.call(this, method, options, reply); break;
-            case "@one/SecureStore": secureStore.call(method, options, reply); break;
-            case "@one/Speech": speech.call(method, options, reply); break;
-            case "@one/Synthesis": synthesis.call(method, options, reply); break;
-            case "@one/Audio": audio.call(method, options, reply); break;
+            case "@one/SecureStore": secureStore().call(method, options, reply); break;
+            case "@one/Speech": speech().call(method, options, reply); break;
+            case "@one/Synthesis": synthesis().call(method, options, reply); break;
+            case "@one/Audio": audio().call(method, options, reply); break;
             case "@one/Updates":
               if (!"restart".equals(method)) throw new IllegalArgumentException("Unknown updates method " + method);
               restartApp();
               break;
-            case "@one/LanguageModel": languageModel.call(method, options, reply); break;
+            case "@one/LanguageModel": languageModel().call(method, options, reply); break;
             default: reply.accept(null, "E_NATIVE_SOURCE: Unknown One Android service");
           }
         } catch (Exception failure) {
@@ -1074,11 +1109,11 @@ public class PeachActivity extends PeachActivityBase {
   }
 
   private int speechCapability(boolean recognition) {
-    if (recognition) return speech.isAvailable() ? 1 : 0;
+    if (recognition) return speech().isAvailable() ? 1 : 0;
     return android.speech.tts.TextToSpeech.getMaxSpeechInputLength();
   }
 
-  private int motionAvailability() { return motion.availability(); }
+  private int motionAvailability() { return motion().availability(); }
 
   // an over-the-air update runs from a fresh process, as a cold launch does
   private void restartApp() {
@@ -1091,17 +1126,17 @@ public class PeachActivity extends PeachActivityBase {
   String serviceSync(String service, String method, String options) {
     switch (service) {
       case "Appearance": return appearanceSync(method);
-      case "Audio": return audio.sync(method, options);
+      case "Audio": return audio().sync(method, options);
       case "BackgroundTasks": return PeachBackgroundTasks.sync(this, method, options);
       case "Device": return deviceSync(method);
-      case "DeviceAttestation": return deviceAttestation.sync(method, options);
-      case "Calendar": return calendar.sync(method, options);
-      case "Contacts": return contacts.sync(method, options);
+      case "DeviceAttestation": return deviceAttestation().sync(method, options);
+      case "Calendar": return calendar().sync(method, options);
+      case "Contacts": return contacts().sync(method, options);
       case "FileSystem": return host.fileSystem().sync(method, options);
-      case "Location": return location.sync(method, options);
-      case "PhotoLibrary": return photoLibrary.sync(method, options);
-      case "QuickActions": return quickActions.sync(method, options);
-      case "SecureStore": return secureStore.sync(method, options);
+      case "Location": return location().sync(method, options);
+      case "PhotoLibrary": return photoLibrary().sync(method, options);
+      case "QuickActions": return quickActions().sync(method, options);
+      case "SecureStore": return secureStore().sync(method, options);
       default: return "{\"error\":\"E_NATIVE_SOURCE: Unknown One Android service " + service + "\"}";
     }
   }
@@ -1117,7 +1152,7 @@ public class PeachActivity extends PeachActivityBase {
   private String deviceSync(String method) {
     try {
       return new org.json.JSONObject()
-          .put("value", new org.json.JSONArray(device.localization("getCalendars".equals(method)))).toString();
+          .put("value", new org.json.JSONArray(device().localization("getCalendars".equals(method)))).toString();
     } catch (org.json.JSONException impossible) {
       throw new IllegalStateException(impossible);
     }
@@ -1164,8 +1199,8 @@ public class PeachActivity extends PeachActivityBase {
     return mount.platformAttachments(first, accessibility.isEnabled());
   }
 
-  private void publish(long core, int surface, long[] retired, long drawnRevision) {
-    int status = mount.update(core, surface, accessibility.isEnabled(), retired, drawnRevision);
+  private void publish(long core, int surface, long[] retired, boolean drawnScopes) {
+    int status = mount.update(core, surface, accessibility.isEnabled(), retired, drawnScopes);
     if (status != 0) throw new IllegalStateException("Android view mount failed with status " + status);
     PeachText.applyFades(core, surface, mount);
   }
@@ -1178,6 +1213,15 @@ public class PeachActivity extends PeachActivityBase {
   private void configureGPU(long node) {
     mount.configureGPU(node);
     requestFrame();
+  }
+
+  private void frameQueued(long node) {
+    mount.frameQueued(node);
+  }
+
+  // the front of the queue comes right after this vsync's traversal
+  private void scheduleShaders() {
+    runtimeHandler.postAtFrontOfQueue(this::presentShaders);
   }
 
   private boolean isShaderVisible(long node) {
@@ -1295,6 +1339,8 @@ public class PeachActivity extends PeachActivityBase {
       scrollClaimedCoreTouch = false;
       nativeSelectionTakesTouch = false;
       mount.cancelContextPress();
+      pressX = event.getRawX();
+      pressY = event.getRawY();
       panX = panY = 0;
       // child dispatch can offset the motion event in place.
       dispatchingTouchX = event.getX();
@@ -1338,7 +1384,14 @@ public class PeachActivity extends PeachActivityBase {
               menuHitPath(touchRoot, dispatchingTouchX / density, dispatchingTouchY / density), event);
         } else mount.updateContextPress(event);
       }
-      updateTouches(event);
+      if (action == MotionEvent.ACTION_UP && inputReports > 0) {
+        // the field this lift tapped reported its caret first, and the click reads it
+        MotionEvent lift = MotionEvent.obtain(event);
+        root.post(() -> {
+          if (attached) updateTouches(lift);
+          lift.recycle();
+        });
+      } else updateTouches(event);
       if (action == MotionEvent.ACTION_UP) showDocumentSelectionMenu();
     }
     if (touchEnded) finishAllHeldScrolls();
@@ -1437,27 +1490,16 @@ public class PeachActivity extends PeachActivityBase {
   private int registerScrollTarget(View view) {
     for (int i = 0; i < scrollTargets.size(); i++) {
       GestureScrollTarget existing = scrollTargets.valueAt(i);
-      if (existing.coreNode == 0 && existing.view() == view) return scrollTargets.keyAt(i);
+      if (existing.view() == view) return scrollTargets.keyAt(i);
     }
     int id = ++nextScrollTargetId;
     scrollTargets.put(id, new GestureScrollTarget(view));
     return id;
   }
 
-  private int registerCoreScrollTarget(long coreNode) {
-    for (int i = 0; i < scrollTargets.size(); i++) {
-      GestureScrollTarget existing = scrollTargets.valueAt(i);
-      if (existing.coreNode == coreNode) return scrollTargets.keyAt(i);
-    }
-    int id = ++nextScrollTargetId;
-    scrollTargets.put(id, new GestureScrollTarget(coreNode));
-    return id;
-  }
-
   @SuppressWarnings("unused") // called by the native runtime
   private int gestureScrollFind(long hostNode, int axis) {
     if (!attached || root == null || (axis != 0 && axis != 1)) return 0;
-    float density = getResources().getDisplayMetrics().density;
     View hostView = hostNode == 0 ? root : mount.view(hostNode);
     ArrayList<View> path = new ArrayList<>();
     hitTestViewPath(root, dispatchingTouchX, dispatchingTouchY, path);
@@ -1465,12 +1507,6 @@ public class PeachActivity extends PeachActivityBase {
     for (int i = path.size() - 1; i >= 0; i--) {
       View view = path.get(i);
       if (hostView != null && view != hostView && !isDescendantOf(view, hostView)) continue;
-      if (view instanceof PeachDrawnSurface) {
-        long coreNode = findCoreScroll(touchRoot, hostNode, axis,
-            dispatchingTouchX / density, dispatchingTouchY / density);
-        if (coreNode != 0) return registerCoreScrollTarget(coreNode);
-        continue;
-      }
       if (axis == 1 && view instanceof ScrollView) {
         if (mount.isScrollDisabled(view)) continue;
         if (view.canScrollVertically(-1) || view.canScrollVertically(1))
@@ -1480,7 +1516,8 @@ public class PeachActivity extends PeachActivityBase {
         if (mount.isScrollDisabled(view)) continue;
         if (view.canScrollHorizontally(-1) || view.canScrollHorizontally(1))
           return registerScrollTarget(view);
-        if (fallback == null) fallback = view;
+        // inside a vertical one it is there for content that may come to overflow sideways
+        if (fallback == null && !(view.getParent() instanceof ScrollView)) fallback = view;
       } else if (view instanceof RecyclerView) {
         RecyclerView.LayoutManager lm = ((RecyclerView) view).getLayoutManager();
         if (lm == null) continue;
@@ -1500,17 +1537,13 @@ public class PeachActivity extends PeachActivityBase {
         if (matches) return registerScrollTarget(view);
       }
     }
-    if (fallback != null) return registerScrollTarget(fallback);
-    long coreNode = findCoreScroll(touchRoot, hostNode, axis,
-        dispatchingTouchX / density, dispatchingTouchY / density);
-    return coreNode != 0 ? registerCoreScrollTarget(coreNode) : 0;
+    return fallback == null ? 0 : registerScrollTarget(fallback);
   }
 
   @SuppressWarnings("unused") // called by the native runtime
   private double[] gestureScrollOffset(int scrollId) {
     GestureScrollTarget target = scrollTargets.get(scrollId);
     if (target == null) return null;
-    if (target.coreNode != 0) return coreScrollOffset(target.coreNode);
     View view = target.view();
     if (view == null) return null;
     double density = getResources().getDisplayMetrics().density;
@@ -1567,10 +1600,6 @@ public class PeachActivity extends PeachActivityBase {
     if (!holdX && !holdY) return;
     GestureScrollTarget target = scrollTargets.get(scrollId);
     if (target == null) return;
-    if (target.coreNode != 0) {
-      coreScrollHold(target.coreNode, holdX, x, holdY, y);
-      return;
-    }
     View view = target.view();
     if (view == null) return;
     double density = getResources().getDisplayMetrics().density;
@@ -1636,10 +1665,6 @@ public class PeachActivity extends PeachActivityBase {
   private void gestureScrollRelease(int scrollId) {
     GestureScrollTarget target = scrollTargets.get(scrollId);
     if (target == null) return;
-    if (target.coreNode != 0) {
-      coreScrollRelease(target.coreNode);
-      return;
-    }
     View view = target.view();
     if (view == null) return;
     GestureScrollHold hold = scrollHolds.remove(view);
@@ -1670,7 +1695,6 @@ public class PeachActivity extends PeachActivityBase {
       scrollHolds.clear();
     }
     scrollTargets.clear();
-    if (attached) coreScrollFinishAll();
   }
 
   protected final void takeNativeTouch(View source, MotionEvent event) {
@@ -1772,6 +1796,7 @@ public class PeachActivity extends PeachActivityBase {
 
   private void configureDateInput(long node, byte[] props) { mount.configureDateInput(node, props); }
   private void configureRangeInput(long node, byte[] props) { mount.configureRangeInput(node, props); }
+  private void configureCheckable(long node, byte[] props) { mount.configureCheckable(node, props); }
 
   private void configureSelect(long node, byte[] props) { mount.configureSelect(node, props); }
 
@@ -1806,6 +1831,7 @@ public class PeachActivity extends PeachActivityBase {
   native int scrollSeekFrame(long node, double end, double[] position);
   native void scrollSeekStop(long node);
   native boolean scrollJoinsEnd(long node, double rest, double travel);
+  native double cssScrollRest(long node, boolean horizontal, double rest, double from);
 
   private String initialURL() {
     Intent intent = getIntent();
@@ -1855,8 +1881,10 @@ public class PeachActivity extends PeachActivityBase {
 
   @Override protected void onActivityResult(int code, int result, Intent data) {
     super.onActivityResult(code, result, data);
-    if (share.onResult(code, result, data) || media.onResult(code, result, data)
-        || contacts.onResult(code, result, data) || photoLibrary.onResult(code, result)) return;
+    if ((share != null && share.onResult(code, result, data))
+        || (media != null && media.onResult(code, result, data))
+        || (contacts != null && contacts.onResult(code, result, data))
+        || (photoLibrary != null && photoLibrary.onResult(code, result))) return;
     if (code != webFileRequestCode || webFileResult == null) return;
     if (result != RESULT_OK || data == null) {
       finishWebFileChooser(null);
@@ -1899,12 +1927,14 @@ public class PeachActivity extends PeachActivityBase {
 
   @Override public void onPictureInPictureModeChanged(boolean active, Configuration configuration) {
     super.onPictureInPictureModeChanged(active, configuration);
-    pictureInPicture.onModeChanged(active);
+    if (pictureInPicture != null) pictureInPicture.onModeChanged(active);
   }
 
   @Override protected void onNewIntent(Intent intent) {
     super.onNewIntent(intent);
-    if (browser.onNewIntent(intent) || quickActions.onNewIntent(intent) || shareTarget.receive(intent))
+    if (browser.onNewIntent(intent)
+        || quickActions().onNewIntent(intent)
+        || shareTarget().receive(intent))
       return;
     setIntent(intent);
     readNotificationResponse(intent);
@@ -1912,20 +1942,16 @@ public class PeachActivity extends PeachActivityBase {
     if (attached && url != null) deliverLink(url);
   }
 
-  private boolean predictiveBack = true;
+  private void setBackEnabled(boolean enabled) {
+    pageBack.setEnabled(enabled);
+    raisePageBack();
+  }
 
-  private void setBackEnabled(boolean enabled, boolean predictive) {
-    if (interceptBack == enabled && predictiveBack == predictive) return;
-    interceptBack = enabled;
-    predictiveBack = predictive;
-    if (!enabled || !predictive) mount.predictiveBack.clear();
-    if (Build.VERSION.SDK_INT < 33) return;
-    OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
-    if (back != null) dispatcher.unregisterOnBackInvokedCallback(back);
-    back = null;
-    if (!enabled) return;
-    back = Build.VERSION.SDK_INT >= 34 && predictive ? animatedBack() : this::commitBack;
-    dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
+  // the dispatcher asks the callback added last first, and fragments add theirs as they start
+  void raisePageBack() {
+    if (!pageBack.isEnabled()) return;
+    pageBack.remove();
+    getOnBackPressedDispatcher().addCallback(this, pageBack);
   }
 
   private void statusBar(boolean visibility, boolean enabled) {
@@ -1951,34 +1977,12 @@ public class PeachActivity extends PeachActivityBase {
     }
   }
 
-  private OnBackAnimationCallback animatedBack() {
-    return new OnBackAnimationCallback() {
-      @Override public void onBackStarted(BackEvent event) {
-        mount.startPredictiveBack();
-        deliverBack(0, event.getProgress(), event.getSwipeEdge());
-      }
-      @Override public void onBackProgressed(BackEvent event) {
-        mount.predictiveBack.progress(event.getProgress());
-        deliverBack(1, event.getProgress(), event.getSwipeEdge());
-      }
-      @Override public void onBackCancelled() {
-        mount.predictiveBack.cancel();
-        deliverBack(2, 0, -1);
-      }
-      @Override public void onBackInvoked() {
-        if (!mount.predictiveBack.commit(PeachActivity.this::commitBack)) commitBack();
-      }
-    };
-  }
-
-  private void commitBack() {
-    deliverBack(3, 1, -1);
-    requestFrame();
-  }
-
-  @Override public void onBackPressed() {
-    if (interceptBack) commitBack();
-    else super.onBackPressed();
+  @SuppressWarnings("unused") // called by the native runtime when javascript leaves a back press to the activity
+  private void defaultBack() {
+    boolean enabled = pageBack.isEnabled();
+    pageBack.setEnabled(false);
+    getOnBackPressedDispatcher().onBackPressed();
+    pageBack.setEnabled(enabled);
   }
 
   private String localAuthenticationStatus() {
@@ -1995,7 +1999,7 @@ public class PeachActivity extends PeachActivityBase {
   }
 
   private boolean passkeysAvailable() {
-    return passkeys.available();
+    return passkeys().available();
   }
 
   private void readNotificationResponse(Intent intent) {
@@ -2063,9 +2067,13 @@ public class PeachActivity extends PeachActivityBase {
   @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
     super.onRequestPermissionsResult(code, permissions, results);
     try {
-      if (media.onPermission(code) || speech.onPermission(code) || audio.onPermission(code)
-          || location.onPermission(code) || contacts.onPermission(code)
-          || calendar.onPermission(code) || photoLibrary.onPermission(code)
+      if ((media != null && media.onPermission(code))
+          || (speech != null && speech.onPermission(code))
+          || (audio != null && audio.onPermission(code))
+          || (location != null && location.onPermission(code))
+          || (contacts != null && contacts.onPermission(code))
+          || (calendar != null && calendar.onPermission(code))
+          || (photoLibrary != null && photoLibrary.onPermission(code))
           || code != NOTIFICATION_PERMISSION) return;
       notificationPermissionPending = false;
       PeachNotifications.markPermissionRequested(this);
@@ -2076,7 +2084,7 @@ public class PeachActivity extends PeachActivityBase {
   }
 
   private boolean performPasskey(boolean register, String json) {
-    return passkeys.perform(register, json, this::deliverPasskey);
+    return passkeys().perform(register, json, this::deliverPasskey);
   }
 
   private boolean authenticateLocally(String reason) {
@@ -2183,9 +2191,8 @@ public class PeachActivity extends PeachActivityBase {
     requestFrame();
   }
 
-  private void configureStack(long node, long current, long previous, long leaving,
-      boolean active) {
-    mount.configureStack(node, current, previous, leaving, active);
+  private void configureStack(long node, long[] screens, long[] leaving, boolean active, long[] animations) {
+    mount.configureStack(node, screens, leaving, active, animations);
   }
 
   private void configureToolbar(long node, byte[] props) { mount.configureToolbar(node, props); }
@@ -2231,6 +2238,8 @@ public class PeachActivity extends PeachActivityBase {
     throw new UnsupportedOperationException("React Native view feedback requires the Android React host");
   }
 
+  private void showSystemButton(long node, int state) { mount.showSystemButton(node, state, pressX, pressY); }
+
   private void configureViewFeedback(long node, String props) {
     mount.configureViewFeedback(node, props);
   }
@@ -2254,7 +2263,7 @@ public class PeachActivity extends PeachActivityBase {
     return null;
   }
 
-  protected PeachMount.KotlinSourceView createKotlinSourceView(Context context, Runnable takeTouch,
+  protected PeachMount.KotlinSourceView createKotlinSourceView(Context context, long node, Runnable takeTouch,
       java.util.function.BiConsumer<String, String> events) {
     return new PeachKotlinSourceView(context, takeTouch, events);
   }
@@ -2313,7 +2322,7 @@ public class PeachActivity extends PeachActivityBase {
   private void configureReservedRegions(long node) { mount.configureReservedRegions(node); }
 
   private String showAndroidMenu(long node, int request, byte[] items, int gravity) {
-    return menu.show(mount.view(node), items, gravity, selection -> root.post(() ->
+    return menu().show(mount.view(node), items, gravity, selection -> root.post(() ->
         deliverAndroidMenu(request, selection == null ? null : selection.type,
             selection == null ? null : selection.id, selection != null && selection.value,
             selection == null ? 0 : selection.index)));
@@ -2326,8 +2335,7 @@ public class PeachActivity extends PeachActivityBase {
   }
 
   @Override protected void onDestroy() {
-    ++skinSwap;
-    clearSkinRipple();
+    if (skinRipple != null) skinRipple.close();
     setCommandKeysEnabled(false);
     mount.cancelContextPress();
     mount.closePresentations();
@@ -2338,40 +2346,41 @@ public class PeachActivity extends PeachActivityBase {
     mount.closeKotlinSourceViews();
     imageLoader.close();
     fonts.close();
-    clipboard.close();
-    device.close();
-    network.close();
-    battery.close();
-    display.close();
-    share.close();
+    if (clipboard != null) clipboard.close();
+    if (device != null) device.close();
+    if (network != null) network.close();
+    if (battery != null) battery.close();
+    if (display != null) display.close();
+    if (windowRate != null) windowRate.close();
+    if (share != null) share.close();
     if (purchases != null) purchases.close();
     browser.close();
-    motion.close();
-    location.close();
-    calendar.close();
+    if (motion != null) motion.close();
+    if (location != null) location.close();
+    if (calendar != null) calendar.close();
     host.detach(this);
     PeachWidgets.detach();
-    screenCapture.close();
-    secureStore.close();
-    media.close();
-    speech.close();
-    synthesis.close();
-    audio.close();
+    if (screenCapture != null) screenCapture.close();
+    if (secureStore != null) secureStore.close();
+    if (media != null) media.close();
+    if (speech != null) speech.close();
+    if (synthesis != null) synthesis.close();
+    if (audio != null) audio.close();
     if (nativeSources != null) nativeSources.close();
     accessibility.removeAccessibilityStateChangeListener(accessibilityChanged);
-    setBackEnabled(false, true);
     getContentResolver().unregisterContentObserver(animatorScaleChanged);
     if (Build.VERSION.SDK_INT >= 34) uiMode.removeContrastChangeListener(contrastChanged);
     if (alert != null) alert.dismiss();
     if (localAuthentication != null) localAuthentication.cancel();
     localAuthentication = null;
-    passkeys.close();
-    menu.close();
+    if (passkeys != null) passkeys.close();
+    if (menu != null) menu.close();
     finishAllHeldScrolls();
     if (attached) detach();
     attached = false;
-    Choreographer.getInstance().removeFrameCallback(render);
+    frames.close();
     runtimeHandler.removeCallbacksAndMessages(null);
+    mount.releasePublished();
     super.onDestroy();
   }
 
@@ -2381,19 +2390,22 @@ public class PeachActivity extends PeachActivityBase {
                              boolean resumed, boolean focused, boolean reducedMotion,
                              boolean highContrast, String cacheDirectory);
   private native void requestDisplay();
-  private native void frame(double time);
+  private native void frame(double time, double refresh);
+  private native void trimMemory(boolean full);
+  private native void prepareDrawnSurface();
+  private native void presentShaders();
   native void updateGPUSurface(long node, Surface surface);
   private native void setDrawnWindow(long node, Surface surface, int width, int height);
   native boolean retireGPUSurface(long node, SurfaceTexture texture);
   private native boolean prepareSkinRipple(Bitmap image, String source);
   private native void setSkinRippleSurface(Surface surface);
-  private native boolean drawSkinRipple(float elapsed);
+  private native boolean drawSkinRipple(float seconds);
   private native void releaseSkinRipple();
   private native void deliverElementCapture(int request, Bitmap image,
       double x, double y, double width, double height);
   private native void detach();
   private native void deliverLink(String url);
-  private native void deliverBack(int phase, float progress, int edge);
+  private native void deliverBack();
   private native boolean deliverCommandKey(String key, int modifiers);
   private native boolean deliverKey(int action, String key, String code, int modifiers,
       boolean repeat, boolean composing, long time);
@@ -2408,11 +2420,6 @@ public class PeachActivity extends PeachActivityBase {
   private native void deliverTouches(long inputRoot, int phase, int changed, float[] points, double time);
   private native boolean allowsScrollPan(long node, float dx, float dy, boolean canScroll);
   private native boolean cancelScrollTouches(long node);
-  private native long findCoreScroll(long inputRoot, long hostNode, int axis, float x, float y);
-  private native double[] coreScrollOffset(long node);
-  private native void coreScrollHold(long node, boolean holdX, double x, boolean holdY, double y);
-  private native void coreScrollRelease(long node);
-  private native void coreScrollFinishAll();
   final native boolean nativeGestureBlocked(long node);
   private native float[] selectionHandles(float density);
   private native boolean selectionDragging();
@@ -2434,5 +2441,5 @@ public class PeachActivity extends PeachActivityBase {
   private native void deliverContainer(long node, String event, String payload);
   private native void deliverImageRequest(int request, int width, int height, String error);
   native boolean registerInlineFont(String family, byte[] bytes);
-  private native boolean imageReady(int resource, int width, int height, byte[] encoded);
+  private native boolean imageReady(int resource, int width, int height, byte[] encoded, long svg);
 }

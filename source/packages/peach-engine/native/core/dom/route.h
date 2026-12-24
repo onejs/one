@@ -36,6 +36,9 @@ class DomRouteTree {
   virtual bool element(int slot) const = 0;
 };
 
+// whether a node or anything its events reach handles the type
+bool domHears(const DomListens&, const DomRouteTree&, int slot, uint32_t type);
+
 size_t domRoute(const DomListens&, const DomRouteTree&, peach_node target, uint32_t type,
     uint32_t flags, peach_dom_route_step* out, size_t cap, peach_node related);
 

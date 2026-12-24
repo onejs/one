@@ -1,5 +1,6 @@
 import { value, type Value } from '@one/runtime/value/client'
 import { sharedSources, type SharedValue } from '@one/runtime/value/reanimated-source'
+import { useEffect, useState } from 'react'
 import {
   animationDefinition,
   compileAnimation,
@@ -31,13 +32,19 @@ export class Mutable<T> implements SharedValue<T> {
     return this.source.get()
   }
   set(next: T | ((current: T) => T)): void {
+    this.assign(next, false)
+  }
+  modify(modifier?: (current: T) => T, forceUpdate = true): void {
+    this.assign(modifier ? modifier(this.get()) : this.get(), forceUpdate)
+  }
+  private assign(next: T | ((current: T) => T), forceUpdate: boolean): void {
     const definition = animationDefinition(next)
     if (definition) {
       this.animate(definition)
       return
     }
     this.cancel()
-    this.source.set(isUpdater(next) ? next(this.get()) : next)
+    this.source.set(isUpdater(next) ? next(this.get()) : next, forceUpdate)
   }
   animate(definition: NonNullable<ReturnType<typeof animationDefinition>>): void {
     const start = Date.now()
@@ -107,9 +114,6 @@ export class Mutable<T> implements SharedValue<T> {
       if (callback.at > Date.now())
         callback.call(false, sampleAnimation(running, Date.now()))
   }
-  modify(modifier?: (current: T) => T): void {
-    this.set(modifier ? modifier(this.get()) : this.get())
-  }
   addListener(id: number, listener: (current: T) => void): void {
     this.removeListener(id)
     this.listeners.set(
@@ -132,4 +136,10 @@ export function makeMutable<T>(initial: T): SharedValue<T> {
 }
 export function numericSource(source: Value<unknown>): source is Value<number> {
   return typeof source.get() === 'number'
+}
+
+export function useSharedValue<T>(initial: T): SharedValue<T> {
+  const [mutable] = useState(() => new Mutable(initial))
+  useEffect(() => () => mutable.dispose(), [mutable])
+  return mutable
 }

@@ -1514,6 +1514,12 @@ export function inUniverse(
     symbol.kind.identifier === 'swift.macro'
   )
     return false
+  // a C header include-guard macro (e.g. c:@macro@NSLAYOUTANCHOR_H) is never a runtime value
+  if (
+    symbol.kind.identifier === 'swift.var' &&
+    /^c:@macro@[A-Z0-9_]+_H$/.test(symbol.identifier.precise)
+  )
+    return false
   if (symbol.pathComponents.some((p) => p.startsWith('_'))) return false
   if (SKIP_NAMES.has(symbol.pathComponents.at(-1)!)) return false
   if (requirementUsrs.has(symbol.identifier.precise)) return false

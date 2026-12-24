@@ -117,7 +117,11 @@ Records clipRecords(std::string_view value) {
 }
 
 bool clipReference(std::string_view value) {
-  if (value.starts_with("l ")) value.remove_prefix(value.find('\n') + 1);
+  if (value.starts_with("l ")) {
+    const auto nl = value.find('\n');
+    if (nl == std::string_view::npos) return false;
+    value.remove_prefix(nl + 1);
+  }
   return value.starts_with('#');
 }
 
@@ -175,20 +179,31 @@ std::optional<double> timelineProgress(CssHost& host, int slot, const AnimationT
   int source = -1;
   if (timeline.source == AnimationTimeline::Root) source = host.container();
   else if (timeline.source == AnimationTimeline::Self) source = slot;
-  else for (source = parent(slot); source >= 0; source = parent(source)) {
-    if (view ? host.isScrollContainer(source) : hasAxis(source)) break;
+  else {
+    size_t steps = 0;
+    for (source = parent(slot); source >= 0 && steps < 65536; source = parent(source), ++steps) {
+      if (view ? host.isScrollContainer(source) : hasAxis(source)) break;
+    }
+    if (steps >= 65536) source = -1;
   }
   if (!hasAxis(source)) return {};
   const auto* viewport = host.doubles(source);
   const double overflow = host.scrollExtent(source, horizontal) - viewport[kWidth + axis];
-  if (overflow <= 0) return {};
-  const double offset = std::clamp(viewport[kScrollX + axis], 0.0, overflow);
+  if (!std::isfinite(overflow) || overflow <= 0) return {};
+  const double rawOffset = viewport[kScrollX + axis];
+  const double offset = std::isfinite(rawOffset) ? std::clamp(rawOffset, 0.0, overflow) : 0.0;
   if (!view) return offset / overflow;
   if (host.integers(slot)[kFlags] & kDisplayContents) return {};
 
   double origin = 0;
-  for (int at = slot; at != source; at = parent(at))
+  int at = slot;
+  size_t walk = 0;
+  for (; at >= 0 && at != source && walk < 65536; at = parent(at), ++walk) {
     origin += host.doubles(at)[kX + axis];
+    const int p = parent(at);
+    if (p >= 0 && p != source) origin -= host.doubles(p)[kScrollX + axis];
+  }
+  if (at != source) return {};
   const int leading = horizontal ? 3 : 0, trailing = horizontal ? 1 : 2;
   const auto* border = viewport + kBorderWidths;
   const double port = viewport[kWidth + axis] - border[leading] - border[trailing];
@@ -200,7 +215,8 @@ std::optional<double> timelineProgress(CssHost& host, int slot, const AnimationT
   };
   const double start = origin - (border[leading] + port - inset(1, trailing));
   const double end = origin + host.doubles(slot)[kWidth + axis] - (border[leading] + inset(0, leading));
-  return end > start ? std::optional((offset - start) / (end - start)) : std::nullopt;
+  return std::isfinite(start) && std::isfinite(end) && end > start
+      ? std::optional((offset - start) / (end - start)) : std::nullopt;
 }
 
 }  // namespace
@@ -262,13 +278,17 @@ uint32_t CssAnimations::command(CssHost& host, Slot slot, uint32_t id, peach_ani
       program.paused = false;
       break;
     case PEACH_ANIMATION_SEEK:
-      program.local = value;
-      program.start = time;
+      if (std::isfinite(value)) {
+        program.local = value;
+        program.start = time;
+      }
       break;
     case PEACH_ANIMATION_RATE:
-      program.local = current;
-      program.start = time;
-      program.rate = value;
+      if (std::isfinite(value)) {
+        program.local = current;
+        program.start = time;
+        program.rate = value;
+      }
       break;
     case PEACH_ANIMATION_FINISH:
       program.local = program.rate < 0 ? 0 : program.end();
@@ -278,12 +298,25 @@ uint32_t CssAnimations::command(CssHost& host, Slot slot, uint32_t id, peach_ani
     case PEACH_ANIMATION_READ:
       break;
   }
-  out[0] = program.current(time);
-  out[1] = program.rate;
+  if (out) {
+    out[0] = program.current(time);
+    out[1] = program.rate;
+  }
   const bool finished = program.finished(time);
   if (command != PEACH_ANIMATION_READ && program.takeFinish(finished))
     host.animationFinished(slot, id, time);
   return program.paused ? 2 : finished ? 3 : 1;
+}
+
+void CssAnimations::motions(int slot, const StyleQueries& queries, std::vector<CssMotion>& out) const {
+  const auto node = slots_.find(slot);
+  if (node == slots_.end()) return;
+  for (const auto& run : node->second.runs) {
+    const auto& [name, timing, iterations, direction, fill, paused, timeline] = run.animation;
+    if (run.program || timeline.source != AnimationTimeline::Time || !queries.animationFrames(name).chunk) continue;
+    out.push_back({name, run.start, timing.delay, timing.duration,
+                   iterations < 0 ? std::numeric_limits<double>::infinity() : iterations, run.pause});
+  }
 }
 
 void CssAnimations::retire(int slot, ValueResolver& resolver) {
@@ -757,7 +790,9 @@ bool CssAnimations::sampleTransforms(NodeAnimations& node, double time, double w
         (*record)[i].value[0] = sampleChannel(run, time, track.components[i], settled);
     } else {
       const auto position = sampleChannel(run, time, track.position, settled);
-      const size_t segment = std::min(static_cast<size_t>(std::max(0.0, position)), track.segments.size() - 1);
+      const size_t maxSegment = track.segments.size() - 1;
+      const size_t segment = !std::isfinite(position) || position <= 0.0 ? 0
+          : position >= double(maxSegment) ? maxSegment : static_cast<size_t>(position);
       const auto eased = sampleChannel(run, time, track.eased, settled);
       track.segments[segment].sample(*record, eased - segment, width, height);
     }

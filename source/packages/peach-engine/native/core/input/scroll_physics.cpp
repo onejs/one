@@ -163,16 +163,17 @@ std::optional<double> configuredSnapTarget(double offset, double velocity, doubl
 MomentumState sampleAndroidOverScroller(const MomentumState& state, double dtMs) {
   MomentumState next = state;
   const Driver& driver = state.driver;
-  const double elapsed = jmin(driver.duration_ms, driver.elapsed_ms + dtMs);
+  const double safeDt = std::isfinite(dtMs) && dtMs > 0 ? dtMs : 0;
+  const double elapsed = clamp(driver.elapsed_ms + safeDt, 0, driver.duration_ms);
   next.driver.elapsed_ms = elapsed;
-  if (driver.duration_ms <= 0) {
+  if (!std::isfinite(driver.duration_ms) || driver.duration_ms <= 0) {
     next.velocity = 0;
     return next;
   }
-  const double progress = elapsed / driver.duration_ms;
+  const double progress = clamp(elapsed / driver.duration_ms, 0, 1);
   const double index = std::floor(kAndroidSplineSamples * progress);
   double distanceCoefficient = 1, velocityCoefficient = 0;
-  if (index < kAndroidSplineSamples) {
+  if (std::isfinite(index) && index >= 0 && index < kAndroidSplineSamples) {
     const int i = static_cast<int>(index);
     const double before = index / kAndroidSplineSamples;
     const double after = (index + 1) / kAndroidSplineSamples;
@@ -189,19 +190,23 @@ double uikitExponentialFactor(double exponent) {
 }
 
 MomentumState advanceIosDeceleration(const MomentumState& state, double rate, double multiplier, double dtMs) {
-  const double decay = uikitExponentialFactor(std::log(rate) * dtMs);
-  const double distanceFactor = rate == 1 ? dtMs : (rate * (1 - decay)) / (1 - rate);
+  const double safeRate = std::isfinite(rate) && rate > 0 && rate <= 1 ? rate : 0.998;
+  const double safeDt = std::isfinite(dtMs) && dtMs > 0 ? dtMs : 0;
+  const double decay = uikitExponentialFactor(std::log(safeRate) * safeDt);
+  const double distanceFactor = safeRate == 1 ? safeDt : (safeRate * (1 - decay)) / (1 - safeRate);
   MomentumState next = state;
-  next.driver.elapsed_ms = state.driver.elapsed_ms + dtMs;
+  next.driver.elapsed_ms = state.driver.elapsed_ms + safeDt;
   next.velocity = state.velocity * decay;
   next.offset = state.offset + (multiplier * state.velocity * distanceFactor) / 1000;
   return next;
 }
 
 MomentumStep advanceIosEdgeBounce(const MomentumState& state, double rate, double dtMs, double edge) {
-  const double deceleration = uikitExponentialFactor(std::log(rate) * dtMs);
-  const double edgeDecay = uikitExponentialFactor(-kIosEdgeBounceDecayPerMs * dtMs);
-  const double distanceFactor = rate == 1 ? dtMs : (rate * (1 - deceleration)) / (1 - rate);
+  const double safeRate = std::isfinite(rate) && rate > 0 && rate <= 1 ? rate : 0.998;
+  const double safeDt = std::isfinite(dtMs) && dtMs > 0 ? dtMs : 0;
+  const double deceleration = uikitExponentialFactor(std::log(safeRate) * safeDt);
+  const double edgeDecay = uikitExponentialFactor(-kIosEdgeBounceDecayPerMs * safeDt);
+  const double distanceFactor = safeRate == 1 ? safeDt : (safeRate * (1 - deceleration)) / (1 - safeRate);
   const double offset = edge + edgeDecay * (state.offset - edge + (distanceFactor * state.velocity) / 1000);
   const double velocity = state.velocity * deceleration * edgeDecay;
   const bool crossedEdge = state.offset != edge && (state.offset - edge) * (offset - edge) <= 0;
@@ -255,7 +260,7 @@ MomentumStep advanceIosPaging(const MomentumState& current, double dtMs, const M
     result.state.bouncing = false;
     return result;
   }
-  const double steps = std::trunc(dtMs);
+  const double steps = std::isfinite(dtMs) ? jmin(std::trunc(dtMs), 1000.0) : 0;
   if (steps < 1) {
     MomentumStep result = step(state);
     result.state.paging = settle;
@@ -271,9 +276,11 @@ MomentumStep advanceIosPaging(const MomentumState& current, double dtMs, const M
     velocity = (velocity + distance * pull) * friction;
     position += velocity;
   }
-  double offset = round_to_ios_pixel(position, config.pixel_scale);
-  if (offset != settle->target && offset == start && velocity < kIosPagingNudgeSpeed) {
-    offset = round_to_ios_pixel(offset + (distance < 0 ? -1 : 1) / config.pixel_scale, config.pixel_scale);
+  const double scale =
+      std::isfinite(config.pixel_scale) && config.pixel_scale > 0 ? config.pixel_scale : 1;
+  double offset = round_to_ios_pixel(position, scale);
+  if (offset != settle->target && offset == start && std::fabs(velocity) < kIosPagingNudgeSpeed) {
+    offset = round_to_ios_pixel(offset + (distance < 0 ? -1 : 1) / scale, scale);
   }
   const bool crossed = settle->direction > 0   ? start <= settle->target && offset > settle->target
                        : settle->direction < 0 ? start >= settle->target && offset < settle->target
@@ -373,12 +380,20 @@ bool ios_delegate_moves_target(const MomentumState& state, double target, Range 
 
 MomentumState reaim_ios_momentum(const MomentumState& state, double target) {
   if (state.driver.kind != Physics::Kind::ios_exponential) return state;
+  const double multiplier =
+      std::isfinite(state.driver.fast_scroll_multiplier) && state.driver.fast_scroll_multiplier > 0
+          ? state.driver.fast_scroll_multiplier
+          : 1;
   const double distance = target - state.offset;
-  const double unscaledDistance = distance / state.driver.fast_scroll_multiplier;
+  const double unscaledDistance = distance / multiplier;
   const double stopVelocity = (state.velocity < 0 ? -1 : 1) * kIosDecelerationStopSpeed;
-  const double rate = state.driver.deceleration_rate;
+  const double rate =
+      std::isfinite(state.driver.deceleration_rate) && state.driver.deceleration_rate > 0 &&
+              state.driver.deceleration_rate < 1
+          ? state.driver.deceleration_rate
+          : 0.998;
   const double projectedDistance = projected_offset(state) - state.offset;
-  const bool fallsShort = projectedDistance != 0 && distance != 0 &&
+  const bool fallsShort = projectedDistance != 0 && distance != 0 && unscaledDistance != 0 &&
                           (projectedDistance > 0 ? distance < projectedDistance : distance > projectedDistance);
   double decelerationRate = rate, velocity;
   if (fallsShort) {

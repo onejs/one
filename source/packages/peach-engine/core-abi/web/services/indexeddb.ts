@@ -571,6 +571,9 @@ class DuoIDBTransaction extends DuoEventTarget {
     )
   }
 
+  // sqlite has already committed each request by the time it returns
+  commit(): void {}
+
   abort(): void {
     this.dispatchEvent({ type: 'abort', target: this })
   }

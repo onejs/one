@@ -183,7 +183,7 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
   static NSSet<NSString*>* const leafControls = [NSSet setWithArray:@[
     @"OneNativeImage", @"OneNativeText", @"OneNativeButton", @"OneNativeLabel",
     @"OneNativeProgressView", @"OneNativeToggle", @"OneNativeSlider", @"OneNativeStepper",
-    @"OneNativeSystemSwitch", @"OneNativeSystemSlider", @"OneNativeSystemDatePicker",
+    @"OneNativeSystemSwitch", @"OneNativeSystemRadio", @"OneNativeSystemSlider", @"OneNativeSystemDatePicker",
     @"OneNativeSystemColorPicker",
     @"OneNativePicker", @"OneNativeMenu", @"OneNativeShareLink",
     @"OneNativeGlass", @"OneNativeGlassEffectContainer",
@@ -365,10 +365,14 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
     const auto p = peach_swiftui::readOneNativeSystemSwitch(props);
     [view configure:p.value acknowledgedEvent:PeachSwiftUIInteger(p.acknowledged)
       revision:PeachSwiftUIInteger(p.revision) label:p.label ?: @""
-      hidesLabel:p.hidesLabel disabled:p.disabled hint:p.hint ?: @""];
+      hidesLabel:p.hidesLabel disabled:p.disabled hint:p.hint ?: @"" tint:p.tint];
     view.onChange = ^(BOOL value, NSInteger count, NSInteger revision) {
       forward(@"toggleChanged", @{@"value": @(value), @"eventCount": @(count), @"revision": @(revision)});
     };
+  } else if ([nativeView isKindOfClass:OneNativeSystemRadioView.class]) {
+    const auto p = peach_swiftui::readOneNativeSystemRadio(props);
+    [static_cast<OneNativeSystemRadioView*>(nativeView) configure:p.value label:p.label ?: @"" hint:p.hint ?: @""
+      disabled:p.disabled tint:p.tint];
   } else if ([nativeView isKindOfClass:OneNativeSystemSliderView.class]) {
     OneNativeSystemSliderView* view = static_cast<OneNativeSystemSliderView*>(nativeView);
     const auto p = peach_swiftui::readOneNativeSystemSlider(props);
@@ -377,7 +381,7 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
     };
     [view configure:p.value acknowledgedEvent:PeachSwiftUIInteger(p.acknowledgedEvent)
       revision:PeachSwiftUIInteger(p.revision) minimum:p.minimum maximum:p.maximum step:p.step
-      label:p.label ?: @"" hint:p.hint ?: @"" disabled:p.disabled];
+      ticks:p.ticks label:p.label ?: @"" hint:p.hint ?: @"" disabled:p.disabled tint:p.tint];
   } else if ([nativeView isKindOfClass:OneNativeSystemColorPickerView.class]) {
     OneNativeSystemColorPickerView* view = static_cast<OneNativeSystemColorPickerView*>(nativeView);
     const auto p = peach_swiftui::readOneNativeSystemColorPicker(props);

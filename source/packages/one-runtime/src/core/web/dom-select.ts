@@ -1,5 +1,6 @@
 import { domDisabled } from '../../web/dom-state'
 import { domLabel } from '../../web/dom-text'
+import { domControlName } from './dom-name'
 import type { DOMSelectSpec } from '../../web/coreContract'
 import type { PeachInstance } from '../../web/react-client'
 
@@ -134,8 +135,7 @@ export function commitDOMSelect(instance: PeachInstance, dispatchChange: () => v
   const spec: DOMSelectSpec = {
     options: shown.map(({ key, label, disabled }) => ({ key, label, disabled })),
     selection: state.option?.node.toString() ?? '',
-    label: props['aria-label'] ?? '',
-    hint: props['aria-description'],
+    ...domControlName(instance),
     id: props.id ?? '',
     disabled: domDisabled(instance) || !shown.length,
     acknowledged: state.acknowledged,

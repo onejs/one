@@ -4,6 +4,10 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { posixSeparators } from '@one/host-paths'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { nativePublicFiles } from '@one/bundler/project-options'
+import { publicPath } from '@one/route-manifest'
+import { loaderRequestPath } from '@one/route-manifest/loaders'
+import { CORE_STUBS } from '@peach/globals/guest-modules/stub-tiers'
 import { insertPackageVersionsFooter } from '@peach/globals/package-versions'
 import { insertNativeAppIdentityFooter } from 'peachsim/native-app-identity'
 import { generateAndroidApp, generateIOSApp } from '../../one-v3/src/build/iosApp'
@@ -148,6 +152,10 @@ async function prepareHostedCompile(
   const app = await generateApp()
   const files = new Map<string, Blob>()
   const origin = options.origin ?? ''
+  // a release reads loaders and public files from the app's own server
+  const server = development
+    ? origin
+    : process.env.ONE_SERVER_URL || app.options.app?.url || origin
 
   function moduleAsset(file: string) {
     const bytes = readFileSync(file)
@@ -225,7 +233,7 @@ registerHostedPeachTenant({
         specifier === 'react/jsx-runtime' ||
         specifier === 'react-native' ||
         specifier === 'peach-kit/ui' ||
-        specifier.startsWith('react-native/Libraries/')
+        (specifier.startsWith('react-native/Libraries/') && CORE_STUBS.has(specifier))
       ) {
         hostModules.add(specifier)
         return { kind: 'virtual', id: HOST_PREFIX + specifier }
@@ -244,7 +252,7 @@ registerHostedPeachTenant({
             loader: 'js',
             contents: `import { loaderRequestPath } from '@one/route-manifest/loaders'
 export function loaderURL(href) {
-  const url = new URL(href, ${JSON.stringify(origin)} || globalThis.location.href)
+  const url = new URL(href, ${JSON.stringify(server)} || globalThis.location.href)
   return new URL(loaderRequestPath({ pathname: url.pathname, search: url.search, cacheKey: '0', development: ${development}, native: true }), url).href
 }`,
           }
@@ -263,9 +271,12 @@ exports.jsxDEV = (type, props, key, isStaticChildren) =>
   (isStaticChildren ? runtime.jsxs : runtime.jsx)(type, props, key)`,
           }
         const key = id.slice(HOST_PREFIX.length)
+        const registry = key.startsWith('react-native/Libraries/')
+          ? '__sootsim_config_package_modules'
+          : '__onePeachHostModules'
         return {
           loader: 'js',
-          contents: `const mod = globalThis.__onePeachHostModules?.[${JSON.stringify(key)}];
+          contents: `const mod = globalThis.${registry}?.[${JSON.stringify(key)}];
 if (!mod) throw new Error('Missing Peach host module: ' + ${JSON.stringify(key)});
 module.exports = mod;`,
         }
@@ -315,7 +326,7 @@ module.exports = mod;`,
       logicalSpecifiers,
     })};`
     const body = `globalThis.__DEV__=false;
-globalThis.__METRO_GLOBAL_PREFIX__="";
+${!development && URL.canParse(server) ? `globalThis.__oneServerURL=${JSON.stringify(server)};\n` : ''}globalThis.__METRO_GLOBAL_PREFIX__="";
 ${METRO_HOSTED_RUNTIME}
 ${modules.map((name, index) => `__d(function(g,r,i,a,m){m.exports=g.__peach_kit_modules[${JSON.stringify(name)}];},${ids[index]},[]);`).join('\n')}
 __d(function(g,r,i,a,m,e,d){
@@ -331,8 +342,10 @@ __r(0);${configFooter}${modulePathsFooter}`
   }
 
   return {
+    app,
     files,
     origin,
+    server,
     wrap,
     regenerate: async () => writeEntry(await generateApp()),
     input: {
@@ -365,9 +378,37 @@ export async function buildPeachHostedRelease(options: HostedPeachReleaseOptions
     compile.files.set(path, new Blob([contents], { type: 'text/javascript' }))
     backgroundWorkers[name] = compile.origin + path
   }
+  const { native, router, web } = compile.app.options
+  const { pages } = compile.app.projectRoutes.scan({
+    platform: compile.input.platform,
+    native: true,
+    ignored: router?.ignoredRouteFiles,
+    defaultMode: web?.defaultRenderMode,
+  }).manifest
+  const staticPages = pages.filter(
+    ({ mode, slot, intercept, segments }) =>
+      mode === 'ssg' &&
+      !slot &&
+      !intercept &&
+      !segments.some((segment) => segment.kind === 'notFound' || 'optional' in segment),
+  )
   return {
     code: compile.wrap(code, backgroundWorkers),
     files: compile.files,
+    server: compile.server,
+    // what a static page and an image in public/ read from that server
+    serverPaths: new Set([
+      ...nativePublicFiles(compile.input.root, (native && native.public) ?? true).map(
+        ({ path }) => encodeURI(path),
+      ),
+      ...staticPages.map(({ segments }) =>
+        loaderRequestPath({
+          pathname: publicPath(segments),
+          cacheKey: '0',
+          native: true,
+        }),
+      ),
+    ]),
     inputs: release.aot.modules.map((module) => module.id),
   }
 }

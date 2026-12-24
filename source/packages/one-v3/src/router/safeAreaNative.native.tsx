@@ -74,7 +74,7 @@ export function SafeAreaProvider({
 }: SafeAreaProviderProps) {
   const isRoot = useContext(SafeAreaInsetsContext) === null
   const settled = useRef(false)
-  const { metrics, update } = useSafeAreaMetrics(
+  const { metrics, frameStore, update } = useSafeAreaMetrics(
     { initialMetrics, initialSafeAreaInsets },
     initialWindowMetrics ?? emptyMetrics,
   )
@@ -104,7 +104,9 @@ export function SafeAreaProvider({
         startTransition(() => update(event.nativeEvent))
       }}
     >
-      <SafeAreaMetricsProvider metrics={metrics}>{children}</SafeAreaMetricsProvider>
+      <SafeAreaMetricsProvider metrics={metrics} frameStore={frameStore}>
+        {children}
+      </SafeAreaMetricsProvider>
     </SafeAreaContextProvider>
   )
 }

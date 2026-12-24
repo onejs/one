@@ -118,8 +118,10 @@ double svgLength(const peach_paint::PaintValue& value, double relative) {
 }
 
 bool svgShapesExtent(InkExtent& extent, int parent, const std::array<double, 6>& matrix,
-                     bool parentStroke, std::optional<double> parentStrokeWidth, double vw, double vh) {
+                     bool parentStroke, std::optional<double> parentStrokeWidth, double vw, double vh,
+                     int depth = 0) {
     using namespace peach_paint;
+    if (depth >= 256) return false;
     for (int slot = ints(parent)[kFirstChild]; slot >= 0; slot = ints(slot)[kNextSibling]) {
         if (ints(slot)[kTextRole] == kTextFragment) continue;
         const auto& props = nodeProps(slot);
@@ -216,42 +218,52 @@ bool svgShapesExtent(InkExtent& extent, int parent, const std::array<double, 6>&
                 extent.right = jsMax(extent.right,x); extent.bottom = jsMax(extent.bottom,y);
             }
         }
-        if (!svgShapesExtent(extent,slot,current,stroke,strokeWidth,vw,vh)) return false;
+        if (!svgShapesExtent(extent,slot,current,stroke,strokeWidth,vw,vh,depth + 1)) return false;
     }
     return true;
 }
 
-bool svgRootExtent(InkExtent& extent, int slot, double w, double h) {
+// a node drawn from its recorded picture: its box says nothing about where that draws
+bool recordedPicture(int slot) {
+#if PEACH_LOCAL_PICTURE_CONTENTS
+    if (slot >= 0 && slot < static_cast<int>(localPictureContents.size()) &&
+        localPictureContents[slot].picture) return true;
+#endif
+    const auto saved = peach_leaf_record::read(slot);
+    if (saved.type != PEACH_SCENE_SVG_PICTURE || saved.length < sizeof(peach_scene_svg_picture_record)) return false;
+    peach_scene_svg_picture_record header;
+    std::memcpy(&header, saved.bytes, sizeof header);
+#ifndef PEACH_STANDALONE_CORE
+    if (peach_core_scene::sceneController(slot) || peach_core_scene::sceneReplayed(slot) ||
+        peach_uikit::ownsNode(peach_core_scene::sceneSlots().handle(slot))) return true;
+#endif
+    return header.contentsOnly;
+}
+
+bool pictureExtent(InkExtent& extent, int slot, double w, double h) {
     using namespace peach_paint;
 #if PEACH_LOCAL_PICTURE_CONTENTS
     if (slot >= 0 && slot < static_cast<int>(localPictureContents.size()) &&
         localPictureContents[slot].picture) {
-        const auto& bounds = localPictureContents[slot].picture->cullRect();
+        const auto bounds = picturePaintBounds(slot, localPictureContents[slot].picture->cullRect(), w, h);
         if (bounds.isFinite() && !bounds.isEmpty())
             extent.join({true, bounds.left(), bounds.top(), bounds.right(), bounds.bottom()});
         return true;
     }
 #endif
-    const auto saved = peach_leaf_record::read(slot);
-    if (saved.type == PEACH_SCENE_SVG_PICTURE && saved.length >= sizeof(peach_scene_svg_picture_record)) {
+    if (recordedPicture(slot)) {
+        const auto saved = peach_leaf_record::read(slot);
         peach_scene_svg_picture_record header;
         std::memcpy(&header, saved.bytes, sizeof header);
-        bool recorded = header.contentsOnly;
-#ifndef PEACH_STANDALONE_CORE
-        recorded |= peach_core_scene::sceneController(slot) || peach_core_scene::sceneReplayed(slot) ||
-                    peach_uikit::ownsNode(peach_core_scene::sceneSlots().handle(slot));
-#endif
-        if (recorded) {
-            if (header.bytes > saved.length - sizeof header) return false;
-            // recorded svg roots carry their drawing without the source shape nodes.
-            SkMemoryStream stream(saved.bytes + sizeof header, header.bytes);
-            SkPictInfo info;
-            if (!SkPicture_StreamIsSKP(&stream, &info) || !info.fCullRect.isFinite()) return false;
-            const auto& bounds = info.fCullRect;
-            if (!bounds.isEmpty())
-                extent.join({true, bounds.left(), bounds.top(), bounds.right(), bounds.bottom()});
-            return true;
-        }
+        if (header.bytes > saved.length - sizeof header) return false;
+        // recorded svg roots carry their drawing without the source shape nodes.
+        SkMemoryStream stream(saved.bytes + sizeof header, header.bytes);
+        SkPictInfo info;
+        if (!SkPicture_StreamIsSKP(&stream, &info) || !info.fCullRect.isFinite()) return false;
+        const auto bounds = picturePaintBounds(slot, info.fCullRect, w, h);
+        if (!bounds.isEmpty())
+            extent.join({true, bounds.left(), bounds.top(), bounds.right(), bounds.bottom()});
+        return true;
     }
     const auto& props = nodeProps(slot);
     const auto viewport = svgViewport(props,w,h);
@@ -261,12 +273,15 @@ bool svgRootExtent(InkExtent& extent, int slot, double w, double h) {
         const auto& drawing = (nodeFacts(slot).flags & kNodeRtl) && rtl.truthy() ? rtl : image;
         const double pointSize = props.get("sfSymbolPointSize").number, scale = paintDevice.scale;
         const auto& box = props.get("sfSymbolImageBox").elements;
-        if (box.size() != 4 || !std::isfinite(pointSize) || pointSize <= 0) return false;
+        if (box.size() != 4 || !std::isfinite(pointSize) || pointSize <= 0 ||
+            !std::isfinite(scale) || scale <= 0) return false;
         const double reference = drawing.get("referencePointSize").number;
         const double base = drawing.get("basePointSize").number;
         const auto& canvas = drawing.get("referenceCanvasSize").elements;
         const auto& bearings = drawing.get("insets").elements;
-        if (canvas.size() != 2 || bearings.size() != 4) return false;
+        if (canvas.size() != 2 || bearings.size() != 4 ||
+            !std::isfinite(reference) || reference <= 0 ||
+            !std::isfinite(base) || base <= 0) return false;
         const double glyphScale = (pointSize*scale)/reference;
         double insets[4];
         for (int i = 0; i < 4; ++i) insets[i] = jsMax(0, std::floor((bearings[i].number*pointSize*scale)/base+0.5));
@@ -359,22 +374,30 @@ bool mirrorChildren(int slot) {
 
 int findPaintMirrorSource(int mirror, double tag);
 
-bool externalPaintSubtree(int slot) {
+static bool externalPaintSubtreeDepth(int slot, int depth) {
     using namespace peach_paint;
-    if (liveMirrorStyleCount == 0) return false;
+    if (liveMirrorStyleCount == 0 || depth >= 256) return false;
     auto& record = externalPaintSubtrees[slot];
     const int tag = ints(slot)[kTag];
     const double generation = doubles(slot)[kSubGen];
     if (record.tag == tag && record.generation == generation) return record.live;
     bool live = mirrorChildren(slot);
     for (int child = ints(slot)[kFirstChild]; !live && child >= 0; child = ints(child)[kNextSibling])
-        live = externalPaintSubtree(child);
+        live = externalPaintSubtreeDepth(child, depth + 1);
     record = {tag, generation, live};
     return live;
 }
 
+bool externalPaintSubtree(int slot) {
+    return externalPaintSubtreeDepth(slot, 0);
+}
+
 int paintRoot(int slot) {
-    while (ints(slot)[kParent] >= 0) slot = ints(slot)[kParent];
+    for (int steps = 0; steps < 512; ++steps) {
+        const int parent = ints(slot)[kParent];
+        if (parent < 0 || parent == slot) break;
+        slot = parent;
+    }
     return slot;
 }
 
@@ -437,17 +460,17 @@ bool extentClipsChildren(int slot, double w, double h) {
     }
     if (std::isfinite(width) && std::isfinite(height)) return !(width > 0 || height > 0);
     double right = 0, bottom = 0;
-    const auto measure = [&](auto&& measure, int current, double px, double py) -> void {
-        if (peach_style_store::visualDisplay(current) == 1) return;
+    const auto measure = [&](auto&& measure, int current, double px, double py, int depth) -> void {
+        if (depth >= 256 || peach_style_store::visualDisplay(current) == 1) return;
         const auto* d = doubles(current);
         const double x = px+d[kX], y = py+d[kY];
         if (std::isfinite(x) && std::isfinite(y)) {
             right = jsMax(right,x+d[kWidth]); bottom = jsMax(bottom,y+d[kHeight]);
         }
         for (int child = ints(current)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling])
-            if (ints(child)[kTextRole] != kTextFragment) measure(measure,child,x,y);
+            if (ints(child)[kTextRole] != kTextFragment) measure(measure,child,x,y,depth + 1);
     };
-    measure(measure,slot,0,0);
+    measure(measure,slot,0,0,0);
     return !((std::isfinite(width) ? width : right) > 0 || (std::isfinite(height) ? height : bottom) > 0);
 }
 
@@ -494,11 +517,14 @@ int nativePaintExtentParameters(int slot, double w, double h, bool subtree, doub
     const bool clips = extentClipsChildren(slot,w,h);
     InkExtent own;
     if (!contents) {
-        if (w > 0 && h > 0) {
+        const bool sized = w > 0 && h > 0;
+        bool needsPicture = node.pictureContents;
+        if (sized) {
             const bool plainKind = ((node.kind == paintField("view") || node.kind == paintField("portal-view")) &&
                                      !clips && !(node.flags & kNodeTextContent)) || svg;
             const bool boxEmpty = plainKind && !glass && !glow && !(pbits & (kPolicyBackdropFilter | kPolicyCoreAnimationWarp)) &&
                 !(paintMode & 1) && !node.canvasOutline &&
+                !node.imageContents && !surfaceFrameDraws(slot) &&
                 (!(pbits & kPolicySkipFillEffect) || !paintStyleValue(slot,"_androidRipple").truthy()) &&
                 peach_style_store::boxPaintsAtMostFill(slot,slot,slot,slot,slot,
                     (clips ? 1 : 0) | (!paintsAndroid ? 8 : 16) | (paintMode & 2 ? 32 : 0)) &&
@@ -508,19 +534,20 @@ int nativePaintExtentParameters(int slot, double w, double h, bool subtree, doub
             const int selection = paintFieldSelection(slot);
             if (!boxEmpty || selection >= 0) {
                 if (selection >= 0) {
+                    // past the 16.5pt knob, its shadow sits 2pt lower and blurs three sigmas of 8
                     output[12] = paintStyleValue(selection,"_swiftUIText").truthy() && !paintsAndroid ? 16 :
-                                 paintPersonality == 1 ? 16.5 : 10;
+                                 paintPersonality == 1 ? 16.5 + 2 + 24 : 10;
                     output[23] = selection+1;
                 }
                 output[13] = 1;
                 output[19] = svg ? 1 : 0;
             }
-            if (boxEmpty && svg) {
-                if (!svgRootExtent(own,slot,w,h)) return reads | kPaintExtentUnknown;
-            } else if (svg && nodeProps(slot).get("sfSymbolName").kind == kString &&
-                       !svgRootExtent(own,slot,w,h)) return reads | kPaintExtentUnknown;
-        } else if (!clips && svg && nodeProps(slot).get("sfSymbolName").kind == kString &&
-                   !svgRootExtent(own,slot,w,h)) return reads | kPaintExtentUnknown;
+            needsPicture |= svg && boxEmpty;
+        }
+        // a picture can paint outside its view, even when the view has no fill.
+        if ((sized || !clips) &&
+            (needsPicture || (svg && nodeProps(slot).get("sfSymbolName").kind == kString)) &&
+            !pictureExtent(own, slot, w, h)) return reads | kPaintExtentUnknown;
     }
     int flags = reads | (clips ? kPaintExtentClips : 0) |
                 ((node.flags & kNodeLiveCapture) || (sfPtr && paintStyleValue(slot,"_sourceLayerProjection").truthy()) ? kPaintExtentKeep : 0) |
@@ -532,10 +559,16 @@ int nativePaintExtentParameters(int slot, double w, double h, bool subtree, doub
             if (filter && filter->css)
                 for (int side = 0; side < 4; ++side) output[4 + side] += filterReach(*filter, slot);
         }
+        // with no box to widen, the shadow its children cast widens theirs
+        if (!(w > 0 && h > 0) && castsLayerShadow(slot)) {
+            flags |= kPaintExtentFilter;
+            const double reach = contentShadowReach(slot);
+            for (int side = 0; side < 4; ++side) output[4 + side] += reach;
+        }
     }
     if (subtree && !contents && peach_style_store::transformActive(slot))
         flags |= kPaintExtentTransform;
-    if (contents || (w > 0 && h > 0 && !svg && !(pbits & kPolicyCoreAnimationWarp) &&
+    if (contents || (w > 0 && h > 0 && !svg && !node.pictureContents && !(pbits & kPolicyCoreAnimationWarp) &&
                     (!sfPtr || !paintStyleValue(slot,"_coreAnimationShadowPath").truthy()) && !glass)) flags |= kPaintExtentSizeFree;
     output[0] = own.left; output[1] = own.top; output[2] = own.right; output[3] = own.bottom;
     if (mirror >= 0) {
@@ -555,10 +588,11 @@ peach_style_store::SlotRecords<IntrinsicPaintExtent> intrinsicPaintExtents[4][2]
 double paintExtentParameters[kPaintExtentParameterCount];
 // a paragraph paints its spans with their own sizes, so its largest one sets
 // how far glyph ink can pass the line box
-double maxTextFontSize(int slot) {
+double maxTextFontSize(int slot, int depth = 0) {
+    if (depth >= 256) return 0;
     double size = peach_style_store::textFontSize(slot);
     for (int child = ints(slot)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling])
-        if (ints(child)[kTextRole] != kTextFragment) size = jsMax(size, maxTextFontSize(child));
+        if (ints(child)[kTextRole] != kTextFragment) size = jsMax(size, maxTextFontSize(child, depth + 1));
     return size;
 }
 const IntrinsicPaintExtent& intrinsicPaintExtent(int slot, double w, double h, bool subtree,
@@ -700,16 +734,18 @@ peach_style_store::SlotRecords<RetainedExtent> retainedExtents[4][4];
 
 InkExtent computePaintExtent(int slot, double x, double y, double w, double h,
                              bool skipPortalViews, bool subtree, bool transform,
-                             bool includeChildren, double ancestors) {
+                             bool includeChildren, double ancestors, bool applyFilter,
+                             bool skipPromoted) {
     if (std::isnan(ancestors)) ancestors = ancestorGeneration(slot);
     return placePaintExtent(intrinsicPaintExtent(slot, w, h, subtree, ancestors), slot, x, y, w, h,
-                            skipPortalViews, subtree, transform, includeChildren, ancestors);
+                            skipPortalViews, subtree, transform, includeChildren, ancestors,
+                            applyFilter, skipPromoted);
 }
 
 InkExtent placePaintExtent(const IntrinsicPaintExtent& record, int slot,
                            double x, double y, double w, double h, bool skipPortalViews,
                            bool subtree, bool transform, bool includeChildren,
-                           double ancestors) {
+                           double ancestors, bool applyFilter, bool skipPromoted) {
     const int flags = record.flags;
     const bool ancDep = (flags & kPaintExtentAncestors) != 0;
     const auto unknownExtent = [&](bool posDep = false, bool childAncDep = false) {
@@ -744,10 +780,11 @@ InkExtent placePaintExtent(const IntrinsicPaintExtent& record, int slot,
     if (parameters[13] != 0) {
         double left = parameters[8], top = parameters[9];
         double right = parameters[10], bottom = parameters[11];
-        if (peach_style_store::effectRecord(slot).glass || !peach_core_scene::controllerGlass(slot).empty() ||
+        if ((!applyFilter && (flags & kPaintExtentFilter)) ||
+            peach_style_store::effectRecord(slot).glass || !peach_core_scene::controllerGlass(slot).empty() ||
             glassPrograms.has(slot)) {
             double live[4];
-            effectOutsets(slot, w, h, (ints(slot)[kPaintBits] & kPaintClip) != 0, false, live);
+            effectOutsets(slot, w, h, (flags & kPaintExtentClips) != 0, false, live, applyFilter);
             left = live[0]; top = live[1]; right = live[2]; bottom = live[3];
         }
         if (parameters[14] != 0) {
@@ -778,7 +815,7 @@ InkExtent placePaintExtent(const IntrinsicPaintExtent& record, int slot,
         // afresh each time. a whole source draws without its own transform
         // (drawNodeImpl's portal source root)
         const int source = static_cast<int>(parameters[20]);
-        if (ints(source)[kTag] != parameters[22]) return unknownExtent(true);
+        if (source < 0 || ints(source)[kTag] != parameters[22]) return unknownExtent(true);
         const double childX = x - doubles(slot)[kScrollX];
         const double childY = y - doubles(slot)[kScrollY];
         if (parameters[21] == 1) {
@@ -815,11 +852,16 @@ InkExtent placePaintExtent(const IntrinsicPaintExtent& record, int slot,
         for (int child = ints(slot)[kFirstChild]; child >= 0;
              child = ints(child)[kNextSibling]) {
             if (skipPortalViews && (ints(child)[kFlags] & kPortalView)) continue;
+            if (skipPromoted && (peach_paint::nodeFacts(child).flags & peach_paint::kNodePromoted)) continue;
             if ((ints(child)[kFlags] & kHoisted) && peach_paint::nativePlacementParent(child) >= 0) continue;
             const double* d = doubles(child);
-            const InkExtent ce = paintExtent(child, childX + d[kX], childY + d[kY],
-                                             d[kWidth], d[kHeight], skipPortalViews, true,
-                                             childAncestors);
+            const InkExtent ce = skipPromoted
+                ? computePaintExtent(child, childX + d[kX], childY + d[kY],
+                                     d[kWidth], d[kHeight], skipPortalViews, true, true, true,
+                                     childAncestors, true, true)
+                : paintExtent(child, childX + d[kX], childY + d[kY],
+                              d[kWidth], d[kHeight], skipPortalViews, true,
+                              childAncestors);
             if (!ce.known) {
                 return unknownExtent(extent.positionDependent || ce.positionDependent,
                                      extent.ancestorDependent || ce.ancestorDependent);
@@ -854,14 +896,15 @@ InkExtent placePaintExtent(const IntrinsicPaintExtent& record, int slot,
         }
     }
     if (extent.left > extent.right) {
-        if (!(flags & (kPaintExtentFilter | kPaintExtentTransform))) return extent;
+        if (!((applyFilter && (flags & kPaintExtentFilter)) ||
+              (transform && (flags & kPaintExtentTransform)))) return extent;
         InkExtent empty;
         empty.positionDependent = extent.positionDependent;
         empty.keep = extent.keep;
         empty.ancestorDependent = extent.ancestorDependent;
         return empty;
     }
-    if (flags & kPaintExtentFilter) {
+    if (applyFilter && (flags & kPaintExtentFilter)) {
         extent.left -= filterOutset[0];
         extent.top -= filterOutset[1];
         extent.right += filterOutset[2];
@@ -1050,6 +1093,17 @@ PaintExtent subtreePaintExtent(int slot, double version, bool android, double an
     PaintExtent extent{!(flags & (kPaintEscapes | kStickyHeader)) &&
                        !(android && (flags & kElevationShadow)), 0, 0,
                        d[kWidth], d[kHeight]};
+    if (extent.finite && recordedPicture(slot)) {
+        InkExtent ink;
+        if (!pictureExtent(ink, slot, d[kWidth], d[kHeight])) {
+            extent.finite = false;
+        } else if (ink.left <= ink.right) {
+            extent.left = jsMin(extent.left, ink.left);
+            extent.top = jsMin(extent.top, ink.top);
+            extent.right = jsMax(extent.right, ink.right);
+            extent.bottom = jsMax(extent.bottom, ink.bottom);
+        }
+    }
     if (extent.finite && !(flags & kExtentClip)) {
         const double childAncestors = std::max(ancestors, d[kSelfGen]);
         for (int child = ints(slot)[kFirstChild]; child >= 0;
@@ -1101,8 +1155,10 @@ PaintExtent subtreePaintExtent(int slot, double version, bool android, double an
 // the full paint extent, separate from the conservative layout-bounded cull memo.
 extern "C" EMSCRIPTEN_KEEPALIVE int peach_scene_paint_extent(
         int slot, double x, double y, double w, double h, int skipPortalViews, int subtree) {
+    if (slot < 0) return 0;
     const InkExtent extent = (subtree & 2)
-        ? computePaintExtent(slot, x, y, w, h, skipPortalViews != 0, (subtree & 1) != 0, false)
+        ? computePaintExtent(slot, x, y, w, h, skipPortalViews != 0, (subtree & 1) != 0, false,
+                             true, NAN, (subtree & 4) == 0, (subtree & 8) != 0)
         : paintExtent(slot, x, y, w, h, skipPortalViews != 0, subtree != 0);
     paintExtentOutput[0] = extent.left;
     paintExtentOutput[1] = extent.top;

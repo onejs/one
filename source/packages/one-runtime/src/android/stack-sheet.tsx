@@ -1,6 +1,13 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
 import { NativeContainer } from '../ios/native-container'
 import { NativeView } from '../native/view'
+import { androidBackGuarded, subscribeAndroidBackGuard } from './navigation'
 import { sheetRecord } from './presentation-records'
 
 export function AndroidStackSheet({
@@ -13,10 +20,11 @@ export function AndroidStackSheet({
   onDismiss(): void
 }) {
   const controller = useRef<{ send(spec: object): void }>(null)
+  const guarded = useSyncExternalStore(subscribeAndroidBackGuard, androidBackGuarded)
   const [frame, setFrame] = useState({ width: 0, height: 0 })
   useLayoutEffect(() => {
-    controller.current?.send(sheetRecord({ open: true, fraction }))
-  }, [fraction])
+    controller.current?.send(sheetRecord({ open: true, fraction, guarded }))
+  }, [fraction, guarded])
   return (
     <NativeContainer
       kind="androidSheet"

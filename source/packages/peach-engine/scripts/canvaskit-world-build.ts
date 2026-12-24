@@ -8,7 +8,6 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { leavesFolder } from '@one/host-paths'
 import { worldWasmArtifacts } from '../core-abi/world/wasmArtifacts.ts'
@@ -19,6 +18,7 @@ import {
   files,
   parallelLimit,
   recipeSha,
+  resolveBuildersRoot,
   run,
   runAsync,
   sha,
@@ -48,7 +48,8 @@ const worldFeatureFunctions = {
     /(^peach_web_world_(?:animation_asset|animate)$|peach::world::animation::|^peach::world::(?:Animator::(?:palette|tick|asset|find)|Renderer::uploadSkins)\\28)/,
   effects:
     /(peach::world::(?:effectAssets|parseOutputs|oceanWaveAssets)<|^peach::world::Renderer::(?:collectEffects|drawEffects|ensureEffectTargets|encodeMotion|captureMotion|encodeOcean)\\28)/,
-  particles: /^peach::world::Renderer::(?:syncParticles|simulateParticles)\\28/,
+  particles:
+    /(peach::world::computeAssets<|^peach::world::Renderer::(?:syncParticles|simulateParticles|runComputes|runKernels|syncCounts)\\28)/,
   environment:
     /(peach::world::environmentAssets<|^peach::world::Renderer::(?:bindEnvironment|captureProbes)\\28)/,
   lighting: /^peach::world::Renderer::(?:collectAreaLights|drawDepthOverlays)\\28/,
@@ -69,12 +70,7 @@ interface WorldCacheManifest {
 }
 
 function worldCacheRoot(): string {
-  const rawHome = homedir()
-  const buildersHome =
-    rawHome.includes('/.agy-profiles/') && !existsSync(join(rawHome, 'builders'))
-      ? rawHome.split('/.agy-profiles/')[0]!
-      : rawHome
-  return join(buildersHome, 'builders/canvaskit/world-wasm-cache')
+  return join(resolveBuildersRoot(), 'canvaskit/world-wasm-cache')
 }
 
 function hashDirectoryEntries(dir: string): [string, string | null][] {
@@ -312,6 +308,10 @@ export async function buildWorldWasm(
     '--no-inline=*oceanWaveAssets*',
     '--no-inline=*Renderer::syncParticles*',
     '--no-inline=*Renderer::simulateParticles*',
+    '--no-inline=*Renderer::runComputes*',
+    '--no-inline=*Renderer::runKernels*',
+    '--no-inline=*Renderer::syncCounts*',
+    '--no-inline=*computeAssets*',
     '--no-inline=*environmentAssets*',
     '--no-inline=*Renderer::bindEnvironment*',
     '--no-inline=*Renderer::captureProbes*',

@@ -23,7 +23,7 @@ struct ShellEntry {
   bool scroll_enabled = false, nested_scroll_enabled = false, paging = false;
   bool snap_start = false, snap_end = false, disable_interval_momentum = false, view_aligned = false;
   bool refresh_present = false, refresh_enabled = false, refreshing = false, refresh_has_title = false;
-  bool bounces = true, requires_gesture_claim = true, ignores_stationary = false, app_surface = false;
+  bool bounces = true, ignores_stationary = false, app_surface = false;
   double x = 0, y = 0, width = 0, height = 0, content_width = 0, content_height = 0;
   double inset[4] = {NAN, NAN, NAN, NAN}, automatic[4] = {NAN, NAN, NAN, NAN};
   double zoom = NAN, min_zoom = NAN, max_zoom = NAN;

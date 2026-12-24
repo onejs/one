@@ -192,6 +192,7 @@ void browserSample(BrowserList* list, bool frame) {
         (range.first == list->plan[1] && range.end == list->plan[2])) return;
     list->plan[1] = range.first;
     list->plan[2] = range.end;
+    list->plan[3] = 0;
   } else {
     const auto& rows = plan.rows ? *plan.rows : plan.urgent;
     list->plan = {list->revision, range.first, range.end, uint32_t(urgent), uint32_t(rows.size())};
@@ -238,6 +239,7 @@ EMSCRIPTEN_KEEPALIVE WasmList* peach_list_create(WasmList* parent) {
 #endif
 }
 EMSCRIPTEN_KEEPALIVE void peach_list_release(WasmList* policy) {
+  if (!policy) return;
 #if defined(PEACH_BROWSER_LIST_STANDALONE)
   if (policy->refillPending) std::erase(browserRefills, policy);
 #endif
@@ -245,6 +247,13 @@ EMSCRIPTEN_KEEPALIVE void peach_list_release(WasmList* policy) {
 }
 EMSCRIPTEN_KEEPALIVE ConfigResult peach_list_configure(WasmList* policy, double total, int highest,
     double initial, double batch, double size, double period, int measured) {
+  if (!policy) {
+#if defined(PEACH_BROWSER_LIST_STANDALONE)
+    return 0;
+#else
+    return;
+#endif
+  }
 #if defined(PEACH_BROWSER_LIST_STANDALONE)
   switch (static_cast<BrowserCommand>(highest)) {
     case BrowserCommand::Metrics:
@@ -302,39 +311,45 @@ EMSCRIPTEN_KEEPALIVE ConfigResult peach_list_configure(WasmList* policy, double 
 }
 #if !defined(PEACH_BROWSER_LIST_STANDALONE)
 EMSCRIPTEN_KEEPALIVE double* peach_list_input(int size) {
-  input.resize(size);
+  input.resize(size > 0 ? static_cast<size_t>(size) : 0);
   return input.data();
 }
 EMSCRIPTEN_KEEPALIVE double* peach_list_output() { return output.data(); }
 EMSCRIPTEN_KEEPALIVE double* peach_list_metrics(peach::list::Policy* policy, int count) {
-  const bool shrinking = static_cast<size_t>(count * 2) < policy->cells.size();
-  policy->cells.resize(count * 2);
+  if (!policy || count < 0) return nullptr;
+  const size_t nextSize = static_cast<size_t>(count) * 2;
+  const bool shrinking = nextSize < policy->cells.size();
+  policy->cells.resize(nextSize);
   if (shrinking) policy->cells.shrink_to_fit();
   return policy->cells.data();
 }
 EMSCRIPTEN_KEEPALIVE void peach_list_initial(peach::list::Policy* policy, double index) {
   auto* out = result(2);
+  if (!policy) { out[0] = 0; out[1] = -1; return; }
   const int first = std::isfinite(index) ? static_cast<int>(std::clamp(std::floor(index), 0.0, static_cast<double>(std::max(0, policy->count() - 1)))) : 0;
   out[0] = first;
   out[1] = policy->config.skip ? policy->count() - 1 : std::min(policy->count() - 1, first + static_cast<int>(policy->config.initial) - 1);
   if (policy->config.skip) out[0] = 0;
 }
 EMSCRIPTEN_KEEPALIVE double peach_list_clamp(peach::list::Policy* policy, double offset, double viewport) {
-  return policy->clamp_offset(offset, viewport);
+  return policy ? policy->clamp_offset(offset, viewport) : 0;
 }
 EMSCRIPTEN_KEEPALIVE int peach_list_scroll_ack(int pending) { return std::max(0, pending - 1); }
 EMSCRIPTEN_KEEPALIVE void peach_list_constrain(peach::list::Policy* policy, int first, int last,
     double adjustment, int pending) {
-  const auto next = policy->constrain(window(first, last), adjustment);
   auto* out = result(3);
+  if (!policy) { out[0] = 0; out[1] = -1; out[2] = pending; return; }
+  const auto next = policy->constrain(window(first, last), adjustment);
   out[0] = next.first;
   out[1] = next.last;
   out[2] = policy->pending_after_change(pending, adjustment);
 }
 EMSCRIPTEN_KEEPALIVE void peach_list_regions(peach::list::Policy* policy, int first, int last,
     double initial_index, int has_layout, int header, int sticky_count) {
+  if (!policy) { auto* out = result(2); out[0] = 0; out[1] = 0; return; }
+  const int safeSticky = std::clamp(sticky_count, 0, static_cast<int>(input.size()));
   policy->render_regions(window(first, last), initial_index, has_layout != 0, header != 0,
-      input.data(), sticky_count);
+      input.data(), safeSticky);
   auto* out = result(2 + policy->regions.size() * 4 + policy->sticky_children.size());
   *out++ = policy->regions.size();
   *out++ = policy->sticky_children.size();
@@ -361,17 +376,16 @@ EMSCRIPTEN_KEEPALIVE void peach_list_viewability_reset(Viewability* state) {
 EMSCRIPTEN_KEEPALIVE int peach_list_viewability_compute(peach::list::Policy* policy, double offset,
     double viewport, int area, double threshold, int first, int last) {
   std::vector<int> indices;
-  if (last < policy->count()) {
-    bool seen = false;
-    for (int index = std::max(0, first); index <= last; ++index) {
-      const double top = std::floor(policy->offset(index) - offset);
-      const double bottom = std::floor(top + policy->length(index));
-      if (top < viewport && bottom > 0) {
-        seen = true;
-        if (peach::list::viewable(policy->offset(index), policy->length(index), offset, viewport, area != 0, threshold))
-          indices.push_back(index);
-      } else if (seen) break;
-    }
+  const int end = std::min(last, policy->count() - 1);
+  bool seen = false;
+  for (int index = std::max(0, first); index <= end; ++index) {
+    const double top = std::floor(policy->offset(index) - offset);
+    const double bottom = std::floor(top + policy->length(index));
+    if (top < viewport && bottom > 0) {
+      seen = true;
+      if (peach::list::viewable(policy->offset(index), policy->length(index), offset, viewport, area != 0, threshold))
+        indices.push_back(index);
+    } else if (seen) break;
   }
   auto* out = result(1 + indices.size());
   *out++ = indices.size();

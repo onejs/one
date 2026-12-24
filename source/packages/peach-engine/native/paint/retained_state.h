@@ -24,6 +24,8 @@ void retainedChanged(int slot);
 void retainedGeometryChanged(int slot);
 void retainedOrderChanged(int slot);
 uint64_t retainedSubtreeRevision(int slot);
+// moves when paint at or under the slot may reach differently, not when a box only moves
+double subtreeExtentRevision(int slot);
 bool setForegroundWhiteMix(int slot, float amount);
 float foregroundWhiteMix(int slot);
 bool hasAnyForegroundWhiteMix();

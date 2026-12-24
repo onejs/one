@@ -53,6 +53,7 @@ sk_sp<SkRuntimeEffect> runtimeShader(const double* words, size_t size) {
 }
 
 void brush(SkPaint& paint, const double* a, int op, const SkPath& path, double opacity) {
+  if (!a) return;
   if (op == PEACH_VECTOR_SOLID) {
     paint.setColor4f({float(a[0]),float(a[1]),float(a[2]),float(a[3] * opacity)}, SkColorSpace::MakeSRGB().get());
     return;
@@ -68,6 +69,7 @@ void brush(SkPaint& paint, const double* a, int op, const SkPath& path, double o
     matrix = SkMatrix::Concat(bbox,matrix);
   }
   const int count = int(m[6]);
+  if (count <= 0) return;
   std::vector<SkColor4f> colors(count); std::vector<SkScalar> offsets(count);
   for (int i = 0; i < count; ++i) {
     const double* stop = m + 7 + 5 * i;
@@ -87,6 +89,7 @@ enum class BoundsMode { Paint, Fill, Stroke };
 
 void drawCommands(SkCanvas* canvas, const double* words, size_t count, SkRect* bounds = nullptr,
                   BoundsMode mode = BoundsMode::Paint) {
+  if (!canvas || !words || !count) return;
   SkMatrix toStart;
   const bool measure = bounds && canvas->getTotalMatrix().invert(&toStart);
   const bool geometryOnly = mode != BoundsMode::Paint;
@@ -97,8 +100,9 @@ void drawCommands(SkCanvas* canvas, const double* words, size_t count, SkRect* b
   SkPathBuilder path;
   const double* source = nullptr; int brushOp = PEACH_VECTOR_SOLID;
   std::vector<bool> groups;
-  for (size_t at = 0; at < count;) {
+  for (size_t at = 0; at + 2 <= count;) {
     const int op = int(words[at]), n = int(words[at + 1]);
+    if (n < 0 || static_cast<size_t>(n) > count - at - 2) break;
     const double* a = words + at + 2;
     switch(op) {
       case PEACH_VECTOR_SAVE: {
@@ -124,7 +128,11 @@ void drawCommands(SkCanvas* canvas, const double* words, size_t count, SkRect* b
         break;
       }
       case PEACH_VECTOR_RESTORE:
-        if (groups.back()) canvas->restore(); groups.pop_back(); canvas->restore(); break;
+        if (groups.empty()) break;
+        if (groups.back()) canvas->restore();
+        groups.pop_back();
+        canvas->restore();
+        break;
       case PEACH_VECTOR_BEGIN: path.reset(); break;
       case PEACH_VECTOR_MOVE: path.moveTo(a[0],a[1]); break;
       case PEACH_VECTOR_LINE: path.lineTo(a[0],a[1]); break;
@@ -176,11 +184,14 @@ void drawCommands(SkCanvas* canvas, const double* words, size_t count, SkRect* b
           }
           if (n > 6) { std::vector<SkScalar> dash(a + 6,a + n); paint.setPathEffect(SkDashPathEffect::Make({dash.data(),dash.size()},a[5])); }
         }
+        if (!source) break;
         brush(paint,source,brushOp,geometry,stroke ? a[4] : a[1]);
         canvas->drawPath(geometry,paint); break;
       }
       case PEACH_VECTOR_MASK: {
+        if (n < 8 || a[7] < 0) break;
         const size_t targetWords = size_t(a[7]);
+        if (targetWords > static_cast<size_t>(n - 8)) break;
         const double* target = a + 8;
         if (geometryOnly || a[1] == peach_vector::kBasicShapeRegion) {
           canvas->save();
@@ -208,6 +219,7 @@ void drawCommands(SkCanvas* canvas, const double* words, size_t count, SkRect* b
         }
         const double* mask = target + targetWords;
         if (a[2] == double(peach_vector::kTransformedObjectContent)) {
+          if (mask + 6 > a + n) { canvas->restore(); canvas->restore(); break; }
           canvas->concat(affine(mask));
           mask += 6;
         }
@@ -215,7 +227,7 @@ void drawCommands(SkCanvas* canvas, const double* words, size_t count, SkRect* b
           canvas->translate(targetBounds.x(), targetBounds.y());
           canvas->scale(targetBounds.width(), targetBounds.height());
         }
-        drawCommands(canvas, mask, a + n - mask);
+        if (mask <= a + n) drawCommands(canvas, mask, static_cast<size_t>(a + n - mask));
         canvas->restore();
         canvas->restore();
         include(targetBounds);
@@ -278,6 +290,7 @@ bool peachDrawVectorShader(SkCanvas* canvas, const double* a) {
 
 static void drawVector(SkCanvas* canvas, const double* words, size_t count, double width, double height,
                        bool useViewportClip) {
+  if (!canvas || !words || count < 8) return;
   const auto viewport = peach_vector::viewport(words,width,height);
   canvas->save();
   if (useViewportClip) canvas->clipRect(SkRect::MakeWH(width,height));

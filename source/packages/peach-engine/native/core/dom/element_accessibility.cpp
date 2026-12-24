@@ -119,9 +119,12 @@ constexpr uint64_t kRangeAttributes =
 std::string_view role(const DomElementFacts& facts, std::string_view tag) {
   if (facts.hasAttribute("role")) {
     auto roles = facts.attribute("role").value_or("");
-    while (auto token = nextToken(roles))
-      if (std::ranges::binary_search(kAriaRoles, *token))
-        return *token == "img" ? "image" : *token == "presentation" ? "none" : *token;
+    while (auto token = nextToken(roles)) {
+      const auto lowered = lower(*token);
+      const auto found = std::ranges::lower_bound(kAriaRoles, std::string_view(lowered));
+      if (found != std::end(kAriaRoles) && *found == lowered)
+        return *found == "img" ? "image" : *found == "presentation" ? "none" : *found;
+    }
   }
   if (heading(tag)) return "heading";
   const auto labelled = [&] {
@@ -162,6 +165,7 @@ std::string_view role(const DomElementFacts& facts, std::string_view tag) {
 }
 
 bool in(std::string_view value, std::string_view spaced) {
+  if (value.empty()) return false;
   for (size_t at = spaced.find(value); at != std::string_view::npos; at = spaced.find(value, at + 1)) {
     const size_t end = at + value.size();
     if ((at == 0 || spaced[at - 1] == ' ') && (end == spaced.size() || spaced[end] == ' ')) return true;
@@ -188,6 +192,10 @@ constexpr std::string_view kExpandable =
     "application button checkbox columnheader combobox gridcell link listbox menuitem "
     "menuitemcheckbox menuitemradio row rowheader switch tab treeitem";
 constexpr std::string_view kRanged = "meter progressbar scrollbar separator slider spinbutton";
+// webkit's ios wrapper keeps these roles containers whatever names them, so their content stays reachable
+constexpr std::string_view kExposesChildren =
+    "alert alertdialog application article dialog document feed figure listbox log menu menubar "
+    "radiogroup tablist tabpanel toolbar tree";
 constexpr std::string_view kActiveDescendant =
     "application combobox grid group listbox menu menubar radiogroup row searchbox tablist "
     "textbox toolbar tree treegrid";
@@ -439,8 +447,11 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
   {
     std::optional<uint32_t> authored;
     if (const auto level = facts.attribute("aria-level")) {
-      const long parsed = std::strtol(std::string(trim(*level)).c_str(), nullptr, 10);
-      authored = uint32_t(std::max(1l, parsed));
+      const std::string copy(trim(*level));
+      char* end = nullptr;
+      const long parsed = std::strtol(copy.c_str(), &end, 10);
+      if (end != copy.c_str() && parsed >= 1)
+        authored = uint32_t(std::min<long>(parsed, 0x7fffffff));
     }
     if (named == "heading") {
       r.level = authored && *authored <= 9 ? *authored : heading(tag) ? uint32_t(tag[1] - '0') : 2;
@@ -476,11 +487,11 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
   // checked: a checkable input's property, else aria-checked
   std::optional<std::string> checked;
   if (tag == "input" && (loweredType == "checkbox" || loweredType == "radio"))
-    checked = facts.hasAttribute("checked") || facts.hasAttribute("defaultchecked") ? "true" : "false";
+    checked = facts.checked ? "true" : "false";
   else if (facts.hasAttribute("aria-checked") && in(named, kCheckable))
-    checked = std::string(*facts.attribute("aria-checked"));
+    checked = text(facts.attribute("aria-checked"));
   const auto expanded = facts.hasAttribute("aria-expanded") && in(named, kExpandable)
-      ? facts.attribute("aria-expanded") : Text{};
+      ? text(facts.attribute("aria-expanded")) : std::string();
   std::optional<bool> selected;
   if ((facts.hasAttribute("aria-selected") || (tag == "option" && facts.hasAttribute("selected"))) &&
       in(named, kSelectable)) {
@@ -494,7 +505,7 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
       tag == "select" && facts.hasAttribute("multiple") ? std::optional(true) : ariaMultiselectable;
   const auto busy = ariaBoolean(facts.attribute("aria-busy"));
   std::optional<std::string> live;
-  if (const auto authored = facts.attribute("aria-live")) live = std::string(*authored);
+  if (const auto authored = facts.attribute("aria-live")) live = lower(*authored);
   else if (named == "alert") live = "assertive";
   else if (named == "status" || named == "log") live = "polite";
   auto atomic = ariaBoolean(facts.attribute("aria-atomic"));
@@ -529,7 +540,7 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
     else if (oneOf(tag, {"input", "progress", "meter"})) {
       const auto source = facts.hasAttribute("value") ? facts.attribute("value") : facts.attribute("defaultvalue");
       if (source) now = number(source);
-      else if (tag == "input" && type == "range" && min && max) now = (*min + *max) / 2;
+      else if (tag == "input" && loweredType == "range" && min && max) now = (*min + *max) / 2;
       else now = NAN;
     }
     if (now && min && max && std::isfinite(*min) && std::isfinite(*max) && std::isfinite(*now))
@@ -538,9 +549,7 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
 
   uint32_t flags = r.flags;
   const bool labelled = !r.label.empty() || !r.related[0].empty();
-  // webkit's ios wrapper keeps these roles containers whatever names them, so their content stays reachable
-  const bool exposesChildren = oneOf(named, {"alert", "alertdialog", "application", "dialog"});
-  if (!nativeControl && (roleTrait || (labelled && !container && !exposesChildren)))
+  if (!nativeControl && !in(named, kExposesChildren) && (roleTrait || (labelled && !container)))
     flags |= PEACH_ACCESSIBILITY_ELEMENT;
   if (text(facts.attribute("aria-modal")) == "true") flags |= PEACH_ACCESSIBILITY_MODAL;
   if (disabled.value_or(false)) flags |= PEACH_ACCESSIBILITY_DISABLED;

@@ -87,6 +87,7 @@ export const EventType = {
   listProjection: 21,
   contextMenu: 22,
   valuesChanged: 23,
+  cssMotion: 24,
 } as const
 export type EventType = (typeof EventType)[keyof typeof EventType]
 
@@ -343,6 +344,14 @@ type PeachCssAnimationFinishedEvent = EventBase & {
   type: typeof EventType.animationFinish
   id: number
 }
+// an animation or transition event: a MOTION_TYPES index, the animation's or
+// property's name and seconds of play
+export type PeachCssMotionEvent = EventBase & {
+  type: typeof EventType.cssMotion
+  kind: number
+  name: string
+  elapsed: number
+}
 type PeachResizeEvent = EventBase & {
   type: typeof import('../core/web/dom-observers').resizeEventType
 }
@@ -379,6 +388,7 @@ export type PeachEvent =
   | PeachAppStateEvent
   | PeachIntersectionEvent
   | PeachCssAnimationFinishedEvent
+  | PeachCssMotionEvent
   | (EventBase & { type: typeof EventType.textSelect })
   | (EventBase & { type: typeof EventType.textLink })
   | (EventBase & {
@@ -755,6 +765,8 @@ export interface PeachCore extends Partial<PeachHtmlGeometry> {
   // the node's accessibility record, which the core derives for an HTML element
   accessibilityRecord?(node: PeachNode): AccessibilityProps | undefined
   accessibilityDetails?(node: PeachNode, props: AccessibilityProps): AccessibilityDetails
+  // the name and description a native core computes for the node, from its labels and relations
+  accessibilityName?(node: PeachNode): { name: string; description: string }
   activateAccessibility?(node: PeachNode): void
   videoState?(node: PeachNode): VideoSnapshot | null
   videoCommand?(node: PeachNode, command: 'play' | 'pause' | 'seek', time?: number): void
@@ -865,6 +877,9 @@ export interface PeachCore extends Partial<PeachHtmlGeometry> {
   // the core queued no event; a web host dispatches every frame
   requestFrame?(): void
   openLink?(href: string): void
+  // the document element's dir ('ltr', 'rtl', or '' to follow the system), which the host's
+  // native chrome follows
+  documentDirection?(dir: string): void
   domText?(
     node: PeachNode,
     command: number,
@@ -898,6 +913,8 @@ export interface PeachCore extends Partial<PeachHtmlGeometry> {
     ...events: DOMInputEvents
   ): void
   clearDOMControl?(node: PeachNode): void
+  // a button element, whose host draws the system's button when the core asks for it
+  configureButton?(node: PeachNode): void
   queueNativeContainer?(
     txn: Pick<Commit, 'setNativeContainer'>,
     node: PeachNode,

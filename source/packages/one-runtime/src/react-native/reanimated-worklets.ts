@@ -1,4 +1,9 @@
-export const RuntimeKind = { ReactNative: 1, UI: 2, Worker: 3 } as const
+import { invokeRuntime, runOnUISync, RuntimeKind } from './worklet-runtime'
+
+globalThis.__RUNTIME_KIND = RuntimeKind.ReactNative
+globalThis._WORKLET = false
+
+export { runOnUISync, RuntimeKind }
 export const UIRuntimeId = RuntimeKind.UI
 
 export function createSynchronizable<T>(initial: T, _config?: { fixedType?: boolean }) {
@@ -36,25 +41,32 @@ export function createShareable<T>(
   }
   return config?.hostDecorator ? config.hostDecorator(host) : host
 }
-export const runOnJS = <A extends unknown[], R>(fn: (...args: A) => R) => fn
-export const runOnUI = runOnJS
-export const runOnUISync = <A extends unknown[], R>(
-  fn: (...args: A) => R,
-  ...args: A
-): R => fn(...args)
-export const executeOnUIRuntimeSync = runOnJS
+export const runOnJS =
+  <A extends unknown[], R>(fn: (...args: A) => R) =>
+  (...args: A) =>
+    invokeRuntime(RuntimeKind.ReactNative, fn, args)
+export const runOnUI =
+  <A extends unknown[], R>(fn: (...args: A) => R) =>
+  (...args: A) =>
+    invokeRuntime(RuntimeKind.UI, fn, args)
+export const executeOnUIRuntimeSync = runOnUI
 export function scheduleOnUI<A extends unknown[]>(
   fn: (...args: A) => unknown,
   ...args: A
 ): void {
-  fn(...args)
+  invokeRuntime(RuntimeKind.UI, fn, args)
 }
-export const scheduleOnRN = scheduleOnUI
+export function scheduleOnRN<A extends unknown[]>(
+  fn: (...args: A) => unknown,
+  ...args: A
+): void {
+  invokeRuntime(RuntimeKind.ReactNative, fn, args)
+}
 export const scheduleOnRuntime = <A extends unknown[]>(
   _runtime: unknown,
   fn: (...args: A) => unknown,
   ...args: A
-) => fn(...args)
+) => invokeRuntime(RuntimeKind.Worker, fn, args)
 export function createWorkletRuntime(
   config?: string | { name?: string; initializer?: () => void },
   initializer?: () => void,
@@ -63,7 +75,7 @@ export function createWorkletRuntime(
     name: typeof config === 'string' ? config : (config?.name ?? 'worklet'),
   }
   const initialize = typeof config === 'object' ? config.initializer : initializer
-  initialize?.()
+  if (initialize) invokeRuntime(RuntimeKind.Worker, initialize, [])
   return runtime
 }
 export const createSerializable = <T>(input: T): T => input

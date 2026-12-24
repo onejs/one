@@ -1,5 +1,6 @@
 #pragma once
 
+#include "font_extras.h"
 #include "paragraph_program_writer.h"
 #include "text_measurements.h"
 #include "../image/symbol_metrics.h"
@@ -97,8 +98,8 @@ private:
     const TextResourceRequest* previous_;
 };
 const TextResourceRequest* activeTextResourceRequest();
-bool usesRegularSystemText(const RunTypography& typography, const RunPersonality& personality);
-void requestTextResources(const std::u16string& text, bool regularSystemText = false);
+SystemTextFace systemTextFace(const RunTypography& typography, const RunPersonality& personality);
+void requestTextResources(const std::u16string& text, SystemTextFace face = {});
 bool textResourcesPending();
 std::vector<TextResourceRequest> takeTextResourceRequests();
 std::optional<std::vector<TextResourceRequest>> takeAsciiAndEllipsisRequests();

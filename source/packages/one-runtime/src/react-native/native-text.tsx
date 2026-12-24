@@ -3,6 +3,7 @@ import {
   accessibilityAction,
 } from '@one/runtime/native/accessibility'
 import { nativeRef } from '@one/runtime/native/ref'
+import { nativeLayoutEvent } from '@one/runtime/native/view-host'
 import {
   DEFAULT_PARAGRAPH,
   Ellipsize,
@@ -52,6 +53,11 @@ export const NativeText = forwardRef<unknown, TextProps>(function NativeText(pro
   return (
     <CoreText
       ref={instance}
+      onFrame={
+        props.onLayout
+          ? ({ frame }) => props.onLayout(nativeLayoutEvent(instance.current, frame))
+          : undefined
+      }
       accessibility={nativeAccessibility({
         ...accessibilityProps,
         accessible:

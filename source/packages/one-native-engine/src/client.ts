@@ -43,9 +43,10 @@ export function connectNativeDevServer(
   const revision = runtime.revision()
   const configuredURL = new URL(url, platform === 'web' ? location.href : undefined)
   const bundleURL = host.bundleURL ? new URL(host.bundleURL) : undefined
-  const socketURL = bundleURL
-    ? new URL(configuredURL.pathname + configuredURL.search, bundleURL)
-    : configuredURL
+  const socketURL =
+    bundleURL && bundleURL.protocol !== 'file:'
+      ? new URL(configuredURL.pathname + configuredURL.search, bundleURL)
+      : configuredURL
   const app = bundleURL?.searchParams.get('app')
   if (app) socketURL.searchParams.set('app', app)
   if (socketURL.protocol === 'http:') socketURL.protocol = 'ws:'
@@ -85,6 +86,7 @@ export function connectNativeDevServer(
     pendingHot.length = 0
   }
   let refreshing: ReturnType<typeof setTimeout> | undefined
+  let compileFailed = false
   socket.onmessage = (event) => {
     try {
       const message: unknown = JSON.parse(String(event.data))
@@ -138,6 +140,7 @@ export function connectNativeDevServer(
         'message' in message &&
         typeof message.message === 'string'
       ) {
+        compileFailed = true
         host.error(message.message)
       } else if (
         message.type === 'update' &&
@@ -154,7 +157,11 @@ export function connectNativeDevServer(
           throw new Error(`invalid ${platform} HMR result`)
         }
         if (result.type === 'reload') host.reload()
-        else if (platform === 'web') emitHot('vite:afterUpdate')
+        else {
+          if (compileFailed) host.clearError?.()
+          compileFailed = false
+          if (platform === 'web') emitHot('vite:afterUpdate')
+        }
       } else {
         throw new Error(`invalid ${platform} HMR payload`)
       }

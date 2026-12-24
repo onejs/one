@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
 import { bunExecutable, bunEnvironment } from '@one/bundler/bun-process'
 import { scanStylesheet } from '@one/bundler/css-syntax'
 import { parseSync, visitorKeys } from '@one/bundler/oxc'
@@ -12,9 +12,13 @@ import {
 } from '@one/bundler/project-options'
 import { reactCompiler } from '@one/bundler/react-compiler'
 import { writeTypedRoutes } from '@one/bundler/typed-routes'
-import { posixSeparators } from '@one/host-paths'
-import { checkSources, ignored, isCheckFile, nestedProjectFiles } from './sources'
-import { typeDiagnostics } from './typeDiagnostics'
+import {
+  checkSources,
+  ignored,
+  insideNestedProject,
+  isCheckFile,
+  nestedProjectFiles,
+} from './sources'
 import type { Diagnostic, Report, Target } from './types'
 
 type Options = {
@@ -25,6 +29,9 @@ type Options = {
   fix?: boolean
   reactCompiler?: 'warn' | 'error'
 }
+
+const nameAt = (root: string, path: string) =>
+  relative(root, resolve(root, path)).split(sep).join('/')
 
 function filesAt(root: string) {
   const files: string[] = []
@@ -107,14 +114,43 @@ async function readTypeDiagnostics(root: string, target: Target | 'all') {
     ])
     const { exitCode } = checker
     if (exitCode === 0) continue
+    const start = diagnostics.length
+    let parsedAny = false
     const outputText = (
       Buffer.from(stdout).toString() + Buffer.from(stderr).toString()
     ).trim()
-    const parsed = typeDiagnostics(outputText, root, config, (path) =>
-      existsSync(join(root, path)),
-    )
-    diagnostics.push(...parsed.diagnostics)
-    if (!parsed.recognized)
+    let last: Diagnostic | undefined
+    for (const output of outputText.split(/\r?\n/)) {
+      const match = /^(?:(.+)\((\d+),(\d+)\): )?error (TS\d+): (.+)$/.exec(output)
+      if (!match) {
+        // indented lines elaborate the error above, such as why each overload failed
+        if (last && /^\s/.test(output)) last.message += '\n' + output.trimEnd()
+        else last = undefined
+        continue
+      }
+      parsedAny = true
+      last = undefined
+      const [, file, line, column, code, message] = match
+      const rel = nameAt(root, file ?? config)
+      // skip dependency source and nested projects; dependency declarations only
+      // report with skipLibCheck off, so they show
+      if (
+        rel.startsWith('..') || rel.startsWith('node_modules/')
+          ? !rel.endsWith('.d.ts')
+          : insideNestedProject(rel, (path) => existsSync(join(root, path)))
+      )
+        continue
+      last = {
+        code: code!,
+        severity: 'error',
+        file: rel,
+        line: Number(line ?? '1'),
+        column: Number(column ?? '1'),
+        message: message!,
+      }
+      diagnostics.push(last)
+    }
+    if (diagnostics.length === start && !parsedAny)
       diagnostics.push({
         code: 'typescript',
         severity: 'error',
@@ -211,7 +247,7 @@ export async function checkProject(
     ignored: oneOptions.router?.ignoredRouteFiles,
   })
   const document = manifest.document
-    ? posixSeparators(relative(root, resolve(projectRoutes.directory, manifest.document)))
+    ? nameAt(root, resolve(projectRoutes.directory, manifest.document))
     : undefined
   const check = () =>
     checkProjectSources(options, target, document, oneOptions, compilerTarget)

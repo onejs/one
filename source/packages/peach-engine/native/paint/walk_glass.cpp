@@ -397,7 +397,7 @@ double* glassMorphContentText(int slot) {
 
 namespace peach_walk {
 struct GlassPublication {
-    double flattening = 0, image = 0, scale = 0;
+    double flattening = 0;
     bool tenant = false, replayed = false;
 };
 std::unordered_map<int, GlassPublication> glassPublications;
@@ -446,15 +446,20 @@ void peach_paint::glassSlotsInRoot(int rootSlot, std::vector<int>& out) {
         if (glassPublicationInRoot(glass, rootSlot)) out.push_back(glass);
 }
 
+void peach_paint::tenantGlassSlotsInRoot(int rootSlot, std::vector<int>& out) {
+    out.clear();
+    for (const auto& [glass, publication] : glassPublications)
+        if (publication.tenant && glassPublicationInRoot(glass, rootSlot)) out.push_back(glass);
+}
+
 void peach_paint::glassDamageOutsets(int slot, double w, double h, double out[4]) {
     effectOutsets(slot, w, h, (ints(slot)[kPaintBits] & kPaintClip) != 0, true, out);
 }
 
-extern "C" void peach_glass_publish(int slot, double flattening, bool tenant,
-                                     double image, double scale) {
+extern "C" void peach_glass_publish(int slot, double flattening, bool tenant) {
     auto& before = glassPublications[slot];
     flattenedGlassCount -= before.flattening > 0;
-    before = {flattening, image, scale, tenant};
+    before = {flattening, tenant};
     flattenedGlassCount += flattening > 0;
     if (flattening > 0) glassPrograms.applyCover(slot, flattening);
     if (flattening > 0 && flattening < 1) peach_paint_glass_draw(slot, 2);
@@ -542,14 +547,6 @@ extern "C" EMSCRIPTEN_KEEPALIVE double peach_paint_glass_query(
         case 27: {
 #ifndef PEACH_CORE_ABI
             if (!kClientPaintWalk) return 0;
-#ifndef PEACH_GUEST
-            if (peach_paint_glass_query(20, slot, 0, 0, 0, 0)) {
-                double scale = 0;
-                const double image = peach_tenant_snapshot(&scale);
-                if (peach_paint_glass_query(21, slot, image, scale, 0, 0))
-                    peach_scene_client::yieldFrame();
-            }
-#endif
             if (peach_paint_glass_query(19, slot, a, 0, 0, 0))
                 peach_scene_client::yieldFrame();
 #endif
@@ -567,18 +564,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE double peach_paint_glass_query(
 #ifndef PEACH_GUEST
         case 20:
             for (const auto& [glass, publication] : glassPublications)
-                if ((a != 0 || publication.tenant) && glassPublicationInRoot(glass, slot)) return 1;
+                if (glassPublicationInRoot(glass, slot)) return 1;
             return 0;
-        case 21: {
-            bool dirty = false;
-            for (auto& [glass, publication] : glassPublications) {
-                if (!publication.tenant || !glassPublicationInRoot(glass, slot) ||
-                    (publication.image == a && publication.scale == b)) continue;
-                publication.tenant = false;
-                dirty |= peach_scene_dirty(glass, 1, 0) != 0;
-            }
-            return dirty;
-        }
 #endif
         default: return peach_glass_author::query(operation, slot, a, b, c, d);
     }
@@ -636,15 +623,14 @@ peach_paint::PaintValue paintGlassValues(int slot, int flags) {
     setNumber("border", slot);
     setArray("traits", {double(policyGlassDark(slot)), double(policyContext.reduceTransparency),
                         double(policyContext.increaseContrast), policyContext.glassTintAmount});
-    double tenantScale = 0;
 #ifndef PEACH_GUEST
     const auto& glass = flags & 1 ? value.get("_liquidGlass") : policyStyle(slot, "_liquidGlass");
     if (glass.get("backdropSource").text == "tenant") {
+        double tenantScale = 0;
         const double image = peach_tenant_snapshot(&tenantScale);
         if (image) setArray("tenant", {image, tenantScale / frame.dpr, frame.surface});
     }
 #endif
-    setNumber("tenantScale", tenantScale);
     if (frame.realize)
         setArray("prewarm", {frame.canvas, frame.surface, frame.surface, frame.dpr, frame.epoch});
     return value;
@@ -815,6 +801,29 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_glass_config_resolve(double x, double 
     return peach_glass_resolve::resolve(glassConfigRecord, env, sink);
 }
 #ifndef PEACH_STANDALONE_PAINT
+namespace {
+void drawOverlayGlass(SkCanvas* canvas, SkSurface* surface, double surfaceId, double dpr, double now,
+                      const double* config, peach_glass_resolve::Environment& env) {
+    using namespace peach_glass_resolve;
+    env.softEffect = peach::pointerLane(peach_soft_glass::effect().get());
+    env.lensEffect = peach::pointerLane(peach_glass::refractionLensEffect().get());
+    env.endsEffect = peach::pointerLane(peach_glass::refractionEndsEffect().get());
+    env.adaptiveEffect = peach::pointerLane(peach_glass::adaptiveForegroundEffect().get());
+    env.backdropKeyed = true;
+    env.backdropKey = env.drawsMaterial ? 0 : -9007199254740991.0;
+    GlassProgramSink sink;
+    glassPrograms.begin(-1, 0, 0, env.w, env.h, 0, 0, false, false);
+    const int result = resolve(config, env, sink);
+    glassPrograms.end();
+    if (result == kMissingEffects) peach_fatal("native liquid glass effects were not initialized");
+    glassPrograms.frame(surface, surfaceId, dpr, now);
+    peach_glass::Key key;
+    key.slot = -1; key.tag = 0; key.w = env.w; key.h = env.h;
+    key.opacity = 1; key.dpr = dpr;
+    peach_glass::totalMatrix(canvas, key.matrix);
+    glassPrograms.draw(canvas, -1, key);
+}
+}
 void peach_glass_resolve::drawToolbarOverlay(
         SkCanvas* canvas, SkSurface* surface, double surfaceId, double dpr, double now,
         double x, double y, double w, double h, double radius,
@@ -826,34 +835,63 @@ void peach_glass_resolve::drawToolbarOverlay(
         writeToolbarButton(radius, config);
         configuredRadius = radius;
     }
-    const bool drawsMaterial = !reduceTransparency && !increaseContrast && tintAmount == 0.5;
     Environment env;
     env.x = x; env.y = y; env.w = w; env.h = h;
     env.dark = dark;
-    env.drawsMaterial = drawsMaterial;
+    env.drawsMaterial = !reduceTransparency && !increaseContrast && tintAmount == 0.5;
     env.reduceTransparency = reduceTransparency;
     env.increaseContrast = increaseContrast;
     env.tintAmount = tintAmount;
     env.tenantImage = peach::pointerLane(tenant);
     env.tenantScale = tenant ? tenantScale / dpr : 1;
     env.surface = tenant ? surfaceId : 0;
-    env.softEffect = peach::pointerLane(peach_soft_glass::effect().get());
-    env.lensEffect = peach::pointerLane(peach_glass::refractionLensEffect().get());
-    env.endsEffect = peach::pointerLane(peach_glass::refractionEndsEffect().get());
-    env.adaptiveEffect = peach::pointerLane(peach_glass::adaptiveForegroundEffect().get());
-    env.backdropKeyed = true;
-    env.backdropKey = drawsMaterial ? 0 : -9007199254740991.0;
-    GlassProgramSink sink;
-    glassPrograms.begin(-1, 0, 0, w, h, 0, 0, false, false);
-    const int result = resolve(config, env, sink);
-    glassPrograms.end();
-    if (result == kMissingEffects) peach_fatal("native liquid glass effects were not initialized");
-    glassPrograms.frame(surface, surfaceId, dpr, now);
-    peach_glass::Key key;
-    key.slot = -1; key.tag = 0; key.w = w; key.h = h;
-    key.opacity = 1; key.dpr = dpr;
-    peach_glass::totalMatrix(canvas, key.matrix);
-    glassPrograms.draw(canvas, -1, key);
+    drawOverlayGlass(canvas, surface, surfaceId, dpr, now, config, env);
+}
+void peach_glass_resolve::drawMagnifierLens(SkCanvas* canvas, SkSurface* surface, double dpr,
+                                            double now, double w, double h, double radius,
+                                            double bend) {
+    double config[kRecordLength];
+    const double side = std::min(w, h);
+    writePreset(1, radius, 1, 0, config);
+    const auto set = [&](Field field, std::initializer_list<double> values) {
+        std::copy(values.begin(), values.end(), config + fieldOffset(field));
+    };
+    set(Field::ColorScheme, {1});
+    set(Field::InteractionIntensity, {bend});
+    set(Field::Thickness, {0.85});
+    set(Field::LightIntensity, {0});
+    set(Field::AmbientStrength, {0});
+    set(Field::EdgeAmbient, {0});
+    set(Field::LensStrength, {0});
+    set(Field::Magnification, {1});
+    set(Field::RefractionInset, {2});
+    set(Field::RefractionZone, {8});
+    set(Field::RefractionSharpShare, {0});
+    set(Field::RefractionExponent, {2.4});
+    set(Field::RefractionAnisotropy, {1, 1});
+    set(Field::RefractionSampleOffset, {0, 0});
+    set(Field::FoldLimit, {41, 0.18});
+    set(Field::RimFold, {0, 0.25 * side, 0.117 * side});
+    set(Field::RimWidth, {2 / dpr});
+    set(Field::Vibrancy, {1});
+    set(Field::VibrancyDark, {NAN});
+    set(Field::ChromaticAberration, {side / 95 * bend});
+    set(Field::TintColor, {1, 1, 1, 0});
+    set(Field::DarkTintColor, {0, 0, 0, 0});
+    set(Field::BlurSigma, {0});
+    set(Field::ContinuousCorners, {1});
+    set(Field::RefractVariant, {2});
+    set(Field::LensOptics, {1, 1, 0.68, 0, 0, 1, 0});
+    set(Field::Contour, {0});
+    for (const Field rim : {Field::RimLight, Field::RimDark}) {
+        std::fill_n(config + fieldOffset(rim), 16, NAN);
+        set(rim, {0, 0, 0});
+    }
+    std::fill_n(config + fieldOffset(Field::Shadow), 9, NAN);
+    Environment env;
+    env.x = env.y = 0; env.w = w; env.h = h;
+    env.tintAmount = 0.5;
+    drawOverlayGlass(canvas, surface, peach::pointerLane(surface), dpr, now, config, env);
 }
 #endif
 extern "C" EMSCRIPTEN_KEEPALIVE int peach_glass_program_draw(
@@ -964,7 +1002,8 @@ void peach_glass_content_adopt(int slot, const uint8_t* bytes, size_t length) {
     }
     auto& content = importedGlassContent[slot];
     std::memcpy(&content.paint, bytes, sizeof content.paint);
-    content.picture = peach_text_transport::picture(bytes + sizeof content.paint, content.paint.bytes);
+    content.picture = peach_text_transport::picture(bytes + sizeof content.paint, content.paint.bytes,
+                                                      peach_text_transport::pictureScope(slot), slot);
 }
 
 std::vector<double> peach_backdrop_group_pack(int slot) {

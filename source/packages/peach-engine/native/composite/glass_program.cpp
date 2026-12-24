@@ -222,10 +222,6 @@ fn continuousShapeSdf(p: vec2f, halfSize: vec2f, radius: f32) -> vec3f {
 }
 )";
 
-constexpr const char* kShapeSdf = R"(
-fn shapeSdf(p: vec2f) -> vec3f { return continuousShapeSdf(p, halfSize, radius); }
-)";
-
 // glass_material.h kCornerSdf
 constexpr const char* kCornerSdf = R"(
 fn shapeSdf(p: vec2f) -> vec3f {
@@ -234,7 +230,7 @@ fn shapeSdf(p: vec2f) -> vec3f {
 }
 )";
 
-// glass_material.h kGroupSdf; RESULT is the analytic field's return or the sampled field's
+// group fields carry a positive texel scale only when sampled
 constexpr const char* kGroupSdf = R"(
 fn groupField(p: vec2f) -> vec4f {
   var distance = 0.0;
@@ -261,20 +257,14 @@ fn groupField(p: vec2f) -> vec4f {
   }
   let magnitude = max(length(gradient), 0.05);
   let own = select(0.0, 1.0, owner == groupOwner);
-RESULT
-}
-fn shapeSdf(p: vec2f) -> vec3f { return groupField(p + center).xyz; }
-)";
-constexpr const char* kGroupResult = R"(
-  return vec4f(distance / magnitude, gradient / magnitude, own);
-)";
-constexpr const char* kSampledResult = R"(
-  if (groupSpacing > 0.0) { return vec4f(distance / magnitude, gradient / magnitude, own); }
+  if (G4(6u).x == 0.0) { return vec4f(distance / magnitude, gradient / magnitude, own); }
   let value = decalC(p * G4(6u).x + G4(6u).yz);
   if (value.a < 0.5) { return vec4f(10000.0, 1.0, 0.0, own); }
   var normal = vec2f(value.g, value.b);
   normal /= max(length(normal), 1e-6);
   return vec4f(value.r / value.a, normal, own);
+}
+fn shapeSdf(p: vec2f) -> vec3f { return groupField(p + center).xyz; }
 )";
 
 constexpr const char* kPyramidSampling = R"(
@@ -740,18 +730,9 @@ static std::string module(const UniformLayout& layout, const std::string& body) 
 }
 
 GlassSource glassSource(GlassEffect effect, GlassShape shape) {
-    const bool group = shape == GlassShape::kGroup || shape == GlassShape::kSampled;
-    const bool corners = shape == GlassShape::kCorners;
-    std::string shapeUniforms =
-            std::string(kShapeUniforms) + (group ? kGroupUniforms : corners ? kCornerUniforms : "");
-    std::string shapeCode = kContinuousSdf;
-    if (group) {
-        std::string sdf = kGroupSdf;
-        replace(sdf, "RESULT", shape == GlassShape::kSampled ? kSampledResult : kGroupResult);
-        shapeCode += sdf;
-    } else {
-        shapeCode += corners ? kCornerSdf : kShapeSdf;
-    }
+    const bool group = shape == GlassShape::kGroup;
+    const std::string shapeUniforms = std::string(kShapeUniforms) + (group ? kGroupUniforms : kCornerUniforms);
+    const std::string shapeCode = std::string(kContinuousSdf) + (group ? kGroupSdf : kCornerSdf);
     const std::string sample = group ? kOwnedSample : kShapeSample;
     GlassSource out;
     std::string body;

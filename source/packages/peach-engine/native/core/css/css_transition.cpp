@@ -65,10 +65,12 @@ bool isColor(uint32_t field) {
 
 Color mixColors(const double* first, const double* last, double progress) {
   const auto alpha = std::lerp(first[3], last[3], progress);
+  if (!std::isfinite(alpha) || alpha <= 0) return Color{0, 0, 0, 0};
   Color color{0, 0, 0, std::clamp(alpha, 0.0, 1.0)};
-  if (alpha != 0)
-    for (size_t i = 0; i < 3; ++i)
-      color[i] = std::clamp(std::lerp(first[i] * first[3], last[i] * last[3], progress) / alpha, 0.0, 1.0);
+  for (size_t i = 0; i < 3; ++i) {
+    const double channel = std::lerp(first[i] * first[3], last[i] * last[3], progress) / alpha;
+    color[i] = std::isfinite(channel) ? std::clamp(channel, 0.0, 1.0) : 0.0;
+  }
   return color;
 }
 
@@ -185,7 +187,8 @@ double CssTransitions::Window::progress(double time) const {
 }
 
 void CssTransitions::Window::shorten(double time, const Window& previous) {
-  factor = std::clamp(std::abs(previous.progress(time) * previous.factor + (1 - previous.factor)), 0.0, 1.0);
+  const double raw = std::abs(previous.progress(time) * previous.factor + (1 - previous.factor));
+  factor = std::isfinite(raw) ? std::clamp(raw, 0.0, 1.0) : 1.0;
   timing.duration *= factor;
   if (timing.delay < 0) timing.delay *= factor;
   anchor = time + timing.delay;
@@ -193,7 +196,7 @@ void CssTransitions::Window::shorten(double time, const Window& previous) {
 
 peach_style_entry CssTransitions::Tween::sample(double time) const {
   const auto pos = window.progress(time);
-  if (!window.active(time)) return settled.front();
+  if (!window.active(time)) return settled.empty() ? target : settled.front();
   if (discreteVisibility(from.field)) {
     if (hidesBoxOrContents(from) && !hidesBoxOrContents(target)) return time >= window.anchor ? target : from;
     if (hidesBoxOrContents(target) && !hidesBoxOrContents(from)) return from;
@@ -511,6 +514,27 @@ void CssTransitions::overlaySampled(int slot, double time, Records& entries) con
   }
 }
 
+void CssTransitions::motions(int slot, std::vector<CssMotion>& out) const {
+  const auto add = [&](std::string_view name, const Window& window) {
+    const auto& [duration, delay, curve, discrete] = window.timing;
+    out.push_back({name, window.anchor - delay, delay, duration, 1, {}, true});
+  };
+  if (const auto found = slots_.find(slot); found != slots_.end())
+    for (const auto& tween : found->second) {
+      const auto field = tween.target.field;
+      // each side has a tween of its own, and only longhands name an event
+      if (field == PEACH_FIELD_borderColor || field == PEACH_FIELD_borderWidth) continue;
+      add(std::ranges::find(fields, field, &std::pair<uint32_t, std::string_view>::first)->second, tween.window);
+    }
+  if (const auto found = transforms_.find(slot); found != transforms_.end())
+    for (size_t group = 0; group < kTransformProperties.size(); ++group)
+      if (const auto& tween = found->second[group]) add(kTransformProperties[group], tween->window);
+  if (const auto found = filters_.find(slot); found != filters_.end())
+    for (size_t index = 0; index < kCssFilters.size(); ++index)
+      if (const auto& tween = found->second[index]) add(kCssFilters[index].second, tween->window);
+  if (const auto found = shadows_.find(slot); found != shadows_.end()) add("box-shadow", found->second.window);
+}
+
 void CssTransitions::times(int slot, double time, std::vector<double>& result) const {
   const auto append = [&](const Window& window) {
     if (!window.active(time)) return;
@@ -524,6 +548,35 @@ void CssTransitions::times(int slot, double time, std::vector<double>& result) c
   if (const auto at = filters_.find(slot); at != filters_.end())
     for (const auto& tween : at->second) if (tween) append(tween->window);
   if (const auto at = shadows_.find(slot); at != shadows_.end()) append(at->second.window);
+}
+
+bool CssTransitions::cancel(CssHost& host, int slot, bool& layout, bool& transform) {
+  Records records;
+  if (const auto it = slots_.find(slot); it != slots_.end()) {
+    for (const auto& tween : it->second)
+      records.insert(records.end(), tween.settled.begin(), tween.settled.end());
+    slots_.erase(it);
+    if (!records.empty()) host.apply(slot, records, layout, transform);
+  }
+  const bool hadTransform = !transforms_.empty() && transforms_.erase(slot) > 0;
+  if (const auto it = filters_.find(slot); it != filters_.end()) {
+    records.clear();
+    for (size_t index = 0; index < it->second.size(); ++index) {
+      const auto& group = it->second[index];
+      if (!group) continue;
+      if (group->discrete) appendFilter(records, kCssFilters[index].first, group->target);
+      else records.push_back({kCssFilters[index].first, PEACH_STYLE_NUMBER, {1.0, 1.0, 0, 0}});
+    }
+    filters_.erase(it);
+    if (!records.empty()) host.apply(slot, records, layout, transform);
+  }
+  if (const auto it = shadows_.find(slot); it != shadows_.end()) {
+    records.clear();
+    appendShadows(records, it->second.target);
+    shadows_.erase(it);
+    host.apply(slot, records, layout, transform);
+  }
+  return hadTransform;
 }
 
 bool CssTransitions::advance(CssHost& host, double time, std::vector<int>& transformSlots) {

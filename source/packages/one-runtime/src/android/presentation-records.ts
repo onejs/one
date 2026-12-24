@@ -46,6 +46,7 @@ export function sheetRecord(spec: {
   revision?: number
   modal?: boolean
   fraction?: number
+  guarded?: boolean
   detents?: readonly number[]
   dragIndicator?: boolean
   contentHeight?: number
@@ -56,6 +57,7 @@ export function sheetRecord(spec: {
     .number(spec.revision ?? 0)
     .flag(spec.modal ?? true)
     .number(spec.fraction ?? 0.5)
+    .flag(spec.guarded)
     .flag(spec.detents !== undefined)
   if (spec.detents) {
     record

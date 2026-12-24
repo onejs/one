@@ -466,22 +466,6 @@ export function discoverOneLinkSet(
     )
     return game.all || game.names.has('Audio')
   })
-  const webViewHost = oneRuntimeInput('ios/webview-host.ts')
-  const nativeWebView = nativeAppInput(
-    frameworkFile('packages/peach-engine/core-abi/ios/native-webview.tsx'),
-  )
-  const webViewUsed =
-    needsWeb ||
-    modules.some(({ id, contents, dependencies }) => {
-      if (componentHostTables.has(id) || id === nativeWebView) return false
-      const targets = Object.values(dependencies)
-      return (
-        targets.includes(webViewHost) ||
-        targets.includes(nativeWebView) ||
-        /\bRNCWebView\b/.test(contents)
-      )
-    })
-  if (webViewUsed) groups.add('web')
   const isFrameworkInternal = (id: string) => {
     const modulePath = posixSeparators(id)
     return (
@@ -499,6 +483,26 @@ export function discoverOneLinkSet(
       modulePath.includes('/node_modules/css-tree/')
     )
   }
+  const webViewHost = oneRuntimeInput('ios/webview-host.ts')
+  const nativeWebView = nativeAppInput(
+    frameworkFile('packages/peach-engine/core-abi/ios/native-webview.tsx'),
+  )
+  const webViewUsed =
+    needsWeb ||
+    modules.some(({ id, contents, dependencies }) => {
+      if (componentHostTables.has(id) || id === nativeWebView) return false
+      const targets = Object.values(dependencies)
+      return (
+        targets.includes(webViewHost) ||
+        targets.includes(nativeWebView) ||
+        /\bRNCWebView\b/.test(contents) ||
+        (!isFrameworkInternal(id) &&
+          /<iframe\b|createElement\(\s*['"]iframe['"]\s*\)|\bHTMLIFrameElement\b/.test(
+            contents,
+          ))
+      )
+    })
+  if (webViewUsed) groups.add('web')
   const videoUsed =
     usage.all ||
     modules.some(({ id, contents }) => {

@@ -165,7 +165,7 @@ std::array<double, 3> extent_for(int slot, bool horizontal, bool rtl, double mar
     }
     const bool adjust = !false_prop(props.get("automaticallyAdjustsScrollIndicatorInsets"));
     int card = -1, parent = -1, viewport = -1;
-    for (int at = policyParent(slot); at >= 0; at = policyParent(at)) {
+    for (int at = policyParent(slot), steps = 0; at >= 0 && steps < 512; at = policyParent(at), ++steps) {
       if (!horizontal && viewport < 0) {
         const auto* marker = styleFacts(at).key(paintField("__scrollIndicatorBoundingRadii"));
         if (marker && policyTrue(marker->value)) viewport = at;
@@ -221,7 +221,8 @@ std::array<double, 3> extent_for(int slot, bool horizontal, bool rtl, double mar
   return {input[0], input[1], input[2]};
 }
 bool under(int slot, int root) {
-  for (int at = slot; at >= 0; at = peach_scene::scene_integers[at * peach_scene::kI32Stride + peach_scene::kParent])
+  for (int at = slot, steps = 0; at >= 0 && steps < 512;
+       at = peach_scene::scene_integers[at * peach_scene::kI32Stride + peach_scene::kParent], ++steps)
     if (at == root) return true;
   return false;
 }
@@ -230,7 +231,7 @@ bool under(int slot, int root) {
 void peach::scroll::set_chrome_device(int platform, double width, double height, double scale,
                                       const double* cornerRadii) {
   device = {platform, width, height, scale};
-  std::copy_n(cornerRadii, 4, device.corners.begin());
+  if (cornerRadii) std::copy_n(cornerRadii, 4, device.corners.begin());
 }
 
 extern "C" int peach_scroll_chrome_follows(int slot, int platform) {
@@ -263,8 +264,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_scroll_chrome_clear_root(int root, dou
   bool changed = false;
   const int count = peach_scroll_indicators_live_count();
   const int32_t* slots = peach_scroll_indicators_live();
+  if (count <= 0 || !slots) return 0;
   std::vector<int32_t> snapshot(slots, slots + count);
-  for (const int32_t slot : snapshot) if (under(slot, root)) {
+  for (const int32_t slot : snapshot) if (slot >= 0 && under(slot, root)) {
     overlay(slot).pending_flash = false;
     peach_scroll_indicator_event(slot, 0, now);
     changed = true;
@@ -272,6 +274,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_scroll_chrome_clear_root(int root, dou
   return changed;
 }
 void peach::scroll::retire_chrome(int slot) {
+  if (slot < 0) return;
   if (peach_scroll_paint_any() || peach_scroll_indicators_live_count() > 0) {
     peach_scroll_indicator_drop(slot, 1);
     peach_scene_set_fading_edges(slot, 0, 0, 0);
@@ -323,13 +326,13 @@ bool peach::scroll::chrome_pending(bool (*eligible)(int)) {
   const auto count = peach_scroll_indicators_live_count();
   if (!eligible) return count > 0;
   const auto* slots = peach_scroll_indicators_live();
-  return count > 0 && std::any_of(slots, slots + count, eligible);
+  return count > 0 && slots && std::any_of(slots, slots + count, eligible);
 }
 
 bool peach::scroll::chrome_pending_in_root(int root) {
   const auto count = peach_scroll_indicators_live_count();
   const auto* slots = peach_scroll_indicators_live();
-  return root >= 0 && count > 0 &&
+  return root >= 0 && count > 0 && slots &&
       std::any_of(slots, slots + count, [root](int slot) { return under(slot, root); });
 }
 
@@ -341,7 +344,7 @@ peach::scroll::ChromePaint peach::scroll::prepare_chrome(int slot, double now) {
   double values[20]{};
   if (track.shown) {
     bool dark = peach_paint::effectiveDark();
-    for (int at = slot; at >= 0; at = policyParent(at)) {
+    for (int at = slot, steps = 0; at >= 0 && steps < 512; at = policyParent(at), ++steps) {
       const int style = peach_style_store::visualInterfaceStyle(at);
       if (!style) continue;
       dark = style == 2;

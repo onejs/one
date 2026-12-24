@@ -48,6 +48,10 @@ constexpr peach_style_entry emptyTextStyle[] = {
   {field("textShadowColor"), PEACH_STYLE_UNSET, {}},
   {field("textShadowOffset"), PEACH_STYLE_UNSET, {}},
   {field("includeFontPadding"), PEACH_STYLE_UNSET, {}},
+  {PEACH_FIELD_wordBreak, PEACH_STYLE_UNSET, {}},
+  {PEACH_FIELD_overflowWrap, PEACH_STYLE_UNSET, {}},
+  {PEACH_FIELD_textWrapStyle, PEACH_STYLE_UNSET, {}},
+  {field("_minimumScaleFactor"), PEACH_STYLE_UNSET, {}},
 };
 
 TextRecord g_scratch;
@@ -121,9 +125,11 @@ std::span<const std::string_view> enumMembers(uint32_t f) {
   static constexpr std::string_view direction[] = {"auto", "ltr", "rtl"};
   static constexpr std::string_view wordBreak[] = PEACH_ENUM_wordBreak_NAMES;
   static constexpr std::string_view overflowWrap[] = PEACH_ENUM_overflowWrap_NAMES;
+  static constexpr std::string_view wrapStyle[] = PEACH_ENUM_textWrapStyle_NAMES;
   switch (f) {
     case PEACH_FIELD_wordBreak: return wordBreak;
     case PEACH_FIELD_overflowWrap: return overflowWrap;
+    case PEACH_FIELD_textWrapStyle: return wrapStyle;
     case field("fontStyle"): return font;
     case field("textAlign"): return align;
     case field("textDecorationLine"): return line;
@@ -207,6 +213,7 @@ void textStyleSet(DerivedStyleRecords* styles, const peach_style_entry* entry, s
   switch (entry->field) {
     case PEACH_FIELD_wordBreak: r.wordBreak = value; return;
     case PEACH_FIELD_overflowWrap: r.overflowWrap = value; return;
+    case PEACH_FIELD_textWrapStyle: r.wrapStyle = value; return;
     case field("fontFamily"):
       r.fontFamily = present ? std::string(styleText(*entry)) : std::string{};
       r.hasFontFamily = !r.fontFamily.empty();
@@ -415,6 +422,7 @@ bool peach_style_store::stageTextStyle(int slot, const peach_paint::PaintStyleFa
     if (!key.value.defined()) continue;
     const auto* entry = std::find_if(std::begin(emptyTextStyle), std::end(emptyTextStyle),
         [&](const auto& field) { return field.field == key.field; });
+    if (entry == std::end(emptyTextStyle)) continue;
     values[entry - std::begin(emptyTextStyle)] = &key.value;
     present = true;
   }
@@ -464,7 +472,8 @@ bool peach_style_store::stageTextStyle(int slot, const peach_paint::PaintStyleFa
       entry.unit = PEACH_STYLE_ARGB;
       entry.value[0] = peach_style_policy::unsignedColor(value.number);
     } else if ((value.kind == kNumber && (scalar || id == field("numberOfLines") ||
-                 id == field("_hyphenationFactor")) && std::isfinite(value.number)) ||
+                 id == field("_hyphenationFactor") || id == field("_minimumScaleFactor")) &&
+                std::isfinite(value.number)) ||
         (value.kind == kBoolean && id == field("includeFontPadding"))) {
       entry.unit = PEACH_STYLE_NUMBER;
       entry.value[0] = value.number;

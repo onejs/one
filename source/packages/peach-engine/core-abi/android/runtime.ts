@@ -24,10 +24,16 @@ import { requireAndroidCompilerHost } from '@one/native-engine/native-hosts'
 import { oneRuntimePackageName } from '@one/native-engine/native-release'
 import { androidCompiler } from './compiler'
 
-const runtimeFormat = 3
+const runtimeFormat = 4
 const androidTargets = ['android', 'android-x86_64'] as const
 const isTarget = jsonOneOf(androidTargets)
 type FileReference = { file: number }
+type ServiceLibrary = { name: string; url: string; sha256: string }
+export type AndroidServiceLock = {
+  files: ServiceLibrary[]
+  groups: Record<string, number[]>
+}
+
 type AndroidRuntimeManifest = {
   format: typeof runtimeFormat
   target: AndroidRuntimeTarget
@@ -45,6 +51,7 @@ type AndroidRuntimeManifest = {
   // classes compiled linked to their Google library and unlinked
   classes: FileReference
   services: Record<string, { linked: FileReference; unlinked: FileReference }>
+  serviceLock: AndroidServiceLock
   archives: FileReference[]
   // the Nitro add-on and the Nitro and react-android versions it links
   nitro: FileReference & { version: string; reactNative: string }
@@ -81,6 +88,26 @@ function isServiceEntry(
   )
 }
 
+const isServiceName = jsonPattern(/^[\w.-]+\.(aar|jar)$/)
+const isRepositoryUrl = jsonPattern(
+  /^https:\/\/(?:dl\.google\.com\/dl\/android|repo\.maven\.apache\.org)\/maven2\/(?:[\w-][\w.-]*\/)+[\w.-]+\.(aar|jar)$/,
+)
+
+export function isAndroidServiceLock(value: unknown): value is AndroidServiceLock {
+  return (
+    jsonObject(value) &&
+    jsonArray(
+      value.files,
+      (file): file is ServiceLibrary =>
+        jsonObject(file) &&
+        isServiceName(file.name) &&
+        isRepositoryUrl(file.url) &&
+        isSha256(file.sha256),
+    ) &&
+    jsonRecord(value.groups, (group): group is number[] => jsonArray(group, jsonCount))
+  )
+}
+
 function isRuntimeFile(value: unknown): value is { name: string; sha256: string } {
   return jsonObject(value) && isRuntimeFileName(value.name) && isSha256(value.sha256)
 }
@@ -102,6 +129,7 @@ function isManifest(value: unknown): value is AndroidRuntimeManifest {
     jsonRecord(value.hosts, isFileReference) &&
     isFileReference(value.classes) &&
     jsonRecord(value.services, isServiceEntry) &&
+    isAndroidServiceLock(value.serviceLock) &&
     jsonArray(value.archives, isFileReference) &&
     isNitroEntry(value.nitro) &&
     jsonArray(value.files, isRuntimeFile) &&
@@ -134,7 +162,10 @@ function sha256(path: string) {
 
 export function writeAndroidRuntime(
   destination: string,
-  runtime: Pick<AndroidRuntimeManifest, 'target' | 'abi' | 'ndk' | 'features'> & {
+  runtime: Pick<
+    AndroidRuntimeManifest,
+    'target' | 'abi' | 'ndk' | 'features' | 'serviceLock'
+  > & {
     template: string
     compiler: string
     emulator: string | undefined
@@ -183,6 +214,7 @@ export function writeAndroidRuntime(
           { linked: saveFile(linked), unlinked: saveFile(unlinked) },
         ]),
       ),
+      serviceLock: runtime.serviceLock,
       archives: runtime.archives.map((path) => saveFile(path)),
       nitro: {
         ...saveFile(runtime.nitro.library),

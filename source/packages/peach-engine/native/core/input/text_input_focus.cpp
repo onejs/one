@@ -8,8 +8,10 @@ namespace {
 bool parked(const peach_core_scene::NodeRecord& record, peach_node node) {
   using namespace peach_core_scene;
   if (static_cast<uint32_t>(record.values[kInteractionFacts]) & kInputParked) return true;
-  // a native container keeps its inactive screens mounted in React without a window.
+  // a native container keeps its inactive screens mounted in React without a window;
+  // a child placed remotely in the UI worker is live in that worker's window.
   return (record.flags & kFabricDrawnByParent) &&
+      !record.fabricPlacedRemotely &&
       peach_paint::nativePlacementParent(sceneSlots().resolve(node)) < 0;
 }
 
@@ -74,8 +76,14 @@ Traversal traverse(peach_node root, peach_node current, bool toolbar) {
 
 bool peach_text_input::inputParked(peach_node node) {
   auto& table = peach_core_scene::sceneSlots();
-  for (; const auto* record = table.record(node); node = record->parent)
+  while (const auto* record = table.record(node)) {
     if (parked(*record, node)) return true;
+    // a remotely placed child lives inside a verified UIKit host on the display
+    // worker, so its authored React parent chain is not its live window chain.
+    if (record->fabricPlacedRemotely) return false;
+    const int placed = peach_paint::nativePlacementParent(table.resolve(node));
+    node = placed >= 0 ? table.handle(placed) : record->parent;
+  }
   return false;
 }
 

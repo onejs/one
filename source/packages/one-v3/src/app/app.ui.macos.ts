@@ -64,12 +64,13 @@ export * from '../desktop/index'
 export * from '../router/index.ts'
 export { route, type ValidationResult } from '../router/index'
 export { AESEncryptionKey, AESSealedData } from '../platform/crypto/index.plain.ios'
-export { useSystemScheme } from '../platform/desktopServices'
+export * from '../platform/color/scheme.ui.macos'
 export {
   useAudioPlayer,
   useAudioPlayerStatus,
   useAudioSampleListener,
 } from '../platform/audio/hooks'
+export { ErrorBoundary } from '../router/ErrorBoundary.web'
 export { useFonts } from '../platform/fonts/plain.macos'
 export {
   useBatteryLevel,

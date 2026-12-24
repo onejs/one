@@ -123,11 +123,11 @@ export function createBackgroundWorkers(createWorker: (module: string) => Worker
   }
 }
 
-export function installBackgroundWorkers(development: boolean) {
+export function installBackgroundWorkers(development: boolean, main?: string) {
   // in development the server supplies the body of the embedded worker
   function createWorker(module: string) {
     const entry = development ? 'one-background-dev-worker.ts' : module
-    const worker = new Worker(new URL(entry, Bun.pathToFileURL(Bun.main)))
+    const worker = new Worker(new URL(entry, Bun.pathToFileURL(main ?? Bun.main)))
     if (development) worker.postMessage(module)
     return worker
   }
@@ -135,4 +135,5 @@ export function installBackgroundWorkers(development: boolean) {
   const workers = createBackgroundWorkers(createWorker)
   globalThis.__oneBackgroundWorker = workers.worker
   globalThis.__oneBackgroundCall = workers.call
+  return workers.close
 }

@@ -17,7 +17,6 @@ export interface IOSModuleUpdateBindings {
 // what an installed build contains, recorded when it is built
 export interface IOSModuleContract {
   app: string
-  dom: string | null
   define: Record<string, string>
   modules: Record<string, { hash: string; imports: string[] }>
 }
@@ -25,21 +24,6 @@ export interface IOSModuleContract {
 // what the publisher matches against the installed build's Info.plist
 export function moduleContractHash(contract: string) {
   return createHash('sha256').update(contract).digest('base64url')
-}
-
-// the build id of the app's DOM components, which module updates cannot replace
-export async function domBuildId(assets: ReadonlyMap<string, Blob> | undefined) {
-  const manifest = assets?.get('manifest.json')
-  if (!manifest) return null
-  const parsed: unknown = JSON.parse(await manifest.text())
-  if (
-    !parsed ||
-    typeof parsed !== 'object' ||
-    !('buildId' in parsed) ||
-    typeof parsed.buildId !== 'string'
-  )
-    throw new Error('the DOM component manifest has no build id')
-  return parsed.buildId
 }
 
 // the two machines check out the app at different paths
@@ -102,7 +86,6 @@ function appModules(
   graph: NativeAotGraph,
   root: string,
   { app, output }: IOSModuleUpdateBindings,
-  dom: string | null,
 ) {
   const modules = new Map(graph.modules.map((module) => [module.id, module]))
   const workspace = sharedRoot(root, output, [...modules.keys()])
@@ -119,7 +102,6 @@ function appModules(
   }
   const contract: IOSModuleContract = {
     app: key(app),
-    dom,
     define: graph.define,
     modules: {},
   }
@@ -139,11 +121,10 @@ export function bindIOSModuleUpdates(
   graph: NativeAotGraph,
   root: string,
   bindings: IOSModuleUpdateBindings,
-  dom: string | null,
 ) {
   const bindingModule = graph.modules.find((module) => module.id === bindings.bindings)
   if (!bindingModule) throw new Error('the native module update bindings did not resolve')
-  const { contract, keyed } = appModules(graph, root, bindings, dom)
+  const { contract, keyed } = appModules(graph, root, bindings)
   bindingModule.dependencies = Object.fromEntries(
     [...keyed].map(([key, module]) => [key, module.id]),
   )
@@ -172,11 +153,9 @@ export function iosModuleUpdate(
   graph: NativeAotGraph,
   root: string,
   bindings: IOSModuleUpdateBindings,
-  dom: string | null,
   installed: IOSModuleContract,
 ) {
-  if (dom !== installed.dom) return undefined
-  const { contract, keyed } = appModules(graph, root, bindings, dom)
+  const { contract, keyed } = appModules(graph, root, bindings)
   if (contract.app !== installed.app) return undefined
   const changedDefines = Object.keys({ ...installed.define, ...contract.define }).filter(
     (name) => installed.define[name] !== contract.define[name],

@@ -35,6 +35,7 @@ import type {
 } from 'react-native-reanimated/src/commonTypes'
 
 export { Easing }
+export * from 'react-native-reanimated/src/animation/spring/springConfigs'
 export type WithTimingConfig = {
   duration?: number
   easing?: ((progress: number) => number) | EasingFunctionFactory
@@ -221,6 +222,7 @@ export function compileAnimation(
   definition: KernelDefinition,
   from: number,
   start: number,
+  origin = 0,
 ): AnimationKernel {
   const builder = new KernelBuilder()
   const callbacks: AnimationKernel['callbacks'] = []
@@ -385,6 +387,10 @@ export function compileAnimation(
     return { output, duration, target: definition.to }
   }
   const result = append(definition, from, start)
+  if (origin) {
+    result.output = op('sub', result.output, constant(origin))
+    result.target -= origin
+  }
   return { ...result, kernel: builder, callbacks }
 }
 export function sampleAnimation(animation: AnimationKernel, now: number): number {

@@ -9,43 +9,59 @@ export type WebViewHandle = {
     goBack(): void;
     goForward(): void;
     reload(): void;
-    evaluateJavaScript(source: string): void;
+    evaluate(script: string): void;
+    postMessage(data: string): void;
 };
 type WebViewEvents = {
-    onNavigationStateChange?(state: WebViewNavigation): void;
+    onNavigate?(state: WebViewNavigation): void;
     onLoadStart?(): void;
     onLoadEnd?(): void;
-    onError?(description: string): void;
+    onError?(message: string): void;
     onHttpError?(statusCode: number): void;
-    onScroll?(offset: {
-        x: number;
-        y: number;
-    }): void;
     onMessage?(data: string): void;
     onProcessTerminate?(): void;
+    onScroll?(offset: WebViewScroll): void;
+};
+export type WebViewScroll = {
+    x: number;
+    y: number;
+};
+export type WebViewInset = {
+    top?: number;
+    right?: number;
+    bottom?: number;
+    left?: number;
+};
+export type WebViewSource = string | {
+    html: string;
+    baseUrl?: string;
 };
 export type WebViewProps = WebViewEvents & {
-    source: {
-        uri: string;
-    } | {
-        html: string;
-        baseUrl?: string;
-    };
+    source: WebViewSource;
+    script?: string;
     style?: CSSProperties;
-    testID?: string;
+    inset?: WebViewInset;
+    swipeNavigation?: boolean;
+    id?: string;
     ref?: Ref<WebViewHandle>;
-    injectedJavaScript?: string;
 };
+export declare function nativeWebViewSource(source: WebViewSource): {
+    html: string;
+    baseUrl?: string;
+} | {
+    uri: string;
+};
+export declare function postMessageScript(data: string): string;
 export declare function webViewEventOptions(events: WebViewEvents): {
     onLoadingStart: boolean;
     onLoadingFinish: boolean;
     onLoadingError: boolean;
     onHttpError: boolean;
-    onScroll: boolean;
     messagingEnabled: boolean;
     onMessage: boolean;
     onContentProcessDidTerminate: boolean;
     onRenderProcessGone: boolean;
+    onScroll: boolean;
 };
 export declare function dispatchWebViewEvent(props: WebViewEvents, event: string, payload: Record<string, unknown>): void;
 export {};

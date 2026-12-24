@@ -49,6 +49,7 @@ int styledElement(int slot);
 bool setStyleOverride(int tag, std::span<const peach_style_entry> set, std::span<const uint32_t> cleared);
 // the url of the image a One view shows, or empty
 std::string_view imageUrl(int slot);
+bool imageLoading(int slot);
 std::optional<std::string_view> linkHref(int slot);
 // the color a One text leaf paints with, inherited through its document parents
 bool textColor(int slot, float out[4]);
@@ -56,7 +57,8 @@ bool textColor(int slot, float out[4]);
 double textFontSize(int slot);
 std::vector<peach_inline::CapturedLine> captureInlineTextLines(int slot, uint8_t& decoration);
 bool isMeasuredLeaf(int slot);
-bool hasAdoptedOwner(int slot);
+// the element whose children a native container's content view holds, or -1
+int adoptedOwner(int view);
 bool hasAdoptingView(int slot);
 int adoptingView(int slot);
 // a React owner keeps laying out the children a UIKit view adopted from it
@@ -123,13 +125,17 @@ void onSceneReset();
 
 bool encodeLayout(int slot, bool suppressMinHeight, float* values, uint8_t* units, uint8_t* enums,
                   uint32_t flags);
+// a DOM element a system control draws holds that control's view in its own box
+void setNativeControl(int slot, bool native);
 void onLayoutApplied(int slot, bool wasBlock, bool nowBlock);
 bool isPositionedOverlay(int slot);
 bool listOverflowAnchor(int slot);
 double listProgress(int slot, uint64_t value);
 bool beforeLayout();
 bool afterLayoutPass();
-void finishLayoutPass(std::span<const peach_node> frames);
+bool hasDirtyMeasuredHost();
+bool layoutMeasuredHosts();
+bool finishLayoutPass(std::span<const peach_node> frames);
 
 void setError(const char* message);
 size_t lastError(char* buffer, size_t cap);
@@ -166,6 +172,7 @@ enum class SlotInteraction : uint8_t { none, rawTouch, tap, textInput };
 SlotInteraction slotInteraction(int slot);
 constexpr uint32_t inputPointerFromAux(uint32_t pointer) { return pointer + 1; }
 bool hasActiveInputDrag(peach_surface surface, uint32_t pointer);
+bool inputOwnsPan(peach_surface surface, uint32_t pointer, uint8_t direction);
 bool trackPendingInputRightwardPans(peach_surface surface, uint32_t pointer, std::vector<int>& tags);
 bool inputPansFailed(peach_surface surface, std::span<const int> tags);
 bool inputTextControlKey(std::string_view key, uint32_t modifiers);

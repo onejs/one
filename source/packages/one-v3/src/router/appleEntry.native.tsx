@@ -107,7 +107,8 @@ export function createAppleApp(
         }
         // a link to the screen already showing leaves it, as a native app does.
         if (href === navigation.entry().location.href) return
-        await navigation.push(href)
+        // one to a screen further back returns to it instead of stacking a copy.
+        await navigation.navigate(href)
       } catch (error) {
         console.error(error)
       }

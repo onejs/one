@@ -157,6 +157,9 @@ struct ParagraphStyle {
     }
     SkScalar textKitBaselineOffset() const { return fTextKitBaselineOffset; }
     void setTextKitBaselineOffset(SkScalar offset) { fTextKitBaselineOffset = offset; }
+    // entry i is the space textkit leaves between hard paragraphs i and i + 1
+    const std::vector<SkScalar>& paragraphGaps() const { return fParagraphGaps; }
+    void setParagraphGaps(std::vector<SkScalar> gaps) { fParagraphGaps = std::move(gaps); }
 
     bool fakeMissingFontStyles() const { return fFakeMissingFontStyles; }
     void setFakeMissingFontStyles(bool value) { fFakeMissingFontStyles = value; }
@@ -197,6 +200,7 @@ private:
     bool fKeepOverlongWords = false;
     std::vector<SkScalar> fTextKitLineHeights;
     SkScalar fTextKitBaselineOffset = 0;
+    std::vector<SkScalar> fParagraphGaps;
     bool fReplaceTabCharacters;
     bool fFakeMissingFontStyles;
     bool fApplyRoundingHack = true;

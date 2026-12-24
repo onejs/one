@@ -56,8 +56,16 @@ class Controls {
   void terminal(peach_node node, bool inputEnabled, const std::string& foreground,
       const std::string& background);
   void terminalFeed(peach_node node, std::span<const uint8_t> bytes);
+  // a one/ui WebView: a page's uri, or a document with its base uri, and a script run at
+  // document end
+  struct WebPage {
+    std::string uri, html, base, script;
+    bool operator==(const WebPage&) const = default;
+  };
   void iframe(peach_node node, const std::string& html, const std::string& title,
       bool software);
+  void webView(peach_node node, WebPage page, bool software);
+  void webViewCommand(peach_node node, std::string_view command, const std::string& argument);
   void removeIFrame(peach_node node);
   bool iframeOwnsFocus() const;
   GtkWidget* accessibilityPeer(peach_node node) const;
@@ -71,6 +79,8 @@ class Controls {
   std::function<void(peach_node, std::string_view)> terminalInput;
   std::function<void(peach_node, int, int)> terminalViewport;
   std::function<void(peach_node)> iframeLoaded;
+  // a WebView event and its json payload, as PeachWebView sends them on apple
+  std::function<void(peach_node, const char*, std::string)> webViewEvent;
 
  private:
   struct Field;
@@ -82,6 +92,7 @@ class Controls {
   struct IFrameSpec {
     std::string html, title;
     bool software;
+    std::optional<WebPage> page;
   };
   GtkFixed* layer_ = nullptr;
   GtkWidget* canvas_ = nullptr;

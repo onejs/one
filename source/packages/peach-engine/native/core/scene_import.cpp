@@ -168,8 +168,9 @@ bool validLayoutTransition(const uint8_t* bytes, size_t length) {
   if (!length) return true;
   if (length != sizeof(peach_scene_layout_transition_record)) return false;
   const auto transition = read<peach_scene_layout_transition_record>(bytes);
-  return transition.phase >= PEACH_LAYOUT_TRANSITION_ENTER &&
-      transition.phase <= PEACH_LAYOUT_TRANSITION_SHARED && transition.configId &&
+  const uint32_t phase = transition.phase & ~uint32_t(PEACH_LAYOUT_TRANSITION_SAMPLED);
+  return phase >= PEACH_LAYOUT_TRANSITION_ENTER &&
+      phase <= PEACH_LAYOUT_TRANSITION_SHARED && transition.configId &&
       finite(transition.from, 4) && finite(transition.to, 4) && std::isfinite(transition.startMs);
 }
 
@@ -288,10 +289,16 @@ bool validRecord(const peach_scene_record& head, const Record& record) {
     }
     case PEACH_SCENE_EDIT_MENU: {
       if (!record.length) return true;
-      if (record.length != 6 * sizeof(double)) return false;
-      const auto menu = read<std::array<double, 6>>(record.bytes);
+      // the magnifier: touch x, the line's middle, whether it grows
+      if (record.length == 3 * sizeof(double)) {
+        const auto loupe = read<std::array<double, 3>>(record.bytes);
+        return std::isfinite(loupe[0]) && std::isfinite(loupe[1]) && (loupe[2] == 0 || loupe[2] == 1);
+      }
+      // anchor rect, opens below, expanded, the bar rect it expanded from, facts
+      if (record.length != 11 * sizeof(double)) return false;
+      const auto menu = read<std::array<double, 11>>(record.bytes);
       return std::all_of(menu.begin(), menu.end(), [](double value) { return std::isfinite(value); }) &&
-          menu[2] >= 0 && menu[3] >= 0 && menu[5] > 0 && menu[5] < 32;
+          menu[2] >= 0 && menu[3] >= 0 && menu[8] >= 0 && menu[9] >= 0 && menu[10] > 0 && menu[10] < 256;
     }
     case PEACH_SCENE_CENTERED: {
       if (!record.length) return true;
@@ -475,6 +482,7 @@ int32_t validateRecord(const peach_scene_record& head, Record& record,
     case PEACH_SCENE_PAINT_PROPS:
     case PEACH_SCENE_PAINT_STYLE:
     case PEACH_SCENE_GLASS_PROGRAM:
+    case PEACH_SCENE_CONTROLLER_ACCESSIBILITY:
     case PEACH_SCENE_SCROLL_POSITION: {
       if (record.length % sizeof(double) || !validate) return SceneImports::kValidateInvalid;
       const int32_t res = validate(user, head.type, record.bytes, record.length, canSkipFreshFull);
@@ -802,7 +810,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
                                         Observe observe, const int32_t* exits, size_t exitCount,
                                         ClassifyLayerMotion classifyLayerMotion, bool skipNonVisual,
                                         uint32_t fastApplyFlags, bool* freshTreeOut,
-                                        ApplyFreshBatch applyFresh) {
+                                        ApplyFreshBatch applyFresh, Reparent onReparent) {
   const auto fail = [](peach_status status, uint32_t record = kPacket,
                        uint16_t type = 0, const char* reason = nullptr) {
     return Result{status, PEACH_NODE_NONE, 0, record, {}, type, reason};
@@ -983,12 +991,11 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
           break;
         }
         case PEACH_SCENE_PAINT_STATE: {
-          if (record.length == sizeof(peach_node_paint_state::Record)) {
-            peach_node_paint_state::Record paintState;
-            std::memcpy(paintState.data(), record.bytes, sizeof paintState);
-            if (peach_node_paint_state::groups(paintState) == 0)
-              skipRecord = true;
-          }
+          peach_node_paint_state::Record paintState;
+          if (!peach_node_paint_state::decode(record.bytes, record.length, paintState))
+            return fail(PEACH_E_SCHEMA, index, head.type, "invalid record payload");
+          skipRecord = peach_node_paint_state::groups(paintState) == 0;
+          fastValidated = true;
           break;
         }
         case PEACH_SCENE_PAINT_STYLE: {
@@ -1124,7 +1131,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
       }
     } else if (skipNonVisual &&
                (head.type == PEACH_SCENE_HIT || head.type == PEACH_SCENE_LAYOUT_PLACEMENT ||
-                head.type == PEACH_SCENE_GUEST_VIEW)) {
+                head.type == PEACH_SCENE_CONTROLLER_ACCESSIBILITY || head.type == PEACH_SCENE_GUEST_VIEW)) {
       if (head.flags || !head.node || !(head.node >> 32))
         return fail(PEACH_E_SCHEMA, index, head.type, "invalid record payload");
       bool keepGuest = false;
@@ -1516,6 +1523,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
     }
   }
   std::vector<peach_node> scrollUpdates;
+  std::vector<std::pair<int, peach_node>> reparented;
   size_t totalGuestBytes = 0;
   size_t freshPayloads = freshNodes_.size();
   if (freshTree) {
@@ -1606,6 +1614,8 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
         const bool authored = hasAdopter && (edit.has(PEACH_SCENE_NODE)
             ? edit.reactAuthored : (table_.slot(childSlot).record->flags & kImportedReactChild) != 0);
         const auto target = authored ? peach::one::reactTopologyParent(node, child, true) : node;
+        if (edit.old && table_.slot(childSlot).record->parent != target)
+          reparented.emplace_back(childSlot, child);
         auto& previous = target == node ? previousChild : previousAdoptedChild;
         const bool childVerified = table_.slot(childSlot).surface == kSceneSurface;
         const auto status = (target == node && nodeVerified && childVerified && prevChildVerified)
@@ -1954,7 +1964,9 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
               record.type == PEACH_SCENE_ONE_TRANSFORM) continue;
           auto& edit = packetNodes_[record.nodeIndex];
           if (!incrementalFull && classifyLayerMotion && edit.old &&
-              (record.type == PEACH_SCENE_LANES || record.type == PEACH_SCENE_STYLE)) {
+              (record.type == PEACH_SCENE_LANES || record.type == PEACH_SCENE_STYLE ||
+               record.type == PEACH_SCENE_SCROLL_POSITION || record.type == PEACH_SCENE_SCROLL ||
+               record.type == PEACH_SCENE_SCROLL_PAINT || record.type == PEACH_SCENE_PAINT_PROPS)) {
             const int slot = table_.resolve(edit.old);
             if (slot >= 0) {
               const int kind = classifyLayerMotion(user, slot, record.type, record.bytes, record.length);
@@ -2020,6 +2032,9 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
         }
       }
       observe(user, std::move(changes));
+    }
+    if (onReparent) {
+      for (const auto& [childSlot, child] : reparented) onReparent(user, childSlot, child);
     }
     const int rootSlot = root ? table_.resolve(root) : -1;
     return txn.commit(rootSlot, applyRecord, &context);

@@ -1,18 +1,10 @@
 import { requireNativeValue } from '@one/runtime/value/client'
 import { commitHostMutation, type PeachInstance } from '@one/runtime/web/react-client'
-import {
-  createContext,
-  createElement,
-  useContext,
-  useLayoutEffect,
-  useState,
-  type ReactNode,
-} from 'react'
 import { resolveSpring, timelinePool } from '../platform/web/valueMath'
 import { startItemEffect } from './itemMotion'
-import { ItemProjection, type RowTransition } from './itemProjection'
 import { animationsFinished } from './primitives/transitions'
 import { changeMotion, listChanges } from './virtualListPolicy'
+import type { RowProjection, RowTransition } from './itemProjection'
 import type { LayoutDriver, VirtualListMotion } from './virtualListTypes'
 import type { PeachListProjectionEvent } from '@one/runtime/web/coreContract'
 
@@ -44,29 +36,14 @@ export function nativeListMotion(motion: VirtualListMotion | undefined) {
     : undefined
 }
 
-type Projection = {
-  handle(event: PeachListProjectionEvent, release?: () => void): void
-}
-const projections = new WeakMap<PeachInstance, Projection>()
-
 function writeIntent(node: PeachInstance, flags: number, values: readonly number[]) {
   const record = new Uint8Array(Float64Array.from(values).buffer)
   commitHostMutation(node, (commit) => commit.transitionListRow(node.node, flags, record))
 }
 
-export function handleNativeListProjection(
-  event: PeachListProjectionEvent,
-  node: PeachInstance,
-  release?: () => void,
-) {
-  const projection = projections.get(node)
-  if (projection) projection.handle(event, release)
-  else if (event.settled) release?.()
-}
-
 function createBinding(
   getHost: () => PeachInstance | null,
-  policy: VirtualListMotion | undefined,
+  getPolicy: () => VirtualListMotion | undefined,
 ) {
   let resize: RowTransition['resize']
   let run:
@@ -90,14 +67,13 @@ function createBinding(
   return {
     cancel,
     settle,
-    setPolicy(next: VirtualListMotion | undefined) {
-      policy = next
-    },
     transition(intent: RowTransition) {
       const node = getHost()
       if (!node) return
       resize = intent.resize
-      const source = nativeLayoutDriver(changeMotion(policy, 'resize', resize)?.layout)
+      const source = nativeLayoutDriver(
+        changeMotion(getPolicy(), 'resize', resize)?.layout,
+      )
       const flags =
         (intent.anchor === 'preserve' ? 1 : intent.anchor === 'reveal' ? 2 : 0) |
         (resize !== undefined ? 4 : 0) |
@@ -131,7 +107,7 @@ function createBinding(
           { once: true },
         )
       }
-      if (!policy && !resize) return Promise.resolve()
+      if (!getPolicy() && !resize) return Promise.resolve()
       return new Promise<void>((resolve) => {
         waiters.add(resolve)
         requestAnimationFrame(() =>
@@ -165,7 +141,11 @@ function createBinding(
       const current: NonNullable<typeof run> = { id: event.run, controller }
       run = current
       if (!kind) return
-      const change = changeMotion(policy, kind, kind === 'resize' ? resize : undefined)
+      const change = changeMotion(
+        getPolicy(),
+        kind,
+        kind === 'resize' ? resize : undefined,
+      )
       if (kind === 'resize') resize = undefined
       const element = node.firstElementChild
       if (element instanceof HTMLElement) {
@@ -203,36 +183,71 @@ function createBinding(
   }
 }
 
-export const NativeListMotionPolicy = createContext<VirtualListMotion | undefined>(
-  undefined,
-)
+type Binding = ReturnType<typeof createBinding>
 
-export function NativeListMotionRow({
-  children,
-  getHost,
-}: {
-  children: ReactNode
-  getHost: () => PeachInstance | null
-}) {
-  const motion = useContext(NativeListMotionPolicy)
-  const [binding] = useState(() => createBinding(getHost, motion))
-  useLayoutEffect(() => binding.setPolicy(motion), [binding, motion])
-  useLayoutEffect(() => {
-    let active = true
-    let node: PeachInstance | null = null
-    const register = () => {
-      if (!active) return
-      node = getHost()
-      if (node) projections.set(node, binding)
+export type ListProjectionManager = {
+  sync(policy: VirtualListMotion | undefined): void
+  row(key: string): RowProjection
+  handle(event: PeachListProjectionEvent, node: PeachInstance, release?: () => void): void
+  // the content whose rows just committed; drops the records of rows that left it
+  commit(content: PeachInstance | null): void
+  close(): void
+}
+
+export function createListProjectionManager(): ListProjectionManager {
+  let content: PeachInstance | null = null
+  let policy: VirtualListMotion | undefined
+  const getPolicy = () => policy
+  const byKey = new Map<string, Binding>()
+  const findRow = (key: string): PeachInstance | null => {
+    for (const child of content?.children ?? [])
+      if (child.props.listKey === key) return child
+    return null
+  }
+  const row = (key: string): Binding => {
+    let binding = byKey.get(key)
+    if (!binding) {
+      binding = createBinding(() => findRow(key), getPolicy)
+      byKey.set(key, binding)
     }
-    if (getHost()) register()
-    else queueMicrotask(register)
-    return () => {
-      active = false
-      if (node) projections.delete(node)
-      binding.cancel()
-      binding.settle()
-    }
-  }, [getHost, binding])
-  return createElement(ItemProjection, { value: binding }, children)
+    return binding
+  }
+  return {
+    sync(nextPolicy) {
+      policy = nextPolicy
+    },
+    row,
+    handle(event, node, release) {
+      const key = node.props.listKey
+      const binding =
+        key !== undefined
+          ? (byKey.get(key) ?? (policy ? row(key) : undefined))
+          : undefined
+      if (binding) binding.handle(event, release)
+      else if (event.settled) release?.()
+    },
+    commit(next) {
+      content = next
+      if (!byKey.size) return
+      const active = new Set<string>()
+      for (const child of content?.children ?? []) {
+        const key = child.props.listKey
+        if (key !== undefined) active.add(key)
+      }
+      for (const [key, binding] of byKey) {
+        if (active.has(key)) continue
+        byKey.delete(key)
+        binding.cancel()
+        binding.settle()
+      }
+    },
+    close() {
+      for (const binding of byKey.values()) {
+        binding.cancel()
+        binding.settle()
+      }
+      byKey.clear()
+      content = null
+    },
+  }
 }

@@ -12,10 +12,15 @@
 // uniforms in that order, the outer warp's and the interaction glow's
 namespace peach_glass_input {
 
+inline bool hasDistinctCorners(const double* v) {
+    return v[15] != v[16] || v[16] != v[17] || v[17] != v[18];
+}
+
 // adaptive foreground lanes in the uikit material operation, outside the tint matrix
 constexpr std::array kUIKitInkFields = {19, 20, 35, 36, 37, 38};
 constexpr int kUIKitHasInk = 39;
 constexpr int kUIKitCoveredFlattening = 50;
+constexpr int kUIKitDisableShadow = 51;
 
 constexpr int kInCapture = 0;
 constexpr int kInLevel0Size = 4;

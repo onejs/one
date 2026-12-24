@@ -20,6 +20,7 @@ import { withR2SingleFlight } from './native-artifact-request.ts'
 import pins from './public-prebuilts.json' with { type: 'json' }
 import {
   BUILDER_ARCHIVE_BUCKET,
+  builderR2ReadOnly,
   listR2Objects,
   loadBuilderR2Credentials,
   readR2Object,
@@ -34,7 +35,7 @@ const run = promisify(execFile)
 const archiveSuffix = '.tar.gz'
 type BuilderPlatform = 'macos' | 'android' | 'linux'
 
-function gzipCompressProgram(): string {
+export function gzipCompressProgram(level: 1 | 6 = 1, maxThreads = 8): string {
   const pathEnv = process.env.PATH ?? ''
   const candidates = [
     ...(pathEnv ? pathEnv.split(delimiter).map((dir: string) => join(dir, 'pigz')) : []),
@@ -43,16 +44,16 @@ function gzipCompressProgram(): string {
     '/usr/bin/pigz',
   ]
   const pigz = candidates.find((candidate: string) => candidate && existsSync(candidate))
-  if (!pigz) return 'gzip -1'
-  const admitted = Number(process.env.TM_EXEC_CPU_CORES)
+  if (!pigz) return `gzip -${level}`
+  const admitted = Number(process.env.TM_EXEC_CPU_CORES ?? process.env.JOBS)
   const threads = Math.min(
-    8,
+    maxThreads,
     Math.max(
       1,
       Number.isInteger(admitted) && admitted > 0 ? admitted : availableParallelism(),
     ),
   )
-  return `${pigz} -1 -p ${threads}`
+  return `${pigz} -${level} -p ${threads}`
 }
 
 function archivePrefix(component: string, platform: BuilderPlatform) {
@@ -97,7 +98,10 @@ export function builderArchive(
     return bytes
   }
   const download = async () => {
-    if (fleet) return (await read())?.subarray(32)
+    if (fleet) {
+      const fromFleet = (await read())?.subarray(32)
+      if (fromFleet || !pinned) return fromFleet
+    }
     const file = join(homedir(), '.cache/one/prebuilts', pinned + '.tgz')
     mkdirSync(dirname(file), { recursive: true })
     await downloadVerifiedFile({
@@ -188,6 +192,7 @@ export function builderArchive(
       return true
     },
     async publish(directory: string, files: readonly string[]) {
+      if (builderR2ReadOnly()) return false
       const stage = mkdtempSync(join(dirname(directory), '.fleet-publish-'))
       try {
         const file = join(stage, 'archive.tar.gz')

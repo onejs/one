@@ -3,6 +3,7 @@ import { createNativeService, isAndroid, isIOS } from '../serviceDriver.native'
 import { validateCallback } from '../validateCallback'
 import type { OnePurchases } from '../specs/OnePurchases.nitro'
 import type {
+  PurchaseFinishOptions,
   PurchaseProduct,
   PurchaseResult,
   PurchaseTransaction,
@@ -10,6 +11,7 @@ import type {
 } from './contracts'
 
 export type {
+  PurchaseFinishOptions,
   PurchaseProduct,
   PurchaseProductType,
   PurchaseResult,
@@ -45,8 +47,13 @@ function getUnfinishedTransactions(): Promise<PurchaseTransaction[]> {
   return native().getUnfinishedTransactions().catch(rethrowNativeError)
 }
 
-function finishTransaction(transactionId: string): Promise<void> {
-  return native().finishTransaction(transactionId).catch(rethrowNativeError)
+function finishTransaction(
+  transactionId: string,
+  options?: PurchaseFinishOptions,
+): Promise<void> {
+  return native()
+    .finishTransaction(transactionId, options?.consume === true)
+    .catch(rethrowNativeError)
 }
 
 function addTransactionListener(onUpdate: (update: PurchaseUpdate) => void): () => void {

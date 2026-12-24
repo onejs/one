@@ -50,6 +50,7 @@ typedef enum peach_scene_record_op {
   PEACH_SCENE_LIST_ROW_PRESENTATION = 41,
   PEACH_SCENE_LAYER_SHADER = 42,
   PEACH_SCENE_EDIT_MENU = 43,
+  PEACH_SCENE_CONTROLLER_ACCESSIBILITY = 44,
 } peach_scene_record_op;
 
 typedef struct peach_scene_flex_transform_record {
@@ -136,6 +137,9 @@ enum {
   // producer releases it then
   PEACH_LAYOUT_TRANSITION_EXIT = 3,
   PEACH_LAYOUT_TRANSITION_SHARED = 4,
+  // set beside the phase when startMs counts from the moment the record was sent, for a reader
+  // on another frame clock
+  PEACH_LAYOUT_TRANSITION_SAMPLED = 0x100,
 };
 // rects are x, y, width and height in the surface; partner names the other
 // node of a shared transition, else 0

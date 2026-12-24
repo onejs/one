@@ -16,6 +16,7 @@ import {
 } from './accessibility'
 import { nativeRef } from './ref'
 import { tagForInstance } from './tags'
+import type { PeachRect } from '../web/coreContract'
 type HostViewProps = NativeAccessibilityProps &
   Pick<
     BoxProps,
@@ -42,6 +43,10 @@ type UseViewBehavior<Props> = (
   props: PropsWithoutRef<Props>,
   instance: RefObject<PeachInstance | null>,
 ) => Pick<BoxProps, 'onTouch' | 'recognizer'> | undefined
+
+export function nativeLayoutEvent(target: PeachInstance | null, layout: PeachRect) {
+  return { target, currentTarget: target, nativeEvent: { layout } }
+}
 
 export function createNativeView<Props extends HostViewProps>(
   useViewBehavior: UseViewBehavior<Props>,
@@ -104,12 +109,7 @@ export function createNativeView<Props extends HostViewProps>(
       rnStyle,
       styleBindings,
       onFrame: props.onLayout
-        ? (event) =>
-            props.onLayout?.({
-              target: instance.current,
-              currentTarget: instance.current,
-              nativeEvent: { layout: event.frame },
-            })
+        ? ({ frame }) => props.onLayout?.(nativeLayoutEvent(instance.current, frame))
         : undefined,
     }
     return props.leaf ? <NativeLeaf {...host} /> : <Box {...host}>{props.children}</Box>

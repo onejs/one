@@ -277,13 +277,13 @@ struct OneNativeSlot: UIViewRepresentable {
     // swiftUI can update a slot it is about to tear down after its replacement
     // has mounted, as when fabric recycles a host whose old graph is still alive.
     // hosts hand content to slots and never mount it themselves, so a slot takes
-    // content only from nobody or from another slot: content under any other
+    // content only from nobody, another slot or its own host: content under any other
     // parent is a recycled react view fabric has since mounted elsewhere, often
     // in a subtree still off screen. wait for the slot's own controller before
     // moving content into it, since UIKit checks child containment on insertion.
     func claimContent() {
       guard window != nil, content.superview !== self else { return }
-      if let holder = content.superview, !(holder is Container) { return }
+      if let holder = content.superview, !(holder is Container), holder !== layoutHost { return }
       let parent = oneNativeContainingController
       if content.superview?.oneNativeContainingController !== parent {
         content.oneNativeDetachMovedHosts(to: parent)

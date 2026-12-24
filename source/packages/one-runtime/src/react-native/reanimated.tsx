@@ -6,7 +6,12 @@ import { View } from '@one/runtime/react-native/View'
 import { kernelValue, derive, flushValues, type Value } from '@one/runtime/value/client'
 import { KernelBuilder, KERNEL_OP } from '@one/runtime/value/kernel-client'
 import { lowerWorkletKernel } from '@one/runtime/value/worklet'
-import { CoreContext, PeachInstance } from '@one/runtime/web/react-client'
+import {
+  commitHostMutation,
+  CoreContext,
+  PeachInstance,
+} from '@one/runtime/web/react-client'
+import { rnInlineStyle } from '@one/runtime/web/rn-inline-style'
 import {
   createContext,
   forwardRef,
@@ -33,12 +38,17 @@ import {
   updateLoggerConfig,
   type LoggerConfig,
 } from 'react-native-reanimated/src/common/logger'
+import {
+  addWhitelistedNativeProps,
+  addWhitelistedUIProps,
+} from 'react-native-reanimated/src/deprecated'
 import { interpolate, clamp } from 'react-native-reanimated/src/interpolation'
 import AccessibilityInfo from 'react-native/Libraries/Components/AccessibilityInfo/AccessibilityInfo'
 import { findNodeHandle, instanceForTag } from './native-renderer'
 import { animationDefinition, animationTarget } from './reanimated-animation'
 import { animatedEventHandler } from './reanimated-events'
 import { Mutable, numericSource } from './reanimated-value'
+import { runOnUI, runOnUISync } from './reanimated-worklets'
 import { ScrollView } from './scroll-view'
 import type { WorkletKernel } from '@one/runtime/kernel/worklet-kernel'
 import type { PeachCore, PeachRect } from '@one/runtime/web/coreContract'
@@ -55,7 +65,6 @@ import {
   runLayoutAnimation,
   runLayoutTransition,
   type LayoutAnimationBuilder,
-  type LayoutAnimationFunction,
 } from './reanimated-layout'
 import { registerAnimatedStyle, attachAnimatedStyleInputs } from './reanimated-style'
 import type { StyleProp } from '../../../one-v3/src/style/nativeStyleTypes'
@@ -63,6 +72,11 @@ import type { NativeStyle } from '@one/runtime/core/style/schema-source'
 import type { ViewProps } from '@one/runtime/react-native/View'
 import type { AnimatableValue } from 'react-native-reanimated/src/commonTypes'
 
+export { interpolateColor } from 'react-native-reanimated/src/interpolateColor'
+export {
+  useScrollOffset,
+  useScrollOffset as useScrollViewOffset,
+} from 'react-native-reanimated/src/hook/useScrollOffset.native'
 export { useHandler } from 'react-native-reanimated/src/hook/useHandler'
 export { useEvent } from 'react-native-reanimated/src/hook/useEvent'
 export { useAnimatedScrollHandler } from 'react-native-reanimated/src/hook/useAnimatedScrollHandler'
@@ -127,7 +141,7 @@ class FrameCallback {
   private tick = (timestamp: number) => {
     if (!this.isActive) return
     if (this.first === null) this.first = timestamp
-    this.callback({
+    runOnUISync(this.callback, {
       timestamp,
       timeSincePreviousFrame: this.previous === null ? null : timestamp - this.previous,
       timeSinceFirstFrame: timestamp - this.first,
@@ -150,19 +164,55 @@ export function useFrameCallback(callback: (frame: FrameInfo) => void, autostart
 }
 export function useAnimatedRef<T>() {
   const [ref] = useState(() => {
-    const initial: T | null = null
-    const ref: ((host?: T | null) => number | null) & { current: T | null } =
-      Object.assign(
-        (host?: T | null) => {
-          if (host !== undefined) ref.current = host
-          return findNodeHandle(ref.current)
+    type Observer = (tag: number | null) => void | (() => void)
+    const observers = new Map<Observer, ReturnType<Observer>>()
+    const ref: {
+      (host?: T | null): number | null
+      current: T | null
+      value: PeachInstance | null
+      getTag(): number | null
+      observe(observer: Observer): () => void
+    } = Object.assign(
+      (host?: T | null) => {
+        if (host !== undefined && host !== ref.current) {
+          ref.current = host
+          const tag = ref.getTag()
+          ref.value = tag === null ? null : instanceForTag(tag)
+          for (const [observer, cleanup] of observers) {
+            cleanup?.()
+            observers.set(observer, tag === null ? undefined : observer(tag))
+          }
+          return tag
+        }
+        return ref.getTag()
+      },
+      {
+        current: null,
+        value: null,
+        getTag: () => findNodeHandle(ref.current),
+        observe(observer: Observer) {
+          observers.set(observer, observer(ref.getTag()))
+          return () => {
+            observers.get(observer)?.()
+            observers.delete(observer)
+          }
         },
-        { current: initial },
-      )
+      },
+    )
     return ref
   })
   return ref
 }
+export function setNativeProps(
+  ref: { readonly value: PeachInstance | null },
+  updates: object,
+) {
+  const host = ref.value
+  if (!host) return
+  const style = { ...host.rnStyleFacts?.style, ...rnInlineStyle(updates) }
+  commitHostMutation(host, (txn) => host.setRnStyle(txn, style))
+}
+
 export function measure(ref: { current: unknown }) {
   return measureCoreNode(ref.current)
 }
@@ -190,7 +240,7 @@ export function useAnimatedProps<T extends object>(
 ): T {
   return useUpdaterResult(
     () => {
-      const source = derive(updater)
+      const source = derive(runOnUI(updater))
       const initial = source.get()
       animatedPropsSources.set(initial, source)
       return initial
@@ -199,11 +249,7 @@ export function useAnimatedProps<T extends object>(
   )
 }
 
-export function useSharedValue<T>(initial: T): SharedValue<T> {
-  const [mutable] = useState(() => new Mutable(initial))
-  useEffect(() => () => mutable.dispose(), [mutable])
-  return mutable
-}
+export { useSharedValue } from './reanimated-value'
 export function cancelAnimation<T>(shared: SharedValue<T>): void {
   shared.set(shared.get())
 }
@@ -322,7 +368,7 @@ export function useDerivedValue(
             return () => compiled.detach(core)
           },
         }
-      const updates = derive(updater)
+      const updates = derive(runOnUI(updater))
       const initial = updates.get()
       const definition = animationDefinition(initial)
       const mutable = new Mutable(definition ? animationTarget(definition) : initial)
@@ -350,7 +396,7 @@ export function useAnimatedReaction<T>(
   deps?: DependencyList,
 ): void {
   const source = useUpdaterResult(
-    () => derive(prepare),
+    () => derive(runOnUI(prepare)),
     updaterDependencies(prepare, deps),
   )
   const reaction = useRef(react)
@@ -361,7 +407,7 @@ export function useAnimatedReaction<T>(
     let previous: T | null = null
     const run = () => {
       const current = source.get()
-      reaction.current(current, previous)
+      runOnUISync(reaction.current, current, previous)
       previous = current
     }
     const unsubscribe = source.subscribe(run)
@@ -428,7 +474,7 @@ export function useAnimatedStyle<T extends NativeStyle>(
         return input
       }
       const source = derive(() => {
-        const current = { ...updater() }
+        const current = { ...runOnUISync(updater) }
         for (const [key, item] of Object.entries(current))
           Reflect.set(current, key, resolve(item, key))
         return current
@@ -511,7 +557,7 @@ export function createAnimatedComponent(Component: ElementType) {
     const layoutFrame = useRef<PeachRect | null>(null)
     const transition = useRef<ReturnType<typeof runLayoutTransition> | null>(null)
     const deferredEntering = useRef<{
-      builder: LayoutAnimationFunction
+      builder: LayoutAnimationBuilder
       stop?: () => void
     } | null>(null)
     const [animatedProps, setAnimatedProps] = useState(props.animatedProps)
@@ -552,21 +598,20 @@ export function createAnimatedComponent(Component: ElementType) {
       const host = instance.current
       const tag = host && tagForInstance(host)
       if (tag == null) return
-      const handlers = Object.entries(props).flatMap(([name, value]) => {
+      const cleanups = Object.entries(props).flatMap(([name, value]) => {
         const handler = animatedEventHandler(value)
         if (!handler) return []
         handler.registerForEvents(tag, name)
-        return [handler]
+        return [() => handler.unregisterFromEvents(tag, name)]
       })
       return () => {
-        for (const handler of handlers) handler.unregisterFromEvents(tag)
+        for (const cleanup of cleanups) cleanup()
       }
     })
     useLayoutEffect(() => {
       const host = instance.current
       const builder = props.entering
       if (!host || !builder || skipLayoutAnimation(layoutScope, 'skipEntering')) return
-      if (typeof builder !== 'function') return runLayoutAnimation(host, builder)
       const frame = measureCoreNode(host)
       if (frame) return runLayoutAnimation(host, builder, undefined, frame)
       const pending: NonNullable<typeof deferredEntering.current> = { builder }
@@ -634,9 +679,7 @@ export function createAnimatedComponent(Component: ElementType) {
         {...nativeEvents}
         {...animatedProps}
         layout={undefined}
-        onLayout={
-          props.layout || typeof props.entering === 'function' ? onLayout : props.onLayout
-        }
+        onLayout={props.layout || props.entering ? onLayout : props.onLayout}
         ref={setHost}
       />
     )
@@ -646,6 +689,8 @@ let animatedFlatList:
   | ReturnType<typeof createAnimatedComponent<FlatListProps<unknown>>>
   | undefined
 const Animated = {
+  addWhitelistedNativeProps,
+  addWhitelistedUIProps,
   View: createAnimatedComponent(View),
   Text: createAnimatedComponent(Text),
   Image: createAnimatedComponent(NativeImage),

@@ -71,6 +71,7 @@ uniform float4 groupRect[9];
 uniform float2 groupInfo[9];
 )";
 constexpr const char* kGroupSdf = R"(
+const float sdfSlope = 1e6;
 float4 groupField(float2 p) {
   float distance = 0;
   float2 gradient = float2(0);
@@ -110,6 +111,7 @@ uniform float4 arrowProfile;
 
 
 constexpr const char* kShapeSdf = R"(
+const float sdfSlope = 2;
 float3 shapeSdf(float2 p) {
   return continuousShapeSdf(p, halfSize, radius);
 }
@@ -119,6 +121,7 @@ float3 shapeSdf(float2 p) {
 // takes its own radius, and the field is the same along both axes whichever it takes
 constexpr const char* kCornerUniforms = "uniform float4 cornerRadii;\n";
 constexpr const char* kCornerSdf = R"(
+const float sdfSlope = 2;
 float3 shapeSdf(float2 p) {
   float2 pair = p.y < 0 ? cornerRadii.xy : cornerRadii.wz;
   return continuousShapeSdf(p, halfSize, p.x < 0 ? pair.x : pair.y);
@@ -126,6 +129,7 @@ float3 shapeSdf(float2 p) {
 )";
 
 constexpr const char* kPopoverSdf = R"(
+const float sdfSlope = 1e6;
 float3 shapeSdf(float2 p) {
   return popoverShapeSdf(p, halfSize, radius, arrowBase, arrowProfile);
 }
@@ -289,19 +293,29 @@ uniform float4 kfh2;
 uniform float2 kfhFlags;
 )";
 
+constexpr const char* kScrimUniform = "uniform float4 scrim;\n";
+constexpr const char* kApplyScrim = R"(
+float4 applyScrim(float4 c) {
+  return scrim.a > 0 ? scrim + c * (1 - scrim.a) : c;
+}
+)";
+constexpr const char* kNoScrim = R"(
+float4 applyScrim(float4 c) { return c; }
+)";
+
 constexpr const char* kPyramidSampling = R"(
 float4 lvl(float i, float2 uv) {
-  if (i < 0.5) return float4(level0.eval(uv * lv[0].zw));
-  for (int k = 1; k < 12; k++) {
-    if (float(k) == i) {
-      float4 r = lv[k];
-      float2 c = uv * r.zw;
-      float2 cov = normalizeEdges
-          ? clamp(c + 0.5, 0, 1) * clamp(r.zw + 0.5 - c, 0, 1) : float2(1);
-      return float4(atlas.eval(clamp(c, float2(0.5), r.zw - float2(0.5)) + r.xy)) * cov.x * cov.y;
-    }
-  }
-  return float4(0);
+  if (i < 0.5) return applyScrim(float4(level0.eval(uv * lv[0].zw)));
+)"
+  // sksl refuses a computed uniform index; a loop over the levels cost a tenth of the pass
+R"(
+  float4 r = i < 4 ? (i < 2 ? lv[1] : i < 3 ? lv[2] : lv[3])
+           : i < 8 ? (i < 6 ? (i < 5 ? lv[4] : lv[5]) : (i < 7 ? lv[6] : lv[7]))
+                   : (i < 10 ? (i < 9 ? lv[8] : lv[9]) : (i < 11 ? lv[10] : lv[11]));
+  float2 c = uv * r.zw;
+  float2 cov = normalizeEdges
+      ? clamp(c + 0.5, 0, 1) * clamp(r.zw + 0.5 - c, 0, 1) : float2(1);
+  return applyScrim(float4(atlas.eval(clamp(c, float2(0.5), r.zw - float2(0.5)) + r.xy))) * cov.x * cov.y;
 }
 float4 mip(float2 uv, float lod) {
   lod = clamp(lod, 0, levels - 1);
@@ -382,7 +396,7 @@ half4 main(float2 p) {
   // y-down points they sit below the shape
 R"(
   float rg = 0;
-  if (ring.w > 0) {
+  if (ring.w > 0 && d + sdfSlope * abs(ring.x) + max(ring.y, 0) > -2.83 * ring.z) {
     float inv = 1 / max(ring.z, 1e-6);
     float a1 = shapeSdf(p - center - float2(0, ring.x)).x * inv;
     float band = clamp(G(a1) - G(a1 + ring.y * inv), 0, 1);
@@ -392,7 +406,7 @@ R"(
 )"
   // the drop shadow is a gaussian of sigma ShadowRadius / sqrt 2; the ring keeps sigma R
 R"(
-  float sh = shadow.w * G(shapeSdf(p - center + float2(shadow.x, -shadow.y)).x * shadow.z * 1.41421356);
+  float sh = cov < 1 ? shadow.w * G(shapeSdf(p - center + float2(shadow.x, -shadow.y)).x * shadow.z * 1.41421356) : 0;
   if (cov <= 0 && sh < 1e-6 && hl < 1e-6 && rg < 1e-6) return half4(0);
 
   float3 face = float3(0);
@@ -414,15 +428,17 @@ R"(
     }
     if (faceOpacity > 0) face = face + (faceMatrix(face) - face) * faceOpacity;
     if (bleedMix.z != 0) {
-      float db = disp(bleed.x, bleed.y, d);
-      float3 bc = bleedM * straight(mip(uv + db * g, lodOf(bleed.z))) + bleedB;
       float bden = bleedMix.y - bleedMix.x;
       float wb = bden != 0 ? clamp((d - bleedMix.x) / bden, 0, 1) : 0;
       float lum = clamp(dot(face, float3(0.2125, 0.7154, 0.0721)), 0, 1);
       float q = bleedDark.x * lum + bleedDark.y;
       q = q * q * wb;
       q = q * q * bleedMix.z;
-      face = face + (bc - face) * q;
+      if (q != 0) {
+        float db = disp(bleed.x, bleed.y, d);
+        float3 bc = bleedM * straight(mip(uv + db * g, lodOf(bleed.z))) + bleedB;
+        face = face + (bc - face) * q;
+      }
     }
   }
 
@@ -556,6 +572,8 @@ uniform float3 hlBias;
 uniform float4 hlAlphaRow;
 uniform float hlAlphaBias;
 uniform float hlClampRgb;
+uniform float4 scrim;
+uniform float2 bgMax;
 )";
 
 // glassBackground fused with its tint and key-fill highlight vibrant layers.
@@ -672,14 +690,14 @@ half4 main(float2 p) {
       }
     }
     float rg = 0;
-    if (ring.w > 0) {
+    if (ring.w > 0 && d + sdfSlope * abs(ring.x) + max(ring.y, 0) > -2.83 * ring.z) {
       float inv = 1 / max(ring.z, 1e-6);
       float a1 = shapeSdf(p - center - float2(0, ring.x)).x * inv;
       float band = clamp(G(a1) - G(a1 + ring.y * inv), 0, 1);
       rg = ring.w * band * (1 + (cov - 1) * ringMask);
       rg = (cov > 0 || ringMask < 1) ? rg : 0;
     }
-    float sh = shadow.w * G(shapeSdf(p - center + float2(shadow.x, -shadow.y)).x * shadow.z * 1.41421356);
+    float sh = cov < 1 ? shadow.w * G(shapeSdf(p - center + float2(shadow.x, -shadow.y)).x * shadow.z * 1.41421356) : 0;
     if (cov <= 0 && sh < 1e-6 && hl < 1e-6 && rg < 1e-6 && kt <= 0 && kh <= 0) return half4(0);
     if (cov > 0 || sh >= 1e-6 || hl >= 1e-6 || rg >= 1e-6) {
       float3 face = float3(0);
@@ -701,15 +719,17 @@ half4 main(float2 p) {
         }
         if (faceOpacity > 0) face = face + (faceMatrix(face) - face) * faceOpacity;
         if (bleedMix.z != 0) {
-          float db = disp(bleed.x, bleed.y, d);
-          float3 bc = bleedM * straight(mip(uv + db * g, lodOf(bleed.z))) + bleedB;
           float bden = bleedMix.y - bleedMix.x;
           float wb = bden != 0 ? clamp((d - bleedMix.x) / bden, 0, 1) : 0;
           float lum = clamp(dot(face, float3(0.2125, 0.7154, 0.0721)), 0, 1);
           float q = bleedDark.x * lum + bleedDark.y;
           q = q * q * wb;
           q = q * q * bleedMix.z;
-          face = face + (bc - face) * q;
+          if (q != 0) {
+            float db = disp(bleed.x, bleed.y, d);
+            float3 bc = bleedM * straight(mip(uv + db * g, lodOf(bleed.z))) + bleedB;
+            face = face + (bc - face) * q;
+          }
         }
       }
       float4 shc = shadowCol * sh;
@@ -741,7 +761,8 @@ half4 main(float2 p) {
   if (kt > 0 || kh > 0) {
     // preserve the rgba8 material layer before the fused vibrant passes.
     o = floor(clamp(o, 0, 1) * 255 + 0.5) / 255;
-    float4 bg = o.a < 1 ? float4(backdrop.eval(uv * lv[0].zw * bgMap.z + bgMap.xy)) : float4(0);
+    float2 bgCoord = clamp(uv * lv[0].zw * bgMap.z + bgMap.xy, float2(0.5), bgMax);
+    float4 bg = o.a < 1 ? applyScrim(float4(backdrop.eval(bgCoord))) : float4(0);
     float4 dst = o.a < 1 ? clamp(o + (1 - o.a) * bg, 0, 1) : o;
     if (kt > 0) {
       float4 vt = vibrantColor(dst, kt, tintM, tintBias, tintAlphaRow, tintAlphaBias, tintClampRgb);
@@ -799,6 +820,92 @@ half4 main(float2 p) {
 }
 )";
 
+// flat interior of a large rounded or four-corner glass card, deep enough
+// inside that coverage is 1 and refraction, bleed, ring, shadow and edge
+// highlights are all zero. skips continuousShapeSdf, toHalf, backdrop read
+// and all rim branches while keeping exact box distance for blurAt(d).
+constexpr const char* kFlatInteriorUniforms = R"(
+uniform float2 center;
+uniform float2 halfSize;
+uniform float4 blurAlpha;
+uniform float4 blurDist;
+uniform float blurRadius;
+uniform float4 fill;
+uniform float fillOn;
+uniform float4 fillR0;
+uniform float4 fillR1;
+uniform float4 fillParams;
+uniform float3x3 faceM;
+uniform float3 faceB;
+uniform float faceOpacity;
+uniform float maxLumaC;
+uniform float tintOn;
+uniform float3x3 tintM;
+uniform float3 tintBias;
+uniform float4 tintAlphaRow;
+uniform float tintAlphaBias;
+uniform float tintClampRgb;
+uniform float4 scrim;
+)";
+
+constexpr const char* kFlatInteriorBody = R"(
+float3 straight(float4 c) { return c.rgb / max(c.a, 1e-6); }
+float blurAt(float dd) {
+  float acc = 0;
+  for (int i = 0; i < 3; i++) {
+    float den = blurDist[i + 1] - blurDist[i];
+    float w = den != 0 ? clamp((dd - blurDist[i]) / den, 0, 1) : 0;
+    acc += blurAlpha[i + 1] * w;
+  }
+  return (blurAlpha[0] - acc) * blurRadius;
+}
+float4 fillRectSample(float4 r, float isZero, float2 uv) {
+  if (isZero > 0.5) return applyScrim(float4(level0.eval(uv * r.zw)));
+  float2 c = uv * r.zw;
+  return applyScrim(float4(atlas.eval(clamp(c, float2(0.5), r.zw - float2(0.5)) + r.xy)));
+}
+float4 fillMip(float2 uv) {
+  float4 a = fillRectSample(fillR0, fillParams.x, uv);
+  if (fillParams.y <= 0) return a;
+  return mix(a, fillRectSample(fillR1, 0, uv), fillParams.y);
+}
+float3 faceMatrix(float3 c) {
+  if (maxLumaC > 0) {
+    float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+    float q = clamp(1 - l * maxLumaC, 0, 1);
+    c = q * l + (q * c - q * l) * (1 + 0.3 * (1 - q));
+  }
+  return faceM * c + faceB;
+}
+float4 vibrantColor(float4 dd, float3x3 m, float3 bias, float4 alphaRow, float alphaBias, float clampRgb) {
+  float3 u = dd.rgb;
+  float3 v = m * u + bias;
+  v = mix(v, clamp(v, 0, 1), clampRgb);
+  float va = clamp(dot(alphaRow, float4(u, 1)) + alphaBias, 0, 1);
+  return float4(v * va, va);
+}
+half4 main(float2 p) {
+  float2 ap = abs(p - center);
+  float d = max(ap.x - halfSize.x, ap.y - halfSize.y);
+  float2 uv = uvA * p + uvB;
+  float3 face = straight(mip(uv, lodOf(blurAt(d))));
+  if (fillOn > 0) {
+    float2 offs = fillParams.zw;
+    float3 bf = straight(0.5 * (fillMip(uv + offs) + fillMip(uv - offs)));
+    float3 mixd = fill.y * max(face, bf) + fill.z * min(face, bf) + (1 - fill.y - fill.z) * face;
+    face = mixd + (bf - mixd) * fill.w;
+  }
+  if (faceOpacity > 0) face = face + (faceMatrix(face) - face) * faceOpacity;
+  float4 o = float4(face, 1);
+  if (tintOn > 0.5) {
+    o = floor(clamp(o, 0, 1) * 255 + 0.5) / 255;
+    float4 vt = vibrantColor(o, tintM, tintBias, tintAlphaRow, tintAlphaBias, tintClampRgb);
+    o = clamp(vt + (1 - vt.a) * o, 0, 1);
+  }
+  return half4(o);
+}
+)";
+
 // the flex interaction's big glow composites over the whole platter.
 constexpr const char* kInteractionGlow = R"(
 uniform float opacity;
@@ -811,10 +918,12 @@ half4 main(float2 p) {
 )";
 
 struct MaterialOffsets {
-    int uvA = -1, uvB = -1, center = -1, halfSize = -1;
+    int uvA = -1, uvB = -1, center = -1, halfSize = -1, radius = -1, px = -1, cornerRadii = -1;
     int blurAlpha = -1, blurDist = -1, blurRadius = -1;
-    int refr = -1, fillOn = -1, fill = -1, bleed = -1, bleedMix = -1;
-    int shadow = -1, ring = -1;
+    int refr = -1, refrT = -1, refrOpacity = -1;
+    int fillOn = -1, fill = -1, bleed = -1, bleedMix = -1;
+    int faceM = -1, faceB = -1, faceOpacity = -1, maxLumaC = -1;
+    int shadow = -1, ring = -1, kfh = -1, kfh2 = -1, kfhFlags = -1;
     int groupCount = -1, groupSpacing = -1, groupRect = -1, groupInfo = -1;
 #if PEACH_CPU_GLASS_RASTER
     raster_eval::MaterialLayout raster;
@@ -846,16 +955,28 @@ inline MaterialOffsets buildMaterialOffsets(const SkRuntimeEffect* material) {
     o.uvB = off("uvB");
     o.center = off("center");
     o.halfSize = off("halfSize");
+    o.radius = off("radius");
+    o.px = off("px");
+    o.cornerRadii = off("cornerRadii");
     o.blurAlpha = off("blurAlpha");
     o.blurDist = off("blurDist");
     o.blurRadius = off("blurRadius");
     o.refr = off("refr");
+    o.refrT = off("refrT");
+    o.refrOpacity = off("refrOpacity");
     o.fillOn = off("fillOn");
     o.fill = off("fill");
     o.bleed = off("bleed");
     o.bleedMix = off("bleedMix");
+    o.faceM = off("faceM");
+    o.faceB = off("faceB");
+    o.faceOpacity = off("faceOpacity");
+    o.maxLumaC = off("maxLumaC");
     o.shadow = off("shadow");
     o.ring = off("ring");
+    o.kfh = off("kfh");
+    o.kfh2 = off("kfh2");
+    o.kfhFlags = off("kfhFlags");
     o.groupCount = off("groupCount");
     o.groupSpacing = off("groupSpacing");
     o.groupRect = off("groupRect");
@@ -865,19 +986,19 @@ inline MaterialOffsets buildMaterialOffsets(const SkRuntimeEffect* material) {
     o.raster.uvB = o.uvB;
     o.raster.center = o.center;
     o.raster.halfSize = o.halfSize;
-    o.raster.radius = off("radius");
-    o.raster.px = off("px");
+    o.raster.radius = o.radius;
+    o.raster.px = o.px;
     o.raster.arrowBase = off("arrowBase");
     o.raster.arrowProfile = off("arrowProfile");
-    o.raster.cornerRadii = off("cornerRadii");
+    o.raster.cornerRadii = o.cornerRadii;
     o.raster.groupCount = o.groupCount;
     o.raster.groupSpacing = o.groupSpacing;
     o.raster.groupOwner = off("groupOwner");
     o.raster.groupRect = o.groupRect;
     o.raster.groupInfo = o.groupInfo;
-    o.raster.refr = off("refr");
-    o.raster.refrT = off("refrT");
-    o.raster.refrOpacity = off("refrOpacity");
+    o.raster.refr = o.refr;
+    o.raster.refrT = o.refrT;
+    o.raster.refrOpacity = o.refrOpacity;
     o.raster.blurAlpha = o.blurAlpha;
     o.raster.blurDist = o.blurDist;
     o.raster.blurRadius = o.blurRadius;
@@ -886,19 +1007,19 @@ inline MaterialOffsets buildMaterialOffsets(const SkRuntimeEffect* material) {
     o.raster.bleed = o.bleed;
     o.raster.bleedMix = o.bleedMix;
     o.raster.bleedDark = off("bleedDark");
-    o.raster.faceM = off("faceM");
-    o.raster.faceB = off("faceB");
-    o.raster.faceOpacity = off("faceOpacity");
-    o.raster.maxLumaC = off("maxLumaC");
+    o.raster.faceM = o.faceM;
+    o.raster.faceB = o.faceB;
+    o.raster.faceOpacity = o.faceOpacity;
+    o.raster.maxLumaC = o.maxLumaC;
     o.raster.bleedM = off("bleedM");
     o.raster.bleedB = off("bleedB");
     o.raster.shadow = o.shadow;
     o.raster.shadowCol = off("shadowCol");
     o.raster.ring = o.ring;
     o.raster.ringMask = off("ringMask");
-    o.raster.kfh = off("kfh");
-    o.raster.kfh2 = off("kfh2");
-    o.raster.kfhFlags = off("kfhFlags");
+    o.raster.kfh = o.kfh;
+    o.raster.kfh2 = o.kfh2;
+    o.raster.kfhFlags = o.kfhFlags;
 #endif
     return o;
 }
@@ -910,24 +1031,39 @@ inline sk_sp<SkRuntimeEffect> compile(const std::string& sksl, bool blender) {
     return made;
 }
 
+inline sk_sp<SkRuntimeEffect> flatInteriorEffect() {
+    static const sk_sp<SkRuntimeEffect> compiled = compile(
+            std::string(kMaterialHead) + kFlatInteriorUniforms +
+                    "const bool normalizeEdges = false;\n" + kApplyScrim + kPyramidSampling +
+                    kFlatInteriorBody,
+            false);
+    return compiled;
+}
+
 inline const Effects& effects() {
     static const Effects compiled = [] {
-        const std::string shape = std::string(kShapeUniforms) + kContinuousSdf + kShapeSdf;
+        const std::string shape =
+                std::string(kShapeUniforms) + kCornerUniforms + kContinuousSdf + kCornerSdf;
         Effects fx{
                 compile(kCapture, false),
                 compile(shape + kOuterWarp, false),
                 compile(kDownsample, false),
-                compile(std::string(kMaterialHead) + kShapeUniforms + kMaterialUniforms + kContinuousSdf + kShapeSdf + "const bool normalizeEdges = false;\n" + kPyramidSampling +
-                                kMaterialBody,
+                compile(std::string(kMaterialHead) + kShapeUniforms + kCornerUniforms +
+                                kMaterialUniforms + kScrimUniform + kContinuousSdf + kCornerSdf +
+                                "const bool normalizeEdges = false;\n" + kApplyScrim +
+                                kPyramidSampling + kMaterialBody,
                         false),
                 compile(shape + kTint, false),
                 compile(shape + kHighlight, false),
                 compile(kVibrant, true),
-                compile(std::string(kMaterialHead) + kVariableBlurUniforms + "const bool normalizeEdges = true;\n" + kPyramidSampling +
-                                kVariableBlurBody, false),
+                compile(std::string(kMaterialHead) + kVariableBlurUniforms +
+                                "const bool normalizeEdges = true;\n" + kNoScrim +
+                                kPyramidSampling + kVariableBlurBody,
+                        false),
                 compile(shape + kInteractionGlow, false),
-                compile(std::string(kMaterialHead) + kShapeUniforms + kMaterialUniforms + kFusedUniforms +
-                                kContinuousSdf + kShapeSdf + "const bool normalizeEdges = false;\n" +
+                compile(std::string(kMaterialHead) + kShapeUniforms + kCornerUniforms +
+                                kMaterialUniforms + kFusedUniforms + kContinuousSdf + kCornerSdf +
+                                "const bool normalizeEdges = false;\n" + kApplyScrim +
                                 kPyramidSampling + kFusedMaterialBody,
                         false),
                 {},
@@ -948,7 +1084,8 @@ inline const Effects& popoverEffects() {
                 compile(shape + kOuterWarp, false),
                 base.downsample,
                 compile(std::string(kMaterialHead) + kShapeUniforms + kPopoverUniforms + kMaterialUniforms +
-                                kContinuousSdf + kPopoverShapeSdf + kPopoverSdf + "const bool normalizeEdges = false;\n" +
+                                kScrimUniform + kContinuousSdf + kPopoverShapeSdf + kPopoverSdf +
+                                "const bool normalizeEdges = false;\n" + kApplyScrim +
                                 kPyramidSampling + kMaterialBody, false),
                 compile(shape + kTint, false),
                 compile(shape + kHighlight, false),
@@ -957,8 +1094,8 @@ inline const Effects& popoverEffects() {
                 compile(shape + kInteractionGlow, false),
                 compile(std::string(kMaterialHead) + kShapeUniforms + kPopoverUniforms + kMaterialUniforms +
                                 kFusedUniforms + kContinuousSdf + kPopoverShapeSdf + kPopoverSdf +
-                                "const bool normalizeEdges = false;\n" + kPyramidSampling +
-                                kFusedMaterialBody, false),
+                                "const bool normalizeEdges = false;\n" + kApplyScrim +
+                                kPyramidSampling + kFusedMaterialBody, false),
                 {},
         };
         fx.offsets = buildMaterialOffsets(fx.material.get());
@@ -968,26 +1105,29 @@ inline const Effects& popoverEffects() {
 }
 
 
+// retired duplicate single-shape slot family; kept distinct in uniformSize so
+// ShaderCodeDictionary preserves every subsequent known-effect slot index.
 inline const Effects& cornerEffects() {
     static const Effects compiled = [] {
         const Effects& base = effects();
-        const std::string shape = std::string(kShapeUniforms) + kCornerUniforms + kContinuousSdf + kCornerSdf;
+        const std::string shape = std::string(kShapeUniforms) + kContinuousSdf + kShapeSdf;
         Effects fx{
                 base.capture,
                 compile(shape + kOuterWarp, false),
                 base.downsample,
-                compile(std::string(kMaterialHead) + kShapeUniforms + kCornerUniforms + kMaterialUniforms +
-                                kContinuousSdf + kCornerSdf + "const bool normalizeEdges = false;\n" +
+                compile(std::string(kMaterialHead) + kShapeUniforms + kMaterialUniforms +
+                                kScrimUniform + kContinuousSdf + kShapeSdf +
+                                "const bool normalizeEdges = false;\n" + kApplyScrim +
                                 kPyramidSampling + kMaterialBody, false),
                 compile(shape + kTint, false),
                 compile(shape + kHighlight, false),
                 base.vibrant,
                 base.variableBlur,
                 compile(shape + kInteractionGlow, false),
-                compile(std::string(kMaterialHead) + kShapeUniforms + kCornerUniforms + kMaterialUniforms +
-                                kFusedUniforms + kContinuousSdf + kCornerSdf +
-                                "const bool normalizeEdges = false;\n" + kPyramidSampling +
-                                kFusedMaterialBody, false),
+                compile(std::string(kMaterialHead) + kShapeUniforms + kMaterialUniforms +
+                                kFusedUniforms + kContinuousSdf + kShapeSdf +
+                                "const bool normalizeEdges = false;\n" + kApplyScrim +
+                                kPyramidSampling + kFusedMaterialBody, false),
                 {},
         };
         fx.offsets = buildMaterialOffsets(fx.material.get());
@@ -1029,8 +1169,8 @@ inline Effects makeGroupEffects(bool sampledField) {
             sampledField ? nullptr : compile(shape + kOuterWarp, false),
             base.downsample,
             compile(std::string(kMaterialHead) + kShapeUniforms + kGroupUniforms +
-                            kMaterialUniforms + kContinuousSdf + (sampledField ? "uniform shader bodyField;\n" : "") + sampled +
-                            "const bool normalizeEdges = false;\n" + kPyramidSampling +
+                            kMaterialUniforms + kScrimUniform + kContinuousSdf + (sampledField ? "uniform shader bodyField;\n" : "") + sampled +
+                            "const bool normalizeEdges = false;\n" + kApplyScrim + kPyramidSampling +
                             owned(kMaterialBody), false),
             compile(shape + owned(kTint), false),
             compile(shape + owned(kHighlight), false),
@@ -1040,7 +1180,7 @@ inline Effects makeGroupEffects(bool sampledField) {
             compile(std::string(kMaterialHead) + kShapeUniforms + kGroupUniforms +
                             kMaterialUniforms + kFusedUniforms + kContinuousSdf +
                             (sampledField ? "uniform shader bodyField;\n" : "") + sampled +
-                            "const bool normalizeEdges = false;\n" + kPyramidSampling +
+                            "const bool normalizeEdges = false;\n" + kApplyScrim + kPyramidSampling +
                             owned(kFusedMaterialBody), false),
             {},
     };
@@ -1070,10 +1210,22 @@ inline sk_sp<SkData> floats(const double* values, int count) {
     return data;
 }
 
+inline SkColorType glassTargetColorType(SkSurface* parent) {
+#ifdef SK_GRAPHITE
+    if (parent && parent->recorder()) {
+        const SkColorType ct = parent->imageInfo().colorType();
+        if (ct == kBGRA_8888_SkColorType || ct == kRGBA_8888_SkColorType) return ct;
+    }
+#else
+    (void)parent;
+#endif
+    return kRGBA_8888_SkColorType;
+}
+
 // a sibling of the frame's surface holding `shader` across width x height
 inline sk_sp<SkImage> drawInto(SkSurface* parent, int width, int height, sk_sp<SkShader> shader) {
     if (!shader) return nullptr;
-    const SkImageInfo info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
+    const SkImageInfo info = SkImageInfo::Make(width, height, glassTargetColorType(parent),
                                                kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
     sk_sp<SkSurface> surface = parent->makeSurface(info);
     if (!surface) return nullptr;
@@ -1159,7 +1311,7 @@ inline Pyramid capturePyramid(SkSurface* parent, sk_sp<SkShader> source, const d
     int generatedAtlasW = 0;
     for (int i = 1; i < generatedDepth; i++) generatedAtlasW += static_cast<int>(rects[i * 4 + 2]);
     const SkImageInfo atlasInfo =
-            SkImageInfo::Make(std::max(1, generatedAtlasW), atlasH, kRGBA_8888_SkColorType,
+            SkImageInfo::Make(std::max(1, generatedAtlasW), atlasH, glassTargetColorType(parent),
                               kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
     sk_sp<SkSurface> atlasSurface = parent->makeSurface(atlasInfo);
     if (!atlasSurface) return {};
@@ -1229,8 +1381,8 @@ public:
         uint32_t generation = 0;
         SkColor4f scrim = {0, 0, 0, 0};
         std::vector<Shared> pyramids;
-        // refraction blurs of the whole base, by sigma and scale
-        std::vector<std::pair<std::array<double, 2>, sk_sp<SkImage>>> blurs;
+        // refraction blurs of the whole base, by sigma, wide sigma and scale
+        std::vector<std::pair<std::array<double, 3>, sk_sp<SkImage>>> blurs;
     };
 
     void frame() { active_ = -1; }
@@ -1324,35 +1476,60 @@ public:
     }
 
     // `level`'s pyramid at `factor` device pixels per texel and capture tap
-    // `tap`, current with its base through `depth` levels
+    // `tap`, current with its base through `depth` levels. when `allowFiner` is
+    // set (a morphing material transition whose capture factor changes every
+    // frame), reuse an existing finer pyramid on this level instead of evicting
+    // and rebuilding a full-surface pyramid on every frame.
     static const Shared* pyramid(Level& level, SkSurface* parent, double factor, double tap,
-                                 int depth) {
+                                 int depth, bool allowFiner = false, double radiusBound = 0) {
         const Effects& fx = effects();
         auto found = std::find_if(level.pyramids.begin(), level.pyramids.end(),
                                   [&](const Shared& entry) {
                                       return entry.factor == factor && entry.tap == tap;
                                   });
+        if (found == level.pyramids.end() && allowFiner) {
+            for (auto it = level.pyramids.begin(); it != level.pyramids.end(); ++it) {
+                if (it->factor <= factor && factor <= it->factor * 2.5 &&
+                    (found == level.pyramids.end() || it->factor > found->factor)) {
+                    found = it;
+                }
+            }
+            if (found != level.pyramids.end()) {
+                depth = std::max(depth, sampledDepthFor(radiusBound * (factor / found->factor)));
+            }
+        }
         if (found != level.pyramids.end() && found->depth < depth) {
-            level.pyramids.erase(found);
-            found = level.pyramids.end();
+            const int needUnit = 1 << (depth - 1);
+            if (depth <= kMaxLevels && (found->width & (needUnit - 1)) == 0 &&
+                (found->height & (needUnit - 1)) == 0) {
+                found->depth = depth;
+                found->dirty = SkIRect::MakeWH(level.base->width(), level.base->height());
+            } else {
+                level.pyramids.erase(found);
+                found = level.pyramids.end();
+            }
         }
         if (found == level.pyramids.end()) {
             // sizes halve exactly through six reductions, so a deeper lookup
             // later rarely rebuilds
-            const int unit = 1 << (std::max(depth, 7) - 1);
+            const int targetDepth = allowFiner ? std::max(depth, 7) : depth;
+            const int unit = 1 << (std::max(targetDepth, 7) - 1);
             Shared made;
             made.factor = factor;
             made.tap = tap;
-            made.depth = depth;
+            made.depth = targetDepth;
             made.width = (static_cast<int>(std::ceil(level.base->width() / factor)) + unit - 1) & ~(unit - 1);
             made.height = (static_cast<int>(std::ceil(level.base->height() / factor)) + unit - 1) & ~(unit - 1);
             made.dirty = SkIRect::MakeWH(level.base->width(), level.base->height());
-            if (level.pyramids.size() >= 2) level.pyramids.erase(level.pyramids.begin());
+            if (level.pyramids.size() >= 4) level.pyramids.erase(level.pyramids.begin());
             level.pyramids.push_back(std::move(made));
             found = std::prev(level.pyramids.end());
         }
         Shared& shared = *found;
         if (shared.dirty.isEmpty()) return &shared;
+        // refresh a reused finer pyramid at its own scale and tap, not the caller's.
+        factor = shared.factor;
+        tap = shared.tap;
 #if PEACH_CPU_GLASS_RASTER
         {
             Pyramid builtPyr;
@@ -1384,7 +1561,7 @@ public:
 #endif
                               ) -> sk_sp<SkImage> {
             if (!shader) return nullptr;
-            const SkImageInfo info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
+            const SkImageInfo info = SkImageInfo::Make(width, height, glassTargetColorType(parent),
                                                        kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
 #ifdef SK_GRAPHITE
             if (persistent && parent->recorder()) {
@@ -1445,7 +1622,7 @@ public:
         );
         if (!level0) return nullptr;
 
-        const SkImageInfo atlasInfo = SkImageInfo::Make(atlasW, atlasH, kRGBA_8888_SkColorType,
+        const SkImageInfo atlasInfo = SkImageInfo::Make(atlasW, atlasH, glassTargetColorType(parent),
                                                         kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
         SkSurface* atlasRaw = nullptr;
         sk_sp<SkSurface> atlasOwned;
@@ -1700,9 +1877,7 @@ public:
         std::erase_if(pyramids_, [parent](const FramePyramid& entry) {
             return reinterpret_cast<uintptr_t>(entry.parent) == parent;
         });
-        std::erase_if(fields_, [parent](const FrameField& entry) {
-            return reinterpret_cast<uintptr_t>(entry.parent) == parent;
-        });
+        fields_.dispose(parent);
         levels_.dispose(parent);
         motion_.dispose(parent);
     }
@@ -1719,8 +1894,7 @@ public:
         lastLocalReachPt_ = INFINITY;
         const bool sampledField = in_[kInGrouped] == 2;
         const Effects& fx = sampledField ? fieldEffects() : in_[kInGrouped] != 0 ? groupEffects()
-                            : in_[kInShapeArrow] != 0 ? popoverEffects()
-                            : in_[kInShapeCorners] != 0 ? cornerEffects() : effects();
+                            : in_[kInShapeArrow] != 0 ? popoverEffects() : effects();
         if (!fx.capture || !fx.downsample || !fx.material || !fx.tint || !fx.highlight ||
             !fx.vibrant || !parent) {
             return false;
@@ -1747,6 +1921,7 @@ public:
         const auto paramAt = [&](int offset, int component = 0) {
             return static_cast<double>(static_cast<float>(values[offset - kHead + component]));
         };
+        const int slot = static_cast<int>(in[kInMotionSlot]);
         sk_sp<SkShader> bodyField;
         if (sampledField) {
             if (paramAt(off.groupCount) != 2 || paramAt(off.groupSpacing) != 0)
@@ -1779,27 +1954,22 @@ public:
             generated[16] = dpr;
             generated[17] = -1;
             const float sigma = static_cast<float>(radius * dpr);
-            const FrameField::Key fieldKey = {static_cast<float>(left), static_cast<float>(top),
-                                              fieldW, fieldH, sigma, generated};
-            auto foundField = std::find_if(fields_.begin(), fields_.end(),
-                                           [&](const FrameField& entry) {
-                                               return entry.parent == parent && entry.key == fieldKey;
-                                           });
-            if (foundField != fields_.end()) {
-                bodyField = foundField->shader;
-            } else {
-                bodyField = SdfField::shader(parent, fieldW, fieldH, generated.data(), left, top,
-                                             sigma, dpr, SkTileMode::kDecal);
-                if (!bodyField) return false;
-                if (fields_.size() >= 8) fields_.erase(fields_.begin());
-                fields_.push_back({parent, fieldKey, bodyField});
-            }
+            bodyField = fields_.get(parent, slot,
+                    {static_cast<float>(left), static_cast<float>(top), fieldW, fieldH,
+                     sigma, generated, dpr, SkTileMode::kDecal});
+            if (!bodyField) return false;
         }
-        const int slot = static_cast<int>(in[kInMotionSlot]);
         double divisor = 1;
+        const bool hasFullResRetained = backdrop && retained && *retained &&
+                (*retained)->key.image == backdrop->uniqueID() &&
+                (*retained)->key.width == w0 && (*retained)->key.height == h0 &&
+                (*retained)->key.capture[0] == in[kInCapture] &&
+                (*retained)->key.capture[1] == in[kInCapture + 1] &&
+                (*retained)->key.capture[2] == in[kInCapture + 2] &&
+                (*retained)->key.capture[3] == in[kInCapture + 3];
         // a changing union needs the native capture density: reducing each
         // member independently gives the shared field different blur samples.
-        if (slot >= 0 && in[kInGrouped] == 0) {
+        if (slot >= 0 && in[kInGrouped] == 0 && !hasFullResRetained) {
             const double* lanes = peach_scene::scene_doubles + slot * peach_scene::kF64Stride;
             const double cx = paramAt(off.center, 0), cy = paramAt(off.center, 1);
             const double hx = paramAt(off.halfSize, 0), hy = paramAt(off.halfSize, 1);
@@ -1908,7 +2078,8 @@ public:
                 lastLocalReachPt_ = blurReach + dispReach + 2.0;
             }
             const LevelBackdrops::Shared* shared =
-                    level ? LevelBackdrops::pyramid(*level, parent, capture[2], capture[3], sampledDepth)
+                    level ? LevelBackdrops::pyramid(*level, parent, capture[2], capture[3],
+                                                    sampledDepth, sampledField, radiusBound)
                           : nullptr;
             if (level && !shared) return false;
             // joined members already share their sharp capture. keep its
@@ -1970,16 +2141,25 @@ public:
             const bool hasTint = in[kInTint] != 0 && counts[1] >= 1 && counts[2] == 18;
             const bool hasHl = counts[3] >= 15 && counts[4] == 18;
             const bool fuse = backdropIsDst && (hasTint || hasHl) && fx.fusedMaterial;
+            const SkPMColor4f scrim = level ? level->scrim.premul() : SkPMColor4f{0, 0, 0, 0};
             const size_t baseSize = static_cast<size_t>(kMaxLevels * 4 + 1 + counts[0]);
-            materialBuf_.resize(fuse ? baseSize + 65 : baseSize);
+            materialBuf_.resize(fuse ? baseSize + 71 : baseSize + 4);
             std::copy(rects.begin(), rects.end(), materialBuf_.begin());
             materialBuf_[kMaxLevels * 4] = static_cast<double>(pyramid->depth);
             std::copy(values, values + counts[0], materialBuf_.begin() + kMaxLevels * 4 + 1);
             if (shared) {
+                const double ratio = capture[2] / shared->factor;
+                if (ratio != 1.0) {
+                    materialBuf_[off.blurRadius] *= ratio;
+                    materialBuf_[off.fill] *= ratio;
+                    materialBuf_[off.bleed + 2] *= ratio;
+                }
                 // the lod clamp of the glass's own capture, whose chain halves
                 // to a texel
                 int chain = 1;
-                for (int w = w0, h = h0; chain < kMaxLevels && (w > 1 || h > 1); chain++) {
+                for (int w = static_cast<int>(std::ceil(w0 * ratio)),
+                         h = static_cast<int>(std::ceil(h0 * ratio));
+                     chain < kMaxLevels && (w > 1 || h > 1); chain++) {
                     w = std::max(1, w / 2);
                     h = std::max(1, h / 2);
                 }
@@ -1988,23 +2168,23 @@ public:
                 // shared level0 spans the padded surface from zero
                 double* uvA = materialBuf_.data() + off.uvA;
                 double* uvB = materialBuf_.data() + off.uvB;
-                const double sx = static_cast<double>(w0) / shared->width;
-                const double sy = static_cast<double>(h0) / shared->height;
+                const double sx = static_cast<double>(w0) * ratio / shared->width;
+                const double sy = static_cast<double>(h0) * ratio / shared->height;
                 uvA[0] *= sx;
                 uvA[1] *= sy;
                 uvA[2] *= sx;
                 uvA[3] *= sy;
-                uvB[0] = uvB[0] * sx + capture[0] / (shared->width * capture[2]);
-                uvB[1] = uvB[1] * sy + capture[1] / (shared->height * capture[2]);
+                uvB[0] = uvB[0] * sx + capture[0] / (shared->width * shared->factor);
+                uvB[1] = uvB[1] * sy + capture[1] / (shared->height * shared->factor);
             }
             const SkRect materialRect = rectAt(in + kInMaterialRect);
             const SkRect layers = rectAt(in + kInLayerRect);
             if (fuse) {
                 double* extra = materialBuf_.data() + baseSize;
-                std::fill_n(extra, 65, 0.0);
+                std::fill_n(extra, 71, 0.0);
                 extra[0] = shared ? 0.0 : capture[0];
                 extra[1] = shared ? 0.0 : capture[1];
-                extra[2] = capture[2];
+                extra[2] = shared ? shared->factor : capture[2];
                 extra[3] = materialRect.left();
                 extra[4] = materialRect.top();
                 extra[5] = materialRect.right();
@@ -2023,6 +2203,17 @@ public:
                     std::copy(hlVals + counts[3] - 15, hlVals + counts[3], extra + 32);
                     std::copy(hlVals + counts[3], hlVals + counts[3] + 18, extra + 47);
                 }
+                extra[65] = scrim.fR;
+                extra[66] = scrim.fG;
+                extra[67] = scrim.fB;
+                extra[68] = scrim.fA;
+                extra[69] = static_cast<double>(level ? backdrop->width() : crop.width()) - 0.5;
+                extra[70] = static_cast<double>(level ? backdrop->height() : crop.height()) - 0.5;
+            } else {
+                materialBuf_[baseSize + 0] = scrim.fR;
+                materialBuf_[baseSize + 1] = scrim.fG;
+                materialBuf_[baseSize + 2] = scrim.fB;
+                materialBuf_[baseSize + 3] = scrim.fA;
             }
 #if PEACH_CPU_GLASS_RASTER
             {
@@ -2056,24 +2247,21 @@ public:
                 if (raster_eval::drawGlassMaterialRaster(canvas, parent, drawArgs)) return true;
             }
 #endif
-            sk_sp<SkColorFilter> scrimFilter;
-            if (level && level->scrim.fA > 0.0f) {
-                scrimFilter = SkColorFilters::Blend(level->scrim, nullptr, SkBlendMode::kSrcOver);
-            }
-            const auto withScrim = [&](sk_sp<SkShader> s) {
-                return scrimFilter && s ? s->makeWithColorFilter(scrimFilter) : std::move(s);
-            };
             SkRuntimeEffect::ChildPtr materialChildren[4];
             size_t materialChildCount = 0;
-            materialChildren[materialChildCount++] = withScrim(clampLinear(level0));
-            materialChildren[materialChildCount++] = withScrim(clampLinear(atlas));
+            materialChildren[materialChildCount++] = clampLinear(level0);
+            materialChildren[materialChildCount++] = clampLinear(atlas);
             if (sampledField) materialChildren[materialChildCount++] = bodyField;
             SkRuntimeEffect::ChildPtr shapeChildren[1];
             const size_t shapeChildCount = sampledField ? 1 : 0;
             if (sampledField) shapeChildren[0] = bodyField;
             const SkSpan<SkRuntimeEffect::ChildPtr> shapeSpan(shapeChildren, shapeChildCount);
             if (fuse) {
-                materialChildren[materialChildCount++] = withScrim(sample(SkFilterMode::kNearest));
+                // clamp to crop in sksl (bgMax) so bucketed backdrop snapshots always hit
+                // kHWImageShader instead of splitting pipelines with kImageShaderClamp.
+                materialChildren[materialChildCount++] = backdrop->makeShader(
+                        SkTileMode::kClamp, SkTileMode::kClamp,
+                        SkSamplingOptions(SkFilterMode::kNearest));
                 sk_sp<SkShader> shader = fx.fusedMaterial->makeShader(
                         floats(materialBuf_.data(), static_cast<int>(materialBuf_.size())),
                         SkSpan<SkRuntimeEffect::ChildPtr>(materialChildren, materialChildCount));
@@ -2082,7 +2270,171 @@ public:
                 paint.setShader(std::move(shader));
                 SkRect drawBounds = materialRect;
                 drawBounds.join(layers);
-                canvas->drawRect(drawBounds, paint);
+                bool drewSplit = false;
+                const sk_sp<SkRuntimeEffect> flatFx = flatInteriorEffect();
+                const SkMatrix& ctm = canvas->getTotalMatrix();
+                if (flatFx && !sampledField && in[kInGrouped] == 0 && in[kInShapeArrow] == 0 &&
+                    ctm.isScaleTranslate() && ctm.getScaleX() > 0 && ctm.getScaleY() > 0) {
+                    const auto matVal = [&](int o, int c = 0) {
+                        return o >= 0 ? materialBuf_[static_cast<size_t>(o + c)] : 0.0;
+                    };
+                    const double cx = matVal(off.center, 0), cy = matVal(off.center, 1);
+                    const double hx = matVal(off.halfSize, 0), hy = matVal(off.halfSize, 1);
+                    const double px = matVal(off.px);
+                    double cr[4] = {};
+                    if (in[kInShapeCorners] != 0 && off.cornerRadii >= 0) {
+                        for (int i = 0; i < 4; i++) cr[i] = std::max(0.0, matVal(off.cornerRadii, i));
+                    } else {
+                        const double r = std::max(0.0, matVal(off.radius));
+                        cr[0] = cr[1] = cr[2] = cr[3] = r;
+                    }
+                    const double maxR = std::max({cr[0], cr[1], cr[2], cr[3]});
+                    bool canSplit = maxR <= 0.0 || (hx >= 1.528665 * maxR && hy >= 1.528665 * maxR);
+                    double mEdge = 2.0 * px + 1.0;
+                    if (canSplit && matVal(off.refr, 0) != 0.0) {
+                        const double invH = matVal(off.refr, 1);
+                        if (invH <= 0.0) canSplit = false;
+                        else mEdge = std::max(mEdge, 1.0 / invH + 0.5);
+                    }
+                    if (canSplit && matVal(off.refrOpacity) > 0.0) {
+                        const double rt0 = matVal(off.refrT, 0), rt1 = matVal(off.refrT, 1);
+                        if (rt1 <= rt0) canSplit = false;
+                        else mEdge = std::max(mEdge, -rt0 + 0.5);
+                    }
+                    if (canSplit && matVal(off.bleedMix, 2) != 0.0) {
+                        const double bm0 = matVal(off.bleedMix, 0), bm1 = matVal(off.bleedMix, 1);
+                        if (bm1 <= bm0) canSplit = false;
+                        else mEdge = std::max(mEdge, -bm0 + 0.5);
+                    }
+                    double mRingX = 0.0, mRingY = 0.0;
+                    if (canSplit && matVal(off.ring, 3) > 0.0) {
+                        const double rBase = std::max(matVal(off.ring, 1), 0.0) +
+                                             2.84 * std::max(matVal(off.ring, 2), 1e-6) + 0.5;
+                        mRingX = rBase;
+                        mRingY = std::fabs(matVal(off.ring, 0)) + rBase;
+                    }
+                    if (canSplit && matVal(off.kfh, 2) > 0.0 && matVal(off.kfhFlags, 0) <= 0.5) {
+                        mEdge = std::max(mEdge, matVal(off.kfh, 2) + matVal(off.kfh2, 1) + 2.0 * px + 0.5);
+                    }
+                    if (canSplit && hasHl) {
+                        const double* hl = hlVals + counts[3] - 15;
+                        const double maxHl = std::max({hl[2], hl[3], hl[4], hl[5]});
+                        mEdge = std::max(mEdge, maxHl + 2.0 * px + 0.5);
+                    }
+                    if (canSplit && hasTint) {
+                        const double fillOff = tintVals[counts[1] - 1];
+                        mEdge = std::max(mEdge, std::max(0.0, fillOff) + 2.0 * px + 0.5);
+                    }
+                    if (canSplit) {
+                        const double rsTop = 1.528665 * std::max(cr[0], cr[1]);
+                        const double rsBot = 1.528665 * std::max(cr[2], cr[3]);
+                        const double rsLeft = 1.528665 * std::max(cr[0], cr[3]);
+                        const double rsRight = 1.528665 * std::max(cr[1], cr[2]);
+                        // inside |y| <= hy - rs, continuousShapeSdf differs from box distance only
+                        // by rs * half-precision rounding on |x| > hx - rs; enforce side rs inset
+                        // only when a steep blur gradient could amplify that into a visible step.
+                        const double blurSpan = std::fabs(matVal(off.blurDist, 1) - matVal(off.blurDist, 0));
+                        const double blurSlope = blurSpan > 1e-4
+                                ? std::fabs(matVal(off.blurAlpha, 1) * matVal(off.blurRadius)) / blurSpan
+                                : 0.0;
+                        const bool needSideRs = std::max(rsLeft, rsRight) * 0.0005 * blurSlope >= 0.01;
+                        const double insetL = std::max({mEdge, mRingX, needSideRs ? rsLeft : 0.0});
+                        const double insetR = std::max({mEdge, mRingX, needSideRs ? rsRight : 0.0});
+                        const double insetT = std::max({mEdge, mRingY, rsTop});
+                        const double insetB = std::max({mEdge, mRingY, rsBot});
+                        double x0 = std::max(cx - hx + insetL, static_cast<double>(materialRect.fLeft));
+                        double y0 = std::max(cy - hy + insetT, static_cast<double>(materialRect.fTop));
+                        double x1 = std::min(cx + hx - insetR, static_cast<double>(materialRect.fRight));
+                        double y1 = std::min(cy + hy - insetB, static_cast<double>(materialRect.fBottom));
+                        if (hasTint) {
+                            x0 = std::max(x0, static_cast<double>(layers.fLeft));
+                            y0 = std::max(y0, static_cast<double>(layers.fTop));
+                            x1 = std::min(x1, static_cast<double>(layers.fRight));
+                            y1 = std::min(y1, static_cast<double>(layers.fBottom));
+                        }
+                        const double sx = ctm.getScaleX(), tx = ctm.getTranslateX();
+                        const double sy = ctm.getScaleY(), ty = ctm.getTranslateY();
+                        x0 = (std::ceil(x0 * sx + tx) - tx) / sx;
+                        y0 = (std::ceil(y0 * sy + ty) - ty) / sy;
+                        x1 = (std::floor(x1 * sx + tx) - tx) / sx;
+                        y1 = (std::floor(y1 * sy + ty) - ty) / sy;
+                        x0 = std::max(x0, static_cast<double>(drawBounds.fLeft));
+                        y0 = std::max(y0, static_cast<double>(drawBounds.fTop));
+                        x1 = std::min(x1, static_cast<double>(drawBounds.fRight));
+                        y1 = std::min(y1, static_cast<double>(drawBounds.fBottom));
+                        const double iw = x1 - x0, ih = y1 - y0;
+                        const double innerArea = iw > 0 && ih > 0 ? iw * ih : 0.0;
+                        const double drawArea = static_cast<double>(drawBounds.width()) * drawBounds.height();
+                        if (iw >= 48.0 && ih >= 48.0 &&
+                            (innerArea >= 0.35 * drawArea || innerArea >= 20000.0)) {
+                            flatBuf_.clear();
+                            flatBuf_.reserve(122);
+                            for (int i = 0; i < kMaxLevels * 4 + 1; i++)
+                                flatBuf_.push_back(materialBuf_[static_cast<size_t>(i)]);
+                            for (int i = 0; i < 4; i++) flatBuf_.push_back(matVal(off.uvA, i));
+                            for (int i = 0; i < 2; i++) flatBuf_.push_back(matVal(off.uvB, i));
+                            flatBuf_.push_back(cx);
+                            flatBuf_.push_back(cy);
+                            flatBuf_.push_back(hx);
+                            flatBuf_.push_back(hy);
+                            for (int i = 0; i < 4; i++) flatBuf_.push_back(matVal(off.blurAlpha, i));
+                            for (int i = 0; i < 4; i++) flatBuf_.push_back(matVal(off.blurDist, i));
+                            flatBuf_.push_back(matVal(off.blurRadius));
+                            for (int i = 0; i < 4; i++) flatBuf_.push_back(matVal(off.fill, i));
+                            flatBuf_.push_back(matVal(off.fillOn));
+                            const double fillR = matVal(off.fill, 0);
+                            const double rawFillLod = std::max(0.0, std::log2(fillR < 2.0 ? fillR * 0.5 + 1.0 : fillR));
+                            const double maxLvl = std::max(0.0, materialBuf_[kMaxLevels * 4] - 1.0);
+                            const double fillLod = std::clamp(rawFillLod, 0.0, maxLvl);
+                            const int l0 = static_cast<int>(std::floor(fillLod));
+                            const int l1 = std::min(l0 + 1, static_cast<int>(maxLvl));
+                            for (int i = 0; i < 4; i++) flatBuf_.push_back(materialBuf_[static_cast<size_t>(l0 * 4 + i)]);
+                            for (int i = 0; i < 4; i++) flatBuf_.push_back(materialBuf_[static_cast<size_t>(l1 * 4 + i)]);
+                            flatBuf_.push_back(l0 == 0 ? 1.0 : 0.0);
+                            flatBuf_.push_back(fillLod - static_cast<double>(l0));
+                            flatBuf_.push_back(materialBuf_[2] > 0.0 ? rawFillLod * 0.25 / materialBuf_[2] : 0.0);
+                            flatBuf_.push_back(materialBuf_[3] > 0.0 ? rawFillLod * 0.25 / materialBuf_[3] : 0.0);
+                            for (int i = 0; i < 9; i++) flatBuf_.push_back(matVal(off.faceM, i));
+                            for (int i = 0; i < 3; i++) flatBuf_.push_back(matVal(off.faceB, i));
+                            flatBuf_.push_back(matVal(off.faceOpacity));
+                            flatBuf_.push_back(matVal(off.maxLumaC));
+                            flatBuf_.push_back(hasTint ? 1.0 : 0.0);
+                            if (hasTint) {
+                                const double* tm = tintVals + counts[1];
+                                for (int i = 0; i < 18; i++) flatBuf_.push_back(tm[i]);
+                            } else {
+                                for (int i = 0; i < 18; i++) flatBuf_.push_back(0.0);
+                            }
+                            flatBuf_.push_back(scrim.fR);
+                            flatBuf_.push_back(scrim.fG);
+                            flatBuf_.push_back(scrim.fB);
+                            flatBuf_.push_back(scrim.fA);
+                            if (flatBuf_.size() * sizeof(float) == flatFx->uniformSize()) {
+                                sk_sp<SkShader> flatShader = flatFx->makeShader(
+                                        floats(flatBuf_.data(), static_cast<int>(flatBuf_.size())),
+                                        SkSpan<SkRuntimeEffect::ChildPtr>(materialChildren, 2));
+                                if (flatShader) {
+                                    const float fx0 = static_cast<float>(x0), fy0 = static_cast<float>(y0);
+                                    const float fx1 = static_cast<float>(x1), fy1 = static_cast<float>(y1);
+                                    if (fy0 > drawBounds.fTop)
+                                        canvas->drawRect(SkRect::MakeLTRB(drawBounds.fLeft, drawBounds.fTop, drawBounds.fRight, fy0), paint);
+                                    if (fy1 < drawBounds.fBottom)
+                                        canvas->drawRect(SkRect::MakeLTRB(drawBounds.fLeft, fy1, drawBounds.fRight, drawBounds.fBottom), paint);
+                                    if (fx0 > drawBounds.fLeft)
+                                        canvas->drawRect(SkRect::MakeLTRB(drawBounds.fLeft, fy0, fx0, fy1), paint);
+                                    if (fx1 < drawBounds.fRight)
+                                        canvas->drawRect(SkRect::MakeLTRB(fx1, fy0, drawBounds.fRight, fy1), paint);
+                                    SkPaint flatPaint;
+                                    flatPaint.setShader(std::move(flatShader));
+                                    flatPaint.setBlendMode(SkBlendMode::kSrc);
+                                    canvas->drawRect(SkRect::MakeLTRB(fx0, fy0, fx1, fy1), flatPaint);
+                                    drewSplit = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!drewSplit) canvas->drawRect(drawBounds, paint);
             } else {
                 sk_sp<SkShader> shader = fx.material->makeShader(
                         floats(materialBuf_.data(), static_cast<int>(materialBuf_.size())),
@@ -2125,22 +2477,11 @@ private:
         peach_glass::GlassPyramidKey key;
         Pyramid pyramid;
     };
-    struct FrameField {
-        struct Key {
-            float left, top;
-            int width, height;
-            float sigma;
-            std::array<float, 18> generated;
-            bool operator==(const Key&) const = default;
-        };
-        SkSurface* parent;
-        Key key;
-        sk_sp<SkShader> shader;
-    };
     std::vector<FramePyramid> pyramids_;
-    std::vector<FrameField> fields_;
+    SdfFieldCache fields_;
     std::vector<double> reducedBuf_;
     std::vector<double> materialBuf_;
+    std::vector<double> flatBuf_;
     LevelBackdrops levels_;
 #if !defined(SK_GRAPHITE)
     RasterResults raster_;

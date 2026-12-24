@@ -1,5 +1,12 @@
 #include "walk_internal.h"
 #include "../image/image_paint_host.h"
+#include "../composite/compositor_recording.h"
+
+extern "C" {
+// absent where the frame profile is not linked
+__attribute__((weak)) int peach_rec_profile_get_flags();
+__attribute__((weak)) void peach_rec_profile_note_live_view(const char*, uint64_t);
+}
 
 using namespace peach_walk;
 using namespace peach_scene;
@@ -75,7 +82,13 @@ bool pictureCurrent(const Walk& walk, int slot) {
 // position javascript gives it in the known-effect list
 
 #ifndef PEACH_STANDALONE_CORE
-std::vector<LiveImageCache> liveImages;
+static void noteLiveView(const Walk& walk, const std::string& view, uint64_t revision) {
+    if (peach_rec_profile_note_live_view &&
+        (walk.flags & (kWalkPrewarm | kWalkPrewarmContext)) == 0)
+        peach_rec_profile_note_live_view(view.c_str(), revision);
+}
+
+peach_style_store::SlotPool<LiveImageCache> liveImages;
 std::vector<double> imageLastChangeMs;
 extern "C" int peach_layout_rtl(int32_t slot);
 extern "C" int peach_layout_style_live(int slot);
@@ -94,21 +107,22 @@ bool paintNativeLiveImage(Walk& walk, int slot, double x, double y, double w, do
     auto& cache = peach_image::image_cache();
     SkSurface* surface = walk.canvas->getSurface();
     if (!surface) surface = walk.surface;
-    if (slot >= static_cast<int>(liveImages.size())) liveImages.resize(slot + 1);
-    LiveImageCache& entry = liveImages[slot];
-    const auto previousOutput = entry.tag == tag ? entry.output : LiveImageCache::Output::Other;
-    bool ready = previousOutput == LiveImageCache::Output::Image && entry.selfGen == selfGen &&
-        entry.boxWidth == w && entry.boxHeight == h && entry.dpr == walk.dpr &&
-        entry.paintEpoch == walk.paintEpoch && entry.rtl == rtl &&
-        entry.rootRtl == rootRtl && entry.dark == dark &&
+    auto* current = liveImages.find(slot);
+    const auto previousOutput = current && current->tag == tag
+            ? current->output : LiveImageCache::Output::Other;
+    bool ready = previousOutput == LiveImageCache::Output::Image && current->selfGen == selfGen &&
+        current->boxWidth == w && current->boxHeight == h && current->dpr == walk.dpr &&
+        current->paintEpoch == walk.paintEpoch && current->rtl == rtl &&
+        current->rootRtl == rootRtl && current->dark == dark &&
         !peach_layout_style_live(slot) &&
         peach_core_scene::styleFamiliesToSample(slot, 3u) == 0 &&
-        entry.frameSlot && entry.frameSlot->held &&
-        entry.frameSlot->held->version == kitVersion &&
-        (cache.load_flags(entry.node) & peach_image::kLoadStarted) != 0 &&
-        cache.node_key(entry.node) == entry.uri;
-    const bool changed = !ready || entry.frameSlot->revision != entry.frameRevision;
+        current->frameSlot && current->frameSlot->held &&
+        current->frameSlot->held->version == kitVersion &&
+        (cache.load_flags(current->node) & peach_image::kLoadStarted) != 0 &&
+        cache.node_key(current->node) == current->uri;
+    const bool changed = !ready || current->frameSlot->revision != current->frameRevision;
     if (ready && changed) {
+        auto& entry = *current;
         cache.set_held_image(entry.node, entry.frameSlot->held);
         if (!peach_image_paint::updateLiveImage(
                 entry.record, static_cast<SkImage*>(entry.frameSlot->held->image),
@@ -123,18 +137,20 @@ bool paintNativeLiveImage(Walk& walk, int slot, double x, double y, double w, do
         const int node = peach_image::cache_node_id(slot, tag);
         std::string uri;
         std::shared_ptr<const peach_image::DeviceFrameSlot> frameSlot;
-        const bool resolved = peach_image::resolve_ready_device_frame(node, slot, uri, frameSlot);
+        if (!peach_image::resolve_ready_device_frame(node, slot, uri, frameSlot)) {
+            liveImages.erase(slot);
+            return false;
+        }
         if (!frameSlot) {
-            entry.output = resolved ? LiveImageCache::Output::Empty : LiveImageCache::Output::Other;
+            auto& entry = liveImages.write(slot);
+            entry.output = LiveImageCache::Output::Empty;
             entry.tag = tag;
             entry.frameSlot.reset();
             entry.record = {};
-            if (resolved) {
-                if (previousOutput != LiveImageCache::Output::Empty) peach_backdrop::invalidate(slot);
-                walk.unrecorded++;
-                cache.node_draw(node, cache.recording_picture(), false);
-            }
-            return resolved;
+            if (previousOutput != LiveImageCache::Output::Empty) peach_backdrop::invalidate(slot);
+            walk.unrecorded++;
+            cache.node_draw(node, cache.recording_picture(), false);
+            return true;
         }
         ImageRecord record;
         bool needsResolve = false;
@@ -142,11 +158,11 @@ bool paintNativeLiveImage(Walk& walk, int slot, double x, double y, double w, do
                 slot, node, surface, x, y, w, h, walk.dpr,
                 (walk.flags & kWalkGpuBacked) != 0,
                 (walk.flags & kWalkRecording) != 0, record, needsResolve) <= 0) {
-            entry.output = LiveImageCache::Output::Other;
-            entry.frameSlot.reset();
-            entry.record = {};
+            liveImages.erase(slot);
             return false;
         }
+        current = &liveImages.write(slot);
+        auto& entry = *current;
         entry.output = LiveImageCache::Output::Image;
         entry.needsResolve = needsResolve;
         entry.hasTint = peach_paint::policyTrue(peach_paint::nodeProps(slot).get("__hasTint"));
@@ -166,7 +182,9 @@ bool paintNativeLiveImage(Walk& walk, int slot, double x, double y, double w, do
         entry.frameSlot = std::move(frameSlot);
         entry.record = std::move(record);
     }
+    auto& entry = *current;
     entry.frameSlot->drawn = true;
+    noteLiveView(walk, entry.uri, entry.frameRevision);
     walk.unrecorded++;
     cache.node_draw(entry.node, cache.recording_picture(), false);
     if (entry.hasTint) peach_paint_build_ink(slot);
@@ -183,17 +201,23 @@ bool paintNativeLiveImage(Walk& walk, int slot, double x, double y, double w, do
     }
     return true;
 }
+
+static const ImageRecord* liveImageRecord(int slot) {
+    if (const auto* entry = liveImages.find(slot);
+        entry && entry->tag == ints(slot)[kTag] && entry->output == LiveImageCache::Output::Image &&
+        entry->record.live && entry->record.image)
+        return &entry->record;
+    return nullptr;
+}
+
+static void invalidateLiveImage(int slot) {
+    if (auto* entry = liveImages.find(slot)) entry->output = LiveImageCache::Output::Other;
+}
 #endif
 
 const ImageRecord* opaqueImageRecord(int slot) {
 #ifndef PEACH_STANDALONE_CORE
-    if (slot >= 0 && slot < static_cast<int>(liveImages.size())) {
-        const auto& entry = liveImages[slot];
-        if (entry.tag == ints(slot)[kTag] && entry.output == LiveImageCache::Output::Image &&
-            entry.record.live && entry.record.image) {
-            return &entry.record;
-        }
-    }
+    if (const auto* record = liveImageRecord(slot)) return record;
 #endif
     return imageRecord(slot);
 }
@@ -215,10 +239,8 @@ void recordStaticImagePainted(int slot) {
     }
 #ifndef PEACH_STANDALONE_CORE
     else if (const int tag = ints(slot)[kTag]; tag >= 0) {
-        if (slot >= 0 && slot < static_cast<int>(liveImages.size())) {
-            const auto& entry = liveImages[slot];
-            if (entry.tag == tag && entry.frameSlot) entry.frameSlot->drawn = true;
-        }
+        if (const auto* entry = liveImages.find(slot); entry && entry->tag == tag && entry->frameSlot)
+            entry->frameSlot->drawn = true;
         auto& cache = peach_image::image_cache();
         cache.node_draw(peach_image::cache_node_id(slot, tag), cache.recording_picture(), false);
     }
@@ -272,8 +294,8 @@ bool isPlainClipChainNode(int slot, bool isLeaf) {
 }
 
 #ifndef PEACH_STANDALONE_CORE
-void refreshReplayedLiveImage(int slot, ImageRecord& rec, double frameMs) {
-    if (!peach_core_scene::sceneReplayed(slot)) return;
+void refreshReplayedLiveImage(const Walk& walk, int slot, ImageRecord& rec) {
+    if (!peach_core_scene::sceneReplayed(slot) && !peach_core_scene::sceneImported(slot)) return;
     if (!(static_cast<int>(rec.lanes[peach_image_paint::kFlags]) & peach_image_paint::kLive)) return;
     const auto saved = peach_image_record::read(slot);
     const auto key = saved.key();
@@ -288,9 +310,14 @@ void refreshReplayedLiveImage(int slot, ImageRecord& rec, double frameMs) {
             if (slot >= 0) {
                 if (slot >= static_cast<int>(imageLastChangeMs.size()))
                     imageLastChangeMs.resize(slot + 1, -INFINITY);
-                imageLastChangeMs[slot] = frameMs;
+                imageLastChangeMs[slot] = walk.frameMs;
             }
             peach_backdrop::invalidate(slot);
+        }
+        if (peach_rec_profile_get_flags && peach_rec_profile_get_flags() & 1) {
+            const std::string view =
+                cacheId ? peach_image::image_cache().node_key(cacheId) : std::string(key);
+            noteLiveView(walk, view, peach_image::live_frame_revision(view));
         }
     }
 }
@@ -299,12 +326,7 @@ void refreshReplayedLiveImage(int slot, ImageRecord& rec, double frameMs) {
 extern "C" bool peach_scene_image_is_live(int slot) {
     if (slot < 0) return false;
 #ifndef PEACH_STANDALONE_CORE
-    if (slot < static_cast<int>(liveImages.size()) &&
-        liveImages[slot].tag == ints(slot)[kTag] &&
-        liveImages[slot].output == LiveImageCache::Output::Image &&
-        liveImages[slot].record.live && liveImages[slot].record.image) {
-        return true;
-    }
+    if (liveImageRecord(slot)) return true;
 #endif
     const auto* rec = imageRecord(slot);
     return rec && rec->live && rec->image &&
@@ -373,12 +395,9 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
     const ImageRecord* rec = nullptr;
 #ifndef PEACH_STANDALONE_CORE
     LiveImageCache* liveEntry = nullptr;
-    const bool hasLiveEntry =
-            leafSlot >= 0 && leafSlot < static_cast<int>(liveImages.size()) &&
-            liveImages[leafSlot].tag == li[kTag] &&
-            liveImages[leafSlot].output != LiveImageCache::Output::Other;
-    if (hasLiveEntry) {
-        LiveImageCache& entry = liveImages[leafSlot];
+    if (auto* held = liveImages.find(leafSlot);
+        held && held->tag == li[kTag] && held->output != LiveImageCache::Output::Other) {
+        LiveImageCache& entry = *held;
         if (entry.output != LiveImageCache::Output::Image) return false;
         const double selfGen = doubles(leafSlot)[kSelfGen];
         const int rtl = peach_layout_rtl(leafSlot);
@@ -415,12 +434,13 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
         if (!imageCurrent(walk, leafSlot)) return false;
         ImageRecord* mutableRec =
             leafSlot >= 0 && leafSlot < static_cast<int>(images.size()) ? images[leafSlot].get() : nullptr;
-        const bool replayed = peach_core_scene::sceneReplayed(leafSlot);
+        const bool imported =
+            peach_core_scene::sceneReplayed(leafSlot) || peach_core_scene::sceneImported(leafSlot);
         if (!mutableRec || !mutableRec->live || !mutableRec->image ||
-            (!replayed &&
+            (!imported &&
              (static_cast<int>(mutableRec->lanes[peach_image_paint::kFlags]) & peach_image_paint::kLive)))
             return false;
-        if (replayed) refreshReplayedLiveImage(leafSlot, *mutableRec, walk.frameMs);
+        if (imported) refreshReplayedLiveImage(walk, leafSlot, *mutableRec);
         rec = mutableRec;
     } else {
         return false;
@@ -500,6 +520,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
 #ifndef PEACH_STANDALONE_CORE
     if (liveEntry) {
         liveEntry->frameSlot->drawn = true;
+        noteLiveView(walk, liveEntry->uri, liveEntry->frameRevision);
         auto& cache = peach_image::image_cache();
         cache.node_draw(liveEntry->node, cache.recording_picture(), false);
     } else {
@@ -578,6 +599,9 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
         current = source.prepare(source.context, slot);
     }
 #endif
+#ifndef PEACH_STANDALONE_CORE
+    if (kind == kKindPicture) peach_image::image_cache().leaf_draw(slot);
+#endif
     if (!current) {
         if (!kClientPaintWalk) return false;
         const bool prewarm = (walk.flags & kWalkPrewarm) ||
@@ -594,8 +618,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
         const bool replayedImage = kind == kKindImage && peach_core_scene::sceneReplayed(slot);
         const bool deviceImage = imageKind && !replayedImage && !(walk.flags & kWalkJsImage) &&
             !drawsWireframe() && peach_paint::policyKind(slot, "image");
-        if (!deviceImage && imageKind && slot < static_cast<int>(liveImages.size()))
-            liveImages[slot].output = LiveImageCache::Output::Other;
+        if (!deviceImage && imageKind) invalidateLiveImage(slot);
         if (!deviceImage)
 #endif
             peach_backdrop::invalidate(slot);
@@ -640,12 +663,14 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                     sk_sp<SkPicture> picture;
                     double rasterDpr = 0;
                     sk_sp<SkPicture> raster;
+                    peach_node node = PEACH_NODE_NONE;
                 };
                 static std::vector<DecodedLeafPicture> decodedLeafPictures;
                 static uint64_t decodedLeafEpoch = 0;
                 static int decodedLeafKitVersion = -1;
                 peach_scene_svg_picture_record header{};
                 sk_sp<SkPicture> picture;
+                uint64_t drawnRevision = saved.revision;
 #if PEACH_LOCAL_PICTURE_CONTENTS
                 if (hasLocalContent) {
                     const auto& local = localPictureContents[slot];
@@ -675,17 +700,23 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                         picture = decodedLeafPictures[slot].picture;
                     }
                     if (!picture) {
-#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
-                        const auto* remoteScope = peach_core_scene::remoteImageScope(slot);
-#else
-                        const std::string* remoteScope = nullptr;
-#endif
+                        if (header.flags & PEACH_SCENE_PICTURE_ENCODED_IMAGES)
+                            peach_image::image_cache().leaf_begin(slot);
                         picture = peach_text_transport::picture(saved.bytes + sizeof header, header.bytes,
-                                                                remoteScope, slot);
-                        if (!picture) return deferRecording();
+                                                                peach_text_transport::pictureScope(slot), slot);
+                        const peach_node node = peach_core_scene::sceneSlots().handle(slot);
                         if (slot >= static_cast<int>(decodedLeafPictures.size()))
                             decodedLeafPictures.resize(slot + 1);
-                        decodedLeafPictures[slot] = {saved.revision, picture, 0, nullptr};
+                        auto& decoded = decodedLeafPictures[slot];
+                        if (picture) {
+                            decoded = {saved.revision, picture, 0, nullptr, node};
+                        } else {
+                            // a canvas keeps its last picture while the next one's images decode
+                            deferRecording();
+                            if (!decoded.picture || decoded.node != node) return false;
+                            picture = decoded.picture;
+                            drawnRevision = decoded.revision;
+                        }
                     }
                 }
                 if (contents) {
@@ -745,7 +776,8 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                                             iosInlineText ? walk.dpr : 0);
                     if (slot >= 0) {
                         pictures[slot].contentsOnly = true;
-                        pictures[slot].leafRevision = hasLocalContent ? 0 : saved.revision;
+                        pictures[slot].inlineTextRaster = drawn.get() != picture.get();
+                        pictures[slot].leafRevision = hasLocalContent ? 0 : drawnRevision;
                         pictures[slot].localContent = hasLocalContent;
                     }
                 } else {
@@ -755,7 +787,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                         (header.flags & PEACH_SCENE_PICTURE_TEXT) ? walk.fontGeneration : -1,
                         header.drawnNodes, 0);
                     if (slot >= 0) {
-                        pictures[slot].leafRevision = hasLocalContent ? 0 : saved.revision;
+                        pictures[slot].leafRevision = hasLocalContent ? 0 : drawnRevision;
                         pictures[slot].localContent = hasLocalContent;
                     }
                 }
@@ -792,8 +824,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                     if (prewarm) prewarmSlice.counts[1]++;
                     return true;
                 }
-                if (slot < static_cast<int>(liveImages.size()))
-                    liveImages[slot].output = LiveImageCache::Output::Other;
+                invalidateLiveImage(slot);
                 peach_backdrop::invalidate(slot);
             }
 #endif
@@ -851,8 +882,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
         walk.drawn += pictures[slot].drawnNodes;
     }
 #ifndef PEACH_STANDALONE_CORE
-    if (current && imageKind && slot < static_cast<int>(liveImages.size()))
-        liveImages[slot].output = LiveImageCache::Output::Other;
+    if (current && imageKind) invalidateLiveImage(slot);
 #endif
     // an image's draw stamps its cache entry, and a leaf under glass takes
     // this frame's backdrop: an ancestor drawn from its ink record skips both
@@ -875,8 +905,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
         textLayer = &layer;
     } else if (ink && kind == kKindPicture && pictures[slot].picture &&
                pictures[slot].fontGeneration >= 0) {
-        layer = pictures[slot]
-                        .picture->cullRect()
+        layer = picturePaintBounds(slot, pictures[slot].picture->cullRect(), w, h)
                         .makeOffset(static_cast<float>(x), static_cast<float>(y))
                         .makeOutset(1, 1);
         textLayer = &layer;
@@ -910,13 +939,11 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
             record.painter(record.owner, canvas, x, y);
         } else if (picture) {
             const auto cull = picture->cullRect();
-            const bool stretch = !cull.isEmpty() && peach_style_store::visualResizeMode(slot) ==
-                PEACH_ENUM_resizeMode_stretch;
-            const auto local = stretch ? SkRect::MakeWH(w, h) : cull;
+            const auto local = picturePaintBounds(slot, cull, w, h);
             addInk(walk, local.makeOffset(static_cast<float>(x), static_cast<float>(y)));
             canvas->save();
             canvas->translate(static_cast<float>(x), static_cast<float>(y));
-            if (stretch) canvas->concat(SkMatrix::RectToRect(cull, local));
+            if (local != cull) canvas->concat(SkMatrix::RectToRect(cull, local));
             peach_replay::observe(canvas, slot, "direct-picture", picture);
             if (wireframe) {
                 peach_image_paint::drawPictureContours(canvas, peach_wireframe::state().surface,
@@ -934,7 +961,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
             slot >= 0 && slot < static_cast<int>(images.size()) ? images[slot].get() : nullptr;
 #ifndef PEACH_STANDALONE_CORE
         if (record && record->live && record->image)
-            refreshReplayedLiveImage(slot, *record, walk.frameMs);
+            refreshReplayedLiveImage(walk, slot, *record);
 #endif
         if (record && record->image) {
             drawImage(walk, canvas, *record, x, y, w, h,
@@ -997,6 +1024,7 @@ extern "C" void peach_scene_set_picture(int slot, double picture,
     PictureRecord& record = pictures[slot];
     record.live = true;
     record.contentsOnly = false;
+    record.inlineTextRaster = false;
     record.leafRevision = 0;
     record.localContent = false;
     leafSize(slot, record.boxWidth, record.boxHeight);
@@ -1032,10 +1060,15 @@ void peach_scene_archive_svg_picture(int slot, bool sampledImage) {
         return;
     }
     const auto& record = pictures[slot];
-    const auto serialized = peach_text_transport::picture(record.picture, true);
+    // a tenant canvas's photos travel encoded, for the compositor to decode off its frame
+    bool encodedImages = false;
+    const auto serialized = peach_text_transport::picture(record.picture, true,
+                                                          record.contentsOnly ? &encodedImages : nullptr);
     if (serialized.empty()) return;
+    const uint32_t flags = (record.fontGeneration >= 0 ? PEACH_SCENE_PICTURE_TEXT : 0) |
+        (encodedImages ? PEACH_SCENE_PICTURE_ENCODED_IMAGES : 0);
     const peach_scene_svg_picture_record header{record.dpr, static_cast<uint32_t>(serialized.size()),
-        static_cast<uint32_t>(record.drawnNodes), record.fontGeneration >= 0, record.contentsOnly};
+        static_cast<uint32_t>(record.drawnNodes), flags, record.contentsOnly};
     std::vector<uint8_t> bytes(sizeof header + serialized.size());
     std::memcpy(bytes.data(), &header, sizeof header);
     std::copy(serialized.begin(), serialized.end(), bytes.begin() + sizeof header);
@@ -1189,7 +1222,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_walk_drain_painted_images(int base) {
 // ends a frame surface's image paint: drains what it drew, then releases the
 // images it no longer draws and runs any eviction that is owed
 extern "C" void peach_walk_finish_image_paint(bool full, bool rtl) {
-    if (paintedImages.empty() && !full && !peach_image::image_cache().needs_evict()) return;
+    if (paintedImages.empty() && !full && !peach_image::image_cache().needs_evict() &&
+        !peach_image_paint_lifecycle(4, 0, false)) return;
     peach_image_paint_lifecycle(1, 0, full);
     drainPaintedImages(0, 24 | (rtl ? 4 : 0));
     peach_image_paint_lifecycle(3, 0, false);
@@ -1320,8 +1354,7 @@ extern "C" void peach_paint_leaf_prepare(
             (slot < static_cast<int>(texts.size()) && texts[slot]) ||
             (slot < static_cast<int>(images.size()) && images[slot]) ||
 #ifndef PEACH_STANDALONE_CORE
-            (slot < static_cast<int>(liveImages.size()) &&
-             (liveImages[slot].tag >= 0 || liveImages[slot].output != LiveImageCache::Output::Other)) ||
+            liveImages.find(slot) ||
 #endif
             (slot < static_cast<int>(pictures.size()) &&
              (pictures[slot].live || pictures[slot].picture || pictures[slot].painter ||

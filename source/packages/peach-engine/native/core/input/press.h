@@ -60,6 +60,7 @@ void lift(uint32_t pointer);
 void retire(int slot);
 bool has_any();
 void frame(double now, std::vector<Emitted>& out);
+void frame_contact(int owner, int surface, uint32_t pointer, double time, std::vector<Emitted>& out);
 // the earliest press-in or long press deadline, NaN when none is armed
 double next_deadline();
 

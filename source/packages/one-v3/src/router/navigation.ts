@@ -196,6 +196,7 @@ export class Navigation {
   #removeListeners = new Map<number, Set<(event: NavigationEvent) => void>>()
   #routeEventListeners = new Map<number, Set<RouteEventListener>>()
   #removalPolicyListeners = new Set<() => void>()
+  #removalHoldListeners = new Set<() => void>()
   #removalPolicy: ReadonlySet<number> = new Set()
   #nativeBlockers = new Map<number, Set<TransitionBlocker>>()
   #blockers = new Set<TransitionBlocker>()
@@ -217,8 +218,10 @@ export class Navigation {
     (PageRoute & { slot: string; owner: string })[]
   >()
   #seededCount = 0
+  // clearHistory dropped entries the browser still holds
+  #cleared = false
   #immediateLayouts = new Map<string, number>()
-  #stagedCard?: { entry: Entry; source: Entry; active: boolean; ready: boolean }
+  #stagedCard?: { entry: Entry; source: Entry; ready: boolean }
   #stagedCardListeners = new Set<() => void>()
   #tabsBacks = new Map<string, TabsBack>()
 
@@ -232,7 +235,7 @@ export class Navigation {
     const source = this.entry()
     const staged = this.#stagedCard
     if (phase !== 'prepare') {
-      if (!staged?.active || staged.entry.location.href !== href) return
+      if (!staged || staged.entry.location.href !== href) return
       if (phase === 'cancel') this.#releaseStagedCard()
       else if (staged.source === source) staged.ready = true
       return
@@ -240,32 +243,24 @@ export class Navigation {
     const location = this.resolve(href)
     if (
       !location?.match ||
-      (staged?.active &&
-        staged.source === source &&
-        staged.entry.location.href === location.href)
+      (staged?.source === source && staged.entry.location.href === location.href)
     )
       return
     this.#stagedCard = {
       source,
       entry: {
-        key: staged?.entry.key ?? this.#next++,
+        key: this.#next++,
         location,
         layoutKeys: inheritLayoutKeys(location, source),
       },
-      active: true,
       ready: false,
     }
     for (const listener of this.#stagedCardListeners) listener()
   }
 
-  #releaseStagedCard(enteredKey?: number) {
-    const staged = this.#stagedCard
-    if (!staged?.active) return
-    // reuse the offscreen slot after cancellation so the stack can drop its body.
-    this.#stagedCard =
-      staged.entry.key === enteredKey
-        ? undefined
-        : { ...staged, active: false, ready: false }
+  #releaseStagedCard() {
+    if (!this.#stagedCard) return
+    this.#stagedCard = undefined
     for (const listener of this.#stagedCardListeners) listener()
   }
 
@@ -445,14 +440,24 @@ export class Navigation {
 
   subscribeBeforeRemove(key: number, listener: (event: NavigationEvent) => void) {
     let listeners = this.#removeListeners.get(key)
+    const first = !listeners
     if (!listeners) {
       listeners = new Set()
       this.#removeListeners.set(key, listeners)
     }
     listeners.add(listener)
+    if (first) this.#removalHoldChanged()
     return () => {
-      if (listeners.delete(listener) && !listeners.size) this.#removeListeners.delete(key)
+      if (listeners.delete(listener) && !listeners.size) {
+        this.#removeListeners.delete(key)
+        this.#removalHoldChanged()
+      }
     }
+  }
+
+  // whether a blocker or a beforeRemove listener may refuse to let the entry go
+  mayHoldRemoval(key: number) {
+    return this.#nativeBlockers.has(key) || this.#removeListeners.has(key)
   }
 
   subscribeNativeBlocker(key: number, blocker: TransitionBlocker) {
@@ -481,6 +486,16 @@ export class Navigation {
   #publishNativeRemovalPolicy() {
     this.#removalPolicy = new Set(this.#nativeBlockers.keys())
     for (const listener of this.#removalPolicyListeners) listener()
+    this.#removalHoldChanged()
+  }
+
+  // hears every change to what mayHoldRemoval answers
+  subscribeRemovalHold(listener: () => void) {
+    return subscribe(this.#removalHoldListeners, listener)
+  }
+
+  #removalHoldChanged() {
+    for (const listener of this.#removalHoldListeners) listener()
   }
 
   subscribeRouteEvent(key: number, listener: RouteEventListener) {
@@ -565,13 +580,14 @@ export class Navigation {
     if (!this.#allowRemoval(next, 0)) {
       if (history)
         this.#session.host?.go?.(
-          this.#base + this.#session.state.index - history.index,
+          this.#browserIndex(this.#session.state.index) - history.index,
           true,
         )
       return
     }
     this.#base = history?.index ?? 0
     this.#seededCount = 0
+    this.#cleared = false
     this.#next = Math.max(key + 1, this.#next)
     this.#publish(next, 0)
     if (redirect) await this.replace(redirect)
@@ -623,6 +639,12 @@ export class Navigation {
     return this.#session.subscribeToCommit(listener)
   }
 
+  // the browser never holds the seeded entries, so its index leaves them out. after a
+  // reload it is the number of entries that history.go() can go back
+  #browserIndex(index: number) {
+    return this.#base + index - this.#seededCount
+  }
+
   canGoBack = () => this.#base + this.#session.state.index > 0
   canDismiss = this.canGoBack
 
@@ -641,7 +663,9 @@ export class Navigation {
     this.cancelPending()
     if (this.#session.host?.go) {
       const target = this.#session.state.index - steps
-      if (target >= this.#seededCount) {
+      // with nothing seeded or cleared, every entry behind this one is the browser's,
+      // those from before a reload included
+      if (target >= this.#seededCount || (!this.#seededCount && !this.#cleared)) {
         this.#session.host.go(-steps)
       } else {
         const next = Math.max(0, target)
@@ -650,7 +674,7 @@ export class Navigation {
           this.#seededCount = next
           this.#session.host?.replace?.({
             key: entry.key,
-            index: this.#base + next,
+            index: this.#browserIndex(next),
             href: entry.location.href,
             visibleHref: visiblePath(entry.location.href),
           })
@@ -692,6 +716,7 @@ export class Navigation {
   dismissAll = () => this.dismiss(this.#base + this.#session.state.index)
 
   clearHistory = (layout?: RouteModule) => {
+    this.#cleared = true
     const { entries, index } = this.#session.state
     const current = this.entry()
     const prior = layout
@@ -708,8 +733,11 @@ export class Navigation {
     const next = [...prior, current]
     this.cancelPending()
     this.#allowRemoval(next, prior.length, false)
-    this.#base = this.#session.host?.go ? this.#base + index - prior.length : 0
+    const browserIndex = this.#browserIndex(index)
     this.#seededCount = Math.min(this.#seededCount, prior.length)
+    this.#base = this.#session.host?.go
+      ? browserIndex - prior.length + this.#seededCount
+      : 0
     this.#publish(next, prior.length)
   }
 
@@ -1281,7 +1309,7 @@ export class Navigation {
           : index
     const history: HistoryEntry = {
       key,
-      index: this.#base + next,
+      index: this.#browserIndex(next),
       href: location.href,
       visibleHref: mask ? resolveHref(mask.href) : visiblePath(location.href),
       unmaskOnReload: mask?.unmaskOnReload,
@@ -1456,6 +1484,6 @@ export class Navigation {
         ) === true)
     this.#session.notify()
     this.#session.immediate = false
-    if (leaving !== entries[index]) this.#releaseStagedCard(entries[index].key)
+    if (leaving !== entries[index]) this.#releaseStagedCard()
   }
 }

@@ -163,6 +163,8 @@ static UIImage* PeachTabIconImage(id<PeachViewLookup> views, const std::optional
 @end
 @implementation PeachTabs {
   PeachTabBarController* _controller;
+  // react-native-screens' layoutDirection; unspecified follows the document
+  UISemanticContentAttribute _layoutDirection;
   NSMutableArray<NSNumber*>* _children;
   NSMutableDictionary<NSNumber*, PeachTabScreenController*>* _screens;
   __weak UIView* _accessoryContent;
@@ -196,10 +198,26 @@ static UIImage* PeachTabIconImage(id<PeachViewLookup> views, const std::optional
     _controller.delegate = self;
     __weak PeachTabs* weakSelf = self;
     _controller.selectionChanged = ^{ [weakSelf reconcile]; };
+    if (PeachDocumentDirection() != UISemanticContentAttributeUnspecified) [self followDocumentDirection];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(followDocumentDirection)
+                                               name:PeachDocumentDirectionChanged object:nil];
     _children = [NSMutableArray array];
     _screens = [NSMutableDictionary dictionary];
   }
   return self;
+}
+
+- (void)followDocumentDirection {
+  const UISemanticContentAttribute direction =
+    _layoutDirection == UISemanticContentAttributeUnspecified ? PeachDocumentDirection() : _layoutDirection;
+  _controller.view.semanticContentAttribute = direction;
+  _controller.tabBar.semanticContentAttribute = direction;
+  // the tab bar orders its items by the controller's trait, which the document sets on the scene
+  if (_layoutDirection != UISemanticContentAttributeUnspecified)
+    _controller.traitOverrides.layoutDirection = _layoutDirection == UISemanticContentAttributeForceRightToLeft
+      ? UITraitEnvironmentLayoutDirectionRightToLeft : UITraitEnvironmentLayoutDirectionLeftToRight;
+  else if ([_controller.traitOverrides containsTrait:UITraitLayoutDirection.class])
+    [_controller.traitOverrides removeTrait:UITraitLayoutDirection.class];
 }
 
 - (void)configureRecord:(NSData*)record emit:(PeachContainerEmit)emit {
@@ -236,9 +254,7 @@ static UIImage* PeachTabIconImage(id<PeachViewLookup> views, const std::optional
   if (!_controller.parentViewController) {
     UIViewController* parent = PeachContainingController(container);
     NSAssert(parent, @"tabs require a containing view controller");
-    [parent addChildViewController:_controller];
-    [container addSubview:_controller.view];
-    [_controller didMoveToParentViewController:parent];
+    PeachAttachController(parent, _controller, container, false);
   }
   if (!_spec) {
     [_children removeAllObjects];
@@ -361,6 +377,13 @@ static UIImage* PeachTabIconImage(id<PeachViewLookup> views, const std::optional
   }
   UIColor* background = PeachRecordColor(spec.background);
   if (!sameTabValue(_controller.view.backgroundColor, background)) _controller.view.backgroundColor = background;
+  const UISemanticContentAttribute nextDirection = spec.layoutDirection == 2
+    ? UISemanticContentAttributeForceRightToLeft
+    : spec.layoutDirection == 1 ? UISemanticContentAttributeForceLeftToRight : UISemanticContentAttributeUnspecified;
+  if (_layoutDirection != nextDirection) {
+    _layoutDirection = nextDirection;
+    [self followDocumentDirection];
+  }
   const UIUserInterfaceStyle nextStyle = spec.colorScheme == 2 ? UIUserInterfaceStyleDark
     : spec.colorScheme == 1 ? UIUserInterfaceStyleLight : UIUserInterfaceStyleUnspecified;
   if (_controller.overrideUserInterfaceStyle != nextStyle) _controller.overrideUserInterfaceStyle = nextStyle;
@@ -1018,9 +1041,7 @@ static BOOL PeachStackHidesBottomBar(NSArray<UIViewController*>* controllers) {
   _controller.delegate = nil;
   _controller.selectionChanged = nil;
   for (PeachTabScreenController* screen in _screens.allValues) screen.owner = nil;
-  [_controller willMoveToParentViewController:nil];
-  [_controller.view removeFromSuperview];
-  [_controller removeFromParentViewController];
+  PeachDetachController(_controller);
   [_barSlot removeFromSuperview];
   _barSlot = nil;
   _accessory = nil;

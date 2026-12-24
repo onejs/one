@@ -74,13 +74,38 @@ const templateIds = new WeakMap<
   { next: number; ids: WeakMap<Uint8Array, TemplateDefinition> }
 >()
 
+type CoreCommitCaps = {
+  packsCssCreation: boolean
+  streams: boolean
+}
+const coreCommitCaps = new WeakMap<PeachCore, CoreCommitCaps>()
+
+function getCoreCommitCaps(core: PeachCore): CoreCommitCaps {
+  let caps = coreCommitCaps.get(core)
+  if (!caps) {
+    caps = {
+      packsCssCreation:
+        !!core.applyCommit && core.extension('packed-css-creation-v1') === 1,
+      streams: core.extension('streamed-commit-v1') === 1,
+    }
+    coreCommitCaps.set(core, caps)
+  }
+  return caps
+}
+
 // generation zero names a creation in this commit; returned handles replace it
 // before react attaches refs or runs layout effects.
 export class Commit {
-  private words = new Uint32Array(COMMIT_WORDS * 32)
+  private words = new Uint32Array(COMMIT_WORDS * 128)
   readonly payload: CssRecords
   private used = 0
   private streamed = 0
+  private lastContainer?: {
+    kind: string
+    offset: number
+    payload: Uint8Array
+    spec: Uint8Array
+  }
   private nodes = 0
   private recognizers = 0
   private resources = 0
@@ -88,15 +113,16 @@ export class Commit {
   private templateDefinitions?: Set<TemplateDefinition>
   private result: Uint32Array = new Uint32Array()
   readonly packsCssCreation: boolean
-  private streams?: boolean
+  private readonly streams: boolean
 
   constructor(
     private core: PeachCore,
     private surface: PeachSurface,
   ) {
     this.payload = new CssRecords(core, surface)
-    this.packsCssCreation =
-      !!core.applyCommit && core.extension('packed-css-creation-v1') === 1
+    const caps = getCoreCommitCaps(core)
+    this.packsCssCreation = caps.packsCssCreation
+    this.streams = caps.streams
   }
 
   private append(
@@ -125,7 +151,7 @@ export class Commit {
   ) {
     const row = this.used
     if (row - this.streamed >= STREAM_WORDS) {
-      if ((this.streams ??= this.core.extension('streamed-commit-v1') === 1))
+      if (this.streams)
         this.core.applyCommit?.(
           this.surface,
           this.words.subarray(this.streamed, row),
@@ -142,24 +168,50 @@ export class Commit {
     }
     const words = this.words
     words[row] = op
-    this.writeHandle(row + 1, node)
-    this.writeHandle(row + 3, a)
-    this.writeHandle(row + 5, sibling)
-    this.writeHandle(row + 7, before)
+    if (node < 0) {
+      words[row + 1] = -node
+      words[row + 2] = 0
+    } else if (node === 0) {
+      words[row + 1] = 0
+      words[row + 2] = 0
+    } else {
+      words[row + 1] = node
+      words[row + 2] = node / HANDLE_HIGH
+    }
+    if (a < 0) {
+      words[row + 3] = -a
+      words[row + 4] = 0
+    } else if (a === 0) {
+      words[row + 3] = 0
+      words[row + 4] = 0
+    } else {
+      words[row + 3] = a
+      words[row + 4] = a / HANDLE_HIGH
+    }
+    if (sibling < 0) {
+      words[row + 5] = -sibling
+      words[row + 6] = 0
+    } else if (sibling === 0) {
+      words[row + 5] = 0
+      words[row + 6] = 0
+    } else {
+      words[row + 5] = sibling
+      words[row + 6] = sibling / HANDLE_HIGH
+    }
+    if (before < 0) {
+      words[row + 7] = -before
+      words[row + 8] = 0
+    } else if (before === 0) {
+      words[row + 7] = 0
+      words[row + 8] = 0
+    } else {
+      words[row + 7] = before
+      words[row + 8] = before / HANDLE_HIGH
+    }
     words[row + 9] = offset
     words[row + 10] = length
     words[row + 11] = value
     this.used = next
-  }
-  // a pending node is negative; the array store keeps a handle's low 32 bits
-  private writeHandle(lane: number, handle: number) {
-    if (handle < 0) {
-      this.words[lane] = -handle
-      this.words[lane + 1] = 0
-    } else {
-      this.words[lane] = handle
-      this.words[lane + 1] = handle / HANDLE_HIGH
-    }
   }
   create(kind: NodeKind, detached = false) {
     const node = -++this.nodes
@@ -173,9 +225,10 @@ export class Commit {
     text: string | undefined,
     parent: PeachNode,
     previous: PeachNode,
+    simpleOnly = true,
   ) {
     const node = -++this.nodes
-    const css = this.payload.freshElement(tag, facts)
+    const css = this.payload.freshElement(tag, facts, simpleOnly)
     const textAt = text === undefined ? 0 : this.payload.append(text)
     const row = this.used
     this.writeCommand(
@@ -324,12 +377,24 @@ export class Commit {
     this.responders.push(node)
   }
   setNativeContainer(node: PeachNode, kind: string, spec: Uint8Array) {
-    const name = utf8(kind)
     if (typeof spec === 'string') spec = utf8(spec)
-    const payload = new Uint8Array(name.length + spec.length)
-    payload.set(name)
-    payload.set(spec, name.length)
-    this.append(CommitOp.nativeContainer, node, 0, 0, 0, payload, name.length)
+    // append copies the record, so the next control can reuse its buffer even when the spec changes.
+    let record = this.lastContainer
+    if (!record || record.kind !== kind || record.spec.length !== spec.length) {
+      const name = utf8(kind)
+      const payload = new Uint8Array(name.length + spec.length)
+      payload.set(name)
+      record = { kind, payload, spec: payload.subarray(name.length), offset: -1 }
+      this.lastContainer = record
+    }
+    if (record.offset < 0 || !sameRecord(record.spec, spec)) {
+      record.spec.set(spec)
+      record.offset = this.payload.append(record.payload)
+    }
+    const { offset, payload } = record
+    const length = payload.length
+    const nameLength = length - spec.length
+    this.writeCommand(CommitOp.nativeContainer, node, 0, 0, 0, offset, length, nameLength)
   }
   resourceCreate(url: string) {
     const resource = -++this.resources
@@ -343,6 +408,7 @@ export class Commit {
     this.append(CommitOp.root, node)
   }
   commit() {
+    this.lastContainer = undefined
     if (this.responders.length) {
       const handles = BigUint64Array.from(this.responders, (node) => BigInt(node))
       this.append(CommitOp.clearResponders, 0, 0, 0, 0, new Uint8Array(handles.buffer))
@@ -365,6 +431,7 @@ export class Commit {
     this.used = 0
     this.streamed = 0
     this.payload.reset()
+    this.lastContainer = undefined
     this.nodes = 0
     this.recognizers = 0
     this.resources = 0

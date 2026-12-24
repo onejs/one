@@ -91,12 +91,17 @@ StaticImageRequest held_static_image_request(int node);
 bool resolve_ready_device_frame(int node, int slot, std::string& out_uri,
                                 std::shared_ptr<const DeviceFrameSlot>& out_slot);
 void* bind_imported_live_frame(int cacheId, std::string_view uri);
+uint64_t live_frame_revision(const std::string& key);
 
 class ImageCache {
  public:
   // small previews and multi-tile boards can reach a low entry limit well before the byte budget.
   static constexpr int kMaxEntries = 4096;
   static constexpr double kPixelBudget = 192.0 * 1024 * 1024;
+  static constexpr double kConstrainedPixelBudget = 16.0 * 1024 * 1024;
+
+  double pixel_budget() const { return pixel_budget_; }
+  void set_pixel_budget(double bytes) { pixel_budget_ = bytes > 0 ? bytes : kPixelBudget; }
 
   // a node's view of the cache, by node id
   int node_hold(int node, const std::string& key, bool cached, bool has_image);
@@ -136,8 +141,9 @@ class ImageCache {
   bool node_reached_flag(int node) const;
   bool node_queue(int node);
   bool node_set_queued(int node, bool queued);
+  uint64_t queue_serial() const { return queue_serial_; }
   int* queued_count_address() { return &queued_count_; }
-  std::vector<int> queued_nodes() const;
+  const auto& queued_nodes() const { return queued_; }
   std::optional<std::pair<uint64_t, int>> queued_next(uint64_t after) const;
   void node_defer(int node);
   bool node_deferred(int node) const;
@@ -162,6 +168,12 @@ class ImageCache {
   void picture_replay(int host);
   void picture_release(int host);
   std::vector<int> offscreen_pictures() const;
+  // a leaf's own picture (a Canvas) draws images no node holds. each new picture
+  // begins, names its images, and is stamped by every paint that reaches the leaf
+  void leaf_begin(int slot);
+  void leaf_use(int slot, const std::string& key);
+  void leaf_draw(int slot);
+  void leaf_release(int slot);
 
   // stores. nodes an op detaches from their image are read with take_detached
   // `image` is the entry's decoded image, which the cache holds a reference to
@@ -177,6 +189,10 @@ class ImageCache {
   bool is_prewarmed(std::string_view key) const {
     const int id = cached_entry(key);
     return id && keys_[id].cache.prewarmed;
+  }
+  int entry_paint_owner(std::string_view key) const {
+    const int id = cached_entry(key);
+    return id ? keys_[id].cache.paint_owner : 0;
   }
   void* entry_image(int id) const { return keys_[id].cache.image; }
   double entry_intrinsic_width(int id) const { return keys_[id].cache.intrinsic_width; }
@@ -229,6 +245,16 @@ class ImageCache {
   };
   std::vector<std::unordered_set<int>> picture_recordings_;
   std::unordered_map<int, Picture> pictures_;
+  // a Canvas cycling its frames' images names each again within this many pictures
+  static constexpr uint64_t kLeafPictures = 120;
+  struct Leaf {
+    // key id -> the last picture that named it
+    std::unordered_map<int, uint64_t> keys;
+    uint64_t picture = 0;
+    int owner = 0;
+    uint64_t serial = 0;
+  };
+  std::unordered_map<int, Leaf> leaves_;
   struct Entry {
     void* image = nullptr;
     double bytes = 0;
@@ -257,6 +283,7 @@ class ImageCache {
     Entry cache;
     Entry pending;
     std::vector<int> holders;
+    std::vector<int> leaves;
     int picture_refs = 0;
   };
   struct Node {
@@ -290,6 +317,7 @@ class ImageCache {
   void mark(Node& node, int owner);
   void clear_failure(Node& node);
   void unhold(int id, int node_id);
+  void unhold_leaf(int id, int slot);
   bool over() const;
   bool reached(Node& node);
   bool reached_holder(int id, bool with_image, uint32_t token);
@@ -339,6 +367,7 @@ class ImageCache {
   std::unordered_map<int, uint64_t> full_serial_;
   std::vector<int> detached_;
   double bytes_ = 0;
+  double pixel_budget_ = kPixelBudget;
   uint64_t touch_serial_ = 0;
   uint32_t token_serial_ = 0;
   double load_token_serial_ = 0;

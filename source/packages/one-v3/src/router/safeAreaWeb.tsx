@@ -123,10 +123,10 @@ function subscribeViewport(update: (metrics: Metrics) => void) {
 }
 
 export function SafeAreaProvider({ children, style, ...initial }: SafeAreaProviderProps) {
-  const { metrics, update } = useSafeAreaMetrics(initial)
+  const { metrics, frameStore, update } = useSafeAreaMetrics(initial)
   useEffect(() => subscribeViewport(update), [update])
   return (
-    <SafeAreaMetricsProvider metrics={metrics}>
+    <SafeAreaMetricsProvider metrics={metrics} frameStore={frameStore}>
       {style ? <div style={flattenStyle(style)}>{children}</div> : children}
     </SafeAreaMetricsProvider>
   )
@@ -172,7 +172,16 @@ export function SafeAreaView({
   }
   // a View, as in React Native mode and react-native-web: a flex column its children can fill
   return (
-    <div {...props} style={{ display: 'flex', flexDirection: 'column', ...applied }} />
+    <div
+      {...props}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        minWidth: 0,
+        minHeight: 0,
+        ...applied,
+      }}
+    />
   )
 }
 

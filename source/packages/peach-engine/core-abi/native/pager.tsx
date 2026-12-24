@@ -3,6 +3,7 @@ import { NativeContainerHost } from '@one/runtime/ios/native-container'
 import { registerCommands } from '@one/runtime/native/commands'
 import { nativeRef } from '@one/runtime/native/ref'
 import { NativeView } from '@one/runtime/native/view'
+import { dispatchAnimatedEvent } from '@one/runtime/react-native/reanimated-events'
 import { Personality } from '@one/runtime/web/coreContract'
 import {
   Children,
@@ -96,6 +97,7 @@ export const NativePager = forwardRef<PeachInstance, PagerProps>(function Native
       controller={controller}
       ref={instance}
       onEvent={({ event, payload }) => {
+        dispatchAnimatedEvent(instance.current!, event, payload)
         if (event === 'onPageSelected' && typeof payload.position === 'number')
           setSelected(payload.position)
         if (

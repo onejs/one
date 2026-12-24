@@ -1077,17 +1077,18 @@ extern "C" EMSCRIPTEN_KEEPALIVE double* peach_host_ledger() {
     SkGraphics::SetFontCacheCountLimit(512);
 #endif
 
+#ifdef __EMSCRIPTEN__
+// skia's legacy N32 blitters compute source-over as dst * (256 - a) >> 8, a level below the gpu
+// and ios; wasm has no 8-bit raster pipeline, so the pipeline blitter blends in float at no cost
+extern bool gSkForceRasterPipelineBlitter;
+[[maybe_unused]] const bool rasterBlendsInFloat = gSkForceRasterPipelineBlitter = true;
+#endif
+
 // a new frame's promotion budget
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_host_frame() {
   PEACH_HOST_FRAME_SCOPE;
     peach_style_store::settleStyleEntries();
     hosts.beginFrame();
-}
-
-// the site check (site_gate.h), called once a module loads with the license
-// a custom build carries; 1 when this page renders
-extern "C" EMSCRIPTEN_KEEPALIVE int peach_site_open(const char* license, int length) {
-    return peach_site::open(license, static_cast<size_t>(length));
 }
 
 

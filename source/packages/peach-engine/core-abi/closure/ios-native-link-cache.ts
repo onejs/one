@@ -212,6 +212,30 @@ export function oneAndroidRuntimeSourceKey(framework: string, commit?: string) {
   )
 }
 
+// the Linux runtime also carries the host script and links against its build image
+const NON_LINUX_RUNTIME_PREFIXES = [
+  'packages/peach-preview/ios/',
+  ...NON_IOS_RUNTIME_PREFIXES.filter((prefix) => !prefix.endsWith('/linux/')),
+  'packages/peach-engine/core-abi/apple/',
+  'packages/peach-engine/core-abi/ios/',
+  'packages/peach-engine/core-abi/macos/',
+]
+
+export function oneLinuxRuntimeSourceKey(framework: string) {
+  return trackedInputs(
+    framework,
+    [
+      ...frameworkInputs,
+      onePlatformRoot,
+      'packages/one-runtime/src',
+      'scripts/ops/one-v3-release/linux-host.Dockerfile',
+    ],
+    (path) =>
+      !path.endsWith('.md') &&
+      !NON_LINUX_RUNTIME_PREFIXES.some((prefix) => path.startsWith(prefix)),
+  )
+}
+
 // compute both Apple and Android runtime keys from one `git ls-tree` walk.
 export function oneRuntimeSourceKeys(framework: string, commit: string) {
   const result = spawnSync(
@@ -254,18 +278,20 @@ export function iosNativeSourceKey(
   return createHash('sha256').update(frameworkFiles).update(appFiles).digest('hex')
 }
 
-// the Wasm compiles core-abi's native sources and runs only the TypeScript its build
-// scripts import or bundle; the rest of core-abi's TypeScript is runtime JavaScript
+// the Wasm compiles the engine's and core-abi's native sources and runs only the TypeScript
+// its build scripts import or bundle; the rest of their TypeScript is runtime JavaScript
 export function coreWasmSourceKey(framework: string) {
   const core = 'packages/peach-engine/core-abi'
   const platform = /^(android|apple|ios|linux|macos|windows)\//
   const script = /\.(?:ts|tsx|mts|mjs)$/
-  const transpiler = new Bun.Transpiler({ loader: 'tsx' })
+  const ts = new Bun.Transpiler({ loader: 'ts' })
+  const tsx = new Bun.Transpiler({ loader: 'tsx' })
   const build = new Set<string>()
   const visit = (file: string) => {
     if (build.has(file)) return
     build.add(file)
-    for (const { path } of transpiler.scanImports(readFileSync(file, 'utf8'))) {
+    const scanner = file.endsWith('x') ? tsx : ts
+    for (const { path } of scanner.scanImports(readFileSync(file, 'utf8'))) {
       if (!path.startsWith('.')) continue
       const base = resolve(dirname(file), path)
       const found = [base, base + '.ts', base + '.tsx', join(base, 'index.ts')].find(
@@ -283,9 +309,9 @@ export function coreWasmSourceKey(framework: string) {
     'ios/globals.ts',
   ])
     visit(resolve(framework, core, entry))
-  return trackedInputs(framework, [core], (path) => {
-    const local = path.slice(core.length + 1)
-    if (path.endsWith('.md') || platform.test(local)) return false
+  return trackedInputs(framework, [core, 'packages/peach-engine/native'], (path) => {
+    if (path.endsWith('.md')) return false
+    if (path.startsWith(core) && platform.test(path.slice(core.length + 1))) return false
     return !script.test(path) || build.has(resolve(framework, path))
   })
 }

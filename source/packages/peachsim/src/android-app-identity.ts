@@ -145,7 +145,15 @@ export function nativeAppIdentityFromAndroidManifest(
           const name = label.slice('@string/'.length)
           // no device resource configuration travels with this build metadata.
           // a qualified override makes a default label insufficient evidence.
-          if (qualified.some((element) => element.attributes.name === name)) break
+          if (
+            qualified.some(
+              (element) =>
+                (element.name === 'string' ||
+                  (element.name === 'item' && element.attributes.type === 'string')) &&
+                element.attributes.name === name,
+            )
+          )
+            break
           const matches = root.children.filter(
             (element) =>
               (element.name === 'string' ||
@@ -163,6 +171,16 @@ export function nativeAppIdentityFromAndroidManifest(
       }
     }
   }
+  const targetSdk = manifest.children
+    .find((element) => element.name === 'uses-sdk')
+    ?.attributes[`${attribute}targetSdkVersion`]?.trim()
+  // PackageParser permits cleartext by default below API 28
+  const cleartext =
+    application.attributes[`${attribute}usesCleartextTraffic`]?.trim() ?? ''
+  const usesCleartextTraffic = /^(?:true|True|TRUE)$/.test(cleartext)
+    ? true
+    : !/^(?:false|False|FALSE)$/.test(cleartext) &&
+      !(targetSdk && /^[1-9][0-9]*$/.test(targetSdk) && Number(targetSdk) >= 28)
   return {
     applicationName,
     appVersion,
@@ -170,6 +188,16 @@ export function nativeAppIdentityFromAndroidManifest(
     bundleIdentifier,
     platform: 'android',
     androidManifestPermissions,
+    ...(targetSdk && /^[1-9][0-9]*$/.test(targetSdk)
+      ? { androidTargetSdk: Number(targetSdk) }
+      : {}),
+    // aapt2 parses true, True and TRUE as the boolean true
+    ...(/^(?:true|True|TRUE)$/.test(
+      application.attributes[`${attribute}supportsRtl`]?.trim() ?? '',
+    )
+      ? { androidSupportsRtl: true as const }
+      : {}),
+    ...(usesCleartextTraffic ? { androidUsesCleartextTraffic: true as const } : {}),
     ...(androidPhotoLibraryAddOnly === undefined ? {} : { androidPhotoLibraryAddOnly }),
   }
 }

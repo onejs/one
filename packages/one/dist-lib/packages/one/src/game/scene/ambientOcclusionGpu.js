@@ -1,4 +1,4 @@
-import{fogWGSL as i}from"./fog.js";import{hdrFormat as n}from"./post.js";import{unrollLoops as l}from"./unrollLoops.js";async function u(e,t,a=n){let r=e.createShaderModule({label:"scene ambient occlusion",code:l(`
+import{fogWGSL as i}from"./fog.js";import{cachedPostPipeline as n,hdrFormat as l}from"./post.js";import{unrollLoops as s}from"./unrollLoops.js";async function x(e,r,t=l){let c=await n(e,`ao/${r}/${t}`,()=>{let a=e.createShaderModule({label:"scene ambient occlusion",code:s(`
 struct Camera {
   viewport: vec4f,
   xy: vec4f,
@@ -10,7 +10,7 @@ struct Camera {
   fogColor: vec4f,
   fog: vec4f,
 }
-@group(0) @binding(0) var depth: texture_depth_${t>1?"multisampled_":""}2d;
+@group(0) @binding(0) var depth: texture_depth_${r>1?"multisampled_":""}2d;
 @group(0) @binding(1) var<uniform> camera: Camera;
 
 ${i}
@@ -60,4 +60,4 @@ fn point(pixel: vec2f) -> vec3f {
   let mist = fogAmount(ray, camera.eye.xyz, camera.fogColor.w, camera.fog, camera.eye.w);
   return vec4f(camera.fogColor.rgb * mist * occlusion, 1.0 - occlusion);
 }
-`)}),c=await e.createRenderPipelineAsync({layout:"auto",multisample:{count:1},vertex:{module:r,entryPoint:"fullscreen"},fragment:{module:r,entryPoint:"shade",targets:[{format:a,blend:{color:{srcFactor:"one",dstFactor:"src-alpha"},alpha:{srcFactor:"zero",dstFactor:"one"}}}]}}),o=e.createBuffer({size:144,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});return{pipeline:c,uniform:o,resolved:!0}}export{u as ambientOcclusionGpu};
+`)});return{layout:"auto",multisample:{count:1},vertex:{module:a,entryPoint:"fullscreen"},fragment:{module:a,entryPoint:"shade",targets:[{format:t,blend:{color:{srcFactor:"one",dstFactor:"src-alpha"},alpha:{srcFactor:"zero",dstFactor:"one"}}}]}}}),o=e.createBuffer({size:144,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});return{pipeline:c,uniform:o,resolved:!0}}export{x as ambientOcclusionGpu};

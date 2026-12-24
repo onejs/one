@@ -141,6 +141,7 @@ export function createSchemeStore(adapter: Adapter) {
     getSystemScheme: adapter.system,
     getUserScheme,
     onUserSchemeChange,
+    readPreference,
     setUserScheme,
     useSystemScheme,
     useUserScheme,

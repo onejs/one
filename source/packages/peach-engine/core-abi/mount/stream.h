@@ -28,6 +28,7 @@ bool layersNodeCulled(peach_core* core, int slot);
 #endif
 void layersChanged(peach_core* core, int slot);
 void layersAppearanceChanged(peach_core* core, int slot);
+void layersHitChanged(peach_core* core, int slot);
 void layersPaintChanged(peach_core* core, int slot);
 void layersProjectedPlacementChanged(peach_core* core, int slot);
 void layersInlineTintChanged(peach_core* core, int slot);
@@ -42,7 +43,13 @@ void layersRetire(peach_core* core, int slot);
 void scrollNodeValues(peach_core* core, int slot, double node, std::vector<double>& out);
 void layersDestroy(peach_core* core);
 bool layersDrawsContent(peach_core* core, peach_node node);
+// the axis a platform scroll view moves this css scroller on (0 x, 1 y, 2 both), or -1. its style alone
+// decides, since the view is made for the axis, and a drag on it ends with the view
+int hostedCssScrollAxis(peach_core* core, int slot);
+// a right-to-left scroller's offset runs 0 to -max; its scroll view counts 0 to max from the left
+double hostedCssScrollOrigin(peach_core* core, int slot);
 bool layersDrawsNode(peach_core* core, peach_node node);
+// hit fills each record's PEACH_MOUNT_HIT bits; a host that hit tests through the core leaves them 0
 peach_status readMount(peach_core* core, peach_surface surface, peach_mount_visit visit,
-    void* user, bool drawnScopes);
+    void* user, bool drawnScopes, bool hit);
 }

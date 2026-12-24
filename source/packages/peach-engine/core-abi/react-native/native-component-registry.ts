@@ -32,6 +32,17 @@ export function get(name: string, viewConfigProvider?: () => ViewConfig) {
   const component = forwardRef<unknown, ViewProps>(function NativeComponent(props, ref) {
     if (!host) {
       host = supported(name) ?? undefined
+      if (
+        !host &&
+        process.env.VXRN_PLATFORM === 'android' &&
+        config?.validAttributes &&
+        name.startsWith('ViewManagerAdapter_')
+      ) {
+        const {
+          androidManagedView,
+        }: typeof import('./android-managed-view') = require('./android-managed-view')
+        host = androidManagedView(name, config.validAttributes)
+      }
       if (!host && __peachCall('hasHybridView', name))
         host = hybridView(name, Object.keys(config?.validAttributes ?? {}))
       if (!host && config?.uiViewClassName === 'RCTView') host = configuredView(config)

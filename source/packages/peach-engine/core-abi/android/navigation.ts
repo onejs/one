@@ -4,6 +4,10 @@ import {
   showAndroidAlert,
 } from '@one/runtime/android/navigation'
 
+declare global {
+  function __peachCall(op: 'defaultBack'): void
+}
+
 globalThis.nativeModuleProxy.IntentAndroid = {
   getInitialURL: androidLinking.initialURL,
   openURL: androidLinking.open,
@@ -14,7 +18,7 @@ globalThis.nativeModuleProxy.IntentAndroid = {
 }
 
 globalThis.nativeModuleProxy.DeviceEventManager = {
-  invokeDefaultBackPressHandler: () => __peachCall('exitApp'),
+  invokeDefaultBackPressHandler: () => __peachCall('defaultBack'),
 }
 
 globalThis.nativeModuleProxy.ShareModule = {

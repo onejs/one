@@ -1,8 +1,10 @@
 #include "text_transport.h"
 #include "decoded_resource.h"
+#include "remote_picture.h"
 #include "image_paint.h"
 #include "../core/paragraph_program.h"
 #include "../core/scene_record_types.h"
+#include "../core/scene_stream.h"
 #include "../image/image_node_lifecycle.h"
 #include "include/core/SkData.h"
 #include "include/core/SkColorSpace.h"
@@ -18,10 +20,13 @@
 #include "include/utils/SkNWayCanvas.h"
 #include "include/core/SkPictureRecorder.h"
 #include "include/core/SkStream.h"
+
+extern "C" int peach_is_constrained_memory();
 #include "include/core/SkTypeface.h"
 #include "src/core/SkChecksum.h"
 #include "src/core/SkFontDescriptor.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <list>
 #include <mutex>
@@ -104,6 +109,7 @@ std::vector<uint8_t> picture(const sk_sp<SkPicture>& picture, bool packRaster,
         return nullptr;
     };
     const auto data = picture->serialize(&procs);
+    if (!data) return {};
     return {data->bytes(), data->bytes() + data->size()};
 }
 namespace {
@@ -117,10 +123,11 @@ constexpr size_t kTypefaceBytes = 64 << 20;
 struct TypefaceKey {
     uint64_t hash;
     size_t size;
+    uint32_t base = 0;
     bool operator==(const TypefaceKey&) const = default;
 };
 struct TypefaceKeyHash {
-    size_t operator()(const TypefaceKey& key) const { return key.hash ^ key.size; }
+    size_t operator()(const TypefaceKey& key) const { return key.hash ^ key.size ^ key.base; }
 };
 sk_sp<SkTypeface> typeface(SkStream& stream, void* context) {
     static std::mutex lock;
@@ -132,8 +139,15 @@ sk_sp<SkTypeface> typeface(SkStream& stream, void* context) {
     const size_t start = stream.getPosition();
     SkFontDescriptor descriptor;
     if (!base || !SkFontDescriptor::Deserialize(&stream, &descriptor, nullptr)) return nullptr;
-    const TypefaceKey key{SkChecksum::Hash64(base + start, stream.getPosition() - start),
-                          stream.getPosition() - start};
+    const size_t end = stream.getPosition();
+    if (end < start) return nullptr;
+    // a registered alias can name different font files in two live viewers
+    sk_sp<SkTypeface> registered;
+    if (!descriptor.hasStream() && !peach_text::viewerLoadsFace(
+            descriptor.getFamilyName(), descriptor.getStyle().slant() != SkFontStyle::kUpright_Slant))
+        registered = peach_text::pictureAlias(descriptor.getFamilyName(), descriptor.getStyle());
+    const TypefaceKey key{SkChecksum::Hash64(base + start, end - start), end - start,
+                          registered ? registered->uniqueID() : 0};
     std::lock_guard guard(lock);
     if (generation != peach_image_kit_version()) {
         faces.clear();
@@ -145,7 +159,11 @@ sk_sp<SkTypeface> typeface(SkStream& stream, void* context) {
     sk_sp<SkTypeface> face;
     size_t chargeBytes = 256;
     if (!descriptor.hasStream()) {
-        if (auto collection = peach_text::fontCollection()) {
+        if (registered) {
+            face = descriptor.getVariationCoordinateCount() || descriptor.getCollectionIndex()
+                ? registered->makeClone(descriptor.getFontArguments()) : registered;
+            if (face && face->fontStyle() != descriptor.getStyle()) face.reset();
+        } else if (auto collection = peach_text::fontCollection()) {
             const SkString family(descriptor.getFamilyName());
             const auto matched = collection->findTypefaces({family}, descriptor.getStyle());
             // the collection answers an unregistered family with its default face,
@@ -235,13 +253,34 @@ sk_sp<SkTypeface> typeface(SkStream& stream, void* context) {
     return face;
 }
 }
+const std::string* pictureScope(int slot) {
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+    return peach_core_scene::remoteImageScope(slot);
+#else
+    return nullptr;
+#endif
+}
+
+namespace {
+sk_sp<SkPicture> rejectedPicture() {
+    // a null picture means a resource is pending and schedules another attempt.
+    static const auto empty = [] {
+        SkDebugf("peach: skipped an invalid or over-budget remote picture\n");
+        return SkPicture::MakePlaceholder(SkRect::MakeEmpty());
+    }();
+    return empty;
+}
+}  // namespace
+
 sk_sp<SkPicture> picture(const uint8_t* bytes, size_t length, const std::string* remoteScope,
                          int waitingSlot) {
+    if (remoteScope && length > peach_core_scene::SceneStream::kMaxBytes) return rejectedPicture();
     return peach_decoded_resource::get<SkPicture>(bytes, length, "peach scene picture", [&] {
         struct Images {
             const std::string* scope;
             int waitingSlot;
             bool missing = false;
+            bool rejected = false;
         } images{remoteScope, waitingSlot};
         SkDeserialProcs procs;
         procs.fImageCtx = &images;
@@ -258,6 +297,10 @@ sk_sp<SkPicture> picture(const uint8_t* bytes, size_t length, const std::string*
                 return nullptr;
             }
             if (auto image = peach_image_paint::rasterImage(bytes, length)) return image;
+            if (images.scope && !peach_image_paint::validPictureImageSize(bytes, length)) {
+                images.rejected = true;
+                return nullptr;
+            }
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
             bool pending = false;
             auto image = peach_image_paint::compositorPictureImage(bytes, length,
@@ -271,10 +314,13 @@ sk_sp<SkPicture> picture(const uint8_t* bytes, size_t length, const std::string*
         procs.fTypefaceCtx = &images.missing;
         procs.fTypefaceStreamProc = typeface;
         auto picture = SkPicture::MakeFromData(bytes, length, &procs);
+        if (remoteScope && (images.rejected || !picture ||
+                            (!images.missing && !RemotePicture::accepts(*picture))))
+            return rejectedPicture();
         return images.missing ? nullptr : picture;
     }, [length](const SkPicture& picture) {
         return std::max(length, picture.approximateBytesUsed());
-    });
+    }, remoteScope);
 }
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
 namespace {
@@ -293,6 +339,7 @@ public:
 private:
     void onDrawImage2(const SkImage* image, SkScalar x, SkScalar y, const SkSamplingOptions& sampling,
                       const SkPaint* paint) override {
+        if (!image) return;
         onDrawImageRect2(image, SkRect::Make(image->bounds()),
                          SkRect::MakeXYWH(x, y, image->width(), image->height()), sampling, paint,
                          kFast_SrcRectConstraint);
@@ -300,18 +347,21 @@ private:
     void onDrawImageRect2(const SkImage* image, const SkRect& src, const SkRect& dst,
                           const SkSamplingOptions& sampling, const SkPaint* paint,
                           SrcRectConstraint constraint) override {
+        if (!image) return;
         const auto matrix = getLocalToDeviceAs3x3();
         const float scale = matrix.hasPerspective() || src.isEmpty()
             ? INFINITY
             : matrix.getMaxScale() * float(pixelsPerPoint_) *
                   std::max(dst.width() / src.width(), dst.height() / src.height());
-        if (const auto variant = images_.draw(image, scale)) {
-            const float x = float(variant->width()) / image->width();
-            const float y = float(variant->height()) / image->height();
-            SkNWayCanvas::onDrawImageRect2(
-                variant.get(), SkRect::MakeLTRB(src.fLeft * x, src.fTop * y, src.fRight * x, src.fBottom * y),
-                dst, sampling, paint, constraint);
-            return;
+        if (image->width() > 0 && image->height() > 0) {
+            if (const auto variant = images_.draw(image, scale)) {
+                const float x = float(variant->width()) / image->width();
+                const float y = float(variant->height()) / image->height();
+                SkNWayCanvas::onDrawImageRect2(
+                    variant.get(), SkRect::MakeLTRB(src.fLeft * x, src.fTop * y, src.fRight * x, src.fBottom * y),
+                    dst, sampling, paint, constraint);
+                return;
+            }
         }
         SkNWayCanvas::onDrawImageRect2(image, src, dst, sampling, paint, constraint);
     }
@@ -326,6 +376,7 @@ private:
 
 std::span<const uint8_t> remotePicture(std::span<const uint8_t> leaf, std::vector<double>& offers,
                                        double pixelsPerPoint, bool* provisional) {
+    if (!std::isfinite(pixelsPerPoint) || pixelsPerPoint <= 0) return leaf;
     peach_scene_svg_picture_record header;
     if (leaf.size() < sizeof header) return leaf;
     std::memcpy(&header, leaf.data(), sizeof header);
@@ -387,7 +438,9 @@ std::vector<uint8_t> decorations(peach_text::AttributedParagraph* paragraph) {
     return bytes;
 }
 bool decorations(peach_text::AttributedParagraph* paragraph, const uint8_t* bytes, size_t length) {
+    if (!paragraph) return false;
     if (!length) return true;
+    if (!bytes) return false;
     Reader reader{bytes, length};
     const auto head = reader.take(4);
     if (!head) return false;
@@ -454,10 +507,16 @@ void archive(int slot, const Archive& input) {
         return;
     }
     auto* rich = input.attributed ? peach::lanePointer<peach_text::AttributedParagraph>(data[0]) : nullptr;
+    auto* plain = rich ? nullptr : peach::lanePointer<skia::textlayout::Paragraph>(data[0]);
+    if (!rich && !plain) {
+        portable::clear(slot);
+        publishChange();
+        return;
+    }
     double lanes[portable::kLanes] = {};
     std::copy_n(input.geometry, 10, lanes);
     lanes[10] = data[3]; lanes[11] = data[4]; lanes[12] = data[5];
-    lanes[13] = rich ? rich->width() : peach::lanePointer<skia::textlayout::Paragraph>(data[0])->getMaxWidth();
+    lanes[13] = rich ? rich->width() : plain->getMaxWidth();
     if (input.selection) std::copy_n(input.selection, 33, lanes + portable::kSelection);
     lanes[portable::kSelection] = 0;
     const auto& numeric = input.numeric;
@@ -552,7 +611,8 @@ struct ImportedParagraphCache {
             lru.splice(lru.begin(), lru, it->second);
             return;
         }
-        while (lru.size() >= kMaxEntries) {
+        const size_t maxEntries = peach_is_constrained_memory() ? 128 : kMaxEntries;
+        while (lru.size() >= maxEntries) {
             index.erase(lru.back().first);
             lru.pop_back();
         }
@@ -589,6 +649,7 @@ bool Imported::prepare(const peach_text_record::View& program,
                        sk_sp<skia::textlayout::FontCollection> fonts, double generation, int slot) {
     namespace portable = peach_text_record;
     const double* placement = program.lanes();
+    if (!placement || !fonts) return false;
     const bool attributed = placement[portable::kAttributed] != 0;
     const uint64_t layoutGen = peach_text::fontLayoutGeneration();
     changed = revision != program.revision || fontGeneration != generation ||
@@ -636,11 +697,13 @@ bool Imported::prepare(const peach_text_record::View& program,
             paragraphCache.put(cacheKey, {paragraph, this->attributed});
         }
     }
+    const auto* scope = program.size(portable::overlay) || program.size(portable::underlay)
+        ? pictureScope(slot) : nullptr;
     overlay = peach_text_transport::picture(program.part(portable::overlay),
-            program.size(portable::overlay));
+            program.size(portable::overlay), scope, slot);
     if (program.size(portable::overlay) && !overlay) return false;
 
-    underlay = picture(program.part(portable::underlay), program.size(portable::underlay));
+    underlay = picture(program.part(portable::underlay), program.size(portable::underlay), scope, slot);
     if (program.size(portable::underlay) && !underlay) return false;
     const size_t count = program.size(portable::lineShifts) / sizeof(float);
     if (count && (!paragraph || count != paragraph->lineNumber())) return false;
@@ -667,18 +730,21 @@ bool Imported::prepare(const peach_text_record::View& program,
     return true;
 }
 void Imported::placeEmbeds(int slot) const {
+    if (slot < 0 || !peach_scene::scene_integers) return;
     std::vector<int32_t> embeds;
     const auto integer = [](int at,int lane) { return peach_scene::scene_integers[at * peach_scene::kI32Stride + lane]; };
-    const auto find = [&](auto&& self,int parent,int tag) -> int {
-        for (int child = integer(parent,peach_scene::kFirstChild); child >= 0; child = integer(child,peach_scene::kNextSibling)) {
+    const auto find = [&](auto&& self,int parent,int tag,int depth) -> int {
+        if (depth > 128) return -1;
+        int steps = 0;
+        for (int child = integer(parent,peach_scene::kFirstChild); child >= 0 && steps < 4096; child = integer(child,peach_scene::kNextSibling), ++steps) {
             if (integer(child,peach_scene::kTag) == tag) return child;
-            const int found = self(self,child,tag);
+            const int found = self(self,child,tag,depth + 1);
             if (found >= 0) return found;
         }
         return -1;
     };
     for (const int tag : embedTags) {
-        const int found = find(find,slot,tag);
+        const int found = find(find,slot,tag,0);
         if (found >= 0) embeds.push_back(found);
     }
     peach_core_scene::setSceneInlineEmbeds(slot,embeds.data(),embeds.size());

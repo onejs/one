@@ -23,6 +23,7 @@
 #include "include/core/SkShader.h"
 #include "include/core/SkSurface.h"
 #include "include/core/SkTileMode.h"
+#include "include/effects/SkGradient.h"
 #include "include/effects/SkImageFilters.h"
 #include "include/effects/SkRuntimeEffect.h"
 #include "src/shaders/SkImageShader.h"
@@ -58,6 +59,19 @@ int peach_box_shadow(SkCanvas* canvas, float r, float g, float b, float a, SkMas
 void peach_box_clip_padding(SkCanvas* canvas, double x, double y, double w, double h,
                             double tl, double tr, double br, double bl, double squircle,
                             double topBW, double rightBW, double bottomBW, double leftBW);
+int peach_box_draw(SkCanvas* canvas, const SkPaint* paint, double x, double y, double w, double h,
+                   double tl, double tr, double br, double bl, double squircle);
+void peach_box_clip_difference(SkCanvas* canvas, double x, double y, double w, double h,
+                               double tl, double tr, double br, double bl, double squircle);
+void peach_box_cached_outer_shadow(SkCanvas* canvas, float r, float g, float b, float a,
+                                   double squircle, double sigma, double sx, double sy, double sw,
+                                   double sh, double stl, double str, double sbr, double sbl,
+                                   const SkPixmap* composite, int motion, double divisor);
+void peach_box_cached_outer_shadow_elliptical(SkCanvas* canvas, float r, float g, float b, float a,
+                                              double sigma, double sx, double sy, double sw,
+                                              double sh, double rxtl, double rxtr, double rxbr,
+                                              double rxbl, double rytl, double rytr, double rybr,
+                                              double rybl, int motion, double strokeWidth = 0);
 }
 
 namespace peach_glass {
@@ -194,6 +208,27 @@ public:
         return peach_surface_snapshot::take(std::move(target));
     }
 
+    // half `sigma` and half `wide` when there is a wide blur, else `sigma` alone
+    sk_sp<SkImage> draw(SkSurface* parent, SkImage* sharp, SkIRect crop, double sigma, double wide,
+                        double scale) {
+        sk_sp<SkImage> image = draw(parent, sharp, crop, sigma, scale);
+        if (!image || !wide) return image;
+        const double wideScale = std::min(scale, 2 / wide);
+        const sk_sp<SkImage> tail = draw(parent, sharp, crop, wide, wideScale);
+        sk_sp<SkSurface> target = scratch(parent, image->width(), image->height());
+        if (!tail || !target) return nullptr;
+        SkCanvas* canvas = target->getCanvas();
+        SkPaint paint;
+        paint.setBlendMode(SkBlendMode::kSrc);
+        canvas->drawImage(image, 0, 0, SkSamplingOptions(), &paint);
+        paint.setBlendMode(SkBlendMode::kSrcOver);
+        paint.setAlphaf(0.5f);
+        paint.setShader(glassSample(tail.get(), tail->dimensions(), SkFilterMode::kLinear));
+        canvas->scale(static_cast<float>(scale / wideScale), static_cast<float>(scale / wideScale));
+        canvas->drawPaint(paint);
+        return peach_surface_snapshot::take(std::move(target));
+    }
+
     sk_sp<SkImage> draw(SkSurface* parent, SkImage* sharp, SkIRect crop, double sigma, double scale) {
         const int blurW = std::max(1.0, std::ceil(crop.width() * scale));
         const int blurH = std::max(1.0, std::ceil(crop.height() * scale));
@@ -312,7 +347,7 @@ private:
     // a target drawn once and handed to its image whole: the backend's
     // scratch textures recycle it, and no copy splits a pass
     static sk_sp<SkSurface> scratch(SkSurface* parent, int width, int height) {
-        return parent->makeSurface(SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
+        return parent->makeSurface(SkImageInfo::Make(width, height, parent->imageInfo().colorType(),
                                                      kPremul_SkAlphaType, SkColorSpace::MakeSRGB()));
     }
 
@@ -385,7 +420,7 @@ inline SkRRect rrectRadii(double x, double y, double w, double h, const double r
 // the geometric mean of the two scales with the shape stretched to match, so
 // the blur stays uniform
 inline void drawShadow(SkCanvas* canvas, double x, double y, double w, double h,
-                       const double* v, double squircle) {
+                       const double* v, double squircle, int motion = 0) {
     const double* radius = v;
     const double offsetY = v[6];
     const double spreadX = v[7];
@@ -400,6 +435,16 @@ inline void drawShadow(SkCanvas* canvas, double x, double y, double w, double h,
         double r[4];
         for (int i = 0; i < 4; i++)
             r[i] = jsMax(0, jsMin(jsMin(shadowW, shadowH) / 2, radius[i] + jsMax(spreadX, spreadY)));
+        if (v[5] > 0) {
+            canvas->save();
+            peach_box_clip_difference(canvas, x, y, w, h, radius[0], radius[1], radius[2],
+                                      radius[3], squircle);
+            peach_box_cached_outer_shadow(canvas, 0, 0, 0, static_cast<float>(v[4]), squircle,
+                                          v[5], x - spreadX, y + offsetY - spreadY, shadowW,
+                                          shadowH, r[0], r[1], r[2], r[3], nullptr, motion, 0);
+            canvas->restore();
+            return;
+        }
         const sk_sp<SkMaskFilter> blur =
                 SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, static_cast<float>(v[5]), true);
         peach_box_shadow(canvas, 0, 0, 0, static_cast<float>(v[4]), blur.get(), 1, squircle, 1,
@@ -448,32 +493,52 @@ inline void drawShadow(SkCanvas* canvas, double x, double y, double w, double h,
             rx[i] = jsMax(0, jsMin(shadowW / 2, (radius[i] + spreadX) * kx));
             ry[i] = jsMax(0, jsMin(shadowH / 2, (radius[i] + spreadY) * ky));
         }
-        canvas->drawRRect(rrectRadii((x - spreadX) * kx, (y + offsetY - spreadY) * ky, shadowW,
-                                     shadowH, rx, ry),
-                          paint);
+        if (v[5] > 0 && (v[9] == 0 || (kx == 1 && ky == 1))) {
+            peach_box_cached_outer_shadow_elliptical(
+                    canvas, 0, 0, 0, static_cast<float>(v[4]), v[5], (x - spreadX) * kx,
+                    (y + offsetY - spreadY) * ky, shadowW, shadowH, rx[0], rx[1], rx[2], rx[3],
+                    ry[0], ry[1], ry[2], ry[3], motion, v[9]);
+        } else {
+            canvas->drawRRect(rrectRadii((x - spreadX) * kx, (y + offsetY - spreadY) * ky, shadowW,
+                                         shadowH, rx, ry),
+                              paint);
+        }
     }
     canvas->restore();
 }
 
-// the outer rim: a wall band and an end band, each a hairline shadow of the
-// box with its footprint punched out. v: the rim width, the wall and end
-// opacities, the corner radii and the continuous-corner shape. returns the
-// path draws it made
+// the outer rim: an even ring outside the box, faint along its ends and darkening
+// round each corner to its walls. v: the rim width, the wall and end opacities,
+// the corner radii and the continuous-corner shape. returns the path draws it made
 inline int drawRim(SkCanvas* canvas, double x, double y, double w, double h, const double* v) {
     const double width = v[0];
-    const double inset = width / 2;
     const double* radii = v + 3;
-    int draws = 0;
-    for (int axis = 0; axis < 2; axis++) {
-        const bool wall = axis == 0;
-        draws += peach_box_shadow(canvas, 0, 0, 0, static_cast<float>(wall ? v[1] : v[2]),
-                                  nullptr, 1, v[7], 1, x, y, w, h, radii[0], radii[1], radii[2],
-                                  radii[3], 1, wall ? x - width : x + inset,
-                                  wall ? y + inset : y - width,
-                                  wall ? w + 2 * width : w - 2 * inset,
-                                  wall ? h - 2 * inset : h + 2 * width, radii[0], radii[1],
-                                  radii[2], radii[3]);
+    // a continuous corner's curve runs past its radius
+    const double reach = std::min(1.3 * *std::max_element(radii, radii + 4) / h, 0.5);
+    constexpr float kTurn[] = {0, 0.03f, 0.1f, 0.24f, 0.5f, 1};
+    constexpr float kRise[] = {0, 0.29f, 0.45f, 0.61f, 0.78f, 1};
+    constexpr int kStops = std::size(kTurn);
+    std::array<SkColor4f, 2 * kStops> colors;
+    std::array<float, 2 * kStops> at;
+    for (int i = 0; i < kStops; ++i) {
+        const float alpha = static_cast<float>(v[2] + (v[1] - v[2]) * kRise[i]);
+        const float offset = static_cast<float>(kTurn[i] * reach);
+        colors[i] = colors[2 * kStops - 1 - i] = {0, 0, 0, alpha};
+        at[i] = offset;
+        at[2 * kStops - 1 - i] = 1 - offset;
     }
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    const SkGradient fade({{colors.data(), colors.size()}, {at.data(), at.size()},
+                           SkTileMode::kClamp, nullptr}, {});
+    const SkPoint ends[] = {{0, static_cast<float>(y)}, {0, static_cast<float>(y + h)}};
+    paint.setShader(SkShaders::LinearGradient(ends, fade, nullptr));
+    canvas->save();
+    peach_box_clip_difference(canvas, x, y, w, h, radii[0], radii[1], radii[2], radii[3], v[7]);
+    const int draws = peach_box_draw(canvas, &paint, x - width, y - width, w + 2 * width,
+                                     h + 2 * width, radii[0] + width, radii[1] + width,
+                                     radii[2] + width, radii[3] + width, v[7]);
+    canvas->restore();
     return draws;
 }
 
@@ -1497,7 +1562,7 @@ R"glassprogram(
   half3 finalColor = bgColor;
   finalColor = mix(finalColor, darkTintRgb, half(darkTintA * iBodyOpacity * 0.5));
   finalColor = mix(finalColor, tintRgb, half(tintA * iBodyOpacity));
-  half curveLuma = dot(bgColor, LUMA);
+  half curveLuma = dot(bgColor, LUMA709);
   half curveLevel = half(iBodyCurve.x) +
     curveLuma * (half(iBodyCurve.y) + curveLuma * (half(iBodyCurve.z) + curveLuma * half(iBodyCurve.w)));
   half3 curveBody = clamp(
@@ -1506,7 +1571,7 @@ R"glassprogram(
     half3(1.0)
   );
   finalColor = mix(finalColor, curveBody, half(iBodyCurveChroma.y * iBodyOpacity));
-  half unresolvedContrast = abs(dot(sharpColor, LUMA) - curveLuma);
+  half unresolvedContrast = abs(dot(sharpColor, LUMA709) - curveLuma);
   half darkShare = max(half(1.0) - curveLuma, half(0.0));
   finalColor += half3(half(iDetailLift * lightScheme) * unresolvedContrast *
     abs(curveLuma - half(0.5)) * darkShare * sqrt(darkShare));
@@ -1517,7 +1582,7 @@ R"glassprogram(
 R"glassprogram(
   float2 rimProbePixel = pixelCoord +
     (surfaceNormal.x * iLocalToPixelX + surfaceNormal.y * iLocalToPixelY) * (6.0 * iPixelsPerPoint);
-  half rimLuma = dot(bg.eval(rimProbePixel).rgb, LUMA);
+  half rimLuma = dot(bg.eval(rimProbePixel).rgb, LUMA709);
   half rimLevel = half(iBodyCurve.x) +
     rimLuma * (half(iBodyCurve.y) + rimLuma * (half(iBodyCurve.z) + rimLuma * half(iBodyCurve.w)));
   half curveRim = half(iBodyCurveRim.x) + rimLuma * half(iBodyCurveRim.y) + rimLevel * half(iBodyCurveRim.z) +
@@ -2260,7 +2325,7 @@ R"glassprogram(
   half3 finalColor = bgColor;
   finalColor = mix(finalColor, darkTintRgb, half(darkTintA * iBodyOpacity * 0.5));
   finalColor = mix(finalColor, tintRgb, half(tintA * iBodyOpacity));
-  half curveLuma = dot(bgColor, LUMA);
+  half curveLuma = dot(bgColor, LUMA709);
   half curveLevel = half(iBodyCurve.x) +
     curveLuma * (half(iBodyCurve.y) + curveLuma * (half(iBodyCurve.z) + curveLuma * half(iBodyCurve.w)));
   half3 curveBody = clamp(
@@ -2269,7 +2334,7 @@ R"glassprogram(
     half3(1.0)
   );
   finalColor = mix(finalColor, curveBody, half(iBodyCurveChroma.y * iBodyOpacity));
-  half unresolvedContrast = abs(dot(sharpColor, LUMA) - curveLuma);
+  half unresolvedContrast = abs(dot(sharpColor, LUMA709) - curveLuma);
   half darkShare = max(half(1.0) - curveLuma, half(0.0));
   finalColor += half3(half(iDetailLift * lightScheme) * unresolvedContrast *
     abs(curveLuma - half(0.5)) * darkShare * sqrt(darkShare));
@@ -2280,7 +2345,7 @@ R"glassprogram(
 R"glassprogram(
   float2 rimProbePixel = pixelCoord +
     (surfaceNormal.x * iLocalToPixelX + surfaceNormal.y * iLocalToPixelY) * (6.0 * iPixelsPerPoint);
-  half rimLuma = dot(bg.eval(rimProbePixel).rgb, LUMA);
+  half rimLuma = dot(bg.eval(rimProbePixel).rgb, LUMA709);
   half rimLevel = half(iBodyCurve.x) +
     rimLuma * (half(iBodyCurve.y) + rimLuma * (half(iBodyCurve.z) + rimLuma * half(iBodyCurve.w)));
   half curveRim = half(iBodyCurveRim.x) + rimLuma * half(iBodyCurveRim.y) + rimLevel * half(iBodyCurveRim.z) +
@@ -2821,6 +2886,8 @@ struct Key {
     // proof checks covers the crop
     bool damaged = false;
     bool appMotion = false;
+    // content that never classified may hold the glass's first ink reader
+    bool contentUnclassified = false;
 };
 
 // frame state belongs to the surface; authored glass programs own no images.
@@ -2970,6 +3037,39 @@ public:
         if (owner == surfaces_.end()) return false;
         auto found = owner->second.entries.find(key);
         return found != owner->second.entries.end() && found->second.snapshot != snapshot;
+    }
+
+    // a padded backdrop entry covering a slightly moving/stretching glass on the same texel grid
+    bool paddedRect(double surface, const std::string& key, int64_t tag, double f,
+                    double x0, double y0, double x1, double y1,
+                    double& outX0, double& outY0, double& outX1, double& outY1) const {
+        auto owner = surfaces_.find(surface);
+        if (owner == surfaces_.end()) return false;
+        auto found = owner->second.entries.find(key);
+        if (found == owner->second.entries.end()) return false;
+        const Entry& entry = found->second;
+        if (entry.ownerTag != tag || entry.padF != f || !(entry.padF > 0)) return false;
+        if (entry.padX0 > x0 || entry.padY0 > y0 || entry.padX1 < x1 || entry.padY1 < y1)
+            return false;
+        outX0 = entry.padX0;
+        outY0 = entry.padY0;
+        outX1 = entry.padX1;
+        outY1 = entry.padY1;
+        return true;
+    }
+
+    void setPaddedRect(double surface, const std::string& key, double f,
+                       double x0, double y0, double x1, double y1) {
+        auto owner = surfaces_.find(surface);
+        if (owner == surfaces_.end()) return;
+        auto found = owner->second.entries.find(key);
+        if (found == owner->second.entries.end()) return;
+        Entry& entry = found->second;
+        entry.padF = f;
+        entry.padX0 = x0;
+        entry.padY0 = y0;
+        entry.padX1 = x1;
+        entry.padY1 = y1;
     }
 
     // an entry no damage reached since its image was proven, which replays
@@ -3202,6 +3302,11 @@ private:
         int cropY = 0;
         int cropW = 0;
         int cropH = 0;
+        double padX0 = 0;
+        double padY0 = 0;
+        double padX1 = 0;
+        double padY1 = 0;
+        double padF = 0;
         bool portal = false;
         bool layered = false;
         uint64_t used = 0;

@@ -18,7 +18,8 @@
 #include <array>
 #if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
 #include <bit>
-extern "C" bool peach_graphite_reuses_glass_fields(const skgpu::graphite::Recorder*);
+extern "C" bool peach_graphite_reuses_glass_captures(const skgpu::graphite::Recorder*);
+extern "C" bool peach_graphite_rounds_glass_fields(const skgpu::graphite::Recorder*);
 #endif
 #include <cmath>
 #include <vector>
@@ -29,12 +30,14 @@ extern "C" bool peach_graphite_reuses_glass_fields(const skgpu::graphite::Record
 namespace peach_uikit_glass {
 
 inline SkCanvas::SaveLayerFlags backdropF16Flag(const SkCanvas* canvas) {
-#if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
-    if (canvas && peach_graphite_reuses_glass_fields(canvas->recorder())) return 0;
-#else
     (void)canvas;
-#endif
+#if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
+    // keep browser Graphite seeded backdrop layers at surface precision: avoids
+    // 2x RGBA16F VRAM and 30+ duplicate RGBA16F Metal/WebGPU pipeline compiles.
+    return 0;
+#else
     return SkCanvas::kF16ColorType;
+#endif
 }
 
 inline sk_sp<SkRuntimeEffect> sdfUnionEffect() {
@@ -95,7 +98,7 @@ private:
 #if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
         // webkit retains retired textures across frames. reuse the large field
         // intermediates while keeping kernel taps inside the logical subset.
-        if (peach_graphite_reuses_glass_fields(parent->recorder())) {
+        if (peach_graphite_rounds_glass_fields(parent->recorder())) {
             if (width > 512 && width < 2048) width = std::bit_ceil(unsigned(width));
             if (height > 512 && height < 2048) height = std::bit_ceil(unsigned(height));
         }
@@ -104,7 +107,7 @@ private:
     }
 
     static sk_sp<SkImage> generate(SkSurface* parent, int width, int height, const float* values,
-                                    float left, float top, bool kept) {
+                                    float left, float top, bool kept, float initScale = 1) {
         auto surface = target(parent, width, height, kept);
         const auto effect = sdfUnionEffect();
         if (!effect || !surface) return nullptr;
@@ -115,8 +118,9 @@ private:
         paint.setBlendMode(SkBlendMode::kSrc);
         auto canvas = surface->getCanvas();
         canvas->save();
+        if (initScale != 1) canvas->scale(1.0f / initScale, 1.0f / initScale);
         canvas->translate(-left, -top);
-        canvas->drawRect(SkRect::MakeXYWH(left, top, width, height), paint);
+        canvas->drawRect(SkRect::MakeXYWH(left, top, width * initScale, height * initScale), paint);
         canvas->restore();
         return peach_surface_snapshot::take(std::move(surface));
     }
@@ -240,13 +244,28 @@ private:
 public:
     static sk_sp<SkShader> shader(SkSurface* parent, int width, int height, const float* values,
                                    float left, float top, float radius, double unit, SkTileMode tile) {
-        auto input = generate(parent, width, height, values, left, top, radius <= 0);
+        // evaluate the analytical union field directly at the first coarse reduction
+        // scale when the gaussian is wide enough, avoiding full-res f16 generation + downsampling.
+        float scale = 1;
+        double variance = radius > 0 ? static_cast<double>(radius) * radius : 0;
+        const bool large = variance > 100;
+        if (radius > 0 && variance >= 400 && variance / 16 - 1.1025 >= (large ? 7.5 : 3.5)) {
+            scale = 4;
+            width = (width + 3) / 4;
+            height = (height + 3) / 4;
+            variance /= 16;
+        } else if (radius > 0 && variance >= 100 && variance > (large ? 56.25 : 12.25)) {
+            scale = 2;
+            width = (width + 1) / 2;
+            height = (height + 1) / 2;
+            variance /= 4;
+        }
+        auto input = generate(parent, width, height, values, left, top, radius <= 0, scale);
         if (!input) return nullptr;
         const auto sample = [&](SkTileMode mode, const SkMatrix* matrix) {
             return SkImageShader::MakeSubset(input, SkRect::MakeIWH(width, height), mode, mode,
                     SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone), matrix);
         };
-        float scale = 1;
         const auto result = [&] {
             const auto transform = SkMatrix::MakeAll(scale / unit, 0, left / unit,
                     0, scale / unit, top / unit, 0, 0, 1);
@@ -257,8 +276,6 @@ public:
         const auto effect = kernelEffect();
         if (!effect) return nullptr;
 #endif
-        double variance = static_cast<double>(radius) * radius;
-        const bool large = variance > 100;
         const auto stage = [&](const Kernel& kernel, int axis, int factor, bool kept) -> bool {
 #if !PEACH_CPU_GLASS_RASTER
             const auto child = sample(SkTileMode::kClamp, nullptr);
@@ -307,6 +324,53 @@ public:
         return result();
     }
 
+};
+
+class SdfFieldCache {
+public:
+    struct Key {
+        float left, top;
+        int width, height;
+        float sigma;
+        std::array<float, 18> generated;
+        double unit;
+        SkTileMode tile;
+        bool operator==(const Key&) const = default;
+    };
+
+    void clear() { entries_.clear(); }
+    void dispose(uintptr_t parent) {
+        std::erase_if(entries_, [parent](const Entry& entry) {
+            return reinterpret_cast<uintptr_t>(entry.parent) == parent;
+        });
+    }
+
+    sk_sp<SkShader> get(SkSurface* parent, int slot, const Key& key) {
+        for (const auto& entry : entries_) {
+            if (entry.parent == parent && entry.key == key) return entry.shader;
+        }
+        // release the previous contour before graphite allocates the next animation frame.
+        if (slot >= 0) {
+            std::erase_if(entries_, [parent, slot](const Entry& entry) {
+                return entry.parent == parent && entry.slot == slot;
+            });
+        }
+        auto shader = SdfField::shader(parent, key.width, key.height, key.generated.data(),
+                                       key.left, key.top, key.sigma, key.unit, key.tile);
+        if (!shader) return nullptr;
+        if (entries_.size() >= 8) entries_.erase(entries_.begin());
+        entries_.push_back({parent, slot, key, shader});
+        return shader;
+    }
+
+private:
+    struct Entry {
+        SkSurface* parent;
+        int slot;
+        Key key;
+        sk_sp<SkShader> shader;
+    };
+    std::vector<Entry> entries_;
 };
 }
 #endif

@@ -24,7 +24,7 @@ struct BackdropRecord {
     const auto& c = vibrancyColors;
     return {static_cast<float>(c[i]), static_cast<float>(c[i + 1]), static_cast<float>(c[i + 2]),
             static_cast<float>(c[i + 8]), static_cast<float>(c[i + 9]), static_cast<float>(c[i + 10]),
-            !(plusColors & 2) ? -1.0f : !(plusColors & 1) ? 2.0f : 0.488f};
+            !(plusColors & 2) || (plusColors == 3 && !dark) ? -1.0f : 2.0f};
   }
   // a CAColorMatrix's r, g and b rows (four weights and a bias each); the
   // blender keeps the backdrop's alpha, so a style's alpha row is not read

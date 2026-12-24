@@ -115,7 +115,11 @@ class Txn {
   // nothing changed, when a command reaches another node
   bool commitDetached(Apply apply, void* user);
   void abandon();
-  PayloadStorage takePayloadStorage() { return std::move(payloads_); }
+  // the next transaction reuses it, but one stylesheet with fonts must not size it for good.
+  PayloadStorage takePayloadStorage() {
+    if (payloads_.bytes.capacity() > 256 * 1024) payloads_.bytes = std::vector<uint8_t>();
+    return std::move(payloads_);
+  }
   // the command a failed apply or commit stopped at, or the command count
   // when the batch failed as a whole
   size_t failedCommand() const { return failed_; }
@@ -227,8 +231,16 @@ class Table {
   std::array<double, 2> scrollChildExtent(peach_node node);
   void visitRecords(void (*visit)(peach_node));
   void markWire(peach_node node, double revision, bool content, bool shape);
-  void beginWireBatch();
-  void endWireBatch();
+  class WireBatch {
+   public:
+    explicit WireBatch(Table& table);
+    ~WireBatch();
+    WireBatch(const WireBatch&) = delete;
+    WireBatch& operator=(const WireBatch&) = delete;
+
+   private:
+    Table& table_;
+  };
   double nextWireRevision();
   void markStyle(peach_node node);
   void markFrame(peach_node node, double epoch);
@@ -240,7 +252,7 @@ class Table {
   void setParent(peach_node node, peach_node parent);
   std::vector<peach_node> orphanedNodes();
   double ancestorFrameRevision(peach_node node);
-  bool canInsert(peach_node parent, peach_node child);
+  bool within(peach_node node, peach_node ancestor);
   int editChildren(peach_node parent, peach_node child, peach_node before, int op);
   std::array<double, 12> clocks{0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0};
   double treeChangedAt = -INFINITY;

@@ -4,6 +4,7 @@ import { Storage } from '../storage/plain.android'
 import { createNativeSchemeProvider } from './nativeSchemeProvider'
 import { createSchemeStore, schemeKey } from './schemeStore'
 
+export { MetaTheme } from './nativeSchemeProvider'
 export type { Scheme, SchemeSetting, UserScheme } from './schemeStore'
 
 const store = createSchemeStore({

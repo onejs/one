@@ -24,7 +24,11 @@ type FieldSpec =
   | { kind: 'choice'; values: readonly string[]; name?: string }
   | { kind: 'struct'; struct: RecordStruct; optional: boolean }
   | { kind: 'list'; of: Field; optional: boolean }
-export type Field<V = unknown> = FieldSpec & { readonly [valueType]?: { value: V } }
+export type Field<V = unknown> = FieldSpec & {
+  // written after fields a published reader already reads, so that reader skips it
+  appended?: true
+  readonly [valueType]?: { value: V }
+}
 type Fields = Readonly<Record<string, Field>>
 export type RecordStruct = {
   name: string
@@ -101,6 +105,7 @@ export const list = <V>(of: Field<V>): Field<readonly V[]> => ({
   of,
   optional: false,
 })
+export const appended = <V>(field: Field<V>): Field<V> => ({ ...field, appended: true })
 // a list that may be absent, apart from empty
 export const optionalList = <V>(
   of: Field<V>,
@@ -196,6 +201,7 @@ export const TABS = struct('Tabs', {
   prominentScreenKey: string(),
   nativeDefaults: flag(),
   screens: list(inline(tabScreen)),
+  layoutDirection: appended(choice(['inherit', 'ltr', 'rtl'])),
 })
 
 // react-native-screens' ios native stack as One's uikit stack drives it
@@ -413,6 +419,8 @@ export const STACK = struct('Stack', {
     }),
   ),
   routes: list(inline(stackRoute)),
+  // the navigation bar's overrideUserInterfaceStyle
+  userInterfaceStyle: appended(string()),
 })
 
 // One's OneSwiftHost, a swift package view a desktop host places for its swift

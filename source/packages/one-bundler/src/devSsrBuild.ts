@@ -1,6 +1,5 @@
 import { isAbsolute } from 'node:path'
-import { isBunEmbedded } from '@one/host-paths'
-import { bunExecutable, bunEnvironment } from './bunProcess'
+import { bunExecutable, bunEnvironment, isBunEmbedded } from './bunProcess'
 import { frameworkModule } from './frameworkFiles'
 import type { createBunPlugin } from './bun'
 import type { Input, Result, Query, Start, Output, Cache, Done } from './devSsrLink'

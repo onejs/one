@@ -288,16 +288,22 @@ final class OneNativeHostingController<Content: View>: UIHostingController<Conte
     detach()
   }
 
+  override func willMove(toParent newParent: UIViewController?) {
+    if newParent == nil, let parent {
+      navigationForwarder?.target = nil
+      for edge in [NSDirectionalRectEdge.top, .bottom] {
+        if let scroll = contentScrollView(for: edge), parent.contentScrollView(for: edge) === scroll {
+          parent.setContentScrollView(nil, for: edge)
+        }
+      }
+      stopFollowingStyle()
+    }
+    super.willMove(toParent: newParent)
+  }
+
   func detach() {
     guard isAttached || parent != nil else { return }
-    navigationForwarder?.target = nil
-    for edge in [NSDirectionalRectEdge.top, .bottom] {
-      if let parent, let scroll = contentScrollView(for: edge), parent.contentScrollView(for: edge) === scroll {
-        parent.setContentScrollView(nil, for: edge)
-      }
-    }
-    stopFollowingStyle()
-    if parent != nil { willMove(toParent: nil) }
+    if parent != nil { willMove(toParent: nil) } else { stopFollowingStyle() }
     view.removeFromSuperview()
     if parent != nil { removeFromParent() }
   }

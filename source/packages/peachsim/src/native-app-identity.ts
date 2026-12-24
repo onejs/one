@@ -76,12 +76,17 @@ export interface NativeAppIdentity {
   bundleName?: string
   // CFBundleShortVersionString; null when the app declares none (iOS 3 era apps).
   appVersion: string | null
-  buildVersion: string
+  buildVersion: string | null
   bundleIdentifier: string
   platform: NativeAppIdentityPlatform
   // declarations from the selected app manifest merger output; install-time
   // SDK filtering belongs to the evaluation's device, not the bundle builder.
   androidManifestPermissions?: readonly AndroidManifestPermission[]
+  // the merged manifest's uses-sdk targetSdkVersion, application supportsRtl and
+  // usesCleartextTraffic, which the app's compiled Kotlin modules read from its package
+  androidTargetSdk?: number
+  androidSupportsRtl?: true
+  androidUsesCleartextTraffic?: true
   // the application meta-data one prebuild stamps for native.app.photoLibrary.addOnly.
   // carried only from the completed merger output when the value is literal true.
   androidPhotoLibraryAddOnly?: true
@@ -100,6 +105,8 @@ export interface NativeAppIdentity {
   // ordered, resolved keychain groups from the selected signing entitlement input.
   keychainAccessGroups?: readonly string[]
   applicationGroups?: readonly string[]
+  // the entitled iCloud containers in order; SwiftData syncs with the first.
+  cloudKitContainers?: readonly string[]
   siriEntitled?: boolean
   healthKitEntitled?: boolean
   shareIntoAppGroupId?: string
@@ -136,6 +143,14 @@ export function readSigningEntitlements(
   }
   const accessGroups = read('keychain-access-groups')
   const applicationGroups = read('com.apple.security.application-groups')
+  const containers = dictionary['com.apple.developer.icloud-container-identifiers']
+  // a container a build setting leaves empty is not entitled; it never fails the build.
+  const cloudKitContainers = Array.isArray(containers)
+    ? containers.flatMap((container) => {
+        const value = typeof container === 'string' ? resolve(container) : null
+        return value && !/\$[({]/.test(value) ? [value] : []
+      })
+    : []
   // signing adds the application identifier; an entitlements file never names it
   const identifier = dictionary['application-identifier']
   if (identifier !== undefined && typeof identifier !== 'string')
@@ -157,6 +172,7 @@ export function readSigningEntitlements(
     healthKitEntitled: dictionary['com.apple.developer.healthkit'] === true,
     ...(keychainAccessGroups === undefined ? {} : { keychainAccessGroups }),
     ...(applicationGroups === undefined ? {} : { applicationGroups }),
+    ...(cloudKitContainers.length ? { cloudKitContainers } : {}),
   }
 }
 
@@ -226,6 +242,20 @@ export function isNativeAppIdentity(value: unknown): value is NativeAppIdentity 
     value.androidPhotoLibraryAddOnly !== true
   )
     return false
+  if (
+    value.androidTargetSdk !== undefined &&
+    (typeof value.androidTargetSdk !== 'number' ||
+      !Number.isInteger(value.androidTargetSdk) ||
+      value.androidTargetSdk <= 0)
+  )
+    return false
+  if (value.androidSupportsRtl !== undefined && value.androidSupportsRtl !== true)
+    return false
+  if (
+    value.androidUsesCleartextTraffic !== undefined &&
+    value.androidUsesCleartextTraffic !== true
+  )
+    return false
   if (value.googleSignIn !== undefined && !isRecord(value.googleSignIn)) return false
   if (value.bundleIcons !== undefined && !isRecord(value.bundleIcons)) return false
   const descriptions = value.permissionUsageDescriptions
@@ -266,7 +296,11 @@ export function isNativeAppIdentity(value: unknown): value is NativeAppIdentity 
       !value.backgroundModes.every((mode) => typeof mode === 'string'))
   )
     return false
-  for (const groups of [value.keychainAccessGroups, value.applicationGroups]) {
+  for (const groups of [
+    value.keychainAccessGroups,
+    value.applicationGroups,
+    value.cloudKitContainers,
+  ]) {
     if (
       groups !== undefined &&
       (!Array.isArray(groups) ||
@@ -350,9 +384,8 @@ export function isNativeAppIdentity(value: unknown): value is NativeAppIdentity 
   if (value.appVersion !== null && nonEmptyString(value.appVersion) === null) return false
   if (nonEmptyString(value.bundleIdentifier) === null) return false
   const buildVersion = nonEmptyString(value.buildVersion)
-  if (buildVersion === null) return false
-  if (platform === 'android' && !/^[1-9][0-9]*$/.test(buildVersion)) return false
-  return true
+  if (platform === 'ios') return value.buildVersion === null || buildVersion !== null
+  return buildVersion !== null && /^[1-9][0-9]*$/.test(buildVersion)
 }
 
 // read a host-supplied identity. absent/null clears it; a present value that is
@@ -416,6 +449,15 @@ export function readNativeAppIdentity(value: unknown): NativeAppIdentity | null 
     ...(value.androidPhotoLibraryAddOnly === undefined
       ? {}
       : { androidPhotoLibraryAddOnly: value.androidPhotoLibraryAddOnly }),
+    ...(value.androidTargetSdk === undefined
+      ? {}
+      : { androidTargetSdk: value.androidTargetSdk }),
+    ...(value.androidSupportsRtl === undefined
+      ? {}
+      : { androidSupportsRtl: value.androidSupportsRtl }),
+    ...(value.androidUsesCleartextTraffic === undefined
+      ? {}
+      : { androidUsesCleartextTraffic: value.androidUsesCleartextTraffic }),
     ...(value.googleSignIn === undefined
       ? {}
       : { googleSignIn: structuredClone(value.googleSignIn) }),
@@ -457,6 +499,9 @@ export function readNativeAppIdentity(value: unknown): NativeAppIdentity | null 
     ...(value.applicationGroups === undefined
       ? {}
       : { applicationGroups: [...value.applicationGroups] }),
+    ...(value.cloudKitContainers === undefined
+      ? {}
+      : { cloudKitContainers: [...value.cloudKitContainers] }),
     ...(value.healthKitEntitled === undefined
       ? {}
       : { healthKitEntitled: value.healthKitEntitled }),
@@ -545,8 +590,8 @@ export function readNativeAppIdentityFromInfoPlistDictionary(
   if (!isRecord(dictionary)) return null
   const bundleIdentifier = nonEmptyString(dictionary.CFBundleIdentifier)
   const appVersion = nonEmptyString(dictionary.CFBundleShortVersionString)
-  const buildVersion = nonEmptyString(dictionary.CFBundleVersion) ?? appVersion
-  if (!bundleIdentifier || !buildVersion) return null
+  const buildVersion = nonEmptyString(dictionary.CFBundleVersion)
+  if (!bundleIdentifier) return null
 
   const bundleName = nonEmptyString(dictionary.CFBundleName) ?? undefined
   const applicationDisplayName =
@@ -1118,7 +1163,6 @@ function nativeAppIdentityFromIos(
     plistString(plist, 'CFBundleVersion'),
     settings.CURRENT_PROJECT_VERSION,
   )
-  if (!buildVersion) return null
 
   // CFNetwork names the bundle by CFBundleName, else the executable, which
   // Xcode names after PRODUCT_NAME.

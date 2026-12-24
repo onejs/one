@@ -94,6 +94,7 @@ export interface StackAppearance {
   fonts: { regular: { fontWeight: string }; bold: { fontWeight: string } }
   foreground(background: ColorValue): unknown
   largeTitleClassName?: string
+  userInterfaceStyle?: 'light' | 'dark'
 }
 
 type HeaderMetrics = {
@@ -126,6 +127,7 @@ export interface SheetConfiguration {
 }
 
 interface Props {
+  style?: OneViewStyle
   host?: Ref<PeachInstance>
   state: { routes: readonly { key: string; name: string }[]; index: number }
   descriptors: Record<string, Descriptor>
@@ -683,6 +685,7 @@ function Route({
 }
 
 export function UIKitStack({
+  style = { flex: 1 },
   host,
   state,
   descriptors,
@@ -693,7 +696,8 @@ export function UIKitStack({
   onGestureCancel,
   onDetentChange,
 }: Props) {
-  const { colors, fonts, foreground, largeTitleClassName } = appearance
+  const { colors, fonts, foreground, largeTitleClassName, userInterfaceStyle } =
+    appearance
   const { processColor, resolveImage } = useContext(BarAppearanceContext)
   const [zoomRevision, setZoomRevision] = useState(0)
   const [zoom] = useState(() => {
@@ -741,13 +745,18 @@ export function UIKitStack({
   })
   const [screens, setScreens] = useState({
     source: descriptors,
+    routes: state.routes,
     retained: descriptors,
   })
-  if (screens.source !== descriptors)
-    setScreens({
-      source: descriptors,
-      retained: { ...screens.retained, ...descriptors },
-    })
+  if (screens.source !== descriptors) {
+    const retained = { ...screens.retained, ...descriptors }
+    // canceled preparations never joined the stack, so uikit won't retire them.
+    for (const key in screens.source) {
+      if (!(key in descriptors) && !screens.routes.some((route) => route.key === key))
+        delete retained[key]
+    }
+    setScreens({ source: descriptors, routes: state.routes, retained })
+  }
   const previousRouteOrderRef = useRef<{ top: string; buried: Set<string> }>({
     top: state.routes[state.index].key,
     buried: new Set(state.routes.slice(0, state.index).map((route) => route.key)),
@@ -974,9 +983,14 @@ export function UIKitStack({
           )
             accessibilityHint = value
         }
-        const labelStyle = flattenStyleObject<
+        const authoredLabelStyle = flattenStyleObject<
           Omit<NonNullable<TextStyle>, 'fontWeight'> & { fontWeight?: string | number }
         >(item.labelStyle)
+        // react-navigation's item title font starts from fonts.regular (useHeaderConfigProps)
+        const labelStyle =
+          chrome.nativeDefaults === true
+            ? authoredLabelStyle
+            : { fontWeight: fonts.regular.fontWeight, ...authoredLabelStyle }
         const button = {
           ...item,
           index,
@@ -1305,7 +1319,10 @@ export function UIKitStack({
       })
     headerActions.current = actions
     container.current!.send(
-      new ContainerRecord(ContainerKind.stack).write(STACK, { routes: stackRoutes }),
+      new ContainerRecord(ContainerKind.stack).write(STACK, {
+        routes: stackRoutes,
+        userInterfaceStyle,
+      }),
     )
   }, [
     state,
@@ -1317,6 +1334,7 @@ export function UIKitStack({
     colors,
     fonts,
     largeTitleClassName,
+    userInterfaceStyle,
     frames,
     frameRevision,
     headers,
@@ -1404,7 +1422,7 @@ export function UIKitStack({
       ref={host}
       controller={container}
       kind="stack"
-      style={{ flex: 1 }}
+      style={style}
       onEvent={onEvent}
     >
       {Object.entries(descriptors).map(([key, descriptor]) => {

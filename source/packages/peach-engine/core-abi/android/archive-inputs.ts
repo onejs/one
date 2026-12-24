@@ -20,7 +20,7 @@ import {
   zipEntryNames,
 } from '../build/zip'
 import { androidServicesGradle } from './gradle'
-import { androidBuildTools, androidNdkVersion, androidSdk } from './sdk'
+import { androidBuildTools, androidBunNdk, androidSdk } from './sdk'
 
 export const androidArchiveInputsFile = fileURLToPath(import.meta.url)
 
@@ -72,7 +72,7 @@ export async function androidEffectArchives() {
             '-p',
             project,
             '-PoneAndroidNdk=' +
-              basename(process.env.ANDROID_NDK_ROOT ?? androidNdkVersion),
+              basename(process.env.ANDROID_NDK_ROOT ?? androidBunNdk),
             '-PoneAndroidNamespace=dev.onejs.onenative.effects',
             '-Pandroid.aapt2FromMavenOverride=' + androidBuildTools(sdk).aapt2,
             ':native-sources:assembleRelease',

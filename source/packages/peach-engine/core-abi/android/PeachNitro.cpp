@@ -15,6 +15,23 @@
 #include <mutex>
 #include <stdexcept>
 #include <vector>
+#ifdef PEACH_ANDROID_REACT_MODULES
+#include <fbjni/fbjni.h>
+#include "AndroidCallInvoker.h"
+#include <ReactCommon/CallInvokerHolder.h>
+#include <ReactCommon/NativeMethodCallInvokerHolder.h>
+#include <react/jni/JMessageQueueThread.h>
+#include <react/jni/JRuntimeExecutor.h>
+#include <react/runtime/BridgelessNativeMethodCallInvoker.h>
+namespace {
+facebook::jni::global_ref<jobject> moduleInstaller;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_peach_core_OneReactModules_bind(JNIEnv*, jobject installer) {
+  moduleInstaller = facebook::jni::make_global(installer);
+}
+#endif
 
 namespace {
 class Dispatcher final : public margelo::nitro::Dispatcher {
@@ -34,14 +51,23 @@ class Dispatcher final : public margelo::nitro::Dispatcher {
       std::lock_guard lock(self.mutex_);
       ready.swap(self.queue_);
     }
-    for (auto& callback : ready) {
-      try {
-        peach::JscApiLock lock(self.context_);
-        callback();
-      } catch (const std::exception& error) {
-        __android_log_write(ANDROID_LOG_ERROR, "One", error.what());
+    auto runReady = [&] {
+      for (auto& callback : ready) {
+        try {
+          peach::JscApiLock lock(self.context_);
+          callback();
+        } catch (const std::exception& error) {
+          __android_log_write(ANDROID_LOG_ERROR, "One", error.what());
+        }
       }
-    }
+    };
+#ifdef PEACH_ANDROID_REACT_MODULES
+    // a looper callback has no app frame on the stack, so jni class lookups in
+    // native module callbacks would only see the boot class loader.
+    facebook::jni::ThreadScope::WithClassLoader(runReady);
+#else
+    runReady();
+#endif
     self.wake_();
     return 1;
   }
@@ -142,6 +168,29 @@ void* install(JSGlobalContextRef context, void* host, void (*wake)(void*),
         });
     peach::registerAndroidAdaptive(context, width, height, hasHingeSensor, hingeAngle);
     installed = std::move(runtime);
+#ifdef PEACH_ANDROID_REACT_MODULES
+    if (moduleInstaller) {
+      using namespace facebook::react;
+      auto installer = std::move(moduleInstaller);
+      auto type = installer->getClass();
+      auto getQueue = type->getMethod<JavaMessageQueueThread::javaobject()>("nativeQueue");
+      auto queue = std::make_shared<JMessageQueueThread>(getQueue(installer));
+      auto nativeCalls = NativeMethodCallInvokerHolder::newObjectCxxArgs(
+          std::make_shared<BridgelessNativeMethodCallInvoker>(queue));
+      auto invoker = std::make_shared<peach::AndroidCallInvoker>(*installed);
+      auto jsCalls = CallInvokerHolder::newObjectCxxArgs(invoker);
+      auto executor = JRuntimeExecutor::newObjectCxxArgs(
+          [invoker, looper = ALooper_forThread()](CallFunc&& action) {
+            // the manager installs its bindings before the app runs its first import.
+            if (ALooper_forThread() == looper) invoker->invokeSync(std::move(action));
+            else invoker->invokeAsync(std::move(action));
+          });
+      auto bind = type->getMethod<void(jlong, JRuntimeExecutor::javaobject,
+          CallInvokerHolder::javaobject, NativeMethodCallInvokerHolder::javaobject)>("install");
+      bind(installer, reinterpret_cast<jlong>(installed.get()), executor.get(),
+          jsCalls.get(), nativeCalls.get());
+    }
+#endif
     return installed.get();
   } catch (const std::exception& error) {
     __android_log_write(ANDROID_LOG_ERROR, "One", error.what());

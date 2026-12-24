@@ -1,6 +1,6 @@
-import{shaderProgram as i}from"../platform/shaderContract.js";var h=420,b=`
+import{shaderProgram as f}from"../platform/shaderContract.js";var b=420,y=`
 fn shade(uv: vec2f) -> vec4f {
-  let progress = clamp(uniforms.time / ${h/1e3}, 0.0, 1.0);
+  let progress = clamp(uniforms.time / ${b/1e3}, 0.0, 1.0);
   let aspect = uniforms.resolution / max(uniforms.resolution.x, uniforms.resolution.y);
   let offset = uv - vec2f(0.5);
   let distance = length(offset * aspect);
@@ -9,4 +9,4 @@ fn shade(uv: vec2f) -> vec4f {
   let ripple = sin(front * 95.0) * exp(-abs(front) * 45.0) * 0.04;
   let old = sample_backdrop(uv + offset * ripple);
   return vec4f(old.rgb, old.a * smoothstep(-0.025, 0.035, front));
-}`;function y(){return i(b,void 0,"backdrop")}var f=Symbol.for("one.skin.capture-frame"),c=Symbol.for("one.skin.prewarm-shader");function k(e){Reflect.set(globalThis,f,e)}function v(e){return Reflect.get(globalThis,f)?.(e)}function w(e){Reflect.set(globalThis,c,e)}function x(e){if(!e)return;let t=Reflect.get(globalThis,c);if(!t)return;let o=new Set;for(let s of e.roles.values())for(let p of[...s.underlays,...s.overlays]){let r=p.shader;if(!r)continue;let n=!!r.effect,a=Object.keys(r.uniforms??{}),l=`${n?1:0}:${a.join(",")}:${r.source}`;if(o.has(l))continue;o.add(l);let u=Object.fromEntries(a.map(g=>[g,0])),{wgsl:d,data:m}=i(r.source,u,n?"backdrop":"none");t(d,m.byteLength,n)}}export{v as captureSkinFrame,k as installSkinFrameCapture,w as installSkinShaderPrewarm,x as prewarmSkinShaders,h as skinRippleDuration,y as skinRippleProgram};
+}`;function S(){return f(y,void 0,"backdrop")}var c=Symbol.for("one.skin.capture-frame"),p=Symbol.for("one.skin.prewarm-shader");function w(e){Reflect.set(globalThis,c,e)}function v(e){return Reflect.get(globalThis,c)?.(e)}function x(e){Reflect.set(globalThis,p,e)}function P(e){let t=Reflect.get(globalThis,p);if(!t)return;let o=S();if(t(o.wgsl,o.data.byteLength,!0),!e)return;let s=new Set;for(let a of e.roles.values())for(let u of[...a.underlays,...a.overlays]){let r=u.shader;if(!r)continue;let n=!!r.effect,l=Object.keys(r.uniforms??{}),i=`${n?1:0}:${l.join(",")}:${r.source}`;if(s.has(i))continue;s.add(i);let d=Object.fromEntries(l.map(h=>[h,0])),{wgsl:m,data:g}=f(r.source,d,n?"backdrop":"none");t(m,g.byteLength,n)}}export{v as captureSkinFrame,w as installSkinFrameCapture,x as installSkinShaderPrewarm,P as prewarmSkinShaders,b as skinRippleDuration,S as skinRippleProgram};

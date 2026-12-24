@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../core/style/image_intrinsic_size.h"
+
 #include <array>
 #include <algorithm>
 #include <cmath>
@@ -69,6 +71,8 @@ class ImageRequests {
                                std::optional<std::array<double, 2>> raster);
   static SvgRasterSource prepare_svg(const std::string& source, double width, double height,
                                      bool intrinsic);
+  // an svg's own size, none for other bytes
+  static std::optional<peach_style_store::ImageIntrinsicSize> svg_intrinsic_size(std::string_view source);
   const DecodeSizing& sizing() const { return sizing_; }
 
   static bool retryable(const std::string& message);
@@ -97,6 +101,7 @@ class LiveFrames {
   double apply(int op, const std::string& channel, double value);
   std::vector<std::string> hold(bool held);
   std::vector<std::string> motions() const;
+  size_t channel_epoch() const { return channel_epoch_; }
   size_t active() const { return active_.size(); }
   bool active(const std::string& channel) const { return active_index_.count(channel) != 0; }
   double publishes() const { return publishes_; }
@@ -110,6 +115,7 @@ class LiveFrames {
   };
   static bool gpu_scene(const std::string& channel);
   std::unordered_map<std::string, Channel> pending_;
+  size_t channel_epoch_ = 0;
   std::list<std::string> active_;
   std::unordered_map<std::string, std::list<std::string>::iterator> active_index_;
   std::vector<std::pair<std::string, double>> animating_;

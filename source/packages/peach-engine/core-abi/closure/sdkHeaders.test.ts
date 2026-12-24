@@ -23,6 +23,10 @@ test('an Apple SDK or Xcode toolchain header is an SDK header', () => {
     expect(isImmutableSdkHeader(path)).toBe(true)
 })
 
+test('a header of the wasm SDK keys by its content', () => {
+  expect(isImmutableSdkHeader('/opt/one/share/WASI.sdk/usr/include/stdio.h')).toBe(false)
+})
+
 test('a project header is no SDK header', () => {
   expect(isImmutableSdkHeader('D:/work/app/cpp/Greeting.hpp')).toBe(false)
   expect(isImmutableSdkHeader('/home/dev/app/cpp/Greeting.hpp')).toBe(false)

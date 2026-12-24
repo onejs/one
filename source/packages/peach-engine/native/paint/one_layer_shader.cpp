@@ -199,7 +199,9 @@ bool patchBindings(ShaderEntry& entry) {
   if (!entry.bindings || !g_host.readValue || !entry.core) return false;
   bool changed = false;
   for (const auto* b = entry.bindings; b; b = b->next) {
-    if (b->offset + b->components > entry.uniforms.size()) continue;
+    if (b->components > 4 || b->offset > entry.uniforms.size() ||
+        b->components > entry.uniforms.size() - b->offset)
+      continue;
     double vals[4]{};
     if (!g_host.readValue(entry.core, b->value, vals)) continue;
     for (uint32_t c = 0; c < b->components; ++c) {
@@ -247,6 +249,7 @@ sk_sp<SkImage> wrapTextureImage(const wgpu::Texture& texture, int w, int h) {
 bool ensureTarget(ShaderEntry& entry, GpuTarget& target, const wgpu::Device& device,
                   WGPUDevice rawDev, int w, int h, wgpu::TextureUsage usage, bool wantSurface,
                   bool wantImage) {
+  if (w <= 0 || h <= 0 || w > kMaxShaderTexDim || h > kMaxShaderTexDim) return false;
   bindDevice(entry, rawDev);
   if (target.texture && target.w == w && target.h == h && (!wantSurface || target.surface) &&
       (!wantImage || target.image)) {
@@ -469,7 +472,8 @@ void receive(int slot, const uint8_t* bytes, size_t length, int (*resolveNode)(u
   peach_scene_layer_shader_record header{};
   std::memcpy(&header, bytes, sizeof(header));
   if (header.sampling > 2 || !header.wgslBytes || !validUniformSize(header.uniformBytes) ||
-      size_t(header.wgslBytes) + size_t(header.uniformBytes) > length - sizeof(header)) {
+      size_t(header.wgslBytes) > length - sizeof(header) ||
+      size_t(header.uniformBytes) > length - sizeof(header) - size_t(header.wgslBytes)) {
     return;
   }
 
@@ -583,7 +587,14 @@ void retireSlot(int slot) {
 void destroySurface(uint64_t surface) {
   for (ShaderEntry** link = &g_shaders; *link;) {
     if ((*link)->surface == surface) {
-      retireSlot((*link)->slot);
+      if ((*link)->slot >= 0) {
+        retireSlot((*link)->slot);
+      } else {
+        ShaderEntry* dead = *link;
+        *link = dead->next;
+        detachContentTarget(*dead);
+        delete dead;
+      }
     } else {
       link = &(*link)->next;
     }
@@ -611,13 +622,19 @@ bool hasShader(int slot) { return findBySlot(slot) != nullptr; }
 
 SkSurface* beginContentCapture(int contentSlot, double w, double h, double dpr,
                                int& outShaderSlot) {
-  if (g_capturingContentSlot == contentSlot || w <= 0 || h <= 0) return nullptr;
+  if (g_capturingContentSlot == contentSlot || !std::isfinite(w) || !std::isfinite(h) ||
+      w <= 0 || h <= 0)
+    return nullptr;
   auto* entry = findByContentSlot(contentSlot);
   if (!entry || !isEffectActive(*entry)) return nullptr;
-  const double scale = dpr > 0.0 ? dpr : 1.0;
-  const int pw = std::max(1, static_cast<int>(std::ceil(w * scale)));
-  const int ph = std::max(1, static_cast<int>(std::ceil(h * scale)));
-  if (pw > kMaxShaderTexDim || ph > kMaxShaderTexDim) return nullptr;
+  const double scale = std::isfinite(dpr) && dpr > 0.0 ? dpr : 1.0;
+  const double scaledW = std::ceil(w * scale);
+  const double scaledH = std::ceil(h * scale);
+  if (!std::isfinite(scaledW) || !std::isfinite(scaledH) || scaledW > kMaxShaderTexDim ||
+      scaledH > kMaxShaderTexDim)
+    return nullptr;
+  const int pw = std::max(1, static_cast<int>(scaledW));
+  const int ph = std::max(1, static_cast<int>(scaledH));
 
   WGPUDevice rawDev = nullptr;
   const wgpu::Device device = acquireGraphiteDevice(&rawDev);
@@ -646,17 +663,24 @@ bool paint(SkCanvas* canvas, int slot, double x, double y, double w, double h,
            const double radii[4], double dpr, double frameMs,
            const std::function<sk_sp<SkShader>(const SkRect&)>& captureBackdrop) {
   auto* entry = findBySlot(slot);
-  if (!entry || !canvas || w <= 0 || h <= 0) return false;
+  if (!entry || !canvas || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) ||
+      !std::isfinite(h) || w <= 0 || h <= 0)
+    return false;
   if (entry->sampling == Sampling::Content && !isEffectActive(*entry)) return false;
 
   WGPUDevice rawDev = nullptr;
   const wgpu::Device device = acquireGraphiteDevice(&rawDev);
   if (!device || !ensurePass(*entry, device, rawDev)) return false;
 
-  const float scale = dpr > 0.0 ? static_cast<float>(dpr) : 1.0f;
-  const int pw = std::max(1, static_cast<int>(std::lround(w * scale)));
-  const int ph = std::max(1, static_cast<int>(std::lround(h * scale)));
-  if (pw > kMaxShaderTexDim || ph > kMaxShaderTexDim) return false;
+  const double scaleD = std::isfinite(dpr) && dpr > 0.0 ? dpr : 1.0;
+  const double scaledW = std::round(w * scaleD);
+  const double scaledH = std::round(h * scaleD);
+  if (!std::isfinite(scaledW) || !std::isfinite(scaledH) || scaledW > kMaxShaderTexDim ||
+      scaledH > kMaxShaderTexDim)
+    return false;
+  const float scale = static_cast<float>(scaleD);
+  const int pw = std::max(1, static_cast<int>(scaledW));
+  const int ph = std::max(1, static_cast<int>(scaledH));
   const auto outUsage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding |
                         wgpu::TextureUsage::CopySrc;
   if (!ensureTarget(*entry, entry->output, device, rawDev, pw, ph, outUsage, false, true)) {
@@ -665,7 +689,7 @@ bool paint(SkCanvas* canvas, int slot, double x, double y, double w, double h,
 
   patchBindings(*entry);
   if (entry->animated) {
-    const double nowMs = frameMs > 0.0 ? frameMs : entry->lastFrameMs;
+    const double nowMs = std::isfinite(frameMs) && frameMs > 0.0 ? frameMs : entry->lastFrameMs;
     if (entry->animationStartMs < 0.0) entry->animationStartMs = nowMs;
     if (entry->uniforms.size() > 4) {
       entry->uniforms[4] = static_cast<float>((nowMs - entry->animationStartMs) * 0.001);
@@ -745,15 +769,15 @@ bool paint(SkCanvas* canvas, int slot, double x, double y, double w, double h,
   SkPaint paint;
   paint.setAntiAlias(true);
   paint.setBlendMode(SkBlendMode::kSrcOver);
-  const bool clipped = radii && (radii[0] > 0 || radii[1] > 0 || radii[2] > 0 || radii[3] > 0);
+  const auto safeRadius = [](double r) { return std::isfinite(r) && r > 0 ? static_cast<float>(r) : 0.0f; };
+  const float r0 = radii ? safeRadius(radii[0]) : 0.0f;
+  const float r1 = radii ? safeRadius(radii[1]) : 0.0f;
+  const float r2 = radii ? safeRadius(radii[2]) : 0.0f;
+  const float r3 = radii ? safeRadius(radii[3]) : 0.0f;
+  const bool clipped = r0 > 0 || r1 > 0 || r2 > 0 || r3 > 0;
   if (clipped) {
     canvas->save();
-    const SkVector corners[4] = {
-        {static_cast<float>(radii[0]), static_cast<float>(radii[0])},
-        {static_cast<float>(radii[1]), static_cast<float>(radii[1])},
-        {static_cast<float>(radii[2]), static_cast<float>(radii[2])},
-        {static_cast<float>(radii[3]), static_cast<float>(radii[3])},
-    };
+    const SkVector corners[4] = {{r0, r0}, {r1, r1}, {r2, r2}, {r3, r3}};
     SkRRect rrect;
     rrect.setRectRadii(boxRect, corners);
     canvas->clipRRect(rrect, true);

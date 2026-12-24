@@ -1,5 +1,5 @@
 import { Children, isValidElement, useMemo, type ReactNode } from 'react'
-import { isElementOf } from './containerChildren.native'
+import { isElementOf, markGreedyContainer } from './containerChildren.native'
 import { useControlled } from './controlled'
 import { dispatchSDKEvent, swiftStyleNative } from './generated/swiftStyleNative.native'
 import { assertSwiftUIValue } from './generated/swiftui'
@@ -443,3 +443,4 @@ export function TabView({
     </NativeTabView>
   )
 }
+markGreedyContainer(TabView, 'iOS.TabView')

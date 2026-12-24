@@ -12,7 +12,7 @@ class Scheduler {
 public:
   using FrameClock = bool (*)(double* nowSec, double* targetSec, double* intervalSec);
 private:
-  struct Task { uint32_t id; double expires; int priority; bool live = true; };
+  struct Task { uint32_t id; double expires; int priority; bool live = true; bool continued = false; };
   struct Scope { uint32_t task; int priority; double deadline; double expires; };
   std::vector<Task> heap;
   std::vector<Scope> scopes;
@@ -69,6 +69,8 @@ public:
     return heap.empty() ? 0 : heap.front().id;
   }
   uint32_t latest() const { return next - 1; }
+  // the next task has had a turn already
+  bool continues() { return select() && heap.front().continued; }
   bool pending(uint32_t id) const {
     for (const auto& task : heap) if (task.id <= id && task.live) return true;
     return false;
@@ -124,10 +126,12 @@ public:
   }
   double delayToFrame() const { return frameDelay; }
   bool expired(double now) const { return expires <= now; }
+  // of the running task's turn
+  double remaining(double now) const { return deadline - now; }
   bool end(uint32_t id, bool continuation) {
     if (scopes.empty()) return false;
     bool queued = false;
-    for (auto& task : heap) if (task.id == id) { task.live = continuation; queued = true; break; }
+    for (auto& task : heap) if (task.id == id) { task.live = task.continued = continuation; queued = true; break; }
     const auto scope = scopes.back();
     scopes.pop_back();
     current = scope.task;
@@ -147,7 +151,11 @@ public:
     return (after(expected, now) + 1) * 2 + removed;
   }
   bool yield(double now) const {
-    return now >= deadline || (!heap.empty() && heap.front().id != current);
+    if (now >= deadline) return true;
+    const Task running{current, expires, priority, false};
+    for (const auto& task : heap)
+      if (task.live && task.id != current && precedes(task, running)) return true;
+    return false;
   }
   int level() const { return priority; }
 };

@@ -169,9 +169,7 @@ function macosNodes(value: unknown): TestNode[] {
   })
 }
 
-export async function macosTarget(config: NativeOptions, environment = process.env) {
-  if (!config.app) throw new Error('The macOS target requires --app <application bundle>')
-  const bundle = resolve(config.app)
+export async function macosTestCommand(bundle: string, bundleId?: string) {
   const plist = join(bundle, 'Contents/Info.plist')
   const executable = await command('plutil', [
     '-extract',
@@ -181,11 +179,22 @@ export async function macosTarget(config: NativeOptions, environment = process.e
   ])
   if (!executable || executable.includes('/'))
     throw new Error('Invalid macOS app executable')
-  if (config.bundleId) {
+  if (bundleId) {
     const id = await command('plutil', ['-extract', 'CFBundleIdentifier', 'raw', plist])
-    if (id !== config.bundleId)
-      throw new Error('--bundle-id does not match the macOS app')
+    if (id !== bundleId) throw new Error('--bundle-id does not match the macOS app')
   }
+  // test runs terminate the app between launches. a restore prompt blocks the first frame.
+  return [
+    join(bundle, 'Contents/MacOS', executable),
+    '-ApplePersistenceIgnoreState',
+    'YES',
+  ]
+}
+
+export async function macosTarget(config: NativeOptions, environment = process.env) {
+  if (!config.app) throw new Error('The macOS target requires --app <application bundle>')
+  const bundle = resolve(config.app)
+  const launch = await macosTestCommand(bundle, config.bundleId)
   const directory = await mkdtemp(join(tmpdir(), 'one-test-macos-'))
   const cleanup = () => rm(directory, { recursive: true, force: true })
   const tool = join(directory, 'accessibility')
@@ -215,7 +224,7 @@ export async function macosTarget(config: NativeOptions, environment = process.e
         env.ONE_TEST_FRAMES = frameFile
       }
       if (options.appearance) env.ONE_TEST_APPEARANCE = options.appearance
-      const app = Bun.spawn([join(bundle, 'Contents/MacOS', executable)], {
+      const app = Bun.spawn(launch, {
         env,
         stdout: 'ignore',
         stderr: 'inherit',

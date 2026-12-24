@@ -15,6 +15,7 @@ import {
   type ContainerEvent,
 } from './native-container'
 import { NativeSafeAreaProviderHost as NativeSafeAreaProvider } from './native-safe-area'
+import type { ViewProps } from '../../../one-v3/src/style/nativeStyleTypes'
 import type { PeachInstance } from '../web/react-client'
 import type { SplitHostProps, SplitScreenProps } from 'react-native-screens/experimental'
 
@@ -25,7 +26,8 @@ type HostEvents =
   | 'onDisplayModeWillChange'
   | 'onInspectorHide'
 type ScreenEvents = 'onWillAppear' | 'onDidAppear' | 'onWillDisappear' | 'onDidDisappear'
-type Host = Omit<SplitHostProps, HostEvents | 'ref'> &
+type Host = Omit<SplitHostProps, HostEvents | 'ref' | 'style'> &
+  Pick<ViewProps, 'style'> &
   Partial<Record<HostEvents, Handler>>
 type Screen = Omit<SplitScreenProps, ScreenEvents> &
   Partial<Record<ScreenEvents, Handler>> & {

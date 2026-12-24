@@ -2,12 +2,13 @@
 #import "PeachKeyboardViews.h"
 #endif
 #import "PeachEffects.h"
+#import "PeachSystemButton.h"
 #import "PeachMotion.h"
 #if ONE_GROUP_MEDIA
 #import "PeachCamera.h"
 #endif
 #if ONE_GROUP_WEB
-#import "PeachDOMHost.h"
+#import "PeachIFrame.h"
 #endif
 #import "PeachReactViewController.h"
 #import "PeachSafeArea.h"
@@ -125,7 +126,7 @@ static bool PeachIsCssPlaceholder(peach_core* core, peach_node node) {
 }
 
 static bool PeachNeedsAccessibilityView(const peach_accessibility_record& record, bool passiveLeaf) {
-  // a passive leaf has no accessibility element or UIKit descendants to hide.
+  // a passive leaf or childless box has no accessibility element or UIKit descendants to hide.
   const uint32_t passiveFlags = PEACH_ACCESSIBILITY_GROUP | (passiveLeaf ? PEACH_ACCESSIBILITY_HIDDEN : 0);
   return (record.flags & ~passiveFlags) ||
     record.role || record.identifier.len || record.label.len || record.hint.len ||
@@ -285,9 +286,7 @@ static void PeachDetachMovedControllers(UIView* view, UIViewController* destinat
       continue;
     }
     if (!controller.parentViewController || controller.parentViewController == destination) continue;
-    [controller willMoveToParentViewController:nil];
-    [child removeFromSuperview];
-    [controller removeFromParentViewController];
+    PeachDetachController(controller);
   }
 }
 
@@ -476,6 +475,7 @@ struct MountedNode {
   PeachParagraphView* paragraph = nil;
   PeachScrollView* cssScroll = nil;
   PeachBoxView* cssClip = nil;
+  CALayer* cssClipLayer = nil;
   CGRect projectedClip = CGRectNull;
   CGPoint promotedTranslation = CGPointZero;
   CGPoint ancestorTranslation = CGPointZero;
@@ -483,6 +483,7 @@ struct MountedNode {
   uint64_t accessibilityRevision = 0;
   bool accessibilityView = false;
   bool accessibilityGroup = false;
+  bool accessibilityOnlyHides = false;
   bool relatedAccessibility = false;
   bool layerBackedImageEligible = false;
   bool containerAccessibility = false;
@@ -496,6 +497,7 @@ struct MountedNode {
   bool pooled = false;
 
   UIView* childHost() const { return cssScroll ?: (UIView*)cssClip ?: view; }
+  CALayer* childLayer() const { return cssScroll.layer ?: cssClip.layer ?: cssClipLayer ?: backing; }
 };
 
 struct MountedNodes {
@@ -845,6 +847,43 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
 }
 
 - (UIView*)viewForNode:(peach_node)node { return _mounted[node].view; }
+// a container's cell moves this view with uikit's layout and scrolling, which the core never sees
+- (BOOL)hostPlacement:(peach_node)node x:(double*)x y:(double*)y {
+  const auto& entry = _mounted[node];
+  if (!entry.row && (_placementOwners.empty() || !_placementOwners.contains(node))) return NO;
+  UIView* view = entry.row ? [self viewForTableRow:node] : entry.view;
+  // an elided row's cell holds its one child, which sits at its own frame inside the row
+  CGPoint offset = CGPointZero;
+  if (entry.row && entry.elided) {
+    LayerModel row;
+    peach_mount_node child;
+    if (!_tree.model(peach_layers_id(node), row) || row.children->size() != 1 ||
+        peach_layers_node(_core, row.children->front(), &child) != PEACH_OK)
+      return NO;
+    offset = CGPointMake(child.frame.x, child.frame.y);
+  }
+  UIView* space = view.superview;
+  if (!space || !_root.window) return NO;
+  const CGRect bounds = view.bounds;
+  const CGPoint anchor = view.layer.anchorPoint;
+  CGPoint origin = CGPointMake(view.center.x - bounds.size.width * anchor.x - offset.x,
+                               view.center.y - bounds.size.height * anchor.y - offset.y);
+  // a drawn row's cell shows its drawing while the live row waits on a shelf at the drawing's frame
+  if (!view.window) {
+    for (UIView* ancestor = space; ancestor; ancestor = ancestor.superview) {
+      if (PeachDrawnRowView* drawn = PeachDrawnRowForShelf(ancestor)) {
+        origin = [space convertPoint:origin toView:ancestor];
+        space = drawn;
+        break;
+      }
+    }
+  }
+  if (space.window != _root.window) return NO;
+  origin = [space convertPoint:origin toView:_root];
+  *x = origin.x;
+  *y = origin.y;
+  return YES;
+}
 - (double)contentRevision:(peach_node)node {
   const int slot = peach_core_impl::slotOf(_core, node);
   CALayer* layer = _mounted[node].view.layer;
@@ -1061,6 +1100,15 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
   return element;
 }
 
+- (id)accessibilityElementAt:(CGPoint)point {
+  PeachInputView* root = static_cast<PeachInputView*>(_root);
+  const auto origin = root.coreOrigin;
+  UIView* view = [self hitViewForNode:peach_mount_hit_test(_core, _surface, point.x + origin.x, point.y + origin.y)];
+  for (; view && view != root; view = view.superview)
+    if (view.isAccessibilityElement) return view;
+  return nil;
+}
+
 - (NSArray*)mountedAccessibilityElements {
   if (!_core || _layerBackedImages.empty()) return nil;
   NSMutableOrderedSet* elements = [NSMutableOrderedSet orderedSet];
@@ -1217,7 +1265,7 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
     const auto parentId = [self placementHost:model.parent];
     const auto& parent = _mounted.layer(parentId);
     UIView* host = parentId == kRootLayer ? _root : parent.childHost();
-    layer = host ? host.layer : parent.backing;
+    layer = host ? host.layer : parent.childLayer();
     if (!layer) return nil;
     const auto* f = model.fields;
     const double scale = window.screen.scale ?: UIScreen.mainScreen.scale;
@@ -1236,6 +1284,7 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
   const bool changed = _core != core;
   if (changed) _accessibilityLifetime = core ? [NSObject new] : nil;
   if (changed && _core) {
+    _core->hostPlacement = nullptr;
     peach_closure_motion_presenter(_core, nullptr, nullptr);
     peach_closure_property_motion_presenter(_core, nullptr, nullptr);
     [_gpu stopWorlds];
@@ -1258,6 +1307,13 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
   }
   _core = core;
   if (changed && core) {
+    __weak PeachMount* weakSelf = self;
+    // uikit answers only on main; a read elsewhere keeps the core's own placement
+    core->hostPlacement = [weakSelf](peach_node node, double& x, double& y) {
+      if (!NSThread.isMainThread) return false;
+      PeachMount* mount = weakSelf;
+      return mount && [mount hostPlacement:node x:&x y:&y];
+    };
     peach_closure_motion_presenter(core, [](void* user, peach_node node, const peach_kernel* kernel, uint32_t output) {
       auto* mount = (__bridge PeachMount*)user;
       return int([mount motion:node property:PEACH_MOTION_TRANSLATE_Y kernel:kernel outputs:&output count:1]);
@@ -1554,6 +1610,7 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
          [container isKindOfClass:PeachContextMenu.class] ||
          [container isKindOfClass:PeachMask.class] ||
          [container isKindOfClass:PeachBlur.class] ||
+         [container isKindOfClass:PeachSystemButton.class] ||
          [container isKindOfClass:PeachEdgeFade.class] ||
          [container isKindOfClass:PeachZoomContainer.class] ||
          [container isKindOfClass:PeachToolbarEntry.class] ||
@@ -1995,10 +2052,22 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   }
   Class effect = [kind isEqualToString:@"mask"] ? PeachMask.class
     : [kind isEqualToString:@"blur"] ? PeachBlur.class
+    : [kind isEqualToString:@"systemButton"] ? PeachSystemButton.class
     : [kind isEqualToString:@"edgeFade"] ? PeachEdgeFade.class : nil;
-  if (effect && !_containers.contains(node)) _containers[node] = [effect new];
+  const BOOL domText = [kind isEqualToString:@"domText"];
   id<PeachContainer> container = PeachFindNodeObject(_containers, node);
-  BOOL existed = container != nil;
+  // an input keeps its element when its type changes, and each host reads only its own record
+  Class host = domText ? PeachTextarea.class : [kind isEqualToString:@"systemButton"] ? PeachSystemButton.class
+    : [kind isEqualToString:@"swiftUI"] ? PEACH_SWIFTUI_CLASS(PeachSwiftUI, @"PeachSwiftUI") : nil;
+  if (container && (host ? ![(id)container isKindOfClass:host]
+      : [(id)container isKindOfClass:PeachTextarea.class] || [(id)container isKindOfClass:PeachSystemButton.class])) {
+    [container detach];
+    _containers.erase(node);
+    peach_core_impl::layersSetPlatformFact(_core, node, peach_core_impl::LayerPlatformFact::placement, false);
+    container = nil;
+  }
+  if (!container && effect) _containers[node] = container = [effect new];
+  const BOOL existed = container != nil;
   if (!container && [kind isEqualToString:@"popover"]) {
     __weak PeachMount* weakSelf = self;
     _containers[node] = container = [[PeachPopover alloc] initWithDismissRequest:^BOOL(NSInteger revision) {
@@ -2013,17 +2082,10 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   if (!container && [kind isEqualToString:@"tableList"])
     _containers[node] = container = [[PeachTableList alloc] initWithCore:_core surface:surface
       node:node mount:self requestFrame:_requestFrame];
-  const BOOL domText = [kind isEqualToString:@"domText"];
   std::optional<peach_container::TextControl> textControl;
   if (domText) {
     textControl = peach_container::readTextControl({static_cast<const uint8_t*>(record.bytes), record.length});
     if (!textControl) [NSException raise:NSInvalidArgumentException format:@"invalid text control record"];
-  }
-  if (container && domText != [(id)container isKindOfClass:PeachTextarea.class]) {
-    [container detach];
-    _containers.erase(node);
-    container = nil;
-    existed = NO;
   }
   if (!container && domText) {
 #if PEACH_PLAIN_IOS
@@ -2066,7 +2128,7 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
       @"camera": PeachCamera.class,
 #endif
 #if ONE_GROUP_WEB
-      @"oneDOM": PeachDOMHost.class,
+      @"iframe": PeachIFrame.class,
 #endif
       @"pager": PeachPager.class};
     NSAssert(kinds[kind], @"container kind %@ has no UIKit host", kind);
@@ -2091,6 +2153,15 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
           if (PeachMount* owner = weakSelf) [owner->_gpu refreshShaderVisibilityInView:nil];
         });
       }
+      emit(event, payload);
+    };
+  } else if ([container isKindOfClass:PeachPager.class]) {
+    __weak PeachMount* weakSelf = self;
+    __weak UIView* pager = static_cast<PeachPager*>(container).view;
+    containerEmit = ^(NSString* event, NSDictionary* payload) {
+      PeachMount* owner = weakSelf;
+      if (owner && !owner->_updating && pager.window && [event isEqualToString:@"onPageScroll"])
+        [owner refreshGlassVisibilityForLayer:pager.layer];
       emit(event, payload);
     };
   }
@@ -2211,7 +2282,7 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   }
   control.onChange = changed;
   [control configure:value acknowledgedEvent:acknowledged revision:revision label:label
-       hidesLabel:hidesLabel disabled:disabled hint:hint];
+       hidesLabel:hidesLabel disabled:disabled hint:hint tint:nil];
   if (!_measurers[@(node)]) _measurers[@(node)] = [[PEACH_SWIFTUI_CLASS(PeachLeafMeasure, @"PeachOneControls.PeachLeafMeasure") alloc] initWithView:control];
   peach_leaf_invalidate(_core, node);
   [self attachNode:node];
@@ -2291,7 +2362,7 @@ static bool hasCssForegroundImage(const std::vector<double>& items) {
   if (_attachments.contains(entry.handle) || _containers.contains(entry.handle) ||
       PeachHasDictNode(_safeAreas, entry.handle) || _portalNames.contains(entry.handle) ||
       PeachHasDictNode(_motions, entry.handle) || PeachFindNodeObject(_placementOwners, entry.handle).count ||
-      PeachHasDictNode(_cssBackdrops, entry.handle) || entry.cssScroll || entry.cssClip) return NO;
+      PeachHasDictNode(_cssBackdrops, entry.handle) || entry.cssScroll || entry.cssClip || entry.cssClipLayer) return NO;
   const int slot = int((layer - 2) / 2);
   const auto kind = _core->table->slot(slot).kind;
   if (kind != PEACH_NODE_BOX && kind != PEACH_NODE_IMAGE) return NO;
@@ -2467,7 +2538,7 @@ static bool inlineInkTranslation(const LayerModel& model, CATransform3D mounted,
   if (peach_layers_node(_core, layer, &node) != PEACH_OK ||
       node.node != entry.handle || node.kind != PEACH_NODE_TEXT) return NO;
   const int slot = int((layer - 2) / 2);
-  if (!_core->cold[slot].accessibility.empty() || peach_paint::projectedPlacement(slot).clips) return NO;
+  if (!_core->cold[slot].accessibility().empty() || peach_paint::projectedPlacement(slot).clips) return NO;
   if ([_inputs holds:node.node] || _attachments.contains(node.node) ||
       _containers.contains(node.node) || PeachHasDictNode(_safeAreas, node.node) ||
       _portalNames.contains(node.node) || PeachFindNodeObject(_placementOwners, node.node).count ||
@@ -2515,7 +2586,7 @@ static bool inlineInkTranslation(const LayerModel& model, CATransform3D mounted,
       if (!peach_core_impl::live(_core, slot) || _core->table->slot(slot).kind != PEACH_NODE_BOX ||
           !peach_layout::usesCssLayout(slot) || peach_paint::cssPaintEffects(slot)) break;
       const auto node = _core->table->handle(slot);
-      if (!_core->cold[slot].accessibility.empty() || _mounted[node].view || _containers.contains(node) ||
+      if (!_core->cold[slot].accessibility().empty() || _mounted[node].view || _containers.contains(node) ||
           PeachHasDictNode(_safeAreas, node) || PeachHasDictNode(_motions, node) ||
           _portalNames.contains(node) || _gestureNodeSet.contains(node) ||
           _attachments.contains(node) || PeachFindNodeObject(_placementOwners, node).count) break;
@@ -2589,7 +2660,7 @@ static bool inlineInkTranslation(const LayerModel& model, CATransform3D mounted,
       if (!peach_core_impl::live(_core, slot) || _core->table->slot(slot).kind != PEACH_NODE_BOX ||
           !peach_layout::usesCssLayout(slot) || peach_paint::cssPaintEffects(slot)) break;
       const auto node = _core->table->handle(slot);
-      if (!_core->cold[slot].accessibility.empty() || _mounted[node].view || _containers.contains(node) ||
+      if (!_core->cold[slot].accessibility().empty() || _mounted[node].view || _containers.contains(node) ||
           PeachHasDictNode(_safeAreas, node) || PeachHasDictNode(_motions, node) ||
           _portalNames.contains(node) || _gestureNodeSet.contains(node) ||
           _attachments.contains(node) || PeachFindNodeObject(_placementOwners, node).count) break;
@@ -3235,7 +3306,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   peach_accessibility_record accessibility{};
   const int slot = (layer - 2) / 2;
   const BOOL hasChildren = model.children->size() > (model.kind == kGroupLayer ? 1 : 0);
-  const auto revision = _core->cold[slot].accessibilityRevision;
+  const auto revision = _core->cold[slot].accessibilityRevision();
   const bool readsAccessibility = entry.accessibilityRevision != revision || entry.relatedAccessibility;
   if (readsAccessibility) {
     peach_accessibility_read(_core, node->node, &accessibility);
@@ -3244,6 +3315,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       (!hasChildren || node->kind == PEACH_NODE_VECTOR);
     entry.accessibilityView = PeachNeedsAccessibilityView(accessibility, passiveLeaf);
     entry.accessibilityGroup = accessibility.flags & PEACH_ACCESSIBILITY_GROUP;
+    entry.accessibilityOnlyHides = !PeachNeedsAccessibilityView(accessibility, true);
     entry.relatedAccessibility = accessibility.relation_count[PEACH_ACCESSIBILITY_LABELLED_BY] ||
       accessibility.relation_count[PEACH_ACCESSIBILITY_DESCRIBED_BY] ||
       accessibility.html_label == PEACH_ACCESSIBILITY_HTML_LABELABLE ||
@@ -3268,8 +3340,9 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   const BOOL depthRoot = preserveDepth &&
       (parentSlot < 0 || !peach_core_impl::transformStylePreservesDepth(_core, parentSlot));
   PeachScrollView* cssScroll = entry.cssScroll;
-  const BOOL projectsScroll = !entry.flat && node->kind == PEACH_NODE_BOX && !model.scroll->empty();
+  const BOOL projectsScroll = node->kind == PEACH_NODE_BOX && !model.scroll->empty();
   PeachBoxView* cssClip = entry.cssClip;
+  CALayer* cssClipLayer = entry.cssClipLayer;
   const auto hasNodeExtras = [&] {
     return _portalNames.contains(node->node) ||
         PeachFindNodeObject(_placementOwners, node->node).count || PeachHasDictNode(_motions, node->node) ||
@@ -3400,20 +3473,23 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       };
     }
   }
-  const BOOL needsNativeScroll = projectsScroll && (cssScroll ||
-    (uint32_t((*model.scroll)[kScrollFlags]) & kScrollEnabled) || node->scroll_x || node->scroll_y ||
-    std::any_of(_scrollCommands.begin(), _scrollCommands.end(), [&](const ScrollCommand& command) {
-      return command.node == node->node;
-    }));
+  const BOOL needsNativeScroll = !flat && projectsScroll &&
+    (cssScroll || [self scrollsNatively:slot model:model]);
   entry.clipsOwnBounds = projectsScroll && !needsNativeScroll && !hasAttachment &&
     PeachCanClipBoxInPlace(model, _core, int((layer - 2) / 2));
-  if (cssClip && (!projectsScroll || needsNativeScroll || entry.clipsOwnBounds)) {
+  if (cssClip && (flat || !projectsScroll || needsNativeScroll || entry.clipsOwnBounds)) {
     [cssClip removeFromSuperview];
     entry.cssClip = nil;
     cssClip = nil;
     _changedHosts.insert(layer);
   }
-  if (cssScroll && !projectsScroll) {
+  if (cssClipLayer && (!flat || !projectsScroll || entry.clipsOwnBounds)) {
+    [cssClipLayer removeFromSuperlayer];
+    entry.cssClipLayer = nil;
+    cssClipLayer = nil;
+    _changedHosts.insert(layer);
+  }
+  if (cssScroll && (flat || !projectsScroll)) {
     [cssScroll removeFromSuperview];
     entry.cssScroll = nil;
     cssScroll = nil;
@@ -3439,7 +3515,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     };
     entry.cssScroll = cssScroll;
     _viewsMutated = YES;
-  } else if (projectsScroll && !cssScroll && !cssClip && !entry.clipsOwnBounds) {
+  } else if (!flat && projectsScroll && !cssScroll && !cssClip && !entry.clipsOwnBounds) {
     // hidden overflow still clips its children at the padding edge. only a scroll needs UIKit's recognizers.
     cssClip = [PeachCSSClipView new];
     cssClip.peachHit = PEACH_MOUNT_HIT_CHILDREN;
@@ -3447,12 +3523,19 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     cssClip.multipleTouchEnabled = YES;
     cssClip.isAccessibilityElement = NO;
     entry.cssClip = cssClip;
+  } else if (flat && projectsScroll && !cssClipLayer && !entry.clipsOwnBounds) {
+    cssClipLayer = [CALayer layer];
+    entry.cssClipLayer = cssClipLayer;
   }
   UIView* cssViewport = cssScroll ?: (UIView*)cssClip;
   if (cssViewport && cssViewport.superview != view) {
     // the viewport now owns child hit testing.
     if ([view isKindOfClass:PeachBoxView.class]) static_cast<PeachBoxView*>(view).hitChildren = nil;
     [view addSubview:cssViewport];
+    _changedHosts.insert(layer);
+  }
+  if (cssClipLayer && cssClipLayer.superlayer != backing) {
+    [backing addSublayer:cssClipLayer];
     _changedHosts.insert(layer);
   }
   if (view && node->kind != PEACH_NODE_TEXT) {
@@ -3535,7 +3618,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       if (!CGPointEqualToPoint(backing.anchorPoint, anchor)) backing.anchorPoint = anchor;
       anchorOffset = CGPointMake(anchor.x * frame.size.width, anchor.y * frame.size.height);
       const CGPoint offset = CGPointMake(node->scroll_x, node->scroll_y);
-      const CGRect bounds = {cssViewport ? CGPointZero : offset, frame.size};
+      const CGRect bounds = {(cssViewport || cssClipLayer) ? CGPointZero : offset, frame.size};
       const CGPoint origin = CGPointMake(frame.origin.x + anchorOffset.x, frame.origin.y + anchorOffset.y);
       if (safeAreaScope) {
         if (!CGPointEqualToPoint(view.center, origin)) view.center = origin;
@@ -3545,7 +3628,21 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         if (!CGRectEqualToRect(priorBounds, bounds)) backing.bounds = bounds;
       }
       const CGRect viewport = {CGPointZero, frame.size};
-      if (cssClip && !CGRectEqualToRect(cssClip.frame, viewport)) cssClip.frame = viewport;
+      if (cssClip || cssClipLayer) {
+        // the clip is the padding box itself, so core animation can crop to it without a mask layer.
+        const double* border = _core->table->doubles(int((layer - 2) / 2)) + peach_scene::kBorderWidths;
+        const CGRect padding = PeachPaddingBox(viewport, border);
+        if (cssClip) {
+          if (!CGRectEqualToRect(cssClip.bounds, padding)) {
+            cssClip.bounds = padding;
+            cssClip.center = CGPointMake(CGRectGetMidX(padding), CGRectGetMidY(padding));
+          }
+        } else {
+          const CGPoint center = CGPointMake(CGRectGetMidX(padding), CGRectGetMidY(padding));
+          if (!CGRectEqualToRect(cssClipLayer.bounds, padding)) cssClipLayer.bounds = padding;
+          if (!CGPointEqualToPoint(cssClipLayer.position, center)) cssClipLayer.position = center;
+        }
+      }
       [cssScroll mountCSS:viewport values:*model.scroll offset:offset];
     }
     const auto transform = PeachAnchoredTransform(PeachLayerTransform(fields, scale), anchorOffset);
@@ -3591,7 +3688,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     if (!PeachFiniteProjectedClip(placement)) {
       CALayer* host = _root.layer;
       if (!mountsInTree && backing.superlayer) host = backing.superlayer;
-      else if (parent.handle) host = parent.cssScroll.layer ?: parent.cssClip.layer ?: parent.backing ?: host;
+      else if (parent.handle) host = parent.childLayer() ?: host;
       viewport = [host convertRect:_root.layer.bounds fromLayer:_root.layer];
     }
     projectionClip = PeachProjectedClipRect(placement, viewport);
@@ -3714,10 +3811,11 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     group.depthPaint.bounds = (CGRect){CGPointZero, backing.bounds.size};
     PeachApplyLayerStyle(group.depthPaint, model, scale, self.images, ancestorClip);
   } else {
-    const double* scrollBorder = cssViewport
+    CALayer* scrollClipLayer = cssViewport ? cssViewport.layer : cssClipLayer;
+    const double* scrollBorder = scrollClipLayer
       ? _core->table->doubles(int((layer - 2) / 2)) + peach_scene::kBorderWidths : nullptr;
     PeachApplyLayerStyle(backing, model, scale, self.images, ancestorClip, groupsBackdrop,
-                        cssViewport.layer, scrollBorder);
+                        scrollClipLayer, scrollBorder);
   }
   if (_motions.count) {
     for (PeachMotion* motion in _motions[@(node->node)].allValues) [motion mount:backing];
@@ -3876,7 +3974,10 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   }
   if (entry.pooled) {
     if (view) [static_cast<PeachBoxView*>(view) resetForReuse];
-    else PeachResetMountedLayer(entry.backing);
+    else {
+      PeachResetMountedLayer(entry.backing);
+      if (entry.cssClipLayer) PeachResetMountedLayer(entry.cssClipLayer);
+    }
   } else if (!owned) {
     [view removeFromSuperview];
     [entry.backing removeFromSuperlayer];
@@ -3896,7 +3997,10 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       for (UIView* clippingHost in _projectionHosts[parentId]) [clippingHost removeFromSuperview];
       [_projectionHosts removeObjectForKey:parentId];
     }
-    if (!entry.pooled) [entry.cssClip removeFromSuperview];
+    if (!entry.pooled) {
+      [entry.cssClip removeFromSuperview];
+      [entry.cssClipLayer removeFromSuperlayer];
+    }
     if (entry.cssScroll) {
       [entry.cssScroll removeFromSuperview];
     }
@@ -4009,7 +4113,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   }
   if (retiring) {
     UIView* view = entry.view;
-    if (!entry.backing || clipView != (entry.cssClip != nil) || view.isFirstResponder || view.isFocused ||
+    if (!entry.backing || clipView != (entry.flat ? entry.cssClipLayer != nil : entry.cssClip != nil) || view.isFirstResponder || view.isFocused ||
         view.gestureRecognizers.count || view.interactions.count)
       return false;
     if (entry.kind == PEACH_NODE_TEXT ? !entry.flat && !entry.paragraph :
@@ -4038,6 +4142,15 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   return true;
 }
 
+- (bool)scrollsNatively:(int)slot model:(const LayerModel&)model {
+  if (model.scroll->empty()) return false;
+  const auto node = _core->table->handle(slot);
+  const auto* doubles = _core->table->doubles(slot);
+  return (uint32_t((*model.scroll)[kScrollFlags]) & kScrollEnabled) ||
+      doubles[peach_scene::kScrollX] != 0 || doubles[peach_scene::kScrollY] != 0 ||
+      std::ranges::any_of(_scrollCommands, [&](const ScrollCommand& command) { return command.node == node; });
+}
+
 - (void)classifyLayer:(uint32_t)id changed:(const std::vector<PeachLayerUpdate>&)changed {
   if (id >= _classifyStamp.size()) _classifyStamp.resize(id + 1, 0);
   if (_classifyStamp[id] == _classifyPass) return;
@@ -4062,17 +4175,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   if (!box && !text && !passiveLeaf) return;
   LayerModel paintModel;
   if (model.kind == kGroupLayer && _tree.model(id + 1, paintModel)) model.paint = paintModel.paint;
-  if (!model.scroll->empty()) {
-    const bool userScroll = (uint32_t((*model.scroll)[kScrollFlags]) & kScrollEnabled) != 0;
-    const auto* doubles = _core->table->doubles(slot);
-    const bool scrolled = doubles[peach_scene::kScrollX] != 0 || doubles[peach_scene::kScrollY] != 0;
-    if (passiveLeaf || userScroll || scrolled) return;
-    if (box) {
-      const bool hasCommand = std::any_of(_scrollCommands.begin(), _scrollCommands.end(),
-        [&](const ScrollCommand& command) { return command.node == node; });
-      if (hasCommand || !PeachCanClipBoxInPlace(model, _core, slot)) return;
-    }
-  }
+  if (!model.scroll->empty() && (passiveLeaf || [self scrollsNatively:slot model:model])) return;
   const int parent = _core->table->integers(slot)[peach_scene::kParent];
   if (parent < 0) return;
   const auto hasChildren = model.children->size() > (model.kind == kGroupLayer ? 1 : 0);
@@ -4082,7 +4185,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   const auto bindingIndex = uint32_t(node);
   const auto* values = _core->values;
   if (_attachments.contains(node) || _gestureNodeSet.contains(node) ||
-      _safeAreaConsumerNodes.contains(node) || !_core->cold[slot].motions.empty() ||
+      _safeAreaConsumerNodes.contains(node) || _core->cold[slot].hasMotions() ||
       (values && bindingIndex < values->bindings.size() && !values->bindings[bindingIndex].empty()) ||
       PeachHasDictNode(_motions, node) || _portalNames.contains(node) ||
       PeachFindNodeObject(_placementOwners, node).count) return;
@@ -4102,13 +4205,14 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     if (!_core->textLinks.empty() && peach_text_record_read(_core, node, &record) == PEACH_OK &&
         PeachTextHasLinks(_core, record)) return;
   }
-  const bool ownsAccessibilityGroup = !box || _core->table->integers(slot)[peach_scene::kFirstChild] >= 0;
-  if (entry.accessibilityRevision != _core->cold[slot].accessibilityRevision) {
+  const bool childlessBox = box && _core->table->integers(slot)[peach_scene::kFirstChild] < 0;
+  const bool ownsAccessibilityGroup = !childlessBox;
+  if (entry.accessibilityRevision != _core->cold[slot].accessibilityRevision()) {
     peach_accessibility_record accessibility{};
     peach_accessibility_read(_core, node, &accessibility);
-    if (PeachNeedsAccessibilityView(accessibility, passiveLeaf) ||
+    if (PeachNeedsAccessibilityView(accessibility, passiveLeaf || childlessBox) ||
         (ownsAccessibilityGroup && (accessibility.flags & PEACH_ACCESSIBILITY_GROUP))) return;
-  } else if (entry.accessibilityView || (ownsAccessibilityGroup && entry.accessibilityGroup)) return;
+  } else if ((entry.accessibilityView && !(childlessBox && entry.accessibilityOnlyHides)) || (ownsAccessibilityGroup && entry.accessibilityGroup)) return;
   const auto hit = peach_core_impl::hitStyle(_core, slot).mount;
   const bool paintlessBox = box && !entry.row && !entry.clipsInParent &&
       model.kind == kBackingLayer && model.paint->empty() && model.fields[kOpacity] == 1 &&
@@ -4133,10 +4237,13 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     }
   }
   entry.flat = childrenAreFlat;
-  LayerModel parentModel;
-  const bool canHostVirtualHits = !childrenAreFlat && model.parent == peach_layers_id(parentNode) &&
-      _core->table->slot(parent).kind == PEACH_NODE_BOX && !_attachments.contains(parentNode) &&
-      _tree.model(model.parent, parentModel) && parentModel.kind == kBackingLayer && parentModel.scroll->empty();
+  // the element that paints this one holds its children and takes the touches between them.
+  LayerModel hostModel;
+  const int host = model.parent > kFrameLayer && model.parent != kDetachedParent ? int((model.parent - 2) / 2) : -1;
+  const bool canHostVirtualHits = !childrenAreFlat && host >= 0 && _tree.model(model.parent, hostModel) &&
+      _core->table->slot(host).kind == PEACH_NODE_BOX && !_attachments.contains(_core->table->handle(host)) &&
+      !_mounted.layer(model.parent).cssScroll && ![self scrollsNatively:host model:hostModel] &&
+      !peach_core_impl::transformStylePreservesDepth(_core, host);
   if (canPromote && (childrenAreFlat || canHostVirtualHits) &&
       !peach_core_impl::transformStylePreservesDepth(_core, parent)) {
     std::vector<uint32_t> children;
@@ -4204,6 +4311,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       [self setMountedView:nil forEntry:entry];
       entry.backing = nil;
       entry.cssClip = nil;
+      entry.cssClipLayer = nil;
       if (entry.cssScroll) {
         entry.cssScroll = nil;
         _viewsMutated = YES;
@@ -4225,7 +4333,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   const auto update = _layerChanges[id / 2];
   if (update == PeachLayerUpdate::Descendant && entry.kind == PEACH_NODE_BOX && entry.backing &&
       !entry.pooled && entry.flat == (entry.view == nil) && !entry.clipsInParent &&
-      CGRectIsNull(entry.projectedClip) && !entry.relatedAccessibility && !entry.cssClip && !entry.cssScroll &&
+      CGRectIsNull(entry.projectedClip) && !entry.relatedAccessibility && !entry.cssClip && !entry.cssClipLayer && !entry.cssScroll &&
       model.kind == kBackingLayer && model.paint->empty() && model.scroll->empty() &&
       !_keyboardMotion && !_cssEffectsViewportDrawn && _cssForegroundGroups.empty()) {
     if (!_attachments.contains(entry.handle) && !_gestureNodeSet.contains(entry.handle) &&
@@ -4242,7 +4350,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     const auto& paint = *model.paint;
     if (entry.kind == PEACH_NODE_BOX && entry.backing && !entry.pooled && entry.flat == (entry.view == nil) &&
         !entry.clipsInParent && CGRectIsNull(entry.projectedClip) && !entry.relatedAccessibility &&
-        !entry.cssClip && !entry.cssScroll && fields[kWidth] > 0 && fields[kHeight] > 0 &&
+        !entry.cssClip && !entry.cssClipLayer && !entry.cssScroll && fields[kWidth] > 0 && fields[kHeight] > 0 &&
         fields[kRadius] <= 0 && fields[kCornerRadii] <= 0 && fields[kCornerRadii + 1] <= 0 &&
         fields[kCornerRadii + 2] <= 0 && !fields[kContinuous] &&
         (paint.empty() || (paint.size() == 6 && paint.front() == kPaintFillItem))) {
@@ -4887,7 +4995,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       if (!entry.backing || (_tree.model(layerId, model) &&
           _core->table->handle(int((layerId - 2) / 2)) == entry.handle)) break;
       [backings addObject:entry.view ?: (id)entry.backing];
-      if (clips) [backings addObject:entry.cssClip];
+      if (clips) [backings addObject:entry.flat ? (NSObject*)entry.cssClipLayer : (NSObject*)entry.cssClip];
       ++collected;
     }
     if (collected != row.layers.size() || ![_pool putRow:backings shape:row.key()]) continue;
@@ -5037,6 +5145,16 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     _classifyStamp.assign(_classifyStamp.size(), 0);
     _classifyPass = 1;
   }
+  // a clipping box that starts to scroll moves its children into a scroller, where a wrapper needs its own view.
+  for (size_t index = 0; index < changes.nodes.size(); ++index) {
+    const uint32_t id = changes.nodes[index];
+    const auto& entry = _mounted.layer(id);
+    LayerModel model;
+    if (!entry.handle || entry.cssScroll || (!entry.cssClip && !entry.clipsOwnBounds) ||
+        !_tree.model(id, model) || ![self scrollsNatively:int((id - 2) / 2) model:model]) continue;
+    for (const auto child : *model.children)
+      if (_mounted.layer(child).promotesChildren) changes.full(child);
+  }
   for (uint32_t id : changes.nodes) [self classifyLayer:id changed:_layerChanges];
   for (uint32_t id : changes.nodes) {
     const auto& root = _mounted.layer(id);
@@ -5055,8 +5173,11 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         if (entry.kind == PEACH_NODE_TEXT) entry.paragraph = static_cast<PeachParagraphView*>(entry.view);
       }
       if (clips) {
-        entry.cssClip = backings[index++];
-        entry.cssClip.peachNode = entry.handle;
+        if (entry.flat) entry.cssClipLayer = backings[index++];
+        else {
+          entry.cssClip = backings[index++];
+          entry.cssClip.peachNode = entry.handle;
+        }
       }
       entry.pooled = true;
     }
@@ -5233,7 +5354,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       entry.ancestorTranslation = translation;
     }
     UIView* host = parentId == kRootLayer ? _root : parentNode.childHost();
-    CALayer* hostLayer = host ? host.layer : parentNode.backing;
+    CALayer* hostLayer = host ? host.layer : parentNode.childLayer();
     id<PeachContainer> container = parentNode.handle ? PeachFindNodeObject(_containers, parentNode.handle) : nil;
     if ([host isKindOfClass:PeachBoxView.class]) {
       PeachBoxView* box = static_cast<PeachBoxView*>(host);

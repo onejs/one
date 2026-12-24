@@ -1,5 +1,6 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import {
+  appendFileSync,
   constants,
   copyFileSync,
   existsSync,
@@ -11,14 +12,17 @@ import {
 import { basename, dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
+import { requireLinuxReleaseHost } from '../../../packages/one-native-engine/src/nativeHosts'
 import { stageRuntimeArchivePrefix } from '../../../packages/one-native-engine/src/nativeRelease'
-import { androidNdkVersion } from '../../../packages/peach-engine/core-abi/android/sdk'
+import { androidBunNdk } from '../../../packages/peach-engine/core-abi/android/sdk'
 import {
   appleRuntimeManifest,
   appleToolchain,
 } from '../../../packages/peach-engine/core-abi/apple/runtime'
+import { iosSdkFrameworks } from '../../../packages/peach-engine/core-abi/build/one-sdk'
 import {
   oneAndroidRuntimeSourceKey,
+  oneLinuxRuntimeSourceKey,
   oneRuntimeSourceKey,
   oneRuntimeSourceKeys,
 } from '../../../packages/peach-engine/core-abi/closure/ios-native-link-cache'
@@ -26,6 +30,7 @@ import {
   builderHome,
   nativeSkiaLibraries,
 } from '../../../packages/peach-engine/core-abi/closure/nativeSkia'
+import { mapLimit } from '../../../src/helpers/mapLimit'
 import { installedXcodeDeveloperDir } from '../../lib/conformance-env'
 import { heavyCommand, nativeBuildHeavyCores } from '../../lib/heavy-admission'
 import { withKernelLock } from '../../lib/kernel-lock'
@@ -34,8 +39,8 @@ import { enterOneBun } from './host-bun'
 import {
   packAndroidRuntime,
   packAppleRuntime,
+  packLinuxRuntime,
   packNativeToolchain,
-  packWindowsRuntime,
 } from './pack-native'
 import { beginRehearsal, fileSHA256, releaseRepo } from './rehearsal-receipt'
 import { packRehearsalWeb } from './rehearse-web'
@@ -67,23 +72,6 @@ function appleIndexKey(
 ) {
   return `runtimes/${name}/${appleRuntimeFingerprint(target.sdk, commit, reactNative)}.json`
 }
-export const iosSdkFrameworks = [
-  'AppTrackingTransparency',
-  'Contacts',
-  'CoreFoundation',
-  'CoreGraphics',
-  'CoreText',
-  'DeviceCheck',
-  'Dispatch',
-  'EventKit',
-  'Foundation',
-  'LocalAuthentication',
-  'Network',
-  'PDFKit',
-  'UIKit',
-  'UniformTypeIdentifiers',
-  'WebKit',
-]
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
 const artifactIndex = z.object({
   fingerprint: digest,
@@ -103,6 +91,23 @@ function run(args: string[], env = process.env) {
     env,
     stdio: 'inherit',
     windowsHide: true,
+  })
+}
+
+function runAsync(args: string[], env = process.env): Promise<void> {
+  const [command, commandArgs] = heavyCommand(args, nativeBuildHeavyCores())
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, commandArgs, {
+      cwd: releaseRepo,
+      env,
+      stdio: 'inherit',
+      windowsHide: true,
+    })
+    child.once('error', reject)
+    child.once('exit', (code, signal) => {
+      if (code === 0) resolve()
+      else reject(new Error(`${command} exited ${signal ?? code}`))
+    })
   })
 }
 
@@ -161,7 +166,7 @@ export function androidRuntimeFingerprint(
       JSON.stringify([
         sources,
         target,
-        androidNdkVersion,
+        androidBunNdk,
         ...(reactNative ? ['react-native'] : []),
       ]),
     ),
@@ -221,6 +226,18 @@ async function cachedArtifact(
   })
 }
 
+// serialize heavy Apple native builds within one process so concurrent R2
+// restores overlap while cache-miss builds never oversubscribe the Mac slot.
+let appleBuildTurn: Promise<void> = Promise.resolve()
+function withAppleBuildTurn<T>(fn: () => Promise<T>): Promise<T> {
+  const prev = appleBuildTurn
+  let release!: () => void
+  appleBuildTurn = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return prev.then(fn).finally(release)
+}
+
 async function appleRuntime(
   source: Source,
   { build, sdk }: (typeof targets)[number],
@@ -234,56 +251,57 @@ async function appleRuntime(
     `runtimes/${sdk}${variant}`,
     fingerprint,
     store,
-    async (staging) => {
-      const slice = join(source.root, 'slices', sdk + variant)
-      // one producer tree per target keeps engine rebuilds incremental
-      const work = join(
-        builderHome,
-        'builders/cache/one-v3-release/producer',
-        build + variant,
-      )
-      await withKernelLock(work + '.lock', () => {
-        const skiaTarget = build === 'macos' ? 'host' : build
-        if (!existsSync(join(nativeSkiaLibraries(skiaTarget), 'source-key')))
-          run([
-            process.execPath,
-            'packages/peach-engine/core-abi/closure/prepare-native.ts',
-            skiaTarget,
-          ])
-        if (build === 'macos')
-          run([
-            process.execPath,
-            'packages/peach-engine/core-abi/macos/build.ts',
-            '--out',
-            work,
-            '--runtime-out',
-            slice,
-          ])
-        else
-          run(
-            [
+    async (staging) =>
+      withAppleBuildTurn(async () => {
+        const slice = join(source.root, 'slices', sdk + variant)
+        // one producer tree per target keeps engine rebuilds incremental
+        const work = join(
+          builderHome,
+          'builders/cache/one-v3-release/producer',
+          build + variant,
+        )
+        await withKernelLock(work + '.lock', async () => {
+          const skiaTarget = build === 'macos' ? 'host' : build
+          if (!existsSync(join(nativeSkiaLibraries(skiaTarget), 'source-key')))
+            await runAsync([
               process.execPath,
-              'packages/peach-engine/core-abi/closure/build.ts',
-              build,
-              'react',
-            ],
-            {
-              ...process.env,
-              PEACH_CLOSURE_OUT: work,
-              PEACH_HOST_RUNTIME_OUT: slice,
-              PEACH_HOST_RUNTIME_SDK_FRAMEWORKS: iosSdkFrameworks.join(','),
-              ...(reactNative ? { PEACH_HOST_RUNTIME_REACT_NATIVE: '1' } : {}),
-            },
-          )
-      })
-      source.verifySource()
-      if (appleRuntimeFingerprint(sdk, undefined, reactNative) !== fingerprint)
-        throw new Error(`${sdk}${variant} runtime inputs changed while it built`)
-      const archive = await packAppleRuntime(staging, slice)
-      const { sdkFrameworks } = appleRuntimeManifest(slice)
-      rmSync(slice, { recursive: true, force: true })
-      return { archive, sdkFrameworks }
-    },
+              'packages/peach-engine/core-abi/closure/prepare-native.ts',
+              skiaTarget,
+            ])
+          if (build === 'macos')
+            await runAsync([
+              process.execPath,
+              'packages/peach-engine/core-abi/macos/build.ts',
+              '--out',
+              work,
+              '--runtime-out',
+              slice,
+            ])
+          else
+            await runAsync(
+              [
+                process.execPath,
+                'packages/peach-engine/core-abi/closure/build.ts',
+                build,
+                'react',
+              ],
+              {
+                ...process.env,
+                PEACH_CLOSURE_OUT: work,
+                PEACH_HOST_RUNTIME_OUT: slice,
+                PEACH_HOST_RUNTIME_SDK_FRAMEWORKS: iosSdkFrameworks.join(','),
+                ...(reactNative ? { PEACH_HOST_RUNTIME_REACT_NATIVE: '1' } : {}),
+              },
+            )
+        })
+        source.verifySource()
+        if (appleRuntimeFingerprint(sdk, undefined, reactNative) !== fingerprint)
+          throw new Error(`${sdk}${variant} runtime inputs changed while it built`)
+        const archive = await packAppleRuntime(staging, slice)
+        const { sdkFrameworks } = appleRuntimeManifest(slice)
+        rmSync(slice, { recursive: true, force: true })
+        return { archive, sdkFrameworks }
+      }),
   )
   return { sdk: sdk + variant, ...runtime }
 }
@@ -313,7 +331,7 @@ export async function androidRuntime(
         target + variant,
       )
       await withKernelLock(work + '.lock', () =>
-        run([
+        runAsync([
           process.execPath,
           '--no-env-file',
           'packages/peach-engine/core-abi/android/produce-runtime.ts',
@@ -336,24 +354,72 @@ export async function androidRuntime(
   return { sdk: target + variant, ...runtime }
 }
 
+function linuxRuntimeFingerprint() {
+  const sources = oneLinuxRuntimeSourceKey(releaseRepo)
+  if (!sources) throw new Error('Unable to fingerprint the One Linux runtime inputs')
+  return sha256(Buffer.from(JSON.stringify([sources, 'linux-x64'])))
+}
+
+// builds inside linux-host-proof.sh's image, which has GTK's headers
+export async function linuxRuntime(source: Source, store: Store | undefined) {
+  const fingerprint = linuxRuntimeFingerprint()
+  const runtime = await cachedArtifact(
+    source,
+    'runtimes/linux-x64',
+    fingerprint,
+    store,
+    async (staging) => {
+      requireLinuxReleaseHost()
+      const slice = join(source.root, 'slices/linux-x64')
+      const work = join(builderHome, 'builders/cache/one-v3-release/producer/linux-x64')
+      await withKernelLock(work + '.lock', async () => {
+        await runAsync([
+          process.execPath,
+          '--no-env-file',
+          'packages/peach-engine/core-abi/closure/prepare-native.ts',
+          'host',
+        ])
+        await runAsync([
+          process.execPath,
+          '--no-env-file',
+          'packages/peach-engine/core-abi/linux/build.ts',
+          '--out',
+          work,
+          '--runtime-out',
+          slice,
+        ])
+      })
+      source.verifySource()
+      if (linuxRuntimeFingerprint() !== fingerprint)
+        throw new Error('Linux runtime inputs changed while it built')
+      const archive = await packLinuxRuntime(staging, slice)
+      rmSync(slice, { recursive: true, force: true })
+      return { archive, sdkFrameworks: [] }
+    },
+  )
+  return { sdk: 'linux-x64', ...runtime }
+}
+
 async function stageRuntime(source: Source, store: Store | undefined) {
   const fingerprint = stageRuntimeKey()
-  return cachedArtifact(source, 'stage', fingerprint, store, async (staging) => {
-    const work = join(source.root, 'stage-build')
-    const runtime = buildStageRuntime(work, run)
-    source.verifySource()
-    if (stageRuntimeKey() !== fingerprint)
-      throw new Error('Stage runtime inputs changed while it built')
-    const archive = join(
-      staging,
-      `${stageRuntimeArchivePrefix}${fingerprint.slice(0, 16)}.tgz`,
-    )
-    execFileSync('tar', ['-czf', archive, '-C', runtime, ...stageRuntimeFiles], {
-      windowsHide: true,
-    })
-    rmSync(work, { recursive: true, force: true })
-    return { archive, sdkFrameworks: [] }
-  })
+  return cachedArtifact(source, 'stage', fingerprint, store, async (staging) =>
+    withAppleBuildTurn(async () => {
+      const work = join(source.root, 'stage-build')
+      const runtime = buildStageRuntime(work, run)
+      source.verifySource()
+      if (stageRuntimeKey() !== fingerprint)
+        throw new Error('Stage runtime inputs changed while it built')
+      const archive = join(
+        staging,
+        `${stageRuntimeArchivePrefix}${fingerprint.slice(0, 16)}.tgz`,
+      )
+      execFileSync('tar', ['-czf', archive, '-C', runtime, ...stageRuntimeFiles], {
+        windowsHide: true,
+      })
+      rmSync(work, { recursive: true, force: true })
+      return { archive, sdkFrameworks: [] }
+    }),
+  )
 }
 
 // without a commit the checkout's runtimes, edits included
@@ -398,11 +464,15 @@ export async function produceAppleToolchain(
   options: { includeReactNative?: boolean } = {},
 ) {
   const { includeReactNative = true } = options
-  const runtimes = []
-  for (const { target, reactNative } of appleSlices) {
-    if (sdks.includes(target.sdk) && (!reactNative || includeReactNative))
-      runtimes.push(await appleRuntime(source, target, store, reactNative))
-  }
+  const selected = appleSlices.filter(
+    ({ target, reactNative }) =>
+      sdks.includes(target.sdk) && (!reactNative || includeReactNative),
+  )
+  const runtimes = await Promise.all(
+    selected.map(({ target, reactNative }) =>
+      appleRuntime(source, target, store, reactNative),
+    ),
+  )
   const compiler = await packNativeToolchain(join(source.root, 'apple-artifacts'), [
     ...new Set(
       runtimes.flatMap(({ sdk, index }) => (sdk === 'macosx' ? [] : index.sdkFrameworks)),
@@ -415,23 +485,28 @@ export async function produceAppleToolchain(
 export async function produceRelease(
   rehearsal: Rehearsal,
   store = availableReleaseStore(releaseStorePrefix),
-  windowsSlice?: string,
+  { linux = false }: { linux?: boolean } = {},
 ) {
-  const android = await Promise.all(
-    androidTargets.flatMap((target) => [
-      androidRuntime(rehearsal, store, target),
-      androidRuntime(rehearsal, store, target, true),
+  const [linuxBuilt, web] = await Promise.all([
+    Promise.all([
+      ...androidTargets.flatMap((target) => [
+        androidRuntime(rehearsal, store, target),
+        androidRuntime(rehearsal, store, target, true),
+      ]),
+      ...(linux ? [linuxRuntime(rehearsal, store)] : []),
     ]),
-  )
-  const web = await packRehearsalWeb(rehearsal.root, rehearsal.revision)
+    packRehearsalWeb(rehearsal.root, rehearsal.revision),
+  ])
   await rehearsal.addArchives([web.artifact])
   await rehearsal.pass(1, 'packed the web framework and CLI')
-  const { compiler, runtimes } = await produceAppleToolchain(
-    rehearsal,
-    targets.map(({ sdk }) => sdk),
-    store,
-  )
-  const stage = await stageRuntime(rehearsal, store)
+  const [{ compiler, runtimes }, stage] = await Promise.all([
+    produceAppleToolchain(
+      rehearsal,
+      targets.map(({ sdk }) => sdk),
+      store,
+    ),
+    stageRuntime(rehearsal, store),
+  ])
   const companions = await Promise.all(
     (['headless', 'stage'] as const).map((kind) =>
       packRuntimeCompanion(releaseRepo, stage.artifact, dirname(stage.artifact), kind),
@@ -440,15 +515,11 @@ export async function produceRelease(
   rehearsal.verifySource()
   const packages = [
     compiler,
-    ...[...runtimes, ...android].map(({ artifact }) => artifact),
+    ...[...runtimes, ...linuxBuilt].map(({ artifact }) => artifact),
   ]
-  if (windowsSlice)
-    packages.push(
-      await packWindowsRuntime(join(rehearsal.root, 'windows-artifacts'), windowsSlice),
-    )
   await rehearsal.addArchives([...packages, ...companions])
   await rehearsal.setRuntimes(
-    [...runtimes, ...android].map(({ sdk, index, artifact }) => ({
+    [...runtimes, ...linuxBuilt].map(({ sdk, index, artifact }) => ({
       sdk,
       fingerprint: index.fingerprint,
       archive: index.archive,
@@ -457,9 +528,9 @@ export async function produceRelease(
   )
   await rehearsal.pass(
     2,
-    `packed the iOS device, iOS Simulator, iOS React Native device and Simulator, macOS, Android arm64 and Android x86_64 runtimes (plain and React Native), the Stage runtime and the compiler${windowsSlice ? ', plus the Windows x64 runtime' : ''}`,
+    `packed the iOS device, iOS Simulator, iOS React Native device and Simulator, macOS, Android arm64 and Android x86_64 runtimes (plain and React Native), the Stage runtime and the compiler${linux ? ', plus the Linux x64 runtime' : ''}`,
   )
-  return { web, packages, cached: [...runtimes, ...android, stage] }
+  return { web, packages, cached: [...runtimes, ...linuxBuilt, stage] }
 }
 
 // archives first, then fingerprint indexes, then the exact-pin receipt, so a reader
@@ -524,17 +595,107 @@ if (import.meta.main) {
     allowPositionals: true,
     options: {
       store: { type: 'boolean' },
+      'check-stored': { type: 'boolean' },
+      'plan-missing': { type: 'boolean' },
+      apple: { type: 'boolean' },
       android: { type: 'boolean' },
+      linux: { type: 'boolean' },
       'warm-apple': { type: 'string' },
-      'windows-slice': { type: 'string' },
     },
   })
   const [output] = positionals
+  if (values['plan-missing'] && (values.apple || values.android)) {
+    const store = openReleaseStore(releaseStorePrefix)
+    const outputFile = process.env.GITHUB_OUTPUT
+    if (values.apple) {
+      const checks: Array<{ name: string; key: string }> = [
+        ...appleSlices.map((slice) => ({ name: slice.name, key: appleIndexKey(slice) })),
+        { name: 'stage', key: `stage/${stageRuntimeKey()}.json` },
+      ]
+      const results = await Promise.all(
+        checks.map(async ({ name, key }) => ({
+          name,
+          stored: Boolean(await store.read(key)),
+        })),
+      )
+      const missing = results.filter((r) => !r.stored).map((r) => r.name)
+      // each group takes one Mac runner; most slices finish faster than a runner frees.
+      const half = Math.ceil(missing.length / 2)
+      const groups = [missing.slice(0, half), missing.slice(half)]
+        .filter((group) => group.length)
+        .map((group) => group.join(' '))
+      const encoded = JSON.stringify(groups)
+      if (outputFile) {
+        appendFileSync(
+          outputFile,
+          `missing=${encoded}\nhas-missing=${missing.length > 0 ? 'true' : 'false'}\n`,
+        )
+      }
+      console.log(encoded)
+      process.exit(0)
+    }
+    const present = await Promise.all(
+      androidTargets.flatMap((target) =>
+        [false, true].map(async (reactNative) => {
+          const variant = reactNative ? '-react-native' : ''
+          const key = `runtimes/${target}${variant}/${androidRuntimeFingerprint(target, undefined, reactNative)}.json`
+          return Boolean(await store.read(key))
+        }),
+      ),
+    )
+    const needed = !present.every(Boolean)
+    if (outputFile) appendFileSync(outputFile, `needed=${needed ? 'true' : 'false'}\n`)
+    console.log(JSON.stringify({ needed }))
+    process.exit(0)
+  }
+  if (values['check-stored']) {
+    const store = openReleaseStore(releaseStorePrefix)
+    if (values.android) {
+      const present = await Promise.all(
+        androidTargets.flatMap((target) =>
+          [false, true].map(async (reactNative) => {
+            const variant = reactNative ? '-react-native' : ''
+            const key = `runtimes/${target}${variant}/${androidRuntimeFingerprint(target, undefined, reactNative)}.json`
+            return Boolean(await store.read(key))
+          }),
+        ),
+      )
+      process.exit(present.every(Boolean) ? 0 : 1)
+    }
+    if (values['warm-apple'] === 'stage') {
+      process.exit((await store.read(`stage/${stageRuntimeKey()}.json`)) ? 0 : 1)
+    }
+    if (values['warm-apple'] !== undefined) {
+      const slice = appleSlices.find(({ name }) => name === values['warm-apple'])
+      if (!slice) throw new Error('Unknown Apple runtime: ' + values['warm-apple'])
+      process.exit((await store.read(appleIndexKey(slice))) ? 0 : 1)
+    }
+    process.exit((await runtimesStored(store)) ? 0 : 1)
+  }
   if (positionals.length !== 1 || !output)
     throw new Error(
-      'usage: bun produce.ts <new directory outside Contrast> [--store] [--android | --warm-apple <runtime> | --windows-slice <directory>]',
+      'usage: bun produce.ts <new directory outside Contrast> [--store] [--android | --linux | --warm-apple <runtime>]',
     )
   const store = values.store ? openReleaseStore(releaseStorePrefix) : undefined
+  // the Linux host's own runtime, stored for the Mac release to pack
+  if (values.linux) {
+    await enterOneBun()
+    const { index, artifact, inStore } = await linuxRuntime(
+      await beginRehearsal(output),
+      store,
+    )
+    if (store && !inStore) {
+      if ((await store.writeArchive(readFileSync(artifact))) !== index.archive)
+        throw new Error('Linux runtime archive changed before upload: ' + artifact)
+      await store.write(
+        `runtimes/linux-x64/${index.fingerprint}.json`,
+        Buffer.from(JSON.stringify(index)),
+        'application/json',
+      )
+    }
+    console.log(artifact)
+    process.exit(0)
+  }
   // the Linux half: build and store the Android runtimes the Mac release packs
   if (values.android) {
     const missing = (
@@ -554,37 +715,67 @@ if (import.meta.main) {
     }
     await enterOneBun()
     const rehearsal = await beginRehearsal(output)
-    await Promise.all(
-      missing.map(async ({ target, reactNative, key }) => {
-        const { index, artifact, inStore } = await androidRuntime(
-          rehearsal,
-          store,
-          target,
-          reactNative,
-        )
-        if (store && !inStore) {
-          if ((await store.writeArchive(readFileSync(artifact))) !== index.archive)
-            throw new Error('Android runtime archive changed before upload: ' + artifact)
-          await store.write(key, Buffer.from(JSON.stringify(index)), 'application/json')
-        }
-        console.log(artifact)
-      }),
-    )
+    // overlap all four Android runtime targets (distinct work/slice dirs) and
+    // their R2 uploads inside the 16-core heavy window.
+    await mapLimit(missing, 4, async ({ target, reactNative, key }) => {
+      const { index, artifact, inStore } = await androidRuntime(
+        rehearsal,
+        store,
+        target,
+        reactNative,
+      )
+      if (store && !inStore) {
+        if ((await store.writeArchive(readFileSync(artifact))) !== index.archive)
+          throw new Error('Android runtime archive changed before upload: ' + artifact)
+        await store.write(key, Buffer.from(JSON.stringify(index)), 'application/json')
+      }
+      console.log(artifact)
+    })
     process.exit(0)
   }
   if (process.platform !== 'darwin' || process.arch !== 'arm64')
     throw new Error('One release artifacts build on an Apple Silicon Mac with Xcode')
+  if (values['warm-apple'] === 'stage') {
+    const key = `stage/${stageRuntimeKey()}.json`
+    if (await store?.read(key)) {
+      console.log('Already stored stage')
+      process.exit(0)
+    }
+    await enterOneBun()
+    const source = await beginRehearsal(output)
+    const { index, artifact, inStore } = await stageRuntime(source, store)
+    source.verifySource()
+    if (store && !inStore) {
+      if ((await store.writeArchive(readFileSync(artifact))) !== index.archive)
+        throw new Error('stage runtime archive changed before upload: ' + artifact)
+      await store.write(key, Buffer.from(JSON.stringify(index)), 'application/json')
+    }
+    process.exit(0)
+  }
   if (values['warm-apple'] !== undefined) {
     const slice = appleSlices.find(({ name }) => name === values['warm-apple'])
     if (!slice) throw new Error('Unknown Apple runtime: ' + values['warm-apple'])
-    if (await store?.read(appleIndexKey(slice))) {
+    const key = appleIndexKey(slice)
+    if (await store?.read(key)) {
       console.log('Already stored ' + slice.name)
       process.exit(0)
     }
     await enterOneBun()
     const source = await beginRehearsal(output)
-    await appleRuntime(source, slice.target, undefined, slice.reactNative)
+    const { index, artifact, inStore } = await appleRuntime(
+      source,
+      slice.target,
+      store,
+      slice.reactNative,
+    )
     source.verifySource()
+    if (store && !inStore) {
+      if ((await store.writeArchive(readFileSync(artifact))) !== index.archive)
+        throw new Error(
+          `${slice.name} runtime archive changed before upload: ` + artifact,
+        )
+      await store.write(key, Buffer.from(JSON.stringify(index)), 'application/json')
+    }
     process.exit(0)
   }
   if (store && (await runtimesStored(store))) {
@@ -593,7 +784,7 @@ if (import.meta.main) {
   }
   await enterOneBun()
   const rehearsal = await beginRehearsal(output)
-  const release = await produceRelease(rehearsal, store, values['windows-slice'])
+  const release = await produceRelease(rehearsal, store)
   rehearsal.verifySource()
   if (store) await storeRelease(rehearsal, store, release)
   console.log(rehearsal.root)

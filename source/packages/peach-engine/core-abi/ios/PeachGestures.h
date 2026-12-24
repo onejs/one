@@ -24,9 +24,10 @@
 void PeachPrepareGestures(PeachJSC* runtime, JSGlobalContextRef context);
 void PeachCloseGestures(PeachJSC* runtime);
 void PeachBeginGestureEvent(void);
+UIView<PeachInputRoot>* PeachInputRootOf(UIView* view);
 void PeachDeliverViewTouches(UIView<PeachInputRoot>* root, peach_touch_phase phase, NSSet<UITouch*>* touches, UIEvent* event);
 void PeachHighlightControl(UIControl* control, BOOL highlighted);
-BOOL PeachGestureOwnsDrag(PeachInputView* view, UIGestureRecognizer* recognizer);
+BOOL PeachContentOwnsPan(PeachInputView* view, UIGestureRecognizer* recognizer, uint8_t direction);
 peach_node PeachRangeTextAtPoint(UIView* hitView, UIView* coordinateView, CGPoint point);
 void PeachCancelTouchesInView(UIView<PeachInputRoot>* view);
 void PeachCancelTouchesContainingView(UIView* view);

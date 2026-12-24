@@ -1,6 +1,7 @@
 #import "PeachGPU.h"
 #import "PeachAccessibility.h"
 #import "PeachDiagnostics.h"
+#import "PeachLaunchScreen.h"
 #import "PeachViewPool.h"
 #include "PeachShapeBatch.h"
 #include "PeachImageAtlas.h"
@@ -213,8 +214,13 @@ static wgpu::Instance makeInstance() {
 }
 
 + (void)prewarmLayerCopy {
-  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-    peach::apple::LayerCopy::prewarm();
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    OneLaunchScreenAfterRelease(^{
+      dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        peach::apple::LayerCopy::prewarm();
+      });
+    });
   });
 }
 
@@ -799,6 +805,7 @@ static std::string shaderPipelineKey(NSString* source, size_t size, bool backdro
 - (void)compileShaderSource:(NSString*)source size:(size_t)size backdrop:(BOOL)backdrop
                 liveContent:(BOOL)liveContent
                  completion:(void (^)(wgpu::Device, uint32_t, CachedShaderPipeline))completion {
+  if (backdrop) [PeachGPU prewarmLayerCopy];
   [self ensureInstance];
   const auto store = [self ensureShaderStore];
   std::string cacheKey = shaderPipelineKey(source, size, backdrop, liveContent);

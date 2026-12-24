@@ -1,5 +1,5 @@
 import { fogWGSL } from './fog'
-import { hdrFormat } from './post'
+import { cachedPostPipeline, hdrFormat } from './post'
 import { unrollLoops } from './unrollLoops'
 
 export async function ambientOcclusionGpu(
@@ -7,9 +7,10 @@ export async function ambientOcclusionGpu(
   count: number,
   format: GPUTextureFormat = hdrFormat,
 ) {
-  const module = device.createShaderModule({
-    label: 'scene ambient occlusion',
-    code: unrollLoops(/* wgsl */ `
+  const pipeline = await cachedPostPipeline(device, `ao/${count}/${format}`, () => {
+    const module = device.createShaderModule({
+      label: 'scene ambient occlusion',
+      code: unrollLoops(/* wgsl */ `
 struct Camera {
   viewport: vec4f,
   xy: vec4f,
@@ -72,24 +73,25 @@ fn point(pixel: vec2f) -> vec3f {
   return vec4f(camera.fogColor.rgb * mist * occlusion, 1.0 - occlusion);
 }
 `),
-  })
-  const pipeline = await device.createRenderPipelineAsync({
-    layout: 'auto',
-    multisample: { count: 1 },
-    vertex: { module, entryPoint: 'fullscreen' },
-    fragment: {
-      module,
-      entryPoint: 'shade',
-      targets: [
-        {
-          format,
-          blend: {
-            color: { srcFactor: 'one', dstFactor: 'src-alpha' },
-            alpha: { srcFactor: 'zero', dstFactor: 'one' },
+    })
+    return {
+      layout: 'auto',
+      multisample: { count: 1 },
+      vertex: { module, entryPoint: 'fullscreen' },
+      fragment: {
+        module,
+        entryPoint: 'shade',
+        targets: [
+          {
+            format,
+            blend: {
+              color: { srcFactor: 'one', dstFactor: 'src-alpha' },
+              alpha: { srcFactor: 'zero', dstFactor: 'one' },
+            },
           },
-        },
-      ],
-    },
+        ],
+      },
+    }
   })
   const uniform = device.createBuffer({
     size: 144,

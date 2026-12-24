@@ -15,6 +15,7 @@ namespace margelo::nitro::one {
     // load custom methods/properties
     registerHybrids(this, [](Prototype& prototype) {
       prototype.registerHybridMethod("addInvocationListener", &HybridOneAppIntentsSpec::addInvocationListener);
+      prototype.registerHybridMethod("addEndListener", &HybridOneAppIntentsSpec::addEndListener);
       prototype.registerHybridMethod("claimPending", &HybridOneAppIntentsSpec::claimPending);
       prototype.registerHybridMethod("complete", &HybridOneAppIntentsSpec::complete);
     });

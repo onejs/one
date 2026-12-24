@@ -222,12 +222,12 @@ EMSCRIPTEN_KEEPALIVE Player* peach_web_world_renderer(peach_world* world, const 
     size_t schemaWords, const char* shader, size_t shaderLength, Ref input, Ref canvas, Ref context, Ref port, Ref args,
     Ref bitmapKey, Ref emptyArgs) {
   RenderResources render;
-  if (!world || schemaWords != RenderSchema::words || !validSchema(schema, schemaWords) ||
+  if (!world || schemaWords < RenderSchema::published || schemaWords > RenderSchema::words || !validSchema(schema, schemaWords) ||
       !shaderLength || !resources(Object(input), render))
     return nullptr;
   render.directDraws = Object(input).get("directDraws").boolean();
   shareBindings(render);
-  const std::span<const uint32_t, RenderSchema::words> renderIds(schema, RenderSchema::words);
+  const std::span<const uint32_t> renderIds(schema, schemaWords);
   const auto renderSchema = RenderSchema::fromIds(renderIds);
   const uint32_t interactionBase[]{renderSchema.transform, 0, renderSchema.hidden};
   auto player = std::make_unique<Player>(world, interactionBase, renderSchema.pickable,

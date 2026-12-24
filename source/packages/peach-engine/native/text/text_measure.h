@@ -5,6 +5,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // yoga's text measurement: the box a text takes at a width, its lines and
@@ -25,6 +26,10 @@
 // lines and guides after native relayout gave the slot height data[1].
 // 39 forgets the kept paragraph of the slot in data[0].
 namespace peach_text {
+inline bool pushOutLines(std::string_view strategy, bool label, double lines) {
+    return strategy == "standard" || strategy == "push-out" || (strategy.empty() && label && lines > 1);
+}
+
 
 enum TextMeasureStage {
     kStageInk = 1,

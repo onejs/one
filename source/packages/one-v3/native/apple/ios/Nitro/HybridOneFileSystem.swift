@@ -15,7 +15,7 @@ final class HybridOneFileSystem: HybridOneFileSystemSpec {
     let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
     let library = home.appendingPathComponent("Library", isDirectory: true)
     #if os(macOS)
-    let appID = Bundle.main.bundleIdentifier ?? "dev.one.app"
+    let appID = OneMacAppIdentifier() ?? "dev.one.app"
     let support = OneMacBundleDirectory(.applicationSupportDirectory, appID)
     let documents = support.appendingPathComponent("Documents", isDirectory: true)
     let cache = OneMacBundleDirectory(.cachesDirectory, appID)

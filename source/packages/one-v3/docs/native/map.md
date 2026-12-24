@@ -11,7 +11,7 @@ description: A MapKit map on iOS with markers, lines, shapes and circles as prop
 `UI.Map` shows a map with markers, lines, shapes and circles that you
 describe as props. On iOS it is the SwiftUI `Map` from MapKit. On Android
 it is the Google Maps SDK, which needs your own key in
-`native.app.android.googleMapsApiKey` (see [Android builds](../guides-android-native.md#google-maps));
+`native.app.android.googleMapsApiKey` (see [Android apps](../guides-android-native.md#google-maps));
 without one, rendering `UI.Map` throws. On web it renders nothing, so
 draw a web map with a library there. macOS and Linux have no
 implementation: `UI.Map` is missing there.

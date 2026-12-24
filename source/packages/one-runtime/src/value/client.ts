@@ -46,6 +46,9 @@ type Attachment = {
   nativeWriters: number
   owned: boolean
   inputs: Map<Value<unknown>, Attachment>
+  // what this slot last received. a derived value's published copy goes stale
+  // while nothing reads it, so a slot made after that is compared with its own value.
+  sent?: unknown
 }
 type StyleData = { record: readonly StyleEntry[] }
 let collecting: Set<Value<unknown>> | null = null
@@ -240,6 +243,7 @@ export class Value<T> {
     private readonly existing?: { core: PeachCore; id: bigint; read(): T },
     expr?: NumericExpr,
   ) {
+    anyValueCreated = true
     if (compute) {
       this.current = this.published = UNINITIALIZED
       this.dirty = true
@@ -591,12 +595,12 @@ export class Value<T> {
     if (this.compute && (this.dirty || !this.active)) this.evaluate()
     return this.current
   }
-  set(next: T): void {
+  set(next: T, forceUpdate = false): void {
     if (this.animation || this.expr) this.stopAnimation()
     if (this.compute || this.existing)
       throw new Error('a derived or platform value is read-only')
     if (this.nativeCore) this.get()
-    if (!Object.is(this.current, next)) this.write(next)
+    if (forceUpdate || !Object.is(this.current, next)) this.write(next)
   }
   private write(next: T | number): void {
     batchExprMemo?.clear()
@@ -1086,6 +1090,7 @@ export class Value<T> {
             nativeWriters: 0,
             owned: !this.existing,
             inputs,
+            sent: this.current,
           }
           if (inputs.size)
             backend.inputs(
@@ -1198,19 +1203,21 @@ export class Value<T> {
     const before = this.published
     if (this.compute) this.get()
     this.dirty = false
-    if (this.compute && Object.is(before, this.current)) return
+    const moved = !Object.is(before, this.current)
     this.published = this.current
     const write = this.nativeWrite
     this.nativeWrite = false
-    const encoded = encode(this.current)
+    let encoded: ReturnType<typeof encode> | undefined
     for (const attachment of this.attachments.values()) {
       if (
         !attachment.owned ||
         this.animation ||
         this.expr ||
-        (attachment.nativeWriters && !write)
+        (attachment.nativeWriters && !write) ||
+        (this.compute && Object.is(attachment.sent, this.current))
       )
         continue
+      encoded ??= encode(this.current)
       // opaque slots (kind 3) only track JS dependency graphs in core, and native
       // value slots reject kind transitions with PEACH_E_SCHEMA (status 4), e.g. a
       // variable-length number[] crossing length 4 (RGBA tuple shape).
@@ -1218,8 +1225,9 @@ export class Value<T> {
       let list = records.get(attachment.backend)
       if (!list) records.set(attachment.backend, (list = []))
       list.push(valueRecord(attachment.id, encoded))
+      attachment.sent = this.current
     }
-    if (this.listeners.size) changed.add(this)
+    if (this.listeners.size && (moved || !this.compute)) changed.add(this)
   }
   collectKernelDependents(into: Set<Value<unknown>>): void {
     for (const dependent of this.kernelDependents) {
@@ -1325,8 +1333,14 @@ export function requireNativeValue<T>(source: OneValue<T>): Value<T> {
   throw new Error('expected a native One value')
 }
 
+let anyValueCreated = false
+
+export function hasLiveValues(): boolean {
+  return anyValueCreated
+}
+
 export function isValue(input: unknown): input is Value<unknown> {
-  return input instanceof Value
+  return anyValueCreated && input instanceof Value
 }
 function isStyleData(input: unknown): input is StyleData {
   return (
@@ -1355,6 +1369,7 @@ function schedule(): void {
 }
 export function flushValues(): void {
   scheduled = false
+  if (!pending.size && !changed.size) return
   const records = new Map<ValueBackend, Uint8Array[]>()
   const kernelDependents = new Set<Value<unknown>>()
   if (pending.size) {

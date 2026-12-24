@@ -49,3 +49,5 @@ export * as Toolbar from "./Toolbar.js";
 export { VirtualList } from "./VirtualList.js";
 export type { ChangeMotion, ItemEffect, ItemTransitionProps, LayoutDriver, ListChange, MotionSource, VirtualListHandle, VirtualListMotion, VirtualListProps, } from "./virtualListTypes.js";
 export type { ElementProps } from "./parts.js";
+export { WebView } from "../platform/WebView.js";
+export type { WebViewHandle, WebViewInset, WebViewNavigation, WebViewProps, WebViewScroll, WebViewSource, } from "../platform/webViewTypes.js";

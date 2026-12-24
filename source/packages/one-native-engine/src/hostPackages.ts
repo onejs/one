@@ -61,6 +61,16 @@ const gestureImports = new Map([
 export function resolveMotionImport(specifier: string, importer: string) {
   const importerPath = posixSeparators(importer)
   if (importerPath.includes('/react-native-reanimated/src/')) {
+    if (
+      specifier === '../../animation' &&
+      importerPath.includes('/layoutReanimation/animationBuilder/')
+    )
+      return join(adapters, 'reanimated-animation.ts')
+    if (
+      specifier === './useSharedValue' &&
+      importerPath.endsWith('/hook/useScrollOffset.native.ts')
+    )
+      return join(adapters, 'reanimated-value.ts')
     if (specifier === './core' && importerPath.endsWith('/WorkletEventHandler.native.ts'))
       return join(adapters, 'reanimated-events.ts')
     if (specifier.endsWith('/WorkletEventHandler'))

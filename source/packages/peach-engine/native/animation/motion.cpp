@@ -45,9 +45,10 @@ RNSpringCurve::RNSpringCurve(double from, double stiffness, double damping,
     : to_(to), displacement_(to - from), velocity_(-initialVelocity) {
   const double ratio = damping / (2.0 * std::sqrt(stiffness * mass));
   const double omega = std::sqrt(stiffness / mass);
-  underdamped_ = ratio < 1.0;
+  const double dampedFrequency = ratio < 1.0 ? omega * std::sqrt(1.0 - ratio * ratio) : 0.0;
+  underdamped_ = ratio < 1.0 && dampedFrequency > 0.0;
   decay_ = underdamped_ ? ratio * omega : omega;
-  frequency_ = underdamped_ ? omega * std::sqrt(1.0 - ratio * ratio) : omega;
+  frequency_ = underdamped_ ? dampedFrequency : omega;
   slope_ = velocity_ + decay_ * displacement_;
   if (allowsOverdamping && ratio > 1.0 + 1e-7) {
     fastDecay_ = omega * (ratio + std::sqrt(ratio * ratio - 1));
@@ -254,10 +255,13 @@ double ease(const CssRun& run, const CssEasing& easing, double x) {
       return p[easing.count + firstSmallerOrEqual(x, p, easing.count)];
     case kCssEasingLinearStops: {
       // linear.cpp interpolateValue
+      if (easing.count <= 0) return x;
       const double* ys = p + easing.count;
       const size_t left = firstSmallerOrEqual(x, p, easing.count);
       if (left == static_cast<size_t>(easing.count) - 1) return ys[left];
-      const double a = (ys[left + 1] - ys[left]) / (p[left + 1] - p[left]);
+      const double span = p[left + 1] - p[left];
+      if (span == 0.0) return ys[left];
+      const double a = (ys[left + 1] - ys[left]) / span;
       return ys[left] + a * (x - p[left]);
     }
     default:
@@ -280,12 +284,15 @@ bool cssShouldFinish(const CssRun& run, double timestamp) {
 
 // AnimationProgressProvider::updateIterationProgress
 double cssIterationProgress(CssRun& run, double elapsed) {
-  if (run.duration == 0) return 1;
+  if (run.duration <= 0) return 1;
   const double progress = elapsed / run.duration;
-  const auto deltaIterations = static_cast<unsigned>(progress);
+  if (!std::isfinite(progress) || progress < 0) return 0;
+  constexpr double kMaxUnsigned = 4294967295.0;
+  const double maxDelta = kMaxUnsigned - static_cast<double>(run.iteration);
+  const auto deltaIterations = static_cast<unsigned>(std::min(progress, maxDelta));
   if (deltaIterations > 0) {
     run.iteration += deltaIterations;
-    const double lastIteration = std::max(1.0, std::ceil(run.iterations));
+    const double lastIteration = std::min(std::max(1.0, std::ceil(run.iterations)), kMaxUnsigned);
     if (run.iterations >= 0 && run.iteration > lastIteration) {
       run.iteration = static_cast<unsigned>(lastIteration);
     }
@@ -815,7 +822,8 @@ static double sampleCssKeyframes(const double* p, double epochMs, bool* settled,
   while (left + kCssKeyframeStride < last && directed >= left[kCssKeyframeStride])
     left += kCssKeyframeStride;
   const double* right = left + kCssKeyframeStride;
-  const double local = (directed - left[0]) / (right[0] - left[0]);
+  const double span = right[0] - left[0];
+  const double local = span > 0 ? (directed - left[0]) / span : (directed < left[0] ? 0 : 1);
   const double eased = left[2] == kCssLinearStops
     ? sampleLinearEasing({p + size_t(left[3]), size_t(left[4])}, local, beforeFlag)
     : left[2] == -1 ? stepProgress(local, left[3], left[4], left[5], beforeFlag)
@@ -1116,14 +1124,21 @@ size_t read(const double* words, size_t length, Kernel& out, int inputs) {
 
 double presentationSpring(double elapsedMs, double response, double damping) {
   if (elapsedMs <= 0) return 0;
-  if (!std::isfinite(elapsedMs)) return 1;
+  if (!std::isfinite(elapsedMs) || !std::isfinite(response) || response <= 0 || !std::isfinite(damping) ||
+      damping <= 0)
+    return 1;
   const double omega = (2 * 3.14159265358979323846) / response;
+  const double stiffness = omega * omega;
+  const double dampingCoeff = 2 * damping * omega;
+  const double targetSeconds = elapsedMs / 1000;
   double value = 0;
   double velocity = 0;
   double t = 0;
-  while (t < elapsedMs / 1000) {
-    peach_spring::stepFluid(1, omega * omega, 2 * damping * omega, value, velocity);
+  constexpr int kMaxSteps = 6000;
+  for (int steps = 0; t < targetSeconds && steps < kMaxSteps; ++steps) {
+    peach_spring::stepFluid(1, stiffness, dampingCoeff, value, velocity);
     t += peach_spring::kFluidStepSeconds;
+    if (std::abs(1 - value) < 1e-9 && std::abs(velocity) < 1e-9) return 1;
   }
   return value;
 }

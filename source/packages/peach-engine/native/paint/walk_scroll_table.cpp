@@ -1,4 +1,5 @@
 #include "walk_internal.h"
+#include "../core/scene_producer.h"
 
 using namespace peach_walk;
 using namespace peach_scene;
@@ -198,6 +199,7 @@ void addCover(const Walk& walk, int slot, double childX, double childY) {
 // draws in, in its own points; -1 when it samples further than its programs
 // bound, and -2 when it reads no backdrop
 double readerReach(int slot) {
+    if (doubles(slot)[kOpacity] <= 0) return -2;
     const int bits = ints(slot)[kPaintBits];
     if (bits & (kPaintBlendLayer | kPaintMixBlend | kPaintMaskSamplesBackdrop |
                 kPaintMaskSeedsBackdrop)) return -1;
@@ -401,18 +403,20 @@ bool changedOutsideBand(const Walk& walk, int scroll, const ScrollVisit& visit, 
 // origin while the nodes it drew hold and every other change beneath them
 // stays out of its band. a vertical band is kScrollStripHeight pixels and a
 // horizontal one the viewport's width, so a pager's page is one band. each
-// strip rasters kStripMargin points of content past both ends of its band,
-// which it never composites, so a backdrop reader near a band's end samples
-// the content beside it (readerHeld). a changed band rasters again alone, and
-// one that changes again within kScrollRestaleMs of its raster draws live. a
-// strip lands on the pixel grid when the origin keeps the phase it was
-// rastered at and is resampled otherwise; the surface repaints exactly once
-// the app's motion ends. a band reaching a node that cannot draw in isolation
-// (a volatile or unclassified javascript paint, a backdrop reader whose
-// backdrop is not the strip's own content) draws live each frame while the
-// other bands stay strips; one reaching a node drawn away from its band (a
-// pinned or hoisted node, a layout animation) refuses the scroll view until
-// its motion ends
+// strip rasters a margin of content past both ends of its band: kStripMargin
+// points on a horizontal one, so a backdrop reader near a band's end samples
+// the content beside it (readerHeld), and one pixel on a vertical one, so a
+// strip resampled between pixels reads content past its end. without it skia
+// trims the strip to its image and blends the trimmed edge. a changed band
+// rasters again alone, and one that changes again within kScrollRestaleMs of
+// its raster draws live. a strip lands on the pixel grid when the origin keeps
+// the phase it was rastered at and is resampled otherwise; the surface
+// repaints exactly once the app's motion ends. a band reaching a node that
+// cannot draw in isolation (a volatile or unclassified javascript paint, a
+// backdrop reader whose backdrop is not the strip's own content) draws live
+// each frame while the other bands stay strips; one reaching a node drawn away
+// from its band (a pinned or hoisted node, a layout animation) refuses the
+// scroll view until its motion ends
 constexpr int kScrollStripHeight = 512;
 constexpr double kStripMargin = 96;
 constexpr int kScrollDropLimit = 8;
@@ -465,14 +469,14 @@ void releaseScrollBackings(uintptr_t target) {
 // the opaque color a plain box fills its whole box with, as the strip's
 // background: content scrolled over a uniform fill shows the same pixels
 // wherever it moves
-bool opaqueBackground(int slot, SkColor4f& color) {
+bool opaqueBackground(int slot, SkColor4f& color, double inset) {
     const int32_t* i = ints(slot);
     const double* d = doubles(slot);
     const int bits = i[kPaintBits];
     const float* fill = floats(slot) + kFill;
     if ((i[kPaintKind] != kKindBox && i[kPaintKind] != kKindHost) || !(bits & kPaintFill) ||
         fill[3] < 1 || d[kOpacity] != 1 ||
-        d[kRadii] != 0 || d[kRadii + 1] != 0 || d[kRadii + 2] != 0 || d[kRadii + 3] != 0 ||
+        !std::all_of(d + kRadii, d + kRadii + 4, [inset](double r) { return r >= 0 && r <= inset; }) ||
         (bits & (kPaintGradient | kPaintGlass | kPaintMaterial | kPaintBlendLayer |
                  kPaintFillBlend | kPaintMixBlend | kPaintViewMask | kPaintMaskSamplesBackdrop |
                  kPaintMaskSeedsBackdrop)))
@@ -567,7 +571,7 @@ bool scrollContent(Walk& walk, int slot, double childX, double childY, double tx
         backing.crossOrigin = std::floor(low - originC + backing.crossPhase) - backing.crossPhase;
         backing.breadth = static_cast<int>(std::ceil(high - originC - backing.crossOrigin));
         backing.length = vertical ? kScrollStripHeight : static_cast<int>(std::ceil(span));
-        backing.margin = vertical ? 0 : static_cast<int>(std::ceil(kStripMargin * sa));
+        backing.margin = vertical ? 1 : static_cast<int>(std::ceil(kStripMargin * sa));
     }
     const int extent = backing.length + 2 * backing.margin;
     if (backing.breadth <= 0 || backing.length <= 0 || backing.breadth > hosts.params.maxSidePx ||
@@ -1379,7 +1383,7 @@ bool walkDisplaced(Walk& walk, int slot, double x, double y, double w, double h,
     glassPrograms.popCaptureSpace();
     float uniforms[13];
     for (int i = 0; i < 13; ++i) uniforms[i] = static_cast<float>(v[i]);
-    scope.draw(walk.canvas, uniforms);
+    scope.draw(walk.canvas, slot, uniforms);
     return true;
 }
 
@@ -1462,6 +1466,106 @@ bool runFrameTableWalk(Walk& walk, SkCanvas* canvas, SkCanvas* target, uintptr_t
 }  // namespace peach_walk
 
 namespace peach_paint {
+namespace {
+// what a box and its children put over an area: nothing, one solid color, or anything else
+struct Cover {
+    bool paints = false;
+    std::optional<SkColor4f> solid;
+};
+
+// a box whose own paint is at most a flat fill, drawn where its layout says
+bool drawsFlat(int slot) {
+    using namespace peach_scene;
+    constexpr int ink = kPaintBlendLayer | kPaintFillBlend | kPaintMixBlend | kPaintGlass | kPaintMaterial |
+                        kPaintViewMask | kPaintMaskSamplesBackdrop | kPaintMaskSeedsBackdrop | kPaintShadow |
+                        kPaintOutline | kPaintBorder | kPaintGradient;
+    constexpr int special = kPortalView | kPortalHost | kSourceLayerProjection | kTransformStyle |
+                            kPresentedBox | kHoisted | kStickyHeader | kSwiftUIOpacity;
+    const auto* i = ints(slot);
+    const auto* d = doubles(slot);
+    const auto& facts = nodeFacts(slot);
+    const auto* m = d + kMatrix;
+    return !(i[kFlags] & special) && !(i[kPaintBits] & ink) && d[kOpacity] == 1 &&
+           (d[kZoomScale] == 0 || d[kZoomScale] == 1) && !filterRecord(slot) && !facts.gradientMask &&
+           !facts.cssClip && !facts.flatten && !facts.displaced && !hostedPortalViews(slot) &&
+           !peach_style_store::transformActive(slot) &&
+           (!(i[kFlags] & kTransform) || (m[0] == 1 && !m[1] && !m[3] && m[4] == 1 && !m[6] && !m[7] && m[8] == 1));
+}
+
+SkPoint originInParent(int slot) {
+    using namespace peach_scene;
+    const auto* d = doubles(slot);
+    const auto* parent = doubles(ints(slot)[kParent]);
+    const bool moved = ints(slot)[kFlags] & kTransform;
+    return SkPoint::Make(d[kX] - parent[kScrollX] + (moved ? d[kMatrix + 2] : 0),
+                         d[kY] - parent[kScrollY] + (moved ? d[kMatrix + 5] : 0));
+}
+
+Cover ownFill(int slot, const SkRect& area) {
+    using namespace peach_scene;
+    SkColor4f fill;
+    if (peach_walk::opaqueBackground(slot, fill))
+        return {true, SkRect::MakeWH(doubles(slot)[kWidth], doubles(slot)[kHeight]).contains(area)
+                          ? std::optional(fill) : std::nullopt};
+    return {(ints(slot)[kPaintBits] & kPaintFill) && floats(slot)[kFill + 3] > 0, std::nullopt};
+}
+
+// `area` is in the parent's coordinates
+Cover coverOf(int slot, SkRect area) {
+    using namespace peach_scene;
+    const auto* i = ints(slot);
+    const auto* d = doubles(slot);
+    if (i[kPaintKind] == kKindSkip) return {};
+    const auto ink = peach_walk::paintExtent(slot, d[kX] - doubles(i[kParent])[kScrollX],
+                                             d[kY] - doubles(i[kParent])[kScrollY], d[kWidth], d[kHeight], false, true);
+    if (ink.known && !peach_style_store::backdropSubtreeReads(slot) &&
+        !SkRect::Intersects(area, SkRect::MakeLTRB(ink.left, ink.top, ink.right, ink.bottom))) return {};
+    const bool text = i[kPaintKind] == kKindText;
+    if ((!text && i[kPaintKind] != kKindBox && i[kPaintKind] != kKindHost) || !drawsFlat(slot)) return {true, {}};
+    area.offset(-originInParent(slot));
+    if (text) {
+        const auto* record = peach_walk::textRecord(slot);
+        if (!record || (!record->paragraph && !record->attributed) || i[kFirstChild] >= 0) return {true, {}};
+        auto letters = peach_walk::measureTextInk(*record, true);
+        letters.join(SkRect::MakeWH(d[kWidth], d[kHeight]));
+        return {SkRect::Intersects(area, letters), {}};
+    }
+    if ((i[kPaintBits] & kPaintClip) &&
+        (!SkRect::MakeWH(d[kWidth], d[kHeight]).contains(area) ||
+         !std::all_of(d + kRadii, d + kRadii + 4, [](double radius) { return radius == 0; }))) return {true, {}};
+    const auto& order = paintOrder(slot);
+    for (auto child = order.rbegin(); child != order.rend(); ++child)
+        if (const auto over = coverOf(*child, area); over.paints) return over;
+    return ownFill(slot, area);
+}
+}  // namespace
+
+// the one solid color directly beneath everything `slot` shows, or none when that is
+// anything else. it goes up from the slot, through what each parent painted before it.
+std::optional<SkColor4f> solidColorBehind(int slot) {
+    using namespace peach_scene;
+    if (slot < 0) return std::nullopt;
+    auto shown = SkRect::MakeWH(doubles(slot)[kWidth], doubles(slot)[kHeight]);
+    for (int at = slot; !shown.isEmpty();) {
+        const auto* i = ints(at);
+        if ((at != slot && i[kPaintKind] != kKindBox && i[kPaintKind] != kKindHost) || !drawsFlat(at))
+            return std::nullopt;
+        if (const auto own = ownFill(at, shown); own.paints) return own.solid;
+        if ((i[kPaintBits] & kPaintClip) &&
+            !shown.intersect(SkRect::MakeWH(doubles(at)[kWidth], doubles(at)[kHeight]))) return std::nullopt;
+        const int parent = i[kParent];
+        if (parent < 0) return std::nullopt;
+        shown.offset(originInParent(at));
+        const auto& order = paintOrder(parent);
+        auto under = std::find(order.rbegin(), order.rend(), at);
+        if (under == order.rend()) return std::nullopt;
+        while (++under != order.rend())
+            if (const auto beneath = coverOf(*under, shown); beneath.paints) return beneath.solid;
+        at = parent;
+    }
+    return std::nullopt;
+}
+
 #if defined(PEACH_CORE_GPU)
 bool retainedScrollViewport(int root, int slot, int width, int height, double scale, bool paintRoot,
                             bool allowForeground, bool compositedScroll, std::span<const int32_t> excluded,
@@ -1931,6 +2035,9 @@ void peach::scroll::advanceIndicators(double now, const ChromeDamage& damage,
         const bool ticked = paint.track && tickIndicator(slot, now);
         const bool indicatorMoved = ticked || paint.indicatorChanged;
         if (indicatorMoved || paint.fadingChanged) {
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST) && !defined(PEACH_STANDALONE_CORE)
+            peach_core_scene::recordPresentedStyle(slot);
+#endif
             const bool owned = indicator && indicator(slot);
             if (paint.fadingChanged) {
                 damage(slot, peach_damage::kFullDamage);
@@ -1955,6 +2062,33 @@ void peach::scroll::advanceChrome(double now, double frameMs, const ChromeDamage
     peach_activity_indicator::advancePaint(frameMs, [&](int slot) { damage(slot, peach_damage::kFullDamage); });
 }
 
+
+bool peach_scroll_has_fading_edges(int slot) {
+    return slot >= 0 && slot < static_cast<int>(fadingEdges.size()) && fadingEdges[slot].edges != 0;
+}
+
+bool peach_scroll_paint_visual_changed(int slot, const peach_scene_scroll_paint_record& paint) {
+    const bool hadIndicator = slot >= 0 && slot < static_cast<int>(scrollIndicators.size()) &&
+        scrollIndicators[slot].drawnAlpha > 0;
+    if (hadIndicator != (paint.alpha > 0)) return true;
+    if (paint.alpha > 0 && !peach::scroll::indicatorPromoted(slot)) {
+        const auto& s = scrollIndicators[slot];
+        if (s.horizontal != bool(paint.flags & PEACH_SCROLL_INDICATOR_HORIZONTAL) ||
+            s.white != bool(paint.flags & PEACH_SCROLL_INDICATOR_WHITE) ||
+            s.rtl != bool(paint.flags & PEACH_SCROLL_INDICATOR_RTL) ||
+            s.drawnPos != paint.pos || s.drawnLength != paint.length ||
+            s.drawnAlpha != paint.alpha || s.thickness != paint.thickness ||
+            s.margin != paint.margin || s.radius != paint.radius)
+            return true;
+    }
+    const bool nextHoriz = bool(paint.flags & PEACH_SCROLL_FADING_HORIZONTAL);
+    const int nextEdges = static_cast<int>(paint.fadingEdges);
+    if (slot >= 0 && slot < static_cast<int>(fadingEdges.size())) {
+        const auto& f = fadingEdges[slot];
+        return f.edges != nextEdges || f.horizontal != nextHoriz || f.length != paint.fadingLength;
+    }
+    return nextEdges != 0;
+}
 
 bool peach_scroll_paint_adopt(int slot, const peach_scene_scroll_paint_record& paint) {
     bool visChanged = false;

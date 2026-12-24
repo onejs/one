@@ -11,7 +11,6 @@ type Envelope = {
 };
 type DOMBootstrap = Envelope & DOMState & {
     entryId: string;
-    os: 'ios' | 'android';
 };
 export type DOMResult = {
     status: 'value';

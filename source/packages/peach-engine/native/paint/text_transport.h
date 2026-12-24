@@ -7,6 +7,7 @@
 namespace peach_text_transport {
 std::vector<uint8_t> picture(const sk_sp<SkPicture>& picture, bool packRaster = false,
                              bool* hasEncodedImages = nullptr);
+const std::string* pictureScope(int slot);
 // a remote picture names its shared images in the receiving scene's asset scope
 sk_sp<SkPicture> picture(const uint8_t* bytes, size_t length,
                          const std::string* remoteScope = nullptr, int waitingSlot = -1);

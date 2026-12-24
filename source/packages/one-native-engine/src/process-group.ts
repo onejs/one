@@ -30,7 +30,7 @@ const EXIT_SCAN_TIMEOUT_MS = 10_000
 const INSPECTION_TIMEOUT_MS = 10_000
 const FREEZE_GUARD_NAME = 'process-freeze-guard'
 
-type OwnedProcessOptions = Omit<SpawnOptions, 'detached' | 'shell' | 'stdio'>
+export type OwnedProcessOptions = Omit<SpawnOptions, 'detached' | 'shell' | 'stdio'>
 
 const ownedProcessGroups = new WeakSet<ChildProcess>()
 // swiftc creates separate groups for its frontends. freeze parents before
@@ -374,24 +374,21 @@ async function waitForExit(
 }
 
 // Windows has no process groups to signal: taskkill /T ends a process and every process it started
-const taskkillTree = (pid: number) => ['/PID', String(pid), '/T', '/F']
-
 export async function terminateProcessTree(child: ChildProcess): Promise<void> {
   if (process.platform !== 'win32') return terminateProcessGroup(child, 'SIGKILL', 0)
   const pid = child.pid
   if (pid === undefined || child.exitCode !== null || child.signalCode !== null) return
   await new Promise<void>((resolve, reject) =>
-    execFile('taskkill', taskkillTree(pid), { windowsHide: true }, (error) =>
-      error && child.exitCode === null && child.signalCode === null
-        ? reject(error)
-        : resolve(),
+    execFile(
+      'taskkill',
+      ['/PID', String(pid), '/T', '/F'],
+      { windowsHide: true },
+      (error) =>
+        error && child.exitCode === null && child.signalCode === null
+          ? reject(error)
+          : resolve(),
     ),
   )
-}
-
-// the synchronous form, for a `process.on('exit')` sweep
-export function terminateProcessTreeSync(pid: number) {
-  spawnSync('taskkill', taskkillTree(pid), { stdio: 'ignore', windowsHide: true })
 }
 
 /**

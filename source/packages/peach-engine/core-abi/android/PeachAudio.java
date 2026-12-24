@@ -840,7 +840,9 @@ final class PeachAudio {
         if (!managed.paused && !managed.ended) {
           try {
             prepared.start();
-          } catch (Exception ignored) {
+          } catch (Exception failure) {
+            managed.error = message(failure, "Audio playback could not start");
+            managed.paused = true;
           }
           syncManaged(managed);
         } else {
@@ -902,6 +904,7 @@ final class PeachAudio {
       applyRate(managed, current);
       try {
         current.start();
+        managed.error = null;
       } catch (Exception failure) {
         throw new Failure(E_STATE, "Audio.playerPlay: the audio operation is not ready");
       }

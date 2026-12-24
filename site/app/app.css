@@ -1380,7 +1380,7 @@ blockquote {
 
 .clean-bar-fill {
   height: 8px;
-  border-radius: 4px;
+  border-radius: 0;
   background: var(--bench-bar-rival);
 }
 

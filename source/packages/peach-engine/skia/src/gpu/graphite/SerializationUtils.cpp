@@ -269,7 +269,16 @@ constexpr bool is_valid_samplecount(uint32_t sampleCount) {
 
 [[nodiscard]] bool serialize_render_pass_desc(SkWStream* stream,
                                               const RenderPassDesc& renderPassDesc) {
-    if (!serialize_attachment_desc(stream, renderPassDesc.fColorAttachment)) {
+    AttachmentDesc colorAttachment = renderPassDesc.fColorAttachment;
+    if (renderPassDesc.fColorResolveAttachment.fFormat == TextureFormat::kUnsupported) {
+        // load/store ops on a single-sampled color attachment do not affect
+        // Dawn, Metal, or Vulkan pipeline keys (extractGraphicsDescs reconstructs
+        // kClear / kStore). canonicalize so clear, load, and discard passes share
+        // one serialized pipeline record.
+        colorAttachment.fLoadOp = LoadOp::kClear;
+        colorAttachment.fStoreOp = StoreOp::kStore;
+    }
+    if (!serialize_attachment_desc(stream, colorAttachment)) {
         return false;
     }
     if (!serialize_attachment_desc(stream, renderPassDesc.fColorResolveAttachment)) {

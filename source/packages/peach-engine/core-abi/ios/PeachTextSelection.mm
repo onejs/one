@@ -153,7 +153,8 @@ UITextRange* wordAt(id<UITextInput> input, UITextPosition* position) {
   UITapGestureRecognizer* _tap;
   UITextLoupeSession* _loupe;
   NSInteger _fixed;
-  CGPoint _grab, _touchStart;
+  CGPoint _grab, _touchStart, _handle;
+  CADisplayLink* _autoscroll;
 }
 @synthesize inputDelegate = _inputDelegate;
 @synthesize markedTextStyle = _markedTextStyle;
@@ -343,20 +344,60 @@ static constexpr CGFloat kHandleReach = 22;
       [self.menu dismissMenu];
       _loupe = [UITextLoupeSession beginLoupeSessionAtPoint:point fromSelectionWidgetView:nil inView:self];
       return;
-    case UIGestureRecognizerStateChanged: {
-      const NSInteger offset = [self offsetNear:point from:0 to:_length];
-      if (offset != NSNotFound && offset != _fixed) [self updateSelectionFrom:_fixed to:offset];
-      if (offset != NSNotFound)
-        [_loupe moveToPoint:point withCaretRect:[self caretAt:offset] trackingCaret:YES];
+    case UIGestureRecognizerStateChanged:
+      _handle = point;
+      [self extendTo:point];
+      if (!_autoscroll) {
+        _autoscroll = [CADisplayLink displayLinkWithTarget:self selector:@selector(autoscrolled:)];
+        [_autoscroll addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+      }
       return;
-    }
     default:
       _pressing = NO;
+      [_autoscroll invalidate];
+      _autoscroll = nil;
       [_loupe invalidate];
       _loupe = nil;
       [self presentMenuAt:location];
       return;
   }
+}
+
+- (void)extendTo:(CGPoint)point {
+  const NSInteger offset = [self offsetNear:point from:0 to:_length];
+  if (offset == NSNotFound) return;
+  if (offset != _fixed) [self updateSelectionFrom:_fixed to:offset];
+  [_loupe moveToPoint:point withCaretRect:[self caretAt:offset] trackingCaret:YES];
+}
+
+// a handle held past the edge of a scroll view around the moving end scrolls it, faster the farther past,
+// as UITextView scrolls under a dragged handle
+- (void)autoscrolled:(CADisplayLink*)link {
+  if (_units.empty()) return;
+  const Shown shown = [self shownOf:_units[[self unitAt:_fixed == _from ? _to : _from]]];
+  BOOL moved = NO;
+  for (CALayer* layer = shown.layer; layer; layer = layer.superlayer) {
+    auto* scroll = (UIScrollView*)layer.delegate;
+    if (![scroll isKindOfClass:UIScrollView.class] || !scroll.scrollEnabled) continue;
+    const CGRect visible = [scroll convertRect:scroll.bounds toView:self];
+    const CGFloat past[2] = {_handle.x - std::clamp(_handle.x, CGRectGetMinX(visible), CGRectGetMaxX(visible)),
+                             _handle.y - std::clamp(_handle.y, CGRectGetMinY(visible), CGRectGetMaxY(visible))};
+    if (!past[0] && !past[1]) continue;
+    const UIEdgeInsets inset = scroll.adjustedContentInset;
+    const CGPoint from = scroll.contentOffset;
+    CGPoint to = from;
+    const CGFloat step = link.targetTimestamp - link.timestamp;
+    if (past[0])
+      to.x = std::clamp<CGFloat>(from.x + std::copysign(std::min<CGFloat>(80 + std::abs(past[0]) * 12, 2400) * step, past[0]),
+          -inset.left, std::max<CGFloat>(-inset.left, scroll.contentSize.width + inset.right - CGRectGetWidth(scroll.bounds)));
+    if (past[1])
+      to.y = std::clamp<CGFloat>(from.y + std::copysign(std::min<CGFloat>(80 + std::abs(past[1]) * 12, 2400) * step, past[1]),
+          -inset.top, std::max<CGFloat>(-inset.top, scroll.contentSize.height + inset.bottom - CGRectGetHeight(scroll.bounds)));
+    if (CGPointEqualToPoint(to, from)) continue;
+    scroll.contentOffset = to;
+    moved = YES;
+  }
+  if (moved) [self extendTo:_handle];
 }
 
 - (void)tapped:(UITapGestureRecognizer*)tap {

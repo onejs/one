@@ -13,19 +13,26 @@ import android.view.View.MeasureSpec;
 import android.view.ViewGroup;
 import com.facebook.react.bridge.BridgeReactContext;
 import com.facebook.react.bridge.Callback;
+import com.facebook.react.bridge.JavaScriptContextHolder;
+import com.facebook.react.bridge.NativeModule;
 import com.facebook.react.bridge.ReadableMap;
+import com.facebook.react.bridge.RuntimeExecutor;
 import com.facebook.react.bridge.LifecycleEventListener;
+import com.facebook.react.bridge.UIManager;
 import com.facebook.react.bridge.UiThreadUtil;
 import com.facebook.react.common.LifecycleState;
 import com.facebook.react.common.assets.ReactFontManager;
+import com.facebook.react.internal.turbomodule.core.TurboModuleManager;
+import com.facebook.react.module.annotations.ReactModule;
 import com.facebook.react.modules.accessibilityinfo.AccessibilityInfoModule;
 import com.facebook.react.modules.core.PermissionAwareActivity;
 import com.facebook.react.modules.core.PermissionListener;
 import com.facebook.react.soloader.OpenSourceMergedSoMapping;
+import com.facebook.react.turbomodule.core.interfaces.CallInvokerHolder;
 import com.facebook.react.uimanager.DisplayMetricsHolder;
 import com.facebook.react.uimanager.RootView;
 import com.facebook.react.uimanager.ThemedReactContext;
-import com.facebook.react.uimanager.events.BlackHoleEventDispatcher;
+import com.facebook.react.uimanager.ViewManager;
 import com.facebook.react.uimanager.events.EventDispatcher;
 import com.facebook.react.uimanager.events.EventDispatcherProvider;
 import com.facebook.react.views.scroll.ReactHorizontalScrollView;
@@ -35,26 +42,68 @@ import com.facebook.react.views.scroll.ScrollEventType;
 import com.facebook.react.views.view.ReactDrawableHelper;
 import com.facebook.soloader.SoLoader;
 import com.margelo.nitro.NitroModules;
+import dev.onejs.keyboard.OneKeyboardHost;
 import java.io.IOException;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.WeakHashMap;
 import org.json.JSONObject;
 
 public class PeachReactActivity extends PeachActivity implements PermissionAwareActivity {
   private static final class NativeServiceContext extends BridgeReactContext
       implements EventDispatcherProvider {
+    final PeachReactViews views = new PeachReactViews();
+    Collection<NativeModule> viewModules = Collections.emptyList();
+    JavaScriptContextHolder runtime;
+    RuntimeExecutor executor;
+    CallInvokerHolder invoker;
+    TurboModuleManager modules;
+
     NativeServiceContext(Context application) {
       super(application);
     }
 
+    @Override public JavaScriptContextHolder getJavaScriptContextHolder() { return runtime; }
+    @Override public RuntimeExecutor getRuntimeExecutor() { return executor; }
+    @Override public CallInvokerHolder getJSCallInvokerHolder() { return invoker; }
+    @Override public boolean hasActiveReactInstance() { return runtime != null; }
+    @Override public boolean hasReactInstance() { return runtime != null; }
+    @Override public boolean isBridgeless() { return true; }
+
+    // One mounts the views itself. Native modules may subscribe to Fabric only when present.
+    @Override public UIManager getFabricUIManager() { return null; }
+
+    @Override public Collection<NativeModule> getNativeModules() {
+      if (modules == null) return viewModules;
+      Collection<NativeModule> active = new java.util.ArrayList<>(modules.getModules());
+      active.addAll(viewModules);
+      return active;
+    }
+
+    @Override public NativeModule getNativeModule(String name) {
+      for (NativeModule module : viewModules) if (name.equals(module.getName())) return module;
+      return modules == null ? null : modules.getModule(name);
+    }
+
+    @Override public <T extends NativeModule> T getNativeModule(Class<T> type) {
+      ReactModule module = type.getAnnotation(ReactModule.class);
+      return module == null ? null : type.cast(getNativeModule(module.name()));
+    }
+
+    @Override public <T extends NativeModule> boolean hasNativeModule(Class<T> type) {
+      ReactModule module = type.getAnnotation(ReactModule.class);
+      return modules != null && module != null && modules.hasModule(module.name());
+    }
+
     @Override public EventDispatcher getEventDispatcher() {
-      return BlackHoleEventDispatcher.INSTANCE;
+      return views;
     }
 
     @Override public void addLifecycleEventListener(LifecycleEventListener listener) {
       onUiThread(() -> {
         super.addLifecycleEventListener(listener);
         // react only replays resume when it owns the js runtime.
-        if (getLifecycleState() == LifecycleState.RESUMED) listener.onHostResume();
+        if (runtime == null && getLifecycleState() == LifecycleState.RESUMED) listener.onHostResume();
       });
     }
 
@@ -68,7 +117,28 @@ public class PeachReactActivity extends PeachActivity implements PermissionAware
     }
   }
 
-  private static BridgeReactContext reactContext;
+  private static NativeServiceContext reactContext;
+
+  protected static void attachReactViews(Collection<NativeModule> modules,
+      Collection<? extends ViewManager<?, ?>> managers) {
+    reactContext.viewModules = modules;
+    for (ViewManager<?, ?> manager : managers) reactContext.views.register(manager);
+  }
+
+  @Override protected PeachMount.KotlinSourceView createKotlinSourceView(Context context, long node,
+      Runnable takeTouch, java.util.function.BiConsumer<String, String> events) {
+    return reactContext.views.host(new ThemedReactContext(reactContext, context, null, 1), takeTouch, events,
+        event -> dispatchCoreTouch(event, node, () -> false));
+  }
+
+  protected static void attachReactRuntime(long pointer, RuntimeExecutor executor,
+      CallInvokerHolder invoker, TurboModuleManager modules) {
+    reactContext.executor = executor;
+    reactContext.invoker = invoker;
+    reactContext.modules = modules;
+    reactContext.runtime = new JavaScriptContextHolder(pointer);
+  }
+  private OneKeyboardHost keyboard;
   private BridgeReactContext accessibilityContext;
   private AccessibilityInfoModule accessibilityInfo;
   private final SparseArray<PermissionListener> permissionListeners = new SparseArray<>();
@@ -295,9 +365,19 @@ public class PeachReactActivity extends PeachActivity implements PermissionAware
     accessibilityInfo.initialize();
     ReactScrollViewHelper.addScrollListener(scrollListener);
     super.onCreate(state);
+    keyboard = new OneKeyboardHost(findViewById(android.R.id.content));
   }
 
-  protected void loadNativePackages() {}
+  @Override protected void onKeyboardTransition(int phase, float height, long duration, int target) {
+    keyboard.transition(phase, height, duration, target);
+  }
+
+  protected void loadNativePackages() {
+    System.loadLibrary("bun");
+    System.loadLibrary("peach");
+    System.loadLibrary("peachnitro");
+    System.loadLibrary("OneAndroidKeyboard");
+  }
 
   @Override protected double androidAccessibilityInfo(
       String operation, double argument, String announcement) {
@@ -348,6 +428,7 @@ public class PeachReactActivity extends PeachActivity implements PermissionAware
   }
 
   @Override protected void onDestroy() {
+    keyboard.close();
     accessibilityContext.onHostDestroy();
     accessibilityInfo.invalidate();
     ReactScrollViewHelper.removeScrollListener(scrollListener);

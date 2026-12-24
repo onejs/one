@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <span>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -364,6 +366,7 @@ class Layout {
     const int32_t count = tree_.childCount(node);
     for (int32_t index = 0; index < count; ++index) {
       const int32_t child = tree_.child(node, index);
+      if (tree_.skipInMeasure(child)) continue;
       const Style& s = tree_.style(child);
       if (s.display == kNone) {
         tree_.place(child, 0, 0, 0, 0);
@@ -453,11 +456,11 @@ class Layout {
         Margin before = margin;
         before.add(laid.top);
         double y = atTop && collapseTop ? cursor : cursor + before.value();
-        const bool hadClearance = std::find(cleared_.begin(), cleared_.end(), child) != cleared_.end();
+        const bool hadClearance = !cleared_.empty() && cleared_.contains(child);
         if (y < floor || hadClearance ||
             (laid.through && s.clear && (inlineSplit ? cursor : 0) + before.value() < floor) ||
             (atTop && collapseTop && s.clear && y == floor)) {
-          if (!hadClearance) cleared_.push_back(child);
+          if (!hadClearance) cleared_.insert(child);
           y = std::max(y, floor);
         }
         return y;
@@ -466,25 +469,32 @@ class Layout {
       const double lastTop = floats.lastTop;
       FloatSpace estimate;
       const bool isolated = !startsContext(s);
-      const auto found = std::find_if(estimates_.begin(), estimates_.end(), [&](const Estimate& e) {
-        return e.node == child && e.width == width &&
-            (e.height == height || std::isnan(e.height) && std::isnan(height));
-      });
-      const bool cached = isolated && found != estimates_.end();
+      const bool trackEstimate = isolated && (count > 0 || estimateDepth_ > 0);
+      bool cached = false;
+      if (trackEstimate && !estimates_.empty()) {
+        if (const auto found = estimates_.find(child); found != estimates_.end() &&
+            found->second.width == width &&
+            (found->second.height == height || (std::isnan(found->second.height) && std::isnan(height)))) {
+          out.laid = found->second.laid;
+          cached = true;
+        }
+      }
       const bool needsFirstBaseline = firstBaseline && std::isnan(*firstBaseline);
-      if (cached) out.laid = found->laid;
       if (isolated && !cached) {
         std::swap(floats, estimate);
         origin_ = {};
         clearFloor_ = -INFINITY;
       }
-      if (!cached)
+      if (!cached) {
+        if (trackEstimate) ++estimateDepth_;
         out.laid = layoutChild(child, s, width, height, out.inner, NAN, needsFirstBaseline, needsLastBaseline);
+        if (trackEstimate) --estimateDepth_;
+      }
       if (isolated && !cached) {
         std::swap(floats, estimate);
         origin_ = parent;
         clearFloor_ = parentFloor;
-        estimates_.push_back({child, width, height, out.laid});
+        if (trackEstimate) estimates_.insert_or_assign(child, Estimate{width, height, out.laid});
       }
       out.x = left + horizontalMargin(s, m, width, out.laid.width, rtl);
       double y = position(out.laid);
@@ -542,12 +552,11 @@ class Layout {
               out.x + parent.x + out.laid.width <= room.right)) break;
           y = room.bottom - parent.y - top;
           extent = 1.0 / 64;
-          if (std::find(cleared_.begin(), cleared_.end(), child) == cleared_.end())
-            cleared_.push_back(child);
+          cleared_.insert(child);
         }
       }
       const Laid& laid = out.laid;
-      const bool clearance = std::find(cleared_.begin(), cleared_.end(), child) != cleared_.end();
+      const bool clearance = !cleared_.empty() && cleared_.contains(child);
       Margin before = margin;
       before.add(laid.top);
       if (clearance) {
@@ -725,7 +734,7 @@ class Layout {
             splitClearance = false;
           }
           stack(run.splits[index].node, tree_.style(run.splits[index].node), block, true);
-          const bool clearance = std::find(cleared_.begin(), cleared_.end(), run.splits[index].node) != cleared_.end();
+          const bool clearance = !cleared_.empty() && cleared_.contains(run.splits[index].node);
           splitClearance |= clearance;
           // a cleared anonymous wrapper has nonnegative height; its end margin may escape
           if (splitClearance && (index + 1 == run.splits.size() || run.splits[index + 1].at != to)) {
@@ -812,6 +821,7 @@ class Layout {
         continue;
       }
       if (s.position == kAbsolute) {
+        if (s.fixed) ++fixedCount_;
         const double y = atTop && collapseTop ? 0 : cursor + margin.value();
         pending.push_back({child, rtl ? left + width : left, top + y, 0, 0, rtl});
         continue;
@@ -904,6 +914,27 @@ class Layout {
       laid.bottom.add(m.bottom);
       return laid;
     }
+    const bool canCache = estimateDepth_ == 0 && floats_.boxes.empty() && !std::isfinite(clearFloor_);
+    const BlockChildInputs cacheInputs{
+        cbWidth, cbHeight, available, tree_.rightToLeft(node), needsFirstBaseline, needsLastBaseline};
+    if (canCache) {
+      BlockChildResult cached{};
+      if (tree_.blockChildRetained(node, cacheInputs, cached)) {
+        return {cached.width, cached.height, {cached.topPositive, cached.topNegative},
+                {cached.bottomPositive, cached.bottomNegative}, cached.through,
+                cached.baseline, cached.firstBaseline};
+      }
+    }
+    const size_t pendingBefore = pending.size();
+    const size_t fixedBefore = fixedCount_;
+    const auto saveCache = [&](const Laid& laid) {
+      if (canCache && floats_.boxes.empty() && pending.size() == pendingBefore && fixedCount_ == fixedBefore) {
+        tree_.rememberBlockChild(node, cacheInputs,
+            {laid.width, laid.height, laid.top.positive, laid.top.negative,
+             laid.bottom.positive, laid.bottom.negative, laid.through,
+             laid.baseline, laid.firstBaseline});
+      }
+    };
     if (s.display == kAtomic) {
       const Edges p = padding(s, cbWidth);
       const double extra = p.left + p.right + s.border[kLeft] + s.border[kRight];
@@ -915,6 +946,7 @@ class Layout {
       Laid laid{size.width, size.height, {}, {}, false, firstBaseline, firstBaseline};
       laid.top.add(m.top);
       laid.bottom.add(m.bottom);
+      saveCache(laid);
       return laid;
     }
     const Edges p = padding(s, cbWidth);
@@ -930,10 +962,18 @@ class Layout {
     Margin top, bottom;
     bool through = false;
     double baseline, firstBaseline = NAN;
+    const bool ownAbsolutes = canCache && (s.position != kStatic || s.fixedContainingBlock);
+    std::vector<Pending> localPending;
+    auto& flowPending = ownAbsolutes ? localPending : pending;
+    const size_t waiting = flowPending.size();
     double content = flow(node, contentWidth, ownHeight, b.left + p.left, b.top + p.top,
-                          collapseTop, collapseBottom, top, bottom, through, pending, baseline,
+                          collapseTop, collapseBottom, top, bottom, through, flowPending, baseline,
                           needsFirstBaseline ? &firstBaseline : nullptr, needsLastBaseline && !s.clips);
     const double height = usedHeight(s, p, b, cbHeight, ownHeight, content, ratioHeight);
+    if (s.centersContent && height > content)
+      flowCentered(node, contentWidth, ownHeight, b.left + p.left, b.top + p.top + (height - content) / 2,
+                   flowPending, waiting, baseline, needsFirstBaseline ? &firstBaseline : nullptr,
+                   needsLastBaseline && !s.clips);
     Laid laid{contentWidth + p.left + p.right + b.left + b.right,
               height + p.top + p.bottom + b.top + b.bottom, {}, {}, false, baseline, firstBaseline};
     // as in blink, a block that clips gives an inline-block around it the
@@ -950,7 +990,21 @@ class Layout {
     const double minHeight = orZero(resolve(s.minHeight, cbHeight));
     laid.through = collapseTop && !context && b.bottom == 0 && p.bottom == 0 && through &&
                    laid.height == 0 && minHeight <= 0;
+    if (ownAbsolutes && !localPending.empty())
+      resolveAbsolute(node, s, laid.width, laid.height, localPending);
+    saveCache(laid);
     return laid;
+  }
+
+  // flows a node's content again from the top its centered place gives it
+  void flowCentered(int32_t node, double width, double height, double left, double top,
+                    std::vector<Pending>& pending, size_t waiting, double& baseline,
+                    double* firstBaseline = nullptr, bool needsLastBaseline = false) {
+    pending.resize(waiting);
+    Margin unusedTop, unusedBottom;
+    bool through;
+    flow(node, width, height, left, top, false, false, unusedTop, unusedBottom, through, pending, baseline,
+         firstBaseline, needsLastBaseline);
   }
 
   // an inline-block in a containing block (css 2 10.3.9, 10.6.6, 10.8.1): a
@@ -990,9 +1044,13 @@ class Layout {
     Margin unusedTop, unusedBottom;
     bool through;
     double baseline;
+    const size_t waiting = pending.size();
     const double content = flow(node, width, ownHeight, b.left + p.left, b.top + p.top, false,
                                 false, unusedTop, unusedBottom, through, pending, baseline, nullptr, !s.clips);
     const double height = usedHeight(s, p, b, cbHeight, ownHeight, content, ratioHeight);
+    if (s.centersContent && height > content)
+      flowCentered(node, width, ownHeight, b.left + p.left, b.top + p.top + (height - content) / 2,
+                   pending, waiting, baseline, nullptr, !s.clips);
     return {width + extra, height + p.top + p.bottom + b.top + b.bottom, {}, {}, false,
             s.clips ? NAN : baseline};
   }
@@ -1008,6 +1066,7 @@ class Layout {
       run.parents.push_back(parent);
     };
     if (s.position == kAbsolute) {
+      if (s.fixed) ++fixedCount_;
       run.absolutes.push_back(node);
       run.absoluteParents.push_back(parent);
       run.absoluteAt.push_back(run.items.size());
@@ -1125,6 +1184,20 @@ class Layout {
     run.tables.push_back({node, std::move(children)});
   }
 
+  // the containing block a positioned inline box gives its absolute descendants: from its first
+  // line's start padding edge to its last line's end padding edge (css 2 10.1)
+  InlineRect inlineContainingBlock(int32_t node, const Style& s, const InlineRect& whole,
+                                   const std::vector<InlineRect>& pieces) {
+    const InlineRect& first = pieces.empty() ? whole : pieces.front();
+    const InlineRect& last = pieces.empty() ? whole : pieces.back();
+    const bool rtl = tree_.rightToLeft(node);
+    const InlineRect& start = rtl ? last : first;
+    const InlineRect& end = rtl ? first : last;
+    const double left = start.x + s.border[kLeft], top = first.y + s.border[kTop];
+    return {left, top, std::max(0.0, end.x + end.width - s.border[kRight] - left),
+            std::max(0.0, last.y + last.height - s.border[kBottom] - top)};
+  }
+
   // places a laid out run's boxes from their fragments joined in the node's
   // border box; a box without one sits at the run's start (left, top)
   void placeRun(Run& run, const std::vector<InlineRect>& rects,
@@ -1139,6 +1212,26 @@ class Layout {
     const auto parentOrigin = [&](int32_t parent, double& x, double& y) {
       x = parent < 0 ? 0 : originX[parent];
       y = parent < 0 ? 0 : originY[parent];
+    };
+    // each open item's nearest positioned inline box, itself included, and that box's area
+    std::vector<int32_t> holders(count, -1);
+    std::vector<InlineRect> areas(count);
+    std::vector<std::pair<int32_t, Pending>> held;
+    std::vector<Pending> waiting;
+    // hands on the absolute boxes a child of the parent item left, from the parent's origin
+    const auto handOn = [&](int32_t parent) {
+      double px, py;
+      parentOrigin(parent, px, py);
+      const int32_t holder = parent < 0 ? -1 : holders[parent];
+      for (Pending& entry : waiting) {
+        entry.staticX += px;
+        entry.staticY += py;
+        entry.parentX += px;
+        entry.parentY += py;
+        if (holder < 0) pending.push_back(entry);
+        else held.emplace_back(holder, entry);
+      }
+      waiting.clear();
     };
     size_t table = 0, atomic = 0;
     for (size_t index = 0; index < count; ++index) {
@@ -1159,6 +1252,13 @@ class Layout {
           }
           originX[index] = x;
           originY[index] = y;
+          if (style.position != kStatic) {
+            holders[index] = static_cast<int32_t>(index);
+            areas[index] = inlineContainingBlock(item.node, style,
+                {x, y, fragment ? r.width : 0, fragment ? r.height : 0}, pieces[index]);
+          } else if (run.parents[index] >= 0) {
+            holders[index] = holders[run.parents[index]];
+          }
           tree_.elideInline(item.node, false);
         }
         tree_.place(item.node, x + dx - px, y + dy - py, fragment ? r.width : 0,
@@ -1171,7 +1271,8 @@ class Layout {
       } else if (item.anonymousTable) {
         const auto& model = run.tables[table++];
         double baseline;
-        tableContents(model.container, item.width, NAN, x - px, y - py, pending, baseline, &model.children);
+        tableContents(model.container, item.width, NAN, x - px, y - py, waiting, baseline, &model.children);
+        handOn(run.parents[index]);
       } else if (item.kind == InlineItem::kAtomicInline || item.kind == InlineItem::kFloat) {
         const Style& s = tree_.style(item.node);
         const Edges m = margins(s, cbWidth);
@@ -1179,7 +1280,8 @@ class Layout {
             std::ranges::find(elided, index) != elided.end();
         auto& box = run.atomics[atomic++];
         placeChild(item.node, s, x + m.left - px, y + m.top - py, box.laid, cbWidth,
-                   cbHeight, rtl, box.inner, pending, hidden);
+                   cbHeight, rtl, box.inner, waiting, hidden);
+        handOn(run.parents[index]);
       }
     }
     for (size_t index = 0; index < run.splits.size(); ++index) {
@@ -1188,14 +1290,24 @@ class Layout {
       double px, py;
       parentOrigin(split.parent, px, py);
       placeChild(split.node, tree_.style(split.node), block.x - px, block.y - py, block.laid,
-                 cbWidth, cbHeight, rtl, block.inner, pending);
+                 cbWidth, cbHeight, rtl, block.inner, waiting);
+      handOn(split.parent);
     }
     for (size_t index = 0; index < run.absolutes.size(); ++index) {
+      const int32_t parent = run.absoluteParents[index];
       double px, py;
-      parentOrigin(run.absoluteParents[index], px, py);
+      parentOrigin(parent, px, py);
       const double x = run.absoluteLeft[index], y = run.absoluteTop[index];
-      pending.push_back({run.absolutes[index], std::isnan(x) ? left + (rtl ? cbWidth : 0) : x,
-          std::isnan(y) ? top : y, px, py, rtl});
+      const Pending entry{run.absolutes[index], std::isnan(x) ? left + (rtl ? cbWidth : 0) : x,
+          std::isnan(y) ? top : y, px, py, rtl};
+      if (parent < 0 || holders[parent] < 0) pending.push_back(entry);
+      else held.emplace_back(holders[parent], entry);
+    }
+    if (!tree_.placing()) return;
+    for (const auto& [holder, entry] : held) {
+      const InlineRect& area = areas[holder];
+      placeAbsolute(entry, area.width, area.height, area.x, area.y,
+                    tree_.rightToLeft(run.items[holder].node));
     }
   }
 
@@ -1361,6 +1473,10 @@ class Layout {
 
   void resolvePending(std::vector<Pending>& pending, double left, double top, double width,
                       double height, bool rtl) {
+    if (!tree_.placing()) {
+      pending.clear();
+      return;
+    }
     for (const Pending& entry : pending) placeAbsolute(entry, width, height, left, top, rtl);
     pending.clear();
   }
@@ -1372,8 +1488,11 @@ class Layout {
                                 entry.parentX, entry.parentY, rtl, entry.staticRight};
     if (tree_.absolutePlacementRetained(node, inputs)) return;
     const Style& s = tree_.style(node);
-    if (s.fixed) tree_.positionedAnchor(node, {entry.staticX - entry.parentX,
-                                              entry.staticY - entry.parentY}, entry.staticRight);
+    if (s.fixed) {
+      ++fixedCount_;
+      tree_.positionedAnchor(node, {entry.staticX - entry.parentX,
+                                    entry.staticY - entry.parentY}, entry.staticRight);
+    }
     const Edges p = padding(s, cbWidth);
     const Edges b{s.border[kTop], s.border[kRight], s.border[kBottom], s.border[kLeft]};
     const double extraX = p.left + p.right + b.left + b.right;
@@ -1406,10 +1525,11 @@ class Layout {
       double width = s.replaced ? replaced.width : widthLength(node, s, s.width, extraX, cbWidth, cbHeight, availableWidth);
       double height = s.replaced ? replaced.height : contentLength(s.height, s.contentBox, extraY, cbHeight);
       const bool hasRatio = !s.replaced && s.aspectRatio > 0;
+      const bool hasInsetHeight = verticalInsets && std::isfinite(cbHeight);
       const bool ratioWidth = hasRatio && std::isnan(width) &&
-          (!std::isnan(height) || (!horizontalInsets && verticalInsets));
+          (!std::isnan(height) || (!horizontalInsets && hasInsetHeight));
       const bool ratioHeight = hasRatio && std::isnan(height) && !ratioWidth;
-      if (std::isnan(height) && verticalInsets && !ratioHeight)
+      if (std::isnan(height) && hasInsetHeight && !ratioHeight)
         height = std::max(0.0, cbHeight - topInset - bottomInset - orZero(mt) - orZero(mb) - extraY);
       if (ratioWidth) width = widthFromRatio(s, p, b, clampHeight(s, p, b, cbHeight, height));
       const bool atomic = s.display == kAtomic || s.inlineAtomic;
@@ -1448,7 +1568,11 @@ class Layout {
         double baseline;
         const double content = flow(node, width, ownHeight, b.left + p.left, b.top + p.top, false,
                                     false, unusedTop, unusedBottom, through, inner, baseline);
-        borderHeight = usedHeight(s, p, b, cbHeight, ownHeight, content, false) + extraY;
+        const double used = usedHeight(s, p, b, cbHeight, ownHeight, content, false);
+        if (s.centersContent && used > content)
+          flowCentered(node, width, ownHeight, b.left + p.left, b.top + p.top + (used - content) / 2,
+                       inner, 0, baseline);
+        borderHeight = used + extraY;
         resolveAbsolute(node, s, borderWidth, borderHeight, inner);
       }
     }
@@ -1643,9 +1767,11 @@ class Layout {
   FloatSpace floats_;
   Origin origin_;
   double clearFloor_ = -INFINITY;
-  struct Estimate { int32_t node; double width, height; Laid laid; };
-  std::vector<Estimate> estimates_;
-  std::vector<int32_t> cleared_;
+  struct Estimate { double width, height; Laid laid; };
+  std::unordered_map<int32_t, Estimate> estimates_;
+  std::unordered_set<int32_t> cleared_;
+  int estimateDepth_ = 0;
+  size_t fixedCount_ = 0;
 };
 
 struct Layout::TableGrid {
@@ -2372,6 +2498,9 @@ double layoutContents(Tree& tree, int32_t root, double width, double height,
                                      unusedTop, unusedBottom, through, pending, baseline, firstBaseline);
   // the padding box: the content box and the padding inside the border
   const Style& s = tree.style(root);
+  if (s.centersContent && height > laid)
+    layout.flowCentered(root, width, height, inset[kLeft], inset[kTop] + (height - laid) / 2, pending, 0,
+                        baseline, firstBaseline);
   const double content = std::isnan(s.containedSize.height) ? laid : s.containedSize.height;
   if (containing) {
     containing->used = !pending.empty();

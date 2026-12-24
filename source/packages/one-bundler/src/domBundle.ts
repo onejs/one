@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { basename, relative } from 'node:path'
 import { posixSeparators } from '@one/host-paths'
-import { build, resolveSync } from 'bun'
+import { build, Glob, Transpiler } from 'bun'
 import { createBunPlugin } from './bun'
 import { environmentAliases } from './environmentAliases'
 import { environmentGuard } from './environmentGuard'
@@ -19,26 +18,57 @@ import { webPlatform } from './webPlatform'
 import type { CompilerPlugin } from './types'
 import type { ProjectRoutes } from '@one/route-manifest/project'
 
-type ReadDOMDirective = (
-  contents: string,
-  file: string,
-  options: { root: string; routerRoot: string; ignoredRouteFiles?: readonly string[] },
-) => boolean
-
 const entryPrefix = 'virtual:one-dom-entry/'
 const sourceFiles = /\.[cm]?[jt]sx?$/
+// whitespace, comments, and the string statements of a directive prologue
+const prologueToken = /\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/|(['"])([^'"\\\n]*)\1\s*;?/y
+
+function hasDOMDirective(contents: string) {
+  for (let index = 0; index < contents.length; ) {
+    prologueToken.lastIndex = index
+    const token = prologueToken.exec(contents)
+    if (!token) return false
+    if (token[2] === 'use dom') return true
+    index = prologueToken.lastIndex
+  }
+  return false
+}
+
+function pageHTML(head: string, body: string) {
+  return (
+    '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+    head +
+    '<style>html,body{margin:0}#one-dom-root{display:flow-root;width:100%;min-width:0}</style>' +
+    '<div id="one-dom-root"></div>' +
+    body
+  )
+}
+
+// a release page carries its script, styles and assets, so every platform's web view loads it as one document
+async function inlinePage(files: Map<string, Blob>) {
+  let script = (await files.get('index.js')?.text()) ?? ''
+  let styles = (await files.get('index.css')?.text()) ?? ''
+  for (const [name, file] of files) {
+    if (name.startsWith('index.')) continue
+    const url = `data:${file.type || 'application/octet-stream'};base64,${Buffer.from(await file.arrayBuffer()).toString('base64')}`
+    script = script.replaceAll('./' + name, url)
+    styles = styles.replaceAll('./' + name, url)
+  }
+  return pageHTML(
+    styles && `<style>${styles.replaceAll('</style', '<\\/style')}</style>`,
+    `<script type="module">${script.replaceAll('</script', '<\\/script')}</script>`,
+  )
+}
 
 export function createDOMBundle(
   root: string,
   oneOptions: OneProjectOptions,
   mode: 'development' | 'production',
-  dependencyRoot = root,
   projectRoutes?: ProjectRoutes,
 ) {
   root = realpathSync(root)
   const entries = new Map<string, string>()
   const devPages = new Map<string, Promise<Map<string, Blob>>>()
-  let directive: Promise<ReadDOMDirective> | undefined
   let discovery: Promise<ProjectRoutes> | undefined
   const native: CompilerPlugin = {
     name: 'one:dom-proxy',
@@ -46,50 +76,34 @@ export function createDOMBundle(
       filter: sourceFiles,
       async run(module, file, _environment, kind) {
         const contents = module.contents
-        if (
-          kind !== 'file' ||
-          typeof contents !== 'string' ||
-          !contents.includes('use dom')
-        )
+        if (kind !== 'file' || typeof contents !== 'string' || !hasDOMDirective(contents))
           return
-        directive ??= import(
-          pathToFileURL(
-            join(
-              dirname(resolveSync('one/package.json', dependencyRoot)),
-              'dist/esm/vite/dom/directive.mjs',
-            ),
-          ).href
-        ).then(({ readDOMDirective }) => {
-          if (typeof readDOMDirective !== 'function')
-            throw new Error(
-              'the installed One package does not provide the DOM directive parser',
-            )
-          return readDOMDirective
-        })
-        const read = await directive
+        const fail = (reason: string): never => {
+          throw new Error(`[one/use-dom] ${file}: ${reason}`)
+        }
         const routes =
           projectRoutes ?? (await (discovery ??= loadProjectRoutes(root, oneOptions)))
-        const { paths } = routes.scan({
-          platform: 'ios',
-          ignored: oneOptions.router?.ignoredRouteFiles,
-        })
-        const isRoute = paths.some((path) => resolve(routes.directory, path) === file)
-        if (
-          !read(contents, file, {
-            root,
-            routerRoot: routes.routerRoot,
-            ignoredRouteFiles: isRoute ? [] : ['**/*'],
-          })
+        const route = relative(routes.directory, file).replaceAll('\\', '/')
+        const ignored = (oneOptions.router?.ignoredRouteFiles ?? []).some((pattern) =>
+          new Glob(pattern).match(route),
         )
-          return
+        if (!route.startsWith('../') && !ignored)
+          fail('"use dom" is for components; move it out of the routes directory')
+        const { exports } = new Transpiler({ loader: 'tsx' }).scan(contents)
+        if (exports.length !== 1 || exports[0] !== 'default')
+          fail('export one default component, plus types only')
         const path = realpathSync(file)
         const identity = posixSeparators(relative(root, path))
         const id =
           'dom-' + createHash('sha256').update(identity).digest('hex').slice(0, 32)
         entries.set(id, path)
+        const page =
+          mode === 'production'
+            ? `{html:${JSON.stringify(await inlinePage(await buildEntry(id)))}}`
+            : `{url:new URL(${JSON.stringify(`/_one/dom/${id}/`)},process.env.ONE_SERVER_URL).href}`
         return {
           loader: 'js',
-          contents: `import {createDOMComponent} from 'one/dom/native';export default createDOMComponent(${JSON.stringify(id)})`,
+          contents: `import {createDOMComponent} from 'one/dom/native';export default createDOMComponent(${JSON.stringify(id)},${page})`,
         }
       },
     },
@@ -101,8 +115,6 @@ export function createDOMBundle(
         const id = specifier.slice(entryPrefix.length)
         if (entries.has(id)) return { kind: 'virtual', id }
       }
-      if (specifier === 'one/dom/client')
-        return { kind: 'file', path: resolveSync(specifier, dependencyRoot) }
     },
     load: {
       filter: /^dom-[a-f0-9]{32}$/,
@@ -173,17 +185,14 @@ export function createDOMBundle(
         }),
       )
     }
-    const stylesheet = files.has('index.css')
-      ? '<link rel="stylesheet" href="./index.css">'
-      : ''
     files.set(
       'index.html',
       new Blob(
         [
-          '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
-          stylesheet,
-          '<style>html,body{margin:0}#one-dom-root{display:flow-root;width:100%;min-width:0}</style>',
-          '<div id="one-dom-root"></div><script type="module" src="./index.js"></script>',
+          pageHTML(
+            files.has('index.css') ? '<link rel="stylesheet" href="./index.css">' : '',
+            '<script type="module" src="./index.js"></script>',
+          ),
         ],
         { type: 'text/html; charset=utf-8' },
       ),
@@ -200,36 +209,6 @@ export function createDOMBundle(
         devPages.set(id, buildEntry(id))
       }
       return (await devPages.get(id))?.get(name || 'index.html')
-    },
-    async build(): Promise<Map<string, Blob>> {
-      const assets = new Map<string, Blob>()
-      if (!entries.size) return assets
-      const paths: Record<string, string> = {}
-      const ids = [...entries.keys()].sort()
-      const pages = await Promise.all(ids.map(buildEntry))
-      for (const [index, id] of ids.entries()) {
-        paths[id] = id + '/index.html'
-        for (const [file, content] of pages[index]) assets.set(id + '/' + file, content)
-      }
-      const hash = createHash('sha256').update(JSON.stringify(paths))
-      for (const [file, content] of [...assets].sort(([a], [b]) => a.localeCompare(b))) {
-        hash.update(file).update('\0').update(String(content.size)).update('\0')
-        hash.update(Buffer.from(await content.arrayBuffer()))
-      }
-      assets.set(
-        'manifest.json',
-        new Blob(
-          [
-            JSON.stringify({
-              protocolVersion: 1,
-              buildId: hash.digest('hex'),
-              entries: paths,
-            }),
-          ],
-          { type: 'application/json' },
-        ),
-      )
-      return assets
     },
   }
 }

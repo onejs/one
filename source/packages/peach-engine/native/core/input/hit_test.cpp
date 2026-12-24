@@ -16,6 +16,7 @@
 #include "../scene_slots.h"
 #include "../node_record.h"
 #include "../node_stacking.h"
+#include "../uikit_commit.h"
 
 namespace peach::hit {
 namespace {
@@ -82,6 +83,7 @@ Point inverseTransform(Host& host, bool presenting, int slot, uint32_t flags, do
 
 // contentShapeContainsPoint for the analytic shapes
 bool shapeContains(uint32_t shape, Point p, double x, double y, double w, double h) {
+  if (!(w > 0 && h > 0)) return false;
   switch (shape) {
     case kShapeCircle:
       return std::hypot(p.x - (x + w / 2), p.y - (y + h / 2)) <= std::fmin(w, h) / 2;
@@ -142,12 +144,13 @@ bool textContainsTouch(Point p, double width, double height) {
   return false;
 }
 
-bool drawsTextAt(int slot, double px, double py, bool samplesTouch) {
+bool drawsTextAt(int slot, double px, double py, bool samplesTouch, int depth = 0) {
+  if (depth >= 512) return false;
   const double extent = samplesTouch ? kTouchExtent : 0;
   for (int child = ints(slot)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling]) {
     const uint32_t flags = get(child).flags;
     if ((flags & kView) && peach_style_store::visualDisplay(child) == 2) {
-      if (drawsTextAt(child, px, py, samplesTouch)) return true;
+      if (drawsTextAt(child, px, py, samplesTouch, depth + 1)) return true;
       continue;
     }
     const double* d = doubles(child);
@@ -160,7 +163,7 @@ bool drawsTextAt(int slot, double px, double py, bool samplesTouch) {
         (!samplesTouch || textContainsTouch({px - x, py - y}, width, height)))
       return true;
     if ((flags & kView) && (flags & (kSwiftUIFrame | kSwiftUILayout)) &&
-        drawsTextAt(child, px - x, py - y, samplesTouch))
+        drawsTextAt(child, px - x, py - y, samplesTouch, depth + 1))
       return true;
   }
   return false;
@@ -210,6 +213,15 @@ bool gapTakesNoTouch(int slot, double px, double py) {
            py < record.padding[2] || py > d[kHeight] - record.padding[3]);
 }
 
+// a native box that only places a react view. that view keeps its authored children here, while
+// fabric may mount them beside it, so uikit's answer for the box says nothing about them.
+bool placesReactView(int slot) {
+  if (size_t(slot) >= peach_paint::cssStackingMembers.size()) return false;
+  const auto& members = peach_paint::cssStackingMembers[slot];
+  return std::any_of(members.begin(), members.end(),
+                     [&](int child) { return peach_paint::nativePlacementParent(child) == slot; });
+}
+
 struct Walk {
   Host& host;
   const Query& query;
@@ -219,8 +231,11 @@ struct Walk {
 
 // fabric can mount the children of a layout-only view without mounting its box.
 bool hasPointerBox(int slot, uint32_t flags) {
-  return !(flags & kView) || peach_paint::nativePlacementParent(slot) >= 0 ||
-         peach_node_stacking::formsView(peach_core_scene::sceneSlots().handle(slot));
+  if (!(flags & kView) || peach_paint::nativePlacementParent(slot) >= 0) return true;
+  auto& table = peach_core_scene::sceneSlots();
+  const auto handle = table.handle(slot);
+  const auto* record = table.record(handle);
+  return (record && record->fabricPlacedRemotely) || peach_node_stacking::formsView(handle);
 }
 
 uint32_t pointerEvents(int slot, int styled) {
@@ -323,6 +338,12 @@ bool visit(Walk& walk, int slot, double px, double py, double parentX, double pa
   const double w = d[kWidth], h = d[kHeight];
   const Point local =
       inverseTransform(walk.host, walk.query.presenting, slot, flags, px, py, x, y);
+  // a compiled view can reject its entire subtree, even when a drawn subview covers the point.
+  if ((flags & kUIKitHitTest) && !placesReactView(slot)) {
+    std::array point{local.x - x, local.y - y};
+    if (peach_uikit::input(peach_core_scene::sceneSlots().handle(slot), peach_uikit::Input::hitTest,
+                           0, std::as_writable_bytes(std::span(point))) == 0) return false;
+  }
   const uint32_t shape = (flags >> kShapeShift) & kShapeMask;
   bool inBounds;
   if (shape == kShapeNone) {
@@ -373,7 +394,7 @@ bool visit(Walk& walk, int slot, double px, double py, double parentX, double pa
 
   const double zoom = d[kZoomScale];
   const double childX = x - d[kScrollX], childY = y - d[kScrollY];
-  const bool zoomed = zoom != 0 && zoom != 1;
+  const bool zoomed = std::isfinite(zoom) && zoom > 0 && zoom != 1;
   const double childPX = zoomed ? (local.x - childX) / zoom + childX : local.x;
   const double childPY = zoomed ? (local.y - childY) / zoom + childY : local.y;
   if (visibleChildren && childHit(walk, slot, childPX, childPY, childX, childY, cssNone, out)) return true;
@@ -431,6 +452,7 @@ void setLocalTouchPhases(peach_node handle, uint32_t phases) {
   auto& table = peach_core_scene::sceneSlots();
   if (table.resolve(handle) < 0) return;
   auto* node = table.record(handle);
+  if (!node) return;
   if (!node->hit && phases) node->hit = std::make_unique<Record>();
   if (node->hit) node->hit->localTouchPhases = phases & kPressTouchPhases;
 }
@@ -471,9 +493,26 @@ int menu_scroll_exclusion(int slot) {
   return slot;
 }
 
-Result local_point(Host& host, int slot, double x, double y) {
+namespace {
+double touch_shift_x = 0, touch_shift_y = 0;
+}
+
+void compose_touch(double shift_x, double shift_y) {
+  touch_shift_x = shift_x;
+  touch_shift_y = shift_y;
+}
+
+Result touch_point(Host& host, int slot, double x, double y) {
+  auto point = local_point(host, slot, x, y);
+  point.x += touch_shift_x;
+  point.y += touch_shift_y;
+  return point;
+}
+
+Result local_point(Host& host, int slot, double x, double y, bool in_parent) {
   std::vector<int> chain;
-  for (int at = slot; at >= 0; at = ints(at)[kParent]) {
+  // a react view placed in a native container sits where that container puts it
+  for (int at = slot; at >= 0; at = peach_paint::nativeInputParent(at)) {
     chain.push_back(at);
     if (get(at).flags & kPortalView) break;
   }
@@ -483,9 +522,12 @@ Result local_point(Host& host, int slot, double x, double y) {
     const int at = *it;
     const double* d = doubles(at);
     const uint32_t flags = get(at).flags;
+    if (it != chain.rbegin() && peach_paint::nativePlacementParent(at) >= 0)
+      host.entryOrigin(*std::prev(it), at, box_x, box_y);
     box_x += d[kX];
     box_y += d[kY];
     if (flags & kSticky) box_y += host.stickyTranslateY(at);
+    if (in_parent && at == slot) return {slot, point.x - box_x + d[kX], point.y - box_y + d[kY]};
     point = inverseTransform(host, true, at, flags, point.x, point.y, box_x, box_y);
     if (at == slot) return {slot, point.x - box_x, point.y - box_y};
     box_x -= d[kScrollX];
@@ -878,34 +920,6 @@ GestureTarget held_gesture_target(int content, int holder) {
   return gesture_target(holder);
 }
 
-bool scroll_has_competing_pan(int slot) {
-  const GestureTarget own = gesture_target(slot);
-  if (own.kind == kPanGesture || own.kind == kDeferredPan) return true;
-  auto& table = peach_core_scene::sceneSlots();
-  if (slot < 0 || size_t(slot) >= table.capacity()) return false;
-  const peach_node root = table.handle(slot);
-  const auto* rootRec = table.record(root);
-  if (!rootRec) return false;
-  std::vector<peach_node> stack(rootRec->children.begin(), rootRec->children.end());
-  while (!stack.empty()) {
-    const peach_node node = stack.back();
-    stack.pop_back();
-    const auto* rec = table.record(node);
-    if (!rec || (rec->flags & peach_core_scene::kFragmentRecord)) continue;
-    const int childSlot = table.resolve(node);
-    if (childSlot < 0) continue;
-    const Record& r = get(childSlot);
-    if (r.flags & kPortalView) continue;
-    if (r.gesture & (kGesturePan | kGestureNativeControlPan)) {
-      const GestureTarget target = gesture_target(childSlot);
-      if ((target.kind == kPanGesture || target.kind == kDeferredPan) && target.slot != slot)
-        return true;
-    }
-    stack.insert(stack.end(), rec->children.begin(), rec->children.end());
-  }
-  return false;
-}
-
 double deferred_pan_start(int pan, int scroll, double dx, double dy, double step_dy, double offset_y,
                           double floor) {
   constexpr double kSlop = 12, kHysteresis = 10;
@@ -1024,7 +1038,12 @@ Result surface(Host& host, int root, const Query& query) {
 
 // a view drawn only where a native owner mounts it hits there once mounted
 bool hiddenRecord(int slot, uint32_t flags) {
-  return (flags & kHidden) || ((flags & kDrawnByParent) && peach_paint::nativePlacementParent(slot) < 0);
+  if (flags & kHidden) return true;
+  if (!(flags & kDrawnByParent)) return false;
+  if (peach_paint::nativePlacementParent(slot) >= 0) return false;
+  auto& table = peach_core_scene::sceneSlots();
+  const auto* record = table.record(table.handle(slot));
+  return !record || !record->fabricPlacedRemotely;
 }
 
 }  // namespace peach::hit

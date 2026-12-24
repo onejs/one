@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { isBunEmbedded } from '@one/host-paths'
+import { isBunEmbedded } from '@one/bundler/bun-process'
 
 let revision: string | undefined
 export function sdkGeneratorRevision(): string {

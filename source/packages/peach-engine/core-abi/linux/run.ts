@@ -58,6 +58,7 @@ type HostEvent =
   | [node: string, name: TextEventName, value: Record<string, unknown>, window: string]
   | [node: string, name: 'switchChange', value: boolean]
   | [node: string, name: 'iframeLoad', value?: undefined]
+  | [node: string, name: 'webView', value: [event: string, payload: string]]
   | [node: string, name: 'linuxCommand', id: string]
   | [
       id: string,
@@ -90,6 +91,7 @@ type LinuxAddon = {
   requestFrame(id?: string): void
   headlessFrame(x?: number, y?: number, value?: string): false | Promise<boolean>
   headlessSnapshot(): unknown
+  setColorScheme(scheme: WindowAppearance): void
   desktopWindow(op: 'configure', stay: number): void
   desktopWindow(
     op: 'open',
@@ -260,6 +262,7 @@ function linuxDesktopCall(
     | [op: 'finishClose', id: string, allowed: boolean]
     | [op: 'quit']
     | [op: 'finishQuit', allowed: boolean]
+    | [op: 'colorScheme', scheme: WindowAppearance]
 ) {
   switch (request[0]) {
     case 'configure':
@@ -322,6 +325,9 @@ function linuxDesktopCall(
     case 'title':
     case 'subtitle':
       native.desktopWindow(...request)
+      return
+    case 'colorScheme':
+      native.setColorScheme(request[1])
       return
     case 'appearance':
       native.desktopWindow('appearance', request[1], request[2])
@@ -511,6 +517,9 @@ Object.assign(globalThis, {
       case 'linuxTerminalConfigure':
       case 'linuxTerminalFeed':
       case 'linuxIFrameRelease':
+      case 'webView':
+      case 'webViewCommand':
+      case 'webViewRelease':
       case 'linuxAudio':
       case 'normalizeBarColor':
       case 'markdown':
@@ -777,6 +786,8 @@ function hostEvent(...event: HostEvent) {
     } else if (name === 'iframeLoad') {
       const id = Number(node)
       globalThis.peachContainerEvent(handleLow(id), handleHigh(id), 'load', '{}')
+    } else if (name === 'webView') {
+      globalThis.peachWebViewEvent?.(node, value[0], value[1])
     } else if (name === 'linuxCommand') {
       globalThis.peachRunCommand?.(value, node)
     } else if (name === 'linuxWindowCloseRequested') {

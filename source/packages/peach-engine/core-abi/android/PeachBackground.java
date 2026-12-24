@@ -45,8 +45,11 @@ final class PeachBackground extends LayerDrawable {
   private float outlineWidth, outlineOffset;
   private int outlineStyle;
   private final double[] border;
-  // outer box shadows: x, y, blur sigma, spread, rgba, inset
+  // box shadows: x, y, blur sigma, spread, rgba, inset
   private final ArrayList<double[]> shadows;
+  // the padding box inside the border, where inset shadows draw
+  private final RectF paddingBox = new RectF();
+  private final float[] paddingCorners = new float[8];
   private final float density;
   private Path[] borderPaths;
   // the padding box a border leaves, which clipped content stays inside
@@ -260,9 +263,10 @@ final class PeachBackground extends LayerDrawable {
     borderPaths = null;
     borderPaints = null;
     contentClip = null;
-    if (border == null || bounds.isEmpty()) return;
+    paddingBox.setEmpty();
+    if (bounds.isEmpty()) return;
     float[] widths = new float[4];
-    for (int side = 0; side < 4; side++) widths[side] = (float) border[side] * density;
+    if (border != null) for (int side = 0; side < 4; side++) widths[side] = (float) border[side] * density;
     RectF outer = new RectF(bounds);
     float[] corners = new float[8];
     if (radii != null) {
@@ -272,13 +276,14 @@ final class PeachBackground extends LayerDrawable {
           Math.min(outer.height() / (radii[0] + radii[3]), outer.height() / (radii[1] + radii[2]))));
       for (int corner = 0; corner < 4; corner++) corners[corner * 2] = corners[corner * 2 + 1] = radii[corner] * scale;
     }
-    RectF inner = new RectF(outer.left + widths[3], outer.top + widths[0],
-        outer.right - widths[1], outer.bottom - widths[2]);
-    float[] innerCorners = new float[8];
+    RectF inner = paddingBox;
+    inner.set(outer.left + widths[3], outer.top + widths[0], outer.right - widths[1], outer.bottom - widths[2]);
+    float[] innerCorners = paddingCorners;
     for (int corner = 0; corner < 4; corner++) {
       innerCorners[corner * 2] = Math.max(0, corners[corner * 2] - widths[corner == 0 || corner == 3 ? 3 : 1]);
       innerCorners[corner * 2 + 1] = Math.max(0, corners[corner * 2 + 1] - widths[corner < 2 ? 0 : 2]);
     }
+    if (border == null) return;
     contentClip = new Path();
     if (inner.width() > 0 && inner.height() > 0)
       contentClip.addRoundRect(inner, innerCorners, Path.Direction.CW);
@@ -361,6 +366,7 @@ final class PeachBackground extends LayerDrawable {
     else canvas.clipOutPath(shape);
     Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     for (double[] shadow : shadows) {
+      if (shadow[8] != 0) continue;
       float spread = (float) shadow[3] * density;
       float sigma = (float) shadow[2] * density;
       RectF box = new RectF(bounds);
@@ -379,6 +385,41 @@ final class PeachBackground extends LayerDrawable {
     canvas.restoreToCount(restore);
   }
 
+  // an inset shadow draws inside the padding box, around its box moved by the offset and
+  // shrunk by the spread, over the background and under the border
+  private void drawInsetShadows(Canvas canvas) {
+    if (paddingBox.isEmpty()) return;
+    Path padding = new Path();
+    padding.addRoundRect(paddingBox, paddingCorners, Path.Direction.CW);
+    int restore = canvas.save();
+    canvas.clipPath(padding);
+    Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    for (double[] shadow : shadows) {
+      if (shadow[8] == 0) continue;
+      float x = (float) shadow[0] * density, y = (float) shadow[1] * density;
+      float spread = (float) shadow[3] * density;
+      float sigma = (float) shadow[2] * density;
+      RectF hole = new RectF(paddingBox);
+      hole.offset(x, y);
+      hole.inset(spread, spread);
+      float[] corners = new float[8];
+      for (int index = 0; index < 8; index++)
+        corners[index] = paddingCorners[index] == 0 ? 0 : Math.max(0, paddingCorners[index] - spread);
+      // the ring reaches past the padding box by the offset, spread and blur, so its edge never shows
+      RectF reach = new RectF(paddingBox);
+      float past = Math.abs(x) + Math.abs(y) + Math.abs(spread) + 3 * sigma + 1;
+      reach.inset(-past, -past);
+      Path ring = new Path();
+      ring.setFillType(Path.FillType.EVEN_ODD);
+      ring.addRect(reach, Path.Direction.CW);
+      if (hole.width() > 0 && hole.height() > 0) ring.addRoundRect(hole, corners, Path.Direction.CW);
+      paint.setColor(Color.argb((float) shadow[7], (float) shadow[4], (float) shadow[5], (float) shadow[6]));
+      paint.setMaskFilter(sigma > 0.5f ? new BlurMaskFilter((sigma - 0.5f) / 0.57735f, BlurMaskFilter.Blur.NORMAL) : null);
+      canvas.drawPath(ring, paint);
+    }
+    canvas.restoreToCount(restore);
+  }
+
   @Override public void draw(Canvas canvas) {
     if (!shadows.isEmpty()) drawShadows(canvas);
     if (radii == null) {
@@ -389,6 +430,7 @@ final class PeachBackground extends LayerDrawable {
       super.draw(canvas);
       canvas.restoreToCount(restore);
     }
+    if (!shadows.isEmpty()) drawInsetShadows(canvas);
     if (borderPaths != null)
       for (int index = 0; index < borderPaths.length; index++) canvas.drawPath(borderPaths[index], borderPaints[index]);
     if (outlinePaint == null) return;

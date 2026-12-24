@@ -114,6 +114,8 @@ struct Style {
   bool inlineStaticPosition = false;
   bool collapseVisibility = false;
   bool singleLinePlaceholder = false;
+  // a button centers its content in its height (html, button layout)
+  bool centersContent = false;
   // starts a block formatting context: overflow other than visible, display
   // flow-root, which the root element of a web page has, or inline-block
   bool independent = false;
@@ -284,10 +286,25 @@ struct AbsoluteInputs {
   bool operator==(const AbsoluteInputs&) const = default;
 };
 
+struct BlockChildInputs {
+  double cbWidth, cbHeight, available;
+  bool rtl;
+  bool needsFirstBaseline, needsLastBaseline;
+};
+
+struct BlockChildResult {
+  double width, height;
+  double topPositive, topNegative;
+  double bottomPositive, bottomNegative;
+  bool through;
+  double baseline, firstBaseline;
+};
+
 class Tree {
  public:
   virtual ~Tree() = default;
   virtual bool placing() const = 0;
+  virtual bool skipInMeasure(int32_t) const { return false; }
   virtual bool rightToLeft(int32_t node) = 0;
   virtual int32_t childCount(int32_t node) = 0;
   virtual int32_t child(int32_t node, int32_t index) = 0;
@@ -316,6 +333,8 @@ class Tree {
   virtual InlineEngine* inlineEngine() = 0;
   virtual bool absolutePlacementRetained(int32_t node, const AbsoluteInputs&) = 0;
   virtual void rememberAbsolutePlacement(int32_t node, const AbsoluteInputs&) = 0;
+  virtual bool blockChildRetained(int32_t, const BlockChildInputs&, BlockChildResult&) { return false; }
+  virtual void rememberBlockChild(int32_t, const BlockChildInputs&, const BlockChildResult&) {}
   virtual void positionedAnchor(int32_t slot, InlinePoint offset, bool right) = 0;
   // an inline box's border box on each line, relative to its own origin
   virtual void fragments(int32_t node, std::vector<InlineRect> rects, uint64_t inkRevision) = 0;

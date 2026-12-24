@@ -71,6 +71,26 @@ function browserWebGpuClasses(): DirectWebGpuClasses | undefined {
   }
 }
 
+// webkit frees a destroyed texture's metal memory when its js wrappers are collected, and the
+// wrappers are too small to start a collection. an unused buffer as large as the textures
+// waiting on it counts toward the next one.
+const COLLECTED_TEXTURE_BYTES = 32 * 1024 * 1024
+function destroyAndCollect(destroy: (texture: GPUTexture) => void) {
+  let waiting = 0
+  return (texture: GPUTexture) => {
+    waiting +=
+      texture.width *
+      texture.height *
+      texture.depthOrArrayLayers *
+      texture.sampleCount *
+      (texture.format.startsWith('rgba16') ? 8 : 4)
+    destroy(texture)
+    if (waiting < COLLECTED_TEXTURE_BYTES) return
+    new ArrayBuffer(waiting)
+    waiting = 0
+  }
+}
+
 export function prepareDirectWebGpu(
   enums: WebGpuEnums,
   classes?: DirectWebGpuClasses,
@@ -257,7 +277,9 @@ export function prepareDirectWebGpu(
       'getCompilationInfo',
     ),
     onSubmittedWorkDone: queue('onSubmittedWorkDone'),
-    destroyTexture: tex('destroy'),
+    destroyTexture: /AppleWebKit(?!.*Chrom)/.test(globalThis.navigator?.userAgent ?? '')
+      ? destroyAndCollect(tex('destroy'))
+      : tex('destroy'),
     hasFeature: bindPrototypeMethod(webGpu?.GPUSupportedFeatures, 'has'),
     beginRenderPass: enc('beginRenderPass'),
     beginComputePass: enc('beginComputePass'),

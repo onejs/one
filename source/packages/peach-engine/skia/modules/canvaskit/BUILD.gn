@@ -242,10 +242,11 @@ skia_wasm_lib("canvaskit") {
 
   if (skia_canvaskit_enable_webgpu) {
     assert(skia_emdawnwebgpu_port != "")
-    # grow each worker on demand while keeping headroom for Duo Feed at 3x.
-    ldflags += [ "-sMAXIMUM_MEMORY=768MB" ]
+    # grow each worker on demand. webkit hosts pass a smaller $wasmMemory
+    # (canvaskit-graphite-init.ts)
+    ldflags += [ "-sMAXIMUM_MEMORY=2GB" ]
     # pthreads drops the main-thread keepalive default unless $noExitRuntime is included
-    incoming_module_api = "onRuntimeInitialized,locateFile,instantiateWasm,noExitRuntime,mainScriptUrlOrBlob"
+    incoming_module_api = "onRuntimeInitialized,locateFile,instantiateWasm,noExitRuntime,mainScriptUrlOrBlob,wasmMemory"
     ldflags += [
       "--pre-js",
       rebase_path("webgpu.js"),
@@ -330,7 +331,7 @@ skia_wasm_lib("canvaskit") {
     "-sFILESYSTEM=0",
     "-sMODULARIZE",
     "-sNO_EXIT_RUNTIME=1",
-    "-sINITIAL_MEMORY=32MB",
+    "-sINITIAL_MEMORY=16MB",
     "-sSTACK_SIZE=2MB",
     "-Wl,--export=__stack_low",
     "-Wl,--export=__stack_high",

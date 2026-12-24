@@ -45,6 +45,8 @@ Every native target runs the same engine. The differences come from what each pl
 
 Keyboard insets are 0 until the app sets `navigator.virtualKeyboard.overlaysContent = true`. The web column is whatever the browser supports, which includes everything here.
 
+On the web, One writes CSS for Chrome and Edge 111, Firefox 114, Safari 16.4 and later, the browsers released since March 2023. It keeps syntax those browsers support, such as `inset`, media ranges and `oklch()`, and adds no fallbacks for older ones.
+
 ## Values
 
 | Category | Supported values and notes |
@@ -168,8 +170,9 @@ Keyboard insets are 0 until the app sets `navigator.virtualKeyboard.overlaysCont
 
 ### Other
 
-`-peach-allow-font-scaling` `will-change` `word-wrap`
+`-peach-allow-font-scaling` `-webkit-appearance` `all` `will-change` `word-wrap`
 
+- `appearance`: auto, none
 - `cursor`: auto, default, none, context-menu, help, pointer, progress, wait, cell, crosshair, text, vertical-text, alias, copy, move, no-drop, not-allowed, grab, grabbing, e-resize, n-resize, ne-resize, nw-resize, s-resize, se-resize, sw-resize, w-resize, ew-resize, ns-resize, nesw-resize, nwse-resize, col-resize, row-resize, all-scroll, zoom-in, zoom-out
 - `word-break`: normal, break-all, keep-all
 
@@ -185,7 +188,7 @@ Combinators: descendant (space), `>`, `+`, `~`, and nesting with `&`.
 
 Common properties the native engine does not read. `one check` reports them in shared code, so keep them in `*.web.css` or `*.web.tsx`.
 
-`font-feature-settings` `font-stretch` `font-kerning` `tab-size` `writing-mode` `scroll-behavior` `scrollbar-color` `scrollbar-gutter` `resize` `appearance` `zoom` `columns` `column-count` `quotes` `text-rendering` `text-underline-position` `text-decoration-skip-ink` `white-space-collapse` `border-image-source` `offset-path` `paint-order` `scroll-timeline` `view-timeline` `animation-range` `interpolate-size`
+`font-feature-settings` `font-stretch` `font-kerning` `tab-size` `writing-mode` `scroll-behavior` `scrollbar-color` `scrollbar-gutter` `resize` `zoom` `columns` `column-count` `quotes` `text-rendering` `text-underline-position` `text-decoration-skip-ink` `white-space-collapse` `border-image-source` `offset-path` `paint-order` `scroll-timeline` `view-timeline` `animation-range` `interpolate-size`
 
 ## Native-only names
 

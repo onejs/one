@@ -152,7 +152,7 @@ void paintBackdropBlur(SkCanvas* canvas, int damageId, double dpr, bool seeded,
                                                    cropW, cropH);
             sk_sp<SkImage> snapshot;
 #if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
-            if (peach_graphite_reuses_glass_fields(surface->recorder()) &&
+            if (peach_graphite_reuses_glass_captures(surface->recorder()) &&
                 peach_backdrop::persistentDevice(canvas, SkCanvasPriv::TopDevice(canvas)))
                 snapshot = peach_backdrop::snapshot(canvas, crop);
 #endif
@@ -188,6 +188,242 @@ void paintBackdropBlur(SkCanvas* canvas, int damageId, double dpr, bool seeded,
     canvas->saveLayer(SkCanvas::SaveLayerRec(&reach, &layer, blur.get(), flags));
     canvas->restore();
     canvas->restore();
+}
+
+bool canFuseBlendedBackdropBlur(const Walk& walk, int slot) {
+#if !defined(SK_GRAPHITE)
+    (void)walk;
+    (void)slot;
+    return false;
+#else
+    if (!walk.canvas || walk.swiftUIOpacity < 1 ||
+        (walk.flags & (kWalkBackdropMask | kWalkRecording | kWalkBackdropSeeded | kWalkNoBackdrop |
+                       kWalkPrewarm)) ||
+        glassPrograms.capturing())
+        return false;
+    const int32_t* i = ints(slot);
+    if (i[kPaintKind] != kKindBox || i[kFirstChild] >= 0 || peach_text_input::isField(slot))
+        return false;
+#ifndef PEACH_GUEST
+    if (peach_tenant_blur::read(slot)) return false;
+#endif
+    const int bits = i[kPaintBits];
+    const int required = kPaintMaterial | kPaintFill | kPaintFillBlend;
+    const int forbidden = kPaintGradient | kPaintBorder | kPaintShadow | kPaintOutline |
+                          kPaintGlass | kPaintBlendLayer | kPaintClip;
+    if ((bits & (required | forbidden)) != required) return false;
+    if (slot >= static_cast<int>(slotBackdropMatrix.size()) || !slotBackdropMatrix[slot] ||
+        !slotBlender(slot))
+        return false;
+    if (floats(slot)[kFill + 3] < 0.9999f) return false;
+    if (slot < static_cast<int>(inlineFragments.size()) && !inlineFragments[slot].empty())
+        return false;
+    const MaterialRecord* mat = materialRecord(slot);
+    if (!mat || mat->cssBackdrop || mat->captureOnly || !(mat->flags & kMaterialBlur) ||
+        (mat->flags & (kMaterialCapture | kMaterialVariable)) || mat->insetX > 0 ||
+        !(mat->lightSigma > 0))
+        return false;
+    SkCanvas* canvas = walk.canvas;
+    SkSurface* surface = canvas->getSurface();
+    if (!surface || !peach_backdrop::persistentDevice(canvas, SkCanvasPriv::TopDevice(canvas)))
+        return false;
+    const SkMatrix total = canvas->getTotalMatrix();
+    if (!total.isScaleTranslate()) return false;
+    const double sx = total.getScaleX(), sy = total.getScaleY();
+    if (!(sx > 0) || !(sy > 0)) return false;
+    const bool motion = (walk.flags & kWalkAppMotion) != 0;
+    const bool quarterResolution = peach_style_store::backdropRecord(slot).quarterResolution;
+    const double sigma = mat->lightSigma;
+    const double sigmaKey = sigma < 4 ? jsRound(sigma * 8) : jsRound(sigma) * 8;
+    const double quantized = jsMax(0.01, sigmaKey / 8);
+    const double factor = (quarterResolution || quantized >= (motion ? 3 : 6))
+                                  ? (motion && !quarterResolution ? 8.0 : 4.0)
+                                  : 1.0;
+    const float bx = static_cast<float>(quantized * sx / factor);
+    const float by = static_cast<float>(quantized * sy / factor);
+    return bx <= 2.0f && by <= 2.0f && std::fabs(bx - by) <= 0.15f;
+#endif
+}
+
+bool paintBlendedBackdropBlur(Walk& walk, int slot, double x, double y, double w, double h,
+                              const double* radii, double shape, bool antialias, bool caRounded) {
+#if !defined(SK_GRAPHITE)
+    (void)walk;
+    (void)slot;
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+    (void)radii;
+    (void)shape;
+    (void)antialias;
+    (void)caRounded;
+    return false;
+#else
+    if (!canFuseBlendedBackdropBlur(walk, slot)) return false;
+    SkCanvas* canvas = walk.canvas;
+    const SkRect box = SkRect::MakeLTRB(static_cast<float>(x), static_cast<float>(y),
+                                        static_cast<float>(x + w), static_cast<float>(y + h));
+    if (canvas->quickReject(box)) return true;
+    SkSurface* surface = canvas->getSurface();
+    MaterialRecord& m = *materialRecord(slot);
+    if (m.laneRadius) {
+        const double radius = doubles(slot)[kRadii];
+        m.radius = std::isfinite(radius) ? radius : 0;
+    }
+    const SkMatrix total = canvas->getTotalMatrix();
+    const double sx = total.getScaleX(), sy = total.getScaleY();
+    const double tx = total.getTranslateX(), ty = total.getTranslateY();
+    const bool motion = (walk.flags & kWalkAppMotion) != 0;
+    const bool quarterResolution = peach_style_store::backdropRecord(slot).quarterResolution;
+    const double sigma = m.lightSigma;
+    const double sigmaKey = sigma < 4 ? jsRound(sigma * 8) : jsRound(sigma) * 8;
+    const double quantized = jsMax(0.01, sigmaKey / 8);
+    const double outset = jsMax(1, std::ceil(sigma * 3));
+    const double left = jsMax(0, std::floor((x - outset) * sx + tx));
+    const double top = jsMax(0, std::floor((y - outset) * sy + ty));
+    const double right = jsMin(surface->width(), std::ceil((x + w + outset) * sx + tx));
+    const double bottom = jsMin(surface->height(), std::ceil((y + h + outset) * sy + ty));
+    if (!(right > left) || !(bottom > top)) return true;
+    const int cropW = static_cast<int>(right - left);
+    const int cropH = static_cast<int>(bottom - top);
+    const double factor = (quarterResolution || quantized >= (motion ? 3 : 6))
+                                  ? (motion && !quarterResolution ? 8.0 : 4.0)
+                                  : 1.0;
+    const int blurW = std::max(1, static_cast<int>(std::round(cropW / factor)));
+    const int blurH = std::max(1, static_cast<int>(std::round(cropH / factor)));
+    const double effX = static_cast<double>(blurW) / static_cast<double>(cropW);
+    const double effY = static_cast<double>(blurH) / static_cast<double>(cropH);
+    const float bx = static_cast<float>(quantized * sx * effX);
+    const float by = static_cast<float>(quantized * sy * effY);
+    if (bx > 2.0f || by > 2.0f || std::fabs(bx - by) > 0.15f) return false;
+
+    const SkIRect crop = SkIRect::MakeXYWH(static_cast<int>(left), static_cast<int>(top), cropW,
+                                           cropH);
+    sk_sp<SkImage> snapshot;
+#if defined(__EMSCRIPTEN__)
+    if (peach_graphite_reuses_glass_captures(surface->recorder()))
+        snapshot = peach_backdrop::snapshot(canvas, crop);
+#endif
+    if (!snapshot) snapshot = peach_surface_snapshot::snapshot(surface, crop);
+    if (!snapshot) return false;
+
+    const float s = std::max(0.01f, 0.5f * (bx + by));
+    const SkMatrix toBlur =
+            SkMatrix::Scale(static_cast<float>(effX), static_cast<float>(effY));
+    const SkSamplingOptions linear(SkFilterMode::kLinear, SkMipmapMode::kNone);
+    SkRuntimeEffect::ChildPtr child[] = {SkImageShader::MakeSubset(
+            snapshot, SkRect::MakeIWH(cropW, cropH), SkTileMode::kClamp, SkTileMode::kClamp,
+            linear, &toBlur)};
+    sk_sp<SkShader> blurShader = peach_glass::smallGaussian()->makeShader(
+            SkData::MakeWithCopy(&s, sizeof(s)), child);
+    sk_sp<SkImage> blurred = blurShader
+                                     ? peach_uikit_glass::drawInto(surface, blurW, blurH,
+                                                                   std::move(blurShader))
+                                     : nullptr;
+    if (!blurred) return false;
+
+    walk.unrecorded++;
+    // preserve backdrop signature tracking so damage clips track motion/opacity cleanly
+    if (!(walk.flags & kWalkPortal)) {
+        float matrix[9];
+        total.get9(matrix);
+        const double opacity = doubles(slot)[kOpacity];
+        bool changed = opacity != m.signedOpacity &&
+                       !(std::isnan(opacity) && std::isnan(m.signedOpacity));
+        for (int idx = 0; idx < 9; idx++) {
+            changed |= matrix[idx] != m.signedMatrix[idx] &&
+                       !(std::isnan(matrix[idx]) && std::isnan(m.signedMatrix[idx]));
+        }
+        double devM[9];
+        for (int idx = 0; idx < 9; idx++) devM[idx] = matrix[idx];
+        const double pad = (m.flags & kMaterialWithinBounds)
+                                   ? 0.0
+                                   : std::ceil(std::max(m.lightSigma, m.darkSigma) * 3);
+        Rect projected;
+        peach_damage::Rect currentBounds;
+        const double dpr = walk.dpr ? walk.dpr : 1.0;
+        if (projectedBounds(devM, x - pad, y - pad, w + 2 * pad, h + 2 * pad, projected)) {
+            currentBounds = peach_damage::box(
+                    projected.x / dpr, projected.y / dpr,
+                    (projected.x + projected.w) / dpr, (projected.y + projected.h) / dpr);
+        } else {
+            currentBounds = peach_damage::fullRect();
+        }
+        if (walk.damage && walk.damageId && m.signedOnce && changed) {
+            if (!m.signedBounds.has || !peach_damage::isFinite(m.signedBounds) ||
+                !currentBounds.has || !peach_damage::isFinite(currentBounds)) {
+                glasses.moved(peach_damage::fullRect());
+            } else {
+                peach_damage::Rect combined = m.signedBounds;
+                peach_damage::unite(combined, currentBounds);
+                glasses.moved(combined);
+            }
+        }
+        m.signedOnce = true;
+        std::copy(matrix, matrix + 9, m.signedMatrix);
+        m.signedOpacity = opacity;
+        m.signedBounds = currentBounds;
+    }
+    if (motion) noteMotion(canvas, walk.damageId, walk.dpr, x, y, w, h);
+    sampleBackdrop(canvas, walk.damageId, walk.dpr, total, x - outset, y - outset,
+                   w + 2 * outset, h + 2 * outset);
+
+    // when fading (pathAlpha < 1), combine the blurred backdrop and matrix blender
+    // once in a tiny blurW x blurH BGRA8 scratch surface before blending onto the
+    // root at pathAlpha so opacity matches a seeded opacity layer exactly. at full
+    // opacity, drawing blurred then applying slotBlender on root is already exact.
+    sk_sp<SkImage> toDraw = blurred;
+    bool alreadyBlended = false;
+    if (walk.pathAlpha < 0.9999f) {
+        sk_sp<SkSurface> scratch = surface->makeSurface(
+                SkImageInfo::Make(blurW, blurH, surface->imageInfo().colorType(),
+                                  kPremul_SkAlphaType, SkColorSpace::MakeSRGB()));
+        if (!scratch) return false;
+        SkCanvas* sc = scratch->getCanvas();
+        SkPaint copy;
+        copy.setBlendMode(SkBlendMode::kSrc);
+        sc->drawImage(blurred, 0, 0, SkSamplingOptions(), &copy);
+        SkPaint blendPaint;
+        blendPaint.setColor(SK_ColorWHITE);
+        blendPaint.setBlender(sk_ref_sp(slotBlender(slot)));
+        sc->drawRect(SkRect::MakeIWH(blurW, blurH), blendPaint);
+        toDraw = peach_surface_snapshot::take(std::move(scratch));
+        if (!toDraw) return false;
+        alreadyBlended = true;
+    }
+
+    const SkRect dstRect = SkRect::MakeLTRB(
+            static_cast<float>((left - tx) / sx), static_cast<float>((top - ty) / sy),
+            static_cast<float>((right - tx) / sx), static_cast<float>((bottom - ty) / sy));
+    SkPaint imgPaint;
+    imgPaint.setAlphaf(walk.pathAlpha);
+    imgPaint.setAntiAlias(antialias);
+    canvas->save();
+    if (shape >= 0) {
+        peach_box_clip(canvas, x, y, w, h, radii[0], radii[1], radii[2], radii[3], shape);
+    } else if (radii[0] > 0 || radii[1] > 0 || radii[2] > 0 || radii[3] > 0) {
+        const SkVector corners[4] = {
+                {static_cast<float>(radii[0]), static_cast<float>(radii[0])},
+                {static_cast<float>(radii[1]), static_cast<float>(radii[1])},
+                {static_cast<float>(radii[2]), static_cast<float>(radii[2])},
+                {static_cast<float>(radii[3]), static_cast<float>(radii[3])},
+        };
+        SkRRect rr;
+        rr.setRectRadii(box, corners);
+        canvas->clipRRect(rr, true);
+    } else {
+        canvas->clipRect(box, true);
+    }
+    canvas->drawImageRect(toDraw, SkRect::MakeIWH(blurW, blurH), dstRect, linear, &imgPaint,
+                          SkCanvas::kFast_SrcRectConstraint);
+    canvas->restore();
+    if (!alreadyBlended) {
+        paintFill(walk, 1, 1, 1, 1, x, y, w, h, radii[0], radii[1], radii[2], radii[3], shape,
+                  antialias ? 1 : 0, -1, nullptr, slotBlender(slot), caRounded ? 1 : 0, nullptr);
+    }
+    return true;
+#endif
 }
 
 void addSurfaceSample(int damageId, double dpr, double left, double top, double right,
@@ -226,12 +462,30 @@ bool backdropStreakSkip(double surfaceId, const std::string& cacheKey, const std
         return false;
     }
     if (found != backdropStreaks.end() && found->second.skip > 0) {
+        if (found->second.lastSnapshot == snapshot) {
+            backdropStreaks.erase(found);
+            return false;
+        }
+        found->second.lastSnapshot = snapshot;
         found->second.skip--;
         return true;
     }
-    if ((found != backdropStreaks.end() && !found->second.lastSnapshot.empty() &&
-         found->second.lastSnapshot != snapshot) ||
-        glassBackdropCache.snapshotMismatch(surfaceId, cacheKey, snapshot)) {
+    if (found != backdropStreaks.end() && !found->second.lastSnapshot.empty()) {
+        if (found->second.lastSnapshot == snapshot) {
+            backdropStreaks.erase(found);
+            return false;
+        }
+        snapshotMiss = true;
+        BackdropStreak& run = found->second;
+        run.misses = std::min(run.misses + 1, 4);
+        run.lastSnapshot = snapshot;
+        if (run.misses >= 2) {
+            run.skip = 1 << (run.misses - 2);
+            return true;
+        }
+        return false;
+    }
+    if (glassBackdropCache.snapshotMismatch(surfaceId, cacheKey, snapshot)) {
         snapshotMiss = true;
         if (backdropStreaks.size() > 256) backdropStreaks.clear();
         BackdropStreak& run = backdropStreaks[streakKey];
@@ -438,22 +692,30 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
                            const MaterialRecord& m, const VariableBlurRecord& v, bool dark, double x,
                            double y, double w, double h, const Walk* walk = nullptr) {
     if (peach_glass::effectOutsideClip(canvas, x, y, w, h)) return 0;
-    const SkMatrix total = canvas->getTotalMatrix();
-    double matrix[9];
-    for (int i = 0; i < 9; i++) matrix[i] = total.get(i);
-    Rect bounds;
-    if (!projectedBounds(matrix, x + m.insetX, y, w - 2 * m.insetX, h, bounds)) return 0;
-    double left = jsMax(0, std::floor(bounds.x));
-    double top = jsMax(0, std::floor(bounds.y));
-    double right = jsMin(surface->width(), std::ceil(bounds.x + bounds.w));
-    double bottom = jsMin(surface->height(), std::ceil(bounds.y + bounds.h));
-    if (!(right > left) || !(bottom > top)) return 0;
     // the capture and the member can animate independently. a member whose
     // group has no recording on this surface captures at its own depth, as
     // core animation's first member to draw does when no capturer rendered
     // beneath it (framework oracle: render_layers, capture_backdrop)
     const auto* capture =
             m.group.empty() ? nullptr : backdropGroupSample(surface, damageId, dpr, slot, m.group);
+    // a recording lives on the root surface; a member's own capture reads the opacity group it draws in
+    SkDevice* source = SkCanvasPriv::TopDevice(canvas);
+    // a picture recorder has no pixels of its own to read
+    const bool rootDevice = capture || !canvas->getSurface() ||
+                            peach_backdrop::persistentDevice(canvas, source);
+    const SkMatrix localToSample = rootDevice ? canvas->getTotalMatrix() : source->localToDevice();
+    const SkMatrix sampleToGlobal = rootDevice ? SkMatrix::I() : source->deviceToGlobal().asM33();
+    const int sampleWidth = rootDevice ? surface->width() : source->width();
+    const int sampleHeight = rootDevice ? surface->height() : source->height();
+    double matrix[9];
+    for (int i = 0; i < 9; i++) matrix[i] = localToSample.get(i);
+    Rect bounds;
+    if (!projectedBounds(matrix, x + m.insetX, y, w - 2 * m.insetX, h, bounds)) return 0;
+    double left = jsMax(0, std::floor(bounds.x));
+    double top = jsMax(0, std::floor(bounds.y));
+    double right = jsMin(sampleWidth, std::ceil(bounds.x + bounds.w));
+    double bottom = jsMin(sampleHeight, std::ceil(bounds.y + bounds.h));
+    if (!(right > left) || !(bottom > top)) return 0;
     sk_sp<SkImage> snapshot;
     if (capture) {
         left = capture->left;
@@ -462,7 +724,8 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
         bottom = capture->bottom;
         snapshot = capture->image;
     } else {
-        addSurfaceSample(damageId, dpr, left, top, right, bottom);
+        const SkRect global = sampleToGlobal.mapRect(SkRect::MakeLTRB(left, top, right, bottom));
+        addSurfaceSample(damageId, dpr, global.left(), global.top(), global.right(), global.bottom());
         const int l = static_cast<int>(left), t = static_cast<int>(top);
         const int cw = static_cast<int>(right - left), ch = static_cast<int>(bottom - top);
         std::string cacheKey, snapKey, streakKey;
@@ -475,7 +738,7 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
         if (walk && slot >= 0 && !v.clipInset && !walk->retaining &&
             !(walk->flags & kWalkRecording) &&
             surface == glassPrograms.surface() && !glassPrograms.capturing() &&
-            peach_backdrop::persistentDevice(canvas, SkCanvasPriv::TopDevice(canvas))) {
+            rootDevice) {
             cacheKey.reserve(16);
             cacheKey.append("vblur:");
             peach_glass::appendInt(cacheKey, slot);
@@ -507,7 +770,9 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
             }
         }
         if (!snapshot) {
-            snapshot = peach_surface_snapshot::snapshot(surface, SkIRect::MakeXYWH(l, t, cw, ch));
+            const auto pixels = SkIRect::MakeXYWH(l, t, cw, ch);
+            snapshot = rootDevice ? peach_surface_snapshot::snapshot(surface, pixels)
+                                  : peach_backdrop::snapshot(canvas, pixels);
             if (proven && !skipStore && snapshot)
                 glassBackdropCache.store(surfaceId, cacheKey, snapKey,
                                          peach::pointerLane(snapshot.get()), 1, l, t, cw, ch,
@@ -564,8 +829,10 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
     const auto sampleOrigin = [step = factor * divisor](double edge) {
         return edge - std::ceil(edge / step) * step;
     };
-    const double originX = sampleOrigin((paintInterfaceOrientation == 4 ? surface->width() : 0) - left);
-    const double originY = sampleOrigin((paintInterfaceOrientation == 3 ? surface->height() : 0) - top);
+    const double originX = sampleOrigin((paintInterfaceOrientation == 4 ? surface->width() : 0) - left -
+                                        sampleToGlobal.getTranslateX());
+    const double originY = sampleOrigin((paintInterfaceOrientation == 3 ? surface->height() : 0) - top -
+                                        sampleToGlobal.getTranslateY());
     const double captureWidth =
             std::pow(2, std::ceil(std::log2(jsMax(1, (right - left - originX) / factor))));
     const double captureHeight = std::pow(
@@ -967,8 +1234,19 @@ uint32_t paintUIMaterial(SkCanvas* canvas, SkSurface* surface, int damageId, dou
     const auto snapshot = [&]() {
         const auto pixels = SkIRect::MakeXYWH(static_cast<int>(left), static_cast<int>(top),
                                               cropWidth, cropHeight);
+        // an offscreen group holds only its own ink, so a material in it reads the page beneath as glass does
+        if (glassPrograms.capturing()) {
+            const SkMatrix toSample = SkMatrix::Concat(
+                    SkMatrix::Translate(-pixels.x(), -pixels.y()), localToSample);
+            SkMatrix fromSample;
+            if (toSample.invert(&fromSample))
+                if (auto behind = glassPrograms.captureBackdrop(
+                            canvas, fromSample.mapRect(SkRect::MakeIWH(cropWidth, cropHeight))))
+                    return peach_uikit_glass::drawInto(surface, cropWidth, cropHeight,
+                                                       behind->makeWithLocalMatrix(toSample));
+        }
 #if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
-        if (rootDevice && peach_graphite_reuses_glass_fields(surface->recorder()))
+        if (rootDevice && peach_graphite_reuses_glass_captures(surface->recorder()))
             return peach_backdrop::snapshot(canvas, pixels);
 #endif
         return rootDevice ? peach_surface_snapshot::snapshot(surface, pixels)

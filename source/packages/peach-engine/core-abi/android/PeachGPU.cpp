@@ -1,4 +1,5 @@
 #include "PeachGPU.h"
+#include "PeachShaderMailbox.h"
 #include "../gpu/dawn_disk_cache.h"
 #include "../gpu/dawn_init.h"
 #include "../gpu/gpu_surface.h"
@@ -9,7 +10,6 @@
 #include "../peach_core_value.h"
 #include <algorithm>
 #include <android/log.h>
-#include <condition_variable>
 #include <cstring>
 #include <mutex>
 #include <pthread.h>
@@ -142,40 +142,30 @@ struct ImportedFrame {
 class GPU::LayerRenderer {
  public:
   explicit LayerRenderer(gpu::DawnDiskCache* diskCache)
-      : diskCache_(diskCache), thread_([this] { run(); }) {}
+      : thread_([this, diskCache] {
+          pthread_setname_np(pthread_self(), "OneShader");
+          Worker worker(diskCache);
+          while (mailbox_.turn(worker)) {}
+        }) {}
 
   ~LayerRenderer() {
-    {
-      const std::lock_guard lock(mutex_);
-      stopping_ = true;
-    }
-    wake_.notify_one();
+    mailbox_.stop();
     thread_.join();
   }
 
   void submit(peach_node node, std::shared_ptr<ANativeWindow> window, const ShaderInput& input,
               std::function<void()> wake) {
-    enqueue(node, {std::move(window), input.program, input.uniforms, input.needsRedraw, input.presented,
-                   input.cameraFrame, std::move(wake), input.width, input.height});
+    mailbox_.submit(node, Frame{std::move(window), input.program, input.uniforms,
+        input.needsRedraw, input.presented, input.queued, input.cameraFrame, std::move(wake),
+        input.width, input.height});
   }
 
-  void remove(peach_node node) { enqueue(node, {}); }
-
-  void prepare(std::function<void(wgpu::Device)> ready) {
-    {
-      const std::lock_guard lock(mutex_);
-      preparations_.push_back(std::move(ready));
-    }
-    wake_.notify_one();
-  }
-
-  void retire(std::function<void()> release) {
-    {
-      const std::lock_guard lock(mutex_);
-      releases_.push_back(std::move(release));
-    }
-    wake_.notify_one();
-  }
+  bool hasSubmitted() const { return mailbox_.hasSubmitted(); }
+  void start(double spent, double refresh) { mailbox_.start(spent, refresh); }
+  void present() { mailbox_.present(); }
+  void remove(peach_node node) { mailbox_.remove(node); }
+  void prepare(std::function<void(wgpu::Device)> ready) { mailbox_.prepare(std::move(ready)); }
+  void retire(std::function<void()> release) { mailbox_.retire(std::move(release)); }
 
  private:
   struct Frame {
@@ -184,132 +174,108 @@ class GPU::LayerRenderer {
     std::vector<uint8_t> uniforms;
     std::shared_ptr<std::atomic_bool> needsRedraw;
     std::shared_ptr<std::atomic_bool> presented;
+    std::shared_ptr<std::atomic_bool> queued;
     std::shared_ptr<CameraFrame> camera;
     std::function<void()> wake;
     uint32_t width = 0, height = 0;
   };
-  struct Layer {
-    ShaderView target;
-    std::shared_ptr<const ShaderProgram> program;
-    wgpu::Sampler sampler;
-    wgpu::YCbCrVkDescriptor conversion;
-    std::shared_ptr<std::atomic_uint32_t> busy = std::make_shared<std::atomic_uint32_t>(0);
+
+  // lives on the shader thread, and only the mailbox calls it
+  class Worker {
+   public:
+    explicit Worker(gpu::DawnDiskCache* diskCache) : diskCache_(diskCache) {}
+
+    const wgpu::Device& device() {
+      if (!instance_) instance_ = gpu::createTimedWaitInstance();
+      if (!device_) device_ = createShaderDevice(instance_, diskCache_);
+      return device_;
+    }
+
+    bool draw(peach_node node, const Frame& frame) {
+      device();
+      auto& layer = layers_[node];
+      auto& view = layer.target;
+      if (view.window != frame.window) {
+        discardSurface(view);
+        view.window = frame.window;
+      }
+      ImportedFrame camera;
+      if (frame.camera) {
+        if (!device_.HasFeature(wgpu::FeatureName::YCbCrVulkanSamplers) ||
+            layer.busy->load(std::memory_order_relaxed) >= 2 ||
+            !camera.import(device_, frame.camera->buffer)) return false;
+        if (!layer.sampler || conversionKey(camera.conversion) != conversionKey(layer.conversion)) {
+          layer.conversion = camera.conversion;
+          wgpu::SamplerDescriptor sampler;
+          sampler.nextInChain = &layer.conversion;
+          layer.sampler = device_.CreateSampler(&sampler);
+          layer.program.reset();
+        }
+      }
+      if (layer.program != frame.program) {
+        wgpu::StaticSamplerBindingLayout staticSampler;
+        if (layer.sampler) {
+          staticSampler.sampler = layer.sampler;
+          staticSampler.sampledTextureBinding = 1;
+        }
+        view.shader.configure(device_, frame.program->code.c_str(), bool(frame.camera),
+                              frame.program->uniformSize, format, false, instance_, false,
+                              layer.sampler ? &staticSampler : nullptr);
+        layer.program = frame.program;
+      }
+      if (!view.shader.pipeline) return false;
+      view.shader.write(device_, frame.uniforms.data(), frame.uniforms.size());
+      auto target = drawable(instance_, view, device_, frame.width, frame.height, false);
+      if (!target && view.width == 0)
+        target = drawable(instance_, view, device_, frame.width, frame.height, false);
+      if (!target || (frame.camera && !camera.begin())) {
+        frame.needsRedraw->store(true, std::memory_order_relaxed);
+        return false;
+      }
+      view.shader.render(device_, target, camera.view);
+      if (frame.camera) {
+        camera.end();
+        layer.busy->fetch_add(1, std::memory_order_relaxed);
+        device_.GetQueue().OnSubmittedWorkDone(wgpu::CallbackMode::AllowSpontaneous,
+            [owner = frame.camera, busy = layer.busy](wgpu::QueueWorkDoneStatus, wgpu::StringView) {
+              busy->fetch_sub(1, std::memory_order_relaxed);
+            });
+      }
+      return true;
+    }
+
+    void queue(peach_node node, const Frame& frame) {
+      const bool presented = layers_.at(node).target.surface.Present() == wgpu::Status::Success;
+      frame.needsRedraw->store(!presented, std::memory_order_relaxed);
+      if (!presented) return;
+      frame.presented->store(true, std::memory_order_release);
+      frame.queued->store(true, std::memory_order_release);
+      frame.wake();
+    }
+
+    void remove(peach_node node) { layers_.erase(node); }
+    void discard() { layers_.clear(); }
+
+   private:
+    struct Layer {
+      ShaderView target;
+      std::shared_ptr<const ShaderProgram> program;
+      wgpu::Sampler sampler;
+      wgpu::YCbCrVkDescriptor conversion;
+      std::shared_ptr<std::atomic_uint32_t> busy = std::make_shared<std::atomic_uint32_t>(0);
+    };
+
+    gpu::DawnDiskCache* const diskCache_;
+    wgpu::Instance instance_;
+    wgpu::Device device_;
+    std::unordered_map<peach_node, Layer> layers_;
   };
 
-  void enqueue(peach_node node, Frame frame) {
-    {
-      const std::lock_guard lock(mutex_);
-      pending_.insert_or_assign(node, std::move(frame));
-    }
-    wake_.notify_one();
-  }
-
-  void run() {
-    pthread_setname_np(pthread_self(), "OneShader");
-    wgpu::Instance instance;
-    wgpu::Device device;
-    std::unordered_map<peach_node, Layer> layers;
-    std::unordered_map<peach_node, Frame> batch;
-    std::vector<std::function<void(wgpu::Device)>> preparations;
-    std::vector<std::function<void()>> releases;
-    for (;;) {
-      bool stopping;
-      {
-        std::unique_lock lock(mutex_);
-        wake_.wait(lock, [this] {
-          return stopping_ || !pending_.empty() || !preparations_.empty() || !releases_.empty();
-        });
-        stopping = stopping_;
-        batch.swap(pending_);
-        preparations.swap(preparations_);
-        releases.swap(releases_);
-      }
-      if (stopping) {
-        batch.clear();
-        layers.clear();
-        for (const auto& release : releases) release();
-        return;
-      }
-      if (!preparations.empty()) {
-        if (!instance) instance = gpu::createTimedWaitInstance();
-        if (!device) device = createShaderDevice(instance, diskCache_);
-        for (const auto& ready : preparations) ready(device);
-        preparations.clear();
-      }
-      for (const auto& [node, frame] : batch) {
-        if (!frame.window) {
-          layers.erase(node);
-          continue;
-        }
-        auto& layer = layers[node];
-        auto& view = layer.target;
-        if (view.window != frame.window) {
-          discardSurface(view);
-          view.window = frame.window;
-        }
-        ImportedFrame camera;
-        if (frame.camera) {
-          if (!device.HasFeature(wgpu::FeatureName::YCbCrVulkanSamplers) ||
-              layer.busy->load(std::memory_order_relaxed) >= 2 ||
-              !camera.import(device, frame.camera->buffer)) continue;
-          if (!layer.sampler || conversionKey(camera.conversion) != conversionKey(layer.conversion)) {
-            layer.conversion = camera.conversion;
-            wgpu::SamplerDescriptor sampler;
-            sampler.nextInChain = &layer.conversion;
-            layer.sampler = device.CreateSampler(&sampler);
-            layer.program.reset();
-          }
-        }
-        if (layer.program != frame.program) {
-          wgpu::StaticSamplerBindingLayout staticSampler;
-          if (layer.sampler) {
-            staticSampler.sampler = layer.sampler;
-            staticSampler.sampledTextureBinding = 1;
-          }
-          view.shader.configure(device, frame.program->code.c_str(), bool(frame.camera),
-                                frame.program->uniformSize, format, false, instance, false,
-                                layer.sampler ? &staticSampler : nullptr);
-          layer.program = frame.program;
-        }
-        if (!view.shader.pipeline) continue;
-        view.shader.write(device, frame.uniforms.data(), frame.uniforms.size());
-        auto target = drawable(instance, view, device, frame.width, frame.height, false);
-        if (!target && view.width == 0)
-          target = drawable(instance, view, device, frame.width, frame.height, false);
-        bool presented = false;
-        if (target && (!frame.camera || camera.begin())) {
-          view.shader.render(device, target, camera.view);
-          if (frame.camera) {
-            camera.end();
-            layer.busy->fetch_add(1, std::memory_order_relaxed);
-            device.GetQueue().OnSubmittedWorkDone(wgpu::CallbackMode::AllowSpontaneous,
-                [owner = frame.camera, busy = layer.busy](wgpu::QueueWorkDoneStatus, wgpu::StringView) {
-                  busy->fetch_sub(1, std::memory_order_relaxed);
-                });
-          }
-          presented = view.surface.Present() == wgpu::Status::Success;
-        }
-        frame.needsRedraw->store(!presented, std::memory_order_relaxed);
-        if (frame.camera && presented && !frame.presented->exchange(true, std::memory_order_release))
-          frame.wake();
-      }
-      batch.clear();
-      for (const auto& release : releases) release();
-      releases.clear();
-    }
-  }
-
-  std::mutex mutex_;
-  std::condition_variable wake_;
-  bool stopping_ = false;
-  std::unordered_map<peach_node, Frame> pending_;
-  std::vector<std::function<void(wgpu::Device)>> preparations_;
-  std::vector<std::function<void()>> releases_;
-  gpu::DawnDiskCache* const diskCache_;
+  ShaderMailbox<peach_node, Frame, wgpu::Device> mailbox_;
   std::thread thread_;
 };
 
-GPU::GPU() = default;
+GPU::GPU(std::function<void(peach_node)> queued) : queued_(std::move(queued)) {}
 GPU::~GPU() = default;
 
 void GPU::setCacheDirectory(const char* directory) {
@@ -406,6 +372,7 @@ void GPU::presentDrawn(peach_core* core, peach_surface surface) {
     const auto target = drawable(drawnInstance_, view, drawnDevice_, view.targetWidth, view.targetHeight, false);
     if (!target || peach_gpu_content_compose(core, surface, id, target.Get()) != PEACH_OK) continue;
     view.surface.Present();
+    queued_(node);
     view.generation = generation;
   }
 }
@@ -492,6 +459,12 @@ bool GPU::configureDrawable(const wgpu::Instance& instance, View& view, const wg
     configuration.width = width;
     configuration.height = height;
     configuration.presentMode = wgpu::PresentMode::Fifo;
+    for (size_t i = 0; i < caps.presentModeCount; ++i) {
+      if (caps.presentModes[i] == wgpu::PresentMode::Mailbox) {
+        configuration.presentMode = wgpu::PresentMode::Mailbox;
+        break;
+      }
+    }
     configuration.alphaMode = wgpu::CompositeAlphaMode::Auto;
     const auto alpha = opaque ? wgpu::CompositeAlphaMode::Opaque : wgpu::CompositeAlphaMode::Premultiplied;
     for (size_t i = 0; i < caps.alphaModeCount; ++i) {
@@ -538,6 +511,7 @@ void GPU::present(peach_node node, const wgpu::Device& device, const wgpu::Textu
   if (available) {
     view.pending = nullptr;
     view.surface.Present();
+    queued_(node);
   } else {
     view.opaque = opaque;
     view.pending = target;
@@ -697,10 +671,12 @@ bool GPU::draw(peach_core* core, double time, const std::function<bool(peach_nod
       const auto commands = encoder.Finish();
       view.surfaceDevice.GetQueue().Submit(1, &commands);
       view.surface.Present();
+      queued_(node);
       view.clear = false;
     }
     if (!view.shader || view.shader->uniforms.empty()) continue;
     auto& shader = *view.shader;
+    if (shader.queued->exchange(false, std::memory_order_acquire)) queued_(node);
     if (!shader.program->content && shader.veiled)
       showEffect(node, std::exchange(shader.veiled, PEACH_NODE_NONE), false);
     auto set = [&](uint32_t offset, float next) {
@@ -785,6 +761,7 @@ bool GPU::draw(peach_core* core, double time, const std::function<bool(peach_nod
     shader.dirty = false;
     shader.needsRedraw->store(false, std::memory_order_relaxed);
     layerRenderer_->submit(node, view.window, shader, wake);
+    shader.queued->store(true, std::memory_order_relaxed);
   }
   std::vector<std::shared_ptr<CameraFrame>> dropped;
   {
@@ -796,6 +773,12 @@ bool GPU::draw(peach_core* core, double time, const std::function<bool(peach_nod
   }
   return animate;
 }
+
+bool GPU::hasShaderFrames() const { return layerRenderer_ && layerRenderer_->hasSubmitted(); }
+
+void GPU::startShaders(double spent, double refresh) { layerRenderer_->start(spent, refresh); }
+
+void GPU::presentShaders() { layerRenderer_->present(); }
 
 void GPU::releaseWindows() {
   clearRipple();

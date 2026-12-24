@@ -50,6 +50,7 @@ export function iosHostSources(options: IOSHostSourcesOptions) {
     'PeachTableList',
     'PeachDrawnRow',
     'PeachEffects',
+    'PeachSystemButton',
     'PeachTabs',
     'PeachScroll',
     'PeachGestures',
@@ -57,7 +58,7 @@ export function iosHostSources(options: IOSHostSourcesOptions) {
     'PeachWorldPhysics',
     ...(options.linksMedia ? ['PeachCamera'] : []),
     'PeachWorldAudio',
-    ...(options.linksWebView ? ['PeachDOMHost'] : []),
+    ...(options.linksWebView ? ['PeachIFrame'] : []),
     'PeachPager',
     ...(options.linksVideo ? ['PeachPictureInPicture', 'PeachVideo'] : []),
     'PeachCommit',
@@ -75,7 +76,7 @@ export function iosHostSources(options: IOSHostSourcesOptions) {
   return sources.map((source) => ({
     source,
     requires:
-      source === 'PeachWebView' || source === 'PeachDOMHost'
+      source === 'PeachWebView' || source === 'PeachIFrame'
         ? ['web']
         : source === 'PeachKeyboardViews'
           ? ['OneKeyboard']

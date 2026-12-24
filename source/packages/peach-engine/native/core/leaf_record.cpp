@@ -67,7 +67,7 @@ void store(int slot, uint16_t type, std::vector<uint8_t> bytes,
 }
 
 bool store(int slot, uint16_t type, const uint8_t* bytes, size_t length) {
-  if (slot < 0) return false;
+  if (slot < 0 || (!bytes && length)) return false;
   auto& record = ensureRecord(slot);
   record.pixels.reset();
   if (record.revision && record.type == type && sameBytes(record.bytes, bytes, length)) {
@@ -150,9 +150,16 @@ void restore(peach_core_scene::SnapshotReader& in) {
   const auto count = in.value<uint32_t>();
   for (uint32_t index = 0; index < count; ++index) {
     const auto slot = in.value<int>();
+    const auto type = in.value<uint16_t>();
+    const auto revision = in.value<uint64_t>();
+    if (slot < 0) {
+      std::vector<uint8_t> discarded;
+      in.vector(discarded);
+      continue;
+    }
     auto& record = ensureRecord(slot);
-    record.type = in.value<uint16_t>();
-    record.revision = in.value<uint64_t>();
+    record.type = type;
+    record.revision = revision;
     in.vector(record.bytes);
   }
 }

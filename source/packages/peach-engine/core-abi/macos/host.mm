@@ -21,6 +21,12 @@
 #include <algorithm>
 #include <vector>
 #include <os/signpost.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include <memory>
+#include <string>
 #import "../apple/PeachUpdates.h"
 #ifndef PEACH_MAC_INITIAL_CONTENT_SIZE
 #define PEACH_MAC_INITIAL_CONTENT_SIZE NSMakeSize(960, 720)
@@ -199,6 +205,8 @@ static NSArray<NSString*>* extractDroppablePaths(NSPasteboard* pasteboard) {
     [self focusDrawingSelection];
   }
   if (_runtime.wake) _runtime.wake();
+  if ([NSApp.delegate respondsToSelector:@selector(noteUserInput)])
+    [NSApp.delegate performSelector:@selector(noteUserInput)];
 }
 - (void)mouseDown:(NSEvent*)event {
   NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
@@ -217,7 +225,11 @@ static NSArray<NSString*>* extractDroppablePaths(NSPasteboard* pasteboard) {
   [self pointer:event phase:PEACH_POINTER_DOWN];
 }
 - (void)mouseDragged:(NSEvent*)event { [self pointer:event phase:PEACH_POINTER_MOVE]; }
-- (void)mouseUp:(NSEvent*)event { [self pointer:event phase:PEACH_POINTER_UP]; }
+- (void)mouseUp:(NSEvent*)event {
+  [self pointer:event phase:PEACH_POINTER_UP];
+  if ([NSApp.delegate respondsToSelector:@selector(flushClickFrame)])
+    [NSApp.delegate performSelector:@selector(flushClickFrame)];
+}
 - (void)hover:(NSEvent*)event phase:(peach_hover_phase)phase {
   // an inactive window's tracking area delivers mouseMoved with a nil window and screen coordinates
   NSPoint inWindow = event.window == self.window
@@ -228,7 +240,11 @@ static NSArray<NSString*>* extractDroppablePaths(NSPasteboard* pasteboard) {
   peach_input_hover(_runtime.core, _runtime.surface, phase, 1,
       point.x + _coreOrigin.x, point.y + _coreOrigin.y, event.timestamp * 1000);
   PeachMacPointerOverText(peach_input_hover_text(_runtime.core, _runtime.surface));
-  if (peach_core_pending_events(_runtime.core) > pendingBefore && _runtime.wake) _runtime.wake();
+  if (peach_core_pending_events(_runtime.core) > pendingBefore && _runtime.wake) {
+    _runtime.wake();
+    if ([NSApp.delegate respondsToSelector:@selector(flushInputFrame)])
+      [NSApp.delegate performSelector:@selector(flushInputFrame)];
+  }
 }
 - (void)mouseEntered:(NSEvent*)event { [self hover:event phase:PEACH_HOVER_MOVE]; }
 - (void)mouseMoved:(NSEvent*)event { [self hover:event phase:PEACH_HOVER_MOVE]; }
@@ -605,6 +621,96 @@ static char kPendingHandoffsKey;
 }
 @end
 
+// ONE_TEST_INPUT=<socket path> lets a test drive a window of this app without focusing it.
+// each line acts in one window, in top-left points, and answers `ok` or `error <reason>`:
+// `down|drag|up <window> <x> <y> [clicks]` hands the view under the press the mouse event
+// appkit would send it, `scroll <window> <x> <y> <dy> [dx]` a pixel wheel event, and
+// `action <window> <selector>` (copy:, selectAll:) goes up the window's responder chain
+static __weak NSView* testPressView;
+
+static NSString* runTestInput(NSString* line) {
+  NSArray<NSString*>* parts = [line componentsSeparatedByString:@" "];
+  if (parts.count < 3) return @"error usage";
+  NSWindow* window = [NSApp windowWithWindowNumber:parts[1].integerValue];
+  if (!window) return @"error no window";
+  NSString* verb = parts[0];
+  if ([verb isEqualToString:@"action"])
+    return [window.firstResponder tryToPerform:NSSelectorFromString(parts[2]) with:nil] ? @"ok" : @"error unhandled";
+  if (parts.count < 4) return @"error usage";
+  NSView* frame = window.contentView.superview ?: window.contentView;
+  const NSPoint point = NSMakePoint(parts[2].doubleValue, NSHeight(window.frame) - parts[3].doubleValue);
+  if ([verb isEqualToString:@"scroll"]) {
+    if (parts.count < 5) return @"error usage";
+    CGEventRef wheel = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitPixel, 2,
+        int32_t(parts[4].intValue), int32_t(parts.count > 5 ? parts[5].intValue : 0));
+    NSEvent* event = [NSEvent eventWithCGEvent:wheel];
+    CFRelease(wheel);
+    NSView* view = [frame hitTest:point];
+    if (!view) return @"error no view";
+    [view scrollWheel:event];
+    return @"ok";
+  }
+  const NSDictionary<NSString*, NSNumber*>* types = @{
+    @"down": @(NSEventTypeLeftMouseDown), @"drag": @(NSEventTypeLeftMouseDragged), @"up": @(NSEventTypeLeftMouseUp)};
+  NSNumber* type = types[verb];
+  if (!type) return @"error usage";
+  NSEvent* event = [NSEvent mouseEventWithType:(NSEventType)type.unsignedIntegerValue location:point
+      modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+      context:nil eventNumber:0 clickCount:parts.count > 4 ? parts[4].integerValue : 1
+      pressure:[verb isEqualToString:@"up"] ? 0 : 1];
+  if ([verb isEqualToString:@"down"]) testPressView = [frame hitTest:point];
+  NSView* view = testPressView;
+  if (!view) return @"error no press";
+  if ([verb isEqualToString:@"down"]) [view mouseDown:event];
+  else if ([verb isEqualToString:@"drag"]) [view mouseDragged:event];
+  else {
+    testPressView = nil;
+    [view mouseUp:event];
+  }
+  return @"ok";
+}
+
+static void startTestInput() {
+  const char* path = std::getenv("ONE_TEST_INPUT");
+  sockaddr_un address{};
+  if (!path || !*path || std::strlen(path) >= sizeof address.sun_path) return;
+  address.sun_family = AF_UNIX;
+  std::strcpy(address.sun_path, path);
+  // a stale socket from an earlier run, never another file at that path
+  struct stat existing{};
+  if (lstat(path, &existing) == 0 && S_ISSOCK(existing.st_mode)) unlink(path);
+  const int server = socket(AF_UNIX, SOCK_STREAM, 0);
+  if (server < 0 || bind(server, reinterpret_cast<sockaddr*>(&address), sizeof address) || listen(server, 4)) {
+    std::fprintf(stderr, "ONE_TEST_INPUT: cannot listen at %s\n", path);
+    if (server >= 0) close(server);
+    return;
+  }
+  static dispatch_source_t accepts;
+  accepts = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, server, 0, dispatch_get_main_queue());
+  dispatch_source_set_event_handler(accepts, ^{
+    const int client = accept(server, nullptr, nullptr);
+    if (client < 0) return;
+    auto pending = std::make_shared<std::string>();
+    __block dispatch_source_t reads = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, client, 0, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(reads, ^{
+      char chunk[4096];
+      const ssize_t count = read(client, chunk, sizeof chunk);
+      if (count <= 0) return dispatch_source_cancel(reads);
+      pending->append(chunk, size_t(count));
+      for (size_t end; (end = pending->find('\n')) != std::string::npos; pending->erase(0, end + 1)) {
+        const std::string reply = std::string(runTestInput(@(pending->substr(0, end).c_str())).UTF8String) + "\n";
+        if (write(client, reply.data(), reply.size()) < 0) return dispatch_source_cancel(reads);
+      }
+    });
+    dispatch_source_set_cancel_handler(reads, ^{
+      close(client);
+      reads = nil;
+    });
+    dispatch_resume(reads);
+  });
+  dispatch_resume(accepts);
+}
+
 @interface PeachMacApp : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation>
 @end
 @implementation PeachMacApp {
@@ -623,6 +729,10 @@ static char kPendingHandoffsKey;
   std::atomic<bool> _frameQueued;
   BOOL _frameArmed;
   BOOL _linked;
+  BOOL _immediateFrameQueued;
+  double _lastFrameTime;
+  double _lastInputFlush;
+  double _lastUserInputTime;
   NSArray<NSMenuItem*>* _defaultMenus;
   NSMutableArray<NSMenuItem*>* _desktopMenus;
   BOOL _running;
@@ -982,6 +1092,13 @@ static char kPendingHandoffsKey;
     PeachMacWindow* window = [self presentWindow:record];
     return window ? [self windowState:window] : nil;
   }
+  if ([request isEqualToString:@"colorScheme"]) {
+    NSString* scheme = args[1];
+    NSApp.appearance = [scheme isEqualToString:@"dark"] ? [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]
+      : [scheme isEqualToString:@"light"] ? [NSAppearance appearanceNamed:NSAppearanceNameAqua] : nil;
+    for (PeachMacWindow* window in _windows.allValues) [window wake];
+    return nil;
+  }
   if ([request isEqualToString:@"quit"]) {
     [NSApp terminate:nil];
     return nil;
@@ -1337,6 +1454,7 @@ static char kPendingHandoffsKey;
   else if ([testAppearance isEqualToString:@"dark"])
     NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
   peachAppleStartUpdates();
+  startTestInput();
   [self startHost];
   [self scheduleDefaultMenus];
 }
@@ -1407,6 +1525,7 @@ static bool readMacFrameDeadline(double* nowSec, double* targetSec, double* inte
     if (owner->_displayLink != display || display.paused) return;
     owner->_linked = YES;
     const double began = CACurrentMediaTime();
+    owner->_lastFrameTime = began;
     peach::host::loopFrame(owner->_loop, timestamp * 1000, refreshIntervalMs);
     const double elapsedMs = (CACurrentMediaTime() - began) * 1000;
     // display time, refresh interval, main-thread work for the frame (ms)
@@ -1416,6 +1535,44 @@ static bool readMacFrameDeadline(double* nowSec, double* targetSec, double* inte
     }
   });
   CFRunLoopWakeUp(main);
+}
+- (void)noteUserInput {
+  _lastUserInputTime = CACurrentMediaTime();
+}
+- (void)scheduleImmediateFrame {
+  if (_immediateFrameQueued || !_running || !_linked || !_frameArmed || testFrameLog() != nullptr) return;
+  _immediateFrameQueued = YES;
+  __weak PeachMacApp* weak = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    PeachMacApp* owner = weak;
+    if (!owner) return;
+    owner->_immediateFrameQueued = NO;
+    if (!owner->_running || !owner->_frameArmed) return;
+    const double now = CACurrentMediaTime();
+    owner->_lastFrameTime = now;
+    const double intervalSec = latestMacFrameIntervalSec.load(std::memory_order_relaxed);
+    const double refreshMs = (intervalSec > 0.004 && intervalSec < 0.05) ? intervalSec * 1000.0 : 0.0;
+    peach::host::loopFrame(owner->_loop, now * 1000.0, refreshMs);
+    // flush CoreAnimation immediately for recent user input; let timer/animation wakes coalesce with vsync
+    if (now - owner->_lastUserInputTime < 0.05) [CATransaction flush];
+  });
+}
+- (void)flushClickFrame {
+  const double now = CACurrentMediaTime();
+  _lastUserInputTime = now;
+  if (!_running || !_linked || !_frameArmed || testFrameLog() != nullptr ||
+      _immediateFrameQueued || _frameQueued.load(std::memory_order_relaxed)) return;
+  _lastInputFlush = now;
+  [self scheduleImmediateFrame];
+}
+- (void)flushInputFrame {
+  const double now = CACurrentMediaTime();
+  _lastUserInputTime = now;
+  if (!_running || !_linked || !_frameArmed || testFrameLog() != nullptr ||
+      _immediateFrameQueued || _frameQueued.load(std::memory_order_relaxed)) return;
+  if (now - _lastInputFlush < 0.002) return;
+  _lastInputFlush = now;
+  [self scheduleImmediateFrame];
 }
 - (peach::host::LoopHost)loopHost {
   peach::host::LoopHost host;
@@ -1427,8 +1584,18 @@ static bool readMacFrameDeadline(double* nowSec, double* targetSec, double* inte
     const bool armed = !std::isnan(delayMs);
     PeachMacApp* app = (__bridge PeachMacApp*)user;
     dispatch_block_t arm = ^{
+      const BOOL wasArmed = app->_frameArmed;
       app->_frameArmed = armed;
       if (app->_displayLink) app->_displayLink.paused = !armed;
+      // when waking from idle, run a coalesced frame on this runloop turn rather than
+      // waiting a full vsync for the paused display link to resume.
+      if (armed && !wasArmed && delayMs == 0 && app->_linked && testFrameLog() == nullptr &&
+          !app->_immediateFrameQueued && !app->_frameQueued.load(std::memory_order_relaxed)) {
+        const double now = CACurrentMediaTime();
+        const double interval = latestMacFrameIntervalSec.load(std::memory_order_relaxed);
+        const double minGap = (interval > 0.004 && interval < 0.05) ? interval * 0.5 : 0.008;
+        if (now - app->_lastFrameTime >= minGap) [app scheduleImmediateFrame];
+      }
     };
     if (NSThread.isMainThread) arm();
     else dispatch_async(dispatch_get_main_queue(), arm);

@@ -23,6 +23,10 @@ import {
   oneNativeSources,
   oneServices,
 } from '../../../one-native-engine/src/serviceGraph'
+import {
+  hostControlSwiftSources,
+  swiftUIControls,
+} from '../../../peach-globals/build/one-swift-ui-controls'
 import { isAppleRuntimeGroupInputs, type AppleRuntimeGroupInputs } from '../apple/runtime'
 import {
   nitroBuildInputs,
@@ -50,7 +54,6 @@ import {
 import { dependencyPaths, hashTree, storedModule } from './store'
 import { swiftControls } from './swift-controls'
 import { portablePath, relocate, swiftModule, type SwiftToolchain } from './swift-module'
-import { swiftUIControls } from './swiftui-controls'
 import { applyPatchFile } from './unified-patch'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -84,13 +87,9 @@ const hostHeaders = [
   'PeachNativeHandles.h',
   'PeachSwiftUILink.h',
 ]
-const hostControlsSources = [
-  'PeachAlertPresentation.swift',
-  'PeachLeafMeasure.swift',
-  'PeachMenuRecord.swift',
-  'PeachPopoverPresentation.swift',
-  'PeachZoomTransition.swift',
-].map((name) => join(ios, name))
+const hostControlsSources = Object.keys(hostControlSwiftSources).map((name) =>
+  join(ios, name),
+)
 const deferredAppleSignInFramework = 'OneAppleSignIn'
 const deferredAccountServicesFramework = 'OneAccountServices'
 const deferredPhotoServicesFramework = 'OnePhotoServices'
@@ -144,6 +143,7 @@ const controls = [
   'OneNativeSwitchView',
   'OneNativeSystemDatePickerView',
   'OneNativeSystemColorPickerView',
+  'OneNativeSystemRadioView',
   'OneNativeSystemSliderView',
   'OneNativeSyncState',
   'OneNavigationTransitions',
@@ -258,7 +258,6 @@ export async function oneServicesModule(
     join(here, 'swift-incremental.ts'),
     join(here, 'deferred-nitro.ts'),
     join(here, 'ios-swift-style-parts.ts'),
-    join(here, 'swiftui-controls.ts'),
     join(here, '../../../peach-globals/build/swift-source-mask.ts'),
     join(here, '../../../peach-globals/build/one-swift-ui-controls.ts'),
     join(here, '../../../one-runtime/src/ios/swift-ui-record.ts'),
@@ -659,11 +658,6 @@ export async function oneServicesModule(
         ...controls.map((source) => join(one, source + '.swift')),
         ...[...swiftPartitions.values()].flat(),
         ...(services.includes('OneCrypto') ? [join(one, 'OneCryptoKit.swift')] : []),
-        ...(hasWeb
-          ? ['OneDOMHostView.swift', 'OneDOMResourceHandler.swift'].map((source) =>
-              join(one, 'DOM', source),
-            )
-          : []),
         ...generated,
         ...hostControlsSources,
         ...(services.includes('OneSDK')

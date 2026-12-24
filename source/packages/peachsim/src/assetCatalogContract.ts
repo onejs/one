@@ -1,6 +1,7 @@
 // the asset data exchanged by project hosts and the private renderer.
 export const SF_SYMBOL_METRICS_CATALOG_FILE = 'metrics-dict.bin.gz'
 export const SWIFT_RESOURCE_PATH = '/__peach/swift-res/'
+export const BUNDLE_CATALOG = 'Assets.peach.json'
 
 // flat rasters share a format list. catalog vectors are enumerated separately.
 export const RASTER_EXTENSIONS: ReadonlySet<string> = new Set([
@@ -26,6 +27,8 @@ export interface SwiftImageSource {
   appearance?: 'light' | 'dark'
   renderingMode?: 'template' | 'original'
   pixelSize?: { width: number; height: number }
+  startup?: boolean
+  interaction?: boolean
 }
 
 // the scale variants stay available until the runtime knows its device.
@@ -55,9 +58,41 @@ export function isSwiftImageVariants(value: unknown): value is SwiftImageVariant
           image.appearance === 'dark') &&
         (image.renderingMode === undefined ||
           image.renderingMode === 'template' ||
-          image.renderingMode === 'original'),
+          image.renderingMode === 'original') &&
+        (image.startup === undefined || typeof image.startup === 'boolean') &&
+        (image.interaction === undefined || typeof image.interaction === 'boolean'),
     )
   )
+}
+
+// a recording applies to every scale of the same appearance. first paint wins
+// when a later interaction also uses a startup image.
+export function markStartupCatalogImages(
+  resources: SwiftImageResources | undefined,
+  urls: ReadonlySet<string>,
+  interactions: ReadonlySet<string>,
+): SwiftImageResources | undefined {
+  if (!resources) return resources
+  const out: SwiftImageResources = {}
+  for (const [bundle, table] of Object.entries(resources)) {
+    const nextTable: Record<string, SwiftImageVariants> = {}
+    for (const [name, variants] of Object.entries(table)) {
+      const phases = new Map<SwiftImageSource['appearance'], 'startup' | 'interaction'>()
+      for (const variant of variants) {
+        if (urls.has(variant.uri)) phases.set(variant.appearance, 'startup')
+        else if (!phases.has(variant.appearance) && interactions.has(variant.uri))
+          phases.set(variant.appearance, 'interaction')
+      }
+      nextTable[name] = variants.map(
+        ({ startup: _startup, interaction: _interaction, ...source }) => {
+          const phase = phases.get(source.appearance)
+          return phase ? { ...source, [phase]: true } : source
+        },
+      )
+    }
+    out[bundle] = nextTable
+  }
+  return out
 }
 
 export function scaledImageSource(
@@ -115,8 +150,9 @@ export interface SfSymbolImageDrawing {
 // a symbol's palette layers, bottom first, in its monochrome outline's space.
 // level is the palette slot a layer paints in (0 primary, 1 secondary, 2
 // tertiary); a layer with a variable threshold turns off below it, as its
-// image layer does.
+// image layer does. frame is the box of the symbol's image in that space.
 export interface SfSymbolPalette {
+  frame: readonly number[]
   layers: readonly { d: string; level: number; threshold?: number }[]
 }
 
@@ -223,6 +259,11 @@ export type CatalogArchiveTable = Record<
   readonly [offset: number, length: number]
 >
 
+// cap eager post-paint catalog archives so large wallpapers stay on-demand
+// instead of bloating network download and WebKit memory.
+export const MAX_CATALOG_ARCHIVE_ENTRY_BYTES = 128 * 1024
+export const MAX_CATALOG_ARCHIVE_BYTES = 4 * 1024 * 1024
+
 export function buildCatalogArchives(
   resources: SwiftImageResources,
   readRaster: (uri: string, file: string) => Uint8Array | undefined,
@@ -230,35 +271,49 @@ export function buildCatalogArchives(
   const archives = new Map<number, Uint8Array>()
   // the packaged device scales cover iPhone and iPad screens.
   for (const scale of [2, 3]) {
-    const rasters = new Map<string, Uint8Array>()
+    const candidates: Array<[string, Uint8Array]> = []
+    const seen = new Set<string>()
     for (const bundle of Object.values(resources))
       for (const variants of Object.values(bundle))
         for (const appearance of ['light', 'dark'] as const) {
           const source = scaledImageSource(variants, scale, appearance)
           if (!source) continue
           const file = catalogRasterFile(source.uri)
-          if (rasters.has(file)) continue
+          if (seen.has(file)) continue
+          seen.add(file)
           const bytes = readRaster(source.uri, file)
-          if (bytes) rasters.set(file, bytes)
+          if (bytes && bytes.byteLength <= MAX_CATALOG_ARCHIVE_ENTRY_BYTES) {
+            candidates.push([file, bytes])
+          }
         }
-    if (rasters.size) archives.set(scale, packCatalogArchive(rasters))
+    candidates.sort((a, b) => a[1].byteLength - b[1].byteLength)
+    if (candidates.length) archives.set(scale, packCatalogArchive(candidates))
   }
   return archives
 }
 
-export function packCatalogArchive(rasters: ReadonlyMap<string, Uint8Array>): Uint8Array {
-  const table: CatalogArchiveTable = {}
+export function packCatalogArchive(rasters: Iterable<[string, Uint8Array]>): Uint8Array {
+  const encoder = new TextEncoder()
+  const rows: string[] = []
+  const payload: Uint8Array[] = []
+  let size = 6 // u32 length and the two JSON braces
   let offset = 0
   for (const [file, bytes] of rasters) {
-    table[file] = [offset, bytes.length]
+    const entry: CatalogArchiveTable = { [file]: [offset, bytes.length] }
+    const row = JSON.stringify(entry).slice(1, -1)
+    const added = encoder.encode(row).length + (rows.length ? 1 : 0) + bytes.length
+    if (size + added > MAX_CATALOG_ARCHIVE_BYTES) break
+    size += added
+    rows.push(row)
+    payload.push(bytes)
     offset += bytes.length
   }
-  const header = new TextEncoder().encode(JSON.stringify(table))
-  const archive = new Uint8Array(4 + header.length + offset)
+  const header = encoder.encode(`{${rows.join(',')}}`)
+  const archive = new Uint8Array(size)
   new DataView(archive.buffer).setUint32(0, header.length, true)
   archive.set(header, 4)
   let at = 4 + header.length
-  for (const bytes of rasters.values()) {
+  for (const bytes of payload) {
     archive.set(bytes, at)
     at += bytes.length
   }

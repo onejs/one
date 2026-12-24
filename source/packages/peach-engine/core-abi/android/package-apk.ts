@@ -13,9 +13,10 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
+import { availableParallelism, homedir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { posixSeparators } from '@one/host-paths'
 import { removeRetrying, removeRetryingSync } from '@one/host-paths/files'
 import { hashTree, storedModule } from '../build/store'
 import { extractZip, readZipFile, writeForwardSlashEntryNames } from '../build/zip'
@@ -58,6 +59,9 @@ interface AndroidApk {
   excludeNativeLibraries?: string[]
   // dexes without R8, so a development build reuses each library's dex across apps
   development?: boolean
+  // the unstripped native libraries as <abi>/<name>.so, which a crash reporter needs to
+  // symbolicate the stripped ones the APK carries
+  nativeSymbols?: string
 }
 
 function run(tool: string, args: string[]) {
@@ -72,7 +76,7 @@ function linkResources(aapt2: string, output: string, options: string[]) {
 }
 
 // the SDK pieces a build reads, checked together so one message names everything missing
-export function sdkTools(compileSdk: number, ndk?: string) {
+export function sdkTools(compileSdk: number, ndk?: string, extra: string[] = []) {
   const sdk = androidSdk()
   const platform = `android-${compileSdk === 37 ? '37.0' : compileSdk}`
   const commandLineTools = join(sdk, 'cmdline-tools')
@@ -92,6 +96,7 @@ export function sdkTools(compileSdk: number, ndk?: string) {
       `build-tools;${androidBuildToolsVersion}`,
       `platforms;${platform}`,
       ...(ndk ? [`ndk;${ndk}`] : []),
+      ...extra,
     ].filter((name) => !existsSync(join(sdk, ...name.split(';')))),
   ]
   if (!installed || missing.length)
@@ -172,6 +177,7 @@ export async function packageAndroidApk(inputs: AndroidApk) {
     archives = [],
     excludeNativeLibraries = [],
     development = false,
+    nativeSymbols,
   } = inputs
   const { tools, api, manifestTools } = sdkTools(inputs.compileSdk)
   const output = dirname(inputs.output)
@@ -201,9 +207,15 @@ export async function packageAndroidApk(inputs: AndroidApk) {
   if (resources) hashTree(fingerprint.update('resources\0'), resources)
   if (assets) hashTree(fingerprint.update('assets\0'), assets)
   hashTree(fingerprint.update('libraries\0'), join(libraries, 'lib'))
+  if (nativeSymbols) hashTree(fingerprint.update('symbols\0'), nativeSymbols)
   const digest = fingerprint.digest('hex')
   const receipt = inputs.output + '.inputs'
-  const outputs = bundle ? [inputs.output, bundle] : [inputs.output]
+  // what Play Console and crash reporters read to symbolicate this build's Kotlin and native frames
+  const mapping = development ? undefined : join(output, 'mapping.txt')
+  const symbolArchive = nativeSymbols && join(output, 'native-debug-symbols.zip')
+  const outputs = [inputs.output, bundle, mapping, symbolArchive].filter(
+    (file): file is string => file !== undefined,
+  )
   if (
     existsSync(receipt) &&
     outputs.every((file) => existsSync(file)) &&
@@ -278,7 +290,7 @@ export async function packageAndroidApk(inputs: AndroidApk) {
       : []
     const sources = [...java, ...generated]
     const archiveJars = unpacked.flatMap((archive) => archive.jars)
-    const dex =
+    const { dex, map } =
       sources.length || jars.length || archiveJars.length
         ? await compileDex(
             sources,
@@ -295,7 +307,21 @@ export async function packageAndroidApk(inputs: AndroidApk) {
             sdkIdentity,
             development,
           )
-        : []
+        : { dex: [], map: undefined }
+    if (mapping) {
+      if (!map) throw new Error('R8 wrote no mapping for this release build')
+      copyFileSync(map, mapping)
+    }
+    if (symbolArchive)
+      run('jar', [
+        '--create',
+        '--no-manifest',
+        '--file',
+        symbolArchive,
+        '-C',
+        nativeSymbols!,
+        '.',
+      ])
     const hostLibraries = join(libraries, 'lib')
     const abis = new Set(
       readdirSync(hostLibraries, { withFileTypes: true })
@@ -384,6 +410,8 @@ export async function packageAndroidApk(inputs: AndroidApk) {
             archiveLibraries: [...supplied],
             bundletool,
             signing,
+            mapping,
+            nativeSymbols,
           })
         : undefined
     if (bundle && signedBundle) renameSync(signedBundle, bundle)
@@ -408,6 +436,8 @@ function packageAndroidBundle({
   archiveLibraries,
   bundletool,
   signing,
+  mapping,
+  nativeSymbols,
 }: {
   staging: string
   aapt2: string
@@ -417,6 +447,8 @@ function packageAndroidBundle({
   archiveLibraries: [location: string, path: string][]
   bundletool: string
   signing: AndroidReleaseSigning
+  mapping?: string
+  nativeSymbols?: string
 }) {
   const proto = join(staging, 'proto.apk')
   linkResources(aapt2, proto, ['--proto-format', ...link])
@@ -452,6 +484,19 @@ function packageAndroidBundle({
     '--modules=' + base,
     '--config=' + config,
     '--output=' + unsigned,
+    // Play Console reads the R8 mapping and native symbols from the bundle's metadata
+    ...(mapping
+      ? [`--metadata-file=com.android.tools.build.obfuscation/proguard.map:${mapping}`]
+      : []),
+    ...(nativeSymbols
+      ? readdirSync(nativeSymbols, { recursive: true, encoding: 'utf8' })
+          .filter((file) => file.endsWith('.so'))
+          .sort()
+          .map(
+            (file) =>
+              `--metadata-file=com.android.tools.build.debugsymbols/${posixSeparators(file)}.sym:${join(nativeSymbols, file)}`,
+          )
+      : []),
   ])
   const signed = join(staging, 'signed.aab')
   run('jarsigner', [
@@ -500,6 +545,18 @@ const dexFiles = (directory: string) =>
 // into the store for every app, and only the app's own classes dex per build. the archives'
 // libraries change only with their versions and the host's jars with each runtime, so each set
 // dexes on its own and a new runtime redexes only the host
+// bound JVM ergonomics so D8/R8 do not default to host-wide thread pools or 25% of
+// 500 GiB builder RAM on shared machines.
+function dexJvmFlags(): string[] {
+  const granted = Number(
+    process.env.TM_EXEC_CPU_CORES || process.env.CONTRAST_HEAVY_CPU_CORES || 0,
+  )
+  const cap = Math.min(8, Math.max(1, availableParallelism()))
+  const cores =
+    Number.isInteger(granted) && granted > 0 ? Math.min(granted, cap) : Math.min(4, cap)
+  return [`-XX:ActiveProcessorCount=${cores}`, '-Xmx4g']
+}
+
 async function compileDex(
   java: string[],
   hostJars: string[],
@@ -511,8 +568,10 @@ async function compileDex(
   sdkIdentity: string,
   development: boolean,
 ) {
+  const jvmFlags = dexJvmFlags()
   const d8 = (args: string[]) =>
     runJava('java', [
+      ...jvmFlags,
       '-cp',
       r8,
       'com.android.tools.r8.D8',
@@ -567,7 +626,7 @@ async function compileDex(
   const compiled = await storedModule(
     development ? 'one-android-development-dex' : 'one-android-dex',
     fingerprint.digest('hex'),
-    ['files'],
+    ['files', 'mapping'],
     async (directory) => {
       const classFiles = compileJava(java, jars, api, join(directory, 'classes'))
       if (development) {
@@ -584,6 +643,7 @@ async function compileDex(
           linkSync(file, join(directory, `classes${++index}.dex`))
       } else
         runJava('java', [
+          ...jvmFlags,
           '-cp',
           r8,
           'com.android.tools.r8.R8',
@@ -593,13 +653,18 @@ async function compileDex(
           '--min-api',
           String(minSdk),
           ...rules.flatMap((file) => ['--pg-conf', file]),
+          '--pg-map-output',
+          join(directory, 'mapping.txt'),
           '--output',
           directory,
           ...classFiles,
           ...jars,
         ])
-      return { files: dexFiles(directory) }
+      return {
+        files: dexFiles(directory),
+        mapping: development ? [] : [join(directory, 'mapping.txt')],
+      }
     },
   )
-  return compiled.files
+  return { dex: compiled.files, map: compiled.mapping[0] }
 }

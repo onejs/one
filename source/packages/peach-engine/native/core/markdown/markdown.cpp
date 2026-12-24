@@ -781,7 +781,7 @@ peach_status windowRows(peach_markdown& d, uint32_t first, uint32_t end) {
         std::vector<Block> blocks;
         blocks.reserve(old.size());
         for (const auto& m : old) blocks.push_back(m.block);
-        status = mount(d, txn, {d.root, row < d.first ? before : 0}, blocks, old,
+        status = mount(d, txn, {d.root, row < d.first ? before : 0, old.front().preceding}, blocks, old,
             change.blocks, resources, writes, active);
         if (!status && active) status = peach_txn_list_bind(txn, change.blocks.front().row, row);
       }

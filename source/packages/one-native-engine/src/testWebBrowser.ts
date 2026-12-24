@@ -16,7 +16,6 @@ import {
   UNATTENDED_MEDIA_CHROME_ARGS,
 } from './reap-browser'
 import { withRuntimeInstallLock } from './verifiedDownload'
-import { webBrowserArguments } from './webBrowserArguments'
 
 function findWebBrowser() {
   for (const name of [
@@ -124,7 +123,25 @@ export async function launchWebBrowser(executable: string) {
   try {
     const { browser, reapNow } = await launchReapedScoped(async () => {
       const child = Bun.spawn(
-        [executable, ...webBrowserArguments(profile, UNATTENDED_MEDIA_CHROME_ARGS)],
+        [
+          executable,
+          '--headless',
+          '--no-first-run',
+          '--no-default-browser-check',
+          '--disable-background-networking',
+          // each page is its own window, and macos chrome stops frames in a covered one
+          '--disable-backgrounding-occluded-windows',
+          '--password-store=basic',
+          '--use-mock-keychain',
+          '--mute-audio',
+          // an elevated windows chrome otherwise relaunches itself and its first process exits
+          '--do-not-de-elevate',
+          ...UNATTENDED_MEDIA_CHROME_ARGS,
+          '--remote-debugging-address=127.0.0.1',
+          '--remote-debugging-port=0',
+          '--user-data-dir=' + profile,
+          'about:blank',
+        ],
         {
           env:
             process.platform === 'linux'

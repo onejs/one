@@ -1,6 +1,6 @@
 // validate all local build inputs and shipped artifacts before remote compilation.
 import { createHash } from 'node:crypto'
-import { cpSync, mkdirSync, readFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { worldWasmArtifacts } from '../core-abi/world/wasmArtifacts.ts'
@@ -29,8 +29,11 @@ export function canvasKitBuilderInputProbe(engine: string, variant: string): str
     .update(deps)
     .digest('hex')
   return `builders_home="$HOME"
-case "$builders_home" in */.agy-profiles/*) [ -d "$builders_home/builders" ] || builders_home="\${builders_home%/.agy-profiles/*}" ;; esac
-skia="$builders_home/builders/skia"
+case "$builders_home" in
+  */.agy-profiles/*) [ -d "\${builders_home%/.agy-profiles/*}/builders" ] && builders_home="\${builders_home%/.agy-profiles/*}" ;;
+  */.gemini/agy-*) [ -d "\${builders_home%/.gemini/agy-*}/builders" ] && builders_home="\${builders_home%/.gemini/agy-*}" ;;
+esac
+skia="$(cd "$builders_home/builders/skia" 2>/dev/null && pwd -P || printf '%s' "$builders_home/builders/skia")"
 if [ "$(git -C "$skia" rev-parse HEAD 2>/dev/null)" != "${skiaUpstreamRevision}" ] ||
    [ "$(git -C "$skia/third_party/externals/emsdk" rev-parse HEAD 2>/dev/null)" != "${emsdkRevision}" ]; then
   echo 'Skia inputs unavailable: provision upstream ${skiaUpstreamRevision} and emsdk ${emsdkRevision} at builders/skia' >&2
@@ -154,7 +157,9 @@ export function measurementArtifacts(
   expectedBackend?: string,
 ) {
   if (!directory) return undefined
-  const delivery = resolve(root, directory)
+  // rolldown resolves aliased measurement paths through symlinks (e.g. /tmp, ~/.scratch),
+  // so canonicalize the delivery root so tenant boot chunk checks match module ids.
+  const delivery = realpathSync(resolve(root, directory))
   const input = measurementInput(
     root,
     readFileSync(join(delivery, 'measurement-input.json')).toString('base64'),
@@ -361,7 +366,10 @@ function preflight() {
         const produced: Record<string, unknown> = produceCanvasKitManifest(root, variant)
         if (measurement) {
           // the authenticated baseline was built by its own recipes; the candidate validates its current recipes separately.
-          for (const field of Object.keys(recipePins)) {
+          const recipes = Object.keys(manifest).filter((field) =>
+            field.endsWith('RecipeSha256'),
+          )
+          for (const field of new Set([...Object.keys(recipePins), ...recipes])) {
             if (field in manifest) produced[field] = manifest[field]
             else delete produced[field]
           }

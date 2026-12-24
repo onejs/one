@@ -19,6 +19,7 @@ extern "C" peach_status peach_vector_read(peach_core* core, peach_node node, con
   if (slot < 0) return PEACH_E_STALE_HANDLE;
   if (core->table->slot(slot).kind != PEACH_NODE_VECTOR) return PEACH_E_INVALID;
   const auto& data = core->cold[slot];
-  *bytes = data.vector.data(); *length = data.vector.size(); *revision = data.vectorRevision;
+  const auto& vec = data.vector();
+  *bytes = vec.data(); *length = vec.size(); *revision = data.vectorRevision();
   return PEACH_OK;
 }

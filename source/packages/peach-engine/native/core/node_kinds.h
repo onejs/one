@@ -87,6 +87,8 @@ inline constexpr HostKind kHostKinds[] = {
   {"sootsim-date-picker",1},
   {"sootsim-color-picker",1},
   {"RCTModalHostView",1},
+  {"PullToRefreshView",1},
+  {"AndroidSwipeRefreshLayout",1},
   {"sootsim-modal",1},
   {"sootsim-tab-bar",1},
   {"sootsim-status-bar",1},

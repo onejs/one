@@ -20,8 +20,10 @@ using namespace peach_scene;
 const int32_t* ints(int slot) { return scene_integers + slot * kI32Stride; }
 const double* doubles(int slot) { return scene_doubles + slot * kF64Stride; }
 
-bool point_in_slot(int slot, double& x, double& y) {
-  return point_in_parent(slot, x, y) &&
+bool point_in_parent_depth(int slot, double& x, double& y, int depth);
+
+bool point_in_slot(int slot, double& x, double& y, int depth = 0) {
+  return point_in_parent_depth(slot, x, y, depth) &&
     unprojectBoxPoint(slot, x, y);
 }
 
@@ -31,15 +33,14 @@ void include(std::vector<int>& tags, int tag) {
   if (std::find(tags.begin(), tags.end(), tag) == tags.end()) tags.push_back(tag);
 }
 
-}  // namespace
-
-bool point_in_parent(int slot, double& x, double& y) {
+bool point_in_parent_depth(int slot, double& x, double& y, int depth) {
+  if (depth >= 512) return false;
   const int projected = peach_paint::cssPaintParent(slot);
   const int parent = projected >= 0 ? projected : ints(slot)[kParent];
   if (parent < 0) return true;
   // a portal over the app sits in window coordinates, as the hit test places it
   if (!(peach_portals::overAppPortal(parent) ? unprojectBoxPoint(parent, x, y)
-                                             : point_in_slot(parent, x, y)))
+                                             : point_in_slot(parent, x, y, depth + 1)))
     return false;
   const auto* d = doubles(parent);
   x += d[kScrollX];
@@ -50,6 +51,12 @@ bool point_in_parent(int slot, double& x, double& y) {
     y -= place.y;
   }
   return true;
+}
+
+}  // namespace
+
+bool point_in_parent(int slot, double& x, double& y) {
+  return point_in_parent_depth(slot, x, y, 0);
 }
 
 double content_extent(int slot, bool horizontal) {
@@ -85,6 +92,7 @@ bool encode_scroll_props(const peach_scroll_props& props, std::vector<uint8_t>& 
 }
 
 scroll::ScrollProps decode_scroll_props(const uint8_t* bytes, size_t length) {
+  if (!bytes || length < sizeof(peach_scroll_props)) return {};
   peach_scroll_props head;
   std::memcpy(&head, bytes, sizeof head);
   scroll::ScrollProps props;
@@ -275,6 +283,11 @@ bool PointerArena::simultaneous_with_scroll(int tag, int scroll_slot) const {
   }
   return false;
 }
+bool PointerArena::owns_pan(uint32_t pointer, uint8_t direction) const {
+  return has_active_drag(pointer) || std::ranges::any_of(contacts_, [&](const Contact& contact) {
+    return contact.id == pointer && !(contact.touch_action & direction);
+  });
+}
 bool PointerArena::has_simultaneous_scroll_recognizer(int slot) const {
   return std::ranges::any_of(contacts_, [&](const Contact& contact) {
     if (slot >= 0 && std::ranges::find(contact.path, slot) == contact.path.end()) return false;
@@ -335,13 +348,14 @@ bool PointerArena::allows_scroll_pan(int slot, uint8_t direction, bool can_scrol
     // UIKit a button under the finger never stops the scroll view's bounce.
     return std::ranges::none_of(recognizers_on(contact.path), [&](int tag) {
       const gesture::Config* config = recognizers_.config(tag);
-      return config->enabled && config->kind != gesture::Kind::kTap &&
+      return config && config->enabled && config->kind != gesture::Kind::kTap &&
           config->kind != gesture::Kind::kLongPress && !simultaneous_with_scroll(tag, slot);
     });
   });
 }
 
 void PointerArena::stop_scroll(int slot) {
+  if (slot == advancing_timed_slot_) advancing_timed_interrupted_ = true;
   if (!gestures_.erase(slot)) return;
   animating_.erase(slot);
   timed_.erase(slot);
@@ -350,6 +364,8 @@ void PointerArena::stop_scroll(int slot) {
 }
 
 void PointerArena::retire(int slot) {
+  set_owns_tap(slot, false);
+  if (slot == advancing_timed_slot_) advancing_timed_interrupted_ = true;
   if (!pending_content_offsets_.empty()) pending_content_offsets_.erase(slot);
   if (!nested_.empty()) stop_nested(slot);
   if (!gestures_.empty() || !animating_.empty() || !timed_.empty() || !chain_.empty() ||
@@ -382,7 +398,9 @@ void PointerArena::reset() {
   gestures_.clear();
   animating_.clear();
   timed_.clear();
+  advancing_timed_interrupted_ = true;
   props_.clear();
+  pending_content_offsets_.clear();
   nested_.clear();
   graphs_.reset();
   attached_.clear();
@@ -400,7 +418,7 @@ void PointerArena::reset() {
 PointerArena::Hit PointerArena::hit_path(int root, int hit, double x, double y) const {
   Hit out;
   int projected = -1;
-  for (int slot = hit; slot >= 0; slot = ints(slot)[kParent]) {
+  for (int slot = hit, steps = 0; slot >= 0 && steps < 512; slot = ints(slot)[kParent], ++steps) {
     out.path.push_back(slot);
     if (slot == projected) projected = -1;
     if (projected < 0) {
@@ -411,6 +429,9 @@ PointerArena::Hit PointerArena::hit_path(int root, int hit, double x, double y) 
       const auto p = peach_paint::cssPaintProjection(slot);
       if (p.host >= 0 && p.containing >= 0) projected = p.containing;
     }
+    // a native container mounts its content element as this view, so the element gets the touch too
+    if (const int owner = host_.content_owner ? host_.content_owner(host_.user, slot) : -1; owner >= 0)
+      out.path.push_back(owner);
     if (slot == root) break;
   }
   return out;
@@ -554,8 +575,11 @@ scroll::Range PointerArena::scroll_range(int slot, bool horizontal, double extra
   const double trailing = ios ? (horizontal ? p.adjusted_inset_right : p.adjusted_inset_bottom) : 0;
   const scroll::Range range{min, std::fmax(min,
       extent(slot, horizontal) - doubles(slot)[horizontal ? kWidth : kHeight] + trailing + extraTrailingInset)};
+  if (css_scroll_container(slot))
+    return horizontal && host_.right_to_left && host_.right_to_left(host_.user, slot)
+        ? scroll::Range{-range.max, -range.min} : range;
   // a bounded native offset and the range used to settle it share a pixel grid
-  return ios && !css_scroll_container(slot) ? scroll::round_ios_scroll_range(range, scale_) : range;
+  return ios ? scroll::round_ios_scroll_range(range, scale_) : range;
 }
 
 void PointerArena::configure(int slot) {
@@ -586,6 +610,7 @@ void PointerArena::end_timed(int slot, double time) {
 constexpr double kTimedScrollMs = 300;
 
 void PointerArena::animate_scroll(int slot, double x, double y) {
+  if (slot == advancing_timed_slot_) advancing_timed_interrupted_ = true;
   configure(slot);
   auto& motion = gesture(slot);
   motion.scroll_to(motion.offset(), false);
@@ -597,6 +622,9 @@ void PointerArena::animate_scroll(int slot, double x, double y) {
 }
 
 void PointerArena::scroll_to(int slot, double x, double y, bool allow_overflow, double time) {
+  const bool own_timed_step = advancing_timed_step_ && slot == advancing_timed_slot_;
+  advancing_timed_step_ = false;
+  if (!own_timed_step && slot == advancing_timed_slot_) advancing_timed_interrupted_ = true;
   end_timed(slot, time);
   configure(slot);
   const bool horizontal = props(slot).horizontal;
@@ -800,17 +828,19 @@ void PointerArena::publish_nested(NestedScroll& nested, double time) {
 
 std::vector<int> PointerArena::recognizers_on(const std::vector<int>& path, bool hover) const {
   std::vector<int> tags;
+  const bool own_tap = !own_taps_.empty() && !path.empty() && own_taps_.contains(path.front());
   for (const int slot : path)
     if (const auto found = attached_.find(slot); found != attached_.end())
       for (const int tag : found->second) {
         const gesture::Config* c = recognizers_.config(tag);
-        if (c && (c->kind == gesture::Kind::kHover) == hover) tags.push_back(tag);
+        if (c && (c->kind == gesture::Kind::kHover) == hover && !(own_tap && c->kind == gesture::Kind::kTap))
+          tags.push_back(tag);
       }
   return tags;
 }
 
 int PointerArena::tap_target(int hit) const {
-  for (int slot = hit; slot >= 0; slot = ints(slot)[kParent]) {
+  for (const int slot : hit_path(-1, hit, 0, 0).path) {
     const auto found = attached_.find(slot);
     if (found == attached_.end()) continue;
     for (const int tag : found->second) {
@@ -1330,9 +1360,18 @@ peach_status PointerArena::frame(double now) {
       return scroll::sample_timed_scroll(from, to, kTimedScrollMs, elapsed, scroll::TimedCurve::ios_set_content_offset);
     };
     timed_.erase(slot);
+    advancing_timed_slot_ = slot;
+    advancing_timed_interrupted_ = false;
+    advancing_timed_step_ = true;
     scroll_to(slot, at(scroll.from_x, scroll.x), at(scroll.from_y, scroll.y), false, now);
-    if (elapsed < kTimedScrollMs) timed_[slot] = scroll;
-    else if (host_.scroll_animation_ended) host_.scroll_animation_ended(host_.user, slot, now);
+    const bool interrupted = advancing_timed_interrupted_;
+    advancing_timed_slot_ = -1;
+    advancing_timed_interrupted_ = false;
+    advancing_timed_step_ = false;
+    if (!interrupted) {
+      if (elapsed < kTimedScrollMs) timed_[slot] = scroll;
+      else if (host_.scroll_animation_ended) host_.scroll_animation_ended(host_.user, slot, now);
+    }
   }
   for (auto it = animating_.begin(); it != animating_.end();) {
     const int slot = *it;

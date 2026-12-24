@@ -204,7 +204,6 @@ DerivedStyleRecords* intern(int slot, AuthoredStyle* record, const StyleValue& v
   } else if (record && record->references == 1 && hasNextGeneration(record->id)) {
     value.assign(record->entries);
     record->id += kGenerationStep;
-    record->hasSlotEffects = false;
     if (record->bucket == kPrivate) {
       record->hash = value.hash;
       insertStyle(*record, bucket);
@@ -252,7 +251,9 @@ void settleStyleEntries() {
     const auto [slot, index] = pending;
     const auto id = authoredStyleId(slot);
     if (!id || (id & kIndexMask) != index) continue;
-    auto& style = *styles.find(index);
+    auto* stylePtr = styles.find(index);
+    if (!stylePtr) continue;
+    auto& style = *stylePtr;
     if (style.bucket != kPrivate) continue;
     if (styleEpoch - style.lastEdit <= 1) {
       privateStyles[kept++] = pending;
@@ -269,7 +270,9 @@ void settleStyleEntries() {
 
 void markAuthoredSlotEffects(int slot) {
   const auto id = authoredStyleId(slot);
-  if (id) styles.find(id & kIndexMask)->hasSlotEffects = true;
+  if (id) {
+    if (auto* style = styles.find(id & kIndexMask)) style->hasSlotEffects = true;
+  }
 }
 
 DerivedStyleRecords* retainStyleEntries(int slot, const peach_style_entry* entries, size_t count,
@@ -291,7 +294,7 @@ DerivedStyleRecords* retainStyleEntries(int slot, const peach_style_entry* entri
     if (initial->id && initial->hash == initialHash && initial->entries.size() == count &&
         sameStyleBytes(initial->entries.data(), entries, count * sizeof(*entries))) {
       auto* cached = styles.find(initial->id & kIndexMask);
-      if (cached->id == initial->id && cached->references) {
+      if (cached && cached->id == initial->id && cached->references) {
         useStyle(slot, nullptr, *cached);
         if (skipSlotEffects) *skipSlotEffects = !cached->hasSlotEffects;
         return nullptr;
@@ -328,7 +331,7 @@ DerivedStyleRecords* retainStyleEntries(int slot, const peach_style_entry* entri
       edit = &scalarEdits[previousId % scalarEdits.size()];
       if (edit->from == previousId && styleBytes(&edit->entry, 1) == styleBytes(entries, 1)) {
         auto* next = styles.find(edit->to & kIndexMask);
-        if (next->id == edit->to && next->references) {
+        if (next && next->id == edit->to && next->references) {
           useStyle(slot, record, *next);
           if (skipSlotEffects) *skipSlotEffects = !next->hasSlotEffects;
           return nullptr;
@@ -429,8 +432,11 @@ DerivedStyleRecords* retainStyleEntries(int slot, const peach_style_entry* entri
 }
 
 StylePatch::~StylePatch() {
-  for (const auto& [before, after] : results_)
-    if (after) release(*styles.find(after & kIndexMask));
+  for (const auto& [before, after] : results_) {
+    if (after) {
+      if (auto* style = styles.find(after & kIndexMask)) release(*style);
+    }
+  }
 }
 
 bool StylePatch::bind(int slot, uint32_t before) const {
@@ -440,10 +446,12 @@ bool StylePatch::bind(int slot, uint32_t before) const {
   if (before == after) return true;
   auto* previous = before ? styles.find(before & kIndexMask) : nullptr;
   if (after) {
-    useStyle(slot, previous, *styles.find(after & kIndexMask));
+    auto* target = styles.find(after & kIndexMask);
+    if (!target) return false;
+    useStyle(slot, previous, *target);
   } else {
     stylesBySlot.reset(slot);
-    release(*previous);
+    if (previous) release(*previous);
   }
   return true;
 }
@@ -452,7 +460,9 @@ void StylePatch::remember(int slot, uint32_t before) {
   const auto after = authoredStyleId(slot);
   results_.emplace(before, after);
   // a later batch may replace the slot's intermediate style.
-  if (after) ++styles.find(after & kIndexMask)->references;
+  if (after) {
+    if (auto* style = styles.find(after & kIndexMask)) ++style->references;
+  }
 }
 
 uint32_t authoredStyleId(int slot) {
@@ -461,7 +471,8 @@ uint32_t authoredStyleId(int slot) {
 
 const DerivedStyleRecords* authoredDerivedStyles(int slot) {
   const auto id = authoredStyleId(slot);
-  return id ? &styles.find(id & kIndexMask)->derived : nullptr;
+  const auto* style = id ? styles.find(id & kIndexMask) : nullptr;
+  return style ? &style->derived : nullptr;
 }
 
 const std::vector<peach_style_entry>& authoredStyleEntriesById(uint32_t id) {
@@ -527,7 +538,7 @@ void resetAuthored(int slot) {
   if (const auto* id = stylesBySlot.find(static_cast<size_t>(slot)); id && *id) {
     const uint32_t index = *id & kIndexMask;
     stylesBySlot.reset(static_cast<size_t>(slot));
-    release(*styles.find(index));
+    if (auto* style = styles.find(index)) release(*style);
   }
   retireStyleRecords(slot);
 }
@@ -539,7 +550,7 @@ void resetAuthoredBulk(const int32_t* slots, size_t count) {
     if (const auto* id = stylesBySlot.find(static_cast<size_t>(slot)); id && *id) {
       const uint32_t index = *id & kIndexMask;
       stylesBySlot.reset(static_cast<size_t>(slot));
-      release(*styles.find(index));
+      if (auto* style = styles.find(index)) release(*style);
     }
   }
   retireStyleRecordsBulk(slots, count);

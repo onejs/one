@@ -1,6 +1,13 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { bunExecutable } from '@one/bundler/bun-process'
 
@@ -12,13 +19,15 @@ const CHANNELS = new Set(['preview', 'latest'])
 export type StandaloneCli = { version: string; channel: string }
 
 function cliArtifactName(): string {
+  if (process.platform === 'win32' && process.arch === 'x64') return 'one-windows-x64.exe'
   const platform =
     process.platform === 'darwin'
       ? 'darwin'
       : process.platform === 'linux'
         ? 'linux'
         : undefined
-  if (!platform) throw new Error('one upgrade currently supports macOS and Linux')
+  if (!platform)
+    throw new Error('one upgrade currently supports macOS, Linux and Windows x64')
   const arch =
     process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : undefined
   if (!arch) throw new Error(`one upgrade does not support ${process.arch}`)
@@ -72,7 +81,10 @@ export async function runOneUpgrade(
   const current = standalone.version
   const target = options.to
     ? options.to.replace(/^v/, '')
-    : await fetchText(`${origin}/channels/${channel}`)
+    : await fetchText(
+        // a release reaches windows after the other platforms, so its channel moves later
+        `${origin}/channels/${channel}${process.platform === 'win32' ? '-windows-x64' : ''}`,
+      )
   if (!VERSION_PATTERN.test(target)) throw new Error(`invalid one version: ${target}`)
 
   if (target === current) {
@@ -127,6 +139,13 @@ export async function installOneExecutable(
     writeFileSync(candidatePath, bytes, { mode: 0o755 })
     chmodSync(candidatePath, 0o755)
     verifyCandidate(candidatePath, version)
+    // windows renames a running executable but never replaces it. the next upgrade
+    // deletes the copy this one is running from
+    if (process.platform === 'win32' && existsSync(executablePath)) {
+      const running = executablePath + '.old'
+      rmSync(running, { force: true })
+      renameSync(executablePath, running)
+    }
     renameSync(candidatePath, executablePath)
   } finally {
     rmSync(tempDir, { recursive: true, force: true })

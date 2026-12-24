@@ -55,6 +55,22 @@ struct Object {
     return true;
   }
 
+  // a Uint32Array of at least min words; the words it does not send stay zero
+  template<size_t count>
+  bool words(std::array<uint32_t, count>& out, size_t min) const {
+    if (!value || JSValueGetTypedArrayType(context, value, exception) != kJSTypedArrayTypeUint32Array) return false;
+    const auto array = JSValueToObject(context, value, exception);
+    if (*exception) return false;
+    const size_t length = JSObjectGetTypedArrayLength(context, array, exception);
+    if (*exception || length < min || length > count) return false;
+    const size_t offset = JSObjectGetTypedArrayByteOffset(context, array, exception);
+    const auto* data = static_cast<const uint8_t*>(JSObjectGetTypedArrayBytesPtr(context, array, exception));
+    if (*exception || !data) return false;
+    out = {};
+    std::memcpy(out.data(), data + offset, length * sizeof(uint32_t));
+    return true;
+  }
+
   template<typename T, size_t count>
   bool typed(JSTypedArrayType type, std::array<T, count>& out) const {
     return value && readArray(context, value, type, out, exception);

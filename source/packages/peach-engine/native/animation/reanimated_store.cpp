@@ -34,7 +34,7 @@ void Store::apply(uint64_t owner, Command command, bool sceneOwned) {
   record.epoch=NAN;
 }
 void Store::retain(const std::vector<int>& before, const std::vector<int>& after) {
-  for (const int slot : before) { const auto it=records_.find(slot); if (it!=records_.end()) --it->second.readers; }
+  for (const int slot : before) { const auto it=records_.find(slot); if (it!=records_.end() && it->second.readers > 0) --it->second.readers; }
   for (const int slot : after) { const auto it=records_.find(slot); if (it!=records_.end()) ++it->second.readers; }
   for (auto it=records_.begin();it!=records_.end();) {
     if (!it->second.sceneOwned && it->second.readers <= 0) it=records_.erase(it);
@@ -46,7 +46,7 @@ void Store::retire(uint64_t owner) {
   for (auto it=records_.begin();it!=records_.end();) {
     auto& record=it->second;
     if (record.owner != owner) { ++it; continue; }
-    if (!record.readers) { it=records_.erase(it); continue; }
+    if (record.readers <= 0) { it=records_.erase(it); continue; }
     record.sceneOwned=false; record.hasAnimation=false; record.animation->finished=true;
     record.pending.clear(); ++it;
   }
@@ -60,6 +60,7 @@ void Store::reset() {
   }
 }
 void Store::step(double now) {
+  if (!std::isfinite(now)) return;
   for (auto& [slot,record] : records_) {
     if (record.epoch == now) continue;
     record.epoch=now;
@@ -94,6 +95,7 @@ double Store::value(int slot) {
   return it == records_.end() ? 0 : it->second.animation->current;
 }
 void Store::publish(std::vector<double>& out) {
+  if (out.empty()) out.push_back(0);
   for (auto& [slot,record] : records_) {
     if (!record.publish || !record.pending.empty()) continue;
     const Command& c=record.command;

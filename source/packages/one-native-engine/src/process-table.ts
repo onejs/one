@@ -27,13 +27,13 @@ function linuxClockTicks(): number {
 
 let clockTicks: number | undefined
 
-// Windows has no ps: CIM's Win32_Process holds what ps reads elsewhere, one line per match.
-// chromium-admission.ts readChromiumQueue writes this query out, since an inlined copy cannot import it
+// one line of powershell output for each windows process the filter matches
 export function windowsProcessLines(
   filter: string,
   expression: string,
   timeoutMs = 10_000,
-) {
+): string[] {
+  // runner-toolchain-platform: win32
   const result = spawnSync(
     'powershell.exe',
     [
@@ -42,13 +42,7 @@ export function windowsProcessLines(
       '-Command',
       `Get-CimInstance Win32_Process -Filter '${filter}' | ForEach-Object { ${expression} }`,
     ],
-    {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: timeoutMs,
-      killSignal: 'SIGKILL',
-      windowsHide: true,
-    },
+    { encoding: 'utf8', timeout: timeoutMs, windowsHide: true },
   )
   if (result.error || result.status !== 0)
     throw new Error(

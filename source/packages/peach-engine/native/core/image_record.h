@@ -25,6 +25,8 @@ constexpr size_t kLaneBytes = kLanes * sizeof(double);
 constexpr std::string_view kGuestBitmapPrefix = "peach-guest-bitmap:";
 constexpr std::string_view kSharedRasterPrefix = "peach-raster:";
 constexpr std::string_view kPresentedPanel = "peach-presented-panel:";
+// a page drawn again just before the batch naming it applies, followed by the node that holds it
+constexpr std::string_view kPageCopy = "peach-page-copy:";
 
 struct View : peach_leaf_record::View {
   const double* lanes() const { return reinterpret_cast<const double*>(bytes); }
@@ -32,6 +34,14 @@ struct View : peach_leaf_record::View {
     if (lanes()[kKeyLength] < 0) return {};
     return {reinterpret_cast<const char*>(bytes) + kLaneBytes,
             static_cast<size_t>(lanes()[kKeyLength])};
+  }
+  std::string_view loadUri() const {
+    if (!length) return {};
+    const auto uri = key();
+    // guest surfaces and compositor snapshots bind pixels locally.
+    if (uri == kPresentedPanel || uri.starts_with(kPageCopy) || uri.starts_with(kGuestBitmapPrefix) ||
+        surface()) return {};
+    return uri;
   }
   std::span<const uint8_t> raster() const {
     if (lanes()[kKeyLength] > 0) return {};

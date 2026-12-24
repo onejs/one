@@ -281,9 +281,7 @@ private struct OneNativeNavigationStackRoot: View {
     // react content reaches the bottom edge and docks against the keyboard itself, as a
     // react native root does
     .ignoresSafeArea([.container, .keyboard], edges: .bottom)
-    .toolbar {
-      OneNativeToolbarEntries(entries: model.toolbarEntries)
-    }
+    .oneNativeToolbar(model.toolbarEntries)
   }
 }
 
@@ -427,6 +425,29 @@ struct OneNativeToolbarEntries: ToolbarContent {
     if entries.count > 8 { OneNativeToolbarEntryContent(entry: entries[8]) }
     if entries.count > 9 { OneNativeToolbarEntryContent(entry: entries[9]) }
 #endif
+  }
+}
+
+// swiftui attaches a toolbar's keyboard items only to its own text inputs, so inputs
+// inside a toolbar that has them render in swiftui instead of uikit.
+struct OneNativeKeyboardToolbar: UITraitDefinition, UITraitBridgedEnvironmentKey {
+  static let defaultValue = false
+
+  static func read(from traits: UITraitCollection) -> Bool { traits[Self.self] }
+  static func write(to traits: inout UIMutableTraits, value: Bool) { traits[Self.self] = value }
+}
+
+private extension EnvironmentValues {
+  var oneNativeKeyboardToolbar: Bool {
+    get { self[OneNativeKeyboardToolbar.self] }
+    set { self[OneNativeKeyboardToolbar.self] = newValue }
+  }
+}
+
+extension View {
+  func oneNativeToolbar(_ entries: [OneNativeToolbarEntry]) -> some View {
+    toolbar { OneNativeToolbarEntries(entries: entries) }
+      .environment(\\.oneNativeKeyboardToolbar, entries.contains { $0.placement == "keyboard" })
   }
 }
 
@@ -1020,9 +1041,10 @@ ${backward(navigationHost.split.compactColumn)}
 
 @objcMembers
 public final class OneNativeNavigationSplitViewColumnView: UIView, OneNativeToolbarHost, ObservableObject {
-  @Published var content: UIView?
-  @Published var toolbarEntries: [OneNativeToolbarEntry] = []
-  @Published var swiftStyle = OneNativeStyle()
+  @Published var content: UIView? { didSet { hostingChanged?() } }
+  @Published var toolbarEntries: [OneNativeToolbarEntry] = [] { didSet { hostingChanged?() } }
+  @Published var swiftStyle = OneNativeStyle() { didSet { hostingChanged?() } }
+  fileprivate var hostingChanged: (() -> Void)?
   @Published public private(set) var columnName = "sidebar"
   public var onSDKEvent: ((String, String) -> Void)?
   public var compositionActive: Bool { active }
@@ -1087,6 +1109,29 @@ public final class OneNativeNavigationSplitViewColumnView: UIView, OneNativeTool
   private func publishToolbars() {
     toolbarEntries = toolbars.flatMap(\\.entries)
   }
+
+  // hides its bar and fills the screen, so a collapsed split draws nothing around it
+  fileprivate var fillsScreenAlone: Bool {
+    guard content != nil, toolbarEntries.isEmpty, !swiftStyle.hasBaseStyle else { return false }
+    var hidesBar = false
+    var ignoresSafeArea = false
+    for modifier in swiftStyle.sdkModifiers {
+      switch modifier[0] {
+      case "toolbarVisibility":
+        let values = modifier[1].data(using: .utf8).flatMap { try? JSONDecoder().decode([String?].self, from: $0) }
+        guard values == ["hidden", "navigationBar"] else { return false }
+        hidesBar = true
+      case "ignoresSafeAreaWithSafeAreaRegions":
+        guard modifier[1] == "container" || modifier[1] == "all" else { return false }
+        ignoresSafeArea = true
+      case "navigationBarTitleDisplayMode", "searchToolbarBehavior", "navigationSplitViewColumnWidthWithMinAndIdealAndMax":
+        continue
+      default:
+        return false
+      }
+    }
+    return hidesBar && ignoresSafeArea
+  }
 }
 
 private struct NavigationSplitViewColumnContent: View {
@@ -1109,9 +1154,10 @@ private struct NavigationSplitViewColumnContent: View {
       }
     }
     .oneNativeStyle(column.swiftStyle, emit: column.emitSDKEvent)
-    .toolbar {
-      OneNativeToolbarEntries(entries: column.toolbarEntries)
-    }
+    // react content reaches the bottom edge and docks against the keyboard itself, as a
+    // react native root does
+    .ignoresSafeArea([.container, .keyboard], edges: .bottom)
+    .oneNativeToolbar(column.toolbarEntries)
   }
 }
 
@@ -1191,6 +1237,7 @@ public final class OneNativeNavigationSplitViewView: UIView {
   public var onSDKEvent: ((String, String) -> Void)?
   private var model = NavigationSplitViewModel()
   private var controller: OneNativeHostingController<NavigationSplitViewRoot>?
+  private weak var directContent: UIView?
   private var active = false
 
   public override init(frame: CGRect) {
@@ -1202,6 +1249,9 @@ public final class OneNativeNavigationSplitViewView: UIView {
       self?.onPreferredCompactColumnChange?(value)
     }
     model.onSDKEvent = { [weak self] name, value in self?.onSDKEvent?(name, value) }
+    registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (view: Self, _: UITraitCollection) in
+      view.setNeedsLayout()
+    }
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
@@ -1215,22 +1265,27 @@ public final class OneNativeNavigationSplitViewView: UIView {
       preferredCompactColumn: preferredCompactColumn,
       preferredCompactColumnIsControlled: preferredCompactColumnIsControlled
     )
+    setNeedsLayout()
   }
 
   public func configureStyle(_ style: [String: Any]) {
     let next = OneNativeStyle(dictionary: style)
-    if model.swiftStyle != next { model.swiftStyle = next }
+    if model.swiftStyle != next { model.swiftStyle = next; setNeedsLayout() }
   }
 
   public func mountColumn(_ column: OneNativeNavigationSplitViewColumnView) {
     guard !model.columns.contains(where: { $0 === column }) else { return }
     column.propagateActive(active)
+    column.hostingChanged = { [weak self] in self?.setNeedsLayout() }
     model.columns.append(column)
+    setNeedsLayout()
   }
 
   public func unmountColumn(_ column: OneNativeNavigationSplitViewColumnView) {
     model.columns.removeAll { $0 === column }
+    column.hostingChanged = nil
     column.propagateActive(false)
+    setNeedsLayout()
   }
 
   public override func didMoveToWindow() {
@@ -1250,12 +1305,48 @@ public final class OneNativeNavigationSplitViewView: UIView {
       setActive(false)
       return
     }
+    if controller != nil, placeDirectColumn() {
+      setActive(true)
+      return
+    }
+    // the column's slot takes the content over from here as it mounts, so opening never drops it
+    // from the window. content no slot took by the next layout belongs to a column that is not shown.
+    if controller?.isAttached == true { releaseDirectContent() }
     if controller == nil {
       controller = OneNativeHostingController(
         rootView: NavigationSplitViewRoot(model: model, host: self), screenInsets: true)
+      // built with the screen, so the first opening does not wait for it, then stepped aside
+      DispatchQueue.main.async { [weak self] in self?.setNeedsLayout() }
     }
     controller?.attach(to: self)
     setActive(controller?.isAttached == true)
+  }
+
+  // swiftui lays a split out again each time a covered screen returns, so a collapsed split
+  // whose one column fills the screen alone holds that content itself and stays out of the window.
+  private func placeDirectColumn() -> Bool {
+    guard traitCollection.horizontalSizeClass == .compact, model.swiftStyle == OneNativeStyle(),
+      let column = model.column(model.currentCompactColumn), column.fillsScreenAlone, let content = column.content
+    else { return false }
+    let placed = content.superview === self
+    if !placed {
+      releaseDirectContent()
+      let parent = oneNativeContainingController
+      if content.superview?.oneNativeContainingController !== parent { content.oneNativeDetachMovedHosts(to: parent) }
+      addSubview(content)
+      directContent = content
+      controller?.detach()
+    }
+    if !placed || content.frame != bounds {
+      content.frame = bounds
+      column.updateNativeFrame(bounds)
+    }
+    return true
+  }
+
+  private func releaseDirectContent() {
+    if let content = directContent, content.superview === self { content.removeFromSuperview() }
+    directContent = nil
   }
 
   private func setActive(_ next: Bool) {
@@ -1267,8 +1358,10 @@ public final class OneNativeNavigationSplitViewView: UIView {
 
   public func reset() {
     setActive(false)
+    releaseDirectContent()
     controller?.detach()
     controller = nil
+    for column in model.columns { column.hostingChanged = nil }
     model.columns = []
     model.columnVisibility = "automatic"
     model.columnVisibilityIsControlled = false

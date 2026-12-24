@@ -28,7 +28,7 @@ export function setNativeApplicationContext({ serverURL }: NativeApplicationCont
 
 export function getURL() {
   return (
-    active?.serverURL ??
+    globalThis.__oneServerURL ??
     process.env.ONE_SERVER_URL ??
     'http://one-server.example.com'
   ).replace(/\/+$/, '')

@@ -76,47 +76,62 @@ static BOOL sameDeferredMenuShell(const peach_container::MenuElement& a,
     a.options == b.options && a.preferredSize == b.preferredSize;
 }
 
-static UIMenuOptions menuOptionsFor(const peach_container::MenuElement& element) {
-  using peach_container::MenuElement;
+UIMenuOptions PeachMenuOptions(bool singleSelection, bool displayAsPalette, bool displayInline, bool destructive) {
   UIMenuOptions options = 0;
-  if (element.options & MenuElement::kSingleSelection) options |= UIMenuOptionsSingleSelection;
-  if (element.options & MenuElement::kDisplayAsPalette) options |= UIMenuOptionsDisplayAsPalette;
-  if (element.options & MenuElement::kDisplayInline) options |= UIMenuOptionsDisplayInline;
-  if (element.options & MenuElement::kDestructiveMenu) options |= UIMenuOptionsDestructive;
+  if (singleSelection) options |= UIMenuOptionsSingleSelection;
+  if (displayAsPalette) options |= UIMenuOptionsDisplayAsPalette;
+  if (displayInline) options |= UIMenuOptionsDisplayInline;
+  if (destructive) options |= UIMenuOptionsDestructive;
   return options;
 }
 
-static UIMenuElementSize menuPreferredSizeFor(const peach_container::MenuElement& element) {
+UIMenuElementAttributes PeachMenuAttributes(bool disabled, bool destructive, bool hidden, bool keepsMenuPresented) {
+  UIMenuElementAttributes attributes = 0;
+  if (disabled) attributes |= UIMenuElementAttributesDisabled;
+  if (destructive) attributes |= UIMenuElementAttributesDestructive;
+  if (hidden) attributes |= UIMenuElementAttributesHidden;
+  if (keepsMenuPresented) attributes |= UIMenuElementAttributesKeepsMenuPresented;
+  return attributes;
+}
+
+UIMenuElementSize PeachMenuPreferredSize(uint8_t size) {
   static const UIMenuElementSize sizes[] = {
     UIMenuElementSizeAutomatic, UIMenuElementSizeSmall, UIMenuElementSizeMedium, UIMenuElementSizeLarge,
   };
-  return sizes[element.preferredSize < 4 ? element.preferredSize : 0];
+  return sizes[size < std::size(sizes) ? size : 0];
+}
+
+static UIMenuElement* recordMenuElement(const peach_container::MenuElement& element, NSArray<NSNumber*>* path,
+                                        PeachMenuFire fire, PeachMenuImage image,
+                                        NSArray<UIMenuElement*>* (^deferredChildren)(void)) {
+  using peach_container::MenuElement;
+  NSString* identifier = PeachRecordString(element.identifier);
+  PeachMenuRecord* record = [[PeachMenuRecord alloc] initWithTitle:PeachRecordString(element.title)
+    image:element.image ? image(*element.image) : nil identifier:identifier
+    subtitle:PeachRecordString(element.subtitle) discoverabilityTitle:PeachRecordString(element.discoverabilityTitle)];
+  if (!element.menu) {
+    const UIMenuElementAttributes attributes = PeachMenuAttributes(element.attributes & MenuElement::kDisabled,
+      element.attributes & MenuElement::kDestructive, element.attributes & MenuElement::kHidden,
+      element.attributes & MenuElement::kKeepsMenuPresented);
+    const UIMenuElementState state = element.state == 1 ? UIMenuElementStateOn
+      : element.state == 2 ? UIMenuElementStateMixed : UIMenuElementStateOff;
+    return [record makeActionWithAttributes:attributes state:state handler:^{ fire(path, identifier); }];
+  }
+  NSArray<UIMenuElement*>* children = deferredChildren ? @[[PeachMenuRecord deferred:deferredChildren]]
+    : recordMenuChildren(element.children, path, fire, image);
+  const UIMenuOptions options = PeachMenuOptions(element.options & MenuElement::kSingleSelection,
+    element.options & MenuElement::kDisplayAsPalette, element.options & MenuElement::kDisplayInline,
+    element.options & MenuElement::kDestructiveMenu);
+  return [record makeMenuWithOptions:options children:children preferredSize:PeachMenuPreferredSize(element.preferredSize)];
 }
 
 UIMenuElement* PeachRecordMenuElement(const peach_container::MenuElement& element, NSArray<NSNumber*>* path,
                                       PeachMenuFire fire, PeachMenuImage image, BOOL deferChildren) {
-  using peach_container::MenuElement;
-  PeachMenuRecord* record = [[PeachMenuRecord alloc] initWithTitle:PeachRecordString(element.title)
-    image:element.image ? image(*element.image) : nil identifier:PeachRecordString(element.identifier)
-    subtitle:PeachRecordString(element.subtitle) discoverabilityTitle:PeachRecordString(element.discoverabilityTitle)];
-  if (!element.menu) {
-    UIMenuElementAttributes attributes = 0;
-    if (element.attributes & MenuElement::kDisabled) attributes |= UIMenuElementAttributesDisabled;
-    if (element.attributes & MenuElement::kDestructive) attributes |= UIMenuElementAttributesDestructive;
-    if (element.attributes & MenuElement::kHidden) attributes |= UIMenuElementAttributesHidden;
-    if (element.attributes & MenuElement::kKeepsMenuPresented) attributes |= UIMenuElementAttributesKeepsMenuPresented;
-    const UIMenuElementState state = element.state == 1 ? UIMenuElementStateOn
-      : element.state == 2 ? UIMenuElementStateMixed : UIMenuElementStateOff;
-    NSString* identifier = PeachRecordString(element.identifier);
-    return [record makeActionWithAttributes:attributes state:state handler:^{ fire(path, identifier); }];
+  if (deferChildren && element.menu && !element.children.empty()) {
+    auto children = std::make_shared<const std::vector<peach_container::MenuElement>>(element.children);
+    return recordMenuElement(element, path, fire, image, ^{ return recordMenuChildren(*children, path, fire, image); });
   }
-  NSArray<UIMenuElement*>* children;
-  if (deferChildren && !element.children.empty()) {
-    auto deferred = std::make_shared<const std::vector<MenuElement>>(element.children);
-    children = @[[PeachMenuRecord deferred:^{ return recordMenuChildren(*deferred, path, fire, image); }]];
-  } else children = recordMenuChildren(element.children, path, fire, image);
-  return [record makeMenuWithOptions:menuOptionsFor(element) children:children
-    preferredSize:menuPreferredSizeFor(element)];
+  return recordMenuElement(element, path, fire, image, nil);
 }
 
 static NSMutableArray<PeachContextMenuButton*>* PeachContextMenuButtonPool() {
@@ -183,37 +198,8 @@ static uint32_t gSettlingContextMenuCount = 0;
 + (PeachContextMenu*)menuForConfiguration:(UIContextMenuConfiguration*)configuration {
   return objc_getAssociatedObject(configuration, &kTableContextMenu);
 }
-- (UIMenuElement*)element:(BOOL)deferChildren {
+- (UIMenu*)menuWithDeferredChildren:(BOOL)deferChildren {
   if (!_menu) return nil;
-  __weak PeachContextMenu* weakSelf = self;
-  return PeachRecordMenuElement(*_menu, @[], ^(NSArray<NSNumber*>*, NSString* identifier) {
-    PeachContextMenu* owner = weakSelf;
-    if (!owner) return;
-    owner->_selected = YES;
-    if (owner->_emit) owner->_emit(@"action", @{@"id": identifier ?: @""});
-  }, ^UIImage*(const peach_container::BarImage& image) {
-#if !defined(__wasm__)
-    return PeachCachedSystemSymbol(PeachRecordString(image.name));
-#else
-    return [UIImage systemImageNamed:PeachRecordString(image.name)];
-#endif
-  }, deferChildren);
-}
-- (UIMenu*)menu { return static_cast<UIMenu*>([self element:NO]); }
-- (UIMenu*)primaryMenu {
-  if (!_menu) return nil;
-  if (!_menu->menu || _menu->children.empty()) return static_cast<UIMenu*>([self element:YES]);
-  const peach_container::MenuElement& root = *_menu;
-  PeachMenuImage resolveImage = ^UIImage*(const peach_container::BarImage& image) {
-#if !defined(__wasm__)
-    return PeachCachedSystemSymbol(PeachRecordString(image.name));
-#else
-    return [UIImage systemImageNamed:PeachRecordString(image.name)];
-#endif
-  };
-  PeachMenuRecord* record = [[PeachMenuRecord alloc] initWithTitle:PeachRecordString(root.title)
-    image:root.image ? resolveImage(*root.image) : nil identifier:PeachRecordString(root.identifier)
-    subtitle:PeachRecordString(root.subtitle) discoverabilityTitle:PeachRecordString(root.discoverabilityTitle)];
   __weak PeachContextMenu* weakSelf = self;
   PeachMenuFire fire = ^(NSArray<NSNumber*>*, NSString* identifier) {
     PeachContextMenu* owner = weakSelf;
@@ -221,15 +207,26 @@ static uint32_t gSettlingContextMenuCount = 0;
     owner->_selected = YES;
     if (owner->_emit) owner->_emit(@"action", @{@"id": identifier ?: @""});
   };
-  // read the latest _menu children when opened so child updates on a closed menu skip UIButton.setMenu:
-  UIMenuElement* deferred = [PeachMenuRecord deferred:^NSArray<UIMenuElement*>* {
-    PeachContextMenu* owner = weakSelf;
-    if (!owner || !owner->_menu) return @[];
-    return recordMenuChildren(owner->_menu->children, @[], fire, resolveImage);
-  }];
-  return [record makeMenuWithOptions:menuOptionsFor(root) children:@[deferred]
-    preferredSize:menuPreferredSizeFor(root)];
+  PeachMenuImage resolveImage = ^UIImage*(const peach_container::BarImage& image) {
+#if !defined(__wasm__)
+    return PeachCachedSystemSymbol(PeachRecordString(image.name));
+#else
+    return [UIImage systemImageNamed:PeachRecordString(image.name)];
+#endif
+  };
+  NSArray<NSNumber*>* path = @[];
+  NSArray<UIMenuElement*>* (^deferred)(void) = nil;
+  if (deferChildren && _menu->menu && !_menu->children.empty()) {
+    // read the latest children on open so a closed button keeps its menu
+    deferred = ^NSArray<UIMenuElement*>* {
+      PeachContextMenu* owner = weakSelf;
+      if (!owner || !owner->_menu) return @[];
+      return recordMenuChildren(owner->_menu->children, path, fire, resolveImage);
+    };
+  }
+  return static_cast<UIMenu*>(recordMenuElement(*_menu, path, fire, resolveImage, deferred));
 }
+- (UIMenu*)menu { return [self menuWithDeferredChildren:NO]; }
 - (void)configureRecord:(NSData*)record emit:(PeachContainerEmit)emit {
   auto spec = peach_container::readContextMenu({static_cast<const uint8_t*>(record.bytes), record.length});
   if (!spec) [NSException raise:NSInvalidArgumentException format:@"invalid context menu record"];
@@ -249,7 +246,7 @@ static uint32_t gSettlingContextMenuCount = 0;
       _button.owner = self;
     }
     if (!reusePrimaryMenu)
-      _button.menu = [self primaryMenu];
+      _button.menu = [self menuWithDeferredChildren:YES];
     if (!_button.showsMenuAsPrimaryAction) _button.showsMenuAsPrimaryAction = YES;
     if (_button.enabled != !_disabled) _button.enabled = !_disabled;
     NSString* label = PeachRecordString(spec.accessibilityLabel);

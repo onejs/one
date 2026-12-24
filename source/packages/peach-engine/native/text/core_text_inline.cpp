@@ -1326,7 +1326,7 @@ struct CoreTextShapeCache::Entries {
     ShapeKey key;
     std::unique_ptr<InlineParagraph> paragraph;
   };
-  SkLRUCache<size_t, Cached> shapes{4096};
+  SkLRUCache<size_t, Cached> shapes{1024};
   uint64_t fontGeneration = 0;
 
   void synchronize(uint64_t generation) {
@@ -1338,6 +1338,10 @@ struct CoreTextShapeCache::Entries {
 
 CoreTextShapeCache::CoreTextShapeCache() = default;
 CoreTextShapeCache::~CoreTextShapeCache() = default;
+
+void CoreTextShapeCache::clear() {
+  if (entries_) entries_->shapes.reset();
+}
 
 void CoreTextShapeCache::reuse(InlineParagraph& base, uint64_t fontGeneration) {
   if (!entries_) return;
@@ -1389,7 +1393,7 @@ void CoreTextShapeCache::prepare(size_t capacity, uint64_t fontGeneration,
   seen.reserve(capacity);
   std::deque<Work> chunks;
   peach_jobs::TaskGroup jobs;
-  constexpr size_t grain = 32;
+  const size_t grain = std::clamp<size_t>(capacity / 8, 4, 32);
   for (CoreTextPreparation entry; next(entry);) {
     auto* paragraph = static_cast<CoreTextInlineParagraph*>(entry.paragraph);
     const auto hash = paragraph->preparationHash();

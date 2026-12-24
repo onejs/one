@@ -16,7 +16,7 @@ export declare const platformServices: {
     }>;
     AppInfo: import("./app-info/types.js").ReloadableAppInfo;
     AppIntents: Readonly<{
-        defineAction: (identifier: string, handler: import("./app-intents/unavailable.js").AppIntentHandler) => () => void;
+        defineAction: (identifier: string, handler: import("./app-intents/contracts.js").AppIntentHandler) => () => void;
     }>;
     AppTracking: Readonly<{
         getPermissionStatus: () => import("./app-tracking/contracts.js").AppTrackingPermissionStatus;
@@ -314,7 +314,7 @@ export declare const platformServices: {
         purchase: (_productId: string, _appAccountToken?: string) => Promise<import("./purchases/contracts.js").PurchaseResult>;
         getCurrentEntitlements: () => Promise<import("./purchases/contracts.js").PurchaseTransaction[]>;
         getUnfinishedTransactions: () => Promise<import("./purchases/contracts.js").PurchaseTransaction[]>;
-        finishTransaction: (_transactionId: string) => Promise<void>;
+        finishTransaction: (_transactionId: string, _options?: import("./purchases/contracts.js").PurchaseFinishOptions) => Promise<void>;
         addTransactionListener: (onUpdate: (update: import("./purchases/contracts.js").PurchaseUpdate) => void) => (() => void);
         sync: () => Promise<void>;
         showManageSubscriptions: () => Promise<void>;

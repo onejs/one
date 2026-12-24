@@ -25,8 +25,9 @@ constexpr int kGlyph = 16;
 
 inline double response(double time, double period, double damping) {
     if (time <= 0) return 0;
+    if (!(period > 0 && std::isfinite(period))) return 1;
     const double omega = 2 * M_PI / period;
-    if (damping == 1) return 1 - (1 + omega * time) * std::exp(-omega * time);
+    if (damping >= 1) return 1 - (1 + omega * time) * std::exp(-omega * time);
     const double damped = omega * std::sqrt(1 - damping * damping);
     return 1 - std::exp(-damping * omega * time) *
                        (std::cos(damped * time) + damping * omega / damped *

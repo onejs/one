@@ -5,8 +5,13 @@
 #include <cmath>
 #include <vector>
 
+class SkPath;
+struct SkRect;
+
 namespace peach_box {
 
+// a box with iOS continuous corners
+SkPath continuousRect(const SkRect& box, double radius);
 bool strokeContains(double x, double y, double w, double h, const double* radii, double squircle,
                     double width, double outset, bool ellipse);
 
@@ -46,6 +51,9 @@ inline bool radiiCircular(const double* r, double width, double height) {
            r[3] * std::min(bottom, left) == used;
 }
 
+// masked corners split each edge at its midpoint before applying the mask.
+inline constexpr double kMaskedContinuous = 2;
+
 // pure uncut uniform continuous corner max deviation from circular arc is 0.01713 * radius;
 // shared across live fill/clip/shadow and retained picture playback so transitions match
 inline constexpr double kSquircleDeviation = 0.01713;
@@ -56,8 +64,13 @@ extern bool gTrackRecordedSquircle;
 extern double gRecordingBaseScale;
 extern double gRecordedMaxSquircleRadius;
 
+// a settling spring rests on one pixel size for a few frames before it reaches the next
+inline constexpr int kSettledFrames = 8;
+
 struct ClipEntry {
     double cx, cy, dw, dh, dtl, dtr, dbr, dbl, squircle;
+
+    int still = 0;
 
     bool sameSize(const ClipEntry& b) const;
     bool stationary(const ClipEntry& b) const;
@@ -73,13 +86,16 @@ struct ClipHistory {
         sorted = false;
     }
 
-    bool record(const ClipEntry& entry, bool motion);
+    bool record(ClipEntry entry, bool motion);
 };
 
 struct ClipFrame {
-    inline static thread_local ClipHistory* active = nullptr;
-    ClipHistory* saved = active;
-    explicit ClipFrame(int damageId);
+    inline static thread_local const ClipFrame* active = nullptr;
+    const ClipFrame* saved = active;
+    ClipHistory* history;
+    int damageId;
+    double dpr;
+    ClipFrame(int damageId, double dpr);
     ~ClipFrame() { active = saved; }
 };
 

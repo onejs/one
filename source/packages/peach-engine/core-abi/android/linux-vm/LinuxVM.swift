@@ -20,11 +20,19 @@ let system = URL(fileURLWithPath: arguments[2]).appendingPathComponent("system")
 let command = Array(arguments[3...])
 let cwd = files.currentDirectoryPath
 
+// URL.resolvingSymlinksInPath drops /private from a path that exists, so ask the kernel
+func resolve(_ path: String) -> String {
+  guard let real = realpath(path, nil) else { return path }
+  defer { free(real) }
+  return String(cString: real)
+}
+
 // every top-level directory a path in the command reaches, after the host's links
 func root(_ path: String) -> String? {
   guard path.hasPrefix("/") else { return nil }
-  let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
-  let component = resolved.split(separator: "/").first.map { "/" + $0 }
+  let top = { (path: String) in path.split(separator: "/").first.map { "/" + $0 } }
+  // the path may not exist yet, so its top-level directory resolves on its own too
+  let component = top(resolve(path)).flatMap { top(resolve($0)) }
   return component.flatMap { files.fileExists(atPath: $0) ? $0 : nil }
 }
 let paths = [cwd, system, NSTemporaryDirectory()] + command.map {
@@ -64,7 +72,7 @@ try write(
   "links",
   ["/system", system]
     + ["/tmp", "/var"].flatMap { link in
-      let target = URL(fileURLWithPath: link).resolvingSymlinksInPath().path
+      let target = resolve(link)
       return target != link && shares.contains(root(target) ?? "") ? [link, target] : []
     })
 if x86 { try Data().write(to: request.appendingPathComponent("rosetta")) }

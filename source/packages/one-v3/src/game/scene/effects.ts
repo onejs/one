@@ -2,6 +2,7 @@ import * as d from 'typegpu/data'
 import { AssetStore, type AssetOptions } from '../assets'
 import { assetField, entityField, renderComponent } from '../world'
 import { EffectInput } from './effectInput'
+import type { BufferBinding } from './buffers'
 import type { TextureBinding } from './texture'
 import type { TgpuFn } from 'typegpu'
 
@@ -10,6 +11,7 @@ type EffectOptions<S extends d.AnyWgslStruct = d.AnyWgslStruct> = {
   reads?: { sceneDepth?: boolean }
   uniforms?: { schema: S; value: d.InferInput<NoInfer<S>> }
   textures?: readonly TextureBinding[]
+  buffers?: readonly BufferBinding[]
   fragment: TgpuFn
 }
 
@@ -23,7 +25,7 @@ export function effect<S extends d.AnyWgslStruct>(
   options: EffectOptions<S>,
   asset?: AssetOptions,
 ) {
-  const { stage, reads, uniforms, textures, fragment } = options
+  const { stage, reads, uniforms, textures, buffers, fragment } = options
   const args = [EffectInput, ...(uniforms ? [uniforms.schema] : [])]
   if (
     fragment.shell.returnType !== d.vec4f ||
@@ -36,11 +38,12 @@ export function effect<S extends d.AnyWgslStruct>(
   if (textures && new Set(textures.map(({ slot }) => slot)).size !== textures.length)
     throw new TypeError('Scene.effect repeats a texture slot')
   return effectStore.register(
-    { stage, reads, uniforms, textures, fragment },
+    { stage, reads, uniforms, textures, buffers, fragment },
     {
       ...asset,
       forEachDependency(visit) {
         if (textures) for (const binding of textures) visit(binding.texture)
+        if (buffers) for (const binding of buffers) visit(binding.buffer)
       },
     },
   )

@@ -35,11 +35,12 @@ import {
 } from './native-sources'
 import { androidNitroInputs } from './nitro-inputs'
 import { buildAndroidNitroPackages, linkAndroidNitroAddon } from './nitro-packages'
+import { androidKeyboardPackage } from './one-services'
 import { sdkTools } from './package-apk'
 import { androidBunCompilerFiles, restoreAndroidBunEngine } from './prepare-bun-engine'
 import { androidABI, androidHostKey, writeAndroidRuntime } from './runtime'
-import { androidClang, androidNdkVersion, androidSdk } from './sdk'
-import { androidServiceLibraries } from './service-inputs'
+import { androidBunNdk, androidClang, androidSdk } from './sdk'
+import { resolveAndroidServices } from './service-inputs'
 
 const repo = resolve(import.meta.dirname, '../../../..')
 const { positionals, values } = parseArgs({
@@ -60,7 +61,7 @@ const reactNative = values['react-native']
 const sdk = androidSdk()
 const work = resolve(values.work ?? values.out + '.work')
 const abi = androidABI(target)
-const ndk = process.env.ANDROID_NDK_ROOT ?? join(sdk, 'ndk', androidNdkVersion)
+const ndk = process.env.ANDROID_NDK_ROOT ?? join(sdk, 'ndk', androidBunNdk)
 const core = join(work, 'core')
 const env = { ...process.env, ANDROID_NDK_ROOT: ndk, PEACH_CLOSURE_OUT: core }
 const runAsync = (...args: string[]) =>
@@ -117,7 +118,7 @@ const nativePromise = (async () => {
   // Nitro's Gradle/CMake build is independent of core Skia and host linking; overlap it.
   const nitroBuiltPromise = buildAndroidNitroPackages({
     app: repo,
-    roots: [],
+    roots: reactNative ? [androidKeyboardPackage(work, nitroRoot)] : [],
     nitro: nitroRoot,
     reactNative: nitro.reactNative,
     abi,
@@ -181,6 +182,7 @@ const nativePromise = (async () => {
   await linkAndroidNitroAddon({
     clang,
     nitroFlags: await androidNitroInputs(repo, clang, true),
+    reactModules: reactNative ? { archives: built.files, abi } : undefined,
     jscHeaders: join(engine, 'jsc'),
     embedHeaders: engine,
     libraries: link,
@@ -244,13 +246,14 @@ hostClasses({ ...unlinked, video: true }, runtimeArchives, [
   ...serviceClasses('unlinked'),
   { file: classes, classes: /^/ },
 ])
-// the linked classes compile against the libraries an app's build resolves to link them
+const { libraries, serviceLock } = await resolveAndroidServices(
+  androidLinkedServices.map((service) => service.library),
+  runtimeArchives,
+  !reactNative,
+)
 hostClasses(
   { ...unlinked, push: true, languageModel: true, maps: true, integrity: true },
-  await androidServiceLibraries(
-    androidLinkedServices.map((service) => service.library),
-    runtimeArchives,
-  ),
+  libraries,
   serviceClasses('linked'),
 )
 
@@ -268,7 +271,7 @@ console.log(
   writeAndroidRuntime(values.out, {
     target,
     abi: readCoreABI(join(repo, 'packages/peach-engine/native/core/peach_core.h')),
-    ndk: androidNdkVersion,
+    ndk: androidBunNdk,
     template: join(engine, 'libbun.so'),
     compiler,
     emulator,
@@ -278,6 +281,7 @@ console.log(
     hosts,
     classes,
     services,
+    serviceLock,
     archives: runtimeArchives,
     nitro,
     features: [...features, 'bundledAssets', ...(reactNative ? ['reactNative'] : [])],

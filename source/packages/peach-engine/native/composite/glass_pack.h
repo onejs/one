@@ -66,6 +66,7 @@ struct UIKitFrame {
     // to the surface, and how far past the group box the material paints
     double gx = 0, gy = 0, gw = 0, gh = 0;
     double X0 = 0, Y0 = 0, X1 = 0, Y1 = 0;
+    double f = 1;
     int left = 0, top = 0, right = 0, bottom = 0;
     double extent = 0;
     // everything the glass paints: its shadow extent around the group box joined with its layers'
@@ -269,14 +270,16 @@ UIKitPack packUIKit(const double* v, double x, double y, double w, double h, con
     frame.gy = gy;
     frame.gw = gw;
     frame.gh = gh;
-    const double X0 = frame.X0 = std::floor(capture[0] / f) * f;
-    const double Y0 = frame.Y0 = std::floor(capture[1] / f) * f;
-    const double X1 = frame.X1 = std::ceil(capture[2] / f) * f;
-    const double Y1 = frame.Y1 = std::ceil(capture[3] / f) * f;
-    const int left = frame.left = std::max(0.0, X0), top = frame.top = std::max(0.0, Y0);
-    frame.right = std::min(static_cast<double>(surfaceWidth), X1);
-    frame.bottom = std::min(static_cast<double>(surfaceHeight), Y1);
-    if (frame.right <= left || frame.bottom <= top) return UIKitPack::kNone;
+    frame.f = f;
+    frame.X0 = std::floor(capture[0] / f) * f;
+    frame.Y0 = std::floor(capture[1] / f) * f;
+    frame.X1 = std::ceil(capture[2] / f) * f;
+    frame.Y1 = std::ceil(capture[3] / f) * f;
+    frame.left = static_cast<int>(std::max(0.0, frame.X0));
+    frame.top = static_cast<int>(std::max(0.0, frame.Y0));
+    frame.right = static_cast<int>(std::min(static_cast<double>(surfaceWidth), frame.X1));
+    frame.bottom = static_cast<int>(std::min(static_cast<double>(surfaceHeight), frame.Y1));
+    if (frame.right <= frame.left || frame.bottom <= frame.top) return UIKitPack::kNone;
     // the material paints its shadow extent and the layers their outset
     const double extent = frame.extent = std::max({margin, 8 + 3 * shadowRadius, 16.0});
     const double arrowLeft = v[8] < 0 ? v[10] : 0, arrowRight = v[8] > 0 ? v[10] : 0;
@@ -286,8 +289,10 @@ UIKitPack packUIKit(const double* v, double x, double y, double w, double h, con
     frame.painted[2] = std::max(gx + gw + extent, x + w + 12 + arrowRight);
     frame.painted[3] = std::max(gy + gh + extent, y + h + 12 + arrowBottom);
     // a thumb reads its own capture, never a level's
-    const UIKitBackdrop chosen = backdrop(static_cast<const UIKitFrame&>(frame), !thumb);
+    const UIKitBackdrop chosen = backdrop(frame, !thumb);
     if (chosen == UIKitBackdrop::kNone) return UIKitPack::kNone;
+    const double X0 = frame.X0, Y0 = frame.Y0, X1 = frame.X1, Y1 = frame.Y1;
+    const int left = frame.left, top = frame.top;
     const bool level = chosen == UIKitBackdrop::kLevel;
     const double k = scale * 1.6 * surfaceDpr, px = 1 / dpr;
     const double hx = w / 2, hy = h / 2, r = std::min({v[4], hx, hy});
@@ -305,9 +310,12 @@ UIKitPack packUIKit(const double* v, double x, double y, double w, double h, con
     emit({a * invX, c * invY, b * invX, d * invY, (tx - X0) * invX, (ty - Y0) * invY});
     const double* shapeStart = next;
     emit({x + hx, y + hy, hx, hy, r, px});
-    // top left, top right, bottom right, bottom left
-    const bool cornered = !grouped && !v[5] && (v[15] != v[16] || v[16] != v[17] || v[17] != v[18]);
-    for (int i = 0; cornered && i < 4; i++) emit({std::min({v[15 + i], hx, hy})});
+    // top left, top right, bottom right, bottom left; always emit for single
+    // rounded rects so uniform and four-corner glass share one shader family.
+    const bool cornered = !grouped && !v[5];
+    const bool distinctCorners = cornered && hasDistinctCorners(v);
+    for (int i = 0; cornered && i < 4; i++)
+        emit({distinctCorners ? std::min({v[15 + i], hx, hy}) : r});
     if (v[5] && !grouped) {
         const double arrow[] = {v[6] - hx, v[7] - hy, v[8], v[9], v[10], v[11], v[12], v[13]};
         append(arrow);
@@ -455,7 +463,7 @@ UIKitPack packUIKit(const double* v, double x, double y, double w, double h, con
               : sidebar ? 1.0
                         : 0.0,
               sidebar ? 0.0 : 8.0, (shadowRadius * kept > 0 ? (1.0 / (shadowRadius * kept)) : 1e30),
-              (keyboard || sidebar || clear ? 0.0
+              (keyboard || sidebar || clear || v[kUIKitDisableShadow] ? 0.0
                                             : (0.04 + ((dark ? 0.56 : 0.36) * t)) * appearance * kept),
               0.0, 0.0, 0.0, ((clear ? 0.1 : 0.3) * appearance)});
         if (keyboard || clear)
@@ -478,8 +486,10 @@ UIKitPack packUIKit(const double* v, double x, double y, double w, double h, con
         append(shape);
         emit({dark ? 0.0 : -0.5333333333333333});
         tintBlend = next;
+        // neutral color burn floors negative channels before blending. keep color dodge extended.
+        const bool burn = v[26] < 0 && v[26] == v[30] && v[30] == v[34];
         emit({v[23], v[27], v[31], v[24], v[28], v[32], v[25], v[29], v[33], v[26], v[30], v[34], 0, 0, 0,
-              v[52] * appearance, 0, 1.2});
+              v[52] * appearance, 0, burn ? 1.0 : 0.0});
     }
     const auto highlightStart = next;
     auto highlightBlend = next;

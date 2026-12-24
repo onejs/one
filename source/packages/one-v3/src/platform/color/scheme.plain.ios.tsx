@@ -2,8 +2,9 @@ import { observeStyleViewport, styleViewport } from '@one/runtime/native/style-v
 import { AppState } from '@one/runtime/one/apple-lifecycle.ios'
 import { Storage } from '../storage/index.plain.ios'
 import { createNativeSchemeProvider } from './nativeSchemeProvider'
-import { createSchemeStore, schemeKey, type MetaThemeProps } from './schemeStore'
+import { createSchemeStore, schemeKey } from './schemeStore'
 
+export { MetaTheme } from './nativeSchemeProvider'
 export type { Scheme, SchemeSetting, UserScheme } from './schemeStore'
 
 declare global {
@@ -37,7 +38,3 @@ export const {
 } = store
 
 export const SchemeProvider = createNativeSchemeProvider(store.applyProvider)
-
-export function MetaTheme(_props: MetaThemeProps) {
-  return null
-}

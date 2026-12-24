@@ -1,5 +1,6 @@
 #include "computed_style.h"
 #include "../../counter_stats.h"
+#include "../../peach_core_css.h"
 #include "rule_set.h"
 
 #include "../color_parse.h"
@@ -462,6 +463,7 @@ std::string_view physicalProperty(std::string_view name, bool rtl) {
   const char c = name[0];
   if (c != '-' && c != 'i' && c != 'b' && c != 'm' && c != 'p') return name;
   if (c == '-') {
+    if (name == "-webkit-appearance") return "appearance";
     if (name == "-webkit-background-clip") return "background-clip";
     if (name == "-webkit-box-shadow") return "box-shadow";
     return name;
@@ -512,7 +514,7 @@ std::optional<bool> specifiedDirection(ValueView value, bool inherited, bool sub
 uint64_t hintsHash(const StyleHints& hints) {
   uint64_t hash = 0;
   for (auto text : {hints.tag, hints.inputType, hints.direction, hints.width, hints.height,
-                    hints.columnSpan, hints.rowSpan})
+                    hints.columnSpan, hints.rowSpan, hints.buttonLabel})
     hash = textHash(hash, text);
   hash = mix(hash, std::bit_cast<uint64_t>(hints.intrinsicWidth.value_or(0)));
   hash = mix(hash, std::bit_cast<uint64_t>(hints.intrinsicHeight.value_or(0)));
@@ -521,16 +523,17 @@ uint64_t hintsHash(const StyleHints& hints) {
   return mix(hash, hints.link | (hints.hidden << 1) | (hints.collapseWhitespace << 2) |
                    (hints.numericWidth << 3) | (hints.numericHeight << 4) | (hints.svg << 5) |
                    (hints.generated << 6) | (hints.marker << 7) | (hints.placeholder << 8) |
-                   (hints.placeholderMultiline << 9));
+                   (hints.placeholderMultiline << 9) | (hints.androidCheckable << 10) |
+                   (hints.uikitSwitch << 11) | (uint32_t(hints.systemButton) << 12));
 }
 
 struct OwnedHints {
-  std::array<std::string, 7> strings;
+  std::array<std::string, 8> strings;
   StyleHints view;
   explicit OwnedHints(const StyleHints& hints)
       : strings{std::string(hints.tag), std::string(hints.inputType), std::string(hints.direction),
                 std::string(hints.width), std::string(hints.height), std::string(hints.columnSpan),
-                std::string(hints.rowSpan)}, view(hints) {
+                std::string(hints.rowSpan), std::string(hints.buttonLabel)}, view(hints) {
     view.tag = strings[0];
     view.inputType = strings[1];
     view.direction = strings[2];
@@ -538,6 +541,7 @@ struct OwnedHints {
     view.height = strings[4];
     view.columnSpan = strings[5];
     view.rowSpan = strings[6];
+    view.buttonLabel = strings[7];
   }
 };
 
@@ -729,7 +733,7 @@ constexpr std::string_view textInputTypes[]{
 
 std::string_view inputType(const StyleHints& hints) {
   if (hints.tag != "input") return {};
-  constexpr std::string_view otherTypes[]{"checkbox", "range", "hidden", "color", "date", "time", "datetime-local"};
+  constexpr std::string_view otherTypes[]{"checkbox", "radio", "range", "hidden", "color", "date", "time", "datetime-local"};
   for (const auto type : textInputTypes)
     if (cssEqual(hints.inputType, type)) return type;
   for (const auto type : otherTypes)
@@ -768,6 +772,7 @@ class Compute {
   void svgStyle(const std::vector<ResolvedDeclaration>& declarations);
   bool attributeTokens(std::string_view name, ValueTokens& tokens);
   void defaultStyle(const std::vector<ResolvedDeclaration>& declarations);
+  void keepSwitchSize();
   bool declaration(const ResolvedDeclaration& declaration);
   void finish();
   void shadeBorderSides();
@@ -945,6 +950,20 @@ const std::vector<AuthoredValue>& browserSheet(std::string_view tag) {
     {"button", "background-color", "rgb(239, 239, 239)"},
     {"button", "text-align", "center"},
     {"button", "font", "13.333333px system-ui"},
+    // UIButton.Configuration.bordered()
+    {"#uikit-button #uikit-button-disabled", "display", "inline-block"},
+    {"#uikit-button #uikit-button-disabled", "padding", "7px 12px"},
+    {"#uikit-button #uikit-button-disabled", "text-align", "center"},
+    {"#uikit-button #uikit-button-disabled", "font", "17px system-ui"},
+    {"#uikit-button", "color", "-apple-system-blue"},
+    {"#uikit-button-disabled", "color", "-apple-system-tertiary-label"},
+    // material 3's tonal button
+    {"#material-button #material-button-disabled", "display", "inline-block"},
+    {"#material-button #material-button-disabled", "padding", "10px 24px"},
+    {"#material-button #material-button-disabled", "text-align", "center"},
+    {"#material-button #material-button-disabled", "font", "500 14px/20px system-ui"},
+    {"#material-button", "color", "-android-button-text"},
+    {"#material-button-disabled", "color", "-android-disabled-text"},
   };
   static const auto sheet = [] {
     std::unordered_map<std::string_view, std::vector<AuthoredValue>> byTag;
@@ -960,6 +979,27 @@ const std::vector<AuthoredValue>& browserSheet(std::string_view tag) {
   static const std::vector<AuthoredValue> none;
   const auto found = sheet.find(tag);
   return found == sheet.end() ? none : found->second;
+}
+
+// a browser stops drawing the system's button once the page styles its background or border,
+// or its last appearance is none
+template <typename Substitute>
+bool drawsOwnButton(std::span<const ValueBlock> blocks, Substitute&& substitute) {
+  const AuthoredValue* appearance = nullptr;
+  for (const auto& block : blocks)
+    for (const auto& decl : block.declarations) {
+      const auto name = physicalProperty(decl.name, false);
+      if (name == "all" || name.starts_with("background") ||
+          (name.starts_with("border") && name != "border-spacing" && name != "border-collapse")) return true;
+      if (name == "appearance") appearance = &decl;
+    }
+  if (!appearance) return false;
+  const auto none = [](ValueView value) {
+    return word(value, "none") || word(value, "initial") || word(value, "unset");
+  };
+  if (!hasValueSubstitution(appearance->tokens)) return none(appearance->tokens);
+  const auto value = substitute(appearance->tokens);
+  return !value || none(*value);
 }
 
 void Compute::apply(std::span<const ValueBlock> blocks) {
@@ -984,7 +1024,15 @@ void Compute::apply(std::span<const ValueBlock> blocks) {
     return result.variables->get(name, inputs_.registration);
   };
   lookup_ = &lookup;
-  const auto& uaRules = browserSheet(hints_.tag);
+  if (hints_.systemButton && !drawsOwnButton(blocks, [&](ValueView value) {
+        return substituteValue(value, lookup, inputs_.functions, inputs_.query, inputs_.registration,
+            result.dependencies);
+      })) result.systemButton = hints_.systemButton;
+  const bool material = result.systemButton & PEACH_SYSTEM_BUTTON_MATERIAL;
+  const auto& uaRules = browserSheet(!result.systemButton ? hints_.tag
+      : result.systemButton & PEACH_SYSTEM_BUTTON_DISABLED
+      ? (material ? "#material-button-disabled" : "#uikit-button-disabled")
+      : material ? "#material-button" : "#uikit-button");
   size_t totalDecls = uaRules.size();
   for (const auto& block : blocks) totalDecls += block.declarations.size();
   std::vector<ResolvedDeclaration> declarations;
@@ -2104,7 +2152,11 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
     if (!property || property->group != Group::Inherited) continue;
     if (name == "color") {
       const bool initial = word(value, "initial");
-      const auto color = initial ? std::optional(black) : resolveColor(value, inheritedColor, dark_, result.dependencies.bits);
+      // the system draws its button in its own scheme until the page names one
+      const bool system = result.systemButton && !decl.position && !text_.schemes;
+      if (system) result.dependencies.bits |= ColorScheme;
+      const auto color = initial ? std::optional(black)
+          : resolveColor(value, inheritedColor, system ? inputs_.dark : dark_, result.dependencies.bits);
       if (color) {
         accepted_ = true;
         current_ = *color;
@@ -2242,10 +2294,27 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
     records.erase(Group::Inherited, PEACH_FIELD_textShadowOffset);
     records.erase(Group::Inherited, PEACH_FIELD_textShadowRadius);
   }
-  const bool accent = tag == "progress" || inputType_ == "checkbox" || inputType_ == "range";
+  const bool accent = tag == "progress" || inputType_ == "checkbox" || inputType_ == "radio" || inputType_ == "range";
   const auto& color = accent ? text_.accent : text_.caret;
   if (color && (accent || tag == "textarea" || std::ranges::find(textInputTypes, inputType_) != std::end(textInputTypes)))
     records.set(Group::Paint, PEACH_FIELD_tintColor, PEACH_STYLE_NUMBER, (*color)[0], (*color)[1], (*color)[2], (*color)[3]);
+}
+
+// a switch cannot shrink, so a smaller box in the flow grows to hold it. boxes that hide the checkbox
+// (no size, one pixel, transparent, out of the flow) or draw their own control stay as authored.
+void Compute::keepSwitchSize() {
+  const auto position = firstValue(records.get(Group::Box, PEACH_FIELD_position));
+  if (position == PEACH_ENUM_position_absolute || position == PEACH_ENUM_position_fixed ||
+      firstValue(records.get(Group::Paint, PEACH_FIELD_opacity), 1) == 0 ||
+      firstValue(records.get(Group::Paint, PEACH_FIELD_appearance)) == PEACH_ENUM_appearance_none) return;
+  constexpr struct { uint32_t size, minimum; double natural; } axes[]{
+    {PEACH_FIELD_width, PEACH_FIELD_minWidth, 63}, {PEACH_FIELD_height, PEACH_FIELD_minHeight, 28}};
+  for (const auto& axis : axes) {
+    const auto* size = records.get(Group::Box, axis.size);
+    if (size && size->unit == PEACH_STYLE_POINT && size->value[0] > 1 && size->value[0] < axis.natural &&
+        !records.get(Group::Box, axis.minimum))
+      records.set(Group::Box, axis.minimum, PEACH_STYLE_POINT, axis.natural);
+  }
 }
 
 void Compute::defaultStyle(const std::vector<ResolvedDeclaration>& declarations) {
@@ -2282,6 +2351,8 @@ void Compute::defaultStyle(const std::vector<ResolvedDeclaration>& declarations)
     if (!content.text.empty() || !content.counted.empty())
       result.generatedContent = defaultMarker_ = std::make_shared<const GeneratedContent>(std::move(content));
   }
+  if (!hints_.buttonLabel.empty())
+    result.generatedContent = defaultMarker_ = std::make_shared<const GeneratedContent>(GeneratedContent{std::string(hints_.buttonLabel), {}});
   records.set(Group::Box, PEACH_FIELD_flexShrink, PEACH_STYLE_NUMBER, 1);
   if (directionSpecified_ || text_.rtl || cssEqual(hints_.direction, "ltr"))
     setKeyword("direction", text_.rtl ? "rtl" : "ltr");
@@ -2351,6 +2422,10 @@ void Compute::defaultStyle(const std::vector<ResolvedDeclaration>& declarations)
   if (inputType_ == "color") {
     records.set(Group::Box, PEACH_FIELD_width, PEACH_STYLE_POINT, 64);
     records.set(Group::Box, PEACH_FIELD_height, PEACH_STYLE_POINT, 36);
+  } else if (hints_.androidCheckable) {
+    result.controlIntrinsicSize = std::array{32.f, 32.f};
+  } else if (inputType_ == "radio") {
+    result.controlIntrinsicSize = std::array{28.f, 28.f};
   } else if (!inputType_.empty()) {
     const bool scalesText = inputs_.query.scaleFont &&
         std::ranges::find(textInputTypes, inputType_) != std::end(textInputTypes);
@@ -3478,6 +3553,7 @@ void Compute::finish() {
           backgroundSource_->tokens, std::move(lengths), inputs_.query, current_, backgroundSource_->name == "background", dark_});
     }
   }
+  if (hints_.uikitSwitch) keepSwitchSize();
   if (hints_.hidden || hints_.collapseWhitespace || inputType_ == "hidden" ||
       (hints_.generated && !hints_.placeholder && !result.generatedContent))
     setKeyword("display", "none");
@@ -3951,6 +4027,9 @@ std::shared_ptr<const ComputedStyle> ValueResolver::computeMatched(
       const double value = std::clamp(token.number / (token.kind == Kind::Percentage ? 100 : 1), 0.0, 1.0);
       opacity = peach_style_entry{PEACH_FIELD_opacity, PEACH_STYLE_NUMBER, {value, 0, 0, 0}};
     } else {
+      // a background decides whether the system draws the button
+      if (hints.systemButton && declaration.name != "color")
+        return computeCached(adapted, hints, parent, inputs, previous, inlineStyle);
       if (std::ranges::any_of(declaration.tokens, [](const ValueToken& token) {
             return token.kind == Kind::Ident && cssEqual(token.text, "currentcolor");
           })) return computeUncached(adapted, hints, parent, inputs, previous);

@@ -15,11 +15,11 @@ import { availableParallelism, homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { withKernelLock } from '../../../../../scripts/lib/kernel-lock'
 import { builderArchive } from '../../../scripts/builder-archive'
-import { androidClang, androidNdkToolchain, androidNdkVersion, androidSdk } from '../sdk'
+import { androidBunNdk, androidClang, androidNdkToolchain, androidSdk } from '../sdk'
 
 const here = import.meta.dirname
 const linux = '6.18.67'
-const key = createHash('sha256').update(`linux-${linux}:ndk-${androidNdkVersion}`)
+const key = createHash('sha256').update(`linux-${linux}:ndk-${androidBunNdk}`)
 for (const input of ['kernel.config', 'init.c'])
   key.update(readFileSync(join(here, input)))
 const inputKey = key.digest('hex')
@@ -86,7 +86,7 @@ if (import.meta.main) {
   if (operation !== '--publish' || !source || extra.length)
     throw new Error(`usage: kernel.ts --publish <Linux ${linux} source>`)
   const sdk = androidSdk()
-  const ndk = join(sdk, 'ndk', androidNdkVersion)
+  const ndk = join(sdk, 'ndk', androidBunNdk)
   const llvm = join(androidNdkToolchain(ndk), 'bin') + '/'
   const clang = androidClang(ndk, 'aarch64')
   const make = (build: string, ...args: string[]) =>

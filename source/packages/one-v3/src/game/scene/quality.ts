@@ -7,7 +7,7 @@ export type Quality = {
   renderScale?: number
   /** soft cap on shaded pixels per frame when renderScale is unset */
   pixelBudget?: number
-  /** closed-loop dynamic scaling (Phase 3) */
+  /** lowers the render resolution, down to `min`, while drawn frames take longer than `frameMs` */
   dynamicScale?: { min: number; max?: number; frameMs: number }
   msaa?: 1 | 4
   antialias?: 'none' | 'fxaa' | 'taa'
@@ -25,6 +25,7 @@ export type ResolvedQuality = {
   readonly dprMax: number
   readonly renderScale: number | undefined
   readonly pixelBudget: number
+  readonly dynamicScale: Quality['dynamicScale']
   readonly msaa: 1 | 4
   readonly antialias: 'none' | 'fxaa' | 'taa'
   readonly shadowAtlas: 1024 | 2048 | 4096 | 8192
@@ -115,6 +116,7 @@ export function resolveQuality(input?: Quality): ResolvedQuality {
         ? Math.min(2, Math.max(0.25, q.renderScale))
         : undefined,
     pixelBudget: q.pixelBudget ?? 2_600_000,
+    dynamicScale: q.dynamicScale,
     msaa: q.msaa ?? 4,
     antialias: q.antialias ?? 'none',
     shadowAtlas: q.shadowAtlas ?? 2048,
@@ -131,6 +133,7 @@ export function computeBackingSize(
   cssHeight: number,
   devicePixelRatio: number,
   q: ResolvedQuality,
+  dynamic = 1,
 ): { width: number; height: number; dpr: number; renderScale: number } {
   const dpr = Math.min(q.dprMax, Math.max(q.dprMin, devicePixelRatio || 1))
   const rawW = Math.max(1, Math.round(cssWidth * dpr))
@@ -143,11 +146,50 @@ export function computeBackingSize(
         ? Math.sqrt(q.pixelBudget / pixels)
         : 1
   }
+  scale *= dynamic
   return {
     width: Math.max(1, Math.round(rawW * scale)),
     height: Math.max(1, Math.round(rawH * scale)),
     dpr,
     renderScale: scale,
+  }
+}
+
+// follows the median of drawn frames, so one slow frame changes nothing. a display holds fast
+// frames to its refresh, which hides spare time, so the way back up is a trial: a scale that
+// proved too slow is not tried again.
+export function dynamicScaler({
+  min,
+  max = 1,
+  frameMs,
+}: NonNullable<Quality['dynamicScale']>) {
+  let scale = max
+  let ceiling = max
+  let good = 0
+  let frames: number[] = []
+  let elapsed = 0
+  return {
+    get scale() {
+      return scale
+    },
+    frame(interval: number) {
+      frames.push(interval)
+      elapsed += interval
+      if (frames.length < 3 || (frames.length < 20 && elapsed < 1000)) return false
+      const median = frames.sort((a, b) => a - b)[frames.length >> 1]!
+      frames = []
+      elapsed = 0
+      const before = scale
+      if (median > frameMs * 1.15) {
+        good = 0
+        ceiling = Math.max(min, scale * 0.9)
+        scale = Math.max(min, scale * Math.max(0.6, Math.sqrt(frameMs / median)))
+      } else if (++good >= 6) {
+        good = 0
+        scale = Math.min(ceiling, scale * 1.1)
+      }
+      return scale !== before
+    },
   }
 }
 

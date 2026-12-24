@@ -119,7 +119,7 @@ import UIKit
       return
     }
     guard window != nil, !actions.isEmpty else { return }
-    presentation.present(from: self) { makeController() }
+    presentation.present(from: self) { _ in makeController() }
   }
 
   private func makeController() -> UIAlertController {

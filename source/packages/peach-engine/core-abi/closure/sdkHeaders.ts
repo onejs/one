@@ -14,7 +14,9 @@ const sdkHeaderPath = new RegExp(
     .join('|'),
 )
 
-// `path` in the `/` form `dependencyPaths` and `portablePaths` give every path they read
+// `path` in the `/` form `dependencyPaths` and `portablePaths` give every path they read.
+// our wasm sdk's WASI.sdk sysroot changes with every sdk roll, so its headers
+// key by content like any other input.
 export function isImmutableSdkHeader(path: string): boolean {
-  return sdkHeaderPath.test(path)
+  return !path.includes('/WASI.sdk/') && sdkHeaderPath.test(path)
 }

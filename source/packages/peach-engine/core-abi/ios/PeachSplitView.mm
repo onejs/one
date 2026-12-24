@@ -230,10 +230,7 @@ static void widths(UISplitViewController* split, const SplitView& next, const Sp
   if (first) {
     UIViewController* parent = PeachContainingController(container);
     NSAssert(parent, @"a split view requires a containing view controller");
-    [parent addChildViewController:_controller];
-    _controller.view.frame = container.bounds;
-    [container addSubview:_controller.view];
-    [_controller didMoveToParentViewController:parent];
+    PeachAttachController(parent, _controller, container, true);
   } else {
     if (!CGRectEqualToRect(_controller.view.frame, container.bounds))
       _controller.view.frame = container.bounds;
@@ -286,9 +283,7 @@ static void widths(UISplitViewController* split, const SplitView& next, const Sp
 - (void)detach {
   _emit = nil;
   _controller.delegate = nil;
-  [_controller willMoveToParentViewController:nil];
-  [_controller.viewIfLoaded removeFromSuperview];
-  [_controller removeFromParentViewController];
+  PeachDetachController(_controller);
   _controller = nil;
   _screens = nil;
 }

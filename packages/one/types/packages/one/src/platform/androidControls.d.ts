@@ -1,5 +1,4 @@
 import { VideoPlayer } from "./VideoPlayer.android.js";
-import { WebView } from "./WebView.android.js";
 export declare const androidControls: {
     MaterialTheme: ({ children, colorScheme }: import("./composeTypes.js").ComposeMaterialThemeProps) => import("react").JSX.Element;
     BasicAlertDialog: ({ children, onDismissRequest, properties, ...props }: import("./composeTypes.js").ComposeBasicAlertDialogProps) => import("react").JSX.Element;
@@ -305,6 +304,5 @@ export declare const androidControls: {
     DatePickerDialog: ({ visible, selection, onConfirm, onDismiss, confirmLabel, dismissLabel, minimumDate, maximumDate, variant, showModeToggle, color, colors, ...props }: import("./composeTypes.js").ComposeDatePickerDialogProps) => import("react").JSX.Element;
     TimePickerDialog: ({ visible, selection, onConfirm, onDismiss, confirmLabel, dismissLabel, is24Hour, variant, color, colors, ...props }: import("./composeTypes.js").ComposeTimePickerDialogProps) => import("react").JSX.Element;
     VideoPlayer: typeof VideoPlayer;
-    WebView: typeof WebView;
     openFile: (uri: string, mimeType?: string) => Promise<void>;
 };

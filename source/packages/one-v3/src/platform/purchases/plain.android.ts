@@ -22,7 +22,8 @@ const purchases: typeof NativePurchases = {
     call('purchase', { productId, appAccountToken }),
   getCurrentEntitlements: () => call('getCurrentEntitlements'),
   getUnfinishedTransactions: () => call('getUnfinishedTransactions'),
-  finishTransaction: (transactionId) => call('finishTransaction', { transactionId }),
+  finishTransaction: (transactionId, options) =>
+    call('finishTransaction', { transactionId, consume: options?.consume === true }),
   sync: () => call('sync'),
   showManageSubscriptions: () => call('showManageSubscriptions'),
   addTransactionListener(listener) {

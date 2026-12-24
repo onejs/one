@@ -13,6 +13,8 @@ typedef enum peach_css_sheet_op {
   PEACH_CSS_SHEET_ENABLE,
   PEACH_CSS_SHEET_DISABLE,
   PEACH_CSS_SHEET_APPEND,
+  // adds a sheet whose every class names one rule that is the same in each sheet that has it
+  PEACH_CSS_SHEET_ADD_COMPLETE,
 } peach_css_sheet_op;
 
 typedef uint32_t (*peach_css_platform_color_fn)(const char*, size_t, uint32_t dark,
@@ -39,6 +41,14 @@ typedef enum peach_dom_capability {
   PEACH_DOM_OPENS_LINKS = 1,
   // a checkbox input draws as a native control that takes its own taps
   PEACH_DOM_NATIVE_CHECKBOX = 2,
+  // checkbox and radio inputs draw as android's 32 dp controls, and the page hears their taps
+  PEACH_DOM_ANDROID_CHECKABLES = 4,
+  // a checkbox input draws as uikit's switch, which has one size
+  PEACH_DOM_UIKIT_SWITCH = 8,
+  // a button the page gives no background or border draws as uikit's button
+  PEACH_DOM_UIKIT_BUTTON = 16,
+  // and as android's material button
+  PEACH_DOM_ANDROID_BUTTON = 32,
 } peach_dom_capability;
 void peach_css_set_dom_capabilities(peach_core*, uint32_t capabilities);
 
@@ -80,10 +90,20 @@ uint32_t peach_node_css_color(peach_core*, peach_node, const char*, size_t, doub
 uint64_t peach_css_generation(peach_core*);
 // canvas bitmap dimensions in pixels, independent of its css box
 peach_status peach_node_canvas_size(peach_core*, peach_node, uint32_t* width, uint32_t* height);
+// draws an SkPicture, clipped to its bounds, as the node's content; null clears it
+peach_status peach_node_set_picture(peach_core*, peach_node, const void* picture);
 // one longhand's computed value as getComputedStyle serializes it, in utf8;
 // returns its length, 0 for a property the serializer does not cover
 size_t peach_node_computed_value(peach_core*, peach_node, const char* property, size_t property_size,
     char* out, size_t capacity);
+// how the host draws a button behind its content: 0 when the page draws it
+typedef enum peach_system_button {
+  PEACH_SYSTEM_BUTTON = 1,
+  PEACH_SYSTEM_BUTTON_PRESSED = 2,
+  PEACH_SYSTEM_BUTTON_DISABLED = 4,
+  PEACH_SYSTEM_BUTTON_MATERIAL = 8,
+} peach_system_button;
+uint32_t peach_node_system_button(peach_core*, peach_node);
 typedef enum peach_selector_query {
   PEACH_SELECTOR_MATCHES, PEACH_SELECTOR_CLOSEST, PEACH_SELECTOR_FIRST, PEACH_SELECTOR_ALL,
 } peach_selector_query;

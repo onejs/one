@@ -1,11 +1,9 @@
+import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 
 export const androidBuildToolsVersion = '37.0.0'
-
-// the NDK the Android Bun engine and app builds compile with (scripts/ops/beast/android-toolchain.sh)
-export const androidNdkVersion = '27.1.12297006'
 
 type AndroidHost = {
   readonly platform: NodeJS.Platform
@@ -22,6 +20,8 @@ export function androidSdkLocation({ platform, environment, home }: AndroidHost)
     return join(environment.LOCALAPPDATA ?? join(home, 'AppData/Local'), 'Android/Sdk')
   return join(home, 'Android/Sdk')
 }
+
+export const androidBunNdk = '27.1.12297006'
 
 export function androidSdk() {
   const sdk = androidSdkLocation({
@@ -102,3 +102,15 @@ export function androidClang(
 }
 
 export type AndroidClang = ReturnType<typeof androidClang>
+
+// the packager runs java and javac from JAVA_HOME when it is set, as gradle does
+export function requireJdk() {
+  const home = process.env.JAVA_HOME
+  if (home) process.env.PATH = join(home, 'bin') + delimiter + process.env.PATH
+  if (
+    spawnSync('javac', ['-version'], { stdio: 'ignore', windowsHide: true }).status !== 0
+  )
+    throw new Error(
+      'No JDK found. Install JDK 17 or 21, then put it on your PATH or set JAVA_HOME to it.',
+    )
+}

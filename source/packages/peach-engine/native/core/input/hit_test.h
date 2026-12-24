@@ -28,6 +28,7 @@ constexpr uint32_t kPointerMask = 3;
 constexpr uint32_t kHidden = 1u << 2;
 // css pointer-events:none permits descendants whose own css overrides it.
 constexpr uint32_t kCssPointerNone = 1u << 3;
+constexpr uint32_t kUIKitHitTest = 1u << 4;
 // a press, responder, raw touch or gesture handler prop (hasResponderProps)
 constexpr uint32_t kResponder = 1u << 5;
 // a display: contents wrapper that claims the hit for its children
@@ -230,7 +231,14 @@ struct Explanation {
   int slot = -1;
 };
 Explanation explain(Host& host, const Query& query, int hit, int target);
-Result local_point(Host& host, int slot, double x, double y);
+// in_parent keeps the point in the space slot is laid out in, before its own transform
+Result local_point(Host& host, int slot, double x, double y, bool in_parent = false);
+// local_point for the live touch, whose view a native container may have composed away from its
+// box in this scene: `shift` is how far, in the view's space
+void compose_touch(double shift_x, double shift_y);
+Result touch_point(Host& host, int slot, double x, double y);
+// (x, y) in the react view whose touch handler reports slot's touches, or on the window
+Result page_point(int slot, double x, double y);
 int menu_scroll_exclusion(int slot);
 
 enum GestureKind { kNoGesture = 0, kPanGesture = 1, kDeferredPan = 2, kScrollGesture = 3 };
@@ -252,7 +260,6 @@ int content_touch_holder(int slot);
 // their recognizers, so a pan below the holder that is not a control owns it
 // from the down; anything else resolves from the holder
 GestureTarget held_gesture_target(int content, int holder);
-bool scroll_has_competing_pan(int slot);
 
 // what a touch landing on `slot` presses, each walking up to a portal view:
 // the nearest press of priority 2 or more, else the nearest lower one; the
@@ -281,6 +288,9 @@ bool owns_control_pan(int slot);
 enum PopGuard : int { kPopAllowed, kPopOutsideScreen, kPopHorizontalControl, kPopHorizontalScroll };
 PopGuard content_pop_guard(Host& host, int slot, const double* tags, size_t count);
 PopGuard content_pop_guard(Host& host, int slot, int screen);
+// ios 27 reports a touch this close to the side of the screen as an edge touch,
+// and only those pop over a horizontally scrolling view.
+inline constexpr double kScreenEdge = 5;
 
 // the scroll views a scroll runtime is bound to, in the order they bound; a
 // retired slot unbinds

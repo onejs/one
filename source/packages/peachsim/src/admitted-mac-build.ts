@@ -1,11 +1,12 @@
-import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { availableParallelism, homedir } from 'node:os'
-import { join } from 'node:path'
+import { availableParallelism } from 'node:os'
+import { runTeamMachine } from './team-machine'
 
 export type WindowAdmission =
-  | { kind: 'heavy' | 'quiet'; cores: number | null; scopes: string[] }
+  // own: the window was taken for this process alone, not for a script around it
+  | { kind: 'heavy' | 'quiet'; cores: number | null; scopes: string[]; own?: boolean }
   | { kind: 'external'; name: string; cores: null }
+let cachedTeamMachineInstalled: boolean | undefined
+
 // a host without tm (a stranger's machine, a disposable guest, or an isolated
 // HOME without ~/.team-machine) has no window registry, so its heavy work runs
 // unadmitted.
@@ -13,9 +14,11 @@ export function teamMachineInstalled(): boolean {
   // a parent that holds the admission (the runtime release's scratch home has no team machine
   // state for tm to read) leaves nothing for tm to place.
   if (process.env.CONTRAST_HEAVY_ADMITTED === '1') return false
-  if (!existsSync(join(homedir(), '.team-machine'))) return false
-  const result = spawnSync('tm', ['--version'], { stdio: 'ignore', windowsHide: true })
-  return !result.error && result.status === 0
+  if (cachedTeamMachineInstalled !== undefined) return cachedTeamMachineInstalled
+  const result = runTeamMachine(['--version'], { stdio: 'ignore' })
+  cachedTeamMachineInstalled =
+    result !== undefined && !result.error && result.status === 0
+  return cachedTeamMachineInstalled
 }
 
 // do not cache authority: release returns capacity while this process stays live.
@@ -32,12 +35,10 @@ export function windowAdmission(): WindowAdmission | null {
 }
 
 export function nativeWindowAdmission(): WindowAdmission | null {
-  if (!existsSync(join(homedir(), '.team-machine'))) return null
-  const result = spawnSync('tm', ['machine', 'grant', 'show', '--json'], {
-    encoding: 'utf8',
+  const result = runTeamMachine(['machine', 'grant', 'show', '--json'], {
     stdio: ['ignore', 'pipe', 'inherit'],
-    windowsHide: true,
   })
+  if (!result) return null
   // a host without tm (a disposable guest) has no window registry to admit it
   if (result.error && 'code' in result.error && result.error.code === 'ENOENT')
     return null
@@ -50,6 +51,7 @@ export function nativeWindowAdmission(): WindowAdmission | null {
     name?: string
     cores?: number
     scopes?: string[]
+    pgid?: number
   }
   if (entry.kind === 'external')
     return { kind: 'external', name: entry.name ?? '', cores: null }
@@ -59,6 +61,7 @@ export function nativeWindowAdmission(): WindowAdmission | null {
     kind: entry.kind,
     cores: entry.cores && entry.cores > 0 ? entry.cores : null,
     scopes: entry.scopes ?? [],
+    own: entry.pgid === process.pid,
   }
 }
 
@@ -71,9 +74,28 @@ export function admittedMacBuilderSlot(
 }
 
 // core count granted by the active window or agent-shell budget, capped by host parallelism.
+// unadmitted runs on shared fleet machines throttle to a safe slice (matching swiftBuildJobs)
+// so stacking local builds do not oversubscribe the host, while admitted and non-fleet runs keep full speed.
 export function admittedCores(fallbackCap = 16): number {
-  const granted = windowAdmission()?.cores ?? Number(process.env.TM_EXEC_CPU_CORES)
+  const admission = windowAdmission()
   const host = Math.max(1, availableParallelism())
+  if (admission) {
+    if (Number.isInteger(admission.cores) && admission.cores! > 0)
+      return Math.min(admission.cores!, host)
+    return Math.min(fallbackCap, host)
+  }
+  const granted = Number(process.env.TM_EXEC_CPU_CORES)
   if (Number.isInteger(granted) && granted > 0) return Math.min(granted, host)
+  if (teamMachineInstalled()) {
+    return Math.min(fallbackCap, 4, Math.max(1, Math.floor(host / 4)))
+  }
   return Math.min(fallbackCap, host)
+}
+
+// cap unadmitted/unsized Binaryen runs at 8 threads instead of availableParallelism()
+// (up to 128 on beast2 / 18 on Macs), where extra threads bloat arena RSS without
+// speeding up passes. explicit --cores grants and BINARYEN_CORES still apply.
+export function binaryenJobs(cores = admittedCores(8)): number {
+  const requested = Number(process.env.BINARYEN_CORES)
+  return Number.isInteger(requested) && requested > 0 ? Math.min(cores, requested) : cores
 }

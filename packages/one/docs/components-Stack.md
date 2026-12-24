@@ -36,6 +36,23 @@ A `Stack.Screen` `name` is the route file path inside the layout folder, without
 
 `Stack.Screen` and `screenOptions` take the stack options documented here, and nothing else: a tab option such as `tabBarIcon` fails the type check, since the iOS native stack throws for an option it has no host for.
 
+## Android transitions
+
+Set `animation` in `screenOptions` for the whole stack or in a screen's `options` for that screen. For example, `options={{ animation: 'slide_from_right' }}` slides the screen in from the right and back out to the right. The header back button, `router.back()` and Android Back use the same return transition.
+
+| `animation` | Android behavior |
+| --- | --- |
+| `'default'` or omitted | Material shared axis Z scales and fades between screens |
+| `'slide_from_right'`, `'slide_from_left'` | Slides across the full width from the named side |
+| `'slide_from_bottom'` | Slides up over the previous screen |
+| `'fade_from_bottom'` | Slides up and fades using Material shared axis Y |
+| `'fade'` | Crossfades between screens |
+| `'none'` | Changes screens immediately |
+
+Android treats `'ios_from_right'` and `'ios_from_left'` as the corresponding side slides. `'flip'` and `'simple_push'` use the default transition.
+
+On Android 14 and later, predictive Back lets you preview the previous screen during a swipe. Canceling the swipe keeps the current route. If a blocker or Back handler needs to decide whether to leave, the screen stays in place until the handler allows the change.
+
 ## Header composition API
 
 Configure the native header with `Stack.Header`:

@@ -1,6 +1,6 @@
 {
   "name": "one",
-  "version": "3.13.0",
+  "version": "3.22.0",
   "description": "The fastest cross-platform framework: native apps and the web from one binary.",
   "license": "MIT",
   "type": "module",
@@ -33,6 +33,10 @@
     "./dom/client": {
       "types": "./types/packages/one/src/dom/client.d.ts",
       "default": "./dist-lib/packages/one/src/dom/client.js"
+    },
+    "./dom/native": {
+      "types": "./types/packages/one/src/dom/native.d.ts",
+      "default": "./dist-lib/packages/one/src/dom/native.js"
     },
     "./env": {
       "types": "./types/packages/one/env.d.ts"
@@ -164,9 +168,6 @@
       "types": "./types/packages/one/src/platform/sdk/linuxRuntime.d.ts",
       "default": "./dist-lib/packages/one/src/platform/sdk/linuxRuntime.js"
     },
-    "./ios/web-view": {
-      "types": "./types/packages/one/src/platform/WebView.ios.d.ts"
-    },
     "./router": {
       "types": "./types/packages/one/src/router/index.d.ts",
       "default": "./dist-lib/packages/one/src/router/index.js"
@@ -225,7 +226,7 @@
     }
   },
   "bin": {
-    "one": "bin/one"
+    "one": "bin/one.js"
   },
   "peerDependencies": {
     "typegpu": "0.12.7"

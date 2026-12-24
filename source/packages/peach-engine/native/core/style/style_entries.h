@@ -102,6 +102,7 @@ inline bool guestBooleanField(uint32_t id) {
     case field("_accessibilityReadsChildren"): case field("_accessibilityReadsFirst"):
     case field("_swiftUIMenuPrimaryAction"):
     case field("_accessibilityLayered"): case field("_swiftUIAccessibilityButtonFrame"):
+    case field("_swiftUIAccessibilityFormRowText"):
       return true;
     default: return false;
   }

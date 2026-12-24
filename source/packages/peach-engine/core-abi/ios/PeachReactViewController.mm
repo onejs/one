@@ -30,7 +30,6 @@
 #include "../core/css.h"
 #include "../native/PeachHostLoop.h"
 #if PEACH_NATIVE_WEBGPU
-#import "PeachGPU.h"
 #include "../gpu/webgpu_jsc.h"
 #endif
 #import "OneV3Updates.h"
@@ -105,6 +104,12 @@ static BOOL hasRegisteredAppMenu;
   PeachMount* mount = self.runtime.mount;
   NSArray* elements = mount.rootView == self ? [mount mountedAccessibilityElements] : nil;
   return elements ?: PeachAccessibilityChildren(self);
+}
+// uikit's default walks the elements in document order, so an overlay lost to the content under it
+- (id)accessibilityHitTest:(CGPoint)point withEvent:(UIEvent*)event API_AVAILABLE(ios(18.0)) {
+  PeachMount* mount = self.runtime.mount;
+  id hit = mount.rootView == self ? [mount accessibilityElementAt:point] : nil;
+  return hit ?: [super accessibilityHitTest:point withEvent:event];
 }
 - (void)didMoveToWindow {
   [super didMoveToWindow];
@@ -416,6 +421,8 @@ static void profileTap(UITouch* touch) {
         if (!_diagnosticTouchMoved) {
           _diagnosticTouchMoved = YES;
           PeachDiagnosticTouch(PeachDiagnosticTouchPhase::FirstMove, touch.timestamp);
+        } else {
+          PeachDiagnosticMotion();
         }
         break;
       case UITouchPhaseEnded:
@@ -623,6 +630,7 @@ static void profileTap(UITouch* touch) {
   NSUInteger _framesSinceHeapSweep;
   unsigned _heapSweeps;
   BOOL _retiredHeapPending;
+  unsigned _framesSinceCollection;
   peach_device _device;
   uint32_t _colorTraits;
   NSURLSessionDataTask* _bundleTask;
@@ -697,7 +705,6 @@ static void profileTap(UITouch* touch) {
     OneLaunchScreenAfterRelease(^{
 #if PEACH_NATIVE_WEBGPU
       PeachWebGPUPrewarmCache();
-      [PeachGPU prewarmLayerCopy];
 #endif
       dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         (void)[UIImage systemImageNamed:@"ellipsis"];
@@ -713,6 +720,8 @@ static void profileTap(UITouch* touch) {
     name:@"RCTTriggerReloadCommandNotification" object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applyPendingDevice)
     name:UIApplicationWillEnterForegroundNotification object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(collectInBackground)
+    name:UIApplicationDidEnterBackgroundNotification object:nil];
   __weak PeachReactViewController* weakSelf = self;
   [self registerForTraitChanges:@[UITraitUserInterfaceStyle.class, UITraitAccessibilityContrast.class,
       UITraitUserInterfaceLevel.class, UITraitPreferredContentSizeCategory.class]
@@ -1332,6 +1341,7 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
   _heapSweepTimer = nil;
   _heapSweeps = 0;
   _retiredHeapPending = NO;
+  _framesSinceCollection = 0;
   _lastFrameAt = 0;
   _lastHeapSweepAt = 0;
   _framesSinceHeapSweep = 0;
@@ -1385,6 +1395,7 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
   __weak PeachReactViewController* weakSelf = self;
   _runtime.onReload = ^{ [weakSelf reload]; };
   _runtime.onDevStatus = ^(NSString* text) { [weakSelf showDevStatus:text]; };
+  _runtime.onDevErrorCleared = ^{ [weakSelf dismissDevError]; };
   _runtime.onDevMenu = ^{ [weakSelf openDevMenu]; };
   _runtime.onDevMenuEnabled = ^(BOOL enabled) { [weakSelf setDevMenuEnabled:enabled]; };
   _runtime.onWake = ^{ [weakSelf requestFrame]; };
@@ -1581,8 +1592,7 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
   if (_headless) return;
   ++_framesSinceHeapSweep;
   if (!_lastHeapSweepAt) _lastHeapSweepAt = time;
-  if (!_heapSweeps && !_retiredHeapPending &&
-      _framesSinceHeapSweep >= 20 && time - _lastHeapSweepAt >= 15.0) {
+  if (!_heapSweeps && _framesSinceHeapSweep >= 20 && time - _lastHeapSweepAt >= 15.0) {
     // periodic zero/ws/timer turns never form a 250ms display burst; arm one quiet sweep so mimalloc purges dirty pages.
     _heapSweeps = 1;
     _heapSweepAt = time + 1.5;
@@ -1590,8 +1600,16 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
   }
 }
 
+// a full collection stops main until its helper threads finish, so garbage waits until nobody can touch the app
+- (void)collectInBackground {
+  if (!_running || (!_retiredHeapPending && _framesSinceCollection < 200)) return;
+  _retiredHeapPending = NO;
+  _framesSinceCollection = 0;
+  [_runtime collectRetiredHeap];
+}
+
 - (void)scheduleHeapSweep {
-  if (_heapSweepTimer || (!_heapSweeps && !_retiredHeapPending)) return;
+  if (_heapSweepTimer || !_heapSweeps) return;
   const double delay = std::max(0.0, _heapSweepAt - CACurrentMediaTime());
   __weak PeachReactViewController* weakSelf = self;
   _heapSweepTimer = [NSTimer timerWithTimeInterval:delay repeats:NO block:^(NSTimer*) {
@@ -1602,8 +1620,7 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
     const double now = CACurrentMediaTime();
     if (owner->_heapSweepAt <= now) {
       const double sinceLastSweep = owner->_lastHeapSweepAt > 0 ? now - owner->_lastHeapSweepAt : 0;
-      const double frameQuiet = owner->_retiredHeapPending ? 0.5
-          : (sinceLastSweep >= 30.0 ? 0.25 : 1.5);
+      const double frameQuiet = sinceLastSweep >= 30.0 ? 0.25 : 1.5;
       if (!PeachDiagnosticsInteraction(now).idle) {
         owner->_heapSweepAt = now + 0.25;
       } else if (now - owner->_lastFrameAt < frameQuiet) {
@@ -1612,13 +1629,6 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
       } else if ((owner->_taskTimer && owner->_taskTimer.fireDate.timeIntervalSinceNow < 0.008) ||
                  (owner->_wakeTimer && owner->_wakeTimer.fireDate.timeIntervalSinceNow < 0.008)) {
         owner->_heapSweepAt = now + 0.02;
-      } else if (owner->_retiredHeapPending) {
-        owner->_retiredHeapPending = NO;
-        [owner->_runtime collectRetiredHeap];
-        const double doneAt = CACurrentMediaTime();
-        owner->_lastHeapSweepAt = doneAt;
-        owner->_framesSinceHeapSweep = 0;
-        owner->_heapSweepAt = doneAt + 0.9;
       } else {
         [owner->_runtime collectIdleHeap];
         --owner->_heapSweeps;
@@ -1722,6 +1732,7 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
     } else {
       [self noteHeapActivityAt:time];
     }
+    ++_framesSinceCollection;
   }
   const BOOL drawingWorlds = [_mount advanceWorldsAt:linkTarget];
   const double time = hasWork || hadNativeMotion ? CACurrentMediaTime() : nowSec;

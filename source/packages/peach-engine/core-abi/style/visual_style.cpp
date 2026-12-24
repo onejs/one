@@ -1,6 +1,7 @@
 #include "visual_style.h"
 #include "peach_core_closure_fields.h"
 #include "../../native/scene_table.h"
+#include "../../native/core/style/slot_records.h"
 #include "../../native/core/style/visual_style.h"
 
 #include <cmath>
@@ -10,15 +11,15 @@ using namespace peach_core_impl;
 using namespace peach_scene;
 
 struct peach_core_impl::VisualStyles {
-  std::vector<VisualRecord> records;
+  peach_style_store::SlotRecords<VisualRecord> records;
 };
 
 namespace {
 
 VisualRecord& recordAt(VisualStyles* styles, peach_core* core, int slot) {
   auto& records = styles->records;
-  if (slot >= static_cast<int>(records.size())) records.resize(capacity(core));
-  return records[slot];
+  if (static_cast<size_t>(slot) >= records.size()) records.resize(static_cast<size_t>(capacity(core)));
+  return records.write(static_cast<size_t>(slot));
 }
 
 }  // namespace
@@ -28,6 +29,7 @@ void peach_core_impl::visualStylesDestroy(VisualStyles* styles) { delete styles;
 
 bool peach_core_impl::visualStyleOwns(const peach_closure_style_entry& entry) {
   switch (entry.field) {
+    case PEACH_FIELD_appearance:
     case PEACH_FIELD_boxSizing:
     case PEACH_FIELD_objectFit:
     case PEACH_FIELD_pointerEvents:
@@ -47,6 +49,8 @@ bool peach_core_impl::visualStyleOwns(const peach_closure_style_entry& entry) {
 bool peach_core_impl::visualStyleValid(const peach_closure_style_entry& entry) {
   if (entry.unit == peach_core_style::kUnitUnset) return true;
   switch (entry.field) {
+    case PEACH_FIELD_appearance:
+      return entry.unit == 0 && (entry.value[0] == PEACH_ENUM_appearance_auto || entry.value[0] == PEACH_ENUM_appearance_none);
     case PEACH_FIELD_boxSizing:
       return entry.unit == 0 && entry.value[0] >= 0 && entry.value[0] < PEACH_ENUM_boxSizing_COUNT &&
              std::floor(entry.value[0]) == entry.value[0];
@@ -89,6 +93,8 @@ bool peach_core_impl::visualStyle(VisualStyles* styles, peach_core* core, int sl
   const bool unset = entry.unit == peach_core_style::kUnitUnset;
 
   switch (entry.field) {
+    // the page reads this from the computed style, to choose whether a control mounts
+    case PEACH_FIELD_appearance: break;
     case PEACH_FIELD_boxSizing:
       r.boxSizing = unset ? defaults.boxSizing : static_cast<uint32_t>(entry.value[0]);
       r.hasBoxSizing = !unset;
@@ -149,10 +155,10 @@ bool peach_core_impl::visualStyle(VisualStyles* styles, peach_core* core, int sl
   return true;
 }
 
-const VisualRecord& peach_core_impl::visualStyleRecord(VisualStyles* styles, peach_core* core, int slot) {
+const VisualRecord& peach_core_impl::visualStyleRecord(VisualStyles* styles, peach_core*, int slot) {
   static const VisualRecord kDefault{};
-  if (!styles || slot < 0 || slot >= static_cast<int>(styles->records.size())) return kDefault;
-  return styles->records[slot];
+  if (!styles || slot < 0) return kDefault;
+  return styles->records.read(static_cast<size_t>(slot));
 }
 
 peach_mount_interface_style peach_core_impl::mountInterfaceStyle(peach_core* core, int slot, int parent) {
@@ -177,7 +183,5 @@ peach_mount_interface_style peach_core_impl::mountInterfaceStyle(peach_core* cor
 }
 
 void peach_core_impl::visualStyleRetire(VisualStyles* styles, int slot) {
-  if (styles && slot >= 0 && slot < static_cast<int>(styles->records.size())) {
-    styles->records[slot] = VisualRecord{};
-  }
+  if (styles && slot >= 0) styles->records.reset(static_cast<size_t>(slot));
 }

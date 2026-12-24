@@ -29,13 +29,13 @@ function decodeXmlEntities(text: string): string {
   return text.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (full, entity: string) => {
     if (entity.startsWith('#x') || entity.startsWith('#X')) {
       const code = Number.parseInt(entity.slice(2), 16)
-      return Number.isFinite(code) ? String.fromCodePoint(code) : full
+      return code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full
     }
     if (entity.startsWith('#')) {
       const code = Number.parseInt(entity.slice(1), 10)
-      return Number.isFinite(code) ? String.fromCodePoint(code) : full
+      return code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full
     }
-    return NAMED_ENTITIES[entity] ?? full
+    return Object.hasOwn(NAMED_ENTITIES, entity) ? NAMED_ENTITIES[entity]! : full
   })
 }
 

@@ -1,8 +1,11 @@
 import type { RuntimeScheduler, Work } from './hostContract'
 
+// a turn of work, and how long the host gives it
+type Turn = (timedOut: boolean, milliseconds?: number) => Turn | void
+
 type NativeScheduler = {
   unstable_NormalPriority: number
-  unstable_scheduleCallback(priority: number, work: Work): object
+  unstable_scheduleCallback(priority: number, turn: Turn): object
   unstable_cancelCallback(task: object): void
   unstable_shouldYield(): boolean
 }
@@ -34,16 +37,27 @@ export function runtimeScheduler(
 ): RuntimeScheduler {
   if (isNativeScheduler(native)) {
     let nativeYieldChecks = 0
+    let turnEnd = 0
+    const turn =
+      (work: Work): Turn =>
+      (timedOut, milliseconds = 0) => {
+        turnEnd = performance.now() + milliseconds
+        const rest = work(timedOut)
+        return rest && turn(rest)
+      }
     return {
       schedule(work) {
         const task = native.unstable_scheduleCallback(
           native.unstable_NormalPriority,
-          work,
+          turn(work),
         )
         return () => native.unstable_cancelCallback(task)
       },
       // react asks after every unit of work; a host call each time costs more than the work.
-      shouldYield: () => (++nativeYieldChecks & 7) === 0 && native.unstable_shouldYield(),
+      shouldYield: (ranAppCode) =>
+        ((ranAppCode && performance.now() >= turnEnd) ||
+          (++nativeYieldChecks & 7) === 0) &&
+        native.unstable_shouldYield(),
     }
   }
 
@@ -143,8 +157,9 @@ export function runtimeScheduler(
         task.work = undefined
       }
     },
-    shouldYield: () =>
-      (++yieldChecks & 15) === 0 && performance.now() >= Math.min(deadline, frameEnd),
+    shouldYield: (ranAppCode) =>
+      (ranAppCode || (++yieldChecks & 15) === 0) &&
+      performance.now() >= Math.min(deadline, frameEnd),
   }
 }
 

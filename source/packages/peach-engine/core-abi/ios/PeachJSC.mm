@@ -12,8 +12,10 @@
 #import "../apple/PeachDrawing.h"
 #endif
 #import "PeachMount.h"
+#import "PeachNavigation.h"
 #import "PeachTableList.h"
 #include <array>
+#include <malloc/malloc.h>
 #include <os/log.h>
 #include <memory>
 #if PEACH_NATIVE_WEBGPU
@@ -43,6 +45,7 @@ void PeachInstallWorldPhysics(JSContextRef);
 #import "PeachImage.h"
 #import "PeachTextInput.h"
 #import "PeachKeyboard.h"
+#import "PeachGPU.h"
 #import "PeachLaunchScreen.h"
 #import "PeachSystemBars.h"
 #import "PeachMenu.h"
@@ -401,7 +404,8 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
     },
   });
   peach_css_set_reduced_motion(_core, UIAccessibilityIsReduceMotionEnabled());
-  peach_css_set_dom_capabilities(_core, PEACH_DOM_OPENS_LINKS | PEACH_DOM_NATIVE_CHECKBOX);
+  peach_css_set_dom_capabilities(_core, PEACH_DOM_OPENS_LINKS | PEACH_DOM_NATIVE_CHECKBOX |
+                                       PEACH_DOM_UIKIT_SWITCH | PEACH_DOM_UIKIT_BUTTON);
   peach_core_impl::painterUseCoreText(_core);
   _images.core = _core;
   _text = [[PeachText alloc] initWithCore:_core];
@@ -841,7 +845,24 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   [self report:[NSString stringWithFormat:@"%@: %s (%u)", message, error, status]];
 }
 
+// the window's error listeners hear it first, as in a browser; one that cancels it keeps it out of the log
 - (void)reportException:(JSValueRef)exception {
+  JSStringRef reporterKey = JSStringCreateWithUTF8CString("__oneReportError");
+  JSObjectRef global = JSContextGetGlobalObject(_context);
+  JSValueRef reporter = JSObjectGetProperty(_context, global, reporterKey, nullptr);
+  JSStringRelease(reporterKey);
+  if (reporter && JSValueIsObject(_context, reporter)) {
+    JSObjectRef function = JSValueToObject(_context, reporter, nullptr);
+    JSValueRef thrown = nullptr;
+    if (function && JSObjectIsFunction(_context, function)) {
+      JSValueRef handled = JSObjectCallAsFunction(_context, function, global, 1, &exception, &thrown);
+      if (!thrown && handled && JSValueToBoolean(_context, handled)) return;
+    }
+  }
+  [self logException:exception];
+}
+
+- (void)logException:(JSValueRef)exception {
   PeachDiagnosticEvent(PeachDiagnosticKind::JavaScriptError, 1);
   JSValueProtect(_context, exception);
   const auto description = string(_context, exception);
@@ -851,16 +872,6 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
     JSValueRef value = JSObjectGetProperty(_context, JSValueToObject(_context, exception, nullptr), key, nullptr);
     JSStringRelease(key);
     if (value && JSValueIsString(_context, value)) stack = string(_context, value);
-  }
-  JSStringRef handlerKey = JSStringCreateWithUTF8CString("__peachReportException");
-  JSObjectRef global = JSContextGetGlobalObject(_context);
-  JSValueRef handler = JSObjectGetProperty(_context, global, handlerKey, nullptr);
-  JSStringRelease(handlerKey);
-  if (handler && JSValueIsObject(_context, handler)) {
-    JSObjectRef function = JSValueToObject(_context, handler, nullptr);
-    if (JSObjectIsFunction(_context, function)) {
-      JSObjectCallAsFunction(_context, function, global, 1, &exception, nullptr);
-    }
   }
   JSValueUnprotect(_context, exception);
   std::string message = description.empty() ? "JavaScript exception" : description;
@@ -1066,7 +1077,9 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
     auto retained = JSGlobalContextRetain(JSContextGetGlobalContext(context));
     PeachOpenExternalURL(url, ^(BOOL opened) {
       PeachJSC* owner = weakSelf;
-      if (owner && owner->_context == retained) {
+      // a released host destroyed its runtime, so the context is gone with it
+      if (!owner) return;
+      if (owner->_context == retained) {
         JSValueRef values[] = {JSValueMakeNumber(retained, request), JSValueMakeBoolean(retained, opened)};
         [owner invoke:"peachAppleURLResult" count:2 args:values];
       }
@@ -1400,10 +1413,12 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
       JSValueProtect(context, resolve);
       __weak PeachJSC* weakSelf = self;
       auto finish = ^(JSValueRef (^makeValue)(JSGlobalContextRef)) {
+        // a released host destroyed its runtime, so there is nothing to lock or unprotect
+        PeachJSC* owner = weakSelf;
+        if (!owner) return;
         {
           peach::JscApiLock lock(retainedContext);
-          PeachJSC* owner = weakSelf;
-          if (owner && owner->_context == retainedContext) {
+          if (owner->_context == retainedContext) {
             JSValueRef result = makeValue(retainedContext);
             [owner callNativeCallback:resolve count:1 args:&result];
           }
@@ -1502,12 +1517,16 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
     PeachDiagnosticEvent(PeachDiagnosticKind::JavaScriptError, 2);
     [self report:[NSString stringWithUTF8String:string(context, args[1]).c_str()]];
   }
+  else if (op == "clearError") {
+    if (self.onDevErrorCleared) self.onDevErrorCleared();
+  }
   else if (op == "devStatus") {
     if (count == 2 && self.onDevStatus)
       self.onDevStatus([NSString stringWithUTF8String:string(context, args[1]).c_str()]);
   }
+  // an unhandled rejection the window's listeners left uncancelled
   else if (op == "exception") {
-    [self reportException:args[1]];
+    [self logException:args[1]];
   }
   else if (op == "socketOpen") {
     if (count != 3) return result;
@@ -1717,6 +1736,10 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
     NSString* name = [NSString stringWithUTF8String:string(context, args[2]).c_str()];
     [self.mount containerCommand:node(1) name:name payload:record(context, args[3])];
   }
+  else if (op == "documentDirection" && count == 2) {
+    PeachSetDocumentDirection(self.mount.rootView.window.windowScene,
+                              [NSString stringWithUTF8String:string(context, args[1]).c_str()]);
+  }
   else if (op == "keyboardDismiss") {
     [_keyboard dismiss];
   }
@@ -1738,6 +1761,10 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   }
   else if (op == "captureElement" && count == 8) {
 #if PEACH_NATIVE_WEBGPU
+    if (!node(1)) {
+      [PeachGPU prewarmLayerCopy];
+      return result;
+    }
     JSObjectRef resolve = nullptr;
     JSObjectRef promise = JSObjectMakeDeferredPromise(context, &resolve, nullptr, exception);
     if (!promise) return JSValueMakeUndefined(context);
@@ -1748,10 +1775,11 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
         rect:CGRectMake(number(3), number(4), number(5), number(6))
         maxDimension:number(7)
         done:^(IOSurfaceRef surface, id<MTLSharedEvent> event, uint64_t value, CGRect bounds) {
+          PeachJSC* owner = weakSelf;
+          if (!owner) return;
           {
             peach::JscApiLock lock(retained);
-            PeachJSC* owner = weakSelf;
-            if (owner && owner->_context == retained) {
+            if (owner->_context == retained) {
               JSValueRef shot = JSValueMakeNull(retained);
               if (surface) {
                 JSObjectRef out = JSObjectMake(retained, nullptr, nullptr);
@@ -2500,7 +2528,9 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   if (_embedded) bun_embed_collect_idle();
 }
 - (void)collectRetiredHeap {
+  if (_core) peach_core_impl::painterPurgeTextCaches(_core);
   if (_embedded) bun_embed_collect_full();
+  malloc_zone_pressure_relief(nullptr, 0);
 }
 
 - (void)memoryWarning {
@@ -2509,7 +2539,6 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
     PeachJSC* owner = weakSelf;
     if (!owner || !owner->_core) return;
     if (owner->_context) [owner invoke:"peachMemoryWarning" count:0 args:nullptr];
-    peach_core_impl::painterPurgeTextCaches(owner->_core);
     [owner collectRetiredHeap];
   });
 }

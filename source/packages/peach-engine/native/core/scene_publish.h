@@ -126,6 +126,12 @@ class ScenePublisher {
     bool (*hasRemoteAssetProps)(int) = nullptr;
     peach_list_presentation (*listRow)(int) = nullptr;
     std::vector<uint8_t> (*layerShader)(int) = nullptr;
+    // the slot's own opacity where the reader presents another over it, nan for the one it shows
+    double (*ownOpacity)(int) = nullptr;
+    // the style an animation shows on the slot in place of its own, empty for none
+    std::vector<peach_style_entry> (*presentedStyle)(int) = nullptr;
+    // the frame time a layout transition is sent at, for a reader on another clock
+    double layoutSampleMs = NAN;
     bool publishImported = false;
     // optional direct view of per-slot 16-byte TextLane records (uint32_t revision at offset 12)
     const uint8_t* textLaneBytes = nullptr;
@@ -228,6 +234,7 @@ class ScenePublisher {
     uint64_t bitmap = 0, stacking = 0, hit = 0, scrollPosition = 0;
     uint64_t pictureVariants = 0, scroll = 0, modelScroll = 0, paintState = 0;
     uint64_t layoutPlacement = 0, controllerLayout = 0, guestView = 0, sharedLayout = 0;
+    uint64_t controllerAccessibility = 0;
     // the pixels per point its picture's shared images were sized for, 0 for none
     double pictureDensity = 0;
     // the width its guest bitmap was packed at, 0 for none
@@ -239,7 +246,7 @@ class ScenePublisher {
     uint64_t glassProgram = 0, scrollPaint = 0, backdropGroup = 0, caret = 0, editMenu = 0, glassContent = 0;
     uint64_t cssPaintParent = 0;
     uint64_t flexTransform = 0, glassGlow = 0, foregroundMix = 0, graphPresentation = 0;
-    uint64_t layoutTransition = 0, centered = 0, oneTransform = 0;
+    uint64_t layoutTransition = 0, centered = 0, oneTransform = 0, presentedStyle = 0;
     // the last media intent sequence the receiver holds
     uint32_t mediaIntent = 0;
   };

@@ -21,10 +21,15 @@ export function listRecord(props: ListProps, trailingBytes = 0): Uint8Array {
   view.setFloat64(16, props.lead, true)
   view.setUint32(24, motion ? 1 : 0, true)
   view.setFloat64(32, followThreshold?.value ?? 0, true)
-  for (let i = 0; i < keys.length; i++) {
-    const k = keys[i]!
-    if (typeof k === 'number') view.setUint32(header + i * 8, k, true)
-    else view.setBigUint64(header + i * 8, k, true)
+  if (keys instanceof Uint32Array) {
+    const u32 = new Uint32Array(bytes.buffer, header, keys.length * 2)
+    for (let i = 0; i < keys.length; i++) u32[i << 1] = keys[i]!
+  } else {
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i]!
+      if (typeof k === 'number') view.setUint32(header + i * 8, k, true)
+      else view.setBigUint64(header + i * 8, k, true)
+    }
   }
   let offset = end
   for (const driver of motion ?? []) {

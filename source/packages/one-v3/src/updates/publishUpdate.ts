@@ -8,7 +8,6 @@ import { buildCoreAppRelease, buildCoreModuleSource } from '@one/native-engine/b
 import { jsonArray, jsonObject, jsonRecord, jsonString } from '@one/native-engine/json'
 import { generateAndroidApp, generateIOSApp } from '../build/iosApp'
 import {
-  domBuildId,
   iosModuleUpdate,
   moduleContractHash,
   type IOSModuleContract,
@@ -19,7 +18,6 @@ function isModuleContract(value: unknown): value is IOSModuleContract {
   return (
     jsonObject(value) &&
     jsonString(value.app) &&
-    (value.dom === null || jsonString(value.dom)) &&
     jsonRecord(value.define, jsonString) &&
     jsonRecord(
       value.modules,
@@ -69,7 +67,7 @@ export async function publishUpdate({
         ),
       code: string,
       modules: { code: string; asset: OneUpdatesManifest['launchAsset'] } | undefined,
-      resources: { data: Buffer; asset: OneUpdatesManifest['launchAsset'] }[],
+      maps: Record<string, string>,
     ) => {
       const bytes = Buffer.from(JSON.stringify(manifest))
       const manifestHash = createHash('sha256').update(bytes).digest('base64url')
@@ -78,10 +76,6 @@ export async function publishUpdate({
         await mkdir(join(destination, 'assets'))
         await writeFile(join(destination, manifest.launchAsset.url), code)
         if (modules) await writeFile(join(destination, modules.asset.url), modules.code)
-        const files = new Map(resources.map(({ asset, data }) => [asset.url, data]))
-        await Promise.all(
-          [...files].map(([url, data]) => writeFile(join(destination, url), data)),
-        )
         await writeFile(
           join(destination, 'assets', `${manifestHash}.sig`),
           sign(null, bytes, key),
@@ -91,7 +85,15 @@ export async function publishUpdate({
         await rm(destination, { recursive: true, force: true })
         throw error
       }
-      return manifest
+      // the source maps stay beside the update, not in what the update host serves
+      const sourceMaps = join(`${destination}.sourcemaps`, manifest.id)
+      await mkdir(sourceMaps, { recursive: true })
+      await Promise.all(
+        Object.entries(maps).map(([name, map]) =>
+          writeFile(join(sourceMaps, `${name}.map`), map),
+        ),
+      )
+      return { ...manifest, sourceMaps }
     }
     if (target === 'android') {
       if (contract) throw new Error('--contract applies to iOS module updates')
@@ -130,7 +132,7 @@ export async function publishUpdate({
         },
         release.code,
         undefined,
-        [],
+        { 'app.js': release.map },
       )
     }
     const { entry, options, routerRoot, moduleUpdates } = await generateIOSApp(
@@ -178,13 +180,12 @@ export async function publishUpdate({
         (await buildCoreAppRelease({ ...input, entry }, new Map())).aot,
         root,
         moduleUpdates,
-        await domBuildId(release.domAssets),
         installed.contract,
       )
     const code = release.code
     // a binary with the installed contract runs only the changed modules as
     // source; any other binary on this runtime runs the whole-app source
-    let modules: { contract: string; code: string } | undefined
+    let modules: { contract: string; code: string; map: string } | undefined
     if (installed && update) {
       const source = await buildCoreModuleSource(input, update.embeddedModule)
       const imports = update.order
@@ -192,28 +193,18 @@ export async function publishUpdate({
         .map((key) => [key, source.imports[key]])
       modules = {
         contract: installed.hash,
+        // the wrapper shares only the bundle prefix's first line, so the source map still holds
         code: `({imports:${JSON.stringify(imports)},load:${source.code}\n})`,
+        map: source.map,
       }
       console.log(
         `module update: ${update.sourceModules} modules as source, ${update.compiledModules} compiled`,
       )
     } else if (contract) {
-      console.log(
-        'the change reaches DOM components or the app root, so it updates the whole app',
-      )
+      console.log('the change reaches the app root, so it updates the whole app')
     }
     const launchAsset = sourceAsset('app.js', code)
     const moduleAsset = modules && sourceAsset('modules.js', modules.code)
-    const resources = await Promise.all(
-      [...(release.domAssets ?? [])].map(async ([name, content]) => {
-        const data = Buffer.from(await content.arrayBuffer())
-        const hash = createHash('sha256').update(data).digest('base64url')
-        return {
-          data,
-          asset: { path: `one-dom/${name}`, hash, url: `assets/${hash}.asset` },
-        }
-      }),
-    )
     return write(
       {
         id: randomUUID(),
@@ -225,12 +216,12 @@ export async function publishUpdate({
         ...(modules && moduleAsset
           ? { modules: { contract: modules.contract, asset: moduleAsset } }
           : {}),
-        assets: resources.map(({ asset }) => asset),
+        assets: [],
         metadata,
       },
       code,
       modules && moduleAsset && { code: modules.code, asset: moduleAsset },
-      resources,
+      { 'app.js': release.map, ...(modules && { 'modules.js': modules.map }) },
     )
   } finally {
     await removeRetrying(work, { recursive: true, force: true })

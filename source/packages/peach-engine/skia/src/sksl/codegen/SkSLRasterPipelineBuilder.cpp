@@ -2468,12 +2468,14 @@ void Program::makeStages(TArray<Stage>* pipeline,
             SkASSERT(tempStackPtr <= slots.stack.data() + slots.stack.size());
         }
 
-        // Periodically rewind the stack every 500 instructions. When SK_HAS_MUSTTAIL is set,
-        // rewinds are not actually used; the appendStackRewind call becomes a no-op. On platforms
-        // that don't support SK_HAS_MUSTTAIL, rewinding the stack periodically can prevent a
-        // potential stack overflow when running a long program.
+        // webkit's wasm interpreter needs a stack frame per indirect stage call.
+#if defined(__wasm__)
+        constexpr int kRewindInterval = 64;
+#else
+        constexpr int kRewindInterval = 500;
+#endif
         int numPipelineStages = pipeline->size();
-        if (numPipelineStages - mostRecentRewind > 500) {
+        if (numPipelineStages - mostRecentRewind >= kRewindInterval) {
             this->appendStackRewindForNonTailcallers(pipeline);
             mostRecentRewind = numPipelineStages;
         }

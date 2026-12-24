@@ -19,7 +19,7 @@ import { canvasKitPdfSourceData, canvasKitSourceData } from './native-wasm-sourc
 
 const NATIVE_FILE_HASH_CACHE_PATH = join(
   homedir(),
-  '.cache/contrast-tasks/native-artifacts-file-hash-v1.json',
+  '.cache/contrast-tasks/native-artifacts-file-hash-v2.json',
 )
 const NATIVE_FILE_HASH_CACHE_MAX_ENTRIES = 16_384
 const nativeFileHashes = new Map<string, { identity: string; hash: string }>()
@@ -76,9 +76,13 @@ function flushNativeFileHashCache(): void {
   }
 }
 
+// blob is the git object of a file git reports unchanged. its bytes are the same in
+// every checkout, so the entry is shared by all of them. the size keeps a blob whose
+// filter was never applied apart from its checked-out content.
 export function cachedFileSha256(
   absolute: string,
   knownStat?: BigIntStats,
+  blob?: string,
 ): string | null {
   const stat = knownStat ?? statSync(absolute, { bigint: true, throwIfNoEntry: false })
   if (!stat?.isFile()) return null
@@ -86,13 +90,15 @@ export function cachedFileSha256(
     return createHash('sha256').update(readFileSync(absolute)).digest('hex')
   }
   loadNativeFileHashCache()
-  const identity = statIdentity(stat)
-  const known = nativeFileHashes.get(absolute)
+  const read = statIdentity(stat)
+  const key = blob ? `${blob}:${stat.size}` : absolute
+  const identity = blob ? '' : read
+  const known = nativeFileHashes.get(key)
   if (known?.identity === identity) return known.hash
   const hash = createHash('sha256').update(readFileSync(absolute)).digest('hex')
   const after = statSync(absolute, { bigint: true, throwIfNoEntry: false })
-  if (after?.isFile() && statIdentity(after) === identity) {
-    nativeFileHashes.set(absolute, { identity, hash })
+  if (after?.isFile() && statIdentity(after) === read) {
+    nativeFileHashes.set(key, { identity, hash })
     nativeFileHashDirty = true
     if (!nativeFileHashExitHooked) {
       nativeFileHashExitHooked = true

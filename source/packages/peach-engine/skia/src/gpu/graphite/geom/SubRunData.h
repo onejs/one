@@ -12,6 +12,7 @@
 #include "include/core/SkM44.h"
 #include "include/core/SkRefCnt.h"
 #include "include/core/SkSurfaceProps.h"
+#include "src/gpu/MaskFormat.h"
 #include "src/gpu/graphite/geom/Rect.h"
 #include "src/gpu/graphite/text/GlyphData.h"
 #include "src/text/gpu/SubRunContainer.h"
@@ -43,6 +44,7 @@ public:
                int glyphCount,
                SkColor luminanceColor,
                bool useGammaCorrectDistanceTable,
+               uint8_t maskAlpha,
                SkPixelGeometry pixelGeometry,
                Recorder* recorder)
         : fSubRun(subRun)
@@ -53,6 +55,7 @@ public:
         , fGlyphCount(glyphCount)
         , fLuminanceColor(luminanceColor)
         , fUseGammaCorrectDistanceTable(useGammaCorrectDistanceTable)
+        , fMaskAlpha(maskAlpha)
         , fPixelGeometry(pixelGeometry)
         , fRecorder(recorder) {}
 
@@ -75,6 +78,10 @@ public:
     int glyphCount() const { return fGlyphCount; }
     SkColor luminanceColor() const { return fLuminanceColor; }
     bool useGammaCorrectDistanceTable() const { return fUseGammaCorrectDistanceTable; }
+    uint16_t bitmapTextFlags() const {
+        static_assert(kMaskFormatCount <= 4);
+        return fSubRun->instanceFlags() | (fMaskAlpha << 2);
+    }
     SkPixelGeometry pixelGeometry() const { return fPixelGeometry; }
     Recorder* recorder() const { return fRecorder; }
 
@@ -97,6 +104,7 @@ private:
     int fGlyphCount;
     SkColor fLuminanceColor;            // only used by SDFTextRenderStep
     bool fUseGammaCorrectDistanceTable; // only used by SDFTextRenderStep
+    uint8_t fMaskAlpha;
     SkPixelGeometry fPixelGeometry;     // only used by SDFTextLCDRenderStep
     Recorder* fRecorder; // this SubRun can only be associated with this Recorder's atlas
 };

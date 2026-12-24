@@ -65,7 +65,8 @@ export type VirtualListProps<T> = Pick<
   | 'data-one-ignore'
 > & {
   items: readonly T[]
-  itemKey: (item: T, index: number) => string
+  itemKey: (item: T, index: number) => string | number
+  itemType?: (item: T, index: number) => string | number
   renderItem: (item: T, index: number) => ReactNode
   overscan?: number
   initialRowCount?: number

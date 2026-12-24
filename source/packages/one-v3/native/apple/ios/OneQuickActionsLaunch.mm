@@ -88,6 +88,9 @@ static void OneQuickActionsHookAppDelegate(Class cls)
 
       // hosts may return a scene delegate class from their app delegate instead
       // of declaring it in the manifest. install its hook before UIKit connects it.
+      // UIKit asks only for a new session and restores it on later launches.
+      for (UISceneSession *session in UIApplication.sharedApplication.openSessions)
+        OneQuickActionsHookScene(session.configuration.delegateClass);
       Class appClass = [[UIApplication sharedApplication].delegate class];
       SEL selector = @selector(application:configurationForConnectingSceneSession:options:);
       Method method = appClass ? class_getInstanceMethod(appClass, selector) : NULL;

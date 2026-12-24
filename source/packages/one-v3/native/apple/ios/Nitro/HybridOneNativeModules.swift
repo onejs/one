@@ -19,7 +19,7 @@ import NitroModules
     } else {
       guard let type = await oneNativeSourceClass("OneNativeSource_\(packageName)", package: packageName)
         as? OneNativeSourceDispatch.Type else {
-        throw oneNativeError("E_NATIVE_SOURCE", "native module \(module) is not linked; rebuild the app")
+        throw oneNativeError("E_NATIVE_SOURCE", "swift module \(module) is new since this app was opened or built; open the app again in a simulator, or rebuild it for a device")
       }
       if let current = instances[packageName] {
         dispatcher = current

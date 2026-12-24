@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -135,6 +136,8 @@ struct TransformRecord {
   // One's composed entries, which a realm importing the scene replays
   std::vector<peach_style_entry> oneEntries;
   bool oneOwned = false;
+  // the app's own transform while an animation presents over it. writing a transform drops it
+  std::shared_ptr<const TransformRecord> presentedOver;
 };
 
 SlotRecords<TransformRecord> g_records;
@@ -174,6 +177,7 @@ void resetTransformPart(TransformRecord& rec) {
   rec.oneEntries.clear();
   if (rec.oneOwned && &rec != &g_scratch) --g_oneOwnedCount;
   rec.oneOwned = false;
+  rec.presentedOver.reset();
 }
 
 void resetOriginPart(TransformRecord& rec) {
@@ -504,8 +508,13 @@ void parseTransformCssString(TransformRecord& rec, std::string_view str) {
       }
     } else if (key == "translate" || key == "translate3d") {
       std::vector<ParsedLength> values = parseRegexLengths(args);
-      if (values.size() == 1) values.push_back(ParsedLength{0.0, false});
-      if (values.size() != 2) {
+      if (key == "translate") {
+        if (values.size() == 1) values.push_back(ParsedLength{0.0, false});
+        if (values.size() != 2) {
+          resetTransformPart(rec);
+          return;
+        }
+      } else if (values.size() != 3) {
         resetTransformPart(rec);
         return;
       }
@@ -1297,8 +1306,8 @@ void setOneTransformOrigin(int slot, const peach_style_entry& entry) {
   rec.sampledSources &= ~2u;
 }
 
-std::vector<peach_style_entry> oneTransformRecord(int slot) {
-  const TransformRecord& rec = recordForRead(slot);
+namespace {
+std::vector<peach_style_entry> oneTransformEntries(const TransformRecord& rec) {
   if (!rec.oneOwned) return {};
   const uint32_t origin = field("transformOrigin");
   std::vector<peach_style_entry> out;
@@ -1311,6 +1320,16 @@ std::vector<peach_style_entry> oneTransformRecord(int slot) {
   out.insert(out.end(), rec.oneEntries.begin(), rec.oneEntries.end());
   return out;
 }
+}  // namespace
+
+std::vector<peach_style_entry> oneTransformRecord(int slot) {
+  return oneTransformEntries(recordForRead(slot));
+}
+
+std::vector<peach_style_entry> authoredOneTransformRecord(int slot) {
+  const auto& rec = recordForRead(slot);
+  return oneTransformEntries(rec.presentedOver ? *rec.presentedOver : rec);
+}
 
 bool hasAnyOneTransform() { return g_oneOwnedCount != 0; }
 
@@ -1321,6 +1340,31 @@ void adoptOneTransformRecord(int slot, const peach_style_entry* entries, size_t 
   for (; at < count && entries[at].field == origin; ++at)
     if (entries[at].unit != PEACH_STYLE_UNSET) setOneTransformOrigin(slot, entries[at]);
   setOneTransform(slot, entries + at, count - at);
+}
+
+void presentOneTransform(int slot, std::span<const peach_style_entry> over) {
+  auto own = recordForRead(slot).presentedOver;
+  if (!own) own = std::make_shared<const TransformRecord>(recordForRead(slot));
+  auto entries = oneTransformEntries(*own);
+  if (entries.empty()) entries.push_back({field("transformOrigin"), PEACH_STYLE_UNSET, {}});
+  for (const auto& entry : over) {
+    const auto at = std::ranges::find_if(entries, [&](const auto& held) {
+      return held.field == entry.field && held.unit == entry.unit;
+    });
+    if (at == entries.end()) entries.push_back(entry);
+    else at->value[0] = entry.value[0];
+  }
+  adoptOneTransformRecord(slot, entries.data(), entries.size());
+  recordForWrite(slot).presentedOver = std::move(own);
+}
+
+void restoreOneTransform(int slot) {
+  const auto own = recordForRead(slot).presentedOver;
+  if (!own) return;
+  auto& rec = recordForWrite(slot);
+  resetTransformPart(rec);
+  rec = *own;
+  if (rec.oneOwned && &rec != &g_scratch) ++g_oneOwnedCount;
 }
 
 bool oneTransformRecordValid(const peach_style_entry* entries, size_t count) {

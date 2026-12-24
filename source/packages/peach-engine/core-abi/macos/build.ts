@@ -333,7 +333,12 @@ const macServicesPromise = buildMacOneServices({
   run: runAsync,
   sdkFrameworks,
   sdkSelection: nativeGraph?.oneSdkSelection,
-  excludeSwiftServices: swiftPackageHost ? ['OneNativeModules'] : undefined,
+  excludeSwiftServices: [
+    ...(swiftPackageHost ? ['OneNativeModules'] : []),
+    // only Peach.app's window shows these; a Mac app has its own Browser and ImagePicker
+    'OneBrowser',
+    'OneImagePicker',
+  ],
   simulators: nativeGraph?.simulators,
 })
 const linksMarkdown = runtimeOut !== undefined || nativeGraph?.markdown === true
@@ -439,6 +444,7 @@ const hostSources = [
   ...(drawingSource
     ? [
         join(abi, 'apple/PeachDrawing.mm'),
+        join(abi, 'apple/PeachDrawingAPI.mm'),
         ...drawingBindingSources.map((name) => join(drawingSource, name)),
       ]
     : []),
@@ -537,6 +543,7 @@ await Promise.all(
           ...(source.startsWith(abi + '/')
             ? [
                 ...cppChecks(Boolean(devURL) || Boolean(sanitize)),
+                '-Werror=unguarded-availability-new',
                 ...sanitizerCompileFlags(sanitize),
               ]
             : []),

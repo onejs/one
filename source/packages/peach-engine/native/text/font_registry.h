@@ -87,6 +87,7 @@ class FontRegistry {
   double letterSpacing(std::optional<double> spacing, double size, const std::string& family,
       double weight, std::optional<double> namedWeight, bool android) const;
   double tightening(double size, const std::string& family, bool android) const;
+  inline static thread_local uint64_t nameFolds = 0;
   static std::string fold(const std::string& text);
  private:
   void advanceGeneration(size_t index, std::array<uint32_t, 3>& source);
@@ -104,6 +105,8 @@ class FontRegistry {
   Families* families_ = &baseFamilies_;
   std::unordered_set<Families*> widgetFamilies_;
   std::vector<NamedFontFace> iosFaces_, androidFaces_;
+  struct FaceNames { std::string family, postScript; };
+  std::array<std::vector<FaceNames>, 2> faceNames_;
   std::vector<std::string> languages_, cascade_;
   std::string androidSymbols_;
   mutable const Families* cacheFamilies_ = nullptr;
@@ -186,7 +189,14 @@ class LazyFontScope {
  private:
   std::optional<uint64_t> previous_;
 };
-bool fontFileSignature(const uint8_t* bytes, size_t length);
+inline bool fontFileSignature(const uint8_t* bytes, size_t length) {
+  if (!bytes || length < 4) return false;
+  const uint32_t signature = uint32_t(bytes[0]) << 24 | uint32_t(bytes[1]) << 16 | uint32_t(bytes[2]) << 8 | uint32_t(bytes[3]);
+  switch (signature) {
+    case 0x00010000: case 0x4f54544f: case 0x74727565: case 0x74797031: case 0x74746366: case 0x774f4646: case 0x774f4632: return true;
+    default: return false;
+  }
+}
 // the families a family resolves to at the regular weight and style, from the
 // registry the font policy keeps (font_policy_wasm.cpp)
 std::vector<std::string> resolveFontFamilies(const std::string& family, bool android);
