@@ -1,0 +1,53 @@
+name: Windows WebView close
+
+# temporary: finds why a closed WebView app can stay running
+
+on:
+  push:
+    branches: [windows]
+    paths: [scripts/windows/webview-close.ps1, .github/workflows/windows-webview.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  close:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: source
+        shell: pwsh
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.longpaths
+      GIT_CONFIG_VALUE_0: 'true'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: 'package.json'
+      - name: Install
+        run: bun install --ignore-scripts
+      - name: Fetch the newest runtime and bundle the WebView page
+        run: |
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=windows-x64-runtime&per_page=20" --jq '.artifacts | sort_by(.created_at) | last.workflow_run.id'
+          Write-Host "CLOSE runtime from run $run"
+          gh run download $run --repo $env:GITHUB_REPOSITORY --name windows-x64-runtime --dir "$env:RUNNER_TEMP/runtime"
+          $archive = "$env:RUNNER_TEMP\bun-windows-x64.tgz"
+          Invoke-WebRequest https://r2.peachsim.com/one-native/archives/52a4acaeb27a2d1bbcf7a46c66e529499e3637b3afff9844ac409ada15e7e38d.tgz -OutFile $archive
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\one-bun" | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C "$env:RUNNER_TEMP\one-bun"
+          Copy-Item -Recurse examples/one-v3-starter examples/webview-app
+          Copy-Item ../.github/webview-page.tsx examples/webview-app/routes/index.tsx
+          New-Item -ItemType Directory -Force examples/webview-app/components | Out-Null
+          Copy-Item ../.github/Probe.tsx examples/webview-app/components/Probe.tsx
+          & "$env:RUNNER_TEMP\one-bun\bun.exe" packages/peach-engine/core-abi/windows/bundle.ts --project examples/webview-app --routes routes --out "$env:RUNNER_TEMP/webview"
+      - name: Close it during its start
+        shell: powershell
+        timeout-minutes: 5
+        run: ../scripts/windows/webview-close.ps1 -HostDirectory "$env:RUNNER_TEMP/runtime" -Bundle "$env:RUNNER_TEMP/webview/app.js"
