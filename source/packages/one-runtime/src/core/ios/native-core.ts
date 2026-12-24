@@ -677,7 +677,7 @@ export function createNativeCore(
         'setNestedScrollHandler',
         !handler
           ? 0
-          : platform === 'ios' || platform === 'macos' || platform === 'linux'
+          : platform !== 'android'
             ? (event: Uint8Array) =>
                 handler(
                   nestedEvent(
