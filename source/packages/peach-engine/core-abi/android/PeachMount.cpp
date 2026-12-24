@@ -340,6 +340,26 @@ extern "C" JNIEXPORT jdouble JNICALL Java_dev_peach_core_PeachBackground_blur(
   return peach_paint::cssFilterBlur(slot);
 }
 
+extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachVector_revision(JNIEnv*, jclass, jlong handle, jlong node) {
+  const uint8_t* bytes = nullptr;
+  size_t length = 0;
+  uint64_t revision = 0;
+  const auto status = peach_vector_read(reinterpret_cast<peach_core*>(handle), node, &bytes, &length, &revision);
+  return status == PEACH_OK ? static_cast<jlong>(revision) : -1;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_peach_core_PeachVector_record(
+    JNIEnv* env, jclass, jlong handle, jlong node) {
+  const uint8_t* bytes = nullptr;
+  size_t length = 0;
+  uint64_t revision = 0;
+  peach_vector_read(reinterpret_cast<peach_core*>(handle), node, &bytes, &length, &revision);
+  const auto record = env->NewByteArray(static_cast<jsize>(length));
+  if (record && length)
+    env->SetByteArrayRegion(record, 0, static_cast<jsize>(length), reinterpret_cast<const jbyte*>(bytes));
+  return record;
+}
+
 extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachVector_raster(
     JNIEnv* env, jclass, jlong handle, jlong node, jlong previous, jobject bitmap, jfloat density) {
   const uint8_t* bytes = nullptr;

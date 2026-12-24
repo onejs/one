@@ -3,9 +3,42 @@ package dev.peach.core;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.util.LruCache;
 import android.view.View;
+import java.util.Arrays;
 
 final class PeachVector extends View {
+  // a list repeats its icons, so every view that shows the same small picture shares it, as PeachVector.mm's do
+  private static final int SHARED_EDGE = 128;
+  private static final LruCache<Drawing, Bitmap> pictures = new LruCache<Drawing, Bitmap>(8 * 1024 * 1024) {
+    @Override protected int sizeOf(Drawing drawing, Bitmap picture) {
+      return drawing.record.length + picture.getByteCount();
+    }
+  };
+
+  // all a picture is drawn from
+  private static final class Drawing {
+    private final byte[] record;
+    private final int width, height;
+    private final float density;
+
+    Drawing(byte[] record, int width, int height, float density) {
+      this.record = record;
+      this.width = width;
+      this.height = height;
+      this.density = density;
+    }
+
+    @Override public boolean equals(Object other) {
+      if (!(other instanceof Drawing)) return false;
+      Drawing drawing = (Drawing) other;
+      return width == drawing.width && height == drawing.height && density == drawing.density
+          && Arrays.equals(record, drawing.record);
+    }
+
+    @Override public int hashCode() { return 31 * (31 * Arrays.hashCode(record) + width) + height; }
+  }
+
   private Bitmap bitmap;
   private long revision = -1;
   private float density;
@@ -14,6 +47,10 @@ final class PeachVector extends View {
     super(context);
   }
 
+  static void trim() { pictures.evictAll(); }
+
+  private static native long revision(long core, long node);
+  private static native byte[] record(long core, long node);
   private static native long raster(long core, long node, long previous, Bitmap bitmap, float density);
   static native long decodeSvg(byte[] encoded, String url);
   static native void releaseSvg(long svg);
@@ -29,20 +66,40 @@ final class PeachVector extends View {
       return;
     }
 
-    if (bitmap == null || bitmap.getWidth() != width || bitmap.getHeight() != height) {
-      bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-      bitmap.setDensity(Bitmap.DENSITY_NONE);
-      revision = -1;
-    }
-    if (density != scale) {
+    boolean resized = bitmap == null || bitmap.getWidth() != width || bitmap.getHeight() != height;
+    if (resized || density != scale) {
       density = scale;
       revision = -1;
     }
-    long next = raster(core, node, revision, bitmap, density);
+    long next;
+    if (width <= SHARED_EDGE && height <= SHARED_EDGE) {
+      next = revision(core, node);
+      if (next != revision) bitmap = shared(core, node, width, height, density);
+    } else {
+      if (resized) bitmap = blank(width, height);
+      next = raster(core, node, revision, bitmap, density);
+    }
     if (next != revision) {
       revision = next;
       invalidate();
     }
+  }
+
+  private static Bitmap shared(long core, long node, int width, int height, float density) {
+    Drawing drawing = new Drawing(record(core, node), width, height, density);
+    Bitmap picture = pictures.get(drawing);
+    if (picture == null) {
+      picture = blank(width, height);
+      raster(core, node, -1, picture, density);
+      pictures.put(drawing, picture);
+    }
+    return picture;
+  }
+
+  private static Bitmap blank(int width, int height) {
+    Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    bitmap.setDensity(Bitmap.DENSITY_NONE);
+    return bitmap;
   }
 
   @Override protected void onDraw(Canvas canvas) {
