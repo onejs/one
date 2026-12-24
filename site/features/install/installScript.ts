@@ -1,11 +1,15 @@
 import { resolveSiteOrigin, SITE_CONFIG } from '~/features/siteConfig'
+import { renderPowerShellInstallScript } from './installPowerShell'
+
+function cliOriginFor(origin: string) {
+  return SITE_CONFIG.mode === 'preview' && origin === SITE_CONFIG.defaultOrigin
+    ? origin + '/one-cli'
+    : SITE_CONFIG.cliOrigin
+}
 
 function renderInstallScript(origin: string) {
   const defaultChannel = SITE_CONFIG.releaseChannel
-  const defaultCliOrigin =
-    SITE_CONFIG.mode === 'preview' && origin === SITE_CONFIG.defaultOrigin
-      ? origin + '/one-cli'
-      : SITE_CONFIG.cliOrigin
+  const defaultCliOrigin = cliOriginFor(origin)
   return `#!/bin/sh
 set -eu
 
@@ -171,6 +175,21 @@ export function installScriptResponse(request: Request) {
       'Content-Type': 'text/x-shellscript; charset=utf-8',
       'Cache-Control': 'public, max-age=60',
       Vary: 'User-Agent, Accept',
+    },
+  })
+}
+
+export function installPowerShellResponse(request: Request) {
+  const origin = resolveSiteOrigin(request)
+  const script = renderPowerShellInstallScript({
+    origin,
+    cliOrigin: cliOriginFor(origin),
+    channel: SITE_CONFIG.releaseChannel,
+  })
+  return new Response(script, {
+    headers: {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'public, max-age=60',
     },
   })
 }
