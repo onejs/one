@@ -49,6 +49,19 @@ public static class Desktop {
     return windows;
   }
 
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr hwnd, System.Text.StringBuilder name, int size);
+  public static int ConsoleWindows() {
+    var count = 0;
+    EnumWindows((hwnd, data) => {
+      var name = new System.Text.StringBuilder(64);
+      GetClassNameW(hwnd, name, name.Capacity);
+      var type = name.ToString();
+      if (IsWindowVisible(hwnd) && (type == "ConsoleWindowClass" || type == "CASCADIA_HOSTING_WINDOW_CLASS")) count++;
+      return true;
+    }, IntPtr.Zero);
+    return count;
+  }
+
   public static void Wheel(int x, int y, int notches) {
     if (!SetCursorPos(x, y)) throw new InvalidOperationException("Could not position the runner cursor");
     mouse_event(0x0001, 1, 0, 0, UIntPtr.Zero);
@@ -157,7 +170,10 @@ function Measure-App($Name, $Title, $Bundle, [scriptblock]$Exercise) {
 
 function Measure-Control($Name, [scriptblock]$Exercise) {
   try { & $Exercise }
-  catch { $failures.Add("WinUI $Name failed. $($_.Exception.Message)") }
+  catch {
+    $failures.Add("WinUI $Name failed. $($_.Exception.Message)")
+    Save-Screen "$App-$($Name -replace ' ', '-')-failure"
+  }
 }
 
 function Assert-ControlBounds($Element, $MinimumHeight) {
@@ -171,6 +187,8 @@ if ($App -eq 'installed') {
   Add-Type -AssemblyName System.Windows.Forms
   Measure-Control 'double-click' {
     # what Explorer does with a double-click: the shell opens the executable with no arguments
+    # the runner's own agent already has a console open
+    $consoles = [Desktop]::ConsoleWindows()
     $opened = Start-Process (Join-Path $HostDirectory 'one-windows-host.exe') -PassThru
     try {
       $null = $opened.Handle
@@ -180,9 +198,9 @@ if ($App -eq 'installed') {
       }
       Wait-For $opened 'the double-clicked app page' { Find-Element $window 'Installed One app' } | Out-Null
       Start-Sleep -Seconds 1
-      if (Get-Process WindowsTerminal, conhost, OpenConsole -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }) {
-        throw 'a console window is open'
-      }
+      $added = [Desktop]::ConsoleWindows() - $consoles
+      Write-Host "Console windows before $consoles, opened $added"
+      if ($added -ne 0) { throw 'the app opened a console window' }
     } finally {
       Save-Screen 'installed-screen'
       if (-not $opened.HasExited) { $opened.CloseMainWindow() | Out-Null; if (-not $opened.WaitForExit(10000)) { $opened.Kill() } }
@@ -202,6 +220,7 @@ if ($App -eq 'installed') {
       Wait-For $process 'typed text in the page' { Find-Element $window 'Entered Hello from Windows' } | Out-Null
       [Windows.Forms.SendKeys]::SendWait('{BACKSPACE 8}')
       Wait-For $process 'deleted text in the page' { Find-Element $window 'Entered Hello from' } | Out-Null
+      Start-Sleep -Milliseconds 700
       Save-Window $window 'installed-typed'
     }
 
@@ -223,6 +242,7 @@ if ($App -eq 'installed') {
         foreach ($width in 560..640) { $found = Find-Element $window "Window $width wide"; if ($found) { return $found } }
       }
       Write-Host $narrow.Current.Name
+      Start-Sleep -Milliseconds 700
       Save-Window $window 'installed-resized'
     }
   }
@@ -243,6 +263,7 @@ if ($App -eq 'starter') {
     Save-Window $window 'starter'
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     Wait-For $process 'the incremented counter in UI Automation' { Find-Element $window 'Count 1' } | Out-Null
+    Start-Sleep -Milliseconds 700
     Save-Window $window 'starter-incremented'
   }
 }

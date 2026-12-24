@@ -13,15 +13,15 @@ export default function Home() {
   return (
     <main style={{ padding: 24, fontFamily: 'system-ui' }}>
       <h1>Installed One app</h1>
-      <p>Window {width} wide</p>
+      <p>{`Window ${width} wide`}</p>
       <input
         aria-label="Message"
         value={text}
         onChange={(event) => setText(event.currentTarget.value)}
         style={{ width: 320, height: 40, fontSize: 17 }}
       />
-      <p>Entered {text}</p>
-      <p>Scrolled {scrolled}</p>
+      <p>{`Entered ${text}`}</p>
+      <p>{`Scrolled ${scrolled}`}</p>
       <div
         aria-label="Rows"
         onScroll={(event) => setScrolled(Math.round(event.currentTarget.scrollTop))}
@@ -29,7 +29,7 @@ export default function Home() {
       >
         {Array.from({ length: 200 }, (_, row) => (
           <div key={row} style={{ height: 32, lineHeight: '32px', paddingLeft: 12 }}>
-            Row {row}
+            {`Row ${row}`}
           </div>
         ))}
       </div>
