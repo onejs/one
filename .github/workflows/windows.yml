@@ -39,18 +39,18 @@ jobs:
       - name: Install
         run: bun install --ignore-scripts
 
-      - name: Compile One
+      - name: Compile two versions of One
         run: |
           npm pack ../packages/one --ignore-scripts --pack-destination $env:RUNNER_TEMP
-          bun scripts/ops/one-v3-release/compile-one.ts "$env:RUNNER_TEMP/one-cli" bun-windows-x64 --tarball (Get-Item "$env:RUNNER_TEMP/one-*.tgz").FullName
+          bun ../scripts/windows/stage-cli.ts "$env:RUNNER_TEMP/one-cli" (Get-Item "$env:RUNNER_TEMP/one-*.tgz").FullName 3.20.4 3.20.5
 
-      - name: Keep the executable
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: one-windows-x64
-          path: ${{ runner.temp }}/one-cli/one-windows-x64.exe
-          if-no-files-found: error
+      - name: Install and upgrade One
+        if: ${{ !cancelled() }}
+        shell: powershell
+        timeout-minutes: 4
+        run: ../scripts/windows/install.ps1 -Release "$env:RUNNER_TEMP/one-cli" -Old 3.20.4 -New 3.20.5
 
       - name: Create, check, develop, build and serve apps
+        if: ${{ !cancelled() }}
         timeout-minutes: 8
-        run: bun scripts/ops/one-v3-release/rehearse-standalone.ts "$env:RUNNER_TEMP/standalone" "$env:RUNNER_TEMP/one-cli/one-windows-x64.exe"
+        run: bun scripts/ops/one-v3-release/rehearse-standalone.ts "$env:RUNNER_TEMP/standalone" "$env:RUNNER_TEMP/one-cli/3.20.5/one-windows-x64.exe"
