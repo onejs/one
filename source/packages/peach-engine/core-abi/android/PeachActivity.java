@@ -770,7 +770,7 @@ public class PeachActivity extends PeachActivityBase {
       shareTarget().receive(launchIntent);
     nativeSources = PeachAppNativeSources.attach(this, this::emitNativeSourceEvent);
     imageLoader = new PeachImageLoader(this, this::deliverImageRequest);
-    mount = new PeachMount(root, host.images::get, imageLoader, this::takeNativeTouch,
+    mount = new PeachMount(root, this::picture, imageLoader, this::takeNativeTouch,
         this::canStartNativeInput,
         this::takeNativeTouch, this::scrollMoved,
         (node, name, payload) -> {
@@ -1025,10 +1025,8 @@ public class PeachActivity extends PeachActivityBase {
       PeachImageLoader.Picture decoded = load == null ? null : load.picture;
       int width = decoded == null ? 0 : decoded.width;
       int height = decoded == null ? 0 : decoded.height;
-      if (!imageReady(resource, width, height, load == null ? null : load.encoded, load == null ? 0 : load.svg))
-        return;
-      if (decoded != null) host.images.put(resource, decoded);
-      requestFrame();
+      if (imageReady(resource, width, height, load == null ? null : load.encoded, load == null ? 0 : load.svg,
+          decoded)) requestFrame();
     });
   }
 
@@ -2448,5 +2446,8 @@ public class PeachActivity extends PeachActivityBase {
   private native void deliverContainer(long node, String event, String payload);
   private native void deliverImageRequest(int request, int width, int height, String error);
   native boolean registerInlineFont(String family, byte[] bytes);
-  private native boolean imageReady(int resource, int width, int height, byte[] encoded, long svg);
+  // the core keeps the picture for as long as an element shows the resource
+  private native boolean imageReady(int resource, int width, int height, byte[] encoded, long svg,
+                                    PeachImageLoader.Picture picture);
+  private native PeachImageLoader.Picture picture(int resource);
 }

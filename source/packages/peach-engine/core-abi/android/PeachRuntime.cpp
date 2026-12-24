@@ -4066,13 +4066,18 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_register
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_imageReady(
-    JNIEnv* env, jobject activity, jint image, jint width, jint height, jbyteArray encoded, jlong svg) {
+    JNIEnv* env, jobject activity, jint image, jint width, jint height, jbyteArray encoded, jlong svg,
+    jobject picture) {
   const std::unique_ptr<std::shared_ptr<peach_paint::SvgImage>> parsed(
       reinterpret_cast<std::shared_ptr<peach_paint::SvgImage>*>(svg));
   if (!env->IsSameObject(runtime.activity, activity)) return JNI_FALSE;
   const auto resource = static_cast<peach_resource>(image);
-  if (auto* loading = parsed ? peach_core_impl::resourceOf(runtime.core, resource) : nullptr;
-      loading && loading->state == peach_core_impl::Resource::loading) loading->svg = *parsed;
+  if (auto* loading = peach_core_impl::resourceOf(runtime.core, resource);
+      loading && loading->state == peach_core_impl::Resource::loading) {
+    if (parsed) loading->svg = *parsed;
+    if (picture) loading->hostImage.reset(env->NewGlobalRef(picture),
+        [](jobject reference) { runtime.env->DeleteGlobalRef(reference); });
+  }
   if (encoded) {
     const auto size = env->GetArrayLength(encoded);
     const auto bytes = env->GetByteArrayElements(encoded, nullptr);
@@ -4083,4 +4088,12 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_imageRea
     if (status != PEACH_E_INVALID) return status == PEACH_OK;
   }
   return peach_core_resource_size(runtime.core, resource, width, height, 0) == PEACH_OK;
+}
+
+extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachActivity_picture(
+    JNIEnv* env, jobject activity, jint image) {
+  if (!env->IsSameObject(runtime.activity, activity)) return nullptr;
+  const auto* resource = peach_core_impl::resourceOf(runtime.core, static_cast<peach_resource>(image));
+  return resource && resource->hostImage
+      ? env->NewLocalRef(static_cast<jobject>(const_cast<void*>(resource->hostImage.get()))) : nullptr;
 }

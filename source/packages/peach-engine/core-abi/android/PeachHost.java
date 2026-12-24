@@ -7,7 +7,6 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.SparseArray;
 import java.util.function.BiConsumer;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -27,8 +26,6 @@ final class PeachHost {
   private final Handler main = new Handler(Looper.getMainLooper());
   private final Runnable runtimeTimer = PeachHost::runRuntimeTasks;
   private PeachActivity activity;
-  // the core outlives an activity and loads each image once, so its pictures do too
-  final SparseArray<PeachImageLoader.Picture> images = new SparseArray<>();
   private PeachFileSystem fileSystem;
   private boolean started;
 
