@@ -34,6 +34,8 @@ typedef enum peach_dom_event {
   PEACH_DOM_DBLCLICK,
   PEACH_DOM_CONTEXTMENU,
   PEACH_DOM_WHEEL,
+  // every animation and transition event: the core only asks whether one is heard
+  PEACH_DOM_MOTION,
   PEACH_DOM_EVENT_COUNT,
 } peach_dom_event;
 

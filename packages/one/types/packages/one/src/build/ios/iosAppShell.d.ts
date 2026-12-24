@@ -147,6 +147,7 @@ export declare function iosAppDebugFiles(output: string, imageUUID: string): {
     maps: string;
     symbols: string;
 };
+export declare function pruneIOSAppDebugFiles(output: string, imageUUID: string): void;
 export declare function hasIOSAppLink(bundle: string, output: string, binary: string, key: string): boolean;
 export declare function signIOSApp({ bundle, output, binary, linkedBinary, link, entitlements, simulatorIdentity, }: {
     bundle: string;

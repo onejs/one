@@ -14,7 +14,7 @@ std::string storageDirectory() {
     NSFileManager* files = NSFileManager.defaultManager;
     NSError* error = nil;
 #if TARGET_OS_OSX
-    NSURL* support = OneMacBundleDirectory(NSApplicationSupportDirectory, NSBundle.mainBundle.bundleIdentifier ?: NSProcessInfo.processInfo.processName);
+    NSURL* support = OneMacBundleDirectory(NSApplicationSupportDirectory, OneMacAppIdentifier() ?: NSProcessInfo.processInfo.processName);
 #else
     NSURL* support = [files URLForDirectory:NSApplicationSupportDirectory
                                    inDomain:NSUserDomainMask

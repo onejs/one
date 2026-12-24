@@ -1,9 +1,24 @@
 import tgpu, { type Configurable } from 'typegpu'
 import * as d from 'typegpu/data'
+import { drawnParticles } from './particleSlots'
+import { filterable, type TextureBinding } from './texture'
+import type { BufferBinding } from './buffers'
 import type { Material } from './components'
-import type { TextureBinding } from './texture'
 
-const textureTypes = { '2d': d.texture2d, cube: d.textureCube, '3d': d.texture3d }
+type TextureMap = Exclude<MaterialMap, { kind: 'buffer' }>
+const writes = (map: TextureMap) => map.slot?.access === 'write'
+
+/** texture bindings for slots a compute kernel reads or writes */
+export function textureMaps(textures: readonly TextureBinding[] = [], name: string) {
+  if (new Set(textures.map(({ slot }) => slot)).size !== textures.length)
+    throw new Error(`${name} repeats a texture slot`)
+  return textures.map(({ slot, texture }): MaterialMap => ({
+    id: texture,
+    kind: slot.kind,
+    srgb: false,
+    slot,
+  }))
+}
 const standardMaps = [
   'colorTexture',
   'ormTexture',
@@ -12,12 +27,24 @@ const standardMaps = [
   'occlusion',
 ] as const
 
-export type MaterialMap = {
-  id: number
-  kind: TextureBinding['slot']['kind']
-  srgb: boolean
-  normal?: boolean
-  slot?: TextureBinding['slot']
+export type MaterialMap =
+  | {
+      id: number
+      kind: TextureBinding['slot']['kind']
+      srgb: boolean
+      normal?: boolean
+      slot?: TextureBinding['slot']
+    }
+  | { id: number; kind: 'buffer'; data: BufferBinding['slot'] }
+
+export function bufferMaps(buffers: readonly BufferBinding[] = [], name: string) {
+  if (new Set(buffers.map(({ slot }) => slot)).size !== buffers.length)
+    throw new Error(`${name} repeats a buffer slot`)
+  return buffers.map(({ slot, buffer }): MaterialMap => ({
+    id: buffer,
+    kind: 'buffer',
+    data: slot,
+  }))
 }
 
 export function materialTextures(mat: Partial<Material>) {
@@ -31,11 +58,16 @@ export function materialTextures(mat: Partial<Material>) {
     return `textureSample(map${index}, sample${index}, ${uv})`
   })
   for (const { slot, texture } of mat.textures ?? []) {
-    if (maps.some((map) => map.slot === slot))
+    if (maps.some((map) => map.kind !== 'buffer' && map.slot === slot))
       throw new Error('Scene.material repeats a texture slot')
     maps.push({ id: texture, kind: slot.kind, srgb: false, slot })
   }
+  maps.push(...bufferMaps(mat.buffers, 'Scene.material'))
+  // last, so the shader finds an emitter's particles at the end of its maps
+  if (mat.particles)
+    maps.push({ id: mat.particles.buffer, kind: 'buffer', data: drawnParticles })
   if (!maps.length) return undefined
+  readOnly(maps, 'Scene.material')
 
   const [base, orm, normal, emission, occlusion] = samples
   return {
@@ -77,22 +109,76 @@ fn mapNormal(n: vec3f, p: vec3f, uv: vec2f, texel: vec3f) -> vec3f {
 }
 
 export function textureShader(maps: readonly MaterialMap[], start: number) {
+  let next = start
+  const bindings = maps.map((map) => {
+    const binding = next
+    next += map.kind === 'buffer' || writes(map) ? 1 : 2
+    return binding
+  })
   return {
+    bindings,
     declarations: maps
-      .map(
-        ({ kind }, i) => `
-@group(1) @binding(${start + i * 2}) var map${i}: texture_${kind}<f32>;
-@group(1) @binding(${start + i * 2 + 1}) var sample${i}: sampler;`,
+      .map((map, i) =>
+        map.kind === 'buffer'
+          ? `
+@group(1) @binding(${bindings[i]}) var<storage, ${map.data.access === 'write' ? 'read_write' : 'read'}> data${i}: array<Element${i}>;`
+          : writes(map)
+            ? `
+@group(1) @binding(${bindings[i]}) var map${i}: texture_storage_${map.kind}<${map.slot?.format}, write>;`
+            : `
+@group(1) @binding(${bindings[i]}) var map${i}: texture_${map.kind}<${map.slot?.format === 'r32uint' ? 'u32' : 'f32'}>;
+@group(1) @binding(${bindings[i] + 1}) var sample${i}: sampler;`,
       )
       .join(''),
+    externals: Object.fromEntries(
+      maps.flatMap((map, i) =>
+        map.kind === 'buffer' ? [[`Element${i}`, map.data.schema]] : [],
+      ),
+    ),
     config(cfg: Configurable) {
       const { rawCodeSnippet } = tgpu['~unstable']
-      for (const [i, { kind, slot }] of maps.entries()) {
+      for (const [i, map] of maps.entries()) {
+        if (map.kind === 'buffer') {
+          cfg = cfg.with<unknown>(
+            map.data.data,
+            rawCodeSnippet(
+              `data${i}`,
+              d.arrayOf(map.data.schema, 0),
+              map.data.access === 'write' ? 'mutable' : 'readonly',
+            ),
+          )
+          continue
+        }
+        const { kind, slot } = map
         if (!slot) continue
+        if (slot.access === 'write' && slot.format && kind !== 'cube') {
+          cfg = cfg.with<unknown>(
+            slot.texture,
+            rawCodeSnippet(
+              `map${i}`,
+              kind === '3d'
+                ? d.textureStorage3d(slot.format)
+                : d.textureStorage2d(slot.format),
+              'handle',
+              false,
+            ),
+          )
+          continue
+        }
+        const sample = slot.format === 'r32uint' ? d.u32 : d.f32
         cfg = cfg
           .with<unknown>(
             slot.texture,
-            rawCodeSnippet(`map${i}`, textureTypes[kind](), 'handle', false),
+            rawCodeSnippet(
+              `map${i}`,
+              kind === 'cube'
+                ? d.textureCube(sample)
+                : kind === '3d'
+                  ? d.texture3d(sample)
+                  : d.texture2d(sample),
+              'handle',
+              false,
+            ),
           )
           .with<unknown>(
             slot.sampler,
@@ -103,3 +189,75 @@ export function textureShader(maps: readonly MaterialMap[], start: number) {
     },
   }
 }
+
+export function mapLayoutEntries(
+  maps: readonly MaterialMap[],
+  bindings: readonly number[],
+  visibility: (map: MaterialMap) => number,
+) {
+  return maps.flatMap((map, i): GPUBindGroupLayoutEntry[] =>
+    map.kind === 'buffer'
+      ? [
+          {
+            binding: bindings[i],
+            visibility: visibility(map),
+            buffer: {
+              type: map.data.access === 'write' ? 'storage' : 'read-only-storage',
+            },
+          },
+        ]
+      : writes(map)
+        ? [
+            {
+              binding: bindings[i],
+              visibility: visibility(map),
+              storageTexture: {
+                format: map.slot!.format!,
+                viewDimension: map.kind === '3d' ? '3d' : '2d',
+              },
+            },
+          ]
+        : [
+            {
+              binding: bindings[i],
+              visibility: visibility(map),
+              texture: {
+                viewDimension: map.kind,
+                sampleType:
+                  map.slot?.format === 'r32uint'
+                    ? 'uint'
+                    : filterable(map.slot?.format)
+                      ? 'float'
+                      : 'unfilterable-float',
+              },
+            },
+            {
+              binding: bindings[i] + 1,
+              visibility: visibility(map),
+              sampler: { type: 'filtering' },
+            },
+          ],
+  )
+}
+
+/** materials and effects draw; only a compute kernel writes */
+export function readOnly(maps: readonly MaterialMap[], name: string) {
+  if (
+    maps.some(
+      (map) => (map.kind === 'buffer' ? map.data.access : map.slot?.access) === 'write',
+    )
+  )
+    throw new Error(
+      `${name} reads its buffers and textures; write them from Scene.compute`,
+    )
+  return maps
+}
+
+export const materialLayoutEntries = (maps: readonly MaterialMap[]) =>
+  mapLayoutEntries(
+    maps,
+    textureShader(maps, 2).bindings,
+    (map) =>
+      GPUShaderStage.FRAGMENT |
+      (map.kind === 'buffer' || map.slot ? GPUShaderStage.VERTEX : 0),
+  )

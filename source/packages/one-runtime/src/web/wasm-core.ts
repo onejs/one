@@ -65,7 +65,7 @@ export type { WasmAbi } from '../core/web/wasm-runtime'
 export type Painter = Pick<PeachCore, 'font'> & {
   // a resource's decoded pixels, which the painter reports with peach_web_resource
   image(resource: PeachResource, bitmap: ImageBitmap, url: string): void | Promise<void>
-  imageBytes?(resource: PeachResource, bytes: Uint8Array): void
+  imageBytes?(resource: PeachResource, bytes: Uint8Array): void | Promise<void>
   loadImage?(resource: PeachResource, url: string): Promise<void> | undefined
   // how to decode a url's picture when it is drawn smaller than its file
   decodeOptions?(url: string): ImageBitmapOptions | undefined
@@ -179,7 +179,7 @@ export async function linkWasmCore<P extends Painter>(
       if (wait && released(resource)) return
       if (extension.imageBytes && blob.type.split(';', 1)[0] === 'image/svg+xml') {
         const bytes = new Uint8Array(await blob.arrayBuffer())
-        if (!released(resource)) extension.imageBytes(resource, bytes)
+        if (!released(resource)) await extension.imageBytes(resource, bytes)
       } else {
         const bitmap = await createImageBitmap(blob, extension.decodeOptions?.(url))
         if (released(resource)) bitmap.close()

@@ -192,6 +192,10 @@ constexpr std::string_view kExpandable =
     "application button checkbox columnheader combobox gridcell link listbox menuitem "
     "menuitemcheckbox menuitemradio row rowheader switch tab treeitem";
 constexpr std::string_view kRanged = "meter progressbar scrollbar separator slider spinbutton";
+// webkit's ios wrapper keeps these roles containers whatever names them, so their content stays reachable
+constexpr std::string_view kExposesChildren =
+    "alert alertdialog application article dialog document feed figure listbox log menu menubar "
+    "radiogroup tablist tabpanel toolbar tree";
 constexpr std::string_view kActiveDescendant =
     "application combobox grid group listbox menu menubar radiogroup row searchbox tablist "
     "textbox toolbar tree treegrid";
@@ -545,9 +549,7 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
 
   uint32_t flags = r.flags;
   const bool labelled = !r.label.empty() || !r.related[0].empty();
-  // webkit's ios wrapper keeps these roles containers whatever names them, so their content stays reachable
-  const bool exposesChildren = oneOf(named, {"alert", "alertdialog", "application", "dialog"});
-  if (!nativeControl && (roleTrait || (labelled && !container && !exposesChildren)))
+  if (!nativeControl && !in(named, kExposesChildren) && (roleTrait || (labelled && !container)))
     flags |= PEACH_ACCESSIBILITY_ELEMENT;
   if (text(facts.attribute("aria-modal")) == "true") flags |= PEACH_ACCESSIBILITY_MODAL;
   if (disabled.value_or(false)) flags |= PEACH_ACCESSIBILITY_DISABLED;

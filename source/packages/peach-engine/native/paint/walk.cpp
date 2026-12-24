@@ -2112,8 +2112,8 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     // glass in a fading or isolated group reads that group over what is beneath it
     struct GroupGlass {
         std::optional<peach_glass::GlassPrograms::GlassLayers> outer;
-        void enter(SkCanvas* canvas, bool seeded) {
-            auto left = glassPrograms.enterLayer(canvas, seeded);
+        void enter(SkCanvas* canvas, bool seeded, SkDevice* from = nullptr) {
+            auto left = glassPrograms.enterLayer(canvas, seeded, from);
             if (!outer) outer = std::move(left);
         }
         ~GroupGlass() {
@@ -2134,12 +2134,13 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         SkPaint paint;
         if (seeded) peach_backdrop::opacityPaint(paint, opacity);
         else paint.setAlphaf(opacity);
+        auto* from = SkCanvasPriv::TopDevice(canvas);
         canvas->saveLayer(SkCanvas::SaveLayerRec(
                 bounded ? &rect : nullptr, &paint, nullptr, SkTileMode::kClamp, nullptr,
                 seeded ? SkCanvas::kInitWithPrevious_SaveLayerFlag |
                                         peach_uikit_glass::backdropF16Flag(canvas)
                               : 0));
-        if (seeded) groupGlass.enter(canvas, true);
+        if (seeded) groupGlass.enter(canvas, true, from);
     };
     double x, y, w, h;
     // an empty box can paint an outline, cast a spread shadow, or contain unclipped paint

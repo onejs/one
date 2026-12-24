@@ -596,6 +596,30 @@ export class ToggleEvent extends Event {
   }
 }
 
+export class AnimationEvent extends Event {
+  readonly animationName: string
+  readonly elapsedTime: number
+  readonly pseudoElement: string
+  constructor(type: string, init?: AnimationEventInit) {
+    super(type, init)
+    this.animationName = init?.animationName ?? ''
+    this.elapsedTime = init?.elapsedTime ?? 0
+    this.pseudoElement = init?.pseudoElement ?? ''
+  }
+}
+
+export class TransitionEvent extends Event {
+  readonly propertyName: string
+  readonly elapsedTime: number
+  readonly pseudoElement: string
+  constructor(type: string, init?: TransitionEventInit) {
+    super(type, init)
+    this.propertyName = init?.propertyName ?? ''
+    this.elapsedTime = init?.elapsedTime ?? 0
+    this.pseudoElement = init?.pseudoElement ?? ''
+  }
+}
+
 export const EVENT_CLASSES = {
   Event,
   CustomEvent,
@@ -614,6 +638,8 @@ export const EVENT_CLASSES = {
   KeyboardEvent,
   SubmitEvent,
   ToggleEvent,
+  AnimationEvent,
+  TransitionEvent,
 }
 
 // the window installs these as its globals, so an app's `new Event()` is the
@@ -675,7 +701,9 @@ for (const [types, target] of [
       'touchcancel:TouchCancel wheel:Wheel input:Input change:Change ' +
       'compositionstart:CompositionStart compositionupdate:CompositionUpdate compositionend:CompositionEnd ' +
       'beforeinput:BeforeInput paste:Paste select:Select submit:Submit reset:Reset invalid:Invalid ' +
-      'keydown:KeyDown keyup:KeyUp keypress:KeyPress focusin:Focus focusout:Blur',
+      'keydown:KeyDown keyup:KeyUp keypress:KeyPress focusin:Focus focusout:Blur ' +
+      'animationstart:AnimationStart animationiteration:AnimationIteration animationend:AnimationEnd ' +
+      'transitionrun:TransitionRun transitionstart:TransitionStart transitionend:TransitionEnd transitioncancel:TransitionCancel',
     false,
   ],
   [

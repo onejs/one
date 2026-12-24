@@ -1,4 +1,5 @@
-import { dirname, join, relative, resolve } from 'node:path'
+// every file here is named from the project's root with /, on windows too
+import { posix } from 'node:path'
 import { platformSuffixes } from '@one/route-manifest'
 import { checkStylesheet } from './css'
 import {
@@ -10,6 +11,8 @@ import {
   type ModuleInfo,
 } from './javascript'
 import type { Diagnostic, Fix, Report, Target, SourceParsers } from './types'
+
+const { dirname, join } = posix
 
 export const ignored = new Set([
   'node_modules',
@@ -87,7 +90,7 @@ function findModule(
   target: Target | 'all',
 ) {
   if (!specifier.startsWith('.')) return
-  const path = relative('.', resolve(dirname(from), specifier))
+  const path = join(dirname(from), specifier)
   for (const candidate of [path, path.replace(/\.[cm]?jsx?$/, ''), join(path, 'index')]) {
     const direct = lookup(candidate)
     if (direct) return direct

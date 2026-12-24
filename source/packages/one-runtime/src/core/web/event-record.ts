@@ -176,6 +176,15 @@ export function readEvents(
       events.push({ ...base, type, action: u(24) })
     } else if (type === EventType.intersection || type === EventType.animationFinish) {
       events.push({ ...base, type, id: u(24) })
+    } else if (type === EventType.cssMotion) {
+      const name = new Uint8Array(v.buffer, v.byteOffset + at + 40, u(36))
+      events.push({
+        ...base,
+        type,
+        elapsed: f(24),
+        kind: u(32),
+        name: new TextDecoder().decode(name),
+      })
     } else if (type === EventType.appState) {
       const state = codeOf(AppState, u(24))
       if (state !== undefined) events.push({ ...base, type, state })

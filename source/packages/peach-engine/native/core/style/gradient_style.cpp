@@ -2826,8 +2826,13 @@ namespace {
 struct ImageWireHeader {
   uint32_t layers, bytes;
 };
+enum ImageWireKind : uint32_t { kWireRaster, kWireEncoded, kWireSvg };
 struct ImageWireLayer {
-  uint32_t bytes, encoded;
+  uint32_t bytes, kind;
+};
+// leads an svg's raster; NAN where the svg gives no size
+struct ImageWireSvg {
+  double width, height, ratio;
 };
 
 template <typename Decode>
@@ -2847,9 +2852,10 @@ bool readBackgroundImages(std::span<const uint8_t> input, Decode decode) {
     ImageWireLayer layer;
     std::memcpy(&layer, input.data(), sizeof layer);
     input = input.subspan(sizeof layer);
-    if (layer.encoded > 1 || (layer.encoded && !layer.bytes) || layer.bytes > input.size())
+    if (layer.kind > kWireSvg || (layer.kind && !layer.bytes) || layer.bytes > input.size() ||
+        (layer.kind == kWireSvg && layer.bytes <= sizeof(ImageWireSvg)))
       return false;
-    decode(i, input.first(layer.bytes), layer.encoded != 0);
+    decode(i, input.first(layer.bytes), ImageWireKind(layer.kind));
     input = input.subspan(layer.bytes);
   }
   return input.empty();
@@ -2868,9 +2874,14 @@ void publishBackgroundImages(int slot, std::span<const BackgroundImageBytes> ima
   if (std::any_of(images.begin(), images.end(), [](const auto& image) { return !image.data.empty(); })) {
     bytes.resize(sizeof(ImageWireHeader));
     for (const auto& image : images) {
-      const ImageWireLayer layer{static_cast<uint32_t>(image.data.size()), image.encoded};
-      const auto* header = reinterpret_cast<const uint8_t*>(&layer);
-      bytes.insert(bytes.end(), header, header + sizeof layer);
+      const auto append = [&](const auto& value) {
+        const auto* data = reinterpret_cast<const uint8_t*>(&value);
+        bytes.insert(bytes.end(), data, data + sizeof value);
+      };
+      const auto* svg = image.data.empty() ? nullptr : image.svg;
+      append(ImageWireLayer{static_cast<uint32_t>(image.data.size() + (svg ? sizeof(ImageWireSvg) : 0)),
+          svg ? kWireSvg : image.encoded ? kWireEncoded : kWireRaster});
+      if (svg) append(ImageWireSvg{svg->width.value_or(NAN), svg->height.value_or(NAN), svg->ratio});
       bytes.insert(bytes.end(), image.data.begin(), image.data.end());
     }
     const ImageWireHeader header{static_cast<uint32_t>(images.size()),
@@ -2885,17 +2896,31 @@ uint64_t backgroundImagesRevision(int slot) { return recordForRead(slot).imageRe
 std::span<const uint8_t> backgroundImagesBytes(int slot) { return recordForRead(slot).imageBytes; }
 
 bool validBackgroundImages(std::span<const uint8_t> bytes) {
-  return readBackgroundImages(bytes, [](uint32_t, std::span<const uint8_t>, bool) {});
+  return readBackgroundImages(bytes, [](uint32_t, std::span<const uint8_t>, ImageWireKind) {});
 }
 
 void adoptBackgroundImages(int slot, std::span<const uint8_t> bytes) {
   auto& painter = gradientPainter(slot);
   if (!painter) painter = std::make_shared<peach_gradient::Background>();
   painter->images.clear();
-  readBackgroundImages(bytes, [&](uint32_t layer, std::span<const uint8_t> data, bool encoded) {
+  painter->vectors.clear();
+  readBackgroundImages(bytes, [&](uint32_t layer, std::span<const uint8_t> data, ImageWireKind kind) {
     if (data.empty()) return;
+    if (kind == kWireSvg) {
+      ImageWireSvg size;
+      std::memcpy(&size, data.data(), sizeof size);
+      data = data.subspan(sizeof size);
+      ImageIntrinsicSize intrinsic{.ratio = size.ratio};
+      if (std::isfinite(size.width)) intrinsic.width = size.width;
+      if (std::isfinite(size.height)) intrinsic.height = size.height;
+      auto svg = std::make_shared<peach_paint::DrawnSvg>(intrinsic);
+      svg->pixels = peach_image_paint::rasterImage(data.data(), data.size());
+      if (painter->vectors.size() <= layer) painter->vectors.resize(size_t(layer) + 1);
+      painter->vectors[layer] = std::move(svg);
+      return;
+    }
     if (painter->images.size() <= layer) painter->images.resize(size_t(layer) + 1);
-    painter->images[layer] = encoded
+    painter->images[layer] = kind == kWireEncoded
         ? SkImages::DeferredFromEncodedData(SkData::MakeWithCopy(data.data(), data.size()))
         : peach_image_paint::rasterImage(data.data(), data.size());
   });

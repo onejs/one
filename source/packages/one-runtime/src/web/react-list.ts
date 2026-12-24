@@ -538,8 +538,8 @@ function ListWindow<T>({
       if (!planOnly) onRange?.(event)
       const publish = (rows?: readonly number[]) => {
         setMounted((current) => {
-          const first = planOnly ? current.first : event.visibleFirst
-          const end = planOnly ? current.end : event.visibleEnd
+          const first = event.visibleFirst
+          const end = event.visibleEnd
           if (!rows && first === current.first && end === current.end) return current
           return {
             ids: rows ? model.props.keys : current.ids,

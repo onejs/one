@@ -26,8 +26,28 @@ bool textureAssets(const Object& input, std::vector<Material::Map>& out) {
   for (uint32_t i = 0; i < count; ++i) {
     const auto entry = maps.at(i);
     auto& map = out.emplace_back();
+    if (!entry.get("buffer").gpu(map.buffer, true)) return false;
+    if (map.buffer) continue;
     map.target = entry.get("target").number();
     if (!entry.get("view").gpu(map.view) || !entry.get("sampler").gpu(map.sampler)) return false;
+  }
+  return true;
+}
+
+template <typename Object>
+[[gnu::noinline]] bool computeAssets(const Object& computes, std::vector<ComputeAsset>& out) {
+  for (uint32_t i = 0, count = computes.count(); i < count; ++i) {
+    const auto item = computes.at(i);
+    auto& compute = out.emplace_back();
+    compute.id = item.get("id").number();
+    if (!compute.id || !item.get("pipeline").gpu(compute.pipeline, true) ||
+        !item.get("bindings").gpu(compute.bindings, true) ||
+        !item.get("buffer").gpu(compute.buffer, true) ||
+        bool(compute.pipeline) == bool(compute.buffer)) return false;
+    if (!compute.pipeline) continue;
+    const auto workgroup = item.get("workgroup");
+    for (uint32_t axis = 0; axis < 3; ++axis)
+      compute.workgroup[axis] = std::max(1u, workgroup.at(axis).number());
   }
   return true;
 }
@@ -178,6 +198,8 @@ bool assets(const Object& input, RenderAssets& out) {
   if (!overlay(input.get("ao"), out.ao) || !overlay(input.get("volumetricFog"), out.volumetricFog) ||
       !input.get("displayLayer").gpu(out.displayLayer, true) ||
       !input.get("reflectionSky").gpu(out.reflectionSky, true)) return false;
+  const auto computes = input.get("computes");
+  if (!computes.absent() && !computeAssets(computes, out.computes)) return false;
   const auto post = input.get("effectPost");
   const auto environment = input.get("environment");
   return (post.absent() || effectAssets(input, post, out)) &&

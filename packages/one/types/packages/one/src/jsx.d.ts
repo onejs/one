@@ -77,6 +77,8 @@ type Payload<Name> =
   : Name extends `on${'BeforeInput' | 'Input'}${string}` ? { readonly nativeEvent: InputEvent }
   : Name extends `onSubmit${string}` ? { readonly nativeEvent: SubmitEvent }
   : Name extends `on${'BeforeToggle' | 'Toggle'}${string}` ? { readonly nativeEvent: ToggleEvent }
+  : Name extends `onAnimation${string}` ? DOM.AnimationEvent
+  : Name extends `onTransition${string}` ? DOM.TransitionEvent
   : unknown
 
 type Events<Tag> = {

@@ -1,53 +1,33 @@
-import S from"typegpu";import*as e from"typegpu/data";import{materialStore as x,mesh as F,ParticleBatch as m,standard as E}from"./components.js";import{place as M,plane as O}from"./geometry.js";var k={position:e.vec3f,velocity:e.vec3f,size:e.f32,color:e.vec4f},q={arrayStride:64,stepMode:"instance",attributes:[{shaderLocation:9,offset:0,format:"float32x4"},{shaderLocation:10,offset:16,format:"float32x4"}]},z=new WeakMap,T;function $(P,n,d,a,s,o,c,r,t){let i=S.resolve({externals:{Particle:P,spawnParticle:n,stepParticle:d},template:`
-struct ParticleSlot {
-  positionSize: vec4f,
-  color: vec4f,
-  velocity: vec3f,
-  start: f32,
-  last: f32,
-  generation: u32,
-  initialized: u32,
-}
-
-struct EmitterFrame {
-  positionTime: vec4f,
-  rotation: vec4f,
-  scale: vec3f,
-  seed: u32,
-}
-
-@group(0) @binding(0) var<storage, read_write> slots: array<ParticleSlot>;
-@group(0) @binding(1) var<uniform> emitter: EmitterFrame;
-
+import*as e from"typegpu/data";import{touchAsset as T}from"../assets.js";import{buffer as S}from"./buffers.js";import{materialStore as b,mesh as E,ParticleEmitter as m,InstanceBatch as F,standard as q}from"./components.js";import{Compute as O,computeStore as $}from"./compute.js";import{place as k,plane as A}from"./geometry.js";import{ParticleSlot as I,simulatedParticles as M}from"./particleSlots.js";var N={position:e.vec3f,velocity:e.vec3f,size:e.f32,color:e.vec4f},h;function R(g,a,d,t,p,l,r,o){return{source:{body:`
 fn rotateParticle(v: vec3f) -> vec3f {
-  let q = emitter.rotation;
+  let q = frame.rotation;
   let t = 2.0 * cross(q.xyz, v);
   return v + q.w * t + cross(q.xyz, t);
 }
 
 @compute @workgroup_size(64)
-fn simulate(@builtin(global_invocation_id) invocation: vec3u) {
+fn run(@builtin(global_invocation_id) invocation: vec3u) {
   let index = invocation.x;
-  let count = arrayLength(&slots);
+  let count = arrayLength(&data0);
   if (index >= count) { return; }
-  var slot = slots[index];
-  let time = emitter.positionTime.w;
+  var slot = data0[index];
+  let time = frame.timeDt.x;
   if (slot.initialized == 0u) {
     slot.start = time;
     slot.last = time;
     slot.initialized = 1u;
   }
   let elapsed = max(0.0, time - slot.start);
-  let rate = f32(${s});
-  let burst = ${o}u;
+  let rate = f32(${t});
+  let burst = ${p}u;
   let total = u32(min(elapsed * rate, f32(0xffffff00u - burst))) + burst;
   if (index >= total) {
-    slots[index] = slot;
+    data0[index] = slot;
     return;
   }
   let generation = index + ((total - 1u - index) / count) * count + 1u;
   let age = max(0.0, elapsed - f32(generation - min(generation, burst)) / max(rate, 1e-20));
-  let life = f32(${c});
+  let life = f32(${l});
   if (age >= life) {
     slot.positionSize.w = 0.0;
   } else {
@@ -57,12 +37,12 @@ fn simulate(@builtin(global_invocation_id) invocation: vec3u) {
     particle.size = slot.positionSize.w;
     particle.color = slot.color;
     if (generation != slot.generation) {
-      let seed = emitter.seed ^ (generation * 0x9e3779b9u);
+      let seed = frame.count.w ^ (generation * 0x9e3779b9u);
       particle = spawnParticle(index, seed);
       ${r?`
-      particle.position = emitter.positionTime.xyz + rotateParticle(particle.position * emitter.scale);
-      particle.velocity = rotateParticle(particle.velocity * emitter.scale);
-      particle.size *= max(abs(emitter.scale.x), max(abs(emitter.scale.y), abs(emitter.scale.z)));
+      particle.position = frame.position.xyz + rotateParticle(particle.position * frame.scale.xyz);
+      particle.velocity = rotateParticle(particle.velocity * frame.scale.xyz);
+      particle.size *= max(abs(frame.scale.x), max(abs(frame.scale.y), abs(frame.scale.z)));
       `:""}
       slot.generation = generation;
     }
@@ -73,15 +53,15 @@ fn simulate(@builtin(global_invocation_id) invocation: vec3u) {
     slot.velocity = particle.velocity;
   }
   slot.last = time;
-  slots[index] = slot;
+  data0[index] = slot;
 }
-`});return{source:a,compute:i,placement:`
-  let size = max(in.particlePose.w, 1e-6);
-  let center = in.particlePose.xyz;
-  ${r||t?`
+`,externals:{Particle:g,spawnParticle:a,stepParticle:d}},placement:`
+  let size = max(particle.positionSize.w, 1e-6);
+  let center = particle.positionSize.xyz;
+  ${r||o?`
   var placed = place(${r?"vec3f(0.0)":"center"}, in.normal, instance);
   ${r?"placed.world = center;":""}
-  ${t?`
+  ${o?`
   let right = vec3f(frame.view[0].x, frame.view[1].x, frame.view[2].x);
   let up = vec3f(frame.view[0].y, frame.view[1].y, frame.view[2].y);
   let facing = mat3x3f(right, up, cross(right, up));
@@ -99,4 +79,4 @@ fn simulate(@builtin(global_invocation_id) invocation: vec3u) {
   if (volumeOutput) { placed.localEye = (placed.localEye - center) / size; }
   return placed;
 `}
-`,layout:q}}var N=Object.assign(function({mesh:n,material:d,maxCount:a,rate:s=20,burst:o=0,lifetime:c=1,space:r="local",spawn:t,step:i}){if(!Number.isInteger(a)||a<0||a>2**21)throw new RangeError("Scene.Particles maxCount must be between 0 and 2097152");if(!Number.isInteger(o)||o<0||o>a)throw new RangeError("Scene.Particles burst must fit maxCount");if(!Number.isFinite(Math.fround(s))||s<0||!Number.isFinite(Math.fround(c))||Math.fround(c)<=0||r!=="local"&&r!=="world")throw new RangeError("Scene.Particles requires a nonnegative rate, positive lifetime and local or world space");let l=t.shell.returnType;if(!e.isWgslStruct(l)||Object.keys(l.propTypes).length!==4||Object.entries(k).some(([y,b])=>l.propTypes[y]!==b)||t.shell.argTypes.length!==2||t.shell.argTypes[0]!==e.u32||t.shell.argTypes[1]!==e.u32||i.shell.argTypes.length!==3||i.shell.argTypes[0]!==l||i.shell.argTypes[1]!==e.f32||i.shell.argTypes[2]!==e.f32||i.shell.returnType!==l)throw new TypeError("Scene.Particles requires spawn(u32, u32) and step(Particle, f32, f32) returning Particle");let g=x.resolve(d||E);if(!g)throw new RangeError("Scene.Particles requires a material asset");let w=n===void 0,v=g.id,u=z.get(t);u||z.set(t,u=new WeakMap);let f=u.get(i);f||u.set(i,f=new Map);let h=[v,s,o,c,r,w].join("/"),p=f.get(h);if(!p||!x.get(p)){let y=$(l,t,i,v,s,o,c,r==="world",w);p=x.register({...g.value,instances:void 0,particles:y},{forEachDependency:b=>b(v)}),f.set(h,p)}return n===void 0&&(T??=F({...M(O({}),{rotation:[Math.PI/2,0,0]}),uv:new Float32Array([0,0,1,0,0,1,1,1])}),n=T),m({mesh:n,material:p,maxCount:a})},{kind:m.kind,id:m.id,fields:m.fields});export{N as Particles};
+`}}var G=Object.assign(function({mesh:a,material:d,maxCount:t,rate:p=20,burst:l=0,lifetime:r=1,space:o="local",spawn:n,step:i}){if(!Number.isInteger(t)||t<0||t>2**21)throw new RangeError("Scene.Particles maxCount must be between 0 and 2097152");if(!Number.isInteger(l)||l<0||l>t)throw new RangeError("Scene.Particles burst must fit maxCount");if(!Number.isFinite(Math.fround(p))||p<0||!Number.isFinite(Math.fround(r))||Math.fround(r)<=0||o!=="local"&&o!=="world")throw new RangeError("Scene.Particles requires a nonnegative rate, positive lifetime and local or world space");let s=n.shell.returnType;if(!e.isWgslStruct(s)||Object.keys(s.propTypes).length!==4||Object.entries(N).some(([c,P])=>s.propTypes[c]!==P)||n.shell.argTypes.length!==2||n.shell.argTypes[0]!==e.u32||n.shell.argTypes[1]!==e.u32||i.shell.argTypes.length!==3||i.shell.argTypes[0]!==s||i.shell.argTypes[1]!==e.f32||i.shell.argTypes[2]!==e.f32||i.shell.returnType!==s)throw new TypeError("Scene.Particles requires spawn(u32, u32) and step(Particle, f32, f32) returning Particle");let u=b.resolve(d||q);if(!u)throw new RangeError("Scene.Particles requires a material asset");let y=m({maxCount:t});if(!t)return[y];let{source:w,placement:x}=R(s,n,i,p,l,r,o==="world",a===void 0),f=S(I,{count:t}),v=$.register({source:w,buffers:[{slot:M,buffer:f}]},{forEachDependency:c=>c(f)});T(v);let z=b.register({...u.value,instances:void 0,particles:{source:u.id,placement:x,buffer:f}},{forEachDependency(c){c(u.id),c(f)}});return a===void 0&&(h??=E({...k(A({}),{rotation:[Math.PI/2,0,0]}),uv:new Float32Array([0,0,1,0,0,1,1,1])}),a=h),[y,O({compute:v,count:[t,1,1]}),F({mesh:a,material:z,count:t})]},{kind:m.kind,id:m.id,fields:m.fields});export{G as Particles};

@@ -514,6 +514,27 @@ void CssTransitions::overlaySampled(int slot, double time, Records& entries) con
   }
 }
 
+void CssTransitions::motions(int slot, std::vector<CssMotion>& out) const {
+  const auto add = [&](std::string_view name, const Window& window) {
+    const auto& [duration, delay, curve, discrete] = window.timing;
+    out.push_back({name, window.anchor - delay, delay, duration, 1, {}, true});
+  };
+  if (const auto found = slots_.find(slot); found != slots_.end())
+    for (const auto& tween : found->second) {
+      const auto field = tween.target.field;
+      // each side has a tween of its own, and only longhands name an event
+      if (field == PEACH_FIELD_borderColor || field == PEACH_FIELD_borderWidth) continue;
+      add(std::ranges::find(fields, field, &std::pair<uint32_t, std::string_view>::first)->second, tween.window);
+    }
+  if (const auto found = transforms_.find(slot); found != transforms_.end())
+    for (size_t group = 0; group < kTransformProperties.size(); ++group)
+      if (const auto& tween = found->second[group]) add(kTransformProperties[group], tween->window);
+  if (const auto found = filters_.find(slot); found != filters_.end())
+    for (size_t index = 0; index < kCssFilters.size(); ++index)
+      if (const auto& tween = found->second[index]) add(kCssFilters[index].second, tween->window);
+  if (const auto found = shadows_.find(slot); found != shadows_.end()) add("box-shadow", found->second.window);
+}
+
 void CssTransitions::times(int slot, double time, std::vector<double>& result) const {
   const auto append = [&](const Window& window) {
     if (!window.active(time)) return;

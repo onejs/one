@@ -1109,13 +1109,10 @@ int32_t sceneParent(int32_t slot) {
   return peach_scene::scene_integers[slot * peach_scene::kI32Stride + peach_scene::kParent];
 }
 
-bool rootsOwnTree(int32_t slot) {
-  return static_cast<size_t>(slot) < gNodes.size() && gNodes[slot] && !YGNodeGetOwner(gNodes[slot]);
-}
-
-// a dirty node belongs to the yoga tree of its nearest held node, which a root
-// nested under imported or self-framed nodes lays out in its own pass
-bool inDirtyRoot(int32_t slot, int32_t root) {
+// a dirty node belongs to the nearest root above it, which may be nested under
+// imported or self-framed nodes. a held node whose owner was just freed is no
+// root: the tree above takes it back in the same sync, with the marks under it
+bool inDirtyRoot(int32_t slot, int32_t root, bool (*laysOut)(int32_t)) {
   gDirtyPath.clear();
   int32_t at = slot;
   bool member = false;
@@ -1124,7 +1121,7 @@ bool inDirtyRoot(int32_t slot, int32_t root) {
     ensureBookkeeping(at);
     if (gDirtyMemberEpoch[at] == gDirtyEpoch) { member = gDirtyMember[at]; break; }
     gDirtyPath.push_back(at);
-    if (rootsOwnTree(at)) break;
+    if (laysOut(at)) break;
     at = sceneParent(at);
   }
   for (const int32_t node : gDirtyPath) {
@@ -1810,6 +1807,10 @@ float yogaLength(double value) {
   return std::isnan(value) || std::isinf(value) ? YGUndefined : static_cast<float>(value);
 }
 
+// a frame that passed through yoga's floats can lose a millionth of a point, which
+// must not cost a text the line it was sized for
+float textHeightLimit(double height) { return yogaLength(height + 0.001); }
+
 void clearDirtySubtree(const std::vector<facebook::yoga::Node*>& children) {
   for (facebook::yoga::Node* child : children) {
     if (!child->isDirty()) continue;
@@ -1993,7 +1994,7 @@ peach_swift::Size swiftText(int32_t slot, peach_swift::Proposal proposal,
   textSize(slot, maxWidth, widthMode, yogaLength(proposal.height),
            static_cast<YGMeasureMode>(heightMode), width, height);
   // a Text proposed less height than its lines keeps the lines that fit
-  const float limit = yogaLength(proposal.height);
+  const float limit = textHeightLimit(proposal.height);
   if (std::isfinite(proposal.height) && static_cast<float>(height) > limit) {
     heightMode = kMeasureModeLines;
     const SuppliedMeasure* supplied =
@@ -2101,7 +2102,7 @@ class YogaSwiftTree final : public peach_swift::Tree {
     const bool bounded = std::isfinite(proposal.width);
     const double width = bounded ? std::max(0.0, proposal.width) : kUnbounded;
     const int widthMode = bounded ? YGMeasureModeAtMost : YGMeasureModeUndefined;
-    const float height = yogaLength(proposal.height);
+    const float height = textHeightLimit(proposal.height);
     const int heightMode = std::isfinite(proposal.height) ? YGMeasureModeAtMost : YGMeasureModeUndefined;
     const SuppliedMeasure* supplied = resolveMeasure(slot, width, widthMode, height, heightMode);
     if (supplied && std::isfinite(proposal.height) && static_cast<float>(supplied->measuredHeight) > height)
@@ -2156,6 +2157,16 @@ class YogaSwiftTree final : public peach_swift::Tree {
   }
   peach_swift::TextSpacing hostTextSpacing(int32_t slot, bool bottom) override {
     const auto& spacing = gSwift.read(slot).textSpacing;
+    if (gSwift.read(slot).params[peach_swift::kSpaceKind] == 2) {
+      const auto& facts = peach_paint::styleFacts(slot);
+      const auto* baseline = facts.key(peach_paint::paintField("sfSymbolBaseline"));
+      const auto* height = facts.key(peach_paint::paintField("sfSymbolHeight"));
+      if (!baseline || !height || baseline->value.kind != peach_paint::kNumber ||
+          height->value.kind != peach_paint::kNumber)
+        return {};
+      const double below = height->value.number - baseline->value.number;
+      return {spacing.top + below, spacing.bottom + below};
+    }
     if (!std::isnan(bottom ? spacing.bottom : spacing.top)) return spacing;
     const auto hasPad = [](YGNodeRef node, YGEdge edge) {
       const YGValue v = YGNodeStyleGetPadding(node, edge);
@@ -5673,7 +5684,7 @@ void peach_layout_dirty_clear(int32_t slot) {
   clearDirty(slot);
 }
 
-uint32_t peach_layout_dirty_collect(int32_t root) {
+uint32_t peach_layout_dirty_collect(int32_t root, bool (*laysOut)(int32_t)) {
   if (!nodeAt(root, "dirty_collect")) return 0;
   if (++gDirtyEpoch == 0) {
     std::fill(gDirtyMemberEpoch.begin(), gDirtyMemberEpoch.end(), 0);
@@ -5684,7 +5695,7 @@ uint32_t peach_layout_dirty_collect(int32_t root) {
   for (const int kind : {1, 2, 0}) {
     for (int32_t slot = gDirtyHead[kind]; slot >= 0;) {
       const int32_t next = gDirtyNext[slot][kind];
-      if (inDirtyRoot(slot, root)) gDirtyPropagation.push_back(slot);
+      if (inDirtyRoot(slot, root, laysOut)) gDirtyPropagation.push_back(slot);
       else if ((static_cast<size_t>(slot) >= gNodes.size() || !gNodes[slot]) && !underLayoutTree(slot))
         clearDirty(slot);
       slot = next;
@@ -5709,7 +5720,7 @@ uint32_t peach_layout_dirty_collect(int32_t root) {
   gDirtyRecords.clear();
   for (const int kind : {1, 2, 0})
     for (int32_t slot = gDirtyHead[kind]; slot >= 0; slot = gDirtyNext[slot][kind])
-      if (inDirtyRoot(slot, root)) gDirtyRecords.push_back({slot, 1 << kind});
+      if (inDirtyRoot(slot, root, laysOut)) gDirtyRecords.push_back({slot, 1 << kind});
   for (const int32_t slot : gDirtyHosts) gDirtyRecords.push_back({slot, kDirtyTextHost});
   return static_cast<uint32_t>(gDirtyRecords.size());
 }

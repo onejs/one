@@ -6,6 +6,7 @@ import {
   reportIterationTiming,
 } from '../../../scripts/lib/iteration-timing.ts'
 import {
+  builderR2ReadOnly,
   loadBuilderR2Credentials,
   readR2ObjectWithMetadata,
   R2PreconditionFailed,
@@ -131,7 +132,8 @@ export async function withR2SingleFlight<T>({
   requestedAtMs?: number
 }): Promise<T> {
   signal?.throwIfAborted()
-  loadBuilderR2Credentials()
+  if (builderR2ReadOnly())
+    return (await checkReady()) ?? build(signal ?? new AbortController().signal)
 
   const readLease = async () => {
     const object = await readR2ObjectWithMetadata(leaseKey, 10_000, bucket)

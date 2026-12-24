@@ -1,6 +1,6 @@
 {
   "name": "one",
-  "version": "3.21.1",
+  "version": "3.22.0",
   "description": "The fastest cross-platform framework: native apps and the web from one binary.",
   "license": "MIT",
   "type": "module",
@@ -226,7 +226,7 @@
     }
   },
   "bin": {
-    "one": "bin/one"
+    "one": "bin/one.js"
   },
   "peerDependencies": {
     "typegpu": "0.12.7"

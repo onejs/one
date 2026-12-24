@@ -43,7 +43,6 @@ import {
   packAppleRuntime,
   packLinuxRuntime,
   packNativeToolchain,
-  packWindowsRuntime,
 } from './pack-native'
 import { beginRehearsal, fileSHA256, releaseRepo } from './rehearsal-receipt'
 import { packRehearsalWeb } from './rehearse-web'
@@ -480,7 +479,7 @@ export async function produceAppleToolchain(
 export async function produceRelease(
   rehearsal: Rehearsal,
   store = availableReleaseStore(releaseStorePrefix),
-  { linux = false, windowsSlice }: { linux?: boolean; windowsSlice?: string } = {},
+  { linux = false }: { linux?: boolean } = {},
 ) {
   const [linuxBuilt, web] = await Promise.all([
     Promise.all([
@@ -512,10 +511,6 @@ export async function produceRelease(
     compiler,
     ...[...runtimes, ...linuxBuilt].map(({ artifact }) => artifact),
   ]
-  if (windowsSlice)
-    packages.push(
-      await packWindowsRuntime(join(rehearsal.root, 'windows-artifacts'), windowsSlice),
-    )
   await rehearsal.addArchives([...packages, ...companions])
   await rehearsal.setRuntimes(
     [...runtimes, ...linuxBuilt].map(({ sdk, index, artifact }) => ({
@@ -527,7 +522,7 @@ export async function produceRelease(
   )
   await rehearsal.pass(
     2,
-    `packed the iOS device, iOS Simulator, iOS React Native device and Simulator, macOS, Android arm64 and Android x86_64 runtimes (plain and React Native), the Stage runtime and the compiler${linux ? ', plus the Linux x64 runtime' : ''}${windowsSlice ? ', plus the Windows x64 runtime' : ''}`,
+    `packed the iOS device, iOS Simulator, iOS React Native device and Simulator, macOS, Android arm64 and Android x86_64 runtimes (plain and React Native), the Stage runtime and the compiler${linux ? ', plus the Linux x64 runtime' : ''}`,
   )
   return { web, packages, cached: [...runtimes, ...linuxBuilt, stage] }
 }
@@ -600,7 +595,6 @@ if (import.meta.main) {
       android: { type: 'boolean' },
       linux: { type: 'boolean' },
       'warm-apple': { type: 'string' },
-      'windows-slice': { type: 'string' },
     },
   })
   const [output] = positionals
@@ -674,7 +668,7 @@ if (import.meta.main) {
   }
   if (positionals.length !== 1 || !output)
     throw new Error(
-      'usage: bun produce.ts <new directory outside Contrast> [--store] [--android | --linux | --warm-apple <runtime> | --windows-slice <directory>]',
+      'usage: bun produce.ts <new directory outside Contrast> [--store] [--android | --linux | --warm-apple <runtime>]',
     )
   const store = values.store ? openReleaseStore(releaseStorePrefix) : undefined
   // the Linux host's own runtime, stored for the Mac release to pack
@@ -784,9 +778,7 @@ if (import.meta.main) {
   }
   await enterOneBun()
   const rehearsal = await beginRehearsal(output)
-  const release = await produceRelease(rehearsal, store, {
-    windowsSlice: values['windows-slice'],
-  })
+  const release = await produceRelease(rehearsal, store)
   rehearsal.verifySource()
   if (store) await storeRelease(rehearsal, store, release)
   console.log(rehearsal.root)

@@ -1,5 +1,6 @@
-import { markUploaded, onAssetEvict } from '../assets'
-import { textureStore } from './texture'
+import { markUploaded, onAssetEvict, recordOf } from '../assets'
+import { gpuBuffer } from './bufferGpu'
+import { filterable, isImageBitmap, texelBytes, textureStore } from './texture'
 import type { MaterialMap } from './materialTextures'
 
 const colorMip = /* wgsl */ `
@@ -75,7 +76,22 @@ export class TextureUploads {
     }
   }
 
-  get({ id, kind, srgb, normal }: MaterialMap, target = false): TextureGpu {
+  /** what Frame Core binds for a material or effect map; undefined while its asset is gone */
+  bind(map: MaterialMap, requestTarget: (id: number) => void) {
+    if (map.kind === 'buffer') {
+      const buffer = gpuBuffer(this.device, map.id)
+      return buffer && { buffer }
+    }
+    const target = recordOf(map.id)?.kind === 'renderTarget' ? map.id : 0
+    if (target) requestTarget(target)
+    const { view, sampler } = this.get(map, target !== 0)
+    return { view, sampler, target }
+  }
+
+  get(
+    { id, kind, srgb, normal, slot }: Exclude<MaterialMap, { kind: 'buffer' }>,
+    target = false,
+  ): TextureGpu {
     if (target && kind !== '2d') throw new Error('Scene.renderTarget is a 2d texture')
     const asset = target ? undefined : textureStore.resolve(id)
     if (!asset) {
@@ -97,6 +113,10 @@ export class TextureUploads {
     const { source, options } = asset.value
     if ((options.kind ?? '2d') !== kind)
       throw new Error(`Scene.material needs a ${kind} texture`)
+    if (slot?.format ? slot.format !== options.format : !filterable(options.format))
+      throw new Error(
+        `a ${options.format} texture needs a Scene.textureSlot of that format`,
+      )
     const color = options.colorSpace === undefined ? srgb : options.colorSpace === 'srgb'
     let versions = this.textures.get(asset.id)
     if (!versions) this.textures.set(asset.id, (versions = new Map()))
@@ -118,7 +138,8 @@ export class TextureUploads {
   ): TextureGpu {
     const { width, height } = source
     const dimension = options.kind === '3d' ? '3d' : '2d'
-    const depth = 'data' in source ? (source.depth ?? 1) : 1
+    const bitmap = isImageBitmap(source)
+    const depth = bitmap ? 1 : (source.depth ?? 1)
     const limit =
       dimension === '3d'
         ? this.device.limits.maxTextureDimension3D
@@ -129,35 +150,41 @@ export class TextureUploads {
         `Scene.texture exceeds the device's ${dimension} texture limit`,
       )
     const levels =
-      (options.mipmaps ?? dimension === '2d') ? 1 + Math.floor(Math.log2(extent)) : 1
-    const format = srgb ? 'rgba8unorm-srgb' : 'rgba8unorm'
+      !options.format && (options.mipmaps ?? dimension === '2d')
+        ? 1 + Math.floor(Math.log2(extent))
+        : 1
+    const format = options.format ?? (srgb ? 'rgba8unorm-srgb' : 'rgba8unorm')
+    const texel = texelBytes[options.format ?? 'rgba8unorm']
     const size = { width, height, depthOrArrayLayers: depth }
     const texture = this.device.createTexture({
       size,
       dimension,
-      format: dimension === '3d' ? 'rgba8unorm' : format,
-      viewFormats: dimension === '3d' && srgb ? [format] : [],
+      format: dimension === '3d' && !options.format ? 'rgba8unorm' : format,
+      viewFormats: dimension === '3d' && srgb && !options.format ? [format] : [],
       mipLevelCount: levels,
       usage:
         GPUTextureUsage.COPY_DST |
         GPUTextureUsage.TEXTURE_BINDING |
-        (dimension === '2d'
-          ? GPUTextureUsage.RENDER_ATTACHMENT
-          : levels > 1
-            ? GPUTextureUsage.STORAGE_BINDING
-            : 0),
+        (options.format
+          ? GPUTextureUsage.STORAGE_BINDING
+          : dimension === '2d'
+            ? GPUTextureUsage.RENDER_ATTACHMENT
+            : levels > 1
+              ? GPUTextureUsage.STORAGE_BINDING
+              : 0),
     })
-    if ('data' in source) {
-      this.device.queue.writeTexture(
-        { texture },
-        source.data,
-        { bytesPerRow: width * 4, rowsPerImage: height },
-        size,
-      )
+    if (!bitmap) {
+      if (source.data)
+        this.device.queue.writeTexture(
+          { texture },
+          source.data,
+          { bytesPerRow: width * texel, rowsPerImage: height },
+          size,
+        )
     } else {
       this.device.queue.copyExternalImageToTexture({ source }, { texture }, size)
     }
-    let bytes = width * height * depth * 4
+    let bytes = width * height * depth * texel
     if (levels > 1) {
       const commands = this.device.createCommandEncoder()
       for (let mip = 1; mip < levels; mip++) {
@@ -178,7 +205,8 @@ export class TextureUploads {
     const view = texture.createView({
       dimension: options.kind ?? '2d',
       format,
-      usage: GPUTextureUsage.TEXTURE_BINDING,
+      // a texture with a format keeps its storage usage so a kernel can write this view
+      ...(!options.format && { usage: GPUTextureUsage.TEXTURE_BINDING }),
     })
     const minFilter = options.sampler?.minFilter ?? 'linear'
     const magFilter = options.sampler?.magFilter ?? 'linear'

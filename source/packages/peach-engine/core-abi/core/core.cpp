@@ -3964,6 +3964,12 @@ class ClosureCssHost final : public ClosureDomHost<CssHost> {
   bool hasTextField(int slot) const override { return core_->domText.contains(slot); }
   bool hasSelection(int slot) const override { return !textSelectedRanges(core_, slot).empty(); }
   uint32_t domOwnListen(int slot) const override { return peach_core_impl::domOwnListen(core_->domListen, slot); }
+  bool hearsMotion(int slot) const override { return domHearsMotion(core_, slot); }
+  void motionEvent(int slot, peach_css_motion_kind kind, std::string_view name, double elapsed) override {
+    peach_event motion{PEACH_EVENT_CSS_MOTION, core_->active->surface, handle(slot), now()};
+    motion.data.css_motion = cssMotionEvent(kind, name, elapsed);
+    event(core_, motion);
+  }
   void animationFinished(int slot, uint32_t id, double time) override {
     peach_event finished{PEACH_EVENT_CSS_ANIMATION_FINISHED, core_->active->surface, handle(slot), time};
     finished.data.animation_id = id;

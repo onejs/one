@@ -8,6 +8,7 @@ import {
   releaseBun,
   standaloneTargets,
   type StandaloneTarget,
+  windowsStandaloneTarget,
 } from './host-bun'
 
 export {
@@ -56,6 +57,7 @@ export async function compileOne(
     ? `process.env.ONE_CLI_ORIGIN ??= ${JSON.stringify(options.origin + '/one-cli')}
 process.env.ONE_NATIVE_ORIGIN ??= ${JSON.stringify(options.origin + '/one-native')}`
     : ''
+  const windows = target === windowsStandaloneTarget
   const staging = await mkdtemp(join(directory, '.one-build-'))
   try {
     const tar = Bun.gunzipSync(await Bun.file(tarball).bytes())
@@ -64,18 +66,18 @@ process.env.ONE_NATIVE_ORIGIN ??= ${JSON.stringify(options.origin + '/one-native
     const bundler = join(framework, 'dist-lib/packages/one-bundler/src')
     await Bun.write(
       join(bundler, 'frameworkFiles.js'),
-      packedFrameworkFiles(JSON.stringify('/$bunfs/root/package/dist-lib')),
+      packedFrameworkFiles(
+        JSON.stringify((windows ? 'B:/~BUN' : '/$bunfs') + '/root/package/dist-lib'),
+      ),
     )
 
     const types = join(framework, 'types')
     const paths = [...new Bun.Glob('**/*').scanSync({ cwd: types, dot: true })].sort()
     const entries = await Promise.all(
-      paths.map(
-        async (path): Promise<[string, Uint8Array]> => [
-          path,
-          await Bun.file(join(types, path)).bytes(),
-        ],
-      ),
+      paths.map(async (path): Promise<[string, Uint8Array]> => [
+        path,
+        await Bun.file(join(types, path)).bytes(),
+      ]),
     )
     await Bun.Archive.write(
       join(framework, 'types.tar.gz'),
@@ -112,7 +114,7 @@ await runOne(process.argv.slice(2), {
       worker,
       `import './package/dist-lib/packages/one-bundler/src/oxcWorker.js'\n`,
     )
-    const name = `one-${target.slice('bun-'.length)}`
+    const name = `one-${target.slice('bun-'.length)}${windows ? '.exe' : ''}`
     const compiled = join(staging, name)
     const built = Bun.spawn(
       [
@@ -158,10 +160,11 @@ if (import.meta.main) {
     },
   })
   const [output, target = 'bun-darwin-arm64'] = positionals
-  const selected = standaloneTargets.find((name) => name === target)
+  const targets = [...standaloneTargets, windowsStandaloneTarget]
+  const selected = targets.find((name) => name === target)
   if (!output || !selected)
     throw new Error(
-      `usage: bun compile-one.ts <output directory> [${standaloneTargets.join('|')}] [--version <v>] [--channel <preview|latest>] [--tarball <tgz>]`,
+      `usage: bun compile-one.ts <output directory> [${targets.join('|')}] [--version <v>] [--channel <preview|latest>] [--tarball <tgz>]`,
     )
   console.log(
     await compileOne(resolve(output), selected, {

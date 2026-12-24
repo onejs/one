@@ -31,15 +31,11 @@
 
 #include "../peach_core_gpu.h"
 #include "../core/bridge-commit.h"
-#include "../input/node_geometry_values.h"
-#include "../core/PeachCoreOp.h"
+#include "../native/NapiCoreCalls.h"
 #include "../native/NapiCoreValue.h"
 #include "../native/NapiDomSvg.h"
 #include "../../native/core/containers/desktop_record.h"
-#include "../peach_core_closure.h"
 #include "../peach_core_css.h"
-#include "../peach_core_dom_route.h"
-#include "../peach_core_dom_text.h"
 #include "../peach_core_gesture.h"
 #include "../peach_core_image.h"
 #include "../peach_core_leaf.h"
@@ -125,13 +121,15 @@ class Host {
  public:
   explicit Host(napi_env env) : env_(env) {}
   ~Host() {
-    if (focus_) napi_delete_reference(env_, std::exchange(focus_, nullptr));
     if (events_) napi_delete_reference(env_, std::exchange(events_, nullptr));
     accessibility_.close();
     controls_.close();
     if (swapchain_ && width_ && height_) swapchain_.Unconfigure();
     swapchain_ = nullptr;
-    if (core_) peach_core_destroy(core_);
+    if (core_) {
+      peach::core_calls::detach(core_);
+      peach_core_destroy(core_);
+    }
     if (renderLink_) renderLink_.Close();
     if (renderIsland_) renderIsland_.Close();
     if (bridge_) bridge_.Close();
@@ -188,6 +186,10 @@ class Host {
       static_cast<Host*>(user)->emit(resource, "resource", {url, length});
     };
     check(peach_core_create(&services, &core_), "create core");
+    peach::core_calls::attach(core_, {this, [](void* user, const peach::core_calls::Value& function,
+        std::span<const peach::core_calls::Value> args, peach::core_calls::Value& result) {
+      return peach::napi::invokeHeld(static_cast<Host*>(user)->env_, function, args, result);
+    }});
     peach_css_set_dom_capabilities(core_, PEACH_DOM_OPENS_LINKS | PEACH_DOM_NATIVE_CHECKBOX);
     // a leaf (a web view) takes its css size; without a measurer it lays out as empty text
     const peach_leaf_measurer leaves{nullptr, [](void*, peach_node, double width, peach_measure_mode widthMode,
@@ -317,8 +319,6 @@ class Host {
     if (IsIconic(hwnd)) return "background";
     return GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == hwnd ? "active" : "inactive";
   }
-  void focusClient(napi_value callback);
-  void notifyFocus(std::span<const napi_value> args);
   void eventListener(napi_value callback) {
     if (events_) napi_delete_reference(env_, std::exchange(events_, nullptr));
     napi_create_reference(env_, callback, 1, &events_);
@@ -467,7 +467,6 @@ class Host {
   wgpu::Surface swapchain_;
   std::shared_ptr<Presentation> presentation_ = std::make_shared<Presentation>();
   napi_env env_;
-  napi_ref focus_ = nullptr;
   napi_ref events_ = nullptr;
   peach_core* core_ = nullptr;
   peach_surface surface_ = 0;
@@ -497,12 +496,6 @@ napi_value boolean(napi_env env, bool input) {
   return value;
 }
 
-napi_value nullValue(napi_env env) {
-  napi_value value;
-  napi_get_null(env, &value);
-  return value;
-}
-
 napi_value text(napi_env env, std::string_view input) {
   napi_value value;
   napi_create_string_utf8(env, input.data(), input.size(), &value);
@@ -515,10 +508,6 @@ napi_value array(napi_env env, std::initializer_list<napi_value> values) {
   uint32_t index = 0;
   for (auto value : values) napi_set_element(env, result, index++, value);
   return result;
-}
-
-napi_value handle(napi_env env, peach_node value) {
-  return array(env, {number(env, uint32_t(value)), number(env, uint32_t(value >> 32))});
 }
 
 struct Call {
@@ -545,6 +534,8 @@ struct Call {
     return result;
   }
 
+  std::span<const napi_value> rest() const { return {args + 1, size ? size - 1 : 0}; }
+
   template<class T> std::span<T> array(size_t index, napi_typedarray_type expected) const {
     napi_typedarray_type type;
     void* data = nullptr;
@@ -555,14 +546,6 @@ struct Call {
   }
 };
 
-void Host::notifyFocus(std::span<const napi_value> args) {
-  if (!focus_) return;
-  napi_value callback, receiver;
-  napi_get_reference_value(env_, focus_, &callback);
-  napi_get_undefined(env_, &receiver);
-  napi_call_function(env_, receiver, callback, args.size(), args.data(), nullptr);
-}
-
 void Host::emit(peach_node node, std::string_view name, std::string_view data) {
   if (!events_) return;
   napi_value callback, receiver;
@@ -570,46 +553,6 @@ void Host::emit(peach_node node, std::string_view name, std::string_view data) {
   napi_get_undefined(env_, &receiver);
   const napi_value args[] = {text(env_, std::to_string(node)), text(env_, name), text(env_, data)};
   napi_call_function(env_, receiver, callback, std::size(args), args, nullptr);
-}
-
-void Host::focusClient(napi_value callback) {
-  if (focus_) napi_delete_reference(env_, focus_);
-  focus_ = nullptr;
-  if (callback) napi_create_reference(env_, callback, 1, &focus_);
-  peach_focus_client client{};
-  client.user = this;
-  client.focus = [](void* user, const peach_focus_change* change) {
-    auto& host = *static_cast<Host*>(user);
-    const auto env = host.env_;
-    const napi_value args[] = {
-        text(env, "focus"), handle(env, change->previous), handle(env, change->next), boolean(env, change->visible),
-    };
-    host.notifyFocus(args);
-  };
-  client.activate = [](void* user, peach_node node) {
-    auto& host = *static_cast<Host*>(user);
-    const napi_value args[] = {text(host.env_, "activate"), handle(host.env_, node)};
-    host.notifyFocus(args);
-  };
-  client.close = [](void* user, peach_node node) {
-    auto& host = *static_cast<Host*>(user);
-    const napi_value args[] = {text(host.env_, "close"), handle(host.env_, node)};
-    host.notifyFocus(args);
-  };
-  client.text = [](void* user, peach_node node, uint32_t before, peach_dom_edit_kind kind,
-      const uint16_t* data, size_t length) -> uint32_t {
-    auto& host = *static_cast<Host*>(user);
-    const auto env = host.env_;
-    napi_value value = nullValue(env);
-    if (data) {
-      const std::u16string utf16(data, data + length);
-      napi_create_string_utf16(env, utf16.data(), utf16.size(), &value);
-    }
-    const napi_value args[] = {text(env, "text"), handle(env, node), boolean(env, before), number(env, kind), value};
-    host.notifyFocus(args);
-    return 0;
-  };
-  check(peach_focus_set_client(core_, focus_ ? &client : nullptr), "set focus client");
 }
 
 napi_value apply(napi_env env, napi_callback_info info) {
@@ -644,212 +587,27 @@ napi_value operate(napi_env env, napi_callback_info info) {
     return nullptr;
   }
   Call call(env, info);
-  const auto op = static_cast<PeachCoreOp>(uint32_t(call.num(0)));
-  auto* core = host->core();
-  const auto surface = host->surface();
-  const auto node = static_cast<peach_node>(call.num(1));
+  const auto op = uint32_t(call.num(0));
+  if (peach::core_calls::answers(op))
+    return peach::napi::callCore(env, host->core(), host->surface(), op, call.rest());
   napi_value result;
   napi_get_undefined(env, &result);
-  peach_status status = PEACH_OK;
-  switch (op) {
-    case PeachCoreOp::abiVersion: return number(env, peach_core_abi_version());
-    case PeachCoreOp::extension: return number(env, peach_core_extension(call.string(1).c_str()));
-    case PeachCoreOp::styleSchema: return number(env, peach_core_style_schema(core));
-    case PeachCoreOp::createSurface: return number(env, surface);
-    case PeachCoreOp::mediaMatch: {
-      const auto bytes = call.array<uint8_t>(1, napi_uint8_array);
-      uint32_t matches = 0;
-      const auto match = peach_css_media_match(core, bytes.data(), bytes.size(), &matches);
-      return match == PEACH_OK ? boolean(env, matches) : nullValue(env);
-    }
-    case PeachCoreOp::cssMaskSupports: {
-      const auto property = call.string(1);
-      const auto value = call.string(2);
-      return boolean(env, peach_css_mask_supports(property.data(), property.size(), value.data(), value.size()));
-    }
-    case PeachCoreOp::querySelector: {
-      const auto bytes = call.array<uint8_t>(3, napi_uint8_array);
-      const auto query = static_cast<peach_selector_query>(call.num(2));
-      std::vector<peach_node> matches(peach_css_query_selector(core, node, query, bytes.data(), bytes.size(), nullptr, 0));
-      if (!matches.empty()) peach_css_query_selector(core, node, query, bytes.data(), bytes.size(), matches.data(), matches.size());
-      napi_create_array_with_length(env, matches.size(), &result);
-      for (size_t i = 0; i < matches.size(); ++i) napi_set_element(env, result, i, handle(env, matches[i]));
-      return result;
-    }
-    case PeachCoreOp::cssAnimate: {
-      const auto bytes = call.array<uint8_t>(2, napi_uint8_array);
-      const auto easing = call.string(3);
-      return number(env, peach_css_animate(core, node, bytes.data(), bytes.size(), easing.data(), easing.size(),
-          call.num(4), call.num(5), call.num(6), call.num(7), call.num(8)));
-    }
-    case PeachCoreOp::cssAnimation: {
-      double values[2]{};
-      const auto command = static_cast<peach_animation_command>(call.num(3));
-      const auto state = peach_css_animation(core, node, call.num(2), command, call.num(4), values);
-      return array(env, {number(env, state), number(env, values[0]), number(env, values[1])});
-    }
-    case PeachCoreOp::animationTimes: {
-      std::vector<double> times(peach_node_css_animation_times(core, node, nullptr, 0));
-      if (!times.empty()) peach_node_css_animation_times(core, node, times.data(), times.size());
-      napi_create_array_with_length(env, times.size(), &result);
-      for (size_t i = 0; i < times.size(); ++i) napi_set_element(env, result, i, number(env, times[i]));
-      return result;
-    }
-    case PeachCoreOp::hitTest:
-      return handle(env, peach_mount_hit_test_in_root(core, surface, call.num(3), call.num(1), call.num(2)));
-    case PeachCoreOp::setFocusClient: host->focusClient(call.args[1]); break;
-    case PeachCoreOp::focus: {
-      peach_focus_change change{};
-      status = peach_focus_set(core, surface, node, static_cast<peach_focus_origin>(call.num(2)), &change);
-      result = array(env, {handle(env, change.previous), handle(env, change.next), boolean(env, change.visible)});
-      break;
-    }
-    case PeachCoreOp::focused: {
-      uint32_t visible = 0;
-      const auto focused = peach_focus_current(core, surface, &visible);
-      return array(env, {handle(env, focused), boolean(env, visible)});
-    }
-    case PeachCoreOp::cssState:
-      status = peach_css_state(core, surface, node, call.num(2), call.num(3));
-      break;
-    case PeachCoreOp::cssReadState: {
-      uint32_t value = 0;
-      peach_css_read_state(core, node, &value);
-      return number(env, value);
-    }
-    case PeachCoreOp::computedStyle: {
-      const size_t size = peach_node_computed_style(core, node, nullptr, 0);
-      void* bytes;
-      napi_value buffer;
-      napi_create_arraybuffer(env, size, &bytes, &buffer);
-      if (size) peach_node_computed_style(core, node, static_cast<uint8_t*>(bytes), size);
-      napi_create_typedarray(env, napi_uint8_array, size, buffer, 0, &result);
-      return result;
-    }
-    case PeachCoreOp::computedValue: {
-      const auto property = call.string(2);
-      std::string value(peach_node_computed_value(core, node, property.data(), property.size(), nullptr, 0), '\0');
-      if (!value.empty()) peach_node_computed_value(core, node, property.data(), property.size(), value.data(), value.size());
-      return text(env, value);
-    }
-    case PeachCoreOp::domText: {
-      const auto request = call.array<uint8_t>(3, napi_uint8_array);
-      const auto reply = call.array<uint8_t>(4, napi_uint8_array);
-      const auto command = static_cast<peach_dom_text_command>(call.num(2));
-      return number(env, peach_dom_text(core, node, command,
-          request.data(), request.size(), reply.data(), reply.size()));
-    }
-    case PeachCoreOp::domRoute: {
-      auto out = call.array<uint8_t>(4, napi_uint8_array);
-      return number(env, peach_dom_route(core, node, call.num(2), call.num(3),
-          reinterpret_cast<peach_dom_route_step*>(out.data()), out.size() / sizeof(peach_dom_route_step), static_cast<peach_node>(call.num(5))));
-    }
-    case PeachCoreOp::selection: {
-      const auto request = call.array<uint8_t>(2, napi_uint8_array);
-      const auto reply = call.array<uint8_t>(3, napi_uint8_array);
-      return number(env, peach_selection_io(core, surface, call.num(1),
-          request.data(), request.size(), reply.data(), reply.size()));
-    }
-    case PeachCoreOp::nodeBoundingClientRect:
-    case PeachCoreOp::nodeFrame: {
-      peach_rect bounds{};
-      status = (op == PeachCoreOp::nodeFrame ? peach_node_frame : peach_node_bounding_client_rect)(core, node, &bounds);
-      napi_create_object(env, &result);
-      napi_set_named_property(env, result, "x", number(env, bounds.x));
-      napi_set_named_property(env, result, "y", number(env, bounds.y));
-      napi_set_named_property(env, result, "width", number(env, bounds.width));
-      napi_set_named_property(env, result, "height", number(env, bounds.height));
-      break;
-    }
-    case PeachCoreOp::nodeContentSize: {
-      double size[2];
-      if (!peach_node_content_size(core, node, size)) return result;
-      napi_create_object(env, &result);
-      napi_set_named_property(env, result, "width", number(env, size[0]));
-      napi_set_named_property(env, result, "height", number(env, size[1]));
-      return result;
-    }
-    case PeachCoreOp::nodeClientRects: {
-      const auto rects = peachClientRectsValues(core, node);
-      napi_create_array_with_length(env, rects.size(), &result);
-      for (size_t i = 0; i < rects.size(); ++i) napi_set_element(env, result, i, number(env, rects[i]));
-      return result;
-    }
-    case PeachCoreOp::nodeGeometry: {
-      double values[kNodeGeometryValues];
-      if (!peachNodeGeometryValues(core, node, values)) return result;
-      napi_create_array_with_length(env, kNodeGeometryValues, &result);
-      for (int i = 0; i < kNodeGeometryValues; ++i) napi_set_element(env, result, i, number(env, values[i]));
-      return result;
-    }
-    case PeachCoreOp::scrollIntoView: {
-      const auto targets = peachScrollIntoViewValues(core, node, call.num(2), call.num(3));
-      napi_create_array_with_length(env, targets.size(), &result);
-      for (size_t i = 0; i < targets.size(); ++i) napi_set_element(env, result, i, number(env, targets[i]));
-      return result;
-    }
-    case PeachCoreOp::fontZeroAdvance: {
-      const auto family = call.string(1);
-      return number(env, peach_closure_zero_advance(core, family.data(), family.size(), call.num(2), call.num(3), call.num(4)));
-    }
-    case PeachCoreOp::font: {
-      const auto bytes = call.array<uint8_t>(1, napi_uint8_array);
-      const auto family = call.string(2);
-      peach_atom atom = 0;
-      if (!family.empty()) status = peach_core_atom(core, family.data(), family.size(), &atom);
-      if (status == PEACH_OK) status = peach_closure_font(core, atom, bytes.data(), bytes.size());
-      break;
-    }
-    case PeachCoreOp::setScrollOffset:
-      status = peach_core_scroll_to(core, node, call.num(2), call.num(3), call.num(4));
-      break;
-    case PeachCoreOp::resourceCreate: {
-      const auto url = call.string(1);
-      peach_resource resource = 0;
-      status = peach_resource_create(core, url.data(), url.size(), &resource);
-      result = number(env, resource);
-      break;
-    }
-    case PeachCoreOp::resourceRead: {
-      peach_resource_info info{};
-      if (peach_resource_read(core, node, &info) != PEACH_OK) return nullValue(env);
-      return array(env, {number(env, info.state), number(env, info.width), number(env, info.height)});
-    }
-    case PeachCoreOp::resourceRelease:
-      peach_resource_release(core, node);
-      break;
-    case PeachCoreOp::openDOMLink: {
-      const auto url = to_hstring(call.string(1));
-      ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-      break;
-    }
-    case PeachCoreOp::wheelResolve:
-      peach_input_wheel_resolve(core, surface, call.num(1), call.num(2));
-      break;
-    case PeachCoreOp::drainEventRecords: {
-      static_assert(sizeof(peach_event) == 152 && offsetof(peach_event, data) == 24);
-      const auto target = call.array<uint8_t>(1, napi_uint8_array);
-      peach_event events[64];
-      if (target.size() != sizeof events) {
-        napi_throw_type_error(env, nullptr, "invalid event buffer");
-        return nullptr;
-      }
-      const auto count = peach_core_impl::drainSurfaceEvents(core, surface, events, std::size(events));
-      std::memcpy(target.data(), events, count * sizeof(peach_event));
-      return number(env, count);
-    }
+  switch (static_cast<PeachCoreOp>(op)) {
+    case PeachCoreOp::createSurface: return number(env, host->surface());
+    case PeachCoreOp::setDevice:
     case PeachCoreOp::destroySurface:
-    case PeachCoreOp::destroy:
-      break;
+    case PeachCoreOp::destroy: return result;
+    case PeachCoreOp::openDOMLink:
+      ShellExecuteW(nullptr, L"open", to_hstring(call.string(1)).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+      return result;
+    case PeachCoreOp::wheelResolve:
+      peach_input_wheel_resolve(host->core(), host->surface(), call.num(1), call.num(2));
+      return result;
     default:
-      napi_throw_error(env, nullptr, ("unsupported Windows core operation " + std::to_string(uint32_t(op))).c_str());
+      napi_throw_error(env, nullptr, (std::string("core operation is unavailable on Windows: ") +
+          peach::core_calls::name(op)).c_str());
       return nullptr;
   }
-  if (status != PEACH_OK) {
-    napi_throw_error(env, nullptr, ("Windows core operation failed: " + std::to_string(status)).c_str());
-    return nullptr;
-  }
-  return result;
 }
 
 napi_value value(napi_env env, napi_callback_info info) {
@@ -874,6 +632,8 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
     napi_throw_error(env, nullptr, "the One window is not open");
     return nullptr;
   }
+  if (const auto code = peach_op_code(op); host->surface() && peach::core_calls::answers(code))
+    return peach::napi::callCore(env, host->core(), host->surface(), code, call.rest());
   const auto node = static_cast<peach_node>(call.num(1));
   using namespace winrt::Windows::Data::Json;
   try {

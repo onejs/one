@@ -148,6 +148,7 @@ export function androidHostJavaSources({
       : []),
     'PeachMount.java',
     'PeachContentClip.java',
+    'PeachScrollContent.java',
     'PeachJava.java',
     'PeachSubclass.java',
     'PeachEdgeFade.java',
@@ -188,6 +189,7 @@ export function androidHostJavaSources({
     'PeachDrawnSurface.java',
     'PeachTextureView.java',
     'PeachFrameLoop.java',
+    'PeachSkinRipple.java',
     'PeachWindowRate.java',
     'PeachWorldAccessibility.java',
     ...androidLinkedServices.flatMap((service) =>

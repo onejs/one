@@ -1362,6 +1362,11 @@ class RuntimeRoot<I, C, H> {
           this.#changedStores?.delete(owner)
           this.#storeRetries.delete(owner)
         }
+      // a settled pass commits values it did not recheck. a reader mounted before it has
+      // no effect to notice a change made meanwhile, so it redraws in the next store pass
+      if (settle && pass.snapshots)
+        for (const { owner, getSnapshot, value } of pass.snapshots)
+          if (!matchesExternalSnapshot(getSnapshot, value)) this.#refreshStore(owner)
       if (this.#staleLane === lane) this.#staleLane = 0
       let journaled = false
       let causes = 0

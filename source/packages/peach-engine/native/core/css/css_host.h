@@ -118,6 +118,12 @@ struct CssGeneratedEdit {
   int parent = -1;
 };
 
+inline peach_css_motion_event cssMotionEvent(peach_css_motion_kind kind, std::string_view name, double elapsed) {
+  peach_css_motion_event event{elapsed, kind, 0, {}};
+  event.length = uint32_t(name.copy(event.name, sizeof event.name));
+  return event;
+}
+
 // a scene-table host supplies live slots, authored layout and text, style writes,
 // generated-node edits, scroll and font metrics, and surface invalidation.
 class CssHost : public DomTree {
@@ -180,6 +186,9 @@ class CssHost : public DomTree {
                                            bool italic, CssFontMetric) = 0;
   virtual double now() const = 0;
   virtual void animationFinished(int slot, uint32_t id, double time) = 0;
+  // whether the element or anything its events reach listens for animation and transition events
+  virtual bool hearsMotion(int slot) const = 0;
+  virtual void motionEvent(int slot, peach_css_motion_kind, std::string_view name, double elapsedSeconds) = 0;
   // the keyboard frame as x, y, width and height while content overlays it, else empty
   virtual std::array<double, 4> keyboardOverlay() const = 0;
   // the strip beside a desktop window's buttons as x, y, width and height, else empty

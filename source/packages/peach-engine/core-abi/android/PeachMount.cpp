@@ -104,9 +104,8 @@ void visit(void* user, const peach_mount_node* node) {
   jint cssScroll = cssAxis >= 0;
   if (cssScroll) {
     const auto presentation = peach_core_impl::cssStyleScrollPresentation(mount.core, slot);
-    const int axis = cssAxis == 0 ? 0 : 1;
-    cssScroll |= !presentation.showsIndicators << 1 | !(presentation.bounceAxes >> axis & 1) << 2 |
-        !(presentation.chainAxes >> axis & 1) << 3 | (cssAxis == 2) << 4;
+    cssScroll |= (cssAxis == 2) << 1 | !presentation.showsIndicators << 2 |
+        (~presentation.bounceAxes & 3) << 3 | (~presentation.chainAxes & 3) << 5;
   }
   const bool drawn = mount.drawnScopes && peach_core_impl::layersDrawsContent(mount.core, node->node);
   peach_image_draw image{};

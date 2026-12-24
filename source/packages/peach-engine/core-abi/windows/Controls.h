@@ -36,7 +36,7 @@ class Controls {
     XamlIsland island{nullptr};
     std::optional<peach_rect> frame;
     uint32_t eventCount = 0;
-    bool updating = false, composing = false;
+    bool updating = false, composing = false, focused = false;
     // a web view's latest spec, what it shows and its document-end script, applied once
     // WebView2 has its core
     JsonObject web{nullptr};

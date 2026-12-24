@@ -125,6 +125,8 @@ void onSceneReset();
 
 bool encodeLayout(int slot, bool suppressMinHeight, float* values, uint8_t* units, uint8_t* enums,
                   uint32_t flags);
+// a DOM element a system control draws holds that control's view in its own box
+void setNativeControl(int slot, bool native);
 void onLayoutApplied(int slot, bool wasBlock, bool nowBlock);
 bool isPositionedOverlay(int slot);
 bool listOverflowAnchor(int slot);

@@ -40,7 +40,7 @@
 // sim tab + reload, and launch GPU Chrome for Testing, not headless_shell.
 
 import * as childProcess from 'node:child_process'
-import { execFileSync, execSync } from 'node:child_process'
+import { execFileSync, execSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
@@ -49,6 +49,7 @@ import { acquireChromiumAdmission, readChromiumQueue } from './chromium-admissio
 import { currentHeadlessHost, resolveHeadless } from './headless-policy.ts'
 import { startLaunchDeadline } from './launch-deadline.ts'
 import { listProcessChildren } from './process-group.ts'
+import { windowsProcessLines } from './process-table.ts'
 
 export type BrowserLaunchRuntime = {
   platform: NodeJS.Platform
@@ -163,6 +164,8 @@ function withHostHeadless(
 }
 
 function processCommand(pid: number): string {
+  if (process.platform === 'win32')
+    return windowsProcessLines(`ProcessId=${pid}`, '$_.CommandLine').join('\n')
   return execFileSync('/bin/ps', ['-p', String(pid), '-o', 'command='], {
     encoding: 'utf8',
   }).trim()
@@ -170,6 +173,13 @@ function processCommand(pid: number): string {
 
 export function processIdentity(pid: number): string | null {
   try {
+    if (process.platform === 'win32')
+      return (
+        windowsProcessLines(
+          `ProcessId=${pid}`,
+          "$_.CreationDate.ToUniversalTime().ToString('o') + ' ' + $_.CommandLine",
+        ).join('\n') || null
+      )
     const identity = execFileSync(
       '/bin/ps',
       ['-p', String(pid), '-o', 'lstart=', '-o', 'command='],
@@ -366,6 +376,14 @@ export function rootChromePid(b: unknown): number | null {
 // launch, so we walk the tree at reap time to catch them all. postorder: kill
 // children BEFORE the root so reparenting can't strand them.
 export function killTree(pid: number): void {
+  if (process.platform === 'win32') {
+    // runner-toolchain-platform: win32
+    spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    })
+    return
+  }
   let kids: number[] = []
   try {
     kids = listProcessChildren([pid])

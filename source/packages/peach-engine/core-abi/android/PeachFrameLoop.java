@@ -14,7 +14,7 @@ final class PeachFrameLoop {
   private final Runnable onMoved;
   // ms until the core needs a frame, NaN while it needs none
   private volatile double delay = Double.NaN;
-  private boolean visible, running;
+  private boolean visible, held, running;
 
   // frame takes the display time in ns; onMoved fires when a frame wants the next at the next vsync
   PeachFrameLoop(LongConsumer frame, Runnable onMoved) {
@@ -34,6 +34,17 @@ final class PeachFrameLoop {
     arm();
   }
 
+  // the frames asked for between the two wait
+  void hold() {
+    held = true;
+    arm();
+  }
+
+  void release() {
+    held = false;
+    arm();
+  }
+
   void runNow(long time) { run(time); }
 
   void close() {
@@ -47,7 +58,7 @@ final class PeachFrameLoop {
     if (running) return;
     Choreographer choreographer = Choreographer.getInstance();
     choreographer.removeFrameCallback(callback);
-    if (visible && !Double.isNaN(delay))
+    if (visible && !held && !Double.isNaN(delay))
       choreographer.postFrameCallbackDelayed(callback, (long) Math.ceil(delay));
   }
 

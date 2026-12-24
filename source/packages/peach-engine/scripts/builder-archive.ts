@@ -20,6 +20,7 @@ import { withR2SingleFlight } from './native-artifact-request.ts'
 import pins from './public-prebuilts.json' with { type: 'json' }
 import {
   BUILDER_ARCHIVE_BUCKET,
+  builderR2ReadOnly,
   listR2Objects,
   loadBuilderR2Credentials,
   readR2Object,
@@ -191,6 +192,7 @@ export function builderArchive(
       return true
     },
     async publish(directory: string, files: readonly string[]) {
+      if (builderR2ReadOnly()) return false
       const stage = mkdtempSync(join(dirname(directory), '.fleet-publish-'))
       try {
         const file = join(stage, 'archive.tar.gz')

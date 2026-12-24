@@ -145,6 +145,8 @@ declare global {
   interface CompositionEvent extends UIEvent { readonly data: string }
   interface SubmitEvent extends Event, DOM.SubmitEvent {}
   interface ToggleEvent extends Event, DOM.ToggleEvent {}
+  interface AnimationEvent extends Event, DOM.AnimationEvent {}
+  interface TransitionEvent extends Event, DOM.TransitionEvent {}
   interface MediaQueryListEvent extends Event {
     readonly matches: boolean
     readonly media: string
@@ -165,6 +167,8 @@ declare global {
   var CompositionEvent: OneEventConstructor<CompositionEvent>
   var SubmitEvent: OneEventConstructor<SubmitEvent>
   var ToggleEvent: OneEventConstructor<ToggleEvent>
+  var AnimationEvent: OneEventConstructor<AnimationEvent>
+  var TransitionEvent: OneEventConstructor<TransitionEvent>
   var MediaQueryListEvent: OneEventConstructor<MediaQueryListEvent>
 
   interface ResizeObserverSize {

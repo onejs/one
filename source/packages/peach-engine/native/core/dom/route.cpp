@@ -115,6 +115,20 @@ size_t boundary(const DomListens& records, const DomRouteTree& tree, peach_node 
 }
 }  // namespace
 
+bool domHears(const DomListens& records, const DomRouteTree& tree, int slot, uint32_t type) {
+  if (records.empty()) return false;
+  for (size_t steps = 0; slot >= 0 && steps < kMaxWalk; ++steps) {
+    const auto found = records.find(slot);
+    const auto* record = found == records.end() ? nullptr : &found->second;
+    if (record) {
+      const auto& listen = record->listen;
+      if ((listen.react_capture | listen.react_bubble | listen.capture | listen.bubble) >> type & 1) return true;
+    }
+    slot = routeParent(tree, slot, record);
+  }
+  return false;
+}
+
 size_t domRoute(const DomListens& records, const DomRouteTree& tree,
     peach_node target, uint32_t type, uint32_t flags, peach_dom_route_step* out, size_t cap,
     peach_node related) {

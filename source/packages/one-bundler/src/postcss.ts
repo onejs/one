@@ -5,7 +5,7 @@ import {
   systemColorLightDark,
   systemColorPalette,
 } from '../../one-v3/src/platform/color/systemColorPalette'
-import { bunExecutable, bunEnvironment } from './bunProcess'
+import { bunExecutable, bunEnvironment, isBunEmbedded } from './bunProcess'
 import { scanStylesheet } from './cssSyntax'
 import { resolvePath } from './resolvePath'
 import type { BuildEnvironment, CompilerPlugin } from './types'
@@ -126,7 +126,7 @@ async function runProjectPostcss(
   contents: string,
 ) {
   let result: ProjectResult | undefined
-  const embedded = Bun.main.startsWith('/$bunfs/')
+  const embedded = isBunEmbedded(Bun.main)
   const entry = embedded ? 'one:postcss' : fileURLToPath(import.meta.url)
   const child = Bun.spawn([bunExecutable, entry, root, mode, file, from], {
     cwd: root,

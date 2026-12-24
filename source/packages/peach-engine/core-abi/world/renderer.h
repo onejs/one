@@ -58,6 +58,7 @@ struct Material {
   struct Map {
     wgpu::TextureView view;
     wgpu::Sampler sampler;
+    wgpu::Buffer buffer;
     uint32_t target = 0;
   };
   uint32_t id;
@@ -180,6 +181,15 @@ struct EffectAsset {
   std::vector<Material::Map> maps;
 };
 
+// a kernel (pipeline) or a buffer an Instances count reads (buffer)
+struct ComputeAsset {
+  uint32_t id;
+  std::array<uint32_t, 3> workgroup;
+  wgpu::ComputePipeline pipeline;
+  wgpu::BindGroup bindings;
+  wgpu::Buffer buffer;
+};
+
 struct EffectPost {
   wgpu::BindGroupLayout input, motionVertices;
   wgpu::RenderPipeline grade, canvas, ldr, depthOfField, motionBlur;
@@ -206,6 +216,7 @@ struct RenderAssets {
   std::vector<ColorLut> luts;
   DepthOverlay ao, volumetricFog;
   std::vector<EffectAsset> effects;
+  std::vector<ComputeAsset> computes;
   EffectPost effectPost;
   wgpu::RenderPipeline displayLayer;
   wgpu::RenderPipeline reflectionSky;
@@ -321,6 +332,9 @@ class Renderer {
   void encodeOcean(const wgpu::CommandEncoder& commands, float time);
   void syncParticles(const Tick& tick);
   void simulateParticles(const Ticks& ticks, float alpha, float time);
+  void runComputes(const Ticks& ticks, float alpha, float time);
+  void runKernels(const Ticks& ticks, float alpha, float time, float dt, const wgpu::CommandEncoder& encoder);
+  void syncCounts(const Tick& tick, const wgpu::CommandEncoder& encoder);
   struct BatchPass {
     const wgpu::RenderPassEncoder& encoder;
     RenderPass view;
@@ -386,6 +400,27 @@ class Renderer {
   };
   std::vector<ParticleState> particles_;
   bool hasParticles_ = false;
+  float computeTime_ = -1.f;
+  uint64_t computeFrame_ = 0;
+  struct ComputeUse {
+    const ComputeAsset* asset;
+    int32_t order;
+    uint32_t row;
+  };
+  std::vector<ComputeUse> computesScratch_;
+  struct ComputeSlot {
+    wgpu::Buffer frame;
+    wgpu::BindGroup group;
+    WGPUComputePipeline pipeline = nullptr;
+  };
+  std::vector<ComputeSlot> computeSlots_;
+  std::vector<uint32_t> computeOnce_;
+  bool computeSlotsStale_ = false;
+  struct CountState {
+    uint32_t entity;
+    wgpu::Buffer args;
+  };
+  std::vector<CountState> counts_;
 
   std::vector<core::VolumeInput> volumesScratch_;
   struct EffectUse {

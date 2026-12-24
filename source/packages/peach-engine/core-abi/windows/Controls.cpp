@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace peach::windows_host {
@@ -28,6 +29,13 @@ using namespace Microsoft::UI::Xaml;
 using namespace Microsoft::UI::Xaml::Controls;
 namespace islandInput = Microsoft::UI::Input;
 namespace xamlInput = Microsoft::UI::Xaml::Input;
+
+// a TextBox keeps each line break as \r, and the page holds \n
+static hstring textOf(const TextBox& field) {
+  std::wstring text(field.Text());
+  std::replace(text.begin(), text.end(), L'\r', L'\n');
+  return hstring(text);
+}
 
 void Controls::attach(const Composition& compositor, const ContentIsland& island,
     const Microsoft::UI::Composition::ContainerVisual& root, const Canvas& menuLayer,
@@ -52,7 +60,7 @@ void Controls::installFocusNavigation(const ChildSiteLink& link) {
 Controls::Element Controls::create(peach_node node, Control& control) {
   if (control.kind == L"text") {
     TextBox text;
-    text.TextChanging([this, node](const TextBox& sender, const auto&) { textChanged(node, sender.Text()); });
+    text.TextChanging([this, node](const TextBox& sender, const auto&) { textChanged(node, textOf(sender)); });
     text.TextCompositionStarted([this, node](const auto&, const auto&) {
       const auto found = controls_.find(node);
       if (found == controls_.end()) return;
@@ -60,13 +68,13 @@ Controls::Element Controls::create(peach_node node, Control& control) {
       if (core_) peach_dom_text_composition(core_, node, PEACH_DOM_COMPOSITION_START, nullptr, 0);
     });
     text.TextCompositionChanged([this, node](const TextBox& sender, const auto& args) {
-      composition(node, PEACH_DOM_COMPOSITION_UPDATE, sender.Text(), args.StartIndex(), args.Length());
+      composition(node, PEACH_DOM_COMPOSITION_UPDATE, textOf(sender), args.StartIndex(), args.Length());
     });
     text.TextCompositionEnded([this, node](const TextBox& sender, const auto& args) {
       const auto found = controls_.find(node);
       if (found == controls_.end()) return;
       found->second.composing = false;
-      const auto value = sender.Text();
+      const auto value = textOf(sender);
       textChanged(node, value);
       composition(node, PEACH_DOM_COMPOSITION_END, value, args.StartIndex(), args.Length());
     });
@@ -262,10 +270,12 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
       installFocusNavigation(control.link);
     }
     control.element.GotFocus([this, node](const auto&, const auto&) {
+      if (const auto found = controls_.find(node); found != controls_.end()) found->second.focused = true;
       if (core_) peach_focus_set(core_, surface_, node, PEACH_FOCUS_ORIGIN_NATIVE, nullptr);
       send(node, "focus", {});
     });
     control.element.LostFocus([this, node](const auto&, const auto&) {
+      if (const auto found = controls_.find(node); found != controls_.end()) found->second.focused = false;
       if (core_ && peach_focus_current(core_, surface_, nullptr) == node)
         peach_focus_set(core_, surface_, PEACH_NODE_NONE, PEACH_FOCUS_ORIGIN_NATIVE, nullptr);
       send(node, "blur", {});
@@ -287,7 +297,7 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
     text.PlaceholderText(props.GetNamedString(L"placeholder", L""));
     text.MaxLength(static_cast<int>(props.GetNamedNumber(L"maxLength", 0)));
     const auto value = props.GetNamedString(L"text", L"");
-    if (!control.composing && props.GetNamedNumber(L"mostRecentEventCount", 0) >= control.eventCount && text.Text() != value)
+    if (!control.composing && props.GetNamedNumber(L"mostRecentEventCount", 0) >= control.eventCount && textOf(text) != value)
       text.Text(value);
   } else if (kind == L"password") {
     const auto password = control.element.as<PasswordBox>();
@@ -438,12 +448,14 @@ void Controls::layout(peach_core* core, peach_surface surface, float scale) {
 
 void Controls::focus(peach_node node, bool focused) {
   const auto found = controls_.find(node);
-  if (found == controls_.end()) return;
+  // the page answers each focus report with the state it reported; moving focus for it never settles
+  if (found == controls_.end() || found->second.focused == focused) return;
+  found->second.focused = focused;
   if (focused) {
     const auto link = found->second.link ? found->second.link : menuLink_;
     const auto navigation = islandInput::InputFocusNavigationHost::GetForSiteLink(link);
     navigation.NavigateFocus(islandInput::FocusNavigationRequest::Create(islandInput::FocusNavigationReason::First));
-    found->second.element.Focus(FocusState::Programmatic);
+    found->second.focused = found->second.element.Focus(FocusState::Programmatic);
   } else if (const auto control = found->second.element.try_as<Microsoft::UI::Xaml::Controls::Control>()) {
     if (control.FocusState() != FocusState::Unfocused)
       islandInput::InputFocusController::GetForIsland(island_).TrySetFocus();
@@ -470,7 +482,7 @@ void Controls::command(peach_node node, std::string_view command, const Windows:
   const auto text = control.element.try_as<TextBox>();
   if (!text || control.composing || args.GetNumberAt(0) < control.eventCount) return;
   control.updating = true;
-  if (const auto value = args.GetStringAt(1); text.Text() != value) text.Text(value);
+  if (const auto value = args.GetStringAt(1); textOf(text) != value) text.Text(value);
   const auto size = int(text.Text().size());
   const auto start = std::clamp(int(args.GetNumberAt(2)), 0, size);
   const auto end = std::clamp(int(args.GetNumberAt(3)), start, size);

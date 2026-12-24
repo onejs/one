@@ -127,6 +127,8 @@ std::shared_ptr<peach_gradient::Background>& gradientPainter(int slot);
 struct BackgroundImageBytes {
   std::span<const uint8_t> data;
   bool encoded = false;
+  // set when the data is a drawn svg
+  const ImageIntrinsicSize* svg = nullptr;
 };
 void publishBackgroundImages(int slot, std::span<const BackgroundImageBytes> images);
 bool hasAnyBackgroundImages();

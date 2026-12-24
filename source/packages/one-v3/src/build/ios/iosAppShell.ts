@@ -2030,6 +2030,23 @@ export function iosAppDebugFiles(output: string, imageUUID: string) {
   }
 }
 
+// every simulator link has an image uuid of its own and leaves some 60 MB here. a profile
+// needs only the builds that may still run, so this keeps the given one and the four newest others
+export function pruneIOSAppDebugFiles(output: string, imageUUID: string) {
+  const older = readdirSync(output)
+    .flatMap(
+      (name) => /^OneJavaScriptSourceMaps-([A-F0-9-]{36})\.json$/.exec(name)?.[1] ?? [],
+    )
+    .filter((uuid) => uuid !== imageUUID)
+    .map((uuid) => iosAppDebugFiles(output, uuid))
+    .sort((a, b) => statSync(b.maps).mtimeMs - statSync(a.maps).mtimeMs)
+    .slice(4)
+  for (const { maps, symbols } of older) {
+    rmSync(symbols, { recursive: true, force: true })
+    rmSync(maps, { force: true })
+  }
+}
+
 function appSigningReceipt(output: string): SigningReceipt | undefined {
   const receipt = join(output, 'app-shell-signing.json')
   if (existsSync(receipt)) return JSON.parse(readFileSync(receipt, 'utf8'))

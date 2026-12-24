@@ -429,6 +429,7 @@ int surfaceSlot(peach_core* core, peach_node handle);
 bool surfaceOwns(const peach_core* core, int slot);
 size_t drainSurfaceEvents(peach_core* core, peach_surface id, peach_event* out, size_t cap);
 int domPointerTarget(peach_core*, int slot);
+bool domHearsMotion(peach_core*, int slot);
 class SurfaceScope {
  public:
   SurfaceScope(peach_core* core, peach_surface id);

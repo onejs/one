@@ -116,6 +116,13 @@ export function releaseHeavyWindowIfHeld(): void {
   if (nativeWindowAdmission()?.kind === 'heavy') releaseHeavyWindow()
 }
 
+// for a command whose remaining work runs elsewhere. a window that a wider script holds
+// still covers what that script runs next.
+export function releaseOwnHeavyWindow(): void {
+  const admission = nativeWindowAdmission()
+  if (admission?.kind === 'heavy' && admission.own) releaseHeavyWindow()
+}
+
 export function releaseOwnedHeavyCoreGrant(scriptFile: string): boolean {
   if (process.env.PEACH_HEAVY_GRANT_REEXEC !== scriptFile) return false
   delete process.env.PEACH_HEAVY_GRANT_REEXEC
@@ -130,10 +137,6 @@ function boundedHeavyCores(requestedCores: number): number {
   return Math.max(1, Math.min(Math.floor(requestedCores), maxCores))
 }
 
-function boundedHeavyMemoryMib(cores: number): number {
-  return Math.min(49152, Math.max(4096, cores * 1536))
-}
-
 export function heavyCommand(
   command: string[],
   cores = defaultHeavyCores(),
@@ -144,18 +147,7 @@ export function heavyCommand(
   const bounded = boundedHeavyCores(cores)
   return [
     'tm',
-    [
-      'run',
-      '--window',
-      'heavy',
-      '--wait',
-      '--cores',
-      String(bounded),
-      '--param',
-      `memory_mib=${boundedHeavyMemoryMib(bounded)}`,
-      '--',
-      ...command,
-    ],
+    ['run', '--window', 'heavy', '--wait', '--cores', String(bounded), '--', ...command],
   ]
 }
 
@@ -186,8 +178,6 @@ export function localHeavyCommand(
       '--wait',
       '--cores',
       String(cores),
-      '--param',
-      `memory_mib=${boundedHeavyMemoryMib(cores)}`,
       '--',
       ...command,
     ],
@@ -228,8 +218,6 @@ export function ensureHeavyCoreGrant(
       '--wait',
       '--cores',
       String(cores),
-      '--param',
-      `memory_mib=${boundedHeavyMemoryMib(cores)}`,
       '--',
       process.execPath,
       ...runtimeArgs,

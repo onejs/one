@@ -122,6 +122,7 @@ enum Param : uint8_t {
   kListSectionSafeAreaEdges,
   kSafeAreaBarCount,  // positive for bars before the content, negative for bars after it
   kSafeAreaPadding,
+  kCalendarInset,  // a calendar's leading inset beside its day grid; NaN is a multi-date picker's 0
   kParamCount,
 };
 

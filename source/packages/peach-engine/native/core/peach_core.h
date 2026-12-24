@@ -403,7 +403,27 @@ typedef enum peach_event_type {
   PEACH_EVENT_LIST_PROJECTION = 21,
   PEACH_EVENT_CONTEXT_MENU = 22,
   PEACH_EVENT_VALUES_CHANGED = 23,
+  PEACH_EVENT_CSS_MOTION = 24,
 } peach_event_type;
+
+// web/dom-route-record.ts lists the event types in this order
+typedef enum peach_css_motion_kind {
+  PEACH_CSS_ANIMATION_START = 0,
+  PEACH_CSS_ANIMATION_ITERATION,
+  PEACH_CSS_ANIMATION_END,
+  PEACH_CSS_ANIMATION_CANCEL,
+  PEACH_CSS_TRANSITION_RUN,
+  PEACH_CSS_TRANSITION_START,
+  PEACH_CSS_TRANSITION_END,
+  PEACH_CSS_TRANSITION_CANCEL,
+} peach_css_motion_kind;
+
+// the animation's or property's name as `length` utf-8 bytes, and seconds of play
+typedef struct peach_css_motion_event {
+  double elapsed;
+  uint32_t kind, length;
+  char name[112];
+} peach_css_motion_event;
 
 typedef enum peach_touch_phase {
   PEACH_TOUCH_BEGAN = 0,
@@ -562,6 +582,7 @@ typedef struct peach_event {
     peach_menu_contact_event menu_contact;
     peach_intersection_event intersection;
     uint32_t animation_id;
+    peach_css_motion_event css_motion;
     struct { uint32_t change, run, settled; } list_projection;
     struct { double x, y; } context_menu;
   } data;

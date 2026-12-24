@@ -1209,18 +1209,15 @@ export async function packNative(
 }
 
 export async function packWindowsRuntime(output: string, path: string) {
-  const files = [
-    'runtime.json',
-    ...(await verifyWindowsRuntime(
-      path,
-      readCoreABI(join(repo, 'packages/peach-engine/native/core/peach_core.h')),
-    )),
-  ]
+  const { files } = await verifyWindowsRuntime(
+    path,
+    readCoreABI(join(repo, 'packages/peach-engine/native/core/peach_core.h')),
+  )
   return packRuntime(
     output,
     path,
     { name: windowsRuntimePackage, os: ['win32'], cpu: ['x64'] },
-    files,
+    ['runtime.json', ...files],
   )
 }
 

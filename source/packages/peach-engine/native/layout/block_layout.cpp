@@ -1184,6 +1184,20 @@ class Layout {
     run.tables.push_back({node, std::move(children)});
   }
 
+  // the containing block a positioned inline box gives its absolute descendants: from its first
+  // line's start padding edge to its last line's end padding edge (css 2 10.1)
+  InlineRect inlineContainingBlock(int32_t node, const Style& s, const InlineRect& whole,
+                                   const std::vector<InlineRect>& pieces) {
+    const InlineRect& first = pieces.empty() ? whole : pieces.front();
+    const InlineRect& last = pieces.empty() ? whole : pieces.back();
+    const bool rtl = tree_.rightToLeft(node);
+    const InlineRect& start = rtl ? last : first;
+    const InlineRect& end = rtl ? first : last;
+    const double left = start.x + s.border[kLeft], top = first.y + s.border[kTop];
+    return {left, top, std::max(0.0, end.x + end.width - s.border[kRight] - left),
+            std::max(0.0, last.y + last.height - s.border[kBottom] - top)};
+  }
+
   // places a laid out run's boxes from their fragments joined in the node's
   // border box; a box without one sits at the run's start (left, top)
   void placeRun(Run& run, const std::vector<InlineRect>& rects,
@@ -1198,6 +1212,26 @@ class Layout {
     const auto parentOrigin = [&](int32_t parent, double& x, double& y) {
       x = parent < 0 ? 0 : originX[parent];
       y = parent < 0 ? 0 : originY[parent];
+    };
+    // each open item's nearest positioned inline box, itself included, and that box's area
+    std::vector<int32_t> holders(count, -1);
+    std::vector<InlineRect> areas(count);
+    std::vector<std::pair<int32_t, Pending>> held;
+    std::vector<Pending> waiting;
+    // hands on the absolute boxes a child of the parent item left, from the parent's origin
+    const auto handOn = [&](int32_t parent) {
+      double px, py;
+      parentOrigin(parent, px, py);
+      const int32_t holder = parent < 0 ? -1 : holders[parent];
+      for (Pending& entry : waiting) {
+        entry.staticX += px;
+        entry.staticY += py;
+        entry.parentX += px;
+        entry.parentY += py;
+        if (holder < 0) pending.push_back(entry);
+        else held.emplace_back(holder, entry);
+      }
+      waiting.clear();
     };
     size_t table = 0, atomic = 0;
     for (size_t index = 0; index < count; ++index) {
@@ -1218,6 +1252,13 @@ class Layout {
           }
           originX[index] = x;
           originY[index] = y;
+          if (style.position != kStatic) {
+            holders[index] = static_cast<int32_t>(index);
+            areas[index] = inlineContainingBlock(item.node, style,
+                {x, y, fragment ? r.width : 0, fragment ? r.height : 0}, pieces[index]);
+          } else if (run.parents[index] >= 0) {
+            holders[index] = holders[run.parents[index]];
+          }
           tree_.elideInline(item.node, false);
         }
         tree_.place(item.node, x + dx - px, y + dy - py, fragment ? r.width : 0,
@@ -1230,7 +1271,8 @@ class Layout {
       } else if (item.anonymousTable) {
         const auto& model = run.tables[table++];
         double baseline;
-        tableContents(model.container, item.width, NAN, x - px, y - py, pending, baseline, &model.children);
+        tableContents(model.container, item.width, NAN, x - px, y - py, waiting, baseline, &model.children);
+        handOn(run.parents[index]);
       } else if (item.kind == InlineItem::kAtomicInline || item.kind == InlineItem::kFloat) {
         const Style& s = tree_.style(item.node);
         const Edges m = margins(s, cbWidth);
@@ -1238,7 +1280,8 @@ class Layout {
             std::ranges::find(elided, index) != elided.end();
         auto& box = run.atomics[atomic++];
         placeChild(item.node, s, x + m.left - px, y + m.top - py, box.laid, cbWidth,
-                   cbHeight, rtl, box.inner, pending, hidden);
+                   cbHeight, rtl, box.inner, waiting, hidden);
+        handOn(run.parents[index]);
       }
     }
     for (size_t index = 0; index < run.splits.size(); ++index) {
@@ -1247,14 +1290,24 @@ class Layout {
       double px, py;
       parentOrigin(split.parent, px, py);
       placeChild(split.node, tree_.style(split.node), block.x - px, block.y - py, block.laid,
-                 cbWidth, cbHeight, rtl, block.inner, pending);
+                 cbWidth, cbHeight, rtl, block.inner, waiting);
+      handOn(split.parent);
     }
     for (size_t index = 0; index < run.absolutes.size(); ++index) {
+      const int32_t parent = run.absoluteParents[index];
       double px, py;
-      parentOrigin(run.absoluteParents[index], px, py);
+      parentOrigin(parent, px, py);
       const double x = run.absoluteLeft[index], y = run.absoluteTop[index];
-      pending.push_back({run.absolutes[index], std::isnan(x) ? left + (rtl ? cbWidth : 0) : x,
-          std::isnan(y) ? top : y, px, py, rtl});
+      const Pending entry{run.absolutes[index], std::isnan(x) ? left + (rtl ? cbWidth : 0) : x,
+          std::isnan(y) ? top : y, px, py, rtl};
+      if (parent < 0 || holders[parent] < 0) pending.push_back(entry);
+      else held.emplace_back(holders[parent], entry);
+    }
+    if (!tree_.placing()) return;
+    for (const auto& [holder, entry] : held) {
+      const InlineRect& area = areas[holder];
+      placeAbsolute(entry, area.width, area.height, area.x, area.y,
+                    tree_.rightToLeft(run.items[holder].node));
     }
   }
 

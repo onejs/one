@@ -1,5 +1,6 @@
 #pragma once
 
+#include "css_motion_events.h"
 #include "css_transform_motion.h"
 #include "../peach_core_closure.h"
 #include "../peach_core_css.h"
@@ -29,6 +30,7 @@ public:
   // samples the transforms a platform presents, which frames leave unsampled
   void samplePresented(int slot, double time);
   bool hasProgramChanges() const { return !programChanges_.empty(); }
+  void motions(int slot, const peach::css::StyleQueries&, std::vector<CssMotion>&) const;
   bool scrollDriven() const { return !scroll_.empty(); }
   void retire(int slot, peach::css::ValueResolver&);
   uint32_t start(CssHost&, peach::css::Slot, std::unique_ptr<peach::css::SheetChunk>,

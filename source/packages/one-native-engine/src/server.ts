@@ -236,11 +236,14 @@ export function createNativeDevRoutes(
     return key
   }
   const splashImage = (source: string | undefined) => source && launchAsset(source)
-  const launchManifest = (splash || fonts.length > 0) && {
+  const bundleIdentifier = options.nativeApp?.ios?.bundleId
+  const launchManifest = (splash || fonts.length > 0 || bundleIdentifier) && {
     metadata: { oneNativeApp: true },
     extra: {
       expoClient: {
         userInterfaceStyle: options.nativeApp?.userInterfaceStyle,
+        // a shared host keeps each app's data in a container named by this
+        ios: bundleIdentifier ? { bundleIdentifier } : undefined,
         // the binary's embedded faces, under the file names their families fall back to
         plugins: [
           [

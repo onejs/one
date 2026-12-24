@@ -1611,6 +1611,79 @@ test('One commits a transition whose store changes on every yield', () => {
   }
 })
 
+test('One redraws a subscribed reader whose store changes while a stale transition reruns', () => {
+  const frames: FrameRequestCallback[] = []
+  const work: Work[] = []
+  const oldRaf = globalThis.requestAnimationFrame
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback)
+  try {
+    const renderer = createRenderer(memoryHost, {
+      concurrentStoreUpdates: true,
+      scheduler: {
+        schedule(task) {
+          work.push(task)
+          return () => {
+            const index = work.indexOf(task)
+            if (index !== -1) work.splice(index, 1)
+          }
+        },
+        shouldYield: () => false,
+      },
+    })
+    const container = memoryContainer()
+    const root = renderer.createRoot(container)
+    let todos = 0
+    const listeners = new Set<() => void>()
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    }
+    const read = () => todos
+    function List(_: { open: boolean }) {
+      return <span>{useSyncExternalStore(subscribe, read)}</span>
+    }
+    // its first two renders leave the pass stale, the second also adds a todo
+    let started = 0
+    const readStarted = () => started
+    function Starting() {
+      const value = useSyncExternalStore(() => () => {}, readStarted)
+      if (started < 2) {
+        started++
+        if (started === 2) {
+          todos = 1
+          for (const listener of listeners) listener()
+        }
+      }
+      return <em>{value ? '' : ''}</em>
+    }
+    let open = () => {}
+    function Scene() {
+      const [show, setShow] = useState(false)
+      open = () => startTransition(() => setShow(true))
+      return (
+        <section>
+          <List open={show} />
+          {show ? <Starting /> : null}
+        </section>
+      )
+    }
+    renderer.flushSync(() => root.render(<Scene />))
+    root.flushEffects()
+    expect(textContent(container)).toBe('0')
+    open()
+    for (let turn = 0; turn < 40; turn++) {
+      const rest = work.shift()?.(false)
+      if (rest) work.unshift(rest)
+      root.flushEffects()
+      frames.shift()?.(turn * 16)
+    }
+    expect(started).toBe(2)
+    expect(textContent(container)).toBe('1')
+  } finally {
+    globalThis.requestAnimationFrame = oldRaf
+  }
+})
+
 test('One commits an urgent update when a store read differs outside render', () => {
   const work: Work[] = []
   const renderer = createRenderer(memoryHost, {

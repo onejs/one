@@ -30,14 +30,20 @@ export const standaloneTargets = [
   'bun-linux-x64',
   'bun-linux-arm64',
 ] as const
-export type StandaloneTarget = (typeof standaloneTargets)[number]
+// publish-windows.ts adds it to a version the other targets already released
+export const windowsStandaloneTarget = 'bun-windows-x64' as const
+export type StandaloneTarget =
+  | (typeof standaloneTargets)[number]
+  | typeof windowsStandaloneTarget
 export const engineBuilds = hostPins satisfies Record<
-  StandaloneTarget | 'bun-darwin-x64' | 'bun-windows-x64',
+  StandaloneTarget | 'bun-darwin-x64',
   BunHostPin & { directory: string }
 >
-const bunName = process.platform === 'win32' ? 'bun.exe' : 'bun'
+function bunName({ binary }: BunHostPin) {
+  return binary === engineBuilds[windowsStandaloneTarget].binary ? 'bun.exe' : 'bun'
+}
 
-// the pinned Bun that runs One here; windows has one, though not yet a standalone One
+// the pinned Bun that runs One here
 function hostBunTarget() {
   const platform = process.platform === 'win32' ? 'windows' : process.platform
   const target = Object.keys(engineBuilds).find(
@@ -49,8 +55,9 @@ function hostBunTarget() {
 }
 
 export function hostStandaloneTarget() {
-  const target = standaloneTargets.find(
-    (value) => value === `bun-${process.platform}-${process.arch}`,
+  const host = hostBunTarget()
+  const target = [...standaloneTargets, windowsStandaloneTarget].find(
+    (value) => value === host,
   )
   if (!target) throw new Error('Compiling One requires a supported host')
   return target
@@ -78,7 +85,7 @@ export async function releaseBun(target: keyof typeof engineBuilds) {
 export async function fetchBunHost(pin: BunHostPin) {
   // the engine build workspace is disposable while a running host still spawns children.
   const cache = join(homedir(), '.cache/one/bun-engine/hosts', pin.archive)
-  const executable = join(cache, bunName)
+  const executable = join(cache, bunName(pin))
   if (await hasVerifiedFile(executable, pin.binary)) return executable
   return withRuntimeInstallLock(cache, async () => {
     if (await hasVerifiedFile(executable, pin.binary)) return executable
@@ -103,7 +110,7 @@ export async function fetchBunHost(pin: BunHostPin) {
     const staging = await mkdtemp(cache + '-')
     try {
       await new Bun.Archive(Bun.gunzipSync(new Uint8Array(archive))).extract(staging)
-      const candidate = join(staging, bunName)
+      const candidate = join(staging, bunName(pin))
       if (!(await hasVerifiedFile(candidate, pin.binary)))
         throw new Error(`Invalid Bun host executable in ${pin.archive}`)
       await chmod(candidate, 0o755)
@@ -121,7 +128,7 @@ export async function enterOneBun() {
   const running = await realpath(process.execPath)
   const binary =
     !process.env.BUN_ENGINE_WORK &&
-    basename(running) === bunName &&
+    basename(running) === bunName(engineBuilds[target]) &&
     (await hasVerifiedFile(running, engineBuilds[target].binary))
       ? running
       : await realpath(await releaseBun(target))

@@ -147,6 +147,19 @@ export namespace DOM {
     readonly newState: string
   }
 
+  // elapsedTime is in seconds
+  interface AnimationEvent {
+    readonly animationName: string
+    readonly elapsedTime: number
+    readonly pseudoElement: string
+  }
+
+  interface TransitionEvent {
+    readonly propertyName: string
+    readonly elapsedTime: number
+    readonly pseudoElement: string
+  }
+
   type ComputedStyle = Readonly<{
     [Key in Exclude<keyof CSSProperties, `--${string}`>]: string
   }> & { getPropertyValue(name: string): string; getPropertyPriority(name: string): string }

@@ -332,7 +332,12 @@ const macServicesPromise = buildMacOneServices({
   run: runAsync,
   sdkFrameworks,
   sdkSelection: nativeGraph?.oneSdkSelection,
-  excludeSwiftServices: swiftPackageHost ? ['OneNativeModules'] : undefined,
+  excludeSwiftServices: [
+    ...(swiftPackageHost ? ['OneNativeModules'] : []),
+    // only Peach.app's window shows these; a Mac app has its own Browser and ImagePicker
+    'OneBrowser',
+    'OneImagePicker',
+  ],
   simulators: nativeGraph?.simulators,
 })
 const linksMarkdown = runtimeOut !== undefined || nativeGraph?.markdown === true

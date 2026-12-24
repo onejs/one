@@ -93,6 +93,7 @@ import {
   DomListenFlag,
   DomRouteFlag,
   DomStep,
+  MOTION_TYPES,
   sameDomListen,
   type DomListen,
 } from '../core/web/dom-route-record'
@@ -189,6 +190,7 @@ import {
   type PeachListProjectionEvent,
   type AccessibilityProps,
   type AccessibilityDetails,
+  type PeachCssMotionEvent,
   type PeachAccessibilityActionEvent,
   type PeachHostKey,
   type PeachFocusChange,
@@ -219,6 +221,8 @@ import {
   ClipboardEvent as WebClipboardEvent,
   CompositionEvent as WebCompositionEvent,
   PointerEvent as WebPointerEvent,
+  AnimationEvent as WebAnimationEvent,
+  TransitionEvent as WebTransitionEvent,
   WheelEvent as WebWheelEvent,
   SubmitEvent as WebSubmitEvent,
   KeyboardEvent as WebKeyboardEvent,
@@ -3575,6 +3579,23 @@ function dispatchDOMScroll(
   // a native scroll host is no element, so only its own listeners hear it
   if (target.dom) dispatchDOMEvent(event)
   else dispatchOuter(event, target)
+}
+
+function dispatchDOMMotion(target: PeachInstance, motion: PeachCssMotionEvent) {
+  const { kind, name, elapsed } = motion
+  const type = MOTION_TYPES[kind]
+  if (!type) return
+  const init = { bubbles: true, cancelable: true, elapsedTime: elapsed }
+  const event = asDOMEvent(
+    type.startsWith('animation')
+      ? new WebAnimationEvent(type, { ...init, animationName: name })
+      : new WebTransitionEvent(type, { ...init, propertyName: name }),
+    type,
+    target,
+  )
+  event.timeStamp = motion.timeMs
+  event.isTrusted = true
+  dispatchDOMEvent(event)
 }
 
 function dispatchDOMClick(
@@ -6943,6 +6964,8 @@ function rootHandle(
             )
           else if (event.type === EventType.animationFinish)
             finishAnimation(instance, event.id)
+          else if (event.type === EventType.cssMotion)
+            handle(event, (motion) => dispatchDOMMotion(instance, motion))
           else if (event.type === EventType.gesture)
             handle(
               event,

@@ -329,6 +329,11 @@ struct peach_core_impl::CssStyle {
   StyleQueries queries{document};
   CssAnimations animations;
   CssTransitions transitions;
+  CssMotionEvents motionEvents;
+  void motions(int slot, std::vector<CssMotion>& out) const {
+    transitions.motions(slot, out);
+    animations.motions(slot, queries, out);
+  }
   CssVectors vectors;
   CssViewport viewport;
   PendingSlots changedParents, changedStyleParents;
@@ -341,6 +346,7 @@ struct peach_core_impl::CssStyle {
   std::unordered_set<int> counterReaders, counterSources;
   std::unordered_set<int> inertNodes;
   std::unordered_set<int> skipTransitions;
+  std::vector<CssMotion> motionScratch;
   // the React handlers and host focus flags each HTML element's record last carried
   struct DomFacts {
     DomReactListen listen;
@@ -865,6 +871,7 @@ void peach_core_impl::cssStyleRetire(CssHost& host, int slot) {
     style->queries.retire(node);
     style->animations.retire(slot, style->values);
     style->transitions.retire(slot);
+    style->motionEvents.retire(slot);
     style->vectors.retire(slot);
     if (auto* element = style->document.element(node)) {
       element->retiring = true;
@@ -1468,6 +1475,12 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
             ancestorHidden, ancestorWasHidden, animates ? style->animations.filters(node.slot) : 0,
             filtered, style->filterPresentation)
         : Records{};
+    if (animates || transitions) {
+      style->motionScratch.clear();
+      style->motions(node.slot, style->motionScratch);
+      if (!style->motionScratch.empty() || style->motionEvents.watches(node.slot))
+        style->motionEvents.restyled(node.slot);
+    }
     if (filtered && !entries.empty()) {
       auto& model = style->filteredModel;
       model.clear();
@@ -1616,7 +1629,7 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
   style->textParents.clear();
   style->skipTransitions.clear();
   host.finishRestyle(applied.layout, applied.transform);
-  if (style->transitions.active() || style->animations.active())
+  if (cssStyleAnimating(style))
     host.requestFrame();
   return applied.layout || applied.transform;
 }
@@ -1627,7 +1640,7 @@ void peach_core_impl::cssStyleScrollChanged(CssHost& host) {
 }
 
 bool peach_core_impl::cssStyleAnimating(const CssStyle* style) {
-  return style && (style->transitions.active() || style->animations.active());
+  return style && (style->transitions.active() || style->animations.active() || style->motionEvents.waiting());
 }
 
 bool peach_core_impl::cssStyleFrame(CssHost& host, double time) {
@@ -1645,6 +1658,8 @@ bool peach_core_impl::cssStyleFrame(CssHost& host, double time) {
     if (element && element->computed) applyTransformPresentation(host, slot, *element->computed, layout, transform);
   }
   if (style->vectors.hasPendingChanges()) style->vectors.apply(host, style->document, layout, transform);
+  style->motionEvents.frame(host, time, [&](int slot, std::vector<CssMotion>& out) { style->motions(slot, out); });
+  if (style->motionEvents.waiting()) host.requestFrame();
   return animationLayout || layout;
 }
 

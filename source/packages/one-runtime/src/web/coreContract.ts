@@ -87,6 +87,7 @@ export const EventType = {
   listProjection: 21,
   contextMenu: 22,
   valuesChanged: 23,
+  cssMotion: 24,
 } as const
 export type EventType = (typeof EventType)[keyof typeof EventType]
 
@@ -343,6 +344,14 @@ type PeachCssAnimationFinishedEvent = EventBase & {
   type: typeof EventType.animationFinish
   id: number
 }
+// an animation or transition event: a MOTION_TYPES index, the animation's or
+// property's name and seconds of play
+export type PeachCssMotionEvent = EventBase & {
+  type: typeof EventType.cssMotion
+  kind: number
+  name: string
+  elapsed: number
+}
 type PeachResizeEvent = EventBase & {
   type: typeof import('../core/web/dom-observers').resizeEventType
 }
@@ -379,6 +388,7 @@ export type PeachEvent =
   | PeachAppStateEvent
   | PeachIntersectionEvent
   | PeachCssAnimationFinishedEvent
+  | PeachCssMotionEvent
   | (EventBase & { type: typeof EventType.textSelect })
   | (EventBase & { type: typeof EventType.textLink })
   | (EventBase & {

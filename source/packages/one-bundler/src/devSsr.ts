@@ -6,6 +6,7 @@ import { projectRouteKey } from '@one/route-manifest'
 import { matchRoute } from '@one/route-manifest/match'
 import { plugin } from 'bun'
 import { createBunPlugin } from './bun'
+import { isBunEmbedded } from './bunProcess'
 import { createDevSsrBuild } from './devSsrBuild'
 import { environmentAliases } from './environmentAliases'
 import { environmentGuard } from './environmentGuard'
@@ -128,7 +129,7 @@ export async function createDevSsr(options: {
   }
   const graph = createModuleGraph({
     onDependency(path, isDirectory) {
-      if (path.startsWith('/$bunfs/')) return
+      if (isBunEmbedded(path)) return
       if (isDirectory) {
         watchedDirectories.add(path)
         if (watching) watchDirectory(path)

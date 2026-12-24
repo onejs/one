@@ -172,7 +172,6 @@ export async function openAppleDevHost({
     const env = {
       ...bunEnvironment(),
       PEACH_HOST_PROJECT_ROOT: root,
-      PEACH_HOST_DEV_SERVER: devURL.href,
       PEACH_CLOSURE_OUT: output,
     }
     if (target === 'macos') {
@@ -199,7 +198,7 @@ export async function openAppleDevHost({
       app = join(output, name + '.app')
     } else {
       execFileSync(bunExecutable, [join(abi, 'closure/build.ts'), target, 'react'], {
-        env,
+        env: { ...env, PEACH_HOST_DEV_SERVER: devURL.href },
         stdio: 'inherit',
       })
       app = join(output, target, 'PeachReactHost.app')

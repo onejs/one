@@ -124,8 +124,10 @@ function releaseLocation(releaseRoot: URL) {
   return { commit: release.sourceCommit, cache, origin: nativeReleaseOrigin() }
 }
 
+// a release adds windows after its other platforms, so windows reads a pin of its own
 export async function releaseArchives(commit: string, origin: string) {
-  const response = await fetch(`${origin}/pins/${commit}.json`, {
+  const pin = process.platform === 'win32' ? commit + '-windows-x64' : commit
+  const response = await fetch(`${origin}/pins/${pin}.json`, {
     signal: AbortSignal.timeout(10_000),
   })
   if (!response.ok)

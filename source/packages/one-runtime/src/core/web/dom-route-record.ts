@@ -31,9 +31,23 @@ export const DOM_ROUTE_TYPES = [
   'wheel',
 ] as const
 
-export const DOM_ROUTE_INDEX: ReadonlyMap<string, number> = new Map(
-  DOM_ROUTE_TYPES.map((type, index) => [type, index]),
-)
+// peach_css_motion_kind's order. they share the listen bit after the routed types,
+// PEACH_DOM_MOTION: the core sends them only where one is heard
+export const MOTION_TYPES = [
+  'animationstart',
+  'animationiteration',
+  'animationend',
+  'animationcancel',
+  'transitionrun',
+  'transitionstart',
+  'transitionend',
+  'transitioncancel',
+] as const
+
+export const DOM_ROUTE_INDEX: ReadonlyMap<string, number> = new Map<string, number>([
+  ...DOM_ROUTE_TYPES.map((type, index) => [type, index] as const),
+  ...MOTION_TYPES.map((type) => [type, DOM_ROUTE_TYPES.length] as const),
+])
 
 export const DomStep = {
   outerCapture: 0,

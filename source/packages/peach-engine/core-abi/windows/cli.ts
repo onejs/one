@@ -35,7 +35,7 @@ export async function buildInstalledWindowsApp(toolDirectory: string, args: stri
   if (!manifest) throw new Error('This One release is missing the Windows runtime')
   const runtime = dirname(manifest)
   const abi = (await readFile(join(toolDirectory, 'core-abi-version'), 'utf8')).trim()
-  const files = await verifyWindowsRuntime(runtime, abi)
+  const { files } = await verifyWindowsRuntime(runtime, abi)
 
   process.env.NODE_ENV = 'production'
   process.env.ONE_PLATFORM = 'windows'
@@ -46,17 +46,19 @@ export async function buildInstalledWindowsApp(toolDirectory: string, args: stri
   const previous = join(work, 'previous')
   let published = false
   try {
-    const code = await bundleWindowsApp({
+    const { code, nativeApp } = await bundleWindowsApp({
       root,
       output: work,
       dependencyRoot: await realpath(toolDirectory),
     })
-    for (const name of files) {
-      const file = join(deploy, name)
+    for (const path of files) {
+      const file = join(deploy, path)
       await mkdir(dirname(file), { recursive: true })
-      await copyFile(join(runtime, name), file)
+      await copyFile(join(runtime, path), file)
     }
     await writeFile(join(deploy, 'app.js'), code)
+    const name = nativeApp?.displayName ?? nativeApp?.name ?? 'One'
+    await writeFile(join(deploy, 'app.json'), JSON.stringify({ name }))
     if (existsSync(output)) renameSync(output, previous)
     renameSync(deploy, output)
     published = true

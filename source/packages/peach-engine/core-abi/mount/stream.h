@@ -43,7 +43,8 @@ void layersRetire(peach_core* core, int slot);
 void scrollNodeValues(peach_core* core, int slot, double node, std::vector<double>& out);
 void layersDestroy(peach_core* core);
 bool layersDrawsContent(peach_core* core, peach_node node);
-// the axis a platform scroll view moves this css scroller on (0 x, 1 y, 2 both), or -1
+// the axis a platform scroll view moves this css scroller on (0 x, 1 y, 2 both), or -1. its style alone
+// decides, since the view is made for the axis, and a drag on it ends with the view
 int hostedCssScrollAxis(peach_core* core, int slot);
 // a right-to-left scroller's offset runs 0 to -max; its scroll view counts 0 to max from the left
 double hostedCssScrollOrigin(peach_core* core, int slot);
