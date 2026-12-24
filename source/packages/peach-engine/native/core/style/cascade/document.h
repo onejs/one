@@ -4,6 +4,8 @@
 
 #include "rule_set.h"
 #include "value_inline.h"
+#include <algorithm>
+#include <functional>
 #include <optional>
 #include <unordered_set>
 #include <utility>
@@ -29,11 +31,63 @@ enum State : uint32_t {
 };
 static_assert(Modal << 1 == kStateEnd);
 
-struct Attribute {
-  Atom name, value, key;
+// one entry for each distinct key, shared by whoever holds it and gone with the last of them. an id
+// is never given twice, so a cache can keep the id without keeping the key.
+template<class Key, class View, class Hash, class Equal>
+class SharedEntries {
+ public:
+  struct Entry {
+    Key key;
+    uint64_t id;
+  };
+  using Handle = std::shared_ptr<const Entry>;
 
+  SharedEntries() = default;
+  SharedEntries(const SharedEntries&) = delete;
+  SharedEntries& operator=(const SharedEntries&) = delete;
+
+  Handle share(View key) {
+    if (const auto found = entries_.find(key); found != entries_.end()) return found->second.lock();
+    Handle entry(new Entry{Key(key.begin(), key.end()), ++lastId_}, [this](const Entry* unused) {
+      entries_.erase(View(unused->key));
+      delete unused;
+    });
+    entries_.emplace(View(entry->key), entry);
+    return entry;
+  }
+
+ private:
+  std::unordered_map<View, std::weak_ptr<const Entry>, Hash, Equal> entries_;
+  uint64_t lastId_ = 0;
+};
+
+using AttributeValues = SharedEntries<std::string, std::string_view, std::hash<std::string_view>, std::equal_to<>>;
+
+struct Attribute {
+  Atom name, key;
+  AttributeValues::Handle value;
+
+  std::string_view text() const { return value->key; }
   bool operator==(const Attribute&) const = default;
 };
+
+struct AttributesHash {
+  size_t operator()(std::span<const Attribute> attributes) const {
+    size_t hash = attributes.size();
+    for (const auto& attribute : attributes)
+      hash = (hash * 31 + attribute.name) * 31 + size_t(attribute.value->id);
+    return hash;
+  }
+};
+
+struct AttributesEqual {
+  bool operator()(std::span<const Attribute> left, std::span<const Attribute> right) const {
+    return std::ranges::equal(left, right);
+  }
+};
+
+using SvgPresentations =
+    SharedEntries<std::vector<Attribute>, std::span<const Attribute>, AttributesHash, AttributesEqual>;
 
 struct AttributeChange {
   std::string_view name;
@@ -53,7 +107,7 @@ struct Element {
   Slot first = noSlot, last = noSlot;
   uint32_t state = 0, stateSet = 0, stateClear = 0;
   uint32_t index = 0, childCount = 0, depth = 0;
-  uint32_t svgPresentation = 0;
+  SvgPresentations::Handle svgPresentation;
   std::optional<bool> textValueEmpty;
   bool html = true, hasText = false, dirty = false, rematch = true;
   bool generatedDirty = false;
@@ -66,7 +120,7 @@ struct Element {
 #endif
 
   std::span<const Atom> classes() const;
-  Atom attribute(Atom name) const;
+  std::optional<std::string_view> attribute(Atom name) const;
 };
 
 inline uint32_t ancestorFilterHash(Feature feature) {
@@ -407,17 +461,11 @@ private:
   bool hasInheritedState_ = false;
   const Atom typeAttribute_ = atoms_.intern("type");
   const Atom editableAttribute_ = atoms_.intern("contenteditable");
+  // the elements below hold entries of both, so these outlive them
+  AttributeValues attributeValues_;
+  // distinct svg presentation attribute sets, whose ids style caches key on
+  SvgPresentations svgPresentations_;
   std::vector<Element> elements_;
-  struct AttributesHash {
-    size_t operator()(const std::vector<Attribute>& attributes) const {
-      size_t hash = attributes.size();
-      for (const auto& attribute : attributes)
-        hash = (hash * 31 + attribute.name) * 31 + attribute.value;
-      return hash;
-    }
-  };
-  // ids for distinct svg presentation attribute sets, so style caches key on their values
-  std::unordered_map<std::vector<Attribute>, uint32_t, AttributesHash> svgPresentations_;
   std::vector<Slot> dirty_;
   std::vector<Node> generatedDirty_;
   std::unordered_map<Slot, std::array<Node, size_t(GeneratedPseudo::Count) - 1>> generatedChildren_;

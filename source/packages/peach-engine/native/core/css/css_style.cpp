@@ -208,7 +208,7 @@ Node styleNode(CssHost& host, int slot) {
 std::string_view attribute(const StyleDocument& document, const Element& element, std::string_view key) {
   for (const auto& attr : element.attributes)
     if (document.atoms().text(element.html ? attr.key : attr.name) == key)
-      return document.atoms().text(attr.value);
+      return attr.text();
   return {};
 }
 
@@ -955,10 +955,7 @@ void peach_core_impl::cssStyleElement(CssHost& host, int slot, std::span<const u
   derived |= bool(input.flags & kId);
   if (input.flags & (kId | kClass)) {
     const auto* element = document.element(node);
-    const auto identity = [&](const char* name) -> std::optional<std::string_view> {
-      const auto atom = element->attribute(document.atoms().intern(name));
-      return atom ? std::optional{document.atoms().text(atom)} : std::nullopt;
-    };
+    const auto identity = [&](const char* name) { return element->attribute(document.atoms().intern(name)); };
     document.identity(node, input.flags & kId ? input.id : identity("id"),
                       input.flags & kClass ? input.classes : identity("class"));
   }
@@ -1023,7 +1020,7 @@ class CssDomElementFacts final : public DomElementFacts {
       if (attr.key >= slots.size()) continue;
       const auto index = slots[attr.key];
       if (index == UINT8_MAX) continue;
-      attributes_[index] = attr.value;
+      attributes_[index] = attr.text();
       present_ |= uint64_t{1} << index;
     }
   }
@@ -1039,11 +1036,11 @@ class CssDomElementFacts final : public DomElementFacts {
 
  private:
   std::string_view attributeValue(DomAttribute name) const override {
-    return document_.atoms().text(attributes_[name.index]);
+    return attributes_[name.index];
   }
   const StyleDocument& document_;
   const Element& element_;
-  std::array<Atom, std::size(kDomAttributeNames)> attributes_;
+  std::array<std::string_view, std::size(kDomAttributeNames)> attributes_;
 };
 
 bool drawsOwnControl(const ComputedStyle* computed) {
@@ -1269,7 +1266,7 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
     const auto& document = style.document;
     const bool firstLetter = element.generated == GeneratedPseudo::FirstLetter;
     hints.svg = !element.html && !firstLetter;
-    if (hints.svg) hints.svgPresentation = element.svgPresentation;
+    if (hints.svg && element.svgPresentation) hints.svgPresentation = element.svgPresentation->id;
     hints.generated = element.generated != GeneratedPseudo::None && !firstLetter;
     hints.marker = element.generated == GeneratedPseudo::Marker;
     hints.placeholder = element.generated == GeneratedPseudo::Placeholder;
@@ -1310,11 +1307,11 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
         if (const int bit = svgPresentationAttributeIndex(name); bit >= 0)
           hints.svgPresentationMask |= uint64_t(1) << bit;
       }
-      if (name == "width") hints.width = atoms.text(attr.value);
-      else if (name == "height") hints.height = atoms.text(attr.value);
-      else if (name == "colspan") hints.columnSpan = atoms.text(attr.value);
-      else if (name == "span") span = atoms.text(attr.value);
-      else if (name == "rowspan") hints.rowSpan = atoms.text(attr.value);
+      if (name == "width") hints.width = attr.text();
+      else if (name == "height") hints.height = attr.text();
+      else if (name == "colspan") hints.columnSpan = attr.text();
+      else if (name == "span") span = attr.text();
+      else if (name == "rowspan") hints.rowSpan = attr.text();
       else if (name == "hidden") hints.hidden = true;
     }
     if (hints.columnSpan.empty()) hints.columnSpan = span;
@@ -1329,7 +1326,7 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
     const std::string_view key = name.front().text;
     for (const auto& attr : element->attributes) {
       if (atoms.text(element->html ? attr.key : attr.name) != key) continue;
-      const auto value = atoms.text(attr.value);
+      const auto value = attr.text();
       if (name.size() == 1)
         return std::make_shared<ValueTokens>(ValueTokens{{ValueTokenKind::String, std::string(value)}});
       const auto parsed = tokenizeValue(value);

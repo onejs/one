@@ -47,9 +47,10 @@ std::span<const Atom> Element::classes() const {
   return {inlineClasses.begin(), end};
 }
 
-Atom Element::attribute(Atom name) const {
+std::optional<std::string_view> Element::attribute(Atom name) const {
   const auto attr = std::ranges::lower_bound(attributes, name, {}, &Attribute::name);
-  return attr == attributes.end() || attr->name != name ? 0 : attr->value;
+  if (attr == attributes.end() || attr->name != name) return std::nullopt;
+  return attr->text();
 }
 
 const Element* StyleDocument::elementAt(Slot slot) const {
@@ -102,7 +103,7 @@ std::span<const Node> StyleDocument::generatedChildren(Node origin) const {
 std::string_view StyleDocument::placeholder(Node origin) const {
   const auto* record = element(origin);
   return record && (record->state & PlaceholderShown)
-      ? atoms_.text(record->attribute(placeholderAttribute_)) : std::string_view{};
+      ? record->attribute(placeholderAttribute_).value_or(std::string_view{}) : std::string_view{};
 }
 
 bool StyleDocument::isButton(const Element& element) const {
@@ -111,14 +112,14 @@ bool StyleDocument::isButton(const Element& element) const {
 
 bool StyleDocument::isInputButton(const Element& element) const {
   if (!element.html || element.generated != GeneratedPseudo::None || atoms_.text(element.tagKey) != "input") return false;
-  const auto type = atoms_.text(element.attribute(typeAttribute_));
+  const auto type = element.attribute(typeAttribute_).value_or(std::string_view{});
   return cssEqual(type, "button") || cssEqual(type, "submit") || cssEqual(type, "reset");
 }
 
 std::string_view StyleDocument::buttonLabel(const Element& element) const {
   if (!isInputButton(element)) return {};
-  if (const auto value = element.attribute(valueAttribute_)) return atoms_.text(value);
-  const auto type = atoms_.text(element.attribute(typeAttribute_));
+  if (const auto value = element.attribute(valueAttribute_)) return *value;
+  const auto type = element.attribute(typeAttribute_).value_or(std::string_view{});
   return cssEqual(type, "submit") ? "Submit" : cssEqual(type, "reset") ? "Reset" : std::string_view{};
 }
 
@@ -458,13 +459,13 @@ void StyleDocument::attributes(Node node, std::span<const AttributeChange> chang
       if (std::ranges::none_of(record->attributes, [&](const auto& item) { return item.key == key; }))
         indexFeature(elementsByFeature_, node.slot, feature, false);
     } else {
-      const Atom value = atoms_.intern(change.value);
+      auto value = attributeValues_.share(change.value);
       if (!exists) {
-        record->attributes.insert(attr, {name, value, key});
+        record->attributes.insert(attr, {name, key, std::move(value)});
         indexFeature(elementsByFeature_, node.slot, feature, true);
       } else {
         if (attr->value == value) continue;
-        attr->value = value;
+        attr->value = std::move(value);
       }
     }
     changed = true;
@@ -481,8 +482,7 @@ void StyleDocument::attributes(Node node, std::span<const AttributeChange> chang
     std::vector<Attribute> presented;
     for (const auto& attribute : record->attributes)
       if (isSvgPresentationAttribute(atoms_.text(attribute.name))) presented.push_back(attribute);
-    record->svgPresentation = presented.empty() ? 0 :
-        svgPresentations_.try_emplace(std::move(presented), uint32_t(svgPresentations_.size() + 1)).first->second;
+    record->svgPresentation = presented.empty() ? nullptr : svgPresentations_.share(presented);
     mark(node.slot);
   }
   if (inheritedStateChanged) {
@@ -565,7 +565,7 @@ void StyleDocument::refreshState(Element& element) {
   constexpr uint32_t pointer = Hover | Active | Focus | FocusVisible | FocusWithin;
   const auto tag = atoms_.text(element.tagKey);
   uint32_t derived = element.state & pointer;
-  const auto has = [&](std::string_view attr) { return element.attribute(atoms_.intern(attr)) != 0; };
+  const auto has = [&](std::string_view attr) { return element.attribute(atoms_.intern(attr)).has_value(); };
   const bool input = tag == "input", textarea = tag == "textarea", select = tag == "select";
   const bool control = input || textarea || select || tag == "button" || tag == "option" ||
     tag == "optgroup" || tag == "fieldset";
@@ -594,23 +594,22 @@ void StyleDocument::refreshState(Element& element) {
   if ((tag == "details" || tag == "dialog") && has("open")) derived |= Open;
   if ((tag == "a" || tag == "area") && has("href")) derived |= Link | AnyLink;
 
-  const auto type = input ? atoms_.lower(element.attribute(typeAttribute_)) : 0;
-  const auto typeName = atoms_.text(type);
-  const bool requiredInput = input && typeName != "hidden" && typeName != "range" &&
-    typeName != "color" && typeName != "button" && typeName != "reset" &&
-    typeName != "submit" && typeName != "image";
+  const auto type = input ? element.attribute(typeAttribute_).value_or(std::string_view{}) : std::string_view{};
+  const auto typed = [&](std::initializer_list<std::string_view> names) {
+    return std::ranges::any_of(names, [&](std::string_view name) { return cssEqual(type, name); });
+  };
+  const bool requiredInput = input &&
+    !typed({"hidden", "range", "color", "button", "reset", "submit", "image"});
   if (requiredInput || textarea || select) derived |= has("required") ? Required : Optional;
-  if ((input && (typeName == "checkbox" || typeName == "radio") && has("checked")) ||
+  if ((input && typed({"checkbox", "radio"}) && has("checked")) ||
       (tag == "option" && has("selected"))) derived |= Checked;
-  const bool textInput = input && (typeName.empty() || typeName == "text" || typeName == "search" ||
-    typeName == "tel" || typeName == "url" || typeName == "email" || typeName == "password" ||
-    typeName == "number");
+  const bool textInput = input &&
+    typed({"", "text", "search", "tel", "url", "email", "password", "number"});
   const auto declaredEditable = [&](const Element& entry) -> std::optional<bool> {
-    const auto edit = atoms_.lower(entry.attribute(editableAttribute_));
-    if (!edit) return std::nullopt;
-    const auto value = atoms_.text(edit);
-    if (value == "false") return false;
-    if (value.empty() || value == "true" || value == "plaintext-only") return true;
+    const auto value = entry.attribute(editableAttribute_);
+    if (!value) return std::nullopt;
+    if (cssEqual(*value, "false")) return false;
+    if (value->empty() || cssEqual(*value, "true") || cssEqual(*value, "plaintext-only")) return true;
     return std::nullopt;
   };
   auto editable = declaredEditable(element);
@@ -626,7 +625,7 @@ void StyleDocument::refreshState(Element& element) {
   if ((textarea || textInput) && has("placeholder")) {
     auto value = element.attribute(atoms_.intern("value"));
     if (!value) value = element.attribute(atoms_.intern("defaultvalue"));
-    if (element.textValueEmpty.value_or(!value || atoms_.text(value).empty())) derived |= PlaceholderShown;
+    if (element.textValueEmpty.value_or(!value || value->empty())) derived |= PlaceholderShown;
   }
   const bool writable = element.contentEditable || ((textInput || textarea) && !has("readonly") && !(derived & Disabled));
   derived |= writable ? ReadWrite : ReadOnly;

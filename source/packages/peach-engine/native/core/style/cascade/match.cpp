@@ -57,11 +57,11 @@ void AncestorFilter::pop(const Element& element, const AncestorFeatureMask* mask
 // and a range matches it whole or as a prefix ending at a subtag, with * as any
 // first subtag
 bool StyleDocument::testLang(const Element& element, std::string_view ranges) const {
-  Atom language = 0;
+  std::optional<std::string_view> language;
   for (const Element* at = &element; at && !language; at = elementAt(at->parent))
     language = at->attribute(langAttribute_);
   if (!language) return false;
-  const auto tag = atoms_.text(language);
+  const auto tag = *language;
   while (!ranges.empty()) {
     const size_t comma = ranges.find(',');
     auto range = ranges.substr(0, comma);
@@ -84,10 +84,10 @@ bool StyleDocument::testLang(const Element& element, std::string_view ranges) co
 
 bool StyleDocument::testAttribute(const Element& element, const Instruction& test) const {
   const Atom name = element.html ? atoms_.folded(test.a) : test.a;
-  const Atom attribute = element.attribute(name);
+  const auto attribute = element.attribute(name);
   if (!attribute) return false;
   if (test.c == 0) return true;
-  const auto value = atoms_.text(attribute);
+  const auto value = *attribute;
   const auto expected = atoms_.text(test.b);
   const bool fold = test.d == 1 ||
     (test.d == 0 && element.html && defaultAttributeCase(atoms_.text(name)));
