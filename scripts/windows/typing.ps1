@@ -20,11 +20,10 @@ function Find-Field($Title, $Name) {
   do {
     $window = [Mouse]::FindWindowW([IntPtr]::Zero, $Title)
     if ($window -ne [IntPtr]::Zero) {
-      $condition = [Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@(
-        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name),
-        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)))
-      $field = [Windows.Automation.AutomationElement]::FromHandle($window).FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
-      if ($field) { return $field }
+      $condition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)
+      foreach ($field in [Windows.Automation.AutomationElement]::FromHandle($window).FindAll([Windows.Automation.TreeScope]::Descendants, $condition)) {
+        if ($Name -eq 'Plain' -or $field.Current.Name -eq $Name) { return $field }
+      }
     }
     Start-Sleep -Milliseconds 100
   } while ([DateTime]::UtcNow -lt $deadline)
@@ -50,13 +49,23 @@ function Test-Typing($Title, $Name) {
   }
 }
 
-$form = @'
-Add-Type -AssemblyName System.Windows.Forms
-$form = New-Object Windows.Forms.Form -Property @{ Text = 'Plain Window'; Width = 900; Height = 200; StartPosition = 'Manual'; Location = '40,40' }
-$box = New-Object Windows.Forms.TextBox -Property @{ AccessibleName = 'Plain'; Width = 800; Left = 20; Top = 40 }
-$form.Controls.Add($box); $form.Add_Shown({ $form.Activate() }); [Windows.Forms.Application]::Run($form)
-'@
-$plain = Start-Process powershell -PassThru -ArgumentList '-STA', '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($form)))
-try { Test-Typing 'Plain Window' 'Plain' } finally { Stop-Process -Id $plain.Id -Force }
+$failed = $false
 $app = Start-Process (Join-Path $HostDirectory 'one-windows-host.exe') -PassThru -ArgumentList '"Typing App"', '--software', '--app', "`"$Bundle`"" -RedirectStandardError (Join-Path $Output 'stderr.log') -RedirectStandardOutput (Join-Path $Output 'stdout.log')
-try { Test-Typing 'Typing App' 'Controlled'; Test-Typing 'Typing App' 'Uncontrolled' } finally { Stop-Process -Id $app.Id -Force; Get-Content (Join-Path $Output 'stderr.log') }
+foreach ($name in 'Controlled', 'Uncontrolled') { try { Test-Typing 'Typing App' $name } catch { $failed = $true; Write-Host "$name $_" } }
+Stop-Process -Id $app.Id -Force
+Get-Content (Join-Path $Output 'stderr.log')
+
+$script = Join-Path $Output 'plain.ps1'
+@'
+Add-Type -AssemblyName System.Windows.Forms
+$form = New-Object Windows.Forms.Form
+$form.Text = 'Plain Window'; $form.Width = 900; $form.Height = 200
+$box = New-Object Windows.Forms.TextBox
+$box.Width = 800; $box.Left = 20; $box.Top = 40
+$form.Controls.Add($box)
+[Windows.Forms.Application]::Run($form)
+'@ | Set-Content $script
+$plain = Start-Process powershell -PassThru -WindowStyle Minimized -ArgumentList '-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"" -RedirectStandardError (Join-Path $Output 'plain.log')
+try { Test-Typing 'Plain Window' 'Plain' } catch { $failed = $true; Write-Host "Plain $_"; Get-Content (Join-Path $Output 'plain.log') }
+Stop-Process -Id $plain.Id -Force
+if ($failed) { throw 'a field could not be tested' }
