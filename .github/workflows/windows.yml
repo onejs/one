@@ -128,6 +128,15 @@ jobs:
           $env:ONE_CLI_PREFIX = "$env:USERPROFILE\.local"
           python ../scripts/windows/npm-command.py (Get-Item "$env:RUNNER_TEMP/one-*.tgz").FullName "$env:RUNNER_TEMP/npm-command"
 
+      - name: Check and build an app with Windows line endings
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          $env:ONE_CLI_PREFIX = "$env:USERPROFILE\.local"
+          python ../scripts/windows/app-files.py "$env:RUNNER_TEMP/npm-command/app"
+
   # the app host. it is named by the source it was built from, and built once for it
   host:
     runs-on: windows-2025
