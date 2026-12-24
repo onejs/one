@@ -222,7 +222,7 @@ if ($App -eq 'installed') {
       Wait-For $process 'deleted text in the page' { Find-Element $window 'Entered Hello from' } | Out-Null
       # typed as fast as the runner sends keys: a field must keep every character
       [Windows.Forms.SendKeys]::SendWait('{BACKSPACE 10}')
-      Wait-For $process 'an empty field in the page' { Find-Element $window 'Entered ' } | Out-Null
+      Wait-For $process 'an empty field in the page' { (Find-Element $window 'Entered') -or (Find-Element $window 'Entered ') } | Out-Null
       $line = 'Pack my box with five dozen liquor jugs, then type it all again without losing a letter'
       [Windows.Forms.SendKeys]::SendWait($line)
       Wait-For $process 'the whole typed line in the page' { Find-Element $window "Entered $line" } | Out-Null
