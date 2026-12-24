@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
 import { bunExecutable, bunEnvironment } from '@one/bundler/bun-process'
 import { scanStylesheet } from '@one/bundler/css-syntax'
 import { parseSync, visitorKeys } from '@one/bundler/oxc'
@@ -29,6 +29,9 @@ type Options = {
   fix?: boolean
   reactCompiler?: 'warn' | 'error'
 }
+
+const nameAt = (root: string, path: string) =>
+  relative(root, resolve(root, path)).split(sep).join('/')
 
 function filesAt(root: string) {
   const files: string[] = []
@@ -127,7 +130,7 @@ async function readTypeDiagnostics(root: string, target: Target | 'all') {
       parsedAny = true
       last = undefined
       const [, file, line, column, code, message] = match
-      const rel = file ? relative(root, resolve(root, file)) : relative(root, config)
+      const rel = nameAt(root, file ?? config)
       // skip dependency source and nested projects; dependency declarations only
       // report with skipLibCheck off, so they show
       if (
@@ -243,7 +246,7 @@ export async function checkProject(
     ignored: oneOptions.router?.ignoredRouteFiles,
   })
   const document = manifest.document
-    ? relative(root, resolve(projectRoutes.directory, manifest.document))
+    ? nameAt(root, resolve(projectRoutes.directory, manifest.document))
     : undefined
   const check = () =>
     checkProjectSources(options, target, document, oneOptions, compilerTarget)

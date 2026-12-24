@@ -53,6 +53,11 @@ write('features/mistakes/own.ts', "import { packageMistake } from 'ships-source'
 code, output = run('check')
 report(code != 0 and 'features/mistakes/own.ts' in output, "one check names the app's own mistake", f'exit {code}\n{output}')
 report('ships-source' not in output.replace("'ships-source'", '') and 'index.ts' not in output, "one check leaves a package's source alone", output)
+write('features/mistakes/browser.ts', "import 'client-only'\n\nexport const browserValue = 1\n")
+write('features/mistakes/server.ts', "import 'server-only'\nimport { browserValue } from './browser'\n\nexport const serverValue = browserValue\n")
+code, output = run('check', '--no-types')
+report('client-import' in output and 'features/mistakes/server.ts:2' in output,
+       'one check follows an import to the file it names', f'exit {code}\n{output}')
 print('FILES check says:', ' | '.join(line.strip() for line in output.strip().splitlines())[:700])
 print('FILES failed:', failed)
 sys.exit(bool(failed))
