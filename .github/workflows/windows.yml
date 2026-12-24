@@ -113,6 +113,8 @@ jobs:
         timeout-minutes: 8
         run: |
           bunx playwright install chromium --no-shell
+          # the public source leaves this test out, and it imports the release scripts beside it
+          Copy-Item ../scripts/windows/rehearse-standalone.ts scripts/ops/one-v3-release/
           bun scripts/ops/one-v3-release/rehearse-standalone.ts "$env:RUNNER_TEMP/standalone" $env:ONE_EXE
 
       # npm, npx and bun start One through the npm package. Git's sh is taken off the path,
@@ -232,6 +234,9 @@ jobs:
         if: steps.built.outputs.run == ''
         env:
           PEACH_WINDOWS_CACHED_CORE: ${{ steps.core.outputs.cache-hit }}
+          # 3.22.0 puts an enum in a uint32_t field without a cast. Windows enums are signed, so
+          # clang rejects it there; the values are the same. Remove once the source has the cast
+          CCC_OVERRIDE_OPTIONS: '# +-Wno-c++11-narrowing'
         run: ../scripts/windows/build.ps1 -Stage host -Output "$env:RUNNER_TEMP/one-windows"
 
       - name: Save the core library
