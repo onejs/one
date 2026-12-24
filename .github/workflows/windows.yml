@@ -113,8 +113,10 @@ jobs:
         timeout-minutes: 8
         run: |
           bunx playwright install chromium --no-shell
-          # the public source leaves this test out, and it imports the release scripts beside it
+          # the public source leaves out this test and its routes, and the test imports the
+          # release scripts beside it
           Copy-Item ../scripts/windows/rehearse-standalone.ts scripts/ops/one-v3-release/
+          Copy-Item -Recurse ../scripts/windows/one-v3-routes examples/
           bun scripts/ops/one-v3-release/rehearse-standalone.ts "$env:RUNNER_TEMP/standalone" $env:ONE_EXE
 
       # npm, npx and bun start One through the npm package. Git's sh is taken off the path,
