@@ -215,6 +215,15 @@ if ($App -eq 'installed') {
     Wait-For $process 'the page' { Find-Element $window 'Installed One app' } | Out-Null
     Save-Window $window 'installed'
 
+    Measure-Control 'control styles' {
+      # One's own stylesheet indents a list by 1.15em, 18 pixels here; without it the default is 40
+      $before = Wait-For $process 'the Markdown paragraph' { Find-Element $window 'Before the list' }
+      $item = Wait-For $process 'the Markdown list item' { Find-Element $window 'Indented item' }
+      $indent = $item.Current.BoundingRectangle.X - $before.Current.BoundingRectangle.X
+      Write-Host "Markdown list indent $indent"
+      if ($indent -lt 10 -or $indent -gt 30) { throw "a Markdown list is indented by $indent pixels, not 18" }
+    }
+
     Measure-Control 'typing' {
       $field = Wait-For $process 'the text field' { Find-Element $window 'Message' ([Windows.Automation.ControlType]::Edit) }
       $bounds = $field.Current.BoundingRectangle

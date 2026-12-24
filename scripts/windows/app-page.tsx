@@ -1,3 +1,4 @@
+import { Markdown } from 'one/markdown'
 import { useEffect, useState } from 'react'
 
 export default function Home() {
@@ -15,6 +16,9 @@ export default function Home() {
   return (
     <main style={{ padding: 24, fontFamily: 'system-ui' }}>
       <h1>Installed One app</h1>
+      <div style={{ position: 'absolute', top: 16, right: 24, width: 200, fontSize: 16 }}>
+        <Markdown source={'Before the list\n\n- Indented item'} />
+      </div>
       <p>{`Window ${width} wide`}</p>
       <input
         aria-label="Message"
