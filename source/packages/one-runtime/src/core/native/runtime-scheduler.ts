@@ -43,12 +43,21 @@ interface RuntimeSchedulerTask {
 declare global {
   var nativeRuntimeScheduler: unknown
   var __peachSchedulerPolicy: SchedulerPolicy
+  // whether react's turn in the frame under way is still to come
+  var __peachFrameTakesUpdates: (() => boolean) | undefined
 }
 
 export function installRuntimeScheduler() {
   globalThis.nativeRuntimeScheduler ??= createRuntimeScheduler(
     globalThis.__peachSchedulerPolicy,
   ).nativeRuntimeScheduler
+}
+
+// updates made outside input render once a frame: in the frame that is under way, while
+// react's turn in it is still to come, or else in the next one
+export function renderWithFrame(render: () => void) {
+  if (globalThis.__peachFrameTakesUpdates?.()) render()
+  else requestAnimationFrame(render)
 }
 
 // start each slice on a host timer so React cannot starve input. tasks

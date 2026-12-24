@@ -1534,7 +1534,6 @@ test('One batches live store writes on the concurrent root without tearing', () 
     renderer.flushSyncWork()
     expect(textContent(container)).toBe('0initial')
     frames.shift()!(0)
-    work.shift()!(false)
     budget = 4
     const remaining = work.shift()!(false)
     expect(remaining).toBeFunction()

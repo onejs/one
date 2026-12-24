@@ -17,7 +17,8 @@
 //   2. the framework's frame turn (peachTick), only when the app has work:
 //      callbacks ran, the host's turn reported events, or the last frame left
 //      events for it
-//   3. the runtime turn: bun's tasks and microtasks drain
+//   3. the runtime turn: bun's tasks and microtasks drain, then react renders
+//      the updates made since the frame began, and the microtasks that leaves
 //   4. the frame body steps the core to T, then mounts or presents
 //   5. the idle decision: the display callback disarms when nothing is due
 //

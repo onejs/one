@@ -163,7 +163,7 @@
   "scripts": {
     "bench:react-runtime": "NODE_ENV=production bun ./test/react-runtime/bench.ts",
     "generate": "bun bin/one.js generate",
-    "test:react-runtime": "NODE_ENV=production bun test ./test/react-runtime/conformance.test.tsx"
+    "test:react-runtime": "NODE_ENV=production bun test ./test/react-runtime/conformance.test.tsx ./test/react-runtime/frames.test.tsx"
   },
   "dependencies": {
     "@one/runtime": "workspace:*",

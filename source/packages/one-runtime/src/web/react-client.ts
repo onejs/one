@@ -25,7 +25,7 @@ import {
   type ComponentRender,
 } from '../../../one-v3/src/react-runtime/renderDiagnostics'
 import { runtimeScheduler } from '../../../one-v3/src/react-runtime/scheduler'
-import { installRuntimeScheduler } from '../core/native/runtime-scheduler'
+import { installRuntimeScheduler, renderWithFrame } from '../core/native/runtime-scheduler'
 import { styleField, styleKeyOf } from '../core/style/schema'
 import { STYLE_SCHEMA } from '../core/style/style-schema'
 import {
@@ -6596,9 +6596,7 @@ function makeContainer(
 export function createRoot(
   core: PeachCore & PeachHtmlGeometry,
   surface: PeachSurface,
-  afterDefaultUpdateFrame: (callback: () => void) => void = (callback) => {
-    requestAnimationFrame(callback)
-  },
+  afterDefaultUpdateFrame: (callback: () => void) => void = renderWithFrame,
 ): PeachRoot {
   const txn = new Commit(core, surface)
   const created = txn.create(NodeKind.box)

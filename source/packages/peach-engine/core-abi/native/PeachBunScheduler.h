@@ -92,10 +92,10 @@ class BunScheduler : public std::enable_shared_from_this<BunScheduler> {
     if (deferred) post(deferredGeneration);
   }
 
-  bool drainReady() {
-    if (!hasReady()) return false;
-    const int generation = std::exchange(readyGeneration, -1);
-    return run(generation, now());
+  // runs the task whose turn it is, and says whether one ran. a frame has time for that one alone: the rest of its
+  // turn comes once the frame is out
+  bool drainReady(bool inFrame) {
+    return hasReady() && run(std::exchange(readyGeneration, -1), now(), inFrame);
   }
 
   void dispose() {
@@ -251,7 +251,7 @@ class BunScheduler : public std::enable_shared_from_this<BunScheduler> {
     if (!depth) return policy.yield(now());
     return yielded = yielded || policy.yield(now());
   }
-  bool run(int generation, double sliceStart) {
+  bool run(int generation, double sliceStart, bool alone = false) {
     const auto id = policy.begin(generation, sliceStart, true);
     if (id == -2) {
       post(generation, policy.delayToFrame());
@@ -283,12 +283,8 @@ class BunScheduler : public std::enable_shared_from_this<BunScheduler> {
       completion = policy.finish(generation, 0, now());
     }
     const auto next = (completion >> 1) - 1;
-    if (next == 1) {
-      post(generation, 0, true);
-      return true;
-    }
-    if (next == 2) post(generation);
-    return false;
+    if (next > 0) post(generation, 0, next == 1 && !alone);
+    return id > 0;
   }
 };
 
