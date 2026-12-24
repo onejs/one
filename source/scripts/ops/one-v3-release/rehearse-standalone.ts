@@ -60,10 +60,7 @@ console.log(
   `PASS one create with a fresh release cache in ${Math.round(performance.now() - started)} ms`,
 )
 
-await using browser =
-  process.platform === 'win32'
-    ? await chromium.launch({ channel: 'msedge' })
-    : await launchReapedChrome((options) => chromium.launch(options))
+await using browser = await launchReapedChrome((options) => chromium.launch(options))
 
 async function verify(
   cwd: string,
