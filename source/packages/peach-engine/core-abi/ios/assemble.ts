@@ -249,6 +249,8 @@ export async function finishIOSApp({
       )
       rmSync(debug.symbols, { recursive: true, force: true })
       renameSync(dsym, debug.symbols)
+      // a device build may ship, and its crash reports need these files long after.
+      if (sdk === 'iphonesimulator') iosShell.pruneIOSAppDebugFiles(output, imageUUID)
       execFileSync('xcrun', ['strip', '-S', '-x', target], { stdio: 'inherit' })
     } finally {
       rmSync(staging, { recursive: true, force: true })
