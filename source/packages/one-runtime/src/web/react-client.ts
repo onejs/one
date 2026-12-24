@@ -143,7 +143,7 @@ import {
 } from '../value/client'
 import { accessibilityRecord } from './accessibility-record'
 import { canvasStyleEntries, type CanvasStyleProps } from './canvas-style'
-import { readStyleRecord, style, styleRecord, type StyleEntry } from './client'
+import { readStyleFields, style, styleRecord, type StyleEntry } from './client'
 import { Commit } from './commit'
 import {
   AccessibilityAction,
@@ -2488,8 +2488,7 @@ function restoreStyleBindings(
   const restore = authored
     ? authored.filter(({ field }) => released.has(field))
     : computed
-      ? readStyleRecord(computed).flatMap((entry) => {
-          if (!released.has(entry.field)) return []
+      ? readStyleFields(computed, released).flatMap((entry) => {
           const next = styleEntry(entry)
           return next ? [next] : []
         })

@@ -1,5 +1,5 @@
-import { readStyleRecord } from '../../web/client'
-import { domControlTint } from './dom-color'
+import { readStyleFields } from '../../web/client'
+import { controlColors, domControlTint } from './dom-color'
 import type { PeachInstance } from '../../web/react-client'
 
 export type DOMProgressSpec = {
@@ -13,6 +13,8 @@ export type DOMProgressSpec = {
   indeterminate: boolean
 }
 
+const PROGRESS_STYLES = new Set<number>(controlColors)
+
 export function domProgress(instance: PeachInstance): DOMProgressSpec {
   const props = instance.dom?.props
   const rawMax = Number(props?.max)
@@ -23,7 +25,7 @@ export function domProgress(instance: PeachInstance): DOMProgressSpec {
     id: props?.id ?? '',
     label: props?.['aria-label'] ?? '',
     hint: props?.['aria-description'],
-    tint: domControlTint(computed ? readStyleRecord(computed) : undefined),
+    tint: domControlTint(computed ? readStyleFields(computed, PROGRESS_STYLES) : undefined),
     value: Number.isFinite(rawValue) ? Math.max(0, Math.min(rawValue, max)) : 0,
     valueText: props?.['aria-valuetext'],
     max,

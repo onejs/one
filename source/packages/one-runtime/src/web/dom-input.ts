@@ -1,5 +1,5 @@
 import { styleField } from '../core/style/schema'
-import { domControlTint, domTextColor } from '../core/web/dom-color'
+import { controlColors, domControlTint, domTextColor } from '../core/web/dom-color'
 import {
   dateComponents,
   formatDateInput,
@@ -8,7 +8,7 @@ import {
 } from '../core/web/dom-input-date'
 import { domControlName } from '../core/web/dom-name'
 import { pseudoStates } from '../core/web/pcssContract'
-import { readStyleRecord } from './client'
+import { readStyleFields } from './client'
 import { domDisabled } from './dom-state'
 import {
   readDOMText,
@@ -26,6 +26,7 @@ const APPEARANCE = styleField('appearance')
 const APPEARANCE_NONE = 1
 const FONT_SIZE = styleField('fontSize')
 const LINE_HEIGHT = styleField('lineHeight')
+const INPUT_STYLES = new Set([...controlColors, APPEARANCE, FONT_SIZE, LINE_HEIGHT])
 
 const textInputTypes = [
   'text',
@@ -379,14 +380,16 @@ export function commitDOMInput(
           selectionRevision: 0,
         }
   const disabled = domDisabled(instance)
+  let field: ReturnType<typeof readDOMText>
   if (isTextInput(type)) {
     const flags =
       (type !== 'email' && type !== 'number' ? TextFlag.selectable : 0) |
       (multiline ? TextFlag.multiline : 0) |
       (props.readOnly ? TextFlag.readOnly : 0) |
       (disabled ? TextFlag.disabled : 0)
-    const before = readDOMText(instance)?.value
-    writeDOMText(
+    // another type can give the field another text as it is configured
+    const retyped = previous && previous !== state ? readDOMText(instance) : undefined
+    const configured = writeDOMText(
       instance,
       TextCommand.configure,
       String(props.value ?? state.value),
@@ -395,19 +398,22 @@ export function commitDOMInput(
       0,
       multiline ? instance.textareaRows : 0,
     )
-    if (props.value !== undefined)
-      writeDOMText(instance, TextCommand.value, String(props.value))
-    const text = readDOMText(instance)
-    if (text) {
-      if (before !== undefined && text.value !== before) state.selectionRevision++
-      state.value = text.value
+    const value = props.value === undefined ? configured?.value : String(props.value)
+    field =
+      value === configured?.value
+        ? configured
+        : writeDOMText(instance, TextCommand.value, value)
+    if (field) {
+      const before = retyped ?? configured
+      if (before && field.value !== before.value) state.selectionRevision++
+      state.value = field.value
     }
   }
   const hasControl =
     !isHiddenFormProxyInput(props) &&
     ((multiline && !!core.configureTextarea) || hasNativeDOMInput(core, type))
   const computed = hasControl && core.computedStyle?.(instance.node)
-  const entries = computed ? readStyleRecord(computed) : undefined
+  const entries = computed ? readStyleFields(computed, INPUT_STYLES) : undefined
   // the page draws its own checkbox or radio
   const nativeInput =
     hasControl &&
@@ -474,7 +480,6 @@ export function commitDOMInput(
   } else if (type === 'color') {
     spec = { ...common, kind: 'color', value: colorInput(props.value ?? state.value) }
   } else {
-    const field = readDOMText(instance)
     const offset = Number(props['data-one-keyboard-dismiss-offset'])
     spec = {
       ...common,
