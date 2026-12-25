@@ -1,6 +1,7 @@
 #import "PeachLayerStyle.h"
 #import "PeachHitTest.h"
 #import "PeachImage.h"
+#import "PeachLayerImages.h"
 #import "PeachGPU.h"
 #import "../mount/PeachBorderDash.h"
 #import "../mount/PeachBoxShadow.h"
@@ -22,10 +23,7 @@
 #include "include/core/SkSurface.h"
 #include <algorithm>
 #include <cmath>
-#include <cstring>
-#include <list>
 #include <span>
-#include <unordered_map>
 using namespace peach_composite;
 
 BOOL PeachApplyCssBackdrop(CALayer* layer, peach_core* core, int slot, CGRect screenPixels,
@@ -346,96 +344,9 @@ static UIBezierPath* cornerPath(CGRect rect, const std::array<CGSize, 4>& author
   return result;
 }
 
-namespace {
-struct RoundedMaskKey {
-  double values[8];
-
-  static double canonical(double x) { return x == 0.0 ? 0.0 : x; }
-
-  static RoundedMaskKey make(CGSize pixels, CGFloat scale, CGFloat radius, CGRect shape) {
-    return {{
-      canonical(pixels.width), canonical(pixels.height), canonical(scale), canonical(radius),
-      canonical(shape.origin.x), canonical(shape.origin.y), canonical(shape.size.width), canonical(shape.size.height),
-    }};
-  }
-
-  bool operator==(const RoundedMaskKey& other) const {
-    return std::memcmp(values, other.values, sizeof(values)) == 0;
-  }
-};
-
-struct RoundedMaskKeyHash {
-  size_t operator()(const RoundedMaskKey& key) const noexcept {
-    uint64_t h = 14695981039346656037ULL;
-    for (double value : key.values) {
-      uint64_t bits = 0;
-      std::memcpy(&bits, &value, sizeof(bits));
-      h ^= bits;
-      h *= 1099511628211ULL;
-    }
-    return size_t(h ^ (h >> 33));
-  }
-};
-
-struct RoundedMaskCache {
-  static constexpr size_t kLimit = 4 * 1024 * 1024;
-  struct Entry {
-    RoundedMaskKey key;
-    UIImage* image;
-    size_t cost;
-  };
-  std::list<Entry> lru;
-  std::unordered_map<RoundedMaskKey, std::list<Entry>::iterator, RoundedMaskKeyHash> map;
-  size_t totalCost = 0;
-
-  UIImage* get(const RoundedMaskKey& key) {
-    const auto it = map.find(key);
-    if (it == map.end()) return nil;
-    if (it->second != lru.begin()) lru.splice(lru.begin(), lru, it->second);
-    return it->second->image;
-  }
-
-  void put(const RoundedMaskKey& key, UIImage* image, size_t cost) {
-    if (!image || cost > kLimit) return;
-    if (const auto it = map.find(key); it != map.end()) {
-      totalCost -= it->second->cost;
-      lru.erase(it->second);
-      map.erase(it);
-    }
-    while (!lru.empty() && totalCost + cost > kLimit) {
-      totalCost -= lru.back().cost;
-      map.erase(lru.back().key);
-      lru.pop_back();
-    }
-    lru.push_front(Entry{key, image, cost});
-    map.emplace(key, lru.begin());
-    totalCost += cost;
-  }
-
-  void clear() {
-    map.clear();
-    lru.clear();
-    totalCost = 0;
-  }
-};
-
-RoundedMaskCache& roundedMaskCache() {
-  static RoundedMaskCache* cache = [] {
-    auto* instance = new RoundedMaskCache();
-    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidReceiveMemoryWarningNotification
-                                                    object:nil
-                                                     queue:NSOperationQueue.mainQueue
-                                                usingBlock:^(NSNotification*) { instance->clear(); }];
-    return instance;
-  }();
-  return *cache;
-}
-}  // namespace
-
 @interface PeachViewportMask : CALayer {
 @public
-  BOOL _hasRoundedKey;
-  RoundedMaskKey _roundedKey;
+  PeachImageKey _key;
 }
 @property(nonatomic, strong) UIBezierPath* contour;
 @end
@@ -464,34 +375,24 @@ static PeachViewportMask* roundedViewportMask(CALayer* viewport, CGPoint origin,
   shape.size.width -= stretchX / scale;
   shape.size.height -= stretchY / scale;
 
-  if (pixels.width * pixels.height > RoundedMaskCache::kLimit / 4) return nil;
-  const RoundedMaskKey key = RoundedMaskKey::make(pixels, scale, radius, shape);
+  if (pixels.width * pixels.height > PeachLayerImageCache::kLimit / 4) return nil;
+  PeachImageKey key = PeachLayerImageKey(PeachLayerImage::RoundedMask, {pixels.width, pixels.height, scale, radius,
+      shape.origin.x, shape.origin.y, shape.size.width, shape.size.height});
   PeachViewportMask* mask = [viewport.mask isKindOfClass:PeachViewportMask.class]
       ? (PeachViewportMask*)viewport.mask : [PeachViewportMask layer];
   const CGRect frame = {origin, {ceil(width) / scale, ceil(height) / scale}};
   const CGRect contentsCenter = CGRectMake(
       stretchX ? left / pixels.width : 0, stretchY ? top / pixels.height : 0,
       stretchX ? 1 / pixels.width : 1, stretchY ? 1 / pixels.height : 1);
-  if (!mask->_hasRoundedKey || !(mask->_roundedKey == key) || !mask.contents) {
-    auto& cache = roundedMaskCache();
-    UIImage* image = cache.get(key);
-    if (!image) {
-      UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat defaultFormat];
-      format.opaque = NO;
-      format.scale = scale;
-      const CGSize size = {pixels.width / scale, pixels.height / scale};
-      UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
-      image = [renderer imageWithActions:^(UIGraphicsImageRendererContext* r) {
-        CGPathRef path = CGPathCreateWithRoundedRect(shape, radius, radius, nullptr);
-        CGContextAddPath(r.CGContext, path);
-        CGPathRelease(path);
-        CGContextFillPath(r.CGContext);
-      }];
-      cache.put(key, image, CGImageGetBytesPerRow(image.CGImage) * CGImageGetHeight(image.CGImage));
-    }
+  if (mask->_key != key || !mask.contents) {
+    UIImage* image = PeachSharedLayerImage(key, {pixels.width / scale, pixels.height / scale}, scale, ^(CGContextRef context) {
+      CGPathRef path = CGPathCreateWithRoundedRect(shape, radius, radius, nullptr);
+      CGContextAddPath(context, path);
+      CGPathRelease(path);
+      CGContextFillPath(context);
+    });
     mask.contents = (__bridge id)image.CGImage;
-    mask->_hasRoundedKey = YES;
-    mask->_roundedKey = key;
+    mask->_key = std::move(key);
   }
   if (!CGRectEqualToRect(mask.frame, frame)) mask.frame = frame;
   if (mask.contentsScale != scale) mask.contentsScale = scale;
@@ -508,23 +409,19 @@ static PeachViewportMask* pathCoverage(CALayer* existing, CGPathRef path, CGRect
   PeachViewportMask* mask = [existing isKindOfClass:PeachViewportMask.class]
       ? (PeachViewportMask*)existing : [PeachViewportMask layer];
   const CGSize size = {width / scale, height / scale};
-  if (mask->_hasRoundedKey || !CGSizeEqualToSize(mask.bounds.size, size) || mask.contentsScale != scale || !mask.contour ||
-      mask.contour.usesEvenOddFillRule != evenOdd || !CGPathEqualToPath(mask.contour.CGPath, path)) {
-    UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat defaultFormat];
-    format.scale = scale;
-    format.opaque = NO;
-    UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
-    UIImage* image = [renderer imageWithActions:^(UIGraphicsImageRendererContext* context) {
-      CGContextRef cg = context.CGContext;
-      CGContextTranslateCTM(cg, -x / scale, -y / scale);
-      CGContextAddPath(cg, path);
-      CGContextDrawPath(cg, evenOdd ? kCGPathEOFill : kCGPathFill);
-    }];
-    mask->_hasRoundedKey = NO;
+  PeachImageKey key = PeachLayerImageKey(PeachLayerImage::PathMask, {x, y, width, height, scale, double(evenOdd)});
+  PeachAppendPath(key, path);
+  if (mask->_key != key || !mask.contents) {
+    UIImage* image = PeachSharedLayerImage(key, size, scale, ^(CGContextRef context) {
+      CGContextTranslateCTM(context, -x / scale, -y / scale);
+      CGContextAddPath(context, path);
+      CGContextDrawPath(context, evenOdd ? kCGPathEOFill : kCGPathFill);
+    });
     mask.contents = (__bridge id)image.CGImage;
     mask.contentsScale = scale;
     mask.contour = [UIBezierPath bezierPathWithCGPath:path];
     mask.contour.usesEvenOddFillRule = evenOdd;
+    mask->_key = std::move(key);
   }
   const CGRect frame = {{origin.x + x / scale, origin.y + y / scale}, size};
   if (!CGRectEqualToRect(mask.frame, frame)) mask.frame = frame;
@@ -578,35 +475,6 @@ static bool straightBorder(const double* v, CGRect bounds, const std::array<CGSi
       std::all_of(v, v + 4, whole) &&
       v[0] + v[2] <= bounds.size.height * scale && v[1] + v[3] <= bounds.size.width * scale &&
       std::none_of(corners.begin(), corners.end(), [](CGSize corner) { return corner.width > 0 && corner.height > 0; });
-}
-
-// a border face occupies only a strip. keep its fractional coverage on the original pixel grid.
-static CALayer* paintedBorderFace(UIBezierPath* edge, UIBezierPath* ring, CGColorRef color, CGFloat scale) {
-  const CGRect box = CGPathGetPathBoundingBox(edge.CGPath);
-  const CGFloat x = floor(CGRectGetMinX(box) * scale), y = floor(CGRectGetMinY(box) * scale);
-  const CGFloat width = ceil(CGRectGetMaxX(box) * scale) - x;
-  const CGFloat height = ceil(CGRectGetMaxY(box) * scale) - y;
-  if (width <= 0 || height <= 0 || width * height > 1024 * 1024 || MAX(width, height) > 8192) return nil;
-  UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat defaultFormat];
-  format.opaque = NO;
-  format.scale = scale;
-  const CGSize size = {width / scale, height / scale};
-  UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
-  UIImage* image = [renderer imageWithActions:^(UIGraphicsImageRendererContext* context) {
-    CGContextRef cg = context.CGContext;
-    CGContextTranslateCTM(cg, -x / scale, -y / scale);
-    CGContextAddPath(cg, ring.CGPath);
-    CGContextEOClip(cg);
-    CGContextSetFillColorWithColor(cg, color);
-    CGContextAddPath(cg, edge.CGPath);
-    CGContextFillPath(cg);
-  }];
-  CALayer* face = [CALayer layer];
-  face.frame = CGRectMake(x / scale, y / scale, CGImageGetWidth(image.CGImage) / scale,
-      CGImageGetHeight(image.CGImage) / scale);
-  face.contentsScale = scale;
-  face.contents = (__bridge id)image.CGImage;
-  return face;
 }
 
 static UIBezierPath* paintClipPath(const double* v, int count, CGFloat scale) {
@@ -1016,7 +884,7 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
             [edge moveToPoint:outside[side]]; [edge addLineToPoint:outside[(side + 1) % 4]];
             [edge addLineToPoint:inside[(side + 1) % 4]]; [edge addLineToPoint:inside[side]]; [edge closePath];
             if (v[20] == 0) {
-              CALayer* face = paintedBorderFace(edge, ring, sideColor.CGColor, scale);
+              CALayer* face = PeachBorderFace(edge, ring, v + 4 + side * 4, scale);
               if (face) {
                 [decorations addObject:face];
                 continue;
