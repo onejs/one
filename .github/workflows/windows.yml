@@ -237,9 +237,6 @@ jobs:
         if: steps.built.outputs.run == ''
         env:
           PEACH_WINDOWS_CACHED_CORE: ${{ steps.core.outputs.cache-hit }}
-          # 3.22.0 puts an enum in a uint32_t field without a cast. Windows enums are signed, so
-          # clang rejects it there; the values are the same. Remove once the source has the cast
-          CCC_OVERRIDE_OPTIONS: '# +-Wno-c++11-narrowing'
         run: ../scripts/windows/build.ps1 -Stage host -Output "$env:RUNNER_TEMP/one-windows"
 
       - name: Save the core library
