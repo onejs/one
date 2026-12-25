@@ -640,8 +640,8 @@ public class PeachActivity extends PeachActivityBase {
     return windowRate;
   }
   private boolean started;
-  private final PeachFrameLoop frames = new PeachFrameLoop(
-      (vsync, shown) -> { if (attached) frame(vsync, displayRefreshMs(), shown); },
+  private final PeachFrameLoop frames = new PeachFrameLoop(() -> root, this::displayRefreshMs,
+      (vsync, refresh, shown) -> { if (attached) frame(vsync, refresh, shown); },
       // an ask lays the window out, and the first frame is drawn in a layout
       () -> { if (!root.isInLayout()) windowRate().moved(); });
 
