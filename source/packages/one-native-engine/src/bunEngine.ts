@@ -4,7 +4,7 @@ import { createReadStream, existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { removeRetrying, renameRetrying } from '@one/host-paths/files'
+import { removeRetrying, renameRetrying } from '@one/bundler/host-files'
 
 // commit is the onejs/bun-engine commit the release is tagged at. One's darwin host Bun
 // (host-bun-pins.json) compiles programs for this runtime, so it is built from the same commit
@@ -72,14 +72,7 @@ export async function bunEngineRoot(
       await mkdir(join(staging, 'bun-engine'))
       execFileSync(
         'tar',
-        [
-          '--zstd',
-          '-xf',
-          archive,
-          '--no-same-owner',
-          '-C',
-          join(staging, 'bun-engine'),
-        ],
+        ['--zstd', '-xf', archive, '--no-same-owner', '-C', join(staging, 'bun-engine')],
         { windowsHide: true },
       )
     } else {

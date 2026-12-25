@@ -4,8 +4,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Worker } from 'node:worker_threads'
+// relative, because CI's Bun setup runs this file before any package is installed
+import {
+  removeRetryingSync,
+  renameRetryingSync,
+} from '../../one-bundler/src/hostFiles.ts'
 import { endWindowsProcessTree, terminateProcessTree } from './process-group.ts'
-import { removeRetryingSync, renameRetryingSync } from '@one/host-paths/files'
 
 // sha256-verified downloads and the per-tree install lock shared by the native
 // toolchain installer and the runtime delivery of thin CLIs
@@ -517,11 +521,7 @@ const args = [zstd ? '-xf' : '-xzf', '-', '--no-same-owner']
 if (stripComponents > 0) args.push('--strip-components=' + stripComponents)
 // consume archive padding before closing the decoder's pipe
 if (zstd) args.unshift('--ignore-zeros')
-const tar = spawn('tar', args, {
-  cwd: directory,
-  stdio: ['pipe', 'ignore', 'pipe'],
-  windowsHide: true,
-})
+const tar = spawn('tar', args, { cwd: directory, stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true })
 let said = ''
 tar.stderr.on('data', (chunk) => {
   said = (said + chunk).slice(-2000)

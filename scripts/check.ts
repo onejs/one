@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { removeRetrying } from '../source/packages/one-host-paths/src/hostFiles'
+import { removeRetrying } from '../source/packages/one-bundler/src/hostFiles'
 import { checkHostPaths } from './host-paths'
 import { readManifest } from './release'
 

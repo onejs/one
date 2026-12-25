@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { loadOneOptions } from '@one/bundler/project-options'
 import { command } from '../../../one-native-engine/src/testNative/transport'
@@ -116,26 +117,63 @@ export async function openAndroidDevHost({
   const options = await loadOneOptions(root)
   const app = androidApp(root, options.native ? options.native.app : undefined)
   const applicationId = app.android.applicationId
-  console.log('Installing on Android')
-  try {
-    await command(
-      adb,
-      ['-s', serial, 'install', '-r', apk],
-      undefined,
-      undefined,
-      120_000,
-    )
-  } catch (error) {
-    if (
-      !(
-        error instanceof Error &&
-        error.message.includes('INSTALL_FAILED_UPDATE_INCOMPATIBLE')
+  const installedUpdateTime = async () => {
+    const dump = await shell('dumpsys', 'package', applicationId).catch(() => '')
+    return /lastUpdateTime=([^\r\n]+)/.exec(dump)?.[1]?.trim() ?? ''
+  }
+  const apkDigest = createHash('sha256').update(readFileSync(apk)).digest('hex')
+  const receiptFile = join(
+    root,
+    '.one/native',
+    target + '-dev',
+    `installed-${serial.replace(/[^a-zA-Z0-9._-]/g, '_')}.json`,
+  )
+  let previous:
+    | { applicationId?: string; apkDigest?: string; lastUpdateTime?: string }
+    | undefined
+  if (existsSync(receiptFile)) {
+    try {
+      previous = JSON.parse(readFileSync(receiptFile, 'utf8'))
+    } catch {
+      previous = undefined
+    }
+  }
+  const currentUpdateTime = await installedUpdateTime()
+  const upToDate = Boolean(
+    currentUpdateTime &&
+    previous?.applicationId === applicationId &&
+    previous.apkDigest === apkDigest &&
+    previous.lastUpdateTime === currentUpdateTime,
+  )
+  if (!upToDate) {
+    console.log('Installing on Android')
+    try {
+      await command(
+        adb,
+        ['-s', serial, 'install', '-r', apk],
+        undefined,
+        undefined,
+        120_000,
       )
-    )
-      throw error
-    throw new Error(
-      `${serial} has ${applicationId} installed under another signing key. Remove it, which deletes its data, and run one dev again:\n  adb -s ${serial} uninstall ${applicationId}`,
-    )
+    } catch (error) {
+      if (
+        !(
+          error instanceof Error &&
+          error.message.includes('INSTALL_FAILED_UPDATE_INCOMPATIBLE')
+        )
+      )
+        throw error
+      throw new Error(
+        `${serial} has ${applicationId} installed under another signing key. Remove it, which deletes its data, and run one dev again:\n  adb -s ${serial} uninstall ${applicationId}`,
+      )
+    }
+    const updatedTime = await installedUpdateTime()
+    if (updatedTime) {
+      writeFileSync(
+        receiptFile,
+        JSON.stringify({ applicationId, apkDigest, lastUpdateTime: updatedTime }) + '\n',
+      )
+    }
   }
   const component = (
     await shell('cmd', 'package', 'resolve-activity', '--brief', applicationId)
@@ -144,6 +182,6 @@ export async function openAndroidDevHost({
     .at(-1)
   if (!component?.startsWith(applicationId + '/'))
     throw new Error(`Android cannot launch ${applicationId}`)
-  await shell('am', 'start', '-S', '-W', '-n', component)
+  await shell('am', 'start', ...(upToDate ? [] : ['-S']), '-W', '-n', component)
   return app.displayName
 }

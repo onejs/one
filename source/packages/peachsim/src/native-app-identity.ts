@@ -8,7 +8,7 @@
 // unchanged. tenant boot validates both before evaluation and clears the realm
 // store when neither carries identity.
 
-import { posixSeparators } from '@one/host-paths'
+import { posixSeparators } from '@one/bundler/host-paths'
 import { findBundleFooter } from '@peach/globals/bundle-global-footer'
 import { nativeAppIdentityFromAndroidManifest } from './android-app-identity'
 export {

@@ -7,6 +7,8 @@
     ".": "./src/types.ts",
     "./bun": "./src/bun.ts",
     "./bun-process": "./src/bunProcess.ts",
+    "./host-files": "./src/hostFiles.ts",
+    "./host-paths": "./src/hostPaths.ts",
     "./pipeline": "./src/pipeline.ts",
     "./postcss": "./src/postcss.ts",
     "./css-syntax": "./src/cssSyntax.ts",
@@ -48,8 +50,8 @@
     "./native-source": "./src/nativeSource.ts",
     "./native-source-contract": "./src/nativeSourceContract.ts",
     "./swift-package-id": "./src/swiftPackageId.ts",
-    "./module-path-builder": "./src/modulePathBuilder.ts",
     "./module-graph": "./src/moduleGraph.ts",
+    "./module-path-builder": "./src/modulePathBuilder.ts",
     "./module-resolver": "./src/moduleResolver.ts",
     "./framework-files": "./src/frameworkFiles.ts",
     "./workspace-root": "./src/workspaceRoot.ts",
@@ -66,7 +68,6 @@
     "./oxc": "./src/oxc.ts"
   },
   "dependencies": {
-    "@one/host-paths": "workspace:*",
     "@one/route-manifest": "workspace:*",
     "tinyest-for-wgsl": "0.4.3"
   },

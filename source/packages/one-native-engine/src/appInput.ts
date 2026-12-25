@@ -1,4 +1,4 @@
-import { resolve } from '@one/host-paths/path'
+import { resolve } from '@one/bundler/host-paths'
 
 export const packedEngineInputDirectory = 'native-app-inputs'
 

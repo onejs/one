@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, modulePath, resolve } from '@one/bundler/host-paths'
 import {
   createModuleResolver,
   type ModuleResolveOptions,
@@ -13,7 +14,6 @@ import {
   type ImportDeclaration,
 } from '@one/bundler/oxc'
 import { SourceEdits } from '@one/bundler/source-edits'
-import { basename, dirname, join, modulePath, resolve } from '@one/host-paths/path'
 import { platformSuffixes } from '@one/route-manifest'
 import { composeSourceMaps } from '../../one-bundler/src/sourceMap'
 import { jsonArray, jsonObject, jsonRecord, jsonString } from './json'

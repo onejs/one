@@ -153,7 +153,7 @@ function computeIntraline(oldText: string, newText: string): [DiffSpan[], DiffSp
 }
 
 function annotateIntraline(lines: DiffLine[]) {
-  for (let i = 0; i < lines.length; ) {
+  for (let i = 0; i < lines.length;) {
     if (lines[i]!.type !== 'delete') {
       i++
       continue

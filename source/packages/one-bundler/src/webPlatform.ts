@@ -1,12 +1,5 @@
 import { type Dirent, readdirSync, readFileSync, statSync } from 'node:fs'
-import {
-  basename,
-  dirname,
-  extname,
-  isAbsolute,
-  join,
-  resolve,
-} from '@one/host-paths/path'
+import { basename, dirname, extname, isAbsolute, join, resolve } from './hostPaths'
 import { createPathsMatcher, getTsconfig } from './tsconfigPaths'
 import type { CompilerPlugin } from './types'
 

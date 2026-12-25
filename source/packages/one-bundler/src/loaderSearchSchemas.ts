@@ -1,5 +1,5 @@
-import { leavesFolder } from '@one/host-paths'
-import { join, relative, resolve } from '@one/host-paths/path'
+import { leavesFolder } from './hostPaths'
+import { join, relative, resolve } from './hostPaths'
 import { createSearchSchemaScanner } from './searchParamSchemas'
 import type { CompilerPlugin } from './types'
 import type { RouteManifest } from '@one/route-manifest'

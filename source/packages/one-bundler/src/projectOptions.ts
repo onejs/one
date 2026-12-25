@@ -1,7 +1,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
-import { basename, join, modulePath, resolve } from '@one/host-paths/path'
 import { discoverProjectRoutes, type ProjectRoutes } from '@one/route-manifest/project'
+import { basename, join, modulePath, resolve } from './hostPaths'
 import type { environmentGuard } from './environmentGuard'
 import type { NativeAppIcon, NativeAppManifest } from './nativeAppManifest'
 import type { SitemapOptions } from './sitemap'

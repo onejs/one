@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { pathFunctions } from '@one/host-paths/path'
+import { pathFunctions } from '@one/bundler/host-paths'
 import { createModuleLoader } from './moduleLoader'
 import type { ModuleDefinition } from './types'
 

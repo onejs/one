@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { modulePath } from '@one/host-paths/path'
+import { modulePath } from '@one/bundler/host-paths'
 import { packedFrameworkFiles } from './emit-app-types'
 import {
   hostStandaloneTarget,

@@ -320,7 +320,7 @@ bool pipeline(const Value& v) {
       (!v.has("depthOnly") || (depthOnly(v) && !pipelineDepthFormat(v).empty())) &&
       (v.has("fragment")
         ? text(v.get("fragment")) && !v.get("fragment").text.empty()
-        : v.has("depthOnly") && !v.has("fragmentLibraryId") && !v.has("fragmentConstants")) &&
+        : !pipelineDepthFormat(v).empty() && !v.has("fragmentLibraryId") && !v.has("fragmentConstants")) &&
       colorTarget(v) && validColorSlots(v) &&
       std::all_of(v.get("additionalColors").items.begin(), v.get("additionalColors").items.end(), colorTarget) &&
       (!v.has("samples") || boundedInteger(v.get("samples"), 4, 4)) &&

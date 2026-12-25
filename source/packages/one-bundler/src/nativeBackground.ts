@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
-import { relative } from '@one/host-paths/path'
 import { workerGlobals } from './backgroundWorker'
+import { relative } from './hostPaths'
 import { SourceEdits } from './sourceEdits'
 import { composeSourceMaps } from './sourceMap'
 import { analyzeSource } from './sourceSyntax'

@@ -1,4 +1,3 @@
-import { posixSeparators } from '@one/host-paths'
 // a native paste's clipboardData: the pasted items in the platform's order, read
 // through the DOM's DataTransfer methods
 export type NativeClipboardItem = {
@@ -41,7 +40,7 @@ function entry(item: unknown): Entry | undefined {
   if (!source) return
   const type = field('type') || (source instanceof Uint8Array ? '' : source.type)
   const name = path
-    ? posixSeparators(path).replace(/^.*\//, '')
+    ? path.replaceAll('\\', '/').replace(/^.*\//, '')
     : `image.${type.split('/')[1] ?? 'png'}`
   return { kind: 'file', type, file: new File([source], name, { type }) }
 }

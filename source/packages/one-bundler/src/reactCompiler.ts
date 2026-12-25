@@ -1,6 +1,6 @@
-import { leavesFolder } from '@one/host-paths'
-import { join, relative } from '@one/host-paths/path'
 import { frameworkFile } from './frameworkFiles'
+import { leavesFolder } from './hostPaths'
+import { join, relative } from './hostPaths'
 import { mapMaybePromise } from './maybePromise'
 import { scannedModuleInputs, type scanModuleInput } from './moduleSyntax'
 import { oxcErrorText, oxcWasmPath } from './oxc'

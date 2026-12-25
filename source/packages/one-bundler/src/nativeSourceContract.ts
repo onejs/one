@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, join, relative, resolve } from '@one/host-paths/path'
+import { basename, dirname, join, relative, resolve } from './hostPaths'
 import {
   frameworkGeneratedHeader,
   linkedSwiftRouteBindings,

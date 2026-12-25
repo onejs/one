@@ -179,6 +179,15 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
 - (UIView*)existingView { return _view ?: _deferredView; }
 - (UIView*)accessibilityView { return [self existingView]; }
 - (BOOL)usesCSSColors { return _cssColors.count != 0; }
+- (BOOL)composed { return _composed; }
+- (BOOL)coreMeasuredLeaf { return _coreMeasuredLeaf; }
+- (BOOL)measuresIntrinsicWidth {
+  static NSSet<NSString*>* const intrinsicLeaves = [NSSet setWithArray:@[
+    @"OneNativeButton", @"OneNativeText", @"OneNativeLabel", @"OneNativeImage",
+  ]];
+  return _type != nil && [intrinsicLeaves containsObject:_type];
+}
+- (void)markIntrinsicDirty { _intrinsicDirty = YES; }
 - (BOOL)safeAreaFree {
   static NSSet<NSString*>* const leafControls = [NSSet setWithArray:@[
     @"OneNativeImage", @"OneNativeText", @"OneNativeButton", @"OneNativeLabel",
@@ -758,11 +767,9 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
   } else NSAssert(!next.count && !content, @"a SwiftUI leaf takes no children");
   _content = content; _children = next;
   if (_intrinsicDirty && !_composed && !_coreMeasuredLeaf) {
-    static NSSet<NSString*>* const intrinsicLeaves = [NSSet setWithArray:@[
-      @"OneNativeButton", @"OneNativeText", @"OneNativeLabel", @"OneNativeImage",
-    ]];
-    if ([intrinsicLeaves containsObject:_type]) {
-      if (!_intrinsic) _intrinsic = [[PeachLeafMeasure alloc] initWithView:nativeView];
+    if (self.measuresIntrinsicWidth) {
+      // an unmounted UIHostingController does not flush @Published updates during sizeThatFits
+      _intrinsic = [[PeachLeafMeasure alloc] initWithView:nativeView];
       const CGSize size = [_intrinsic sizeWithWidth:CGFLOAT_MAX height:CGFLOAT_MAX];
       if (isfinite(size.width) && size.width > 0 && fabs(size.width - _intrinsicWidth) >= 0.1) {
         _intrinsicWidth = size.width;
@@ -838,6 +845,7 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
 - (CGSize)sizeThatFits:(CGSize)proposal {
   UIView* view = [self realize];
   if (!view) return CGSizeZero;
+  if (std::exchange(_intrinsicDirty, NO)) _intrinsic = nil;
   if (!_intrinsic) _intrinsic = [[PeachLeafMeasure alloc] initWithView:view];
   return [_intrinsic sizeWithWidth:proposal.width height:proposal.height];
 }

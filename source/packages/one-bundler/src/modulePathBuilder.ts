@@ -1,4 +1,4 @@
-import { pathFunctions } from '@one/host-paths/path'
+import { pathFunctions } from './hostPaths'
 
 type Loaded = Bun.OnLoadResultSourceCode | undefined
 

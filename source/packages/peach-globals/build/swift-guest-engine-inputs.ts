@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { modulePath } from '@one/host-paths/path'
+import { modulePath } from '@one/bundler/host-paths'
 
 const STANDALONE_WASM_SOURCES = new Set([
   'peach/frame/frame_driver_wasm.cpp',

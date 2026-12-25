@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { join } from '@one/host-paths/path'
+import { join } from '@one/bundler/host-paths'
 import { sdkFacades } from '../../one-v3/native/apple/sdk/facades'
 import { discoverOneSdkFrameworks } from './serviceGraph'
 

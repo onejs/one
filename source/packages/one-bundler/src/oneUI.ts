@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, isAbsolute, modulePath, resolve } from '@one/host-paths/path'
 import { platformSuffixes } from '@one/route-manifest'
+import { dirname, isAbsolute, modulePath, resolve } from './hostPaths'
 import { oxcErrorText, parseSync, type Node } from './oxc'
 import { importedName, type SourceSyntax } from './sourceSyntax'
 import type { SourceEdits } from './sourceEdits'

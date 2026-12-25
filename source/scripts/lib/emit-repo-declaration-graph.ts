@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { modulePath, relative } from '@one/host-paths/path'
+import { modulePath, relative } from '@one/bundler/host-paths'
 import { parseSync, Visitor } from 'oxc-parser'
 import { formatDiagnostics, type CompilerOptions, type Snapshot } from 'typescript/async'
 import { serverFS } from 'typescript/fs'

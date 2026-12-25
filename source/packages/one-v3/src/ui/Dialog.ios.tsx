@@ -99,11 +99,12 @@ export function Viewport({
         ),
       }
     }
+    if (!contentHeight) return { presentationSizing: 'fitted' }
     // a height detent leaves out the bottom safe area, which the panel already
-    // pads for under the home indicator
-    return contentHeight
-      ? { presentationDetents: [{ height: contentHeight - bottomInset }] }
-      : { presentationSizing: 'fitted' }
+    // pads for under the home indicator. a panel shorter than that area has no such padding
+    const height =
+      contentHeight > bottomInset ? contentHeight - bottomInset : contentHeight
+    return { presentationDetents: [{ height }] }
   }, [presentation, snapPoints, contentHeight, bottomInset])
   if (!open && !mounted && !keepMounted) return null
   if (presentation === 'cover') {

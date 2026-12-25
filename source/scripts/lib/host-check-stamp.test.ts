@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, parse } from 'node:path'
-import { removeRetryingSync } from '@one/host-paths/files'
+import { removeRetryingSync } from '@one/bundler/host-files'
 import { readRecordedPathsFile, withRealParent } from './host-check-stamp'
 
 test('a file directly in a root folder keeps its whole name, on Windows as on POSIX', () => {

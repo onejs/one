@@ -9,7 +9,7 @@ import {
 } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { removeRetrying } from '@one/host-paths/files'
+import { removeRetrying } from '@one/bundler/host-files'
 import { storedModule } from '../build/store'
 import {
   extractZip,
@@ -71,8 +71,7 @@ export async function androidEffectArchives() {
             process.env.TM_EXEC_CPU_CORES ?? '8',
             '-p',
             project,
-            '-PoneAndroidNdk=' +
-              basename(process.env.ANDROID_NDK_ROOT ?? androidBunNdk),
+            '-PoneAndroidNdk=' + basename(process.env.ANDROID_NDK_ROOT ?? androidBunNdk),
             '-PoneAndroidNamespace=dev.onejs.onenative.effects',
             '-Pandroid.aapt2FromMavenOverride=' + androidBuildTools(sdk).aapt2,
             ':native-sources:assembleRelease',

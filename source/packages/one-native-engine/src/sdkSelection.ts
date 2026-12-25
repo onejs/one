@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { dirname, modulePath, resolve } from '@one/bundler/host-paths'
 import {
   parseSync,
   Visitor,
@@ -9,7 +10,6 @@ import {
   type Node,
   type Program,
 } from '@one/bundler/oxc'
-import { dirname, modulePath, resolve } from '@one/host-paths/path'
 import { macSdkFacadeId, sdkFacades } from '../../one-v3/native/apple/sdk/facades'
 import type { NativeAotGraph, NativeAotModule } from '@one/native-engine/types'
 

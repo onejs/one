@@ -1,5 +1,5 @@
-import { relative } from '@one/host-paths/path'
 import { transpileAcornFn } from 'tinyest-for-wgsl'
+import { relative } from './hostPaths'
 import { parseShader } from './shaderSyntax'
 import { SourceEdits } from './sourceEdits'
 import { applySourceEdits } from './sourceSyntax'

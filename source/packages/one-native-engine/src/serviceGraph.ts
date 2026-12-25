@@ -2,6 +2,8 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { installedPackageRoot } from '@one/bundler/host-paths'
+import { basename, dirname, join, modulePath, resolve } from '@one/bundler/host-paths'
 import {
   analyzeModule,
   catalogNames,
@@ -12,8 +14,6 @@ import {
   type LinkSetCatalog,
 } from '@one/bundler/ios-link-set'
 import { parseSync, Visitor, type Node } from '@one/bundler/oxc'
-import { installedPackageRoot } from '@one/host-paths'
-import { basename, dirname, join, modulePath, resolve } from '@one/host-paths/path'
 import { nativeAppInput, oneRuntimeInput } from '@one/native-engine/app-input'
 import { macSdkFacadeId, sdkFacades } from '../../one-v3/native/apple/sdk/facades'
 import { oneReactNativeLibraries } from './hostPackages'

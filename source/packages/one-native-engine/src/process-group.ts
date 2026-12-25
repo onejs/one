@@ -125,6 +125,7 @@ export function spawnOwnedProcessGroup(
   return child
 }
 
+// keep this self-contained: the detached browser host embeds its source.
 export function listProcessChildren(parents: number[], timeoutMs = 10_000): number[] {
   if (parents.some((pid) => !Number.isInteger(pid) || pid <= 1))
     throw new Error('process inspection requires valid parent pids')
@@ -376,6 +377,7 @@ async function waitForExit(
 // Windows has no process groups to signal: taskkill /T ends a process and every process it started
 export function endWindowsProcessTree(pid: number): Promise<void> {
   return new Promise((resolve, reject) =>
+    // runner-toolchain-platform: win32
     execFile(
       'taskkill',
       ['/PID', String(pid), '/T', '/F'],

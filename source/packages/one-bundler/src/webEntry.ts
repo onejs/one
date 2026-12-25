@@ -1,7 +1,7 @@
-import { isAbsolute, relative, resolve } from '@one/host-paths/path'
 import { projectRouteKey, type RouteModule } from '@one/route-manifest'
 import { environmentAliases } from './environmentAliases'
 import { frameworkModule } from './frameworkFiles'
+import { isAbsolute, relative, resolve } from './hostPaths'
 import { resolvePath } from './resolvePath'
 import { createRouteDiscovery } from './routeDiscovery'
 import { resolveStageRuntime, stageRuntimeDirectory } from './webStage'

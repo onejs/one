@@ -1,5 +1,5 @@
 import { existsSync, statSync } from 'node:fs'
-import { dirname, modulePath, relative, resolve } from '@one/host-paths/path'
+import { dirname, modulePath, relative, resolve } from './hostPaths'
 import { oxcErrorText, parseSync, Visitor } from './oxc'
 import { SourceEdits } from './sourceEdits'
 import { composeSourceMaps } from './sourceMap'

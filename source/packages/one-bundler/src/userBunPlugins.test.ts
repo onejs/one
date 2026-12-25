@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { hostPath, resolve } from '@one/host-paths/path'
+import { hostPath, resolve } from './hostPaths'
 import { userBunPlugins, type BunPlugin } from './userBunPlugins'
 
 const root = resolve('app')

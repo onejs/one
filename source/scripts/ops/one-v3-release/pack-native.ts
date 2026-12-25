@@ -596,7 +596,7 @@ async function bundleCompiler(
             // where engine sources are relocated app inputs
             if (path === frameworkFiles)
               return {
-                contents: `import { modulePath } from '@one/host-paths/path'
+                contents: `import { modulePath } from '@one/bundler/host-paths'
 export function frameworkFile(path) { return nativeCompilerPath(path) }
 export function frameworkModule(path) { return modulePath(Bun.resolveSync(nativeCompilerPath(path), '/')) }`,
                 loader: 'js',

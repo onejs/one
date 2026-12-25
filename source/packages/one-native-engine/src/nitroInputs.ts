@@ -12,7 +12,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, join, relative } from '@one/host-paths/path'
+import { basename, dirname, join, relative } from '@one/bundler/host-paths'
 
 // the simulator Swift SDK models iOS 27.1, matching the native graph SDK version.
 export const ONE_SDK_DEFINES = ['ONE_IOS_26_SDK', 'ONE_IOS_27_SDK', 'ONE_IOS_27_1_SDK']

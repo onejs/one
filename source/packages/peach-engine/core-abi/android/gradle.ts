@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { renameRetrying } from '@one/host-paths/files'
+import { renameRetrying } from '@one/bundler/host-files'
 import { extractZip, openZip } from '../build/zip'
 
 // the Gradle, Android Gradle plugin and Kotlin that React Native 0.88 builds with; its

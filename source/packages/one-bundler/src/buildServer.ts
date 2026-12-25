@@ -15,16 +15,6 @@ import { availableParallelism } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { brotliCompress, constants } from 'node:zlib'
-import { removeRetrying } from '@one/host-paths/files'
-import {
-  basename,
-  dirname,
-  extname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-} from '@one/host-paths/path'
 import { projectRouteKey } from '@one/route-manifest'
 import { nativeLoaderFile } from '@one/route-manifest/loaders'
 import { build } from 'bun'
@@ -34,6 +24,16 @@ import { environmentAliases } from './environmentAliases'
 import { environmentGuard } from './environmentGuard'
 import { frameworkModule } from './frameworkFiles'
 import { hashedAssetDirectory } from './hashedAssets'
+import { removeRetrying } from './hostFiles'
+import {
+  basename,
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from './hostPaths'
 import { imageData } from './imageData'
 import { importMetaGlob } from './importMetaGlob'
 import { loaderClient } from './loaderClient'
@@ -471,7 +471,7 @@ process.exit(0);`
         new Set(prerender.outputs.map(({ path }) => path)),
       )
       linkedFiles.assets.clear()
-      await promisify(execFile)(bunExecutable, [prerenderEntry.path], {
+      await promisify(execFile)(bunExecutable, ['--no-env-file', prerenderEntry.path], {
         cwd: root,
         env: bunEnvironment({ ...environment.files, ...process.env }),
       })

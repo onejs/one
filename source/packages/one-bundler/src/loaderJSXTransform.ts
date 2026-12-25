@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
-import { relative } from '@one/host-paths/path'
 import { frameworkModule } from './frameworkFiles'
+import { relative } from './hostPaths'
 import { parseSync, Visitor, type ModuleExportName, type Program } from './oxc'
 import { SourceEdits } from './sourceEdits'
 

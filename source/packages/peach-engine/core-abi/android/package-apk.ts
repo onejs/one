@@ -16,8 +16,8 @@ import {
 import { availableParallelism, homedir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { posixSeparators } from '@one/host-paths'
-import { removeRetrying, removeRetryingSync } from '@one/host-paths/files'
+import { removeRetrying, removeRetryingSync } from '@one/bundler/host-files'
+import { posixSeparators } from '@one/bundler/host-paths'
 import { hashTree, storedModule } from '../build/store'
 import { extractZip, readZipFile, writeForwardSlashEntryNames } from '../build/zip'
 import {

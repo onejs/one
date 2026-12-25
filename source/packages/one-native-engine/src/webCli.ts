@@ -4,7 +4,7 @@ import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { bunExecutable } from '@one/bundler/bun-process'
 import { frameworkFile, frameworkModule } from '@one/bundler/framework-files'
-import { dirname, join, relative, resolve } from '@one/host-paths/path'
+import { dirname, join, relative, resolve } from '@one/bundler/host-paths'
 import {
   androidBuildFlags,
   iosReleaseSelection,
@@ -450,8 +450,14 @@ async function runCommand(
 
   if (command === 'serve') {
     process.env.NODE_ENV = 'production'
-    const { readEnvironmentFiles } = await import('@one/bundler/project-environment')
-    Object.assign(process.env, readEnvironmentFiles(root, 'production'))
+    const serveMeta = join(resolve(values.outdir ?? 'dist'), 'server/serve.json')
+    const skipEnv = await readFile(serveMeta, 'utf8')
+      .then((text) => JSON.parse(text).skipEnv === true)
+      .catch(() => false)
+    if (!skipEnv) {
+      const { readEnvironmentFiles } = await import('@one/bundler/project-environment')
+      Object.assign(process.env, readEnvironmentFiles(root, 'production'))
+    }
   }
   const configuredPort =
     values.port ??

@@ -12,9 +12,6 @@
     "./project": "./src/project.ts",
     "./config": "./src/config.ts"
   },
-  "dependencies": {
-    "@one/host-paths": "workspace:*"
-  },
   "peerDependencies": {
     "one": "workspace:*"
   },

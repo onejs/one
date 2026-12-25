@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url'
-import { join, modulePath } from '@one/host-paths/path'
+import { join, modulePath } from '@one/bundler/host-paths'
 
 export const sdkFacades = modulePath(
   fileURLToPath(new URL('./dist/esm/ios/', import.meta.url)),

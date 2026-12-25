@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { copyFile, mkdir, realpath, rm } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
-import { leavesFolder } from '@one/host-paths'
+import { leavesFolder } from '@one/bundler/host-paths'
 import { z } from 'zod'
 
 export const releaseRepo = resolve(import.meta.dir, '../../..')

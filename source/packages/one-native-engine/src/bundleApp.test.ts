@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from '@one/host-paths/path'
+import { join } from '@one/bundler/host-paths'
 import { bundleReleaseAot } from './bundleApp'
 
 // Bun opens the entry's folder, whatever a plugin answers for the entry

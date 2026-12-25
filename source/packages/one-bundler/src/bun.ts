@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { dirname, hostPath, isAbsolute, modulePath, resolve } from '@one/host-paths/path'
+import { dirname, hostPath, isAbsolute, modulePath, resolve } from './hostPaths'
 import { mapMaybePromise } from './maybePromise'
 import { modulePathBuilder, type ModuleBuilder } from './modulePathBuilder'
 import { createCompilerPipeline } from './pipeline'

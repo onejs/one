@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { frameworkFile } from '@one/bundler/framework-files'
-import { leavesFolder } from '@one/host-paths'
-import { dirname, isAbsolute, relative } from '@one/host-paths/path'
+import { leavesFolder } from '@one/bundler/host-paths'
+import { dirname, isAbsolute, relative } from '@one/bundler/host-paths'
 import type { NativeAotGraph, NativeAotModule } from '@one/native-engine/types'
 
 const frameworkRoot = frameworkFile('.')

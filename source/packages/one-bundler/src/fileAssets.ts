@@ -2,9 +2,9 @@ import { createReadStream } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
-import { leavesFolder } from '@one/host-paths'
-import { extname, relative, resolve } from '@one/host-paths/path'
 import { hashedAssetDirectory } from './hashedAssets'
+import { leavesFolder } from './hostPaths'
+import { extname, relative, resolve } from './hostPaths'
 import type { ReadableStreamDefaultReader } from 'node:stream/web'
 
 export function selectEncoding(header: string | null) {

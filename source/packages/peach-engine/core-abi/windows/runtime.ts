@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { copyFile, lstat, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { removeRetrying, renameRetrying } from '@one/host-paths/files'
-import { modulePath } from '@one/host-paths/path'
+import { removeRetrying, renameRetrying } from '@one/bundler/host-files'
+import { modulePath } from '@one/bundler/host-paths'
 import { jsonObject, jsonPattern, jsonRecord } from '@one/native-engine/json'
 import {
   nativeTargetSlices,

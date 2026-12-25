@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { relative } from '@one/host-paths/path'
+import { relative } from '@one/bundler/host-paths'
 import {
   isGuestEngineNativeInput,
   isGuestEngineSource,

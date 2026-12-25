@@ -16,8 +16,7 @@ import {
 import { createRequire } from 'node:module'
 import { availableParallelism, homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { leavesFolder } from '@one/host-paths'
-import { relative } from '@one/host-paths/path'
+import { leavesFolder, relative } from '@one/bundler/host-paths'
 import { fileHash } from '../../packages/peachsim/scripts/library-inputs.ts'
 import { isRecord } from '../../src/helpers/objectGuards.ts'
 

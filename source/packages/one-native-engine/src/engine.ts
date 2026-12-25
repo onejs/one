@@ -22,6 +22,16 @@ import {
 import { createBunPlugin } from '@one/bundler/bun'
 import { bunExecutable, bunEnvironment, isBunEmbedded } from '@one/bundler/bun-process'
 import { frameworkFile, frameworkModule } from '@one/bundler/framework-files'
+import { removeRetrying } from '@one/bundler/host-files'
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  moduleId,
+  modulePath,
+  resolve,
+} from '@one/bundler/host-paths'
 import {
   createModuleResolver,
   type ModuleResolveOptions,
@@ -46,16 +56,6 @@ import { SourceEdits } from '@one/bundler/source-edits'
 import { getTsconfig, resolveTsconfigExtends } from '@one/bundler/tsconfig-paths'
 import { userBunPlugins } from '@one/bundler/user-bun-plugins'
 import { createServerCss } from '@one/bundler/web-css'
-import { removeRetrying } from '@one/host-paths/files'
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  moduleId,
-  modulePath,
-  resolve,
-} from '@one/host-paths/path'
 import { platformSuffixes } from '@one/route-manifest'
 import {
   composeSourceMaps,
@@ -581,6 +581,8 @@ async function createNativeEngine(
   let compilingRoutes = false
   let pendingUpdates = 0
   let preparedUpdate: Promise<CompiledModule[] | undefined> | undefined
+  // an update takes every file saved until its turn comes
+  let waitingUpdate: { changed: Set<string>; ahead: typeof preparedUpdate } | undefined
   const bootstrapResolver = createGraphResolver()
   const entry = bootstrapResolver(options.entry, projectImporter, 'import-statement')
   const runtimePath = frameworkModule('packages/one-native-engine/src/runtime')
@@ -1424,6 +1426,13 @@ async function createNativeEngine(
     }
     const changed = [...dirty]
     dirty.clear()
+    if (waitingUpdate) {
+      for (const id of removed) waitingUpdate.changed.delete(id)
+      for (const id of changed) waitingUpdate.changed.add(id)
+      // what it compiled ahead may be older than this save
+      waitingUpdate.ahead = undefined
+      return
+    }
     options.onUpdate?.({ type: 'building' })
     void update(changed).catch((error: unknown) => {
       options.onUpdate?.({
@@ -1655,8 +1664,11 @@ globalThis.__oneConnectReactDevTools = () => {
       preparedUpdate = ahead
     }
     pendingUpdates++
+    const waiting = { changed: new Set(changed), ahead }
+    waitingUpdate = waiting
     return enqueue(async () => {
-      const compiled = await ahead
+      if (waitingUpdate === waiting) waitingUpdate = undefined
+      const compiled = await waiting.ahead
       let staged: Map<string, CompiledModule>
       if (
         compiled &&
@@ -1671,7 +1683,13 @@ globalThis.__oneConnectReactDevTools = () => {
         // after a failed edit, any of its inputs may have changed or left the graph.
         const roots = failedUpdate
           ? [entry]
-          : [...new Set(changed.map((id) => (modules.has(id) ? id : resolve(root, id))))]
+          : [
+              ...new Set(
+                [...waiting.changed].map((id) =>
+                  modules.has(id) ? id : resolve(root, id),
+                ),
+              ),
+            ]
         const files = web ? undefined : new Set<string>()
         const directories = web ? undefined : new Set<string>()
         try {
@@ -1755,6 +1773,7 @@ globalThis.__oneConnectReactDevTools = () => {
       }
       return bundle
     }).finally(async () => {
+      if (waitingUpdate === waiting) waitingUpdate = undefined
       if (ahead) {
         await ahead
         preparedUpdate = undefined
@@ -1785,7 +1804,12 @@ globalThis.__oneConnectReactDevTools = () => {
     update,
     async waitForUpdates() {
       if (scheduled) flushWatchedUpdates()
-      if (pendingUpdates) await work
+      // a file saved while this waits goes into an update behind the one it waits for
+      let awaited: Promise<unknown> | undefined
+      while (pendingUpdates && awaited !== work) {
+        awaited = work
+        await work
+      }
     },
     prepareRoutes(ids: readonly string[]) {
       return enqueue(() => compileRoutes(ids))

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { leavesFolder } from '@one/host-paths'
+import { leavesFolder } from '@one/bundler/host-paths'
 import {
   dirname,
   extname,
@@ -8,7 +8,7 @@ import {
   modulePath,
   relative,
   resolve,
-} from '@one/host-paths/path'
+} from '@one/bundler/host-paths'
 import type {
   LoadedOneProjectOptions,
   OneAndroidModulesOptions,

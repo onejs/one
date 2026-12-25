@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { removeRetryingSync } from '@one/host-paths/files'
+import { removeRetryingSync } from '@one/bundler/host-files'
 
 // each argument quoted on a line it ends, a backslash escaping the next character: java drops a last "" no line end follows
 // (https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html#java-command-line-argument-files, libjli/args.c readArgFile)

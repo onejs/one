@@ -1,16 +1,9 @@
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import {
-  basename,
-  dirname,
-  join,
-  modulePath,
-  relative,
-  resolve,
-} from '@one/host-paths/path'
 import { build, resolveSync } from 'bun'
 import { backgroundClientSource, backgroundWorkerSource } from './backgroundWorker'
 import { createBunPlugin } from './bun'
 import { assetHash } from './hashedAssets'
+import { basename, dirname, join, modulePath, relative, resolve } from './hostPaths'
 import { createModuleResolver } from './moduleResolver'
 import { extractNativeBackground } from './nativeBackground'
 import { parseSync, Visitor } from './oxc'

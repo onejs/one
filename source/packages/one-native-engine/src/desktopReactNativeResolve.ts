@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { leavesFolder } from '@one/host-paths'
-import { dirname, join, modulePath, relative, resolve } from '@one/host-paths/path'
+import { leavesFolder } from '@one/bundler/host-paths'
+import { dirname, join, modulePath, relative, resolve } from '@one/bundler/host-paths'
 
 type DesktopPlatform = 'macos' | 'linux'
 

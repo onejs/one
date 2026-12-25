@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { posix } from 'node:path'
-import { join, modulePath } from '@one/host-paths/path'
+import { join, modulePath } from './hostPaths'
 import { SourceEdits } from './sourceEdits'
 import { applySourceEdits } from './sourceSyntax'
 import { type Node, child, children, parseProgram, visit } from './syntaxTree'

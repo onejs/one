@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { join, pathFunctions } from '@one/host-paths/path'
+import { join, pathFunctions } from '@one/bundler/host-paths'
 import { resolveMotionImport } from './hostPackages'
 
 const adapters = join(import.meta.dirname, '../../one-runtime/src/react-native')

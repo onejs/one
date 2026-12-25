@@ -14,8 +14,8 @@ import { dirname, join, resolve } from 'node:path'
 import { withKernelLock } from '../../../../scripts/lib/kernel-lock'
 import { builderArchive } from '../../scripts/builder-archive'
 import { androidCompilerCommand } from './compiler'
-import type { AndroidRuntimeTarget } from './runtime'
 import { androidBunNdk } from './sdk'
+import type { AndroidRuntimeTarget } from './runtime'
 
 const here = import.meta.dirname
 const revision = '39a2e9dee7c8d0f4eb087ca9c20ba9964db45fd0'
@@ -29,6 +29,7 @@ const engines = {
   },
 } as const
 const arm64Emulator = 'compiler/qemu-aarch64'
+// any edit to these files, even one the engine never sees, needs a newly published engine
 const linkInputs = ['bun-android.patch', 'bun-engine.exports', 'link-bun-engine.ts'].map(
   (input) => readFileSync(join(here, input)),
 )

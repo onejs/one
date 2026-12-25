@@ -10,10 +10,10 @@ import { join } from 'node:path'
 export const installed = (id: string) => id.includes('/node_modules/') && existsSync(join(id, 'a'))
 `
   expect(hostPathFailures(reader, source)).toEqual([
-    `${reader}:2 node:path beside module ids: import from @one/host-paths/path`,
+    `${reader}:2 node:path beside module ids: import from @one/bundler/host-paths`,
   ])
   expect(
-    hostPathFailures(reader, source.replace('node:path', '@one/host-paths/path')),
+    hostPathFailures(reader, source.replace('node:path', '@one/bundler/host-paths')),
   ).toEqual([])
 })
 
@@ -37,10 +37,10 @@ test('a separator turned around or compared where a path is read is refused', ()
   expect(
     hostPathFailures(
       reader,
-      "import { posixSeparators } from '@one/host-paths'\nimport { sep } from 'node:path'\n",
+      "import { posixSeparators } from '@one/bundler/host-paths'\nimport { sep } from 'node:path'\n",
     ),
   ).toEqual([
-    `${reader}:1 posixSeparators: take the path from @one/host-paths/path instead`,
+    `${reader}:1 posixSeparators: take the path from @one/bundler/host-paths instead`,
     `${reader}:2 sep: a module path has '/' between its folders on every host`,
   ])
   expect(
@@ -55,7 +55,7 @@ test('a program that hands paths to a `/` tool, and one that compares host paths
   expect(
     hostPathFailures(
       'peach-engine/core-abi/android/wsl.ts',
-      "import { posixSeparators } from '@one/host-paths'\n",
+      "import { posixSeparators } from '@one/bundler/host-paths'\n",
     ),
   ).toEqual([])
   expect(

@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { removeRetryingSync } from '@one/host-paths/files'
+import { removeRetryingSync } from '@one/bundler/host-files'
 import {
   jsonArray,
   jsonCount,

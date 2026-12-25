@@ -1,16 +1,6 @@
 import { watch, type FSWatcher } from 'node:fs'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
-import { leavesFolder } from '@one/host-paths'
-import { removeRetrying } from '@one/host-paths/files'
-import {
-  dirname,
-  isAbsolute,
-  join,
-  modulePath,
-  relative,
-  resolve,
-} from '@one/host-paths/path'
 import { projectRouteKey } from '@one/route-manifest'
 import { matchRoute } from '@one/route-manifest/match'
 import { plugin } from 'bun'
@@ -20,6 +10,9 @@ import { createDevSsrBuild } from './devSsrBuild'
 import { environmentAliases } from './environmentAliases'
 import { environmentGuard } from './environmentGuard'
 import { createFileChanges, createTreeChanges } from './fileChanges'
+import { removeRetrying } from './hostFiles'
+import { leavesFolder } from './hostPaths'
+import { dirname, isAbsolute, join, modulePath, relative, resolve } from './hostPaths'
 import { imageData } from './imageData'
 import { importMetaGlob } from './importMetaGlob'
 import { loaderClient } from './loaderClient'

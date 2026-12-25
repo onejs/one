@@ -1,4 +1,4 @@
-import { dirname, join, modulePath, resolve } from '@one/host-paths/path'
+import { dirname, join, modulePath, resolve } from '@one/bundler/host-paths'
 import onePackage from '../../one-v3/package.json'
 
 export const animatedHeaderImport =

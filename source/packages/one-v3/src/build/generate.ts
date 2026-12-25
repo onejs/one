@@ -7,6 +7,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { leavesFolder } from '@one/bundler/host-paths'
+import { dirname, isAbsolute, join, relative, resolve } from '@one/bundler/host-paths'
 import {
   nativeSourceContract,
   writeSwiftPackageArtifacts,
@@ -16,11 +18,8 @@ import {
   frameworkGeneratedHeader as generatedHeader,
   swiftPackageDirOf,
 } from '@one/bundler/swift-package-id'
-import { leavesFolder } from '@one/host-paths'
-import { dirname, isAbsolute, join, relative, resolve } from '@one/host-paths/path'
 import { publicPath, type RouteManifest, type RouteModule } from '@one/route-manifest'
 import { routeDeclarations } from '@one/route-manifest/declarations'
-import type { ProjectRoutes } from '@one/route-manifest/project'
 import { identifier, routeBindings } from './bindings'
 import { nativeRootSource, nativeSlotSource } from './nativeRoot'
 import type {
@@ -29,6 +28,7 @@ import type {
   GeneratedFramework,
   RouteLanguage,
 } from './types'
+import type { ProjectRoutes } from '@one/route-manifest/project'
 
 // `file` relative to `directory` in its `/` form, where it lies below it
 function below(directory: string, file: string) {

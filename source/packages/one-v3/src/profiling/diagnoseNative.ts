@@ -427,7 +427,9 @@ function readTelemetry(file: string) {
       const exception = asStr(record(details.objcException)?.name)
       incidents.push({
         at: capturedAt,
-        summary: [details.reason, signal && `signal ${signal}`, exception].filter(Boolean).join(' '),
+        summary: [details.reason, signal && `signal ${signal}`, exception]
+          .filter(Boolean)
+          .join(' '),
       })
     } else if (
       Number.isFinite(at) &&

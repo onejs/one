@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from '@one/host-paths/path'
+import { dirname, join } from '../../one-bundler/src/hostPaths'
 import { discoverProjectRoutes } from './project'
 
 const workspace = mkdtempSync(join(tmpdir(), 'one-route-project-'))

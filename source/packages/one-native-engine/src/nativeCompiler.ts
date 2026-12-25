@@ -7,6 +7,7 @@ import {
 } from '@one/bundler/environment-aliases'
 import { environmentGuard } from '@one/bundler/environment-guard'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { dirname, join, modulePath, resolve } from '@one/bundler/host-paths'
 import { importMetaEnvironment } from '@one/bundler/import-meta-environment'
 import { loaderClient } from '@one/bundler/loader-client'
 import { createModuleResolver } from '@one/bundler/module-resolver'
@@ -24,7 +25,6 @@ import { oneStyleCompiler } from '@one/bundler/style-compiler'
 import { typegpu } from '@one/bundler/typegpu'
 import { createWebCss } from '@one/bundler/web-css'
 import { publicEnvironment } from '@one/bundler/web-environment'
-import { dirname, join, modulePath, resolve } from '@one/host-paths/path'
 import { nativeAppInput } from '@one/native-engine/app-input'
 import { compileNativeStylesheet } from '@one/runtime/core/web/pcss-compile'
 import { resolveSdkFacade } from '../../one-v3/native/apple/sdk/facades'
@@ -220,7 +220,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
   const publicWarning = nativePublicWarning(publicFiles)
   if (publicWarning) console.warn(`warning ${publicWarning}`)
   const publicAssets = nativeAssets && nativePublicAssets(publicFiles, nativeAssets)
-  const publicValues = oneOptions?.skipEnv ? {} : publicEnvironment(root, mode)
+  const publicValues = publicEnvironment(root, mode, oneOptions?.skipEnv ? {} : undefined)
   const environment = {
     ...publicValues,
     VITE_ENVIRONMENT: platform,

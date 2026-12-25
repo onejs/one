@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { frameworkFile } from '@one/bundler/framework-files'
-import { installedPackageRoot } from '@one/host-paths'
-import { dirname, join } from '@one/host-paths/path'
+import { installedPackageRoot } from '@one/bundler/host-paths'
+import { dirname, join } from '@one/bundler/host-paths'
 import { jsonArray, jsonObject, jsonRecord, jsonString } from './json'
 import type { NativeAotGraph } from './types'
 

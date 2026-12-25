@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <numbers>
 
 #include "../../scene_table.h"
@@ -195,6 +196,7 @@ struct Walk {
   const Query& query;
   int portalRoot;
   int hostedRoot;
+  int redirectDepth = 0;
 };
 
 bool hasPointerBox(int slot, uint32_t flags) {
@@ -301,11 +303,31 @@ bool visit(Walk& walk, int slot, double px, double py, double parentX, double pa
   const double w = d[kWidth], h = d[kHeight];
   const Point local =
       inverseTransform(walk.host, walk.query.presenting, slot, flags, px, py, x, y);
-  // a compiled view can reject its entire subtree, even when a drawn subview covers the point.
+  // a compiled view can reject its entire subtree, or redirect a touch to another view in the window.
   if (flags & kUIKitHitTest) {
     std::array point{local.x - x, local.y - y};
-    if (peach_uikit::input(peach_core_scene::sceneSlots().handle(slot), peach_uikit::Input::hitTest,
-                           0, std::as_writable_bytes(std::span(point))) == 0) return false;
+    const peach_node sourceHandle = peach_core_scene::sceneSlots().handle(slot);
+    const int32_t verdict = peach_uikit::input(sourceHandle, peach_uikit::Input::hitTest,
+                                               0, std::as_writable_bytes(std::span(point)));
+    if (verdict == 0) return false;
+    if (verdict == 2 && walk.redirectDepth < 8) {
+      uint64_t targetRef = 0;
+      std::memcpy(&targetRef, point.data(), sizeof(targetRef));
+      const peach_node targetHandle =
+          peach_uikit::resolve(peach_uikit::inputScope(sourceHandle), targetRef);
+      const int targetSlot = peach_core_scene::sceneSlots().resolve(targetHandle);
+      if (targetSlot >= 0 && targetSlot != slot) {
+        const Result inParent = local_point(walk.host, targetSlot, walk.query.x, walk.query.y, true);
+        if (inParent.slot == targetSlot) {
+          walk.redirectDepth += 1;
+          const bool hit = visit(walk, targetSlot, inParent.x, inParent.y, 0, 0,
+                                 inheritsCssPointerNone(targetSlot), out);
+          walk.redirectDepth -= 1;
+          if (hit) return true;
+        }
+      }
+      return false;
+    }
   }
   const uint32_t shape = (flags >> kShapeShift) & kShapeMask;
   bool inBounds;

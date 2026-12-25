@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { frameworkFile } from '@one/bundler/framework-files'
-import { basename, dirname, join, resolve } from '@one/host-paths/path'
+import { basename, dirname, join, resolve } from '@one/bundler/host-paths'
 import { nativeAppInput } from '@one/native-engine/app-input'
 import { writeNativeAssets } from '../../../one-native-engine/src/nativeAssets'
 import {

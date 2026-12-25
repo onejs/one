@@ -1,4 +1,4 @@
-import { join, modulePath, resolve } from '@one/host-paths/path'
+import { join, modulePath, resolve } from './hostPaths'
 
 // the toolchain finds the framework's own files only through these two functions, so
 // a packed compiler or a single executable swaps this module instead of every caller.

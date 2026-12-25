@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { removeRetrying } from '@one/host-paths/files'
+import { removeRetrying } from '@one/bundler/host-files'
 import {
   androidPushConfig,
   writeAndroidAppShell,

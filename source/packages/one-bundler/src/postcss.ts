@@ -1,12 +1,12 @@
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { basename, dirname, join, resolve } from '@one/host-paths/path'
 import {
   systemColorLightDark,
   systemColorPalette,
 } from '../../one-v3/src/platform/color/systemColorPalette'
 import { bunExecutable, bunEnvironment, isBunEmbedded } from './bunProcess'
 import { scanStylesheet } from './cssSyntax'
+import { basename, dirname, join, resolve } from './hostPaths'
 import { resolvePath } from './resolvePath'
 import type { BuildEnvironment, CompilerPlugin } from './types'
 

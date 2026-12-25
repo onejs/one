@@ -2,7 +2,6 @@ import { join } from 'node:path'
 
 // each of these hands a path to a program that reads or writes `/`, or reads one it wrote
 const posixPrograms = new Set([
-  'one-runtime/src/web/native-paste.ts',
   'peach-engine/core-abi/android/gameLibraries.ts',
   'peach-engine/core-abi/android/native-sources.ts',
   'peach-engine/core-abi/android/package-apk.ts',
@@ -33,13 +32,13 @@ const readsModuleIds =
 // what turns a Windows path around where it is read, or makes one a module id is held against;
 // `file` is below source/packages, or below source for the scripts
 export function hostPathFailures(file: string, source: string) {
-  if (file.startsWith('one-host-paths/')) return []
+  if (file === 'one-bundler/src/hostPaths.ts') return []
   const failures: string[] = []
   const fail = (index: number, reason: string) =>
     failures.push(`${file}:${source.slice(0, index).split('\n').length} ${reason}`)
   const separators = source.search(/\bposixSeparators\b/)
   if (separators !== -1 && !posixPrograms.has(file))
-    fail(separators, 'posixSeparators: take the path from @one/host-paths/path instead')
+    fail(separators, 'posixSeparators: take the path from @one/bundler/host-paths instead')
   for (const { 1: clause = '', index } of source.matchAll(nodePath)) {
     const names = new Set(clause.match(/\w+/g))
     const whole = !clause.startsWith('{')
@@ -54,7 +53,7 @@ export function hostPathFailures(file: string, source: string) {
       (whole || ['join', 'resolve', 'relative'].some((name) => names.has(name))) &&
       readsModuleIds.test(source)
     )
-      fail(index, 'node:path beside module ids: import from @one/host-paths/path')
+      fail(index, 'node:path beside module ids: import from @one/bundler/host-paths')
   }
   return failures
 }

@@ -748,6 +748,7 @@ bool StyleDocument::addSheet(uint32_t id, int32_t position, std::unique_ptr<Shee
   if (sheet(id)) return !loaded ? moveSheet(id, position) : false;
   if (!loaded) return false;
   loaded->identity = nextChunkIdentity_++;
+  loaded->names.keep();
   auto where = sheets_.begin();
   while (where != sheets_.end() &&
          (where->position < position || (where->position == position && where->id < id)))
@@ -782,6 +783,7 @@ bool StyleDocument::appendSheet(uint32_t id, std::unique_ptr<SheetChunk> loaded)
   auto* owner = sheet(id);
   if (!owner || !loaded) return false;
   loaded->identity = nextChunkIdentity_++;
+  loaded->names.keep();
   const auto& chunk = *loaded;
   const auto index = owner->chunks.size();
   owner->chunks.push_back(std::move(loaded));
@@ -848,6 +850,7 @@ bool StyleDocument::replaceSheet(uint32_t id, std::unique_ptr<SheetChunk> loaded
   auto* owner = sheet(id);
   if (!owner || !loaded) return false;
   loaded->identity = nextChunkIdentity_++;
+  loaded->names.keep();
   bool changesLayers = !loaded->layers.empty();
   for (const auto& chunk : owner->chunks) {
     changesLayers |= !chunk->layers.empty();

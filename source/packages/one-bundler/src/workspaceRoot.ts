@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { matchesGlob, posix } from 'node:path'
-import { dirname, join, relative } from '@one/host-paths/path'
+import { dirname, join, relative } from './hostPaths'
 
 export function declaresWorkspaceMember(directory: string, app: string) {
   const manifest = join(directory, 'package.json')

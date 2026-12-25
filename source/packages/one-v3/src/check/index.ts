@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { bunExecutable, bunEnvironment } from '@one/bundler/bun-process'
 import { scanStylesheet } from '@one/bundler/css-syntax'
+import { join, relative, resolve } from '@one/bundler/host-paths'
 import { parseSync, visitorKeys } from '@one/bundler/oxc'
 import { sourceLoader } from '@one/bundler/pipeline'
 import {
@@ -11,7 +12,6 @@ import {
 } from '@one/bundler/project-options'
 import { reactCompiler } from '@one/bundler/react-compiler'
 import { writeTypedRoutes } from '@one/bundler/typed-routes'
-import { join, relative, resolve } from '@one/host-paths/path'
 import {
   checkSources,
   ignored,

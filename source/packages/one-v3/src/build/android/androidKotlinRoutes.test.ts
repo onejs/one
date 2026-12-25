@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { modulePath } from '@one/host-paths/path'
+import { modulePath } from '@one/bundler/host-paths'
 import { androidKotlinRouteSource } from './androidKotlinRoutes'
 
 const routes = mkdtempSync(join(tmpdir(), 'one-kotlin-routes-'))

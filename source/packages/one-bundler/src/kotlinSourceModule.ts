@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from '@one/host-paths/path'
+import { join } from './hostPaths'
 import {
   kotlinSourceId,
   renderKotlinSourceGlue,

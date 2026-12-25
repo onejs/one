@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { createBunPlugin } from '@one/bundler/bun'
 import { frameworkModule } from '@one/bundler/framework-files'
+import { join, modulePath, resolve } from '@one/bundler/host-paths'
 import { webAliases } from '@one/bundler/web-aliases'
-import { join, modulePath, resolve } from '@one/host-paths/path'
 import { testSession } from './sdk'
 import type {
   Driver,

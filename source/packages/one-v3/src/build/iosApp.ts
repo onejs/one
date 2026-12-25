@@ -9,6 +9,7 @@ import {
 } from 'node:fs'
 import { absorbedSafeAreaAliases } from '@one/bundler/environment-aliases'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { dirname, join, modulePath, resolve } from '@one/bundler/host-paths'
 import { nativeSourceContract } from '@one/bundler/native-source-contract'
 import { loadOneOptions, loadProjectRoutes } from '@one/bundler/project-options'
 import {
@@ -18,7 +19,6 @@ import {
   swiftPackageDirectories,
   swiftPackageId,
 } from '@one/bundler/swift-package-id'
-import { dirname, join, modulePath, resolve } from '@one/host-paths/path'
 import { androidKotlinRouteSource } from './android/androidKotlinRoutes'
 import {
   frameworkRoutes,

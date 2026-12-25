@@ -15,7 +15,7 @@ import { cp, realpath, writeFile } from 'node:fs/promises'
 import { isBuiltin } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { relative } from '@one/host-paths/path'
+import { relative } from '@one/bundler/host-paths'
 import framework from '../../../packages/one-v3/package.json'
 import { emitRepoDeclarationGraph } from '../../lib/emit-repo-declaration-graph'
 import {

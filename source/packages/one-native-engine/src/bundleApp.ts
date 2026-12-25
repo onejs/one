@@ -2,9 +2,9 @@ import { realpathSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { createDOMBundle } from '@one/bundler/dom-bundle'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { dirname, join, modulePath, resolve } from '@one/bundler/host-paths'
 import { modulePathBuilder } from '@one/bundler/module-path-builder'
 import { swiftPackageDirOf } from '@one/bundler/swift-package-id'
-import { dirname, join, modulePath, resolve } from '@one/host-paths/path'
 import {
   buildNativeBundle,
   buildNativeModuleSource,

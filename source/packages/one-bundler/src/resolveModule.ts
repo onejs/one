@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs'
-import { dirname, pathFunctions } from '@one/host-paths/path'
 import { bunExecutable } from './bunProcess'
+import { dirname, pathFunctions } from './hostPaths'
 
 export type ModuleResolveOptions = {
   conditionNames?: string[]

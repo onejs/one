@@ -8,12 +8,12 @@ import {
   unlink,
   writeFile,
 } from 'node:fs/promises'
-import { leavesFolder } from '@one/host-paths'
-import { removeRetrying, renameRetrying } from '@one/host-paths/files'
-import { dirname, join, modulePath, relative, resolve } from '@one/host-paths/path'
 import { buildClient } from './buildClient'
 import { buildServer } from './buildServer'
 import { writeNodeListener, writeVercelOutput } from './deployment'
+import { removeRetrying, renameRetrying } from './hostFiles'
+import { leavesFolder } from './hostPaths'
+import { dirname, join, modulePath, relative, resolve } from './hostPaths'
 import {
   loadOneOptions,
   webRendering,
@@ -220,7 +220,8 @@ export async function buildApp(options: BuildAppOptions) {
       console.warn(message)
     }
   }
-  if (target === 'bun' || target === 'node') await writeNodeListener(server)
+  if (target === 'bun' || target === 'node')
+    await writeNodeListener(server, Boolean(oneOptions.skipEnv))
   if (!staticExport && platform === 'vercel') {
     await writeVercelOutput({
       root,

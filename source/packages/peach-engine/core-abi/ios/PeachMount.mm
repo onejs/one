@@ -2377,7 +2377,7 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   host.onEvent = changed;
   [host configureWithPackageName:package view:view contractHash:hash props:props fill:fill];
   if (!fill) {
-    if (!_measurers[@(node)]) _measurers[@(node)] = [[PEACH_SWIFTUI_CLASS(PeachLeafMeasure, @"PeachOneControls.PeachLeafMeasure") alloc] initWithView:host];
+    _measurers[@(node)] = [[PEACH_SWIFTUI_CLASS(PeachLeafMeasure, @"PeachOneControls.PeachLeafMeasure") alloc] initWithView:host];
     peach_leaf_invalidate(_core, node);
   }
   [self attachNode:node];
@@ -2396,7 +2396,7 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   control.onChange = changed;
   [control configure:value acknowledgedEvent:acknowledged revision:revision label:label
        hidesLabel:hidesLabel disabled:disabled hint:hint tint:nil];
-  if (!_measurers[@(node)]) _measurers[@(node)] = [[PEACH_SWIFTUI_CLASS(PeachLeafMeasure, @"PeachOneControls.PeachLeafMeasure") alloc] initWithView:control];
+  _measurers[@(node)] = [[PEACH_SWIFTUI_CLASS(PeachLeafMeasure, @"PeachOneControls.PeachLeafMeasure") alloc] initWithView:control];
   peach_leaf_invalidate(_core, node);
   [self attachNode:node];
   _dirtyAttachments.insert(node);
@@ -5611,7 +5611,28 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   _wrappersToDetach.clear();
   _shiftedWrapperHosts.clear();
   for (const peach_node node : _dirtyAttachments) {
-    if (_containers.contains(node)) containers.insert(node);
+    if (!_containers.contains(node)) continue;
+    containers.insert(node);
+    id<PeachContainer> current = PeachFindNodeObject(_containers, node);
+    if (![(id)current isKindOfClass:PeachSwiftUIClassIfLoaded()]) continue;
+    auto* swift = static_cast<PeachSwiftUI*>(current);
+    if (!swift.composed) continue;
+    // a composed child (e.g. a Button's Label) changes its enclosing SwiftUI container's intrinsic width
+    uint32_t layer = peach_layers_id(node);
+    LayerModel ancestor;
+    while (_tree.model(layer, ancestor) && ancestor.parent > kFrameLayer && ancestor.parent != kDetachedParent) {
+      layer = ancestor.parent;
+      const peach_node parentNode = _mounted.layer(layer).handle;
+      id<PeachContainer> parentContainer = parentNode ? PeachFindNodeObject(_containers, parentNode) : nil;
+      if (![(id)parentContainer isKindOfClass:PeachSwiftUIClassIfLoaded()]) break;
+      auto* parentSwift = static_cast<PeachSwiftUI*>(parentContainer);
+      [parentSwift markIntrinsicDirty];
+      if (!parentSwift.composed) {
+        if (parentSwift.coreMeasuredLeaf) peach_leaf_invalidate(_core, parentNode);
+        else if (parentSwift.measuresIntrinsicWidth) containers.insert(parentNode);
+        break;
+      }
+    }
   }
   // uikit mounts each child controller into the owner of its ancestor view.
   std::vector<std::pair<unsigned, peach_node>> mountOrder;

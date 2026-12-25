@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from '@one/host-paths/path'
+import { join } from './hostPaths'
 import {
   CLIENT_PREFIX,
   collectLoaderJSXRegistrationImports,

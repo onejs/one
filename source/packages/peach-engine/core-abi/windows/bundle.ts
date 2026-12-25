@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
-import { join, resolve } from '@one/host-paths/path'
+import { join, resolve } from '@one/bundler/host-paths'
 import { buildCoreAppRelease } from '@one/native-engine/bundle-app'
 import { generateWindowsApp } from '../../../one-v3/src/build/iosApp'
 import { nativeBundleOptions } from '../native/bundle-options'

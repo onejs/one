@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { removeRetryingSync } from '@one/host-paths/files'
+import { removeRetryingSync } from '@one/bundler/host-files'
 import type { Metafile, OutputFile } from 'esbuild'
 import { findPrivatePackageLeaks, publicOriginReceipt } from './private-package-leak'
 
@@ -49,12 +49,12 @@ afterEach(() => {
 test('a receipt names its outputs and inputs in their `/` form on every host', () => {
   const [metafile, files] = bundle(
     join(directory, 'dist-lib', 'index.js'),
-    join(repo, 'packages', 'one-host-paths', 'src', 'hostPaths.ts'),
+    join(repo, 'packages', 'one-bundler', 'src', 'hostPaths.ts'),
   )
   expect(JSON.parse(publicOriginReceipt(metafile, files, directory)).outputs).toEqual({
     'dist-lib/index.js': {
       sha256: createHash('sha256').update(contents).digest('hex'),
-      inputs: ['packages/one-host-paths/src/hostPaths.ts'],
+      inputs: ['packages/one-bundler/src/hostPaths.ts'],
     },
   })
 })

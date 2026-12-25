@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
-import { leavesFolder } from '@one/host-paths'
-import { dirname, isAbsolute, relative, resolve } from '@one/host-paths/path'
+import { leavesFolder } from './hostPaths'
+import { dirname, isAbsolute, relative, resolve } from './hostPaths'
 import { virtualNamespace, type CompilerPlugin } from './types'
 import type { ImageData, ImageMeta } from '../../one-v3/src/imageDataContract'
 

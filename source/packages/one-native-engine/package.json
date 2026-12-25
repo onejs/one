@@ -34,7 +34,6 @@
   "dependencies": {
     "@one/runtime": "workspace:*",
     "@one/bundler": "workspace:*",
-    "@one/host-paths": "workspace:*",
     "@one/route-manifest": "workspace:*",
     "@peach/globals": "workspace:*",
     "css-tree": "3.2.1",

@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
-import { leavesFolder } from '@one/host-paths'
+import { leavesFolder } from '@one/bundler/host-paths'
 import { worldWasmArtifacts } from '../core-abi/world/wasmArtifacts.ts'
 import {
   buildJobs,

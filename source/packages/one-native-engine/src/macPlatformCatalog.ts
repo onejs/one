@@ -1,8 +1,8 @@
 import { fileURLToPath } from 'node:url'
+import { modulePath } from '@one/bundler/host-paths'
 import { analyzeModule, emptyUsage } from '@one/bundler/ios-link-set'
 import { Visitor, type Node, type ObjectExpression } from '@one/bundler/oxc'
 import { SourceEdits } from '@one/bundler/source-edits'
-import { modulePath } from '@one/host-paths/path'
 import {
   analyzeSource,
   applySourceEdits,

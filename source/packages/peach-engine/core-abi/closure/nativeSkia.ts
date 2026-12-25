@@ -14,7 +14,7 @@ import {
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { posixSeparators } from '@one/host-paths'
+import { posixSeparators } from '@one/bundler/host-paths'
 import { nativeSkiaSourcesSha256 } from '../../scripts/canvaskit-manifest.ts'
 import { androidBunNdk, androidSdk } from '../android/sdk.ts'
 

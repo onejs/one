@@ -1,7 +1,7 @@
 import { posix } from 'node:path'
-import type { AndroidCompilerHost } from '@one/native-engine/native-hosts'
 import { type BunCompiler, hostBunCompiler } from '../closure/bun-compiler'
 import { wslMountRoot, wslPath } from './wsl'
+import type { AndroidCompilerHost } from '@one/native-engine/native-hosts'
 
 // Linux x86_64 runs the x86_64 Android Bun natively through the bionic loader, with the
 // library path scoped to that one command, and the arm64 one under user-mode qemu; the

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
+import { posixSeparators } from '@one/bundler/host-paths'
 import { gradleCommand } from './gradle'
 
 const home = join('cache', 'gradle-9.5.0')

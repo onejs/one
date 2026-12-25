@@ -5,6 +5,6 @@
   "exports": {},
   "imports": {},
   "dependencies": {
-    "@one/host-paths": "workspace:*"
+    "@one/bundler": "workspace:*"
   }
 }

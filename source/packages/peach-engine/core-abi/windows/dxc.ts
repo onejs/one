@@ -10,8 +10,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
-import { removeRetrying, renameRetrying } from '@one/host-paths/files'
+import { posixSeparators } from '@one/bundler/host-paths'
+import { removeRetrying, renameRetrying } from '@one/bundler/host-files'
 
 const digest = '9ad895a6b039e3a8f8c22a1009f866800b840a74b50db9218d13319e215ea8a4'
 const release =

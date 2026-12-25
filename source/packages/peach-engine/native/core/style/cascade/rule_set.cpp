@@ -66,20 +66,62 @@ void AtomTable::growTable() {
   buckets_ = std::move(next);
 }
 
-Atom AtomTable::intern(std::string_view text) {
-  if (buckets_.empty() || (strings_.size() - 1) * 2 >= buckets_.size()) growTable();
-  const uint32_t hash = hashAtomText(text);
+// the bucket the text is in, or the empty one it goes into
+size_t AtomTable::slotOf(uint32_t hash, std::string_view text) const {
   const size_t mask = buckets_.size() - 1;
   size_t slot = hash & mask;
   while (const Atom existing = buckets_[slot].atom) {
-    if (buckets_[slot].hash == hash && strings_[existing] == text) return existing;
+    if (buckets_[slot].hash == hash && strings_[existing] == text) break;
     slot = (slot + 1) & mask;
   }
-  const Atom id = static_cast<Atom>(strings_.size());
-  strings_.emplace_back(text);
-  buckets_[slot] = {hash, id};
-  lowercase_.push_back(0);
-  return id;
+  return slot;
+}
+
+Atom AtomTable::place(std::string_view text) {
+  if (buckets_.empty() || (strings_.size() - 1 - released_.size()) * 2 >= buckets_.size()) growTable();
+  const uint32_t hash = hashAtomText(text);
+  auto& bucket = buckets_[slotOf(hash, text)];
+  if (bucket.atom) return bucket.atom;
+  if (released_.empty()) {
+    bucket = {hash, static_cast<Atom>(strings_.size())};
+    strings_.emplace_back(text);
+    lowercase_.push_back(0);
+    holds_.push_back(0);
+  } else {
+    bucket = {hash, released_.back()};
+    released_.pop_back();
+    strings_[bucket.atom] = text;
+  }
+  return bucket.atom;
+}
+
+Atom AtomTable::intern(std::string_view text) {
+  const Atom atom = place(text);
+  keep(atom);
+  return atom;
+}
+
+Atom AtomTable::hold(std::string_view text) {
+  const Atom atom = place(text);
+  if (holds_[atom] != kForGood) ++holds_[atom];
+  return atom;
+}
+
+void AtomTable::release(Atom atom) {
+  if (holds_[atom] == kForGood || --holds_[atom]) return;
+  const size_t mask = buckets_.size() - 1;
+  size_t gap = slotOf(hashAtomText(strings_[atom]), strings_[atom]);
+  // a search ends at an empty bucket, so each entry the gap would cut off from its own bucket moves into it
+  for (size_t slot = (gap + 1) & mask; buckets_[slot].atom; slot = (slot + 1) & mask) {
+    if (((slot - buckets_[slot].hash) & mask) < ((slot - gap) & mask)) continue;
+    buckets_[gap] = buckets_[slot];
+    gap = slot;
+  }
+  buckets_[gap] = {};
+  std::string().swap(strings_[atom]);
+  const Atom lowered = std::exchange(lowercase_[atom], 0);
+  released_.push_back(atom);
+  if (lowered != atom) release(lowered);
 }
 
 Atom AtomTable::lower(Atom atom) {
@@ -93,9 +135,20 @@ Atom AtomTable::lower(Atom atom) {
   std::string folded(original);
   for (auto& value : folded)
     if (capital(value)) value += 'a' - 'A';
-  const Atom result = intern(folded);
+  const Atom result = hold(folded);
   lowercase_[atom] = result;
   return result;
+}
+
+void HeldAtoms::hold(AtomTable& atoms, std::span<const std::string_view> texts) {
+  atoms_ = &atoms;
+  list_.reserve(texts.size());
+  for (const auto text : texts) list_.push_back(list_.empty() ? 0 : atoms.hold(text));
+}
+
+void HeldAtoms::keep() {
+  for (const Atom atom : list_) atoms_->keep(atom);
+  std::vector<Atom>().swap(list_);
 }
 
 std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes, AtomTable& atoms) {
@@ -309,12 +362,11 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes, AtomTabl
   if (!sheet.fonts.empty())
     sheet.fontData = std::make_shared<const std::vector<uint8_t>>(sections[FontData].begin(), sections[FontData].end());
 
-  sheet.localAtoms.reserve(strings.size());
-  sheet.localAtoms.push_back(0);
-  for (size_t i = 1; i < strings.size(); ++i) sheet.localAtoms.push_back(atoms.intern(strings[i]));
+  sheet.names.hold(atoms, strings);
+  const auto names = sheet.names.list();
   sheet.queries.reserve(sheet.conditions.size());
   for (auto& condition : sheet.conditions) {
-    auto decoded = decodeCSSQueries(condition.program.in(sheet.programs), sheet.localAtoms);
+    auto decoded = decodeCSSQueries(condition.program.in(sheet.programs), names);
     const auto domain = condition.kind == ConditionKind::Media ? QueryDomain::Media : QueryDomain::Container;
     if (!decoded || decoded->size() != 1 || decoded->front().parent ||
         decoded->front().program.domain != domain) return {};
@@ -323,7 +375,7 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes, AtomTabl
     condition.dependencies = query.program.inputs;
     sheet.queries.push_back(std::move(query));
   }
-  const auto remap = [&](Atom& atom) { atom = sheet.localAtoms[atom]; };
+  const auto remap = [&](Atom& atom) { atom = names[atom]; };
   for (auto& font : sheet.fonts) remap(font.family);
   const auto remapFeature = [&](Feature& feature) {
     if (!atomFeature(feature.op)) return;

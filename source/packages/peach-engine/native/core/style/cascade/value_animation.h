@@ -30,6 +30,7 @@ public:
   bool apply(std::string_view property, ValueView, const LengthContext&, uint32_t& reads);
   void inherit(std::string_view property, const AnimationList* parent);
   std::vector<StyleAnimation> assemble() const;
+  std::optional<std::string> computed(std::string_view property) const;
 
 private:
   enum Field { Name, Duration, Delay, Curve, Iterations, Direction, Fill, PlayState, Timeline, Count };
@@ -37,5 +38,7 @@ private:
   std::array<std::vector<StyleAnimation>, Count> longhands_;
   std::vector<StyleAnimation> shorthand_;
 };
+
+std::optional<std::string> computedAnimationProperty(const AnimationList*, std::string_view property);
 
 }  // namespace peach::css

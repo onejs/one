@@ -1,7 +1,7 @@
 // target membership is shared by disk projects and stored-file identity extraction.
 // callers supply path resolution and file enumeration for their own filesystem; each path
 // they hand in is read in its `/` form, as the project file names them.
-import { posixSeparators } from '@one/host-paths'
+import { posixSeparators } from '@one/bundler/host-paths'
 import { isDict, list, str, type PlistDict } from './openstep-plist'
 
 // Xcodeproj::Constants::FILE_TYPES_BY_EXTENSION

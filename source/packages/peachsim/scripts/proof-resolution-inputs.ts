@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
-import { leavesFolder } from '@one/host-paths'
+import { leavesFolder } from '@one/bundler/host-paths'
 import { parseSync, Visitor } from 'oxc-parser'
 
 export type ProofResolutionDirectory = {

@@ -995,4 +995,67 @@ bool applyTransition(TransitionList& list, std::string_view name, ValueView valu
   return true;
 }
 
+std::string serializeTimingCurve(const TimingCurve& curve) {
+  if (!curve.linear.empty()) {
+    std::string out = "linear(";
+    for (size_t i = 0; i + 1 < curve.linear.size(); i += 2) {
+      if (i) out += ", ";
+      out += cssNumber(curve.linear[i + 1]);
+      if (i != 0 && i + 2 < curve.linear.size()) out += " " + cssNumber(curve.linear[i] * 100) + "%";
+    }
+    return out + ")";
+  }
+  if (curve.stepped) {
+    const double intervals = curve.values[0], first = curve.values[1], jumps = curve.values[2];
+    if (intervals == 1 && first == 1 && jumps == 1) return "steps(1, start)";
+    if (intervals == 1 && first == 0 && jumps == 1) return "steps(1, end)";
+    const char* pos = first == 1 && jumps > intervals ? "jump-both"
+        : first == 0 && jumps < intervals ? "jump-none"
+        : first == 1 ? "start" : "end";
+    return "steps(" + cssNumber(intervals) + ", " + pos + ")";
+  }
+  const auto& v = curve.values;
+  if (v == std::array{0.25, 0.1, 0.25, 1.0}) return "ease";
+  if (v == std::array{0.0, 0.0, 1.0, 1.0}) return "linear";
+  if (v == std::array{0.42, 0.0, 1.0, 1.0}) return "ease-in";
+  if (v == std::array{0.0, 0.0, 0.58, 1.0}) return "ease-out";
+  if (v == std::array{0.42, 0.0, 0.58, 1.0}) return "ease-in-out";
+  return "cubic-bezier(" + cssNumber(v[0]) + ", " + cssNumber(v[1]) + ", " +
+      cssNumber(v[2]) + ", " + cssNumber(v[3]) + ")";
+}
+
+std::optional<std::string> computedTransitionProperty(const TransitionList* list, std::string_view property) {
+  const auto join = [](size_t count, auto format) {
+    std::string out;
+    for (size_t i = 0; i < count; ++i) {
+      if (i) out += ", ";
+      out += format(i);
+    }
+    return out;
+  };
+  if (property == "transition-property") {
+    if (!list || list->properties.empty()) return std::string("all");
+    return join(list->properties.size(), [&](size_t i) { return list->properties[i]; });
+  }
+  if (property == "transition-duration") {
+    if (!list || list->durations.empty()) return std::string("0s");
+    return join(list->durations.size(), [&](size_t i) { return cssNumber(list->durations[i] / 1000.0) + "s"; });
+  }
+  if (property == "transition-delay") {
+    if (!list || list->delays.empty()) return std::string("0s");
+    return join(list->delays.size(), [&](size_t i) { return cssNumber(list->delays[i] / 1000.0) + "s"; });
+  }
+  if (property == "transition-timing-function") {
+    if (!list || list->curves.empty()) return std::string("ease");
+    return join(list->curves.size(), [&](size_t i) { return serializeTimingCurve(list->curves[i]); });
+  }
+  if (property == "transition-behavior") {
+    if (!list || list->discrete.empty()) return std::string("normal");
+    return join(list->discrete.size(), [&](size_t i) -> std::string {
+      return list->discrete[i] ? "allow-discrete" : "normal";
+    });
+  }
+  return {};
+}
+
 }  // namespace peach::css

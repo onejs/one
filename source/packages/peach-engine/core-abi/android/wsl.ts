@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { posix } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
+import { posixSeparators } from '@one/bundler/host-paths'
 
 // a Windows drive path as WSL mounts the drive: C:\Users\dev is <root>c/Users/dev
 export function wslPath(windowsPath: string, mountRoot: string) {
@@ -21,6 +21,7 @@ export function wslMountRoot() {
   if (mountRoot !== undefined) return mountRoot
   let drive: string
   try {
+    // runner-toolchain-platform: win32
     drive = execFileSync('wsl.exe', ['--exec', 'wslpath', '-u', 'C:\\'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],

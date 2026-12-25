@@ -1,13 +1,19 @@
 import { readdirSync, statSync } from 'node:fs'
-import { leavesFolder } from '@one/host-paths'
 import {
   basename,
   dirname,
   isAbsolute,
-  join,
-  relative,
-  resolve,
-} from '@one/host-paths/path'
+  join as hostJoin,
+  relative as hostRelative,
+  resolve as hostResolve,
+} from 'node:path'
+
+const posixPath = (value: string) => value.replaceAll('\\', '/')
+const join = (...parts: string[]) => posixPath(hostJoin(...parts))
+const relative = (from: string, to: string) => posixPath(hostRelative(from, to))
+const resolve = (...parts: string[]) => posixPath(hostResolve(...parts))
+const leavesFolder = (path: string) =>
+  path === '..' || path.startsWith('../') || /^(?:[A-Za-z]:)?\//.test(path)
 import { routeFiles } from './files'
 import {
   compileRouteManifest,

@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, modulePath } from '@one/host-paths/path'
+import { join, modulePath } from './hostPaths'
 import { createBunPlugin } from './bun'
 
 const root = modulePath(

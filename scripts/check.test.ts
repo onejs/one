@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { removeRetrying } from '../source/packages/one-host-paths/src/hostFiles'
+import { removeRetrying } from '../source/packages/one-bundler/src/hostFiles'
 import { packedFiles } from './check'
 
 test('a packed tarball lists each file by the path it installs at, on every host', async () => {

@@ -1,6 +1,6 @@
-import { hostPath, isAbsolute, moduleId } from '@one/host-paths/path'
 import { bunExecutable, bunEnvironment, isBunEmbedded } from './bunProcess'
 import { frameworkModule } from './frameworkFiles'
+import { hostPath, isAbsolute, moduleId } from './hostPaths'
 import type { createBunPlugin } from './bun'
 import type { Input, Result, Query, Start, Output, Cache, Done } from './devSsrLink'
 

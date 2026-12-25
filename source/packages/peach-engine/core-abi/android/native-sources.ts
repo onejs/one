@@ -14,13 +14,13 @@ import {
 import { createRequire } from 'node:module'
 import { basename, dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { linkFile, removeRetrying } from '@one/bundler/host-files'
+import { posixSeparators } from '@one/bundler/host-paths'
 import {
   kotlinSourceId,
   nativeSourceContract,
   renderKotlinSourceGlue,
 } from '@one/bundler/native-source-contract'
-import { posixSeparators } from '@one/host-paths'
-import { linkFile, removeRetrying } from '@one/host-paths/files'
 import { oneNativeSources } from '../../../one-native-engine/src/serviceGraph'
 import { hashTree, storedModule } from '../build/store'
 import { readZipEntry, readZipFile } from '../build/zip'

@@ -1,7 +1,7 @@
-import { leavesFolder } from '@one/host-paths'
-import { dirname, isAbsolute, relative, resolve } from '@one/host-paths/path'
 import { environmentAliases } from './environmentAliases'
 import { frameworkModule } from './frameworkFiles'
+import { leavesFolder } from './hostPaths'
+import { dirname, isAbsolute, relative, resolve } from './hostPaths'
 import {
   CLIENT_PREFIX,
   LOADER_JSX_MODULE,

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { join, resolve } from '@one/host-paths/path'
+import { join, resolve } from '@one/bundler/host-paths'
 import type { NativeAotGraph, NativeAotModule } from '@one/native-engine/types'
 import { bindIOSModuleUpdates } from './iosModuleUpdates'
 

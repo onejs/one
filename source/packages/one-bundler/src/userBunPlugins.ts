@@ -1,4 +1,4 @@
-import { dirname, hostPath, isAbsolute, moduleId, modulePath } from '@one/host-paths/path'
+import { dirname, hostPath, isAbsolute, moduleId, modulePath } from './hostPaths'
 import { mapMaybePromise } from './maybePromise'
 import { sourceLoader } from './pipeline'
 import { readInlineSourceMap } from './sourceMap'

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { cp, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { isBuiltin } from 'node:module'
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
-import { modulePath, relative } from '@one/host-paths/path'
+import { modulePath, relative } from '@one/bundler/host-paths'
 import { build } from 'esbuild'
 import { exportRuntimeDirectory } from '../../../packages/one-bundler/src/webStage'
 import framework from '../../../packages/one-v3/package.json'
@@ -28,7 +28,6 @@ const webResolution = Symbol()
 const workspaceImports = new Set([
   '@contrast/runtime-delivery',
   '@one/bundler',
-  '@one/host-paths',
   '@one/native-engine',
   '@one/route-manifest',
   '@one/runtime',
@@ -89,7 +88,6 @@ export async function stageWebPackage(
   const sourcePackages = [
     'contrast-runtime-delivery',
     'one-bundler',
-    'one-host-paths',
     'one-native-engine',
     'one-route-manifest',
     'one-runtime',

@@ -8,7 +8,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { removeRetryingSync } from '@one/host-paths/files'
+import { removeRetryingSync } from '@one/bundler/host-files'
 import { emitRepoDeclarationGraph } from './emit-repo-declaration-graph'
 
 test('a root and the module it imports emit declarations joined by a `/` specifier on every host', async () => {

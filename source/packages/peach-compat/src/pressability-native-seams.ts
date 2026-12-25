@@ -1,4 +1,4 @@
-import { dirname, modulePath, resolve } from '@one/host-paths/path'
+import { dirname, modulePath, resolve } from '@one/bundler/host-paths'
 
 // upstream JS keeps its relative imports; only native host dependencies redirect.
 export function resolvePressabilityNativeSeam(

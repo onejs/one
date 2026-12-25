@@ -62,9 +62,7 @@ export function webEnvironment(options: {
   const files = options.oneOptions.skipEnv
     ? {}
     : readEnvironmentFiles(options.root, options.mode)
-  const publicValues = options.oneOptions.skipEnv
-    ? {}
-    : publicEnvironment(options.root, options.mode, files)
+  const publicValues = publicEnvironment(options.root, options.mode, files)
   const values = { ...publicValues, ...options.environment, ...framework }
   const processValues = {
     ...(options.target === 'client' ? values : { ...publicValues, ...framework }),

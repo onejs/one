@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
-import { basename, modulePath, relative } from '@one/host-paths/path'
 import { build, Glob, Transpiler } from 'bun'
 import { createBunPlugin } from './bun'
 import { environmentAliases } from './environmentAliases'
 import { environmentGuard } from './environmentGuard'
+import { basename, modulePath, relative } from './hostPaths'
 import { importMetaGlob } from './importMetaGlob'
 import { postcssPlugin } from './postcss'
 import { loadProjectRoutes, type OneProjectOptions } from './projectOptions'
@@ -23,7 +23,7 @@ const sourceFiles = /\.[cm]?[jt]sx?$/
 const prologueToken = /\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/|(['"])([^'"\\\n]*)\1\s*;?/y
 
 function hasDOMDirective(contents: string) {
-  for (let index = 0; index < contents.length; ) {
+  for (let index = 0; index < contents.length;) {
     prologueToken.lastIndex = index
     const token = prologueToken.exec(contents)
     if (!token) return false

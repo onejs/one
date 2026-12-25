@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { linkFile } from '@one/host-paths/files'
+import { linkFile } from '@one/bundler/host-files'
 
 // absent in the installed CLI, which compiles app sources against the
 // prebuilt runtime instead of staging the controls

@@ -202,8 +202,8 @@ private final class ImageModel: ObservableObject {
             guard let self, self.symbolRequestToken == token else { return }
             self.symbol = resolved
             self.symbolPending = false
-            if self.window != nil { self.updateHost() }
-            self.onAsyncImageReady?()
+            // a list can draw a row it holds outside the window, so the image goes in now
+            _ = self.syncSymbolView()
           }
         }
       }

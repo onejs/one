@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { posix } from 'node:path'
-import { pathFunctions } from './modulePaths'
+import { pathFunctions } from './hostPaths'
 
 const windows = pathFunctions('win32')
 const linux = pathFunctions('linux')

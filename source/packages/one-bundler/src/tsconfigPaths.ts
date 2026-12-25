@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, isAbsolute, join, modulePath, resolve } from '@one/host-paths/path'
+import { dirname, isAbsolute, join, modulePath, resolve } from './hostPaths'
 
 interface TsConfigResult {
   path: string

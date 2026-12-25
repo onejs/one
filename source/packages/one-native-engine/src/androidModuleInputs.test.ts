@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { tmpdir } from 'node:os'
-import { join, resolve } from '@one/host-paths/path'
+import { join, resolve } from '@one/bundler/host-paths'
 import { packageModuleFile } from './androidModuleInputs'
 
 test('a module path that leaves its package is refused on every host', () => {

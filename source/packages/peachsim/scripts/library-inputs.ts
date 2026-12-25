@@ -30,9 +30,8 @@ import {
   sep,
 } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { leavesFolder } from '@one/host-paths'
-import { removeRetryingSync, renameRetryingSync } from '@one/host-paths/files'
-import { modulePath, pathFunctions } from '@one/host-paths/path'
+import { leavesFolder, modulePath, pathFunctions } from '@one/bundler/host-paths'
+import { removeRetryingSync, renameRetryingSync } from '@one/bundler/host-files'
 import globalsPackage from '../../peach-globals/package.json' with { type: 'json' }
 import {
   captureProofGlobRoots,

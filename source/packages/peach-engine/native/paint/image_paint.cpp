@@ -262,6 +262,14 @@ sk_sp<SkShader> contourShader(SkSurface* parent, sk_sp<SkShader> source, const S
                               SkSpan(childPtrs, 3), &local);
 }
 
+// where an image's two fixed edges end in a view. in one too small for both they are squeezed
+// to meet halfway between where each would end (iOS 27 UIImageView, stretched and tiled)
+std::pair<double, double> fixedEdges(double leading, double trailing, double span) {
+    const double first = std::min(leading, span), second = std::max(span - trailing, 0.0);
+    if (first <= second) return {first, second};
+    return {(first + second) / 2, (first + second) / 2};
+}
+
 struct ContentsCenterAxis {
     double source[4];
     double destination[4];
@@ -272,13 +280,8 @@ ContentsCenterAxis contentsCenterAxis(double extent, double origin, double lengt
     const double scale = std::isfinite(sourceScale) && sourceScale > 0 ? sourceScale : 1.0;
     const double first = std::clamp(origin * extent, 0.0, extent);
     const double second = std::clamp((origin + length) * extent, 0.0, extent);
-    const double leading = first / scale;
-    const double trailing = (extent - second) / scale;
-    const double fixed = leading + trailing;
-    const double span = std::max(0.0, end - start);
-    const double ratio = fixed > span && fixed > 0 ? span / fixed : 1.0;
-    return {{0, first, second, extent},
-            {start, start + leading * ratio, end - trailing * ratio, end}};
+    const auto edges = fixedEdges(first / scale, (extent - second) / scale, std::max(0.0, end - start));
+    return {{0, first, second, extent}, {start, start + edges.first, start + edges.second, end}};
 }
 
 int drawContentsCenter(SkCanvas* canvas, SkImage* image, const float* dst,
@@ -572,12 +575,26 @@ int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
             {SkTileMode::kClamp, SkTileMode::kClamp}, {SkTileMode::kRepeat, SkTileMode::kClamp},
             {SkTileMode::kClamp, SkTileMode::kClamp},
         };
-        const double xEdges[4] = {0, slices[0], w - slices[2], w};
+        // patches are drawn without antialiasing, so squeezed ones meet on a device pixel
+        const double density = deviceScale(canvas->getTotalMatrix(), pending);
+        const auto meet = [&](double leading, double trailing, double span) {
+            auto edges = fixedEdges(leading, trailing, span);
+            if (leading + trailing > span && density > 0)
+                edges.first = edges.second = std::round(edges.first * density) / density;
+            return edges;
+        };
+        const auto across = meet(slices[0], slices[2], w);
+        const double xEdges[4] = {0, across.first, across.second, w};
         // react native shortens a positive bottom cap by one device pixel.
         // swiftui caps stay the authored points.
-        const double bottomEdge =
-                h - slices[3] + (slices[3] > 0 && !pointScale ? 1 / sourceScale : 0);
-        const double yEdges[4] = {0, slices[1], std::min(h, bottomEdge), h};
+        const double bottom = slices[3] - (slices[3] > 0 && !pointScale ? 1 / sourceScale : 0);
+        const auto down = meet(slices[1], std::max(0.0, bottom), h);
+        const double yEdges[4] = {0, down.first, down.second, h};
+        const auto squeeze = [](double shown, double edge) {
+            return edge > 0 && shown < edge ? shown / edge : 1.0;
+        };
+        const double xSqueeze[3] = {squeeze(xEdges[1], slices[0]), 1, squeeze(w - xEdges[2], slices[2])};
+        const double ySqueeze[3] = {squeeze(yEdges[1], slices[1]), 1, squeeze(h - yEdges[2], bottom)};
         const auto linear = SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone);
         for (int row = 0; row < 3; ++row) {
             for (int column = 0; column < 3; ++column) {
@@ -589,9 +606,9 @@ int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
                 if (!patch) continue;
                 canvas->save();
                 canvas->translate(float(x + xEdges[column]), float(y + yEdges[row]));
-                canvas->scale(float(1 / sourceScale), float(1 / sourceScale));
-                const SkRect rect = SkRect::MakeXYWH(0, 0, float(tileW * sourceScale),
-                                                     float(tileH * sourceScale));
+                canvas->scale(float(xSqueeze[column] / sourceScale), float(ySqueeze[row] / sourceScale));
+                const SkRect rect = SkRect::MakeXYWH(0, 0, float(tileW * sourceScale / xSqueeze[column]),
+                                                     float(tileH * sourceScale / ySqueeze[row]));
                 if (pointScale) {
                     auto shader = patch->makeShader(SkTileMode::kClamp, SkTileMode::kClamp, linear);
                     const float size[2] = {float(patch->width()), float(patch->height())};

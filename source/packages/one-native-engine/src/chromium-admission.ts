@@ -146,7 +146,8 @@ export function readChromiumQueue(
       "[string]$_.ProcessId + ' ' + $_.CreationDate.ToUniversalTime().ToString('o')"
     const out = (
       process.platform === 'win32'
-        ? childProcess.spawnSync(
+        ? // runner-toolchain-platform: win32
+          childProcess.spawnSync(
             'powershell.exe',
             [
               '-NoProfile',

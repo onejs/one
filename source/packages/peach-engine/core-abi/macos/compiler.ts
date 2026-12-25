@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname, join } from '@one/host-paths/path'
+import { dirname, join } from '@one/bundler/host-paths'
 import {
   macSdkFacadeId,
   macSdkFacadeModule,

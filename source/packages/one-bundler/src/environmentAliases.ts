@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { builtinModules } from 'node:module'
-import { dirname, isAbsolute, join, resolve } from '@one/host-paths/path'
 import { frameworkFile, frameworkModule } from './frameworkFiles'
+import { dirname, isAbsolute, join, resolve } from './hostPaths'
 import { resolvePath } from './resolvePath'
 import type { OneProjectOptions } from './projectOptions'
 import type { CompilerPlugin } from './types'

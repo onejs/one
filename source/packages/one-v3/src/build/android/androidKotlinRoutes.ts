@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { modulePath, resolve } from '@one/bundler/host-paths'
 import { nativeSourceContract } from '@one/bundler/native-source-contract'
 import { loadProjectRoutes, type OneProjectOptions } from '@one/bundler/project-options'
-import { modulePath, resolve } from '@one/host-paths/path'
 
 export async function androidKotlinSourceFiles(root: string, options: OneProjectOptions) {
   const routes = await loadProjectRoutes(root, options)

@@ -226,7 +226,6 @@
   },
   "scripts": {},
   "dependencies": {
-    "@one/host-paths": "workspace:*",
     "@one/runtime": "workspace:*",
     "@react-native/virtualized-lists": "catalog:",
     "@jridgewell/trace-mapping": "^0.3.31",
@@ -300,6 +299,7 @@
     "react-native-tab-view": "4.2.2",
     "react-reconciler": "0.34.0",
     "rolldown": "catalog:",
+    "scheduler": "catalog:",
     "terser": "catalog:"
   },
   "peerDependenciesMeta": {

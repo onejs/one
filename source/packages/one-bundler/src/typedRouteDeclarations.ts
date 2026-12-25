@@ -1,5 +1,5 @@
-import { dirname, relative, resolve } from '@one/host-paths/path'
 import { routeDeclarations } from '@one/route-manifest/declarations'
+import { dirname, relative, resolve } from './hostPaths'
 import { createSearchSchemaScanner, type SearchSchemaScan } from './searchParamSchemas'
 import type { RouteManifest } from '@one/route-manifest'
 

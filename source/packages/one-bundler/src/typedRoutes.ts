@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises'
-import { dirname, join, relative, resolve } from '@one/host-paths/path'
 import { appMetaDeclaration } from '@one/route-manifest/declarations'
+import { dirname, join, relative, resolve } from './hostPaths'
 import { injectRouteHelpers } from './injectRouteHelpers'
 import { runOxcInBackground } from './oxcWorker'
 import { typedRouteDeclarations } from './typedRouteDeclarations'

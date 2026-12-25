@@ -1,7 +1,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { leavesFolder } from '@one/host-paths'
-import { dirname, isAbsolute, moduleId, relative, resolve } from '@one/host-paths/path'
+import { leavesFolder } from './hostPaths'
+import { dirname, isAbsolute, moduleId, relative, resolve } from './hostPaths'
 import { createPathsMatcher, getTsconfig } from './tsconfigPaths'
 
 export function createResourcePathResolver(root: string, publicDir = 'public') {

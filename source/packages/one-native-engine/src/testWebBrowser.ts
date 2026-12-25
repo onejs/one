@@ -3,8 +3,8 @@ import { mkdtemp } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { removeRetrying } from '@one/host-paths/files'
 import { bunExecutable, bunEnvironment } from '@one/bundler/bun-process'
+import { removeRetrying } from '@one/bundler/host-files'
 import { CdpWs } from './cdp-ws'
 import {
   installPinnedPlaywrightCore,

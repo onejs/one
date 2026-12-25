@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { frameworkFile } from '@one/bundler/framework-files'
-import { join, relative, resolve } from '@one/host-paths/path'
+import { join, relative, resolve } from '@one/bundler/host-paths'
 import { jsonObject } from './json'
 
 type JsonRpcId = string | number | null
