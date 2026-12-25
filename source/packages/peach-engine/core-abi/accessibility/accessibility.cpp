@@ -170,5 +170,6 @@ bool peach_core_impl::accessibilityTextRuns(peach_core* core, int slot) {
     if (table.slot(child).kind != PEACH_NODE_TEXT) return false;
   peach_accessibility_record record{};
   return peach_accessibility_read(core, table.handle(slot), &record) == PEACH_OK && !record.role &&
-      !record.label.len && !record.action_count;
+      !record.label.len && !record.action_count &&
+      !(record.flags & (PEACH_ACCESSIBILITY_HIDDEN | PEACH_ACCESSIBILITY_EXCLUDED));
 }

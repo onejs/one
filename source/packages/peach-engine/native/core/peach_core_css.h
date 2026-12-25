@@ -119,7 +119,8 @@ uint32_t peach_css_animate(peach_core*, peach_node, const uint8_t*, size_t, cons
 uint32_t peach_css_animation(peach_core*, peach_node, uint32_t id, peach_animation_command,
     double value, double out[2]);
 
-// output pairs are effect end time and milliseconds remaining, or -1 while paused.
+// output triples are a number that stays the effect's own while it runs, its end time and the milliseconds left of it,
+// or -1 while paused.
 size_t peach_node_css_animation_times(peach_core*, peach_node, double*, size_t);
 uint32_t peach_css_mask_supports(const char* property, size_t property_size, const char* value, size_t value_size);
 // sets and clears the pseudo-class bits only the client knows, such as :popover-open and :modal

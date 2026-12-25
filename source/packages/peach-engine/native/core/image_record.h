@@ -27,8 +27,6 @@ constexpr std::string_view kSharedRasterPrefix = "peach-raster:";
 constexpr std::string_view kPresentedPanel = "peach-presented-panel:";
 // the same with the shell's keyboard on it, which is above the app and not in its surface
 constexpr std::string_view kShellKeyboard = "peach-presented-panel:shell-keyboard";
-// a page drawn again just before the batch naming it applies, followed by the node that holds it
-constexpr std::string_view kPageCopy = "peach-page-copy:";
 
 struct View : peach_leaf_record::View {
   const double* lanes() const { return reinterpret_cast<const double*>(bytes); }
@@ -41,8 +39,7 @@ struct View : peach_leaf_record::View {
     if (!length) return {};
     const auto uri = key();
     // guest surfaces and compositor snapshots bind pixels locally.
-    if (uri.starts_with(kPresentedPanel) || uri.starts_with(kPageCopy) || uri.starts_with(kGuestBitmapPrefix) ||
-        surface()) return {};
+    if (uri.starts_with(kPresentedPanel) || uri.starts_with(kGuestBitmapPrefix) || surface()) return {};
     return uri;
   }
   std::span<const uint8_t> raster() const {

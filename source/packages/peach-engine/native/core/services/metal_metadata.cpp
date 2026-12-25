@@ -48,7 +48,7 @@ bool samplerState(const Value& v) {
 }
 bool sampler(const Value& v) {
   return object(v) && oneOf(v.get("kind"), {"sampler"}) && v.get("group").kind == PEACH_SERVICE_NUMBER &&
-      (v.get("group").number == 0 || v.get("group").number == 2) &&
+      (v.get("group").number == 0 || v.get("group").number == 1 || v.get("group").number == 2) &&
       index(v.get("binding")) && samplerState(v.get("sampler"));
 }
 bool parameter(const Value& v) {

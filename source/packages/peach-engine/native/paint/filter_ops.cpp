@@ -1,5 +1,6 @@
 #include "filter_ops.h"
 #include "paint_facts.h"
+#include "wireframe.h"
 #include "include/core/SkBlender.h"
 #include "include/core/SkPaint.h"
 
@@ -41,7 +42,7 @@ int readCssFilter(std::string_view source, double* output) {
       {"blur", kBlur}, {"brightness", kBrightness}, {"contrast", kContrast},
       {"opacity", kOpacity}, {"invert", kInvert}, {"grayscale", kGrayscale},
       {"saturate", kSaturate}, {"sepia", kSepia}, {"hue-rotate", kHueRotate},
-      {"drop-shadow", kDropShadow}};
+      {"drop-shadow", kDropShadow}, {"-peach-wireframe", kWireframe}};
   int opCount = 0;
   while (!source.empty() && opCount < kMaxOps) {
     const auto open = source.find('(');
@@ -340,6 +341,20 @@ sk_sp<SkImageFilter> filter(const double* op, sk_sp<SkImageFilter> input, float 
         case kAlphaThreshold:
         case kPremultipliedMatrix:
             return SkImageFilters::ColorFilter(canvasColorFilter(op), std::move(input));
+        case kWireframe: {
+            // the wireframe mode's post-process over one node, in its light palette, with
+            // lines that scale with the node
+            const auto effect = peach_wireframe::effect(0);
+            if (!effect) return input;
+            SkRuntimeEffectBuilder builder(effect);
+            builder.uniform("px") = 1.f;
+            builder.uniform("ink") = SkV4{0.235f, 0.235f, 0.235f, 1};
+            builder.uniform("paper") = SkV4{0.965f, 0.965f, 0.972f, 1};
+            builder.uniform("mode") = static_cast<float>(op[1]);
+            builder.uniform("edgeLo") = 0.35f;
+            builder.uniform("edgeHi") = 0.9f;
+            return SkImageFilters::RuntimeShader(builder, 4.f, "src", std::move(input));
+        }
         case kMetal: {
             // a colorEffect replaces its content with the compositor's output
             // for this paint, placed over the view's local rect; a prewarm

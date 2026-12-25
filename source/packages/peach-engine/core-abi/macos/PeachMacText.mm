@@ -644,6 +644,9 @@ static void drawMacTextKitParagraph(PeachMacTextLayout* layout,
   std::vector<peach_rect> _paragraphSelection;
   std::vector<peach_text::WordFadeSpan> _fadeSpans;
   NSColor* _inlineColor;
+  std::array<float, 4> _inlineRGBA;
+  uint64_t _inlineRevision;
+  BOOL _hasInline;
   __weak NSWindow* _selectionWindow;
   PeachMacTextLayoutRef _layout;
   CGSize _layoutBounds;
@@ -695,6 +698,8 @@ static void drawMacTextKitParagraph(PeachMacTextLayout* layout,
   _insets = insets;
   _layoutBounds = self.bounds.size;
   _inlineColor = nil;
+  _hasInline = NO;
+  _inlineRevision = 0;
   if (scaleChanged) self.contentsScale = scale;
   _layout = [text layout:record size:NSMakeSize(
     MAX(0, self.bounds.size.width - insets.left - insets.right),
@@ -740,17 +745,46 @@ static void drawMacTextKitParagraph(PeachMacTextLayout* layout,
 - (void)showInline:(const peach_mount_node&)node core:(peach_core*)core scale:(CGFloat)scale inView:(NSView*)view {
   peach_core_impl::InlineTextInk ink;
   peach_core_impl::CssSelectionPaint selection;
-  _selectionRects.clear();
-  _paragraphSelection.clear();
-  const auto* glyphs = peach_core_impl::painterInlineGlyphs(core, node.node, ink, _decorations, selection, _selectionRects, true);
+  std::vector<peach_core_impl::InlineDecorationStroke> nextDecorations;
+  std::vector<SkRect> nextSelectionRects;
+  const auto* glyphs = peach_core_impl::painterInlineGlyphs(core, node.node, ink, nextDecorations, selection, nextSelectionRects, true);
   const auto* face = ink.face;
-  const auto color = [](const float* rgba) {
-    return [NSColor colorWithSRGBRed:rgba[0] green:rgba[1] blue:rgba[2] alpha:rgba[3]];
-  };
-  if (glyphs) {
+  const bool hasGlyphs = glyphs != nullptr;
+  std::array<float, 4> nextRGBA{};
+  if (hasGlyphs) {
+    if (face->set & peach_core_impl::kSetFillColor) {
+      for (size_t i = 0; i < 4; ++i) nextRGBA[i] = face->textFillColor[i];
+    } else {
+      for (size_t i = 0; i < 4; ++i) nextRGBA[i] = static_cast<float>(node.color[i]);
+    }
+  }
+  const bool sameDecorations = nextDecorations.size() == _decorations.size() &&
+      std::equal(nextDecorations.begin(), nextDecorations.end(), _decorations.begin(),
+          [](const auto& a, const auto& b) {
+            return a.bounds == b.bounds && a.color == b.color && a.style == b.style && a.strike == b.strike;
+          });
+  const bool unchanged = _hasInline && !_layout && _node == node.node &&
+      _paragraphSelection.empty() && self.contentsScale == scale &&
+      CGSizeEqualToSize(_layoutBounds, self.bounds.size) &&
+      nextSelectionRects == _selectionRects && sameDecorations &&
+      ((!hasGlyphs && _inlineGlyphs.empty() && !_inlineColor) ||
+       (hasGlyphs && ink.revision != 0 && ink.revision == _inlineRevision &&
+        glyphs->size() == _inlineGlyphs.size() && nextRGBA == _inlineRGBA));
+  if (unchanged) {
+    [self observeSelectionInView:view];
+    return;
+  }
+  _node = node.node;
+  _layoutBounds = self.bounds.size;
+  _hasInline = YES;
+  _inlineRevision = hasGlyphs ? ink.revision : 0;
+  _inlineRGBA = nextRGBA;
+  _selectionRects = std::move(nextSelectionRects);
+  _paragraphSelection.clear();
+  _decorations = std::move(nextDecorations);
+  if (hasGlyphs) {
     _inlineGlyphs = *glyphs;
-    _inlineColor = face->set & peach_core_impl::kSetFillColor ? color(face->textFillColor)
-      : [NSColor colorWithSRGBRed:node.color[0] green:node.color[1] blue:node.color[2] alpha:node.color[3]];
+    _inlineColor = [NSColor colorWithSRGBRed:nextRGBA[0] green:nextRGBA[1] blue:nextRGBA[2] alpha:nextRGBA[3]];
   } else {
     _inlineGlyphs.clear();
     _decorations.clear();

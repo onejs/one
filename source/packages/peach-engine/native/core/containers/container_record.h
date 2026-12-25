@@ -118,6 +118,7 @@ class Reader {
   // whether every field read lay inside the record and the tail
   bool ok() const { return ok_; }
   bool hasFields() const { return field_ * 8 < fields_.size(); }
+  bool hasText() const { return offset_ < text_.size(); }
 
   double number() {
     if (field_ * 8 >= fields_.size()) {

@@ -17,13 +17,19 @@ import {
   type RenderHooks,
 } from './hooks'
 import {
+  anyDefault,
   commitQueue,
   createQueue,
   Default,
+  isDefault,
+  laneRecord,
+  otherDefault,
+  OtherDefault,
   Store,
   Transition,
   updateQueue,
   Urgent,
+  type DefaultLane,
   type Lane,
   type QueueState,
 } from './lanes'
@@ -78,6 +84,8 @@ const frameMarginMs = 3
 // resumes closer than this share a frame; resumes further apart are not consecutive frames.
 const minFrameIntervalMs = 4
 const maxFrameIntervalMs = 34
+// a turn this often doubled holds any render
+const maxDrops = 10
 
 export function startListPreparation(work: () => void) {
   startTransition(() => {
@@ -687,15 +695,22 @@ class RuntimeRoot<I, C, H> {
   #refreshing?: WeakSet<Owner>
   #causes?: WeakMap<Owner, Partial<Record<Lane, RenderCause>>>
   #inLayoutEffect = false
-  #defaultFramePending = false
-  #journalCauses = { [Urgent]: 0, [Transition]: 0, [Store]: 0, [Default]: 0 }
-  #journalScheduledAt = { [Urgent]: 0, [Transition]: 0, [Store]: 0, [Default]: 0 }
+  // the default lane that takes updates
+  #defaultLane: DefaultLane = Default
+  // the default lanes whose updates wait for a frame
+  #frameLanes = 0
+  #journalCauses = laneRecord()
+  #journalScheduledAt = laneRecord()
   readonly #changedStores?: Set<Owner>
   // readers already retried once for a stale store read
   readonly #storeRetries = new WeakSet<Owner>()
   // the lane whose last render went stale before it could commit
   #staleLane: Lane | 0 = 0
-  #storeFramePending = false
+  // how many renders newer work dropped before they finished. each doubles the turns of the
+  // next, or work that comes at every frame would keep it from ever finishing
+  readonly #drops = laneRecord()
+  // whether changed stores wait for a frame to render with, or for react's turn now that it came
+  #storeFrame: 'waiting' | 'due' | null = null
   #hasSnapshotClasses = false
 
   constructor(
@@ -748,7 +763,7 @@ class RuntimeRoot<I, C, H> {
       commitDepth === 0 &&
       !isInputActive() &&
       !this.options.hasEventPriority?.()
-      ? Default
+      ? this.#defaultLane
       : Urgent
   }
 
@@ -759,18 +774,20 @@ class RuntimeRoot<I, C, H> {
     // a layout effect can notify readers mounted in another root.
     if (this.inFlushSync() || commitDepth > 0 || isInputActive()) {
       this.#schedule(owner, Urgent, 'useSyncExternalStore')
-    } else if (!this.#storeFramePending) {
-      this.#storeFramePending = true
-      requestAnimationFrame(() => {
-        this.options.scheduler.schedule(() => {
-          this.#storeFramePending = false
-          this.#scheduleStores(Store)
-        })
+    } else if (!this.#storeFrame) {
+      this.#storeFrame = 'waiting'
+      const withFrame =
+        typeof this.defaultUpdateSchedule === 'function'
+          ? this.defaultUpdateSchedule
+          : requestAnimationFrame
+      withFrame(() => {
+        this.#storeFrame = 'due'
+        this.#scheduleConcurrent()
       })
     }
   }
 
-  #scheduleStores(lane: typeof Store | typeof Default) {
+  #scheduleStores(lane: typeof Store | DefaultLane) {
     const changed = this.#changedStores
     if (!changed) return
     for (const owner of changed) {
@@ -996,24 +1013,30 @@ class RuntimeRoot<I, C, H> {
       this.#listPreparationOnly =
         preparingListRows && (!(this.#lanes & Transition) || this.#listPreparationOnly)
     if (
-      lane === Default &&
-      !(this.#lanes & Default) &&
+      isDefault(lane) &&
+      !(this.#lanes & lane) &&
       typeof this.defaultUpdateSchedule === 'function'
     ) {
-      if (!this.#defaultFramePending) {
-        this.#defaultFramePending = true
+      const waiting = this.#frameLanes !== 0
+      this.#frameLanes |= lane
+      if (!waiting)
         this.defaultUpdateSchedule(() => {
-          this.#defaultFramePending = false
-          this.#lanes |= Default
+          this.#lanes |= this.#frameLanes
+          this.#frameLanes = 0
           this.#scheduleConcurrent()
         })
-      }
       return
     }
     this.#lanes |= lane
     if (this.#work?.lane === lane) this.#invalidated = true
     if (lane === Urgent) this.enqueueUrgent(this)
     else this.#scheduleConcurrent()
+  }
+
+  #drop(pass: Pass<I, C, H>) {
+    this.#discardDetachedTrees(pass)
+    if (pass.lane & (Store | anyDefault) && this.#drops[pass.lane] < maxDrops)
+      this.#drops[pass.lane]++
   }
 
   #scheduleConcurrent() {
@@ -1050,12 +1073,26 @@ class RuntimeRoot<I, C, H> {
 
   #runConcurrent: Work = (timedOut) => {
     if (this.#lanes & Urgent) this.flushUrgent()
+    // changed stores wait for a store render under way, which checks them at its end, and go with
+    // a default render that begins now
+    const underWay = this.#work?.lane
+    const beginsDefault =
+      !!(this.#lanes & anyDefault) && !(underWay && isDefault(underWay))
+    if (this.#storeFrame === 'due' && underWay !== Store && !beginsDefault) {
+      this.#storeFrame = null
+      this.#scheduleStores(Store)
+    }
     if (this.#lanes & Store) this.#run(Store, timedOut)
-    else if (this.#lanes & Default) this.#run(Default, timedOut)
-    else if (this.#lanes & Transition) this.#run(Transition, timedOut)
+    else if (this.#lanes & anyDefault) {
+      // the lane that takes no more updates began first
+      const earlier = otherDefault(this.#defaultLane)
+      this.#run(this.#lanes & earlier ? earlier : this.#defaultLane, timedOut)
+    } else if (this.#lanes & Transition) this.#run(Transition, timedOut)
     const waitingForFrame =
-      this.#work?.framePending && !this.#invalidated && !(this.#lanes & (Store | Default))
-    if (this.#lanes & (Store | Default | Transition) && !waitingForFrame)
+      this.#work?.framePending &&
+      !this.#invalidated &&
+      !(this.#lanes & (Store | anyDefault))
+    if (this.#lanes & (Store | anyDefault | Transition) && !waitingForFrame)
       return this.#runConcurrent
     this.#cancel = null
   }
@@ -1079,7 +1116,7 @@ class RuntimeRoot<I, C, H> {
         this.#sliceEnd = 0
       }
       pass.framePending = false
-      if (this.#lanes & (Store | Default | Transition)) this.#scheduleConcurrent()
+      if (this.#lanes & (Store | anyDefault | Transition)) this.#scheduleConcurrent()
     })
   }
 
@@ -1110,10 +1147,16 @@ class RuntimeRoot<I, C, H> {
       const sliceStart =
         recordPass || listPreparation || prepareInitialHosts ? performance.now() : 0
       if (!pass || pass.lane !== lane || this.#invalidated) {
-        if (pass) this.#discardDetachedTrees(pass)
-        // include pending store readers before new children read their snapshots,
-        // so consistency checks don't have to restart the whole default render.
-        if (lane === Default && this.#storeFramePending) this.#scheduleStores(Default)
+        if (pass) this.#drop(pass)
+        if (isDefault(lane)) {
+          this.#defaultLane = otherDefault(lane)
+          // include pending store readers before new children read their snapshots,
+          // so consistency checks don't have to restart the whole default render.
+          if (this.#storeFrame) {
+            if (this.#storeFrame === 'due') this.#storeFrame = null
+            this.#scheduleStores(lane)
+          }
+        }
         const current = this.#current
         const root = alternate(current)
         root.parent = null
@@ -1163,17 +1206,25 @@ class RuntimeRoot<I, C, H> {
       const renderedThisTurn = pass.cursor !== null
       let visits = 0
       let ranAppCode = false
+      // what the turn has worked on, and how much more of it a render dropped before may do
+      let worked = 0
+      let overtime = -1
       while (pass.cursor) {
-        if (
-          lane !== Urgent &&
-          !timedOut &&
-          (this.#lanes & Urgent || this.options.scheduler.shouldYield(ranAppCode))
-        ) {
-          if (pass.timing) {
-            pass.timing.renderMs += performance.now() - sliceStart
-            pass.timing.yields++
+        worked++
+        if (lane !== Urgent && !timedOut) {
+          let over = !!(this.#lanes & Urgent)
+          if (!over && overtime > 0) overtime--
+          else if (!over && this.options.scheduler.shouldYield(ranAppCode)) {
+            if (overtime < 0) overtime = worked * (2 ** this.#drops[lane] - 1)
+            over = overtime === 0
           }
-          return
+          if (over) {
+            if (pass.timing) {
+              pass.timing.renderMs += performance.now() - sliceStart
+              pass.timing.yields++
+            }
+            return
+          }
         }
         if ((listPreparation || prepareInitialHosts) && (++visits & 7) === 0) {
           const now = performance.now()
@@ -1287,14 +1338,14 @@ class RuntimeRoot<I, C, H> {
         }
       }
       if (this.#invalidated) {
-        this.#discardDetachedTrees(pass)
+        this.#drop(pass)
         this.#work = null
         return
       }
       this.#work = null
       this.#lanes &= ~lane
       if (this.#repairStoreReads(pass)) {
-        this.#discardDetachedTrees(pass)
+        this.#drop(pass)
         return
       }
       let stale = false
@@ -1328,7 +1379,7 @@ class RuntimeRoot<I, C, H> {
         }
       }
       if (stale && (lane !== Urgent || retryInLane)) {
-        this.#discardDetachedTrees(pass)
+        this.#drop(pass)
         if (lane !== Urgent) {
           this.#lanes |= lane
           this.#staleLane = lane
@@ -1368,6 +1419,7 @@ class RuntimeRoot<I, C, H> {
         for (const { owner, getSnapshot, value } of pass.snapshots)
           if (!matchesExternalSnapshot(getSnapshot, value)) this.#refreshStore(owner)
       if (this.#staleLane === lane) this.#staleLane = 0
+      if (this.#drops[lane]) this.#drops[lane]--
       let journaled = false
       let causes = 0
       const timing = pass.timing
@@ -1377,7 +1429,7 @@ class RuntimeRoot<I, C, H> {
         causes = this.#journalCauses[lane]
         journaled =
           journal?.(
-            lane === Store ? Transition : lane === Default ? 3 : lane,
+            lane === Store ? Transition : isDefault(lane) ? 3 : lane,
             causes,
             timing.renderMs,
             timing.yields,
@@ -1431,7 +1483,13 @@ class RuntimeRoot<I, C, H> {
       for (const [target, lanes] of waiting) {
         // a new boundary can resolve while the pass that captured it is still rendering.
         if (!target.mounted && !this.#work?.captures?.has(target)) continue
-        for (const retryLane of [Urgent, Store, Default, Transition] as const)
+        for (const retryLane of [
+          Urgent,
+          Store,
+          Default,
+          OtherDefault,
+          Transition,
+        ] as const)
           if (lanes & retryLane) this.#schedule(target, retryLane)
       }
     }
@@ -1513,7 +1571,7 @@ class RuntimeRoot<I, C, H> {
     const context = source !== fiber && pass.trace!.contextReaders?.has(fiber.owner)
     pass.trace!.renders.set(fiber, {
       name: componentName(fiber.type) ?? componentName(type) ?? 'Anonymous',
-      lane: pass.lane,
+      lane: isDefault(pass.lane) ? Default : pass.lane,
       hook: context ? 'useContext' : (cause?.hook ?? null),
       trigger: context ? 'context' : (cause?.trigger ?? 'render'),
       interaction: cause?.interaction ?? false,

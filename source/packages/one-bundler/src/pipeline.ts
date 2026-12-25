@@ -95,16 +95,20 @@ export function createCompilerPipeline(
       return module
     }
 
-    function findLoad(index: number): LoadedModule | Promise<LoadedModule> {
+    function findLoad(
+      index: number,
+      otherFiles = false,
+    ): LoadedModule | Promise<LoadedModule> {
       for (let i = index; i < plugins.length; i++) {
         const hook = plugins[i].load
-        if (!hook?.filter.test(id)) continue
+        if (!hook || !(otherFiles ? hook.otherFiles : hook.filter.test(id))) continue
         return mapMaybePromise(hook.run(id, environment, kind), (module) =>
-          module ? transform(0, module) : findLoad(i + 1),
+          module ? transform(0, module) : findLoad(i + 1, otherFiles),
         )
       }
-      const loader = virtual ? undefined : sourceLoader(id)
-      if (!loader) throw new Error(`no plugin loaded ${kind} ${id}`)
+      if (virtual || otherFiles) throw new Error(`no plugin loaded ${kind} ${id}`)
+      const loader = sourceLoader(id)
+      if (!loader) return findLoad(0, true)
       return mapMaybePromise(readSource(id), (contents) =>
         transform(0, { contents, loader }),
       )

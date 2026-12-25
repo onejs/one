@@ -50,7 +50,7 @@ export type {
 } from './virtualListTypes'
 
 const viewportStyle = { flex: 1 }
-const mobileScrollListOverscan = 0.75
+const nativeScrollListOverscan = 0.75
 
 function dispatchPrefetchHint(hint: VirtualListPrefetchHint | void) {
   if (!hint) return
@@ -482,13 +482,7 @@ function ScrollVirtualList<T>({
             measureIndices={measureIndices}
             onWindowCommit={handleWindowCommit}
             estimate={measurement === 'exact' ? 0 : estimatedRowHeight}
-            lead={
-              overscan ??
-              (process.env.VXRN_PLATFORM === 'ios' ||
-              process.env.VXRN_PLATFORM === 'android'
-                ? mobileScrollListOverscan
-                : undefined)
-            }
+            lead={overscan ?? nativeScrollListOverscan}
             initialCount={initialRowCount}
             initialIndex={resolvedInitialIndex}
             followEnd={Boolean(followEnd)}

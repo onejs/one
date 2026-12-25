@@ -1,5 +1,5 @@
 import { styleField } from '../core/style/schema'
-import { domControlTint, domTextColor } from '../core/web/dom-color'
+import { controlColors, domControlTint, domTextColor } from '../core/web/dom-color'
 import {
   dateComponents,
   formatDateInput,
@@ -8,8 +8,8 @@ import {
 } from '../core/web/dom-input-date'
 import { domControlName } from '../core/web/dom-name'
 import { pseudoStates } from '../core/web/pcssContract'
-import { readStyleRecord } from './client'
-import { domDisabled } from './dom-state'
+import { readStyleFields } from './client'
+import { batchDOMStates, domDisabled, setDOMState } from './dom-state'
 import {
   readDOMText,
   TextCommand,
@@ -26,6 +26,7 @@ const APPEARANCE = styleField('appearance')
 const APPEARANCE_NONE = 1
 const FONT_SIZE = styleField('fontSize')
 const LINE_HEIGHT = styleField('lineHeight')
+const INPUT_STYLES = new Set([...controlColors, APPEARANCE, FONT_SIZE, LINE_HEIGHT])
 
 const textInputTypes = [
   'text',
@@ -223,12 +224,7 @@ function showChecked(instance: PeachInstance) {
   const checked = state.value === true
   if (state.checkedShown === checked) return
   state.checkedShown = checked
-  container.core.cssState?.(
-    container.surface,
-    instance.node,
-    checked ? CHECKED : 0,
-    checked ? 0 : CHECKED,
-  )
+  setDOMState(container, instance.node, CHECKED, checked)
 }
 
 // whether a commit has seeded this checkbox or radio's checkedness
@@ -338,6 +334,20 @@ export function reviseDOMInputFocus(instance: PeachInstance) {
   return true
 }
 
+// `write` settles what its inputs hold and names each one to configure: a control is
+// configured from the style its state gives it, so every state reaches the core first
+export function commitDOMInputs(
+  container: PeachInstance['container'],
+  configure: (input: PeachInstance) => void,
+  write: (configure: (input: PeachInstance) => void) => void,
+) {
+  const inputs = new Set<PeachInstance>()
+  batchDOMStates(container, () => write((input) => inputs.add(input)))
+  batchDOMStates(container, () => {
+    for (const input of inputs) configure(input)
+  })
+}
+
 export function commitDOMInput(
   instance: PeachInstance,
   dispatchChange: () => void,
@@ -379,14 +389,16 @@ export function commitDOMInput(
           selectionRevision: 0,
         }
   const disabled = domDisabled(instance)
+  let field: ReturnType<typeof readDOMText>
   if (isTextInput(type)) {
     const flags =
       (type !== 'email' && type !== 'number' ? TextFlag.selectable : 0) |
       (multiline ? TextFlag.multiline : 0) |
       (props.readOnly ? TextFlag.readOnly : 0) |
       (disabled ? TextFlag.disabled : 0)
-    const before = readDOMText(instance)?.value
-    writeDOMText(
+    // another type can give the field another text as it is configured
+    const retyped = previous && previous !== state ? readDOMText(instance) : undefined
+    const configured = writeDOMText(
       instance,
       TextCommand.configure,
       String(props.value ?? state.value),
@@ -395,19 +407,22 @@ export function commitDOMInput(
       0,
       multiline ? instance.textareaRows : 0,
     )
-    if (props.value !== undefined)
-      writeDOMText(instance, TextCommand.value, String(props.value))
-    const text = readDOMText(instance)
-    if (text) {
-      if (before !== undefined && text.value !== before) state.selectionRevision++
-      state.value = text.value
+    const value = props.value === undefined ? configured?.value : String(props.value)
+    field =
+      value === configured?.value
+        ? configured
+        : writeDOMText(instance, TextCommand.value, value)
+    if (field) {
+      const before = retyped ?? configured
+      if (before && field.value !== before.value) state.selectionRevision++
+      state.value = field.value
     }
   }
   const hasControl =
     !isHiddenFormProxyInput(props) &&
     ((multiline && !!core.configureTextarea) || hasNativeDOMInput(core, type))
   const computed = hasControl && core.computedStyle?.(instance.node)
-  const entries = computed ? readStyleRecord(computed) : undefined
+  const entries = computed ? readStyleFields(computed, INPUT_STYLES) : undefined
   // the page draws its own checkbox or radio
   const nativeInput =
     hasControl &&
@@ -474,7 +489,6 @@ export function commitDOMInput(
   } else if (type === 'color') {
     spec = { ...common, kind: 'color', value: colorInput(props.value ?? state.value) }
   } else {
-    const field = readDOMText(instance)
     const offset = Number(props['data-one-keyboard-dismiss-offset'])
     spec = {
       ...common,
@@ -525,12 +539,7 @@ export function commitDOMInput(
     spec.value === ''
   if (instance.container.nativeCSS && placeholderShown !== state.placeholderShown) {
     state.placeholderShown = placeholderShown
-    core.cssState?.(
-      instance.container.surface,
-      instance.node,
-      placeholderShown ? PLACEHOLDER_SHOWN : 0,
-      placeholderShown ? 0 : PLACEHOLDER_SHOWN,
-    )
+    setDOMState(instance.container, instance.node, PLACEHOLDER_SHOWN, placeholderShown)
   }
   if (!nativeInput) {
     if (previous?.spec !== undefined) core.clearDOMControl?.(instance.node)

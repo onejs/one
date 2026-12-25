@@ -1484,10 +1484,26 @@ class Layout {
   void placeAbsolute(const Pending& entry, double cbWidth, double cbHeight, double cbLeft,
                      double cbTop, bool rtl) {
     const int32_t node = entry.node;
-    const AbsoluteInputs inputs{cbWidth, cbHeight, cbLeft, cbTop, entry.staticX, entry.staticY,
-                                entry.parentX, entry.parentY, rtl, entry.staticRight};
-    if (tree_.absolutePlacementRetained(node, inputs)) return;
     const Style& s = tree_.style(node);
+    const bool hasTopInset = s.inset[kTop].unit != kUnset && s.inset[kTop].unit != kAuto;
+    const bool hasBottomInset = s.inset[kBottom].unit != kUnset && s.inset[kBottom].unit != kAuto;
+    const bool hasLeftInset = s.inset[kLeft].unit != kUnset && s.inset[kLeft].unit != kAuto;
+    const bool hasRightInset = s.inset[kRight].unit != kUnset && s.inset[kRight].unit != kAuto;
+    const bool usesCbHeight = s.replaced || s.aspectRatio > 0 || tableContainer(s) ||
+        s.inset[kTop].relative() || hasBottomInset ||
+        s.height.relative() || s.minHeight.relative() || s.maxHeight.relative();
+    const bool hasHorizontalInset = !s.fixed && (hasLeftInset || hasRightInset);
+    const bool hasVerticalInset = !s.fixed && (hasTopInset || hasBottomInset);
+    const AbsoluteInputs inputs{
+        cbWidth,
+        usesCbHeight ? cbHeight : 0.0,
+        cbLeft, cbTop,
+        hasHorizontalInset ? 0.0 : entry.staticX,
+        hasVerticalInset ? 0.0 : entry.staticY,
+        entry.parentX, entry.parentY, rtl,
+        hasHorizontalInset ? false : entry.staticRight,
+    };
+    if (tree_.absolutePlacementRetained(node, inputs)) return;
     if (s.fixed) {
       ++fixedCount_;
       tree_.positionedAnchor(node, {entry.staticX - entry.parentX,
@@ -1560,7 +1576,10 @@ class Layout {
       if (s.replaced) {
         borderHeight = height + extraY;
       } else if (atomic) {
-        borderHeight = tree_.layoutAtomic(node, borderWidth, cbWidth, cbHeight, ownHeight + extraY).height;
+        if (!tree_.absoluteAtomicSizeRetained(node, borderWidth, ownHeight, cbWidth, usesCbHeight, cbHeight, borderHeight)) {
+          borderHeight = tree_.layoutAtomic(node, borderWidth, cbWidth, cbHeight, ownHeight + extraY).height;
+        }
+        tree_.rememberAbsoluteAtomicSize(node, borderWidth, ownHeight, cbWidth, usesCbHeight, cbHeight, borderHeight);
       } else {
         std::vector<Pending> inner;
         Margin unusedTop, unusedBottom;

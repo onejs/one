@@ -217,7 +217,6 @@ const closureCorePromise = runAsync(
     PEACH_CLOSURE_NO_EXPORTS: '1',
   },
 )
-const swift = join(output, 'OneMacControls.o')
 const sdkFrameworks =
   nativeGraph?.oneSdkFrameworks ??
   (runtimeOut
@@ -269,11 +268,6 @@ const oneServices = [
   ]),
 ]
 const deferredDeviceSwiftSources = [join(abi, 'apple/PeachLanguageModel.swift')]
-const swiftSources = [
-  join(controls, 'OneMacControls.swift'),
-  join(oneNativeSources.apple, 'ios/OneNativeControlled.swift'),
-]
-const bridge = join(output, 'OneMacBridge.h')
 const swiftPackages = macSwiftPackageSources(nativeGraph?.swiftPackages ?? [], output)
 const hasSwiftPackages = swiftPackages.packages.size > 0
 // a runtime slice carries the package host so installed apps build their packages
@@ -284,6 +278,7 @@ const splitSwiftPackages =
 const swiftPackageKit = join(output, 'swift-package-kit')
 const lazySwiftSources = [
   ...deferredDeviceSwiftSources,
+  join(controls, 'OneMacControls.swift'),
   join(controls, 'OneMacToggle.swift'),
   join(oneNativeSources.apple, 'ios/OneNativeControlled.swift'),
   ...(swiftPackageHost ? macSwiftPackageHostSources : []),
@@ -291,40 +286,6 @@ const lazySwiftSources = [
     ? []
     : [...(swiftInputs?.sources ?? []), ...[...swiftPackages.packages.values()].flat()]),
 ]
-writeFileSync(bridge, '#import "OneMacosControlsHosting.h"\n')
-const swiftHash = createHash('sha256').update(sdk).update(deploymentTarget)
-for (const path of [...swiftSources, bridge, join(controls, 'OneMacosControlsHosting.h')])
-  swiftHash.update(readFileSync(path))
-const identity = swiftHash.digest('hex')
-const oneMacControlsPromise =
-  !existsSync(swift) ||
-  !existsSync(swift + '.inputs') ||
-  readFileSync(swift + '.inputs', 'utf8') !== identity
-    ? runAsync('xcrun', [
-        'swiftc',
-        '-working-directory',
-        output,
-        '-sdk',
-        sdk,
-        '-target',
-        'arm64-apple-macos' + deploymentTarget,
-        '-O',
-        '-whole-module-optimization',
-        '-parse-as-library',
-        '-module-name',
-        'OneMacControls',
-        '-import-objc-header',
-        bridge,
-        '-Xcc',
-        '-I' + controls,
-        '-Xcc',
-        '-I' + here,
-        '-emit-object',
-        ...swiftSources,
-        '-o',
-        swift,
-      ]).then(() => writeFileSync(swift + '.inputs', identity))
-    : Promise.resolve()
 const macServicesPromise = buildMacOneServices({
   repo,
   output,
@@ -352,7 +313,10 @@ const lazySwiftDylib = buildMacSwiftPackageDylib({
   output,
   sdk,
   sources: lazySwiftSources,
-  controlHeader: join(controls, 'OneMacosToggleHosting.h'),
+  controlHeaders: [
+    join(controls, 'OneMacosToggleHosting.h'),
+    join(controls, 'OneMacosControlsHosting.h'),
+  ],
   hasAppPackages: swiftPackageHost,
   emitModule: splitSwiftPackages ? swiftPackageKit : undefined,
   ...(splitSwiftPackages ? {} : macOSSwiftFlags(swiftInputs)),
@@ -388,11 +352,7 @@ const nativeModules = app !== undefined || (nativeGraph?.nativeModules ?? true)
 const modules = nativeModules
   ? macModuleInputs(repo, nativeGraph?.nativeSQLite ?? false)
   : null
-const [, , macServices] = await Promise.all([
-  closureCorePromise,
-  oneMacControlsPromise,
-  macServicesPromise,
-])
+const [, macServices] = await Promise.all([closureCorePromise, macServicesPromise])
 const nitroPackages = appleNitroModules(
   config.projectRoot,
   app?.options.nativeCompiler,
@@ -407,8 +367,12 @@ const nitroInputsPromise = compileMacNitroPackages(
   sdk,
   deploymentTarget,
 )
-const objects = [swift, ...macServices.objects]
+const objects = [...macServices.objects]
 const linksDrawing = Boolean(runtimeOut || devURL || nativeGraph?.drawing)
+const linksWeb =
+  Boolean(devURL) ||
+  !nativeGraph?.oneLinkSet ||
+  nativeGraph.oneLinkSet.groups.includes('web')
 const linksVideo =
   !nativeGraph?.oneLinkSet || nativeGraph.oneLinkSet.groups.includes('video')
 const linksWebGPU =
@@ -433,7 +397,6 @@ const hostSources = [
   join(here, 'PeachMacSafeArea.mm'),
   join(here, 'PeachMacNavigation.mm'),
   join(here, 'PeachMacSplit.mm'),
-  join(abi, 'ios/PeachWebView.mm'),
   ...(linksVideo ? [join(abi, 'ios/PeachVideo.mm')] : []),
   join(abi, 'ios/PeachCommit.mm'),
   ...(linksMarkdown
@@ -489,6 +452,10 @@ const plainUnits = webGPUHostSources.map((source) => ({
   source,
   flags: ['-DPEACH_NATIVE_DRAWING=0'],
 }))
+const webViewUnits = [join(abi, 'ios/PeachWebView.mm')].map((source) => ({
+  source,
+  flags: [],
+}))
 const hostUnit = (
   { source, flags }: { source: string; flags: string[] },
   index: number,
@@ -498,9 +465,14 @@ const hostUnits = [
   ...hostSources.map((source) => ({ source, flags: [] })),
   ...(runtimeOut || linksWebGPU ? webGPUUnits : []),
   ...(runtimeOut || !linksWebGPU ? plainUnits : []),
+  ...(runtimeOut || linksWeb ? webViewUnits : []),
 ].map(hostUnit)
 const hostObjects = hostUnits.slice(0, hostSources.length).map(({ object }) => object)
 const selectedObjects = hostUnits.slice(hostSources.length).map(({ object }) => object)
+const webViewObjects = selectedObjects.slice(
+  (runtimeOut || linksWebGPU ? webGPUUnits.length : 0) +
+    (runtimeOut || !linksWebGPU ? plainUnits.length : 0),
+)
 const swiftServiceSourceSet = new Set(macServices.swiftSources)
 const clangVersion = spawnSync('xcrun', ['clang++', '--version'], {
   encoding: 'utf8',
@@ -656,11 +628,10 @@ const inputs = [
       'AppKit',
       ...macServices.frameworks,
       ...(linksVideo ? ['AVFoundation', 'CoreMedia'] : []),
-      'WebKit',
+      ...(!runtimeOut && linksWeb ? ['WebKit'] : []),
       'CoreFoundation',
       'CoreGraphics',
       'CoreVideo',
-      'VideoToolbox',
       'ImageIO',
       'CoreText',
       'Foundation',
@@ -698,7 +669,15 @@ if (artifact.runtime !== undefined) {
         {
           requires: ['webgpu'],
           inputs: selectedObjects.slice(0, webGPUUnits.length),
-          otherwise: selectedObjects.slice(webGPUUnits.length),
+          otherwise: selectedObjects.slice(
+            webGPUUnits.length,
+            webGPUUnits.length + plainUnits.length,
+          ),
+        },
+        {
+          requires: ['web'],
+          inputs: [...webViewObjects, '-framework', 'WebKit'],
+          otherwise: [],
         },
       ],
     }),

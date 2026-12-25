@@ -1005,6 +1005,11 @@ bool Device::drawAsTiledImageRect(SkCanvas* canvas,
     gNumTilesDrawnGraphite.store(0, std::memory_order_relaxed);
 #endif
 
+    // PEACH: an image one texture holds is drawn whole.
+    if (SkToSizeT(std::max(image->width(), image->height())) <= maxTextureSize) {
+        return false;
+    }
+
     // DrawAsTiledImageRect produces per-edge AA quads, which do not participate in non-AA pixel
     // snapping emulation. To match an un-tiled drawImageRect, round the src and dst geometry
     // before any tiling occurs.

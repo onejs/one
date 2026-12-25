@@ -85,7 +85,7 @@ void visitSwipeActionButtons(UIView* view, UIWindow* window, NSMutableArray* nod
   const BOOL swipeActions = inSwipeActions || [view isKindOfClass:pullView];
   if (swipeActions && [view isKindOfClass:UIButton.class]) {
     UIButton* button = static_cast<UIButton*>(view);
-    NSString* name = button.configuration.title ?: button.configuration.attributedTitle.string ?: button.currentTitle;
+    NSString* name = button.configuration.title ?: button.configuration.attributedTitle.string ?: button.currentTitle ?: button.accessibilityLabel;
     const CGRect bounds = [button convertRect:button.bounds toView:window];
     if (name.length && finiteRect(bounds) && !CGRectIsEmpty(bounds) && CGRectIntersectsRect(window.bounds, bounds)) {
       const BOOL represented = [nodes indexOfObjectPassingTest:^BOOL(NSDictionary* node, NSUInteger, BOOL*) {

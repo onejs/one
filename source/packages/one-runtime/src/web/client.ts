@@ -142,7 +142,7 @@ export function readStyleRecord(
 ): RecordEntry[] {
   const view = new DataView(record.buffer, record.byteOffset, record.byteLength)
   const entries: RecordEntry[] = []
-  for (let offset = 0; offset < record.byteLength; offset += STYLE_ENTRY_BYTES) {
+  for (let offset = 0; offset < record.byteLength; offset = nextEntry(view, offset)) {
     const lane = (index: number) => view.getFloat64(offset + 8 + index * 8, true)
     const value: RecordEntry['value'] = [lane(0), lane(1), lane(2), lane(3)]
     const unit = view.getUint32(offset + 4, true)
@@ -150,9 +150,32 @@ export function readStyleRecord(
     if (unit === StyleUnit.text) {
       const start = record.byteOffset + offset + STYLE_ENTRY_BYTES
       entry.text = decode(new Uint8Array(record.buffer, start, value[0]))
-      offset += Math.ceil(value[0] / STYLE_ENTRY_BYTES) * STYLE_ENTRY_BYTES
     }
     entries.push(entry)
   }
   return entries
+}
+
+// the entries of `fields` alone: a computed style holds every one its element has
+export function readStyleFields(
+  record: Uint8Array,
+  fields: ReadonlySet<number>,
+): RecordEntry[] {
+  const view = new DataView(record.buffer, record.byteOffset, record.byteLength)
+  const entries: RecordEntry[] = []
+  for (let offset = 0; offset < record.byteLength;) {
+    const next = nextEntry(view, offset)
+    if (fields.has(view.getUint32(offset, true)))
+      entries.push(...readStyleRecord(record.subarray(offset, next)))
+    offset = next
+  }
+  return entries
+}
+
+// a text entry's string fills the entries after it
+function nextEntry(view: DataView, offset: number) {
+  const next = offset + STYLE_ENTRY_BYTES
+  if (view.getUint32(offset + 4, true) !== StyleUnit.text) return next
+  const length = view.getFloat64(offset + 8, true)
+  return next + Math.ceil(length / STYLE_ENTRY_BYTES) * STYLE_ENTRY_BYTES
 }

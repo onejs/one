@@ -1,5 +1,6 @@
 #import "PeachSwipeActions.h"
 #import "PeachDrawnRow.h"
+#import "PeachImage.h"
 #import "PeachTableList.h"
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #include "../../native/core/containers/swipe_actions_record.h"
@@ -280,6 +281,12 @@
         done(YES);
       }];
     if (UIColor* color = PeachRecordColor(item.color)) action.backgroundColor = color;
+    // the symbol is the shared cached image, so the label goes on this action's own copy
+    if (UIImage* icon = [PeachCachedSystemSymbol(PeachRecordString(item.icon)) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]) {
+      icon.accessibilityLabel = action.title;
+      action.image = icon;
+      action.title = nil;
+    }
     [actions addObject:action];
   }
   UISwipeActionsConfiguration* configuration = [UISwipeActionsConfiguration configurationWithActions:actions];

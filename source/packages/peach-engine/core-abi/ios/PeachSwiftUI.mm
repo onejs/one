@@ -211,6 +211,16 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
   if (UIView* view = [self existingView]) [self configureView:view previous:&*_props changed:NO];
 #endif
 }
+- (BOOL)canWaitFor:(NSString*)kind record:(NSData*)record {
+  // the form controls that are as large whatever their value
+  static NSSet<NSString*>* const controls = [NSSet setWithArray:@[
+    @"OneNativeSystemSwitch", @"OneNativeSystemRadio", @"OneNativeSystemSlider", @"OneNativeSystemColorPicker",
+  ]];
+  if (!_type || ![controls containsObject:_type] || ![kind isEqualToString:@"swiftUI"]) return NO;
+  auto in = peach_container::Reader::open({static_cast<const uint8_t*>(record.bytes), record.length});
+  const auto next = in ? peach_container::readSwiftUIHeader(*in) : std::nullopt;
+  return next && next->domControl && [_type isEqual:PeachRecordString(next->control)];
+}
 - (void)configureRecord:(NSData*)record emit:(PeachContainerEmit)emit {
   NSData* bytes = [record copy];
   auto in = peach_container::Reader::open({static_cast<const uint8_t*>(bytes.bytes), bytes.length});

@@ -668,6 +668,7 @@ class FrameProgram {
         ++it;
       } else if (++it->idle > kPoolIdleEncodes) {
         procs_.textureViewRelease(it->offscreen.view);
+        procs_.textureDestroy(it->offscreen.texture);
         procs_.textureRelease(it->offscreen.texture);
         it = pool_.erase(it);
       } else {
@@ -2005,7 +2006,7 @@ class FrameProgram {
   // group offscreens by size, each drawn by one group at a time
   std::vector<Pooled> pool_;
   static constexpr uint32_t kPoolBucket = 64;
-  static constexpr int kPoolIdleEncodes = 120;
+  static constexpr int kPoolIdleEncodes = 1800;
   // the groups this encode draws into a surface-sized offscreen, by row
   std::vector<bool> whole_;
   std::vector<Seed> seeds_;

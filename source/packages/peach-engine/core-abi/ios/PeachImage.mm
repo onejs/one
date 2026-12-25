@@ -528,11 +528,20 @@ NSURL* resolve(NSString* url) {
   return [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:url];
 }
 
+#if PEACH_PLAIN_IOS
+// standardizing drops /private only from a path that exists, and an image in the asset
+// catalog has no file, so on a phone its path would never match the bundle's
+static NSString* devicePath(NSString* path) {
+  path = path.stringByStandardizingPath;
+  return [path hasPrefix:@"/private/var/"] ? [path substringFromIndex:@"/private".length] : path;
+}
+#endif
+
 UIImage* imageAsset(NSURL* location) {
 #if PEACH_PLAIN_IOS
   NSBundle* bundle = NSBundle.mainBundle;
-  NSString* root = [bundle.resourcePath.stringByStandardizingPath stringByAppendingString:@"/"];
-  NSString* path = location.path.stringByStandardizingPath;
+  NSString* root = [devicePath(bundle.resourcePath) stringByAppendingString:@"/"];
+  NSString* path = devicePath(location.path);
   if (![path hasPrefix:root]) return nil;
   NSString* name = [path substringFromIndex:root.length];
   NSString* first = name.pathComponents.firstObject;

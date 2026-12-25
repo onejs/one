@@ -927,6 +927,22 @@ sk_sp<SkImageFilter> isolatedCssBackdrop(const CssBlendBackdrop* isolation,
     return content ? SkImageFilters::Shader(std::move(content)) : nullptr;
 }
 
+#if defined(__APPLE__)
+// each pixel the mean of the four it stands for
+static sk_sp<SkImage> halved(const SkImage& image) {
+    const auto half = SkSurfaces::Raster(
+            image.imageInfo().makeWH((image.width() + 1) / 2, (image.height() + 1) / 2));
+    if (!half) return nullptr;
+    const auto scale = SkMatrix::Scale(0.5f, 0.5f);
+    SkPaint paint;
+    paint.setBlendMode(SkBlendMode::kSrc);
+    paint.setShader(image.makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
+                                     SkSamplingOptions(SkFilterMode::kLinear), &scale));
+    half->getCanvas()->drawPaint(paint);
+    return half->makeImageSnapshot();
+}
+#endif
+
 // the material over its box as drawNodeImpl draws it after the shadows: the
 // backdrop signature, a group member's capture, the sample bounds, then
 // paintUIMaterial at the recipe's backdrop capture scale. it reads the
@@ -1089,9 +1105,18 @@ void paintMaterial(Walk& walk, int slot, double x, double y, double w, double h,
         }
 #if defined(__APPLE__)
         if (capturedSurface) {
-            auto filtered = SkSurfaces::Raster(surface->imageInfo());
             auto input = surface->makeImageSnapshot();
-            if (!filtered || !input) {
+            SkMatrix filtering = total;
+            int reduction = 1;
+            if (requested && !isolation && !foreground)
+                for (double blur = peach_paint::cssBackdropBlur(slot) * total.getMinScale();
+                     input && peach_paint::cssBackdropHalves(blur); blur /= 2) {
+                    input = halved(*input);
+                    filtering.postScale(0.5f, 0.5f);
+                    reduction *= 2;
+                }
+            auto filtered = input ? SkSurfaces::Raster(input->imageInfo()) : nullptr;
+            if (!filtered) {
                 capture->failed = true;
                 return;
             }
@@ -1099,7 +1124,7 @@ void paintMaterial(Walk& walk, int slot, double x, double y, double w, double h,
             SkPaint source;
             source.setBlendMode(SkBlendMode::kSrc);
             result->drawImage(input, 0, 0, SkSamplingOptions{}, &source);
-            result->setMatrix(total);
+            result->setMatrix(filtering);
             result->saveLayer(SkCanvas::SaveLayerRec(&area, requested ? &source : nullptr, filter.get(),
                               SkTileMode::kMirror, nullptr, 0));
             result->restore();
@@ -1109,14 +1134,17 @@ void paintMaterial(Walk& walk, int slot, double x, double y, double w, double h,
                 if (!requested)
                     peach_box_clip(canvas, x, y, w, h, radius[0], radius[1], radius[2], radius[3], d[kShape]);
                 canvas->resetMatrix();
-                canvas->drawImage(image, 0, 0, SkSamplingOptions{}, &source);
+                canvas->scale(reduction, reduction);
+                canvas->drawImage(image, 0, 0, SkSamplingOptions(SkFilterMode::kLinear), &source);
                 canvas->restore();
                 if (requested) image = surface->makeImageSnapshot();
+                reduction = 1;
             }
             if (requested) {
                 capture->image = std::move(image);
                 auto& cached = capture->cache;
                 cached.filtered = capture->image;
+                cached.reduction = capture->reduction * reduction;
                 cached.filter = std::move(inputFilter);
                 cached.area = area;
                 cached.matrix = total;
@@ -1792,6 +1820,14 @@ void peach_paint::appendCssFilterStyle(int32_t slot, std::vector<peach_style_ent
     peach_style_store::appendStyleNumbers(entries, paintField("_filter"), numbers);
 }
 
+double peach_paint::cssBackdropBlur(int32_t slot) {
+    double widest = 0;
+    if (const auto* record = cssFilterPaintRecord(slot, true))
+        for (const auto& op : record->ops)
+            if (op.code == peach_filter_ops::kBlur) widest = std::max(widest, filterSigma(op, slot));
+    return widest;
+}
+
 double peach_paint::cssFilterBlur(int32_t slot) {
     const auto* record = filterRecord(slot);
     if (!record || !record->css) return 0;
@@ -1857,7 +1893,8 @@ void preparePaintFilter(int slot, bool dark) {
     record.lane = key && (key->flags & kKeyLane);
     for (const auto& op : ops) {
         const int code = static_cast<int>(op[0]);
-        record.localOnly |= code == kDropShadow || code == kOpaqueBlur || code == kMetal;
+        record.localOnly |= code == kDropShadow || code == kOpaqueBlur || code == kMetal ||
+            code == kWireframe;
         record.opaque |= code == kOpaqueBlur;
         if (code == kBlur) record.dynamicSigma |= record.lane || op[1] < 0;
         if (code == kMetal) {

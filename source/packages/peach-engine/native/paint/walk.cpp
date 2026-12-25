@@ -583,9 +583,16 @@ half3 d = dst.a > 0 ? dst.rgb / dst.a : half3(0);
 half3 v = dot(d, half3(0.2126, 0.7152, 0.0722)) > split ? max(half3(0), d + darker - 1) : min(half3(1), d + lighter);
 return half4(mix(dst.rgb, v * dst.a, src.a), dst.a);
 })",
+        R"(uniform float3 multiplier;
+half4 main(half4 src, half4 dst) {
+half3 s = half3(multiplier) * src.a;
+half a = src.a + dst.a - src.a * dst.a;
+half3 rgb = s * (1 - dst.a) + dst.rgb * (1 - src.a) + s * dst.rgb;
+return half4(clamp(rgb, half3(0), half3(a)), a);
+})",
     };
-    static sk_sp<SkRuntimeEffect> effects[4];
-    if (kind < 0 || kind >= 4) peach_fatal("invalid native blend effect");
+    static sk_sp<SkRuntimeEffect> effects[5];
+    if (kind < 0 || kind >= 5) peach_fatal("invalid native blend effect");
     if (!effects[kind]) {
         auto [effect, error] = SkRuntimeEffect::MakeForBlender(SkString(sources[kind]));
         if (!effect) peach_fatal("the native blend effect did not compile");
@@ -3946,6 +3953,18 @@ void visit(Walk& walk, int slot, double childX, double childY, double txOffX, do
     if (tableRaster && !walk.retaining && !listMoving &&
         tableVisit(walk, slot, childX, childY, txOffX, txOffY, clip, pathGen, chunk))
         return;
+    if (const auto& facts = peach_paint::nodeFacts(slot); !walk.retaining &&
+        (facts.canvasOutline || facts.noteScale == peach_paint::CanvasNoteScale::anchor)) {
+        // a host chunk replays under later camera scales, and these read the scale
+        if (const auto outer = peach_recorded::canvases.find(walk.canvas);
+            outer != peach_recorded::canvases.end()) {
+            outer->second.live = true;
+            const auto drawable = makeLiveRetainedDraw(
+                    walk, slot, childX, childY, txOffX, txOffY, pathGen);
+            walk.canvas->drawDrawable(drawable.get());
+            return;
+        }
+    }
     if (walk.retaining) {
         // a stale node classifies now. left live, a fresh subtree would nest
         // one playback of the parent's program per level of its depth
@@ -5545,6 +5564,8 @@ void peach_paint::commitSharedStyleFacts(int slot, const std::shared_ptr<PaintSt
     const bool nextGlass = (shared->policyBits & kPolicyLiquidGlass) != 0;
     if (prevGlass != nextGlass)
         liveGlassStyleCount += nextGlass ? 1u : static_cast<uint32_t>(-1);
+    if (((prevPtr ? prevPtr->policyBits : 0) ^ shared->policyBits) & kPolicyBackdropFilter)
+        peach_style_store::backdropPaintChanged(slot);
     const bool prevMirror = prevPtr && (prevPtr->flags & kMirrorChildren) != 0;
     const bool nextMirror = (shared->flags & kMirrorChildren) != 0;
     if (prevMirror != nextMirror)
@@ -5645,9 +5666,12 @@ void peach_paint::commitStyleFacts(int slot, PaintStyleFacts next) {
         const auto& b = previous.keys[i];
         changed = a.field != b.field || a.flags != b.flags || a.owned() != b.owned();
     }
-    const bool prevGlass = (previous.policyBits & kPolicyLiquidGlass) != 0;
+    const uint32_t previousPolicy = previous.policyBits;
+    const bool prevGlass = (previousPolicy & kPolicyLiquidGlass) != 0;
     const bool prevMirror = (previous.flags & kMirrorChildren) != 0;
     next.rebuildIndex(nextStyleFactsRevision());
+    if ((previousPolicy ^ next.policyBits) & kPolicyBackdropFilter)
+        peach_style_store::backdropPaintChanged(slot);
     const bool nextGlass = (next.policyBits & kPolicyLiquidGlass) != 0;
     if (prevGlass != nextGlass)
         liveGlassStyleCount += nextGlass ? 1u : static_cast<uint32_t>(-1);
@@ -6326,7 +6350,8 @@ inline bool paintShadowSilhouette(int slot, std::vector<int>& links) {
                     !store::boxPaintsAtMostFill(child,child,child,child,child,
                         (clips ? 1 : 0) | (policyContext.usesLegacyShadows() ? 8 : 0) |
                         (policyContext.elevationShadow ? 16 : 0) | (policyContext.dark ? 32 : 0))) return false;
-                if (paintPotentialColor(policyStyle(child,"backgroundColor"))) {
+                if (store::borderFillVisible(child) ||
+                    paintPotentialColor(policyStyle(child,"backgroundColor"))) {
                     const auto* fill = styleFacts(child).key(paintField("backgroundColor"));
                     if ((fill && !fill->staticShadowInput()) ||
                         store::borderBox(child,policyContext.dark).fill[3] < 1 || !paintOwnClip(child,clips)) return false;
@@ -6370,9 +6395,13 @@ bool peach_paint::sourceHidden(int slot) {
         for (int at = ints(ints(slot)[kParent])[kFirstChild]; at >= 0 && at != slot; at = ints(at)[kNextSibling])
             scroll = at;
         if (scroll < 0 || !policyKind(scroll, "scrollview")) return false;
-        const double inset = peach::scroll::sceneDragCandidate(
-            peach_core_scene::sceneSlots().handle(scroll), PEACH_PERSONALITY_IOS).inset_top;
-        return inset > 0 && doubles(scroll)[kScrollY] + inset <= 0.5;
+        const auto handle = peach_core_scene::sceneSlots().handle(scroll);
+        const double inset = peach::scroll::sceneDragCandidate(handle, PEACH_PERSONALITY_IOS).inset_top;
+        if (inset <= 0 || doubles(scroll)[kScrollY] + inset > 0.5) return false;
+        // a list that starts inside the status bar's band rests with content under it (signatures, iOS 27.0)
+        double bounds[4];
+        return !peach_core_scene::readPresentedBounds(handle, bounds) ||
+            bounds[1] + inset >= peach_core_scene::sceneDevice().safe_top - 0.5;
     }
 #endif
     return true;

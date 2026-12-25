@@ -804,7 +804,10 @@ export interface PeachCore extends Partial<PeachHtmlGeometry> {
     command: AnimationCommand,
     value: number,
   ): AnimationState
-  /** Pairs of effect end time and milliseconds remaining. A paused effect has -1 remaining. */
+  /**
+   * Triples of a number that stays the effect's own while it runs, its end time and the
+   * milliseconds left of it. A paused effect has -1 left.
+   */
   animationTimes?(node: PeachNode): ArrayLike<number>
   computedStyle?(node: PeachNode): Uint8Array
   // compile turns the selector into a stylesheet record for a core that matches in its own

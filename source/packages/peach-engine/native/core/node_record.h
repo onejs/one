@@ -55,19 +55,18 @@ enum RecordFlags {
   kFragmentRecord = 1, kPortalRecord = 2, kAuthoredParent = 4,
   kAuthoredChildren = 8, kTextHostRecord = 16, kYogaFrameRecord = 32,
   kReleasingClient = 64, kSelectionClipProp = 128,
-  kNativePlacementChild = 256, kNativePlacementOrigin = 512, kReplayRecord = 1024,
+  kReplayRecord = 1024,
   kDetachingClient = 2048, kShellPressRecord = 4096,
   kGeneratedBefore = 8192, kGeneratedAfter = 16384, kGeneratedContent = 32768,
   kGeneratedMarker = 65536, kGeneratedPlaceholder = 131072, kKeepsStackingChildren = 262144,
   kControllerSurfaceRecord = 524288, kImportedTextPaint = 1048576,
-  kInsetOwningContainer = 2097152, kGeneratedFirstLetter = 4194304, kFabricDrawnByParent = 8388608,
+  kInsetOwningContainer = 2097152, kGeneratedFirstLetter = 4194304,
   kSwiftGeometryReader = 1u << 24, kSwiftGeometrySource = 1u << 25, kSwiftGeometrySafeArea = 1u << 26,
   kSwiftGeometryFlags = kSwiftGeometryReader | kSwiftGeometrySource | kSwiftGeometrySafeArea,
   kFabricMaskSlot = 1u << 27,
   kRotationUsesArrivingFrame = 1u << 28,
   kImportedReactChild = 1u << 29,
   kFieldPlaceholder = 1u << 30,
-  kImportedFabricDrawnByParent = 1u << 31,
   kReactAuthoredRecord = kAuthoredChildren | kImportedReactChild,
   kGeneratedRecord = kGeneratedBefore | kGeneratedAfter | kGeneratedContent |
       kGeneratedMarker | kGeneratedPlaceholder | kGeneratedFirstLetter
@@ -197,7 +196,6 @@ struct NodeRecord {
   uint32_t scalarBits = 0;
   int8_t retainedBase = -1;
   bool extendedValuesDirty = false;
-  bool fabricPlacedRemotely = false;
   uint8_t surfaceChangeFlags = 0;
   uint8_t geometryRecent = 0;
   uint8_t styleFamilyReady = 0, styleFamilyPresent = 0, styleFamilySampled = 0;
@@ -264,7 +262,6 @@ struct NodeRecord {
     textChildren = 0;
     scalarBits = 0;
     retainedBase = -1;
-    fabricPlacedRemotely = false;
     surfaceChangeFlags = 0;
     geometryRecent = 0;
     styleFamilyReady = 0;
@@ -504,7 +501,7 @@ struct NodeRecord {
     // imported nodes carry scroll configuration in the scene packet
     return origin ? !scrollConfig.empty() : kNodeKindNames[int(values[kNodeKind])] == "scrollview";
   }
-  bool hidden() const { return values[kHidden] || values[kClippedSubview] || (flags & kFabricDrawnByParent); }
+  bool hidden() const { return values[kHidden] || values[kClippedSubview]; }
 };
 
 inline std::vector<std::unique_ptr<peach::hit::Record>>& hitRecordPool() {

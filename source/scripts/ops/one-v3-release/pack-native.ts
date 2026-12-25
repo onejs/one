@@ -906,7 +906,7 @@ async function assembleCompilerPackage(
       assertJavaScriptSourceProtection(destination, contents)
     await writeFile(out, contents)
   }
-  for (let index = 0; index < queue.length; ) {
+  for (let index = 0; index < queue.length;) {
     const batch = queue.slice(index, index + 32)
     await Promise.all(batch.map(compileInput))
     index += batch.length

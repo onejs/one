@@ -269,8 +269,6 @@ struct Record {
 };
 inline constexpr uint32_t kStickyHiddenWire = 1u << 27;
 inline constexpr uint32_t kRemoveClippedWire = 1u << 29;
-inline constexpr uint32_t kPlacementChildWire = 1u << 30;
-inline constexpr uint32_t kPlacementOriginWire = 1u << 31;
 inline constexpr uint32_t kCanvasNoteScaleMask = 3u;
 inline constexpr uint32_t kCanvasOutlineBit = 1u << 2;
 inline constexpr uint32_t kCanvasPropsBit = 1u << 4;
@@ -362,10 +360,6 @@ inline void encodeRemoteRootProps(Bytes& bytes, const PaintValue& value, uint32_
     for (const auto& entry : large) { append(bytes, entry.first); encode(bytes, *entry.second); }
   }
 }
-inline uint32_t importedPaintVisibility(const peach_core_scene::NodeRecord& node, uint32_t flags) {
-  if (!(node.flags & peach_core_scene::kImportedFabricDrawnByParent)) return flags;
-  return (flags & ~kNodeHidden) | (node.hidden() ? kNodeHidden : 0u);
-}
 inline uint32_t computeWireFlags(const peach_core_scene::NodeRecord& node, int slot,
                                  const PaintNodeFacts& facts, bool hasLayout) {
   const auto interaction = uint32_t(node.values[peach_core_scene::kInteractionFacts]);
@@ -376,9 +370,7 @@ inline uint32_t computeWireFlags(const peach_core_scene::NodeRecord& node, int s
   return (facts.flags & ~kNodeCssAboveInFlow) |
       (aboveInFlow ? kNodeCssAboveInFlow : 0u) |
       ((interaction & peach_core_scene::kStickyHiddenOnScroll) ? kStickyHiddenWire : 0u) |
-      ((interaction & peach_core_scene::kRemoveClippedSubviews) ? kRemoveClippedWire : 0u) |
-      ((node.flags & peach_core_scene::kNativePlacementChild) ? kPlacementChildWire : 0u) |
-      ((node.flags & peach_core_scene::kNativePlacementOrigin) ? kPlacementOriginWire : 0u);
+      ((interaction & peach_core_scene::kRemoveClippedSubviews) ? kRemoveClippedWire : 0u);
 }
 inline uint32_t computeWireFlags(const peach_core_scene::NodeRecord& node, int slot,
                                  const PaintNodeFacts& facts) {
@@ -1165,15 +1157,9 @@ inline void adopt(peach_core_scene::NodeRecord& node, int slot, const uint8_t* b
     facts.kind = wireKind;
   }
   // promotion belongs to this side's layer pass, which flips it only while these facts show it
-  facts.flags = (wireFlags & ~(kStickyHiddenWire | kRemoveClippedWire |
-      kPlacementChildWire | kPlacementOriginWire | kNodePromoted)) |
+  facts.flags = (wireFlags & ~(kStickyHiddenWire | kRemoveClippedWire | kNodePromoted)) |
       (facts.flags & kRetainedPaintFlags) |
       (!isCreated && node.read(kPromotedLayer) ? kNodePromoted : 0u);
-  if (!isCreated || (wireFlags & (kPlacementChildWire | kPlacementOriginWire))) {
-    node.flags = (node.flags & ~(kNativePlacementChild | kNativePlacementOrigin)) |
-        ((wireFlags & kPlacementChildWire) ? kNativePlacementChild : 0u) |
-        ((wireFlags & kPlacementOriginWire) ? kNativePlacementOrigin : 0u);
-  }
   if (!isCreated || (wireFlags & (kStickyHiddenWire | kRemoveClippedWire))) {
     node.values[kInteractionFacts] =
         (uint32_t(node.values[kInteractionFacts]) & ~(kStickyHiddenOnScroll | kRemoveClippedSubviews)) |
@@ -1207,11 +1193,8 @@ inline void adopt(peach_core_scene::NodeRecord& node, int slot, const uint8_t* b
   }
   const bool isTi = (facts.flags & kNodeTextInput) != 0 || decoded->textInput;
   if (isTi || (!isCreated && !textInputSlots.empty())) trackTextInputSlot(slot, isTi);
-  if (node.flags & peach_core_scene::kImportedFabricDrawnByParent) {
-    facts.flags = importedPaintVisibility(node, facts.flags);
-  } else if (!isCreated || (facts.flags & kNodeHidden)) {
+  if (!isCreated || (facts.flags & kNodeHidden))
     node.write(peach_core_scene::kHidden, (facts.flags & kNodeHidden) != 0);
-  }
 }
 inline bool sameOwnPaintProps(const peach_core_scene::NodeRecord& node, int slot,
                              const uint8_t* bytes, size_t length, bool compareStyleEpoch = true,
@@ -1237,7 +1220,7 @@ inline bool sameOwnPaintProps(const peach_core_scene::NodeRecord& node, int slot
 
   const uint32_t expectedFlags = computeWireFlags(node, slot, facts);
   const uint32_t held = kNodePromoted | (expectedFlags & kRetainedPaintFlags);
-  const uint32_t wireFlags = importedPaintVisibility(node, header[2]);
+  const uint32_t wireFlags = header[2];
   if ((expectedFlags & ~held) != (wireFlags & ~held)) return false;
 
   const uint8_t* const d = bytes + sizeof header;

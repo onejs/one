@@ -79,6 +79,7 @@ export function buildMacSwiftPackageDylib({
   support,
   emitModule,
   controlHeader,
+  controlHeaders,
   hasAppPackages,
   swiftFlags = [],
   linkFlags = [],
@@ -94,6 +95,7 @@ export function buildMacSwiftPackageDylib({
   // the directory that receives this dylib's .swiftmodule
   emitModule?: string
   controlHeader?: string
+  controlHeaders?: readonly string[]
   hasAppPackages: boolean
   swiftFlags?: readonly string[]
   linkFlags?: readonly string[]
@@ -103,6 +105,7 @@ export function buildMacSwiftPackageDylib({
   const eventsSource = join(here, 'PeachMacSwiftEvents.mm')
   const headers = [
     ...(controlHeader ? [controlHeader] : []),
+    ...(controlHeaders ?? []),
     ...(hasAppPackages ? [eventsHeader] : []),
   ]
   // the headers reach Swift as a clang module beside the swiftmodule, since a textual

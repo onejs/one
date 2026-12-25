@@ -1,12 +1,10 @@
-import { type StdioOptions, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import zlib from 'node:zlib'
-import { terminateProcessTree } from './process-group.ts'
-import type { Writable } from 'node:stream'
+import { Worker } from 'node:worker_threads'
+import { endWindowsProcessTree, terminateProcessTree } from './process-group.ts'
 import { removeRetryingSync, renameRetryingSync } from '@one/host-paths/files'
 
 // sha256-verified downloads and the per-tree install lock shared by the native
@@ -72,10 +70,13 @@ export function isErrnoCode(err: unknown, ...codes: string[]): boolean {
   return err instanceof Error && 'code' in err && codes.includes(String(err.code))
 }
 
-class DownloadHttpError extends Error {
+/** the server answered, but not with the file. */
+export class DownloadHttpError extends Error {
+  readonly status: number
   readonly retryable: boolean
   constructor(status: number, statusText: string, url: string) {
     super(`download failed: ${status} ${statusText} (${url})`)
+    this.status = status
     this.retryable = status < 400 || status >= 500 || status === 408 || status === 429
   }
 }
@@ -166,6 +167,12 @@ export async function downloadToFile(
   destPath: string,
   signal?: AbortSignal,
   headers?: Record<string, string>,
+  /** told of each try's own file and its bytes so far. each piece waits for `pace`. */
+  follower?: {
+    started?(file: string): void
+    wrote?(written: number): void
+    pace?(): Promise<void>
+  },
 ): Promise<void> {
   fs.mkdirSync(path.dirname(destPath), { recursive: true })
   const tmp = `${destPath}.partial`
@@ -183,8 +190,10 @@ export async function downloadToFile(
       }
       reader = res.body.getReader()
       handle = await fs.promises.open(tmp, 'w')
+      follower?.started?.(tmp)
       let written = 0
       for (;;) {
+        await follower?.pace?.()
         signal?.throwIfAborted()
         const { done, value } = await reader.read().catch(connectionFailed(url, signal))
         if (done) break
@@ -198,6 +207,7 @@ export async function downloadToFile(
           offset += bytesWritten
         }
         written += value.byteLength
+        follower?.wrote?.(written)
       }
       await handle.close()
       handle = undefined
@@ -233,7 +243,7 @@ export async function downloadToFile(
 
 /** keep an archive file at destPath whose sha256 is the expected digest, downloading
  *  it unless a verified copy is already there. a copy lands by rename only once it
- *  verifies, so concurrent callers each see a complete file or none. */
+ *  verifies, and a concurrent caller waits for the first one's copy. */
 export async function downloadVerifiedFile({
   url,
   destPath,
@@ -248,18 +258,25 @@ export async function downloadVerifiedFile({
   signal?: AbortSignal
 }): Promise<void> {
   if (await hasVerifiedFile(destPath, sha256, signal)) return
-  const download = `${destPath}.${crypto.randomUUID()}.download`
-  try {
-    await downloadToFile(url, download, signal)
-    const actual = await digestFile(download, 'sha256', 'hex', signal)
-    if (actual !== sha256)
-      throw new Error(
-        `sha256 mismatch for ${label}: expected ${sha256}, actual ${actual}`,
-      )
-    fs.renameSync(download, destPath)
-  } finally {
-    fs.rmSync(download, { force: true })
-  }
+  await withRuntimeInstallLock(
+    destPath,
+    async () => {
+      if (await hasVerifiedFile(destPath, sha256, signal)) return
+      const download = `${destPath}.${crypto.randomUUID()}.download`
+      try {
+        await downloadToFile(url, download, signal)
+        const actual = await digestFile(download, 'sha256', 'hex', signal)
+        if (actual !== sha256)
+          throw new Error(
+            `sha256 mismatch for ${label}: expected ${sha256}, actual ${actual}`,
+          )
+        fs.renameSync(download, destPath)
+      } finally {
+        fs.rmSync(download, { force: true })
+      }
+    },
+    signal,
+  )
 }
 
 export async function hasVerifiedFile(
@@ -303,10 +320,13 @@ export interface VerifiedTarball {
   stripComponents?: number
   // names the artifact in errors
   label: string
+  // awaited before each piece of the download, for one that can come after others
+  pace?(): Promise<void>
 }
 
-/** download a .tar.gz, .tar.zst or .zip, refuse it unless its digest matches, unpack it beside
- *  destDir, and move it into place only once its marker file is there. several
+/** download a .tar.gz, .tar.zst or .zip, unpack it beside destDir, refuse it unless its digest
+ *  matches, and move it into place only once its marker file is there. a tar unpacks while
+ *  it arrives; tar keeps names and links inside its directory, whatever the bytes. several
  *  processes may install the same tree at once: each unpacks into its own
  *  staging dir and lands it by rename, so the tree in place is always one
  *  complete verified copy. */
@@ -333,14 +353,48 @@ async function installVerifiedTarballLocked(
   const { url, headers, digest, destDir, installedMarker, label, localPath, signal } =
     tarball
   signal?.throwIfAborted()
-  const downloadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-delivery-download-'))
-  const archivePath = localPath ?? path.join(downloadDir, 'archive')
-  const tmpDir = fs.mkdtempSync(
-    path.join(path.dirname(destDir), `.installing-${path.basename(destDir)}-`),
-  )
+  const parent = path.dirname(destDir)
+  const stagingPrefix = `.installing-${path.basename(destDir)}-`
+  // this process holds the tree's lock, so another staging dir belongs to an install
+  // that ended early. mkdtemp adds six characters.
+  for (const name of fs.readdirSync(parent))
+    if (name.startsWith(stagingPrefix) && name.length === stagingPrefix.length + 6)
+      removeRetryingSync(path.join(parent, name), { recursive: true, force: true })
+  const staging = fs.mkdtempSync(path.join(parent, stagingPrefix))
+  const archivePath = localPath ?? path.join(staging, 'archive')
+  const { pathname } = new URL(url)
+  const zip = pathname.endsWith('.zip')
+  // each try unpacks as it downloads, into a directory of its own.
+  const unpackings: TarballUnpacking[] = []
+  const follower = {
+    started(file: string) {
+      void unpackings.at(-1)?.stop()
+      const unpacking = unpackTarball(file, {
+        directory: fs.mkdtempSync(path.join(staging, 'tree-')),
+        zstd: pathname.endsWith('.tar.zst'),
+        stripComponents: tarball.stripComponents ?? 0,
+      })
+      // reported once the archive proves to be the declared one.
+      unpacking.done.catch(() => {})
+      unpackings.push(unpacking)
+    },
+    wrote: (written: number) => unpackings.at(-1)?.wrote(written),
+    pace: tarball.pace,
+  }
+  const stop = () => {
+    for (const unpacking of unpackings) void unpacking.stop()
+  }
+  signal?.addEventListener('abort', stop, { once: true })
   try {
     for (let attempt = 1; ; attempt++) {
-      if (!localPath) await downloadToFile(url, archivePath, signal, headers)
+      if (!localPath)
+        await downloadToFile(
+          url,
+          archivePath,
+          signal,
+          headers,
+          zip ? { pace: tarball.pace } : follower,
+        )
       const actual = await digestFile(
         archivePath,
         digest.algorithm,
@@ -353,18 +407,23 @@ async function installVerifiedTarballLocked(
           `${digest.algorithm} mismatch for ${label}: expected ${digest.value}, actual ${actual}`,
         )
       }
+      // Windows refuses to move the next try over an archive that is still read
+      await unpackings.at(-1)?.stop()
     }
-    const { pathname } = new URL(url)
-    if (pathname.endsWith('.zip'))
+    let tmpDir: string
+    if (zip) {
+      tmpDir = fs.mkdtempSync(path.join(staging, 'tree-'))
       await (tarball.extractZip ?? extractZip)(archivePath, tmpDir, signal)
-    else
-      await extractTarball(
-        archivePath,
-        pathname.endsWith('.tar.zst'),
-        tmpDir,
-        tarball.stripComponents ?? 0,
-        signal,
-      )
+    } else {
+      if (localPath) follower.started(archivePath)
+      const unpacking = unpackings.at(-1)!
+      unpacking.wrote(fs.statSync(archivePath).size, true)
+      await unpacking.done.catch((error: unknown) => {
+        signal?.throwIfAborted()
+        throw error
+      })
+      tmpDir = unpacking.directory
+    }
     await tarball.prepare?.(tmpDir)
     signal?.throwIfAborted()
     if (!fs.existsSync(path.join(tmpDir, installedMarker))) {
@@ -407,8 +466,9 @@ async function installVerifiedTarballLocked(
       }
     }
   } finally {
-    removeRetryingSync(tmpDir, { recursive: true, force: true })
-    fs.rmSync(downloadDir, { recursive: true, force: true })
+    signal?.removeEventListener('abort', stop)
+    await Promise.all(unpackings.map((unpacking) => unpacking.stop()))
+    removeRetryingSync(staging, { recursive: true, force: true })
   }
 }
 
@@ -422,36 +482,163 @@ function extractZip(
   return runExtractor('ditto', ['-x', '-k', zipPath, destDir], signal)
 }
 
-async function extractTarball(
-  tarPath: string,
-  zstd: boolean,
-  destDir: string,
-  stripComponents: number,
-  signal?: AbortSignal,
-): Promise<void> {
-  // tar run as root restores each file's owner, which many containers refuse
-  const args = [zstd ? '-xf' : '-xzf', '-', '--no-same-owner']
-  if (stripComponents > 0) args.push(`--strip-components=${stripComponents}`)
-  // not every system tar reads zstd (macOS bsdtar does not), and archives packed
-  // with a long-distance window need the decoder's window raised to match.
-  if (zstd) {
-    const decoder = zlib.createZstdDecompress({
-      params: { [zlib.constants.ZSTD_d_windowLogMax]: 30 },
-    })
-    // consume archive padding before closing the decoder's pipe.
-    await runExtractor('tar', ['--ignore-zeros', ...args], signal, {
-      cwd: destDir,
-      stdin: (stdin) =>
-        pipeline(fs.createReadStream(tarPath), decoder, stdin, { signal }),
-    })
-    return
+const UNPACK_WORKER = `
+const { spawn } = require('node:child_process')
+const fs = require('node:fs')
+const { Readable } = require('node:stream')
+const { pipeline } = require('node:stream/promises')
+const { promisify } = require('node:util')
+const { parentPort, workerData } = require('node:worker_threads')
+const zlib = require('node:zlib')
+const { fd, zstd, directory, stripComponents } = workerData
+let written = 0
+let complete = false
+let wake = () => {}
+parentPort.on('message', (grown) => {
+  written = grown.written
+  complete = grown.complete
+  wake()
+})
+const read = promisify(fs.read)
+async function* contents() {
+  for (let at = 0; ; ) {
+    if (at < written) {
+      const chunk = Buffer.allocUnsafe(Math.min(written - at, 1 << 20))
+      const { bytesRead } = await read(fd, chunk, 0, chunk.length, at)
+      if (!bytesRead) throw new Error('the archive is shorter than its download')
+      at += bytesRead
+      yield chunk.subarray(0, bytesRead)
+    } else if (complete) return
+    else await new Promise((resolve) => (wake = resolve))
   }
-  // windows tar can mangle non-ascii arguments; pass the archive by descriptor.
-  const archive = fs.openSync(tarPath, 'r')
-  try {
-    await runExtractor('tar', args, signal, { cwd: destDir, stdin: archive })
-  } finally {
-    fs.closeSync(archive)
+}
+// tar run as root restores each file's owner, which many containers refuse
+const args = [zstd ? '-xf' : '-xzf', '-', '--no-same-owner']
+if (stripComponents > 0) args.push('--strip-components=' + stripComponents)
+// consume archive padding before closing the decoder's pipe
+if (zstd) args.unshift('--ignore-zeros')
+const tar = spawn('tar', args, {
+  cwd: directory,
+  stdio: ['pipe', 'ignore', 'pipe'],
+  windowsHide: true,
+})
+let said = ''
+tar.stderr.on('data', (chunk) => {
+  said = (said + chunk).slice(-2000)
+})
+// not every system tar reads zstd (macOS bsdtar does not), and archives packed
+// with a long-distance window need the decoder's window raised to match.
+const decoder = zstd && zlib.createZstdDecompress({
+  params: { [zlib.constants.ZSTD_d_windowLogMax]: 30 },
+})
+const fed = pipeline([Readable.from(contents()), decoder, tar.stdin].filter(Boolean)).then(
+  () => {},
+  (error) => error.message,
+)
+tar.on('error', (error) => parentPort.postMessage({ failure: error.message }))
+tar.on('close', async (code, endedBy) => {
+  const failure = code === 0 && zstd ? await fed : undefined
+  parentPort.postMessage({ closed: { code, endedBy, said, failure } })
+})
+parentPort.postMessage({ pid: tar.pid })
+`
+
+type UnpackMessage = {
+  pid?: number
+  failure?: string
+  closed?: {
+    code: number | null
+    endedBy: NodeJS.Signals | null
+    said: string
+    failure?: string
+  }
+}
+
+interface TarballUnpacking {
+  directory: string
+  /** the archive holds this many bytes so far, and no more once it is complete. */
+  wrote(written: number, complete?: boolean): void
+  done: Promise<void>
+  /** end tar if it still runs, and wait until it writes nothing more. */
+  stop(): Promise<void>
+}
+
+/** unpack a .tar.gz or .tar.zst into `directory` while it still downloads, on a thread of
+ *  its own: a first open unpacks gigabytes while its own thread prepares the app. */
+function unpackTarball(
+  archive: string,
+  options: { directory: string; zstd: boolean; stripComponents: number },
+): TarballUnpacking {
+  // a finished download is renamed, so the thread reads the file opened here.
+  const fd = fs.openSync(archive, 'r')
+  const worker = new Worker(UNPACK_WORKER, {
+    eval: true,
+    // node reads the source as a module when the parent's own flags ask for that.
+    execArgv: [],
+    workerData: { fd, ...options },
+  })
+  let pid: number | undefined
+  let stopped = false
+  const end = () => {
+    if (pid === undefined) return
+    if (process.platform === 'win32') {
+      // it fails once tar exited by itself; its close message is on the way
+      void endWindowsProcessTree(pid).catch(() => {})
+      return
+    }
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {
+      // tar exited by itself; its close message is on the way
+      pid = undefined
+    }
+  }
+  const done = new Promise<void>((resolve, reject) => {
+    worker.on('message', (message: UnpackMessage) => {
+      if (message.pid !== undefined) {
+        pid = message.pid
+        if (stopped) end()
+      }
+      const { closed } = message
+      if (message.failure) reject(new Error(message.failure))
+      if (!closed) return
+      pid = undefined
+      const { code, endedBy, said, failure } = closed
+      if (said) process.stderr.write(said)
+      if (code === 0 && !failure) resolve()
+      else if (code === 0) reject(new Error(failure))
+      else {
+        const ended = endedBy ? `was stopped by ${endedBy}` : `exited with code ${code}`
+        const why = said.trim().split(/\r?\n/)[0]
+        reject(
+          Object.assign(new Error(`tar ${ended}${why ? `: ${why}` : ''}`), {
+            cmd: 'tar',
+            status: code,
+            signal: endedBy,
+          }),
+        )
+      }
+    })
+    worker.on('error', reject)
+    worker.on('exit', () => reject(new Error(`unpacking ${archive} ended early`)))
+  })
+  const settled = done.then(
+    () => {},
+    () => {},
+  )
+  const closed = settled.then(async () => {
+    await worker.terminate()
+    fs.closeSync(fd)
+  })
+  return {
+    directory: options.directory,
+    wrote: (written, complete = false) => worker.postMessage({ written, complete }),
+    done,
+    stop: () => {
+      stopped = true
+      end()
+      return closed
+    },
   }
 }
 
@@ -459,18 +646,10 @@ async function runExtractor(
   command: string,
   args: string[],
   signal?: AbortSignal,
-  input?: { cwd: string; stdin: number | ((stdin: Writable) => Promise<void>) },
 ): Promise<void> {
   signal?.throwIfAborted()
-  const stdin = input?.stdin
-  const stdio: StdioOptions = [
-    typeof stdin === 'function' ? 'pipe' : (stdin ?? 'ignore'),
-    'inherit',
-    'pipe',
-  ]
   const child = spawn(command, args, {
-    cwd: input?.cwd,
-    stdio,
+    stdio: ['ignore', 'inherit', 'pipe'],
     detached: process.platform !== 'win32',
     windowsHide: true,
   })
@@ -479,9 +658,6 @@ async function runExtractor(
     process.stderr.write(chunk)
     said = (said + chunk.toString()).slice(-2000)
   })
-  const fed = typeof stdin === 'function' && child.stdin ? stdin(child.stdin) : undefined
-  // a broken feed ends the extractor's input; its own error is reported below.
-  void fed?.catch(() => {})
   let stopping: Promise<void> | undefined
   const abort = () => {
     stopping ??= terminateProcessTree(child)
@@ -519,7 +695,6 @@ async function runExtractor(
       signal?.addEventListener('abort', abort, { once: true })
       if (signal?.aborted) abort()
     })
-    await fed
   } finally {
     signal?.removeEventListener('abort', abort)
     await stopping

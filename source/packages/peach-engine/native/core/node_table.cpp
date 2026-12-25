@@ -1,5 +1,4 @@
 #include "node_table.h"
-#include "one_surface.h"
 #include "tenant_counters.h"
 #include "node_kinds.h"
 #include "node_paint_state.h"
@@ -1973,9 +1972,6 @@ void fabricHoistState(int slot, std::vector<int32_t>* append, bool* hoisted, boo
   }
   if (hoisted) *hoisted |= scene.resolve(record->stacking.host) >= 0;
   if (host) *host |= !members.empty();
-  // the UIKit view holding a React owner's children also holds what hoists to the owner
-  if (const int owner = peach::one::reactAdoptedOwner(slot); owner >= 0)
-    fabricHoistState(owner, append, nullptr, host);
 #else
   (void)slot;
   (void)append;
@@ -2006,9 +2002,5 @@ bool peach_paint::syncHoistFlags(int slot) {
   fabricHoistState(slot, nullptr, &hoisted, &host);
   const bool member = peach_scene_flags_write(slot, 2, peach_scene::kHoisted, hoisted);
   const bool changed = peach_scene_flags_write(slot, 2, peach_scene::kHoistHost, host) || member;
-  if (const int view = peach::one::reactAdoptingView(slot); view >= 0) {
-    syncHoistFlags(view);
-    peach_scene_child_order_changed(view);
-  }
   return changed;
 }

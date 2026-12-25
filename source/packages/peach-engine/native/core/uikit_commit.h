@@ -90,11 +90,10 @@ struct PressEvents { EventSlot action; uint32_t pressIn, pressOut; };
 struct LongPressSlot { EventSlot event; double delayMs, maximumDistance; };
 enum class InputTargetKind : uint32_t { clear, touch, scroll, hitTest };
 struct InputTarget { uint32_t root; InputTargetKind kind; };
-enum class OnePlacementRole : uint32_t { hostView = 1, contentView, fabricChild };
+enum class OnePlacementRole : uint32_t { hostView = 1, contentView };
 struct OnePlacement {
   OnePlacementRole role;
-  // a content view's React mask by tag, when UIKit knows the mask's view but not its node
-  uint32_t maskTag;
+  uint32_t reserved;
   peach_node oneNode, hostContentNode;
 };
 static_assert(sizeof(OnePlacement) == 24);
@@ -150,6 +149,8 @@ inline constexpr uint32_t kAccessibilityLabelsOnly = 1;
 inline constexpr uint32_t kBatchScrollMovePhase = 1u << 31;
 inline constexpr uint32_t kFrameScrollDeferPhase = 1u << 30;
 inline constexpr uint32_t kSystemGesturePossiblePhaseBit = 1u << 30;
+// not a phase of the finger: a scroll view around the touched view began to drag with it
+inline constexpr uint32_t kScrollTookTouchPhase = 4;
 inline constexpr uint32_t kTouchCapabilitiesQuery = 1;
 inline constexpr int32_t kTouchCapabilitiesWithSystemGesture = 2;
 inline constexpr int32_t kTouchCapabilitiesWithFrameScrollDefer = 3;
@@ -172,7 +173,6 @@ static_assert(sizeof(KeyboardPresentation) == 80);
 enum class EditorInput : uint32_t { replace, read, select, focus, blur, submit, clear };
 bool ownsEditor(peach_node node);
 
-uint32_t mountedInputScope(peach_node node);
 peach_node inputRoot(int hitSlot);
 bool receivesInput(peach_node node);
 // has apps read the labels they left unread while drawing. a client connects; an inspection only reads, from apps that drew since the last read
@@ -189,8 +189,9 @@ bool activateLongPress(peach_node node);
 bool dispatchAction(uint32_t scope, EventSlot event, peach_node node, std::string_view payload = {},
                     Input operation = Input::action);
 bool scrollFramePending();
+bool scrollMotionPending();
 int displayFrameDemand();
-int stepDisplayFrames();
+int stepDisplayFrames(bool idle = false);
 int stepDisplayFramesForContainerFlush();
 bool inFrame();
 class FrameScope {
@@ -259,10 +260,6 @@ peach_status stageScroll(peach_txn* txn, peach_node node, const uint8_t* data, s
 peach_status stageLayer(peach_txn* txn, peach_node node, const Layer& layer);
 peach_status stageContents(peach_txn* txn, peach_node node, peach_node source);
 std::vector<uint8_t> bitmapContentsRecord(std::string_view key, const BitmapContents& contents);
-// `holder` as the last published scene drew it. commit it no later than the change that takes
-// the content out
-std::vector<uint8_t> pageCopyRecord(peach_node holder, double scale);
-inline bool pageCopyRequested = false;
 peach_status stageEventSlot(peach_txn* txn, peach_node node, PressEvents events);
 peach_status stageLongPressSlot(peach_txn* txn, peach_node node, LongPressSlot gesture);
 peach_status stageInputTarget(peach_txn* txn, peach_node node, InputTarget target);

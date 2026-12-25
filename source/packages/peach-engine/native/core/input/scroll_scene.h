@@ -21,6 +21,10 @@ constexpr uint32_t kScrollSoftTopEdge = 1u << 2;
 constexpr uint32_t kScrollHiddenTopEdge = 1u << 3;
 // the offset command aligns a swiftui list row
 constexpr uint32_t kScrollListRow = 1u << 4;
+// scrollsToTop is off, so a status bar tap passes the scroll by
+constexpr uint32_t kScrollIgnoresStatusBar = 1u << 5;
+// the scroll declares a hard top edge effect, which a bar draws even without a title
+constexpr uint32_t kScrollHardTopEdge = 1u << 6;
 constexpr uint32_t kScrollIndicatorMask =
     PEACH_SCROLL_NO_HORIZONTAL_INDICATOR | PEACH_SCROLL_NO_VERTICAL_INDICATOR;
 enum KeyboardDismissMode : uint32_t {
@@ -88,9 +92,9 @@ enum class ScrollCommandSource { scene, uikitOffset, uikitShift, endSeek };
 bool runControllerCommand(int slot, const peach_scroll_command& command,
                           ScrollCommandSource source = ScrollCommandSource::scene,
                           std::optional<uint32_t> revision = std::nullopt);
+bool scrollToTopFromStatusBar(int slot);
 void shiftController(int slot, bool horizontal, double delta);
 void scrollMountedReactView(peach_node node, double x, double y, bool animated, bool stopsMotion);
-void notifyShellScrollPhase(peach_node node, int event, const double* release = nullptr);
 void commitReactScrollProps(peach_node node, double automaticInsetShift = 0);
 bool hasReactScrollAnchors();
 void captureScrollAnchorBeforeMutation(peach_node node);
@@ -101,6 +105,11 @@ Range controllerRange(int slot, bool horizontal, double extentDelta = 0);
 // worker driving the view wrote it (a react native app's ui worker), ahead of
 // the copy its scroll events bring this one; false when it has no slots
 bool slotOffset(int slot, double& x, double& y);
+enum class ScrollPhase : uint32_t;
+// the phase a controlled scroll view's mirror reports, or nothing without a controller
+std::optional<ScrollPhase> mirrorPhase(int slot);
+// whether a finger is down on the slot's own scroll controller
+bool scrollTouched(int slot);
 enum class PointerScroll { wheel_delta, wheel_offset, wheel_end, pinch_begin, pinch_move, pinch_end };
 void samplePointerScroll(peach_node node, PointerScroll sample, double a = 0, double b = 0,
                          double c = 0, double d = 0);
@@ -122,6 +131,7 @@ bool workerPointerScroll(peach_node node, WorkerPointerScroll phase, double poin
 bool relayMountedScroll(peach_node node, WorkerPointerScroll phase, double pointer, double time,
                         double x, double y, bool handoff, const ScrollPanTransfer& transfer, double epoch);
 bool uikitPanTracks(peach_node node, int pointer);
+bool uikitPanWaits(peach_node node);
 std::vector<double> pointerWheelTarget(peach_node node);
 std::array<double, 2> pointerWheelShift(peach_node node);
 bool applyShellSample(peach_node node, double x, double y, std::span<const double> packet);

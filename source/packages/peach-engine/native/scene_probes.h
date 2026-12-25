@@ -76,13 +76,12 @@ inline Record authored(int slot, bool detailed = true) {
       leased += jsonQuoted(paintStrings[lease.family] + ':' + paintStrings[name]);
     }
   }
-  const auto opacity = style.key(paintField("opacity")) ? number(d[kOpacity]) : "null";
   out.gate = "{\"viewTag\":" + number(node.tag) +
     ",\"type\":" + jsonQuoted(prop.get("__type").text) +
     ",\"testID\":" + (out.named ? jsonQuoted(out.testId) : "null") +
     ",\"hidden\":" + ((node.flags & kNodeHidden) ? "true" : "false") +
     ",\"display\":" + (key("display").kind == kString ? jsonQuoted(key("display").text) : "null") +
-    ",\"opacity\":" + opacity +
+    ",\"opacity\":" + number(d[kOpacity]) +
     ",\"wireframeHidden\":" + (key("_wireframeHidden").kind == kBoolean && key("_wireframeHidden").number ? "true" : "false") +
     ",\"wireframeWallpaper\":" + (key("_wireframeWallpaper").kind == kBoolean && key("_wireframeWallpaper").number ? "true" : "false") +
     ",\"transform\":{" + transform + "},\"leasedKeys\":[" + leased + "]}";

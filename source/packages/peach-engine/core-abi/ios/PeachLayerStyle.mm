@@ -35,6 +35,8 @@ BOOL PeachApplyCssBackdrop(CALayer* layer, peach_core* core, int slot, CGRect sc
   const auto previous = cache.filtered;
   const auto captured = peach_paint::renderCssBackdrop(core, slot, rect.roundOut(), cache);
   if (!captured) return NO;
+  layer.contentsRect = CGRectMake(0, 0, screenPixels.size.width / (captured->width() * cache.reduction),
+                                  screenPixels.size.height / (captured->height() * cache.reduction));
   if (captured == previous && layer.contents) return YES;
   CGImageRef image = PeachRasterCGImage(captured);
   if (!image) return NO;
@@ -1049,7 +1051,7 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
       CALayer* shadow = PeachBoxShadow(v, scale, bounds, corners, [&](CGRect rect, const std::array<CGSize, 4>& radii, bool reverse) {
         UIBezierPath* path = contour(rect, radii);
         return CGPathCreateCopy(reverse ? [path bezierPathByReversingPath].CGPath : path.CGPath);
-      }, shadowWidths, old ? retained(0) : nil, bool(cssRadii),
+      }, shadowWidths, old ? retained(0) : nil, bool(cssRadii), bool(curves),
         [](CALayer* current, CGPathRef path, CGFloat scale, BOOL evenOdd) -> CALayer* {
           return pathCoverage(current, path, CGPathGetPathBoundingBox(path), CGPointZero, scale, evenOdd);
         });

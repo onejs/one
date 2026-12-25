@@ -39,8 +39,6 @@ constexpr uint32_t kRoot = 1u << 10;
 constexpr uint32_t kView = 1u << 11;
 constexpr uint32_t kText = 1u << 12;
 constexpr uint32_t kPortalView = 1u << 13;
-// drawn only where a native owner mounts it
-constexpr uint32_t kDrawnByParent = 1u << 14;
 // an svg shape, whose fill or stroke native svg tests
 constexpr uint32_t kSvgShape = 1u << 15;
 // a text react native renders as an ios inline run when its parent is a text
@@ -237,8 +235,6 @@ Result local_point(Host& host, int slot, double x, double y, bool in_parent = fa
 // box in this scene: `shift` is how far, in the view's space
 void compose_touch(double shift_x, double shift_y);
 Result touch_point(Host& host, int slot, double x, double y);
-// (x, y) in the react view whose touch handler reports slot's touches, or on the window
-Result page_point(int slot, double x, double y);
 int menu_scroll_exclusion(int slot);
 
 enum GestureKind { kNoGesture = 0, kPanGesture = 1, kDeferredPan = 2, kScrollGesture = 3 };
@@ -358,7 +354,6 @@ Result document(Host& host, int root, const Query& query);
 // the browser engine's host over the paint walk and javascript's shapes
 Host& wasm_host();
 // whether a record is out of hit testing: hidden, or drawn by a native owner that has not mounted it
-bool hiddenRecord(int slot, uint32_t flags);
 
 struct ControllerHitHooks {
   bool (*handlesContextPress)(peach_node) = nullptr;

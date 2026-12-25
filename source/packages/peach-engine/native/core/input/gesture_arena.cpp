@@ -1511,6 +1511,13 @@ void Arena::tick_wheel(double now) {
   }
 }
 
+bool Arena::wants_wheel() const {
+  if (wheel_pan_tag_ || wheel_pinch_tag_) return true;
+  for (const Recognizer* r : order_)
+    if (r->config.enabled && r->config.wheel) return true;
+  return false;
+}
+
 bool Arena::wheel(const std::vector<int>& path, WheelPhase phase, const WheelEvent& event) {
   // only an in-flight ease has a sampled pose that late input must not rewind.
   const double ease_start = std::max(now_, event.time);

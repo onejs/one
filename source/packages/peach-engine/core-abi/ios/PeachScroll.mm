@@ -93,13 +93,17 @@ using namespace peach_composite;
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer*)recognizer {
   if (![super gestureRecognizerShouldBegin:recognizer]) return NO;
-  if (!_css || recognizer != self.panGestureRecognizer) return YES;
+  if (recognizer != self.panGestureRecognizer) return YES;
 
   const CGPoint translation = [self.panGestureRecognizer translationInView:self];
   const CGPoint motion = CGPointEqualToPoint(translation, CGPointZero)
     ? [self.panGestureRecognizer velocityInView:self] : translation;
   namespace action = peach::input::touch_action;
   const uint8_t direction = action::pan_direction(motion.x, motion.y);
+  const peach_core_impl::SurfaceScope scope(_core, _surface);
+  const int slot = peach_core_impl::slotOf(_core, _node);
+  // uikit owns every other rule of a scroll view that is not a css overflow box
+  if (!_css) return !scope || slot < 0 || _core->active->input->allows_scroll_pan(slot, direction, true);
   const BOOL horizontal = (direction & action::kPanX) != 0;
   if (!(_cssAxes & (horizontal ? kScrollCssUserX : kScrollCssUserY))) return NO;
   const BOOL towardEnd = (direction & (action::kPanRight | action::kPanDown)) != 0;
@@ -111,8 +115,6 @@ using namespace peach_composite;
   const CGFloat offset = horizontal ? self.contentOffset.x : self.contentOffset.y;
   const BOOL canScroll = max > min && (towardEnd ? offset < max : offset > min);
   if (!canScroll && !(_cssAxes & (horizontal ? kScrollCssBounceX : kScrollCssBounceY))) return NO;
-  const peach_core_impl::SurfaceScope scope(_core, _surface);
-  const int slot = peach_core_impl::slotOf(_core, _node);
   return scope && slot >= 0 && _core->active->input->allows_scroll_pan(slot, direction, canScroll);
 }
 - (void)setAccessibilityElementsHidden:(BOOL)hidden {

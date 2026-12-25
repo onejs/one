@@ -739,6 +739,7 @@ export function libraryLookupDirectories(
 // beside the conformance fixture tenant output: every file its build consumed, by content.
 export const CONFORMANCE_FIXTURE_RECORD = 'peach-build-inputs-conformance-fixtures.json'
 export const CONFORMANCE_FIXTURE_RECORDS = {
+  core: 'peach-build-inputs-core-fixtures.json',
   library: CONFORMANCE_FIXTURE_RECORD,
   navigation: 'peach-build-inputs-navigation-fixtures.json',
   skia: 'peach-build-inputs-skia-fixtures.json',

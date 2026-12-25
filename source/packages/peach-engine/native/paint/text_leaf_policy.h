@@ -5,7 +5,7 @@ namespace peach_text_paint {
 struct LeafMetrics {
   double width, height, dpr;
   double padLeft, padTop, padRight, padBottom;
-  double offsetX, offsetY, shiftX, shiftY, clipOffset, fittedHeight, baseline;
+  double offsetX, offsetY, shiftX, shiftY, clipOffset, fittedHeight, baseline, lastBaseline;
   bool clips, hostClip, uikit, backing, swift, core, input, transformed;
 };
 struct LeafPlacement {
@@ -32,10 +32,13 @@ inline LeafPlacement leafPlacement(const LeafMetrics& m) {
   if (m.uikit) {
     const double pixelHeight = std::ceil(p.height * m.dpr - 1.0 / 1024);
     const double extra = pixelHeight - p.height * m.dpr;
+    // the last line stands on a pixel already unless paragraph gaps or line heights placed the first there
+    const double last = (m.lastBaseline + p.offsetY) * m.dpr;
+    const double baseline = std::abs(last - peach_js::round(last)) < 1e-3 ? m.lastBaseline : m.baseline;
     if (extra > 1.0 / 1024) {
-      p.offsetY = std::ceil((m.baseline + p.offsetY) * m.dpr + extra) / m.dpr - m.baseline;
+      p.offsetY = std::ceil((baseline + p.offsetY) * m.dpr + extra) / m.dpr - baseline;
       p.padTop -= extra / (2 * m.dpr);
-    } else p.offsetY = peach_js::round((m.baseline + p.offsetY) * m.dpr) / m.dpr - m.baseline;
+    } else p.offsetY = peach_js::round((baseline + p.offsetY) * m.dpr) / m.dpr - baseline;
     p.width = std::ceil(p.width * m.dpr) / m.dpr;
     p.height = pixelHeight / m.dpr;
   }

@@ -92,6 +92,15 @@ A background function runs in its own worker, so the build enforces:
 | Arguments and results | `structuredClone` | Native structured clone |
 | A thrown error | Rejects the returned promise | Rejects the returned promise |
 
+## Node and Bun APIs in native apps
+
+Packaged iOS, macOS, Android, and Linux apps run in One's embedded JavaScript runtime rather than Node or Bun. Neither the main bundle nor `'use background'` workers have `node:*` built-ins (such as `node:fs` or `node:child_process`) or `Bun` globals, so `one build` rejects static Node imports in native code. Bun runs only during development and bundling.
+
+For native desktop and mobile capabilities on macOS and other targets:
+
+- **App folders and user-picked files**: use [`One.FileSystem`](file-system.md) for the app's own folders and [`One.DocumentPicker`](document-picker.md) to pick files. On macOS, `One.DocumentPicker.getDirectory()` picks a user folder and returns a persistent `One.FileSystem.Directory` that stays readable and writable across restarts.
+- **Arbitrary paths, OS APIs, and subprocesses**: import a `.swift` file directly from TypeScript as described in [Swift and Kotlin](../native-source.md). On macOS, Swift methods can call `Foundation.Process`, `FileManager`, or other system frameworks and return async results to JavaScript.
+
 ## Checklist
 
 - Find blocking renders with the red (`Sync`) render highlights on iOS or the slow-render warnings in web Dev Tools ([Background and profiling](../guides-background-and-profiling.md)).

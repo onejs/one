@@ -273,7 +273,7 @@ Records CssTransitions::update(CssHost& host, int slot, double time, const Compu
       if (running) records.insert(records.end(), settled.begin(), settled.end());
       continue;
     }
-    Window window{*timing, time + timing->delay, 1};
+    Window window(*timing, time);
     auto reverseStart = prior;
     if (active && sameValue(running->reverseStart, target)) {
       window.shorten(time, running->window);
@@ -320,7 +320,7 @@ bool CssTransitions::updateTransforms(CssHost& host, int slot, double time, cons
     }
     auto interpolation = interpolateTransforms(from, transformEntries(target));
     if (!timing->allowDiscrete && !interpolation.interpolates(width, height)) continue;
-    Window window{*timing, time + timing->delay, 1};
+    Window window(*timing, time);
     auto reverseStart = prior;
     if (running && sameTransforms(running->reverseStart, target)) {
       window.shorten(time, running->window);
@@ -396,7 +396,7 @@ uint8_t CssTransitions::updateFilters(int slot, double time, const ComputedStyle
       if (running) appendFilter(records, field, target);
       continue;
     }
-    Window window{*timing, time + timing->delay, 1};
+    Window window(*timing, time);
     std::string reverseStart(prior);
     if (running && running->reverseStart == target) {
       window.shorten(time, running->window);
@@ -485,7 +485,7 @@ void CssTransitions::updateShadows(int slot, double time, const ComputedStyle& b
   if (timing && timing->duration + timing->delay > 0 && prior != target) {
     auto from = running ? running->sample(time) : prior;
     const bool discrete = !compatibleShadows(from, target);
-    Window window{*timing, time + timing->delay, 1};
+    Window window(*timing, time);
     if (running && running->reverseStart == target) {
       window.shorten(time, running->window);
       prior = running->target;
@@ -517,7 +517,7 @@ void CssTransitions::overlaySampled(int slot, double time, Records& entries) con
 void CssTransitions::motions(int slot, std::vector<CssMotion>& out) const {
   const auto add = [&](std::string_view name, const Window& window) {
     const auto& [duration, delay, curve, discrete] = window.timing;
-    out.push_back({name, window.anchor - delay, delay, duration, 1, {}, true});
+    out.push_back({name, window.anchor - delay, delay, duration, 1, {}, true, window.clock.set()});
   };
   if (const auto found = slots_.find(slot); found != slots_.end())
     for (const auto& tween : found->second) {
@@ -536,18 +536,20 @@ void CssTransitions::motions(int slot, std::vector<CssMotion>& out) const {
 }
 
 void CssTransitions::times(int slot, double time, std::vector<double>& result) const {
-  const auto append = [&](const Window& window) {
+  const auto append = [&](double property, const Window& window) {
     if (!window.active(time)) return;
-    result.push_back(std::max(0.0, window.timing.delay + window.timing.duration));
-    result.push_back(window.anchor + window.timing.duration - time);
+    result.insert(result.end(), {property, std::max(0.0, window.timing.delay + window.timing.duration),
+                                 window.anchor + window.timing.duration - time});
   };
   if (const auto at = slots_.find(slot); at != slots_.end())
-    for (const auto& tween : at->second) append(tween.window);
+    for (const auto& tween : at->second) append(tween.target.field, tween.window);
   if (const auto at = transforms_.find(slot); at != transforms_.end())
-    for (const auto& tween : at->second) if (tween) append(tween->window);
+    for (size_t group = 0; group < at->second.size(); ++group)
+      if (const auto& tween = at->second[group]) append(group, tween->window);
   if (const auto at = filters_.find(slot); at != filters_.end())
-    for (const auto& tween : at->second) if (tween) append(tween->window);
-  if (const auto at = shadows_.find(slot); at != shadows_.end()) append(at->second.window);
+    for (size_t index = 0; index < at->second.size(); ++index)
+      if (const auto& tween = at->second[index]) append(kCssFilters[index].first, tween->window);
+  if (const auto at = shadows_.find(slot); at != shadows_.end()) append(PEACH_FIELD_boxShadow, at->second.window);
 }
 
 bool CssTransitions::cancel(CssHost& host, int slot, bool& layout, bool& transform) {
@@ -585,8 +587,8 @@ bool CssTransitions::advance(CssHost& host, double time, std::vector<int>& trans
   for (auto it = slots_.begin(); it != slots_.end();) {
     auto& [slot, tweens] = *it;
     records.clear();
-    std::erase_if(tweens, [&](const auto& tween) {
-      if (tween.window.active(time)) {
+    std::erase_if(tweens, [&](auto& tween) {
+      if (tween.window.runs(time)) {
         records.push_back(tween.sample(time));
         return false;
       }
@@ -605,7 +607,7 @@ bool CssTransitions::advance(CssHost& host, double time, std::vector<int>& trans
     bool active = false;
     for (auto& group : groups) {
       if (!group) continue;
-      if (group->window.active(time)) {
+      if (group->window.runs(time)) {
         const auto* box = host.doubles(slot);
         group->sample(time, box[peach_scene::kWidth], box[peach_scene::kHeight]);
         active = true;
@@ -621,7 +623,7 @@ bool CssTransitions::advance(CssHost& host, double time, std::vector<int>& trans
     for (size_t index = 0; index < groups.size(); ++index) {
       auto& group = groups[index];
       if (!group) continue;
-      const bool running = group->window.active(time);
+      const bool running = group->window.runs(time);
       group->append(kCssFilters[index].first, time, records);
       if (running) active = true;
       else group.reset();
@@ -631,11 +633,12 @@ bool CssTransitions::advance(CssHost& host, double time, std::vector<int>& trans
     else it = filters_.erase(it);
   }
   for (auto it = shadows_.begin(); it != shadows_.end();) {
-    const auto& [slot, tween] = *it;
+    auto& [slot, tween] = *it;
+    const bool running = tween.window.runs(time);
     records.clear();
     appendShadows(records, tween.sample(time));
     host.apply(slot, records, layout, transform);
-    if (tween.window.active(time)) ++it;
+    if (running) ++it;
     else it = shadows_.erase(it);
   }
   if (active())

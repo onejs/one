@@ -20,6 +20,8 @@ export {
 } from './applied-native-app-identity'
 import { isRecord } from './is-record'
 import {
+  includeAllAppIconNames,
+  legacyPlistIconFiles,
   resolveNativeAppIconArtwork,
   resolveNativeBundleIcons,
   isNativeAppIconArtwork,
@@ -1361,8 +1363,13 @@ function nativeAppIdentityFromIos(
     }
   }
 
+  const includeAllAppIcons =
+    resolveBuildSetting(
+      settings.ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS ?? '',
+      settings,
+    ) === 'YES'
   const resources = new Set<string>()
-  if (resourceUri) {
+  if (resourceUri || includeAllAppIcons) {
     if (!selectedTarget)
       throw new Error('native app icon target membership is unresolved')
     const join = (base: string, own: string): string => {
@@ -1401,6 +1408,16 @@ function nativeAppIdentityFromIos(
         if (kind === 'resource') resources.add(file)
       },
     )
+  }
+  const primaryAppIconName =
+    resolveBuildSetting(settings.ASSETCATALOG_COMPILER_APPICON_NAME ?? '', settings) ?? ''
+  if (includeAllAppIcons) {
+    for (const name of includeAllAppIconNames([...resources], primaryAppIconName)) {
+      if (!alternateIconNames.has(name)) {
+        alternateIconNames.add(name)
+        catalogAlternateNames.push(name)
+      }
+    }
   }
 
   const rootModuleName = readRootModuleName(
@@ -1467,7 +1484,7 @@ function nativeAppIdentityFromIos(
             (file) => files[file] ?? null,
             resourceUri,
             icons,
-            settings.ASSETCATALOG_COMPILER_APPICON_NAME ?? '',
+            primaryAppIconName,
             [...alternateIconNames],
             (value) => {
               const resolved = resolveBuildSetting(value, settings)
@@ -1475,6 +1492,12 @@ function nativeAppIdentityFromIos(
                 throw new Error('native app icon reference is unresolved')
               return resolved
             },
+            legacyPlistIconFiles(dictionary, (value) => {
+              const resolved = resolveBuildSetting(value, settings)
+              if (resolved === null)
+                throw new Error('native app icon reference is unresolved')
+              return resolved
+            }),
           ),
         }
       : {}),

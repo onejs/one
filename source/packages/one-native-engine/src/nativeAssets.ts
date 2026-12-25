@@ -5,6 +5,15 @@ import { basename, dirname, extname, join, relative } from '@one/host-paths/path
 import { isReactNativeImageAsset } from './assets'
 import { imageDimensions } from './imageDimensions'
 
+function packagedType(path: string) {
+  return (
+    extname(path)
+      .slice(1)
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '') || 'bin'
+  )
+}
+
 function assetName(path: string) {
   const extension = extname(path)
   const match = /^(.*?)(?:@(\d+(?:\.\d+)?)x)?(?:\.(ios|macos|android|native))?$/.exec(
@@ -52,7 +61,7 @@ export async function nativeAssetModule(
   for (const content of bytes) hash.update(content)
   const digest = hash.digest('hex')
   const sources = bytes.map((content, index) => {
-    const name = `${digest}@${scales[index]}x.${requested.type}`
+    const name = `${digest}@${scales[index]}x.${packagedType(path)}`
     if (!nativeAssets) return [name, content.toString('base64')]
     nativeAssets.set(name, content)
     return [name]
@@ -136,12 +145,7 @@ export function nativePublicAssets(
   const names: Record<string, string> = {}
   for (const { path, file } of files) {
     const bytes = readFileSync(file)
-    const name = `${createHash('md5').update(bytes).digest('hex')}@1x.${
-      extname(file)
-        .slice(1)
-        .toLowerCase()
-        .replace(/[^a-z0-9]/g, '') || 'bin'
-    }`
+    const name = `${createHash('md5').update(bytes).digest('hex')}@1x.${packagedType(file)}`
     assets.set(name, bytes)
     names[path] = name
   }

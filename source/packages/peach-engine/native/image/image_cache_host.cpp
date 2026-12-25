@@ -102,11 +102,6 @@ bool peach_image::in_detached_screen(int slot) {
   if (!nodes) return false;
   for (int depth = 0; slot >= 0 && depth < 1024; ++depth) {
     if (peach_image::own_screen_detached(slot)) return true;
-    const int placed = peach_paint::nativePlacementParent(slot);
-    if (placed >= 0 && placed != slot) {
-      slot = placed;
-      continue;
-    }
     const auto* current = nodes->record(nodes->handle(slot));
     if (!current) break;
     slot = nodes->resolve(current->parent);
@@ -1173,20 +1168,7 @@ void peach_image::set_subtree_attached(peach_node root, bool attached, bool rele
     }
     if (record && !record->children.empty()) {
       for (auto it = record->children.rbegin(); it != record->children.rend(); ++it) {
-        const int childSlot = table->resolve(*it);
-        if (childSlot < 0) continue;
-        const int placed = peach_paint::nativePlacementParent(childSlot);
-        if (placed >= 0 && placed != slot) continue;
-        stack.push_back(*it);
-      }
-    }
-    if (static_cast<size_t>(slot) < peach_paint::cssStackingMembers.size()) {
-      const auto& members = peach_paint::cssStackingMembers[slot];
-      for (auto it = members.rbegin(); it != members.rend(); ++it) {
-        const int memberSlot = *it;
-        if (memberSlot < 0 || peach_paint::nativePlacementParent(memberSlot) != slot) continue;
-        if (table->integers(memberSlot)[peach_scene::kParent] == slot) continue;
-        if (const auto memberHandle = table->handle(memberSlot)) stack.push_back(memberHandle);
+        if (table->resolve(*it) >= 0) stack.push_back(*it);
       }
     }
   }
@@ -1909,7 +1891,9 @@ sk_sp<SkImage> sharedPixelRaster(const peach_pixel_surface::Pin& pixels) {
 
 SkImage* sharedPixelImage(const peach_pixel_surface::Pin& pixels) {
   if (pixels.image) return pixels.image.get();
-  auto image = !pixels.localData() && peach_pixel_surface::makeImage
+  const auto& source = pixels.pixels();
+  const bool fits = std::max(source.width, source.height) <= peach_pixel_surface::maxImageSide;
+  auto image = !pixels.localData() && peach_pixel_surface::makeImage && fits
       ? sk_sp<SkImage>(peach_pixel_surface::makeImage(pixels)) : sharedPixelRaster(pixels);
   if (image) pixels.image.reset(image.release(), [](SkImage* img) { img->unref(); });
   return pixels.image.get();

@@ -6,9 +6,103 @@ import { request as httpsRequest } from 'node:https'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { brotliDecompressSync, gunzip, gunzipSync } from 'node:zlib'
+import {
+  brotliCompress,
+  brotliDecompress,
+  brotliDecompressSync,
+  constants as zlibConstants,
+  gunzip,
+  gunzipSync,
+} from 'node:zlib'
 
+const brotliCompressAsync = promisify(brotliCompress)
+const brotliDecompressAsync = promisify(brotliDecompress)
 const gunzipAsync = promisify(gunzip)
+
+// default CDN compression: Brotli Q6 on compressible whole-file payloads >= 512 B under
+// the public `native/` CDN prefix (every reader goes through Cloudflare edge or fetch()).
+// Other prefixes (e.g. runtimes/manifest.json, peach-pages/promoting-client.json) are read
+// via Cloudflare Worker R2 bindings that return raw stored bytes without decoding
+// Content-Encoding, so they stay raw unless a caller passes contentEncoding explicitly.
+const AUTO_COMPRESS_MIN_BYTES = 512
+const UNCOMPRESSIBLE_KEY =
+  /\.(?:gz|tgz|zst|br|zip|webp|png|jpe?g|gif|avif|woff2|mp4|mov|m4v|mp3|aac|ogg|ipa|apk|car|dmg|icns|pdf|jar|picu\d+|dyld|pack|pfs)$/i
+const UNCOMPRESSIBLE_MIME = new Set([
+  'application/gzip',
+  'application/x-gzip',
+  'application/zstd',
+  'application/zip',
+  'application/x-zip-compressed',
+  'font/woff2',
+])
+const TEXT_MIME =
+  /^(?:text\/|application\/(?:json|javascript|xml|x-ndjson)|image\/svg\+xml)/
+
+function isAutoCompressible(
+  key: string,
+  contentType: string,
+  size: number,
+  bucket?: string,
+): boolean {
+  if (bucket !== undefined) return false
+  if (!key.startsWith('native/')) return false
+  if (size < AUTO_COMPRESS_MIN_BYTES) return false
+  if (UNCOMPRESSIBLE_KEY.test(key)) return false
+  const mime = contentType.split(';')[0]?.trim().toLowerCase() ?? ''
+  if (UNCOMPRESSIBLE_MIME.has(mime)) return false
+  if (
+    (mime.startsWith('image/') && mime !== 'image/svg+xml') ||
+    mime.startsWith('video/') ||
+    mime.startsWith('audio/')
+  )
+    return false
+  return true
+}
+
+async function prepareR2Payload(
+  key: string,
+  body: Buffer,
+  contentType: string,
+  contentEncoding?: string,
+  bucket?: string,
+): Promise<{
+  payload: Buffer
+  encoding: string | undefined
+  decode: () => Buffer
+}> {
+  if (contentEncoding === 'identity') {
+    return { payload: body, encoding: undefined, decode: () => body }
+  }
+  if (contentEncoding !== undefined) {
+    return {
+      payload: body,
+      encoding: contentEncoding,
+      decode: () =>
+        contentEncoding === 'br'
+          ? brotliDecompressSync(body)
+          : contentEncoding === 'gzip'
+            ? gunzipSync(body)
+            : body,
+    }
+  }
+  if (!isAutoCompressible(key, contentType, body.length, bucket)) {
+    return { payload: body, encoding: undefined, decode: () => body }
+  }
+  const mime = contentType.split(';')[0]?.trim().toLowerCase() ?? ''
+  const compressed = await brotliCompressAsync(body, {
+    params: {
+      [zlibConstants.BROTLI_PARAM_QUALITY]: 6,
+      [zlibConstants.BROTLI_PARAM_MODE]: TEXT_MIME.test(mime)
+        ? zlibConstants.BROTLI_MODE_TEXT
+        : zlibConstants.BROTLI_MODE_GENERIC,
+      [zlibConstants.BROTLI_PARAM_SIZE_HINT]: body.length,
+    },
+  })
+  if (compressed.length < body.length) {
+    return { payload: compressed, encoding: 'br', decode: () => body }
+  }
+  return { payload: body, encoding: undefined, decode: () => body }
+}
 
 export const BUILDER_ARCHIVE_BUCKET = 'soot-cf-demo-files'
 
@@ -280,6 +374,13 @@ export async function uploadToR2(
       if (!bundled.has(url.slice(1, -1)))
         throw new Error(`${key} names a file on the machine that built it: ${url}`)
   }
+  const { payload, encoding, decode } = await prepareR2Payload(
+    key,
+    body,
+    contentType,
+    contentEncoding,
+    bucket,
+  )
   const config = requireR2Config(bucket)
 
   const method = 'PUT'
@@ -291,13 +392,13 @@ export async function uploadToR2(
     .replace(/\.\d+Z/, 'Z')
   const dateShort = date.slice(0, 8)
   const scope = `${dateShort}/${config.region}/s3/aws4_request`
-  const payloadHash = sha256(body)
+  const payloadHash = sha256(payload)
   const host = new URL(config.endpoint).host
 
   const headers: Record<string, string> = {
     // signed, so it must be sent verbatim on the request below too
     ...(cacheControl ? { 'cache-control': cacheControl } : {}),
-    ...(contentEncoding ? { 'content-encoding': contentEncoding } : {}),
+    ...(encoding ? { 'content-encoding': encoding } : {}),
     ...(condition === true ? { 'if-none-match': '*' } : {}),
     ...(typeof condition === 'object' ? { 'if-match': condition.etag } : {}),
     'content-type': contentType,
@@ -346,7 +447,11 @@ export async function uploadToR2(
           ...headers,
           Authorization: authHeader,
         },
-        body: new Uint8Array(body.buffer, body.byteOffset, body.byteLength) as BodyInit,
+        body: new Uint8Array(
+          payload.buffer,
+          payload.byteOffset,
+          payload.byteLength,
+        ) as BodyInit,
         signal: AbortSignal.timeout(timeoutMs),
       })
     } catch (error) {
@@ -362,8 +467,7 @@ export async function uploadToR2(
     if (condition && uncertain && response.status === 412) {
       const text = await response.text()
       const existing = await readR2Object(key, 5000, bucket)
-      const expected = contentEncoding === 'br' ? brotliDecompressSync(body) : body
-      if (existing?.equals(expected)) return r2PublicUrl(key)
+      if (existing?.equals(decode())) return r2PublicUrl(key)
       throw new R2PreconditionFailed(`R2 upload failed (${response.status}): ${text}`)
     }
     if (attempt < r2Attempts - 1 && (response.status === 429 || response.status >= 500)) {
@@ -397,16 +501,24 @@ export async function uploadToR2Immutable(
     unpublished?: boolean
   } = {},
 ): Promise<string> {
+  const { payload, encoding, decode } = await prepareR2Payload(
+    key,
+    body,
+    contentType,
+    contentEncoding,
+    bucket,
+  )
+  const resolvedEncoding = encoding ?? 'identity'
   // try a conditional put directly for small payloads (1 RTT on the common new-key
   // path); check HEAD first for larger payloads to avoid sending megabytes on a hit.
-  let tryConditionalPut = body.length <= 256 * 1024
+  let tryConditionalPut = payload.length <= 256 * 1024
   if (!tryConditionalPut) {
     const head = await headR2Object(key, undefined, bucket)
     if (head === null) {
       tryConditionalPut = true
     } else if (
-      (head.contentEncoding ?? undefined) === contentEncoding &&
-      head.etag === `"${createHash('md5').update(body).digest('hex')}"`
+      (head.contentEncoding ?? undefined) === encoding &&
+      head.etag === `"${createHash('md5').update(payload).digest('hex')}"`
     ) {
       return r2PublicUrl(key)
     }
@@ -415,12 +527,12 @@ export async function uploadToR2Immutable(
     try {
       return await uploadToR2(
         key,
-        body,
+        payload,
         contentType,
         cacheControl,
         true,
         bucket,
-        contentEncoding,
+        resolvedEncoding,
       )
     } catch (error) {
       if (!(error instanceof R2PreconditionFailed)) throw error
@@ -428,10 +540,18 @@ export async function uploadToR2Immutable(
   }
   const existing = await readR2ObjectWithMetadata(key, undefined, bucket)
   if (existing === null)
-    return uploadToR2(key, body, contentType, cacheControl, true, bucket, contentEncoding)
-  const expected = contentEncoding === 'br' ? brotliDecompressSync(body) : body
+    return uploadToR2(
+      key,
+      payload,
+      contentType,
+      cacheControl,
+      true,
+      bucket,
+      resolvedEncoding,
+    )
+  const expected = decode()
   const existingDecoded =
-    contentEncoding === 'br' &&
+    encoding === 'br' &&
     existing.contentEncoding !== 'br' &&
     existing.bytes[0] === 0x1f &&
     existing.bytes[1] === 0x8b
@@ -441,26 +561,26 @@ export async function uploadToR2Immutable(
     if (unpublished)
       return uploadToR2(
         key,
-        body,
+        payload,
         contentType,
         cacheControl,
         false,
         bucket,
-        contentEncoding,
+        resolvedEncoding,
       )
     throw new R2ImmutableConflict(
       `${key} already holds different bytes: refusing to overwrite`,
     )
   }
-  if ((existing.contentEncoding ?? undefined) !== contentEncoding)
+  if ((existing.contentEncoding ?? undefined) !== encoding)
     return uploadToR2(
       key,
-      body,
+      payload,
       contentType,
       cacheControl,
       false,
       bucket,
-      contentEncoding,
+      resolvedEncoding,
     )
   return r2PublicUrl(key)
 }
@@ -572,7 +692,7 @@ export async function readR2ObjectParallel(
     !contentLength ||
     contentLength < PARALLEL_R2_MIN_BYTES ||
     head.acceptRanges !== 'bytes' ||
-    (encoding !== null && encoding !== 'gzip')
+    (encoding !== null && encoding !== 'gzip' && encoding !== 'br')
   ) {
     return readR2Object(key, timeoutMs, bucket)
   }
@@ -624,7 +744,11 @@ export async function readR2ObjectParallel(
     return readR2Object(key, timeoutMs, bucket)
   }
   const raw = Buffer.concat(parts, contentLength)
-  return encoding === 'gzip' ? gunzipAsync(raw) : raw
+  return encoding === 'gzip'
+    ? gunzipAsync(raw)
+    : encoding === 'br'
+      ? brotliDecompressAsync(raw)
+      : raw
 }
 
 export function headR2Object(key: string, timeoutMs = 5000, bucket?: string) {

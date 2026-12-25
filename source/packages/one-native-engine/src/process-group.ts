@@ -374,21 +374,26 @@ async function waitForExit(
 }
 
 // Windows has no process groups to signal: taskkill /T ends a process and every process it started
-export async function terminateProcessTree(child: ChildProcess): Promise<void> {
-  if (process.platform !== 'win32') return terminateProcessGroup(child, 'SIGKILL', 0)
-  const pid = child.pid
-  if (pid === undefined || child.exitCode !== null || child.signalCode !== null) return
-  await new Promise<void>((resolve, reject) =>
+export function endWindowsProcessTree(pid: number): Promise<void> {
+  return new Promise((resolve, reject) =>
     execFile(
       'taskkill',
       ['/PID', String(pid), '/T', '/F'],
       { windowsHide: true },
-      (error) =>
-        error && child.exitCode === null && child.signalCode === null
-          ? reject(error)
-          : resolve(),
+      (error) => (error ? reject(error) : resolve()),
     ),
   )
+}
+
+export async function terminateProcessTree(child: ChildProcess): Promise<void> {
+  if (process.platform !== 'win32') return terminateProcessGroup(child, 'SIGKILL', 0)
+  const pid = child.pid
+  if (pid === undefined || child.exitCode !== null || child.signalCode !== null) return
+  try {
+    await endWindowsProcessTree(pid)
+  } catch (error) {
+    if (child.exitCode === null && child.signalCode === null) throw error
+  }
 }
 
 /**

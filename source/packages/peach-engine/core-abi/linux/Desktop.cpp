@@ -306,7 +306,10 @@ void DesktopApplication::syncFrameClock() {
         gpointer user) -> gboolean {
       auto& app = *static_cast<DesktopApplication*>(user);
       if (app.frameArmed_) {
-        app.runtime->frame(app.runtime->user, gdk_frame_clock_get_frame_time(clock) / 1000.0);
+        const gint64 time = gdk_frame_clock_get_frame_time(clock);
+        gint64 refreshInterval = 0;
+        gdk_frame_clock_get_refresh_info(clock, time, &refreshInterval, nullptr);
+        app.runtime->frame(app.runtime->user, time / 1000.0, refreshInterval / 1000.0);
         // a kinetic adjustment can request the next frame later in this same update emission.
         return G_SOURCE_CONTINUE;
       }

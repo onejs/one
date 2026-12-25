@@ -1,6 +1,7 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { androidVersionName } from './androidVersionName'
 import type { OneNativeApp } from '@one/bundler/project-options'
 import type { NativeAppManifest } from 'one/native'
 
@@ -18,8 +19,6 @@ function alternateIcons(app: NativeAppManifest) {
   }))
 }
 
-// the versionName of an app whose config sets no app.version
-export const androidVersionName = (app: { version?: string }) => app.version ?? '1.0.0'
 export function androidAppIconPreviews(app?: NativeAppManifest) {
   if (!app?.android || !app.icon) return
   const alternates = alternateIcons(app)
@@ -519,6 +518,10 @@ public final class OneIconLauncherActivity extends Activity {
     <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
     <intent><action android:name="android.support.customtabs.action.CustomTabsService" /></intent>
   </queries>`
+  // minSdk >= 31 ships full system emoji; keep ProcessLifecycleInitializer and ProfileInstallerInitializer for app SDKs
+  const startupProvider = `<provider android:name="androidx.startup.InitializationProvider" android:authorities="${android.applicationId}.androidx-startup" android:exported="false" tools:node="merge">
+      <meta-data android:name="androidx.emoji2.text.EmojiCompatInitializer" tools:node="remove" />
+    </provider>`
   write(
     manifest,
     `<manifest xmlns:android="${androidNamespace}" xmlns:tools="http://schemas.android.com/tools" package="${android.applicationId}" android:versionCode="${versionCode}" android:versionName="${xml(androidVersionName(app))}">
@@ -541,6 +544,7 @@ public final class OneIconLauncherActivity extends Activity {
     ${notifications}
     ${push}
     ${fileProvider}
+    ${startupProvider}
   </application>
 </manifest>`,
   )

@@ -212,7 +212,7 @@ export function Root({ children }: { children: ReactNode }) {
               transition: dragging ? undefined : `clip-path ${duration}`,
             }}
           >
-            {actions.map(({ title, onAction, ...action }, index) => (
+            {actions.map(({ title, onAction, ios: _, ...action }, index) => (
               <ActionButton
                 key={index}
                 {...action}
@@ -263,7 +263,10 @@ function ActionButton({
   focusable,
   onPress,
   children,
-}: Omit<SwipeableActionProps, 'onAction'> & { focusable: boolean; onPress: () => void }) {
+}: Omit<SwipeableActionProps, 'onAction' | 'ios'> & {
+  focusable: boolean
+  onPress: () => void
+}) {
   return renderPart(
     'button',
     { destructive },

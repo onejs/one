@@ -107,13 +107,13 @@ class ScreenGeometry {
     std::unordered_map<int, ScreenQuad> rareQuads;
 
     int parent(int slot) const {
-        return geometryInts(slot)[kFlags] & kPortalView ? -1 : peach_paint::nativeInputParent(slot);
+        return geometryInts(slot)[kFlags] & kPortalView ? -1 : peach_paint::parentSlot(slot);
     }
     ScreenPoint position(int slot) {
         if (static_cast<size_t>(slot) < positions.size() && positions[slot].stamp == epoch)
             return positions[slot].value;
         const double* d = geometryDoubles(slot);
-        ScreenPoint p = peach_paint::nativePlacementParent(slot) >= 0 ? ScreenPoint{} : ScreenPoint{d[kX], d[kY]};
+        ScreenPoint p{d[kX], d[kY]};
         if (geometryInts(slot)[kFlags] & kStickyHeader) p.y += stickyTranslateY(slot);
         const int above = parent(slot);
         if (above >= 0) {

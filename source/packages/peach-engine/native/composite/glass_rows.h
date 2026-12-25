@@ -78,7 +78,7 @@ class GlassRows {
                 bd.used = false;
                 bd.idle = 0;
             } else if (!bd.under.pyramids.empty() && ++bd.idle >= kSlotIdleEncodes) {
-                glass_.release(bd.under);
+                glass_.release(bd.under, true);
                 bd.idle = 0;
             }
         }
@@ -88,7 +88,7 @@ class GlassRows {
                 it->idle = 0;
                 ++it;
             } else if (++it->idle >= kSlotIdleEncodes) {
-                releaseLayer(*it);
+                releaseLayer(*it, true);
                 it = layers_.erase(it);
             } else {
                 ++it;
@@ -100,7 +100,7 @@ class GlassRows {
                 slot.idle = 0;
             } else if ((slot.capture || slot.mask || !slot.under.pyramids.empty()) &&
                        ++slot.idle >= kSlotIdleEncodes) {
-                releaseSlot(slot);
+                releaseSlot(slot, true);
             }
         }
     }
@@ -283,7 +283,7 @@ class GlassRows {
     }
 
  private:
-    static constexpr int kSlotIdleEncodes = 120;
+    static constexpr int kSlotIdleEncodes = 1800;
 
     struct SharedBackdrop {
         GlassBackdrop under;

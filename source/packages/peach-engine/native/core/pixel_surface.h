@@ -255,6 +255,8 @@ class Pin {
 };
 
 inline SkImage* (*makeImage)(const Pin&) = nullptr;
+// the longest side makeImage can upload. larger pixels stay raster, which skia draws in tiles
+inline uint32_t maxImageSide = 0;
 inline std::vector<std::shared_ptr<Pin>>* publishingPins = nullptr;
 
 inline std::unordered_map<uint64_t, std::shared_ptr<Binding>> tables;

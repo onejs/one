@@ -55,6 +55,7 @@ struct Host {
   virtual bool scrolling(int scroll) = 0;
   virtual bool reducedMotion() = 0;
   virtual void presentationChanged(int row) = 0;
+  virtual void requestLayout(int list) = 0;
 };
 
 peach_status validate(const peach_list_props& props);

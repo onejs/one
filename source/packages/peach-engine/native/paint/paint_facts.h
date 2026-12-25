@@ -167,7 +167,8 @@ struct PaintLease {
     }
 };
 
-// `_portalSourceHidden`: 1 hides the node, this hides it while the scroll view before it rests at its top
+// `_portalSourceHidden`: 1 hides the node, this hides it while the scroll view before it rests at its top,
+// clear of the status bar
 constexpr double kHiddenAtScrollTop = 2;
 enum PolicyBit : uint32_t {
     kPolicyRepaintTrue = 1u << 0,
@@ -519,7 +520,8 @@ inline void commitSharedStyleFactsFast(int slot, const std::shared_ptr<PaintStyl
         return;
     }
     const size_t idx = static_cast<size_t>(slot);
-    if (__builtin_expect(idx < paintStyleFacts.size() && paintStyleFacts[idx] != nullptr, 0)) {
+    if (__builtin_expect((idx < paintStyleFacts.size() && paintStyleFacts[idx] != nullptr) ||
+                         (shared->policyBits & kPolicyBackdropFilter), 0)) {
         commitSharedStyleFacts(slot, shared, true);
         return;
     }

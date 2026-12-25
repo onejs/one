@@ -156,7 +156,7 @@ class SvgRenderer : private peach_vector::DrawingCommands {
   std::string_view tag(const SvgSourceNode& node) const { return document.atoms().text(node.element->tag); }
   std::string_view attr(const SvgSourceNode& node, std::string_view name) const {
     for (const auto& attr : node.element->attributes)
-      if (document.atoms().text(attr.name) == name) return document.atoms().text(attr.value);
+      if (document.atoms().text(attr.name) == name) return attr.text();
     return {};
   }
   void collect(Words nodes) {

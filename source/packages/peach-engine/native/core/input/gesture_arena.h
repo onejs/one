@@ -232,6 +232,7 @@ class Arena {
   void feed(int recognizer, Phase phase, const PointerEvent& event);
   void hover(int pointer, const std::vector<int>& path, double x, double y, double time);
   // trackpad wheel pan and pinch/magnify routed through the shared arena; returns true if consumed
+  bool wants_wheel() const;
   bool wheel(const std::vector<int>& path, WheelPhase phase, const WheelEvent& event);
   void end_wheel(bool success, double now);
   // fires the timers due by now in deadline order; now is the caller's clock, which may step back

@@ -41,6 +41,8 @@ uint32_t stageBackdropStyle(int slot, const peach_paint::PaintStyleFacts& style,
 void ensureBackdropCapacity(size_t capacity);
 void retireBackdropSlot(int slot);
 void backdropTopologyChanged();
+// a paint style that gained or lost its backdrop filter
+void backdropPaintChanged(int slot);
 bool backdropSubtreeReads(int slot);
 // the backdropFilter blur sigma, 0 without one
 double backdropSigma(int slot);

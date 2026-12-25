@@ -1,5 +1,6 @@
 #pragma once
 
+#include "css_motion_clock.h"
 #include "css_motion_events.h"
 #include "css_transform_motion.h"
 
@@ -40,6 +41,14 @@ private:
   struct Window {
     peach::css::StyleTiming timing;
     double anchor, factor;
+    CssMotionClock clock;
+    Window(const peach::css::StyleTiming& timing, double time)
+        : timing(timing), anchor(time + timing.delay), factor(1), clock(time) {}
+    // what each frame asks first
+    bool runs(double frame) {
+      anchor += clock.late(frame);
+      return active(frame);
+    }
     double progress(double time) const;
     bool active(double time) const { return time < anchor + timing.duration; }
     void shorten(double time, const Window& previous);

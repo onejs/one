@@ -43,6 +43,7 @@
     "./guest-modules/expo-swift-failure": "./src/guest-modules/expo-swift-failure.ts",
     "./bundle-global-footer": "./src/bundle-global-footer.ts",
     "./bundle-mode-url": "./src/bundle-mode-url.ts",
+    "./launch-scenes": "./src/launch-scenes.ts",
     "./package-versions": "./src/package-versions.ts",
     "./app-bundle-resources": "./src/app-bundle-resources.ts",
     "./android-autolinking": "./src/androidAutolinkingContract.ts",

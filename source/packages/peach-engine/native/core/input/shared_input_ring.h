@@ -50,7 +50,6 @@ enum RecordKind : int {
   // byte count, then the framed value packed eight bytes to a word (gesture_seam_host.cpp)
   kKindGestureSeam = 11,
   kKindMountedScroll = 13,
-  kKindMountedTouchCancellation = 12,  // app surface, generation, pointer
   kKindScrollVerdict = 14,  // app surface, generation, pointer, node, accepted
 };
 
@@ -66,11 +65,8 @@ enum GestureDisposition : uint8_t {
   kCancelResponder = 1, kCancelNativeTouch = 2, kPanDragging = 4,
 };
 
-// where the composed scene puts a touch: in its hit view, and in the view whose
-// touch handler reports it
-struct TouchPlace {
-  std::array<double, 2> location{}, page{};
-};
+// where the composed scene puts a touch in its hit view
+using TouchPlace = std::array<double, 2>;
 
 struct PointerSample {
   double x = 0, y = 0, now = 0;
@@ -139,7 +135,7 @@ inline void encodeSample(std::vector<double>& out, const PointerSample& sample) 
     out.push_back(double(uint32_t(sample.hitNode >> 32)));
   }
   if (const auto& place = sample.place)
-    out.insert(out.end(), {place->location[0], place->location[1], place->page[0], place->page[1]});
+    out.insert(out.end(), place->begin(), place->end());
   encodeString(out, sample.pointerType, sample.hasPointerType);
   out.push_back(sample.hasStylus ? 1.0 : 0.0);
   if (sample.hasStylus) {
@@ -249,9 +245,7 @@ class Decoder {
     }
     out.place.reset();
     if (keys & (1 << 9)) {
-      auto& place = out.place.emplace();
-      for (auto* point : {&place.location, &place.page})
-        for (double& value : *point) value = number();
+      for (double& value : out.place.emplace()) value = number();
     }
     if (!string(out.pointerType, out.hasPointerType)) return false;
     out.hasStylus = number() != 0;

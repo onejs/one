@@ -2023,8 +2023,17 @@ extern "C" int peach_scene_build_blend(
             bits |= kPaintBlendLayer | (kPaintBlendMatrix << kPaintBlendShift);
         return bits;
     }
-    if (backgroundOnly && fillOnly && sourceLinearBlendMode(mode))
+    if (backgroundOnly && fillOnly && sourceLinearBlendMode(mode)) {
+        if (viewBlendModes[mode] == SkBlendMode::kMultiply) {
+            const auto box = store::borderBox(borderSlot, (flags & 16) != 0);
+            if (box.fill[0] > 1.0f || box.fill[1] > 1.0f || box.fill[2] > 1.0f) {
+                const float multiplier[3] = {box.fill[0], box.fill[1], box.fill[2]};
+                setBlender(blendEffect(4), SkData::MakeWithCopy(multiplier, sizeof(multiplier)));
+                return bits | kPaintFillBlend | (kPaintBlendRuntime << kPaintBlendShift);
+            }
+        }
         return bits | kPaintFillBlend | (static_cast<int>(viewBlendModes[mode]) << kPaintBlendShift);
+    }
     if (backgroundOnly && !fillOnly) return bits;
     if (const int effect = viewBlendEffect(mode); effect >= 0) {
         setBlender(blendEffect(effect), nullptr);

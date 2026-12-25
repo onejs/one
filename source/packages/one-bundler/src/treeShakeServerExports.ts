@@ -5,8 +5,22 @@ import { SourceEdits } from './sourceEdits'
 
 const LOADER_STUB = `export function loader(){}`
 
-function makeLoaderRouteIdStub(routeId: string) {
-  return `export function loader() {return ${JSON.stringify(routeId)}};`
+function makeLoaderRouteIdStub(routeId: string, localName?: string) {
+  const fnName = localName ?? 'loader'
+  if (fnName === 'loader') {
+    return `export function loader() {return ${JSON.stringify(routeId)}};`
+  }
+  return `function ${fnName}() {return ${JSON.stringify(routeId)}}; export { ${fnName} as loader };`
+}
+
+function exportName(node: any): string {
+  return node.type === 'Identifier' ? node.name : String(node.value)
+}
+
+function isServerExport(
+  name: string | undefined,
+): name is 'loader' | 'generateStaticParams' {
+  return name === 'loader' || name === 'generateStaticParams'
 }
 
 function extractPatternBindings(node: any, names: Set<string>): void {
@@ -402,28 +416,35 @@ function doTreeShakeClient(
 
   const serverExportStmts = new Map<
     any,
-    { names: Set<string>; replaceAll: boolean; declaratorsToRemove: Set<any> }
+    {
+      names: Set<'loader' | 'generateStaticParams'>
+      replaceAll: boolean
+      declaratorsToRemove: Set<any>
+      specifiersToRemove: Set<any>
+      localAliases: Map<'loader' | 'generateStaticParams', string>
+    }
   >()
+  const removedLocalBindings = new Map<string, 'loader' | 'generateStaticParams'>()
 
   for (const stmt of ast.body) {
-    if (stmt.type === 'ExportNamedDeclaration' && stmt.declaration) {
+    if (stmt.type !== 'ExportNamedDeclaration' || stmt.exportKind === 'type') continue
+    if (stmt.declaration) {
       if (stmt.declaration.type === 'FunctionDeclaration') {
         const fnName = stmt.declaration.id?.name
-        if (fnName === 'loader' || fnName === 'generateStaticParams') {
+        if (isServerExport(fnName)) {
           removed[fnName] = true
           serverExportStmts.set(stmt, {
             names: new Set([fnName]),
             replaceAll: true,
             declaratorsToRemove: new Set(),
+            specifiersToRemove: new Set(),
+            localAliases: new Map(),
           })
         }
       } else if (stmt.declaration.type === 'VariableDeclaration') {
         const found: any[] = []
         for (const d of stmt.declaration.declarations) {
-          if (
-            d.id?.type === 'Identifier' &&
-            (d.id.name === 'loader' || d.id.name === 'generateStaticParams')
-          ) {
+          if (d.id?.type === 'Identifier' && isServerExport(d.id.name)) {
             found.push(d)
             removed[d.id.name] = true
           }
@@ -433,8 +454,36 @@ function doTreeShakeClient(
             names: new Set(found.map((d) => d.id.name)),
             replaceAll: found.length === stmt.declaration.declarations.length,
             declaratorsToRemove: new Set(found),
+            specifiersToRemove: new Set(),
+            localAliases: new Map(),
           })
         }
+      }
+    } else if (stmt.specifiers?.length > 0) {
+      const found: any[] = []
+      const names = new Set<'loader' | 'generateStaticParams'>()
+      const localAliases = new Map<'loader' | 'generateStaticParams', string>()
+      for (const sp of stmt.specifiers) {
+        if (sp.exportKind === 'type') continue
+        const exported = exportName(sp.exported)
+        if (!isServerExport(exported)) continue
+        found.push(sp)
+        names.add(exported)
+        removed[exported] = true
+        if (!stmt.source) {
+          const local = exportName(sp.local)
+          removedLocalBindings.set(local, exported)
+          localAliases.set(exported, local)
+        }
+      }
+      if (found.length > 0) {
+        serverExportStmts.set(stmt, {
+          names,
+          replaceAll: found.length === stmt.specifiers.length,
+          declaratorsToRemove: new Set(),
+          specifiersToRemove: new Set(found),
+          localAliases,
+        })
       }
     }
   }
@@ -529,6 +578,13 @@ function doTreeShakeClient(
       for (const dep of deps) serverQueue.push(dep)
     }
   }
+  for (const localName of removedLocalBindings.keys()) {
+    serverNeeded.add(localName)
+    const deps = topLevelDeps.get(localName)
+    if (deps) {
+      for (const dep of deps) serverQueue.push(dep)
+    }
+  }
   while (serverQueue.length > 0) {
     const name = serverQueue.shift()!
     if (serverNeeded.has(name)) continue
@@ -549,11 +605,19 @@ function doTreeShakeClient(
 
     if (serverExportStmts.has(stmt)) {
       const info = serverExportStmts.get(stmt)!
-      if (!info.replaceAll && stmt.declaration?.declarations) {
-        for (const d of stmt.declaration.declarations) {
-          if (!info.declaratorsToRemove.has(d)) {
-            const deps = getReferencedIdentifiers(d, allBindingNames)
-            for (const dep of deps) clientRootDeps.add(dep)
+      if (!info.replaceAll) {
+        if (stmt.declaration?.declarations) {
+          for (const d of stmt.declaration.declarations) {
+            if (!info.declaratorsToRemove.has(d)) {
+              const deps = getReferencedIdentifiers(d, allBindingNames)
+              for (const dep of deps) clientRootDeps.add(dep)
+            }
+          }
+        } else if (!stmt.source && stmt.specifiers) {
+          for (const sp of stmt.specifiers) {
+            if (!info.specifiersToRemove.has(sp) && sp.exportKind !== 'type') {
+              clientRootDeps.add(exportName(sp.local))
+            }
           }
         }
       }
@@ -607,7 +671,12 @@ function doTreeShakeClient(
     if (clientNeeded.has(name)) continue
     clientNeeded.add(name)
     // Do NOT expand server stub exports into server dependencies
-    if (name === 'loader' || name === 'generateStaticParams') continue
+    if (
+      name === 'loader' ||
+      name === 'generateStaticParams' ||
+      removedLocalBindings.has(name)
+    )
+      continue
     const deps = topLevelDeps.get(name)
     if (deps) {
       for (const dep of deps) {
@@ -619,7 +688,7 @@ function doTreeShakeClient(
   // 4. Exclusive server bindings
   const exclusiveServerBindings = new Set<string>()
   for (const name of serverNeeded) {
-    if (!clientNeeded.has(name)) {
+    if (!clientNeeded.has(name) || removedLocalBindings.has(name)) {
       exclusiveServerBindings.add(name)
     }
   }
@@ -638,9 +707,14 @@ function doTreeShakeClient(
   }
 
   // 1. Replace server export declarations with stubs
+  const emittedLocalStubs = new Set<string>()
   for (const [stmt, info] of serverExportStmts) {
     const stubs: string[] = []
     if (info.names.has('loader')) {
+      const rawLocal = info.localAliases.get('loader')
+      const localName =
+        rawLocal && !emittedLocalStubs.has(rawLocal) ? rawLocal : undefined
+      if (localName) emittedLocalStubs.add(localName)
       if (root) {
         // compute routeId relative to the router root so it matches the
         // route contextKey format buildPage looks the stub up by.
@@ -649,17 +723,43 @@ function doTreeShakeClient(
         const prefix = routerRoot.replace(/^\.\//, '').replace(/\/$/, '') + '/'
         const routeId =
           './' + (fromRoot.startsWith(prefix) ? fromRoot.slice(prefix.length) : fromRoot)
-        stubs.push(makeLoaderRouteIdStub(routeId))
+        stubs.push(makeLoaderRouteIdStub(routeId, localName))
+      } else if (localName && localName !== 'loader') {
+        stubs.push(`function ${localName}(){}; export { ${localName} as loader };`)
       } else {
         stubs.push(LOADER_STUB)
       }
     }
     if (info.names.has('generateStaticParams')) {
-      stubs.push('export function generateStaticParams() {};')
+      const rawLocal = info.localAliases.get('generateStaticParams')
+      const localName =
+        rawLocal && !emittedLocalStubs.has(rawLocal) ? rawLocal : undefined
+      if (localName) emittedLocalStubs.add(localName)
+      if (localName && localName !== 'generateStaticParams') {
+        stubs.push(
+          `function ${localName}() {}; export { ${localName} as generateStaticParams };`,
+        )
+      } else {
+        stubs.push('export function generateStaticParams() {};')
+      }
     }
 
     if (info.replaceAll) {
       overwritePreservingLines(stmt.start, stmt.end, stubs.join(' '))
+    } else if (info.specifiersToRemove.size > 0) {
+      const keptSpecs = stmt.specifiers
+        .filter((sp: any) => !info.specifiersToRemove.has(sp))
+        .map((sp: any) => code.slice(sp.start, sp.end))
+        .join(', ')
+      const fromClause = stmt.source
+        ? ` from ${code.slice(stmt.source.start, stmt.end)}`
+        : ''
+      const sep = fromClause.trimEnd().endsWith(';') ? ' ' : '; '
+      overwritePreservingLines(
+        stmt.start,
+        stmt.end,
+        `export { ${keptSpecs} }${fromClause}${sep}${stubs.join(' ')}`,
+      )
     } else {
       // Remove only the server declarators
       const decl = stmt.declaration

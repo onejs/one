@@ -485,10 +485,18 @@ std::optional<FontMetrics> FontRegistry::metrics(const std::string& family, std:
   const auto first = firstFamily(family);
   const auto resolved = resolve(first,weight.value_or(400),italic.value_or(false),weight,italic,{},false,android).front();
   const auto lookup = [&](const std::string& key) -> std::optional<FontMetrics> { const auto found = families_->metrics.find(key); return found == families_->metrics.end() ? std::nullopt : std::optional(found->second); };
-  if (!resolved.empty() && resolved != first) { if (auto value = lookup(resolved)) return value; }
-  else { if (auto value = lookup(family)) return value; if (auto value = lookup(first)) return value; if (auto value = lookup(alias(first))) return value; }
-  const int named = namedFace(canonical(first,android),weight,italic,android);
-  return named < 0 ? std::nullopt : std::optional((android ? androidFaces_ : iosFaces_)[named].metrics);
+  const auto named = [&] { return namedFace(canonical(first,android),weight,italic,android); };
+  std::optional<FontMetrics> found;
+  if (!resolved.empty() && resolved != first) found = lookup(resolved);
+  else if (!(found = lookup(family)) && !(found = lookup(first))) found = lookup(alias(first));
+  if (!found) if (const int face = named(); face >= 0) found = (android ? androidFaces_ : iosFaces_)[face].metrics;
+  // ran ios 27: every kind of text gives helvetica 15% of its size more room, all above it
+  if (found && !android && first.starts_with("Helvetica"))
+    if (const int face = named(); face >= 0 && iosFaces_[face].family == "Helvetica") {
+      found->ascender += 0.15 * found->unitsPerEm;
+      found->lineGap = 0;
+    }
+  return found;
 }
 std::optional<std::vector<FontVariation>> FontRegistry::variations(const std::string& family, double size, double weight, bool italic,
     std::optional<double> namedWeight, std::optional<bool> namedItalic, const std::optional<std::string>& explicitAxes, bool android) {
