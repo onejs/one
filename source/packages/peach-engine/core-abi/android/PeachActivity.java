@@ -976,6 +976,15 @@ public class PeachActivity extends PeachActivityBase {
     requestFrame();
   }
 
+  final void scrollGoesOn(View scroll) { mount.scrollSteps.goesOn(scroll); }
+
+  // an animator moves the view and only then asks for its next frame. asked for again in the draw, one's
+  // runs behind it
+  final void glideGoesOn(View scroll) {
+    scrollGoesOn(scroll);
+    if (attached) frames.schedule(0);
+  }
+
   private boolean stepFrameScroll() {
     boolean seeking = mount.stepScrollSeeks();
     return mount.scrollSteps.step() || seeking;

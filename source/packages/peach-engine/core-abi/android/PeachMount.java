@@ -596,7 +596,7 @@ public final class PeachMount {
     final boolean css;
     int start;
     int seen;
-    boolean flinging, held, dragging, gliding;
+    boolean flinging, held, dragging, gliding, drawing;
     // a glide to a snap point, or a copy of the view's own coast, whose end android does not report
     OverScroller coast;
     final PeachScrollSteps.Once once = new PeachScrollSteps.Once();
@@ -1291,9 +1291,16 @@ public final class PeachMount {
             drag.step(this);
           }
 
+          // a stretched edge asks to be drawn again for as long as it is held, and goes nowhere
+          @Override public void draw(Canvas canvas) {
+            drag.drawing = true;
+            super.draw(canvas);
+            drag.drawing = false;
+          }
+
           @Override public void postInvalidateOnAnimation() {
             super.postInvalidateOnAnimation();
-            scrollSteps.goesOn(this);
+            if (!drag.drawing) scrollSteps.goesOn(this);
           }
 
           // a scroll by nothing ends the view's own fling
@@ -1400,9 +1407,16 @@ public final class PeachMount {
             drag.step(this);
           }
 
+          // a stretched edge asks to be drawn again for as long as it is held, and goes nowhere
+          @Override public void draw(Canvas canvas) {
+            drag.drawing = true;
+            super.draw(canvas);
+            drag.drawing = false;
+          }
+
           @Override public void postInvalidateOnAnimation() {
             super.postInvalidateOnAnimation();
-            scrollSteps.goesOn(this);
+            if (!drag.drawing) scrollSteps.goesOn(this);
           }
 
           // a scroll by nothing ends the view's own fling

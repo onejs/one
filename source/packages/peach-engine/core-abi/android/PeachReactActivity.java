@@ -3,6 +3,7 @@ package dev.peach.core;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetManager;
+import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.widget.HorizontalScrollView;
 import android.os.Bundle;
@@ -222,6 +223,9 @@ public class PeachReactActivity extends PeachActivity implements PermissionAware
   @Override protected ViewGroup createNativeScrollView(Context context, long node, boolean horizontal) {
     Context themed = context == this ? reactContext : new ThemedReactContext(reactContext, context, null, -1);
     class Horizontal extends ReactHorizontalScrollView implements PeachMount.NativeScrollView {
+      private final PeachScrollSteps.Once once = new PeachScrollSteps.Once();
+      private boolean drawing;
+
       Horizontal() { super(themed); setSendMomentumEvents(true); }
 
       @Override public boolean onInterceptTouchEvent(MotionEvent event) {
@@ -233,6 +237,29 @@ public class PeachReactActivity extends PeachActivity implements PermissionAware
       @Override public boolean onTouchEvent(MotionEvent event) {
         return (event.getActionMasked() != MotionEvent.ACTION_MOVE
             || allowsNativeScrollPan(node, this, true)) && super.onTouchEvent(event);
+      }
+
+      @Override public void computeScroll() {
+        if (once.now()) super.computeScroll();
+        if (getFlingAnimator().isRunning()) glideGoesOn(this);
+      }
+
+      // a stretched edge asks to be drawn again for as long as it is held, and goes nowhere
+      @Override public void draw(Canvas canvas) {
+        drawing = true;
+        super.draw(canvas);
+        drawing = false;
+      }
+
+      // its draw puts one's frame behind the animator's, which glides to a page
+      @Override public void startFlingAnimator(int start, int end) {
+        super.startFlingAnimator(start, end);
+        invalidate();
+      }
+
+      @Override public void postInvalidateOnAnimation() {
+        super.postInvalidateOnAnimation();
+        if (!drawing) scrollGoesOn(this);
       }
 
       @Override public void flash() { flashScrollIndicators(); }
@@ -280,6 +307,9 @@ public class PeachReactActivity extends PeachActivity implements PermissionAware
       }
     }
     class Vertical extends ReactScrollView implements PeachMount.NativeScrollView {
+      private final PeachScrollSteps.Once once = new PeachScrollSteps.Once();
+      private boolean drawing;
+
       Vertical() { super(themed); setSendMomentumEvents(true); }
 
       @Override public boolean onInterceptTouchEvent(MotionEvent event) {
@@ -291,6 +321,29 @@ public class PeachReactActivity extends PeachActivity implements PermissionAware
       @Override public boolean onTouchEvent(MotionEvent event) {
         return (event.getActionMasked() != MotionEvent.ACTION_MOVE
             || allowsNativeScrollPan(node, this, false)) && super.onTouchEvent(event);
+      }
+
+      @Override public void computeScroll() {
+        if (once.now()) super.computeScroll();
+        if (getFlingAnimator().isRunning()) glideGoesOn(this);
+      }
+
+      // a stretched edge asks to be drawn again for as long as it is held, and goes nowhere
+      @Override public void draw(Canvas canvas) {
+        drawing = true;
+        super.draw(canvas);
+        drawing = false;
+      }
+
+      // its draw puts one's frame behind the animator's, which glides to a page
+      @Override public void startFlingAnimator(int start, int end) {
+        super.startFlingAnimator(start, end);
+        invalidate();
+      }
+
+      @Override public void postInvalidateOnAnimation() {
+        super.postInvalidateOnAnimation();
+        if (!drawing) scrollGoesOn(this);
       }
 
       @Override public void flash() { flashScrollIndicators(); }
