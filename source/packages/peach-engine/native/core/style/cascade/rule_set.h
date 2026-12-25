@@ -26,8 +26,9 @@ public:
   AtomTable() = default;
   AtomTable(const AtomTable&) = delete;
   AtomTable& operator=(const AtomTable&) = delete;
-  // the number a name keeps for good, as each name in a sheet does
+  // the number a name keeps for good, as each name in a sheet of the document does
   Atom intern(std::string_view text);
+  void keep(Atom atom) { holds_[atom] = kForGood; }
   // the number a name keeps until each hold is released, after which another name may take it
   Atom hold(std::string_view text);
   void release(Atom atom);
@@ -69,6 +70,23 @@ public:
 private:
   AtomTable* atoms_ = nullptr;
   Atom atom_ = 0;
+};
+
+// the names of one sheet by their numbers in it, the first of which is of none
+class HeldAtoms {
+public:
+  HeldAtoms() = default;
+  HeldAtoms(const HeldAtoms&) = delete;
+  HeldAtoms& operator=(const HeldAtoms&) = delete;
+  ~HeldAtoms() { for (const Atom atom : list_) atoms_->release(atom); }
+  void hold(AtomTable& atoms, std::span<const std::string_view> texts);
+  // the names stay in the table once the sheet has gone
+  void keep();
+  std::span<const Atom> list() const { return list_; }
+
+private:
+  AtomTable* atoms_ = nullptr;
+  std::vector<Atom> list_;
 };
 
 enum class TokenKind : uint8_t {
@@ -190,7 +208,7 @@ struct FontFace {
 
 struct SheetChunk {
   uint64_t identity = 0;
-  std::vector<Atom> localAtoms;
+  HeldAtoms names;
   std::vector<Token> tokens;
   std::vector<Declaration> declarations;
   std::vector<Range> blocks;

@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <memory>
 #include <new>
 #include <string>
@@ -194,6 +195,41 @@ void namesStayApart() {
   check(page.rules(one) == 0 && page.rules(other) == 2, "a rule finds its class again after its last element lost it");
 }
 
+// a sheet that tests an element's tag, as One's compiler writes it: magic, version, stamp and count of sections, each
+// section's kind, offset and length, then the tag's text and the test
+std::unique_ptr<SheetChunk> tagSheet(AtomTable& atoms, const std::string& tag) {
+  std::vector<uint8_t> bytes;
+  const auto words = [&](std::initializer_list<size_t> values) {
+    for (const auto value : values)
+      for (int byte = 0; byte < 4; ++byte) bytes.push_back(uint8_t(value >> (8 * byte)));
+  };
+  const size_t text = 4 + (tag.size() + 3) / 4 * 4, test = 20;
+  words({0x53534350, 1, 0, 2, 1, 40, text, 5, 40 + text, test, tag.size()});
+  bytes.insert(bytes.end(), tag.begin(), tag.end());
+  while (bytes.size() % 4) bytes.push_back(0);
+  words({size_t(SelectorOp::Tag), 1, 0, 0, 0});
+  auto sheet = loadRuleSet(bytes, atoms);
+  check(sheet && sheet->code.size() == 1 && atoms.text(sheet->code[0].a) == tag, "a sheet tests the tag it names");
+  return sheet;
+}
+
+void aQuerysNamesGo() {
+  Page page;
+  auto& atoms = page.document.atoms();
+  check(growth([&](int turn) { tagSheet(atoms, text(turn)); }) < 4 * kLetters,
+        "the names of a sheet read once go with it");
+  check(growth([&](int turn) { tagSheet(atoms, "Row-" + text(turn)); }) < 8 * kLetters,
+        "and so does the lower case of each");
+
+  const auto row = page.add("div");
+  page.document.identity(row, "kept", {});
+  const Atom kept = page.document.element(row)->id;
+  page.document.addSheet(1, 0, tagSheet(atoms, "kept"));
+  page.document.identity(row, {}, {});
+  page.document.removeSheet(1);
+  check(atoms.text(kept) == "kept", "a name stays when a sheet of the document goes");
+}
+
 }  // namespace
 
 int main() {
@@ -203,5 +239,6 @@ int main() {
   keptStylesHoldTheirOwnTexts();
   namesGo();
   namesStayApart();
-  std::puts("attribute values: 6 checks passed");
+  aQuerysNamesGo();
+  std::puts("attribute values: 7 checks passed");
 }

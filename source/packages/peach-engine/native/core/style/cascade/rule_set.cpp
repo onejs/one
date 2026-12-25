@@ -97,7 +97,7 @@ Atom AtomTable::place(std::string_view text) {
 
 Atom AtomTable::intern(std::string_view text) {
   const Atom atom = place(text);
-  holds_[atom] = kForGood;
+  keep(atom);
   return atom;
 }
 
@@ -119,8 +119,9 @@ void AtomTable::release(Atom atom) {
   }
   buckets_[gap] = {};
   std::string().swap(strings_[atom]);
-  lowercase_[atom] = 0;
+  const Atom lowered = std::exchange(lowercase_[atom], 0);
   released_.push_back(atom);
+  if (lowered != atom) release(lowered);
 }
 
 Atom AtomTable::lower(Atom atom) {
@@ -134,9 +135,20 @@ Atom AtomTable::lower(Atom atom) {
   std::string folded(original);
   for (auto& value : folded)
     if (capital(value)) value += 'a' - 'A';
-  const Atom result = intern(folded);
+  const Atom result = hold(folded);
   lowercase_[atom] = result;
   return result;
+}
+
+void HeldAtoms::hold(AtomTable& atoms, std::span<const std::string_view> texts) {
+  atoms_ = &atoms;
+  list_.reserve(texts.size());
+  for (const auto text : texts) list_.push_back(list_.empty() ? 0 : atoms.hold(text));
+}
+
+void HeldAtoms::keep() {
+  for (const Atom atom : list_) atoms_->keep(atom);
+  std::vector<Atom>().swap(list_);
 }
 
 std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes, AtomTable& atoms) {
@@ -350,12 +362,11 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes, AtomTabl
   if (!sheet.fonts.empty())
     sheet.fontData = std::make_shared<const std::vector<uint8_t>>(sections[FontData].begin(), sections[FontData].end());
 
-  sheet.localAtoms.reserve(strings.size());
-  sheet.localAtoms.push_back(0);
-  for (size_t i = 1; i < strings.size(); ++i) sheet.localAtoms.push_back(atoms.intern(strings[i]));
+  sheet.names.hold(atoms, strings);
+  const auto names = sheet.names.list();
   sheet.queries.reserve(sheet.conditions.size());
   for (auto& condition : sheet.conditions) {
-    auto decoded = decodeCSSQueries(condition.program.in(sheet.programs), sheet.localAtoms);
+    auto decoded = decodeCSSQueries(condition.program.in(sheet.programs), names);
     const auto domain = condition.kind == ConditionKind::Media ? QueryDomain::Media : QueryDomain::Container;
     if (!decoded || decoded->size() != 1 || decoded->front().parent ||
         decoded->front().program.domain != domain) return {};
@@ -364,7 +375,7 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes, AtomTabl
     condition.dependencies = query.program.inputs;
     sheet.queries.push_back(std::move(query));
   }
-  const auto remap = [&](Atom& atom) { atom = sheet.localAtoms[atom]; };
+  const auto remap = [&](Atom& atom) { atom = names[atom]; };
   for (auto& font : sheet.fonts) remap(font.family);
   const auto remapFeature = [&](Feature& feature) {
     if (!atomFeature(feature.op)) return;
