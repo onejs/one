@@ -1,5 +1,19 @@
 import { readdirSync, statSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join as hostJoin,
+  relative as hostRelative,
+  resolve as hostResolve,
+} from 'node:path'
+
+const posixPath = (value: string) => value.replaceAll('\\', '/')
+const join = (...parts: string[]) => posixPath(hostJoin(...parts))
+const relative = (from: string, to: string) => posixPath(hostRelative(from, to))
+const resolve = (...parts: string[]) => posixPath(hostResolve(...parts))
+const leavesFolder = (path: string) =>
+  path === '..' || path.startsWith('../') || /^(?:[A-Za-z]:)?\//.test(path)
 import { routeFiles } from './files'
 import {
   compileRouteManifest,
@@ -113,10 +127,12 @@ async function loadRouteConfig(file: string): Promise<RouteConfig> {
           build.onResolve({ filter: /^one(?:\/routes)?$/ }, () => ({
             path: Bun.resolveSync('./config', import.meta.dir),
           }))
-          build.onResolve({ filter: /^(?![./]|node:|bun:)/ }, ({ path, importer }) => ({
-            path: Bun.resolveSync(path, dirname(importer)),
-            external: true,
-          }))
+          // a Windows path, the entry's included, starts with its drive, not `/`
+          build.onResolve({ filter: /^(?![./]|node:|bun:)/ }, ({ path, importer }) =>
+            isAbsolute(path)
+              ? undefined
+              : { path: Bun.resolveSync(path, dirname(importer)), external: true },
+          )
         },
       },
     ],
@@ -205,7 +221,7 @@ function configRouteEntries(
   const base = dirname(source.file)
   const relativeFile = (file: string) => {
     const path = relative(source.directory, file)
-    if (path === '..' || path.startsWith('../'))
+    if (leavesFolder(path))
       throw new Error(`${source.file}: route source must be inside the project: ${file}`)
     return './' + path
   }

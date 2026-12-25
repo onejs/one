@@ -754,6 +754,8 @@ const double* peach_text_input::cursorCommand(uint64_t node, const double* reque
         restartCursor(now, request[2] || cursorCapture, false, effects, out);
         if (cursorHasRenderer && opacity != blink.opacity()) effects |= renderCursor | damageCursor;
       }
+      if (peach_text_input::cursorCaptureHook && peach_text_input::cursorCaptureHook(cursorCapture))
+        effects |= renderCursor | damageCursor;
       out.event = kCaptureEvent;
       break;
     case CursorOperation::clear:

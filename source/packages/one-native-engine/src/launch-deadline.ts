@@ -33,6 +33,7 @@ function holdsThisProcessTree(held: number[]): boolean {
   const parents = new Map<number, number>()
   for (const line of execFileSync('ps', ['-A', '-o', 'pid=,ppid='], {
     encoding: 'utf8',
+    windowsHide: true,
   }).split('\n')) {
     const [pid, ppid] = line.trim().split(/\s+/).map(Number)
     if (pid && ppid !== undefined) parents.set(pid, ppid)

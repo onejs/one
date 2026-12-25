@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { extname, join, relative, resolve, sep } from 'node:path'
 import { build } from 'bun'
 import { createBunPlugin } from './bun'
 import { webSchemeColors } from './cssSyntax'
+import { extname, join, relative, resolve } from './hostPaths'
 import { createModuleResolver } from './moduleResolver'
 import { postcssPlugin } from './postcss'
 import { createResourcePathResolver, resolveStylesheetResource } from './resourcePath'
@@ -158,7 +158,7 @@ export function createWebCss(
           let cssText = webSchemeColors(await readFile(css.path, 'utf8'))
           for (const output of result.outputs) {
             if (output === js || output === css) continue
-            const url = `/__one/css/${relative(outdir, output.path).split(sep).join('/')}`
+            const url = `/__one/css/${relative(outdir, output.path)}`
             const bytes = await readFile(output.path)
             if (native) {
               cssText = cssText.replaceAll(

@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
-import { join, posix, sep } from 'node:path'
+import { posix } from 'node:path'
+import { join, modulePath } from './hostPaths'
 import { SourceEdits } from './sourceEdits'
 import { applySourceEdits } from './sourceSyntax'
 import { type Node, child, children, parseProgram, visit } from './syntaxTree'
@@ -14,7 +15,7 @@ const domTags = new Set(
 )
 
 function normalizePath(path: string) {
-  return posix.normalize(path.split(sep).join('/'))
+  return posix.normalize(modulePath(path))
 }
 
 export function resolveEditorFilePath(file: string, root: string) {

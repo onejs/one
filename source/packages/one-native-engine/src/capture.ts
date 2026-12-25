@@ -105,7 +105,7 @@ export async function captureRoute(options: CaptureOptions): Promise<Capture> {
 async function recordSimulator(device: string, file: string, seconds: number) {
   const recorder = Bun.spawn(
     ['xcrun', 'simctl', 'io', device, 'recordVideo', '--codec=h264', '--force', file],
-    { stdout: 'ignore', stderr: 'pipe' },
+    { stdout: 'ignore', stderr: 'pipe', windowsHide: true },
   )
   const started = Promise.withResolvers<void>()
   let log = ''

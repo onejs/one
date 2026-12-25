@@ -13,7 +13,7 @@ One is a single compiled binary with no runtime dependencies, React included. [Q
 | Build iPhone, iPad, and Mac apps | An Apple Silicon Mac with Xcode |
 | Build Linux apps | Linux on `x86_64` |
 | Build Windows apps | Windows on `x64` |
-| Run and build [Android apps](guides-android-native.md) | Linux on `x86_64`, Windows through WSL 2, or an Apple Silicon Mac on macOS 13 or later |
+| Run and build [Android apps](guides-android-native.md) | Linux on `x86_64`, Windows on `x64` (with WSL 2), or an Apple Silicon Mac on macOS 13 or later |
 
 ## Install
 

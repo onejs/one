@@ -1,6 +1,5 @@
 import { watch, type FSWatcher } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { projectRouteKey } from '@one/route-manifest'
 import { matchRoute } from '@one/route-manifest/match'
@@ -11,6 +10,9 @@ import { createDevSsrBuild } from './devSsrBuild'
 import { environmentAliases } from './environmentAliases'
 import { environmentGuard } from './environmentGuard'
 import { createFileChanges, createTreeChanges } from './fileChanges'
+import { removeRetrying } from './hostFiles'
+import { leavesFolder } from './hostPaths'
+import { dirname, isAbsolute, join, modulePath, relative, resolve } from './hostPaths'
 import { imageData } from './imageData'
 import { importMetaGlob } from './importMetaGlob'
 import { loaderClient } from './loaderClient'
@@ -125,7 +127,7 @@ export async function createDevSsr(options: {
   const contents = createFileChanges()
   function isRoutePath(path: string) {
     const offset = relative(appDir, path)
-    return offset !== '..' && !offset.startsWith(`..${sep}`) && !isAbsolute(offset)
+    return !leavesFolder(offset)
   }
   const graph = createModuleGraph({
     onDependency(path, isDirectory) {
@@ -214,8 +216,9 @@ export async function createDevSsr(options: {
 
   function releaseModules(keep?: Set<string>) {
     // bun also registers dynamic imports in require.cache. reuse unchanged chunks.
-    for (const path of Object.keys(require.cache)) {
-      if (path.startsWith(outdir + sep) && !keep?.has(path)) delete require.cache[path]
+    for (const key of Object.keys(require.cache)) {
+      const path = modulePath(key)
+      if (path.startsWith(outdir + '/') && !keep?.has(path)) delete require.cache[key]
     }
   }
 
@@ -278,7 +281,7 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
             await writeFile(output.path, JSON.stringify(map))
           }),
       )
-      releaseModules(new Set(outputs.map((output) => output.path)))
+      releaseModules(new Set(outputs.map((output) => modulePath(output.path))))
       return import(pathToFileURL(entry.path).href)
     }
     let loaded: Promise<ServerGraph> | undefined
@@ -504,7 +507,7 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
       watchers.clear()
       await building
       releaseModules()
-      await rm(outdir, { recursive: true, force: true })
+      await removeRetrying(outdir, { recursive: true, force: true })
     },
   }
 }

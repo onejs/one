@@ -2,8 +2,10 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { posixSeparators } from '@one/bundler/host-paths'
 import { storedModule } from '../build/store'
 import { androidABI, type AndroidRuntimeTarget } from './runtime'
+import { androidClang } from './sdk'
 import type { GameLibrary } from '../world/libraries'
 
 // a game library as the shared library the host opens when a game first uses it. it takes
@@ -17,17 +19,12 @@ export async function androidGameLibrary(
     output,
   }: { target: AndroidRuntimeTarget; ndk: string; engine: string; output: string },
 ) {
-  const compiler = join(
-    ndk,
-    'toolchains/llvm/prebuilt',
-    process.platform === 'darwin' ? 'darwin-x86_64' : 'linux-x86_64',
-    'bin',
-    `${target === 'android' ? 'aarch64' : 'x86_64'}-linux-android29-clang++`,
-  )
+  const clang = androidClang(ndk, target === 'android' ? 'aarch64' : 'x86_64')
   const file = `lib${framework}.so`
-  const headers = join(engine, 'jsc')
+  const headers = posixSeparators(join(engine, 'jsc'))
   const configure = [
-    '-DCMAKE_TOOLCHAIN_FILE=' + join(ndk, 'build/cmake/android.toolchain.cmake'),
+    '-DCMAKE_TOOLCHAIN_FILE=' +
+      posixSeparators(join(ndk, 'build/cmake/android.toolchain.cmake')),
     '-DANDROID_ABI=' + androidABI(target),
     '-DANDROID_PLATFORM=29',
     '-DANDROID_STL=c++_static',
@@ -35,7 +32,7 @@ export async function androidGameLibrary(
   ]
   const hash = createHash('sha256')
     .update(JSON.stringify(configure))
-    .update(execFileSync(compiler, ['--version']))
+    .update(execFileSync(clang.cxx, [clang.target, '--version'], { windowsHide: true }))
   for (const path of [import.meta.filename, ...inputs]) hash.update(readFileSync(path))
   const { shared } = await storedModule(
     `one-${name}-${target}`,
@@ -47,8 +44,9 @@ export async function androidGameLibrary(
       writeFileSync(exports, `{ global: ${entry}; local: *; };\n`)
       const linked = join(directory, file)
       execFileSync(
-        compiler,
+        clang.cxx,
         [
+          clang.target,
           '-shared',
           '-Oz',
           '-static-libstdc++',
@@ -65,7 +63,7 @@ export async function androidGameLibrary(
           '-o',
           linked,
         ],
-        { stdio: ['ignore', 2, 2] },
+        { stdio: ['ignore', 2, 2], windowsHide: true },
       )
       return { shared: [linked] }
     },

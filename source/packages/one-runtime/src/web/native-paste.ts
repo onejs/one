@@ -40,7 +40,7 @@ function entry(item: unknown): Entry | undefined {
   if (!source) return
   const type = field('type') || (source instanceof Uint8Array ? '' : source.type)
   const name = path
-    ? path.slice(path.lastIndexOf('/') + 1)
+    ? path.replaceAll('\\', '/').replace(/^.*\//, '')
     : `image.${type.split('/')[1] ?? 'png'}`
   return { kind: 'file', type, file: new File([source], name, { type }) }
 }

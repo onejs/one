@@ -12,16 +12,6 @@ import {
 } from 'node:fs/promises'
 import { builtinModules } from 'node:module'
 import { availableParallelism } from 'node:os'
-import {
-  basename,
-  dirname,
-  extname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-  sep,
-} from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { brotliCompress, constants } from 'node:zlib'
@@ -34,6 +24,16 @@ import { environmentAliases } from './environmentAliases'
 import { environmentGuard } from './environmentGuard'
 import { frameworkModule } from './frameworkFiles'
 import { hashedAssetDirectory } from './hashedAssets'
+import { removeRetrying } from './hostFiles'
+import {
+  basename,
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from './hostPaths'
 import { imageData } from './imageData'
 import { importMetaGlob } from './importMetaGlob'
 import { loaderClient } from './loaderClient'
@@ -471,7 +471,7 @@ process.exit(0);`
         new Set(prerender.outputs.map(({ path }) => path)),
       )
       linkedFiles.assets.clear()
-      await promisify(execFile)(bunExecutable, [prerenderEntry.path], {
+      await promisify(execFile)(bunExecutable, ['--no-env-file', prerenderEntry.path], {
         cwd: root,
         env: bunEnvironment({ ...environment.files, ...process.env }),
       })
@@ -507,7 +507,7 @@ process.exit(0);`
       Object.assign(info.routeMap, artifacts.routeMap)
       for (const path of loaders) loaderPaths.add(join(directory, path))
     } finally {
-      await rm(scratch, { recursive: true, force: true })
+      await removeRetrying(scratch, { recursive: true, force: true })
     }
   }
   if (options.target === 'static') {
@@ -526,8 +526,7 @@ process.exit(0);`
   if (fileAssets) {
     const deploy = options.oneOptions.web?.deploy
     const platform = typeof deploy === 'string' ? deploy : deploy?.target
-    const assetPath = (input: string) =>
-      '/' + relative(fileAssets.directory, input).split(sep).join('/')
+    const assetPath = (input: string) => '/' + relative(fileAssets.directory, input)
     // what a document loads before its first input compresses tightest, and first,
     // so its slower encodings overlap the server bundle
     const base = options.basePath ?? ''
@@ -629,7 +628,7 @@ process.exit(0);`
     const directory = relative(options.outdir, fileAssets.directory)
     const assetUrl = isAbsolute(directory)
       ? pathToFileURL(directory).href
-      : `./${directory.split(sep).map(encodeURIComponent).join('/')}/`
+      : `./${directory.split('/').map(encodeURIComponent).join('/')}/`
     fileAssetsEntry = `import {createFileAssets,selectEncoding} from ${JSON.stringify(assetModule)};
 export {selectEncoding};
 const fileAssets=createFileAssets(new URL(${JSON.stringify(assetUrl)},import.meta.url),new Set(${JSON.stringify([...compressedPaths].sort())}),${JSON.stringify(types)});`
@@ -652,7 +651,7 @@ const fileAssets=createFileAssets(new URL(${JSON.stringify(assetUrl)},import.met
   if (options.staticAssets) {
     const { directory, reserved } = options.staticAssets
     for (const file of reserved) {
-      const segments = relative(directory, file).split(sep)
+      const segments = relative(directory, file).split('/')
       if (segments[0] === 'assets' && webWorkerFilePattern.test(segments.at(-1) ?? '')) {
         browserWorkerPaths.push('/' + segments.join('/'))
       }

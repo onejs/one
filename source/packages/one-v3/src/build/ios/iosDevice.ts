@@ -157,6 +157,7 @@ function signBundle(bundle: string, signing: DeviceSigning, entitlements: string
     ['-d', '--entitlements', '-', '--xml', bundle],
     {
       stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
     },
   )
   writeFileSync(
@@ -173,7 +174,7 @@ function signBundle(bundle: string, signing: DeviceSigning, entitlements: string
       '-',
       entitlements,
     ],
-    { encoding: 'utf8' },
+    { encoding: 'utf8', windowsHide: true },
   )
   const missing = groups.status
     ? []
@@ -185,43 +186,57 @@ function signBundle(bundle: string, signing: DeviceSigning, entitlements: string
     throw new Error(
       `The provisioning profile for ${bundleId} does not include the App Group ${missing.join(', ')}`,
     )
-  execFileSync('plutil', [
-    '-replace',
-    'application-identifier',
-    '-string',
-    `${team}.${bundleId}`,
-    entitlements,
-  ])
-  execFileSync('plutil', [
-    '-replace',
-    'com\\.apple\\.developer\\.team-identifier',
-    '-string',
-    team,
-    entitlements,
-  ])
-  execFileSync('plutil', [
-    '-replace',
-    'get-task-allow',
-    '-bool',
-    String(debuggable),
-    entitlements,
-  ])
+  execFileSync(
+    'plutil',
+    [
+      '-replace',
+      'application-identifier',
+      '-string',
+      `${team}.${bundleId}`,
+      entitlements,
+    ],
+    { windowsHide: true },
+  )
+  execFileSync(
+    'plutil',
+    [
+      '-replace',
+      'com\\.apple\\.developer\\.team-identifier',
+      '-string',
+      team,
+      entitlements,
+    ],
+    { windowsHide: true },
+  )
+  execFileSync(
+    'plutil',
+    ['-replace', 'get-task-allow', '-bool', String(debuggable), entitlements],
+    { windowsHide: true },
+  )
   const addressingKey = extendedAddressing.replaceAll('.', '\\.')
   if (
     !signing.extendedAddressing &&
-    spawnSync('plutil', ['-extract', addressingKey, 'raw', entitlements]).status === 0
+    spawnSync('plutil', ['-extract', addressingKey, 'raw', entitlements], {
+      windowsHide: true,
+    }).status === 0
   )
-    execFileSync('plutil', ['-remove', addressingKey, entitlements])
+    execFileSync('plutil', ['-remove', addressingKey, entitlements], {
+      windowsHide: true,
+    })
   copyFileSync(profile, join(bundle, 'embedded.mobileprovision'))
-  execFileSync('codesign', [
-    '--force',
-    '--sign',
-    identity,
-    '--entitlements',
-    entitlements,
-    '--generate-entitlement-der',
-    bundle,
-  ])
+  execFileSync(
+    'codesign',
+    [
+      '--force',
+      '--sign',
+      identity,
+      '--entitlements',
+      entitlements,
+      '--generate-entitlement-der',
+      bundle,
+    ],
+    { windowsHide: true },
+  )
 }
 
 export function signIOSDeviceApp(
@@ -235,6 +250,7 @@ export function signIOSDeviceApp(
   const readInfo = (key: string) =>
     execFileSync('plutil', ['-extract', key, 'raw', '-o', '-', info], {
       encoding: 'utf8',
+      windowsHide: true,
     }).trim()
   if (
     readInfo('CFBundleIdentifier') !== bundleId ||
@@ -248,7 +264,7 @@ export function signIOSDeviceApp(
   const destination = join(output, `${bundleId}.app`)
   try {
     const entitlements = join(staging, 'App.entitlements')
-    execFileSync('/bin/cp', ['-cRpH', source, app])
+    execFileSync('/bin/cp', ['-cRpH', source, app], { windowsHide: true })
     // each extension signs with the profile for its own bundle ID, before the app that contains it
     const plugins = join(app, 'PlugIns')
     for (const plugin of existsSync(plugins) ? readdirSync(plugins) : []) {
@@ -264,7 +280,7 @@ export function signIOSDeviceApp(
           '-',
           join(extension, 'Info.plist'),
         ],
-        { encoding: 'utf8' },
+        { encoding: 'utf8', windowsHide: true },
       ).trim()
       signBundle(
         extension,
@@ -272,13 +288,11 @@ export function signIOSDeviceApp(
         entitlements,
       )
     }
-    execFileSync('plutil', [
-      '-replace',
-      'CFBundleVersion',
-      '-string',
-      build,
-      join(app, 'Info.plist'),
-    ])
+    execFileSync(
+      'plutil',
+      ['-replace', 'CFBundleVersion', '-string', build, join(app, 'Info.plist')],
+      { windowsHide: true },
+    )
     const frameworks = join(app, 'Frameworks')
     if (existsSync(frameworks)) {
       for (const file of readdirSync(frameworks)) {
@@ -286,7 +300,9 @@ export function signIOSDeviceApp(
         if (!framework && !file.endsWith('.dylib')) continue
         const path = join(frameworks, file)
         if (lstatSync(path).isSymbolicLink()) {
-          execFileSync('codesign', ['--force', '--sign', identity, path])
+          execFileSync('codesign', ['--force', '--sign', identity, path], {
+            windowsHide: true,
+          })
           continue
         }
         const cache = join(
@@ -297,13 +313,15 @@ export function signIOSDeviceApp(
         const cached = join(cache, file)
         if (existsSync(cached)) {
           rmSync(path, { recursive: true })
-          execFileSync('/bin/cp', ['-cRp', cached, path])
+          execFileSync('/bin/cp', ['-cRp', cached, path], { windowsHide: true })
           continue
         }
-        execFileSync('codesign', ['--force', '--sign', identity, path])
+        execFileSync('codesign', ['--force', '--sign', identity, path], {
+          windowsHide: true,
+        })
         mkdirSync(cache, { recursive: true })
         const staged = join(staging, file)
-        execFileSync('/bin/cp', ['-cRp', path, staged])
+        execFileSync('/bin/cp', ['-cRp', path, staged], { windowsHide: true })
         try {
           renameSync(staged, cached)
         } catch (error) {
@@ -312,7 +330,9 @@ export function signIOSDeviceApp(
       }
     }
     signBundle(app, signing, entitlements)
-    execFileSync('codesign', ['--verify', '--deep', '--strict', app])
+    execFileSync('codesign', ['--verify', '--deep', '--strict', app], {
+      windowsHide: true,
+    })
     rmSync(destination, { recursive: true, force: true })
     renameSync(app, destination)
     return destination
@@ -335,13 +355,14 @@ export async function deployIOSApp(app: string, bundleId: string, device: string
       '120',
       app,
     ],
-    { stdio: 'inherit' },
+    { stdio: 'inherit', windowsHide: true },
   )
   const query = (args: string[]) =>
     JSON.parse(
       execFileSync('xcrun', ['devicectl', 'device', ...args, '--json-output', '-'], {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'inherit'],
+        windowsHide: true,
       }),
     ).result
   const pid: unknown = query([

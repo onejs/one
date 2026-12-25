@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { buildClient } from '@one/bundler/build-client'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { modulePath } from '@one/bundler/host-paths'
 import { loadOneOptions, loadProjectRoutes } from '@one/bundler/project-options'
 import { virtualClock } from './clock'
 import { headlessStubs, installGlobals } from './stubs'
@@ -73,7 +74,7 @@ export async function prepareHeadless(
     ])
     const files = [
       ...new Bun.Glob(ios ? '*.js' : '**/*').scanSync({ cwd: outdir, dot: true }),
-    ]
+    ].map(modulePath)
     const kernels = new Map(
       files
         .filter((file) => file.endsWith('.wasm'))

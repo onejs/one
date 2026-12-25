@@ -1,4 +1,4 @@
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, modulePath, resolve } from '@one/bundler/host-paths'
 import onePackage from '../../one-v3/package.json'
 
 export const animatedHeaderImport =
@@ -6,7 +6,7 @@ export const animatedHeaderImport =
 
 export function resolveReactNativeManifest(require: NodeJS.Require) {
   try {
-    return require.resolve('react-native/package.json')
+    return modulePath(require.resolve('react-native/package.json'))
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'MODULE_NOT_FOUND')
       return undefined

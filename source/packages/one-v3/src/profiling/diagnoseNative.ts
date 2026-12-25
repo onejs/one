@@ -56,6 +56,7 @@ function jsonCommand(command: string, args: string[]): Row | undefined {
     encoding: 'utf8',
     timeout: 15_000,
     maxBuffer: 16 * 1024 * 1024,
+    windowsHide: true,
   })
   return result.status === 0 ? record(JSON.parse(result.stdout)) : undefined
 }
@@ -84,7 +85,7 @@ function simulators(udid?: string): Target[] {
         const container = spawnSync(
           'xcrun',
           ['simctl', 'get_app_container', device, bundleId, 'app'],
-          { encoding: 'utf8', timeout: 5000 },
+          { encoding: 'utf8', timeout: 5000, windowsHide: true },
         )
         if (container.status !== 0) return []
         const info = appInfo(container.stdout.trim())
@@ -199,7 +200,7 @@ function copyDeviceFile(
         '--timeout',
         '8',
       ],
-      { stdio: 'ignore', timeout: 10_000 },
+      { stdio: 'ignore', timeout: 10_000, windowsHide: true },
     ).status === 0
   )
 }
@@ -237,7 +238,7 @@ async function liveReport(target: Target, seconds: number, scratch: string) {
         '--',
         target.bundleId,
       ],
-      { stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000 },
+      { stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000, windowsHide: true },
     )
     await setTimeout(durationMs + 1500)
     const result = `result-${id}.json`
@@ -302,7 +303,11 @@ function findSourceMaps(directories: string[], uuid: string) {
       if (existsSync(path)) return path
     }
   return process.platform === 'darwin'
-    ? spawnSync('mdfind', ['-name', names[0]!], { encoding: 'utf8', timeout: 5000 })
+    ? spawnSync('mdfind', ['-name', names[0]!], {
+        encoding: 'utf8',
+        timeout: 5000,
+        windowsHide: true,
+      })
         .stdout?.split('\n')
         .find((path) => names.includes(basename(path)) && existsSync(path))
     : undefined
@@ -422,7 +427,9 @@ function readTelemetry(file: string) {
       const exception = asStr(record(details.objcException)?.name)
       incidents.push({
         at: capturedAt,
-        summary: [details.reason, signal && `signal ${signal}`, exception].filter(Boolean).join(' '),
+        summary: [details.reason, signal && `signal ${signal}`, exception]
+          .filter(Boolean)
+          .join(' '),
       })
     } else if (
       Number.isFinite(at) &&

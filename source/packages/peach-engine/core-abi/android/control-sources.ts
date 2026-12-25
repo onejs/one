@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { linkFile } from '@one/bundler/host-files'
 
 // absent in the installed CLI, which compiles app sources against the
 // prebuilt runtime instead of staging the controls
@@ -26,11 +27,11 @@ export function stageAndroidControlSources(library: string, kotlin: string) {
   mkdirSync(kotlin, { recursive: true })
   for (const file of androidControlSources) {
     if (file.endsWith('.kt')) {
-      symlinkSync(file, join(kotlin, basename(file)))
+      linkFile(file, join(kotlin, basename(file)), process.platform)
     } else if (basename(file) === 'ONE-LICENSE.txt') {
       const assets = join(library, 'src/main/assets')
       mkdirSync(assets, { recursive: true })
-      symlinkSync(file, join(assets, 'one-android-controls-license.txt'))
+      linkFile(file, join(assets, 'one-android-controls-license.txt'), process.platform)
     } else {
       const resource = join(
         library,
@@ -39,7 +40,7 @@ export function stageAndroidControlSources(library: string, kotlin: string) {
         basename(file),
       )
       mkdirSync(dirname(resource), { recursive: true })
-      symlinkSync(file, resource)
+      linkFile(file, resource, process.platform)
     }
   }
 }

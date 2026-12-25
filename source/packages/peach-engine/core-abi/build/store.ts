@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -6,15 +5,17 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
   statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, join, posix } from 'node:path'
+import { removeRetryingSync, renameRetryingSync } from '@one/bundler/host-files'
+import { posixSeparators } from '@one/bundler/host-paths'
 import { iosFleetObjects } from './ios-fleet-objects'
+import { storeLockOwner, storeLockOwnerLives, takeStoreLock } from './store-lock'
 import type { Hash } from 'node:crypto'
 
 // plans/one/one-v3/host-build.md
@@ -30,11 +31,12 @@ export function hashTree(hash: Hash, root: string, include?: (file: string) => b
   }
 }
 
-// the paths a compiler's make-format dependency file lists
+// the paths a compiler's make-format dependency file lists, in their `/` form: a compiler
+// escapes only a space and a `#` with `\`, which a Windows path holds as its separator
 export function dependencyPaths(file: string) {
   const text = readFileSync(file, 'utf8').replaceAll(/\\\r?\n/g, ' ')
   return (text.slice(text.indexOf(': ') + 2).match(/(?:\\.|[^\s])+/g) ?? []).map(
-    (encoded) => encoded.replaceAll(/\\(.)/g, '$1'),
+    (encoded) => posixSeparators(encoded.replaceAll(/\\([ #])/g, '$1')),
   )
 }
 
@@ -52,16 +54,27 @@ function holds<Field extends string>(
   )
 }
 
-function relocateStoredItem(item: string, directory: string): string {
-  const leaf = basename(directory)
+// where an absolute path starts in a stored item, a path or a flag that ends in one
+const absolutePath = /(?:[A-Za-z]:)?\//
+
+function isWithin(path: string, directory: string) {
+  const posixDirectory = posixSeparators(directory)
+  const posixPath = posixSeparators(path)
+  return posixPath === posixDirectory || posixPath.startsWith(posixDirectory + '/')
+}
+
+// an item below an earlier store root, named by this module's folder, moved below this one
+export function relocateStoredItem(item: string, directory: string): string {
+  if (isWithin(item, directory)) return item
+  const path = posixSeparators(item)
+  const leaf = posix.basename(posixSeparators(directory))
+  const start = absolutePath.exec(path)?.index
+  if (start === undefined) return item
+  if (start === 0 && path.endsWith('/' + leaf)) return directory
   const marker = '/' + leaf + '/'
-  if (item.startsWith(directory + '/') || item === directory) return item
-  if (item.startsWith('/') && item.endsWith('/' + leaf)) return directory
-  const index = item.indexOf(marker)
-  if (index < 0) return item
-  const slash = item.indexOf('/')
-  if (slash < 0 || slash > index) return item
-  return item.slice(0, slash) + directory + '/' + item.slice(index + marker.length)
+  const index = path.indexOf(marker)
+  if (index < start) return item
+  return item.slice(0, start) + directory + '/' + path.slice(index + marker.length)
 }
 
 export async function storedModule<Field extends string>(
@@ -82,7 +95,6 @@ export async function storedModule<Field extends string>(
   const directory = join(root, name + '-' + key)
   const record = join(directory, 'module.json')
   const lock = directory + '.lock'
-  // linking a file that already names its owner takes the lock and identifies it in one step
   const claim = lock + '.' + process.pid
   writeFileSync(claim, String(process.pid))
   let held = lock
@@ -97,12 +109,10 @@ export async function storedModule<Field extends string>(
       }
       // a receipt whose own artifacts were removed is a miss, rebuilt under the lock below
       const missing = fields.some((field) =>
-        value[field].some(
-          (path) => path.startsWith(directory + '/') && !existsSync(path),
-        ),
+        value[field].some((path) => isWithin(path, directory) && !existsSync(path)),
       )
       if (missing) {
-        rmSync(record, { force: true })
+        removeRetryingSync(record, { force: true })
         continue
       }
       const now = new Date()
@@ -111,12 +121,12 @@ export async function storedModule<Field extends string>(
       rmSync(claim, { force: true })
       return { directory, ...value }
     }
-    const owner = spawnSync('cat', [held], { encoding: 'utf8' }).stdout
-    if (!owner && spawnSync('ln', [claim, held]).status === 0) {
+    const owner = storeLockOwner(held)
+    if (!owner && takeStoreLock(claim, held)) {
       // the last holder may have finished between the check above and the link
       if (!existsSync(record)) break
       rmSync(held)
-    } else if (owner && spawnSync('kill', ['-0', owner]).status !== 0)
+    } else if (owner && !storeLockOwnerLives(owner))
       // a dead build's lock stays as a marker and its successor locks beside it, so no waiter removes a lock
       held += '-' + owner
     else await new Promise((resume) => setTimeout(resume, 500))
@@ -152,9 +162,10 @@ export async function storedModule<Field extends string>(
   if (!holds(value, fields)) throw new Error(name + ' built an invalid module receipt')
   if (!restored) await fleet?.publish()
   writeFileSync(record + '.tmp', JSON.stringify(value))
-  renameSync(record + '.tmp', record)
+  renameRetryingSync(record + '.tmp', record)
   for (const entry of readdirSync(root))
-    if (entry.startsWith(basename(lock))) rmSync(join(root, entry), { force: true })
+    if (entry.startsWith(basename(lock)))
+      removeRetryingSync(join(root, entry), { force: true })
   for (const sibling of siblings) {
     if (sibling === directory) continue
     const stamp =

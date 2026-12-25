@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
-import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { join, relative, resolve } from '@one/bundler/host-paths'
 import { jsonObject } from './json'
 
 type JsonRpcId = string | number | null
@@ -38,7 +38,7 @@ function resolveDocsDir(root: string, releaseRoot?: URL): string | null {
   return null
 }
 
-function summarizeDoc(
+export function summarizeDoc(
   markdown: string,
   slug: string,
 ): { title: string; summary: string } {
@@ -68,7 +68,8 @@ function summarizeDoc(
   return { title, summary: (field('description') ?? paragraph ?? '').slice(0, 200) }
 }
 
-async function listDocs(docsDir: string | null): Promise<DocEntry[]> {
+// a doc's slug names its folders with `/` on every host
+export async function listDocs(docsDir: string | null): Promise<DocEntry[]> {
   if (!docsDir) return []
   // regular files only: a link in a project's docs cannot reach outside them, and
   // the docs embedded in the executable have no real path to resolve

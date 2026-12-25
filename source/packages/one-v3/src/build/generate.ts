@@ -6,8 +6,9 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { leavesFolder } from '@one/bundler/host-paths'
+import { dirname, isAbsolute, join, relative, resolve } from '@one/bundler/host-paths'
 import {
   nativeSourceContract,
   writeSwiftPackageArtifacts,
@@ -27,6 +28,31 @@ import type {
   GeneratedFramework,
   RouteLanguage,
 } from './types'
+import type { ProjectRoutes } from '@one/route-manifest/project'
+
+// `file` relative to `directory` in its `/` form, where it lies below it
+function below(directory: string, file: string) {
+  const path = relative(directory, file)
+  if (path && !leavesFolder(path)) return path
+}
+
+// a relative import of `file` from a module in `directory`
+export function relativeSpecifier(directory: string, file: string) {
+  const path = relative(directory, file)
+  return path.startsWith('../') || isAbsolute(path) ? path : `./${path}`
+}
+
+// generated routes sit beside authored ones, never inside a routes folder or around it
+export function overlapsAuthoredRoutes(
+  output: string,
+  { kind, directory }: Pick<ProjectRoutes, 'kind' | 'directory'>,
+) {
+  return (
+    output === directory ||
+    (kind === 'directory' && below(directory, output) !== undefined) ||
+    below(output, directory) !== undefined
+  )
+}
 
 export function frameworkRoutes(sourceRoot: string, manifest: RouteManifest) {
   const routes: FrameworkRoute[] = []
@@ -138,11 +164,7 @@ export async function generateFramework(
   const projectRoutes = await loadProjectRoutes(root, config, options.routesDirectory)
   const { directory: sourceRoot } = projectRoutes
   const output = resolve(root, options.outputDirectory ?? 'generated')
-  if (
-    output === sourceRoot ||
-    (projectRoutes.kind === 'directory' && output.startsWith(`${sourceRoot}/`)) ||
-    sourceRoot.startsWith(`${output}/`)
-  ) {
+  if (overlapsAuthoredRoutes(output, projectRoutes)) {
     throw new Error('generated routes must live outside the authored routes directory')
   }
   const { manifest, paths } = projectRoutes.scan({
@@ -183,7 +205,7 @@ export async function generateFramework(
     if (requests.length) {
       emit(
         'native-routes.ts',
-        `export const modules = {\n${requests.map((route) => `  ${JSON.stringify(route.contextKey)}: () => import(${JSON.stringify(relative(output, route.file).replace(/^(?!\.)/, './'))}),`).join('\n')}\n}\n`,
+        `export const modules = {\n${requests.map((route) => `  ${JSON.stringify(route.contextKey)}: () => import(${JSON.stringify(relativeSpecifier(output, route.file))}),`).join('\n')}\n}\n`,
       )
       emit(
         'native-runtime.d.ts',
@@ -199,10 +221,7 @@ export async function generateFramework(
     if (nativeRoot) continue
     const key = route.contextKey.replace(/\.swift$/, '.tsx')
     const destination = join(output, 'routes', key)
-    const specifier = (file: string) => {
-      const value = relative(dirname(destination), file).replaceAll('\\', '/')
-      return value.startsWith('.') ? value : `./${value}`
-    }
+    const specifier = (file: string) => relativeSpecifier(dirname(destination), file)
     let module: string
     if (route.language === 'typescript') {
       module = `${apis.has(route.contextKey) ? '' : `export { default } from ${JSON.stringify(specifier(route.file))}\n`}export * from ${JSON.stringify(specifier(route.file))}\n`

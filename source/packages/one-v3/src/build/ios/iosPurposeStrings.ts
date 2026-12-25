@@ -91,6 +91,7 @@ export function missingIOSPurposeStrings(
   const loads = execFileSync('otool', ['-L', ...images], {
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
+    windowsHide: true,
   })
   const frameworks = new Set(
     [...loads.matchAll(/\/System\/Library\/Frameworks\/(\w+)\.framework\//g)].map(

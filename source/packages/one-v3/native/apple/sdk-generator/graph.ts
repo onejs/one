@@ -87,6 +87,7 @@ export const sdkPath = (sdk = 'iphonesimulator') => {
   // runner-toolchain-platform: darwin
   return execFileSync('xcrun', ['--sdk', sdk, '--show-sdk-path'], {
     encoding: 'utf8',
+    windowsHide: true,
   }).trim()
 }
 
@@ -99,7 +100,7 @@ export function sdkVersion(platform: AppleSdkPlatform = 'ios') {
     version = execFileSync(
       'xcrun',
       ['--sdk', appleSdkTargets[platform].sdks[0].sdk, '--show-sdk-version'],
-      { encoding: 'utf8' },
+      { encoding: 'utf8', windowsHide: true },
     ).trim()
     sdkVersions.set(platform, version)
   }

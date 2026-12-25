@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises'
-import { dirname, join, relative, resolve } from 'node:path'
 import { appMetaDeclaration } from '@one/route-manifest/declarations'
+import { dirname, join, relative, resolve } from './hostPaths'
 import { injectRouteHelpers } from './injectRouteHelpers'
 import { runOxcInBackground } from './oxcWorker'
 import { typedRouteDeclarations } from './typedRouteDeclarations'
@@ -33,10 +33,7 @@ function createTypedRoutes(options: Options, watch = false) {
   const { directory: appDir } = options.projectRoutes
   const output = join(appDir, 'routes.d.ts')
   const appMetaTypes = () => {
-    let config = relative(dirname(output), join(options.root, 'one.config')).replaceAll(
-      '\\',
-      '/',
-    )
+    let config = relative(dirname(output), join(options.root, 'one.config'))
     if (!config.startsWith('.')) config = './' + config
     return appMetaDeclaration(config)
   }

@@ -1,6 +1,7 @@
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { environmentAliases } from './environmentAliases'
 import { frameworkModule } from './frameworkFiles'
+import { leavesFolder } from './hostPaths'
+import { dirname, isAbsolute, relative, resolve } from './hostPaths'
 import {
   CLIENT_PREFIX,
   LOADER_JSX_MODULE,
@@ -39,7 +40,7 @@ export function loaderClient(
       run(id, environment) {
         if (id.startsWith(CLIENT_PREFIX)) {
           const file = id.slice(CLIENT_PREFIX.length)
-          const path = relative(root, file).split(sep).join('/')
+          const path = relative(root, file)
           const lazy = environment.consumer === 'client' && environment.platform === 'web'
           return {
             loader: 'js',
@@ -63,16 +64,14 @@ registerLoaderClient('one#Link', Link);`,
       run(module, id, environment) {
         if (
           typeof module.contents !== 'string' ||
-          /(?:^|[\\/])node_modules(?:[\\/]|$)/.test(id)
+          /(?:^|\/)node_modules(?:\/|$)/.test(id)
         )
           return
         const result = transformUseClient(module.contents, id, root)
         if (!result) {
           const offset = relative(routeDir, id)
           if (
-            offset === '..' ||
-            offset.startsWith(`..${sep}`) ||
-            isAbsolute(offset) ||
+            leavesFolder(offset) ||
             !/\bloader\b|renderJSX|ServerJSX|renderMarkdown/.test(module.contents)
           )
             return

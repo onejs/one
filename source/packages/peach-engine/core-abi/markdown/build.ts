@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { brotliCompressSync } from 'node:zlib'
+import { androidClang } from '../android/sdk'
 import { cppChecks } from '../build/cpp-checks'
 import { createObjectCompiler } from '../closure/objectCompiler'
 import { wasmSkiaTree } from '../closure/wasmSkia'
@@ -13,31 +14,35 @@ const output = process.argv[3]
 const suppliedCompiler = process.argv[4]
 if (
   !output ||
-  !['native', 'ios', 'ios-simulator', 'android', 'wasm'].includes(mode ?? '')
+  !['native', 'ios', 'ios-simulator', 'android', 'android-x86_64', 'wasm'].includes(
+    mode ?? '',
+  )
 )
   throw new Error(
-    'usage: build.ts native|ios|ios-simulator|android|wasm <output-directory> [compiler]',
+    'usage: build.ts native|ios|ios-simulator|android|android-x86_64|wasm <output-directory> [compiler]',
   )
 const out = resolve(output)
 mkdirSync(out, { recursive: true })
 function run(command: string, args: string[]): string {
-  const result = spawnSync(command, args, { encoding: 'utf8' })
+  const result = spawnSync(command, args, { encoding: 'utf8', windowsHide: true })
   if (result.status !== 0) throw new Error(`${command}: ${result.error ?? result.stderr}`)
   return result.stdout.trim()
 }
 const wasm = mode === 'wasm'
+const android =
+  mode === 'android' || mode === 'android-x86_64'
+    ? androidClang(
+        process.env.ANDROID_NDK_HOME ?? '',
+        mode === 'android' ? 'aarch64' : 'x86_64',
+      )
+    : undefined
 const compiler =
   suppliedCompiler ??
   (wasm
     ? (process.env.EMXX ??
       join(wasmSkiaTree().skia, 'third_party/externals/emsdk/upstream/emscripten/em++'))
-    : mode === 'android'
-      ? join(
-          process.env.ANDROID_NDK_HOME ?? '',
-          'toolchains/llvm/prebuilt',
-          process.platform === 'darwin' ? 'darwin-x86_64' : 'linux-x86_64',
-          'bin/aarch64-linux-android26-clang++',
-        )
+    : android
+      ? android.cxx
       : 'clang++')
 const target =
   mode === 'ios' || mode === 'ios-simulator'
@@ -51,7 +56,9 @@ const target =
           '--show-sdk-path',
         ]),
       ]
-    : []
+    : android
+      ? [android.target]
+      : []
 const optimize = wasm ? ['-Oz', '-flto'] : ['-O2']
 const flags = [
   '-std=c++20',
@@ -81,7 +88,10 @@ const compileObject = createObjectCompiler({
   version: run(compiler, ['--version']),
   mode,
   async run(command, args) {
-    const child = spawn(command, args, { stdio: ['ignore', 'inherit', 'pipe'] })
+    const child = spawn(command, args, {
+      stdio: ['ignore', 'inherit', 'pipe'],
+      windowsHide: true,
+    })
     let stderr = ''
     child.stderr.on('data', (chunk) => (stderr += chunk))
     const status = await new Promise<number | null>((done) => child.on('close', done))
@@ -156,11 +166,7 @@ if (wasm) {
     readFileSync(archive + '.inputs', 'utf8') !== receipt
   ) {
     rmSync(archive, { force: true })
-    run(mode === 'android' ? join(dirname(compiler), 'llvm-ar') : 'ar', [
-      'rcs',
-      archive,
-      ...objects,
-    ])
+    run(android ? join(dirname(compiler), 'llvm-ar') : 'ar', ['rcs', archive, ...objects])
     writeFileSync(archive + '.inputs', receipt)
   }
   console.log(archive)

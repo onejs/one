@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
-import { basename, dirname, extname, join, relative } from 'node:path'
+import { basename, dirname, extname, join, relative } from '@one/bundler/host-paths'
 import { isReactNativeImageAsset } from './assets'
 import { imageDimensions } from './imageDimensions'
 

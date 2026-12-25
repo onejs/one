@@ -1,8 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { buildApp } from '@one/bundler/build-app'
+import { removeRetrying } from '@one/bundler/host-files'
 import { framePerformance } from '../../one-v3/src/testing/performance'
 import { serveProduction } from './productionServe'
 import { launchWebBrowser, resolveWebBrowser, waitFor } from './testWebBrowser'
@@ -399,7 +400,7 @@ async function navigate(
 
 export async function buildTestWeb(root: string, keepComponentNames = false) {
   const outdir = await mkdtemp(join(tmpdir(), 'one-test-web-'))
-  const close = () => rm(outdir, { recursive: true, force: true })
+  const close = () => removeRetrying(outdir, { recursive: true, force: true })
   try {
     const build = await buildApp({
       root,

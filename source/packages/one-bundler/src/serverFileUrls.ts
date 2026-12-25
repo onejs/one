@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
-import { basename, dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { basename, dirname, resolve } from './hostPaths'
 import { SourceEdits } from './sourceEdits'
 import { composeSourceMaps } from './sourceMap'
 import { type Node, child, children, parseProgram, visit } from './syntaxTree'

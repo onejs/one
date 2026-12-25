@@ -22,9 +22,18 @@ struct TextPlatform {
 
 TextPlatform textPlatform();
 peach_paragraph_program::ParagraphStyle rasterStyle();
-#ifdef PEACH_GUEST
-double setDetachedTextScale(double scale);
-#endif
+
+// text measures and draws at this scale rather than the device's while it lives
+class DetachedTextScale {
+public:
+    explicit DetachedTextScale(double scale);
+    ~DetachedTextScale();
+    DetachedTextScale(const DetachedTextScale&) = delete;
+    DetachedTextScale& operator=(const DetachedTextScale&) = delete;
+
+private:
+    double previous_;
+};
 
 // the size a font is set at: fitted by ratio, then the platform's rounding
 double scaledFontSize(double fontSize, std::optional<double> ratio, const Typography& typography);

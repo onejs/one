@@ -1,7 +1,8 @@
-import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { scanStylesheet, webSchemeColors } from './cssSyntax'
 import { frameworkModule } from './frameworkFiles'
 import { assetHash, hashedAssetDirectory } from './hashedAssets'
+import { leavesFolder } from './hostPaths'
+import { relative, resolve } from './hostPaths'
 import { clientStylesGlobal } from './webEntry'
 import { routeBuildKey, type WebBootstrapPreloads } from './webServerContract'
 import type { WebClientAssets } from './types'
@@ -127,14 +128,10 @@ export async function writeClientAssets({
       process.cwd(),
       frameworkModule('packages/one-v3/src/router/webMount'),
     )
-      .split(sep)
-      .join('/')
     const setup = setupModule ? preloadImport(entryInput, setupModule) : []
     if (eager.has(webApp)) {
       const oneDOMSource = frameworkModule('packages/one-v3/src/react-runtime/browser')
-      const oneDOMPath = outputByInput.get(
-        relative(process.cwd(), oneDOMSource).split(sep).join('/'),
-      )
+      const oneDOMPath = outputByInput.get(relative(process.cwd(), oneDOMSource))
       const reactDOM = preloadImport(webApp, 'react-dom/client')
       bootstrapPreloads = oneDOMPath
         ? {
@@ -151,8 +148,8 @@ export async function writeClientAssets({
   for (const [path, output] of Object.entries(outputs)) {
     if (!output.entryPoint || !path.endsWith('.js')) continue
     const route = relative(appDir, resolve(output.entryPoint))
-    if (isAbsolute(route) || route === '..' || route.startsWith('..' + sep)) continue
-    const key = './' + route.split(sep).join('/')
+    if (leavesFolder(route)) continue
+    const key = './' + route
     routeEntries[key] = path
     const styles = new Set<string>()
     const visited = new Set([entry])

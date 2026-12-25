@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { dirname, isAbsolute, resolve } from 'node:path'
 import { createAtomicStyles } from '../../one-v3/src/style/atomic'
 import { frameworkModule } from './frameworkFiles'
+import { dirname, isAbsolute, resolve } from './hostPaths'
 import { platformSpecifier } from './oneUI'
 import { SourceEdits } from './sourceEdits'
 import { applySourceEdits, importedName, prependModuleStatements } from './sourceSyntax'

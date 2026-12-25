@@ -9,6 +9,8 @@ import {
 } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { unpackAndroidArchives } from './archive-inputs'
+import { runJava } from './java'
+import type { AndroidBuildTools } from './sdk'
 
 // compiles the Java host once into class jars that each app's packager dexes. the
 // library resource classes are generated without final ids so the host reads the ids
@@ -28,17 +30,17 @@ export function compileAndroidHostClasses({
   jars: readonly string[]
   archives: readonly string[]
   api: string
-  tools: string
+  tools: AndroidBuildTools
   outputs: readonly { file: string; classes: RegExp }[]
 }) {
   const directory = dirname(outputs[0]!.file)
   mkdirSync(directory, { recursive: true })
   const staging = mkdtempSync(join(directory, '.host-classes-'))
   const run = (tool: string, args: string[]) =>
-    execFileSync(tool, args, { stdio: 'inherit' })
+    execFileSync(tool, args, { stdio: 'inherit', windowsHide: true })
   try {
     const unpacked = unpackAndroidArchives([...archives], staging)
-    const aapt2 = join(tools, 'aapt2')
+    const { aapt2 } = tools
     const resources = unpacked.flatMap((archive, index) => {
       if (!archive.resources) return []
       const compiled = join(staging, `resources-${index}.zip`)
@@ -67,7 +69,7 @@ export function compileAndroidHostClasses({
     const stubSource = join(staging, 'PeachAppNativeSources.java')
     writeFileSync(stubSource, stub)
     const classes = join(staging, 'classes')
-    run('javac', [
+    runJava('javac', [
       // the sources are UTF-8 whatever the host locale
       '-encoding',
       'UTF-8',

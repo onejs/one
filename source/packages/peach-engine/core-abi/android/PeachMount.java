@@ -1994,8 +1994,11 @@ public final class PeachMount {
       JSONObject props = new JSONObject(json);
       putViewProperties(inputProps, handle, props);
       Node node = nodes.get(handle);
-      if (node != null && node.view instanceof PeachEditText)
-        ((PeachEditText) node.view).configure(props);
+      if (node != null && node.view instanceof PeachEditText) {
+        PeachEditText field = (PeachEditText) node.view;
+        field.configure(props);
+        if (core != 0) field.applyDOMColors(core);
+      }
     } catch (JSONException exception) {
       throw new IllegalArgumentException("Invalid Android text input props", exception);
     }
@@ -2860,6 +2863,7 @@ public final class PeachMount {
         label.setTypeface(fieldTypeface(paragraph, fontWeight));
         if (node.paragraph != null) field.applyParagraph(node.paragraph, metrics.density);
         field.applyDOMPadding(core, metrics.density);
+        field.applyDOMColors(core);
       } else if (label instanceof PeachDOMPicker) {
         label.setTextColor(foreground);
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSize);

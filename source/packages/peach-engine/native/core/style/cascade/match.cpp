@@ -352,19 +352,7 @@ void StyleDocument::matchVirtualChild(Node parent, std::string_view tag, std::st
     virtualChild.tag = atoms_.intern(tag);
     virtualChild.tagKey = atoms_.lower(virtualChild.tag);
   }
-  size_t pos = 0;
-  while (pos < classes.size()) {
-    while (pos < classes.size() && (classes[pos] == ' ' || classes[pos] == '\t' ||
-                                    classes[pos] == '\n' || classes[pos] == '\r')) ++pos;
-    const size_t start = pos;
-    while (pos < classes.size() && classes[pos] != ' ' && classes[pos] != '\t' &&
-           classes[pos] != '\n' && classes[pos] != '\r') ++pos;
-    if (pos > start) virtualChild.largeClasses.push_back(atoms_.intern(classes.substr(start, pos - start)));
-  }
-  std::ranges::sort(virtualChild.largeClasses);
-  virtualChild.largeClasses.erase(
-      std::unique(virtualChild.largeClasses.begin(), virtualChild.largeClasses.end()),
-      virtualChild.largeClasses.end());
+  virtualChild.classList = std::make_shared<ClassList>(atoms_, classes);
   collectMatchesRecord(virtualChild, parent, result, nullptr, nullptr, nullptr, true);
 }
 

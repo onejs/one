@@ -4,6 +4,9 @@ import { readFile, writeFile } from 'node:fs/promises'
 
 type InjectMode = 'type' | 'runtime'
 
+// a route file keeps the line ending it was written with, \r\n where git or an editor chose it
+const lineBreak = (content: string) => (content.includes('\r\n') ? '\r\n' : '\n')
+
 export async function injectRouteHelpers(
   filePath: string,
   routePath: string,
@@ -50,12 +53,12 @@ function addCreateRouteImport(content: string): string {
 
   const lastImportIndex = findLastImportIndex(content)
   if (lastImportIndex >= 0) {
-    const lines = content.split('\n')
+    const lines = content.split(/\r?\n/)
     lines.splice(lastImportIndex + 1, 0, `import { createRoute } from 'one'`)
-    return lines.join('\n')
+    return lines.join(lineBreak(content))
   }
 
-  return `import { createRoute } from 'one'\n` + content
+  return `import { createRoute } from 'one'` + lineBreak(content) + content
 }
 
 function addRouteTypeImport(content: string): string {
@@ -74,16 +77,16 @@ function addRouteTypeImport(content: string): string {
 
   const lastImportIndex = findLastImportIndex(content)
   if (lastImportIndex >= 0) {
-    const lines = content.split('\n')
+    const lines = content.split(/\r?\n/)
     lines.splice(lastImportIndex + 1, 0, `import type { RouteType } from 'one'`)
-    return lines.join('\n')
+    return lines.join(lineBreak(content))
   }
 
-  return `import type { RouteType } from 'one'\n` + content
+  return `import type { RouteType } from 'one'` + lineBreak(content) + content
 }
 
 function findLastImportIndex(content: string): number {
-  const lines = content.split('\n')
+  const lines = content.split(/\r?\n/)
   let lastImportIndex = -1
   // inside an import's specifier list that spans lines
   let specifiers = false
@@ -108,7 +111,7 @@ function findLastImportIndex(content: string): number {
 }
 
 function insertAfterImports(content: string, codeToInsert: string): string {
-  const lines = content.split('\n')
+  const lines = content.split(/\r?\n/)
   const lastImportIndex = findLastImportIndex(content)
 
   if (lastImportIndex >= 0) {
@@ -121,8 +124,8 @@ function insertAfterImports(content: string, codeToInsert: string): string {
       lines.splice(lastImportIndex + 1, 0, '', codeToInsert, '')
     }
 
-    return lines.join('\n')
+    return lines.join(lineBreak(content))
   }
 
-  return codeToInsert + '\n\n' + content
+  return codeToInsert + lineBreak(content).repeat(2) + content
 }

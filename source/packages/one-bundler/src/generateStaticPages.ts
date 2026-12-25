@@ -254,6 +254,7 @@ export async function generateStaticPages(
             if (message === true) completed = true
           },
           onDisconnect: disconnected.resolve,
+          windowsHide: true,
         })
         workers.push(
           Promise.all([worker.exited, disconnected.promise]).then(([code]) => {

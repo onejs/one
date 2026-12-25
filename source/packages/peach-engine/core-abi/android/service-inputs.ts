@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { downloadVerifiedFile } from '@one/native-engine/verified-download'
 import { storedModule } from '../build/store'
-import { androidServicesGradle, servicesGradleVersion } from './nitro-packages'
+import { androidServicesGradle, servicesGradleVersion } from './gradle'
 import { isAndroidServiceLock, type AndroidServiceLock } from './runtime'
 
 // Gradle resolves each combination independently because shared versions can differ.
@@ -93,9 +93,11 @@ tasks.register('stageServices', Sync) {
         "rootProject.name = 'one-android-services'\n",
       )
       writeFileSync(join(directory, 'build.gradle'), project)
+      const [java, ...gradle] = await androidServicesGradle()
       execFileSync(
-        await androidServicesGradle(),
+        java,
         [
+          ...gradle,
           '--no-daemon',
           '--max-workers',
           process.env.TM_EXEC_CPU_CORES ?? '8',
@@ -103,7 +105,7 @@ tasks.register('stageServices', Sync) {
           directory,
           'stageServices',
         ],
-        { stdio: 'inherit' },
+        { stdio: 'inherit', windowsHide: true },
       )
       return {
         locks: [join(directory, 'services.json')],

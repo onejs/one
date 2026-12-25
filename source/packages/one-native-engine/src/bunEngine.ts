@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { removeRetrying, renameRetrying } from '@one/bundler/host-files'
 
 // commit is the onejs/bun-engine commit the release is tagged at. One's darwin host Bun
 // (host-bun-pins.json) compiles programs for this runtime, so it is built from the same commit
@@ -52,12 +53,16 @@ export async function bunEngineRoot(
   const staging = await mkdtemp(join(cache, 'download-'))
   try {
     const archive = join(staging, archiveName)
-    execFileSync('curl', [
-      '-fsSL',
-      '-o',
-      archive,
-      `https://github.com/onejs/bun-engine/releases/download/v${version}/${archiveName}`,
-    ])
+    execFileSync(
+      'curl',
+      [
+        '-fsSL',
+        '-o',
+        archive,
+        `https://github.com/onejs/bun-engine/releases/download/v${version}/${archiveName}`,
+      ],
+      { windowsHide: true },
+    )
     const hash = createHash('sha256')
     for await (const chunk of createReadStream(archive)) hash.update(chunk)
     const actual = hash.digest('hex')
@@ -65,16 +70,15 @@ export async function bunEngineRoot(
       throw new Error(`bun-engine ${version} archive digest ${actual}`)
     if (relink) {
       await mkdir(join(staging, 'bun-engine'))
-      execFileSync('tar', [
-        '--zstd',
-        '-xf',
-        archive,
-        '--no-same-owner',
-        '-C',
-        join(staging, 'bun-engine'),
-      ])
+      execFileSync(
+        'tar',
+        ['--zstd', '-xf', archive, '--no-same-owner', '-C', join(staging, 'bun-engine')],
+        { windowsHide: true },
+      )
     } else {
-      execFileSync('tar', ['-xzf', archive, '--no-same-owner', '-C', staging])
+      execFileSync('tar', ['-xzf', archive, '--no-same-owner', '-C', staging], {
+        windowsHide: true,
+      })
     }
     await rm(archive)
     if (!ready(join(staging, 'bun-engine')))
@@ -84,12 +88,12 @@ export async function bunEngineRoot(
           : `bun-engine ${version} archive must contain ${compiler} and ${runtime}`,
       )
     try {
-      await rename(staging, release)
+      await renameRetrying(staging, release)
     } catch (error) {
       if (!ready(installed)) throw error
     }
     return installed
   } finally {
-    await rm(staging, { recursive: true, force: true })
+    await removeRetrying(staging, { recursive: true, force: true })
   }
 }

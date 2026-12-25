@@ -24,7 +24,11 @@ export type Declaration = {
 }
 
 const run = (file: string, args: string[]) =>
-  execFileSync(file, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).trim()
+  execFileSync(file, args, {
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024,
+    windowsHide: true,
+  }).trim()
 
 export function readInventory() {
   const sdk = sdkPath()

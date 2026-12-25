@@ -28,6 +28,7 @@ const defaultRunner: ClangRunner = (args, source) => {
       execFileSync('xcrun', ['clang', ...args, file], {
         encoding: 'utf8',
         stdio: ['ignore', 'ignore', 'pipe'],
+        windowsHide: true,
       })
       return { status: 0, stderr: '' }
     } catch (error) {

@@ -1,5 +1,5 @@
 import { copyFile, cp, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, relative } from './hostPaths'
 
 const nodeListener = String.raw`import { createServer } from 'node:http'
 import { Readable } from 'node:stream'
@@ -97,8 +97,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 }
 `
 
-export async function writeNodeListener(server: string) {
+export async function writeNodeListener(server: string, skipEnv = false) {
   await writeFile(join(server, 'serve.mjs'), nodeListener)
+  if (skipEnv) await writeFile(join(server, 'serve.json'), '{"skipEnv":true}\n')
 }
 
 export async function writeVercelOutput(options: {

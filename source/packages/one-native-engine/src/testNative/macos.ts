@@ -228,6 +228,7 @@ export async function macosTarget(config: NativeOptions, environment = process.e
         env,
         stdout: 'ignore',
         stderr: 'inherit',
+        windowsHide: true,
       })
       const run = (...args: string[]) => command(tool, [String(app.pid), ...args])
       const close = async () => {

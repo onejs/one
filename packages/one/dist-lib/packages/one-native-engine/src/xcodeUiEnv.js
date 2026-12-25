@@ -1,1 +1,1 @@
-import{execFileSync as o}from"node:child_process";function r(){return o("xcode-select",["-p"],{encoding:"utf8"}).trim()}function n(e=r()){return{...process.env,DEVELOPER_DIR:e}}export{r as activeXcodeDeveloperDir,n as xcodeUiEnv};
+import{execFileSync as o}from"node:child_process";function r(){return o("xcode-select",["-p"],{encoding:"utf8",windowsHide:!0}).trim()}function c(e=r()){return{...process.env,DEVELOPER_DIR:e}}export{r as activeXcodeDeveloperDir,c as xcodeUiEnv};

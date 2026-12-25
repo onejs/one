@@ -16,12 +16,15 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { renameRetryingSync } from '@one/bundler/host-files'
+import { posixSeparators } from '@one/bundler/host-paths'
 import { dependencyPaths } from '../build/store'
 import {
   nativeSkiaInputPrefixes,
   nativeSkiaLayoutKey,
   type NativeSkiaInputs,
 } from './nativeSkia'
+import { isImmutableSdkHeader } from './sdkHeaders'
 
 // wasm, ELF, Mach-O (thin and fat) and LLVM bitcode (bare and wrapped) objects.
 // a crash after a rename but before its data reached disk leaves an all-zero file
@@ -64,6 +67,43 @@ function publishDurably(from: string, to: string, suffix: string) {
   renameSync(to + suffix, to)
 }
 
+type PathToken = readonly [root: string, token: string]
+
+const realPathOf = (path: string) => (existsSync(path) ? realpathSync(path) : path)
+
+// a build's roots stand as tokens in what a cache keys, each by its own and its real name,
+// in the `/` form a path takes on every host
+export function portablePaths(
+  tokens: readonly PathToken[],
+  realPath: (path: string) => string = realPathOf,
+) {
+  const forms = tokens.flatMap(([root, token]): PathToken[] => {
+    if (!root) return []
+    const path = posixSeparators(root)
+    const real = posixSeparators(realPath(root))
+    return real === path
+      ? [[path, token]]
+      : [
+          [path, token],
+          [real, token],
+        ]
+  })
+  return {
+    tokenize: (value: string) =>
+      forms.reduce(
+        (next, [root, token]) => next.replaceAll(root, token),
+        posixSeparators(value),
+      ),
+    // clang records relative includes verbatim, including their dot segments.
+    resolve: (value: string) => {
+      const form = forms.find(
+        ([, token]) => value === token || value.startsWith(token + '/'),
+      )
+      return form ? form[0] + value.slice(form[1].length) : value
+    },
+  }
+}
+
 type ObjectCompiler = {
   output: string
   repo: string
@@ -73,19 +113,6 @@ type ObjectCompiler = {
   skia?: NativeSkiaInputs
   portablePrefixes?: Array<[string, string]>
   run(command: string, args: string[]): Promise<void>
-}
-
-// our wasm sdk's WASI.sdk sysroot changes with every sdk roll, so its headers
-// key by content like any other input.
-function isImmutableSdkHeader(path: string): boolean {
-  if (path.includes('/WASI.sdk/')) return false
-  return (
-    path.includes('.sdk/System/Library/') ||
-    path.includes('.sdk/usr/include/') ||
-    path.includes('/Toolchains/XcodeDefault.xctoolchain/usr/include/') ||
-    (path.includes('/toolchains/llvm/prebuilt/') &&
-      (path.includes('/sysroot/usr/include/') || path.includes('/lib/clang/')))
-  )
 }
 
 export function createObjectCompiler({
@@ -103,11 +130,18 @@ export function createObjectCompiler({
     'cache/peach-closure-objects',
   )
 
-  const realOutput = realpathSync(output)
-  const realRepo = realpathSync(repo)
   const cachePrefixes = skia
     ? [...portablePrefixes, ...nativeSkiaInputPrefixes(skia)]
     : portablePrefixes
+  const roots: PathToken[] = [
+    [output, '<out>'],
+    [repo, '<repo>'],
+  ]
+  const buildPaths = portablePaths([...roots, ...portablePrefixes])
+  const cachePaths = portablePaths([...roots, ...cachePrefixes])
+  const normalizeBuildPath = buildPaths.tokenize
+  const normalizeCachePath = cachePaths.tokenize
+  const resolveBuildPath = cachePaths.resolve
   const fileDigestCache = new Map<string, string>()
 
   function digestFile(path: string): string {
@@ -119,47 +153,6 @@ export function createObjectCompiler({
     }
     const value = createHash('sha256').update(readFileSync(path)).digest('hex')
     fileDigestCache.set(path, value)
-    return value
-  }
-
-  const realPrefixCache = new Map<string, string>()
-  function realPrefix(prefix: string): string {
-    let cached = realPrefixCache.get(prefix)
-    if (cached === undefined) {
-      cached = existsSync(prefix) ? realpathSync(prefix) : prefix
-      realPrefixCache.set(prefix, cached)
-    }
-    return cached
-  }
-
-  function normalizePath(value: string, prefixes: [string, string][]): string {
-    let next = value
-      .replaceAll(output, '<out>')
-      .replaceAll(realOutput, '<out>')
-      .replaceAll(repo, '<repo>')
-      .replaceAll(realRepo, '<repo>')
-    for (const [prefix, token] of prefixes) {
-      if (!prefix) continue
-      next = next.replaceAll(prefix, token)
-      const resolved = realPrefix(prefix)
-      if (resolved !== prefix) next = next.replaceAll(resolved, token)
-    }
-    return next
-  }
-  const normalizeBuildPath = (path: string) => normalizePath(path, portablePrefixes)
-  const normalizeCachePath = (path: string) => normalizePath(path, cachePrefixes)
-
-  function resolveBuildPath(value: string): string {
-    // clang records relative includes verbatim, including their dot segments.
-    if (value === '<out>' || value.startsWith('<out>/'))
-      return output + value.slice('<out>'.length)
-    if (value === '<repo>' || value.startsWith('<repo>/'))
-      return repo + value.slice('<repo>'.length)
-    for (const [prefix, token] of cachePrefixes) {
-      if (!prefix) continue
-      if (value === token || value.startsWith(token + '/'))
-        return prefix + value.slice(token.length)
-    }
     return value
   }
 
@@ -191,8 +184,9 @@ export function createObjectCompiler({
     const normFlags = sourceFlags.map(normalizeBuildPath)
     const normExtra = sourceExtra.map(normalizeBuildPath)
     const normSource = normalizeBuildPath(source)
+    const sourcePath = posixSeparators(source)
     const identityFromPaths = (paths: string[]) => {
-      if (!paths.includes(source)) return ''
+      if (!paths.includes(sourcePath)) return ''
       const hash = createHash('sha256').update(
         JSON.stringify([compilerKey, version, normFlags, normExtra]),
       )
@@ -320,7 +314,7 @@ export function createObjectCompiler({
       const suffix = `.${process.pid}.${Math.random().toString(36).slice(2)}`
       if (!isObjectFile(cachedObject)) publishDurably(object, cachedObject, suffix)
       writeFileSync(manifestPath + suffix, JSON.stringify({ deps: normDeps, digest }))
-      renameSync(manifestPath + suffix, manifestPath)
+      renameRetryingSync(manifestPath + suffix, manifestPath)
     }
     return true
   }

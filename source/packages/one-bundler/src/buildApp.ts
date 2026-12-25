@@ -5,15 +5,15 @@ import {
   mkdir,
   mkdtemp,
   readdir,
-  rename,
-  rm,
   unlink,
   writeFile,
 } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { buildClient } from './buildClient'
 import { buildServer } from './buildServer'
 import { writeNodeListener, writeVercelOutput } from './deployment'
+import { removeRetrying, renameRetrying } from './hostFiles'
+import { leavesFolder } from './hostPaths'
+import { dirname, join, modulePath, relative, resolve } from './hostPaths'
 import {
   loadOneOptions,
   webRendering,
@@ -46,12 +46,7 @@ type BuildAppOptions = {
 
 function checkAssetsDirectory(publicRoot: string, assets: string) {
   const publicToAssets = relative(publicRoot, assets)
-  if (
-    publicToAssets === '' ||
-    (publicToAssets !== '..' &&
-      !publicToAssets.startsWith(`..${sep}`) &&
-      !isAbsolute(publicToAssets))
-  ) {
+  if (publicToAssets === '' || !leavesFolder(publicToAssets)) {
     throw new Error('build assets directory must be outside the public directory')
   }
 }
@@ -59,7 +54,7 @@ function checkAssetsDirectory(publicRoot: string, assets: string) {
 export async function buildApp(options: BuildAppOptions) {
   // bun names modules by their real path, so plugins that place a module relative to
   // the project need the project's real path too
-  const root = realpathSync(resolve(options.root))
+  const root = modulePath(realpathSync(resolve(options.root)))
   const oneOptions = options.oneOptions ?? (await loadOneOptions(root))
   const rendering = webRendering(oneOptions, options)
   const deploy = oneOptions.web?.deploy
@@ -92,13 +87,12 @@ export async function buildApp(options: BuildAppOptions) {
   if (!staticExport) {
     const out = resolve(options.outdir)
     const toRoot = relative(existsSync(out) ? realpathSync(out) : out, root)
-    if (
-      toRoot === '' ||
-      (toRoot !== '..' && !toRoot.startsWith(`..${sep}`) && !isAbsolute(toRoot))
-    )
+    if (toRoot === '' || !leavesFolder(toRoot))
       throw new Error('the build output folder must not contain the project')
     await Promise.all(
-      [assets, server].map((path) => rm(path, { recursive: true, force: true })),
+      [assets, server].map((path) =>
+        removeRetrying(path, { recursive: true, force: true }),
+      ),
     )
   }
   const common = {
@@ -226,7 +220,8 @@ export async function buildApp(options: BuildAppOptions) {
       console.warn(message)
     }
   }
-  if (target === 'bun' || target === 'node') await writeNodeListener(server)
+  if (target === 'bun' || target === 'node')
+    await writeNodeListener(server, Boolean(oneOptions.skipEnv))
   if (!staticExport && platform === 'vercel') {
     await writeVercelOutput({
       root,
@@ -271,11 +266,11 @@ export async function exportStaticApp(options: Omit<BuildAppOptions, 'target'>) 
       throw new Error(`export output conflicts with existing path: ${to}`)
     if (existing) {
       await mkdir(dirname(backup), { recursive: true })
-      await rename(to, backup)
-      undo.push(() => rename(backup, to))
+      await renameRetrying(to, backup)
+      undo.push(() => renameRetrying(backup, to))
     }
-    await rename(source, to)
-    undo.push(() => rename(to, source))
+    await renameRetrying(source, to)
+    undo.push(() => renameRetrying(to, source))
   }
 
   let recovered = true
@@ -294,7 +289,7 @@ export async function exportStaticApp(options: Omit<BuildAppOptions, 'target'>) 
     }
     throw error
   } finally {
-    if (recovered) await rm(work, { recursive: true, force: true })
+    if (recovered) await removeRetrying(work, { recursive: true, force: true })
   }
   return destination
 }

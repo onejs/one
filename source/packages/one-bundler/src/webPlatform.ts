@@ -1,5 +1,5 @@
 import { type Dirent, readdirSync, readFileSync, statSync } from 'node:fs'
-import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, resolve } from './hostPaths'
 import { createPathsMatcher, getTsconfig } from './tsconfigPaths'
 import type { CompilerPlugin } from './types'
 
@@ -64,7 +64,7 @@ export function webPlatform(root: string, tsConfigPaths: boolean): CompilerPlugi
       const platforms = environment.consumer === 'server' ? ['server', 'web'] : ['web']
       for (const path of paths) {
         // a dependency that names its file keeps it, as its own platform does
-        const variants = !extension || !path.includes(`${sep}node_modules${sep}`)
+        const variants = !extension || !path.includes('/node_modules/')
         const bases = extension
           ? [path.slice(0, -extension.length)]
           : [path, join(path, 'index')]

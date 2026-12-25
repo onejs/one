@@ -21,6 +21,7 @@ import {
 } from 'peach-engine/core-abi/android/prepare-bun-engine'
 import { androidABI } from 'peach-engine/core-abi/android/runtime'
 import { androidBunNdk } from 'peach-engine/core-abi/android/sdk'
+import { hostBunCompiler } from 'peach-engine/core-abi/closure/bun-compiler'
 import { compileBunProgram } from 'peach-engine/core-abi/closure/bun-program'
 import { ktx2, physics } from 'peach-engine/core-abi/world/libraries'
 import { withKernelLock } from '../../../../../scripts/lib/kernel-lock'
@@ -115,7 +116,7 @@ export async function buildAndroidNativeApp({
     const program = join(out, 'libbun.so')
     console.log('[phase] compiling_app')
     compileBunProgram({
-      command: await androidCompiler(template, target, out),
+      compiler: hostBunCompiler(await androidCompiler(template, target, out)),
       entry: aot.entry,
       workerEntries: aot.workerEntries,
       aot: true,

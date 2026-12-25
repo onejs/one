@@ -53,7 +53,8 @@ export function openEditor(file: string, configured?: string) {
   } else args.push(path)
 
   if (interactive) terminal?.kill()
-  const child = spawn(editor, args, { stdio: 'inherit' })
+  // the editor starts for its own window, which windowsHide would start hidden on Windows
+  const child = spawn(editor, args, { stdio: 'inherit', windowsHide: false })
   if (interactive) terminal = child
   child.on('error', (error) => console.error(`Could not open ${path}: ${error.message}`))
   child.on('close', (code) => {

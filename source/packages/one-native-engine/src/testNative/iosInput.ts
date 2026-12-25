@@ -24,6 +24,7 @@ export async function iosTestInput(device: string) {
     stdout: 'pipe',
     stderr: 'inherit',
     env: xcodeUiEnv(),
+    windowsHide: true,
   })
   const output = createInterface({ input: Readable.from(child.stdout) })
   const lines = output[Symbol.asyncIterator]()

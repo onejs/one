@@ -1,5 +1,5 @@
 import { readdirSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, resolve } from './hostPaths'
 
 // a directory can go between an event and this read
 function entriesOf(path: string) {

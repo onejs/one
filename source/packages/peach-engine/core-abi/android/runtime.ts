@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
+import { removeRetryingSync } from '@one/bundler/host-files'
 import {
   jsonArray,
   jsonCount,
@@ -19,7 +20,9 @@ import {
   jsonRecord,
   jsonString,
 } from '@one/native-engine/json'
+import { requireAndroidCompilerHost } from '@one/native-engine/native-hosts'
 import { oneRuntimePackageName } from '@one/native-engine/native-release'
+import { androidCompiler } from './compiler'
 
 const runtimeFormat = 5
 const androidTargets = ['android', 'android-x86_64'] as const
@@ -236,23 +239,6 @@ export function writeAndroidRuntime(
   return output
 }
 
-// a Linux x86_64 host runs the x86_64 Android Bun natively through the bionic loader, with
-// the library path scoped to that one command, and the arm64 one under user-mode qemu
-export function androidCompilerCommand(
-  sysroot: string,
-  bun: string,
-  emulator: string | undefined,
-): [string, ...string[]] {
-  return emulator
-    ? [emulator, '-L', sysroot, bun]
-    : [
-        '/usr/bin/env',
-        'LD_LIBRARY_PATH=' + join(sysroot, 'system/lib64'),
-        join(sysroot, 'system/bin/linker64'),
-        bun,
-      ]
-}
-
 export function androidRuntimeManifest(directory: string) {
   const manifest: unknown = JSON.parse(
     readFileSync(join(directory, 'runtime.json'), 'utf8'),
@@ -285,24 +271,23 @@ export function readAndroidRuntime(
     if (!found) throw new Error('Invalid One runtime file reference')
     return found
   }
-  // the compiler loads its bionic libraries from a system tree: on Linux through
+  // the compiler loads its bionic libraries from a system tree: on Linux and in WSL through
   // androidCompilerCommand, in the macOS VM through the kernel, which executes its linker
   const sysroot = join(work, 'android-sysroot')
-  rmSync(sysroot, { recursive: true, force: true })
+  removeRetryingSync(sysroot, { recursive: true, force: true })
   for (const entry of manifest.sysroot) {
     const target = join(sysroot, entry.path)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(path(entry), target)
     chmodSync(target, 0o755)
   }
-  const compiler: [string, ...string[]] =
-    process.platform === 'darwin'
-      ? [linuxVM, path(manifest.kernel), sysroot, path(manifest.compiler)]
-      : androidCompilerCommand(
-          sysroot,
-          path(manifest.compiler),
-          manifest.emulator && path(manifest.emulator),
-        )
+  const compiler = androidCompiler(requireAndroidCompilerHost(), {
+    linuxVM,
+    kernel: path(manifest.kernel),
+    sysroot,
+    bun: path(manifest.compiler),
+    emulator: manifest.emulator && path(manifest.emulator),
+  })
   return {
     ...manifest,
     template: path(manifest.template),

@@ -2,227 +2,29 @@
 
 ### Features
 
-- Draw an iOS swipe action as an SF Symbol
-- Physics on Android, loaded on first use
-- KTX2 textures on Android
-- Skip models hidden behind others
-- KTX2 textures in Scene.texture and Scene.glb
-- Antialias 'taa' smooths edges and upscales
-- Mesh LODs for Instances
-- Mesh LODs picked by how large a model appears to each camera
-- Scene.LightProbes, light bounced between surfaces inside a box of probes
-- The scene's lights and shadows in kernels and effects
-- Cameras that draw with one material, and render target formats
-- Effects that change the scene's light before fog and transparents
-- Compute kernels that run inside a camera's frame
-- Add windows x64 to a released one version
-- App-owned GPU buffers, compute passes, writable textures and GPU instance counts
-- Upgrade the one executable in place on windows
-- Add opt-in VirtualList itemType row recycling
-- Add the middle name and the device's full name to contacts #1591
-- Draw unstyled buttons as the platform's own button
-- 'use dom' components on every platform through One's WebView
-- WebView and <iframe> on every platform #1568
-- WebView onScroll, inset and swipeNavigation
-- WebView and <iframe> on Windows
-- <iframe> in shared One JSX
-- WebView on Linux
-- WebView on macOS
-- One WebView in one/ui, and <iframe> on iOS and Android
-- Run One on Bun 1.5.0
+- Support Android builds and dev on Windows x64 hosts #1440 by @YevheniiKotyrlo
 
 ### Fixes
 
-- Strip named-export server loaders and wait for initial route before hydrating #1636 #1635
-- Free unused attribute values, skip Tailwind @property fallback, hold <img> swaps, and start CSS motion on first frame by @YevheniiKotyrlo
-- Ship arbitrary native assets, batch form state commits, and incremental Android list retirement by @YevheniiKotyrlo
-- Apply a stack screen's getId when the screen has its own layout
-- A long hunk header no longer makes a diff scroll sideways
-- Attach system buttons on demand and halve large backdrop blurs (#1613 #1616) by @YevheniiKotyrlo
-- Draw asset catalog images on real phones
-- Restore ProcessLifecycle/ProfileInstaller startup entries and scope dead_strip_dylibs to macOS
-- Keep an ended layer animation until the layer has its value
-- Draw the rows a fast scroll reveals in the scroll's own turn
-- A lost connection leaves the page as it stands #1612
-- Wrap text again after the switch to small text data
-- Keep a list's rows in view during a fast scroll
-- Pointing at a link after a deploy leaves the page as it stands #1611
-- Keep a stylesheet's images and fonts as files in native apps
-- Ignore a frame's display time when android has none to give #1602 by @YevheniiKotyrlo
-- Let a control inside a selectable iPhone row keep its own tap
-- Tell a simulator the app's name and microphone text
-- New bundles draw on published engines again
-- Let scene effects draw on an engine that gives them a smaller frame
-- Keep motion even while the display changes its rate #1602 by @YevheniiKotyrlo
-- Give a checkbox or radio the page draws its role again #1608
-- Say in the types which iOS version a SwiftUI setting needs #1609
-- Compile a Swift package's linked sources
-- Compile CSS motion events on windows
-- Redraw a list whose store changed while a stale transition reran
-- The frame core accepts the schema published bundles send
-- Follow imports in one check on windows by @YevheniiKotyrlo
-- Keep the cursor in a multi-line windows text field
-- Start one from npm scripts on windows
-- Send CSS animation and transition events in apps #1460
-- Let screen readers into a named menu, toolbar, tab list and the like #1465
-- Delete the debug files of old simulator builds #1607 by @dennytosp
-- Fit a card to its content where the system runs it to the bottom edge
-- Build a Mac app from source again
-- Keep focus in a windows text field
-- Say to open the app again when it gains a Swift module while open
-- Keep the motion record of rows mounted with their list
-- Answer every core call on windows from the shared table
-- Scroll the list that shows most when its tab is pressed by @YevheniiKotyrlo
-- Keep the old skin until its ripple starts #1605 by @YevheniiKotyrlo
-- Keep a scroller's view while its content changes #1604 by @YevheniiKotyrlo
-- Scroll a pressed tab's list to its top #1606 by @YevheniiKotyrlo
-- Bring back a still picture in a sheet or a dialog #1603 by @YevheniiKotyrlo
-- Place an absolute child against its positioned inline ancestor
-- Mark the windows-only browser programs
-- Run one test on windows by @YevheniiKotyrlo
-- Run the compiled one executable on windows by @YevheniiKotyrlo
-- Commit a transition whose store changed while it rendered
-- Keep shader animations smooth on busy pages #1596 by @YevheniiKotyrlo
-- Keep animations at display rate while React renders #1597 by @YevheniiKotyrlo
-- Stop drawing frames behind another app and request 120 Hz while moving #1600 #1601 by @YevheniiKotyrlo
-- Expose test ids on boxes inside a drawn scroller #1599 by @YevheniiKotyrlo
-- Keep a border's clip in place as its box scrolls #1598 by @YevheniiKotyrlo
-- Hit-test hoisted pseudo-elements and positioned children in subtree walk #1503
-- Write draggable, contentEditable and spellCheck as true or false, like React
-- Keep a dialog in an unfocused frame from taking focus
-- Carry the row pool inside One so the compile catalog can build
-- Remove native downloads unused for 30 days after an upgrade
-- Handle action tabs when SwiftUI uses view controllers on newer iOS
-- Keep hidden macOS tabs out of core hit test and focus #1595 by @caseymatt
-- Answer captureElement with no picture in headless iOS tests
-- Click an element through a child that sticks out of it
-- Load a One app's public pictures in the browser simulator
-- Show every frame drawn into a scroller, canvas or shader (onejs/one#1547) by @YevheniiKotyrlo
-- Render pages that make drawing colours at module scope
-- Ship types only for the imports One supports
-- Keep the system button out of the simulator's controls package
-- Deliver a quick action to an iPhone app that has been opened before #1589
-- Center a button's label in its height and release text after display contents
-- Load without reading storage, and restore a saved scheme on desktop only
-- Give desktop apps the color scheme API and restore a saved choice at launch #1590
-- Keep the system button right through style, type and theme changes
-- Wait for a page's first content before one verify audits it #1588
-- Draw iPhone radios natively and size, tint and hide form controls as a browser does
-- Draw checkboxes and radios with Android's own controls, and label input buttons
-- Tell the page about taps on text fields on Android and iOS (onejs/one#1578)
-- Tell removal policy listeners only when the policy changes
-- Size and center a dialog as a browser does on Android, macOS and Linux (onejs/one#1586)
-- Keep a branded string's type in loader data
-- Hide Android text inside a display: none box (onejs/one#1587)
-- Use Android fragments for stack navigation and predictive back
-- Deliver every timed touch on iOS 27 simulators
-- Report a stopped browser run as stopped
-- Clear a list's highlighted row when the app stops naming one
-- Return to an open screen when a system link names it
-- Land final 5 Verified library fixes, dynamic-framework CDN key parity, FIRApp.h Swift header staging, and EnvironmentValues.tint disfavoring by r413669 (peach-coverage-turbo)
-- Drop native callbacks that outlive the runtime a reload destroyed
-- Draw the Android splash at its width (onejs/one#1580)
-- Switch a system checkbox once per tap (onejs/one#1577)
-- Lower render resolution while frames run slow
-- Place the caret where a text field is first tapped
-- Show keyboard toolbar items above One's text fields on iOS
-- Keep every page of a web test painting on macOS (onejs/one#1579)
-- Serve docs from the one binary's MCP server
-- Give iOS radio and button inputs their accessibility role (onejs/one#1573)
-- Drop removed NSLAYOUT*_H header-guard macros from UIKit JS facade
-- Leave the presenter alone when an iOS sheet is already being dismissed
-- Rebuild Android apps kept under /tmp on a Mac
-- Name missing Android tools, locked phones and failed emulators in one dev
-- Restore WebView export in iOS one/ui barrel
-- Set minWidth and minHeight 0 on CSS SafeArea and Blur flex wrappers
-- Name WebView's test prop id and evaluate web scripts without eval
-- Hear <iframe> loads on Linux
-- Hear <iframe> loads on Apple platforms
-- Route WebView host operations on Linux
-- Export WebView from one/ui on Windows
-- Ignore per-job cgroup scopes in machine-wide chromium-admission cap
-- Report errors a timer leaves uncaught on iOS as error events (onejs/one#1566)
-- Compile top-level await modules under Bun 1.5
-- Keep Android's decoded images when the app is reopened after Back (onejs/one#1565)
-- Isolate Mac test launches from saved window state
-- Read Bun 1.5's split compiled-program payload
-- Let hosted iOS stacks fill their parent by default
-- Keep iOS routes visible inside block wrappers
-- IOS stack, tabs and sheets follow the document element's dir (onejs/one#1563)
-- Support async text writes in headless iOS tests
+- Show a sheet whose content is one short line
+- Let an id and a class go with their elements by @YevheniiKotyrlo
+- A list row scrolled away before its SF Symbol loads keeps the symbol
+- Apply CSS ::placeholder and ::selection colors to text inputs #1548
+- Skip unchanged Android dev reinstall/restart and align Android OTA docs #1480 #1504
+- Harden Windows file paste and build retries, update Windows Android docs #1440 by @YevheniiKotyrlo
+- Normalize module paths and cross-drive checks on Windows #1440 by @YevheniiKotyrlo
+- Harden CLI processes, command-line batching, and file retries on Windows #1440 by @YevheniiKotyrlo
+- Coalesce rapid dev file saves into the waiting update #1639 by @YevheniiKotyrlo
+- Read skipEnv from dist/server/serve.json in one serve instead of loading one.config.ts
+- Handle exported aliases and destructured server exports in tree-shaking
+- Keep host ONE_PUBLIC_ env vars and skip .env files under skipEnv #1637
 
 ### Performance
 
-- Free unused Android bitmaps, use plain CALayer shadow masks, and defer offscreen iOS form controls by @YevheniiKotyrlo
-- Unpack a tool archive while it downloads
-- Step flings before frame, diff with a11y, fast-move views, cache icons (#1617 #1619 #1620 #1622) by @YevheniiKotyrlo
-- Prefault startup code on OneStart and skip redundant startup TextView/Context work
-- Start host before finishLaunching, skip unchanged inline text redraws, trim unused links
-- Flatten layout-only boxes, warm class init, fast-move Box, drop unused startup initializers
-- Lay out rows rendered between frames before the next frame
-- Draw a scroll area with android's own views unless it holds an effect
-- Keep the code of an app's next screens together too
-- Compile static style() calls at build time, as on iPhone
-- Link only the native parts a Mac app uses
-- Keep the engine code a launch runs together
-- Let text views read a font's own bytes
-- Read a stylesheet's fonts in place from the app
-- Load engine code with the one feature that calls it
-- Keep the code a launch runs together in the library
-- Load the runtime while android sets up the process
-- Keep the frame thread attached to java
-- Render new list rows between a scroll's frames
-- Paint only what a scroll brings into view
-- Tell a simulator which folder the dev server runs in
-- Submit and present each frame off the main thread
-- Answer a simulator without building the device engine first
-- Send only changed views while a list with its own color scheme scrolls
-- Repaint only the rows that changed while a list scrolls
-- Ask the system for fonts instead of opening every one at launch
-- Track the visible rows on plan-only list ranges
-- Pack buttons and click-handled boxes, streamline SVG encoding
-- Trim per-node mount and commit overhead in LLInt
-- Speed up reconciler sameProps, child description, context bailout, and stateless hooks
-- Skip commitUpdate work when DOM props are unchanged
-- Pack plain HTML elements into createCssNode and cut mount/unmount JS overhead
-- Fire haptics without a blocking prepare
-- Skip pointer enter and leave events no listener hears
-- Move VirtualList row projection to list level
-- Stop restyling the mounted app when a screen repeats its classes
-- Host a collapsed split view's one full-screen column directly on iOS
-- Build one window of rows when a VirtualList filter is cleared
-- Keep Gradle running between Android builds (onejs/one#1585)
-- Subscribe useSafeAreaFrame via external store to skip tree walks on resize
-- Lower Linux browser memory budget from 10 GiB to 5 GiB
-- Strip DevMenuOverlay from production iOS bundles
-- Emit unused SDK style enums in controlTypes.ts as pure union types
-- Split Containers.native into per-container modules and break greedyContainer cycle
-- Split generated Controls.native into per-control modules
-- Spread static pages evenly across render processes
-- Reuse repeated native container records within a commit
-- Size Linux chromium-admission cap from CPU and cgroup memory.high
-- Omit empty attribute and listener records at mount
-- Retain native Markdown while a route is hidden
-- Numeric VirtualList itemKey, macOS mouseUp flush, and simplified benchmarks docs
-- Keep form environment modifiers independent of the content type
-- Reuse toolbar buttons across unchanged mounts
-- Fast numeric VirtualList keys and discrete value flush
-
-### Docs
-
-- Clarify Node and Bun API absence in native background workers #1623
-- Install one and build apps on windows
-- Say every Android build on a Mac uses the build VM
-- Cover Android setup, emulators, phones and WSL 2 in one guide
-- Render routes that read device storage on the client #1568
-- Match the storage table to each store's platforms #1569
-- Type-check the right-to-left localization examples
+- Share a border's pictures among boxes alike by @YevheniiKotyrlo
 
 ### Contributors
 
 - @YevheniiKotyrlo
-- @dennytosp
-- @caseymatt
-- r413669 (peach-coverage-turbo)
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.23.0...v3.24.0
+**Full changelog**: https://github.com/onejs/one/compare/v3.24.0...v3.25.0

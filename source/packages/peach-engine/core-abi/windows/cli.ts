@@ -1,17 +1,10 @@
-import { existsSync, renameSync } from 'node:fs'
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rm,
-  writeFile,
-} from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { removeRetrying, renameRetrying } from '@one/bundler/host-files'
 import { findProjectModule } from '@one/bundler/module-resolver'
-import { requireWindowsReleaseHost } from '@one/native-engine/native-release'
+import { requireWindowsReleaseHost } from '@one/native-engine/native-hosts'
 import { bundleWindowsApp } from './bundle'
 import {
   verifyWindowsRuntime,
@@ -59,12 +52,12 @@ export async function buildInstalledWindowsApp(toolDirectory: string, args: stri
     await writeFile(join(deploy, 'app.js'), code)
     const name = nativeApp?.displayName ?? nativeApp?.name ?? 'One'
     await writeFile(join(deploy, 'app.json'), JSON.stringify({ name }))
-    if (existsSync(output)) renameSync(output, previous)
-    renameSync(deploy, output)
+    if (existsSync(output)) await renameRetrying(output, previous)
+    await renameRetrying(deploy, output)
     published = true
   } finally {
-    if (!published && existsSync(previous)) renameSync(previous, output)
-    await rm(work, { recursive: true, force: true })
+    if (!published && existsSync(previous)) await renameRetrying(previous, output)
+    await removeRetrying(work, { recursive: true, force: true })
   }
   return join(output, windowsHostExecutable)
 }

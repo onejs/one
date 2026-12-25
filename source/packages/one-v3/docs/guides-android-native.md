@@ -7,10 +7,10 @@ One builds your React, HTML and CSS into an Android app that draws with One's sh
 
 ## Install the Android tools
 
-You need Linux on `x86_64`, [Windows through WSL 2](#windows-through-wsl-2), or an Apple Silicon Mac on macOS 13 or later, with:
+You need Linux on `x86_64`, [Windows on `x64`](#windows), or an Apple Silicon Mac on macOS 13 or later, with:
 
 - **JDK 17 or 21**, on your `PATH` or at `JAVA_HOME`.
-- **The Android SDK**, where Android Studio installs it (`~/Library/Android/sdk` on a Mac, `~/Android/Sdk` on Linux) or at `ANDROID_HOME`.
+- **The Android SDK**, where Android Studio installs it (`~/Library/Android/sdk` on a Mac, `~/Android/Sdk` on Linux, `%LOCALAPPDATA%\Android\Sdk` on Windows) or at `ANDROID_HOME`.
 
 Android Studio does not install every package One uses. In its SDK Manager, turn on **Show Package Details** and add these, or run the command below:
 
@@ -62,28 +62,17 @@ one dev --target android --device <serial>
 
 Restart the command after you change Kotlin or Java modules or `one.config.ts`.
 
-## Windows through WSL 2
+## Windows
 
-The Windows version of `one` does not build Android apps yet. Install One, the JDK and the Linux Android SDK inside a WSL 2 distribution on an `x86_64` PC, and keep your project there. `one dev`, `one check` and `one build` then work as they do on Linux.
+Run `one dev --target android` and `one build --target android` directly from PowerShell or a Windows terminal using your Windows JDK, Android Studio SDK (`%LOCALAPPDATA%\Android\Sdk`), Windows emulator, or USB-connected Android phone.
 
-`one build --target android` needs nothing else. Install the APK from Windows with `adb install`, reading it through `\\wsl.localhost\<distribution>\...`.
+One uses WSL 2 for the Linux ahead-of-time compiler step while reading and writing your project files in place. Install WSL 2 once if your PC does not have it yet:
 
-`one dev --target android` has to reach the emulator or phone, which Windows owns. Share the Windows `adb` server with WSL:
+```powershell
+wsl --install
+```
 
-1. On Windows 11 22H2 or later, add this to `%UserProfile%\.wslconfig`, then run `wsl --shutdown`. It lets WSL and Windows reach each other at `127.0.0.1`.
-
-   ```ini
-   [wsl2]
-   networkingMode=mirrored
-   ```
-
-2. On Windows, start Android Studio's emulator or connect the phone, and run `adb devices`. This starts the Windows `adb` server.
-3. In WSL, run `adb devices`. It uses the same server and lists the same device.
-4. In WSL, run `one dev --target android`.
-
-Start the emulator in Windows before `one dev`, because One can only start an emulator that is installed in WSL. Keep `platform-tools` up to date on both sides, because `adb` replaces a running server whose version differs from its own.
-
-We have tested `one dev` with an `adb` server and emulator on another machine, but not yet on a Windows PC. If you try it, please [tell us how it went](https://github.com/onejs/one/issues).
+No separate Android SDK or mirrored `adb` setup inside WSL is needed.
 
 ## Configure `native.app.android`
 

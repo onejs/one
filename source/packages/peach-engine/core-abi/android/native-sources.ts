@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   constants,
@@ -9,12 +9,13 @@ import {
   readdirSync,
   renameSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { linkFile, removeRetrying } from '@one/bundler/host-files'
+import { posixSeparators } from '@one/bundler/host-paths'
 import {
   kotlinSourceId,
   nativeSourceContract,
@@ -22,9 +23,10 @@ import {
 } from '@one/bundler/native-source-contract'
 import { oneNativeSources } from '../../../one-native-engine/src/serviceGraph'
 import { hashTree, storedModule } from '../build/store'
+import { readZipEntry, readZipFile } from '../build/zip'
 import { androidControlSources, stageAndroidControlSources } from './control-sources'
-import { androidServicesGradle, servicesGradleVersion } from './nitro-packages'
-import { androidSdk } from './sdk'
+import { androidServicesGradle, servicesGradleVersion } from './gradle'
+import { androidBuildTools, androidSdk } from './sdk'
 import type { AndroidModuleInputs } from '../../../one-native-engine/src/androidModuleInputs'
 
 const archiveName = 'native-sources-release.aar'
@@ -202,7 +204,8 @@ export async function buildAndroidKotlinSources({
             .filter(
               (file) =>
                 file.endsWith('.kt') &&
-                (!appModules || !file.endsWith('/source/OneNativeSourceEvents.kt')),
+                (!appModules ||
+                  !posixSeparators(file).endsWith('/source/OneNativeSourceEvents.kt')),
             )
             .sort()
             .map((file) => ({ file, path: join(directory, file) })),
@@ -275,7 +278,7 @@ export async function buildAndroidKotlinSources({
     hash.update(relative(root, file)).update('\0').update(readFileSync(file))
   for (const [file, source] of generated) hash.update(file).update('\0').update(source)
   const buildInto = async (cache: string) => {
-    const gradle = await androidServicesGradle()
+    const [java, ...gradle] = await androidServicesGradle()
     const project = mkdtempSync(join(cache, 'gradle-'))
     try {
       copyFileSync(join(template, 'settings.gradle'), join(project, 'settings.gradle'))
@@ -305,12 +308,12 @@ export async function buildAndroidKotlinSources({
           ? join(library, 'generated', file)
           : join(apiLibrary, 'src/main/java', file)
         mkdirSync(dirname(target), { recursive: true })
-        symlinkSync(path, target)
+        linkFile(path, target, process.platform)
       }
       for (const file of authored) {
         const target = join(library, 'authored', relative(root, file))
         mkdirSync(dirname(target), { recursive: true })
-        symlinkSync(file, target)
+        linkFile(file, target, process.platform)
       }
       for (const [file, source] of generated) {
         const target = join(library, 'generated', file)
@@ -319,8 +322,9 @@ export async function buildAndroidKotlinSources({
       }
       await new Promise<void>((resolve, reject) => {
         const child = spawn(
-          gradle,
+          java,
           [
+            ...gradle,
             '--max-workers',
             process.env.TM_EXEC_CPU_CORES ?? '8',
             '-p',
@@ -331,12 +335,12 @@ export async function buildAndroidKotlinSources({
               : reactNative === undefined
                 ? ['-PoneAndroidControls=true', '-PoneAndroidNamespace=dev.onejs.one']
                 : ['-PoneReactNativeVersion=' + reactNative]),
-            '-Pandroid.aapt2FromMavenOverride=' + join(sdk, 'build-tools/37.0.0/aapt2'),
+            '-Pandroid.aapt2FromMavenOverride=' + androidBuildTools(sdk).aapt2,
             appModules
               ? ':native-sources:stageRuntime'
               : ':native-sources:assembleRelease',
           ],
-          { stdio: 'inherit' },
+          { stdio: 'inherit', windowsHide: true },
         )
         child.on('error', reject)
         child.on('close', (code) => {
@@ -351,7 +355,7 @@ export async function buildAndroidKotlinSources({
       for (const file of files) renameSync(join(artifacts, file), join(cache, file))
       return { files: files.map((file) => join(cache, file)) }
     } finally {
-      rmSync(project, { force: true, recursive: true })
+      await removeRetrying(project, { force: true, recursive: true })
     }
   }
   const directory = join(
@@ -386,11 +390,9 @@ function stageCompileOnlyArchives(project: string, archives: readonly string[]) 
       copyFileSync(file, target)
       return
     }
-    const entries = execFileSync('unzip', ['-Z1', file], { encoding: 'utf8' }).split('\n')
-    if (!entries.includes('classes.jar')) return
-    const bytes = execFileSync('unzip', ['-p', file, 'classes.jar'], {
-      maxBuffer: 256 * 1024 * 1024,
-    })
+    const archive = readZipFile(file)
+    if (!archive.entries.has('classes.jar')) return
+    const bytes = readZipEntry(archive, 'classes.jar')
     // a zip with no entries is its 22-byte end record alone
     if (bytes.length > 22) writeFileSync(target, bytes)
   })

@@ -57,6 +57,7 @@ function verifyCandidate(candidatePath: string, expectedVersion: string) {
     encoding: 'utf8',
     timeout: 15_000,
     env,
+    windowsHide: true,
   })
   const reported = result.stdout?.trim() ?? ''
   if (result.status !== 0 || reported !== `one v${expectedVersion}`)
