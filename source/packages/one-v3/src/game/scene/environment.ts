@@ -50,3 +50,24 @@ export const ReflectionProbe = renderComponent(
   },
   'ReflectionProbe',
 )
+
+/** a box of probes that carries light bounced between the surfaces around them */
+export const LightProbes = renderComponent(
+  {
+    counts: d.vec3f,
+    extent: d.vec3f,
+    blend: d.f32,
+    intensity: d.f32,
+    update: enumField('always', 'moved', 'once'),
+    layers: d.u32,
+  },
+  {
+    counts: [8, 4, 8],
+    extent: [4, 4, 4],
+    blend: 1,
+    intensity: 1,
+    update: 'moved',
+    layers: 0xffffffff,
+  },
+  'LightProbes',
+)

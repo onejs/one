@@ -108,6 +108,7 @@ export function androidHostJavaSources({
   return [
     reactActivity ? 'react/PeachActivityBase.java' : 'plain/PeachActivityBase.java',
     'PeachActivity.java',
+    'PeachApplicationFactory.java',
     'PeachHost.java',
     'PeachContainerRecord.java',
     'PeachAppIcon.java',
@@ -122,6 +123,7 @@ export function androidHostJavaSources({
     'PeachNetwork.java',
     'PeachDevice.java',
     'PeachDisplay.java',
+    'PeachDisplayLink.java',
     'PeachShare.java',
     'PeachContacts.java',
     'PeachFileSystem.java',

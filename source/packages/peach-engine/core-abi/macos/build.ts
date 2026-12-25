@@ -27,6 +27,7 @@ import {
 } from '../build/cpp-checks'
 import { nativeSkiaLibraries, nativeSkiaTree } from '../closure/nativeSkia'
 import { createObjectCompiler } from '../closure/objectCompiler'
+import { writeSkiaICUSources } from '../closure/skiaICU'
 import { drawingBindingSources } from '../drawing/binding-sources'
 import { nativeBundleOptions } from '../native/bundle-options'
 import { appleNitroModules, nativePackageRoot } from '../native/nitro-build'
@@ -410,23 +411,21 @@ const objects = [swift, ...macServices.objects]
 const linksDrawing = Boolean(runtimeOut || devURL || nativeGraph?.drawing)
 const linksVideo =
   !nativeGraph?.oneLinkSet || nativeGraph.oneLinkSet.groups.includes('video')
+const linksWebGPU =
+  Boolean(devURL || linksDrawing) || nativeGraph?.oneLinkSet?.webgpu !== false
 const drawingSource = linksDrawing
   ? join(nativePackageRoot(repo, 'react-native-skia'), 'cpp')
   : undefined
 if (linksMarkdown) objects.push(join(markdown, 'libpeachmarkdown.a'))
 const hostSources = [
   values.main,
-  join(here, 'PeachMacMount.mm'),
   join(here, 'PeachMacSwiftLoad.mm'),
   join(here, 'PeachMacPresentation.mm'),
-  join(here, 'PeachMacRuntime.mm'),
   join(abi, 'apple/PeachLanguageModel.mm'),
   join(abi, 'apple/PeachPasskeys.mm'),
   join(abi, 'apple/PeachUpdates.mm'),
   join(here, 'PeachMacDevLoader.mm'),
-  join(here, 'PeachMacGPU.mm'),
-  join(abi, 'gpu/dawn_platform.cpp'),
-  join(abi, 'gpu/webgpu_jsc.mm'),
+  join(here, 'PeachMacWindowHold.mm'),
   join(here, 'PeachMacText.mm'),
   join(here, 'PeachMacTextInput.mm'),
   join(controls, 'OneMacosTextInputHosting.mm'),
@@ -441,13 +440,6 @@ const hostSources = [
     ? [join(abi, 'markdown/host-markdown.cpp'), join(abi, 'ios/PeachMarkdown.mm')]
     : []),
   join(abi, 'vector/PeachVector.mm'),
-  ...(drawingSource
-    ? [
-        join(abi, 'apple/PeachDrawing.mm'),
-        join(abi, 'apple/PeachDrawingAPI.mm'),
-        ...drawingBindingSources.map((name) => join(drawingSource, name)),
-      ]
-    : []),
   ...macServices.nitroSources,
   ...macServices.swiftSources,
   ...(swiftPackageHost
@@ -473,7 +465,42 @@ const hostSources = [
   ...(modules ? [join(here, 'PeachMacModules.mm')] : []),
   ...(modules?.sources ?? []),
 ]
-const hostObjects = hostSources.map((_, index) => join(output, 'host-' + index + '.o'))
+const webGPUHostSources = [
+  join(here, 'PeachMacMount.mm'),
+  join(here, 'PeachMacRuntime.mm'),
+]
+const webGPUUnits = [
+  ...webGPUHostSources,
+  join(here, 'PeachMacGPU.mm'),
+  join(abi, 'gpu/dawn_platform.cpp'),
+  join(abi, 'gpu/webgpu_jsc.mm'),
+  ...(drawingSource
+    ? [
+        join(abi, 'apple/PeachDrawing.mm'),
+        join(abi, 'apple/PeachDrawingAPI.mm'),
+        ...drawingBindingSources.map((name) => join(drawingSource, name)),
+      ]
+    : []),
+].map((source) => ({
+  source,
+  flags: ['-DPEACH_NATIVE_WEBGPU=1', '-DPEACH_NATIVE_DRAWING=' + Number(linksDrawing)],
+}))
+const plainUnits = webGPUHostSources.map((source) => ({
+  source,
+  flags: ['-DPEACH_NATIVE_DRAWING=0'],
+}))
+const hostUnit = (
+  { source, flags }: { source: string; flags: string[] },
+  index: number,
+) => ({ source, flags, object: join(output, 'host-' + index + '.o') })
+// an installed runtime carries both hosts, and each app links the one its graph needs
+const hostUnits = [
+  ...hostSources.map((source) => ({ source, flags: [] })),
+  ...(runtimeOut || linksWebGPU ? webGPUUnits : []),
+  ...(runtimeOut || !linksWebGPU ? plainUnits : []),
+].map(hostUnit)
+const hostObjects = hostUnits.slice(0, hostSources.length).map(({ object }) => object)
+const selectedObjects = hostUnits.slice(hostSources.length).map(({ object }) => object)
 const swiftServiceSourceSet = new Set(macServices.swiftSources)
 const clangVersion = spawnSync('xcrun', ['clang++', '--version'], {
   encoding: 'utf8',
@@ -515,7 +542,6 @@ const tailHostFlags = [
   '-DPEACH_APP_NATIVE_MODULES=' + Number(nativeModules),
   '-DPEACH_APP_SWIFT_PACKAGES=' + Number(swiftPackageHost),
   '-DPEACH_NATIVE_MARKDOWN=' + Number(linksMarkdown),
-  '-DPEACH_NATIVE_DRAWING=' + Number(linksDrawing),
   '-DPEACH_NATIVE_VIDEO=' + Number(linksVideo),
   ...(drawingSource ? ['-I' + drawingSource] : []),
   '-DPEACH_WEBGPU_HOST_LAYERS=1',
@@ -531,13 +557,12 @@ const hostJobs =
       process.env.JOBS,
   ) || availableParallelism()
 await Promise.all(
-  Array.from({ length: Math.min(hostJobs, hostSources.length) }, async () => {
-    while (nextHost < hostSources.length) {
-      const index = nextHost++
-      const source = hostSources[index]
+  Array.from({ length: Math.min(hostJobs, hostUnits.length) }, async () => {
+    while (nextHost < hostUnits.length) {
+      const { source, flags, object } = hostUnits[nextHost++]
       await compileHostObject(
         source,
-        hostObjects[index],
+        object,
         ['clang++', '-std=c++20'],
         [
           ...(source.startsWith(abi + '/')
@@ -557,6 +582,7 @@ await Promise.all(
             ? macServices.swiftFlags
             : macServices.nitroFlags),
           ...tailHostFlags,
+          ...flags,
           // last, so app module flags cannot turn rtti or arc back on: dawn is built without rtti
           ...(source.endsWith('/dawn_platform.cpp')
             ? ['-fno-rtti', '-fno-objc-arc']
@@ -567,7 +593,34 @@ await Promise.all(
   }),
 )
 const [nitroInputs] = await Promise.all([nitroInputsPromise, markdownPromise])
-objects.push(...hostObjects)
+objects.push(...hostObjects, ...(runtimeOut ? [] : selectedObjects))
+const icuSources = writeSkiaICUSources(skia, output)
+const icuObjects = [join(output, 'skia-icu-blob.o'), join(output, 'skia-icu-udata.o')]
+const icuTarget = ['-arch', 'arm64', '-mmacosx-version-min=' + deploymentTarget]
+await Promise.all([
+  runAsync('xcrun', [
+    'clang',
+    ...icuTarget,
+    '-c',
+    icuSources.assembly,
+    '-o',
+    icuObjects[0],
+  ]),
+  runAsync('xcrun', [
+    'clang++',
+    '-std=c++20',
+    '-O2',
+    '-DNDEBUG',
+    ...icuTarget,
+    ...prefixMapFlags,
+    ...icuSources.lookupFlags,
+    '-c',
+    icuSources.lookup,
+    '-o',
+    icuObjects[1],
+  ]),
+])
+objects.push(...icuObjects)
 const archives = readdirSync(libraries)
   .filter(
     (name) =>
@@ -641,6 +694,13 @@ if (artifact.runtime !== undefined) {
         headers: [],
       },
       swiftPackageLibrary: lazySwiftDylib,
+      groupInputs: [
+        {
+          requires: ['webgpu'],
+          inputs: selectedObjects.slice(0, webGPUUnits.length),
+          otherwise: selectedObjects.slice(webGPUUnits.length),
+        },
+      ],
     }),
   )
 } else {
@@ -700,7 +760,7 @@ if (artifact.runtime !== undefined) {
     link: artifact.link,
     hostScript,
     inputs,
-    swiftDylibs,
+    dylibs: swiftDylibs,
     release,
   })
   console.log(bundle)

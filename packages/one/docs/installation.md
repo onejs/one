@@ -9,9 +9,10 @@ One is a single compiled binary with no runtime dependencies, React included. [Q
 
 | To do this | You need |
 | --- | --- |
-| Run `one` and build for the web | An Apple Silicon Mac, Linux on `x64` or `arm64`, or [Windows through WSL 2](guides-android-native.md#windows-through-wsl-2) |
+| Run `one` and build for the web | An Apple Silicon Mac, Linux on `x64` or `arm64`, or Windows on `x64` |
 | Build iPhone, iPad, and Mac apps | An Apple Silicon Mac with Xcode |
 | Build Linux apps | Linux on `x86_64` |
+| Build Windows apps | Windows on `x64` |
 | Run and build [Android apps](guides-android-native.md) | Linux on `x86_64`, Windows through WSL 2, or an Apple Silicon Mac on macOS 13 or later |
 
 ## Install
@@ -20,9 +21,15 @@ One is a single compiled binary with no runtime dependencies, React included. [Q
 curl -fsSL https://onestack.dev/install.sh | sh
 ```
 
-The installer downloads the binary for your machine, verifies its SHA-256 checksum, puts it at `~/.local/bin/one`, and adds that folder to your shell profile if it is not on your `PATH`. It needs no Node, Bun, npm, or sudo. To read the script first, replace `| sh` with `| less`.
+On Windows, run this in PowerShell:
 
-Set these variables before running the installer:
+```powershell
+irm https://onestack.dev/install.ps1 | iex
+```
+
+The installer downloads the binary for your machine, verifies its SHA-256 checksum, puts it at `~/.local/bin/one`, and adds that folder to your shell profile if it is not on your `PATH`. It needs no Node, Bun, npm, or sudo. To read the script first, replace `| sh` with `| less`. On Windows the binary is `%USERPROFILE%\.local\bin\one.exe`, the folder joins your user `PATH`, and no administrator rights are needed.
+
+Set these variables before running the installer (`$env:ONE_VERSION = '<version>'` in PowerShell):
 
 | Variable | Effect |
 | --- | --- |
@@ -35,7 +42,7 @@ Set these variables before running the installer:
 
 | Path | Holds |
 | --- | --- |
-| `~/.local/bin/one` | The binary |
+| `~/.local/bin/one` (`one.exe` on Windows) | The binary |
 | `~/.one/native/` | Native build support, downloaded the first time you build or run a native target |
 
 Set `ONE_HOME` to move `~/.one`.
@@ -49,6 +56,8 @@ one upgrade            # install the newest release on your channel
 one upgrade --check    # only report whether one exists
 one upgrade --to <version>
 ```
+
+On Windows an upgrade leaves the previous copy as `one.exe.old` until the next one, because Windows cannot delete a running program.
 
 ### Release versions
 
@@ -70,7 +79,7 @@ ONE_VERSION=<version> curl -fsSL https://onestack.dev/install.sh | sh
 
 Each published commit carries a pin manifest (`one-native/pins/<sha40>.json`) naming the matching native compiler, platform runtimes, and compiled UI control bundles, so native builds automatically use the artifacts built for that One revision. To move forward, run `one upgrade` (or `one upgrade --to <newer-version>`).
 
-To remove One, delete `~/.local/bin/one` and `~/.one`, then remove the `# One CLI` lines from your shell profile.
+To remove One, delete `~/.local/bin/one` and `~/.one`, then remove the `# One CLI` lines from your shell profile, or One's folder from your user `PATH` on Windows.
 
 ## What one create writes
 

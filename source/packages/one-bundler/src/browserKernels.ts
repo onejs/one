@@ -48,6 +48,11 @@ export const oneBrowserKernelPaths = [
     module: 'src/game/physics/backend.ts',
     request: './physics.wasm',
   },
+  {
+    name: 'ktx2',
+    module: 'src/game/scene/ktx2Transcoder.ts',
+    request: './ktx2.wasm',
+  },
 ].map((kernel) => ({
   ...kernel,
   asset: posix.join(posix.dirname(kernel.module), kernel.request),

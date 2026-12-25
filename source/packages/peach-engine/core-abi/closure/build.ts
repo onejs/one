@@ -30,7 +30,7 @@ import {
   oneLinkSetFile,
   oneServices,
 } from '../../../one-native-engine/src/serviceGraph'
-import { packIOSICUData, split } from '../../scripts/canvaskit-text-data'
+import { split } from '../../scripts/canvaskit-text-data'
 import {
   upstreamClientFlags,
   upstreamManifests,
@@ -41,8 +41,8 @@ import {
   checkDeferredFrameworkBindings,
   linkDeferredAppleFramework,
 } from '../apple/deferred-framework'
+import { iosGameLibrary } from '../apple/gameLibraries'
 import { linkAppleProgram } from '../apple/link'
-import { iosPhysics } from '../apple/physics'
 import {
   readCoreABI,
   writeAppleRuntime,
@@ -90,6 +90,7 @@ import {
   TIER3_WASM_BROTLI,
   TIER3_GPU_GLUE_BROTLI,
 } from '../web/tier-budgets'
+import { ktx2, physics } from '../world/libraries'
 import {
   engineSources,
   peachSimulatorSources,
@@ -117,6 +118,7 @@ import {
 import { createObjectCompiler } from './objectCompiler'
 import { bundlePdfHost, pdfHostFlags, pdfHostSources } from './pdfium'
 import { skiaDrawingModules } from './skiaDrawingModules'
+import { writeSkiaICUSources } from './skiaICU'
 import { assertStandaloneSkiaInputs, wasmSkiaTree } from './wasmSkia'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -456,6 +458,7 @@ const {
   linksLanguageModel,
   linksWebGPU,
   linksPhysics,
+  linksKtx2,
   linksGameAudio,
   linksVideo,
   linksMedia,
@@ -1351,6 +1354,7 @@ if (!simulatorEngine) {
       ...(wptTextHinting ? ['-DPEACH_WPT_TEXT_HINTING'] : []),
       ...(stage ? ['-DPEACH_STAGE_CORE'] : []),
     ])
+    if (android) compile(join(here, 'android-fonts.cpp'), 'android-fonts')
     compile(join(native, 'core/scene_bookkeeping.cpp'), 'scene-bookkeeping')
     compile(join(native, 'paint/svg_text.cpp'), 'svg-text')
     compile(join(native, 'core/vector/picture.cpp'), 'vector-skia')
@@ -1655,18 +1659,23 @@ if (react) {
   )
   runtimeServiceInputs = services.serviceLinkInputs
   runtimeGroupInputs = services.groupLinkInputs
-  if (runtimeOut || linksPhysics) {
-    const inputs = await iosPhysics(sdk, sdkPath, iosDeploymentTarget)
+  for (const [library, linked] of [
+    [physics, linksPhysics],
+    [ktx2, linksKtx2],
+  ] as const) {
+    if (!runtimeOut && !linked) continue
+    const { name, framework } = library
+    const inputs = await iosGameLibrary(library, sdk, sdkPath, iosDeploymentTarget)
     if (runtimeOut) {
       runtimeGroupInputs.push({
-        requires: ['physics'],
-        framework: 'OnePhysics',
+        requires: [name],
+        framework,
         inputs,
         otherwise: [],
       })
     } else {
       deferredNative.push(() =>
-        linkDeferredAppleFramework(toolchain, output, 'OnePhysics', inputs),
+        linkDeferredAppleFramework(toolchain, output, framework, inputs),
       )
     }
   }
@@ -2202,6 +2211,7 @@ if (react) {
     linksWebView: linksWeb || Boolean(runtimeOut),
     linksWebGPU: linksWebGPU || Boolean(runtimeOut),
     linksPhysics: linksPhysics || Boolean(runtimeOut),
+    linksKtx2: linksKtx2 || Boolean(runtimeOut),
     linksGameAudio: linksGameAudio || Boolean(runtimeOut),
     linksVideo: linksVideo || Boolean(runtimeOut),
     linksMedia: linksMedia || Boolean(runtimeOut),
@@ -2705,53 +2715,11 @@ mkdirSync(dirname(binary), { recursive: true })
 if (react) buildHostScript()
 // these objects supply skia's icu data and lookup before the archive is searched.
 if (compiled || runtimeOut) {
-  const icu = join(skia, 'third_party/externals/icu')
-  const data = packIOSICUData(readFileSync(join(icu, 'flutter/icudtl.dat')))
-  const packed = join(output, 'skia-icu.dat')
-  const assembly = join(output, 'skia-icu.s')
+  const icu = writeSkiaICUSources(skia, output)
   const object = join(output, 'skia-icu-blob.o')
-  writeFileSync(packed, data.bytes)
-  writeFileSync(
-    assembly,
-    [
-      '.const',
-      '.p2align 4',
-      '.private_extern _' + data.symbol,
-      '_' + data.symbol + ':',
-      '.incbin ' + JSON.stringify(packed),
-      '.subsections_via_symbols',
-      '',
-    ].join('\n'),
-  )
-  run(compiler, [...compilerArgs, '-c', assembly, '-o', object])
+  run(compiler, [...compilerArgs, '-c', icu.assembly, '-o', object])
   objects.push(object)
-  const lookup = join(output, 'skia-icu-udata.cpp')
-  const source = readFileSync(join(icu, 'source/common/udata.cpp'), 'utf8')
-  const declaration = 'extern "C" const DataHeader U_DATA_API U_ICUDATA_ENTRY_POINT;'
-  const item = 'pEntryData = checkDataItem(pHeader, isAcceptable'
-  if (source.split(declaration).length !== 2 || source.split(item).length !== 2)
-    throw new Error('Skia ICU common data lookup has changed')
-  writeFileSync(
-    lookup,
-    source
-      .replace(declaration, declaration + '\n#include "ios/skia-icu-item.inc"')
-      .replace(
-        item,
-        `if (pCommonData->pHeader == &U_ICUDATA_ENTRY_POINT) {
-                    pHeader = unpackSkiaICUItem(pHeader, length, *pErrorCode);
-                    if (!pHeader) return nullptr;
-                }
-                ${item}`,
-      ),
-  )
-  compile(lookup, 'skia-icu-udata', [
-    '-DU_COMMON_IMPLEMENTATION',
-    '-DU_STATIC_IMPLEMENTATION',
-    '-DU_ENABLE_DYLOAD=0',
-    '-DU_I18N_IMPLEMENTATION',
-    '-DU_USING_ICU_NAMESPACE=0',
-    '-D_XOPEN_SOURCE=0',
-  ])
+  compile(icu.lookup, 'skia-icu-udata', icu.lookupFlags)
 }
 const bunProgram =
   devURL && react
@@ -3002,6 +2970,7 @@ if (runtimeOut) {
         'markdown',
         'drawing',
         'physics',
+        'ktx2',
         'gameAudio',
         // the App Intents dispatch contract: OneAppIntents in OneSwiftPackages,
         // with cancellation and end reports

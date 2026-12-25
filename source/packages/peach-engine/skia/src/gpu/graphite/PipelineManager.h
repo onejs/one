@@ -121,8 +121,8 @@ class TextureProxy;
 
 // fork: wasm cannot wait on an asynchronous pipeline, and a synchronous one compiles on the
 // browser's gpu main thread, which also presents the page. a DrawTask whose target is marked
-// for the next snap compiles its missing pipelines asynchronously and leaves its render passes
-// out of that recording; the target's owner keeps showing its previous content and draws it
+// for the next snap compiles its missing pipelines asynchronously and leaves every render pass of
+// that target out of the recording; the target's owner keeps showing its previous content and draws it
 // again once UncompiledPipelinesPending clears.
 void DeferUncompiledPipelines(const TextureProxy*);
 void ClearUncompiledPipelineMarks();
@@ -131,7 +131,7 @@ bool SkippedForUncompiledPipelines(const TextureProxy*);
 bool UncompiledPipelinesPending(const TextureProxy*);
 
 // the DrawTask side: collects the pipelines its children create until close(), which answers
-// whether its render passes must be left out
+// whether its target was marked
 class UncompiledPipelineScope {
 public:
     explicit UncompiledPipelineScope(const TextureProxy*);

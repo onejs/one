@@ -43,7 +43,7 @@ async function buildStylesheet(
         setup(builder) {
           if (platform === 'native')
             builder.onResolve({ filter: /^[^#]/ }, ({ path, importer, kind }) => {
-              if (kind !== 'internal' || !importer.endsWith('.css')) return
+              if (kind !== 'url-token' || !importer.endsWith('.css')) return
               const resource = resolveStylesheetResource(path, importer, resolveResource)
               if (!resource) return
               const { file, suffix } = resource
@@ -122,6 +122,8 @@ type NativeStylesheets = {
   assetLinker: string
   compile(source: string): Promise<Uint8Array>
   include?(file: string): boolean
+  // ships a font as a file of the app and returns what its sheet holds instead of its bytes
+  fontFile?(file: string): Uint8Array
 }
 
 export function createWebCss(
@@ -171,14 +173,15 @@ export function createWebCss(
           if (!native && environment.consumer === 'client') styles.set(id, cssText)
           const compiled = native
             ? Buffer.from(
-                // a face's bytes are part of its compiled sheet
+                // a face's bytes, or the name of its file, are part of its compiled sheet
                 await native.compile(
                   cssText.replace(/@font-face\s*\{[^}]*\}/g, (rule) =>
                     rule.replace(/\/__one\/css\/[a-f0-9]{64}/g, (key) => {
                       const asset = result.nativeAssets[key]
                       if (!asset) return key
-                      const bytes = readFileSync(asset.file).toString('base64')
-                      return `data:font/${extname(asset.file).slice(1)};base64,${bytes}`
+                      const bytes =
+                        native.fontFile?.(asset.file) ?? readFileSync(asset.file)
+                      return `data:font/${extname(asset.file).slice(1)};base64,${Buffer.from(bytes).toString('base64')}`
                     }),
                   ),
                 ),

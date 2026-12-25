@@ -83,9 +83,13 @@ final class PeachDrawnSurface extends PeachTextureView implements TextureView.Su
     return hiddenContent(core, node, getResources().getDisplayMetrics().density, target);
   }
 
-  // the core scrolls this surface by presenting frames, so an EdgeFade over
-  // it follows each one
+  // returns once the frame handed to the gpu is in this view's texture
+  private static native void finishFrame();
+
+  // the window's draw takes the frame right after this. the core scrolls this
+  // surface by presenting frames, so an EdgeFade over it follows each one
   @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {
+    finishFrame();
     for (ViewParent parent = getParent(); parent != null; parent = parent.getParent()) {
       if (parent instanceof PeachEdgeFade) {
         ((PeachEdgeFade) parent).scrolled();

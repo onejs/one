@@ -49,6 +49,19 @@ export function readNativeBuildOptions(
 // that read it: private ones, or every package once the person has said no.
 export const UNREPORTED_PACKAGES_KEY = '@peach/unreported-packages'
 
+// the packages of an uploaded bundle's install that iOS autolinking links. the
+// other entries also name config plugins and Android-only packages.
+export const IOS_PACKAGES_KEY = '@peach/ios-packages'
+
+export function readIosPackages(versions: PackageVersions | null | undefined): string[] {
+  const wire = versions?.[IOS_PACKAGES_KEY]
+  if (wire === undefined) return []
+  const names: unknown = JSON.parse(wire)
+  if (!Array.isArray(names) || !names.every((name) => typeof name === 'string'))
+    throw new Error('invalid iOS packages')
+  return names
+}
+
 /** the names of `packages` a runtime may ask the registry to build. a bundle whose
  *  install no cli judged reports only names the registry already publishes. */
 export function reportablePackages(

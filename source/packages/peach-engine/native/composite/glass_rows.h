@@ -333,12 +333,13 @@ class GlassRows {
             r = std::max(r, dx);
             b = std::max(b, dy);
         }
-        crop[0] = static_cast<int>(std::max(0.0, std::floor(l)));
-        crop[1] = static_cast<int>(std::max(0.0, std::floor(t)));
-        crop[2] = static_cast<int>(std::min<double>(pixelWidth, std::ceil(r)));
-        crop[3] = static_cast<int>(std::min<double>(pixelHeight, std::ceil(b)));
-        if (crop[2] <= crop[0] || crop[3] <= crop[1]) return false;
+        // the edge texels hold what lies just outside the blur, as paintVariableBlur captures them
         const double factor = v[kVariableFactor];
+        crop[0] = static_cast<int>(std::max(0.0, std::floor(std::floor(l / factor) * factor)));
+        crop[1] = static_cast<int>(std::max(0.0, std::floor(std::floor(t / factor) * factor)));
+        crop[2] = static_cast<int>(std::min<double>(pixelWidth, std::ceil(std::ceil((r - 1e-3) / factor) * factor)));
+        crop[3] = static_cast<int>(std::min<double>(pixelHeight, std::ceil(std::ceil((b - 1e-3) / factor) * factor)));
+        if (crop[2] <= crop[0] || crop[3] <= crop[1]) return false;
         const double captureWidth = std::exp2(std::ceil(std::log2(std::max(1.0, (crop[2] - crop[0]) / factor))));
         const double captureHeight = std::exp2(
                 std::ceil(std::log2(std::max((crop[3] - crop[1]) / factor, v[kVariableFillRadius] * 16))));

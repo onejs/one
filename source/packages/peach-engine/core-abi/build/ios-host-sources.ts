@@ -3,6 +3,7 @@ interface IOSHostSourcesOptions {
   linksWebView: boolean
   linksWebGPU: boolean
   linksPhysics: boolean
+  linksKtx2: boolean
   linksGameAudio: boolean
   linksVideo: boolean
   linksMedia: boolean
@@ -55,7 +56,7 @@ export function iosHostSources(options: IOSHostSourcesOptions) {
     'PeachScroll',
     'PeachGestures',
     'PeachJSC',
-    'PeachWorldPhysics',
+    'PeachWorldLibraries',
     ...(options.linksMedia ? ['PeachCamera'] : []),
     'PeachWorldAudio',
     ...(options.linksWebView ? ['PeachIFrame'] : []),
@@ -117,8 +118,11 @@ export function iosHostSources(options: IOSHostSourcesOptions) {
       ].includes(source)
         ? ['-DPEACH_NATIVE_WEBGPU=1']
         : []),
-      ...(source === 'PeachWorldPhysics' && options.linksPhysics
+      ...(source === 'PeachWorldLibraries' && options.linksPhysics
         ? ['-DPEACH_NATIVE_GAME_PHYSICS=1']
+        : []),
+      ...(source === 'PeachWorldLibraries' && options.linksKtx2
+        ? ['-DPEACH_NATIVE_GAME_KTX2=1']
         : []),
       ...(source === 'PeachWorldAudio' && options.linksGameAudio
         ? ['-DPEACH_NATIVE_GAME_AUDIO=1']
@@ -135,6 +139,7 @@ const IOS_HOST_VARIANT_DEFINES = {
   drawing: 'PEACH_NATIVE_DRAWING',
   webgpu: 'PEACH_NATIVE_WEBGPU',
   physics: 'PEACH_NATIVE_GAME_PHYSICS',
+  ktx2: 'PEACH_NATIVE_GAME_KTX2',
   gameAudio: 'PEACH_NATIVE_GAME_AUDIO',
 } as const
 

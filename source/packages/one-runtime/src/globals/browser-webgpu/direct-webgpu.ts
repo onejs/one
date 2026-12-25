@@ -91,10 +91,92 @@ function destroyAndCollect(destroy: (texture: GPUTexture) => void) {
   }
 }
 
+// a collection can still leave more than a gigabyte waiting on a desktop heap, so a large render
+// target goes to the next request for the same kind instead, blank as a new texture is.
+const REUSED_TEXTURE_BYTES = 1024 * 1024
+const KEPT_TEXTURE_BYTES = 160 * 1024 * 1024
+const KEPT_OF_A_KIND = 4
+const KEPT_MS = 5000
+const RENDER_ATTACHMENT = 0x10
+const TRANSIENT_ATTACHMENT = 0x20
+function reuseRenderTargets(
+  create: (device: GPUDevice, descriptor: GPUTextureDescriptor) => GPUTexture,
+  destroy: (texture: GPUTexture) => void,
+) {
+  const reusable = new WeakSet<GPUTexture>()
+  const kept = new Map<string, GPUTexture[]>()
+  let owner: GPUDevice | undefined
+  let keptBytes = 0
+  let expiry: ReturnType<typeof setTimeout> | undefined
+  const bytesOf = (texture: GPUTexture) => texture.width * texture.height * 4
+  const kindOf = (width: number, height: number, format: string, usage: number) =>
+    `${width} ${height} ${format} ${usage}`
+  const release = () => {
+    for (const textures of kept.values()) for (const texture of textures) destroy(texture)
+    kept.clear()
+    keptBytes = 0
+  }
+  return {
+    create(device: GPUDevice, descriptor: GPUTextureDescriptor) {
+      if (device !== owner) {
+        release()
+        owner = device
+      }
+      const { size, format, usage } = descriptor
+      if (
+        !('width' in size) ||
+        (size.depthOrArrayLayers ?? 1) !== 1 ||
+        (size.height ?? 1) * size.width * 4 < REUSED_TEXTURE_BYTES ||
+        !format.endsWith('8unorm') ||
+        (usage & (RENDER_ATTACHMENT | TRANSIENT_ATTACHMENT)) !== RENDER_ATTACHMENT ||
+        descriptor.dimension !== '2d' ||
+        descriptor.mipLevelCount !== 1 ||
+        descriptor.sampleCount !== 1 ||
+        [...(descriptor.viewFormats ?? [])].length > 0
+      )
+        return create(device, descriptor)
+      let texture = kept.get(kindOf(size.width, size.height ?? 1, format, usage))?.pop()
+      if (texture) {
+        keptBytes -= bytesOf(texture)
+        const encoder = device.createCommandEncoder()
+        encoder
+          .beginRenderPass({
+            colorAttachments: [
+              { view: texture.createView(), loadOp: 'clear', storeOp: 'store' },
+            ],
+          })
+          .end()
+        device.queue.submit([encoder.finish()])
+      } else texture = create(device, descriptor)
+      reusable.add(texture)
+      return texture
+    },
+    destroy(texture: GPUTexture) {
+      const bytes = bytesOf(texture)
+      if (!reusable.delete(texture) || keptBytes + bytes > KEPT_TEXTURE_BYTES) {
+        destroy(texture)
+        return
+      }
+      const kind = kindOf(texture.width, texture.height, texture.format, texture.usage)
+      const textures = kept.get(kind) ?? []
+      if (textures.length === KEPT_OF_A_KIND) {
+        destroy(texture)
+        return
+      }
+      kept.set(kind, textures)
+      textures.push(texture)
+      keptBytes += bytes
+      clearTimeout(expiry)
+      expiry = setTimeout(release, KEPT_MS)
+    },
+  }
+}
+
 export function prepareDirectWebGpu(
   enums: WebGpuEnums,
   classes?: DirectWebGpuClasses,
   useCanvasPrototype = true,
+  reuseTextures = false,
 ) {
   const formats = enums['texture format']
   if (!formats) throw new Error('missing WebGPU texture format table')
@@ -183,19 +265,24 @@ export function prepareDirectWebGpu(
     useCanvasPrototype && webGpu?.GPUCanvasContext ? proto(webGpu.GPUCanvasContext) : null
   const dev = proto(webGpu?.GPUDevice)
   const rawCreateTexture = dev('createTexture')
-  const transientAttachmentBit = 0x20
   const hostSupportsTransientAttachment =
     typeof GPUTextureUsage !== 'undefined' &&
-    Reflect.get(GPUTextureUsage, 'TRANSIENT_ATTACHMENT') === transientAttachmentBit
-  const createTexture = hostSupportsTransientAttachment
+    Reflect.get(GPUTextureUsage, 'TRANSIENT_ATTACHMENT') === TRANSIENT_ATTACHMENT
+  const createNewTexture = hostSupportsTransientAttachment
     ? rawCreateTexture
     : (device: GPUDevice, descriptor: GPUTextureDescriptor) => {
-        if (descriptor && (descriptor.usage & transientAttachmentBit) !== 0) {
-          descriptor.usage &= ~transientAttachmentBit
+        if (descriptor && (descriptor.usage & TRANSIENT_ATTACHMENT) !== 0) {
+          descriptor.usage &= ~TRANSIENT_ATTACHMENT
         }
         return rawCreateTexture(device, descriptor)
       }
   const tex = proto(webGpu?.GPUTexture)
+  const webkit = /AppleWebKit(?!.*Chrom)/.test(globalThis.navigator?.userAgent ?? '')
+  const destroyNow = webkit ? destroyAndCollect(tex('destroy')) : tex('destroy')
+  const textures =
+    webkit && reuseTextures
+      ? reuseRenderTargets(createNewTexture, destroyNow)
+      : { create: createNewTexture, destroy: destroyNow }
   const queue = proto(webGpu?.GPUQueue)
   const buf = proto(webGpu?.GPUBuffer)
   const enc = proto(webGpu?.GPUCommandEncoder)
@@ -245,7 +332,7 @@ export function prepareDirectWebGpu(
     createBuffer: dev('createBuffer'),
     createSampler: dev('createSampler'),
     createQuerySet: dev('createQuerySet'),
-    createTexture,
+    createTexture: textures.create,
     createTextureView: tex('createView'),
     canvasTexture: canvasCtx
       ? canvasCtx('getCurrentTexture')
@@ -277,9 +364,7 @@ export function prepareDirectWebGpu(
       'getCompilationInfo',
     ),
     onSubmittedWorkDone: queue('onSubmittedWorkDone'),
-    destroyTexture: /AppleWebKit(?!.*Chrom)/.test(globalThis.navigator?.userAgent ?? '')
-      ? destroyAndCollect(tex('destroy'))
-      : tex('destroy'),
+    destroyTexture: textures.destroy,
     hasFeature: bindPrototypeMethod(webGpu?.GPUSupportedFeatures, 'has'),
     beginRenderPass: enc('beginRenderPass'),
     beginComputePass: enc('beginComputePass'),

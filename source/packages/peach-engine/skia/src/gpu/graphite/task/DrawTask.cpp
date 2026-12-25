@@ -52,7 +52,7 @@ Task::Status DrawTask::prepareResources(ResourceProvider* resourceProvider,
 #if defined(__EMSCRIPTEN__)
     UncompiledPipelineScope uncompiled(fTarget.get());
     const Status status = fChildTasks.prepareResources(resourceProvider, scratchManager, rteDict);
-    fSkipsRenderPasses = uncompiled.close();
+    fDefersUncompiled = uncompiled.close();
     return status;
 #else
     return fChildTasks.prepareResources(resourceProvider, scratchManager, rteDict);
@@ -75,7 +75,10 @@ Task::Status DrawTask::addCommands(Context* ctx,
                                    ReplayTargetData replayTarget) {
     SkASSERT(fTarget->isInstantiated());
 #if defined(__EMSCRIPTEN__)
-    const SkippedRenderPasses skipped(fSkipsRenderPasses);
+    // a backdrop read splits one frame of a target across DrawTasks: drawing only those that
+    // are ready would leave the target with part of the frame.
+    const SkippedRenderPasses skipped(fDefersUncompiled &&
+                                      SkippedForUncompiledPipelines(fTarget.get()));
 #endif
     return fChildTasks.addCommands(ctx, commandBuffer, replayTarget);
 }

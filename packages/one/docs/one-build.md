@@ -113,3 +113,10 @@ On Linux x86_64, `one build --target linux` installs the pinned native compiler 
 one build --target linux
 .one/native/linux/run
 ```
+
+On Windows x64, `one build --target windows` installs the pinned native compiler and Windows runtime if they are missing, and writes the app to `.one/native/windows`. Open `one-windows-host.exe` there to start it. The folder holds everything the app needs, so copy the whole folder to move it:
+
+```powershell
+one build --target windows
+.\.one\native\windows\one-windows-host.exe
+```

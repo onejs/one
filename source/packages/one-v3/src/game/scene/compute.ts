@@ -1,6 +1,6 @@
 import * as d from 'typegpu/data'
 import { AssetStore, touchAsset, type AssetOptions } from '../assets'
-import { assetField, renderComponent } from '../world'
+import { assetField, entityField, enumField, renderComponent } from '../world'
 import { countBuffers, type BufferBinding } from './buffers'
 import type { TextureBinding } from './texture'
 import type { TgpuFn } from 'typegpu'
@@ -15,6 +15,7 @@ export const ComputeInput = /* @__PURE__ */ d.struct({
 
 type ComputeOptions<S extends d.AnyWgslStruct = d.AnyWgslStruct> = {
   kernel: TgpuFn
+  reads?: { sceneDepth?: boolean; sceneColor?: boolean }
   workgroup?: readonly [number, number, number]
   buffers?: readonly BufferBinding[]
   textures?: readonly TextureBinding[]
@@ -39,7 +40,7 @@ export function compute<S extends d.AnyWgslStruct>(
   options: ComputeOptions<S>,
   asset?: AssetOptions,
 ) {
-  const { kernel, workgroup = [64, 1, 1], buffers, textures, uniforms } = options
+  const { kernel, reads, workgroup = [64, 1, 1], buffers, textures, uniforms } = options
   const args = [ComputeInput, ...(uniforms ? [uniforms.schema] : [])]
   if (
     kernel.shell.returnType !== d.Void ||
@@ -58,7 +59,7 @@ export function compute<S extends d.AnyWgslStruct>(
       'Scene.compute workgroup needs three sizes with a product up to 256',
     )
   const id = computeStore.register(
-    { kernel, workgroup, buffers, textures, uniforms },
+    { kernel, reads, workgroup, buffers, textures, uniforms },
     {
       ...asset,
       forEachDependency(visit) {
@@ -82,7 +83,16 @@ export const Compute = renderComponent(
     order: d.i32,
     every: d.u32,
     params: d.vec4f,
+    stage: enumField('frame', 'opaque'),
+    camera: entityField,
   },
-  { count: [1, 1, 1], order: 0, every: 1, params: [0, 0, 0, 0] },
+  {
+    count: [1, 1, 1],
+    order: 0,
+    every: 1,
+    params: [0, 0, 0, 0],
+    stage: 'frame',
+    camera: 0,
+  },
   'Compute',
 )

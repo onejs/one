@@ -712,6 +712,7 @@ struct GraphiteDeviceContext {
     std::vector<WarmAttachment> warmAttachments;
     struct FrameBacking {
         wgpu::Texture texture;
+        const skgpu::graphite::TextureProxy* target = nullptr;
         uint32_t width = 0;
         uint32_t height = 0;
         void* canvasContext = nullptr;
@@ -722,6 +723,7 @@ struct GraphiteDeviceContext {
 
         void reset() {
             texture = nullptr;
+            target = nullptr;
             width = 0;
             height = 0;
             if (canvasContext && !borrowedContext) peach_webgpu_release(canvasContext);
@@ -1758,7 +1760,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_frame_graphite_set_backing(
 // binds a backend display to present slot `index` for the frame: the slot
 // takes a reference to the texture and borrows the canvas context
 extern "C" void peach_frame_graphite_bind_display(
-        int index, WGPUTexture texture, int width, int height,
+        int index, SkSurface* surface, WGPUTexture texture, int width, int height,
         void* canvasContext, int browserTree, int surfaceRole) {
     if (!gFrameDevice || index < 0 || index >= GraphiteDeviceContext::kMaxFrameBackings) {
         return;
@@ -1767,6 +1769,7 @@ extern "C" void peach_frame_graphite_bind_display(
     slot.reset();
     if (texture) wgpuTextureAddRef(texture);
     slot.texture = wgpu::Texture::Acquire(texture);
+    slot.target = surface ? static_cast<skgpu::graphite::Surface*>(surface)->target().proxy() : nullptr;
     slot.width = width > 0 ? static_cast<uint32_t>(width) : 0u;
     slot.height = height > 0 ? static_cast<uint32_t>(height) : 0u;
     slot.canvasContext = canvasContext;
@@ -1800,13 +1803,19 @@ int encodePresentBatch(int mask, int visibleMask, double epochMs,
     bool wantsPageArr[kMax] = {};
     int homeIdx = -1, app1Idx = -1, app2Idx = -1, overlayIdx = -1;
     int dirtyUnifiedCount = 0;
+    int heldMask = 0;
     for (int index = 0; index < kMax; ++index) {
         const auto& backing = gFrameDevice->frameBackings[index];
         if (!backing.texture || backing.width == 0 || backing.height == 0) {
             continue;
         }
         const int bit = 1 << index;
-        const bool painted = (mask & bit) != 0;
+        // a page left out of this recording keeps its picture, and the layers staged with that
+        // page wait for the frame that draws it. the frame still counts it as handled.
+        const bool held = (mask & bit) != 0 &&
+                          skgpu::graphite::SkippedForUncompiledPipelines(backing.target);
+        if (held) heldMask |= bit;
+        const bool painted = (mask & bit) != 0 && !held;
         paintedArr[index] = painted;
         if (painted && backing.browserTree) {
             if (!peach_browser_tree_present_borrowed(
@@ -1870,7 +1879,7 @@ int encodePresentBatch(int mask, int visibleMask, double epochMs,
             if (!outCmd) return -1;
         }
         outCopied = copied;
-        return presentedMask;
+        return presentedMask | heldMask;
     };
 
     if (overlayCanUnify || appCanUnify) {

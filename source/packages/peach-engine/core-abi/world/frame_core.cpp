@@ -324,7 +324,7 @@ void makeViewFromPose(const Pose& pose, Mat4* outView, Vec3* outRight, Vec3* out
 void makePerspective(float fov, float aspect, float nearPlane, float farPlane, Vec2 viewOffset,
     const Vec4* clipPlane, Mat4* outProj) {
   Mat4 p{};
-  const float f = 1.f / std::tan(fov * 0.5f);
+  const float f = float(1 / tangent(fov * 0.5f));
   p.m[0] = f / (aspect > 1e-5f ? aspect : 1e-5f);
   p.m[5] = f;
   p.m[8] = -viewOffset.x * 2.f;
@@ -349,6 +349,20 @@ void makePerspective(float fov, float aspect, float nearPlane, float farPlane, V
     }
   }
   *outProj = p;
+}
+
+[[gnu::noinline]] SinCos sinCos(double angle) {
+  if (!(std::abs(angle) < 1e6)) return {0, 1};
+  const double turns = std::floor(angle * .63661977236758134308 + .5);
+  // pi / 2 in two parts, so the remainder keeps its low bits
+  const double x = (angle - turns * 1.57079632673412561417) - turns * 6.07710050650619224932e-11, z = x * x;
+  double sin = x * (1 + z * (-1. / 6 + z * (1. / 120 + z * (-1. / 5040 + z * (1. / 362880 +
+      z * (-1. / 39916800 + z * (1. / 6227020800.)))))));
+  double cos = 1 + z * (-1. / 2 + z * (1. / 24 + z * (-1. / 720 + z * (1. / 40320 +
+      z * (-1. / 3628800 + z * (1. / 479001600 + z * (-1. / 87178291200.)))))));
+  const int quarter = int(turns) & 3;
+  if (quarter & 1) std::swap(sin, cos);
+  return {quarter & 2 ? -sin : sin, (quarter == 1 || quarter == 2) ? -cos : cos};
 }
 
 void makeOrtho(float height, float aspect, float nearPlane, float farPlane, Mat4* outProj) {
@@ -396,7 +410,7 @@ void fitDirectionalCascades(Vec3 eye, Vec3 forward, float fov, float orthoHeight
         eye.y + forward.y * centerDist,
         eye.z + forward.z * centerDist,
     };
-    const float hh = fov > 0.f ? std::tan(fov * 0.5f) * splitFar : orthoHeight * 0.5f;
+    const float hh = fov > 0.f ? float(tangent(fov * 0.5f)) * splitFar : orthoHeight * 0.5f;
     const float hw = hh * aspect;
     const float hd = 0.5f * (splitFar - prev);
     const float radius = std::sqrt(hw * hw + hh * hh + hd * hd) * 1.05f;
@@ -502,14 +516,16 @@ AtlasPackResult packLightsAndAtlas(const LocalLightInput* inputs, uint32_t count
     const float z = light.position.z - cameraEye.z;
     return light.range / std::max(.5f, std::sqrt(x * x + y * y + z * z));
   };
-  if (shadowedCount > 1)
-    std::sort(sortScratch, sortScratch + shadowedCount, [&](uint32_t a, uint32_t b) {
-      if (inputs[a].shadowPriority != inputs[b].shadowPriority)
-        return inputs[a].shadowPriority > inputs[b].shadowPriority;
-      const float ca = coverage(inputs[a]), cb = coverage(inputs[b]);
-      if (ca != cb) return ca > cb;
-      return inputs[a].entity < inputs[b].entity;
-    });
+  const auto before = [&](uint32_t a, uint32_t b) {
+    if (inputs[a].shadowPriority != inputs[b].shadowPriority)
+      return inputs[a].shadowPriority > inputs[b].shadowPriority;
+    const float ca = coverage(inputs[a]), cb = coverage(inputs[b]);
+    if (ca != cb) return ca > cb;
+    return inputs[a].entity < inputs[b].entity;
+  };
+  // std::sort's code would be 3% of the module every scene loads
+  std::make_heap(sortScratch, sortScratch + shadowedCount, before);
+  std::sort_heap(sortScratch, sortScratch + shadowedCount, before);
 
   ShelfPacker packer{atlasSize, 0, 0, 0};
   const float invAtlas = 1.f / float(atlasSize > 0 ? atlasSize : 1);

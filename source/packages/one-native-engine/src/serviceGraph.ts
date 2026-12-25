@@ -26,8 +26,12 @@ export const oneAppleSourceRoot = fileURLToPath(
 )
 const peachEngineRoot = frameworkFile('packages/peach-engine') + sep
 const oneV3SourceRoot = frameworkFile('packages/one-v3/src') + sep
+const oneRuntimeSourceRoot = frameworkFile('packages/one-runtime/src') + sep
 const gameEntry = nativeAppInput(resolve(oneV3SourceRoot, 'game/index.ts'))
 const physicsEntry = nativeAppInput(resolve(oneV3SourceRoot, 'game/physics/index.ts'))
+const ktx2Entry = nativeAppInput(
+  resolve(oneV3SourceRoot, 'game/scene/ktx2Transcoder.native.ts'),
+)
 const onePlatformSourceRoot = fileURLToPath(
   new URL('../../one-v3/src/platform/', import.meta.url),
 )
@@ -473,6 +477,7 @@ export function discoverOneLinkSet(
       id.endsWith('.d.ts') ||
       id.startsWith(peachEngineRoot) ||
       id.startsWith(oneV3SourceRoot) ||
+      id.startsWith(oneRuntimeSourceRoot) ||
       id.startsWith(sdkFacades) ||
       componentHostTables.has(id) ||
       modulePath.includes('/packages/one-bundler/') ||
@@ -515,7 +520,8 @@ export function discoverOneLinkSet(
   const webgpuUsed =
     usage.all ||
     modules.some((module) => {
-      if (module.id === oneShaderInput) return true
+      // drawing renders through the same gpu host as shaders
+      if (module.id === oneShaderInput || module.id === oneDrawingInput) return true
       const { id, contents } = module
       if (isFrameworkInternal(id)) return false
       // without the gpu a css blend mode rasters the whole viewport on the cpu every frame
@@ -528,7 +534,8 @@ export function discoverOneLinkSet(
   const runtimeCssCompiler =
     usage.all ||
     modules.some(({ id, contents }) => {
-      if (isFrameworkInternal(id)) return false
+      // one's own ui finds elements by selector while running, so it counts like app code
+      if (isFrameworkInternal(id) && !id.startsWith(oneV3SourceRoot)) return false
       return (
         /\b(?:querySelector|querySelectorAll|insertRule|deleteRule|styleSheets|defineBreakpoints|createStyle)\b|\bstyle\s*\(|\.(?:matches|closest|animate)\s*\(|<style\b|createElement\(\s*['"]style['"]\s*\)|\bmatchMedia\s*\(|registerNativeStylesheet\s*\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*,\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*,\s*['"]css['"]/.test(
           contents,
@@ -560,6 +567,7 @@ export function discoverOneLinkSet(
     groups: [...groups].sort(),
     drawing: modules.some(({ id }) => id === oneDrawingInput),
     physics: modules.some(({ id }) => id === physicsEntry),
+    ktx2: modules.some(({ id }) => id === ktx2Entry),
     webgpu: webgpuUsed,
     gameAudio,
     runtimeCssCompiler,
@@ -620,6 +628,7 @@ export function iosAppLinkSet(
     linksLanguageModel: !groups || groups.includes('languageModel'),
     linksWebGPU: !linkSet || linkSet.webgpu,
     linksPhysics: !linkSet || linkSet.physics,
+    linksKtx2: !linkSet || linkSet.ktx2,
     linksGameAudio: !linkSet || linkSet.gameAudio,
     linksVideo: !groups || groups.includes('video'),
     linksMedia: !groups || groups.includes('media'),

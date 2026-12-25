@@ -223,10 +223,20 @@ export async function assembleInstalledAndroidApp({
   const libraries = join(inputs, 'lib', androidABI(target))
   rmSync(join(inputs, 'lib'), { recursive: true, force: true })
   mkdirSync(libraries, { recursive: true })
-  for (const [name, library] of [
+  const nativeLibraries: [name: string, library: string][] = [
     ['libbun.so', program],
     ['libpeach.so', host],
-  ] as const)
+  ]
+  for (const [name, file] of [
+    ['physics', 'libOnePhysics.so'],
+    ['ktx2', 'libOneKtx2.so'],
+  ] as const) {
+    if (graph.oneLinkSet && !graph.oneLinkSet[name]) continue
+    const library = runtime.gameLibraries.get(name)
+    if (!library) throw new Error('The installed One runtime has no ' + name)
+    nativeLibraries.push([file, library])
+  }
+  for (const [name, library] of nativeLibraries)
     execFileSync(strip, ['--strip-all', '-o', join(libraries, name), library], {
       stdio: 'inherit',
       windowsHide: true,
@@ -236,8 +246,8 @@ export async function assembleInstalledAndroidApp({
   rmSync(join(inputs, 'symbols'), { recursive: true, force: true })
   if (symbols) {
     mkdirSync(join(symbols, androidABI(target)), { recursive: true })
-    copyFileSync(program, join(symbols, androidABI(target), 'libbun.so'))
-    copyFileSync(host, join(symbols, androidABI(target), 'libpeach.so'))
+    for (const [name, library] of nativeLibraries)
+      copyFileSync(library, join(symbols, androidABI(target), name))
   }
   // development and React Native apps carry no link set and keep every optional feature
   const linkSet = reactNative ? undefined : graph.oneLinkSet

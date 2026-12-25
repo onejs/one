@@ -713,12 +713,9 @@ EMSCRIPTEN_KEEPALIVE void peach_frame_answer(uint32_t producer_id, uint64_t fram
   peach::animation::signalProducerProgress();
 }
 
-// the shared frame page's guest and display clocks occupy bytes 128 through 191.
-constexpr size_t kStatusBackdropOffset = 192;
-
 double peach_frame_status_backdrop() {
   auto& state = peach::animation::clockState();
-  const auto bits = state.frLoadU64(kStatusBackdropOffset, state.local_status_backdrop);
+  const auto bits = state.frLoadU64(peach::animation::kStatusBackdropOffset, state.local_status_backdrop);
   return bits ? peach::animation::FrameRecord::bitsToDouble(bits) - 1 : NAN;
 }
 
@@ -726,16 +723,14 @@ void peach_frame_publish_status_backdrop(double luminance) {
   auto& state = peach::animation::clockState();
   const uint64_t bits = std::isfinite(luminance)
       ? peach::animation::FrameRecord::doubleToBits(1 + luminance) : 0;
-  if (bits == state.frLoadU64(kStatusBackdropOffset, state.local_status_backdrop)) return;
-  state.frStoreU64(kStatusBackdropOffset, state.local_status_backdrop, bits);
+  if (bits == state.frLoadU64(peach::animation::kStatusBackdropOffset, state.local_status_backdrop)) return;
+  state.frStoreU64(peach::animation::kStatusBackdropOffset, state.local_status_backdrop, bits);
   peach_frame_request(peach::animation::kDemandShellChrome);
 }
 
 }  // extern "C"
 
 // the editor and tray travel in one atomic word with the app surface.
-constexpr size_t kKeyboardShownOffset = kStatusBackdropOffset + 8;
-
 peach::animation::AppKeyboard peach::animation::appKeyboard(uint32_t surface) {
   if (surface < 1 || surface > 2) return {};
   auto& state = peach::animation::clockState();
@@ -774,8 +769,6 @@ int peach_frame_producers_ready(uint64_t frame_number) {
   return 1;
 }
 
-constexpr size_t kUiInputOffset = kKeyboardShownOffset + 2 * sizeof(uint64_t);
-
 static int awaitProducer(uint32_t producer_id, uint64_t frame_number, double timeout_ms,
                          bool inputOnly) {
   using peach::animation::FrameRecord;
@@ -794,7 +787,7 @@ static int awaitProducer(uint32_t producer_id, uint64_t frame_number, double tim
     if (state.frLoadU64(offsetof(FrameRecord, answered) + producer_id * sizeof(uint64_t),
                         rec.answered[producer_id]) >= frame_number)
       return 1;
-    if (inputOnly && state.frLoadU64(kUiInputOffset, state.local_ui_input) == frame_number)
+    if (inputOnly && state.frLoadU64(peach::animation::kUiInputOffset, state.local_ui_input) == frame_number)
       return 1;
     const double left = std::chrono::duration<double, std::milli>(until - Clock::now()).count();
     if (left <= 0.0) return 0;

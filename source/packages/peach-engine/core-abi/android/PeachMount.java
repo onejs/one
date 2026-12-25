@@ -958,7 +958,12 @@ public final class PeachMount {
 
   // nodes the native side no longer visits
   private void removed(long[] handles) {
-    for (long handle : handles) staleHandles.add(handle);
+    for (long handle : handles) {
+      staleHandles.add(handle);
+      // the ones placed after a view that was still there went one place too far
+      Node node = nodes.get(handle);
+      if (node != null && !node.retired) needsFullPublish = true;
+    }
   }
 
   // java also reads these nodes from the core or places their children by call order
@@ -2393,6 +2398,8 @@ public final class PeachMount {
                     double scrollX, double scrollY, long inlineTextRevision, float[] radii,
                     float outlineWidth, float outlineOffset, int outlineColor, int outlineStyle,
                     boolean drawn, boolean hidden, double contentWidth, double contentHeight, int index) {
+    // a replaced view has none of its unchanged children to place this one among, and a full pass follows
+    if (partialPublish && needsFullPublish) return;
     boolean css = cssScroll != 0;
     Node parent = nodes.get(parentHandle);
     // a partial pass leaves unchanged parents at their earlier revision

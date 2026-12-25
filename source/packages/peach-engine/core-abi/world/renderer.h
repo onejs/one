@@ -77,6 +77,13 @@ struct Material {
     wgpu::BindGroup group;
   };
   std::unique_ptr<Skin> skin;
+  // sorts a generated batch's instances into the levels of its mesh
+  struct Levels {
+    wgpu::ComputePipeline pipeline;
+    wgpu::BindGroupLayout input, maps;
+    wgpu::BindGroup group;
+  };
+  std::unique_ptr<Levels> levels;
 };
 
 struct FullscreenPass {
@@ -96,6 +103,8 @@ struct EffectTargets : PassTextures {
   std::array<wgpu::TextureView, 3> sources;
   std::array<wgpu::BindGroup, 3> inputs;
   std::array<wgpu::BindGroup, 3> filters, composites;
+  // reads the restore scratch, where an opaque effect finds the frame it writes over
+  wgpu::BindGroup opaque;
   wgpu::Buffer uniforms;
 };
 
@@ -133,11 +142,13 @@ struct RenderTargets {
   std::vector<FullscreenPass> mips;
   mutable wgpu::BindGroup aoBindings, fogBindings, sceneRestore;
   mutable std::unique_ptr<EffectTargets> effectTargets;
-  mutable std::unique_ptr<LayerTargets> motionTargets, displayTargets;
+  mutable std::unique_ptr<LayerTargets> motionTargets, displayTargets, surveyTargets;
   mutable std::unique_ptr<RestoreTarget> restoreTarget;
   mutable std::unique_ptr<LiquidTarget> liquidTarget;
   bool depthRetained = true;
   bool linear = false;
+  // holds what a camera's own material writes, with no light, fog or post
+  bool data = false;
   bool transientColor = false;
 };
 
@@ -174,7 +185,7 @@ struct DepthOverlay {
 
 struct EffectAsset {
   uint32_t id;
-  bool display, depth;
+  bool display, depth, opaque, lights;
   wgpu::RenderPipeline pipeline;
   wgpu::BindGroupLayout layout;
   wgpu::BindGroup assets;
@@ -185,14 +196,31 @@ struct EffectAsset {
 struct ComputeAsset {
   uint32_t id;
   std::array<uint32_t, 3> workgroup;
+  // which parts of the camera it runs in the kernel binds
+  bool camera, depth, color, lights;
   wgpu::ComputePipeline pipeline;
   wgpu::BindGroup bindings;
   wgpu::Buffer buffer;
 };
 
+// what a camera with its own material draws a batch with: `place` is the batch's material when
+// that material places its instances, and `target` a data target
+struct CameraMaterial {
+  uint32_t camera, target, place, material;
+};
+
 struct EffectPost {
   wgpu::BindGroupLayout input, motionVertices;
   wgpu::RenderPipeline grade, canvas, ldr, depthOfField, motionBlur;
+  // antialias: 'taa'
+  wgpu::BindGroupLayout temporalInput, temporalSurveyed;
+  wgpu::RenderPipeline temporalSurvey, temporalResolve, temporalPresent;
+  wgpu::Sampler temporalSampler;
+};
+
+struct LightProbePipelines {
+  wgpu::BindGroupLayout input, output;
+  wgpu::ComputePipeline relight, light, distance;
 };
 
 struct RenderEnvironment {
@@ -206,6 +234,10 @@ struct RenderEnvironment {
   wgpu::TextureView emptySky, emptyProbe;
   wgpu::RenderPipeline sky, reflectionSky, mip;
   uint32_t samples = 1;
+  // the layout has room for light probes, which a published bundle's may not
+  bool volumes = false;
+  wgpu::TextureView emptyVolume;
+  LightProbePipelines probes;
 };
 
 struct RenderAssets {
@@ -217,7 +249,11 @@ struct RenderAssets {
   DepthOverlay ao, volumetricFog;
   std::vector<EffectAsset> effects;
   std::vector<ComputeAsset> computes;
+  std::vector<CameraMaterial> cameraMaterials;
   EffectPost effectPost;
+  struct {
+    wgpu::ComputePipeline cells, gather, hide;
+  } occlusion;
   wgpu::RenderPipeline displayLayer;
   wgpu::RenderPipeline reflectionSky;
   RenderEnvironment environment;
@@ -258,6 +294,9 @@ class Renderer {
   void updateResources(RenderAssets next);
   void updateOutputs(std::vector<RenderOutput> outputs);
   std::vector<uint32_t> takeAssetRequests();
+  // the scene changed, so 'taa' needs more frames after this one to finish its image
+  void wake() { settling_ = resources_.effectPost.temporalResolve ? 32 : 0; }
+  bool settling() const { return settling_; }
   std::optional<FrameStats> draw(const Ticks& ticks, const SceneSettings& settings,
       const RenderTargets& targets, const wgpu::Texture& target,
       std::chrono::steady_clock::time_point time, Interaction& interaction);
@@ -268,7 +307,7 @@ class Renderer {
     uint32_t target = 0;
     int32_t order = 0;
     uint32_t layers = UINT32_MAX, volumes = UINT32_MAX, every = 1, shadowsFrom = 0;
-    uint32_t clear = 0;
+    uint32_t clear = 0, material = 0;
     wgpu::Color clearColor{0, 0, 0, 1};
     std::array<float, 4> viewport{0, 0, 1, 1};
     uint32_t probe = 0;
@@ -281,18 +320,25 @@ class Renderer {
   const RenderOutput* findOutput(uint32_t id) const;
   void requestAsset(uint32_t id);
   EffectTargets& ensureEffectTargets(const RenderTargets& targets);
-  void collectEffects(const Tick& tick, const View& camera, const Vec3& eye,
-      bool linear, bool& depth, bool& display);
-  void drawEffects(const wgpu::CommandEncoder& encoder, const RenderTargets& targets,
+  enum EffectUses : uint32_t { EffectDepth = 1, EffectDisplay = 2, EffectOpaque = 4 };
+  uint32_t collectEffects(const Tick& tick, const View& camera, const Vec3& eye, bool linear);
+  struct ShadowMap;
+  // which of the effect targets holds the graded image, when 'taa' still has to draw it
+  uint32_t drawEffects(const wgpu::CommandEncoder& encoder, const RenderTargets& targets,
       const wgpu::TextureView& output, const std::array<uint32_t, 4>& viewport,
-      bool load, bool offscreen, bool bloom, bool display, float time,
+      bool load, bool offscreen, bool temporal, bool bloom, bool display, float time,
       const CameraFrame& frame, const core::Mat4& projection, core::Vec2 depthOfField,
       float motionBlur, const wgpu::BindGroup& motion,
-      const wgpu::BindGroup& lut, FrameStats& stats);
+      const wgpu::BindGroup& lut, const ShadowMap& shadow, FrameStats& stats);
   const LayerTargets& displayTargets(const RenderTargets& targets);
+  void drawDisplayLayer(const wgpu::CommandEncoder& encoder, const View& camera, const RenderTargets& targets,
+      const wgpu::TextureView& output, const std::array<uint32_t, 4>& viewport, bool retain,
+      const wgpu::BindGroup& lighting, FrameStats& stats);
+  void drawReflection(const wgpu::CommandEncoder& encoder, std::span<float> frame, const RenderTargets& targets,
+      uint32_t layers, const wgpu::BindGroup& lighting, FrameStats& stats);
   wgpu::BindGroup encodeMotion(const wgpu::CommandEncoder& encoder, const Tick& tick,
       const RenderTargets& targets, const View& view, const std::array<uint32_t, 4>& viewport,
-      const Matrix& projection, FrameStats& stats);
+      const Matrix& projection, core::Vec2 jitter, FrameStats& stats);
   void captureMotion();
   void ensureBatchCapacity(size_t count);
   void rebuildBatchAssets();
@@ -307,7 +353,7 @@ class Renderer {
       float time, float exposure, const wgpu::BindGroup& shadows, FrameStats& stats);
   const wgpu::RenderPipeline& ensureRestorePipeline(bool withDepth, wgpu::TextureFormat format);
   const wgpu::BindGroup& restoreBindings(wgpu::BindGroup& group, const wgpu::TextureView& view);
-  const wgpu::BindGroup& copyToRestoreScratch(
+  RestoreTarget& copyToRestoreScratch(
       const wgpu::CommandEncoder& encoder, const RenderTargets& targets,
       const wgpu::Texture& source);
   struct ShadowMap {
@@ -322,6 +368,13 @@ class Renderer {
   };
   void rebuildShadowBindings(ShadowMap& map);
   wgpu::BindGroup bindEnvironment(const Tick& tick, const View& camera, const Vec3& eye, const ShadowMap& map);
+  struct ProbeVolumes;
+  // deleted by the on-demand module that made it
+  std::unique_ptr<ProbeVolumes, void (*)(ProbeVolumes*)> volumes_{nullptr, nullptr};
+  wgpu::Buffer volumeFrame_;
+  wgpu::TextureView boundVolume_;
+  void updateLightProbes(const Ticks& ticks, const SceneSettings& settings, float alpha, float time, FrameStats& stats);
+  void relightProbes(const wgpu::CommandEncoder& encoder, const ShadowMap& shadow, float inverseExposure);
   void captureProbes(const Ticks& ticks, const SceneSettings& settings, float alpha, float time, FrameStats& stats);
   void ensureShadowMap(ShadowMap& map, uint32_t size, uint32_t layers);
   void ensureReflection(const RenderTargets& targets, uint32_t width, uint32_t height,
@@ -333,7 +386,22 @@ class Renderer {
   void syncParticles(const Tick& tick);
   void simulateParticles(const Ticks& ticks, float alpha, float time);
   void runComputes(const Ticks& ticks, float alpha, float time);
-  void runKernels(const Ticks& ticks, float alpha, float time, float dt, const wgpu::CommandEncoder& encoder);
+  // what a kernel or an opaque effect sees of its camera, once the opaque surfaces are lit
+  struct CameraStage {
+    const CameraFrame& frame;
+    const core::Mat4& projection;
+    const RenderTargets& targets;
+    const wgpu::TextureView& color;
+    const std::array<uint32_t, 4>& viewport;
+    const core::ResolvedLook& look;
+    const ShadowMap& shadow;
+    float time, exposure;
+  };
+  void drawOpaqueEffects(const wgpu::CommandEncoder& encoder, const CameraStage& stage, FrameStats& stats);
+  enum KernelReads : uint32_t { AnyKernel = 1, KernelDepth = 2, KernelColor = 4 };
+  uint32_t collectKernels(const Tick& tick, uint32_t camera, uint64_t frame);
+  void encodeKernels(const Ticks& ticks, float alpha, float time, const wgpu::CommandEncoder& encoder,
+      const CameraStage* stage);
   void syncCounts(const Tick& tick, const wgpu::CommandEncoder& encoder);
   struct BatchPass {
     const wgpu::RenderPassEncoder& encoder;
@@ -341,7 +409,9 @@ class Renderer {
     WGPURenderPipeline pipeline = nullptr;
     const Mesh* mesh = nullptr;
     WGPUBindGroup group = nullptr;
+    const Material* material = nullptr;
   };
+  void drawCameraMaterial(const wgpu::RenderPassEncoder& pass, const View& camera, bool data, FrameStats& stats);
   void drawBatch(BatchPass& pass, uint32_t index, const wgpu::RenderPipeline& pipeline, bool materialShadow = false) const;
 
   RenderResources resources_;
@@ -400,27 +470,60 @@ class Renderer {
   };
   std::vector<ParticleState> particles_;
   bool hasParticles_ = false;
-  float computeTime_ = -1.f;
+  float computeTime_ = -1.f, computeDt_ = 0.f;
   uint64_t computeFrame_ = 0;
   struct ComputeUse {
     const ComputeAsset* asset;
     int32_t order;
-    uint32_t row;
+    uint32_t row, slot;
   };
   std::vector<ComputeUse> computesScratch_;
+  // one per compute entity and the camera it runs in, or no camera
   struct ComputeSlot {
+    uint32_t entity, camera;
     wgpu::Buffer frame;
     wgpu::BindGroup group;
     WGPUComputePipeline pipeline = nullptr;
+    wgpu::TextureView depth, color;
   };
   std::vector<ComputeSlot> computeSlots_;
-  std::vector<uint32_t> computeOnce_;
+  wgpu::Buffer computeCamera_;
+  // the lights and shadows of the camera being drawn, for kernels and effects
+  wgpu::BindGroup lightGroup_;
+  wgpu::TextureView lightShadow_, lightAtlas_;
+  wgpu::Buffer lightBuffer_, lightTiles_;
+  const wgpu::BindGroup& bindLights(const ShadowMap& shadow, const wgpu::BindGroupLayout& layout);
   bool computeSlotsStale_ = false;
   struct CountState {
     uint32_t entity;
     wgpu::Buffer args;
   };
   std::vector<CountState> counts_;
+  struct LevelState {
+    uint32_t entity, count;
+    wgpu::Buffer slots, args, frame;
+    wgpu::BindGroup group;
+  };
+  std::vector<LevelState> levels_;
+  // the farthest depth of each part of the last image, and the camera that saw it
+  struct Occluders {
+    uint32_t entity = 0, layers = 0;
+    uint64_t frame = 0;
+    Matrix projection{};
+    core::Vec3 eye{};
+    std::array<uint32_t, 4> region{};
+    std::array<uint32_t, 2> cells{};
+    wgpu::Buffer frames, farthest;
+    wgpu::BindGroup capture;
+    wgpu::TextureView depth;
+  };
+  std::unique_ptr<Occluders> occluders_;
+  bool occlusionRequested_ = false;
+  void hideOccluded(const wgpu::CommandEncoder& encoder, const View& view, const core::Vec3& eye, float focal);
+  void captureOccluders(const wgpu::CommandEncoder& encoder, const RenderTargets& targets, const View& view,
+      const std::array<uint32_t, 4>& region, const Matrix& projection, const core::Vec3& eye);
+  void syncLevels(const Tick& tick);
+  void encodeLevels(const wgpu::CommandEncoder& encoder);
 
   std::vector<core::VolumeInput> volumesScratch_;
   struct EffectUse {
@@ -430,12 +533,14 @@ class Renderer {
     core::Vec4 params;
   };
   std::vector<EffectUse> effectsScratch_;
+  static void effectFrame(core::Vec4 (&out)[7], const EffectUse& effect, const std::array<uint32_t, 4>& viewport,
+      const CameraFrame& frame, const core::Mat4& projection, float time);
   wgpu::Buffer effectUniforms_;
   struct MotionHistory {
     struct Camera {
       uint32_t entity = 0, target = 0;
       uint64_t frame = 0;
-      std::array<uint32_t, 4> viewport;
+      std::array<float, 4> viewport;
       Matrix projection;
     };
     std::array<Camera, kFrameSlots> cameras{};
@@ -445,6 +550,22 @@ class Renderer {
     std::optional<uint64_t> tick;
   };
   std::unique_ptr<MotionHistory> motion_;
+  // the image at display size, and how many samples each of its pixels holds and how it drifts
+  struct TemporalHistory {
+    std::array<std::array<wgpu::TextureView, 2>, 2> views;
+    std::array<wgpu::BindGroup, 2> inputs;
+    wgpu::Buffer uniform;
+    uint32_t width, height, at = 0;
+    uint64_t born, frame = 0;
+  };
+  std::unique_ptr<TemporalHistory> temporal_;
+  std::array<uint32_t, 2> display_{};
+  uint32_t settling_ = 0;
+  core::Vec2 jitterProjection(core::Mat4& projection, uint32_t width, uint32_t height, float scale) const;
+  void drawTemporal(const wgpu::CommandEncoder& encoder, const RenderTargets& targets, const View& view,
+      uint32_t source, const wgpu::TextureView& output, const std::array<uint32_t, 4>& viewport,
+      const CameraFrame& frame, const core::Mat4& projection, core::Vec2 jitter, const core::Vec4& grain,
+      bool fresh, bool load, FrameStats& stats);
   std::vector<core::LocalLightInput> lightsScratch_;
   std::vector<core::GpuLight> gpuLightsScratch_;
   std::vector<core::GpuAtlasTile> gpuTilesScratch_;

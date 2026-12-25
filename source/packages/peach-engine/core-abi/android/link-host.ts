@@ -313,6 +313,10 @@ export async function linkAndroidHost({
         ...(sharedNitro ? [] : ['-static-libstdc++']),
         '-Wl,--no-undefined',
         '-Wl,-O2,--gc-sections',
+        // the functions a launch runs sit together, so it loads those and not the 64 KB around each.
+        // they keep the linker's own order: sorted by first use, a launch takes longer
+        '-Wl,--symbol-ordering-file=' + join(host, 'startup.order'),
+        '-Wl,--no-warn-symbol-ordering',
         // the app strips it, keeping this copy to symbolicate the crashes of its build
         '-Wl,--build-id=sha1',
         '-Wl,--pack-dyn-relocs=android+relr',

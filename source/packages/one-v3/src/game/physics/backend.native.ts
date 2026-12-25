@@ -8,6 +8,6 @@ declare global {
 
 export const createPhysics: CreatePhysics = (gravity, components) => {
   const create = globalThis.__peachCreatePhysics
-  if (!create) throw new Error('one/game/physics needs a One iOS host with physics')
+  if (!create) throw new Error('one/game/physics needs a newer One app build')
   return create(gravity, components)
 }

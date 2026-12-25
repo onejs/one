@@ -11,7 +11,9 @@
 #import "../apple/PeachLanguageModel.h"
 #include "../apple/PeachAppleAsync.h"
 #import "../apple/PeachPasskeys.h"
+#if PEACH_NATIVE_WEBGPU
 #include "../gpu/webgpu_jsc.h"
+#endif
 #import "../ios/PeachWebView.h"
 #if PEACH_NATIVE_MARKDOWN
 #import "../ios/PeachMarkdown.h"
@@ -725,7 +727,9 @@ id foundationValue(JSContextRef context, JSValueRef value) {
       status = [_mount update:_surface];
     if (status == PEACH_OK) {
       [_mount applyTextFades];
+#if PEACH_NATIVE_WEBGPU
       if (_gpuAPI || (_shared && _shared->_gpuAPI)) PeachWebGPUPresentLayerFrames(_context);
+#endif
       [self updateVirtualViews];
       [self didMount];
     } else {
@@ -934,6 +938,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
 - (peach::host::Loop*)loop { return _shared ? _shared.loop : _loop; }
 - (void)runTasks { if (self.loop) peach::host::loopRuntimeTurn(self.loop); }
 
+#if PEACH_NATIVE_WEBGPU
 - (JSObjectRef)gpuAPI {
   if (_shared) return [_shared gpuAPI];
   if (!_gpuAPI) {
@@ -952,6 +957,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   }
   return _gpuAPI;
 }
+#endif
 - (NSDictionary*)geometry:(peach_node)node {
   const peach_core_impl::SurfaceScope scope(_core, _surface);
   if (!scope) return nil;
@@ -1082,7 +1088,9 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   if (status == PEACH_OK && [_mount settleSplitLayoutsDuringLiveResize:_liveResize]) status = [_mount update:_surface];
   if (status == PEACH_OK) {
     [_mount applyTextFades];
+#if PEACH_NATIVE_WEBGPU
     if (_gpuAPI || (_shared && _shared->_gpuAPI)) PeachWebGPUPresentLayerFrames(_context);
+#endif
     [self updateVirtualViews];
     [self didMount];
   } else fprintf(stderr, "Mac frame refused: %u\n", status);
@@ -1151,11 +1159,13 @@ id foundationValue(JSContextRef context, JSValueRef value) {
       if (_dispatcher) _dispatcher->close();
       _nativeRuntime.reset(); _dispatcher.reset();
       peachCloseValues(_context);
+#if PEACH_NATIVE_WEBGPU
       if (_gpuAPI) {
         PeachWebGPUClose(_context);
         JSValueUnprotect(_context, _gpuAPI);
         _gpuAPI = nullptr;
       }
+#endif
       _nodeEvents.clear(_context);
       JSGlobalContextRelease(_context);
     }
@@ -1695,6 +1705,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
       JSValueRef args[] = {text(owner.context, [NSString stringWithFormat:@"%llu", target]), JSValueMakeBoolean(owner.context, value), JSValueMakeNumber(owner.context, count), JSValueMakeNumber(owner.context, revision)};
       [owner invoke:"peachControlEvent" count:4 args:args];
     }];
+#if PEACH_NATIVE_WEBGPU
   } else if ([op isEqualToString:@"gpuAPI"]) {
     *jsResult = [self gpuAPI];
   } else if ([op isEqualToString:@"gpuCanvas"] && count == 3 && JSValueIsObject(context, args[2])) {
@@ -1713,6 +1724,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
     } else *jsResult = JSValueMakeNull(context);
   } else if ([op isEqualToString:@"resetGPUCanvas"] && count == 2 && JSValueIsObject(context, args[1])) {
     PeachWebGPUResetHTMLCanvasContext(context, JSValueToObject(context, args[1], exception));
+#endif
   } else if ([op isEqualToString:@"layerShader"] && (count == 5 || count == 6)) {
     if (count == 6 && JSValueIsNull(context, args[2])) {
       [_mount shaderAnimation:node(1) active:JSValueToBoolean(context, args[5])];

@@ -55,7 +55,10 @@ interface LoadedRoute {
 export const routeName = (file: string) =>
   file.replace(/^\.\//, '').replace(/(?:\+[^.]+)?\.[jt]sx?$/, '')
 
-export type RouteModules = Record<string, () => LoadedRoute | Promise<LoadedRoute>>
+export type RouteModules = Record<
+  string,
+  (prefetch?: () => boolean) => LoadedRoute | Promise<LoadedRoute>
+>
 
 class RouteErrorBoundary extends Component<
   {
@@ -150,8 +153,10 @@ function createRouteView(file: string, module: LoadedRoute) {
   }
 }
 
+type PendingRoute = { promise: Promise<LoadedRoute>; prefetch: boolean }
+
 export class RouteModuleCache {
-  #pending = new Map<string, Promise<LoadedRoute>>()
+  #pending = new Map<string, PendingRoute>()
   #loaded = new Map<string, LoadedRoute>()
   #views = new Map<string, ComponentType>()
 
@@ -181,11 +186,15 @@ export class RouteModuleCache {
     return loaded
   }
 
-  load(file: string): Promise<LoadedRoute> {
+  load(file: string, prefetch = false): Promise<LoadedRoute> {
     const available = this.getLoaded(file)
     if (available) return Promise.resolve(available)
     const existing = this.#pending.get(file)
-    if (existing) return existing
+    if (existing) {
+      // a navigation that joins a prefetch needs its page, so a failure recovers
+      existing.prefetch &&= prefetch
+      return existing.promise
+    }
     let read: RouteModules[string] | undefined
     try {
       read = this.#modules[file]
@@ -194,22 +203,26 @@ export class RouteModuleCache {
     }
     if (!read)
       return Promise.reject(new Error(`No module registered for One route ${file}`))
-    const pending = Promise.resolve()
-      .then(read)
-      .then((module) => {
-        this.#loaded.set(file, module)
-        return module
-      })
-      .finally(() => {
-        this.#pending.delete(file)
-      })
+    const load = read
+    const pending: PendingRoute = {
+      prefetch,
+      promise: Promise.resolve()
+        .then(() => load(() => pending.prefetch))
+        .then((module) => {
+          this.#loaded.set(file, module)
+          return module
+        })
+        .finally(() => {
+          this.#pending.delete(file)
+        }),
+    }
     this.#pending.set(file, pending)
-    return pending
+    return pending.promise
   }
 
-  preload(route: { file: string; layouts: readonly RouteModule[] }) {
-    const pending = route.layouts.map((layout) => this.load(layout.file))
-    pending.push(this.load(route.file))
+  preload(route: { file: string; layouts: readonly RouteModule[] }, prefetch = false) {
+    const pending = route.layouts.map((layout) => this.load(layout.file, prefetch))
+    pending.push(this.load(route.file, prefetch))
     return Promise.all(pending)
   }
 

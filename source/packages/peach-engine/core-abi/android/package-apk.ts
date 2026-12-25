@@ -268,7 +268,7 @@ export async function packageAndroidApk(inputs: AndroidApk) {
       String(minSdk),
       '--target-sdk-version',
       String(targetSdk),
-      ...(assets ? ['-A', assets] : []),
+      ...(assets ? ['-A', assets, '-0', '.font'] : []),
       ...unpacked.flatMap((archive) => (archive.assets ? ['-A', archive.assets] : [])),
       ...(libraryResources.length
         ? ['--auto-add-overlay', ...compiledResources.flatMap((file) => ['-R', file])]

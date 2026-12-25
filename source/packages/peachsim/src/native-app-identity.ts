@@ -122,6 +122,11 @@ export interface NativeAppIdentity {
   oneUpdates?: NativeOneUpdatesReceipt
 }
 
+/** a signed project that names no app group has none; without this the group is unknown. */
+export const NO_APPLICATION_GROUPS: { applicationGroups: string[] } = {
+  applicationGroups: [],
+}
+
 /** read signing entitlements without inventing prefixes or default groups. */
 export function readSigningEntitlements(
   dictionary: unknown,
@@ -1183,11 +1188,13 @@ function nativeAppIdentityFromIos(
   // with the build-side parser; the browser transport has no XML dependency.
   const dictionary = parseInfoPlist(plist)
   if (!isRecord(dictionary)) throw new Error('native app Info.plist is not a dictionary')
+  const signs = settings.CODE_SIGNING_ALLOWED !== 'NO'
   let signing: ReturnType<typeof readSigningEntitlements> = {
     siriEntitled: false,
     healthKitEntitled: false,
+    ...(signs && NO_APPLICATION_GROUPS),
   }
-  if (settings.CODE_SIGNING_ALLOWED !== 'NO' && settings.CODE_SIGN_ENTITLEMENTS) {
+  if (signs && settings.CODE_SIGN_ENTITLEMENTS) {
     const entitlementPath = resolveBuildSetting(settings.CODE_SIGN_ENTITLEMENTS, settings)
     if (!entitlementPath)
       throw new Error('CODE_SIGN_ENTITLEMENTS has unresolved build settings')
@@ -1195,9 +1202,12 @@ function nativeAppIdentityFromIos(
     if (source === undefined)
       throw new Error(`missing selected entitlement input ${entitlementPath}`)
     const entitlements = parseInfoPlist(source)
-    signing = readSigningEntitlements(entitlements, (value) =>
-      resolveBuildSetting(value, settings),
-    )
+    signing = {
+      ...NO_APPLICATION_GROUPS,
+      ...readSigningEntitlements(entitlements, (value) =>
+        resolveBuildSetting(value, settings),
+      ),
+    }
   }
 
   const declaredDisplayName = dictionary.CFBundleDisplayName

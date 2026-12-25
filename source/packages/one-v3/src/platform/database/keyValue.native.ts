@@ -5,7 +5,7 @@ import {
   requireValue,
   type DatabaseKeyValue,
 } from './keyValueValidate'
-import type { SQLiteDatabase } from './databaseContract'
+import type { SQLiteRow } from './databaseContract'
 
 const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS one_kv (
   key TEXT PRIMARY KEY NOT NULL,
@@ -14,7 +14,10 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS one_kv (
 
 export type { DatabaseKeyValue }
 
-type KeyValueConnection = Pick<SQLiteDatabase, 'close' | 'query'>
+type KeyValueConnection = {
+  close(): void
+  query(sql: string): { all(...values: string[]): SQLiteRow[] }
+}
 
 export function createOpenKeyValue(Database: new (path: string) => KeyValueConnection) {
   return function openKeyValue(options: { name: string }): DatabaseKeyValue {

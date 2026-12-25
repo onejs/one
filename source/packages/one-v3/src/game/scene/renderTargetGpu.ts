@@ -1,5 +1,8 @@
 import { markUploaded } from '../assets'
+import { dataTarget } from './cameraMaterial'
 import { renderTargetStore } from './renderTarget'
+import { texelBytes } from './texture'
+import type { World } from '../world'
 import type { PostPass, PostStack } from './post'
 
 const shader = /* wgsl */ `
@@ -17,13 +20,18 @@ type Descriptor = NonNullable<ReturnType<typeof renderTargetStore.get>>
 
 export class RenderTargetGpu {
   private readonly targets = new Map<number, ReturnType<RenderTargetGpu['create']>>()
-  private readonly pipelines = new Map<GPUTextureFormat, GPURenderPipeline>()
+  private readonly pipelines = new Map<string, GPURenderPipeline>()
 
   constructor(
     private readonly device: GPUDevice,
     private readonly post: PostStack,
     private readonly sampleCount: number,
+    private readonly world: World,
   ) {}
+
+  view(id: number) {
+    return this.targets.get(id)?.native.sample
+  }
 
   assets(ids: ReadonlySet<number>, size: readonly [number, number]) {
     const results = []
@@ -38,9 +46,14 @@ export class RenderTargetGpu {
         Math.max(1, Math.round(baseHeight * descriptor.scale)),
       )
       let entry = this.targets.get(id)
-      if (entry?.width !== width || entry.height !== height) {
+      const data = dataTarget(this.world, id)
+      if (
+        entry?.width !== width ||
+        entry.height !== height ||
+        entry.native.data !== data
+      ) {
         entry?.dispose()
-        entry = this.create(width, height, descriptor)
+        entry = this.create(width, height, descriptor, data)
         this.targets.set(id, entry)
         markUploaded(id, entry.bytes)
       }
@@ -58,30 +71,44 @@ export class RenderTargetGpu {
     for (const entry of this.targets.values()) entry.dispose()
   }
 
-  private create(width: number, height: number, { hdr, depth, mipmaps }: Descriptor) {
-    const format = hdr ? this.post.sceneFormat : 'rgba8unorm'
-    const sampleFormat = hdr ? this.post.sceneFormat : 'rgba8unorm-srgb'
+  private create(
+    width: number,
+    height: number,
+    { hdr, depth, mipmaps, format: chosen }: Descriptor,
+    data: boolean,
+  ) {
+    if (chosen === 'r32uint' && !data)
+      throw new Error(
+        'an r32uint Scene.renderTarget holds what a camera with its own material writes',
+      )
+    // a chosen format keeps scene light, as hdr does
+    const linear = hdr || chosen !== undefined
+    const format = chosen ?? (hdr ? this.post.sceneFormat : 'rgba8unorm')
+    const sampleFormat = chosen ?? (hdr ? this.post.sceneFormat : 'rgba8unorm-srgb')
     const levels = mipmaps ? 1 + Math.floor(Math.log2(Math.max(width, height))) : 1
-    const texelBytes = hdr ? (format === 'rg11b10ufloat' ? 4 : 8) : 4
-    let composite = this.pipelines.get(format)
-    if (!composite) {
+    const texel = chosen ? texelBytes[chosen] : hdr && format !== 'rg11b10ufloat' ? 8 : 4
+    const key = `${format}/${linear}`
+    let composite = this.pipelines.get(key)
+    if (!composite && !data) {
       composite = this.post.createPipeline(
         format,
-        hdr ? 'linearOutput' : 'composite',
+        linear ? 'linearOutput' : 'composite',
         shader,
       )
-      this.pipelines.set(format, composite)
+      this.pipelines.set(key, composite)
     }
-    const backing = this.post.createTargets(width, height, this.sampleCount, composite)
     const output = this.device.createTexture({
       size: [width, height],
       format,
       mipLevelCount: levels,
-      viewFormats: hdr ? [] : [sampleFormat],
+      viewFormats: linear ? [] : [sampleFormat],
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     })
+    const backing = data
+      ? this.dataBacking(output)
+      : this.post.createTargets(width, height, this.sampleCount, composite)
     const mips: PostPass[] = []
-    let bytes = backing.bytes + width * height * texelBytes
+    let bytes = backing.bytes + width * height * texel
     if (levels > 1) {
       const pipeline = this.post.createPipeline(sampleFormat, 'blit', shader, true)
       let input = output.createView({ format: sampleFormat, mipLevelCount: 1 })
@@ -93,9 +120,7 @@ export class RenderTargetGpu {
         })
         mips.push({ pipeline, bindings: this.post.filterGroup(input), target })
         bytes +=
-          Math.max(1, width >> baseMipLevel) *
-          Math.max(1, height >> baseMipLevel) *
-          texelBytes
+          Math.max(1, width >> baseMipLevel) * Math.max(1, height >> baseMipLevel) * texel
         input = target
       }
     }
@@ -109,12 +134,34 @@ export class RenderTargetGpu {
         sample: output.createView({ format: sampleFormat }),
         mips,
         depthRetained: depth,
-        linear: hdr,
+        linear,
+        data,
       },
       dispose() {
         backing.dispose()
         output.destroy()
       },
+    }
+  }
+
+  // a material writes straight into the target, so there is only a depth buffer beside it
+  private dataBacking(output: GPUTexture) {
+    const depth = this.device.createTexture({
+      size: [output.width, output.height],
+      format: 'depth32float',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT,
+    })
+    return {
+      native: {
+        color: output.createView({ mipLevelCount: 1 }),
+        depth: depth.createView(),
+        scene: undefined,
+        hdr: output,
+        transientColor: false,
+        bloom: undefined,
+      },
+      bytes: 4 * output.width * output.height,
+      dispose: () => depth.destroy(),
     }
   }
 }

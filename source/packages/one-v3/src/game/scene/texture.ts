@@ -1,6 +1,7 @@
 import tgpu, { type TgpuSlot } from 'typegpu'
 import * as d from 'typegpu/data'
 import { AssetStore, type AssetOptions } from '../assets'
+import type { BlockImage } from './ktx2'
 
 type TextureKind = '2d' | 'cube' | '3d'
 type TextureFormats = {
@@ -44,6 +45,7 @@ export type TextureBinding = {
   readonly texture: number
 }
 
+/** an address or the bytes of an image or KTX2 file, or an image already read */
 export type TextureSource =
   | string
   | Uint8Array<ArrayBuffer>
@@ -92,7 +94,7 @@ export function textureSlot(
 }
 
 type TextureAsset = {
-  source: Exclude<TextureSource, string | Uint8Array>
+  source: Exclude<TextureSource, string | Uint8Array> | BlockImage
   options: TextureOptions
 }
 
@@ -111,9 +113,11 @@ export function isImageBitmap(value: unknown): value is ImageBitmap {
 export const textureStore = /* @__PURE__ */ new AssetStore<TextureAsset>(
   'texture',
   ({ source }) =>
-    'data' in source && source.data
-      ? source.data.byteLength
-      : source.width * source.height * 4,
+    'levels' in source
+      ? source.levels.reduce((bytes, level) => bytes + level.byteLength, 0)
+      : 'data' in source && source.data
+        ? source.data.byteLength
+        : source.width * source.height * 4,
   true,
 )
 

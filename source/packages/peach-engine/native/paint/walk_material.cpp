@@ -1,4 +1,5 @@
 #include "walk_internal.h"
+#include "../core/style/style_entries.h"
 
 using namespace peach_walk;
 using namespace peach_scene;
@@ -219,7 +220,7 @@ bool canFuseBlendedBackdropBlur(const Walk& walk, int slot) {
     if (slot < static_cast<int>(inlineFragments.size()) && !inlineFragments[slot].empty())
         return false;
     const MaterialRecord* mat = materialRecord(slot);
-    if (!mat || mat->cssBackdrop || mat->captureOnly || !(mat->flags & kMaterialBlur) ||
+    if (!mat || mat->cssBackdrop || mat->captureOnly || mat->unevenCorners || !(mat->flags & kMaterialBlur) ||
         (mat->flags & (kMaterialCapture | kMaterialVariable)) || mat->insetX > 0 ||
         !(mat->lightSigma > 0))
         return false;
@@ -711,10 +712,23 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
     for (int i = 0; i < 9; i++) matrix[i] = localToSample.get(i);
     Rect bounds;
     if (!projectedBounds(matrix, x + m.insetX, y, w - 2 * m.insetX, h, bounds)) return 0;
-    double left = jsMax(0, std::floor(bounds.x));
-    double top = jsMax(0, std::floor(bounds.y));
-    double right = jsMin(sampleWidth, std::ceil(bounds.x + bounds.w));
-    double bottom = jsMin(sampleHeight, std::ceil(bounds.y + bounds.h));
+    const double factor = v.factor;
+    const double* appearance = dark ? v.dark : v.light;
+    const bool fillOn = std::fabs(appearance[0]) + std::fabs(appearance[1]) + std::fabs(appearance[2]) > 0;
+    const bool baseOn = appearance[2] < 1.0;
+    const double divisor = !baseOn && fillOn && factor == 2 ? 2 : 1;
+    // the backdrop grid stays fixed to the physical panel when a layer moves or the interface turns,
+    // and the texels on the blur's edge hold what lies just outside it
+    const double step = factor * divisor;
+    const auto grid = [step](double anchor) {
+        return [step, anchor](double edge) { return anchor + std::floor((edge - anchor) / step) * step; };
+    };
+    const auto gridX = grid((paintInterfaceOrientation == 4 ? surface->width() : 0) - sampleToGlobal.getTranslateX());
+    const auto gridY = grid((paintInterfaceOrientation == 3 ? surface->height() : 0) - sampleToGlobal.getTranslateY());
+    double left = jsMax(0, std::floor(gridX(bounds.x)));
+    double top = jsMax(0, std::floor(gridY(bounds.y)));
+    double right = jsMin(sampleWidth, std::ceil(gridX(bounds.x + bounds.w + step - 1e-3)));
+    double bottom = jsMin(sampleHeight, std::ceil(gridY(bounds.y + bounds.h + step - 1e-3)));
     if (!(right > left) || !(bottom > top)) return 0;
     sk_sp<SkImage> snapshot;
     if (capture) {
@@ -820,19 +834,7 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
         snapshot = peach_surface_snapshot::take(std::move(scratch));
         if (!snapshot) peach_fatal("variable blur clipped capture failed");
     }
-    const double factor = v.factor;
-    const double* appearance = dark ? v.dark : v.light;
-    const bool fillOn = std::fabs(appearance[0]) + std::fabs(appearance[1]) + std::fabs(appearance[2]) > 0;
-    const bool baseOn = appearance[2] < 1.0;
-    const double divisor = !baseOn && fillOn && factor == 2 ? 2 : 1;
-    // the backdrop grid stays fixed to the physical panel when a layer moves or the interface turns.
-    const auto sampleOrigin = [step = factor * divisor](double edge) {
-        return edge - std::ceil(edge / step) * step;
-    };
-    const double originX = sampleOrigin((paintInterfaceOrientation == 4 ? surface->width() : 0) - left -
-                                        sampleToGlobal.getTranslateX());
-    const double originY = sampleOrigin((paintInterfaceOrientation == 3 ? surface->height() : 0) - top -
-                                        sampleToGlobal.getTranslateY());
+    const double originX = gridX(left) - left, originY = gridY(top) - top;
     const double captureWidth =
             std::pow(2, std::ceil(std::log2(jsMax(1, (right - left - originX) / factor))));
     const double captureHeight = std::pow(
@@ -941,6 +943,12 @@ void paintMaterial(Walk& walk, int slot, double x, double y, double w, double h,
     }
     walk.unrecorded++;
     SkCanvas* canvas = walk.canvas;
+    SkAutoCanvasRestore corners(canvas, m.unevenCorners);
+    if (m.unevenCorners) {
+        const double* d = doubles(slot);
+        const double* radii = d + kRadii;
+        peach_box_clip(canvas, x, y, w, h, radii[0], radii[1], radii[2], radii[3], d[kFillShape]);
+    }
     const SkMatrix total = canvas->getTotalMatrix();
     bool signatureChanged = true;
 
@@ -1537,7 +1545,7 @@ static void applyFilterInput(FilterRecord& record, int count) {
         op.code = static_cast<int>(op.in[0]);
         float matrix[20];
         if (op.code == peach_filter_ops::kBlur && op.in[1] < 0) record.dynamicSigma = true;
-        else if (op.code != peach_filter_ops::kLuma && peach_filter_ops::colorMatrix(op.in, matrix) &&
+        else if (peach_filter_ops::colorMatrix(op.in, matrix) &&
                  (matrix[4] != 0 || matrix[9] != 0 || matrix[14] != 0 || matrix[19] != 0))
             record.unbounded = true;
     }
@@ -1767,6 +1775,23 @@ bool peach_paint::cssPaintEffects(int32_t slot) {
         (ints(slot)[kPaintBits] & (kPaintMixBlend | kPaintBlendLayer));
 }
 
+void peach_paint::appendCssFilterStyle(int32_t slot, std::vector<peach_style_entry>& entries) {
+    using namespace peach_filter_ops;
+    const auto* record = cssFilterPaintRecord(slot, false);
+    if (!record || record->ops.empty()) {
+        entries.push_back({paintField("_filter"), PEACH_STYLE_UNSET, {}});
+        return;
+    }
+    std::vector<double> numbers(record->ops.size() * kStyleStride);
+    double* out = numbers.data();
+    for (const auto& op : record->ops) {
+        std::copy_n(op.in, kStride, out);
+        if (op.code == kDropShadow) std::copy_n(op.in + 4, 4, out + kStride);
+        out += kStyleStride;
+    }
+    peach_style_store::appendStyleNumbers(entries, paintField("_filter"), numbers);
+}
+
 double peach_paint::cssFilterBlur(int32_t slot) {
     const auto* record = filterRecord(slot);
     if (!record || !record->css) return 0;
@@ -1931,6 +1956,7 @@ bool readPaintMaterial(int slot) {
         : policyStyle(slot,"borderRadius").numericValue();
     record.radius = std::isfinite(radius) ? radius : 0;
     record.laneRadius = radiusKey && (radiusKey->flags & kKeyLane);
+    record.unevenCorners = !std::isfinite(radius) && paintHasRadius(slot);
     const int capturing = !captures ? 0 :
         policyKind(slot,"scrollview") ? kMaterialCapture | kMaterialScroll : kMaterialCapture;
     if (!blurs) {

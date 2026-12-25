@@ -4,14 +4,21 @@ import { unrollLoops } from './unrollLoops'
 import { billboardBit, entityIndexMask } from './visibility'
 import type { EffectGpu } from './effectGpu'
 
-const motionVertexWGSL = /* wgsl */ `
-@group(3) @binding(0) var<uniform> previousViewProjection: mat4x4f;
+// published engines have no jitter in this uniform, and only 'taa' moves the camera by it
+const motionFrameWGSL = (jittered: boolean) => /* wgsl */ `
+struct MotionFrame { previousViewProjection: mat4x4f, ${jittered ? 'jitter: vec4f' : ''} }
+fn cameraJitter() -> vec2f { return ${jittered ? 'motion.jitter.xy' : 'vec2f(0.0)'}; }`
+
+const motionVertexWGSL = (jittered: boolean) => /* wgsl */ `
+${motionFrameWGSL(jittered)}
+@group(3) @binding(0) var<uniform> motion: MotionFrame;
 @group(3) @binding(1) var<storage, read> previousPose: array<f32>;
 @group(3) @binding(2) var<storage, read> entityIds: array<u32>;
 
 struct MotionVertex {
   @builtin(position) clip: vec4f,
   @location(0) previousClip: vec4f,
+  @location(1) steadyClip: vec4f,
 }
 
 @vertex fn motionVertex(in: VertexIn, @builtin(instance_index) instance: u32) -> MotionVertex {
@@ -40,18 +47,22 @@ struct MotionVertex {
       prior = previousPosition + rotate(oldRotation, unrotated * previousScale / safeScale);
     }
   }
-  return MotionVertex(v.clip, previousViewProjection * vec4f(prior, 1.0));
+  return MotionVertex(v.clip, motion.previousViewProjection * vec4f(prior, 1.0),
+    vec4f(v.clip.xy - cameraJitter() * v.clip.w, v.clip.zw));
 }
 
+// the movement itself, because a half float holds a position to a quarter of a pixel only
 @fragment fn motionVector(in: MotionVertex) -> @location(0) vec4f {
   if (in.previousClip.w <= 0.00001) { return vec4f(0.0); }
-  return vec4f(clamp(in.previousClip.xy / in.previousClip.w, vec2f(-2.0), vec2f(2.0)), 1.0, 1.0);
+  let shift = in.previousClip.xy / in.previousClip.w - in.steadyClip.xy / in.steadyClip.w;
+  return vec4f(clamp(shift, vec2f(-4.0), vec2f(4.0)), 1.0, 1.0);
 }
 `
 
-const motionBlurWGSL = /* wgsl */ `
-@group(1) @binding(0) var<uniform> previousViewProjection: mat4x4f;
-@group(1) @binding(1) var priorPosition: texture_2d<f32>;
+const motionBlurWGSL = (jittered: boolean) => /* wgsl */ `
+${motionFrameWGSL(jittered)}
+@group(1) @binding(0) var<uniform> motion: MotionFrame;
+@group(1) @binding(1) var movement: texture_2d<f32>;
 
 ${viewPointWGSL}
 
@@ -60,20 +71,20 @@ fn boundedPixel(pixel: vec2f) -> vec2i {
 }
 
 fn motionVectorAt(pixel: vec2f, depthValue: f32) -> vec2f {
-  let hit = textureLoad(priorPosition, boundedPixel(pixel), 0);
+  let hit = textureLoad(movement, boundedPixel(pixel), 0);
   let viewport = frame.region.zw;
   let uv = (pixel - frame.region.xy) / viewport;
   let ndc = uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
   var previousNdc = ndc;
   if (hit.z > 0.0) {
-    previousNdc = hit.xy / hit.z;
+    previousNdc = ndc + hit.xy / hit.z;
   } else {
     let z = vec4f(frame.eye.w, frame.right.w, frame.up.w, frame.forward.w);
     let view = viewPoint(ndc, depthValue, frame.timeWeight, z, frame.params.z > 0.0);
     let world = frame.eye.xyz + view.x * frame.right.xyz + view.y * frame.up.xyz + view.z * frame.forward.xyz;
-    let clip = previousViewProjection * vec4f(world, 1.0);
+    let clip = motion.previousViewProjection * vec4f(world, 1.0);
     if (clip.w <= 0.00001) { return vec2f(0.0); }
-    previousNdc = clip.xy / clip.w;
+    previousNdc = clip.xy / clip.w + cameraJitter();
   }
   let velocity = (previousNdc - ndc) * viewport * vec2f(0.5, -0.5) * frame.params.w;
   let limit = min(32.0, 0.06 * min(viewport.x, viewport.y));
@@ -105,7 +116,11 @@ fn motionVectorAt(pixel: vec2f, depthValue: f32) -> vec2f {
 }
 `
 
-export async function motionGpu(device: GPUDevice, effects: EffectGpu) {
+export async function motionGpu(
+  device: GPUDevice,
+  effects: EffectGpu,
+  jittered: boolean,
+) {
   const vertices = device.createBindGroupLayout({
     entries: [
       { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform' } },
@@ -132,9 +147,10 @@ export async function motionGpu(device: GPUDevice, effects: EffectGpu) {
       },
     ],
   })
-  const blur = await effects.postPipeline('motionBlur', motionBlurWGSL, input)
+  const blur = await effects.postPipeline('motionBlur', motionBlurWGSL(jittered), [input])
   return {
     blur,
+    input,
     vertices,
     material(
       code: string,
@@ -145,7 +161,7 @@ export async function motionGpu(device: GPUDevice, effects: EffectGpu) {
       samples: number,
     ): GPURenderPipelineDescriptor {
       const module = device.createShaderModule({
-        code: unrollLoops(code + motionVertexWGSL),
+        code: unrollLoops(code + motionVertexWGSL(jittered)),
       })
       return {
         layout: device.createPipelineLayout({

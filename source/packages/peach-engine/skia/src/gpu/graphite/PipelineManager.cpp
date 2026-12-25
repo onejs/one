@@ -93,7 +93,7 @@ bool UncompiledPipelineScope::close() {
     if (!fTarget) return false;
     auto& d = deferral();
     d.open = false;
-    if (d.collecting.empty()) return false;
+    if (d.collecting.empty()) return true;
     if (const auto entry = findSkipped(fTarget); entry != d.skipped.end()) {
         entry->second.insert(entry->second.end(), d.collecting.begin(), d.collecting.end());
     } else {

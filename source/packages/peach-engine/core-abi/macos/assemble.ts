@@ -136,7 +136,7 @@ export function assembleMacOSApp({
   link,
   hostScript,
   inputs,
-  swiftDylibs,
+  dylibs,
   release,
   developmentEntry,
 }: {
@@ -168,7 +168,7 @@ export function assembleMacOSApp({
   link: ReturnType<typeof prepareMacOSLink>
   hostScript: string
   inputs: string[]
-  swiftDylibs: string[]
+  dylibs: string[]
   release?: MacRelease
   developmentEntry?: string
 }) {
@@ -285,13 +285,13 @@ export function assembleMacOSApp({
     recursive: true,
     force: true,
   })
-  const swiftLibraryNames = new Set(swiftDylibs.map((library) => basename(library)))
+  const libraryNames = new Set(dylibs.map((library) => basename(library)))
   for (const name of readdirSync(swiftFrameworks)) {
-    if (/^OneSwiftPackage_\w+\.dylib$/.test(name) && !swiftLibraryNames.has(name))
+    if (/^(OneSwiftPackage_|libOne)\w+\.dylib$/.test(name) && !libraryNames.has(name))
       rmSync(join(swiftFrameworks, name))
   }
-  if (swiftDylibs.length) {
-    for (const library of swiftDylibs) {
+  if (dylibs.length) {
+    for (const library of dylibs) {
       const installed = join(swiftFrameworks, basename(library))
       cpSync(library, installed)
       codesign([...signingFlags, installed])
@@ -324,7 +324,7 @@ export function assembleMacOSApp({
       '-F' + swiftFrameworks,
       '-framework',
       'Sparkle',
-      ...(!swiftDylibs.length ? ['-Wl,-rpath,@executable_path/../Frameworks'] : []),
+      ...(!dylibs.length ? ['-Wl,-rpath,@executable_path/../Frameworks'] : []),
     ]
   }
   const linkStarted = performance.now()

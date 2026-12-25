@@ -294,6 +294,8 @@ export interface VerifiedTarball {
   destDir: string
   // a file the unpacked tree must contain, relative to destDir
   installedMarker: string
+  // completes the unpacked tree at its staging dir
+  prepare?(dir: string): Promise<void>
   // throws unless the unpacked tree, at the staging dir it is passed, may land
   verify?(dir: string): void | Promise<void>
   extractZip?(archive: string, dir: string): Promise<void>
@@ -363,6 +365,7 @@ async function installVerifiedTarballLocked(
         tarball.stripComponents ?? 0,
         signal,
       )
+    await tarball.prepare?.(tmpDir)
     signal?.throwIfAborted()
     if (!fs.existsSync(path.join(tmpDir, installedMarker))) {
       throw new Error(`extracted tarball for ${label} is missing ${installedMarker}`)

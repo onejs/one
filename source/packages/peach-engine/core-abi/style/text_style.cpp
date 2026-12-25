@@ -1,6 +1,7 @@
 #include "text_style.h"
 #include "../../native/core/style/slot_records.h"
 #include "../../native/layout/block_layout.h"
+#include "../mount/stream.h"
 #include "../text/text_record.h"
 
 #include <cmath>
@@ -350,6 +351,7 @@ bool peach_core_impl::textStyleValid(const peach_closure_style_entry& entry, std
 bool peach_core_impl::textStyle(TextStyles* styles, peach_core* core, int slot,
     const peach_closure_style_entry& entry) {
   if (core->table->slot(slot).kind == PEACH_NODE_TEXT) markTextDirty(core, slot);
+  mountChanged(core, slot, kMountSelf);
   TextFace& face = faceAt(styles, core, slot);
   const TextFace defaults;
   const Cold cold;

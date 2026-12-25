@@ -19,7 +19,9 @@ import { unzipSync, zipSync } from 'fflate'
 import { readCoreABI } from '../apple/runtime'
 import { nativeSkiaAndroidNdk, nativeSkiaLibraries } from '../closure/nativeSkia'
 import { readZipEntry, readZipFile } from '../build/zip'
+import { ktx2, physics } from '../world/libraries'
 import { androidArchiveClasses, androidEffectArchives } from './archive-inputs'
+import { androidGameLibrary } from './gameLibraries'
 import {
   androidHostJavaSources,
   androidLinkedServices,
@@ -158,9 +160,17 @@ const nativePromise = (async () => {
         hosts[key] = join(inputs, 'lib', abi, 'libpeach.so')
       }),
     )
-    return { engine, clang, features, hosts }
+    const gameLibraries: Record<string, string> = {}
+    for (const library of [physics, ktx2])
+      gameLibraries[library.name] = await androidGameLibrary(library, {
+        target,
+        ndk,
+        engine,
+        output: join(work, 'game'),
+      })
+    return { engine, clang, features, hosts, gameLibraries }
   })()
-  const [{ engine, clang, features, hosts }, built] = await Promise.all([
+  const [{ engine, clang, features, hosts, gameLibraries }, built] = await Promise.all([
     coreAndHostsPromise,
     nitroBuiltPromise,
   ])
@@ -188,11 +198,14 @@ const nativePromise = (async () => {
     libraries: link,
     output: nitro.library,
   })
-  return { engine, features, hosts, nitro, nitroArchives: built.files }
+  return { engine, features, hosts, gameLibraries, nitro, nitroArchives: built.files }
 })()
 
-const [{ engine, features, hosts, nitro, nitroArchives }, archives, kernel] =
-  await Promise.all([nativePromise, archivesPromise, restoreLinuxVMKernel()])
+const [
+  { engine, features, hosts, gameLibraries, nitro, nitroArchives },
+  archives,
+  kernel,
+] = await Promise.all([nativePromise, archivesPromise, restoreLinuxVMKernel()])
 
 const runtimeArchives = reactNative
   ? reactNativeArchives(archives, nitroArchives)
@@ -279,6 +292,7 @@ console.log(
     sysroot,
     sysrootFiles,
     hosts,
+    gameLibraries,
     classes,
     services,
     serviceLock,

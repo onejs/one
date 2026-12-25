@@ -7,10 +7,16 @@ One is a single binary with a compiler, dev server, type checker, test runner, a
 
 ## Install One
 
-The installer puts the standalone `one` binary in `~/.local/bin`. It needs no Node, Bun, npm, or sudo, and runs on Apple Silicon Macs and on Linux (`x64` and `arm64`).
+The installer puts the standalone `one` binary in `~/.local/bin`. It needs no Node, Bun, npm, or sudo, and runs on Apple Silicon Macs, Linux (`x64` and `arm64`) and Windows (`x64`).
 
 ```sh
 curl -fsSL https://onestack.dev/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://onestack.dev/install.ps1 | iex
 ```
 
 Run `one upgrade` to update One and `one --version` to check the installed version.

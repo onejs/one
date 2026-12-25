@@ -71,6 +71,15 @@ export async function listBuilderArchiveKeys(
     .map(({ key }) => key.slice(prefix.length, -archiveSuffix.length))
 }
 
+// one host builds a key while the rest wait for its upload. main waits on CI and landing
+// checks, so they take a build over from an agent's trial, and any Linux builder from a Mac.
+export const archiveProducerPriority = () =>
+  process.platform !== 'linux'
+    ? -1
+    : process.env.CI || process.env.CONTRAST_LAND_CHECK
+      ? 1
+      : 0
+
 export function builderArchive(
   component: string,
   key: string,
@@ -128,7 +137,7 @@ export function builderArchive(
       signal?: AbortSignal,
       onRemoteWait?: () => void,
       onBusy?: () => T,
-      priority: number = process.platform === 'linux' ? 0 : -1,
+      priority: number = archiveProducerPriority(),
     ) {
       return withR2SingleFlight({
         bucket: BUILDER_ARCHIVE_BUCKET,

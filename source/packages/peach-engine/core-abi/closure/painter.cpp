@@ -75,9 +75,6 @@
 #if defined(__ANDROID__)
 #include "android-text.h"
 #include "../../native/text/paragraph_shaper.h"
-#include "include/ports/SkFontMgr_android_ndk.h"
-#include "include/ports/SkFontScanner_FreeType.h"
-#include <future>
 #endif
 #if defined(SK_BUILD_FOR_IOS) || defined(SK_BUILD_FOR_MAC)
 #include "include/ports/SkFontMgr_mac_ct.h"
@@ -129,6 +126,7 @@ int peach_scene_build_blend(int, int, int, int, int, int, int);
 void peach_scene_build_gradient(int, int, int);
 const double* peach_scene_absolute_position(int, int, int);
 int peach_damage_create();
+void peach_damage_add(int, int, double, double, double, double);
 void peach_damage_end(int);
 void peach_damage_dispose(int);
 uint32_t peach_paint_node_flags(int);
@@ -319,8 +317,15 @@ struct SurfacePaint {
     peach_paint::ScrollViewport viewport;
     int width = 0, height = 0;
     double x = 0, y = 0, translatedX = NAN, translatedY = NAN;
+    // of a backing that loops: whether it is painted, from which px past x or y, and what it holds
+    bool filled = false;
+    int first = 0;
+    std::optional<peach_paint::PaintedBox> painted;
+    uint64_t generation = 0;
+    bool dark = false;
   };
   std::optional<ScrollWindow> scroll;
+  int scrollDamage = -1;
   peach_node previousScrollMove = 0;
   peach_node lastHostedScroll = 0;
   std::unordered_map<peach_node, uint32_t> scrollSources;
@@ -721,18 +726,6 @@ namespace peach_core_impl {
 #if defined(__ANDROID__)
 static peach_text::ShapeAndPlaceParagraph shapeAndPlaceSkia;
 
-namespace {
-const std::shared_future<sk_sp<SkFontMgr>>& androidFontsScan() {
-  static const auto scan = std::async(std::launch::async, [] {
-    return SkFontMgr_New_AndroidNDK(true, SkFontScanner_Make_FreeType());
-  }).share();
-  return scan;
-}
-}  // namespace
-
-void prepareAndroidFonts() { androidFontsScan(); }
-sk_sp<SkFontMgr> androidFonts() { return androidFontsScan().get(); }
-
 void painterUseAndroidFonts(peach_core* core) {
   core->painter->platformFonts = androidFonts();
   core->painter->shapeAndPlace = shapeAndPlaceSkia;
@@ -1071,6 +1064,7 @@ void painterSurfaceDestroyed(peach_core* core) {
 #if defined(PEACH_CORE_GPU)
   for (const auto& [id, content] : painter.contents)
     if (content.damage >= 0) peach_damage_dispose(content.damage);
+  if (painter.scrollDamage >= 0) peach_damage_dispose(painter.scrollDamage);
 #endif
   core->painter->surfaces.erase(core->active->surface);
 }
@@ -2709,6 +2703,15 @@ bool painterViewTransitionActive(const peach_core* core) {
   return found != core->painter->surfaces.end() && found->second.viewTransition &&
       found->second.viewTransition->running(core->active->time);
 }
+static sk_sp<SkData> cssFontFile(const CssFontSource& source) {
+#if defined(__ANDROID__)
+  // a release sheet names the font's file in the package instead of holding its bytes
+  constexpr std::string_view prefix = "one-asset:";
+  const std::string_view text(reinterpret_cast<const char*>(source.bytes.data()), source.bytes.size());
+  if (text.starts_with(prefix)) return androidAsset(text.substr(prefix.size()));
+#endif
+  return peach_paint::cssFontData(source);
+}
 bool painterCssFonts(peach_core* core, std::span<const CssFontSource> sources) {
   auto& painter = *core->painter;
   auto& surface = surfacePaint(core);
@@ -2727,7 +2730,7 @@ bool painterCssFonts(peach_core* core, std::span<const CssFontSource> sources) {
     const auto& id = surface.cssFontOrder[i - 1];
     const auto known = surface.cssFaces.find(id);
     auto face = known != surface.cssFaces.end() ? known->second.typeface :
-        manager->makeFromData(peach_paint::cssFontData(source));
+        manager->makeFromData(cssFontFile(source));
     faces.emplace(id, SurfacePaint::CssFace{SkString(source.family.data(), source.family.size()), std::move(face)});
   }
   surface.cssFaces = std::move(faces);
@@ -2829,6 +2832,11 @@ peach_status painterFrame(peach_core* core, double time) {
         !dirtyOwners.contains(id) && !(peach_paint_node_flags(slot) & peach_paint::kNodeExternalPaint);
   };
 #endif
+#if defined(PEACH_CORE_GPU)
+  const bool compositedScroll = painter.compositedHostScroll && !painter.forwardsLayers;
+  // a surface that presents its own frames keeps what it painted
+  const bool loops = !compositedScroll && !painter.forwardsLayers;
+#endif
   const auto paint = [&](uint32_t backing, int root, bool self, int damage, int width, int height,
                          bool exclusionsChanged = false) {
     auto* clock = peach_scene_bookkeeping_clock();
@@ -2879,8 +2887,11 @@ peach_status painterFrame(peach_core* core, double time) {
       const auto* foreground = scroll && scroll->viewport.foreground ? &*scroll->viewport.foreground : nullptr;
       const int scrollRoot = scroll ? slotOf(core, scroll->node) : -1;
       if (window) {
-        frame.childX = -scroll->x / frame.dpr;
-        frame.childY = -scroll->y / frame.dpr;
+        // what a loop holds is painted at several origins. a baseline on a half pixel rounds the same at each with
+        // this much past it, more than float error and less than a color level of an edge
+        const double tie = loops ? 0x1p-10 : 0;
+        frame.childX = (tie - scroll->x) / frame.dpr;
+        frame.childY = (tie - scroll->y) / frame.dpr;
         std::copy(scroll->viewport.clear.begin(), scroll->viewport.clear.end(), frame.clear);
       } else if (backing == kScrollForeground) {
         frame.childX = foreground->parentX - foreground->x / frame.dpr;
@@ -2927,8 +2938,99 @@ peach_status painterFrame(peach_core* core, double time) {
     return PEACH_OK;
   };
 #if defined(PEACH_CORE_GPU)
-  const bool compositedScroll = painter.compositedHostScroll && !painter.forwardsLayers;
+  // the backing is a loop along the scroll: what comes into it is painted over what left it. px from the origin
+  const auto updateScrollLoop = [&](bool record) {
+    auto& scroll = *painter.scroll;
+    const int slot = slotOf(core, scroll.node);
+    const auto* d = core->table->doubles(slot);
+    const double scale = core->active->device.scale;
+    const double x = scroll.viewport.contentX + d[peach_scene::kScrollX] * scale;
+    const double y = scroll.viewport.contentY + d[peach_scene::kScrollY] * scale;
+    const bool vertical = scroll.height > std::ceil(scroll.viewport.height);
+    double& origin = vertical ? scroll.y : scroll.x;
+    const int length = vertical ? scroll.height : scroll.width, breadth = vertical ? scroll.width : scroll.height;
+    const int room = length - int(std::ceil(vertical ? scroll.viewport.height : scroll.viewport.width));
+    const double along = (vertical ? y : x) - origin, across = vertical ? x - scroll.x : y - scroll.y;
+    const int at = int(std::lround(along));
+    const int first = at >= scroll.first && at <= scroll.first + room ? scroll.first : at - room / 2;
+    std::vector<std::array<double, 4>> areas;
+    const bool kept = scroll.filled && std::abs(along - at) < 0.001 && std::abs(across) < 0.001 &&
+        std::abs(first - scroll.first) < length &&
+        (!record || (scroll.painted && !(peach_paint_node_flags(slot) & peach_paint::kNodeExternalPaint) &&
+                     scroll.generation == core->painter->generation && scroll.dark == core->active->device.dark &&
+                     peach_paint::paintedChanges(slot, *scroll.painted, areas)));
+    bool painted = !kept;
+    if (kept) {
+      if (painter.scrollDamage < 0) painter.scrollDamage = peach_damage_create();
+      const auto fill = [&](const SkIRect& area) {
+        const int from = vertical ? area.top() : area.left(), to = vertical ? area.bottom() : area.right();
+        for (int lap = int(std::floor(double(from) / length)) * length; lap < to; lap += length) {
+          const double start = std::max(from, lap) - lap, end = std::min(to, lap + length) - lap;
+          peach_damage_add(painter.scrollDamage, 0, (vertical ? area.left() : start) / scale,
+              (vertical ? start : area.top()) / scale, (vertical ? area.right() : end) / scale,
+              (vertical ? end : area.bottom()) / scale);
+          origin += lap;
+          const auto status = paint(peach_core_gpu::kScrollBacking, slot, false, painter.scrollDamage,
+              scroll.width, scroll.height);
+          origin -= lap;
+          if (status != PEACH_OK) return status;
+        }
+        painted = true;
+        return PEACH_OK;
+      };
+      const auto span = [&](int from, int to) {
+        return vertical ? SkIRect::MakeLTRB(0, from, breadth, to) : SkIRect::MakeLTRB(from, 0, to, breadth);
+      };
+      // whole pixels with one to spare for antialiased edges, of what was painted and stays
+      const auto stays = span(std::max(first, scroll.first), std::min(first, scroll.first) + length);
+      std::vector<SkIRect> clips;
+      if (first != scroll.first)
+        clips.push_back(first > scroll.first ? span(scroll.first + length, first + length) : span(first, scroll.first));
+      const size_t come = clips.size();
+      for (const auto& [left, top, right, bottom] : areas) {
+        auto clip = SkRect::MakeLTRB(left * scale - scroll.x, top * scale - scroll.y,
+            right * scale - scroll.x, bottom * scale - scroll.y).roundOut().makeOutset(1, 1);
+        if (!clip.intersect(stays)) continue;
+        for (size_t other = come; other < clips.size();) {
+          if (!SkIRect::Intersects(clips[other], clip.makeOutset(1, 1))) {
+            ++other;
+            continue;
+          }
+          clip.join(clips[other]);
+          clips.erase(clips.begin() + other);
+          other = come;
+        }
+        clips.push_back(clip);
+      }
+      for (const auto& clip : clips)
+        if (const auto status = fill(clip); status != PEACH_OK) return status;
+      scroll.first = first;
+    } else {
+      scroll.x = x;
+      scroll.y = y;
+      origin -= room / 2;
+      scroll.first = 0;
+      std::vector<std::array<double, 4>> all;
+      scroll.painted.emplace();
+      if (!peach_paint::paintedChanges(slot, *scroll.painted, all)) scroll.painted.reset();
+      scroll.generation = core->painter->generation;
+      scroll.dark = core->active->device.dark;
+      const auto status = paint(peach_core_gpu::kScrollBacking, slot, false, 0, scroll.width, scroll.height);
+      if (status != PEACH_OK) return status;
+      scroll.filled = true;
+    }
+    const double tx = std::round(scroll.x - x) + (vertical ? 0 : scroll.first);
+    const double ty = std::round(scroll.y - y) + (vertical ? scroll.first : 0);
+    if (painted || tx != scroll.translatedX || ty != scroll.translatedY) {
+      peach_core_gpu::placeScrollLoop(*painter.gpu, scroll.parent, vertical,
+          (scroll.first % length + length) % length, tx, ty);
+      scroll.translatedX = tx;
+      scroll.translatedY = ty;
+    }
+    return PEACH_OK;
+  };
   const auto updateScroll = [&](bool record) {
+    if (loops) return updateScrollLoop(record);
     auto& scroll = *painter.scroll;
     const int slot = slotOf(core, scroll.node);
     const auto* d = core->table->doubles(slot);
@@ -3051,8 +3153,9 @@ peach_status painterFrame(peach_core* core, double time) {
           const double foregroundBytes = viewport.foreground ?
               4.0 * viewport.foreground->width * viewport.foreground->height : 0;
           const int padding = compositedScroll ? 2 : 0;
-          const int windowWidth = static_cast<int>(std::ceil(viewport.width * (vertical ? 1 : 2))) + padding;
-          const int windowHeight = static_cast<int>(std::ceil(viewport.height * (vertical ? 2 : 1))) + padding;
+          const double ahead = loops ? 1.25 : 2;
+          const int windowWidth = static_cast<int>(std::ceil(viewport.width * (vertical ? 1 : ahead))) + padding;
+          const int windowHeight = static_cast<int>(std::ceil(viewport.height * (vertical ? ahead : 1))) + padding;
           if (windowWidth <= maxSide && windowHeight <= maxSide &&
               4.0 * windowWidth * windowHeight + foregroundBytes <= maxBytes &&
               (!viewport.foreground || (viewport.foreground->width <= maxSide && viewport.foreground->height <= maxSide)))
@@ -3087,6 +3190,16 @@ peach_status painterFrame(peach_core* core, double time) {
           peach_core_gpu::dropScrollBacking(*painter.gpu, previousScrollParent);
         }
         if (next) nextScrollParent = next->parent;
+      }
+      if (sameLayer && next->width == painter.scroll->width && next->height == painter.scroll->height &&
+          next->viewport.clear == painter.scroll->viewport.clear && !rootsChanged && !transition && !restoreDocument) {
+        next->x = painter.scroll->x;
+        next->y = painter.scroll->y;
+        next->filled = painter.scroll->filled;
+        next->first = painter.scroll->first;
+        next->painted = std::move(painter.scroll->painted);
+        next->generation = painter.scroll->generation;
+        next->dark = painter.scroll->dark;
       }
       createScrollViewport = next && !sameLayer;
       recordScroll = next.has_value();
@@ -3466,10 +3579,10 @@ extern "C" peach_status peach_closure_font(peach_core* core, peach_atom family, 
 #if defined(PEACH_CORE_GPU)
 peach_status peach_core_gpu::attach(peach_core* core, peach_surface surface, WGPUDevice device,
     WGPUTextureFormat format, PipelineKeyCache* pipelineKeys, bool contentOnly,
-    bool compositedHostScroll) {
+    bool compositedHostScroll, FrameThread* thread) {
   const SurfaceScope scope(core, surface);
   if (!scope || !device) return PEACH_E_INVALID;
-  auto gpu = make(device, format, pipelineKeys);
+  auto gpu = make(device, format, pipelineKeys, thread);
   if (!gpu) return fail(core, PEACH_E_HOST, "graphite cannot run on the device");
   auto& layers = surfacePaint(core).layers;
   std::vector<int> shown;
@@ -3499,6 +3612,14 @@ void peach_core_gpu::trim(peach_core* core, peach_surface surface, bool full) {
   if (!scope) return;
   if (auto& gpu = surfacePaint(core).gpu) peach_core_gpu::trim(*gpu, full);
 }
+#if !defined(__EMSCRIPTEN__)
+bool peach_core_gpu::presentContent(peach_core* core, peach_surface surface, uint32_t id,
+    std::function<WGPUTexture()> target, std::function<void()> presented) {
+  const SurfaceScope scope(core, surface);
+  return scope && surfacePaint(core).gpu && presentContent(*surfacePaint(core).gpu, id,
+      core->active->time, std::move(target), std::move(presented));
+}
+#endif
 extern "C" peach_status peach_gpu_attach(peach_core* core, peach_surface surface, WGPUDevice device,
     WGPUTextureFormat format) {
   return peach_core_gpu::attach(core, surface, device, format, nullptr, false, false);
@@ -3506,7 +3627,7 @@ extern "C" peach_status peach_gpu_attach(peach_core* core, peach_surface surface
 extern "C" peach_status peach_gpu_content(peach_core* core, peach_surface surface, uint32_t id,
     peach_node node, int inlineOnly) {
   const SurfaceScope scope(core, surface);
-  if (!scope || id < 2 || id >= kScrollForeground || core->active->transaction) return PEACH_E_INVALID;
+  if (!scope || id < 2 || id >= peach_core_gpu::kScrollWrap || core->active->transaction) return PEACH_E_INVALID;
   auto& painter = surfacePaint(core);
   if (!painter.gpu) return PEACH_E_STATE;
   const int slot = node ? surfaceSlot(core, node) : -1;
@@ -3561,7 +3682,7 @@ extern "C" peach_status peach_gpu_content(peach_core* core, peach_surface surfac
 extern "C" peach_status peach_gpu_content_commit(peach_core* core, peach_surface surface, const double* ops, size_t count) {
   const SurfaceScope scope(core, surface);
   if (!scope || !ops || count > 65536 || core->active->transaction ||
-      !peach_composite::LayerTree::wellFormed(ops, count, kScrollForeground)) return PEACH_E_INVALID;
+      !peach_composite::LayerTree::wellFormed(ops, count, peach_core_gpu::kScrollWrap)) return PEACH_E_INVALID;
   if (!surfacePaint(core).gpu) return PEACH_E_STATE;
   return peach_core_gpu::commit(*surfacePaint(core).gpu, ops, count) ? PEACH_OK : PEACH_E_INVALID;
 }

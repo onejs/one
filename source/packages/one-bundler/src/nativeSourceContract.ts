@@ -1936,7 +1936,8 @@ export function writeSwiftPackageArtifacts(
       const file = join(dir, entry.name)
       if (entry.isDirectory()) visit(file)
       else if (
-        entry.isFile() &&
+        // swiftpm compiles a linked source too
+        (entry.isFile() || entry.isSymbolicLink()) &&
         entry.name.endsWith('.swift') &&
         entry.name !== 'Package.swift'
       ) {

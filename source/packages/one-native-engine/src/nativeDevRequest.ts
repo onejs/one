@@ -59,7 +59,13 @@ export function nativeDevStatus(root: string) {
       oneNativeBundlePath: '/native.bundle?host=peach',
       projectName: basename(root),
     },
-    { headers: { 'cache-control': 'no-store' } },
+    {
+      headers: {
+        'cache-control': 'no-store',
+        // metro's name for it, so a simulator need not look up this process's folder
+        'x-react-native-project-root': encodeURI(root),
+      },
+    },
   )
 }
 

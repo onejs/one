@@ -25,7 +25,7 @@ export default {
 
 ## Error recovery
 
-When a route's chunk still fails to load after three retries, half a second apart, One loads the destination as a full page; a failure outside a navigation reloads the current page. Failed scripts, module preloads and stylesheets at startup recover the same way. The reload adds a `__one_skew` query parameter to bypass cached HTML, and removes it from the address bar once the page starts. A link tapped before startup still opens if the app's scripts fail. At most one recovery runs per 10 seconds (kept in `sessionStorage`), so a broken deploy cannot loop.
+When a route's chunk still fails to load after three retries, half a second apart, One loads the destination as a full page; a failure outside a navigation reloads the current page. With no connection, or a server that does not answer, the page stays and the load rejects. Failed scripts, module preloads and stylesheets at startup recover the same way. The reload adds a `__one_skew` query parameter to bypass cached HTML, and removes it from the address bar once the page starts. A link tapped before startup still opens if the app's scripts fail. At most one recovery runs per 10 seconds (kept in `sessionStorage`), so a broken deploy cannot loop.
 
 ## Proactive version polling
 
@@ -53,7 +53,7 @@ The retry helpers are exported from `one`:
 | Helper | Behavior |
 | --- | --- |
 | `lazyWithRetry(loader, options?)` | `React.lazy` that retries a failed load before React caches the rejection. |
-| `loadWithRetry(loader, options?)` | Retries an async load (by default 3 more times, 500 ms apart, set with `attempts` and `delayMs`), then starts skew recovery if the last error was a chunk-load error. |
+| `loadWithRetry(loader, options?)` | Retries an async load (by default 3 more times, 500 ms apart, set with `attempts` and `delayMs`), then starts skew recovery if the last error was a chunk-load error and the server answers. Otherwise it rejects with that error. |
 | `isChunkLoadError(error)` | Returns whether an error is a browser chunk-load failure. |
 | `handleSkewError(destination?)` | Starts the guarded recovery, loading `destination` or reloading the page. Returns `false` when the guard blocks it. |
 

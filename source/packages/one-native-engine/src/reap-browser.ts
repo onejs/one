@@ -1104,6 +1104,28 @@ export async function launchReapedChrome<B>(
   )
 }
 
+// self-contained on purpose: the simulator's browser host runs this function's source.
+export function shouldRetryUnsandboxed(
+  errMessage: string,
+  opts: {
+    platform: string
+    env: Record<string, string | undefined>
+    exists: (path: string) => boolean
+  },
+): boolean {
+  if (opts.platform !== 'linux') return false
+  if (opts.env.PEACH_CHROMIUM_SANDBOX === '0' || opts.env.PEACH_CHROMIUM_SANDBOX === '1')
+    return false
+  if (!/No usable sandbox/i.test(errMessage)) return false
+  // a container or a github-hosted runner vm is thrown away after the job.
+  return (
+    opts.exists('/.dockerenv') ||
+    opts.exists('/run/.containerenv') ||
+    Boolean(opts.env.container || opts.env.KUBERNETES_SERVICE_HOST) ||
+    opts.env.RUNNER_ENVIRONMENT === 'github-hosted'
+  )
+}
+
 // same GPU-Chrome preference as launchReapedChrome, but returns the scoped
 // `reapNow()` for launchers with a mid-run teardown (relaunch/dispose) that must
 // force-kill THIS launch's chrome tree on demand instead of only at process exit.

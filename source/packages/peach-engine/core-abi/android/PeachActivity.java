@@ -416,7 +416,6 @@ public class PeachActivity extends PeachActivityBase {
   private boolean resumed;
   private PeachWindowRate windowRate;
   private final Runnable idleTrim = () -> { if (attached) trimMemory(false); };
-  private final Runnable warmDrawn = () -> { if (attached) prepareDrawnSurface(); };
   private boolean reactKeyboardVisible;
   private int reactKeyboardHeight;
   private WeakReference<PeachEditText> lastKeyboardEditor = new WeakReference<>(null);
@@ -435,6 +434,23 @@ public class PeachActivity extends PeachActivityBase {
   private int nextScrollTargetId;
   private final SparseArray<GestureScrollTarget> scrollTargets = new SparseArray<>();
   private final WeakHashMap<View, GestureScrollHold> scrollHolds = new WeakHashMap<>();
+
+  // android 14's contrast types stay out of the activity: older releases cannot verify a class
+  // that names them ahead of time, so they check and interpret all of it at every launch
+  private static final class ContrastWatch {
+    private final UiModeManager manager;
+    private final UiModeManager.ContrastChangeListener changed;
+
+    ContrastWatch(PeachActivity activity) {
+      manager = activity.getSystemService(UiModeManager.class);
+      changed = contrast -> activity.attachDevice();
+      manager.addContrastChangeListener(activity.getMainExecutor(), changed);
+    }
+
+    boolean high() { return manager.getContrast() > 0f; }
+
+    void close() { manager.removeContrastChangeListener(changed); }
+  }
 
   private static final class GestureScrollTarget {
     final WeakReference<View> viewRef;
@@ -611,7 +627,7 @@ public class PeachActivity extends PeachActivityBase {
   }
   private boolean started;
   private final PeachFrameLoop frames = new PeachFrameLoop(
-      time -> { if (attached) frame(time / 1_000_000.0, displayRefreshMs()); },
+      (vsync, shown) -> { if (attached) frame(vsync, displayRefreshMs(), shown); },
       // an ask lays the window out, and the first frame is drawn in a layout
       () -> { if (!root.isInLayout()) windowRate().moved(); });
 
@@ -642,8 +658,7 @@ public class PeachActivity extends PeachActivityBase {
   private final ContentObserver animatorScaleChanged = new ContentObserver(new Handler(Looper.getMainLooper())) {
     @Override public void onChange(boolean selfChange) { attachDevice(); }
   };
-  private UiModeManager uiMode;
-  private UiModeManager.ContrastChangeListener contrastChanged;
+  private ContrastWatch contrast;
 
   static class HardwareKeyFrame extends FrameLayout {
     private final PeachActivity activity;
@@ -786,9 +801,7 @@ public class PeachActivity extends PeachActivityBase {
           }
         }), () -> root.post(this::attachDevice));
     if (Build.VERSION.SDK_INT >= 34) {
-      uiMode = getSystemService(UiModeManager.class);
-      contrastChanged = contrast -> attachDevice();
-      uiMode.addContrastChangeListener(getMainExecutor(), contrastChanged);
+      contrast = new ContrastWatch(this);
     }
     setContentView(root);
     root.post(() -> {
@@ -871,11 +884,6 @@ public class PeachActivity extends PeachActivityBase {
     runtimeHandler.postDelayed(idleTrim, 2200);
   }
 
-  private void scheduleWarmDrawn() {
-    runtimeHandler.removeCallbacks(warmDrawn);
-    runtimeHandler.postDelayed(warmDrawn, 400);
-  }
-
   @Override public void onTrimMemory(int level) {
     super.onTrimMemory(level);
     if (attached && level >= TRIM_MEMORY_UI_HIDDEN) trimMemory(true);
@@ -895,7 +903,7 @@ public class PeachActivity extends PeachActivityBase {
     boolean dark = (configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     boolean reducedMotion = Settings.Global.getFloat(
         getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f;
-    boolean highContrast = Build.VERSION.SDK_INT >= 34 && uiMode.getContrast() > 0f;
+    boolean highContrast = contrast != null && contrast.high();
     // the runtime the first attach starts calls services as it renders
     host.attach(this);
     attach(root.getWidth() / density, root.getHeight() / density, windowHeight / density, density,
@@ -2369,7 +2377,7 @@ public class PeachActivity extends PeachActivityBase {
     if (nativeSources != null) nativeSources.close();
     accessibility.removeAccessibilityStateChangeListener(accessibilityChanged);
     getContentResolver().unregisterContentObserver(animatorScaleChanged);
-    if (Build.VERSION.SDK_INT >= 34) uiMode.removeContrastChangeListener(contrastChanged);
+    if (contrast != null) contrast.close();
     if (alert != null) alert.dismiss();
     if (localAuthentication != null) localAuthentication.cancel();
     localAuthentication = null;
@@ -2390,9 +2398,8 @@ public class PeachActivity extends PeachActivityBase {
                              boolean resumed, boolean focused, boolean reducedMotion,
                              boolean highContrast, String cacheDirectory);
   private native void requestDisplay();
-  private native void frame(double time, double refresh);
+  private native void frame(double time, double refresh, double shown);
   private native void trimMemory(boolean full);
-  private native void prepareDrawnSurface();
   private native void presentShaders();
   native void updateGPUSurface(long node, Surface surface);
   private native void setDrawnWindow(long node, Surface surface, int width, int height);

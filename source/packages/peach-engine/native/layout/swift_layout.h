@@ -218,8 +218,8 @@ struct TextSpacing {
 class Tree {
  public:
   ListMargins listMargins;
-  // the size a .containerRelativeFrame divides: the nearest scroll viewport inside its
-  // content insets, else the window's safe region; NaN on an axis nothing has sized
+  // the size a .containerRelativeFrame divides: a list cell's width, else the nearest scroll viewport
+  // inside its content insets, else the window's safe region; NaN on an axis nothing has sized
   Size container{NAN, NAN};
   bool containerRead = false;
   // the safe area beyond the window's content, or a hosting view's: how far a view whose edge lies
@@ -245,6 +245,8 @@ class Tree {
   virtual Cache& cache(int32_t node) = 0;
   virtual bool canSkipCleanPlacement(int32_t) { return false; }
   virtual double placementScale(int32_t) { return 0; }
+  // the scale of the pixels a node that keeps a fractional frame is drawn from, 0 when it has none
+  virtual double drawingScale(int32_t) { return 0; }
   // the bars, safe area and content margins a scroll view's content rests inside
   virtual Padding scrollInsets(int32_t) { return {0, 0, 0, 0}; }
   virtual const GridTrack* gridTracks(int32_t node, int32_t& count) = 0;
@@ -278,7 +280,8 @@ class ContainerScope {
   ~ContainerScope() {
     if (scroll_ >= 0 && tree_.containerRead) tree_.cache(scroll_).sizesFromContainer = true;
     tree_.container = previous_;
-    tree_.containerRead = read_;
+    // a scroll view answers for what its content read; any other scope leaves that to the one outside it
+    tree_.containerRead = read_ || (scroll_ < 0 && tree_.containerRead);
   }
   ContainerScope(const ContainerScope&) = delete;
   ContainerScope& operator=(const ContainerScope&) = delete;

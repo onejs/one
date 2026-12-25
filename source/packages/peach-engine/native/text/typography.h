@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -59,7 +60,7 @@ struct ParagraphLineHeight {
     bool hasExplicitLineHeight = false, declaresLineHeight = false, mixedParagraphs = false,
          hasAttachment = false,
          attachmentsStandOnBaseline = false, attachmentsMayGrow = false;
-    double leading = 0, maxFontLineHeight = 0;
+    double leading = 0, maxFontLineHeight = 0, fontAscent = NAN;
     std::vector<float> textKitLineHeights, paragraphGaps;
     double textKitBaselineOffset = 0;
     std::vector<std::pair<int32_t, double>> runAscents;

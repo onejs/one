@@ -70,6 +70,8 @@ class DomElementFacts {
   uint32_t ownListen = 0;
   // the surface's peach_dom_capability flags
   uint32_t capabilities = 0;
+  // appearance: none, so a checkbox or radio has no native control to take its taps and carry its role
+  bool drawsOwnControl = false;
 
  protected:
   virtual std::string_view attributeValue(DomAttribute name) const = 0;

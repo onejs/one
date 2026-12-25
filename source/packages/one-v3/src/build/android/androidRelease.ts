@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { bunExecutable } from '@one/bundler/bun-process'
 import { bundleCoreApp } from '@one/native-engine/bundle-app'
+import { androidGameLibrary } from 'peach-engine/core-abi/android/gameLibraries'
 import { linkAndroidHost } from 'peach-engine/core-abi/android/link-host'
 import {
   linuxVMLauncher,
@@ -18,9 +19,11 @@ import {
   androidBunCompilerFiles,
   restoreAndroidBunEngine,
 } from 'peach-engine/core-abi/android/prepare-bun-engine'
+import { androidABI } from 'peach-engine/core-abi/android/runtime'
 import { androidBunNdk } from 'peach-engine/core-abi/android/sdk'
 import { hostBunCompiler } from 'peach-engine/core-abi/closure/bun-compiler'
 import { compileBunProgram } from 'peach-engine/core-abi/closure/bun-program'
+import { ktx2, physics } from 'peach-engine/core-abi/world/libraries'
 import { withKernelLock } from '../../../../../scripts/lib/kernel-lock'
 import { writeNativeAssets } from '../../../../one-native-engine/src/nativeAssets'
 import { generateAndroidApp } from '../iosApp'
@@ -66,10 +69,11 @@ export async function buildAndroidNativeApp({
   const template = engine ? resolve(engine) : await restoreAndroidBunEngine(target)
   const core = join(out, 'core')
   const inputs = join(out, 'native')
+  const ndk = process.env.ANDROID_NDK_ROOT ?? join(sdk, 'ndk', androidBunNdk)
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ANDROID_HOME: sdk,
-    ANDROID_NDK_ROOT: process.env.ANDROID_NDK_ROOT ?? join(sdk, 'ndk', androidBunNdk),
+    ANDROID_NDK_ROOT: ndk,
     NODE_ENV: 'production',
     ONE_PLATFORM: 'android',
     PEACH_CLOSURE_OUT: core,
@@ -125,6 +129,17 @@ export async function buildAndroidNativeApp({
     })
 
     console.log('[phase] linking_native')
+    const libraries = join(inputs, 'lib', androidABI(target))
+    for (const library of [physics, ktx2]) {
+      rmSync(join(libraries, `lib${library.framework}.so`), { force: true })
+      if (!oneLinkSet || oneLinkSet[library.name])
+        await androidGameLibrary(library, {
+          target,
+          ndk,
+          engine: template,
+          output: libraries,
+        })
+    }
     const reactNative = native && native.reactNative
     const appModules =
       Boolean(native && native.androidModules) ||

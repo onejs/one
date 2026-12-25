@@ -9,7 +9,7 @@ export type Quality = {
         frameMs: number;
     };
     msaa?: 1 | 4;
-    antialias?: 'none' | 'fxaa' | 'taa';
+    antialias?: 'none' | 'taa';
     shadowAtlas?: 1024 | 2048 | 4096 | 8192;
     shadowScale?: number;
     maxCascades?: 1 | 2 | 3 | 4;
@@ -24,7 +24,7 @@ export type ResolvedQuality = {
     readonly pixelBudget: number;
     readonly dynamicScale: Quality['dynamicScale'];
     readonly msaa: 1 | 4;
-    readonly antialias: 'none' | 'fxaa' | 'taa';
+    readonly antialias: 'none' | 'taa';
     readonly shadowAtlas: 1024 | 2048 | 4096 | 8192;
     readonly shadowScale: number;
     readonly maxCascades: 1 | 2 | 3 | 4;
@@ -37,6 +37,7 @@ export declare function resolveQuality(input?: Quality): ResolvedQuality;
 export declare function computeBackingSize(cssWidth: number, cssHeight: number, devicePixelRatio: number, q: ResolvedQuality, dynamic?: number): {
     width: number;
     height: number;
+    scene: [width: number, height: number];
     dpr: number;
     renderScale: number;
 };

@@ -109,6 +109,14 @@ module.exports = AssetRegistry.registerAsset(asset);`,
   } satisfies { contents: string; loader: 'js'; watchFiles: string[] }
 }
 
+// android maps a stylesheet's font from the package, which stores this extension uncompressed
+export function nativeFontFile(file: string, assets: Map<string, Uint8Array>) {
+  const bytes = readFileSync(file)
+  const name = `${createHash('md5').update(bytes).digest('hex')}@1x.font`
+  assets.set(name, bytes)
+  return Buffer.from(`one-asset:${name}`)
+}
+
 export function writeNativeAssets(
   resources: string,
   assets: ReadonlyMap<string, Uint8Array> | undefined,

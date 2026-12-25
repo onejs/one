@@ -25,6 +25,7 @@ struct DetachedTextRun {
   std::vector<peach_style_entry> style;
   double width = 0, height = 0, baselineOffset = 0;
   double paragraphSpacing = 0, paragraphSpacingBefore = 0;
+  double drop = 0;  // an image's baseline above its bottom, negative when it hangs below
 };
 peach_status configureScratchRuns(std::span<const DetachedTextRun> runs, std::u16string& text);
 

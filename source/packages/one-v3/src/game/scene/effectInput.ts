@@ -19,12 +19,12 @@ const pixelAt = /* wgsl */ `
   let low = vec2i(frame.region.xy);
   let pixel = clamp(vec2i(frame.region.xy + uv * frame.region.zw), low, low + vec2i(frame.region.zw) - 1);`
 
-/** the scene colour at `uv`, before this effect */
+/** the scene colour at `uv`, before this effect, and before fog in the 'opaque' stage */
 export const sampleSceneColor = /* @__PURE__ */ tgpu.fn(
   [d.vec2f],
   d.vec4f,
 )`(uv: vec2f) -> vec4f {${pixelAt}
-  return textureLoad(source, pixel, 0);
+  return scene_sourceAt(pixel);
 }`
 
 /** the scene depth at `uv`, as `EffectInput.depth` holds it; the effect must declare `reads: { sceneDepth: true }` */

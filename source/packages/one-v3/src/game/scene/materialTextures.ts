@@ -55,7 +55,7 @@ export function materialTextures(mat: Partial<Material>) {
     const index = maps.length
     maps.push({ id, kind: '2d', srgb: i === 0 || i === 3, normal: i === 2 })
     const uv = mat.gltf?.uvSets[i] === 1 ? 'in.uv1' : 'in.uv'
-    return `textureSample(map${index}, sample${index}, ${uv})`
+    return `textureSampleBias(map${index}, sample${index}, ${uv}, frame.renderParams.x)`
   })
   for (const { slot, texture } of mat.textures ?? []) {
     if (maps.some((map) => map.kind !== 'buffer' && map.slot === slot))

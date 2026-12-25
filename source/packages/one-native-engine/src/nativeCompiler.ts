@@ -46,7 +46,7 @@ import {
   resolveReactNativeManifest,
 } from './hostPackages'
 import { posixSeparators } from '@one/host-paths'
-import { nativeAssetModule, nativePublicAssets } from './nativeAssets'
+import { nativeAssetModule, nativeFontFile, nativePublicAssets } from './nativeAssets'
 import { staticTemplateCompiler } from './staticTemplateCompiler'
 import type { CompilerPlugin } from '@one/bundler'
 import type { NativeEngineOptions } from '@one/native-engine'
@@ -609,7 +609,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
     },
   }
   const styles =
-    platform === 'ios'
+    platform === 'ios' || platform === 'macos'
       ? oneStyleCompiler(platform, oneOptions?.style?.media, undefined, {
           registry: nativeAppInput(join(runtime, 'one/native-stylesheets.tsx')),
           compile: compileNativeStylesheet,
@@ -618,7 +618,10 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
   const staticTemplates =
     (styles && plain) || (platform === 'macos' && nativeOptions?.reactNative !== true)
   // the app's export conditions apply to native builds as they do to the web build
-  const conditions = [...(plain ? ['one-native'] : []), ...(oneOptions?.bun?.conditions ?? [])]
+  const conditions = [
+    ...(plain ? ['one-native'] : []),
+    ...(oneOptions?.bun?.conditions ?? []),
+  ]
   return {
     bunPlugins: oneOptions?.bun?.plugins,
     conditions: conditions.length ? conditions : undefined,
@@ -698,6 +701,10 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
               registry: nativeAppInput(join(runtime, 'one/native-stylesheets.tsx')),
               assetLinker: nativeAppInput(join(abi, 'web/stylesheet-assets.ts')),
               compile: compileNativeStylesheet,
+              fontFile:
+                platform === 'android' && nativeAssets
+                  ? (file) => nativeFontFile(file, nativeAssets)
+                  : undefined,
               include: nativeAppCSS
                 ? undefined
                 : (file) => file.startsWith(oneSource + sep),

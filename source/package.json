@@ -18,6 +18,7 @@
     "packages/peachsim"
   ],
   "catalog": {
+    "@xyflow/react": "13.1.0",
     "@types/connect": "3.4.38",
     "@types/cors": "2.8.19",
     "compression": "1.8.2",

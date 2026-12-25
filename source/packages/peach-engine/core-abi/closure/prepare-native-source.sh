@@ -38,27 +38,30 @@ if [[ -n "${DAWN_PATCH}" ]]; then (
       ln -sfn "${shared}/${name}" "${EXTERNALS}/${name}"
     fi
   done
-  module=src/dawn/native/metal/ShaderModuleMTL.mm
-  base=${BASE_EXTERNALS}/dawn
-  overlay=${EXTERNALS}/dawn
-  path=${module}
-  # keep Dawn's source and external dependencies shared except for the patched file
-  while :; do
-    child=${path%%/*}
-    mkdir -p "${overlay}"
-    shared=$(relative_path "${base}" "${overlay}")
-    for dep in "${base}"/*; do
-      name=${dep##*/}
-      if [[ "${name}" != "${child}" && ! -e "${overlay}/${name}" ]]; then
-        ln -sfn "${shared}/${name}" "${overlay}/${name}"
-      fi
+  for module in $(sed -n 's#^+++ b/##p' "${DAWN_PATCH}"); do
+    base=${BASE_EXTERNALS}/dawn
+    overlay=${EXTERNALS}/dawn
+    path=${module}
+    # keep Dawn's source and external dependencies shared except for the patched files
+    while :; do
+      child=${path%%/*}
+      mkdir -p "${overlay}"
+      shared=$(relative_path "${base}" "${overlay}")
+      for dep in "${base}"/*; do
+        name=${dep##*/}
+        if [[ "${name}" != "${child}" && ! -e "${overlay}/${name}" ]]; then
+          ln -sfn "${shared}/${name}" "${overlay}/${name}"
+        fi
+      done
+      if [[ "${path}" != */* ]]; then break; fi
+      base=${base}/${child}
+      overlay=${overlay}/${child}
+      path=${path#*/}
     done
-    if [[ "${path}" != */* ]]; then break; fi
-    base=${base}/${child}
-    overlay=${overlay}/${child}
-    path=${path#*/}
+    # a file patched after the first is still a link here
+    if [[ -L "${overlay}/${path}" ]]; then unlink "${overlay}/${path}"; fi
+    if [[ ! -f "${overlay}/${path}" ]]; then cp "${base}/${path}" "${overlay}/${path}"; fi
   done
-  if [[ ! -f "${overlay}/${path}" ]]; then cp "${base}/${path}" "${overlay}/${path}"; fi
   if ! patch --dry-run -f -s -R -p1 -d "${EXTERNALS}/dawn" < "${DAWN_PATCH}" >/dev/null; then
     patch -f -s -p1 -d "${EXTERNALS}/dawn" < "${DAWN_PATCH}"
   fi

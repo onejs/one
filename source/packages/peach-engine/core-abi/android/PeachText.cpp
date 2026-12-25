@@ -620,7 +620,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachDrawnSurface_hidd
 namespace {
 // the platform font for each typeface a glyph run uses, with the bytes it reads
 struct InlineFont {
-  sk_sp<SkData> data;
+  sk_sp<const SkData> data;
   jobject font;
 };
 std::unordered_map<SkTypefaceID, InlineFont> inlineFonts;
@@ -631,7 +631,8 @@ jobject inlineFont(JNIEnv* env, SkTypeface* typeface) {
   int index = 0;
   const auto stream = typeface->openStream(&index);
   if (!stream) return nullptr;
-  auto data = SkData::MakeFromStream(stream.get(), stream->getLength());
+  auto data = stream->getData();
+  if (!data) data = SkData::MakeFromStream(stream.get(), stream->getLength());
   std::string variations;
   const int axes = typeface->getVariationDesignPosition({});
   if (axes > 0) {

@@ -1,6 +1,6 @@
 export function encodeWasmNumber(value: number): number[] {
   const bytes: number[] = []
-  for (let rest = value; ; ) {
+  for (let rest = value; ;) {
     const byte = rest % 128
     rest = Math.floor(rest / 128)
     if (rest === 0) return [...bytes, byte]
@@ -101,7 +101,7 @@ export function wasmSections(
   if (Buffer.from(bytes.subarray(0, 8)).toString('hex') !== '0061736d01000000')
     throw new Error('not a wasm module')
   const found: { id: number; offset: number; start: number; end: number }[] = []
-  for (let at = 8; at < bytes.length; ) {
+  for (let at = 8; at < bytes.length;) {
     const header = readWasmSection(bytes, at, bytes.length)
     const id = header.byte()
     const size = header.number()
@@ -166,4 +166,64 @@ export function withoutWasmDebugNames(bytes: Buffer): Buffer {
     offset = section.end
   }
   return offset === 0 ? bytes : Buffer.concat([...pieces, bytes.subarray(offset)])
+}
+
+export function readWasmImportSection(buf: Uint8Array, rawBuf: Buffer, start: number) {
+  let cur = start
+  const readU = () => {
+    const first = buf[cur++]!
+    if (first < 0x80) return first
+    let value = first & 0x7f
+    let shift = 7
+    for (;;) {
+      const byte = buf[cur++]!
+      value += (byte & 0x7f) * 2 ** shift
+      if (byte < 0x80) return value
+      shift += 7
+    }
+  }
+  let importsDlsym = false
+  const importFuncNames: string[] = []
+  const importFuncModules: string[] = []
+  const importGlobalNames: string[] = []
+  const importTableNames: string[] = []
+  const importEventNames: string[] = []
+  const cnt = readU()
+  for (let i = 0; i < cnt; i++) {
+    const mLen = readU()
+    const mName = rawBuf.toString('utf8', cur, cur + mLen)
+    cur += mLen
+    const fLen = readU()
+    const fName = rawBuf.toString('utf8', cur, cur + fLen)
+    cur += fLen
+    const kind = buf[cur++]!
+    if (kind === 0) {
+      cur = skipLEB(buf, cur)
+      importFuncNames.push(fName)
+      importFuncModules.push(mName)
+      if (mName === 'env' && fName === 'dlsym') importsDlsym = true
+    } else if (kind === 1 || kind === 2) {
+      if (kind === 1) cur++
+      const fl = readU()
+      cur = skipLEB(buf, cur)
+      if (fl & 1) cur = skipLEB(buf, cur)
+      if (kind === 1) importTableNames.push(fName)
+    } else if (kind === 3) {
+      cur += 2
+      importGlobalNames.push(fName)
+    } else if (kind === 4) {
+      cur++
+      cur = skipLEB(buf, cur)
+      importEventNames.push(fName)
+    }
+  }
+  return {
+    cur,
+    importsDlsym,
+    importFuncNames,
+    importFuncModules,
+    importGlobalNames,
+    importTableNames,
+    importEventNames,
+  }
 }
