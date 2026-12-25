@@ -23,6 +23,27 @@ test('a Windows build of hundreds of modules runs in batches that each fit 32,76
   }
 })
 
+test('a macOS build of thousands of modules runs in batches that leave ARG_MAX its headroom', () => {
+  const environment = { PATH: '/usr/bin:/bin' }
+  const items = Array.from({ length: 7152 }, (_, index) =>
+    String(index).padStart(206, '/'),
+  )
+  const batches = commandLineBatches(['bun', 'build'], items, {
+    platform: 'darwin',
+    environment,
+  })
+  expect(batches).toHaveLength(2)
+  expect(batches.flat()).toEqual(items)
+  const strings = Object.entries(environment).map((entry) => entry.join('='))
+  for (const batch of batches) {
+    const size = ['bun', 'build', ...batch, ...strings].reduce(
+      (sum, text) => sum + Buffer.byteLength(text) + 1 + 8,
+      0,
+    )
+    expect(size).toBeLessThanOrEqual(1024 * 1024 - 2048)
+  }
+})
+
 test('a command that fits runs once, whatever the host', () => {
   const items = sources(3)
   expect(commandLineBatches(['bun', 'build'], items, windows)).toEqual([items])
