@@ -263,7 +263,7 @@ bool stylePropertySet(const SharedValue& value, const VariableRegistration* regi
   if (value == registration->initial) return false;
   const auto initial = trimValue(*registration->initial);
   const auto actual = trimValue(*value);
-  if (!registration->accepts) return !std::ranges::equal(actual, initial);
+  if (!registration->compute) return !std::ranges::equal(actual, initial);
   return !std::ranges::equal(actual, initial, [](const auto& a, const auto& b) {
     return a.kind == b.kind && a.number == b.number && a.text == b.text;
   });

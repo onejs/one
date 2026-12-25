@@ -1,7 +1,5 @@
 #include "../text/word_fade_ink.h"
 #include "scene_publish.h"
-#include "scene_import.h"
-#include "one_surface.h"
 #include "paint_props_record.h"
 #include "paint_style_record.h"
 #include "image_record.h"
@@ -9,7 +7,6 @@
 #include "style/style_entries.h"
 #include "../paint/paint_facts.h"
 #include "../paint/walk_order.h"
-#include <charconv>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -463,38 +460,13 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
       entry.owner = owner.id;
     }
     entry.seen = entry.reached = serial;
-    if (create && static_cast<size_t>(slot) < peach_paint::cssStackingMembers.size()) {
-      for (const int32_t member : peach_paint::cssStackingMembers[slot]) {
-        if (member < 0 || peach_paint::nativePlacementParent(member) != slot) continue;
-        if (static_cast<size_t>(member) < optionalEntries_.size())
-          optionalEntries_[member].cssPaintParent = 0;
-        const peach_node memberHandle = table_.handle(member);
-        if (!memberHandle) continue;
-        table_.markWire(memberHandle, ++table_.clocks[2], false, false);
-        if (static_cast<size_t>(member) < entries_.size()) {
-          const auto& memberEntry = entries_[member];
-          if (memberEntry.handle == memberHandle && memberEntry.owner == owner.id &&
-              memberEntry.seen == serial && memberEntry.reached != serial)
-            pending_.emplace_back(memberHandle, member, false);
-        }
-      }
-    }
     const auto kind = slotMeta.kind;
     const auto& paintFacts = factsBase[slot];
-    auto projection = peach_paint::cssPaintProjection(slot);
-    const bool awaitingPlacement = projection.containing == slot && projection.host >= 0 &&
-        !table_.within(table_.handle(projection.host), request.root);
-    if (awaitingPlacement) {
-      // UIKit may attach the placement view in a later commit than its Fabric child.
-      projection = {};
-      table_.markWire(handle, ++table_.clocks[2], false, false);
-    }
+    const auto projection = peach_paint::cssPaintProjection(slot);
     uint32_t hostFlags =
         (paintFacts.coreAnimationLayer ? kNodeHostCoreAnimationLayer : 0u) |
         (node->flags & kRotationUsesArrivingFrame ? kNodeHostRotationUsesArrivingFrame : 0u) |
-        (node->flags & kReactAuthoredRecord ? kNodeHostReactAuthored : 0u) |
-        (awaitingPlacement || (node->flags & kFabricDrawnByParent) ? kNodeHostFabricDrawnByParent : 0u) |
-        ((node->values[kHidden] || node->values[kClippedSubview]) ? kNodeHostIntrinsicHidden : 0u);
+        (node->flags & kReactAuthoredRecord ? kNodeHostReactAuthored : 0u);
     double fabricTextEpsilon = 0;
     if (node->scalarBits) {
       hostFlags |=
@@ -763,7 +735,7 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
                        controllerLayout != nullptr))
         records.add(PEACH_SCENE_CONTROLLER_LAYOUT, handle, controllerLayout, layoutBytes);
     }
-    // the local UI worker answers accessibility queries for the guest.
+    // the local UI worker answers accessibility and describe queries for the guest.
     if (emitGuestView && !source.publishImported) {
       std::span<const uint8_t> ax;
       if (node->controllerAppearance) ax = node->controllerAppearance->accessibility;
@@ -771,23 +743,19 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
           sendOptional(coldAt(slot).controllerAccessibility,
                        ax.empty() ? 0 : hashPresent(ax.data(), ax.size()), !ax.empty()))
         records.add(PEACH_SCENE_CONTROLLER_ACCESSIBILITY, handle, ax.data(), ax.size());
+      if (source.hostMetadata || (!create && entry.hasCold && coldEntries_[slot].hostMetadata)) {
+        const auto meta = source.hostMetadata ? source.hostMetadata(handle) : std::span<const uint8_t>{};
+        if ((!meta.empty() || (!create && entry.hasCold && coldEntries_[slot].hostMetadata)) &&
+            sendOptional(coldAt(slot).hostMetadata,
+                         meta.empty() ? 0 : hashPresent(meta.data(), meta.size()), !meta.empty()))
+          records.add(PEACH_SCENE_HOST_METADATA, handle, meta.data(), meta.size());
+      }
     }
     // the compositor has no UIKit adoption table. send both ends of the
     // stacking relation on the view that actually paints the children.
     auto stackingHost = node->stacking.host;
     std::span<const peach_node> order;
     if (node->stacking.hasOrder) order = node->stacking.order();
-#ifndef PEACH_CORE_ABI
-    if (source.publishImported && stackingHost) {
-      const int view = peach::one::reactAdoptingView(table_.resolve(stackingHost));
-      if (view >= 0) stackingHost = table_.handle(view);
-    }
-    if (source.publishImported && (integers[peach_scene::kFlags] & peach_scene::kHoistHost)) {
-      const int parent = peach::one::reactAdoptedOwner(slot);
-      if (parent >= 0) order = slotsBase[parent].record->stacking.order();
-      else if (!order.empty() && peach::one::reactAdoptingView(slot) >= 0) order = {};
-    }
-#endif
     if (const bool hasStacking = stackingHost != PEACH_NODE_NONE || !order.empty();
         hasStacking || (!create && entry.hasCold && coldEntries_[slot].stacking)) {
       if (hasStacking) {
@@ -1101,20 +1069,8 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
         const auto trailer = bitmap.id != prevBitmap ? bitmap.record : std::span<const uint8_t>{};
         auto bytes = std::span<const uint8_t>(leaf.bytes, leaf.length);
         auto* offers = source.remoteScroll ? source.remoteScroll->rasterOffers : nullptr;
-        bool emitted = false;
-        if (source.remoteScroll && node->origin && imageKey.starts_with(peach_image_record::kPageCopy)) {
-          // the key names its page by the author's node, and this stream names nodes by ours
-          peach_node page = PEACH_NODE_NONE;
-          std::from_chars(imageKey.data() + peach_image_record::kPageCopy.size(),
-                          imageKey.data() + imageKey.size(), page);
-          const auto key = std::string(peach_image_record::kPageCopy) +
-              std::to_string(table_.imports().resolve({node->origin->owner, page}));
-          std::array<double, peach_image_record::kLanes> lanes;
-          std::memcpy(lanes.data(), leaf.bytes, sizeof lanes);
-          lanes[peach_image_record::kKeyLength] = double(key.size());
-          records.add(leaf.type, handle, lanes.data(), sizeof lanes, key.data(), key.size());
-          emitted = true;
-        } else if (leaf.type == PEACH_SCENE_IMAGE && imageKey.empty() && offers && source.sharedInlineRaster) {
+        bool emittedSharedInline = false;
+        if (leaf.type == PEACH_SCENE_IMAGE && imageKey.empty() && offers && source.sharedInlineRaster) {
           const auto inlineRaster = peach_image_record::View{leaf}.raster();
           if (inlineRaster.size() >= 4096) {
             std::string_view uri;
@@ -1127,11 +1083,11 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
               std::memcpy(lanes.data(), leaf.bytes, sizeof lanes);
               lanes[peach_image_record::kKeyLength] = double(uri.size());
               records.add(leaf.type, handle, lanes.data(), sizeof lanes, uri.data(), uri.size());
-              emitted = true;
+              emittedSharedInline = true;
             }
           }
         }
-        if (!emitted) {
+        if (!emittedSharedInline) {
           if (leaf.type == PEACH_SCENE_SVG_PICTURE && source.remotePicture && offers && density > 0) {
             bool provisional = false;
             const auto shared = source.remotePicture(bytes, *offers, density, &provisional);
@@ -1192,13 +1148,6 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
     const bool current = entry && entry->handle == node && entry->owner == owner.id;
     if ((current && entry->seen == serial) || !released.insert(node).second) continue;
     records.add(PEACH_SCENE_RELEASE, node, nullptr, 0);
-    if (slot < peach_paint::cssStackingMembers.size()) {
-      for (const int32_t member : peach_paint::cssStackingMembers[slot]) {
-        if (member < 0 || peach_paint::nativePlacementParent(member) != int32_t(slot)) continue;
-        if (static_cast<size_t>(member) < optionalEntries_.size())
-          optionalEntries_[member].cssPaintParent = 0;
-      }
-    }
     if (source.remoteScroll && source.remoteScroll->presented)
       source.remoteScroll->presented->erase(node);
     Listing removed;

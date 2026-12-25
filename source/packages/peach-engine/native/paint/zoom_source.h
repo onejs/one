@@ -48,7 +48,6 @@ class SourceBacking {
     refresh_ = refresh;
     presentedCard_ = presentedCard;
   }
-  static bool hasCompositor() { return presentedCard_ != nullptr; }
   static bool canUsePresentedCard(bool fullScreen) { return presentedCard_ && presentedCard_(fullScreen); }
   // inline: frame/surface_render.cpp calls it from builds that do not compile this paint unit
   static void retain(int root, SkSurface* surface, double dpr) {

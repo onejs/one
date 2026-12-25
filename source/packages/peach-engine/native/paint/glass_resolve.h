@@ -225,7 +225,8 @@ std::optional<peach_paint::PaintValue> presetGlass(std::string_view name, double
 peach_paint::PaintValue writeGlassEffect(bool clear, int scheme, double radius,
     double bodyScale, double padding, double intensity, bool interactive,
     const std::array<double, 4>* bodyTint, double* record);
-void writeToolbarButton(double radius, double* record, peach_paint::PaintValue* paintOut = nullptr);
+void writeToolbarButton(double radius, double* record, peach_paint::PaintValue* paintOut = nullptr,
+                        int colorScheme = 0);
 void writeSheet(double* record);
 void writeRegularGlass(double radius, double* record, peach_paint::PaintValue* paintOut = nullptr);
 void writeActionSheet(double radius, double* record,

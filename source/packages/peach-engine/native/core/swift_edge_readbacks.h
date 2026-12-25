@@ -38,6 +38,7 @@ enum GeometryReads : uint32_t {
 };
 
 struct GeometryWindowSafeAreaSource {
+  static constexpr uint64_t absorbedTop = 1;
   static constexpr uint64_t absorbedBottom = 4;
   static constexpr uint64_t hosted = 16;
   uint64_t host = 0, flags = 0;

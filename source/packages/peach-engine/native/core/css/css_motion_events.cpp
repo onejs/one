@@ -21,10 +21,10 @@ bool CssMotionEvents::step(CssHost& host, int slot, Element& element, double tim
   for (const auto& motion : current_) {
     const auto known = std::ranges::find_if(before, [&](const Tracked& tracked) {
       return tracked.transition == motion.transition && tracked.name == motion.name &&
-          (!motion.transition || tracked.start == motion.start);
+          tracked.set == motion.set;
     });
     auto& next = after.emplace_back(Tracked{std::string(motion.name), motion.start, motion.delay,
-        motion.duration, motion.iterations, motion.transition, Phase::Before, 0});
+        motion.duration, motion.iterations, motion.transition, Phase::Before, 0, motion.set});
     const double total = motion.iterations == 0 || motion.duration == 0 ? 0 : motion.duration * motion.iterations;
     const double local = motion.pause.value_or(time) - motion.start - motion.delay;
     next.phase = local < 0 ? Phase::Before : local < total ? Phase::Active : Phase::After;

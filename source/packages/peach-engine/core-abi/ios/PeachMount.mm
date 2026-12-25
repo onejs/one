@@ -30,6 +30,7 @@
 #import "PeachImage.h"
 #import "PeachTextInput.h"
 #import "PeachAccessibility.h"
+#include "../accessibility/accessibility.h"
 #import "PeachLayerStyle.h"
 #include "../peach_core_focus.h"
 #include "../peach_core_dom_text.h"
@@ -485,6 +486,8 @@ struct MountedNode {
   bool accessibilityGroup = false;
   bool accessibilityOnlyHides = false;
   bool relatedAccessibility = false;
+  bool textRuns = false;
+  bool inTextRuns = false;
   bool layerBackedImageEligible = false;
   bool containerAccessibility = false;
   bool flat = false;
@@ -718,6 +721,8 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
   NSMutableDictionary<NSNumber*, PeachZoomMarker*>* _zoomInteractions;
   NSMutableDictionary<NSNumber*, OneNativeSwitchView*>* _controls;
   NSMutableDictionary<NSNumber*, UIActivityIndicatorView*>* _indicators;
+  // each button element, with uikit's button once the core leaves the element to the system
+  std::unordered_map<peach_node, PeachSystemButton*> _systemButtons;
 #if ONE_GROUP_WEB
   NSMutableDictionary<NSNumber*, PeachWebView*>* _webViews;
 #endif
@@ -732,6 +737,14 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
   NSMutableDictionary<NSNumber*, PeachSafeAreaScope*>* _safeAreas;
   NSMutableOrderedSet<PeachSafeAreaView*>* _pendingInsets;
   std::unordered_map<peach_node, id<PeachContainer>> _containers;
+  struct ControlChange {
+    NSString* kind;
+    NSData* record;
+    PeachContainerEmit emit;
+    bool due = false;
+  };
+  // what each form control out of sight takes as it comes near
+  std::unordered_map<peach_node, ControlChange> _controlChanges;
   NSHashTable<id<PeachBoundContainerValues>>* _boundValueContainers;
   NSHashTable<PeachSwiftUI*>* _glassControls;
   NSHashTable<PeachReservedRegions*>* _reservedRegions;
@@ -986,6 +999,7 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
     _accessibilityClientAttached = attached;
     _paragraphAccessibilityChanged = YES;
     peach_core_impl::layersSetAccessibilityClient(_core, _surface, attached);
+    [self applyControlChanges:YES];
     _requestFrame();
   }
 }
@@ -1342,6 +1356,9 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
   const CGSize proposal = CGSizeMake(
       widthMode == PEACH_MEASURE_UNDEFINED ? CGFLOAT_MAX : width,
       heightMode == PEACH_MEASURE_UNDEFINED || swiftAtMostHeight ? CGFLOAT_MAX : height);
+  // what is measured may be as wide as what it says, which it is still to be told
+  if (const auto change = _controlChanges.find(node); change != _controlChanges.end())
+    change->second.due = change->second.due || widthMode != PEACH_MEASURE_EXACTLY;
   CGSize size;
   if ([container isKindOfClass:PeachTextarea.class]) {
     size = [static_cast<PeachTextarea*>(container) sizeThatFits:proposal
@@ -1612,7 +1629,6 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
          [container isKindOfClass:PeachContextMenu.class] ||
          [container isKindOfClass:PeachMask.class] ||
          [container isKindOfClass:PeachBlur.class] ||
-         [container isKindOfClass:PeachSystemButton.class] ||
          [container isKindOfClass:PeachEdgeFade.class] ||
          [container isKindOfClass:PeachZoomContainer.class] ||
          [container isKindOfClass:PeachToolbarEntry.class] ||
@@ -1764,7 +1780,8 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
 - (BOOL)hasPendingWork {
   for (id<PeachBoundContainerValues> container in _boundValueContainers)
     [container applyBoundValues:_core];
-  if (!_dirtyAttachments.empty() || !_scrollCommands.empty() || !_preparingListRows.empty() ||
+  if (!_dirtyAttachments.empty() || !_dirtyContextMenus.empty() || !_scrollCommands.empty() ||
+      !_preparingListRows.empty() ||
       _pendingInsets.count ||
       _paragraphAccessibilityChanged || !_restoredInlineInk.empty() || !_dirtyCssForegrounds.empty() ||
       _safeAreaConsumerRevision != _checkedSafeAreaRevision || !CGRectIsNull(_backdropDirtyRect) ||
@@ -1985,8 +2002,61 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   }
 }
 
+// every control of a long form stays mounted, for the state a person leaves in it. one out of sight
+// takes the last of its changes as it comes near, so a change of the form costs what shows of it
 - (void)container:(peach_node)node surface:(peach_surface)surface
              kind:(NSString*)kind record:(NSData*)record emit:(PeachContainerEmit)emit {
+  id<PeachContainer> container = PeachFindNodeObject(_containers, node);
+  if ([container respondsToSelector:@selector(canWaitFor:record:)] && [self controlOutOfSight:node] &&
+      [container canWaitFor:kind record:record]) {
+    _controlChanges.insert_or_assign(node, ControlChange{kind, record, [emit copy]});
+    return;
+  }
+  _controlChanges.erase(node);
+  [self configureContainer:node surface:surface kind:kind record:record emit:emit];
+}
+
+// whether a control is farther outside a scroller's window than a quarter of that window
+- (BOOL)controlOutOfSight:(peach_node)node {
+  UIView* view = _mounted[node].view;
+  if (_accessibilityClientAttached || !view.window) return NO;
+  CGRect extent = view.bounds;
+  for (UIView* parent = view.superview; parent; view = parent, parent = parent.superview) {
+    // what is turned or moving may show anywhere
+    if (!CATransform3DIsIdentity(view.layer.transform) || view.layer.animationKeys.count) return NO;
+    extent = [parent convertRect:extent fromView:view];
+    if (![parent isKindOfClass:UIScrollView.class]) continue;
+    // only the page's own scrollers say when they scroll
+    if (![parent isKindOfClass:PeachScrollView.class]) return NO;
+    PeachScrollView* scroll = static_cast<PeachScrollView*>(parent);
+    if (!scroll.clipsToBounds || scroll.zoomScale != 1 || scroll.layer.animationKeys.count) return NO;
+    const CGRect window = scroll.bounds;
+    if (!CGRectIntersectsRect(extent, CGRectInset(window, -CGRectGetWidth(window) / 4, -CGRectGetHeight(window) / 4)))
+      return YES;
+  }
+  return NO;
+}
+
+- (void)applyControlChange:(peach_node)node {
+  auto change = _controlChanges.extract(node);
+  if (change.empty()) return;
+  const ControlChange& last = change.mapped();
+  [self configureContainer:node surface:_surface kind:last.kind record:last.record emit:last.emit];
+  // the record's colors are those of its commit, and the page's may have changed since
+  _cssControlsConfigured = YES;
+  _requestFrame();
+}
+
+- (void)applyControlChanges:(BOOL)all {
+  if (_updating || _controlChanges.empty()) return;
+  std::vector<peach_node> nodes;
+  for (const auto& [node, change] : _controlChanges)
+    if (all || change.due || ![self controlOutOfSight:node]) nodes.push_back(node);
+  for (const peach_node node : nodes) [self applyControlChange:node];
+}
+
+- (void)configureContainer:(peach_node)node surface:(peach_surface)surface
+                      kind:(NSString*)kind record:(NSData*)record emit:(PeachContainerEmit)emit {
   if ([kind isEqualToString:@"contextMenuInteraction"]) {
     auto interaction = peach_container::readContextMenu({static_cast<const uint8_t*>(record.bytes), record.length});
     if (!interaction || !interaction->triggerNode)
@@ -2001,6 +2071,12 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
     if (!menu) _contextMenuInteractions[trigger] = menu = [PeachContextMenu new];
     [menu configureMenu:*interaction emit:emit];
     const peach_node triggerNode = trigger.unsignedLongLongValue;
+    // a list that hides and shows again sends every row's menu again; a trigger that kept its
+    // view only needs the menu back on it, and mounting it again would redraw the whole row.
+    if (_attachments.contains(triggerNode) && [self viewForNode:triggerNode]) {
+      _dirtyContextMenus.push_back(triggerNode);
+      return;
+    }
     [self attachNode:triggerNode];
     _dirtyAttachments.insert(triggerNode);
     return;
@@ -2054,18 +2130,14 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   }
   Class effect = [kind isEqualToString:@"mask"] ? PeachMask.class
     : [kind isEqualToString:@"blur"] ? PeachBlur.class
-    : [kind isEqualToString:@"systemButton"] ? PeachSystemButton.class
     : [kind isEqualToString:@"edgeFade"] ? PeachEdgeFade.class : nil;
   const BOOL domText = [kind isEqualToString:@"domText"];
   id<PeachContainer> container = PeachFindNodeObject(_containers, node);
   // an input keeps its element when its type changes, and each host reads only its own record
-  Class host = domText ? PeachTextarea.class : [kind isEqualToString:@"systemButton"] ? PeachSystemButton.class
+  Class host = domText ? PeachTextarea.class
     : [kind isEqualToString:@"swiftUI"] ? PEACH_SWIFTUI_CLASS(PeachSwiftUI, @"PeachSwiftUI") : nil;
-  if (container && (host ? ![(id)container isKindOfClass:host]
-      : [(id)container isKindOfClass:PeachTextarea.class] || [(id)container isKindOfClass:PeachSystemButton.class])) {
-    [container detach];
-    _containers.erase(node);
-    peach_core_impl::layersSetPlatformFact(_core, node, peach_core_impl::LayerPlatformFact::placement, false);
+  if (container && (host ? ![(id)container isKindOfClass:host] : [(id)container isKindOfClass:PeachTextarea.class])) {
+    [self dropContainer:node];
     container = nil;
   }
   if (!container && effect) _containers[node] = container = [effect new];
@@ -2100,7 +2172,7 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
         if (!owner) return;
         owner->_dirtyAttachments.insert(node);
         owner->_requestFrame();
-      }];
+      } catchUp:^{ [weakSelf applyControlChange:node]; }];
   }
 #if !PEACH_PLAIN_IOS
   if (!container && [kind isEqualToString:@"inputAccessory"])
@@ -2247,7 +2319,46 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
     _dirtyAttachments.insert(node);
 }
 
+- (void)dropContainer:(peach_node)node {
+  [PeachFindNodeObject(_containers, node) detach];
+  _containers.erase(node);
+  peach_core_impl::layersSetPlatformFact(_core, node, peach_core_impl::LayerPlatformFact::placement, false);
+}
+
+- (void)systemButton:(peach_node)node {
+  id<PeachContainer> container = PeachFindNodeObject(_containers, node);
+  // an input keeps its element when its type changes
+  if ([(id)container isKindOfClass:PeachTextarea.class] || [(id)container isKindOfClass:PeachSwiftUIClassIfLoaded()])
+    [self dropContainer:node];
+  if (_systemButtons.try_emplace(node, nil).second) _cssControlsConfigured = YES;
+}
+
+// the core holds a native control in view wherever it stands, so a button is one only while the system draws it
+- (void)updateSystemButtons {
+  for (auto it = _systemButtons.begin(); it != _systemButtons.end();) {
+    auto& [node, button] = *it;
+    if (peach_core_impl::slotOf(_core, node) < 0) {
+      it = _systemButtons.erase(it);
+      continue;
+    }
+    ++it;
+    const uint32_t state = peach_node_system_button(_core, node);
+    if (!state) {
+      [button removeFromSuperview];
+      button = nil;
+      continue;
+    }
+    if (!button) {
+      button = [PeachSystemButton systemButton];
+      [self attachNode:node];
+      _dirtyAttachments.insert(node);
+    }
+    [button showState:state];
+  }
+}
+
 - (void)containerCommand:(peach_node)node name:(NSString*)name payload:(NSDictionary*)payload {
+  [self applyControlChange:node];
   id<PeachContainer> container = PeachFindNodeObject(_containers, node);
   if (![container respondsToSelector:@selector(command:payload:)])
     [NSException raise:NSInvalidArgumentException format:@"no native container for command %@", name];
@@ -3308,11 +3419,29 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   peach_accessibility_record accessibility{};
   const int slot = (layer - 2) / 2;
   const BOOL hasChildren = model.children->size() > (model.kind == kGroupLayer ? 1 : 0);
+  const bool textRuns = peach_core_impl::accessibilityTextRuns(_core, slot);
+  const int textRunParent = node->kind == PEACH_NODE_TEXT
+      ? _core->table->integers(slot)[peach_scene::kParent] : -1;
+  const bool inTextRuns = textRunParent >= 0 &&
+      peach_core_impl::accessibilityTextRuns(_core, textRunParent);
+  const auto applyTextRunFlags = [&] {
+    if (textRuns) {
+      accessibility.flags |= PEACH_ACCESSIBILITY_ELEMENT;
+      if (!accessibility.role) accessibility.role = PEACH_ACCESSIBILITY_ROLE_TEXT;
+    } else if (inTextRuns) {
+      accessibility.flags |= PEACH_ACCESSIBILITY_EXCLUDED;
+    }
+  };
   const auto revision = _core->cold[slot].accessibilityRevision();
-  const bool readsAccessibility = entry.accessibilityRevision != revision || entry.relatedAccessibility;
+  const bool textRunsChanged = entry.textRuns != textRuns;
+  const bool readsAccessibility = entry.accessibilityRevision != revision || entry.relatedAccessibility ||
+      textRunsChanged || entry.inTextRuns != inTextRuns;
   if (readsAccessibility) {
     peach_accessibility_read(_core, node->node, &accessibility);
+    applyTextRunFlags();
     entry.accessibilityRevision = revision;
+    entry.textRuns = textRuns;
+    entry.inTextRuns = inTextRuns;
     const bool passiveLeaf = PeachMayHavePassiveLeafBacking(node->kind) &&
       (!hasChildren || node->kind == PEACH_NODE_VECTOR);
     entry.accessibilityView = PeachNeedsAccessibilityView(accessibility, passiveLeaf);
@@ -3434,6 +3563,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         PeachMount* mount = weakMount;
         [mount markBackdropDirtyInView:view];
         [mount materializeApproachingRowsInScroll:view];
+        [mount applyControlChanges:NO];
       };
       scroll.onInsetsChanged = self.onScrollInsetsChanged;
     }
@@ -3514,6 +3644,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     };
     cssScroll.onScrollBackdrop = ^{
       [weakMount markBackdropDirtyInView:weakCssScroll];
+      [weakMount applyControlChanges:NO];
     };
     entry.cssScroll = cssScroll;
     _viewsMutated = YES;
@@ -3659,7 +3790,10 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     containerAccessibility != entry.containerAccessibility);
   if (updatesAccessibility) {
     entry.containerAccessibility = containerAccessibility;
-    if (!readsAccessibility && revision) peach_accessibility_read(_core, node->node, &accessibility);
+    if (!readsAccessibility && (revision || textRuns || inTextRuns)) {
+      peach_accessibility_read(_core, node->node, &accessibility);
+      applyTextRunFlags();
+    }
     PeachBoxView* axBox = [view isKindOfClass:PeachBoxView.class] ? static_cast<PeachBoxView*>(view) : nil;
     if (containerAccessibility) {
       if (!axBox || axBox.peachAccessibilityApplied) {
@@ -3667,7 +3801,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         view.accessibilityIdentifier = nil;
         view.accessibilityLabel = nil;
       }
-    } else if (axBox && !revision) {
+    } else if (axBox && !revision && !textRuns && !inTextRuns) {
       PeachResetBoxAccessibility(axBox);
     } else {
       PeachApplyAccessibility(view, _core, node->node, accessibility, _accessibilityLifetime);
@@ -3677,6 +3811,19 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       if (!_liveRegions[liveKey]) _liveRegions[liveKey] = NSNull.null;
     } else if (_liveRegions.count) {
       [_liveRegions removeObjectForKey:@(node->node)];
+    }
+    if (textRunsChanged) {
+      for (int child = _core->table->integers(slot)[peach_scene::kFirstChild]; child >= 0;
+           child = _core->table->integers(child)[peach_scene::kNextSibling]) {
+        if (_core->table->slot(child).kind != PEACH_NODE_TEXT) continue;
+        const uint32_t childLayer = uint32_t(child) * 2 + 2;
+        const auto& childEntry = _mounted.layer(childLayer);
+        if (!childEntry.handle || childEntry.flat || childEntry.inTextRuns == textRuns) continue;
+        LayerModel childModel;
+        peach_mount_node childNode;
+        if (_tree.model(childLayer, childModel) && peach_layers_node(_core, childLayer, &childNode) == PEACH_OK)
+          [self visit:&childNode layer:childLayer model:childModel scale:scale];
+      }
     }
   }
   UIBezierPath* ancestorClip = nil;
@@ -3825,6 +3972,14 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   }
   if (hasAttachment) {
     NSNumber* key = @(node->node);
+    if (PeachSystemButton* button = PeachFindNodeObject(_systemButtons, node->node)) {
+      if (button.superview != view) {
+        [view insertSubview:button atIndex:0];
+        // the content above it may be a layer with no view
+        [backing insertSublayer:button.layer atIndex:0];
+      }
+      if (!CGRectEqualToRect(button.frame, view.bounds)) button.frame = view.bounds;
+    }
     OneNativeSwitchView* control = _controls[key];
     if (control) {
       if (control.superview != view) [view addSubview:control];
@@ -3910,7 +4065,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
           static_cast<PeachBoxView*>(view).peachAccessibilityApplied;
       paragraph.paragraphAccessibilityIdentifier = paragraph.accessible && hasBoxIdentifier ? view.accessibilityIdentifier : nil;
       if (paragraph.accessible && hasBoxIdentifier) view.accessibilityIdentifier = nil;
-      if (excluded) {
+      if (excluded && !inTextRuns) {
         view.accessibilityTraits |= UIAccessibilityTraitStaticText;
         if (!accessibility.label.len) view.accessibilityLabel = PeachAccessibilityLabel(_core, node->node);
       }
@@ -4022,6 +4177,8 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     NSNumber* key = @(node);
     [_controls[key] removeFromSuperview];
     [_controls removeObjectForKey:key];
+    PeachSystemButton* const systemButton = PeachFindNodeObject(_systemButtons, node);
+    [systemButton removeFromSuperview];
     [_indicators[key] stopAnimating];
     [_indicators[key] removeFromSuperview];
     [_indicators removeObjectForKey:key];
@@ -4040,7 +4197,8 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     id<PeachContainer> container = PeachFindNodeObject(_containers, node);
     PeachContextMenu* contextMenu = _contextMenuInteractions[key];
     const BOOL canUnmount = [container respondsToSelector:@selector(unmount)];
-    if (safeArea || canUnmount || contextMenu || _portalNames.contains(node) || [_gpu holdsNode:node]) {
+    if (safeArea || canUnmount || contextMenu || systemButton || _portalNames.contains(node) ||
+        [_gpu holdsNode:node]) {
       const int slot = peach_core_impl::slotOf(_core, node);
       retainsAttachment = slot >= 0 && peach_core_impl::live(_core, slot);
     }
@@ -4064,6 +4222,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     } else {
       [container detach];
       _containers.erase(node);
+      _controlChanges.erase(node);
       peach_core_impl::layersSetPlatformFact(_core, node, peach_core_impl::LayerPlatformFact::placement, false);
       [_cssColoredControls removeObject:key];
       [_cssTextControls removeObject:key];
@@ -4210,6 +4369,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         PeachTextHasLinks(_core, record)) return;
   }
   const bool childlessBox = box && _core->table->integers(slot)[peach_scene::kFirstChild] < 0;
+  if (!childlessBox && peach_core_impl::accessibilityTextRuns(_core, slot)) return;
   const bool ownsAccessibilityGroup = !childlessBox;
   if (entry.accessibilityRevision != _core->cold[slot].accessibilityRevision()) {
     peach_accessibility_record accessibility{};
@@ -4338,6 +4498,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   if (update == PeachLayerUpdate::Descendant && entry.kind == PEACH_NODE_BOX && entry.backing &&
       !entry.pooled && entry.flat == (entry.view == nil) && !entry.clipsInParent &&
       CGRectIsNull(entry.projectedClip) && !entry.relatedAccessibility && !entry.cssClip && !entry.cssClipLayer && !entry.cssScroll &&
+      entry.textRuns == peach_core_impl::accessibilityTextRuns(_core, int((id - 2) / 2)) &&
       model.kind == kBackingLayer && model.paint->empty() && model.scroll->empty() &&
       !_keyboardMotion && !_cssEffectsViewportDrawn && _cssForegroundGroups.empty()) {
     if (!_attachments.contains(entry.handle) && !_gestureNodeSet.contains(entry.handle) &&
@@ -4549,6 +4710,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   }
   _keyboardMotion = motion;
   _nestedKeyboardMotion = nil;
+  [self applyControlChanges:NO];
   return status;
 }
 
@@ -4610,6 +4772,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   const bool cssMoved = _cssControlsConfigured || cssGeneration != _cssGeneration;
   _cssControlsConfigured = NO;
   _cssGeneration = cssGeneration;
+  if (cssMoved) [self updateSystemButtons];
   if (cssMoved) for (NSNumber* key in _cssTextControls.allObjects) {
     const peach_node node = key.unsignedLongLongValue;
     peach_css_text_style style;

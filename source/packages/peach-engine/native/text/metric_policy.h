@@ -256,6 +256,12 @@ struct IosBaselineInputs {
   double styleUnitsPerEm;
   double naturalLineHeight;
   double paragraphGaps;
+  // how far a label's images reach over the first line's ascent, and how much
+  // they grow all of its lines
+  double attachmentRise;
+  double attachmentGrowth;
+  // from a label's first baseline to its last
+  double lineSpread;
 };
 
 inline bool hasFlag(const IosBaselineInputs& input, IosBaselineFlag flag) {
@@ -321,9 +327,9 @@ inline double iosParagraphBaselineOffset(const IosBaselineInputs& input) {
     // baseline half its positive leading below the glyphs it draws, so that
     // half is added back. a compressed strut includes its negative half
     // leading in the reported baseline.
-    const double fittedAscent = !std::isnan(input.textFontScale) && hasFlag(input, kMinimumScaleFactor)
-                                    ? lineAscent * input.textFontScale
-                                    : lineAscent;
+    const double fittedAscent = (!std::isnan(input.textFontScale) && hasFlag(input, kMinimumScaleFactor)
+                                     ? lineAscent * input.textFontScale
+                                     : lineAscent) + input.attachmentRise;
     const double naturalLineHeight = uikitLabel ? input.naturalLineHeight : nan;
     const double labelLineHeight =
         std::isnan(naturalLineHeight) ? nan
@@ -333,7 +339,7 @@ inline double iosParagraphBaselineOffset(const IosBaselineInputs& input) {
     const double naturalLabelHeight =
         std::isnan(labelLineHeight) ? nan
                                     : labelLineHeight * input.lineCount + leading * (input.lineCount - 1) +
-                                          input.paragraphGaps;
+                                          input.paragraphGaps + input.attachmentGrowth;
     const double clippedAscent = !std::isnan(naturalLineHeight) && !std::isnan(labelLineHeight)
                                      ? naturalLineHeight - labelLineHeight
                                      : 0;
@@ -347,10 +353,16 @@ inline double iosParagraphBaselineOffset(const IosBaselineInputs& input) {
                    : std::ceil(((input.contentHeight - naturalLabelHeight) / 2) * deviceScale - 1e-6) /
                          deviceScale)
             : jsRound(((input.contentHeight - naturalLabelHeight) / 2) * deviceScale) / deviceScale;
+    // a label's last line stands on the nearest pixel, and each line above it on
+    // the pixel its distance reaches, which the painter's ceiling gives (ios 27,
+    // CR-da2bbfa7). paragraph gaps and set line heights are unmeasured there.
+    const double spread =
+        centeredShrink || input.paragraphGaps != 0 || hasFlag(input, kExplicitLineHeight)
+            ? 0 : input.lineSpread;
     offset = labelLeading +
              (centeredShrink ? std::ceil((fittedAscent - clippedAscent) * deviceScale - 1e-6) / deviceScale
-                             : jsRound((fittedAscent - clippedAscent) * deviceScale) / deviceScale) -
-             firstLineBaseline + std::max(0.0, leading) / 2;
+                             : jsRound((fittedAscent - clippedAscent + spread) * deviceScale) / deviceScale) -
+             spread - firstLineBaseline + std::max(0.0, leading) / 2;
   } else if (!std::isnan(compressedBaseline) && lines) {
     offset = compressedBaseline - firstLineBaseline;
   } else if (hasFlag(input, kFirstLineHasEmoji) && !hasFlag(input, kExplicitLineHeight) &&

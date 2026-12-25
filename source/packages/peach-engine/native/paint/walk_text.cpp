@@ -620,19 +620,26 @@ void placeText(int slot, TextRecord& record, double* data) {
         if (std::abs(px - std::round(px)) > 1e-3 || std::abs(py - std::round(py)) > 1e-3)
             transformedBacking = true;
     }
-    const double baseline = [&]() -> double {
-        if (!uikit) return 0;
+    const auto [baseline, lastBaseline] = [&]() -> std::pair<double, double> {
+        if (!uikit) return {};
+        const auto ends = [](double first, const std::vector<skia::textlayout::LineMetrics>& lines) {
+            return std::pair{first, lines.empty() ? first
+                                                  : first + lines.back().fBaseline - lines.front().fBaseline};
+        };
         if (record.geometryAttributed) {
             auto* ap = peach::lanePointer<peach_text::AttributedParagraph>(data[0]);
-            return ap ? ap->alphabeticBaseline() : 0;
+            return ap ? ends(ap->alphabeticBaseline(), ap->lines()) : std::pair{0.0, 0.0};
         }
         auto* p = peach::lanePointer<skia::textlayout::Paragraph>(data[0]);
-        return p ? p->getAlphabeticBaseline() : 0;
+        if (!p) return {};
+        std::vector<skia::textlayout::LineMetrics> lines;
+        if (p->lineNumber() > 1) p->getLineMetrics(lines);
+        return ends(p->getAlphabeticBaseline(), lines);
     }();
     const peach_text_paint::LeafMetrics metrics{
         g[peach_text_paint::kWidth], g[peach_text_paint::kHeight], data[1], g[peach_text_paint::kPadLeft], g[peach_text_paint::kPadTop], data[4], data[5],
         data[3], g[peach_text_paint::kOffsetY], g[peach_text_paint::kShiftX], g[peach_text_paint::kShiftY], g[peach_text_paint::kClipOffset], g[peach_text_paint::kFittedHeight],
-        baseline,
+        baseline, lastBaseline,
         g[peach_text_paint::kClips] != 0, bool(flags & peach_text_paint::kHostClip),
         uikit,
         bool(flags & peach_text_paint::kBacking), swift, bool(flags & peach_text_paint::kCoreText), input,
@@ -1041,6 +1048,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE double peach_scene_text(
         return peach_text::typographyOperation(static_cast<int32_t>(node), operation, data);
     if (operation >= 36 && operation <= 42)
         return peach_text::textMeasureOperation(static_cast<int32_t>(node), operation, data);
+    // building a paragraph places the node's children, which such a view places itself
+    if (operation == 34 && peach_text::placesOwnChildren(node)) return 0;
     if (operation == 34 || operation == 35)
         return peach_text::paragraphBuildOperation(static_cast<uint32_t>(node), operation, data);
     if (operation == 20) {

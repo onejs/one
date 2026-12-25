@@ -3,6 +3,7 @@
 #import "PeachViewPool.h"
 #import "PeachText.h"
 #import <objc/runtime.h>
+#include "../accessibility/accessibility.h"
 #include "../core/core.h"
 #include "peach_core_closure_fields.h"
 #include <charconv>
@@ -565,7 +566,14 @@ void PeachApplyAccessibility(UIView* view, peach_core* core, peach_node node,
     } else if (oldMask & kAxPerformAction) {
       box.performAccessibilityAction = nil;
     }
-    if (labelled || ((flags & PEACH_ACCESSIBILITY_ELEMENT) && !record.label.len)) {
+    const int slot = peach_core_impl::slotOf(core, node);
+    const bool textRuns = slot >= 0 && peach_core_impl::accessibilityTextRuns(core, slot);
+    if (textRuns && !labelled && !record.label.len) {
+      box.accessibilityName = ^NSString* {
+        return active ? computed(peach_accessibility_text, core, node) : nil;
+      };
+      newMask |= kAxNameBlock;
+    } else if (labelled || ((flags & PEACH_ACCESSIBILITY_ELEMENT) && !record.label.len)) {
       box.accessibilityName = ^NSString* {
         return active ? PeachAccessibilityLabel(core, node) : nil;
       };

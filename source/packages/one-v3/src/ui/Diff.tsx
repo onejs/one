@@ -74,6 +74,9 @@ const hunkTextStyle = oneStyle({
   fontSize: 11,
   lineHeight: '18px',
   whiteSpace: 'pre',
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
 })
 
 const rowStyle = oneStyle({
@@ -417,11 +420,13 @@ export const Diff = memo(function Diff({
             itemKey={(row) => row.key}
             estimatedRowHeight={22}
             renderItem={renderStackedRow}
-            style={{ ...viewportStyle, overflowX: 'auto' }}
+            style={viewportStyle}
           />
         )
       ) : (
-        <div style={{ overflowX: 'auto', maxHeight }}>
+        <div
+          style={maxHeight === undefined ? undefined : { overflowY: 'auto', maxHeight }}
+        >
           {resolvedLayout === 'split' ? (
             <div
               ref={attachWindow}

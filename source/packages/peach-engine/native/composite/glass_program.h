@@ -177,6 +177,7 @@ class GlassProgram {
             } else if (++it->idle >= kFieldPoolIdle) {
                 forgetBindGroups(it->view);
                 procs_.textureViewRelease(it->view);
+                procs_.textureDestroy(it->texture);
                 procs_.textureRelease(it->texture);
                 it = fieldPool_.erase(it);
             } else {
@@ -1380,7 +1381,7 @@ class GlassProgram {
         bool busy = false, used = false;
         int idle = 0;
     };
-    static constexpr int kFieldPoolIdle = 60;
+    static constexpr int kFieldPoolIdle = 600;
 
     const Procs& procs_;
     WGPUDevice device_;

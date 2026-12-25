@@ -61,15 +61,8 @@ bool isMeasuredLeaf(int slot);
 int adoptedOwner(int view);
 bool hasAdoptingView(int slot);
 int adoptingView(int slot);
-// a React owner keeps laying out the children a UIKit view adopted from it
-int reactAdoptingView(int owner);
-int reactAdoptedOwner(int view);
-bool isReactAdoptee(int slot);
-int reactAdopteeOwner(int slot);
 int adoptedLayoutOwner(int view);
 int adopteeLayoutOwner(int slot);
-// where a React insert or removal under `parent` lands: the view adopting parent's children, else parent
-peach_node reactTopologyParent(peach_node parent, peach_node child, bool inserting);
 bool adoptedUsesIntrinsicHeight(int slot);
 bool hasSurface(peach_surface surface);
 bool surfaceInTransaction(peach_surface surface);
@@ -115,7 +108,6 @@ void forgetAdoption(int slot);
 bool hasAnyAdoption();
 peach_status stageUIKitPlacement(peach_txn* txn, uint32_t scope, peach_node view,
                                 const peach_uikit::OnePlacement* placement);
-bool applyDeferredReactAdoption(peach_node view, peach_node oneNode, peach_node mask);
 void finishUIKitPlacements(bool committed);
 void onChildren(int slot, const int32_t* children, size_t count);
 void onGuestScopeClosed(peach_surface surface);

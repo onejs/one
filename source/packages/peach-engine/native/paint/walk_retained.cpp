@@ -520,6 +520,10 @@ private:
 
 
 
+// what a host chunk records under and its playback does not
+constexpr int kRecordingFlags =
+        kWalkRecording | kWalkNoViewportCull | kWalkNoReplay | kWalkNoGlassReplay;
+
 class LiveRetainedDraw final : public peach_recorded::WalkDrawable {
 public:
     uint8_t walkKind() const override { return peach_recorded::kWalkDrawableLive; }
@@ -532,7 +536,8 @@ public:
                      double pathGen)
         : fSlot(slot), fTag(ints(slot)[kTag]), fX(x), fY(y),
           fTx(tx - walk.retainedTx), fTy(ty - walk.retainedTy),
-          fPathGen(pathGen), fAlpha(walk.pathAlpha), fFlags(walk.retainedFlags),
+          fPathGen(pathGen), fAlpha(walk.pathAlpha),
+          fFlags(walk.retaining ? walk.retainedFlags : walk.flags & ~kRecordingFlags),
           fScheme(walk.scheme) {
         const auto p = peach_paint::projectedPlacement(slot);
         fX -= p.x;

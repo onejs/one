@@ -101,6 +101,9 @@ public class PeachActivity extends PeachActivityBase {
   static final int SCROLL_DRAG_ENDED = 2;
   static final int SCROLL_MOMENTUM_BEGAN = 3;
   static final int SCROLL_MOMENTUM_ENDED = 4;
+  static final int SCROLL_SOURCE_PROGRAMMATIC = 0;
+  static final int SCROLL_SOURCE_USER = 1;
+  static final int SCROLL_SOURCE_LAYOUT = 2;
   static {
     for (int index = 0; index < 26; index++)
       COMMAND_KEYS.put(KeyEvent.KEYCODE_A + index, String.valueOf((char) ('a' + index)));
@@ -497,6 +500,8 @@ public class PeachActivity extends PeachActivityBase {
   private AlertDialog alert;
   private int webFileRequestCode = 0x7000;
 
+  private final Context[] materialContexts = new Context[4];
+
   private String materialColor(String role, boolean dynamic, boolean dark) {
     // without dynamic color the app theme is the baseline palette, so dynamic roles read it
     if (role.isEmpty()) return null;
@@ -505,8 +510,13 @@ public class PeachActivity extends PeachActivityBase {
     int id = role.equals("background") ? android.R.attr.colorBackground
         : getResources().getIdentifier(attribute, "attr", getPackageName());
     if (id == 0) return null;
-    Integer color = MaterialColors.getColorOrNull(
-        new ContextThemeWrapper(this, materialTheme(dynamic, dark)), id);
+    int slot = (dynamic ? 2 : 0) | (dark ? 1 : 0);
+    Context themed = materialContexts[slot];
+    if (themed == null) {
+      themed = new ContextThemeWrapper(this, materialTheme(dynamic, dark));
+      materialContexts[slot] = themed;
+    }
+    Integer color = MaterialColors.getColorOrNull(themed, id);
     return color == null ? null : String.format(Locale.ROOT, "#%06x", color & 0xffffff);
   }
 
@@ -558,8 +568,12 @@ public class PeachActivity extends PeachActivityBase {
     if (clipboard == null) clipboard = new PeachClipboard(this, this::emitNativeSourceEvent);
     return clipboard;
   }
+  private SensorManager sensors() {
+    if (sensors == null) sensors = getSystemService(SensorManager.class);
+    return sensors;
+  }
   private PeachMotion motion() {
-    if (motion == null) motion = new PeachMotion(sensors, this::emitNativeSourceEvent);
+    if (motion == null) motion = new PeachMotion(sensors(), this::emitNativeSourceEvent);
     return motion;
   }
   private PeachLocation location() {
@@ -726,6 +740,9 @@ public class PeachActivity extends PeachActivityBase {
     }
   }
 
+  private boolean animatorScaleRegistered;
+  private Boolean hasHingeFeature;
+  private final float[] scrollVelocity = new float[2];
   private float[] documentHandles;
   private ActionMode documentSelectionMenu;
   private boolean nativeSelectionTakesTouch;
@@ -741,11 +758,6 @@ public class PeachActivity extends PeachActivityBase {
       readNotificationResponse(launchIntent);
     accessibility = getSystemService(AccessibilityManager.class);
     accessibility.addAccessibilityStateChangeListener(accessibilityChanged);
-    getContentResolver().registerContentObserver(
-        Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, animatorScaleChanged);
-    sensors = getSystemService(SensorManager.class);
-    if (sensors != null && Build.VERSION.SDK_INT >= 30)
-      hinge = sensors.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE);
     getWindow().setSoftInputMode((getWindow().getAttributes().softInputMode
         & ~WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
         | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -770,7 +782,7 @@ public class PeachActivity extends PeachActivityBase {
       shareTarget().receive(launchIntent);
     nativeSources = PeachAppNativeSources.attach(this, this::emitNativeSourceEvent);
     imageLoader = new PeachImageLoader(this, this::deliverImageRequest);
-    mount = new PeachMount(root, host.images::get, imageLoader, this::takeNativeTouch,
+    mount = new PeachMount(root, this::picture, imageLoader, this::takeNativeTouch,
         this::canStartNativeInput,
         this::takeNativeTouch, this::scrollMoved,
         (node, name, payload) -> {
@@ -805,7 +817,19 @@ public class PeachActivity extends PeachActivityBase {
     }
     setContentView(root);
     root.post(() -> {
-      if (!isDestroyed()) PeachNotifications.restore(this);
+      if (isDestroyed()) return;
+      getContentResolver().registerContentObserver(
+          Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, animatorScaleChanged);
+      animatorScaleRegistered = true;
+      if (Build.VERSION.SDK_INT >= 30) {
+        SensorManager manager = sensors();
+        if (manager != null) {
+          hinge = manager.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE);
+          if (hinge != null && resumed)
+            manager.registerListener(hingeListener, hinge, SensorManager.SENSOR_DELAY_NORMAL);
+        }
+      }
+      PeachNotifications.restore(this);
     });
   }
 
@@ -886,7 +910,9 @@ public class PeachActivity extends PeachActivityBase {
 
   @Override public void onTrimMemory(int level) {
     super.onTrimMemory(level);
-    if (attached && level >= TRIM_MEMORY_UI_HIDDEN) trimMemory(true);
+    if (!attached || level < TRIM_MEMORY_UI_HIDDEN) return;
+    trimMemory(true);
+    PeachVector.trim();
   }
 
   private void attachDevice() {
@@ -897,18 +923,25 @@ public class PeachActivity extends PeachActivityBase {
     Configuration configuration = getResources().getConfiguration();
     Insets safe = insets.getInsets(WindowInsetsCompat.Type.systemBars()
         | WindowInsetsCompat.Type.displayCutout());
-    int windowHeight = WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(this)
-        .getBounds().height();
+    int windowHeight = Build.VERSION.SDK_INT >= 30
+        ? getWindowManager().getCurrentWindowMetrics().getBounds().height()
+        : legacyWindowHeight();
     float density = metrics.density;
     boolean dark = (configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     boolean reducedMotion = Settings.Global.getFloat(
         getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f;
     boolean highContrast = contrast != null && contrast.high();
+    boolean hasHinge = hinge != null;
+    if (!hasHinge && Build.VERSION.SDK_INT >= 30) {
+      if (hasHingeFeature == null)
+        hasHingeFeature = getPackageManager().hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE);
+      hasHinge = hasHingeFeature;
+    }
     // the runtime the first attach starts calls services as it renders
     host.attach(this);
     attach(root.getWidth() / density, root.getHeight() / density, windowHeight / density, density,
            safe.top / density, safe.right / density, safe.bottom / density, safe.left / density,
-           dark, configuration.fontScale, hinge != null, hingeAngle, resumed, hasWindowFocus(),
+           dark, configuration.fontScale, hasHinge, hingeAngle, resumed, hasWindowFocus(),
            reducedMotion, highContrast, getCacheDir().getAbsolutePath());
     boolean firstAttach = !attached;
     attached = true;
@@ -917,6 +950,11 @@ public class PeachActivity extends PeachActivityBase {
     } else {
       requestFrame();
     }
+  }
+
+  private int legacyWindowHeight() {
+    return WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(this)
+        .getBounds().height();
   }
 
   final void requestFrame() {
@@ -939,7 +977,8 @@ public class PeachActivity extends PeachActivityBase {
   }
 
   private boolean stepFrameScroll() {
-    return mount.stepScrollSeeks();
+    boolean seeking = mount.stepScrollSeeks();
+    return mount.scrollSteps.step() || seeking;
   }
 
   private boolean finishDisplayFrame(double displayTime) {
@@ -960,7 +999,8 @@ public class PeachActivity extends PeachActivityBase {
       deliverElementCapture(request, null, 0, 0, 0, 0);
       return;
     }
-    View view = node == 0 ? root : mount.view(node);
+    PeachMount.Location loc = node == 0 ? null : mount.locate(node);
+    View view = node == 0 ? root : loc == null ? null : loc.host;
     View decor = window.getDecorView();
     if (view == null || !view.isAttachedToWindow() || view.getRootView() != decor) {
       deliverElementCapture(request, null, 0, 0, 0, 0);
@@ -968,10 +1008,15 @@ public class PeachActivity extends PeachActivityBase {
     }
     float density = view.getResources().getDisplayMetrics().density;
     if (density <= 0f) density = 1f;
+    double ox = loc != null && loc.elided ? loc.x : 0;
+    double oy = loc != null && loc.elided ? loc.y : 0;
     RectF local = hasRect
-        ? new RectF((float) (rx * density), (float) (ry * density),
-            (float) ((rx + rw) * density), (float) ((ry + rh) * density))
-        : new RectF(0, 0, view.getWidth(), view.getHeight());
+        ? new RectF((float) ((ox + rx) * density), (float) ((oy + ry) * density),
+            (float) ((ox + rx + rw) * density), (float) ((oy + ry + rh) * density))
+        : loc != null && loc.elided
+            ? new RectF((float) (ox * density), (float) (oy * density),
+                (float) ((ox + loc.width) * density), (float) ((oy + loc.height) * density))
+            : new RectF(0, 0, view.getWidth(), view.getHeight());
     if (local.isEmpty()) {
       deliverElementCapture(request, null, 0, 0, 0, 0);
       return;
@@ -1025,10 +1070,8 @@ public class PeachActivity extends PeachActivityBase {
       PeachImageLoader.Picture decoded = load == null ? null : load.picture;
       int width = decoded == null ? 0 : decoded.width;
       int height = decoded == null ? 0 : decoded.height;
-      if (!imageReady(resource, width, height, load == null ? null : load.encoded, load == null ? 0 : load.svg))
-        return;
-      if (decoded != null) host.images.put(resource, decoded);
-      requestFrame();
+      if (imageReady(resource, width, height, load == null ? null : load.encoded, load == null ? 0 : load.svg,
+          decoded)) requestFrame();
     });
   }
 
@@ -1260,18 +1303,22 @@ public class PeachActivity extends PeachActivityBase {
   }
 
   private double[] measureWindow(long node) {
-    View view = node == 0 ? root : mount.view(node);
+    PeachMount.Location loc = node == 0 ? null : mount.locate(node);
+    View view = node == 0 ? root : loc == null ? null : loc.host;
     if (view == null || !view.isAttachedToWindow()) return null;
     Matrix transform = new Matrix();
     view.transformMatrixToGlobal(transform);
-    RectF bounds = new RectF(0, 0, view.getWidth(), view.getHeight());
+    double density = view.getResources().getDisplayMetrics().density;
+    RectF bounds = loc != null && loc.elided
+        ? new RectF((float) (loc.x * density), (float) (loc.y * density),
+            (float) ((loc.x + loc.width) * density), (float) ((loc.y + loc.height) * density))
+        : new RectF(0, 0, view.getWidth(), view.getHeight());
     transform.mapRect(bounds);
     View window = view.getRootView();
     int[] screenOrigin = new int[2];
     int[] windowOrigin = new int[2];
     window.getLocationOnScreen(screenOrigin);
     window.getLocationInWindow(windowOrigin);
-    double density = view.getResources().getDisplayMetrics().density;
     return new double[] {
       (bounds.left - screenOrigin[0] + windowOrigin[0]) / density,
       (bounds.top - screenOrigin[1] + windowOrigin[1]) / density,
@@ -1508,7 +1555,8 @@ public class PeachActivity extends PeachActivityBase {
   @SuppressWarnings("unused") // called by the native runtime
   private int gestureScrollFind(long hostNode, int axis) {
     if (!attached || root == null || (axis != 0 && axis != 1)) return 0;
-    View hostView = hostNode == 0 ? root : mount.view(hostNode);
+    PeachMount.Location hostLoc = hostNode == 0 ? null : mount.locate(hostNode);
+    View hostView = hostNode == 0 ? root : hostLoc == null ? null : hostLoc.host;
     ArrayList<View> path = new ArrayList<>();
     hitTestViewPath(root, dispatchingTouchX, dispatchingTouchY, path);
     View fallback = null;
@@ -1795,8 +1843,11 @@ public class PeachActivity extends PeachActivityBase {
     if (!attached) return;
     float density = getResources().getDisplayMetrics().density;
     long time = SystemClock.uptimeMillis();
-    mount.recordScrollPhase(node, phase, x, y, time);
-    reportScroll(node, phase, x / density, y / density, vx / density, vy / density, time);
+    scrollVelocity[0] = vx;
+    scrollVelocity[1] = vy;
+    int source = mount.recordScrollPhase(node, phase, x, y, time, scrollVelocity);
+    reportScroll(node, phase, x / density, y / density,
+        scrollVelocity[0] / density, scrollVelocity[1] / density, time, source);
     requestFrame();
   }
 
@@ -2330,7 +2381,8 @@ public class PeachActivity extends PeachActivityBase {
   private void configureReservedRegions(long node) { mount.configureReservedRegions(node); }
 
   private String showAndroidMenu(long node, int request, byte[] items, int gravity) {
-    return menu().show(mount.view(node), items, gravity, selection -> root.post(() ->
+    PeachMount.Location loc = mount.locate(node);
+    return menu().show(loc == null ? null : loc.host, items, gravity, selection -> root.post(() ->
         deliverAndroidMenu(request, selection == null ? null : selection.type,
             selection == null ? null : selection.id, selection != null && selection.value,
             selection == null ? 0 : selection.index)));
@@ -2338,6 +2390,7 @@ public class PeachActivity extends PeachActivityBase {
 
   @Override public void onConfigurationChanged(Configuration configuration) {
     super.onConfigurationChanged(configuration);
+    java.util.Arrays.fill(materialContexts, null);
     mount.resetAppearanceContexts();
     attachDevice();
   }
@@ -2376,7 +2429,10 @@ public class PeachActivity extends PeachActivityBase {
     if (audio != null) audio.close();
     if (nativeSources != null) nativeSources.close();
     accessibility.removeAccessibilityStateChangeListener(accessibilityChanged);
-    getContentResolver().unregisterContentObserver(animatorScaleChanged);
+    if (animatorScaleRegistered) {
+      getContentResolver().unregisterContentObserver(animatorScaleChanged);
+      animatorScaleRegistered = false;
+    }
     if (contrast != null) contrast.close();
     if (alert != null) alert.dismiss();
     if (localAuthentication != null) localAuthentication.cancel();
@@ -2436,7 +2492,7 @@ public class PeachActivity extends PeachActivityBase {
   private native long hitTestInput(long inputRoot, float x, float y);
   private native long[] menuHitPath(long inputRoot, float x, float y);
   private native void reportScroll(long node, int phase, double x, double y,
-                                   double vx, double vy, double time);
+                                   double vx, double vy, double time, int source);
   private native void reportHinge(float angle);
   private native void reportAppState(boolean resumed);
   private native void reportAppFocus(boolean focused);
@@ -2448,5 +2504,8 @@ public class PeachActivity extends PeachActivityBase {
   private native void deliverContainer(long node, String event, String payload);
   private native void deliverImageRequest(int request, int width, int height, String error);
   native boolean registerInlineFont(String family, byte[] bytes);
-  private native boolean imageReady(int resource, int width, int height, byte[] encoded, long svg);
+  // the core keeps the picture for as long as an element shows the resource
+  private native boolean imageReady(int resource, int width, int height, byte[] encoded, long svg,
+                                    PeachImageLoader.Picture picture);
+  private native PeachImageLoader.Picture picture(int resource);
 }

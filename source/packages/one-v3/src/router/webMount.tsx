@@ -173,21 +173,15 @@ export async function mount<P extends CreateAppProps>(
     const routesReady = route
       ? runtime.modules.preload(route)
       : rootLayout && runtime.modules.load(rootLayout.file)
-    const firstLayout = runtime.hydrateLayoutFirst ? route?.layouts[0] : undefined
-    if (firstLayout) void routesReady?.catch(() => {})
-    const [redirect] = await Promise.all([
-      loaderReady,
-      stylesReady,
-      firstLayout ? runtime.modules.load(firstLayout.file) : routesReady,
-    ])
+    const [redirect] = await Promise.all([loaderReady, stylesReady, routesReady])
     if (redirect) {
       const target = withBasePath(redirect)
       if (isSafeNavigationUrl(target)) window.location.replace(target)
       return
     }
-    if (!firstLayout && seedBackStack) await seedBackStack(runtime, prepareRoute)
+    if (seedBackStack) await seedBackStack(runtime, prepareRoute)
     await resolveClientLoader(data)
-    return { afterMount: firstLayout ? routesReady : undefined }
+    return true
   }
   if (spa && documentReady) {
     const [Document, render] = await Promise.all([documentReady, renderReady])
@@ -295,7 +289,6 @@ export async function mount<P extends CreateAppProps>(
       },
       console.error,
     )
-  await ready.afterMount
   if (headless) return
   // the document holds clicks until the route has hydrated, then the latest is
   // sent once (earlyLinkTaps.ts)

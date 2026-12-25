@@ -5,6 +5,8 @@ type ColorEntries = readonly Pick<StyleEntry, 'field' | 'value'>[]
 
 const tintField = styleField('tintColor')
 const colorField = styleField('color')
+// the computed styles a control takes its colors from
+export const controlColors = [tintField, colorField] as const
 
 export function domControlTint(entries: ColorEntries | undefined) {
   return domColor(entries, tintField)

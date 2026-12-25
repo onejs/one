@@ -507,6 +507,11 @@ std::optional<SkRRect> SkRRect::transform(const SkMatrix& matrix) const {
         case kEmpty_Type: return MakeEmpty();
         case kRect_Type:  return MakeRect(newRect);
         case kOval_Type:  return MakeOval(newRect);
+        case kSimple_Type: {
+            // the corners of a mapped outline differ by the rounding of its points
+            const SkVector radii = matrix.mapVector(fRadii[0].fX, fRadii[0].fY);
+            return MakeRectXY(newRect, SkScalarAbs(radii.fX), SkScalarAbs(radii.fY));
+        }
         default:
             break;
     }

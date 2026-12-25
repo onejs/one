@@ -2777,6 +2777,7 @@ extern "C" peach_wheel_result peach_input_wheel(peach_core* core, peach_surface 
   if (!scope || core->active->transaction || !std::isfinite(x) || !std::isfinite(y) ||
       !std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(time)) return PEACH_WHEEL_PASSED;
   if (inputMode & PEACH_WHEEL_MAGNIFY_FLAG) {
+    if (!core->active->input->wants_wheel()) return PEACH_WHEEL_PASSED;
     settleLayout(core);
     const int root = slotOf(core, core->active->container);
     if (root < 0) return PEACH_WHEEL_PASSED;
@@ -2792,10 +2793,14 @@ extern "C" peach_wheel_result peach_input_wheel(peach_core* core, peach_surface 
     }
     return PEACH_WHEEL_PASSED;
   }
+  const bool wantsGestureWheel = core->active->input->wants_wheel();
+  if (!core->active->wheelObservers && core->active->hostCssScroll && !wantsGestureWheel)
+    return PEACH_WHEEL_PASSED;
   settleLayout(core);
   const int root = slotOf(core, core->active->container);
   if (root < 0) return PEACH_WHEEL_PASSED;
-  const int hit = hitWalk(core, root, x, y).slot;
+  const int hit = (core->active->wheelObservers || !core->active->hostCssScroll)
+      ? hitWalk(core, root, x, y).slot : -1;
   if (core->active->wheelObservers) {
     int observer = -1;
     bool blocking = false;
@@ -2820,8 +2825,8 @@ extern "C" peach_wheel_result peach_input_wheel(peach_core* core, peach_surface 
       if (blocking) return PEACH_WHEEL_HELD;
     }
   }
-  if (core->active->input->wheel(root, peach::input::gesture::WheelPhase::kDelta,
-                                 {x, y, dx, dy, time, false})) {
+  if (wantsGestureWheel && core->active->input->wheel(root, peach::input::gesture::WheelPhase::kDelta,
+                                                      {x, y, dx, dy, time, false})) {
     if (core->services.request_frame)
       core->services.request_frame(core->services.user, core->active->surface);
     return PEACH_WHEEL_PREVENTED;
@@ -3418,17 +3423,19 @@ struct CoreListHost final : peach::list::Host {
       if ((sel.anchor.node && inSubtree(slotOf(core, sel.anchor.node))) ||
           (sel.focus.node && inSubtree(slotOf(core, sel.focus.node))))
         textSelectionSet(core, core->active->surface, {}, {});
-#if defined(__APPLE__)
       std::vector<int> stack{row};
       while (!stack.empty()) {
         const int slot = stack.back();
         stack.pop_back();
-        if (core->table->slot(slot).kind == PEACH_NODE_IMAGE)
+        if (core->table->slot(slot).kind == PEACH_NODE_IMAGE) {
+          peach::resources::recycle(*core->resources, slot);
+#if defined(__APPLE__)
           core->active->recycledImages.insert(slot);
+#endif
+        }
         for (int child = ints(core, slot)[kFirstChild]; child >= 0; child = ints(core, child)[kNextSibling])
           stack.push_back(child);
       }
-#endif
       cssStyleResetSubtree(core, row);
     }
     // android draws a list on one surface, where a row moved to a whole pixel leaves a seam.
@@ -3452,6 +3459,7 @@ struct CoreListHost final : peach::list::Host {
     core->active->intersectionsDirty = true;
     layersChanged(core, row);
   }
+  void requestLayout(int) override { scheduleCommitLayout(core); }
 };
 }  // namespace
 

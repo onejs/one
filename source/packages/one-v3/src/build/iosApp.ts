@@ -30,7 +30,7 @@ import { nativeSubpaths, nativeVariant } from './subpaths'
 import type { IOSModuleUpdateBindings } from '../updates/iosModuleUpdates'
 
 const FILE_INPUT_PATTERN =
-  /type\s*=\s*["']file["']|type\s*:\s*["']file["']|\bshowPicker\b|\bHTMLInputElement\b/
+  /type\s*=\s*["']file["']|type\s*:\s*["']file["']|\bshowPicker\b/
 const CLIPBOARD_ITEM_PATTERN = /\bClipboardItem\b/
 const NAVIGATOR_PATTERN = /\bnavigator\b/
 const CLIPBOARD_PROP_PATTERN = /\bclipboard\b/
@@ -357,7 +357,7 @@ async function generateNativeApp(
         }[platform],
       )
   const initialRouteFiles = new Set<string>()
-  if (platform === 'ios' && !moduleUpdates && !development) {
+  if ((platform === 'ios' || platform === 'macos') && !moduleUpdates && !development) {
     const rootPage = routeManifest.pages.find((page) => {
       const normalized = page.pattern.replace(/\/\([^)]+\)/g, '') || '/'
       return normalized === '/'

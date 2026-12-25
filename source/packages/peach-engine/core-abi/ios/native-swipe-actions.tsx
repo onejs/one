@@ -9,7 +9,12 @@ import { useContext, useLayoutEffect, useRef, type ReactNode } from 'react'
 import type { ViewProps } from '@one/runtime/react-native/View'
 
 export type SwipeEdge = 'leading' | 'trailing'
-export type SwipeAction = { title: string; color?: string; destructive?: boolean }
+export type SwipeAction = {
+  title: string
+  color?: string
+  destructive?: boolean
+  ios?: { icon: string }
+}
 
 function sameActions(left: readonly SwipeAction[], right: readonly SwipeAction[]) {
   if (left === right) return true
@@ -17,7 +22,12 @@ function sameActions(left: readonly SwipeAction[], right: readonly SwipeAction[]
   for (let i = 0; i < left.length; i++) {
     const a = left[i]!
     const b = right[i]!
-    if (a.title !== b.title || a.color !== b.color || a.destructive !== b.destructive)
+    if (
+      a.title !== b.title ||
+      a.color !== b.color ||
+      a.destructive !== b.destructive ||
+      a.ios?.icon !== b.ios?.icon
+    )
       return false
   }
   return true
@@ -77,6 +87,7 @@ export function NativeSwipeActions({
           .string(action.title)
           .color(action.color === undefined ? undefined : processColor(action.color))
           .flag(action.destructive)
+          .string(action.ios?.icon)
     }
     controller.current!.send(out.flag(fullSwipe.leading).flag(fullSwipe.trailing))
   })

@@ -49,6 +49,20 @@ export function readNativeBuildOptions(
 // that read it: private ones, or every package once the person has said no.
 export const UNREPORTED_PACKAGES_KEY = '@peach/unreported-packages'
 
+// the native modules an app keeps in its own source, which only an image built from the
+// app can hold.
+export const LOCAL_NATIVE_MODULES_KEY = '@peach/local-native-modules'
+
+export function readLocalNativeModules(
+  versions: Readonly<PackageVersions> | null | undefined,
+): string[] {
+  const wire = versions?.[LOCAL_NATIVE_MODULES_KEY]
+  const names: unknown = wire === undefined ? [] : JSON.parse(wire)
+  if (!Array.isArray(names) || !names.every((name) => typeof name === 'string'))
+    throw new Error('invalid local native modules')
+  return names
+}
+
 // the packages of an uploaded bundle's install that iOS autolinking links. the
 // other entries also name config plugins and Android-only packages.
 export const IOS_PACKAGES_KEY = '@peach/ios-packages'
@@ -61,6 +75,14 @@ export function readIosPackages(versions: PackageVersions | null | undefined): s
     throw new Error('invalid iOS packages')
   return names
 }
+
+/** the reserved keys of an install record, which name no package. */
+export const INSTALL_RECORD_KEYS: ReadonlySet<string> = new Set([
+  NATIVE_BUILD_OPTIONS_KEY,
+  UNREPORTED_PACKAGES_KEY,
+  LOCAL_NATIVE_MODULES_KEY,
+  IOS_PACKAGES_KEY,
+])
 
 /** the names of `packages` a runtime may ask the registry to build. a bundle whose
  *  install no cli judged reports only names the registry already publishes. */

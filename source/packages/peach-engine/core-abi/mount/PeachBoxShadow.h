@@ -2,6 +2,8 @@
 #import <QuartzCore/QuartzCore.h>
 #include "../../native/paint/box_geometry.h"
 #include "../../native/composite/layer_types.h"
+#include "PeachLayerRadii.h"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <vector>
@@ -18,10 +20,22 @@ inline std::array<CGFloat, 4> PeachBoxShadowBorderWidths(
   return {};
 }
 
+// a layer's own corners mask most shadows without a picture or a path: a border covers what lies around the box of an
+// outer shadow, and a fill the padding box of an inset one.
+inline CALayer* PeachShadowMask(CALayer* existing, CGRect box, PeachLayerRounding rounding, CGFloat border) {
+  CALayer* mask = [existing isMemberOfClass:CALayer.class] ? existing : [CALayer layer];
+  mask.frame = CGRectInset(box, -border, -border);
+  mask.borderWidth = border;
+  mask.backgroundColor = border > 0 ? nil : CGColorGetConstantColor(kCGColorBlack);
+  if (rounding.radius > 0) rounding.radius += border;
+  PeachSetLayerRounding(mask, rounding);
+  return mask;
+}
+
 template <class Path>
 CALayer* PeachBoxShadow(const double* v, CGFloat scale, CGRect bounds,
     const std::array<CGSize, 4>& corners, Path path, const std::array<CGFloat, 4>& widths = {},
-    CALayer* shadow = nil, bool css = false,
+    CALayer* shadow = nil, bool css = false, bool curved = false,
     CALayer* (*maskCoverage)(CALayer*, CGPathRef, CGFloat, BOOL) = nullptr) {
   const BOOL inset = v[8] != 0;
   CGRect footprint = bounds;
@@ -60,7 +74,6 @@ CALayer* PeachBoxShadow(const double* v, CGFloat scale, CGRect bounds,
                               peach_box::spreadRadius(radius.height, spread));
   }
   CGPathRef shadowPath = hasShadowPath ? path(shadowRect, shadowCorners, inset) : nullptr;
-  CGPathRef cutout;
   if (inset) {
     CGMutablePathRef ring = CGPathCreateMutable();
     const CGFloat pad = std::max({std::abs(v[0]), std::abs(v[1]), v[2] * 2}) * 3 / scale + 1;
@@ -68,24 +81,41 @@ CALayer* PeachBoxShadow(const double* v, CGFloat scale, CGRect bounds,
     if (shadowPath) CGPathAddPath(ring, nullptr, shadowPath);
     shadow.shadowPath = ring;
     CGPathRelease(ring);
-    cutout = path(footprint, footprintCorners, false);
+  } else shadow.shadowPath = shadowPath;
+  const CGFloat blur = 2 * (v[2] * 2 / scale + 1);
+  const CGRect reach = CGRectInset(shadowRect, -blur, -blur);
+  const auto rounding = curved ? std::nullopt : PeachCircularRounding(footprint.size, footprintCorners);
+  CALayer* mask = nil;
+  if (rounding) {
+    // the border's outer corners are round, and hold the shadow's square ones.
+    const CGRect around = CGRectUnion(footprint, reach);
+    const CGFloat across = std::max(CGRectGetMinX(footprint) - CGRectGetMinX(around),
+                                    CGRectGetMaxX(around) - CGRectGetMaxX(footprint));
+    const CGFloat down = std::max(CGRectGetMinY(footprint) - CGRectGetMinY(around),
+                                  CGRectGetMaxY(around) - CGRectGetMaxY(footprint));
+    const CGFloat radius = rounding->radius;
+    const CGFloat border = std::max(CGFloat(1), std::ceil(std::hypot(across + radius, down + radius) - radius));
+    mask = PeachShadowMask(shadow.mask, footprint, *rounding, inset ? 0 : border);
   } else {
-    shadow.shadowPath = shadowPath;
-    CGPathRef shape = path(bounds, corners, false);
-    CGMutablePathRef ring = CGPathCreateMutableCopy(shape);
-    CGPathRef padding = path(CGRectInset(shadowRect, -2 * (v[2] * 2 / scale + 1), -2 * (v[2] * 2 / scale + 1)), shadowCorners, false);
-    CGPathAddPath(ring, nullptr, padding);
-    cutout = ring;
-    CGPathRelease(shape); CGPathRelease(padding);
+    CGMutablePathRef cutout = CGPathCreateMutable();
+    CGPathRef shape = path(footprint, footprintCorners, false);
+    CGPathAddPath(cutout, nullptr, shape);
+    CGPathRelease(shape);
+    if (!inset) {
+      CGPathRef padding = path(reach, shadowCorners, false);
+      CGPathAddPath(cutout, nullptr, padding);
+      CGPathRelease(padding);
+    }
+    if (maskCoverage) mask = maskCoverage(shadow.mask, cutout, scale, !inset);
+    if (!mask) {
+      CAShapeLayer* vector = [shadow.mask isKindOfClass:CAShapeLayer.class]
+          ? (CAShapeLayer*)shadow.mask : [CAShapeLayer layer];
+      vector.fillRule = inset ? kCAFillRuleNonZero : kCAFillRuleEvenOdd;
+      vector.path = cutout;
+      mask = vector;
+    }
+    CGPathRelease(cutout);
   }
-  CALayer* mask = maskCoverage ? maskCoverage(shadow.mask, cutout, scale, !inset) : nil;
-  if (!mask) {
-    CAShapeLayer* vector = [shadow.mask isKindOfClass:CAShapeLayer.class] ? (CAShapeLayer*)shadow.mask : [CAShapeLayer layer];
-    vector.fillRule = inset ? kCAFillRuleNonZero : kCAFillRuleEvenOdd;
-    vector.path = cutout;
-    mask = vector;
-  }
-  CGPathRelease(cutout);
   if (shadow.mask != mask) shadow.mask = mask;
   if (shadowPath) CGPathRelease(shadowPath);
   CGColorRelease(color);

@@ -41,7 +41,7 @@ peach_status stageMaskComposition(peach_txn* txn, uint32_t scope, peach_node nod
                                   std::span<const uint8_t> payload);
 enum class MaskRole : uint32_t { none, maskedView, maskSlot };
 peach_status stageMaskPlacement(peach_txn* txn, peach_node node, MaskRole role,
-                                bool viewMask = false, bool swiftUIOpacity = false);
+                                bool swiftUIOpacity = false, bool viewMask = false);
 peach_status stageTextTraits(peach_txn* txn, uint32_t scope, peach_node node,
                              std::span<const uint8_t> payload);
 peach_status stageGeometryEffect(peach_txn* txn, uint32_t scope, peach_node node,

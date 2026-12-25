@@ -16,6 +16,8 @@ namespace peach_paint {
 struct CssBackdropCache {
     SkBitmap source;
     sk_sp<SkImage> filtered;
+    // the screen pixels a side one of filtered's stands for. its last ones may reach past what was asked for
+    int reduction = 1;
     sk_sp<SkImageFilter> filter;
     SkRect area;
     SkMatrix matrix;
@@ -27,9 +29,15 @@ struct CssBackdropCapture {
     SkSurface* target;
     SkIRect screenPixels;
     CssBackdropCache& cache;
+    // the screen pixels a side one of target's stands for
+    int reduction = 1;
     sk_sp<SkImage> image;
     bool failed = false;
 };
+
+// whether half the pixels still hold all a blur of this standard deviation leaves. where it spans four of them, a
+// straight line between two is off by less than half a step of a color
+inline bool cssBackdropHalves(double pixels) { return pixels >= 8; }
 
 extern thread_local CssBackdropCapture* cssBackdropCapture;
 

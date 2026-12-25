@@ -1,5 +1,4 @@
 #include "../text/word_fade_ink.h"
-#include "one_surface.h"
 #include "peach_core_list.h"
 #include "scene_import.h"
 #include "node_paint_state.h"
@@ -18,15 +17,6 @@
 extern "C" void peach_layout_dirty_mark(int32_t slot, int mask);
 
 namespace {
-
-void adoptFabricVisibility(peach_core_scene::NodeRecord& node, uint32_t hostFlags) {
-  using namespace peach_core_scene;
-  const bool suppressed = hostFlags & kNodeHostFabricDrawnByParent;
-  if (!suppressed && !(node.flags & kImportedFabricDrawnByParent)) return;
-  constexpr uint32_t fabricVisibility = kFabricDrawnByParent | kImportedFabricDrawnByParent;
-  node.flags = (node.flags & ~fabricVisibility) | (suppressed ? fabricVisibility : 0u);
-  node.write(kHidden, bool(hostFlags & kNodeHostIntrinsicHidden));
-}
 
 constexpr bool isIncrementalFullEventRecord(uint16_t type) {
   return type == PEACH_SCENE_MEDIA_INTENT ||
@@ -126,7 +116,7 @@ template <typename Lookup>
 bool collectChildEdits(Table& table, peach_node parent, const Record& record, const Lookup& lookup,
                       std::vector<SceneImports::Changes::ChildEdit>& edits) {
   const int parentSlot = table.resolve(parent);
-  if (parentSlot < 0 || peach::one::reactAdoptingView(parentSlot) >= 0) return false;
+  if (parentSlot < 0) return false;
   const auto& old = table.slot(parentSlot).record->children;
   auto next = old.begin();
   const auto removeUntil = [&](auto end) {
@@ -483,6 +473,7 @@ int32_t validateRecord(const peach_scene_record& head, Record& record,
     case PEACH_SCENE_PAINT_STYLE:
     case PEACH_SCENE_GLASS_PROGRAM:
     case PEACH_SCENE_CONTROLLER_ACCESSIBILITY:
+    case PEACH_SCENE_HOST_METADATA:
     case PEACH_SCENE_SCROLL_POSITION: {
       if (record.length % sizeof(double) || !validate) return SceneImports::kValidateInvalid;
       const int32_t res = validate(user, head.type, record.bytes, record.length, canSkipFreshFull);
@@ -561,7 +552,6 @@ void applyRecord(void* user, int slot, const Payload& payload, const uint8_t* by
       entry.flags = (entry.flags & ~(kRotationUsesArrivingFrame | kImportedReactChild)) |
           (node.hostFlags & kNodeHostRotationUsesArrivingFrame ? kRotationUsesArrivingFrame : 0u) |
           (node.hostFlags & kNodeHostReactAuthored ? kImportedReactChild : 0u);
-      adoptFabricVisibility(entry, node.hostFlags);
       const bool created = (payload.value & SceneImports::kNodeCreated) != 0;
       if (!created || (node.hostFlags & (kNodeHostPaper | kNodeHostAndroidLinearText |
                                          kNodeHostSvgColorUsesPaintOpacity)) ||
@@ -1073,7 +1063,6 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
                   declared->kind == PEACH_NODE_VECTOR ? kSvgRootField : kViewField;
               constexpr uint32_t kSideEffectWireFlags =
                   peach_paint_record::kStickyHiddenWire | peach_paint_record::kRemoveClippedWire |
-                  peach_paint_record::kPlacementChildWire | peach_paint_record::kPlacementOriginWire |
                   peach_paint::kNodeRefreshHolding |
                   peach_paint::kNodeTextInput | peach_paint::kNodeHidden |
                   peach_paint::kNodeDetached | peach_paint::kNodeCssAboveInFlow;
@@ -1131,7 +1120,8 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
       }
     } else if (skipNonVisual &&
                (head.type == PEACH_SCENE_HIT || head.type == PEACH_SCENE_LAYOUT_PLACEMENT ||
-                head.type == PEACH_SCENE_CONTROLLER_ACCESSIBILITY || head.type == PEACH_SCENE_GUEST_VIEW)) {
+                head.type == PEACH_SCENE_CONTROLLER_ACCESSIBILITY ||
+                head.type == PEACH_SCENE_HOST_METADATA || head.type == PEACH_SCENE_GUEST_VIEW)) {
       if (head.flags || !head.node || !(head.node >> 32))
         return fail(PEACH_E_SCHEMA, index, head.type, "invalid record payload");
       bool keepGuest = false;
@@ -1187,7 +1177,6 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
         edit.nodeBytes = record.bytes;
         const auto nodeRec = read<peach_scene_node_record>(record.bytes);
         edit.kind = static_cast<uint8_t>(nodeRec.kind);
-        edit.reactAuthored = nodeRec.hostFlags & kNodeHostReactAuthored;
         freshNodes_.push_back(record.nodeIndex);
         freshKinds_.push_back(edit.kind);
         offset += head.length;
@@ -1218,13 +1207,11 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
       declarations_.push_back(recIndex);
       const auto nodeRec = read<peach_scene_node_record>(record.bytes);
       edit.kind = static_cast<uint8_t>(nodeRec.kind);
-      edit.reactAuthored = nodeRec.hostFlags & kNodeHostReactAuthored;
     }
     if (head.type == PEACH_SCENE_CHILDREN) {
       if (!fresh && oldNodes && !oldRetained) {
         const auto* stored = table_.record(edit.old);
         if (stored &&
-            peach::one::reactAdoptingView(table_.resolve(edit.old)) < 0 &&
             stored->children.size() >= record.length / sizeof(peach_node)) {
           size_t at = 0;
           record.unchanged = std::all_of(stored->children.begin(), stored->children.end(),
@@ -1295,23 +1282,17 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
         identity.owner.surface == batch.owner.surface &&
         identity.owner.generation == batch.owner.generation;
   };
-  // the publisher's children may live under the receiver's UIKit content view.
   const auto visitImportedChildren = [&](peach_node node, const auto& visit) -> peach_status {
-    const auto childrenOf = [&](peach_node parent) -> peach_status {
-      const auto* record = table_.record(parent);
-      if (!record) return PEACH_E_STALE_HANDLE;
-      for (peach_node child : record->children) {
-        const auto* entry = table_.record(child);
-        if (!entry) return PEACH_E_STATE;
-        if (!entry->origin) continue;
-        if (!owns(*entry->origin)) return PEACH_E_STATE;
-        if (const auto status = visit(child, entry->origin->node); status != PEACH_OK) return status;
-      }
-      return PEACH_OK;
-    };
-    if (const auto status = childrenOf(node); status != PEACH_OK) return status;
-    const auto adopter = peach::one::reactAdoptingView(table_.resolve(node));
-    return adopter < 0 ? PEACH_OK : childrenOf(table_.handle(adopter));
+    const auto* record = table_.record(node);
+    if (!record) return PEACH_E_STALE_HANDLE;
+    for (peach_node child : record->children) {
+      const auto* entry = table_.record(child);
+      if (!entry) return PEACH_E_STATE;
+      if (!entry->origin) continue;
+      if (!owns(*entry->origin)) return PEACH_E_STATE;
+      if (const auto status = visit(child, entry->origin->node); status != PEACH_OK) return status;
+    }
+    return PEACH_OK;
   };
   std::vector<int> exiting;
   if (!fresh && !retire && topologyChanged && exitCount) {
@@ -1595,10 +1576,8 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
     const bool nodeVerified = table_.slot(nodeSlot).surface == kSceneSurface;
     if (type == PEACH_SCENE_CHILDREN) {
       peach_node previousChild = PEACH_NODE_NONE;
-      peach_node previousAdoptedChild = PEACH_NODE_NONE;
       bool prevChildVerified = true;
       const int parentSlot = nodeSlot;
-      const bool hasAdopter = peach::one::reactAdoptingView(parentSlot) >= 0;
       const bool recordResolved = trackResolvedChildren && !record.unchanged;
       const uint32_t childStart = recordResolved ? uint32_t(resolvedChildren_.size()) : 0;
       for (size_t at = 0; at < record.length; at += sizeof(peach_node)) {
@@ -1611,19 +1590,15 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
         edit.records |= uint64_t{1} << kChildReference;
         if (record.unchanged) continue;
         if (recordResolved) resolvedChildren_.push_back(childSlot);
-        const bool authored = hasAdopter && (edit.has(PEACH_SCENE_NODE)
-            ? edit.reactAuthored : (table_.slot(childSlot).record->flags & kImportedReactChild) != 0);
-        const auto target = authored ? peach::one::reactTopologyParent(node, child, true) : node;
-        if (edit.old && table_.slot(childSlot).record->parent != target)
+        if (edit.old && table_.slot(childSlot).record->parent != node)
           reparented.emplace_back(childSlot, child);
-        auto& previous = target == node ? previousChild : previousAdoptedChild;
         const bool childVerified = table_.slot(childSlot).surface == kSceneSurface;
-        const auto status = (target == node && nodeVerified && childVerified && prevChildVerified)
-            ? txn.insertAfterVerified(target, child, previous)
-            : txn.insertAfter(target, child, previous);
+        const auto status = (nodeVerified && childVerified && prevChildVerified)
+            ? txn.insertAfterVerified(node, child, previousChild)
+            : txn.insertAfter(node, child, previousChild);
         if (status != PEACH_OK) return abandon(status, index(record));
-        previous = child;
-        if (target == node) prevChildVerified = childVerified;
+        previousChild = child;
+        prevChildVerified = childVerified;
       }
       if (recordResolved) {
         overrideStamp_[parentSlot] = epoch_;
@@ -1726,7 +1701,6 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
               (node.hostFlags & kNodeHostRotationUsesArrivingFrame ? kRotationUsesArrivingFrame : 0u) |
               (node.hostFlags & kNodeHostReactAuthored ? kImportedReactChild : 0u) |
               (node.kind == PEACH_NODE_TEXT ? kTextHostRecord : 0u);
-          adoptFabricVisibility(entry, node.hostFlags);
           if (__builtin_expect((node.hostFlags & (kNodeHostPaper | kNodeHostAndroidLinearText |
                                  kNodeHostSvgColorUsesPaintOpacity)) ||
               node.fabricTextEpsilon != 0, 0)) {
@@ -2183,7 +2157,6 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
         cycleStamp_[at] = visitEpoch;
         chain.push_back(at);
         if (parentStamp_[at] == epoch_) at = newParent_[at];
-        else if (const int owner = peach::one::reactAdopteeOwner(at); owner >= 0) at = owner;
         else at = table_.integers(at)[peach_scene::kParent];
       }
       if (at < 0) return abandon(PEACH_E_STATE);

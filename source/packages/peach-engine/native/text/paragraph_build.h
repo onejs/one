@@ -110,6 +110,8 @@ struct InlineEmbed {
     int placeholder = 0;
     double width = 0, height = 0, x = 0, y = 0;
     std::optional<double> topInset;
+    // how far its lower edge stands over the baseline
+    double lift = 0;
 };
 
 // an image marker a rich paragraph's decoration waits on
@@ -148,6 +150,8 @@ struct BuiltParagraph {
 struct MeasuredEmbed {
     int32_t slot = -1;
     double width = 0, height = 0;
+    int placeholder = -1;
+    double lift = 0;
 };
 
 // the paragraph yoga measures: the paint paragraph's shaping without its
@@ -213,5 +217,8 @@ enum ParagraphOperationFlag { kParagraphLines = 2, kParagraphPeek = 4 };
 // painted decoration mask after the slot and text range.
 // 35 releases it, recycling a plain one when data[0] is set
 double paragraphBuildOperation(int32_t slot, int operation, double* data);
+
+// whether a native view draws this text and places its children itself
+bool placesOwnChildren(uint64_t node);
 
 }  // namespace peach_text

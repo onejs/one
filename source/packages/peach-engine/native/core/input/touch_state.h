@@ -16,10 +16,8 @@ struct TouchRecord {
   gesture::Touch current, start, previous;
   peach_node target = PEACH_NODE_NONE;
   double time = 0, start_time = 0, previous_time = 0;
-  bool active = false, located = false, placed = false;
-  // location in the target, and page coordinates in its touch surface
-  using Point = std::array<double, 2>;
-  Point location{}, page{}, start_page{}, previous_page{};
+  bool active = false, placed = false;
+  std::array<double, 2> location{};
 };
 
 class TouchState;
@@ -29,7 +27,7 @@ struct TouchFrame {
     int id;
     int bank_index;
     int32_t target;
-    double x, y, page_x, page_y, local_x, local_y, time;
+    double x, y, local_x, local_y, time;
   };
   std::vector<Contact> active, changed;
   double time = 0;

@@ -355,9 +355,9 @@ void awaitCoalescedInput(bool (*has_input)(void*), void* ctx) {
 
 double frameTimeOriginMs(double host_origin_ms) {
   const auto& state = clockState();
-  if (!state.table_relay.bound() || peach_frame_mode() != kFrameModeRealtime)
-    return host_origin_ms;
-  // the browser display clock stores its origin after the guest clock trailer.
+  if (!state.table_relay.bound()) return host_origin_ms;
+  // the browser display clock stores its origin after the guest clock trailer. a stepped
+  // capture continues from its display time.
   constexpr size_t displayOriginOffset = kFrameRecordBytes + 56;
   const double origin = FrameRecord::bitsToDouble(
       state.table_relay.load_i64(state.fieldOffset(displayOriginOffset)));
@@ -365,7 +365,8 @@ double frameTimeOriginMs(double host_origin_ms) {
 }
 
 double pageEventFrameTimeMs(double page_time_ms, double page_origin_ms) {
-  if (page_origin_ms == 0.0) return page_time_ms;
+  // a stepped event already carries the display time
+  if (page_origin_ms == 0.0 || peach_frame_mode() != kFrameModeRealtime) return page_time_ms;
   return page_time_ms + (page_origin_ms - frameTimeOriginMs(page_origin_ms));
 }
 

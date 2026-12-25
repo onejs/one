@@ -34,7 +34,6 @@ declare module 'react' {
 }
 
 export interface CoreViewProps<Style = object> {
-  __peachFabricHost?: true | number | { tag: number; props: Record<string, unknown> }
   __peachHiddenStyle?: StyleProp<object>
   __peachNativeSurfaceId?: string
   __peachNativeSurfaceOpaque?: boolean

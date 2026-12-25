@@ -126,6 +126,7 @@ class ScenePublisher {
     bool (*hasRemoteAssetProps)(int) = nullptr;
     peach_list_presentation (*listRow)(int) = nullptr;
     std::vector<uint8_t> (*layerShader)(int) = nullptr;
+    std::span<const uint8_t> (*hostMetadata)(peach_node) = nullptr;
     // the slot's own opacity where the reader presents another over it, nan for the one it shows
     double (*ownOpacity)(int) = nullptr;
     // the style an animation shows on the slot in place of its own, empty for none
@@ -234,7 +235,7 @@ class ScenePublisher {
     uint64_t bitmap = 0, stacking = 0, hit = 0, scrollPosition = 0;
     uint64_t pictureVariants = 0, scroll = 0, modelScroll = 0, paintState = 0;
     uint64_t layoutPlacement = 0, controllerLayout = 0, guestView = 0, sharedLayout = 0;
-    uint64_t controllerAccessibility = 0;
+    uint64_t controllerAccessibility = 0, hostMetadata = 0;
     // the pixels per point its picture's shared images were sized for, 0 for none
     double pictureDensity = 0;
     // the width its guest bitmap was packed at, 0 for none

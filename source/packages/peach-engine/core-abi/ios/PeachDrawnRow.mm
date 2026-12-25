@@ -44,6 +44,8 @@ struct DrawnLayer {
   CGRect maskFrame = CGRectZero;
   CGRect maskContentsCenter = CGRectMake(0, 0, 1, 1);
   CGFloat maskContentsScale = 1;
+  // or the plain layer that masks it, by its fill or by its border alone
+  std::vector<DrawnLayer> maskLayer;
   // explicit shadowPath (PeachBoxShadow, native shadow, textShadow)
   id shadowPath;   // CGPathRef
   id shadowColor;  // CGColorRef
@@ -203,6 +205,13 @@ Capture capture(CALayer* layer, DrawnLayer& out, bool axisAligned = true, bool u
       out.maskPath = CFBridgingRelease(CGPathCreateCopy(shape.path));
       out.maskEvenOdd = [shape.fillRule isEqualToString:kCAFillRuleEvenOdd];
       out.maskFrame = shape.frame;
+    } else if (mask.class == CALayer.class && !mask.contents) {
+      DrawnLayer plain;
+      const auto opaque = [](id color) { return color && CGColorGetAlpha((__bridge CGColorRef)color) == 1; };
+      if (capture(mask, plain, nextAxisAligned, nextUniformScale) != Capture::Drawn ||
+          (plain.background ? !opaque(plain.background) : plain.borderWidth <= 0 || !opaque(plain.borderColor)))
+        return Capture::Unsupported;
+      out.maskLayer.push_back(std::move(plain));
     } else {
       if (!isImage(mask.contents) || !CGRectEqualToRect(mask.contentsRect, CGRectMake(0, 0, 1, 1)) ||
           ![mask.contentsGravity isEqualToString:kCAGravityResize] || !isValidContentsCenter(mask.contentsCenter))
@@ -517,6 +526,35 @@ void drawShadow(CGContextRef context, const DrawnLayer& layer, CGPathRef clipSha
   CGColorRelease(shadowColor);
 }
 
+// core animation draws a border inside the bounds
+void addBorder(CGContextRef context, const DrawnLayer& layer, CGPathRef shape) {
+  CGContextAddPath(context, shape);
+  CGRect inner = CGRectInset(layer.bounds, layer.borderWidth, layer.borderWidth);
+  if (!layer.edgeAntialiasing && !CGRectIsEmpty(inner)) inner = snapToPixels(context, inner);
+  if (CGRectIsEmpty(inner)) return;
+  DrawnLayer innerShape;
+  innerShape.radius = MAX(0, layer.radius - layer.borderWidth);
+  innerShape.corners = layer.corners;
+  innerShape.continuous = layer.continuous;
+  CGPathRef hole = createShape(innerShape, inner);
+  CGContextAddPath(context, hole);
+  CGPathRelease(hole);
+}
+
+void clipToLayer(CGContextRef context, const DrawnLayer& mask) {
+  CGContextConcatCTM(context, mask.toParent);
+  CGPathRef shape = createShape(mask, mask.edgeAntialiasing ? mask.bounds : snapToPixels(context, mask.bounds));
+  if (mask.background) {
+    CGContextAddPath(context, shape);
+    CGContextClip(context);
+  } else {
+    addBorder(context, mask, shape);
+    CGContextEOClip(context);
+  }
+  CGPathRelease(shape);
+  CGContextConcatCTM(context, CGAffineTransformInvert(mask.toParent));
+}
+
 void draw(CGContextRef context, const DrawnLayer& layer) {
   CGContextSaveGState(context);
   CGContextConcatCTM(context, layer.toParent);
@@ -543,6 +581,8 @@ void draw(CGContextRef context, const DrawnLayer& layer) {
     if (layer.maskEvenOdd) CGContextEOClip(context);
     else CGContextClip(context);
     if (origin.x != 0 || origin.y != 0) CGContextTranslateCTM(context, -origin.x, -origin.y);
+  } else if (!layer.maskLayer.empty()) {
+    clipToLayer(context, layer.maskLayer.front());
   }
   const bool snaps = !layer.edgeAntialiasing;
   const CGRect bounds = snaps ? snapToPixels(context, layer.bounds) : layer.bounds;
@@ -564,19 +604,8 @@ void draw(CGContextRef context, const DrawnLayer& layer) {
   if (layer.borderWidth > 0) {
     auto border = (__bridge CGColorRef)layer.borderColor;
     if (border && CGColorGetAlpha(border) > 0) {
-      // core animation draws the border inside the bounds, over contents and sublayers
-      CGContextAddPath(context, shape);
-      CGRect inner = CGRectInset(layer.bounds, layer.borderWidth, layer.borderWidth);
-      if (snaps && !CGRectIsEmpty(inner)) inner = snapToPixels(context, inner);
-      DrawnLayer innerShape;
-      innerShape.radius = MAX(0, layer.radius - layer.borderWidth);
-      innerShape.corners = layer.corners;
-      innerShape.continuous = layer.continuous;
-      if (!CGRectIsEmpty(inner)) {
-        CGPathRef hole = createShape(innerShape, inner);
-        CGContextAddPath(context, hole);
-        CGPathRelease(hole);
-      }
+      // over contents and sublayers
+      addBorder(context, layer, shape);
       CGContextSetFillColorWithColor(context, border);
       CGContextEOFillPath(context);
     }

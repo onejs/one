@@ -51,20 +51,28 @@ final class PeachText {
     Typeface resolve(String family, int weight, boolean italic);
   }
 
-  private final TextView measuring;
-  private final TextPaint basePaint;
-  private final int breakStrategy;
-  private final int hyphenationFrequency;
+  private final Context appContext;
+  private TextView measuring;
+  private TextPaint basePaint;
+  private int breakStrategy;
+  private int hyphenationFrequency;
   private final TypefaceResolver typefaces;
   private Paragraph measured;
 
   PeachText(PeachActivity activity) {
+    appContext = activity.getApplicationContext();
     typefaces = activity.typefaceResolver();
-    measuring = new TextView(activity.getApplicationContext());
-    measuring.setLayoutParams(new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
-    basePaint = new TextPaint(measuring.getPaint());
-    breakStrategy = measuring.getBreakStrategy();
-    hyphenationFrequency = measuring.getHyphenationFrequency();
+  }
+
+  private TextView ensureMeasuring() {
+    if (measuring == null) {
+      measuring = new TextView(appContext);
+      measuring.setLayoutParams(new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+      basePaint = new TextPaint(measuring.getPaint());
+      breakStrategy = measuring.getBreakStrategy();
+      hyphenationFrequency = measuring.getHyphenationFrequency();
+    }
+    return measuring;
   }
 
   static Typeface systemTypeface(String family, int weight, boolean italic) {
@@ -549,6 +557,7 @@ final class PeachText {
       if (cap >= 1) sizePx = Math.min(sizePx, size * metrics.density * cap);
       float pixels = (float) Math.ceil(sizePx);
       Typeface font = host.typefaces.resolve(family, weight, (flags & 2) != 0);
+      host.ensureMeasuring();
       TextPaint paint = new TextPaint(host.basePaint);
       paint.density = metrics.density;
       paint.setTypeface(font);
@@ -966,13 +975,14 @@ final class PeachText {
   }
 
   private Layout layout(Paragraph paragraph, double width, int widthMode, double height, int heightMode) {
-    float density = measuring.getResources().getDisplayMetrics().density;
+    TextView view = ensureMeasuring();
+    float density = view.getResources().getDisplayMetrics().density;
     if (measured != paragraph) {
       measured = paragraph;
-      paragraph.apply(measuring, density, false);
+      paragraph.apply(view, density, false);
     }
-    measuring.measure(spec(width * density, widthMode), spec(height * density, heightMode));
-    return measuring.getLayout();
+    view.measure(spec(width * density, widthMode), spec(height * density, heightMode));
+    return view.getLayout();
   }
 
   private static int spec(double pixels, int mode) {
@@ -1045,5 +1055,5 @@ final class PeachText {
     return result;
   }
 
-  DisplayMetrics metrics() { return measuring.getResources().getDisplayMetrics(); }
+  DisplayMetrics metrics() { return appContext.getResources().getDisplayMetrics(); }
 }

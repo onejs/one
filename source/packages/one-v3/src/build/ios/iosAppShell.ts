@@ -1,6 +1,7 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  copyFileSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -1764,7 +1765,7 @@ export async function buildIOSArtwork({
         name: string,
         light: string,
         dark: string | undefined,
-        resize: string,
+        resize: 'contain' | 'cover' | 'background',
       ) {
         const directory = join(catalog, name + '.imageset')
         if (existsSync(directory))
@@ -1777,12 +1778,23 @@ export async function buildIOSArtwork({
           { source: dark, appearance: 'dark' },
         ]) {
           if (!source) continue
+          const appearances =
+            appearance === 'dark'
+              ? { appearances: [{ appearance: 'luminosity', value: 'dark' }] }
+              : {}
+          // the catalog stores a jpeg as it is, a tenth the size of its pixels
+          if (resize === 'background' && /\.jpe?g$/i.test(source)) {
+            const filename = appearance + '.jpg'
+            copyFileSync(resolve(root, source), join(directory, filename))
+            images.push({ idiom: 'universal', filename, scale: '1x', ...appearances })
+            continue
+          }
           const dimensions = execFileSync(
             compiler,
             [
               resolve(root, source),
               join(directory, appearance),
-              resize,
+              resize === 'contain' ? resize : 'cover',
               appearance === 'dark' ? darkColor : lightColor,
               String(resize === 'contain' ? width : 0),
             ],
@@ -1794,9 +1806,7 @@ export async function buildIOSArtwork({
               idiom: 'universal',
               filename: appearance + (scale === 1 ? '' : `@${scale}x`) + '.png',
               scale: `${scale}x`,
-              ...(appearance === 'dark'
-                ? { appearances: [{ appearance: 'luminosity', value: 'dark' }] }
-                : {}),
+              ...appearances,
             })
           }
         }
@@ -1816,7 +1826,7 @@ export async function buildIOSArtwork({
           'SplashBackgroundImage',
           splash.backgroundImage,
           splash.dark?.backgroundImage,
-          'cover',
+          'background',
         )
       writeAsset(join(catalog, 'SplashBackground.colorset'), {
         colors: colorSet(splash.backgroundColor, splash.dark?.backgroundColor),

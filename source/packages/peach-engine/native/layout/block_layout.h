@@ -333,6 +333,8 @@ class Tree {
   virtual InlineEngine* inlineEngine() = 0;
   virtual bool absolutePlacementRetained(int32_t node, const AbsoluteInputs&) = 0;
   virtual void rememberAbsolutePlacement(int32_t node, const AbsoluteInputs&) = 0;
+  virtual bool absoluteAtomicSizeRetained(int32_t, double, double, double, bool, double, double&) { return false; }
+  virtual void rememberAbsoluteAtomicSize(int32_t, double, double, double, bool, double, double) {}
   virtual bool blockChildRetained(int32_t, const BlockChildInputs&, BlockChildResult&) { return false; }
   virtual void rememberBlockChild(int32_t, const BlockChildInputs&, const BlockChildResult&) {}
   virtual void positionedAnchor(int32_t slot, InlinePoint offset, bool right) = 0;

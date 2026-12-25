@@ -111,7 +111,8 @@ bool texture(const Value& v, double limit, bool registration = false) {
   if (v.has("arrayLength") && !positive(layers)) return false;
   if (v.has("cube") && (!isTrue(v.get("cube")) || v.get("width").number != v.get("height").number)) return false;
   if (v.has("storageWrite") && (!isTrue(v.get("storageWrite")) ||
-      !oneOf(format, {"rgba8unorm", "bgra8unorm", "rgb10a2unorm", "r16float", "r32float", "r32uint", "rgba32sint", "rgba32uint"}))) return false;
+      !oneOf(format, {"rgba8unorm", "bgra8unorm", "rgb10a2unorm", "r16float", "r32float", "r32uint", "rgba32sint", "rgba32uint"}) &&
+      !(format.text == "bgra8unorm-srgb" && v.has("privateTexture")))) return false;
   if (v.has("srgbView") && (!v.has("privateTexture") || !isTrue(v.get("srgbView")) ||
       v.has("storageWrite") || format.text != "rgba8unorm")) return false;
   if (v.has("privateTexture"))
@@ -727,6 +728,9 @@ bool operation(const Value& v) {
     return validId(v.get("id")) && (type == "releaseLayer" ||
         (v.get("opaque").kind == PEACH_SERVICE_BOOLEAN && (!v.has("layer") || validId(v.get("layer")))));
   }
+  if (type == "realityFrame" || type == "realityPresent")
+    return positive(v.get("view")) && positive(v.get("width")) && positive(v.get("height")) &&
+        (type == "realityPresent" ? positive(v.get("id")) : positive(v.get("color")) && positive(v.get("depth")));
   if (type == "registerPrivateBuffer")
     return positive(v.get("length")) && (v.has("bytes")
         ? v.get("length").number <= limit && base64(v.get("bytes")) && bufferLength(v) == v.get("length").number

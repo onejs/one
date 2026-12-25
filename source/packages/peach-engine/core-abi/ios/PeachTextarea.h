@@ -9,7 +9,8 @@ void PeachRevealMultilineCaret(UITextView* view);
 - (instancetype)initWithKeyboard:(PeachKeyboard*)keyboard core:(peach_core*)core
                          surface:(peach_surface)surface
                             node:(peach_node)node multiline:(BOOL)multiline
-                    requestMount:(void (^)(void))requestMount;
+                    requestMount:(void (^)(void))requestMount
+                         catchUp:(void (^)(void))catchUp;
 - (void)configureControl:(const peach_container::TextControl&)spec emit:(PeachContainerEmit)emit;
 - (CGSize)sizeThatFits:(CGSize)proposal widthExact:(BOOL)widthExact;
 @end

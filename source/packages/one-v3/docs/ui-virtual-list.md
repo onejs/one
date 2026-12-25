@@ -137,7 +137,7 @@ export function ScrollPanel({ children }: { children: React.ReactNode }) {
 
 ## `UI.List`, `ListItem`, and `Swipeable`
 
-For a short list, compose `UI.ListItem` rows, which have `Title` and `Subtitle` parts, and wrap a row in `UI.Swipeable` to reveal actions from its `leading` or `trailing` edge. On iOS the actions are UIKit's own swipe actions.
+For a short list, compose `UI.ListItem` rows, which have `Title` and `Subtitle` parts, and wrap a row in `UI.Swipeable` to reveal actions from its `leading` or `trailing` edge. On iOS the actions are UIKit's own swipe actions, and `ios={{ icon: 'archivebox.fill' }}` draws an action as an SF Symbol, with its text as the accessibility label.
 
 ```tsx fileName=components/InboxRow.tsx
 import * as UI from 'one/ui'
@@ -158,7 +158,9 @@ export function InboxRow({
         <UI.ListItem.Subtitle>{preview}</UI.ListItem.Subtitle>
       </UI.ListItem.Root>
       <UI.Swipeable.Actions edge="trailing">
-        <UI.Swipeable.Action onAction={onArchive}>Archive</UI.Swipeable.Action>
+        <UI.Swipeable.Action ios={{ icon: 'archivebox.fill' }} onAction={onArchive}>
+          Archive
+        </UI.Swipeable.Action>
       </UI.Swipeable.Actions>
     </UI.Swipeable.Root>
   )

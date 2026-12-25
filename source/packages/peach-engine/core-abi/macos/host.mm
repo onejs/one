@@ -792,6 +792,18 @@ static void startTestInput() {
   _defaultMenus = main.itemArray;
   _desktopMenus = [NSMutableArray new];
   [self refreshMenus];
+  // pre-populate AppKit's lazy Window/Services menus on the next turn after frame 1 using an
+  // unbindable CGEvent-backed key (F20 + all modifiers) so the first user shortcut skips the fill stall.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (!NSApp.mainMenu || !NSApp.isRunning) return;
+    CGEventRef cg = CGEventCreateKeyboardEvent(nullptr, (CGKeyCode)90, true);
+    if (!cg) return;
+    CGEventSetFlags(cg, kCGEventFlagMaskCommand | kCGEventFlagMaskAlternate |
+                        kCGEventFlagMaskControl | kCGEventFlagMaskShift);
+    NSEvent* event = [NSEvent eventWithCGEvent:cg];
+    CFRelease(cg);
+    if (event) [NSApp.mainMenu performKeyEquivalent:event];
+  });
 }
 - (void)scheduleDefaultMenus {
   if (_menusScheduled || !_didFinishLaunching || (!_firstFrameShown && _windows.count > 0)) return;
@@ -811,6 +823,13 @@ static void startTestInput() {
   }
 }
 - (void)applicationWillFinishLaunching:(NSNotification*)notification {
+  NSString* testAppearance = NSProcessInfo.processInfo.environment[@"ONE_TEST_APPEARANCE"];
+  if ([testAppearance isEqualToString:@"light"])
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+  else if ([testAppearance isEqualToString:@"dark"])
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  startTestInput();
+  [self startHost];
 }
 - (PeachMacWindow*)makeWindow:(NSString*)identifier kind:(NSString*)kind root:(PeachMacRoot*)existingRoot {
   NSDictionary* definition = _desktop[@"windows"][kind];
@@ -943,7 +962,14 @@ static void startTestInput() {
   runtime.wake = ^{ PeachMacApp* owner = weak; if (owner) peach::host::loopRequestFrame(owner->_loop, peach::host::kFrameExternal); };
   window.publishGeometry = ^(PeachMacWindow* updated) { [weak stateChanged:updated]; };
   _windows[window.windowId] = window;
-  if (!_displayLink) [self linkDisplayTo:window];
+  if (!_displayLink) {
+    if (_firstFrameShown) [self linkDisplayTo:window];
+    else dispatch_async(dispatch_get_main_queue(), ^{
+      PeachMacApp* owner = weak;
+      if (owner && owner->_running && !owner->_displayLink)
+        [owner linkDisplayTo:owner->_windows.allValues.firstObject];
+    });
+  }
 }
 - (void)scheduleDesktopTasks {
   if (_desktopTasksScheduled) return;
@@ -1018,6 +1044,7 @@ static void startTestInput() {
   }
   window.awaitingHandoffShow = NO;
   [window makeKeyAndOrderFront:nil];
+  if (!_firstFrameShown) [CATransaction flush];
   if (window.hasPendingHandoffTarget) {
     const NSRect target = window.pendingHandoffTarget;
     window.hasPendingHandoffTarget = NO;
@@ -1060,6 +1087,10 @@ static void startTestInput() {
       } else {
         [owner addChildWindow:window ordered:NSWindowAbove];
       }
+    }
+    if (!_firstFrameShown && !_launchScreenHeld && _loop) {
+      peach::host::loopRuntimeTurn(_loop);
+      peach::host::loopFrame(_loop, CACurrentMediaTime() * 1000);
     }
     [self showNewWindow:window];
     return window;
@@ -1364,7 +1395,7 @@ static void startTestInput() {
       controller.view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
       [window.root addSubview:controller.view];
     }
-    peach::host::loopFrame(_loop, CACurrentMediaTime() * 1000);
+    peach::host::loopFrame(_loop, CACurrentMediaTime() * 1000, 0);
     [self showNewWindow:window];
   }
   [self runTasks];
@@ -1450,13 +1481,7 @@ static void startTestInput() {
 }
 - (void)applicationDidFinishLaunching:(NSNotification*)notification {
   _didFinishLaunching = YES;
-  NSString* testAppearance = NSProcessInfo.processInfo.environment[@"ONE_TEST_APPEARANCE"];
-  if ([testAppearance isEqualToString:@"light"])
-    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
-  else if ([testAppearance isEqualToString:@"dark"])
-    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
   peachAppleStartUpdates();
-  startTestInput();
   [self startHost];
   [self scheduleDefaultMenus];
 }
@@ -1475,7 +1500,7 @@ static void startTestInput() {
     }
   }
   // the display link first fires once the window server shows a window, so until then each task draws the frame
-  if (!_linked && _frameArmed) peach::host::loopFrame(_loop, CACurrentMediaTime() * 1000);
+  if (!_linked && _frameArmed) peach::host::loopFrame(_loop, CACurrentMediaTime() * 1000, 0);
 }
 - (void)linkDisplayTo:(PeachMacWindow*)window {
   [_displayLink invalidate];

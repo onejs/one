@@ -2,7 +2,13 @@ export declare const Urgent = 1;
 export declare const Transition = 2;
 export declare const Store = 4;
 export declare const Default = 8;
-export type Lane = typeof Urgent | typeof Transition | typeof Store | typeof Default;
+export declare const OtherDefault = 16;
+export declare const anyDefault: number;
+export type DefaultLane = typeof Default | typeof OtherDefault;
+export type Lane = typeof Urgent | typeof Transition | typeof Store | DefaultLane;
+export declare function laneRecord(): Record<Lane, number>;
+export declare function isDefault(lane: Lane): lane is DefaultLane;
+export declare function otherDefault(lane: DefaultLane): DefaultLane;
 type Update<T> = {
     lane: Lane | 0;
     value: T;

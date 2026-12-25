@@ -1,4 +1,5 @@
 import { Children, Fragment, isValidElement, type ReactNode } from 'react'
+import type { SFSymbolName } from '../platform/types'
 
 export type SwipeEdge = 'leading' | 'trailing'
 
@@ -15,6 +16,8 @@ export type SwipeableActionProps = {
   destructive?: boolean
   // the skin role that draws the action's button on web; UIKit draws its own
   skin?: string
+  // the SF Symbol UIKit draws in place of the title, which stays its accessibility label
+  ios?: { icon: SFSymbolName }
   onAction(): void
 }
 

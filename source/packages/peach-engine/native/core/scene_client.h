@@ -83,7 +83,6 @@ void notifyHostChildrenChange(peach_node node);
 void notifyListRowFlowChanged(peach_node parent);
 void assignConnectedStyle(peach_node node, double owner, peach_handle style);
 void assignNativePropsIfChanged(peach_node node, peach_handle props);
-void setFabricDrawnByParent(peach_node node, bool drawnByParent);
 void scrollImmediately(peach_node node, double y);
 void publishTextLayout(peach_node node, bool accessibilityChanged = false);
 void yieldFrame();

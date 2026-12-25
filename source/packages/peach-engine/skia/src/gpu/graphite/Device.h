@@ -236,6 +236,8 @@ public:
 
     void drawVertices(const SkVertices*, sk_sp<SkBlender>, const SkPaint&, bool) override;
     void drawShadow(SkCanvas*, const SkPath&, const SkDrawShadowRec&) override;
+    // PEACH: a texture the device refuses voids the frame's commands, so SkCanvas tiles these too.
+    bool shouldDrawAsTiledImageRect() const override { return true; }
     bool drawAsTiledImageRect(SkCanvas*,
                               const SkImage*,
                               const SkRect* src,

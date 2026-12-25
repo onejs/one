@@ -38,6 +38,8 @@ export function nativeAssetPlugin(
     name: assetPluginName,
     load: {
       filter: nativeAssetPattern,
+      // bun ships a file it has no loader for in the web build
+      otherFiles: true,
       run(id, _environment, kind) {
         if (kind === 'virtual') return
         if (id.endsWith('?url')) return load(id.slice(0, -4), true)

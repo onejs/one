@@ -26,6 +26,7 @@ enum Code {
   kAlphaThreshold = 16,
   kPremultipliedMatrix = 17,
   kGamma = 18,
+  kWireframe = 19,
   kCodeCount,
 };
 

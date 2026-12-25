@@ -71,15 +71,8 @@ inline int32_t cssPaintParent(int32_t slot) {
     return cssPaintProjection(slot).host;
 }
 
-inline int32_t nativePlacementParent(int32_t slot) {
-    const auto projection = cssPaintProjection(slot);
-    return projection.containing == slot ? projection.host : -1;
-}
-
-inline int32_t nativeInputParent(int32_t slot) {
-    const int32_t placed = nativePlacementParent(slot);
-    return placed >= 0 ? placed :
-        peach_scene::scene_integers[slot * peach_scene::kI32Stride + peach_scene::kParent];
+inline int32_t parentSlot(int32_t slot) {
+    return peach_scene::scene_integers[slot * peach_scene::kI32Stride + peach_scene::kParent];
 }
 
 // the realm that lays out a css box projects it and the realm that imports its
@@ -100,14 +93,6 @@ using ProjectedClip = void (*)(void*, int32_t, double, double);
     int32_t slot, CssPaintParent projection, ProjectedClip clip = nullptr, void* context = nullptr) {
     using namespace peach_scene;
     ProjectedPlacement result;
-    // a mounted uikit view supplies the origin of its authored fabric child.
-    if (projection.containing == slot) {
-        const auto* d = scene_doubles + slot * kF64Stride;
-        const bool shown = scene_integers[slot * kI32Stride + kFlags] & kPresentedBox;
-        result.x = -d[shown ? kPresentedX : kX];
-        result.y = -d[shown ? kPresentedY : kY];
-        return result;
-    }
     bool withinContaining = projection.containing < 0;
     for (int at = scene_integers[slot * kI32Stride + kParent]; at >= 0 && at != projection.host;
          at = scene_integers[at * kI32Stride + kParent]) {
@@ -180,6 +165,8 @@ void appendCssFilterStyle(int32_t slot, std::vector<peach_style_entry>& entries)
 bool cssFilterSolidFill(int32_t slot, const float* fill, float* result, double* shadow);
 // the standard deviation of a css filter's first blur, 0 without one
 double cssFilterBlur(int32_t slot);
+// the standard deviation of a css backdrop's widest blur, 0 without one
+double cssBackdropBlur(int32_t slot);
 
 inline bool cssPaintsAboveInFlow(int32_t slot, double opacity) {
     if (!peach_layout::hasAnyNode() || !peach_layout::holdsNode(slot))

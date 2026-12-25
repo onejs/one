@@ -26,8 +26,32 @@ export type SelectionMode = 'preserve' | 'select' | 'start' | 'end'
 const directions = ['none', 'forward', 'backward'] as const
 const modes = ['preserve', 'select', 'start', 'end'] as const
 const empty = new Uint8Array()
-const header = 16
+// a request opens with four words and a reply with as many, each before its text
+const HEADER_WORDS = 4
+const HEADER_UNITS = HEADER_WORDS * 2
 
+function textBuffer(length: number) {
+  const words = new Uint32Array(HEADER_WORDS + Math.ceil(length / 2))
+  return {
+    length,
+    words,
+    units: new Uint16Array(words.buffer),
+    bytes: new Uint8Array(words.buffer),
+  }
+}
+
+// for each text that fits: the core has read the request before it writes the reply
+const shared = textBuffer(1024)
+
+// utf-16 decoding would replace the unmatched surrogates a DOMString may hold
+function decodeUnits(units: Uint16Array) {
+  let text = ''
+  for (let index = 0; index < units.length; index += 0x8000)
+    text += String.fromCharCode(...units.subarray(index, index + 0x8000))
+  return text
+}
+
+// answers with the field as the command leaves it, or undefined where it has none
 export function writeDOMText(
   instance: PeachInstance,
   command: (typeof TextCommand)[keyof typeof TextCommand],
@@ -38,43 +62,37 @@ export function writeDOMText(
   mode = 0,
 ) {
   const { core } = instance.container
-  if (!core.domText) return 0
-  const request = new Uint8Array(header + value.length * 2)
-  const words = new DataView(request.buffer)
-  words.setUint32(0, flags, true)
-  words.setUint32(4, start, true)
-  words.setUint32(8, end, true)
-  words.setUint32(12, mode, true)
+  if (!core.domText) return undefined
+  let buffer = value.length > shared.length ? textBuffer(value.length) : shared
+  buffer.words[0] = flags
+  buffer.words[1] = start
+  buffer.words[2] = end
+  buffer.words[3] = mode
   for (let index = 0; index < value.length; index++)
-    words.setUint16(header + index * 2, value.charCodeAt(index), true)
-  return core.domText(instance.node, command, request, empty)
+    buffer.units[HEADER_UNITS + index] = value.charCodeAt(index)
+  const request = buffer.bytes.subarray(0, (HEADER_UNITS + value.length) * 2)
+  const bytes = core.domText(instance.node, command, request, buffer.bytes)
+  if (!bytes) return undefined
+  const units = bytes / 2
+  if (units > buffer.units.length) {
+    buffer = textBuffer(units - HEADER_UNITS)
+    core.domText(instance.node, TextCommand.read, empty, buffer.bytes)
+  }
+  const { words } = buffer
+  const range = {
+    start: words[1]!,
+    end: words[2]!,
+    direction: directions[words[3]!]!,
+  }
+  return {
+    value: decodeUnits(buffer.units.subarray(HEADER_UNITS, units)),
+    range,
+    selection: words[0]! & TextFlag.selectable ? range : null,
+  }
 }
 
 export function readDOMText(instance: PeachInstance) {
-  const { core } = instance.container
-  if (!core.domText) return undefined
-  let reply = new Uint8Array(128)
-  const bytes = core.domText(instance.node, TextCommand.read, empty, reply)
-  if (!bytes) return undefined
-  if (bytes > reply.length) {
-    reply = new Uint8Array(bytes)
-    core.domText(instance.node, TextCommand.read, empty, reply)
-  }
-  const words = new DataView(reply.buffer)
-  let value = ''
-  // decoding by code units also preserves unmatched surrogates, as DOMString does
-  for (let offset = header; offset < bytes; offset += 2)
-    value += String.fromCharCode(words.getUint16(offset, true))
-  const range = {
-    start: words.getUint32(4, true),
-    end: words.getUint32(8, true),
-    direction: directions[words.getUint32(12, true)]!,
-  }
-  return {
-    value,
-    range,
-    selection: words.getUint32(0, true) & TextFlag.selectable ? range : null,
-  }
+  return writeDOMText(instance, TextCommand.read)
 }
 
 export function writeDOMSelection(

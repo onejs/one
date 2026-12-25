@@ -1,6 +1,11 @@
 import { codegenNativeComponent, type HostComponent, type ViewProps } from 'react-native'
 
-type Action = { title: string; color?: string; destructive?: boolean }
+type Action = {
+  title: string
+  color?: string
+  destructive?: boolean
+  ios?: { icon: string }
+}
 
 type SwipeableProps = ViewProps & {
   leading: readonly Action[]

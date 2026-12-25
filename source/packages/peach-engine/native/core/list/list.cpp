@@ -477,14 +477,17 @@ struct List {
   std::unordered_map<uint64_t, Driver> resizeDrivers;
   std::unordered_set<uint64_t> reportResizes;
   uint32_t anchorIndex = 0;
+  uint32_t viewportRows = 0;
 #ifndef PEACH_STANDALONE_WASM_LISTS
   std::unique_ptr<PlannedWindow> planned;
 #endif
+  double base = 0;
+  bool userScroll = false;
   double estimatedExtent() const { return estimate == 0 ? 0 : extents.estimate(estimate); }
   double extentAt(size_t index) const { return extents.at(index); }
   double value(size_t index) const { const double e = extentAt(index); return e >= 0 ? e : estimatedExtent(); }
-  double prefix(size_t end, bool placed = false) const { return extents.prefix(end, estimatedExtent(), placed); }
-  size_t find(double offset) const { return extents.find(offset, estimatedExtent()); }
+  double prefix(size_t end, bool placed = false) const { return extents.prefix(end, estimatedExtent(), placed) + base; }
+  size_t find(double offset) const { return extents.find(std::max(0.0, offset - base), estimatedExtent()); }
 };
 
 #ifndef PEACH_STANDALONE_WASM_LISTS
@@ -532,7 +535,8 @@ void planRows(const Lists& lists, Host& host, int slot, List& list) {
   const RowWindow window{{list.first, list.end}, {list.visibleFirst, list.visibleEnd}};
   const bool keepExtraRows = list.lead > 0;
   plan.plan.rows = plan.retention.apply(
-      window, true, keepExtraRows && plan.reserve, mounted, plan.pinned, keepExtraRows ? 2 : 0);
+      window, true, keepExtraRows && plan.reserve, mounted, plan.pinned, keepExtraRows ? 1 : 0, 0,
+      list.viewportRows);
   if (list.estimate == 0 && list.extents.hasUnknown()) {
     const auto unknown = [&](uint32_t i) { return !(list.extentAt(i) >= 0); };
     std::erase_if(plan.plan.rows.urgent, unknown);
@@ -640,7 +644,7 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
   // span the viewport this frame shows and the one the next display frame shows.
   const double travel = list.rangeVelocity / 60;
   const double from = offset + std::min(0.0, travel), to = offset + viewport + std::max(0.0, travel);
-  uint32_t first = 0, end = 0, visibleFirst = 0, visibleEnd = 0;
+  uint32_t first = 0, end = 0, visibleFirst = 0, visibleEnd = 0, viewportRows = 0;
   bool trim = false;
 #ifndef PEACH_STANDALONE_WASM_LISTS
   bool planOnly = false;
@@ -678,8 +682,15 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
 #endif
     visibleFirst = first = at(from);
     visibleEnd = end = endAt(to);
-    if (disjointWindow(list, first, end)) {
-      if (fromScroll) { list.pending = true; return; }
+    const uint32_t vpFirst = at(offset), vpEnd = endAt(offset + viewport);
+    viewportRows = vpEnd > vpFirst ? vpEnd - vpFirst : 0;
+    bool visibleMissing = false;
+    for (uint32_t i = visibleFirst; !visibleMissing && i < visibleEnd; ++i)
+      visibleMissing = list.rowOf.get(i) < 0;
+    if (disjointWindow(list, first, end) || visibleMissing) {
+      if (fromScroll && disjointWindow(list, first, end)) { list.pending = true; return; }
+      // visible rows still need mounting, so skip speculative overscan this frame instead of splitting
+      // the update into an urgent render plus a between-frame transition commit
       list.budget = 0;
     } else if (!fromScroll && list.requested && list.budget) {
       uint32_t outstanding = 0;
@@ -692,7 +703,7 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
       list.budget = std::min(list.budget, limit - outstanding);
     }
     const auto extend = [&](uint32_t index) {
-      if (list.firstFrame || list.rowOf.get(index) >= 0 ||
+      if (list.rowOf.get(index) >= 0 ||
           (list.requested && index >= list.first && index < list.end)) return true;
       if (fromScroll || !list.budget) return false;
       --list.budget;
@@ -721,6 +732,7 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
   list.end = end;
   list.visibleFirst = visibleFirst;
   list.visibleEnd = visibleEnd;
+  list.viewportRows = viewportRows;
   list.requestedViewport = viewport;
   list.requestedLead = list.lead;
   list.requested = true;
@@ -1103,6 +1115,7 @@ void apply(Lists& lists, Host& host, int slot, const ListRecord& record) {
   list.followEnd = props.follow_end;
   // a following list reaches the end after layout, in measured
   if (reordered) {
+    list.base = 0;
     list.keys.resize(props.count);
     if (keySize) std::memcpy(list.keys.data(), record.keyBytes, keySize);
     list.requested = false;
@@ -1304,6 +1317,7 @@ bool measured(Lists& lists, Host& host) {
     }
     list.anchorIndex = anchor;
     const double oldStart = grid.start(list, anchor);
+    const double oldUnrounded = list.prefix(anchor, true);
     const double oldEstimate = list.estimatedExtent();
     const double oldTotal = list.prefix(list.count, true);
     struct RequestedAnchor { uint32_t index, kind; double oldStart; };
@@ -1346,9 +1360,31 @@ bool measured(Lists& lists, Host& host) {
       measuredChange |= extent != (previous == kAwaitingRow ? 0 : std::isnan(previous) ? oldEstimate : previous);
     }
     measuredChange |= list.extents.hasUnknown() && list.estimatedExtent() != oldEstimate;
-    lists.dirty |= measuredChange;
-    double shift = measuredChange ? grid.start(list, anchor) - oldStart : 0;
     const double originShift = !seeking && std::isfinite(priorOrigin) ? grid.origin - priorOrigin : 0;
+    const bool nearTop = offset < viewport * 2 || offset - list.base < viewport * 2;
+    const bool anchorEligible = (!list.following || !canAnchor) && list.count &&
+        (prepended || anchoredMeasured || (list.followEnd && measuredUnmeasuredAbove) || pastLeading) &&
+        host.overflowAnchor(scroll);
+    // hold the anchor's coordinate steady during a live scroll so estimate drift does not
+    // move every mounted row and shift the scroll offset on every commit
+    const bool holdBase = list.userScroll && list.rangeVelocity != 0 && !seeking && !request && !prepended &&
+        !list.motion && !nearTop && originShift == 0 && anchorEligible;
+    bool heldBase = false;
+    bool foldedBase = false;
+    if (holdBase && measuredChange) {
+      const double delta = list.prefix(anchor, true) - oldUnrounded;
+      if (delta != 0) {
+        list.base -= delta;
+        heldBase = true;
+      }
+    } else if (!holdBase && list.base != 0) {
+      list.base = 0;
+      measuredChange = true;
+      foldedBase = true;
+    }
+    lists.dirty |= measuredChange;
+    double shift = heldBase || (foldedBase && !pastLeading) ? 0
+        : (measuredChange ? grid.start(list, anchor) - oldStart : 0);
     const bool preserve = (!list.following || !canAnchor) && (shift || originShift) && list.count &&
         (prepended || anchoredMeasured || (list.followEnd && measuredUnmeasuredAbove) || pastLeading) &&
         host.overflowAnchor(scroll);
@@ -1628,7 +1664,11 @@ void scrollPhase(Lists& lists, Host& host, int scroll, peach_scroll_phase phase)
   if (!lists.motionCount && !ended) return;
   for (auto& [slot, list] : lists.lists) {
     if ((!ended && !list.motion) || scrollOf(host, slot) != scroll) continue;
-    if (ended) list.rangeVelocity = 0;
+    if (ended) {
+      list.rangeVelocity = 0;
+      list.userScroll = false;
+      if (list.base != 0) host.requestLayout(slot);
+    }
     if (!list.motion) continue;
     if (phase == PEACH_SCROLL_DRAG_BEGAN || phase == PEACH_SCROLL_MOMENTUM_BEGAN) {
       list.motion->scrolling = true;
@@ -1649,6 +1689,7 @@ bool scrolled(Lists& lists, Host& host, int scroll, double vx, double vy, bool n
       // an anchor or viewport correction is not a new sample of scroll velocity.
       if (source != PEACH_SCROLL_LAYOUT) {
         list.rangeVelocity = list.velocity;
+        list.userScroll = source == PEACH_SCROLL_USER;
         list.prependAnchor = PEACH_LIST_UNBOUND;
       }
       // the list's own layout shifts keep the baseline rows animate from; an inset or
@@ -1663,6 +1704,12 @@ bool scrolled(Lists& lists, Host& host, int scroll, double vx, double vy, bool n
       // a layout report can pair an offset from the previous layout with the new range
       if (list.followEnd && source != PEACH_SCROLL_LAYOUT)
         list.following = atEnd(list, host, scroll, horizontal);
+      if (list.base != 0 && source != PEACH_SCROLL_LAYOUT) {
+        const double viewport = host.table().doubles(scroll)[horizontal ? kWidth : kHeight];
+        const double offset = host.scrollOffset(scroll, horizontal) - origin(host, slot, scroll, horizontal);
+        if (viewport > 0 && (offset < viewport * 2 || offset - list.base < viewport * 2))
+          host.requestLayout(slot);
+      }
       if (nativeViewport && !list.pending) window(host, slot, list, true);
       else list.pending = true;
       needsFrame |= list.pending;
@@ -1864,7 +1911,10 @@ bool followingEnd(const Lists& lists, Host& host, int scroll) {
 }
 
 void seek(Lists& lists, Host& host, int scroll, double velocity) {
-  if (host.isScroll(scroll)) lists.seeking[scroll] = {velocity};
+  if (!host.isScroll(scroll)) return;
+  lists.seeking[scroll] = {velocity};
+  for (const auto& [slot, list] : lists.lists)
+    if (list.base != 0 && scrollOf(host, slot) == scroll) host.requestLayout(slot);
 }
 
 SeekState seekFrame(Lists& lists, Host& host, int scroll, double timeMs, double intervalMs, double end,

@@ -2,7 +2,24 @@ export const Urgent = 1
 export const Transition = 2
 export const Store = 4
 export const Default = 8
-export type Lane = typeof Urgent | typeof Transition | typeof Store | typeof Default
+// takes the default updates made while others render, and the other way round, so a render
+// finishes with the state it began with
+export const OtherDefault = 16
+export const anyDefault = Default | OtherDefault
+export type DefaultLane = typeof Default | typeof OtherDefault
+export type Lane = typeof Urgent | typeof Transition | typeof Store | DefaultLane
+
+export function laneRecord(): Record<Lane, number> {
+  return { [Urgent]: 0, [Transition]: 0, [Store]: 0, [Default]: 0, [OtherDefault]: 0 }
+}
+
+export function isDefault(lane: Lane): lane is DefaultLane {
+  return lane === Default || lane === OtherDefault
+}
+
+export function otherDefault(lane: DefaultLane): DefaultLane {
+  return lane === Default ? OtherDefault : Default
+}
 
 type Update<T> = { lane: Lane | 0; value: T }
 

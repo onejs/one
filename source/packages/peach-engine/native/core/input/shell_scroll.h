@@ -15,6 +15,7 @@
 #include <tuple>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -206,7 +207,10 @@ class ShellScrollInput {
                                   double target, double duration, int curve, double started_at, bool report_offset);
   std::vector<double> debug_state();
   void start_trace(double limit);
-  void sample_trace(double time, uint64_t frameNumber = 0);
+  // time, sequence, surface, node, offset, slots, phase, content, viewport, generation, frame
+  using TraceSample = std::array<double, 15>;
+  bool tracing() const { return trace_.limit; }
+  void sample_trace(double time, uint64_t frameNumber = 0, std::span<const TraceSample> local = {});
   std::vector<double> take_trace();
   void clear(bool preserve_programmatic);
   void run(int token);
@@ -253,7 +257,7 @@ class ShellScrollInput {
   std::vector<double> last_drive_;
   struct ScrollTrace {
     size_t limit = 0, start = 0, seq = 0;
-    std::vector<std::array<double, 15>> samples;
+    std::vector<TraceSample> samples;
   };
   ScrollTrace trace_;
 

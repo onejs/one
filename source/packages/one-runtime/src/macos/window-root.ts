@@ -84,9 +84,7 @@ export function installMacWindowRenderer(
     const surface = core.createSurface(device)
     if (identifier === 'main')
       installDOMGlobals(core, () => keyRoot?.activeElement ?? null)
-    const root = createRoot(core, surface, (callback) => {
-      requestAnimationFrame(callback)
-    })
+    const root = createRoot(core, surface)
     setFrameEventDispatch(root, call)
     const detachFocus = attachFocus(identifier, root)
     let resizing = false

@@ -1,18 +1,12 @@
 #include "text_input_runtime.h"
-#include "../../paint/walk_order.h"
 #include "../../scene_table.h"
 #include <unordered_set>
 #include <vector>
 
 namespace {
-bool parked(const peach_core_scene::NodeRecord& record, peach_node node) {
+bool parked(const peach_core_scene::NodeRecord& record) {
   using namespace peach_core_scene;
-  if (static_cast<uint32_t>(record.values[kInteractionFacts]) & kInputParked) return true;
-  // a native container keeps its inactive screens mounted in React without a window;
-  // a child placed remotely in the UI worker is live in that worker's window.
-  return (record.flags & kFabricDrawnByParent) &&
-      !record.fabricPlacedRemotely &&
-      peach_paint::nativePlacementParent(sceneSlots().resolve(node)) < 0;
+  return static_cast<uint32_t>(record.values[kInteractionFacts]) & kInputParked;
 }
 
 struct Traversal {
@@ -57,7 +51,7 @@ Traversal traverse(peach_node root, peach_node current, bool toolbar) {
     const auto& record = *table.record(node);
     if (record.flags & kFragmentRecord) continue;
     const auto facts = static_cast<uint32_t>(record.values[kInteractionFacts]);
-    if (parked(record, node) || (toolbar && (facts & kInputToolbarGroup))) continue;
+    if (parked(record) || (toolbar && (facts & kInputToolbarGroup))) continue;
     const int slot = table.resolve(node);
     if ((facts & kInputText) && !(facts & kInputEditableFalse) &&
         !record.hidden() && slot >= 0) {
@@ -77,12 +71,8 @@ Traversal traverse(peach_node root, peach_node current, bool toolbar) {
 bool peach_text_input::inputParked(peach_node node) {
   auto& table = peach_core_scene::sceneSlots();
   while (const auto* record = table.record(node)) {
-    if (parked(*record, node)) return true;
-    // a remotely placed child lives inside a verified UIKit host on the display
-    // worker, so its authored React parent chain is not its live window chain.
-    if (record->fabricPlacedRemotely) return false;
-    const int placed = peach_paint::nativePlacementParent(table.resolve(node));
-    node = placed >= 0 ? table.handle(placed) : record->parent;
+    if (parked(*record)) return true;
+    node = record->parent;
   }
   return false;
 }

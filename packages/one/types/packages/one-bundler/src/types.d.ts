@@ -44,6 +44,7 @@ export interface CompilerPlugin {
     resolve?: (specifier: string, importer: string, environment: BuildEnvironment, kind: ImportKind) => ResolvedModule | undefined;
     load?: {
         filter: RegExp;
+        otherFiles?: true;
         run: (id: string, environment: BuildEnvironment, kind: ModuleKind) => LoadedModule | undefined | Promise<LoadedModule | undefined>;
     };
     syntax?: {
