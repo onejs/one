@@ -75,7 +75,7 @@ import type {
 import type { RefreshRuntime, RefreshUpdate } from '@one/native-engine/types'
 
 let preparingListRows = false
-let commitDepth = 0
+export let commitDepth = 0
 const listRenderBudgetMs = 0.75
 const renderCommitBudgetMs = 0.6
 const initialHostBudgetMs = 2
