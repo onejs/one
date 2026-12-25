@@ -45,9 +45,24 @@ template <typename Object>
         !item.get("buffer").gpu(compute.buffer, true) ||
         bool(compute.pipeline) == bool(compute.buffer)) return false;
     if (!compute.pipeline) continue;
+    compute.camera = item.get("camera").boolean();
+    compute.depth = item.get("depth").boolean();
+    compute.color = item.get("color").boolean();
+    compute.lights = item.get("lights").boolean();
     const auto workgroup = item.get("workgroup");
     for (uint32_t axis = 0; axis < 3; ++axis)
       compute.workgroup[axis] = std::max(1u, workgroup.at(axis).number());
+  }
+  return true;
+}
+
+template <typename Object>
+[[gnu::noinline]] bool cameraMaterialAssets(const Object& list, std::vector<CameraMaterial>& out) {
+  for (uint32_t i = 0, count = list.count(); i < count; ++i) {
+    const auto item = list.at(i);
+    const auto id = [&](const char* name) { return item.get(name).number(); };
+    out.push_back({id("camera"), id("target"), id("place"), id("material")});
+    if (!out.back().camera || !out.back().material) return false;
   }
   return true;
 }
@@ -61,6 +76,11 @@ template <typename Object>
   const auto motion = post.get("motion");
   if (!motion.absent() && (!motion.get("blur").gpu(p.motionBlur) ||
       !motion.get("vertices").gpu(p.motionVertices))) return false;
+  const auto temporal = post.get("temporal");
+  if (!temporal.absent() && (!temporal.get("input").gpu(p.temporalInput) ||
+      !temporal.get("surveyed").gpu(p.temporalSurveyed) || !temporal.get("survey").gpu(p.temporalSurvey) ||
+      !temporal.get("resolve").gpu(p.temporalResolve) || !temporal.get("present").gpu(p.temporalPresent) ||
+      !temporal.get("sampler").gpu(p.temporalSampler))) return false;
   const auto effects = input.get("effects");
   for (uint32_t i = 0, count = effects.count(); i < count; ++i) {
     const auto item = effects.at(i);
@@ -68,6 +88,8 @@ template <typename Object>
     effect.id = item.get("id").number();
     effect.display = item.get("display").boolean();
     effect.depth = item.get("depth").boolean();
+    effect.opaque = item.get("opaque").boolean();
+    effect.lights = item.get("lights").boolean();
     if (!effect.id || !item.get("pipeline").gpu(effect.pipeline) ||
         !item.get("layout").gpu(effect.layout, true) || !textureAssets(item, effect.maps) ||
         effect.maps.empty() == bool(effect.layout)) return false;
@@ -108,6 +130,12 @@ template <typename Object>
       !input.get("mip").gpu(out.mip)) return false;
   out.samples = input.get("samples").number();
   if (out.samples != 1 && out.samples != 4) return false;
+  out.volumes = !input.get("emptyVolume").absent();
+  if (!input.get("emptyVolume").gpu(out.emptyVolume, true)) return false;
+  if (const auto probes = input.get("lightProbes"); !probes.absent() &&
+      (!probes.get("input").gpu(out.probes.input) || !probes.get("output").gpu(out.probes.output) ||
+       !probes.get("relight").gpu(out.probes.relight) || !probes.get("light").gpu(out.probes.light) ||
+       !probes.get("distance").gpu(out.probes.distance))) return false;
   const auto cubes = input.get("cubes");
   for (uint32_t i = 0, count = cubes.count(); i < count; ++i) {
     const auto source = cubes.at(i);
@@ -153,7 +181,10 @@ bool assets(const Object& input, RenderAssets& out) {
         !item.get("vertices").gpu(mesh.vertices) || !item.get("indices").gpu(mesh.indices) ||
         !item.get("attrs").gpu(mesh.attrs)) return false;
     if (out.skinned && !item.get("skin").gpu(mesh.skin, true)) return false;
-    mesh.bounds = {mesh.id, item.get("count").number(), mesh.skin ? -1.f : radius};
+    mesh.bounds = {mesh.id, item.get("count").number(), mesh.skin ? -radius : radius};
+    if (const auto lods = item.get("lods"); !lods.absent())
+      for (uint32_t j = 0, levels = lods.count(); j < levels; ++j)
+        mesh.bounds.lods.push_back({lods.at(j).get("mesh").number(), lods.at(j).get("below").scalar()});
     if (radius < 0 || uint64_t(mesh.bounds.indexCount) * 4 > mesh.indices.GetSize()) return false;
     out.meshes.push_back(std::move(mesh));
   }
@@ -179,6 +210,12 @@ bool assets(const Object& input, RenderAssets& out) {
         if (!shadowVariants.at(j).gpu(material.shadowVariants[j])) return false;
     }
     material.flags.display = bool(material.display);
+    if (const auto levels = item.get("levels"); !levels.absent()) {
+      auto& sort = *(material.levels = std::make_unique<Material::Levels>());
+      material.flags.levels = true;
+      if (!levels.get("pipeline").gpu(sort.pipeline) || !levels.get("input").gpu(sort.input) ||
+          !levels.get("maps").gpu(sort.maps, true)) return false;
+    }
     if (!textureAssets(item, material.maps) || material.maps.empty() == bool(material.layout)) return false;
     if (out.skinned && !animation::materialGpu(item.get("skin"), material)) return false;
     out.materials.push_back(std::move(material));
@@ -195,11 +232,16 @@ bool assets(const Object& input, RenderAssets& out) {
     pass.resolved = item.get("resolved").boolean();
     return item.get("pipeline").gpu(pass.pipeline) && item.get("uniform").gpu(pass.uniform);
   };
+  const auto occlusion = input.get("occlusion");
+  if (!occlusion.absent() && (!occlusion.get("cells").gpu(out.occlusion.cells) ||
+      !occlusion.get("gather").gpu(out.occlusion.gather) || !occlusion.get("hide").gpu(out.occlusion.hide))) return false;
   if (!overlay(input.get("ao"), out.ao) || !overlay(input.get("volumetricFog"), out.volumetricFog) ||
       !input.get("displayLayer").gpu(out.displayLayer, true) ||
       !input.get("reflectionSky").gpu(out.reflectionSky, true)) return false;
   const auto computes = input.get("computes");
   if (!computes.absent() && !computeAssets(computes, out.computes)) return false;
+  const auto cameraMaterials = input.get("cameraMaterials");
+  if (!cameraMaterials.absent() && !cameraMaterialAssets(cameraMaterials, out.cameraMaterials)) return false;
   const auto post = input.get("effectPost");
   const auto environment = input.get("environment");
   return (post.absent() || effectAssets(input, post, out)) &&
@@ -277,6 +319,7 @@ template <typename Object>
     output.height = output.targets.hdr.GetHeight();
     output.targets.depthRetained = item.get("depthRetained").boolean();
     output.targets.linear = item.get("linear").boolean();
+    output.targets.data = item.get("data").boolean();
     const auto mips = item.get("mips");
     if (mips.count() > 32) return false;
     for (uint32_t j = 0, count = mips.count(); j < count; ++j)

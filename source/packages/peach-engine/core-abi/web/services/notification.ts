@@ -30,7 +30,9 @@ class DuoNotification {
   static async requestPermission(
     callback?: (permission: NotificationPermission) => void,
   ): Promise<NotificationPermission> {
-    const raw = __peachCall('notificationRequest')
+    const raw = await new Promise((resolve) =>
+      __peachCall('notificationRequest', resolve),
+    )
     const state: NotificationPermission =
       raw === 'granted' || raw === 'denied' ? raw : 'default'
     callback?.(state)

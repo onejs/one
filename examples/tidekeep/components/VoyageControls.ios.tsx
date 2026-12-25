@@ -14,7 +14,7 @@ export function VoyageControls({
         selection={level.id}
         onSelectionChange={onSelect}
         style={{ width: '100%', maxWidth: 400, height: 32 }}
-        swiftStyle={{ pickerStyle: 'segmented', preferredColorScheme: 'dark' }}
+        swiftStyle={{ pickerStyle: 'segmented', colorScheme: 'dark' }}
       >
         {levels.map((item) => (
           <iOS.Text key={item.id} text={item.title} swiftStyle={{ tag: item.id }} />
@@ -30,6 +30,7 @@ export function VoyageControls({
           buttonSizing: 'flexible',
           tint: '#ffd27a',
           foregroundStyle: '#2a1c08',
+          colorScheme: 'dark',
         }}
         onPress={onStart}
       />

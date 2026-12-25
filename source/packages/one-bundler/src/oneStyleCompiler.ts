@@ -34,7 +34,7 @@ type NativeStyleSheets = {
 }
 
 export function oneStyleCompiler(
-  platform: 'web' | 'ios',
+  platform: 'web' | 'ios' | 'macos',
   media: Record<string, string> | undefined,
   styleName?: (name: string) => string | undefined,
   native?: NativeStyleSheets,
@@ -62,7 +62,7 @@ export function oneStyleCompiler(
         const development =
           environment.mode === 'development' && environment.consumer === 'client'
         const precompiled = Boolean(native) && !development
-        const carried = (platform === 'ios' && !precompiled) || development
+        const carried = (platform !== 'web' && !precompiled) || development
         const fileRules: Atom[] = []
         const staticPieces = new Map<string, Map<string, string>>()
         const resolvedBindings = new Map<string, Literal | undefined>()
@@ -153,7 +153,7 @@ export function oneStyleCompiler(
               ? syntax.parent(statement)
               : statement
           const id =
-            platform === 'ios' &&
+            platform !== 'web' &&
             declarator?.type === 'VariableDeclarator' &&
             declarator.init === call &&
             declarator.id.type === 'Identifier' &&
@@ -198,7 +198,7 @@ export function oneStyleCompiler(
               )
             }
             const args = [JSON.stringify(entries)]
-            if (platform === 'ios' && entries.length) {
+            if (platform !== 'web' && entries.length) {
               const key = entries.map((entry) => entry[1]).join(' ')
               args.push('false', String(Bun.hash.crc32(key) || 1))
             } else if (platform === 'web' && development) args.push('true')

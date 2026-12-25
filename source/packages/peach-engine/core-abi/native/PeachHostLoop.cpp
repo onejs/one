@@ -1,5 +1,6 @@
 #include "PeachHostLoop.h"
 #include "../../native/animation/animation_clock.h"
+#include "../../native/animation/motion_clock.h"
 #if !PEACH_HOST_NO_JS
 #include "embed.h"
 #include "PeachBunScheduler.h"
@@ -86,8 +87,12 @@ class Loop {
   // NaN while a frame is under way
   double lastFrameEndMs = NAN;
   bool turnDue = false;
+  // the frame under way shows a scroll
+  bool scrolled = false;
+  bool framing = false;
   // the display link's own refresh period when the host reports one
   double displayIntervalMs = NAN;
+  peach::animation::MotionClock motion;
 #if !PEACH_HOST_NO_JS
   std::shared_ptr<BunScheduler> scheduler;
 #endif
@@ -675,8 +680,8 @@ bool loopAnimating(Loop* loop) {
 
 bool loopNextFrame(Loop* loop, double* nowSec, double* targetSec, double* intervalSec) {
   const double interval = loop->displayIntervalMs;
-  if (!(interval > 0) || !loopAnimating(loop)) return false;
-  const bool underWay = std::isnan(loop->lastFrameEndMs);
+  const bool underWay = std::isnan(loop->lastFrameEndMs), scrolled = underWay && loop->scrolled;
+  if (!(interval > 0) || (!scrolled && !loopAnimating(loop))) return false;
   // however little time a page leaves, react gets one whole turn after each of its frames
   if (!underWay && std::exchange(loop->turnDue, false)) return false;
   const double now = loop->host.displayNowMs();
@@ -685,8 +690,9 @@ bool loopNextFrame(Loop* loop, double* nowSec, double* targetSec, double* interv
   double next = loop->lastDisplayMs + std::max(1.0, std::ceil(worked / interval)) * interval;
   // a late frame still comes within a refresh, or the display gives none
   const bool late = next <= now && now < next + interval;
-  // new work can enter the frame under way; a render that began before it goes on once it is out
-  if (late || (underWay && rendering(loop))) next = now + 1;
+  // new work can enter the frame under way, except one that shows a scroll, whose new rows are still out of view.
+  // a render that began before it goes on once it is out
+  if (late || scrolled || (underWay && rendering(loop))) next = now + 1;
   *nowSec = now / 1000;
   *targetSec = next / 1000;
   *intervalSec = interval / 1000;
@@ -792,12 +798,23 @@ void loopAdvance(Loop* loop, double timeMs) {
   loop->fixedNowMs = std::max(loop->fixedNowMs, timeMs - loop->timeOriginMs);
 }
 
-void loopFrame(Loop* loop, double displayTimeMs, double refreshIntervalMs) {
+double loopMotionTime(const Loop* loop, double timeMs) { return loop->motion.at(timeMs); }
+
+void loopFrame(Loop* loop, double displayTimeMs, double refreshIntervalMs, double shownMs) {
   constexpr uint32_t kAppReasons = kFrameInput | kFrameAppCallback | kFrameExternal;
+  // what a frame does can move a native scroll view, which asks for the frame that is already under way
+  if (loop->framing) return;
+  const struct Framing {
+    bool& under;
+    explicit Framing(bool& flag) : under(flag) { under = true; }
+    ~Framing() { under = false; }
+  } framing(loop->framing);
   const uint32_t reasons = loop->reasons.exchange(0);
+  loop->scrolled = reasons & kFrameScroll;
   // frame N at T in the shared record; native readers in this frame see T
   const double previous = std::exchange(loop->lastDisplayMs, displayTimeMs);
   loop->lastFrameEndMs = NAN;
+  loop->motion.frame(displayTimeMs, shownMs);
   if (std::isfinite(refreshIntervalMs) && refreshIntervalMs > 0)
     loop->displayIntervalMs = refreshIntervalMs;
   const double intervalMs = loop->displayIntervalMs > 0
@@ -843,6 +860,7 @@ void loopFrame(Loop* loop, double displayTimeMs, double refreshIntervalMs) {
   loop->arm(loop->reasons.load() ? 0 : delay);
   // a request racing the idle or deadline decision keeps its immediate frame
   if (loop->reasons.load()) loop->arm();
+  if (!loopAnimating(loop)) loop->motion.rest();
   if (loop->host.displayNowMs) loop->lastFrameEndMs = loop->host.displayNowMs();
   loop->turnDue = true;
   resumeRender(loop);

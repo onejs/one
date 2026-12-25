@@ -7,6 +7,7 @@
 #include <android/native_window.h>
 #include <atomic>
 #include <functional>
+#include <jni.h>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -15,6 +16,8 @@
 #include <vector>
 
 namespace peach::gpu { class DawnDiskCache; }
+
+namespace peach_core_gpu { class FrameThread; }
 
 namespace peach::android {
 
@@ -34,12 +37,14 @@ class GPU {
   const wgpu::Instance& instance();
   void prepareShaders(std::function<void(bool)> ready);
   void prepareDrawn(std::function<void(wgpu::Device)> ready);
-  bool attachDrawn(peach_core* core, peach_surface surface, wgpu::Device device);
+  bool attachDrawn(peach_core* core, peach_surface surface, wgpu::Device device, JavaVM* vm);
   void setDrawnWindow(peach_node node, ANativeWindow* window, uint32_t width, uint32_t height,
                       std::function<void()> wake);
   void bindDrawn(peach_core* core, peach_surface surface, peach_node node, bool mounted);
   bool canPresentDrawn() const;
   void presentDrawn(peach_core* core, peach_surface surface);
+  // returns once the frames presentDrawn handed over have reached their windows
+  void finishDrawn();
   void configure(peach_node node, std::string code, size_t size, bool content);
   void canvas(peach_node node);
   void present(peach_node node, const wgpu::Device&, const wgpu::Texture&, bool opaque);
@@ -120,6 +125,9 @@ class GPU {
   struct DrawnView : View {
     std::shared_ptr<View> preparation;
     uint64_t generation = 0;
+    wgpu::Texture frame;
+    // the frame thread's until finishDrawn: the generation above reached the window
+    bool presented = false;
     uint32_t targetWidth = 0, targetHeight = 0;
 
     bool hasTarget() const { return window && targetWidth && targetHeight; }
@@ -147,6 +155,7 @@ class GPU {
   std::unordered_map<peach_node, DrawnView> drawnViews_;
   wgpu::Device drawnDevice_;
   wgpu::Instance drawnInstance_;
+  peach_core_gpu::FrameThread* drawnFrames_ = nullptr;
   ShaderView ripple_;
   wgpu::Texture rippleImage_;
   std::atomic_uint32_t preparingDrawn_{0};

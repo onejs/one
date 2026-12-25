@@ -241,9 +241,20 @@ export function createNativeDevRoutes(
     metadata: { oneNativeApp: true },
     extra: {
       expoClient: {
+        name: options.nativeApp?.displayName ?? options.nativeApp?.name,
         userInterfaceStyle: options.nativeApp?.userInterfaceStyle,
         // a shared host keeps each app's data in a container named by this
-        ios: bundleIdentifier ? { bundleIdentifier } : undefined,
+        ios: bundleIdentifier
+          ? {
+              bundleIdentifier,
+              // a simulator words its permission prompt with the app's own purpose
+              infoPlist: {
+                NSMicrophoneUsageDescription:
+                  options.nativeApp?.audio?.microphone ??
+                  options.nativeApp?.speech?.microphone,
+              },
+            }
+          : undefined,
         // the binary's embedded faces, under the file names their families fall back to
         plugins: [
           [

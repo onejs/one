@@ -428,6 +428,23 @@ export function NativeTableList<T>({
 
   useNativeHandle(containerRef, onNativeHandle)
 
+  // a control inside a row keeps its press by stopping it, as it would from a row's onClick.
+  const pressStopped = useRef(false)
+  useLayoutEffect(() => {
+    const began = () => {
+      pressStopped.current = true
+    }
+    const unclaimed = () => {
+      pressStopped.current = false
+    }
+    document.addEventListener('pointerdown', began, true)
+    document.addEventListener('pointerdown', unclaimed)
+    return () => {
+      document.removeEventListener('pointerdown', began, true)
+      document.removeEventListener('pointerdown', unclaimed)
+    }
+  }, [])
+
   const resolvedOffset = resolveScrollOffset(scrollOffset, 'y')
   const scrollOffsetY = resolvedOffset?.y
   useLayoutEffect(() => {
@@ -596,6 +613,16 @@ export function NativeTableList<T>({
   const handleEvent = useCallback(
     ({ event, payload }: NativeContainerEvent) => {
       const cur = latestRef.current
+      if (event === 'select' && pressStopped.current) {
+        if (containerRef.current)
+          __peachCall(
+            'containerCommand',
+            containerRef.current.node,
+            'restoreSelection',
+            '{}',
+          )
+        return
+      }
       if (event === 'highlight') {
         containerRef.current?.dispatchEvent(
           new CustomEvent('one:table-highlight', { bubbles: true, detail: payload }),

@@ -238,10 +238,11 @@ export class LoaderStore {
     const id = key(location)
     const pending = this.#requests.get(id)
     // a prefetch gives up quietly, so a navigation that joins one loads again if it fails
-    if (pending)
-      return source !== 'prefetch' && this.#prefetches.has(pending)
-        ? pending.catch(() => this.prepare(location, refetch, source))
-        : pending
+    if (pending) {
+      if (source === 'prefetch' || !this.#prefetches.has(pending)) return pending
+      void this.#modules.preload(route).catch(() => {})
+      return pending.catch(() => this.prepare(location, refetch, source))
+    }
     const previous = this.#results.get(id)
     if (
       previous?.state === 'idle' &&
@@ -316,7 +317,7 @@ export class LoaderStore {
   ) {
     const route = location.match?.route
     if (!route) return readLoaderResult(undefined)
-    const modules = await this.#modules.preload(route)
+    const modules = await this.#modules.preload(route, prefetch)
     if (!this.#transport || !modules.some(({ loader }) => typeof loader === 'function'))
       return readLoaderResult(undefined)
     if (timing) timing.moduleLoadTime = performance.now() - timing.startTime

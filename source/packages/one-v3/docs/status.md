@@ -23,7 +23,7 @@ Where One stands on web, mobile, desktop, graphics and agent tooling.
 | macOS (AppKit + multi-window desktop) | <Status is="mostly-stable" /> | `_desktop.ts` windows, native menus, docked windows, keyboard commands. |
 | Android (Compose + shared core) | <Status is="developing" /> | Material 3 controls (`Switch`, `Slider`, `Toggle`, `Progress`, `Spinner`), native overlays, floating selection `ActionMode`, Compose routes. |
 | Linux (GTK + shared core) | <Status is="developing" /> | Desktop host, GTK right-click menus, CSS cursors, window state persistence, keyboard events, clipboard, document picker, `one test --target linux`. |
-| Windows (Composition host + shared core) | <Status is="early" /> | Beta. Apps run correctly; installed release builds and GPU scroll timing are still in progress. |
+| Windows (Composition host + shared core) | <Status is="early" /> | Beta. `one` installs and runs on Windows x64, and `one build --target windows` writes an app that opens with a double-click. GPU scroll timing is still in progress. |
 | Stage (Canvas worker renderer) | <Status is="developing" /> | Offscreen worker layout/paint with mirrored DOM accessibility and WGSL screen effects. |
 
 ---

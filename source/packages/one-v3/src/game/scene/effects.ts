@@ -7,7 +7,7 @@ import type { TextureBinding } from './texture'
 import type { TgpuFn } from 'typegpu'
 
 type EffectOptions<S extends d.AnyWgslStruct = d.AnyWgslStruct> = {
-  stage: 'hdr' | 'display'
+  stage: 'opaque' | 'hdr' | 'display'
   reads?: { sceneDepth?: boolean }
   uniforms?: { schema: S; value: d.InferInput<NoInfer<S>> }
   textures?: readonly TextureBinding[]

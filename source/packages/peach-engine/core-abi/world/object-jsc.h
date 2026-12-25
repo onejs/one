@@ -2,6 +2,7 @@
 
 #include "../gpu/webgpu_host_jsc.h"
 #include "input-jsc.h"
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -62,12 +63,12 @@ struct Object {
     const auto array = JSValueToObject(context, value, exception);
     if (*exception) return false;
     const size_t length = JSObjectGetTypedArrayLength(context, array, exception);
-    if (*exception || length < min || length > count) return false;
+    if (*exception || length < min) return false;
     const size_t offset = JSObjectGetTypedArrayByteOffset(context, array, exception);
     const auto* data = static_cast<const uint8_t*>(JSObjectGetTypedArrayBytesPtr(context, array, exception));
     if (*exception || !data) return false;
     out = {};
-    std::memcpy(out.data(), data + offset, length * sizeof(uint32_t));
+    std::memcpy(out.data(), data + offset, std::min(length, count) * sizeof(uint32_t));
     return true;
   }
 

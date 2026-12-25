@@ -27,6 +27,7 @@
 #include "../value/values.h"
 #include "../world/image-jsc.h"
 #include "../world/jsc.h"
+#include "../world/libraries.h"
 #include "../world/player.h"
 #include "../../native/core/containers/container_record.h"
 #include "../../native/core/containers/keyboard_record.h"
@@ -42,6 +43,7 @@
 #include "PeachGPU.h"
 extern "C" void peach_paint_set_constrained_memory(int constrained);
 #include "PeachJava.h"
+#include <android/asset_manager_jni.h>
 #include <android/hardware_buffer_jni.h>
 #include <charconv>
 #include "PeachText.h"
@@ -232,6 +234,7 @@ struct Runtime {
   JSObjectRef gpuAPI = nullptr;
   JNIEnv* env = nullptr;
   jobject activity = nullptr;
+  jobject assets = nullptr;
   // the process's PeachHost: services, storage and the runtime timer answer there,
   // with or without an activity
   jobject host = nullptr;
@@ -299,7 +302,6 @@ struct Runtime {
   jmethodID isFontLoaded = nullptr;
   jmethodID launchScreen = nullptr;
   jmethodID scheduleIdleTrim = nullptr;
-  jmethodID scheduleWarmDrawn = nullptr;
   JSGlobalContextRef context = nullptr;
   void* nitro = nullptr;
 #ifdef PEACH_ANDROID_SQLITE
@@ -353,7 +355,6 @@ struct Runtime {
   // the visible stack screen's statusBarHidden, which wins over the app's own while it is set
   std::optional<bool> routeStatusBarHidden;
   bool preparingDrawn = false;
-  bool firstFramePending = true;
   uint32_t framesSinceIdleTrim = 0;
   uint32_t retiredSinceIdleTrim = 0;
   wgpu::Device readyDrawnDevice;
@@ -422,7 +423,7 @@ struct Runtime {
 
   void attachDrawn() {
     if (drawnSurface != surface) {
-      if (!readyDrawnDevice || !gpu.attachDrawn(core, surface, readyDrawnDevice)) return;
+      if (!readyDrawnDevice || !gpu.attachDrawn(core, surface, readyDrawnDevice, vm)) return;
       drawnSurface = surface;
       drawnRevision = 0;
     }
@@ -499,6 +500,8 @@ struct Runtime {
     const auto paint = core ? core->paintGen : 0;
     host::loopRuntimeTurn(loop.get());
     if (core && surface) {
+      // what this turn committed is laid out here, so the next frame only shows it
+      if (const peach_core_impl::SurfaceScope scope(core, surface); scope) peach_core_impl::settleLayout(core);
       double next = NAN;
       peach_mount_next_frame(core, surface, now(nullptr), &next);
       if (!std::isnan(next) || core->paintGen != paint) requestFrame(host::kFramePaint);
@@ -1164,6 +1167,9 @@ struct Runtime {
     peach_host_services services{};
     services.user = this;
     services.now_ms = now;
+    services.motion_ms = [](void* user, double time) {
+      return host::loopMotionTime(static_cast<Runtime*>(user)->loop.get(), time);
+    };
     services.request_frame = [](void* user, peach_surface) {
       auto& runtime = *static_cast<Runtime*>(user);
       runtime.requestFrame(host::kFramePaint);
@@ -1291,6 +1297,12 @@ struct Runtime {
     defineGlobal(context, "__peachStartWorldRenderer", JSObjectMakeFunctionWithCallback(context, nullptr, startWorldRenderer));
     defineGlobal(context, "__peachDecodeWorldImage",
         JSObjectMakeFunctionWithCallback(context, nullptr, peach::world::jsc::decodeImage));
+    static constexpr peach::world::libraries::Library physics{"libOnePhysics.so", "one_game_create_physics",
+        "__peachCreatePhysics", "one/game/physics could not load libOnePhysics.so"};
+    static constexpr peach::world::libraries::Library ktx2{"libOneKtx2.so", "one_game_transcode_ktx2",
+        "__peachTranscodeKtx2", "Scene.texture could not load libOneKtx2.so"};
+    peach::world::libraries::install<physics>(context);
+    peach::world::libraries::install<ktx2>(context);
     peach::installSchedulerPolicy(context);
     JSValueRef error = nullptr;
     const int status = host::loopRunEntry(loop.get(), &error);
@@ -2828,11 +2840,6 @@ extern "C" __attribute__((visibility("default"))) void peach_android_set_nitro(
   nitroHooks = hooks;
 }
 
-extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM*, void*) {
-  peach_core_impl::prepareAndroidFonts();
-  return JNI_VERSION_1_6;
-}
-
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     JNIEnv* env, jobject activity, jfloat width, jfloat height, jfloat windowHeight, jfloat density,
     jfloat top, jfloat right, jfloat bottom, jfloat left, jboolean dark, jfloat fontScale,
@@ -2850,6 +2857,13 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.activity = env->NewGlobalRef(activity);
     env->GetJavaVM(&runtime.vm);
     const auto type = env->GetObjectClass(activity);
+    if (!runtime.assets) {
+      const auto assets = env->CallObjectMethod(activity,
+          env->GetMethodID(type, "getAssets", "()Landroid/content/res/AssetManager;"));
+      runtime.assets = env->NewGlobalRef(assets);
+      env->DeleteLocalRef(assets);
+      peach_core_impl::useAndroidAssets(AAssetManager_fromJava(env, runtime.assets));
+    }
     runtime.scheduleDisplay = env->GetMethodID(type, "scheduleDisplay", "(D)V");
     runtime.stepFrameScroll = env->GetMethodID(type, "stepFrameScroll", "()Z");
     runtime.finishDisplayFrame = env->GetMethodID(type, "finishDisplayFrame", "(D)Z");
@@ -2954,7 +2968,6 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
         "(Ljava/lang/String;DLjava/lang/String;)D");
     runtime.launchScreen = env->GetMethodID(type, "launchScreen", "(ZZ)V");
     runtime.scheduleIdleTrim = env->GetMethodID(type, "scheduleIdleTrim", "()V");
-    runtime.scheduleWarmDrawn = env->GetMethodID(type, "scheduleWarmDrawn", "()V");
     env->DeleteLocalRef(type);
     for (const auto& [node, options] : runtime.scrollOptions)
       runtime.publishScrollOptions(node, &options);
@@ -3059,8 +3072,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_requestDispl
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_frame(
-    JNIEnv* env, jobject activity, jdouble time, jdouble refresh) {
-  if (env->IsSameObject(runtime.activity, activity)) host::loopFrame(runtime.loop.get(), time, refresh);
+    JNIEnv* env, jobject activity, jdouble time, jdouble refresh, jdouble shown) {
+  if (env->IsSameObject(runtime.activity, activity)) host::loopFrame(runtime.loop.get(), time, refresh, shown);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_trimMemory(
@@ -3080,11 +3093,6 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_trimMemory(
 #endif
   runtime.framesSinceIdleTrim = 0;
   runtime.retiredSinceIdleTrim = 0;
-}
-
-extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_prepareDrawnSurface(
-    JNIEnv* env, jobject activity) {
-  if (env->IsSameObject(runtime.activity, activity)) runtime.prepareDrawn();
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_presentShaders(
@@ -3250,18 +3258,13 @@ host::FrameResult Runtime::mountFrame(double time) {
     retiredMounts.clear();
   }
   const auto revision = projectDrawn();
-  if (!scrollOptions.empty()) {
-    prepareDrawn();
-  } else if (firstFramePending && !preparingDrawn) {
-    env->CallVoidMethod(activity, scheduleWarmDrawn);
-  }
-  firstFramePending = false;
   if (++framesSinceIdleTrim >= 40 || retiredSinceIdleTrim >= 32)
     env->CallVoidMethod(activity, scheduleIdleTrim);
   env->CallVoidMethod(activity, publish, reinterpret_cast<jlong>(core), surface, retired,
       static_cast<jboolean>(revision != 0));
   if (retired) env->DeleteLocalRef(retired);
   if (env->ExceptionCheck()) return {-PEACH_E_INVALID};
+  if (const peach_core_impl::SurfaceScope scope(core, surface); scope && core->active->drawnEffects) prepareDrawn();
   for (auto it = cameraZooms.begin(); it != cameraZooms.end();) {
     auto& [node, zoom] = *it;
     if (peach_core_impl::slotOf(core, node) < 0) {
@@ -3278,12 +3281,14 @@ host::FrameResult Runtime::mountFrame(double time) {
     env->CallVoidMethod(activity, applyCameraZoom, jlong(node), next);
   }
   if (revision && gpu.canPresentDrawn()) {
+    gpu.finishDrawn();
     const peach_core_impl::SurfaceScope scope(core, surface);
     if (scope && peach_core_impl::painterFrame(core, time) == PEACH_OK)
       gpu.presentDrawn(core, surface);
   }
   if (gpuAPI) PeachWebGPUPresentLayerFrames(context);
-  const bool shaderAnimating = gpu.draw(core, time, [this](peach_node node) {
+  const double motion = host::loopMotionTime(loop.get(), time);
+  const bool shaderAnimating = gpu.draw(core, motion, [this](peach_node node) {
     return env->CallBooleanMethod(activity, isShaderVisible, static_cast<jlong>(node))
         == JNI_TRUE;
   }, [this](peach_node node, peach_node ancestor) {
@@ -3307,7 +3312,7 @@ host::FrameResult Runtime::mountFrame(double time) {
   }
   updateSafeAreas();
   updateVirtualViews();
-  const bool overlayAnimating = env->CallBooleanMethod(activity, finishDisplayFrame, time) == JNI_TRUE;
+  const bool overlayAnimating = env->CallBooleanMethod(activity, finishDisplayFrame, motion) == JNI_TRUE;
   const bool worldsAnimating = peach::world::playerFrames(time);
   double next = NAN;
   peach_mount_next_frame(core, surface, time, &next);
@@ -3665,6 +3670,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportScroll
   }
   peach_scroll_report(runtime.core, runtime.surface, handle,
       static_cast<peach_scroll_phase>(phase), x, y, vx, vy, time, source);
+  runtime.requestFrame(host::kFrameScroll);
   static bool publishingScroll = false;
   if (!publishingScroll && peach_core_impl::valuesObserveScroll(runtime.core, handle)) {
     publishingScroll = true;
@@ -3892,6 +3898,10 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_setDrawnWind
   if (!env->IsSameObject(runtime.activity, activity)) return;
   runtime.gpu.setDrawnWindow(node, window ? ANativeWindow_fromSurface(env, window) : nullptr,
       width, height, [] { runtime.requestFrame(host::kFramePaint); });
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachDrawnSurface_finishFrame(JNIEnv*, jclass) {
+  runtime.gpu.finishDrawn();
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_retireGPUSurface(

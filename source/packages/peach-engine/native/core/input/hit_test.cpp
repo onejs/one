@@ -548,6 +548,9 @@ Explanation explain(Host& host, const Query& query, int hit, int target) {
   if (!(box[kWidth] > 0 && box[kHeight] > 0)) return {kMissNotLaidOut, target};
   if (peach_style_store::visualVisibility(target) != PEACH_ENUM_visibility_visible)
     return {kMissHidden, target};
+  const Result local = local_point(host, target, query.x, query.y);
+  if (local.slot < 0 || local.x < 0 || local.y < 0 || local.x > box[kWidth] || local.y > box[kHeight])
+    return {kMissOutside, target};
   for (int at = target; at >= 0; at = ints(at)[kParent]) {
     const uint32_t flags = get(at).flags;
     const int display = peach_style_store::visualDisplay(at);
@@ -563,9 +566,6 @@ Explanation explain(Host& host, const Query& query, int hit, int target) {
       return {kMissPointerEvents, at};
     if (flags & kPortalView) break;
   }
-  const Result local = local_point(host, target, query.x, query.y);
-  if (local.slot < 0 || local.x < 0 || local.y < 0 || local.x > box[kWidth] || local.y > box[kHeight])
-    return {kMissOutside, target};
   for (int at = ints(target)[kParent]; at >= 0; at = ints(at)[kParent]) {
     const uint32_t flags = get(at).flags;
     if ((ints(at)[kFlags] & kOverflowClip) || (flags & kScrollView)) {

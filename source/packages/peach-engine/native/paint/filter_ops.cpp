@@ -17,7 +17,6 @@
 #include "include/core/SkSamplingOptions.h"
 #include "include/core/SkShader.h"
 #include "include/effects/SkImageFilters.h"
-#include "include/effects/SkLumaColorFilter.h"
 #include "include/effects/SkRuntimeEffect.h"
 
 namespace peach_filter_ops {
@@ -124,6 +123,11 @@ bool colorMatrix(const double* op, float out[20]) {
             return true;
         case kBrightness: scaled(out, n, n, n, 1); return true;
         case kOpacity: scaled(out, 1, 1, 1, n); return true;
+        case kLuma:
+            // the color's own alpha is lost (ran ios 27: white at half opacity is as opaque as white)
+            std::fill_n(out, 20, 0.0f);
+            out[15] = 0.2126f, out[16] = 0.7152f, out[17] = 0.0722f;
+            return true;
         case kMultiply:
             if (!std::isfinite(op[1]) || !std::isfinite(op[2]) || !std::isfinite(op[3]) ||
                 !std::isfinite(op[4]))
@@ -238,6 +242,29 @@ std::optional<DeviceBlurTransform> deviceBlurTransform(const SkMatrix& transform
     return DeviceBlurTransform{inverse, sx, sy};
 }
 
+sk_sp<SkImageFilter> shapeStyleShadow(const double* op, const sk_sp<SkImageFilter>& shape) {
+    const float sigma = op[3] > 0 ? static_cast<float>(op[3] / 2) : 0;
+    const SkColor4f color{static_cast<float>(op[4]), static_cast<float>(op[5]),
+                          static_cast<float>(op[6]), static_cast<float>(op[7])};
+    auto shadow = SkImageFilters::DropShadowOnly(static_cast<float>(op[1]), static_cast<float>(op[2]),
+                                                 sigma, sigma, color.toSkColor(), shape);
+    float mask[20];
+    scaled(mask, 0, 0, 0, 255);
+    auto filled = SkImageFilters::ColorFilter(SkColorFilters::Matrix(mask), shape);
+    return SkImageFilters::Blend(SkBlendMode::kSrcOut, std::move(filled), std::move(shadow));
+}
+
+// core animation weights a blur's edges by the samples inside its bounds: blurring
+// premultiplied opaque pixels with kdecal gives (sum w*rgb, sum w). an opaque swiftui blur
+// ends the same way, with nothing translucent left (ran ios 27)
+sk_sp<SkImageFilter> normalizeBlur(sk_sp<SkImageFilter> blurred) {
+    static const sk_sp<SkColorFilter> normalize = []() -> sk_sp<SkColorFilter> {
+        auto* effect = backdropBlurNormalizationEffect();
+        return effect ? effect->makeColorFilter(nullptr) : nullptr;
+    }();
+    return blurred && normalize ? SkImageFilters::ColorFilter(normalize, std::move(blurred)) : blurred;
+}
+
 sk_sp<SkImageFilter> filter(const double* op, sk_sp<SkImageFilter> input, float sx, float sy,
                             double laneSigma, bool backdrop) {
     if (!op || !std::isfinite(op[0])) return input;
@@ -251,19 +278,12 @@ sk_sp<SkImageFilter> filter(const double* op, sk_sp<SkImageFilter> input, float 
             if (s * sx < 0.05f && s * sy < 0.05f) return input;
             sk_sp<SkImageFilter> blurred =
                     SkImageFilters::Blur(s * sx, s * sy, SkTileMode::kDecal, std::move(input));
-            if (!backdrop || !blurred) return blurred;
-            // cabackdroplayer gaussianblur normalizes edge weights to in-bounds samples:
-            // blurring premultiplied opaque pixels with kdecal gives (sum w*rgb, sum w)
-            static const sk_sp<SkColorFilter> normalize = []() -> sk_sp<SkColorFilter> {
-                auto* effect = backdropBlurNormalizationEffect();
-                return effect ? effect->makeColorFilter(nullptr) : nullptr;
-            }();
-            return normalize ? SkImageFilters::ColorFilter(normalize, std::move(blurred)) : blurred;
+            return backdrop ? normalizeBlur(std::move(blurred)) : blurred;
         }
         case kOpaqueBlur: {
             if (!std::isfinite(op[1]) || !(op[1] > 0)) return input;
             const float s = static_cast<float>(op[1]);
-            return SkImageFilters::Blur(s, s, SkTileMode::kClamp, std::move(input));
+            return normalizeBlur(SkImageFilters::Blur(s, s, SkTileMode::kDecal, std::move(input)));
         }
         case kDropShadow: {
             if (!std::isfinite(op[1]) || !std::isfinite(op[2]) || !std::isfinite(op[3]) ||
@@ -311,13 +331,7 @@ sk_sp<SkImageFilter> filter(const double* op, sk_sp<SkImageFilter> input, float 
                 return SkImageFilters::Blend(paint.refBlender(), std::move(input), std::move(shadow));
             }
             if (op[kDropShadowKnockout] != 0) {
-                // a shape style casts from the ink's alpha but excludes the filled silhouette.
-                auto shadow = SkImageFilters::DropShadowOnly(x, y, sigma, sigma, color.toSkColor(), input);
-                float mask[20];
-                scaled(mask, 0, 0, 0, 255);
-                auto shape = SkImageFilters::ColorFilter(SkColorFilters::Matrix(mask), input);
-                auto outside = SkImageFilters::Blend(SkBlendMode::kSrcOut, std::move(shape), std::move(shadow));
-                return SkImageFilters::Blend(SkBlendMode::kSrcOver, std::move(outside), std::move(input));
+                return SkImageFilters::Blend(SkBlendMode::kSrcOver, shapeStyleShadow(op, input), std::move(input));
             }
             return SkImageFilters::DropShadow(x, y, sigma, sigma, color.toSkColor(), std::move(input));
         }
@@ -326,8 +340,6 @@ sk_sp<SkImageFilter> filter(const double* op, sk_sp<SkImageFilter> input, float 
         case kAlphaThreshold:
         case kPremultipliedMatrix:
             return SkImageFilters::ColorFilter(canvasColorFilter(op), std::move(input));
-        case kLuma:
-            return SkImageFilters::ColorFilter(SkLumaColorFilter::Make(), std::move(input));
         case kMetal: {
             // a colorEffect replaces its content with the compositor's output
             // for this paint, placed over the view's local rect; a prewarm

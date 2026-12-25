@@ -12,6 +12,10 @@ export declare const ComputeInput: d.WgslStruct<{
 }>;
 type ComputeOptions<S extends d.AnyWgslStruct = d.AnyWgslStruct> = {
     kernel: TgpuFn;
+    reads?: {
+        sceneDepth?: boolean;
+        sceneColor?: boolean;
+    };
     workgroup?: readonly [number, number, number];
     buffers?: readonly BufferBinding[];
     textures?: readonly TextureBinding[];
@@ -36,5 +40,7 @@ export declare const Compute: import("../world.js").DataComponent<{
     order: d.I32;
     every: d.U32;
     params: d.Vec4f;
+    stage: import("../world.js").EnumField<"frame" | "opaque">;
+    camera: import("../world.js").EntityField;
 }>;
 export {};

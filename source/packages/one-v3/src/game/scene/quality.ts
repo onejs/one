@@ -10,7 +10,11 @@ export type Quality = {
   /** lowers the render resolution, down to `min`, while drawn frames take longer than `frameMs` */
   dynamicScale?: { min: number; max?: number; frameMs: number }
   msaa?: 1 | 4
-  antialias?: 'none' | 'fxaa' | 'taa'
+  /**
+   * `'taa'` smooths edges with earlier frames. While the render resolution is below the
+   * display's, it also rebuilds the image at full display resolution. Replaces `msaa`.
+   */
+  antialias?: 'none' | 'taa'
   shadowAtlas?: 1024 | 2048 | 4096 | 8192
   /** multiplies every Shadow.size (0.25..2.0) */
   shadowScale?: number
@@ -27,7 +31,7 @@ export type ResolvedQuality = {
   readonly pixelBudget: number
   readonly dynamicScale: Quality['dynamicScale']
   readonly msaa: 1 | 4
-  readonly antialias: 'none' | 'fxaa' | 'taa'
+  readonly antialias: 'none' | 'taa'
   readonly shadowAtlas: 1024 | 2048 | 4096 | 8192
   readonly shadowScale: number
   readonly maxCascades: 1 | 2 | 3 | 4
@@ -117,7 +121,8 @@ export function resolveQuality(input?: Quality): ResolvedQuality {
         : undefined,
     pixelBudget: q.pixelBudget ?? 2_600_000,
     dynamicScale: q.dynamicScale,
-    msaa: q.msaa ?? 4,
+    // each frame of 'taa' is one sample of many, and an msaa resolve would blur it
+    msaa: q.antialias === 'taa' ? 1 : (q.msaa ?? 4),
     antialias: q.antialias ?? 'none',
     shadowAtlas: q.shadowAtlas ?? 2048,
     shadowScale: Math.min(2, Math.max(0.25, q.shadowScale ?? 1)),
@@ -134,7 +139,14 @@ export function computeBackingSize(
   devicePixelRatio: number,
   q: ResolvedQuality,
   dynamic = 1,
-): { width: number; height: number; dpr: number; renderScale: number } {
+): {
+  /** the canvas, and with `antialias: 'taa'` larger than what the scene renders at */
+  width: number
+  height: number
+  scene: [width: number, height: number]
+  dpr: number
+  renderScale: number
+} {
   const dpr = Math.min(q.dprMax, Math.max(q.dprMin, devicePixelRatio || 1))
   const rawW = Math.max(1, Math.round(cssWidth * dpr))
   const rawH = Math.max(1, Math.round(cssHeight * dpr))
@@ -147,9 +159,16 @@ export function computeBackingSize(
         : 1
   }
   scale *= dynamic
+  const sized = (by: number): [number, number] => [
+    Math.max(1, Math.round(rawW * by)),
+    Math.max(1, Math.round(rawH * by)),
+  ]
+  const scene = sized(scale)
+  const [width, height] = q.antialias === 'taa' ? sized(Math.max(1, scale)) : scene
   return {
-    width: Math.max(1, Math.round(rawW * scale)),
-    height: Math.max(1, Math.round(rawH * scale)),
+    width,
+    height,
+    scene,
     dpr,
     renderScale: scale,
   }

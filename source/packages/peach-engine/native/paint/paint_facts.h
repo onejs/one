@@ -167,6 +167,8 @@ struct PaintLease {
     }
 };
 
+// `_portalSourceHidden`: 1 hides the node, this hides it while the scroll view before it rests at its top
+constexpr double kHiddenAtScrollTop = 2;
 enum PolicyBit : uint32_t {
     kPolicyRepaintTrue = 1u << 0,
     kPolicyRepaintFalse = 1u << 1,

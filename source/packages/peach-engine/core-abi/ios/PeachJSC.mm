@@ -36,7 +36,7 @@
 #include "../value/jsc.h"
 #include "../value/values.h"
 #include "../world/jsc.h"
-void PeachInstallWorldPhysics(JSContextRef);
+void PeachInstallWorldLibraries(JSContextRef);
 #import "PeachWorldAudio.h"
 #include "../paint/record.h"
 #import "PeachDevSocket.h"
@@ -655,7 +655,7 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   JSStringRelease(key);
   peachInstallValues(_context, _core, PeachTextOutline);
   _createWorld = peach::world::jsc::install(_context, _core);
-  PeachInstallWorldPhysics(_context);
+  PeachInstallWorldLibraries(_context);
   PeachInstallWorldAudio(_context);
   definition.callAsFunction = [](JSContextRef context, JSObjectRef function, JSObjectRef, size_t count,
       const JSValueRef args[], JSValueRef* exception) -> JSValueRef {

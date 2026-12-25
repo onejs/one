@@ -119,7 +119,7 @@ struct CssGeneratedEdit {
 };
 
 inline peach_css_motion_event cssMotionEvent(peach_css_motion_kind kind, std::string_view name, double elapsed) {
-  peach_css_motion_event event{elapsed, kind, 0, {}};
+  peach_css_motion_event event{elapsed, uint32_t(kind), 0, {}};
   event.length = uint32_t(name.copy(event.name, sizeof event.name));
   return event;
 }

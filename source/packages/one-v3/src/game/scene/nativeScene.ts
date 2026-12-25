@@ -42,7 +42,6 @@ import {
   Volume,
   VolumetricFog,
 } from './components'
-import { Compute } from './compute'
 import { Effect } from './effects'
 import { Atmosphere, ReflectionProbe, Skybox } from './environment'
 import {
@@ -167,7 +166,7 @@ function canvasNode(canvas: HTMLCanvasElement) {
 }
 
 /** ordered component IDs consumed by Frame Core on both hosts */
-function nativeEngineSchema(): Uint32Array {
+function nativeEngineSchema(renderer: Renderer): Uint32Array {
   return new Uint32Array([
     Transform.id,
     GlobalTransform.id,
@@ -215,12 +214,16 @@ function nativeEngineSchema(): Uint32Array {
     VolumetricFog.id,
     DepthOfField.id,
     MotionBlur.id,
-    Compute.id,
+    ...renderer.laterComponents.map((component) => component.id),
   ])
 }
 
-// the signal ends with the scene
-type MountScene = (renderer: Renderer, signal: AbortSignal) => NativeScene
+// the signal ends with the scene, and remount asks for a new one that knows more components
+type MountScene = (
+  renderer: Renderer,
+  signal: AbortSignal,
+  remount: () => void,
+) => NativeScene
 
 export async function prepareScene(
   canvas: HTMLCanvasElement,
@@ -228,34 +231,44 @@ export async function prepareScene(
   frameDue: (time: number) => boolean,
 ): Promise<MountScene> {
   const start = globalThis.__peachStartWorldRenderer
-  const schema = nativeEngineSchema()
+  const watchComponents = (
+    renderer: Renderer,
+    signal: AbortSignal,
+    remount: () => void,
+  ) => {
+    for (const component of renderer.unusedComponents)
+      if (world.count(component)) remount()
+      else signal.addEventListener('abort', world.onAdd(component, remount))
+  }
   if (start) {
     const native = world.nativeWorld
     if (!native) throw new Error('one/game needs native world storage')
-    return (renderer, signal) => {
+    return (renderer, signal, remount) => {
       const scene = start(
         canvasNode(canvas),
         native,
         visibilityShader,
-        schema,
+        nativeEngineSchema(renderer),
         renderer.nativeResources(),
       )
+      watchComponents(renderer, signal, remount)
       if ('pagePointers' in scene) forwardPointers(canvas, scene, signal)
       return scene
     }
   }
   const host = await prepareBrowserWorld()
   world.attachNativeWorld(host.create)
-  return (renderer) => {
+  return (renderer, signal, remount) => {
     const context = canvas.getContext('webgpu')
     if (!context) throw new Error('one/game needs a WebGPU canvas')
+    watchComponents(renderer, signal, remount)
     return startBrowserScene(
       host,
       canvas,
       context,
       world,
       visibilityShader,
-      schema,
+      nativeEngineSchema(renderer),
       renderer.nativeResources(),
       frameDue,
     )

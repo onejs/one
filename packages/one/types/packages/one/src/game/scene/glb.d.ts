@@ -127,6 +127,11 @@ type Gltf = {
     textures?: {
         source?: number;
         sampler?: number;
+        extensions?: {
+            KHR_texture_basisu?: {
+                source: number;
+            };
+        };
     }[];
     images?: {
         bufferView?: number;

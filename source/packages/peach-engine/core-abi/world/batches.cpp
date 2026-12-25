@@ -80,6 +80,8 @@ bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
   }
   fresh_ = false;
   models_.clear();
+  size_t known = std::exchange(modelCount_, 0);
+  levels = false;
   groups.clear();
   direct_.clear();
   candidates.clear();
@@ -142,14 +144,42 @@ bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
       const auto entry = instanceEntry(index, particle ? schema.particles : schema.instances);
       direct_.push_back({mesh, material, entry, count, layers,
           shadows ? layers : 0u, true});
+      if (!particle && materials[material].levels) {
+        levels = true;
+        direct_.back().level = 0;
+        for (const auto& lod : meshes[mesh].lods) {
+          const uint32_t next = assetIndex(meshIndex_, lod.mesh), level = direct_.back().level + 1;
+          if (next == UINT32_MAX || level == kMaxLevels) continue;
+          auto batch = direct_.back();
+          batch.mesh = next;
+          batch.level = level;
+          batch.below = sizeStep(lod.below);
+          direct_.push_back(batch);
+        }
+      }
       candidates.push_back({entry, 0, 0, UINT32_MAX, 0, 0.f, layers});
     } else if (present(mask, schema.model, index)) {
       const uint32_t mesh = assetIndex(meshIndex_, word(meshIds, index));
       const uint32_t material = assetIndex(materialIndex_, word(materialIds, index));
       if (mesh == UINT32_MAX || material == UINT32_MAX) continue;
-      auto& pair = pairs_[material * meshes.size() + mesh];
-      ++pair.count;
-      models_.emplace_back(index, &pair);
+      ++modelCount_;
+      uint32_t level = mesh, upper = kAnySize;
+      const auto place = [&](uint32_t sizes) {
+        auto& pair = pairs_[material * meshes.size() + level];
+        ++pair.count;
+        models_.push_back({index, &pair, sizes, meshes[mesh].radius});
+      };
+      // blended models keep one level, because their draw order is fixed before the size is known
+      if (materials[material].opaque) for (const auto& lod : meshes[mesh].lods) {
+        const uint32_t next = assetIndex(meshIndex_, lod.mesh);
+        // the level above stands in until this one loads
+        if (next == UINT32_MAX) continue;
+        const uint32_t below = sizeStep(lod.below);
+        place(upper << 12 | below);
+        level = next;
+        upper = below;
+      }
+      place(upper == kAnySize ? 0 : upper << 12);
     }
   }
 
@@ -172,7 +202,8 @@ bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
   }
 
   candidates.reserve(offset + direct_.size());
-  for (const auto& [index, pair] : models_) {
+  hideable = 0;
+  for (const auto& [index, pair, sizes, radius] : models_) {
     auto& batch = groups[pair->batch];
     const auto& flags = materials[batch.material];
     const uint32_t layers = layersOf(index);
@@ -180,14 +211,20 @@ bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
     const uint32_t entry = instanceEntry(index, schema.model);
     uint32_t passes = passBit(RenderPass::Main);
     if (flags.opaque) passes |= passBit(RenderPass::Reflection);
+    if (flags.opaque && !flags.displaced && radius >= 0) {
+      passes |= kMayHide;
+      if (!(sizes & kAnySize)) hideable += meshes[batch.mesh].indexCount / 3;
+    }
+    if (!(sizes & kAnySize) && entry & kFresh) ++known;
     if (flags.shadows && !present(mask, schema.noShadowCast, index)) {
       passes |= passBit(RenderPass::NearShadow) | passBit(RenderPass::MiddleShadow) |
           passBit(RenderPass::FarShadow) | passBit(RenderPass::Cascade3Shadow) | passBit(RenderPass::Atlas);
       batch.shadowLayers |= layers;
     }
     candidates.push_back({entry, pair->batch, batch.offset, flags.opaque ? UINT32_MAX : pair->next++,
-        passes, flags.displaced ? -1.0f : meshes[batch.mesh].radius, layers});
+        passes | sizes << kSizeShift, flags.displaced ? -std::abs(radius) : radius, layers});
   }
+  uncovered = known > modelCount_;
   return true;
 }
 
@@ -202,7 +239,9 @@ const SceneBatches::CameraBatches& SceneBatches::forLayers(uint32_t layers) {
   for (size_t i = 0; i < candidates.size(); ++i) {
     const auto& candidate = candidates[i];
     if (!(candidate.layers & layers) || !candidate.passes) continue;
-    ++view.instances;
+    // the levels of one model count once
+    const uint32_t sizes = candidate.passes >> kSizeShift;
+    if (!sizes || sizes >> 12 == kAnySize) ++view.instances;
     if (candidate.order != UINT32_MAX) view.order[i] = view.draws[candidate.batch].instances++;
   }
   return view;

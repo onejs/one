@@ -128,7 +128,7 @@ DomElementState domElementState(const DomElementFacts& facts) {
   const uint32_t heard = facts.listen.capture | facts.listen.bubble | facts.ownListen;
   constexpr uint32_t mouse = ((1u << (PEACH_DOM_MOUSELEAVE + 1)) - 1) & ~((1u << PEACH_DOM_MOUSEDOWN) - 1);
   state.ownsTap = !proxy && tag == "input" && equalsLower(input, "checkbox") &&
-      (facts.capabilities & PEACH_DOM_NATIVE_CHECKBOX);
+      !facts.drawsOwnControl && (facts.capabilities & PEACH_DOM_NATIVE_CHECKBOX);
   state.tap = !facts.hasAttribute("disabled") && !proxy && !state.ownsTap &&
       (tap || (heard & (mouse | 1u << PEACH_DOM_CLICK)));
   state.hold = heard & 1u << PEACH_DOM_CONTEXTMENU;

@@ -1,8 +1,16 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { withKernelLock } from '../../../../scripts/lib/kernel-lock'
 import { builderArchive } from '../../scripts/builder-archive'
 import { type AndroidRuntimeTarget, androidCompilerCommand } from './runtime'
@@ -23,6 +31,8 @@ const arm64Emulator = 'compiler/qemu-aarch64'
 const linkInputs = ['bun-android.patch', 'bun-engine.exports', 'link-bun-engine.ts'].map(
   (input) => readFileSync(join(here, input)),
 )
+// the engine functions a phone's launch runs. the trim step keeps what the link lists together
+const startupOrder = join(here, 'bun-startup.order')
 const cache = join(
   process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'),
   'one/bun-engine/android',
@@ -34,6 +44,7 @@ function engineKey(target: AndroidRuntimeTarget) {
     `${revision}:${engines[target].build}:lto:trimmable:${androidBunNdk}:llvm-23.1.1:qemu-user-10.2.1:bionic-api-37`,
   )
   for (const input of linkInputs) key.update(input)
+  if (target === 'android') key.update(readFileSync(startupOrder))
   return key.digest('hex')
 }
 
@@ -146,11 +157,23 @@ if (import.meta.main) {
   const archive = sharedArchive(key)
   mkdirSync(cache, { recursive: true })
   const stage = mkdtempSync(join(cache, 'publish-'))
+  // the link runs from the directory of its command
+  const command = join(dirname(resolve(linkCommand)), 'bun-profile.ordered.link')
   try {
+    const link = readFileSync(linkCommand, 'utf8')
+    writeFileSync(
+      command,
+      target === 'android'
+        ? link.replace(
+            ' -pie ',
+            ` -pie -Wl,--symbol-ordering-file=${startupOrder} -Wl,--no-warn-symbol-ordering `,
+          )
+        : link,
+    )
     const library = join(stage, 'libbun.so')
     execFileSync(
       process.execPath,
-      ['--no-env-file', join(here, 'link-bun-engine.ts'), resolve(linkCommand), library],
+      ['--no-env-file', join(here, 'link-bun-engine.ts'), command, library],
       {
         stdio: 'inherit',
       },

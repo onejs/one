@@ -17,7 +17,7 @@ typedef struct peach_layer_peer {
   peach_node node;
   peach_node parent;
   uint32_t reasons;
-  uint32_t draws_content; // the peer owns a viewport whose descendants all draw
+  uint32_t draws_content; // the peer owns a viewport whose descendants all draw, some with an effect
 } peach_layer_peer;
 typedef void (*peach_layers_peer_visit)(void* user, const peach_layer_peer* peers, size_t count);
 static inline uint32_t peach_layers_id(peach_node node) { return (uint32_t)node * 2 + 2; }

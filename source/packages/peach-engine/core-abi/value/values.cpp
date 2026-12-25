@@ -34,9 +34,10 @@ class ClosureValuesHost final : public ClosureDomHost<ValuesHost> {
     if (core_->services.request_frame) core_->services.request_frame(core_->services.user, surface);
   }
   double now() const override {
-    return core_->services.now_ms ? core_->services.now_ms(core_->services.user) : core_->active->time;
+    const auto& services = core_->services;
+    return motionTime(core_, services.now_ms ? services.now_ms(services.user) : core_->active->time);
   }
-  double time() const override { return core_->active->time; }
+  double time() const override { return motionTime(core_, core_->active->time); }
   ValueOverrides* overrides() override {
     return core_->active->transaction ? &core_->active->transaction->valueOverrides : nullptr;
   }
@@ -225,7 +226,7 @@ peach_status peach_core_impl::valuesFrame(peach_core* core, double time, bool sc
 peach_status peach_core_impl::valuesScrolled(peach_core* core, peach_node scroll, double time) {
   const auto before = captureObserved(core);
   ClosureValuesHost host(core);
-  const auto status = valuesScrolled(host, scroll, time);
+  const auto status = valuesScrolled(host, scroll, motionTime(core, time));
   finishObserved(core, before);
   return status;
 }

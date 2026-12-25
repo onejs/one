@@ -205,19 +205,18 @@ export async function createCoreDevRoutes(
 ) {
   const core = await prepareCoreDev(options)
   try {
+    // each engine starts with its first request, so a simulator never waits for a device's
     const routes = createNativeDevRoutes({ ...core.engine, serverUrl: options.serverUrl })
     core.setRegeneratePeach(routes.regeneratePeach)
-    await routes.ready
-    return {
-      ...routes,
-      async close() {
-        try {
-          await routes.close()
-        } finally {
-          await core.cleanup()
-        }
-      },
+    const { close } = routes
+    routes.close = async () => {
+      try {
+        await close()
+      } finally {
+        await core.cleanup()
+      }
     }
+    return routes
   } catch (error) {
     await core.cleanup()
     throw error

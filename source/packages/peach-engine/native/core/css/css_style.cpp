@@ -1060,8 +1060,7 @@ void deriveDomElement(CssHost& host, CssStyle& style, int slot) {
   CssDomElementFacts facts(style, *element);
   facts.tag = tag;
   facts.capabilities = host.state.domCapabilities;
-  // with no native checkbox to take its taps, the page hears them
-  if (drawsOwnControl(element->computed.get())) facts.capabilities &= ~PEACH_DOM_NATIVE_CHECKBOX;
+  facts.drawsOwnControl = drawsOwnControl(element->computed.get());
   facts.ownListen = host.domOwnListen(slot);
   facts.checked = element->state & peach::css::Checked;
   if (const auto found = style.domFacts.find(slot); found != style.domFacts.end()) {

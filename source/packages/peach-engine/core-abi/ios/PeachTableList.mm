@@ -177,7 +177,7 @@ static void PeachStopTableMotion(PeachTableCell* cell) {
   if ([clip animationForKey:kPeachTableClip]) PeachRestoreTableMask(layer, clip);
 }
 
-enum { TableReflow = 1, TableFade = 2, TableSlide = 4 };
+enum { TableReflow = 1 };
 struct PeachTableMotion {
   uint32_t flags;
   double mass, stiffness, damping, duration_ms;
@@ -210,6 +210,44 @@ static void PeachAnimateTableValue(CALayer* layer, NSString* key, NSString* prop
   animation.additive = additive;
   [layer addAnimation:animation forKey:key];
 }
+
+// shows only the part of a row inside clip, from delta before its resting edge.
+static void PeachClipTableRow(PeachTableCell* cell, CGRect clip, NSString* property,
+                              double delta, const PeachTableMotion& motion) {
+  cell.hasListMotion = YES;
+  CALayer* layer = cell.contentView.layer;
+  CALayer* priorMask = layer.mask;
+  const BOOL hasMotionMask = [priorMask animationForKey:kPeachTableClip] != nil;
+  CALayer* mask = hasMotionMask ? priorMask : [CALayer layer];
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [CATransaction setCompletionBlock:^{
+    if (layer.mask == mask && ![mask animationForKey:kPeachTableClip]) PeachRestoreTableMask(layer, mask);
+  }];
+  if (!hasMotionMask) {
+    layer.mask = nil;
+    mask.mask = priorMask;
+  }
+  mask.anchorPoint = CGPointZero;
+  mask.backgroundColor = UIColor.whiteColor.CGColor;
+  mask.bounds = CGRectMake(0, 0, CGRectGetWidth(clip), CGRectGetHeight(clip));
+  mask.position = clip.origin;
+  layer.mask = mask;
+  PeachAnimateTableValue(mask, kPeachTableClip, property, delta, motion, YES);
+  [CATransaction commit];
+}
+
+static double PeachTableRowShift(UITableViewCell* cell) {
+  CABasicAnimation* shift = (CABasicAnimation*)[cell.contentView.layer animationForKey:kPeachTableShift];
+  return [shift.fromValue doubleValue];
+}
+
+// a picture of a row that was on screen before its list changed.
+struct PeachDepartingRow {
+  UIView* picture;
+  NSInteger row;
+  CGRect frame;
+};
 
 @implementation PeachTableCell {
   PeachDrawnRowView* _drawn;
@@ -370,6 +408,7 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   double _refreshOffset;
 
   PeachRetainedTableRows* _retainedRowsHost;
+  NSMutableArray<UIView*>* _departingViews;
   PeachProjectedInputView* _headerHost;
   PeachProjectedInputView* _footerHost;
   PeachProjectedInputView* _emptyHost;
@@ -656,16 +695,12 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   _spec = std::move(read);
   const auto& spec = *_spec;
   _optionsDirty = YES;
-  const BOOL hadMotion = _motion.flags != 0;
   const auto& motion = spec.motion;
   _motion = motion ? decltype(_motion){motion->flags, motion->mass, motion->stiffness, motion->damping,
     motion->durationMs} : decltype(_motion){};
   if (_motion.mass <= 0 || _motion.stiffness <= 0 || _motion.damping <= 0 ||
       _motion.duration_ms <= 0 || _motion.duration_ms > 30000)
     _motion = {};
-  if (hadMotion && !_motion.flags)
-    for (PeachTableCell* cell in _table.visibleCells)
-      PeachStopTableMotion(cell);
 
   // option updates can omit an unchanged key set and its selectable flags.
   NSMutableArray<NSString*>* nextKeys = nil;
@@ -1014,6 +1049,121 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   [_mount markBackdropDirtyInView:cell];
 }
 
+- (void)stopRowMotion {
+  for (PeachTableCell* cell in _table.visibleCells) PeachStopTableMotion(cell);
+  for (UIView* view in _departingViews) [view removeFromSuperview];
+  [_departingViews removeAllObjects];
+}
+
+- (UITableViewCell*)visibleCellAtRow:(NSInteger)row {
+  if (row < 0 || row >= (NSInteger)_keys.count) return nil;
+  return [_table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+}
+
+// new rows are uncovered by the row below them as it moves away.
+- (void)unfoldRows:(NSIndexSet*)entering inserted:(NSArray<NSIndexPath*>*)inserted {
+  NSMutableIndexSet* added = [NSMutableIndexSet indexSet];
+  for (NSIndexPath* path in inserted) [added addIndex:path.row];
+  const CGFloat reach = CGRectGetHeight(_table.bounds);
+  [entering enumerateRangesUsingBlock:^(NSRange run, BOOL*) {
+    NSUInteger first = run.location, next = NSMaxRange(run);
+    while (first > 0 && [added containsIndex:first - 1]) --first;
+    while ([added containsIndex:next]) ++next;
+    const CGFloat top = CGRectGetMinY([self->_table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:first inSection:0]]);
+    const CGFloat bottom = CGRectGetMaxY([self->_table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:next - 1 inSection:0]]);
+    const double carried = PeachTableRowShift([self visibleCellAtRow:(NSInteger)first - 1]);
+    UITableViewCell* below = [self visibleCellAtRow:next];
+    const CGFloat edge = below ? bottom : MIN(bottom, top + reach);
+    const double travel = below ? PeachTableRowShift(below) - carried : top - edge;
+    for (NSUInteger row = run.location; row < NSMaxRange(run); ++row) {
+      PeachTableCell* cell = (PeachTableCell*)[self visibleCellAtRow:row];
+      if (!cell) continue;
+      cell.hasListMotion = YES;
+      CALayer* layer = cell.contentView.layer;
+      PeachAnimateTableValue(layer, kPeachTableShift, @"position.y", carried, self->_motion, YES);
+      PeachAnimateTableValue(layer, kPeachTableFade, @"opacity", -1, self->_motion, NO);
+      const CGFloat rowEdge = edge - CGRectGetMinY(cell.frame);
+      const CGFloat height = edge - top + reach;
+      PeachClipTableRow(cell, CGRectMake(0, rowEdge - height, CGRectGetWidth(layer.bounds), height),
+        @"position.y", travel, self->_motion);
+    }
+  }];
+}
+
+// removed rows are covered by the row below them, and kept rows pushed off screen slide out.
+- (void)foldRows:(const std::vector<PeachDepartingRow>&)departing
+            from:(NSArray<NSString*>*)keys
+        viewport:(CGRect)viewport {
+  if (departing.empty()) return;
+  const CGFloat reach = CGRectGetHeight(_table.bounds), width = CGRectGetWidth(_table.bounds);
+  const CGFloat scrolled = CGRectGetMinY(_table.bounds) - CGRectGetMinY(viewport);
+  if (!_departingViews) _departingViews = [NSMutableArray array];
+  NSMutableArray<UIView*>* views = [NSMutableArray array];
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  __weak PeachTableList* weakSelf = self;
+  [CATransaction setCompletionBlock:^{
+    PeachTableList* strong = weakSelf;
+    for (UIView* view in views) [view removeFromSuperview];
+    if (strong) [strong->_departingViews removeObjectsInArray:views];
+  }];
+  for (size_t start = 0; start < departing.size();) {
+    const auto& row = departing[start];
+    UIView* host = [[UIView alloc] init];
+    host.userInteractionEnabled = NO;
+    host.accessibilityElementsHidden = YES;
+    if (NSNumber* index = [self indexForKey:keys[row.row]]) {
+      ++start;
+      if ([self visibleCellAtRow:index.integerValue]) continue;
+      NSIndexPath* path = [NSIndexPath indexPathForRow:index.integerValue inSection:0];
+      const CGFloat y = CGRectGetMinY(row.frame) + scrolled;
+      const CGFloat travel = std::clamp(CGRectGetMinY([_table rectForRowAtIndexPath:path]) - y, -reach, reach);
+      host.frame = CGRectMake(0, y + travel, width, CGRectGetHeight(row.frame));
+      [host addSubview:row.picture];
+      [_table insertSubview:host atIndex:0];
+      [views addObject:host];
+      PeachAnimateTableValue(host.layer, kPeachTableShift, @"position.y", -travel, _motion, YES);
+      continue;
+    }
+    size_t end = start + 1;
+    while (end < departing.size() && departing[end].row == departing[end - 1].row + 1 &&
+           ![self indexForKey:keys[departing[end].row]]) ++end;
+    NSInteger above = row.row - 1, below = departing[end - 1].row + 1;
+    while (above >= 0 && ![self indexForKey:keys[above]]) --above;
+    while (below < (NSInteger)keys.count && ![self indexForKey:keys[below]]) ++below;
+    UITableViewCell* aboveCell = above >= 0
+      ? [self visibleCellAtRow:[self indexForKey:keys[above]].integerValue] : nil;
+    UITableViewCell* belowCell = below < (NSInteger)keys.count
+      ? [self visibleCellAtRow:[self indexForKey:keys[below]].integerValue] : nil;
+    const double carried = PeachTableRowShift(aboveCell);
+    const CGFloat oldTop = CGRectGetMinY(row.frame);
+    const CGFloat height = CGRectGetMaxY(departing[end - 1].frame) - oldTop;
+    const CGFloat y = oldTop + scrolled - carried;
+    host.frame = CGRectMake(0, y, width, height);
+    for (; start < end; ++start) {
+      UIView* picture = departing[start].picture;
+      picture.frame = CGRectOffset(picture.bounds, 0, CGRectGetMinY(departing[start].frame) - oldTop);
+      [host addSubview:picture];
+    }
+    const CGFloat edge = belowCell ? CGRectGetMinY(belowCell.frame) - y : 0;
+    const double travel = belowCell ? PeachTableRowShift(belowCell) - carried : height;
+    CALayer* mask = [CALayer layer];
+    mask.anchorPoint = CGPointZero;
+    mask.backgroundColor = UIColor.whiteColor.CGColor;
+    mask.bounds = CGRectMake(0, 0, width, height + reach);
+    mask.position = CGPointMake(0, edge - height - reach);
+    host.layer.mask = mask;
+    host.layer.opacity = 0;
+    [_table insertSubview:host atIndex:0];
+    [views addObject:host];
+    PeachAnimateTableValue(mask, kPeachTableClip, @"position.y", travel, _motion, YES);
+    PeachAnimateTableValue(host.layer, kPeachTableShift, @"position.y", carried, _motion, YES);
+    PeachAnimateTableValue(host.layer, kPeachTableFade, @"opacity", 1, _motion, NO);
+  }
+  [_departingViews addObjectsFromArray:views];
+  [CATransaction commit];
+}
+
 - (void)mountIn:(UIView*)container views:(id<PeachViewLookup>)views {
   _mounting = YES;
   [self ensureTable];
@@ -1035,14 +1185,24 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   const BOOL animate = _motion.flags && _hasMountedTable && _table.window &&
     !_dragging && !_userDecelerating && !_commandScrolling &&
     !_table.isTracking && !_table.isDecelerating && CGRectGetHeight(previousViewport) > 0;
-  const BOOL reduced = animate && UIAccessibilityIsReduceMotionEnabled();
-  const BOOL reflow = animate && !reduced && (_motion.flags & TableReflow);
-  const BOOL enter = animate && (_motion.flags & (TableFade | TableSlide));
+  const BOOL reflow = animate && !UIAccessibilityIsReduceMotionEnabled() && (_motion.flags & TableReflow);
   NSMutableDictionary<NSString*, NSValue*>* oldFrames = reflow ? [NSMutableDictionary dictionary] : nil;
   const CGRect nearViewport = CGRectInset(previousViewport, 0, -CGRectGetHeight(previousViewport));
   for (NSIndexPath* path in reflow ? [_table indexPathsForRowsInRect:nearViewport] : nil) {
     if (path.row < (NSInteger)_mountedKeys.count)
       oldFrames[_mountedKeys[path.row]] = [NSValue valueWithCGRect:[_table rectForRowAtIndexPath:path]];
+  }
+  NSArray<NSString*>* departingKeys = _mountedKeys;
+  std::vector<PeachDepartingRow> departing;
+  if (reflow && _keysDirty) {
+    NSSet<NSString*>* kept = [NSSet setWithArray:_keys];
+    const BOOL grows = _keys.count > _mountedKeys.count;
+    for (NSIndexPath* path in _table.indexPathsForVisibleRows) {
+      if (path.row >= (NSInteger)_mountedKeys.count) continue;
+      if (!grows && [kept containsObject:_mountedKeys[path.row]]) continue;
+      UIView* picture = [[_table cellForRowAtIndexPath:path].contentView snapshotViewAfterScreenUpdates:NO];
+      if (picture) departing.push_back({picture, path.row, [_table rectForRowAtIndexPath:path]});
+    }
   }
   const BOOL anchors = peach_core_impl::cssStyleScrollPresentation(_core, slot).overflowAnchor;
   const BOOL preserveOffset = !_commandScrolling && !anchors && _hasMountedTable;
@@ -1420,7 +1580,7 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
     NSMutableIndexSet* entering = [NSMutableIndexSet indexSet];
     NSMutableIndexSet* resizing = [NSMutableIndexSet indexSet];
     for (NSIndexPath* path in _table.indexPathsForVisibleRows) {
-      if ((reflow || enter) && [inserted containsObject:path])
+      if (reflow && [inserted containsObject:path])
         [entering addIndex:path.row];
       if (reflow && [resized containsIndex:path.row])
         [resizing addIndex:path.row];
@@ -1432,46 +1592,25 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
       cell.rowIndex = path.row;
       [self attachRow:path.row toCell:cell fitToHost:YES];
       CALayer* layer = cell.contentView.layer;
-      if (enter && [entering containsIndex:path.row]) {
-        cell.hasListMotion = YES;
-        PeachAnimateTableValue(layer, kPeachTableFade, @"opacity", -1, _motion, NO);
-        if (!reduced && (_motion.flags & TableSlide))
-          PeachAnimateTableValue(layer, kPeachTableShift, @"position.y",
-            std::min(24.0, layer.bounds.size.height * 0.5), _motion, YES);
-      }
       NSValue* prior = shifts ? oldFrames[_keys[path.row]] : nil;
       if (!prior) continue;
       const CGRect before = prior.CGRectValue;
       const CGRect after = [_table rectForRowAtIndexPath:path];
-      const CGFloat delta = CGRectGetMinY(before) - CGRectGetMinY(previousViewport) -
-        (CGRectGetMinY(after) - CGRectGetMinY(_table.bounds));
-      if (std::abs(delta) > CGRectGetHeight(_table.bounds)) continue;
+      const CGFloat reach = CGRectGetHeight(_table.bounds);
+      const CGFloat delta = std::clamp(CGRectGetMinY(before) - CGRectGetMinY(previousViewport) -
+        (CGRectGetMinY(after) - CGRectGetMinY(_table.bounds)), -reach, reach);
       if (std::abs(delta) > 0.01) {
         cell.hasListMotion = YES;
         PeachAnimateTableValue(layer, kPeachTableShift, @"position.y", delta, _motion, YES);
       }
       if ([resizing containsIndex:path.row]) {
-        cell.hasListMotion = YES;
-        CALayer* priorMask = layer.mask;
-        const BOOL hasMotionMask = [priorMask animationForKey:kPeachTableClip] != nil;
-        CALayer* mask = hasMotionMask ? priorMask : [CALayer layer];
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        [CATransaction setCompletionBlock:^{
-          if (layer.mask == mask && ![mask animationForKey:kPeachTableClip]) PeachRestoreTableMask(layer, mask);
-        }];
-        if (!hasMotionMask) {
-          layer.mask = nil;
-          mask.mask = priorMask;
-        }
-        mask.anchorPoint = CGPointZero;
-        mask.backgroundColor = UIColor.whiteColor.CGColor;
-        mask.bounds = layer.bounds;
-        layer.mask = mask;
-        PeachAnimateTableValue(mask, kPeachTableClip, @"bounds.size.height",
-          CGRectGetHeight(before) - CGRectGetHeight(after), _motion, YES);
-        [CATransaction commit];
+        PeachClipTableRow(cell, layer.bounds, @"bounds.size.height",
+          CGRectGetHeight(before) - CGRectGetHeight(after), _motion);
       }
+    }
+    if (shifts) {
+      [self unfoldRows:entering inserted:inserted];
+      [self foldRows:departing from:departingKeys viewport:previousViewport];
     }
   }
 
@@ -1542,9 +1681,8 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
     NSIndexPath* path = [NSIndexPath indexPathForRow:index inSection:0];
     const CGRect rect = [_table rectForRowAtIndexPath:path];
     [self scrollToOffset:PeachTableOffsetForRow(_table, rect, viewPosition, viewOffset) animated:animated];
-  } else if ([name isEqualToString:@"clearSelection"]) {
-    NSIndexPath* selected = _table.indexPathForSelectedRow;
-    if (selected) [_table deselectRowAtIndexPath:selected animated:[payload[@"animated"] boolValue]];
+  } else if ([name isEqualToString:@"restoreSelection"]) {
+    [self syncControlledSelectionAnimated:NO];
   }
 }
 
@@ -1881,9 +2019,8 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   if (_mounting) return;
   const PeachStallPhaseScope scrollPhase(PeachStallPhase::Scroll);
   const CGPoint offset = scrollView.contentOffset;
-  if (_motion.flags && std::abs(offset.y - _lastOffset.y) > CGRectGetHeight(scrollView.bounds))
-    for (PeachTableCell* cell in _table.visibleCells)
-      PeachStopTableMotion(cell);
+  if (std::abs(offset.y - _lastOffset.y) > CGRectGetHeight(scrollView.bounds))
+    [self stopRowMotion];
   const CFTimeInterval now = CACurrentMediaTime();
   _scrollFromDrag = _dragging;
   _scrollVelocity = CGPointZero;
@@ -1948,9 +2085,7 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   _navigationViewportPrepared = NO;
   _coastTargetY.reset();
   _window.invalidateGeometry();
-  if (_motion.flags)
-    for (PeachTableCell* cell in _table.visibleCells)
-      PeachStopTableMotion(cell);
+  [self stopRowMotion];
   if (!scrollView.window) return;
   if (_userDecelerating) [self endMomentum];
   _dragging = YES;
@@ -2075,6 +2210,7 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
 
 // a hidden live subtree drops its views; the next mount rebuilds the table from the kept configuration.
 - (void)unmount {
+  [self stopRowMotion];
   const NSIndexPath* selected = _table.indexPathForSelectedRow;
   if (selected && selected.row >= 0 && selected.row < (NSInteger)_mountedKeys.count &&
       [_navigationSelectionKey isEqualToString:_mountedKeys[selected.row]]) _navigationSelectionPending = YES;

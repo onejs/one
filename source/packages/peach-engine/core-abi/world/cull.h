@@ -1,6 +1,7 @@
 #pragma once
 
 #include <webgpu/webgpu_cpp.h>
+#include <algorithm>
 #include <array>
 #include <span>
 #include <vector>
@@ -12,9 +13,15 @@ enum class RenderPass : uint32_t {
 };
 
 inline constexpr uint32_t kFresh = 0x40000000;
+// a candidate that hiding behind others may take out of the main pass
+inline constexpr uint32_t kMayHide = 1 << 7;
 
 struct Ticks;
 struct RenderSchema;
+
+// a candidate that is one level of a mesh draws between two sizes, held above its passes
+constexpr uint32_t kSizeShift = 8, kAnySize = 4095;
+inline uint32_t sizeStep(float share) { return uint32_t(std::clamp(share, 0.f, 1.f) * kAnySize); }
 
 struct Candidate {
   uint32_t instance;
@@ -40,7 +47,12 @@ class Culler {
  public:
   explicit Culler(const wgpu::Device& device, wgpu::StringView shader);
   void resize(uint32_t capacity, uint32_t batches, const wgpu::Buffer& current,
-      const wgpu::Buffer& previous);
+      const wgpu::Buffer& previous, uint32_t slots = 0);
+  uint32_t slots() const { return slots_; }
+  // where levels are measured from: the share of the view a radius of 1 covers at a distance of 1,
+  // or at any distance when negative
+  const std::array<float, 4>& measured() const { return measure_; }
+  void measure(const std::array<float, 3>& eye, float share) { measure_ = {eye[0], eye[1], eye[2], share}; }
   void upload(std::span<const Candidate> candidates);
   void order(std::span<const uint32_t> indices);
   void beginFrame(RenderPass pass, const Matrix& viewProjection,
@@ -48,6 +60,8 @@ class Culler {
   void prepareDirect(const Ticks&, const RenderSchema&, std::span<const Candidate>, float alpha);
   uint32_t count(RenderPass pass, uint32_t index) const { return views_[size_t(pass)].counts[index]; }
   void encode(const wgpu::CommandEncoder& encoder);
+  const wgpu::Buffer& candidates() const { return candidates_; }
+  uint32_t candidateCount() const { return count_; }
   const wgpu::Buffer& transforms() const { return transforms_; }
   const wgpu::Buffer& instances(RenderPass pass) const { return views_[size_t(pass)].instances; }
   const wgpu::Buffer& draws(RenderPass pass) const { return views_[size_t(pass)].draws; }
@@ -71,7 +85,8 @@ class Culler {
   };
   std::vector<Bound> direct_;
   std::vector<uint32_t> entries_;
-  uint32_t capacity_ = 0;
+  std::array<float, 4> measure_{};
+  uint32_t capacity_ = 0, slots_ = 0;
   uint32_t count_ = 0;
 };
 

@@ -146,6 +146,7 @@ static_assert(static_cast<uint32_t>(Input::devicePose) == 13);
 static_assert(static_cast<uint32_t>(Input::keyboardPresentation) == 14);
 static_assert(static_cast<uint32_t>(Input::flushTouchMoves) == 17);
 inline constexpr uint32_t kBatchTouchMovePhase = (1u << 31) | 1u;
+inline constexpr uint32_t kAccessibilityLabelsOnly = 1;
 inline constexpr uint32_t kBatchScrollMovePhase = 1u << 31;
 inline constexpr uint32_t kFrameScrollDeferPhase = 1u << 30;
 inline constexpr uint32_t kSystemGesturePossiblePhaseBit = 1u << 30;
@@ -174,7 +175,8 @@ bool ownsEditor(peach_node node);
 uint32_t mountedInputScope(peach_node node);
 peach_node inputRoot(int hitSlot);
 bool receivesInput(peach_node node);
-void enableAccessibility();
+// has apps read the labels they left unread while drawing. a client connects; an inspection only reads, from apps that drew since the last read
+void enableAccessibility(bool connect = true);
 InputTargetKind inputTargetKind(peach_node node);
 bool ownsNode(peach_node node);
 bool hasAction(peach_node node);

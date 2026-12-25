@@ -40,6 +40,7 @@
 #include "border_image.h"
 #include "css_border_dash.h"
 #include "../core/input/scroll_sticky.h"
+#include "../core/input/scroll_scene.h"
 #include "../pointer_lane.h"
 #include "../scene_transform.h"
 #include "../frame-breakdown.h"
@@ -1073,6 +1074,8 @@ struct SilhouetteLink {
     int slot;
     int depth;
     bool member;
+    // it samples what lies behind the caster, without the caster's own shadow
+    bool material;
 };
 extern std::vector<std::vector<SilhouetteLink>> silhouettes;
 constexpr int kSilhouetteCapacity = 64;
@@ -1239,6 +1242,8 @@ struct MaterialRecord {
     bool captureOnly = false;
     // a lane drives the radius, so each paint reads the presented one
     bool laneRadius = false;
+    // uneven corners have no one radius, so the box's own corners clip it
+    bool unevenCorners = false;
     // trackBackdropSignature's last matrix, opacity, and css bounds
     bool signedOnce = false;
     float signedMatrix[9] = {};

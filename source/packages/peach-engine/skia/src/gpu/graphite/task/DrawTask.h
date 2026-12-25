@@ -71,8 +71,8 @@ private:
     // prepare their own resources instead of discarding themselves).
     bool fPrepared = false;
 #if defined(__EMSCRIPTEN__)
-    // fork: its pipelines were still compiling at snap (PipelineManager.h)
-    bool fSkipsRenderPasses = false;
+    // fork: its target was marked at snap (PipelineManager.h)
+    bool fDefersUncompiled = false;
 #endif
 
 #if defined(SK_DUMP_TASKS)

@@ -26,6 +26,9 @@
 #include "../../native/scene_paint_matrix.h"
 #include "../../native/paint/walk_order.h"
 #include "../../native/scene_bounds.h"
+#if defined(__ANDROID__)
+#include "../../native/paint/border_image.h"
+#endif
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -120,6 +123,9 @@ struct PeerState {
   uint32_t subtree = 0;
   bool dirty = false;
   bool viewport = false;
+  bool effect = false, effectsInside = false;
+  // android's own scroll view and the views in it show a viewport without effects
+  bool draws() const { return viewport && subtree == 1 && effectsInside; }
 };
 // the composited record exists only while the slot is emitted, so the per-slot table stays small
 // for the many slots that are culled or never mount.
@@ -688,7 +694,8 @@ struct peach_core_impl::LayerStream {
         adjustEmittedDescendants(previous, -subtree);
         adjustEmittedDescendants(parent, subtree);
       }
-      if (projectPeers && peerStates[slot].subtree) {
+      if (const auto* peer = projectPeers ? &peerStates[slot] : nullptr;
+          peer && (peer->subtree || peer->effect || peer->effectsInside)) {
         markPeerCount(previous);
         markPeerCount(parent);
       }
@@ -698,13 +705,16 @@ struct peach_core_impl::LayerStream {
   uint32_t peerCount(int slot) {
     auto& peer = peerStates[slot];
     if (!std::exchange(peer.dirty, false)) return peer.subtree;
+    const bool drew = peer.draws();
     uint32_t count = peer.viewport || peer.reasons;
+    peer.effectsInside = false;
     for (int child : entries[slot].children) {
-      if (visibilityStates[child].parent == slot) count += peerCount(child);
+      if (visibilityStates[child].parent != slot) continue;
+      count += peerCount(child);
+      peer.effectsInside |= peerStates[child].effect || peerStates[child].effectsInside;
     }
-    if (peer.viewport && entries[slot].emitted && (peer.subtree == 1) != (count == 1))
-      changedScopes.insert(slot);
     peer.subtree = count;
+    if (entries[slot].emitted && drew != peer.draws()) changedScopes.insert(slot);
     return count;
   }
   void topology(peach_core* core, int parent, std::span<const int32_t> next) {
@@ -891,17 +901,20 @@ struct peach_core_impl::LayerStream {
   }
   void syncPeerReasons(peach_core* core, int slot) {
     auto& peer = peerStates[slot];
-    const bool previous = peer.viewport || peer.reasons;
+    const bool previous = peer.viewport || peer.reasons, effect = peer.effect;
     const bool mounted = live(core, slot);
     peer.reasons = mounted ? nativeViewReasons(core, slot) : 0;
     peer.viewport = mounted && mountScrollViewport(core, slot, true) && scrollsContent(core, slot);
-    if (previous != bool(peer.viewport || peer.reasons)) markPeerCount(slot);
+#if defined(__ANDROID__)
+    peer.effect = mounted && layersPaintEffect(core, slot);
+#endif
+    if (previous != bool(peer.viewport || peer.reasons) || effect != peer.effect) markPeerCount(slot);
   }
   void updatePeer(peach_core* core, int slot) {
     auto& peer = peerStates[slot];
     auto& previous = peer.mounted;
     const uint32_t reasons = peer.reasons;
-    const bool drawsContent = peer.viewport && peer.subtree == 1 && fitsOneTexture(core, slot);
+    const bool drawsContent = peer.draws() && fitsOneTexture(core, slot);
     if (!reasons && !drawsContent) {
       if (previous.node) peerChanges.push_back({previous.node, previous.parent, 0});
       previous = {};
@@ -969,7 +982,7 @@ struct peach_core_impl::LayerStream {
         for (int at = visibilityStates[slot].parent; at >= 0; at = visibilityStates[at].parent) {
           const auto& parent = peerStates[at];
           if (!parent.viewport) continue;
-          drawn = parent.subtree == 1;
+          drawn = parent.draws();
           break;
         }
         painterSetDrawnText(core, slot, drawn);
@@ -1524,7 +1537,22 @@ struct peach_core_impl::LayerStream {
   }
 };
 
+#if defined(__ANDROID__)
+void peach_core_impl::mountChanged(peach_core* core, int slot, uint8_t change) {
+  auto& changes = core->active->mountChanges;
+  for (int at = slot; at >= 0; at = core->table->integers(at)[kParent], change = kMountInside) {
+    if (size_t(at) >= changes.size()) changes.resize(size_t(at) + 1);
+    if (!changes[at]) core->active->mountChangedSlots.push_back(at);
+    if ((changes[at] & change) == change && change == kMountInside) return;
+    changes[at] |= change;
+  }
+}
+#else
+void peach_core_impl::mountChanged(peach_core*, int, uint8_t) {}
+#endif
+
 void peach_core_impl::layersChanged(peach_core* core, int slot) {
+  mountChanged(core, slot, kMountSelf);
   if (!core->active->layerStream) return;
   const bool first = core->active->layerStream->pending.empty();
   core->active->layerStream->mark(slot);
@@ -1538,6 +1566,7 @@ void peach_core_impl::layersChanged(peach_core* core, int slot) {
 }
 
 void peach_core_impl::layersAppearanceChanged(peach_core* core, int slot) {
+  mountChanged(core, slot, kMountSubtree);
   layersChanged(core, slot);
   auto* stream = core->active->layerStream;
   if (!stream || size_t(slot) >= stream->entries.size()) return;
@@ -1545,6 +1574,7 @@ void peach_core_impl::layersAppearanceChanged(peach_core* core, int slot) {
     if (size_t(child) < stream->entries.size()) stream->mark(child);
 }
 void peach_core_impl::layersProjectedPlacementChanged(peach_core* core, int slot) {
+  mountChanged(core, slot, kMountSelf);
   auto* stream = core->active->layerStream;
   if (!stream) return;
   if (size_t(slot) < stream->entries.size()) {
@@ -1559,6 +1589,7 @@ void peach_core_impl::layersProjectedPlacementChanged(peach_core* core, int slot
   layersChanged(core, slot);
 }
 void peach_core_impl::layersPaintChanged(peach_core* core, int slot) {
+  mountChanged(core, slot, kMountSelf);
   auto* stream = core->active->layerStream;
   if (!stream) return;
   const bool first = stream->pending.empty();
@@ -1570,6 +1601,7 @@ void peach_core_impl::layersPaintChanged(peach_core* core, int slot) {
 }
 // an ancestor's pointer events moved. a layer that is not emitted reads its hit mode when it is.
 void peach_core_impl::layersHitChanged(peach_core* core, int slot) {
+  mountChanged(core, slot, kMountSelf);
   auto* stream = core->active->layerStream;
   if (!stream) return;
   if (stream->projectPeers) return layersChanged(core, slot);
@@ -1579,6 +1611,7 @@ void peach_core_impl::layersHitChanged(peach_core* core, int slot) {
   if (first && core->services.request_frame) core->services.request_frame(core->services.user, core->active->surface);
 }
 void peach_core_impl::layersInlineTintChanged(peach_core* core, int slot) {
+  mountChanged(core, slot, kMountSelf);
   auto* stream = core->active->layerStream;
   if (!stream) return;
   const bool first = stream->pending.empty();
@@ -1586,6 +1619,7 @@ void peach_core_impl::layersInlineTintChanged(peach_core* core, int slot) {
   if (first && core->services.request_frame) core->services.request_frame(core->services.user, core->active->surface);
 }
 void peach_core_impl::layersTransformChanged(peach_core* core, int slot) {
+  mountChanged(core, slot, kMountSelf);
   auto* stream = core->active->layerStream;
   if (!stream) return;
   const bool first = stream->pending.empty();
@@ -1615,6 +1649,7 @@ bool peach_core_impl::layersNodeCulled(peach_core* core, int slot) {
 #endif
 
 void peach_core_impl::layersNativeScrolled(peach_core* core, int slot, double x, double y) {
+  mountChanged(core, slot, kMountSelf);
   auto* stream = core->active->layerStream;
   if (!stream) return;
   if (stream->scrollAffectsPaint || peach_style_store::backgroundHasLocalAttachment(slot))
@@ -1712,6 +1747,7 @@ bool peach_core_impl::layersAwaitRetirement(peach_core* core, peach_node node) {
 }
 
 void peach_core_impl::layersRetire(peach_core* core, int slot) {
+  mountChanged(core, slot, kMountSelf);
   if (!core->active->layerStream) return;
   auto& stream = *core->active->layerStream;
   stream.eraseFacts(core->table->handle(slot));
@@ -1722,6 +1758,16 @@ void peach_core_impl::layersRetire(peach_core* core, int slot) {
 }
 void peach_core_impl::layersDestroy(peach_core* core) { delete core->active->layerStream; core->active->layerStream = nullptr; }
 
+#if defined(__ANDROID__)
+bool peach_core_impl::layersPaintEffect(peach_core* core, int slot) {
+  using namespace peach_scene;
+  const auto border = peach_paint::cssBorderImagePosition(slot);
+  return peach_paint::cssPaintEffects(slot) ||
+      (border != peach_paint::cssBorderImages.end() && border->slot == slot) ||
+      peach_style_store::backgroundHasTextClip(slot) || peach_style_store::backgroundHasBorderAreaClip(slot) ||
+      (core->table->integers(slot)[kPaintBits] & (kPaintGlass | kPaintMaterial));
+}
+#endif
 bool peach_core_impl::layersDrawsContent(peach_core* core, peach_node node) {
   const auto* stream = core->active->layerStream;
   const int slot = slotOf(core, node);

@@ -524,7 +524,7 @@ public final class OneIconLauncherActivity extends Activity {
     `<manifest xmlns:android="${androidNamespace}" xmlns:tools="http://schemas.android.com/tools" package="${android.applicationId}" android:versionCode="${versionCode}" android:versionName="${xml(androidVersionName(app))}">
   ${androidPermissions(app).join('\n  ')}
   ${hostQueries}
-  <application android:label="@string/one_app_name" android:theme="@style/OneAppTheme" android:supportsRtl="true" android:extractNativeLibs="${reactActivity}"${icon ? ` android:icon="${icon}"` : ''}>
+  <application android:label="@string/one_app_name" android:theme="@style/OneAppTheme" android:supportsRtl="true" android:appComponentFactory="dev.peach.core.PeachApplicationFactory" tools:replace="android:appComponentFactory" android:extractNativeLibs="${reactActivity}"${icon ? ` android:icon="${icon}"` : ''}>
     <profileable android:shell="true" />
     <activity android:name="${activity}" android:exported="true" android:launchMode="singleTask" android:screenOrientation="${orientation}" android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"${plain && app.pictureInPicture ? ' android:supportsPictureInPicture="true"' : ''} android:enableOnBackInvokedCallback="true">
       ${launcherSource ? '' : launcherFilter}

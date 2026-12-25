@@ -4,6 +4,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -136,9 +137,11 @@ export function View({
     (frameRate !== 'display' && !!globalThis.__peachStartWorldRenderer)
   const latest = useRef({ onFrame, onReady, onError, present, drawOnDemand })
   const drawnRef = useRef<((interval: number) => void) | undefined>(undefined)
+  const [mounts, remount] = useReducer((count: number) => count + 1, 0)
   const backingRef = useRef({
     width: 0,
     height: 0,
+    scene: [0, 0] satisfies [number, number],
     logicalW: 0,
     logicalH: 0,
     dpr: 1,
@@ -181,10 +184,13 @@ export function View({
       if (element.height !== sized.height) element.height = sized.height
       const resized =
         backingRef.current.width !== sized.width ||
-        backingRef.current.height !== sized.height
+        backingRef.current.height !== sized.height ||
+        backingRef.current.scene[0] !== sized.scene[0] ||
+        backingRef.current.scene[1] !== sized.scene[1]
       backingRef.current = {
         width: sized.width,
         height: sized.height,
+        scene: sized.scene,
         logicalW: cssW,
         logicalH: cssH,
         dpr: sized.dpr,
@@ -195,7 +201,7 @@ export function View({
           0,
           sized.width,
           sized.height,
-          rendererRef.current.nativeTargets(sized.width, sized.height),
+          rendererRef.current.nativeTargets(...sized.scene),
         )
       }
       world.requestRender()
@@ -273,7 +279,7 @@ export function View({
         if (!live) return scene.dispose()
         let player: NativeScene
         try {
-          player = mount(scene, inputListeners.signal)
+          player = mount(scene, inputListeners.signal, remount)
         } catch (error) {
           scene.dispose()
           throw error
@@ -301,12 +307,7 @@ export function View({
         pushSettings(false)
         const backing = backingRef.current
         if (backing.width > 0 && backing.height > 0) {
-          player(
-            0,
-            backing.width,
-            backing.height,
-            scene.nativeTargets(backing.width, backing.height),
-          )
+          player(0, backing.width, backing.height, scene.nativeTargets(...backing.scene))
         }
         let lastTickAt = performance.now()
         const reportFrames = (sim: number) => {
@@ -431,7 +432,7 @@ export function View({
     }
     // only what the renderer builds in; size and shadow scale reach the live one,
     // so a dpr or render scale change keeps its picture instead of remounting
-  }, [world, msaa, shadowAtlas, maxCascades, lightsPerCluster])
+  }, [world, msaa, antialias, shadowAtlas, maxCascades, lightsPerCluster, mounts])
 
   return (
     <canvas

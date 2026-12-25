@@ -71,7 +71,7 @@ PickRay Interaction::ray(double x, double y) const {
       origin[axis] += camera.orthoHeight / 2 * (camera.right[axis] * ndcX * camera.aspect + camera.up[axis] * ndcY);
     return {origin, {camera.forward[0], camera.forward[1], camera.forward[2]}};
   }
-  const double scale = std::tan(camera.fov / 2);
+  const double scale = core::tangent(camera.fov / 2);
   Point3 direction;
   for (size_t axis = 0; axis < 3; ++axis)
     direction[axis] = camera.forward[axis] + scale * (camera.right[axis] *

@@ -52,6 +52,11 @@ final class PeachBackground extends LayerDrawable {
   private final float[] paddingCorners = new float[8];
   private final float density;
   private Path[] borderPaths;
+  // a border of one color whose sides differ in width fills between the border box and the padding box.
+  // as a path, android would draw it on the cpu into a texture the size of the box
+  private Paint ringPaint;
+  private final RectF borderBox = new RectF();
+  private final float[] borderCorners = new float[8];
   // the padding box a border leaves, which clipped content stays inside
   Path contentClip;
   private Paint[] borderPaints;
@@ -262,13 +267,16 @@ final class PeachBackground extends LayerDrawable {
   private void updateBorder(Rect bounds) {
     borderPaths = null;
     borderPaints = null;
+    ringPaint = null;
     contentClip = null;
     paddingBox.setEmpty();
     if (bounds.isEmpty()) return;
     float[] widths = new float[4];
     if (border != null) for (int side = 0; side < 4; side++) widths[side] = (float) border[side] * density;
-    RectF outer = new RectF(bounds);
-    float[] corners = new float[8];
+    RectF outer = borderBox;
+    outer.set(bounds);
+    float[] corners = borderCorners;
+    Arrays.fill(corners, 0);
     if (radii != null) {
       // overlapping radii shrink by one factor, as css and Skia round rects do
       float scale = Math.min(1, Math.min(
@@ -288,10 +296,12 @@ final class PeachBackground extends LayerDrawable {
     if (inner.width() > 0 && inner.height() > 0)
       contentClip.addRoundRect(inner, innerCorners, Path.Direction.CW);
     boolean sameWidths = widths[0] == widths[1] && widths[0] == widths[2] && widths[0] == widths[3];
+    // a side without width shows no color
+    int shown = 0;
+    while (shown < 3 && widths[shown] <= 0) shown++;
     boolean sameColors = true;
-    for (int channel = 4; channel < 8; channel++)
-      sameColors &= border[channel] == border[channel + 4] && border[channel] == border[channel + 8]
-          && border[channel] == border[channel + 12];
+    for (int side = shown + 1; side < 4; side++)
+      sameColors &= widths[side] <= 0 || sideColor(side) == sideColor(shown);
     int style = (int) border[20];
     if (style != 0 && sameWidths && sameColors) {
       float width = widths[0];
@@ -309,22 +319,27 @@ final class PeachBackground extends LayerDrawable {
         borderPaths[line].addRoundRect(centerline, curve, Path.Direction.CW);
         borderPaints[line] = new Paint(Paint.ANTI_ALIAS_FLAG);
         borderPaints[line].setStyle(Paint.Style.STROKE);
-        borderPaints[line].setColor(sideColor(0));
+        borderPaints[line].setColor(sideColor(shown));
         strokeStyle(borderPaints[line], style, stroke);
       }
+      return;
+    }
+    if (sameColors) {
+      ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+      ringPaint.setColor(sideColor(shown));
       return;
     }
     Path ring = new Path();
     ring.addRoundRect(outer, corners, Path.Direction.CW);
     ring.op(contentClip, Path.Op.DIFFERENCE);
-    if (sameColors) {
-      borderPaths = new Path[] {ring};
-      borderPaints = new Paint[] {new Paint(Paint.ANTI_ALIAS_FLAG)};
-      borderPaints[0].setColor(sideColor(0));
-      return;
-    }
     float[] outside = {outer.left, outer.top, outer.right, outer.top, outer.right, outer.bottom, outer.left, outer.bottom};
-    float[] inside = {inner.left, inner.top, inner.right, inner.top, inner.right, inner.bottom, inner.left, inner.bottom};
+    // two sides meet on the line through the corners of the border and padding boxes, which a
+    // rounded corner follows past the padding box
+    float reach = Math.min(outer.width() / 2 / Math.max(widths[1], widths[3]),
+        outer.height() / 2 / Math.max(widths[0], widths[2]));
+    float left = outer.left + widths[3] * reach, top = outer.top + widths[0] * reach;
+    float right = outer.right - widths[1] * reach, bottom = outer.bottom - widths[2] * reach;
+    float[] inside = {left, top, right, top, right, bottom, left, bottom};
     ArrayList<Path> paths = new ArrayList<>();
     ArrayList<Paint> paints = new ArrayList<>();
     for (int side = 0; side < 4; side++) {
@@ -433,11 +448,38 @@ final class PeachBackground extends LayerDrawable {
     if (!shadows.isEmpty()) drawInsetShadows(canvas);
     if (borderPaths != null)
       for (int index = 0; index < borderPaths.length; index++) canvas.drawPath(borderPaths[index], borderPaints[index]);
+    if (ringPaint != null) drawRing(canvas);
     if (outlinePaint == null) return;
     float halfStroke = outlinePaint.getStrokeWidth() / 2;
     drawOutline(canvas, outlineOffset + halfStroke);
     if (outlinePaint.getStrokeWidth() < outlineWidth)
       drawOutline(canvas, outlineOffset + outlineWidth - halfStroke);
+  }
+
+  private void drawRing(Canvas canvas) {
+    RectF outer = borderBox, inner = paddingBox;
+    if (inner.width() <= 0 || inner.height() <= 0) {
+      // the sides meet, and the shape is the border box itself
+      if (radii == null) canvas.drawRect(outer, ringPaint);
+      else canvas.drawPath(shape, ringPaint);
+    } else if (radii != null) {
+      int saved = canvas.save();
+      boolean top = inner.top > outer.top, left = inner.left > outer.left;
+      boolean right = inner.right < outer.right, bottom = inner.bottom < outer.bottom;
+      // both curves cover the edge of a corner without a border by part, which would leave a faint line
+      float[] corners = borderCorners;
+      if (!top && !left) canvas.clipOutRect(outer.left, outer.top, outer.left + corners[0], outer.top + corners[0]);
+      if (!top && !right) canvas.clipOutRect(outer.right - corners[2], outer.top, outer.right, outer.top + corners[2]);
+      if (!bottom && !right) canvas.clipOutRect(outer.right - corners[4], outer.bottom - corners[4], outer.right, outer.bottom);
+      if (!bottom && !left) canvas.clipOutRect(outer.left, outer.bottom - corners[6], outer.left + corners[6], outer.bottom);
+      canvas.drawDoubleRoundRect(outer, corners, inner, paddingCorners, ringPaint);
+      canvas.restoreToCount(saved);
+    } else {
+      if (inner.top > outer.top) canvas.drawRect(outer.left, outer.top, outer.right, inner.top, ringPaint);
+      if (inner.left > outer.left) canvas.drawRect(outer.left, inner.top, inner.left, inner.bottom, ringPaint);
+      if (inner.right < outer.right) canvas.drawRect(inner.right, inner.top, outer.right, inner.bottom, ringPaint);
+      if (inner.bottom < outer.bottom) canvas.drawRect(outer.left, inner.bottom, outer.right, outer.bottom, ringPaint);
+    }
   }
 
   private void drawOutline(Canvas canvas, float outset) {

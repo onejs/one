@@ -1,4 +1,5 @@
 #include "boundary_policy.h"
+#include "classify_policy.h"
 #include "backdrop_color.h"
 #include "../scene_geometry.h"
 #include "../core/scene_slots.h"
@@ -374,7 +375,7 @@ bool visibleAnimation(int slot) {
   return peach_paint_visible_read(n.surface,n.generation,n.tag);
 }
 bool hidden(int slot) {
-  return (nodeFacts(slot).flags & kNodeHidden) || ((styleFacts(slot).policyBits & kPolicyPortalSourceHidden) && policyStyle(slot,"_portalSourceHidden").truthy()) ||
+  return (nodeFacts(slot).flags & kNodeHidden) || sourceHidden(slot) ||
     policyText(policyStyle(slot,"display"),"none");
 }
 bool transparent(int slot) {

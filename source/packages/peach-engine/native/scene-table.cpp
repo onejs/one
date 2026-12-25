@@ -15,6 +15,7 @@
 #include "scene_probes.h"
 #include "shared_transitions.h"
 #include "paint/box_geometry.h"
+#include "paint/classify_policy.h"
 #include "paint/paint_facts.h"
 #include "paint/retained_state.h"
 #include "paint/walk_order.h"
@@ -969,8 +970,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_scene_geometry_write(
     if (d[kScrollX] == x && d[kScrollY] == y) return 0;
     peach_scene_bounds_changed(slot);
     peach_scene_bookkeeping_mark(slot, 5);
+    const int beside = scene_integers[slot * kI32Stride + kNextSibling];
+    const bool hidden = beside >= 0 && peach_paint::sourceHidden(beside);
     d[kScrollX] = x;
     d[kScrollY] = y;
+    if (beside >= 0 && peach_paint::sourceHidden(beside) != hidden) peach_scene_dirty(beside, 0, 0);
   } else {
     const int lane = kind == 2 ? kStickyHidden : kZoomScale;
     const double value = kind == 3 && (std::isnan(x) || x == 0 || x == 1) ? 0 : x;

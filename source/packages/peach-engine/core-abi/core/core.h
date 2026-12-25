@@ -253,6 +253,12 @@ struct Surface {
   std::set<int32_t> textNodes;
   std::unordered_set<int32_t> recycledImages;
   std::vector<int32_t> cssTextPaint;
+  bool drawnEffects = false; // a mounted android scroller holds an effect its views cannot draw
+#if defined(__ANDROID__)
+  // by slot, what changed since the android mount last read the tree
+  std::vector<uint8_t> mountChanges;
+  std::vector<int32_t> mountChangedSlots;
+#endif
   std::unordered_map<int32_t, peach_core_impl::ScrollAnchor> scrollAnchors;
   std::unordered_map<int32_t, peach_core_impl::LayoutScrollAnchor> layoutScrollAnchors;
   bool captureAnchorsFromFrames = false;
@@ -455,6 +461,10 @@ void nestedRetire(peach_core* core, peach_node node);
 peach_status inputNestedScroll(void* user, int slot, const peach_nested_scroll_event& request,
                               peach_nested_scroll_result& result);
 peach_status advance(peach_core* core, double time);
+inline double motionTime(const peach_core* core, double time) {
+  const auto& services = core->services;
+  return services.motion_ms ? services.motion_ms(services.user, time) : time;
+}
 enum class PaintChange { Content, Transform };
 void paintChanged(peach_core* core, int slot, PaintChange change = PaintChange::Content);
 void markTextDirty(peach_core* core, int slot);

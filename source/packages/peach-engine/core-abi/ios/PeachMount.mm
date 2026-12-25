@@ -748,6 +748,7 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
   NSMutableSet<NSNumber*>* _cssTextControls;
   std::unordered_map<peach_node, NSHashTable<id<PeachContainer>>*> _placementOwners;
   NSMutableDictionary<NSNumber*, NSMutableDictionary<NSNumber*, PeachMotion*>*>* _motions;
+  NSMutableDictionary<NSNumber*, NSMutableArray<PeachMotion*>*>* _endedMotions;
   std::unordered_map<peach_node, NSString*> _portalNames;
   PeachGPU* _gpu;
   PeachViewPool* _pool;
@@ -818,6 +819,7 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
     _tooltips = [NSMutableDictionary dictionary];
     _nativeHandles = [NSMutableDictionary dictionary];
     _motions = [NSMutableDictionary dictionary];
+    _endedMotions = [NSMutableDictionary dictionary];
 #if PEACH_NATIVE_WEBGPU
     __weak PeachMount* owner = self;
     _gpu = [[PeachGPU alloc] initWithCssForegroundReady:^{
@@ -3817,6 +3819,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     PeachApplyLayerStyle(backing, model, scale, self.images, ancestorClip, groupsBackdrop,
                         scrollClipLayer, scrollBorder);
   }
+  [self cancelEndedMotions:node->node];
   if (_motions.count) {
     for (PeachMotion* motion in _motions[@(node->node)].allValues) [motion mount:backing];
   }
@@ -3946,6 +3949,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   }
   if (_layerBackedImages.erase(node)) [_imageAccessibilityElements removeObjectForKey:@(node)];
   _cssForegroundGroups.erase(node);
+  [self cancelEndedMotions:node];
   if (_motions.count) {
     NSNumber* key = @(node);
     for (PeachMotion* motion in _motions[key].allValues) [motion cancel];
@@ -5685,6 +5689,12 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   }
   return drawStatus;
 }
+- (void)cancelEndedMotions:(peach_node)node {
+  if (!_endedMotions.count) return;
+  NSNumber* key = @(node);
+  for (PeachMotion* motion in _endedMotions[key]) [motion cancel];
+  [_endedMotions removeObjectForKey:key];
+}
 - (BOOL)transformMotion:(peach_node)node {
   for (NSNumber* property in _motions[@(node)])
     if (property.intValue <= PEACH_MOTION_ROTATE_Z) return YES;
@@ -5694,10 +5704,16 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         outputs:(const uint32_t*)outputs count:(uint32_t)count {
   NSNumber* key = @(node);
   NSNumber* channel = @(property);
-  [_motions[key][channel] cancel];
-  [_motions[key] removeObjectForKey:channel];
-  if (_motions[key] && !_motions[key].count) {
-    [_motions removeObjectForKey:key];
+  if (PeachMotion* ended = _motions[key][channel]) {
+    // the layer holds the value from before this motion until the next mount writes the
+    // current one, and the app can stay busy for many frames before that.
+    ended.completed = nil;
+    if (!_endedMotions[key]) _endedMotions[key] = [NSMutableArray array];
+    [_endedMotions[key] addObject:ended];
+    [_motions[key] removeObjectForKey:channel];
+    if (!_motions[key].count) [_motions removeObjectForKey:key];
+    _dirtyAttachments.insert(node);
+    _requestFrame();
   }
   if (!kernel) return YES;
   PeachMotion* motion = [PeachMotion motion:kernel property:property outputs:outputs count:count];

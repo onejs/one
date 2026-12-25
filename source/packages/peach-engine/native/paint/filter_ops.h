@@ -42,6 +42,9 @@ std::optional<DeviceBlurTransform> deviceBlurTransform(const SkMatrix& transform
 sk_sp<SkImageFilter> filter(const double* op, sk_sp<SkImageFilter> input, float sx, float sy,
                             double laneSigma, bool backdrop = false);
 
+// the shadow of a shape style's drop: cast from the shape's alpha, and only outside its filled silhouette
+sk_sp<SkImageFilter> shapeStyleShadow(const double* op, const sk_sp<SkImageFilter>& shape);
+
 }  // namespace peach_filter_ops
 
 #endif

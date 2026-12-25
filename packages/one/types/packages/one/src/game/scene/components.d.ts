@@ -113,6 +113,7 @@ export declare const Camera: import("../world.js").DataComponent<{
     clearColor: d.Vec4f;
     every: d.U32;
     shadowsFrom: import("../world.js").EntityField;
+    material: import("../world.js").AssetField;
 }>;
 export declare const Volume: import("../world.js").DataComponent<{
     shape: import("../world.js").EnumField<"box" | "global" | "sphere">;
@@ -325,11 +326,17 @@ export type Material = MaterialTextures & MaterialHooks & {
     instances?: {
         source: number;
         place: TgpuFn;
+        levels?: boolean;
     };
     particles?: {
         source: number;
         placement: string;
         buffer: number;
+    };
+    cameraMaterial?: {
+        source: number;
+        format?: GPUTextureFormat;
+        code?: (code: string) => string;
     };
     gltf?: {
         occlusion: number;
@@ -344,7 +351,14 @@ export declare function renderMaterial(id: number): {
     value: Material;
     version: number;
 } | undefined;
-export declare function mesh(geometry: Geometry | (() => Promise<Geometry>), options?: AssetOptions): number;
+type MeshLod = {
+    mesh: number;
+    below: number;
+};
+export declare function mesh(geometry: Geometry | (() => Promise<Geometry>), { lods, ...options }?: AssetOptions & {
+    lods?: readonly MeshLod[];
+}): number;
+export declare function meshLods(id: number): readonly MeshLod[] | undefined;
 type Response = Pick<Material, 'ior' | 'thickness' | 'attenuationColor' | 'attenuationDistance' | 'clearcoat' | 'clearcoatRoughness' | 'specular' | 'environmentIntensity'>;
 export declare function material(options?: MaterialOptions, asset?: AssetOptions): number;
 export declare function registerMaterial(options: MaterialOptions, asset?: AssetOptions, gltf?: Material['gltf'], hooks?: MaterialHooks): number;

@@ -61,7 +61,7 @@ constexpr size_t kStats = 256;
   BOOL _displaying;
   BOOL _onDemand;
   std::atomic<bool> _paused;
-  std::atomic<bool> _dirty;
+  std::atomic<bool> _dirty, _settling;
   std::atomic<bool> _wakeOnStats;
   uint64_t _lastRenderedTick;
   std::atomic<double> _pendingFrameTime;
@@ -161,7 +161,8 @@ constexpr size_t kStats = 256;
     const auto ticks = readTicks(_world);
     const bool newTick = ticks.current && ticks.current->number != _lastRenderedTick;
     const bool cameraMoving = _interaction && _interaction->hasCameraMotion();
-    if (!newTick && !cameraMoving && !_dirty.load(std::memory_order_relaxed)) return NO;
+    if (!newTick && !cameraMoving && !_dirty.load(std::memory_order_relaxed) &&
+        !_settling.load(std::memory_order_relaxed)) return NO;
   }
   if (_pendingFrameTime.exchange(time, std::memory_order_relaxed) == 0)
     [self performSelector:@selector(renderPendingFrame) onThread:compositor() withObject:nil waitUntilDone:NO];
@@ -206,8 +207,10 @@ constexpr size_t kStats = 256;
     }
     if (!maybeSettings) return;
     const auto& settings = *maybeSettings;
+    const bool newTick = ticks.current->number != _lastRenderedTick;
     _lastRenderedTick = ticks.current->number;
-    _dirty.store(false, std::memory_order_relaxed);
+    if (_dirty.exchange(false, std::memory_order_relaxed) || newTick || _interaction->hasCameraMotion())
+      _renderer->wake();
     const auto sample = std::chrono::steady_clock::now() +
         std::chrono::duration_cast<std::chrono::steady_clock::duration>(
             std::chrono::duration<double>(displayTime - CACurrentMediaTime()));
@@ -230,6 +233,7 @@ constexpr size_t kStats = 256;
         frame.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessSuboptimal) return;
     const auto started = std::chrono::steady_clock::now();
     const auto stats = _renderer->draw(ticks, settings, _targets, frame.texture, sample, *_interaction);
+    _settling.store(_renderer->settling(), std::memory_order_relaxed);
     if (!stats || _surface.Present() != wgpu::Status::Success) return;
     _interaction->publish(ticks, stats->views);
     _interaction->presented(stats->primaryPose);

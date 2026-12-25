@@ -76,6 +76,7 @@ inline bool paintClassificationSizeFree(int slot, int kind) {
 
 bool paintVisibleAnimation(int slot);
 int paintNodeSkips(int slot, int display = -1);
+bool sourceHidden(int slot);
 bool paintNegctlMoves(int slot);
 bool paintPotentialColor(const PaintValue& value);
 

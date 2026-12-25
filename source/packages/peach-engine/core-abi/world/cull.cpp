@@ -1,6 +1,7 @@
 #include "batches.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace peach::world {
@@ -15,7 +16,9 @@ struct Frame {
   uint32_t layers;
   uint32_t padding[2]{};
 };
+// published engines and bundles both have this size
 static_assert(sizeof(Frame) == 128);
+static_assert(size_t(RenderPass::Count) <= std::countr_zero(kMayHide));
 static_assert(sizeof(Candidate) == 28);
 static_assert(sizeof(IndirectDraw) == 20);
 
@@ -51,16 +54,17 @@ Culler::Culler(const wgpu::Device& device, wgpu::StringView shader) : device_(de
 }
 
 void Culler::resize(uint32_t capacity, uint32_t batches, const wgpu::Buffer& current,
-    const wgpu::Buffer& previous) {
+    const wgpu::Buffer& previous, uint32_t slots) {
   capacity_ = capacity;
+  slots = slots_ = std::max({slots, slots_, capacity});
   const auto storage = wgpu::BufferUsage::Storage;
   const auto upload = wgpu::BufferUsage::CopyDst;
-  candidates_ = makeBuffer(device_, storage | upload, uint64_t(capacity) * sizeof(Candidate));
-  order_ = makeBuffer(device_, storage | upload, uint64_t(capacity) * sizeof(uint32_t));
+  candidates_ = makeBuffer(device_, storage | upload, uint64_t(slots) * sizeof(Candidate));
+  order_ = makeBuffer(device_, storage | upload, uint64_t(slots) * sizeof(uint32_t) + sizeof(measure_));
   transforms_ = makeBuffer(device_, storage | wgpu::BufferUsage::CopySrc, uint64_t(capacity) * 12 * sizeof(float));
   for (auto& view : views_) {
     view.frame = makeBuffer(device_, wgpu::BufferUsage::Uniform | upload, sizeof(Frame));
-    view.instances = makeBuffer(device_, storage | upload, uint64_t(capacity) * sizeof(uint32_t));
+    view.instances = makeBuffer(device_, storage | upload, uint64_t(slots) * sizeof(uint32_t));
     view.draws = makeBuffer(device_, storage | upload | wgpu::BufferUsage::Indirect,
         uint64_t(batches) * sizeof(IndirectDraw));
     const wgpu::Buffer buffers[] = {view.frame, candidates_, current, previous,
@@ -104,7 +108,7 @@ void Culler::prepareDirect(const Ticks& ticks, const RenderSchema& schema,
     };
     const float scale = std::max({std::abs(mix(s0, s, 0)), std::abs(mix(s0, s, 1)), std::abs(mix(s0, s, 2))});
     direct_.push_back({item, mix(p0, p, 0), mix(p0, p, 1), mix(p0, p, 2),
-        item.radius < 0 ? -1.f : item.radius * scale});
+        item.radius * scale});
   }
 }
 
@@ -121,6 +125,12 @@ void Culler::beginFrame(RenderPass pass, const Matrix& vp, std::span<const Indir
       const auto& item = bound.item;
       if (!(item.passes & (1u << frame.pass)) || !(item.layers & layers)) continue;
       const float y = pass == RenderPass::Reflection ? 2 * mirrorHeight - bound.y : bound.y;
+      if (const uint32_t sizes = item.passes >> kSizeShift) {
+        const float reach = measure_[3] < 0 ? -1.f
+            : std::hypot(bound.x - measure_[0], bound.y - measure_[1], bound.z - measure_[2]);
+        const uint32_t size = sizeStep(std::abs(bound.radius) * measure_[3] / reach), upper = sizes >> 12;
+        if (size < (sizes & kAnySize) || (upper != kAnySize && size >= upper)) continue;
+      }
       const bool ordered = pass == RenderPass::Main && item.order != UINT32_MAX;
       if (!ordered && bound.radius >= 0 && std::ranges::any_of(frame.planes, [&](const auto& p) {
             return p[0] * bound.x + p[1] * y + p[2] * bound.z + p[3] < -bound.radius;
@@ -140,6 +150,7 @@ void Culler::beginFrame(RenderPass pass, const Matrix& vp, std::span<const Indir
 
 void Culler::encode(const wgpu::CommandEncoder& encoder) {
   if (!count_) return;
+  device_.GetQueue().WriteBuffer(order_, uint64_t(slots_) * sizeof(uint32_t), measure_.data(), sizeof(measure_));
   const auto compute = encoder.BeginComputePass();
   compute.SetPipeline(pipeline_);
   for (auto& view : views_) {

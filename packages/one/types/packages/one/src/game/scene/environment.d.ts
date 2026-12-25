@@ -22,3 +22,11 @@ export declare const ReflectionProbe: import("../world.js").DataComponent<{
     layers: d.U32;
     volumes: d.U32;
 }>;
+export declare const LightProbes: import("../world.js").DataComponent<{
+    counts: d.Vec3f;
+    extent: d.Vec3f;
+    blend: d.F32;
+    intensity: d.F32;
+    update: import("../world.js").EnumField<"always" | "moved" | "once">;
+    layers: d.U32;
+}>;

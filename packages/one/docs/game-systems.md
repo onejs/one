@@ -126,7 +126,7 @@ Bus and listener gains range from 0 to 1 and default to 1. Use `world.set(Audio.
 
 ## Opt-in physics
 
-Import `one/game/physics` to add Jolt rigid bodies to a world. iOS loads the native framework when the plugin is installed. On web the first plugin installation fetches the separate Wasm asset.
+Import `one/game/physics` to add Jolt rigid bodies to a world. An app carries Jolt only when it imports this module, and loads it the first time a world installs the plugin: a separate Wasm file on the web, and a separate library in the iOS and Android app.
 
 ```ts
 import { Scene } from 'one/game'

@@ -2,6 +2,7 @@
 #include "PeachShaderMailbox.h"
 #include "../gpu/dawn_disk_cache.h"
 #include "../gpu/dawn_init.h"
+#include "../gpu/frame_thread.h"
 #include "../gpu/gpu_surface.h"
 #include "../gpu/pipeline_key_cache.h"
 #include "../peach_core_css.h"
@@ -13,6 +14,7 @@
 #include <cstring>
 #include <mutex>
 #include <pthread.h>
+#include <sys/resource.h>
 #include <thread>
 #include <tuple>
 #include <unordered_set>
@@ -299,12 +301,21 @@ void GPU::prepareDrawn(std::function<void(wgpu::Device)> ready) {
   layerRenderer_->prepare(std::move(ready));
 }
 
-bool GPU::attachDrawn(peach_core* core, peach_surface surface, wgpu::Device device) {
+bool GPU::attachDrawn(peach_core* core, peach_surface surface, wgpu::Device device, JavaVM* vm) {
   if (!device) return false;
   static auto* const keys = new peach_core_gpu::PipelineKeyCache(
       cacheDirectory_ + "/PeachPipelines.keys", 512, 4096);
-  if (peach_core_gpu::attach(core, surface, device.Get(), static_cast<WGPUTextureFormat>(format), keys, true) != PEACH_OK)
+  static auto* const frames = new peach_core_gpu::FrameThread([vm] {
+    // a texture tells java of each frame it is given, and attaches and detaches a thread java does not know
+    JNIEnv* env = nullptr;
+    JavaVMAttachArgs args{JNI_VERSION_1_6, "OneFrame", nullptr};
+    vm->AttachCurrentThreadAsDaemon(&env, &args);
+    // android's own render thread priority: the window's draw waits for this one
+    setpriority(PRIO_PROCESS, 0, -10);
+  });
+  if (peach_core_gpu::attach(core, surface, device.Get(), static_cast<WGPUTextureFormat>(format), keys, true, false, frames) != PEACH_OK)
     return false;
+  drawnFrames_ = frames;
   drawnInstance_ = device.GetAdapter().GetInstance();
   drawnDevice_ = std::move(device);
   return true;
@@ -314,7 +325,9 @@ void GPU::bindDrawn(peach_core* core, peach_surface surface, peach_node node, bo
   const uint32_t id = peach_layers_id(node);
   if (mounted) {
     if (peach_gpu_content(core, surface, id, node, 0) == PEACH_OK) drawnViews_.try_emplace(node);
-  } else if (drawnViews_.erase(node)) {
+  } else if (drawnViews_.contains(node)) {
+    finishDrawn();
+    drawnViews_.erase(node);
     peach_gpu_content(core, surface, id, 0, 0);
   }
 }
@@ -326,6 +339,7 @@ void GPU::setDrawnWindow(peach_node node, ANativeWindow* window, uint32_t width,
     if (window) ANativeWindow_release(window);
     return;
   }
+  finishDrawn();
   auto& view = found->second;
   if (view.window.get() != window) {
     discardSurface(view);
@@ -357,8 +371,13 @@ bool GPU::canPresentDrawn() const {
   });
 }
 
+void GPU::finishDrawn() {
+  if (drawnFrames_) drawnFrames_->finish();
+}
+
 void GPU::presentDrawn(peach_core* core, peach_surface surface) {
   if (!drawnDevice_) return;
+  bool handed = false;
   for (auto& [node, view] : drawnViews_) {
     if (!view.hasTarget()) continue;
     if (view.preparation) {
@@ -368,10 +387,19 @@ void GPU::presentDrawn(peach_core* core, peach_surface surface) {
     const uint32_t id = peach_layers_id(node);
     uint64_t generation = 0;
     if (peach_gpu_content_generation(core, surface, id, &generation) != PEACH_OK ||
-        !generation || view.generation == generation) continue;
-    const auto target = drawable(drawnInstance_, view, drawnDevice_, view.targetWidth, view.targetHeight, false);
-    if (!target || peach_gpu_content_compose(core, surface, id, target.Get()) != PEACH_OK) continue;
-    view.surface.Present();
+        !generation || (view.presented && view.generation == generation)) continue;
+    // one view's rows are composed at a time
+    if (handed) finishDrawn();
+    view.presented = false;
+    if (!peach_core_gpu::presentContent(core, surface, id, [this, &view] {
+      view.frame = drawable(drawnInstance_, view, drawnDevice_, view.targetWidth, view.targetHeight, false);
+      return view.frame.Get();
+    }, [&view] {
+      view.surface.Present();
+      view.frame = nullptr;
+      view.presented = true;
+    })) continue;
+    handed = true;
     queued_(node);
     view.generation = generation;
   }

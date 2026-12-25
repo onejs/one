@@ -2,22 +2,20 @@ package dev.peach.core;
 
 import android.os.Handler;
 import android.os.Looper;
-import android.view.Choreographer;
-import java.util.function.LongConsumer;
 
 // the app's one display callback. it runs when the core asks for a frame, and only while the window
 // shows: Choreographer answers a stopped activity too, whose window draws nothing a frame makes
 final class PeachFrameLoop {
   private final Handler main = new Handler(Looper.getMainLooper());
-  private final Choreographer.FrameCallback callback = this::run;
-  private final LongConsumer frame;
+  private final PeachDisplayLink display = new PeachDisplayLink(this::run);
+  private final PeachDisplayLink.Frame frame;
   private final Runnable onMoved;
   // ms until the core needs a frame, NaN while it needs none
   private volatile double delay = Double.NaN;
   private boolean visible, held, running;
 
-  // frame takes the display time in ns; onMoved fires when a frame wants the next at the next vsync
-  PeachFrameLoop(LongConsumer frame, Runnable onMoved) {
+  // onMoved fires when a frame wants the next at the next vsync
+  PeachFrameLoop(PeachDisplayLink.Frame frame, Runnable onMoved) {
     this.frame = frame;
     this.onMoved = onMoved;
   }
@@ -45,27 +43,26 @@ final class PeachFrameLoop {
     arm();
   }
 
-  void runNow(long time) { run(time); }
+  // a frame between two vsyncs, whose picture's time nobody tells. time is in ns
+  void runNow(long time) { run(time / 1_000_000.0, Double.NaN); }
 
   void close() {
     visible = false;
     delay = Double.NaN;
-    Choreographer.getInstance().removeFrameCallback(callback);
+    display.cancel();
     main.removeCallbacksAndMessages(null);
   }
 
   private void arm() {
     if (running) return;
-    Choreographer choreographer = Choreographer.getInstance();
-    choreographer.removeFrameCallback(callback);
-    if (visible && !held && !Double.isNaN(delay))
-      choreographer.postFrameCallbackDelayed(callback, (long) Math.ceil(delay));
+    display.cancel();
+    if (visible && !held && !Double.isNaN(delay)) display.schedule(delay);
   }
 
-  private void run(long time) {
+  private void run(double vsync, double shown) {
     running = true;
     try {
-      frame.accept(time);
+      frame.render(vsync, shown);
     } finally {
       running = false;
       if (visible && delay == 0 && onMoved != null) onMoved.run();

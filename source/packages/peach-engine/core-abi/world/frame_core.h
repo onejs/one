@@ -152,6 +152,15 @@ void makeViewFromPose(const Pose& pose, Mat4* outView, Vec3* outRight, Vec3* out
     Vec3* outForward);
 void makePerspective(float fov, float aspect, float nearPlane, float farPlane, Vec2 viewOffset,
     const Vec4* clipPlane, Mat4* outProj);
+struct SinCos {
+  double sin, cos;
+};
+// the standard library's sin and cos carry 3% of the web module to reduce angles in the millions
+SinCos sinCos(double angle);
+inline double tangent(double angle) {
+  const auto [sin, cos] = sinCos(angle);
+  return sin / cos;
+}
 void makeOrtho(float height, float aspect, float nearPlane, float farPlane, Mat4* outProj);
 void mat4Mul(const Mat4& a, const Mat4& b, Mat4* out);
 

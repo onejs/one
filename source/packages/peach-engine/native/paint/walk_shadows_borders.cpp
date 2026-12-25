@@ -80,17 +80,7 @@ void paintSilhouetteShadow(const Walk& walk, SkCanvas* canvas, int caster, doubl
         bool saved;
     };
     Level levels[16];
-    for (const ShadowOp& op : shadows[caster]) {
-        if (op.kind != kShadowLayer) continue;
-        const float alpha = static_cast<float>(op.fold ? op.color[3] * opacity : op.color[3]);
-        if (alpha <= 0) continue;
-        // a layer shadow keeps its sigma in mask texels, grid of them per point
-        const float sigma = static_cast<float>(op.sigma / op.grid);
-        SkPaint layer;
-        layer.setImageFilter(SkImageFilters::DropShadowOnly(
-                static_cast<float>(op.offsetX), static_cast<float>(op.offsetY), sigma, sigma,
-                SkColor4f{op.color[0], op.color[1], op.color[2], alpha}.toSkColor(), nullptr));
-        canvas->saveLayer(nullptr, &layer);
+    const auto trace = [&](bool hole) {
         levels[0] = {caster, childX, childY, 1, false};
         int open = 0;
         for (const SilhouetteLink& link : silhouettes[caster]) {
@@ -125,14 +115,45 @@ void paintSilhouetteShadow(const Walk& walk, SkCanvas* canvas, int caster, doubl
             }
             level.x = x - d[kScrollX];
             level.y = y - d[kScrollY];
-            if (link.member && area && level.alpha > 0)
+            if (hole) {
+                // half a point inside its edge, so the two edges leave no seam
+                if (link.material && area && level.alpha >= 1 && w > 1 && h > 1)
+                    peach_box_fill(canvas, 0, 0, 0, 1, x + 0.5, y + 0.5, w - 1, h - 1,
+                                   std::max(0.0, d[kRadii] - 0.5), std::max(0.0, d[kRadii + 1] - 0.5),
+                                   std::max(0.0, d[kRadii + 2] - 0.5), std::max(0.0, d[kRadii + 3] - 0.5),
+                                   d[kFillShape], 1, static_cast<int>(SkBlendMode::kDstOut), nullptr,
+                                   nullptr, 0, 1);
+            } else if (link.member && area && level.alpha > 0)
                 peach_box_fill(canvas, 0, 0, 0, static_cast<float>(level.alpha), x, y, w, h,
-                               d[kRadii], d[kRadii + 1], d[kRadii + 2], d[kRadii + 3], d[kShape],
+                               d[kRadii], d[kRadii + 1], d[kRadii + 2], d[kRadii + 3],
+                               link.material ? d[kFillShape] : d[kShape],
                                1, -1, nullptr, nullptr, 0, 1);
         }
         for (; open > 0; open--)
             if (levels[open].saved) canvas->restore();
+    };
+    // an opaque material hides the shadow under it and does not sample it; a faded one shows it
+    const std::vector<SilhouetteLink>& links = silhouettes[caster];
+    const bool holes = opacity >= 1 && walk.swiftUIOpacity >= 1 &&
+                       std::any_of(links.begin(), links.end(), [](const auto& link) { return link.material; });
+    for (const ShadowOp& op : shadows[caster]) {
+        if (op.kind != kShadowLayer) continue;
+        const float alpha = static_cast<float>(op.fold ? op.color[3] * opacity : op.color[3]);
+        if (alpha <= 0) continue;
+        // a layer shadow keeps its sigma in mask texels, grid of them per point
+        const float sigma = static_cast<float>(op.sigma / op.grid);
+        SkPaint layer;
+        layer.setImageFilter(SkImageFilters::DropShadowOnly(
+                static_cast<float>(op.offsetX), static_cast<float>(op.offsetY), sigma, sigma,
+                SkColor4f{op.color[0], op.color[1], op.color[2], alpha}.toSkColor(), nullptr));
+        if (holes) canvas->saveLayer(nullptr, nullptr);
+        canvas->saveLayer(nullptr, &layer);
+        trace(false);
         canvas->restore();
+        if (holes) {
+            trace(true);
+            canvas->restore();
+        }
     }
 }
 
@@ -1915,7 +1936,7 @@ extern "C" int peach_scene_build_shadows(int slot, int shadowSlot,
     silhouette.clear();
     for (int i = 0; links > 0 && links <= kSilhouetteCapacity && i < links; i++) {
         const int* in = silhouetteInput + i * 3;
-        silhouette.push_back({in[0], in[1], in[2] != 0});
+        silhouette.push_back({in[0], in[1], in[2] != 0, in[2] == 2});
     }
     shadows[slot] = std::move(built);
     return static_cast<int>(shadows[slot].size());

@@ -2,6 +2,7 @@
 #include "player-records.h"
 #include "../../native/core/input/world_web.h"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <emscripten.h>
@@ -142,7 +143,7 @@ struct Player {
   }
 
   bool hasPendingFrame() const {
-    return active && settings && (dirty || isRunning());
+    return active && settings && (dirty || isRunning() || renderer->settling());
   }
 
   bool overCapacity() const {
@@ -156,8 +157,9 @@ struct Player {
       return false;
     }
     waitingCapacity = false;
-    dirty = false;
     const bool running = isRunning();
+    if (dirty || running) renderer->wake();
+    dirty = false;
     const auto ticks = readTicks(world.get());
     if (!ticks.current) return running;
     const auto started = std::chrono::steady_clock::now();
@@ -187,11 +189,12 @@ struct Player {
       stats.push_back(sample);
     }
     wakeInput();
-    if (running && overCapacity()) {
+    const bool more = running || renderer->settling();
+    if (more && overCapacity()) {
       waitingCapacity = true;
       return false;
     }
-    return running;
+    return more;
   }
 };
 
@@ -222,7 +225,7 @@ EMSCRIPTEN_KEEPALIVE Player* peach_web_world_renderer(peach_world* world, const 
     size_t schemaWords, const char* shader, size_t shaderLength, Ref input, Ref canvas, Ref context, Ref port, Ref args,
     Ref bitmapKey, Ref emptyArgs) {
   RenderResources render;
-  if (!world || schemaWords < RenderSchema::published || schemaWords > RenderSchema::words || !validSchema(schema, schemaWords) ||
+  if (!world || schemaWords < RenderSchema::published || !validSchema(schema, std::min(schemaWords, RenderSchema::words)) ||
       !shaderLength || !resources(Object(input), render))
     return nullptr;
   render.directDraws = Object(input).get("directDraws").boolean();

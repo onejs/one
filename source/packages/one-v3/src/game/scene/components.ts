@@ -1,5 +1,5 @@
 import * as d from 'typegpu/data'
-import { AssetStore, type AssetOptions, touchAsset } from '../assets'
+import { AssetStore, type AssetOptions, recordOf, touchAsset } from '../assets'
 import {
   assetField,
   boolField,
@@ -222,6 +222,7 @@ export const Camera = renderComponent(
     clearColor: d.vec4f,
     every: d.u32,
     shadowsFrom: entityField,
+    material: assetField,
   },
   {
     order: 0,
@@ -234,6 +235,7 @@ export const Camera = renderComponent(
     clearColor: [0, 0, 0, 1],
     every: 1,
     shadowsFrom: 0,
+    material: 0,
   },
   'Camera',
 )
@@ -581,8 +583,19 @@ export type Material = MaterialTextures &
     vertex?: TgpuFn
     surface?: TgpuFn
     light?: TgpuFn
-    instances?: { source: number; place: TgpuFn }
+    instances?: {
+      source: number
+      place: TgpuFn
+      /** drawn through a list of instance numbers, one per level of its mesh */
+      levels?: boolean
+    }
     particles?: { source: number; placement: string; buffer: number }
+    /** a camera's own material, compiled for a data target's format or a batch's placement */
+    cameraMaterial?: {
+      source: number
+      format?: GPUTextureFormat
+      code?: (code: string) => string
+    }
     gltf?: {
       occlusion: number
       strength: number
@@ -608,21 +621,50 @@ export const materialStore = new AssetStore<Material>('material', () => 256, tru
 export function renderMaterial(id: number) {
   const entry = materialStore.resolve(id)
   if (!entry) return undefined
-  const { instances, particles } = entry.value
-  const variant = instances ?? particles
+  const { instances, particles, cameraMaterial } = entry.value
+  const variant = cameraMaterial ?? instances ?? particles
   const source = variant && materialStore.resolve(variant.source)
   return {
     id: entry.id,
-    value: source ? { ...source.value, instances, particles } : entry.value,
+    value: source
+      ? { ...source.value, instances, particles, cameraMaterial }
+      : entry.value,
     version: source?.record.version ?? entry.record.version,
   }
 }
 
+type MeshLod = {
+  mesh: number
+  /** drawn while the full mesh covers less than this share of the view's height, from 0 to 1 */
+  below: number
+}
+
+const lodsOf = new WeakMap<object, readonly MeshLod[]>()
+
 export function mesh(
   geometry: Geometry | (() => Promise<Geometry>),
-  options?: AssetOptions,
+  { lods, ...options }: AssetOptions & { lods?: readonly MeshLod[] } = {},
 ): number {
-  return meshStore.register(geometry, options)
+  if (!lods) return meshStore.register(geometry, options)
+  const levels = lods.map(({ mesh, below }) => ({ mesh, below }))
+  levels.forEach(({ below }, i) => {
+    if (i > 6 || !(below > 0 && below <= 1) || (i && below >= levels[i - 1]!.below))
+      throw new RangeError(
+        'Scene.mesh takes up to 7 lods, whose below values shrink from at most 1 toward 0',
+      )
+  })
+  const id = meshStore.register(geometry, {
+    ...options,
+    forEachDependency: (visit) => levels.forEach((level) => visit(level.mesh)),
+  })
+  const record = recordOf(id)
+  if (record) lodsOf.set(record, levels)
+  return id
+}
+
+export function meshLods(id: number) {
+  const record = recordOf(id)
+  return record && lodsOf.get(record)
 }
 
 function clampUnit(value: number, label: string) {

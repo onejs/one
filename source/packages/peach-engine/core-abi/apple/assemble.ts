@@ -203,6 +203,7 @@ export async function assembleInstalledAppleApp({
     deferPhotoServices,
     linksWebGPU,
     linksPhysics,
+    linksKtx2,
     linksGameAudio,
     linksRuntimeCss,
     linksDevMenu,
@@ -220,6 +221,7 @@ export async function assembleInstalledAppleApp({
     ...(graph.drawing ? ['drawing'] : []),
     ...(linksWebGPU ? ['webgpu'] : []),
     ...(linksPhysics ? ['physics'] : []),
+    ...(linksKtx2 ? ['ktx2'] : []),
     ...(linksGameAudio ? ['gameAudio'] : []),
   ])
   if (deferPhotoServices) {
