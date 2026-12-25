@@ -116,7 +116,6 @@ const groups: readonly (readonly [title: string, stems: readonly string[]])[] = 
       '-webkit-text-fill-color',
       '-webkit-background-clip',
       '-webkit-box-orient',
-      '-webkit-hyphens',
     ],
   ],
   [

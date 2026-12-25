@@ -35,6 +35,24 @@ bool validAlternative(const RegistrationAlternative& grammar, ValueView value) {
   }
 }
 
+// a length computes to one with a unit, so a 0 is a length too in the calc() it is put into
+SharedValue withUnits(SharedValue value) {
+  const auto eachBare = [](auto& tokens, auto visit) {
+    size_t depth = 0;
+    for (auto& token : tokens) {
+      if (token.kind == ValueTokenKind::Function || token.kind == ValueTokenKind::OpenParen) ++depth;
+      else if (token.kind == ValueTokenKind::CloseParen) --depth;
+      else if (!depth && token.kind == ValueTokenKind::Number) visit(token);
+    }
+  };
+  bool bare = false;
+  eachBare(*value, [&](const ValueToken&) { bare = true; });
+  if (!bare) return value;
+  auto computed = std::make_shared<ValueTokens>(*value);
+  eachBare(*computed, [](ValueToken& token) { token = {ValueTokenKind::Dimension, "px", 0, "0px"}; });
+  return computed;
+}
+
 }  // namespace
 
 VariableRegistration valueRegistration(const PropertyRegistration& registration, SharedValue initial) {
@@ -42,10 +60,14 @@ VariableRegistration valueRegistration(const PropertyRegistration& registration,
   if (registration.alternatives.size() == 1 && registration.alternatives[0].repeat == RegistrationRepeat::Once)
     value.singleType = registration.alternatives[0].type;
   if (!registration.alternatives.empty()) {
-    value.accepts = [syntax = registration.alternatives](ValueView tokens) {
-      return std::any_of(syntax.begin(), syntax.end(),
-        [&](const RegistrationAlternative& alternative) { return validAlternative(alternative, tokens); });
+    value.compute = [syntax = registration.alternatives](SharedValue declared) -> SharedValue {
+      const auto taken = std::find_if(syntax.begin(), syntax.end(),
+        [&](const RegistrationAlternative& alternative) { return validAlternative(alternative, *declared); });
+      if (taken == syntax.end()) return {};
+      const bool length = taken->type == RegistrationType::Length || taken->type == RegistrationType::LengthPercentage;
+      return length ? withUnits(std::move(declared)) : declared;
     };
+    if (value.initial) value.initial = value.compute(std::move(value.initial));
   }
   return value;
 }

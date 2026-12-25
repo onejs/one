@@ -2067,7 +2067,8 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
       accepted_ = true;
       continue;
     }
-    if (name == "hyphens" || name == "-webkit-hyphens") {
+    // safari alone knows -webkit-hyphens, and tailwind asks for it to find one without @property
+    if (name == "hyphens") {
       if (word(value, "inherit") || word(value, "unset")) fromParent(*cssProperty("hyphens"));
       else if (word(value, "initial")) setKeyword("hyphens", "manual");
       else accepted_ |= set("hyphens", value);
