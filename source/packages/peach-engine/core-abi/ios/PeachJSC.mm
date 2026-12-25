@@ -1725,6 +1725,9 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
         [owner invoke:"peachSwiftEvent" count:3 args:values];
       }];
   }
+  else if (op == "systemButton") {
+    [self.mount systemButton:node(1)];
+  }
   else if (op == "container") {
     // a container record (native/core/containers) crosses as bytes
     NSData* record = recordBytes(context, args[3], exception);

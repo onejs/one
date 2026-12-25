@@ -718,6 +718,8 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
   NSMutableDictionary<NSNumber*, PeachZoomMarker*>* _zoomInteractions;
   NSMutableDictionary<NSNumber*, OneNativeSwitchView*>* _controls;
   NSMutableDictionary<NSNumber*, UIActivityIndicatorView*>* _indicators;
+  // each button element, with uikit's button once the core leaves the element to the system
+  std::unordered_map<peach_node, PeachSystemButton*> _systemButtons;
 #if ONE_GROUP_WEB
   NSMutableDictionary<NSNumber*, PeachWebView*>* _webViews;
 #endif
@@ -1610,7 +1612,6 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
          [container isKindOfClass:PeachContextMenu.class] ||
          [container isKindOfClass:PeachMask.class] ||
          [container isKindOfClass:PeachBlur.class] ||
-         [container isKindOfClass:PeachSystemButton.class] ||
          [container isKindOfClass:PeachEdgeFade.class] ||
          [container isKindOfClass:PeachZoomContainer.class] ||
          [container isKindOfClass:PeachToolbarEntry.class] ||
@@ -2052,18 +2053,14 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   }
   Class effect = [kind isEqualToString:@"mask"] ? PeachMask.class
     : [kind isEqualToString:@"blur"] ? PeachBlur.class
-    : [kind isEqualToString:@"systemButton"] ? PeachSystemButton.class
     : [kind isEqualToString:@"edgeFade"] ? PeachEdgeFade.class : nil;
   const BOOL domText = [kind isEqualToString:@"domText"];
   id<PeachContainer> container = PeachFindNodeObject(_containers, node);
   // an input keeps its element when its type changes, and each host reads only its own record
-  Class host = domText ? PeachTextarea.class : [kind isEqualToString:@"systemButton"] ? PeachSystemButton.class
+  Class host = domText ? PeachTextarea.class
     : [kind isEqualToString:@"swiftUI"] ? PEACH_SWIFTUI_CLASS(PeachSwiftUI, @"PeachSwiftUI") : nil;
-  if (container && (host ? ![(id)container isKindOfClass:host]
-      : [(id)container isKindOfClass:PeachTextarea.class] || [(id)container isKindOfClass:PeachSystemButton.class])) {
-    [container detach];
-    _containers.erase(node);
-    peach_core_impl::layersSetPlatformFact(_core, node, peach_core_impl::LayerPlatformFact::placement, false);
+  if (container && (host ? ![(id)container isKindOfClass:host] : [(id)container isKindOfClass:PeachTextarea.class])) {
+    [self dropContainer:node];
     container = nil;
   }
   if (!container && effect) _containers[node] = container = [effect new];
@@ -2243,6 +2240,44 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   [self attachNode:node];
   if (!existed || !textControl || measuredChanged || !_mounted[node].view)
     _dirtyAttachments.insert(node);
+}
+
+- (void)dropContainer:(peach_node)node {
+  [PeachFindNodeObject(_containers, node) detach];
+  _containers.erase(node);
+  peach_core_impl::layersSetPlatformFact(_core, node, peach_core_impl::LayerPlatformFact::placement, false);
+}
+
+- (void)systemButton:(peach_node)node {
+  id<PeachContainer> container = PeachFindNodeObject(_containers, node);
+  // an input keeps its element when its type changes
+  if ([(id)container isKindOfClass:PeachTextarea.class] || [(id)container isKindOfClass:PeachSwiftUIClassIfLoaded()])
+    [self dropContainer:node];
+  if (_systemButtons.try_emplace(node, nil).second) _cssControlsConfigured = YES;
+}
+
+// the core holds a native control in view wherever it stands, so a button is one only while the system draws it
+- (void)updateSystemButtons {
+  for (auto it = _systemButtons.begin(); it != _systemButtons.end();) {
+    auto& [node, button] = *it;
+    if (peach_core_impl::slotOf(_core, node) < 0) {
+      it = _systemButtons.erase(it);
+      continue;
+    }
+    ++it;
+    const uint32_t state = peach_node_system_button(_core, node);
+    if (!state) {
+      [button removeFromSuperview];
+      button = nil;
+      continue;
+    }
+    if (!button) {
+      button = [PeachSystemButton systemButton];
+      [self attachNode:node];
+      _dirtyAttachments.insert(node);
+    }
+    [button showState:state];
+  }
 }
 
 - (void)containerCommand:(peach_node)node name:(NSString*)name payload:(NSDictionary*)payload {
@@ -3822,6 +3857,14 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   }
   if (hasAttachment) {
     NSNumber* key = @(node->node);
+    if (PeachSystemButton* button = PeachFindNodeObject(_systemButtons, node->node)) {
+      if (button.superview != view) {
+        [view insertSubview:button atIndex:0];
+        // the content above it may be a layer with no view
+        [backing insertSublayer:button.layer atIndex:0];
+      }
+      if (!CGRectEqualToRect(button.frame, view.bounds)) button.frame = view.bounds;
+    }
     OneNativeSwitchView* control = _controls[key];
     if (control) {
       if (control.superview != view) [view addSubview:control];
@@ -4018,6 +4061,8 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     NSNumber* key = @(node);
     [_controls[key] removeFromSuperview];
     [_controls removeObjectForKey:key];
+    PeachSystemButton* const systemButton = PeachFindNodeObject(_systemButtons, node);
+    [systemButton removeFromSuperview];
     [_indicators[key] stopAnimating];
     [_indicators[key] removeFromSuperview];
     [_indicators removeObjectForKey:key];
@@ -4036,7 +4081,8 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     id<PeachContainer> container = PeachFindNodeObject(_containers, node);
     PeachContextMenu* contextMenu = _contextMenuInteractions[key];
     const BOOL canUnmount = [container respondsToSelector:@selector(unmount)];
-    if (safeArea || canUnmount || contextMenu || _portalNames.contains(node) || [_gpu holdsNode:node]) {
+    if (safeArea || canUnmount || contextMenu || systemButton || _portalNames.contains(node) ||
+        [_gpu holdsNode:node]) {
       const int slot = peach_core_impl::slotOf(_core, node);
       retainsAttachment = slot >= 0 && peach_core_impl::live(_core, slot);
     }
@@ -4606,6 +4652,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   const bool cssMoved = _cssControlsConfigured || cssGeneration != _cssGeneration;
   _cssControlsConfigured = NO;
   _cssGeneration = cssGeneration;
+  if (cssMoved) [self updateSystemButtons];
   if (cssMoved) for (NSNumber* key in _cssTextControls.allObjects) {
     const peach_node node = key.unsignedLongLongValue;
     peach_css_text_style style;

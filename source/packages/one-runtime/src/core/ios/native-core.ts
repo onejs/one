@@ -318,6 +318,9 @@ export type NativeSurfaceBridge = Pick<
   requestFrame?: () => void
 }
 
+// a phone's host draws the system's button behind the element while the core leaves it to the system
+const configureButton = (node: PeachNode) => __peachCall('systemButton', node)
+
 export function createNativeCore(
   platform: 'ios' | 'macos' | 'android' | 'linux' | 'windows' = 'ios',
   plainAndroid = false,
@@ -548,7 +551,7 @@ export function createNativeCore(
     ...(platform === 'android' && {
       supportsInput: supportsAndroidInput,
       configureInput: configureAndroidInput,
-      configureButton: (node: PeachNode) => __peachCall('systemButton', node),
+      configureButton,
       configureSelect: configureAndroidSelect,
       configurePresentation: configureAndroidPresentation,
       presentationContentSlot: false,
@@ -640,8 +643,7 @@ export function createNativeCore(
             supportsInput: () => true,
             configureInput,
             configureProgress,
-            configureButton: (node: PeachNode) =>
-              __peachCall('container', node, 'systemButton', new Uint8Array()),
+            configureButton,
             configureDisclosure,
             configurePresentation,
             clearDOMControl: clearControl,

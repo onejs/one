@@ -125,6 +125,7 @@ typedef NS_ENUM(NSInteger, PeachScrollCommand) {
 - (void)container:(peach_node)node surface:(peach_surface)surface
              kind:(NSString*)kind record:(NSData*)record emit:(PeachContainerEmit)emit;
 - (void)containerCommand:(peach_node)node name:(NSString*)name payload:(NSDictionary*)payload;
+- (void)systemButton:(peach_node)node;
 - (BOOL)gpu:(peach_core*)core surface:(peach_surface)surface node:(peach_node)node scale:(double)scale;
 - (BOOL)shader:(peach_core*)core surface:(peach_surface)surface node:(peach_node)node
          scale:(double)scale source:(NSString*)source backdrop:(BOOL)backdrop live:(BOOL)live
