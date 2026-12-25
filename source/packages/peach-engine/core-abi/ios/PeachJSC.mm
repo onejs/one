@@ -2516,10 +2516,10 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   [self advanceFrame:time];
 }
 
-- (void)frame:(double)time {
+- (void)frame:(double)time refreshInterval:(double)refreshInterval {
   if (!_loop) return;
   const double start = PeachProfilerActive ? CACurrentMediaTime() : 0;
-  peach::host::loopFrame(_loop, time);
+  peach::host::loopFrame(_loop, time, refreshInterval);
   if (start) PeachProfilerRecordHostFrame(start, CACurrentMediaTime());
 }
 

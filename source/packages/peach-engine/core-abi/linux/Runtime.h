@@ -6,7 +6,7 @@ namespace peach::linux_host {
 
 struct Runtime {
   void* user;
-  void (*frame)(void*, double);
+  void (*frame)(void*, double time, double refreshInterval);
   void (*requestFrame)(void*);
   void (*wakeRuntime)(void*);
 };

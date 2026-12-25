@@ -1,5 +1,6 @@
 #pragma once
 
+#include "css_motion_clock.h"
 #include "css_motion_events.h"
 #include "css_transform_motion.h"
 #include "../peach_core_closure.h"
@@ -47,6 +48,8 @@ private:
     double start, local = 0, rate = 1;
     uint32_t id;
     bool paused = false, announced = false;
+    CssMotionClock clock{start};
+    void go(double from, double time);
     double end() const;
     double current(double time) const;
     bool finished(double time) const;
@@ -56,9 +59,10 @@ private:
     peach::css::StyleAnimation animation;
     double start;
     std::optional<double> pause;
-    bool firstFrame;
+    CssMotionClock clock;
     std::optional<double> progress;
     Program* program = nullptr;
+    bool settled() const { return program || pause || clock.settled(); }
   };
   template<class T>
   struct Intervals {
@@ -148,6 +152,8 @@ private:
     // keeps its last frame-sampled entry as the model.
     std::vector<peach_motion_property> presented;
     double presentedUntil = 0;
+    // the style the layer is asked with, held until the start of every run is settled
+    std::shared_ptr<const peach::css::ComputedStyle> unsettled;
     peach_style_entry heldOpacity{};
     bool heldOpacityVisible = false;
     bool presentsOpacity() const { return std::ranges::find(presented, PEACH_MOTION_OPACITY) != presented.end(); }

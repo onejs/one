@@ -1364,7 +1364,7 @@ static void startTestInput() {
       controller.view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
       [window.root addSubview:controller.view];
     }
-    peach::host::loopFrame(_loop, CACurrentMediaTime() * 1000);
+    peach::host::loopFrame(_loop, CACurrentMediaTime() * 1000, 0);
     [self showNewWindow:window];
   }
   [self runTasks];
@@ -1475,7 +1475,7 @@ static void startTestInput() {
     }
   }
   // the display link first fires once the window server shows a window, so until then each task draws the frame
-  if (!_linked && _frameArmed) peach::host::loopFrame(_loop, CACurrentMediaTime() * 1000);
+  if (!_linked && _frameArmed) peach::host::loopFrame(_loop, CACurrentMediaTime() * 1000, 0);
 }
 - (void)linkDisplayTo:(PeachMacWindow*)window {
   [_displayLink invalidate];

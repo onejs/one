@@ -60,7 +60,7 @@ struct PeachTableWindowReport;
 - (void)collectIdleHeap;
 - (void)collectRetiredHeap;
 // the display link's tick at its display time T
-- (void)frame:(double)time;
+- (void)frame:(double)time refreshInterval:(double)refreshInterval;
 - (BOOL)hasPendingFrameWork;
 - (void)didMount;
 - (double)nextFrame:(double)time;

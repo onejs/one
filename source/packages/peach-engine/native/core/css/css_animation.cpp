@@ -233,6 +233,12 @@ double CssAnimations::Program::current(double time) const {
   return rate < 0 ? std::max(0.0, current) : rate > 0 ? std::min(end(), current) : current;
 }
 
+void CssAnimations::Program::go(double from, double time) {
+  local = from;
+  start = time;
+  clock = CssMotionClock(time);
+}
+
 bool CssAnimations::Program::finished(double time) const {
   return !paused && ((rate > 0 && current(time) >= end()) || (rate < 0 && current(time) <= 0));
 }
@@ -273,26 +279,20 @@ uint32_t CssAnimations::command(CssHost& host, Slot slot, uint32_t id, peach_ani
       program.paused = true;
       break;
     case PEACH_ANIMATION_PLAY:
-      program.local = program.finished(time) ? (program.rate < 0 ? program.end() : 0) : current;
-      program.start = time;
+      program.go(program.finished(time) ? (program.rate < 0 ? program.end() : 0) : current, time);
       program.paused = false;
       break;
     case PEACH_ANIMATION_SEEK:
-      if (std::isfinite(value)) {
-        program.local = value;
-        program.start = time;
-      }
+      if (std::isfinite(value)) program.go(value, time);
       break;
     case PEACH_ANIMATION_RATE:
       if (std::isfinite(value)) {
-        program.local = current;
-        program.start = time;
+        program.go(current, time);
         program.rate = value;
       }
       break;
     case PEACH_ANIMATION_FINISH:
-      program.local = program.rate < 0 ? 0 : program.end();
-      program.start = time;
+      program.go(program.rate < 0 ? 0 : program.end(), time);
       program.paused = false;
       break;
     case PEACH_ANIMATION_READ:
@@ -356,9 +356,12 @@ Records CssAnimations::update(CssHost& host, Node node, double time, const std::
       });
       auto& run = next.runs[index];
       run = {animation, match == previous.rend() ? time : match->start, std::nullopt,
-             match == previous.rend() || match->firstFrame};
+             match == previous.rend() ? CssMotionClock(time) : match->clock};
       if (animation.paused) run.pause = match != previous.rend() && match->pause ? *match->pause : time;
-      else if (match != previous.rend() && match->pause) run.start += time - *match->pause;
+      else if (match != previous.rend() && match->pause) {
+        run.start += time - *match->pause;
+        run.clock = CssMotionClock(time);
+      }
       if (run.pause && match != previous.rend() && animation.timeline == match->animation.timeline)
         run.progress = match->progress;
       if (match != previous.rend()) previous.erase(std::next(match).base());
@@ -366,7 +369,7 @@ Records CssAnimations::update(CssHost& host, Node node, double time, const std::
   }
   if (programs != programs_.end())
     for (auto& [id, program] : programs->second)
-      next.runs.push_back({program.animation, 0, {}, false, {}, &program});
+      next.runs.push_back({program.animation, 0, {}, {}, {}, &program});
   for (size_t runIndex = 0; runIndex < next.runs.size(); ++runIndex) {
     const auto& run = next.runs[runIndex];
     if (run.animation.timeline.source == AnimationTimeline::Disabled) continue;
@@ -612,6 +615,7 @@ Records CssAnimations::update(CssHost& host, Node node, double time, const std::
     }
   }
   present(host, slot, next, old == slots_.end() ? nullptr : &old->second, *style);
+  if (!std::ranges::all_of(next.runs, &Run::settled)) next.unsettled = style;
   transformChanged = !next.transformTracks.empty() ||
       (old != slots_.end() && !old->second.transformTracks.empty());
   std::vector<Finish> finishes;
@@ -690,7 +694,9 @@ void CssAnimations::times(int slot, double time, const StyleQueries& queries,
                           std::vector<double>& result) const {
   const auto at = slots_.find(slot);
   if (at == slots_.end()) return;
-  for (const auto& run : at->second.runs) {
+  const auto& runs = at->second.runs;
+  for (size_t index = 0; index < runs.size(); ++index) {
+    const auto& run = runs[index];
     if (run.program || run.animation.timeline.source != AnimationTimeline::Time ||
         !queries.animationFrames(run.animation.name).chunk) continue;
     const auto& animation = run.animation;
@@ -700,8 +706,7 @@ void CssAnimations::times(int slot, double time, const StyleQueries& queries,
     const double endTime = std::max(0.0, timing.delay + duration);
     const double remaining = run.start + endTime - run.pause.value_or(time);
     if (remaining <= 0) continue;
-    result.push_back(endTime);
-    result.push_back(run.pause ? -1 : remaining);
+    result.insert(result.end(), {-1.0 - index, endTime, run.pause ? -1 : remaining});
   }
 }
 
@@ -826,11 +831,17 @@ void CssAnimations::samplePresented(int slot, double time) {
 void CssAnimations::present(CssHost& host, int slot, NodeAnimations& next, const NodeAnimations* old,
                             const ComputedStyle& style) {
   using Channels = std::vector<std::pair<peach_motion_property, const std::vector<double>*>>;
-  // a run plays on the layer when only time drives it; the earliest end of a presented run
-  // returns the node to frame sampling.
+  // a frame that shows nothing of a run yet leaves its values with the start they were packed with
+  const auto startsWith = [](const Run& run, std::vector<double>& values) {
+    values[0] = run.start + run.animation.timing.delay;
+    return &std::as_const(values);
+  };
+  // a run plays on the layer when only time drives it, from the frame that settles its start; the earliest end of a
+  // presented run returns the node to frame sampling.
   double until = std::numeric_limits<double>::infinity();
   const auto timed = [&](const Run& run) {
-    if (run.program || run.pause || run.animation.timeline.source != AnimationTimeline::Time) return false;
+    if (run.program || run.pause || !run.settled() || run.animation.timeline.source != AnimationTimeline::Time)
+      return false;
     const auto& timing = run.animation.timing;
     if (run.animation.iterations >= 0)
       until = std::min(until, run.start + timing.delay + timing.duration * run.animation.iterations);
@@ -841,14 +852,14 @@ void CssAnimations::present(CssHost& host, int slot, NodeAnimations& next, const
   // its functions come in that order with nothing else composed in.
   const auto transforms = [&](Channels& channels) {
     if (next.transformTracks.empty()) return false;
-    std::array<const TransformTrack*, kTransformProperties.size()> byGroup{};
-    for (const auto& track : next.transformTracks) {
+    std::array<TransformTrack*, kTransformProperties.size()> byGroup{};
+    for (auto& track : next.transformTracks) {
       if (byGroup[track.group] || !track.segments.empty() || !timed(next.runs[track.run])) return false;
       byGroup[track.group] = &track;
     }
     int rank = 0;
     for (size_t group = 0; group < kTransformProperties.size(); ++group) {
-      const auto* track = byGroup[group];
+      auto* track = byGroup[group];
       if (!track) {
         if (!transformEntries(style.transforms[group]).empty()) return false;
         continue;
@@ -866,7 +877,7 @@ void CssAnimations::present(CssHost& host, int slot, NodeAnimations& next, const
             std::ranges::any_of(channels, [&](const auto& channel) { return channel.first == *property; }))
           return false;
         rank = order;
-        channels.push_back({*property, &track->components[i]});
+        channels.push_back({*property, startsWith(next.runs[track->run], track->components[i])});
       }
     }
     return true;
@@ -876,7 +887,7 @@ void CssAnimations::present(CssHost& host, int slot, NodeAnimations& next, const
     if (first == next.tracks.end() || std::any_of(first + 1, next.tracks.end(),
           [](const Track& track) { return track.base.field == PEACH_FIELD_opacity; }) ||
         !timed(next.runs[first->run])) return false;
-    channels.push_back({PEACH_MOTION_OPACITY, &first->channels[0]});
+    channels.push_back({PEACH_MOTION_OPACITY, startsWith(next.runs[first->run], first->channels[0])});
     return true;
   };
   Channels channels;
@@ -912,9 +923,9 @@ void CssAnimations::present(CssHost& host, int slot, NodeAnimations& next, const
 bool CssAnimations::sample(NodeAnimations& node, double time, Slot slot, const double* box,
                            std::vector<Finish>& finishes, bool frame) {
   if (frame) for (auto& run : node.runs) {
-    if (!std::exchange(run.firstFrame, false) || run.start <= time) continue;
-    if (run.pause) *run.pause += time - run.start;
-    run.start = time;
+    if (run.pause) continue;
+    if (auto* program = run.program; !program) run.start += run.clock.late(time);
+    else if (!program->paused) program->start += program->clock.late(time);
   }
   node.sampled.clear();
   node.opacityEffect = false;
@@ -1135,6 +1146,10 @@ bool CssAnimations::advance(CssHost& host, double time, std::vector<int>& transf
     }
     if (run.variableBackground) {
       host.apply(slot, run.variableBackground->sampled, layout, transform);
+    }
+    if (run.unsettled && std::ranges::all_of(run.runs, &Run::settled)) {
+      present(host, slot, run, &run, *std::exchange(run.unsettled, nullptr));
+      if (!run.presented.empty()) presented_.insert(slot);
     }
     return running;
   };

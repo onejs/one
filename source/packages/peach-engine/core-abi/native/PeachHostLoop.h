@@ -117,9 +117,9 @@ bool loopAnimating(Loop* loop);
 // app thread
 bool loopNextFrame(Loop* loop, double* nowSec, double* targetSec, double* intervalSec);
 
-// the display link may supply its refresh interval, which remains valid across missed ticks, and when the display is to
-// show the frame's picture
-void loopFrame(Loop* loop, double displayTimeMs, double refreshIntervalMs = 0, double shownMs = NAN);
+// every host names its display's refresh interval, which holds across missed ticks, or 0 for a frame no display asked for,
+// and may say when the display is to show the frame's picture
+void loopFrame(Loop* loop, double displayTimeMs, double refreshIntervalMs, double shownMs = NAN);
 // the peach_host_services.motion_ms of a host that gives loopFrame the time its picture is to be shown at. app thread
 double loopMotionTime(const Loop* loop, double timeMs);
 // runs bun_embed_run_entry inside AppPhase::Runtime so callbacks during boot cannot re-enter bun_embed_tick

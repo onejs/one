@@ -1647,7 +1647,7 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
 - (void)runRuntimeFrameAt:(double)timeMs {
   FrameWork work;
   _frameWork = &work;
-  [_runtime frame:timeMs];
+  [_runtime frame:timeMs refreshInterval:(_link.targetTimestamp - _link.timestamp) * 1000];
   _frameWork = nullptr;
 }
 

@@ -1111,7 +1111,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   const size_t pending = peach_core_pending_events(_core);
   peach_core_app_state(_core, NSApp.hidden || !hasUnminimizedWindow ? PEACH_APP_BACKGROUND : NSApp.active ? PEACH_APP_ACTIVE : PEACH_APP_INACTIVE, time);
   if (peach_core_pending_events(_core) > pending) {
-    peach::host::loopFrame(self.loop, time);
+    peach::host::loopFrame(self.loop, time, 0);
   }
 }
 - (void)stop {

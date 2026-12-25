@@ -18,6 +18,8 @@ struct CssMotion {
   double start, delay, duration, iterations = 1;
   std::optional<double> pause;
   bool transition = false;
+  // when a transition was set, which tells it from the next one of its property
+  double set = 0;
 };
 
 // the animation and transition events of css-animations-2 and css-transitions-2: once a frame,
@@ -49,7 +51,7 @@ private:
     double start, delay, duration, iterations;
     bool transition;
     Phase phase;
-    double iteration;
+    double iteration, set;
   };
   struct Element {
     std::vector<Tracked> motions;

@@ -1722,15 +1722,7 @@ export class PeachInstance extends ElementImage {
   }
 
   getAnimations(options?: { subtree?: boolean }): (ElementAnimation | ScriptAnimation)[] {
-    const now = Date.now()
-    const timings = this.container.core.animationTimes?.(this.node) ?? []
-    const own: ElementAnimation[] = []
-    for (let index = 0; index < timings.length; index += 2) {
-      const remaining = timings[index + 1]
-      own.push(
-        elementAnimation(timings[index], remaining < 0 ? undefined : now + remaining),
-      )
-    }
+    const own = effectTimes(this).map((times) => elementAnimation(this, times))
     const all = [...own, ...elementAnimations(this)]
     if (!options?.subtree) return all
     return [...all, ...this.children.flatMap((child) => child.getAnimations(options))]
@@ -2177,13 +2169,32 @@ type ElementAnimation = {
   finished: Promise<ElementAnimation>
 }
 
-// `end` is the Date.now() time it finishes, undefined while it is paused
-function elementAnimation(endTime: number, end: number | undefined) {
+// `id` stays the effect's own while it runs, and `left` is -1 while it is paused
+type EffectTimes = { readonly id: number; readonly endTime: number; readonly left: number }
+
+function effectTimes({ container, node }: PeachInstance): readonly EffectTimes[] {
+  const times = container.core.animationTimes?.(node) ?? []
+  return Array.from({ length: times.length / 3 }, (_, at) => ({
+    id: times[at * 3],
+    endTime: times[at * 3 + 1],
+    left: times[at * 3 + 2],
+  }))
+}
+
+function elementAnimation(element: PeachInstance, { id, endTime, left }: EffectTimes) {
   const animation: ElementAnimation = {
     effect: { getComputedTiming: () => ({ endTime }) },
     finished: new Promise((resolve) => {
-      if (end !== undefined && Number.isFinite(end))
-        setTimeout(() => resolve(animation), Math.max(0, end - Date.now()))
+      const wait = (time: number) => {
+        if (time >= 0 && Number.isFinite(time)) setTimeout(check, time)
+      }
+      // an effect runs from its first picture, so it can end later than it said before that
+      const check = () => {
+        const now = effectTimes(element).find((times) => times.id === id)
+        if (now && now.left > 0) wait(now.left)
+        else resolve(animation)
+      }
+      wait(left)
     }),
   }
   return animation
