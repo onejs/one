@@ -201,4 +201,44 @@ std::vector<StyleAnimation> AnimationList::assemble() const {
   return animations;
 }
 
+std::optional<std::string> AnimationList::computed(std::string_view property) const {
+  const int index = keywordIndex(properties, property);
+  if (index < 0 || index == Timeline) return {};
+  const auto& list = longhands_[index].empty() ? shorthand_ : longhands_[index];
+  if (list.empty()) return {};
+  std::string out;
+  for (size_t i = 0; i < list.size(); ++i) {
+    if (i) out += ", ";
+    const auto& a = list[i];
+    switch (static_cast<Field>(index)) {
+      case Name: out += a.name.empty() ? "none" : a.name; break;
+      case Duration: out += cssNumber(a.timing.duration / 1000.0) + "s"; break;
+      case Delay: out += cssNumber(a.timing.delay / 1000.0) + "s"; break;
+      case Curve: out += serializeTimingCurve(a.timing.curve); break;
+      case Iterations: out += a.iterations < 0 ? "infinite" : cssNumber(a.iterations); break;
+      case Direction: out += directions[std::clamp(a.direction, 0, int(std::size(directions)) - 1)]; break;
+      case Fill: out += fills[std::clamp(a.fill, 0, int(std::size(fills)) - 1)]; break;
+      case PlayState: out += a.paused ? "paused" : "running"; break;
+      case Timeline:
+      case Count: break;
+    }
+  }
+  return out;
+}
+
+std::optional<std::string> computedAnimationProperty(const AnimationList* list, std::string_view property) {
+  static constexpr std::pair<std::string_view, std::string_view> defaults[] = {
+    {"animation-name", "none"}, {"animation-duration", "0s"}, {"animation-delay", "0s"},
+    {"animation-timing-function", "ease"}, {"animation-iteration-count", "1"},
+    {"animation-direction", "normal"}, {"animation-fill-mode", "none"},
+    {"animation-play-state", "running"},
+  };
+  for (const auto& [name, initial] : defaults) {
+    if (property != name) continue;
+    if (list) if (auto value = list->computed(property)) return value;
+    return std::string(initial);
+  }
+  return {};
+}
+
 }  // namespace peach::css

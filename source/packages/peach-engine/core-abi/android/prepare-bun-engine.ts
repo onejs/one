@@ -13,8 +13,9 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { withKernelLock } from '../../../../scripts/lib/kernel-lock'
 import { builderArchive } from '../../scripts/builder-archive'
-import { type AndroidRuntimeTarget, androidCompilerCommand } from './runtime'
+import { androidCompilerCommand } from './compiler'
 import { androidBunNdk } from './sdk'
+import type { AndroidRuntimeTarget } from './runtime'
 
 const here = import.meta.dirname
 const revision = '39a2e9dee7c8d0f4eb087ca9c20ba9964db45fd0'
@@ -28,6 +29,7 @@ const engines = {
   },
 } as const
 const arm64Emulator = 'compiler/qemu-aarch64'
+// any edit to these files, even one the engine never sees, needs a newly published engine
 const linkInputs = ['bun-android.patch', 'bun-engine.exports', 'link-bun-engine.ts'].map(
   (input) => readFileSync(join(here, input)),
 )
@@ -127,6 +129,7 @@ if (import.meta.main) {
   const header = (file: string) =>
     execFileSync('readelf', ['--file-header', '--program-headers', '--wide', file], {
       encoding: 'utf8',
+      windowsHide: true,
     })
   const compilerHeader = header(compiler)
   // the executable names the engine's target
@@ -150,6 +153,7 @@ if (import.meta.main) {
   }
   const sourceRevision = execFileSync('git', ['-C', engineSource, 'rev-parse', 'HEAD'], {
     encoding: 'utf8',
+    windowsHide: true,
   }).trim()
   if (sourceRevision !== revision)
     throw new Error(`Expected Bun Engine source at ${revision}`)
@@ -176,6 +180,7 @@ if (import.meta.main) {
       ['--no-env-file', join(here, 'link-bun-engine.ts'), command, library],
       {
         stdio: 'inherit',
+        windowsHide: true,
       },
     )
     const elf = execFileSync(
@@ -183,6 +188,7 @@ if (import.meta.main) {
       ['--file-header', '--dyn-syms', '--wide', library],
       {
         encoding: 'utf8',
+        windowsHide: true,
       },
     )
     if (!new RegExp(`Machine:\\s+${machine}`).test(elf))

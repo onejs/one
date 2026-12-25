@@ -22,6 +22,7 @@ struct ClearButton {
   void (*paint)(SkCanvas*, double, double, double) = nullptr;
 };
 inline ClearButton (*clearButton)(int slot) = nullptr;
+inline bool (*cursorCaptureHook)(bool active) = nullptr;
 // an android field's underline, between its background and its border
 void paintUnderline(SkCanvas* canvas, int slot, double x, double y, double w, double h,
                     double opacity);

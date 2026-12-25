@@ -8,9 +8,8 @@ import {
   watch,
   type FSWatcher,
 } from 'node:fs'
-import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
 import { builtinModules, createRequire } from 'node:module'
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import {
@@ -23,6 +22,16 @@ import {
 import { createBunPlugin } from '@one/bundler/bun'
 import { bunExecutable, bunEnvironment, isBunEmbedded } from '@one/bundler/bun-process'
 import { frameworkFile, frameworkModule } from '@one/bundler/framework-files'
+import { removeRetrying } from '@one/bundler/host-files'
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  moduleId,
+  modulePath,
+  resolve,
+} from '@one/bundler/host-paths'
 import {
   createModuleResolver,
   type ModuleResolveOptions,
@@ -58,6 +67,7 @@ import {
 import { nativeTypeScriptSource } from './aot'
 import { applyRegisteredAotSources } from './aot-typed-packages'
 import { hasNativeAssetPlugin, nativeAssetUrls, servedNativeAssetPlugin } from './assets'
+import { commandLineBatches } from './commandLine'
 import { jsonArray, jsonObject, jsonRecord, jsonString } from './json'
 import type {
   NativeBundle,
@@ -280,11 +290,11 @@ async function createNativeEngine(
       [])
     : []
   await mkdir(options.cacheDir, { recursive: true })
-  const cache = join(await realpath(options.cacheDir), randomUUID())
+  const cache = join(modulePath(await realpath(options.cacheDir)), randomUUID())
   // sources keep their paths across starts: refresh family ids name them, and
   // the module cache keeps only code that names no per-start path
   const sources = join(dirname(cache), 'sources')
-  const buildCwd = await realpath(root)
+  const buildCwd = modulePath(await realpath(root))
   const epoch = randomUUID()
   const bun = options.bun ?? 'bun'
   const buildInProcess =
@@ -292,7 +302,9 @@ async function createNativeEngine(
     bun === bunExecutable
       ? (await import('bun')).build
       : undefined
-  const metadataCwd = buildInProcess ? await realpath(process.cwd()) : buildCwd
+  const metadataCwd = buildInProcess
+    ? modulePath(await realpath(process.cwd()))
+    : buildCwd
   const { assetUrl } = options
   const plugins: readonly CompilerPlugin[] = [
     ...(await userBunPlugins(options.bunPlugins, root, 'browser')),
@@ -488,6 +500,7 @@ async function createNativeEngine(
       kind: string,
       optional = false,
     ): string | undefined {
+      specifier = moduleId(specifier)
       if (specifier === 'react-refresh/runtime') return '@one/refresh'
       if (options.platform !== 'web' && serverOnlyFile.test(specifier))
         return virtualPrefix + emptyModule
@@ -568,6 +581,8 @@ async function createNativeEngine(
   let compilingRoutes = false
   let pendingUpdates = 0
   let preparedUpdate: Promise<CompiledModule[] | undefined> | undefined
+  // an update takes every file saved until its turn comes
+  let waitingUpdate: { changed: Set<string>; ahead: typeof preparedUpdate } | undefined
   const bootstrapResolver = createGraphResolver()
   const entry = bootstrapResolver(options.entry, projectImporter, 'import-statement')
   const runtimePath = frameworkModule('packages/one-native-engine/src/runtime')
@@ -829,7 +844,7 @@ async function createNativeEngine(
           ? [
               './*',
               '../*',
-              // `/*` reaches posix roots only, so windows absolute imports are named whole below
+              // `/*` reaches posix roots only; a windows import is reached by its own volume below
               '/*',
               'react-refresh/runtime',
               // bun can add createElement and jsx-runtime imports after scanning.
@@ -843,13 +858,15 @@ async function createNativeEngine(
                     path.startsWith('node:') ||
                     path.startsWith('.')
                       ? []
-                      : [path],
+                      : isAbsolute(path)
+                        ? [path.slice(0, path.indexOf('/') + 1) + '*']
+                        : [path],
                   ),
                 ),
               ),
             ]
           : ['*']
-      let buildMetadata: unknown
+      let metadata: ReturnType<typeof parseMetadata>
       let outputFiles: Map<string, Bun.BuildArtifact> | undefined
       if (buildInProcess) {
         const built = await buildInProcess({
@@ -867,37 +884,53 @@ async function createNativeEngine(
           metafile: true,
           define,
         })
-        buildMetadata = built.metafile
+        metadata = parseMetadata(built.metafile)
         outputFiles = new Map(
           built.outputs.map((artifact) => [resolve(output, artifact.path), artifact]),
         )
       } else {
-        const meta = join(output, 'meta.json')
-        await execute(
-          bun,
-          [
-            'build',
-            ...entrypoints,
-            `--root=${sourceRoot}`,
-            '--target=browser',
-            '--format=cjs',
-            ...external.map((item) => `--external=${item}`),
-            ...(reactFastRefresh ? ['--react-fast-refresh'] : []),
-            ...(!dev ? ['--production', '--minify'] : []),
-            '--sourcemap=external',
-            `--outdir=${output}`,
-            `--metafile=${meta}`,
-            ...Object.entries(define).map(([key, value]) => `--define=${key}=${value}`),
-          ],
-          {
-            cwd: buildCwd,
-            env: bunEnvironment(),
-            maxBuffer: 8 * 1024 * 1024,
-          },
+        const buildOptions = [
+          `--root=${sourceRoot}`,
+          '--target=browser',
+          '--format=cjs',
+          ...external.map((item) => `--external=${item}`),
+          ...(reactFastRefresh ? ['--react-fast-refresh'] : []),
+          ...(!dev ? ['--production', '--minify'] : []),
+          '--sourcemap=external',
+          `--outdir=${output}`,
+          ...Object.entries(define).map(([key, value]) => `--define=${key}=${value}`),
+        ]
+        const metafile = (batch: number) =>
+          `--metafile=${join(output, `meta-${batch}.json`)}`
+        const environment = bunEnvironment()
+        const batches = commandLineBatches(
+          [bun, 'build', ...buildOptions, metafile(entrypoints.length)],
+          entrypoints,
+          { platform: process.platform, environment },
         )
-        buildMetadata = JSON.parse(await readFile(meta, 'utf8'))
+        const batchMetadata: ReturnType<typeof parseMetadata>[] = []
+        for (const [index, batch] of batches.entries()) {
+          await execute(bun, ['build', ...batch, ...buildOptions, metafile(index)], {
+            cwd: buildCwd,
+            env: environment,
+            maxBuffer: 8 * 1024 * 1024,
+            windowsHide: true,
+          })
+          batchMetadata.push(
+            parseMetadata(
+              JSON.parse(await readFile(join(output, `meta-${index}.json`), 'utf8')),
+            ),
+          )
+        }
+        metadata = {
+          inputs: Object.fromEntries(
+            batchMetadata.flatMap(({ inputs }) => Object.entries(inputs)),
+          ),
+          outputs: Object.fromEntries(
+            batchMetadata.flatMap(({ outputs }) => Object.entries(outputs)),
+          ),
+        }
       }
-      const metadata = parseMetadata(buildMetadata)
       const mapRoot = buildInProcess ? metadataCwd : output
       const readOutput = (path: string) => {
         if (!outputFiles) return readFile(path, 'utf8')
@@ -1168,7 +1201,7 @@ async function createNativeEngine(
       )
       return [...reused, ...builtModules]
     } finally {
-      if (!buildInProcess) await rm(output, { recursive: true, force: true })
+      if (!buildInProcess) await removeRetrying(output, { recursive: true, force: true })
     }
   }
 
@@ -1393,6 +1426,13 @@ async function createNativeEngine(
     }
     const changed = [...dirty]
     dirty.clear()
+    if (waitingUpdate) {
+      for (const id of removed) waitingUpdate.changed.delete(id)
+      for (const id of changed) waitingUpdate.changed.add(id)
+      // what it compiled ahead may be older than this save
+      waitingUpdate.ahead = undefined
+      return
+    }
     options.onUpdate?.({ type: 'building' })
     void update(changed).catch((error: unknown) => {
       options.onUpdate?.({
@@ -1436,8 +1476,8 @@ async function createNativeEngine(
       if (!watchOwners.has(file)) revisions.delete(file)
     for (const file of watchOwners.keys())
       if (
-        file.startsWith(root + sep) &&
-        !file.includes(`${sep}node_modules${sep}`) &&
+        file.startsWith(root + '/') &&
+        !file.includes('/node_modules/') &&
         !revisions.has(file)
       )
         revisions.set(file, revision(file))
@@ -1602,7 +1642,7 @@ globalThis.__oneConnectReactDevTools = () => {
       await rename(receipt, moduleReceipt)
     }
   } catch (error) {
-    await rm(cache, { recursive: true, force: true })
+    await removeRetrying(cache, { recursive: true, force: true })
     throw error
   }
   if (dev) reconcileWatchers()
@@ -1624,8 +1664,11 @@ globalThis.__oneConnectReactDevTools = () => {
       preparedUpdate = ahead
     }
     pendingUpdates++
+    const waiting = { changed: new Set(changed), ahead }
+    waitingUpdate = waiting
     return enqueue(async () => {
-      const compiled = await ahead
+      if (waitingUpdate === waiting) waitingUpdate = undefined
+      const compiled = await waiting.ahead
       let staged: Map<string, CompiledModule>
       if (
         compiled &&
@@ -1640,7 +1683,13 @@ globalThis.__oneConnectReactDevTools = () => {
         // after a failed edit, any of its inputs may have changed or left the graph.
         const roots = failedUpdate
           ? [entry]
-          : [...new Set(changed.map((id) => (modules.has(id) ? id : resolve(root, id))))]
+          : [
+              ...new Set(
+                [...waiting.changed].map((id) =>
+                  modules.has(id) ? id : resolve(root, id),
+                ),
+              ),
+            ]
         const files = web ? undefined : new Set<string>()
         const directories = web ? undefined : new Set<string>()
         try {
@@ -1724,6 +1773,7 @@ globalThis.__oneConnectReactDevTools = () => {
       }
       return bundle
     }).finally(async () => {
+      if (waitingUpdate === waiting) waitingUpdate = undefined
       if (ahead) {
         await ahead
         preparedUpdate = undefined
@@ -1754,7 +1804,12 @@ globalThis.__oneConnectReactDevTools = () => {
     update,
     async waitForUpdates() {
       if (scheduled) flushWatchedUpdates()
-      if (pendingUpdates) await work
+      // a file saved while this waits goes into an update behind the one it waits for
+      let awaited: Promise<unknown> | undefined
+      while (pendingUpdates && awaited !== work) {
+        awaited = work
+        await work
+      }
     },
     prepareRoutes(ids: readonly string[]) {
       return enqueue(() => compileRoutes(ids))
@@ -1953,7 +2008,7 @@ globalThis.__oneConnectReactDevTools = () => {
       for (const watcher of watchers.values()) watcher.close()
       await work
       await preparedUpdate
-      await rm(cache, { recursive: true })
+      await removeRetrying(cache, { recursive: true })
     },
   }
 }

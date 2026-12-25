@@ -1,21 +1,24 @@
 // ported from the One 2 client tree shaker.
-import { relative } from 'node:path'
+import { relative } from './hostPaths'
 import { oxcErrorText, parseSync } from './oxc'
 import { SourceEdits } from './sourceEdits'
 
 const LOADER_STUB = `export function loader(){}`
 
-function makeLoaderRouteIdStub(routeId: string, localName?: string) {
+function makeLoaderRouteIdStub(routeId: string, localName?: string, exportLocal = false) {
   const fnName = localName ?? 'loader'
   if (fnName === 'loader') {
     return `export function loader() {return ${JSON.stringify(routeId)}};`
   }
-  return `function ${fnName}() {return ${JSON.stringify(routeId)}}; export { ${fnName} as loader };`
+  const prefix = exportLocal ? 'export ' : ''
+  return `${prefix}function ${fnName}() {return ${JSON.stringify(routeId)}}; export { ${fnName} as loader };`
 }
 
 function exportName(node: any): string {
   return node.type === 'Identifier' ? node.name : String(node.value)
 }
+
+class ServerExportStripError extends Error {}
 
 function isServerExport(
   name: string | undefined,
@@ -390,7 +393,7 @@ export async function transformTreeShakeClient(
   try {
     return doTreeShakeClient(code, id, root, ast, routerRoot)
   } catch (error) {
-    if (isProd) {
+    if (error instanceof ServerExportStripError || isProd) {
       throw error instanceof Error ? error : new Error(String(error))
     }
     const errorMessage = error instanceof Error ? error.message : String(error)
@@ -491,6 +494,65 @@ function doTreeShakeClient(
   const removedFunctions = Object.keys(removed).filter((k) => removed[k])
   if (removedFunctions.length === 0) {
     return
+  }
+
+  // exported declarations aliased to loader/generateStaticParams must be stripped too and
+  // re-exported from the stub so the local name is not declared twice
+  const exportedLocalAliases = new Set<string>()
+  if (removedLocalBindings.size > 0) {
+    for (const stmt of ast.body) {
+      if (
+        stmt.type !== 'ExportNamedDeclaration' ||
+        stmt.exportKind === 'type' ||
+        !stmt.declaration
+      )
+        continue
+      const existing = serverExportStmts.get(stmt)
+      if (stmt.declaration.type === 'FunctionDeclaration') {
+        const fnName = stmt.declaration.id?.name
+        if (fnName && removedLocalBindings.has(fnName) && !existing) {
+          exportedLocalAliases.add(fnName)
+          serverExportStmts.set(stmt, {
+            names: new Set(),
+            replaceAll: true,
+            declaratorsToRemove: new Set(),
+            specifiersToRemove: new Set(),
+            localAliases: new Map(),
+          })
+        }
+      } else if (stmt.declaration.type === 'VariableDeclaration') {
+        const found: any[] = []
+        for (const d of stmt.declaration.declarations) {
+          if (existing?.declaratorsToRemove.has(d)) continue
+          const names = new Set<string>()
+          extractPatternBindings(d.id, names)
+          const matched = Array.from(names).find((n) => removedLocalBindings.has(n))
+          if (!matched) continue
+          if (d.id?.type !== 'Identifier' && names.size > 1) {
+            throw new ServerExportStripError(
+              `Cannot strip server export "${removedLocalBindings.get(matched)}" in ${id}: declare "${matched}" in its own statement instead of destructuring alongside other bindings.`,
+            )
+          }
+          found.push(d)
+          exportedLocalAliases.add(matched)
+        }
+        if (found.length > 0) {
+          if (existing) {
+            for (const d of found) existing.declaratorsToRemove.add(d)
+            existing.replaceAll =
+              existing.declaratorsToRemove.size === stmt.declaration.declarations.length
+          } else {
+            serverExportStmts.set(stmt, {
+              names: new Set(),
+              replaceAll: found.length === stmt.declaration.declarations.length,
+              declaratorsToRemove: new Set(found),
+              specifiersToRemove: new Set(),
+              localAliases: new Map(),
+            })
+          }
+        }
+      }
+    }
   }
 
   // Collect all module bindings
@@ -715,17 +777,21 @@ function doTreeShakeClient(
       const localName =
         rawLocal && !emittedLocalStubs.has(rawLocal) ? rawLocal : undefined
       if (localName) emittedLocalStubs.add(localName)
+      const exportLocal = Boolean(localName && exportedLocalAliases.has(localName))
       if (root) {
         // compute routeId relative to the router root so it matches the
         // route contextKey format buildPage looks the stub up by.
         // contextKeys are like "./_layout.tsx", "./matches-test/page1+ssg.tsx"
-        const fromRoot = relative(root, id).replace(/\\/g, '/')
+        const fromRoot = relative(root, id)
         const prefix = routerRoot.replace(/^\.\//, '').replace(/\/$/, '') + '/'
         const routeId =
           './' + (fromRoot.startsWith(prefix) ? fromRoot.slice(prefix.length) : fromRoot)
-        stubs.push(makeLoaderRouteIdStub(routeId, localName))
+        stubs.push(makeLoaderRouteIdStub(routeId, localName, exportLocal))
       } else if (localName && localName !== 'loader') {
-        stubs.push(`function ${localName}(){}; export { ${localName} as loader };`)
+        const prefix = exportLocal ? 'export ' : ''
+        stubs.push(
+          `${prefix}function ${localName}(){}; export { ${localName} as loader };`,
+        )
       } else {
         stubs.push(LOADER_STUB)
       }
@@ -735,9 +801,11 @@ function doTreeShakeClient(
       const localName =
         rawLocal && !emittedLocalStubs.has(rawLocal) ? rawLocal : undefined
       if (localName) emittedLocalStubs.add(localName)
+      const exportLocal = Boolean(localName && exportedLocalAliases.has(localName))
       if (localName && localName !== 'generateStaticParams') {
+        const prefix = exportLocal ? 'export ' : ''
         stubs.push(
-          `function ${localName}() {}; export { ${localName} as generateStaticParams };`,
+          `${prefix}function ${localName}() {}; export { ${localName} as generateStaticParams };`,
         )
       } else {
         stubs.push('export function generateStaticParams() {};')
@@ -780,7 +848,7 @@ function doTreeShakeClient(
           }
         }
       }
-      s.appendRight(stmt.end, '; ' + stubs.join(' '))
+      if (stubs.length > 0) s.appendRight(stmt.end, '; ' + stubs.join(' '))
     }
   }
 
@@ -801,6 +869,20 @@ function doTreeShakeClient(
       else if (code[end] === '\n') end += 1
       overwritePreservingLines(stmt.start, end)
     } else if (stmt.type === 'VariableDeclaration') {
+      for (const d of stmt.declarations) {
+        const names = new Set<string>()
+        extractPatternBindings(d.id, names)
+        const matched = Array.from(names).find((n) => removedLocalBindings.has(n))
+        if (
+          matched &&
+          d.id?.type !== 'Identifier' &&
+          Array.from(names).some((n) => !exclusiveServerBindings.has(n))
+        ) {
+          throw new ServerExportStripError(
+            `Cannot strip server export "${removedLocalBindings.get(matched)}" in ${id}: declare "${matched}" in its own statement instead of destructuring alongside other bindings.`,
+          )
+        }
+      }
       const allExclusive = stmt.declarations.every((d: any) => {
         const names = new Set<string>()
         extractPatternBindings(d.id, names)

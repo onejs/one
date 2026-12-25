@@ -28,7 +28,11 @@ function linuxClockTicks(): number {
 let clockTicks: number | undefined
 
 // one line of powershell output for each windows process the filter matches
-export function windowsProcessLines(filter: string, expression: string): string[] {
+export function windowsProcessLines(
+  filter: string,
+  expression: string,
+  timeoutMs = 10_000,
+): string[] {
   // runner-toolchain-platform: win32
   const result = spawnSync(
     'powershell.exe',
@@ -38,7 +42,7 @@ export function windowsProcessLines(filter: string, expression: string): string[
       '-Command',
       `Get-CimInstance Win32_Process -Filter '${filter}' | ForEach-Object { ${expression} }`,
     ],
-    { encoding: 'utf8', timeout: 10_000, windowsHide: true },
+    { encoding: 'utf8', timeout: timeoutMs, windowsHide: true },
   )
   if (result.error || result.status !== 0)
     throw new Error(
@@ -109,6 +113,7 @@ export function readProcessTable(timeoutMs = 10_000, pid?: number): ProcessRow[]
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: timeoutMs,
       killSignal: 'SIGKILL',
+      windowsHide: true,
     },
   )
   // ps returns one when the selected process has exited.

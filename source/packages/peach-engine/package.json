@@ -218,6 +218,7 @@
     "./core-abi/android/prepare-bun-engine": "./core-abi/android/prepare-bun-engine.ts",
     "./core-abi/android/runtime": "./core-abi/android/runtime.ts",
     "./core-abi/android/sdk": "./core-abi/android/sdk.ts",
+    "./core-abi/closure/bun-compiler": "./core-abi/closure/bun-compiler.ts",
     "./core-abi/closure/bun-program": "./core-abi/closure/bun-program.ts",
     "./core-abi/native/background-workers": "./core-abi/native/background-workers.ts",
     "./core-abi/build/one-sdk": "./core-abi/build/one-sdk.ts",
@@ -298,6 +299,7 @@
     "react-native-tab-view": "4.2.2",
     "react-reconciler": "0.34.0",
     "rolldown": "catalog:",
+    "scheduler": "catalog:",
     "terser": "catalog:"
   },
   "peerDependenciesMeta": {

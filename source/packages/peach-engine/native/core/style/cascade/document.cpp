@@ -41,10 +41,26 @@ template<class Visit> void visitSubtree(const std::vector<Element>& elements, Sl
 
 }
 
+ClassList::ClassList(AtomTable& atoms, std::string_view text) : atoms(atoms) {
+  for (;;) {
+    const auto start = std::ranges::find_if_not(text, space);
+    if (start == text.end()) return;
+    const auto end = std::find_if(start, text.end(), space);
+    const Atom name = atoms.hold({start, end});
+    const auto at = std::ranges::lower_bound(names, name);
+    if (at != names.end() && *at == name) atoms.release(name);
+    else names.insert(at, name);
+    text = {end, text.end()};
+  }
+}
+
+ClassList::~ClassList() {
+  for (const Atom name : names) atoms.release(name);
+}
+
 std::span<const Atom> Element::classes() const {
-  if (!largeClasses.empty()) return largeClasses;
-  const auto end = std::find(inlineClasses.begin(), inlineClasses.end(), 0);
-  return {inlineClasses.begin(), end};
+  if (!classList) return {};
+  return classList->names;
 }
 
 std::optional<std::string_view> Element::attribute(Atom name) const {
@@ -382,51 +398,27 @@ void StyleDocument::identity(Node node, std::optional<std::string_view> id,
     {"id", id.value_or(""), !id}, {"class", className.value_or(""), !className},
   };
   attributes(node, selectors);
-  const Atom idAtom = id && !id->empty() ? atoms_.intern(*id) : 0;
-  if (record->id != idAtom) {
+  auto given = id && !id->empty() ? HeldAtom(atoms_, *id) : HeldAtom();
+  if (record->id != given) {
     if (record->id) {
       const Feature feature{SelectorOp::Id, record->id};
       indexFeature(elementsByFeature_, node.slot, feature, false);
       changeFeature(node.slot, feature);
     }
-    record->id = idAtom;
-    if (idAtom) {
-      const Feature feature{SelectorOp::Id, idAtom};
+    record->id = std::move(given);
+    if (record->id) {
+      const Feature feature{SelectorOp::Id, record->id};
       indexFeature(elementsByFeature_, node.slot, feature, true);
       changeFeature(node.slot, feature);
     }
   }
 
-  const Atom classAtom = className ? atoms_.intern(*className) : 0;
-  auto& recipe = classRecipes_[classAtom % classRecipes_.size()];
-  auto& names = recipe.names;
-  if (recipe.text != classAtom) {
-    recipe.text = classAtom;
-    names.clear();
-    std::string_view remaining = className.value_or("");
-    while (!remaining.empty()) {
-      while (!remaining.empty() && space(remaining.front())) remaining.remove_prefix(1);
-      if (remaining.empty()) break;
-      const auto end = std::find_if(remaining.begin(), remaining.end(), space);
-      const size_t length = end - remaining.begin();
-      names.push_back(atoms_.intern(remaining.substr(0, length)));
-      remaining.remove_prefix(length);
-    }
-    std::ranges::sort(names);
-    names.erase(std::unique(names.begin(), names.end()), names.end());
-  }
-  if (std::ranges::equal(record->classes(), names)) return;
-  const auto inlineBefore = record->inlineClasses;
-  const auto largeBefore = std::move(record->largeClasses);
-  record->largeClasses.clear();
-  const auto inlineEnd = std::find(inlineBefore.begin(), inlineBefore.end(), 0);
-  const std::span<const Atom> before = largeBefore.empty()
-      ? std::span<const Atom>(inlineBefore.begin(), inlineEnd) : std::span<const Atom>(largeBefore);
-  record->inlineClasses.fill(0);
-  if (names.size() <= record->inlineClasses.size())
-    std::ranges::copy(names, record->inlineClasses.begin());
-  else record->largeClasses = names;
-
+  auto list = classListOf(*record);
+  if (record->classList == list) return;
+  const auto before = record->classes();
+  // the names it had stay held until the index below has let them go
+  const auto had = std::exchange(record->classList, std::move(list));
+  const auto names = record->classes();
   for (size_t older = 0, newer = 0; older < before.size() || newer < names.size();) {
     if (older < before.size() && newer < names.size() && before[older] == names[newer]) {
       ++older;
@@ -440,6 +432,19 @@ void StyleDocument::identity(Node node, std::optional<std::string_view> id,
     else indexFeature(elementsByFeature_, node.slot, feature, false);
     changeFeature(node.slot, feature);
   }
+}
+
+std::shared_ptr<const ClassList> StyleDocument::classListOf(const Element& element) {
+  const auto attr = std::ranges::lower_bound(element.attributes, classAttribute_, {}, &Attribute::name);
+  if (attr == element.attributes.end() || attr->name != classAttribute_) return nullptr;
+  const auto text = attr->value->id;
+  if (const auto found = classLists_.find(text); found != classLists_.end()) return found->second.lock();
+  std::shared_ptr<const ClassList> list(new ClassList(atoms_, attr->text()), [this, text](const ClassList* unused) {
+    classLists_.erase(text);
+    delete unused;
+  });
+  classLists_.emplace(text, list);
+  return list;
 }
 
 void StyleDocument::attributes(Node node, std::span<const AttributeChange> changes) {

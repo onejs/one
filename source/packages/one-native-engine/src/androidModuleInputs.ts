@@ -1,5 +1,14 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { leavesFolder } from '@one/bundler/host-paths'
+import {
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  modulePath,
+  relative,
+  resolve,
+} from '@one/bundler/host-paths'
 import type {
   LoadedOneProjectOptions,
   OneAndroidModulesOptions,
@@ -49,9 +58,26 @@ function packageModules(root: string, imported?: readonly string[]): DeclaredMod
         `${name} declares one.androidModules without string arrays for sources and dependencies`,
       )
     }
-    declared.push({ owner: name, root: realpathSync(dirname(manifest)), modules })
+    declared.push({
+      owner: name,
+      root: modulePath(realpathSync(dirname(manifest))),
+      modules,
+    })
   }
   return declared
+}
+
+// a path a package declares for its Android modules, resolved inside that package; `relative()`
+// names another drive's folder whole
+export function packageModuleFile(owner: string, base: string, path: string) {
+  const target = resolve(base, path)
+  const inside = relative(base, target)
+  if (isAbsolute(path) || leavesFolder(inside)) {
+    throw new Error(
+      `${owner}: Android module path must be relative to its package: ${path}`,
+    )
+  }
+  return target
 }
 
 export function androidModuleInputs(
@@ -78,16 +104,7 @@ export function androidModuleInputs(
   const maven = new Set<string>()
   const archives = new Set<string>()
   for (const { owner, root: base, modules } of declared) {
-    const file = (path: string) => {
-      const target = resolve(base, path)
-      const inside = relative(base, target)
-      if (isAbsolute(path) || inside === '..' || inside.startsWith('../')) {
-        throw new Error(
-          `${owner}: Android module path must be relative to its package: ${path}`,
-        )
-      }
-      return target
-    }
+    const file = (path: string) => packageModuleFile(owner, base, path)
     for (const source of modules.sources) {
       if (!/\.(?:kt|java)$/.test(source)) {
         throw new Error(

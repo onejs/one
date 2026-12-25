@@ -1,4 +1,4 @@
-import { join, resolve } from 'node:path'
+import { join, modulePath, resolve } from './hostPaths'
 
 // the toolchain finds the framework's own files only through these two functions, so
 // a packed compiler or a single executable swaps this module instead of every caller.
@@ -12,5 +12,5 @@ export function frameworkFile(path: string) {
 
 // a module named without its extension, resolved the way an import would be
 export function frameworkModule(path: string) {
-  return Bun.resolveSync(join(root, path), root)
+  return modulePath(Bun.resolveSync(join(root, path), root))
 }

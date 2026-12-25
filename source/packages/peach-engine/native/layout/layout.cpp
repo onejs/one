@@ -4634,7 +4634,6 @@ void placeRoots() {
         peach_swift::placeWindowRoot(tree, window, {width, height}, rootInsets);
       } else {
         auto band = insets;
-        if (consumed > 0) band.bottom = 0;
         band.keyboardBottom = keyboardInset - consumed;
         peach_swift::placeChildren(tree, slot, {width, availableHeight}, proposal, rootInsets, band);
       }

@@ -1,7 +1,9 @@
-import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { join, modulePath } from '@one/bundler/host-paths'
 
-export const sdkFacades = fileURLToPath(new URL('./dist/esm/ios/', import.meta.url))
+export const sdkFacades = modulePath(
+  fileURLToPath(new URL('./dist/esm/ios/', import.meta.url)),
+)
 
 export const macSdkFacadeId = /^apple-sdk\/macos\/(\w+)\.ts$/
 

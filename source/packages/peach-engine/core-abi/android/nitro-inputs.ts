@@ -16,6 +16,7 @@ import { oneSpecFiles } from '../../../one-native-engine/src/nitroInputs'
 import { oneNativeSources } from '../../../one-native-engine/src/serviceGraph'
 import { hashTree, storedModule } from '../build/store'
 import { compileAndroidObjects } from './compile-objects'
+import type { AndroidClang } from './sdk'
 
 const buildRequire = createRequire(import.meta.url)
 const nitrogen = buildRequire.resolve('nitrogen/lib/index.js')
@@ -40,7 +41,7 @@ export function generateAndroidNitro(
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(source, target)
   }
-  symlinkSync(dirname(nitro), join(project, 'node_modules'))
+  symlinkSync(dirname(nitro), join(project, 'node_modules'), 'junction')
   writeFileSync(
     join(project, 'nitro.json'),
     JSON.stringify({
@@ -53,12 +54,13 @@ export function generateAndroidNitro(
   execFileSync('node', [nitrogen, 'platform/specs', '--out', 'nitrogen/generated'], {
     cwd: project,
     stdio: 'inherit',
+    windowsHide: true,
   })
 }
 
 export async function androidNitroInputs(
   app: string,
-  compiler: string,
+  clang: AndroidClang,
   sharedRuntime: boolean,
 ) {
   const require = createRequire(resolve(app, 'package.json'))
@@ -84,10 +86,10 @@ export async function androidNitroInputs(
       if (entry.name.endsWith('.hpp')) nitroHeaders.push(source)
     }
   }
-  const argumentsForObjects = ['-std=c++20', '-fPIC', '-O2']
+  const argumentsForObjects = [clang.target, '-std=c++20', '-fPIC', '-O2']
   const hash = createHash('sha256')
-    .update(compiler)
-    .update(execFileSync(compiler, ['--version']))
+    .update(clang.cxx)
+    .update(execFileSync(clang.cxx, [clang.target, '--version'], { windowsHide: true }))
     .update(String(sharedRuntime))
     .update(JSON.stringify(argumentsForObjects))
     .update(readFileSync(logger))
@@ -119,7 +121,7 @@ export async function androidNitroInputs(
       const objects = sources.map((_, index) => join(cache, `${index}.o`))
       await compileAndroidObjects(
         sources.map((source, index) => ({
-          compiler,
+          compiler: clang.cxx,
           args: [
             ...argumentsForObjects,
             '-I',

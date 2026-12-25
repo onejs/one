@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs'
-import { dirname, extname, resolve } from 'node:path'
+import { dirname, extname, resolve } from '@one/bundler/host-paths'
 import { Visitor } from '@one/bundler/oxc'
 import { urlAssetExtensions } from '@one/bundler/url-resource'
 import type { NativeEngineOptions } from './engine'

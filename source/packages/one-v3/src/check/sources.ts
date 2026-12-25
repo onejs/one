@@ -27,13 +27,15 @@ const platformFiles =
 // a nested app or package (such as a vendored file: dependency) is not this app's source
 export const nestedProjectFiles = ['one.config.ts', 'vite.config.ts', 'package.json']
 
+// `file` is `/`-separated, relative to the app root
 export function insideNestedProject(file: string, exists: (path: string) => boolean) {
   for (
-    let directory = dirname(file);
-    directory !== '.' && directory !== '/';
-    directory = dirname(directory)
+    let directory = posix.dirname(file);
+    directory !== posix.dirname(directory);
+    directory = posix.dirname(directory)
   )
-    if (nestedProjectFiles.some((config) => exists(join(directory, config)))) return true
+    if (nestedProjectFiles.some((config) => exists(posix.join(directory, config))))
+      return true
   return false
 }
 
@@ -83,7 +85,8 @@ function applyFixes(source: string, fixes: Fix[]) {
   return source
 }
 
-function findModule(
+// the checked module a relative import names, from files keyed `/`-separated
+export function findModule(
   lookup: (path: string) => ModuleInfo | undefined,
   from: string,
   specifier: string,

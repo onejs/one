@@ -10,7 +10,7 @@ export function clientTreeShake(root: string, routerRoot = 'app'): CompilerPlugi
       run(module, id, environment) {
         if (
           environment.consumer !== 'client' ||
-          /(?:^|[\\/])node_modules(?:[\\/]|$)/.test(id) ||
+          /(?:^|\/)node_modules(?:\/|$)/.test(id) ||
           typeof module.contents !== 'string'
         ) {
           return

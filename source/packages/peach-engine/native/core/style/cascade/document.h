@@ -95,11 +95,22 @@ struct AttributeChange {
   bool remove = false;
 };
 
+// the names in a class, held for the elements that share its text
+struct ClassList {
+  ClassList(AtomTable& atoms, std::string_view text);
+  ~ClassList();
+  ClassList(const ClassList&) = delete;
+  ClassList& operator=(const ClassList&) = delete;
+
+  AtomTable& atoms;
+  std::vector<Atom> names;
+};
+
 struct Element {
   Node node;
-  Atom tag = 0, tagKey = 0, id = 0;
-  std::array<Atom, 8> inlineClasses{};
-  std::vector<Atom> largeClasses;
+  Atom tag = 0, tagKey = 0;
+  HeldAtom id;
+  std::shared_ptr<const ClassList> classList;
   std::vector<Attribute> attributes;
   std::shared_ptr<InlineStyle> inlineStyle;
   std::shared_ptr<const ComputedStyle> computed;
@@ -436,6 +447,7 @@ private:
   void setState(Element& element, uint32_t state);
   void updateChain(std::vector<Node>& chain, Node target, uint32_t bit);
   bool discardDetached(std::span<const Node> nodes);
+  std::shared_ptr<const ClassList> classListOf(const Element& element);
   std::vector<Node> childNodes(const Element& parent) const;
 
   SheetActivity sheetActivity_;
@@ -447,11 +459,10 @@ private:
   uint64_t sheetRevision_ = 0;
   uint64_t fontMetricsRevision_ = 0;
   AtomTable atoms_;
-  struct ClassRecipe { Atom text = 0; std::vector<Atom> names; };
-  std::array<ClassRecipe, 256> classRecipes_;
   const Atom placeholderAttribute_ = atoms_.intern("placeholder");
   const Atom valueAttribute_ = atoms_.intern("value");
   const Atom langAttribute_ = atoms_.intern("lang");
+  const Atom classAttribute_ = atoms_.intern("class");
   const Atom rnTag_ = atoms_.intern("#rn");
   struct ChildScratch {
     std::vector<Slot> seen, attached, edgeChanges;
@@ -461,8 +472,10 @@ private:
   bool hasInheritedState_ = false;
   const Atom typeAttribute_ = atoms_.intern("type");
   const Atom editableAttribute_ = atoms_.intern("contenteditable");
-  // the elements below hold entries of both, so these outlive them
+  // the elements below hold entries of all three, so these outlive them
   AttributeValues attributeValues_;
+  // by the id of the class's text, which spares hashing the text again
+  std::unordered_map<uint64_t, std::weak_ptr<const ClassList>> classLists_;
   // distinct svg presentation attribute sets, whose ids style caches key on
   SvgPresentations svgPresentations_;
   std::vector<Element> elements_;

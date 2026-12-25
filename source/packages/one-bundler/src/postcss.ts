@@ -1,5 +1,4 @@
 import { existsSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   systemColorLightDark,
@@ -7,6 +6,7 @@ import {
 } from '../../one-v3/src/platform/color/systemColorPalette'
 import { bunExecutable, bunEnvironment, isBunEmbedded } from './bunProcess'
 import { scanStylesheet } from './cssSyntax'
+import { basename, dirname, join, resolve } from './hostPaths'
 import { resolvePath } from './resolvePath'
 import type { BuildEnvironment, CompilerPlugin } from './types'
 
@@ -137,6 +137,7 @@ async function runProjectPostcss(
     ipc(message: ProjectResult) {
       result = message
     },
+    windowsHide: true,
   })
   const [status, errors] = await Promise.all([
     child.exited,

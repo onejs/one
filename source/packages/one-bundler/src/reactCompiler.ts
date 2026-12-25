@@ -1,5 +1,6 @@
-import { isAbsolute, join, relative, sep } from 'node:path'
 import { frameworkFile } from './frameworkFiles'
+import { leavesFolder } from './hostPaths'
+import { join, relative } from './hostPaths'
 import { mapMaybePromise } from './maybePromise'
 import { scannedModuleInputs, type scanModuleInput } from './moduleSyntax'
 import { oxcErrorText, oxcWasmPath } from './oxc'
@@ -141,8 +142,7 @@ export function reactCompiler(
             | undefined = releaseOutput && map ? JSON.parse(map) : undefined
           const portable =
             releaseOutput &&
-            !isAbsolute(projectPath) &&
-            !projectPath.startsWith('..' + sep) &&
+            !leavesFolder(projectPath) &&
             (!map ||
               (inputMap &&
                 !inputMap.sourceRoot &&

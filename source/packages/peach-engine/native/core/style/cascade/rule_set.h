@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace peach::css {
@@ -25,7 +26,12 @@ public:
   AtomTable() = default;
   AtomTable(const AtomTable&) = delete;
   AtomTable& operator=(const AtomTable&) = delete;
+  // the number a name keeps for good, as each name in a sheet of the document does
   Atom intern(std::string_view text);
+  void keep(Atom atom) { holds_[atom] = kForGood; }
+  // the number a name keeps until each hold is released, after which another name may take it
+  Atom hold(std::string_view text);
+  void release(Atom atom);
   Atom lower(Atom atom);
   Atom folded(Atom atom) const { return lowercase_[atom]; }
   std::string_view text(Atom atom) const { return strings_[atom]; }
@@ -35,11 +41,52 @@ private:
     uint32_t hash = 0;
     Atom atom = 0;
   };
+  static constexpr uint32_t kForGood = UINT32_MAX;
+
   void growTable();
+  size_t slotOf(uint32_t hash, std::string_view text) const;
+  Atom place(std::string_view text);
 
   std::deque<std::string> strings_{""};
   std::vector<Bucket> buckets_;
   std::vector<Atom> lowercase_{0};
+  std::vector<uint32_t> holds_{kForGood};
+  std::vector<Atom> released_;
+};
+
+class HeldAtom {
+public:
+  HeldAtom() = default;
+  HeldAtom(AtomTable& atoms, std::string_view text) : atoms_(&atoms), atom_(atoms.hold(text)) {}
+  HeldAtom(HeldAtom&& other) noexcept { *this = std::move(other); }
+  HeldAtom& operator=(HeldAtom&& other) noexcept {
+    std::swap(atoms_, other.atoms_);
+    std::swap(atom_, other.atom_);
+    return *this;
+  }
+  ~HeldAtom() { if (atoms_) atoms_->release(atom_); }
+  operator Atom() const { return atom_; }
+
+private:
+  AtomTable* atoms_ = nullptr;
+  Atom atom_ = 0;
+};
+
+// the names of one sheet by their numbers in it, the first of which is of none
+class HeldAtoms {
+public:
+  HeldAtoms() = default;
+  HeldAtoms(const HeldAtoms&) = delete;
+  HeldAtoms& operator=(const HeldAtoms&) = delete;
+  ~HeldAtoms() { for (const Atom atom : list_) atoms_->release(atom); }
+  void hold(AtomTable& atoms, std::span<const std::string_view> texts);
+  // the names stay in the table once the sheet has gone
+  void keep();
+  std::span<const Atom> list() const { return list_; }
+
+private:
+  AtomTable* atoms_ = nullptr;
+  std::vector<Atom> list_;
 };
 
 enum class TokenKind : uint8_t {
@@ -161,7 +208,7 @@ struct FontFace {
 
 struct SheetChunk {
   uint64_t identity = 0;
-  std::vector<Atom> localAtoms;
+  HeldAtoms names;
   std::vector<Token> tokens;
   std::vector<Declaration> declarations;
   std::vector<Range> blocks;

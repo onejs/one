@@ -12,7 +12,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from '@one/bundler/host-paths'
 
 // the simulator Swift SDK models iOS 27.1, matching the native graph SDK version.
 export const ONE_SDK_DEFINES = ['ONE_IOS_26_SDK', 'ONE_IOS_27_SDK', 'ONE_IOS_27_1_SDK']
@@ -441,6 +441,7 @@ export function generateOneNitroBindings(options: {
   const result = spawnSync('node', [generator, specs, '--out', generated], {
     cwd: input,
     encoding: 'utf8',
+    windowsHide: true,
   })
   if (result.status !== 0) throw new Error(result.stderr || result.stdout)
   if (!existsSync(initializer))

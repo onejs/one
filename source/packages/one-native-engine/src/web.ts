@@ -1,11 +1,12 @@
 import { realpathSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { bunExecutable } from '@one/bundler/bun-process'
 import { clientTreeShake } from '@one/bundler/client-tree-shake'
 import { createDevSsr, developmentCacheKey } from '@one/bundler/dev-ssr'
 import { environmentAliases } from '@one/bundler/environment-aliases'
 import { environmentGuard } from '@one/bundler/environment-guard'
 import { decodeAssetPath } from '@one/bundler/file-assets'
+import { leavesFolder } from '@one/bundler/host-paths'
+import { join, modulePath, relative, resolve } from '@one/bundler/host-paths'
 import { imageData } from '@one/bundler/image-data'
 import { importMetaGlob } from '@one/bundler/import-meta-glob'
 import { loaderClient } from '@one/bundler/loader-client'
@@ -70,7 +71,7 @@ export async function createWebDevServer(options: {
   }
 }) {
   // bun names modules by their real path, and source locations are relative to the root
-  const root = realpathSync(resolve(options.root))
+  const root = modulePath(realpathSync(resolve(options.root)))
   const oneOptions = options.oneOptions ?? (await loadOneOptions(root))
   const rendering = webRendering(oneOptions, options)
   const projectRoutes = await loadProjectRoutes(root, oneOptions, options.routerRoot)
@@ -277,7 +278,7 @@ export async function createWebDevServer(options: {
         if (pathname) {
           const path = resolve(publicRoot, `.${pathname}`)
           const offset = relative(publicRoot, path)
-          if (offset !== '..' && !offset.startsWith(`..${sep}`) && !isAbsolute(offset)) {
+          if (!leavesFolder(offset)) {
             const asset = file(path)
             if (await asset.exists()) return new Response(asset)
           }

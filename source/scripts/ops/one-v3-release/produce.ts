@@ -12,10 +12,8 @@ import {
 import { basename, dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
-import {
-  requireLinuxReleaseHost,
-  stageRuntimeArchivePrefix,
-} from '../../../packages/one-native-engine/src/nativeRelease'
+import { requireLinuxReleaseHost } from '../../../packages/one-native-engine/src/nativeHosts'
+import { stageRuntimeArchivePrefix } from '../../../packages/one-native-engine/src/nativeRelease'
 import { androidBunNdk } from '../../../packages/peach-engine/core-abi/android/sdk'
 import {
   appleRuntimeManifest,

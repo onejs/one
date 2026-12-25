@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { join } from '@one/bundler/host-paths'
 import { SourceEdits } from '@one/bundler/source-edits'
 import { nativeAppInput } from '@one/native-engine/app-input'
 import {

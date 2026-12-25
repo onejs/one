@@ -56,6 +56,9 @@ final class PeachEditText extends EditText {
   private String submitBehavior;
   private PeachText.LineHeight lineHeight;
   private final int[] domPadding = new int[4];
+  private final int[] domColors = new int[4];
+  private boolean propHint, propSelection;
+  private boolean themeHighlight = true;
   // peach_dom_edit_kind, as the core and the iOS editor report edits
   private static final int EDIT_INSERT = 0, EDIT_NEWLINE = 1, EDIT_BACKSPACE = 2,
       EDIT_DELETE = 3, EDIT_PASTE = 4, EDIT_COMPOSITION = 5, COMPOSITION_START = 6,
@@ -98,16 +101,22 @@ final class PeachEditText extends EditText {
     return null;
   }
 
-  // the activity handles uiMode in place, so the theme's hint color resolves again for the new mode
-  @Override protected void onConfigurationChanged(Configuration configuration) {
-    super.onConfigurationChanged(configuration);
-    if (!themeHint) return;
+  // the activity handles uiMode in place, so the theme's hint and highlight colors resolve again
+  private void applyThemeColors() {
     Resources.Theme theme = getResources().newTheme();
     theme.setTo(getContext().getTheme());
     theme.rebase();
-    TypedArray values = theme.obtainStyledAttributes(new int[] {android.R.attr.textColorHint});
-    setHintTextColor(values.getColorStateList(0));
+    TypedArray values = theme.obtainStyledAttributes(
+        new int[] {android.R.attr.textColorHint, android.R.attr.textColorHighlight});
+    if (themeHint) setHintTextColor(values.getColorStateList(0));
+    if (themeHighlight) setHighlightColor(values.getColor(1, 0));
     values.recycle();
+  }
+
+  @Override protected void onConfigurationChanged(Configuration configuration) {
+    super.onConfigurationChanged(configuration);
+    if (!themeHint && !themeHighlight) return;
+    applyThemeColors();
   }
 
   PeachEditText(Context context, long node, EventListener events, LongPredicate canStartTouch,
@@ -400,7 +409,27 @@ final class PeachEditText extends EditText {
       setPadding(domPadding[0], domPadding[1], domPadding[2], domPadding[3]);
   }
 
+  void applyDOMColors(long core) {
+    if (domRevision < 0 || !readDOMColors(core, node, domColors)) return;
+    boolean wantThemeHint = !propHint && domColors[0] == 0;
+    boolean wantThemeHighlight = !propSelection && domColors[2] == 0;
+    if (!propHint && domColors[0] != 0) {
+      themeHint = false;
+      setHintTextColor(domColors[1]);
+    }
+    if (!propSelection && domColors[2] != 0) {
+      themeHighlight = false;
+      setHighlightColor(domColors[3]);
+    }
+    if ((wantThemeHint && !themeHint) || (wantThemeHighlight && !themeHighlight)) {
+      if (wantThemeHint) themeHint = true;
+      if (wantThemeHighlight) themeHighlight = true;
+      applyThemeColors();
+    }
+  }
+
   static native boolean readDOMPadding(long core, long node, float density, int[] padding);
+  static native boolean readDOMColors(long core, long node, int[] colors);
 
   private void applyLineHeight(Editable text) {
     if (lineHeight != null && text.getSpanStart(lineHeight) < 0)
@@ -493,9 +522,20 @@ final class PeachEditText extends EditText {
     setSelectAllOnFocus(props.optBoolean("selectTextOnFocus"));
     String hint = props.optString("placeholder", "");
     if (!TextUtils.equals(getHint(), hint)) setParagraphHint(hint);
-    themeHint = !props.has("placeholderTextColor");
-    if (!themeHint) setHintTextColor(props.optInt("placeholderTextColor"));
-    if (props.has("selectionColor")) setHighlightColor(props.optInt("selectionColor"));
+    propHint = props.has("placeholderTextColor");
+    if (propHint) {
+      themeHint = false;
+      setHintTextColor(props.optInt("placeholderTextColor"));
+    } else if (!isDOMInput()) {
+      themeHint = true;
+    }
+    propSelection = props.has("selectionColor");
+    if (propSelection) {
+      themeHighlight = false;
+      setHighlightColor(props.optInt("selectionColor"));
+    } else if (!isDOMInput()) {
+      themeHighlight = true;
+    }
     if (props.has("accessibilityLabel")) setContentDescription(props.optString("accessibilityLabel"));
     int type = inputType(props, multiline);
     if (readOnly) setKeyListener(null);

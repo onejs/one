@@ -21,11 +21,35 @@ export function sfSymbolMetricsFilename(catalogVersion: string): string {
   return `metrics-${catalogVersion}-rows.bin`
 }
 
+// how a catalog image fills a larger view: these edges, in points, keep their size and the
+// rest stretches or tiles
+export interface CatalogImageResizing {
+  mode: 'stretch' | 'tile'
+  capInsets: { top: number; left: number; bottom: number; right: number }
+}
+
+export function isCatalogImageResizing(value: unknown): value is CatalogImageResizing {
+  if (typeof value !== 'object' || value === null) return false
+  const mode: unknown = Reflect.get(value, 'mode')
+  const caps: unknown = Reflect.get(value, 'capInsets')
+  if (
+    (mode !== 'stretch' && mode !== 'tile') ||
+    typeof caps !== 'object' ||
+    caps === null
+  )
+    return false
+  return ['top', 'left', 'bottom', 'right'].every((edge) => {
+    const inset: unknown = Reflect.get(caps, edge)
+    return typeof inset === 'number' && Number.isFinite(inset) && inset >= 0
+  })
+}
+
 export interface SwiftImageSource {
   uri: string
   scale: number
   appearance?: 'light' | 'dark'
   renderingMode?: 'template' | 'original'
+  resizing?: CatalogImageResizing
   pixelSize?: { width: number; height: number }
   startup?: boolean
   interaction?: boolean
@@ -59,6 +83,7 @@ export function isSwiftImageVariants(value: unknown): value is SwiftImageVariant
         (image.renderingMode === undefined ||
           image.renderingMode === 'template' ||
           image.renderingMode === 'original') &&
+        (image.resizing === undefined || isCatalogImageResizing(image.resizing)) &&
         (image.startup === undefined || typeof image.startup === 'boolean') &&
         (image.interaction === undefined || typeof image.interaction === 'boolean'),
     )

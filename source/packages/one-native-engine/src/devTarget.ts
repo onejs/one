@@ -79,6 +79,7 @@ async function defaultSimulator() {
   execFileSync('xcrun', ['simctl', 'bootstatus', phone.udid, '-b'], {
     stdio: 'pipe',
     timeout: 120_000,
+    windowsHide: true,
   })
   const developer = activeXcodeDeveloperDir()
   const deviceHub = join(developer, '../Applications/DeviceHub.app')
@@ -107,6 +108,7 @@ function connectedIPhone() {
   } = JSON.parse(
     execFileSync('xcrun', ['devicectl', 'list', 'devices', '--json-output', '-'], {
       encoding: 'utf8',
+      windowsHide: true,
     }),
   )
   const phones = result.devices.filter(
@@ -193,13 +195,14 @@ export async function openAppleDevHost({
           '--bundle-id',
           id,
         ],
-        { env, stdio: 'inherit' },
+        { env, stdio: 'inherit', windowsHide: true },
       )
       app = join(output, name + '.app')
     } else {
       execFileSync(bunExecutable, [join(abi, 'closure/build.ts'), target, 'react'], {
         env: { ...env, PEACH_HOST_DEV_SERVER: devURL.href },
         stdio: 'inherit',
+        windowsHide: true,
       })
       app = join(output, target, 'PeachReactHost.app')
     }
@@ -214,6 +217,7 @@ export async function openAppleDevHost({
   if (target === 'macos') {
     const child = Bun.spawn([join(contents, 'MacOS/One')], {
       stdio: ['ignore', 'inherit', 'inherit'],
+      windowsHide: true,
     })
     process.once('exit', () => child.kill())
   } else if (signing) {

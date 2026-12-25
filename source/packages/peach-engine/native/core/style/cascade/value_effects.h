@@ -69,6 +69,8 @@ bool transitionProperty(std::string_view name);
 bool applyTransition(TransitionList&, std::string_view property, ValueView);
 std::optional<double> parseStyleTime(ValueView);
 std::optional<TimingCurve> parseStyleTimingCurve(ValueView);
+std::string serializeTimingCurve(const TimingCurve&);
+std::optional<std::string> computedTransitionProperty(const TransitionList*, std::string_view property);
 
 }  // namespace peach::css
 

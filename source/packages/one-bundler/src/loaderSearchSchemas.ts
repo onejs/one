@@ -1,4 +1,5 @@
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { leavesFolder } from './hostPaths'
+import { join, relative, resolve } from './hostPaths'
 import { createSearchSchemaScanner } from './searchParamSchemas'
 import type { CompilerPlugin } from './types'
 import type { RouteManifest } from '@one/route-manifest'
@@ -21,8 +22,8 @@ export function loaderSearchSchemas(
         )
           return
         const offset = relative(appDir, id)
-        if (offset === '..' || offset.startsWith(`..${sep}`) || isAbsolute(offset)) return
-        const contextKey = `./${offset.split(sep).join('/')}`
+        if (leavesFolder(offset)) return
+        const contextKey = `./${offset}`
         const manifest = routeManifest()
         const files = new Set<string>()
         for (const route of manifest.pages) {

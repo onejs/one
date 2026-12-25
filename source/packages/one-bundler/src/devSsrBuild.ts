@@ -1,6 +1,6 @@
-import { isAbsolute } from 'node:path'
 import { bunExecutable, bunEnvironment, isBunEmbedded } from './bunProcess'
 import { frameworkModule } from './frameworkFiles'
+import { hostPath, isAbsolute, moduleId } from './hostPaths'
 import type { createBunPlugin } from './bun'
 import type { Input, Result, Query, Start, Output, Cache, Done } from './devSsrLink'
 
@@ -23,7 +23,8 @@ export function createDevSsrBuild(host: ReturnType<typeof createBunPlugin>) {
   return {
     invalidate(affected: ReadonlySet<string>) {
       cache = new Map(cache)
-      for (const path of affected) cache.delete(path)
+      // the cache holds each importer as Bun names it
+      for (const path of affected) cache.delete(hostPath(path))
     },
     async build(options: Bun.BuildConfig) {
       const inputs = cache
@@ -43,7 +44,7 @@ export function createDevSsrBuild(host: ReturnType<typeof createBunPlugin>) {
           if ('outputs' in message) {
             for (const path of message.unused) {
               inputs.delete(path)
-              host.forget(path)
+              host.forget(moduleId(path))
             }
             outputs = message.outputs
             return
@@ -61,6 +62,7 @@ export function createDevSsrBuild(host: ReturnType<typeof createBunPlugin>) {
             process.send({ id, error: String(error) })
           }
         },
+        windowsHide: true,
       })
       child.send({ options, hooks, cache: inputs } satisfies Start)
       const [code, errors] = await Promise.all([

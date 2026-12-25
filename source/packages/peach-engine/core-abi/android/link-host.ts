@@ -25,6 +25,7 @@ import { drawingBindingSources } from '../drawing/binding-sources'
 import { buildAndroidKotlinSources } from './native-sources'
 import { androidNitroInputs } from './nitro-inputs'
 import { stageOneAndroidServices } from './one-services'
+import { androidClang, androidNdkToolchain } from './sdk'
 import { androidSQLiteInputs } from './sqlite-inputs'
 import type { AndroidRuntimeTarget } from './runtime'
 
@@ -66,21 +67,16 @@ export async function linkAndroidHost({
   const ndk = nativeSkiaAndroidNdk(libraries)
   const arch = target === 'android' ? 'aarch64' : 'x86_64'
   const abi = target === 'android' ? 'arm64-v8a' : arch
-  const toolchain = join(
-    ndk,
-    'toolchains/llvm/prebuilt',
-    process.platform === 'darwin' ? 'darwin-x86_64' : 'linux-x86_64',
-    'bin',
-  )
-  const compiler = join(toolchain, `${arch}-linux-android29-clang++`)
+  const toolchain = join(androidNdkToolchain(ndk), 'bin')
+  const clang = androidClang(ndk, arch)
   const host = import.meta.dirname
   const markdown = join(host, '../markdown')
   const markdownBuild = join(corePath, 'markdown')
   if (!markdownReady) {
     execFileSync(
       process.execPath,
-      [join(markdown, 'build.ts'), 'android', markdownBuild, compiler],
-      { stdio: 'inherit' },
+      [join(markdown, 'build.ts'), target, markdownBuild, clang.cxx],
+      { stdio: 'inherit', windowsHide: true },
     )
   }
   const pathOps = join(libraries, 'obj/src/pathops')
@@ -97,7 +93,7 @@ export async function linkAndroidHost({
   const output = resolve(inputs, 'lib', abi)
   mkdirSync(output, { recursive: true })
   const sqliteBuild =
-    sqlite && nitroApp ? await androidSQLiteInputs(nitroApp, compiler) : null
+    sqlite && nitroApp ? await androidSQLiteInputs(nitroApp, clang) : null
   if (oneServices && nitroApp) {
     const app = resolve(nitroApp)
     const options = await loadOneOptions(app)
@@ -136,7 +132,7 @@ export async function linkAndroidHost({
   const nitro =
     nitroApp && (!appModules || sharedNitro || sqlite)
       ? [
-          ...(await androidNitroInputs(nitroApp, compiler, sharedNitro)),
+          ...(await androidNitroInputs(nitroApp, clang, sharedNitro)),
           join(host, 'PeachAdaptive.cpp'),
           join(host, 'PeachNitro.cpp'),
           join(host, '../native/jsi/JscRuntime.cpp'),
@@ -153,9 +149,9 @@ export async function linkAndroidHost({
   const drawingLibraries: string[] = []
   if (drawing) {
     const compilerVersion = execFileSync(
-      join(toolchain, 'clang++'),
-      ['--target=' + arch + '-linux-android29', '-fPIC', '--version'],
-      { encoding: 'utf8' },
+      clang.cxx,
+      [clang.target, '-fPIC', '--version'],
+      { encoding: 'utf8', windowsHide: true },
     )
     const slots = Math.max(
       1,
@@ -201,7 +197,7 @@ export async function linkAndroidHost({
   }
   const runAsync = (command: string, args: string[]) =>
     new Promise<void>((resolveRun, rejectRun) => {
-      const child = spawn(command, args, { stdio: 'inherit' })
+      const child = spawn(command, args, { stdio: 'inherit', windowsHide: true })
       child.on('error', rejectRun)
       child.on('close', (code) => {
         if (code === 0) resolveRun()
@@ -232,6 +228,7 @@ export async function linkAndroidHost({
   collectInputs(drawingInputs)
 
   const compileFlags = [
+    clang.target,
     '-std=c++20',
     '-fPIC',
     '-O2',
@@ -266,11 +263,14 @@ export async function linkAndroidHost({
   ]
   const objDir = mkdtempSync(join(output, '.host-obj-'))
   try {
-    const version = execFileSync(compiler, ['--version'], { encoding: 'utf8' }).trim()
+    const version = execFileSync(clang.cxx, [clang.target, '--version'], {
+      encoding: 'utf8',
+      windowsHide: true,
+    }).trim()
     const compileObject = createObjectCompiler({
       output: objDir,
       repo: resolve(host, '../../../..'),
-      compiler,
+      compiler: clang.cxx,
       version,
       mode: `android-host-${target}`,
       portablePrefixes: [
@@ -305,7 +305,8 @@ export async function linkAndroidHost({
     }
     await Promise.all(Array.from({ length: Math.min(slots, hostSources.length) }, worker))
     await Promise.all([
-      runAsync(compiler, [
+      runAsync(clang.cxx, [
+        clang.target,
         '-shared',
         '-fPIC',
         '-O2',

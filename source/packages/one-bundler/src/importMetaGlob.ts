@@ -1,5 +1,5 @@
 import { existsSync, statSync } from 'node:fs'
-import { dirname, relative, resolve, sep } from 'node:path'
+import { dirname, modulePath, relative, resolve } from './hostPaths'
 import { oxcErrorText, parseSync, Visitor } from './oxc'
 import { SourceEdits } from './sourceEdits'
 import { composeSourceMaps } from './sourceMap'
@@ -245,7 +245,7 @@ export function importMetaGlob(root: string, tsConfigPaths = true): CompilerPlug
                 (input.startsWith('/')
                   ? resolve(root, `.${input}`)
                   : resolve(baseDir, input))
-              return `${negative ? '!' : ''}${result.split(sep).join('/')}`
+              return `${negative ? '!' : ''}${result}`
             })
             const exhaustive = options.exhaustive === true
             const exclusions = absolute
@@ -264,7 +264,7 @@ export function importMetaGlob(root: string, tsConfigPaths = true): CompilerPlug
               if (pattern.startsWith('!')) continue
               const directory = globBase(pattern)
               watchDirectories.add(directory)
-              const globPattern = relative(directory, pattern).split(sep).join('/')
+              const globPattern = relative(directory, pattern)
               const glob =
                 options.caseSensitive === false
                   ? insensitivePattern(globPattern)
@@ -275,7 +275,8 @@ export function importMetaGlob(root: string, tsConfigPaths = true): CompilerPlug
                 dot: exhaustive,
                 followSymlinks: true,
               }
-              for (const file of new Bun.Glob(glob).scanSync(scan)) {
+              for (const entry of new Bun.Glob(glob).scanSync(scan)) {
+                const file = modulePath(entry)
                 if (
                   file !== id &&
                   isVisible(file) &&
@@ -285,10 +286,11 @@ export function importMetaGlob(root: string, tsConfigPaths = true): CompilerPlug
               }
               const parentPattern = dirname(glob)
               if (dynamicPattern.test(parentPattern))
-                for (const child of new Bun.Glob(parentPattern).scanSync({
+                for (const entry of new Bun.Glob(parentPattern).scanSync({
                   ...scan,
                   onlyFiles: false,
                 })) {
+                  const child = modulePath(entry)
                   if (
                     isVisible(child) &&
                     statSync(child, { throwIfNoEntry: false })?.isDirectory()
@@ -303,11 +305,11 @@ export function importMetaGlob(root: string, tsConfigPaths = true): CompilerPlug
             const onlyKeys = /\bObject\.keys\(\s*$/.test(source.slice(0, node.start))
             const props = files.map((file, index) => {
               const keyBase = base ? baseDir : relativeKeys ? importerDir : root
-              let key = relative(keyBase, file).split(sep).join('/')
+              let key = relative(keyBase, file)
               if (!key.startsWith('../'))
                 key = `${!base && !relativeKeys ? '/' : './'}${key}`
               if (onlyKeys) return `${JSON.stringify(key)}:0`
-              let specifier = relative(importerDir, file).split(sep).join('/')
+              let specifier = relative(importerDir, file)
               if (!specifier.startsWith('../')) specifier = `./${specifier}`
               specifier += query
               const requested =

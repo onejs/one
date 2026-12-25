@@ -9,6 +9,7 @@
 #include "css_vector.h"
 #include "css_viewport.h"
 #include "../peach_core_closure.h"
+#include "../dom/geometry.h"
 #include "../services/service_value.h"
 #include "../../text/utf8.h"
 #include "../../layout/block_layout.h"
@@ -2239,6 +2240,25 @@ uint32_t peach_core_impl::cssTextStyle(CssHost& host, int slot,
       output->has_placeholder = 1;
     }
   }
+  output->has_selection_background = 0;
+  {
+    PlatformColorScope palette(host.state.platformColor, host.state.colorTraits);
+    StyleInputs inputs;
+    inputs.dark = host.device().dark != 0;
+    for (int at = slot; at >= 0; at = host.parent(at)) {
+      const auto* ancestor = css.document.elementAt(at);
+      if (!ancestor || !ancestor->computed) continue;
+      const auto highlight = css.queries.computePseudo(
+          ancestor->node, GeneratedPseudo::Selection, StyleHints{.tag = "#selection"},
+          css.values, inputs);
+      if (!highlight) continue;
+      if (const auto* bg = highlight->entry(StyleGroup::Paint, PEACH_FIELD_backgroundColor)) {
+        std::copy_n(bg->value, 4, output->selection_background);
+        output->has_selection_background = 1;
+        break;
+      }
+    }
+  }
   return 1;
 }
 
@@ -2430,23 +2450,65 @@ std::string serializedColor(const peach_style_entry& entry) {
   return "rgba(" + rgb + ", " + blinkNumber(rounded) + ")";
 }
 
-// the longhands the serializer covers and the computed text of their initial
-// value (css-backgrounds, css-color, css-display, css-fonts, css-inline,
-// css-position, css-text, css-text-decor and css-writing-modes), which a
-// record leaves unset
+// initial computed text for the CSS longhands in value_properties.inc that a
+// ComputedStyle record leaves unset
 std::optional<std::string_view> computedInitial(std::string_view name) {
   static const std::unordered_map<std::string_view, std::string_view> initial{
-      {"background-color", "rgba(0, 0, 0, 0)"}, {"color", "rgb(0, 0, 0)"}, {"direction", "ltr"},
-      {"display", "inline"}, {"cursor", "auto"},
-      {"font-family", ""}, {"font-size", ""}, {"font-style", "normal"}, {"font-weight", "400"},
-      {"opacity", "1"}, {"position", "static"}, {"text-align", "start"}, {"text-align-last", "auto"},
-      {"text-decoration-line", "none"},
-      {"vertical-align", "baseline"}, {"white-space", "normal"},
-      {"visibility", "visible"}, {"overflow-wrap", "normal"}, {"word-break", "normal"}, {"initial-letter", "normal"},
+      {"align-content", "normal"}, {"align-items", "normal"}, {"align-self", "auto"},
+      {"app-region", "none"}, {"appearance", "none"}, {"aspect-ratio", "auto"},
+      {"backface-visibility", "visible"}, {"background-color", "rgba(0, 0, 0, 0)"},
+      {"border-bottom-color", ""}, {"border-bottom-left-radius", "0px"}, {"border-bottom-right-radius", "0px"},
+      {"border-bottom-width", "0px"}, {"border-collapse", "separate"}, {"border-color", ""},
+      {"border-left-color", ""}, {"border-left-width", "0px"}, {"border-radius", "0px"},
+      {"border-right-color", ""}, {"border-right-width", "0px"}, {"border-spacing", "0px"},
+      {"border-style", "none"}, {"border-top-color", ""}, {"border-top-left-radius", "0px"},
+      {"border-top-right-radius", "0px"}, {"border-top-width", "0px"}, {"border-width", "0px"},
+      {"bottom", "auto"}, {"box-sizing", "content-box"}, {"caption-side", "top"}, {"clear", "none"},
+      {"color", "rgb(0, 0, 0)"}, {"column-gap", "normal"}, {"container-type", "normal"},
+      {"content-visibility", "visible"}, {"cursor", "auto"}, {"direction", "ltr"}, {"display", "inline"},
+      {"flex-basis", "auto"}, {"flex-direction", "row"}, {"flex-grow", "0"},
+      {"flex-shrink", "1"}, {"flex-wrap", "nowrap"}, {"float", "none"},
+      {"font-family", ""}, {"font-size", ""}, {"font-style", "normal"},
+      {"font-variation-settings", "normal"}, {"font-weight", "400"},
+      {"grid-auto-columns", "auto"}, {"grid-auto-flow", "row"}, {"grid-auto-rows", "auto"},
+      {"grid-column-end", "auto"}, {"grid-column-start", "auto"},
+      {"grid-row-end", "auto"}, {"grid-row-start", "auto"},
+      {"grid-template-areas", "none"}, {"grid-template-columns", "none"}, {"grid-template-rows", "none"},
+      {"height", "auto"}, {"hyphens", "manual"}, {"image-rendering", "auto"},
+      {"initial-letter", "normal"}, {"isolation", "auto"},
+      {"justify-content", "normal"}, {"justify-items", "normal"}, {"justify-self", "auto"},
+      {"left", "auto"}, {"letter-spacing", "normal"}, {"line-height", "normal"},
+      {"list-style-position", "outside"}, {"list-style-type", "disc"},
+      {"margin-bottom", "0px"}, {"margin-left", "0px"}, {"margin-right", "0px"}, {"margin-top", "0px"},
+      {"max-height", "none"}, {"max-width", "none"}, {"min-height", "0px"}, {"min-width", "0px"},
+      {"mix-blend-mode", "normal"}, {"object-fit", "fill"}, {"object-position", "50% 50%"},
+      {"opacity", "1"}, {"order", "0"},
+      {"outline-color", ""}, {"outline-offset", "0px"}, {"outline-style", "none"}, {"outline-width", "0px"},
+      {"overflow", "visible"}, {"overflow-wrap", "normal"}, {"overflow-x", "visible"}, {"overflow-y", "visible"},
+      {"padding-bottom", "0px"}, {"padding-left", "0px"}, {"padding-right", "0px"}, {"padding-top", "0px"},
+      {"perspective", "none"}, {"perspective-origin", "50% 50%"},
+      {"pointer-events", "auto"}, {"position", "static"}, {"right", "auto"}, {"row-gap", "normal"},
+      {"shape-margin", "0px"}, {"table-layout", "auto"},
+      {"text-align", "start"}, {"text-align-last", "auto"},
+      {"text-decoration-color", ""}, {"text-decoration-line", "none"},
+      {"text-decoration-style", "solid"}, {"text-decoration-thickness", "auto"},
+      {"text-indent", "0px"}, {"text-overflow", "clip"}, {"text-size-adjust", "auto"},
+      {"text-transform", "none"}, {"text-underline-offset", "auto"}, {"text-wrap-style", "auto"},
+      {"top", "auto"}, {"transform-box", "view-box"}, {"transform-style", "flat"},
+      {"user-select", "auto"}, {"vertical-align", "baseline"}, {"visibility", "visible"},
+      {"-webkit-text-fill-color", ""}, {"white-space", "normal"}, {"width", "auto"},
+      {"word-break", "normal"}, {"word-spacing", "0px"}, {"z-index", "auto"},
   };
   const auto found = initial.find(name);
   if (found == initial.end()) return {};
   return found->second;
+}
+
+std::string formatLengthPair(double points, double percent) {
+  if (percent != 0 && points != 0)
+    return "calc(" + blinkNumber(percent) + "% + " + blinkNumber(points) + "px)";
+  if (percent != 0) return blinkNumber(percent) + "%";
+  return blinkNumber(points) + "px";
 }
 
 std::string computedValue(const ComputedStyle& computed, const Property& property,
@@ -2462,8 +2524,25 @@ std::string computedValue(const ComputedStyle& computed, const Property& propert
     if (adjustment.mode == Adjustment::None) return "none";
     return blinkNumber(adjustment.factor * 100) + "%";
   }
+  if (property.kind == PropertyKind::LineHeight) {
+    if (sample && sample->unit != PEACH_STYLE_UNSET) return blinkNumber(sample->value[0]) + "px";
+    if (const auto lineHeight = computed.text().lineHeight) return blinkNumber(*lineHeight) + "px";
+    const auto* entry = computed.entry(property.group, property.field);
+    if (entry && entry->unit != PEACH_STYLE_UNSET) return blinkNumber(entry->value[0]) + "px";
+    return "normal";
+  }
   const auto* entry = sample ? sample : computed.entry(property.group, property.field);
-  if (!entry || entry->unit == PEACH_STYLE_UNSET) return std::string(initial);
+  if ((!entry || entry->unit == PEACH_STYLE_UNSET) && property.kind == PropertyKind::Radius &&
+      property.field != PEACH_FIELD_borderRadius)
+    entry = computed.entry(StyleGroup::Paint, PEACH_FIELD_borderRadius);
+  if (!entry || entry->unit == PEACH_STYLE_UNSET) {
+    // border/outline/text-decoration/-webkit-text-fill colors default to currentColor
+    if (property.kind == PropertyKind::Color && initial.empty()) {
+      const auto* color = computed.entry(StyleGroup::Inherited, PEACH_FIELD_color);
+      return color && color->unit != PEACH_STYLE_UNSET ? serializedColor(*color) : "rgb(0, 0, 0)";
+    }
+    return std::string(initial);
+  }
   switch (property.kind) {
     case PropertyKind::Keyword: {
       const auto ordinal = static_cast<size_t>(entry->value[0]);
@@ -2480,9 +2559,61 @@ std::string computedValue(const ComputedStyle& computed, const Property& propert
     }
     case PropertyKind::Color: return serializedColor(*entry);
     case PropertyKind::Text:
+    case PropertyKind::Tracks:
+    case PropertyKind::GridLine:
     case PropertyKind::VerticalAlign: return std::string(peach_style_store::styleText(*entry));
-    default: return blinkNumber(entry->value[0]);
+    case PropertyKind::StrokeWidth:
+    case PropertyKind::PixelNumber: return blinkNumber(entry->value[0]) + "px";
+    case PropertyKind::Length:
+    case PropertyKind::Dimension:
+    case PropertyKind::Minimum:
+    case PropertyKind::Maximum:
+    case PropertyKind::Inset:
+    case PropertyKind::Gap:
+    case PropertyKind::Thickness:
+    case PropertyKind::UnderlineOffset:
+    case PropertyKind::Perspective:
+      if (entry->unit == PEACH_STYLE_AUTO) return "auto";
+      if (entry->unit == PEACH_STYLE_TEXT) return std::string(peach_style_store::styleText(*entry));
+      if (entry->unit == PEACH_STYLE_PERCENT) return blinkNumber(entry->value[0]) + "%";
+      if (property.kind == PropertyKind::Thickness && entry->value[0] < 0) return "from-font";
+      return blinkNumber(entry->value[0]) + "px";
+    case PropertyKind::Radius: {
+      if (entry->unit == PEACH_STYLE_NUMBER) return blinkNumber(entry->value[0]) + "px";
+      const auto x = formatLengthPair(entry->value[0], entry->value[1] * 100);
+      const auto y = formatLengthPair(entry->value[2], entry->value[3] * 100);
+      return x == y ? x : x + " " + y;
+    }
+    case PropertyKind::Spacing:
+      return entry->value[0] == entry->value[1]
+          ? blinkNumber(entry->value[0]) + "px"
+          : blinkNumber(entry->value[0]) + "px " + blinkNumber(entry->value[1]) + "px";
+    case PropertyKind::Position:
+      return formatLengthPair(entry->value[1], entry->value[0]) + " " +
+          formatLengthPair(entry->value[3], entry->value[2]);
+    case PropertyKind::Ratio:
+      return blinkNumber(entry->value[0]) + " / 1";
+    case PropertyKind::Number:
+    case PropertyKind::Integer:
+    case PropertyKind::Opacity:
+    case PropertyKind::Weight:
+    case PropertyKind::LineHeight:
+      return blinkNumber(entry->value[0]);
   }
+  return std::string(initial);
+}
+
+std::optional<std::string_view> computedBorderSideStyle(const ComputedStyle& computed, std::string_view property) {
+  static constexpr std::string_view sides[]{"border-top-style", "border-right-style",
+                                            "border-bottom-style", "border-left-style"};
+  static constexpr std::string_view names[]{"none", "hidden", "solid", "dashed", "dotted",
+                                            "double", "groove", "ridge", "inset", "outset"};
+  for (size_t side = 0; side < std::size(sides); ++side) {
+    if (property != sides[side]) continue;
+    const size_t stroke = computed.borderStrokes[side];
+    return stroke < std::size(names) ? names[stroke] : "none";
+  }
+  return {};
 }
 
 }  // namespace
@@ -2518,44 +2649,90 @@ uint32_t peach_core_impl::cssSystemButton(CssHost& host, int slot) {
 size_t peach_core_impl::cssComputedValue(CssHost& host, int slot, const char* name, size_t nameSize,
                                              char* out, size_t capacity) {
   if (!host.style || !name) return 0;
-  const std::string_view property(name, nameSize);
-  if (property.starts_with("--")) {
+  const std::string_view raw(name, nameSize);
+  const auto emit = [&](std::string_view value) -> size_t {
+    if (out && capacity >= value.size()) std::memcpy(out, value.data(), value.size());
+    return value.size();
+  };
+  if (raw.starts_with("--")) {
     host.settleLayout();
     const auto& style = *host.style;
     const auto node = styleNode(host, slot);
     if (!style.document.element(node)) return 0;
-    const auto custom = style.queries.customValue(node, property);
+    const auto custom = style.queries.customValue(node, raw);
     if (!custom) return 0;
-    const std::string value = serializeValue(trimValue(*custom));
-    if (out && capacity >= value.size()) std::memcpy(out, value.data(), value.size());
-    return value.size();
+    return emit(serializeValue(trimValue(*custom)));
   }
-  const auto initial = computedInitial(property);
-  const auto* described = cssProperty(property);
-  const bool overflowAnchor = property == "overflow-anchor";
-  const bool transform = property == "transform";
-  if (!overflowAnchor && !transform && (!initial || !described)) return 0;
+  const std::string normalized = propertyName(raw);
   host.settleLayout();
   const auto& style = *host.style;
   const auto node = styleNode(host, slot);
   const auto* element = style.document.element(node);
   if (!element || !element->computed) return 0;
-  if (overflowAnchor) {
-    const std::string_view value = element->computed->scrollPresentation.overflowAnchor ? "auto" : "none";
-    if (out && capacity >= value.size()) std::memcpy(out, value.data(), value.size());
-    return value.size();
+  const auto& computed = *element->computed;
+  const std::string_view property = physicalProperty(normalized, computed.text().rtl);
+  if (property == "overflow-anchor")
+    return emit(computed.scrollPresentation.overflowAnchor ? "auto" : "none");
+  if (property == "transform")
+    return emit(computedTransform(host, node.slot, computed));
+  if (property == "clip-path")
+    return emit(computed.clipPath.value_or("none"));
+  if (auto side = computedBorderSideStyle(computed, property))
+    return emit(*side);
+  if (auto animation = computedAnimationProperty(computed.animationList.get(), property))
+    return emit(*animation);
+  if (auto transition = computedTransitionProperty(computed.transitions.get(), property))
+    return emit(*transition);
+  const auto initial = computedInitial(property);
+  const auto* described = cssProperty(property);
+  if (!initial || !described) return 0;
+  const auto display = displayOf(&computed);
+  const auto tag = style.document.atoms().text(element->tag);
+  const bool replaced = tag == "img" || tag == "canvas" || tag == "video" || tag == "svg";
+  const bool laidOutBox = (display != PEACH_ENUM_display_inline || replaced) &&
+      peach_layout::holdsNode(node.slot) && nodeRendered(host, node.slot);
+  // cssom resolves used width and height in pixels for laid-out non-inline or replaced boxes
+  if (laidOutBox && (property == "width" || property == "height")) {
+    const auto* box = host.doubles(node.slot);
+    const bool horizontal = property == "width";
+    double extent = box[horizontal ? peach_scene::kWidth : peach_scene::kHeight];
+    const auto* sizing = computed.entry(StyleGroup::Box, PEACH_FIELD_boxSizing);
+    const bool borderBox = sizing && sizing->unit == PEACH_STYLE_NUMBER &&
+        sizing->value[0] == PEACH_ENUM_boxSizing_border_box;
+    if (!borderBox) {
+      double content[4]{};
+      host.contentInsets(node.slot, content, nullptr);
+      extent = std::max(0.0, extent - (horizontal ? content[1] + content[3] : content[0] + content[2]));
+    }
+    return emit(blinkNumber(extent) + "px");
   }
-  std::string value;
-  if (transform) {
-    value = computedTransform(host, node.slot, *element->computed);
-  } else {
-    const auto sampled = sampledProperties(style, node.slot, host.now());
-    const auto sample = std::ranges::find(sampled, described->field, &peach_style_entry::field);
-    value = computedValue(*element->computed, *described, *initial,
-                          sample == sampled.end() ? nullptr : &*sample);
+  // cssom resolves percentage/calc padding to used pixels on laid-out boxes;
+  // plain px and inline/unrendered padding fall through to computedValue
+  if (laidOutBox) {
+    static constexpr std::string_view paddings[]{"padding-top", "padding-right", "padding-bottom", "padding-left"};
+    for (size_t side = 0; side < std::size(paddings); ++side) {
+      if (property != paddings[side]) continue;
+      const auto* entry = computed.entry(StyleGroup::Box, described->field);
+      if (entry && (entry->unit == PEACH_STYLE_PERCENT || entry->unit == PEACH_STYLE_NUMBERS)) {
+        double content[4]{}, border[4]{};
+        host.contentInsets(node.slot, content, border);
+        return emit(blinkNumber(std::max(0.0, content[side] - border[side])) + "px");
+      }
+      break;
+    }
   }
-  if (out && capacity >= value.size()) std::memcpy(out, value.data(), value.size());
-  return value.size();
+  std::string_view initialValue = *initial;
+  if (described->kind == PropertyKind::Minimum) {
+    const auto* parent = style.document.elementAt(element->parent);
+    const auto parentDisplay = parent ? displayOf(parent->computed.get()) : PEACH_ENUM_display_inline;
+    if (parentDisplay == PEACH_ENUM_display_flex || parentDisplay == PEACH_ENUM_display_inline_flex ||
+        parentDisplay == PEACH_ENUM_display_grid || parentDisplay == PEACH_ENUM_display_inline_grid)
+      initialValue = "auto";
+  }
+  const auto sampled = sampledProperties(style, node.slot, host.now());
+  const auto sample = std::ranges::find(sampled, described->field, &peach_style_entry::field);
+  return emit(computedValue(computed, *described, initialValue,
+                            sample == sampled.end() ? nullptr : &*sample));
 }
 
 void peach_core_impl::cssSetState(CssHost& host, int slot, uint32_t set, uint32_t clear) {

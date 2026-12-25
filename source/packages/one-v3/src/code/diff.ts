@@ -153,7 +153,7 @@ function computeIntraline(oldText: string, newText: string): [DiffSpan[], DiffSp
 }
 
 function annotateIntraline(lines: DiffLine[]) {
-  for (let i = 0; i < lines.length; ) {
+  for (let i = 0; i < lines.length;) {
     if (lines[i]!.type !== 'delete') {
       i++
       continue
@@ -252,6 +252,13 @@ export function parseUnifiedDiff(
       hunks.push(current)
       continue
     }
+    // diff's "\\ No newline at end of file" ends the line before it without a newline
+    if (raw.startsWith('\\')) {
+      const last = current?.lines.at(-1)
+      if (current && last)
+        current.lines[current.lines.length - 1] = { ...last, noNewlineAtEnd: true }
+      continue
+    }
     if (
       !current ||
       (oldLine >= current.oldStart + current.oldCount &&
@@ -263,7 +270,7 @@ export function parseUnifiedDiff(
       current.lines.push({ type: 'add', content: raw.slice(1), newLine: newLine++ })
     } else if (raw.startsWith('-')) {
       current.lines.push({ type: 'delete', content: raw.slice(1), oldLine: oldLine++ })
-    } else if (raw.startsWith(' ')) {
+    } else if (raw.startsWith(' ') || raw === '') {
       current.lines.push({
         type: 'context',
         content: raw.slice(1),

@@ -4,7 +4,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Worker } from 'node:worker_threads'
-import { terminateProcessGroup } from './process-group.ts'
+// relative, because CI's Bun setup runs this file before any package is installed
+import {
+  removeRetryingSync,
+  renameRetryingSync,
+} from '../../one-bundler/src/hostFiles.ts'
+import { terminateProcessTree } from './process-group.ts'
 
 // sha256-verified downloads and the per-tree install lock shared by the native
 // toolchain installer and the runtime delivery of thin CLIs
@@ -429,7 +434,7 @@ async function installVerifiedTarballLocked(
     await tarball.verify?.(tmpDir)
     signal?.throwIfAborted()
     try {
-      fs.renameSync(tmpDir, destDir)
+      renameRetryingSync(tmpDir, destDir)
     } catch (err) {
       if (!isErrnoCode(err, 'ENOTEMPTY', 'EEXIST')) throw err
       // another installer landed the same verified tree while this one
@@ -444,12 +449,12 @@ async function installVerifiedTarballLocked(
       // that copy has the same digest, so keep it.
       const aside = `${tmpDir}-replaced`
       try {
-        fs.renameSync(destDir, aside)
+        renameRetryingSync(destDir, aside)
       } catch (moveErr) {
         if (!isErrnoCode(moveErr, 'ENOENT')) throw moveErr
       }
       try {
-        fs.renameSync(tmpDir, destDir)
+        renameRetryingSync(tmpDir, destDir)
       } catch (landErr) {
         if (
           !isErrnoCode(landErr, 'ENOTEMPTY', 'EEXIST') ||
@@ -459,13 +464,13 @@ async function installVerifiedTarballLocked(
         }
         await tarball.verify?.(destDir)
       } finally {
-        fs.rmSync(aside, { recursive: true, force: true })
+        removeRetryingSync(aside, { recursive: true, force: true })
       }
     }
   } finally {
     signal?.removeEventListener('abort', stop)
     await Promise.all(unpackings.map((unpacking) => unpacking.stop()))
-    fs.rmSync(staging, { recursive: true, force: true })
+    removeRetryingSync(staging, { recursive: true, force: true })
   }
 }
 
@@ -514,7 +519,7 @@ const args = [zstd ? '-xf' : '-xzf', '-', '--no-same-owner']
 if (stripComponents > 0) args.push('--strip-components=' + stripComponents)
 // consume archive padding before closing the decoder's pipe
 if (zstd) args.unshift('--ignore-zeros')
-const tar = spawn('tar', args, { cwd: directory, stdio: ['pipe', 'ignore', 'pipe'] })
+const tar = spawn('tar', args, { cwd: directory, stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true })
 let said = ''
 tar.stderr.on('data', (chunk) => {
   said = (said + chunk).slice(-2000)
@@ -639,6 +644,7 @@ async function runExtractor(
   const child = spawn(command, args, {
     stdio: ['ignore', 'inherit', 'pipe'],
     detached: process.platform !== 'win32',
+    windowsHide: true,
   })
   let said = ''
   child.stderr?.on('data', (chunk: Buffer) => {
@@ -647,7 +653,7 @@ async function runExtractor(
   })
   let stopping: Promise<void> | undefined
   const abort = () => {
-    stopping ??= terminateProcessGroup(child, 'SIGKILL', 0)
+    stopping ??= terminateProcessTree(child)
     // the finally below owns completion, including descendants that re-group.
     void stopping.catch(() => {})
   }
@@ -669,7 +675,7 @@ async function runExtractor(
         else if (code === 0) resolve()
         else {
           const ended = endedBy ? `was stopped by ${endedBy}` : `exited with code ${code}`
-          const why = said.trim().split('\n')[0]
+          const why = said.trim().split(/\r?\n/)[0]
           reject(
             Object.assign(new Error(`${command} ${ended}${why ? `: ${why}` : ''}`), {
               cmd: command,

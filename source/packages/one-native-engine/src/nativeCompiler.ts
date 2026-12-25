@@ -1,6 +1,5 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
 import { clientTreeShake } from '@one/bundler/client-tree-shake'
 import {
   absorbedSafeAreaAliases,
@@ -8,6 +7,7 @@ import {
 } from '@one/bundler/environment-aliases'
 import { environmentGuard } from '@one/bundler/environment-guard'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { dirname, join, modulePath, resolve } from '@one/bundler/host-paths'
 import { importMetaEnvironment } from '@one/bundler/import-meta-environment'
 import { loaderClient } from '@one/bundler/loader-client'
 import { createModuleResolver } from '@one/bundler/module-resolver'
@@ -147,7 +147,7 @@ export function coreNativeCompiler({
   const plain = nativeOptions?.reactNative === false
   const desktopOne =
     !plain && (platform === 'macos' || platform === 'linux')
-      ? dirname(projectRequire.resolve('one/package.json'))
+      ? modulePath(dirname(projectRequire.resolve('one/package.json')))
       : null
   const desktop: CompilerPlugin | null =
     platform === 'macos'
@@ -220,7 +220,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
   const publicWarning = nativePublicWarning(publicFiles)
   if (publicWarning) console.warn(`warning ${publicWarning}`)
   const publicAssets = nativeAssets && nativePublicAssets(publicFiles, nativeAssets)
-  const publicValues = oneOptions?.skipEnv ? {} : publicEnvironment(root, mode)
+  const publicValues = publicEnvironment(root, mode, oneOptions?.skipEnv ? {} : undefined)
   const environment = {
     ...publicValues,
     VITE_ENVIRONMENT: platform,
@@ -257,7 +257,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       ) {
         return {
           kind: 'file',
-          path: createRequire(importer).resolve('scheduler/index.native.js'),
+          path: modulePath(createRequire(importer).resolve('scheduler/index.native.js')),
         }
       }
       if (
@@ -643,7 +643,9 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       ...oneOptions?.nativeCompiler?.define,
     },
     alias: {
-      react: dirname(projectRequire.resolve('react', { paths: [root, dependencyRoot] })),
+      react: modulePath(
+        dirname(projectRequire.resolve('react', { paths: [root, dependencyRoot] })),
+      ),
       ...(rn && {
         'react-native/Libraries': join(rn, 'Libraries'),
         'react-native/src': join(rn, 'src'),

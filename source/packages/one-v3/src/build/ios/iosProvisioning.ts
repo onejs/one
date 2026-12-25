@@ -66,6 +66,7 @@ export function profileCertificateFingerprints(read: (key: string) => string) {
 export function localSigningIdentities(distributionOnly = false) {
   const listing = execFileSync('security', ['find-identity', '-v', '-p', 'codesigning'], {
     encoding: 'utf8',
+    windowsHide: true,
   })
   return new Set(
     Array.from(listing.matchAll(/^\s*\d+\) ([A-F0-9]{40})\s+"([^"\n]+)"/gm))
@@ -132,12 +133,14 @@ function readEntitlements(bundle: string): Entitlements {
   const xml = execFileSync('codesign', ['-d', '--entitlements', '-', '--xml', bundle], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
+    windowsHide: true,
   })
   if (!xml.trim()) return {}
   return JSON.parse(
     execFileSync('plutil', ['-convert', 'json', '-o', '-', '-'], {
       input: xml,
       encoding: 'utf8',
+      windowsHide: true,
     }),
   )
 }
@@ -158,12 +161,17 @@ function readProfile(profile: Profile, identities?: ReadonlySet<string>) {
 }
 
 export function decodeProfile(input: Buffer) {
-  const decoded = execFileSync('security', ['cms', '-D'], { input, stdio: 'pipe' })
+  const decoded = execFileSync('security', ['cms', '-D'], {
+    input,
+    stdio: 'pipe',
+    windowsHide: true,
+  })
   const extract = (key: string, format = 'raw') =>
     execFileSync('plutil', ['-extract', key, format, '-o', '-', '-'], {
       input: decoded,
       encoding: 'utf8',
       stdio: 'pipe',
+      windowsHide: true,
     }).trim()
   const entitlements: Entitlements = JSON.parse(extract('Entitlements', 'json'))
   const devices = spawnSync(
@@ -172,6 +180,7 @@ export function decodeProfile(input: Buffer) {
     {
       input: decoded,
       encoding: 'utf8',
+      windowsHide: true,
     },
   )
   return {
@@ -394,6 +403,7 @@ export async function ensureIOSAppStoreProfiles(
     const read = (field: string) =>
       execFileSync('plutil', ['-extract', field, 'raw', '-o', '-', info], {
         encoding: 'utf8',
+        windowsHide: true,
       }).trim()
     const bundleId = read('CFBundleIdentifier')
     const profile = await ensureProfile(

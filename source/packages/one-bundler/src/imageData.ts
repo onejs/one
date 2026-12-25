@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { leavesFolder } from './hostPaths'
+import { dirname, isAbsolute, relative, resolve } from './hostPaths'
 import { virtualNamespace, type CompilerPlugin } from './types'
 import type { ImageData, ImageMeta } from '../../one-v3/src/imageDataContract'
 
@@ -82,7 +83,7 @@ export function imageData(
         : resolve(parent ? dirname(parent) : projectRoot, path)
       const allowed = isPublic ? publicRoot : projectRoot
       const offset = relative(allowed, file)
-      if (offset === '..' || offset.startsWith(`..${sep}`) || isAbsolute(offset)) return
+      if (leavesFolder(offset)) return
       if (!existsSync(file)) return
       return { kind: 'virtual', id: prefix + file }
     },
@@ -91,13 +92,8 @@ export function imageData(
       async run(id) {
         const file = id.slice(prefix.length)
         const insidePublic = relative(publicRoot, file)
-        const fromPublic =
-          insidePublic !== '..' &&
-          !insidePublic.startsWith(`..${sep}`) &&
-          !isAbsolute(insidePublic)
-        const src = `${basePath}/${relative(fromPublic ? publicRoot : projectRoot, file)
-          .split(sep)
-          .join('/')}`
+        const fromPublic = !leavesFolder(insidePublic)
+        const src = `${basePath}/${relative(fromPublic ? publicRoot : projectRoot, file)}`
         const metadata = await readImageMeta(
           file,
           await (sharp ??= loadSharp(projectRoot)),

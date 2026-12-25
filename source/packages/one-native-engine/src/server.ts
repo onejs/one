@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, extname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { bunExecutable } from '@one/bundler/bun-process'
 import { selectByteRange } from '@one/bundler/file-assets'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { basename, extname, join, modulePath, resolve } from '@one/bundler/host-paths'
 import { serve, type ServerWebSocket } from 'bun'
 import { SourceMapTrace } from '../../one-bundler/src/sourceMap'
 import { packedEngineInputDirectory } from './appInput'
@@ -69,7 +69,7 @@ function symbolicate(
       if (!original) return frame
       const location = `:${original.line + 1}:${original.column + 1}`
       if (!sourceFile && original.source.startsWith('file:')) {
-        sourceFile = fileURLToPath(original.source) + location
+        sourceFile = modulePath(fileURLToPath(original.source)) + location
       }
       return original.source + location
     },

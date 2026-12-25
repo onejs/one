@@ -5,14 +5,22 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { removeRetrying } from '@one/bundler/host-files'
 import { storedModule } from '../build/store'
-import { androidServicesGradle } from './nitro-packages'
-import { androidSdk } from './sdk'
+import {
+  extractZip,
+  openZip,
+  readZipEntry,
+  readZipFile,
+  type ZipArchive,
+  zipEntryNames,
+} from '../build/zip'
+import { androidServicesGradle } from './gradle'
+import { androidBuildTools, androidBunNdk, androidSdk } from './sdk'
 
 export const androidArchiveInputsFile = fileURLToPath(import.meta.url)
 
@@ -53,21 +61,22 @@ export async function androidEffectArchives() {
         writeFileSync(join(library, 'dependencies.json'), '[]\n')
         for (const source of androidEffectSources)
           copyFileSync(source, join(library, 'authored', basename(source)))
+        const [java, ...gradle] = await androidServicesGradle()
         execFileSync(
-          await androidServicesGradle(),
+          java,
           [
+            ...gradle,
             '--no-daemon',
             '--max-workers',
             process.env.TM_EXEC_CPU_CORES ?? '8',
             '-p',
             project,
-            '-PoneAndroidNdk=' +
-              basename(process.env.ANDROID_NDK_ROOT ?? '27.1.12297006'),
+            '-PoneAndroidNdk=' + basename(process.env.ANDROID_NDK_ROOT ?? androidBunNdk),
             '-PoneAndroidNamespace=dev.onejs.onenative.effects',
-            '-Pandroid.aapt2FromMavenOverride=' + join(sdk, 'build-tools/37.0.0/aapt2'),
+            '-Pandroid.aapt2FromMavenOverride=' + androidBuildTools(sdk).aapt2,
             ':native-sources:assembleRelease',
           ],
-          { stdio: 'inherit' },
+          { stdio: 'inherit', windowsHide: true },
         )
         const archive = 'one-android-host-effects.aar'
         copyFileSync(
@@ -76,7 +85,7 @@ export async function androidEffectArchives() {
         )
         return { files: [archive] }
       } finally {
-        rmSync(project, { force: true, recursive: true })
+        await removeRetrying(project, { force: true, recursive: true })
       }
     },
   )
@@ -137,15 +146,24 @@ async function downloadAndroidLibraries(
   return module.files.map((file) => join(module.directory, file))
 }
 
+// the classes an Android library carries: a jar's own, or those of an aar's classes.jar
+export function androidArchiveClasses(file: string) {
+  const classes = (archive: ZipArchive) =>
+    zipEntryNames(archive).filter((name) => name.endsWith('.class'))
+  const archive = readZipFile(file)
+  if (extname(file) === '.jar') return classes(archive)
+  if (!archive.entries.has('classes.jar')) return []
+  return classes(openZip(readZipEntry(archive, 'classes.jar'), `${file}!/classes.jar`))
+}
+
 export function unpackAndroidArchives(paths: string[], staging: string) {
   return paths.map((path, index) => {
     const directory = join(staging, `archive-${index}`)
-    const unzip = (file: string) =>
-      execFileSync('unzip', ['-p', path, file], { maxBuffer: 64 * 1024 * 1024 })
-    const manifest = unzip('AndroidManifest.xml').toString('utf8')
+    const archive = readZipFile(path)
+    const manifest = readZipEntry(archive, 'AndroidManifest.xml').toString('utf8')
     const name = manifest.match(/\bpackage\s*=\s*"([a-z][\w]*(?:\.[a-z][\w]*)+)"/i)?.[1]
     if (!name) throw new Error(`Android archive missing a package name: ${path}`)
-    const files = execFileSync('unzip', ['-Z1', path], { encoding: 'utf8' }).split('\n')
+    const files = zipEntryNames(archive)
     const jarFiles = files.filter((file) =>
       /^(?:classes\.jar|libs\/[\w.-]+\.jar)$/.test(file),
     )
@@ -171,9 +189,7 @@ export function unpackAndroidArchives(paths: string[], staging: string) {
       ...nativeLibraries,
       ...(rules ? ['proguard.txt'] : []),
     ]
-    if (entries.length) {
-      execFileSync('unzip', ['-q', path, ...entries, '-d', directory])
-    }
+    if (entries.length) extractZip(archive, directory, entries)
     return {
       name,
       manifest: manifestFile,

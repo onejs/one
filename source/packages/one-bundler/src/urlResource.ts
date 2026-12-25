@@ -2,11 +2,12 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { oneBrowserKernelPaths } from './browserKernels'
 import { bunExecutable, bunEnvironment } from './bunProcess'
 import { frameworkFile } from './frameworkFiles'
 import { hashedAssetDirectory } from './hashedAssets'
+import { leavesFolder } from './hostPaths'
+import { basename, dirname, extname, relative, resolve } from './hostPaths'
 import { parseSync, Visitor } from './oxc'
 import { createResourcePathResolver, resolveStylesheetResource } from './resourcePath'
 import { SourceEdits } from './sourceEdits'
@@ -174,6 +175,7 @@ export function createUrlResource(root: string, publicDir = 'public', basePath =
                 encoding: 'utf8',
                 env: bunEnvironment(),
                 stdio: ['ignore', 'pipe', 'inherit'],
+                windowsHide: true,
               },
             ).trim()
             builtKernels.set(kernel, binary)
@@ -290,7 +292,7 @@ export async function emitUrlAssets(
   for (const [url, blob] of assets) {
     const path = resolve(outdir, `.${decodeURIComponent(url)}`)
     const offset = relative(outdir, path)
-    if (offset === '..' || offset.startsWith(`..${sep}`) || isAbsolute(offset))
+    if (leavesFolder(offset))
       throw new Error(`URL asset escapes output directory: ${url}`)
     if (reserved.has(path))
       throw new Error(`URL asset collides with generated output: ${path}`)

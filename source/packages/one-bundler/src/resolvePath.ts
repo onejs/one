@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { dirname, join, moduleId, resolve } from './hostPaths'
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -17,7 +17,7 @@ export function resolvePath(specifier: string, from = process.cwd()): string {
   }
   const directory = resolve(from)
   const require = createRequire(join(directory, 'package.json'))
-  const path = require.resolve(specifier)
+  const path = moduleId(require.resolve(specifier))
   if (
     specifier.startsWith('./') ||
     specifier.startsWith('../') ||

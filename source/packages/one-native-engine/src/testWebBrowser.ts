@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { bunExecutable, bunEnvironment } from '@one/bundler/bun-process'
+import { removeRetrying } from '@one/bundler/host-files'
 import { CdpWs } from './cdp-ws'
 import {
   installPinnedPlaywrightCore,
@@ -64,6 +65,7 @@ export async function resolveWebBrowser() {
         env,
         stdout: 'pipe',
         stderr: 'pipe',
+        windowsHide: true,
       })
       const [code, stdout, stderr] = await Promise.all([
         child.exited,
@@ -115,7 +117,7 @@ export async function launchWebBrowser(executable: string) {
     try {
       await stop?.()
     } finally {
-      await rm(profile, { force: true, recursive: true })
+      await removeRetrying(profile, { force: true, recursive: true })
     }
   }
   try {
@@ -147,6 +149,7 @@ export async function launchWebBrowser(executable: string) {
               : process.env,
           stdout: 'ignore',
           stderr: 'ignore',
+          windowsHide: true,
         },
       )
       return { process: () => child }

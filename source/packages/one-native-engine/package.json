@@ -12,6 +12,7 @@
     "./release": "./src/release.ts",
     "./runtime": "./src/runtime.ts",
     "./types": "./src/types.ts",
+    "./native-hosts": "./src/nativeHosts.ts",
     "./native-release": "./src/nativeRelease.ts",
     "./json": "./src/json.ts",
     "./module-loader": "./src/moduleLoader.ts",

@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { isBunEmbedded } from '@one/bundler/bun-process'
 
 let revision: string | undefined
 export function sdkGeneratorRevision(): string {
@@ -24,7 +25,7 @@ export function sdkGeneratorRevision(): string {
         .update('\0')
     }
   } else {
-    const entry = Bun.main.startsWith('/$bunfs/') ? process.execPath : Bun.main
+    const entry = isBunEmbedded(Bun.main) ? process.execPath : Bun.main
     hash.update(readFileSync(entry))
   }
   revision = hash.digest('hex')

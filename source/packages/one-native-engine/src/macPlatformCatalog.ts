@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url'
+import { modulePath } from '@one/bundler/host-paths'
 import { analyzeModule, emptyUsage } from '@one/bundler/ios-link-set'
 import { Visitor, type Node, type ObjectExpression } from '@one/bundler/oxc'
 import { SourceEdits } from '@one/bundler/source-edits'
@@ -11,7 +12,7 @@ import type { NativeAotGraph } from '@one/native-engine/types'
 
 const macCatalogs = new Set(
   ['app.ui.macos.ts', 'app.macos.native.ts'].map((file) =>
-    fileURLToPath(new URL(`../../one-v3/src/app/${file}`, import.meta.url)),
+    modulePath(fileURLToPath(new URL(`../../one-v3/src/app/${file}`, import.meta.url))),
   ),
 )
 

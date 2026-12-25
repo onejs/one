@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, modulePath, resolve } from '@one/bundler/host-paths'
 import {
   createModuleResolver,
   type ModuleResolveOptions,
@@ -281,7 +281,7 @@ export async function writeNativeAotGraph(
   const canonicalPath = (file: string) => {
     let path = canonical.get(file)
     if (path === undefined) {
-      path = existsSync(file) ? realpathSync(file) : file
+      path = existsSync(file) ? modulePath(realpathSync(file)) : file
       canonical.set(file, path)
     }
     return path
