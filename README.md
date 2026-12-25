@@ -12,7 +12,13 @@ One runs React on its own engine. Apps compile to machine code on Bun's ahead-of
 curl -fsSL https://onestack.dev/install.sh | sh
 ```
 
-The installer puts the standalone `one` binary in `~/.local/bin` with no Node, Bun, npm, or sudo required (Apple Silicon macOS and Linux `x64`/`arm64`). Run `one upgrade` to update.
+On Windows, in PowerShell:
+
+```powershell
+irm https://onestack.dev/install.ps1 | iex
+```
+
+The installer puts the standalone `one` binary in `~/.local/bin` with no Node, Bun, npm, or sudo required (Apple Silicon macOS, Linux `x64`/`arm64` and Windows `x64`). Run `one upgrade` to update.
 
 ## Quick start
 

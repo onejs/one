@@ -124,7 +124,11 @@ type Gltf = {
   accessors: Accessor[]
   bufferViews: { byteOffset?: number; byteLength: number; byteStride?: number }[]
   materials?: GltfMaterial[]
-  textures?: { source?: number; sampler?: number }[]
+  textures?: {
+    source?: number
+    sampler?: number
+    extensions?: { KHR_texture_basisu?: { source: number } }
+  }[]
   images?: { bufferView?: number; uri?: string }[]
   samplers?: Sampler[]
   extensionsRequired?: string[]
@@ -254,6 +258,7 @@ export function glb(
 const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
 const supportedExtensions = new Set([
+  'KHR_texture_basisu',
   'KHR_mesh_quantization',
   'KHR_materials_transmission',
   'KHR_materials_ior',
@@ -268,7 +273,7 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
   if (view.getUint32(0, true) !== magic) throw new Error('not a glTF binary')
   let gltf: Gltf | undefined
   let bin: DataView | undefined
-  for (let at = 12; at < data.byteLength; ) {
+  for (let at = 12; at < data.byteLength;) {
     const length = view.getUint32(at, true)
     const type = view.getUint32(at + 4, true)
     if (type === jsonChunk)
@@ -291,7 +296,8 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
     const cached = textures.get(info.index)
     if (cached !== undefined) return cached
     const entry = gltf.textures?.[info.index]
-    const image = entry?.source === undefined ? undefined : gltf.images?.[entry.source]
+    const source = entry?.extensions?.KHR_texture_basisu?.source ?? entry?.source
+    const image = source === undefined ? undefined : gltf.images?.[source]
     if (!image) throw new Error('glTF texture has no image')
     let bytes: Uint8Array<ArrayBuffer> | string
     if (image.bufferView !== undefined) {

@@ -1,4 +1,4 @@
-var e=1048575,r=536870912;var t=2147483648,a=`
+var e=1048575,r=536870912,t=1073741824,a=2147483648,i=`
 struct Candidate {
   instance: u32,
   batch: u32,
@@ -35,6 +35,12 @@ struct Frame {
 @group(0) @binding(5) var<storage, read_write> instances: array<u32>;
 @group(0) @binding(6) var<storage, read_write> draws: array<IndirectDraw>;
 @group(0) @binding(7) var<storage, read> orders: array<u32>;
+
+// published engines have no levels and no room for this in Frame, so it follows the orders
+fn measure() -> vec4f {
+  let at = arrayLength(&orders) - 4u;
+  return bitcast<vec4f>(vec4u(orders[at], orders[at + 1u], orders[at + 2u], orders[at + 3u]));
+}
 
 fn axis(i: u32, alpha: f32) -> f32 {
   return mix(previous[i], current[i], alpha);
@@ -84,12 +90,21 @@ fn visible(position: vec3f, radius: f32) -> bool {
     instances[item.offset + order] = entry;
     return;
   }
-  let reflected = vec3f(position.x, 2.0 * frame.mirrorHeight - position.y, position.z);
-  let center = select(position, reflected, frame.viewIndex == 1u);
   let bounds = abs(scale);
   let radius = item.radius * max(bounds.x, max(bounds.y, bounds.z));
+  // one level of a mesh draws between two shares of the view's height
+  let sizes = item.passes >> 8u;
+  if (sizes != 0u) {
+    let seen = measure();
+    let reach = select(distance(position, seen.xyz), -1.0, seen.w < 0.0);
+    let size = u32(clamp(abs(radius) * seen.w / reach, 0.0, 1.0) * 4095.0);
+    let upper = sizes >> 12u;
+    if (size < (sizes & 4095u) || (upper != 4095u && size >= upper)) { return; }
+  }
+  let reflected = vec3f(position.x, 2.0 * frame.mirrorHeight - position.y, position.z);
+  let center = select(position, reflected, frame.viewIndex == 1u);
   if (item.radius >= 0.0 && !visible(center, radius)) { return; }
   let index = atomicAdd(&draws[item.batch].instances, 1u);
   instances[item.offset + index] = entry;
 }
-`;export{t as billboardBit,e as entityIndexMask,r as noShadowReceiveBit,a as visibilityShader};
+`;export{a as billboardBit,e as entityIndexMask,t as freshInstanceBit,r as noShadowReceiveBit,i as visibilityShader};

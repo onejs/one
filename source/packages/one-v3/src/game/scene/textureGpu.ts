@@ -1,6 +1,13 @@
 import { markUploaded, onAssetEvict, recordOf } from '../assets'
 import { gpuBuffer } from './bufferGpu'
-import { filterable, isImageBitmap, texelBytes, textureStore } from './texture'
+import {
+  filterable,
+  isImageBitmap,
+  texelBytes,
+  textureStore,
+  type TextureOptions,
+} from './texture'
+import type { BlockImage } from './ktx2'
 import type { MaterialMap } from './materialTextures'
 
 const colorMip = /* wgsl */ `
@@ -95,7 +102,8 @@ export class TextureUploads {
     if (target && kind !== '2d') throw new Error('Scene.renderTarget is a 2d texture')
     const asset = target ? undefined : textureStore.resolve(id)
     if (!asset) {
-      const key = target ? 'target' : normal ? 'normal' : kind
+      const format = target ? slot?.format : undefined
+      const key = target ? `target/${format}` : normal ? 'normal' : kind
       const ready = this.neutral.get(key)
       if (ready) return ready
       const depth = kind === 'cube' ? 6 : 1
@@ -103,8 +111,8 @@ export class TextureUploads {
       if (target) neutral.fill(0, 0, 3)
       if (normal) neutral[0] = neutral[1] = 128
       const gpu = this.upload(
-        { width: 1, height: 1, data: neutral, depth },
-        { kind, mipmaps: false },
+        { width: 1, height: 1, data: format ? undefined : neutral, depth },
+        { kind, mipmaps: false, format },
         false,
       )
       this.neutral.set(key, gpu)
@@ -136,6 +144,7 @@ export class TextureUploads {
     options: NonNullable<ReturnType<typeof textureStore.get>>['options'],
     srgb: boolean,
   ): TextureGpu {
+    if ('levels' in source) return this.uploadBlocks(source, options, srgb)
     const { width, height } = source
     const dimension = options.kind === '3d' ? '3d' : '2d'
     const bitmap = isImageBitmap(source)
@@ -208,16 +217,56 @@ export class TextureUploads {
       // a texture with a format keeps its storage usage so a kernel can write this view
       ...(!options.format && { usage: GPUTextureUsage.TEXTURE_BINDING }),
     })
+    return {
+      texture,
+      view,
+      sampler: this.sampler(options, dimension === '2d' && levels > 1),
+      bytes,
+    }
+  }
+
+  private uploadBlocks(
+    { width, height, depth, blocks, levels }: BlockImage,
+    { kind = '2d', mipmaps = true, format: stored, sampler }: TextureOptions,
+    srgb: boolean,
+  ): TextureGpu {
+    if (stored || kind === '3d')
+      throw new TypeError('a KTX2 texture is 2d or cube and takes no format')
+    const format = `${blocks}-unorm${srgb ? '-srgb' : ''}` as const
+    const used = mipmaps ? levels : levels.slice(0, 1)
+    const texture = this.device.createTexture({
+      size: { width, height, depthOrArrayLayers: depth },
+      format,
+      mipLevelCount: used.length,
+      usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING,
+    })
+    let bytes = 0
+    used.forEach((data, mipLevel) => {
+      // the smallest levels still take whole blocks
+      const across = Math.ceil((width >> mipLevel || 1) / 4)
+      const down = Math.ceil((height >> mipLevel || 1) / 4)
+      this.device.queue.writeTexture(
+        { texture, mipLevel },
+        data,
+        { bytesPerRow: across * 16, rowsPerImage: down },
+        { width: across * 4, height: down * 4, depthOrArrayLayers: depth },
+      )
+      bytes += data.byteLength
+    })
+    const view = texture.createView({ dimension: kind })
+    return { texture, view, sampler: this.sampler({ sampler }, used.length > 1), bytes }
+  }
+
+  private sampler(options: TextureOptions, mipmapped: boolean) {
     const minFilter = options.sampler?.minFilter ?? 'linear'
     const magFilter = options.sampler?.magFilter ?? 'linear'
     const mipmapFilter = options.sampler?.mipmapFilter ?? 'linear'
     const canAniso =
-      dimension === '2d' &&
-      levels > 1 &&
+      mipmapped &&
       minFilter === 'linear' &&
       magFilter === 'linear' &&
       mipmapFilter === 'linear'
-    const sampler = this.device.createSampler({
+    return this.device.createSampler({
       minFilter,
       magFilter,
       mipmapFilter,
@@ -225,7 +274,6 @@ export class TextureUploads {
       // webgpu requires all three filters to be linear when maxAnisotropy > 1
       maxAnisotropy: canAniso ? 8 : 1,
     })
-    return { texture, view, sampler, bytes }
   }
 
   private colorMip(

@@ -418,7 +418,13 @@ export type ${styleAlias(field)} = (typeof ${valueName})[number]`
 ${valueTypesTS(collectValues(derivedModifiers))}
 
 export interface OneNativeStyle {
-${publicStyleFields.map((field) => `  ${field.name}?: ${styleFieldType(field)}`).join('\n')}
+${publicStyleFields
+  .map((field) => {
+    const ios =
+      derivedModifiers.find((modifier) => modifier.name === field.name)?.ios ?? 17
+    return `${ios > 17 ? `  /** Needs iOS ${ios}. An older iOS leaves it out. */\n` : ''}  ${field.name}?: ${styleFieldType(field)}`
+  })
+  .join('\n')}
 }
 
 // the React Native props a One Native control honors. a composed control renders inside its

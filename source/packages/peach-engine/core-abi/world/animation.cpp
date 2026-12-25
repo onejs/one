@@ -58,8 +58,8 @@ Vec4 slerp(Vec4 a, Vec4 b, float t) {
   }
   if (cos > .9995f) return normalized(add(scale(a, 1 - t), scale(b, t)));
   const float angle = std::acos(cos);
-  return scale(add(scale(a, std::sin((1 - t) * angle)), scale(b, std::sin(t * angle))),
-      1 / std::sin(angle));
+  const auto sin = [](float x) { return float(core::sinCos(x).sin); };
+  return scale(add(scale(a, sin((1 - t) * angle)), scale(b, sin(t * angle))), 1 / sin(angle));
 }
 
 Pose mix(const Pose& a, const Pose& b, float t) {

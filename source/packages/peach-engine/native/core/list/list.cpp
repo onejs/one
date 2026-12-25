@@ -1796,27 +1796,12 @@ Presentation presentation(const Lists& lists, int slot, double time) {
     hidden, row.horizontal, retained || row.clip.active(time), row.fade(hidden)};
 }
 
-bool scrollNeedsRefill(const Lists& lists, Host& host, int scroll) {
-  if (!host.isScroll(scroll)) return false;
-  const bool horizontal = host.horizontal(scroll);
-  const auto* d = host.table().doubles(scroll);
-  const double viewport = d[horizontal ? kWidth : kHeight];
-  if (viewport <= 0) return false;
-  for (const auto& [slot, list] : lists.lists) {
-    if (!list.pending || !list.count || scrollOf(host, slot) != scroll) continue;
-    const double offset = host.scrollOffset(scroll, horizontal) - origin(host, slot, scroll, horizontal);
-    const auto first = static_cast<uint32_t>(list.find(std::max(0.0, offset)));
-    const auto end = static_cast<uint32_t>(list.find(std::max(0.0, offset + viewport))) + 1;
-    if (disjointWindow(list, first, end)) return true;
-  }
-  return false;
-}
-
 // every row the scroll viewport shows is bound and placed
 static bool scrollCovered(const Lists& lists, Host& host, int scroll) {
   if (!host.isScroll(scroll)) return true;
   const bool horizontal = host.horizontal(scroll);
   const double viewport = host.table().doubles(scroll)[horizontal ? kWidth : kHeight];
+  if (viewport <= 0) return true;
   for (const auto& [slot, list] : lists.lists) {
     if (!list.count || scrollOf(host, slot) != scroll) continue;
     if (!list.rowOf.matches(list.count)) return false;
@@ -1827,6 +1812,10 @@ static bool scrollCovered(const Lists& lists, Host& host, int scroll) {
       if (list.rowOf.get(index) < 0) return false;
   }
   return true;
+}
+
+bool scrollNeedsRefill(const Lists& lists, Host& host, int scroll) {
+  return !scrollCovered(lists, host, scroll);
 }
 
 bool subtreeAwaitingRows(const Lists& lists, Host& host, int ancestorSlot,

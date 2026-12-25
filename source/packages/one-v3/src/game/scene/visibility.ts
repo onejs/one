@@ -1,6 +1,6 @@
 export const entityIndexMask = 0xfffff
 export const noShadowReceiveBit = 0x20000000
-const freshInstanceBit = 0x40000000
+export const freshInstanceBit = 0x40000000
 export const billboardBit = 0x80000000
 
 export const visibilityShader = /* wgsl */ `
@@ -40,6 +40,12 @@ struct Frame {
 @group(0) @binding(5) var<storage, read_write> instances: array<u32>;
 @group(0) @binding(6) var<storage, read_write> draws: array<IndirectDraw>;
 @group(0) @binding(7) var<storage, read> orders: array<u32>;
+
+// published engines have no levels and no room for this in Frame, so it follows the orders
+fn measure() -> vec4f {
+  let at = arrayLength(&orders) - 4u;
+  return bitcast<vec4f>(vec4u(orders[at], orders[at + 1u], orders[at + 2u], orders[at + 3u]));
+}
 
 fn axis(i: u32, alpha: f32) -> f32 {
   return mix(previous[i], current[i], alpha);
@@ -89,10 +95,19 @@ fn visible(position: vec3f, radius: f32) -> bool {
     instances[item.offset + order] = entry;
     return;
   }
-  let reflected = vec3f(position.x, 2.0 * frame.mirrorHeight - position.y, position.z);
-  let center = select(position, reflected, frame.viewIndex == 1u);
   let bounds = abs(scale);
   let radius = item.radius * max(bounds.x, max(bounds.y, bounds.z));
+  // one level of a mesh draws between two shares of the view's height
+  let sizes = item.passes >> 8u;
+  if (sizes != 0u) {
+    let seen = measure();
+    let reach = select(distance(position, seen.xyz), -1.0, seen.w < 0.0);
+    let size = u32(clamp(abs(radius) * seen.w / reach, 0.0, 1.0) * 4095.0);
+    let upper = sizes >> 12u;
+    if (size < (sizes & 4095u) || (upper != 4095u && size >= upper)) { return; }
+  }
+  let reflected = vec3f(position.x, 2.0 * frame.mirrorHeight - position.y, position.z);
+  let center = select(position, reflected, frame.viewIndex == 1u);
   if (item.radius >= 0.0 && !visible(center, radius)) { return; }
   let index = atomicAdd(&draws[item.batch].instances, 1u);
   instances[item.offset + index] = entry;

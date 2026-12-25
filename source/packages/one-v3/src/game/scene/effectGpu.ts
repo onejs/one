@@ -8,9 +8,12 @@ import {
   textureShader,
   type MaterialMap,
 } from './materialTextures'
+import { opaqueFogWGSL } from './opaqueFog'
 import { cachedPostPipeline, type PostStack } from './post'
 import { unrollLoops } from './unrollLoops'
 import type { motionGpu } from './motionGpu'
+import type { SceneLights } from './sceneLights'
+import type { temporalGpu } from './temporalGpu'
 import type { TextureUploads } from './textureGpu'
 
 const displayPasses = /* wgsl */ `
@@ -30,14 +33,28 @@ const displayPasses = /* wgsl */ `
 
 type Descriptor = NonNullable<ReturnType<typeof effectStore.get>>
 
-const effectShaderInput = (msaa: boolean) => /* wgsl */ `
+const effectShaderInput = (msaa: boolean, opaque = false) => /* wgsl */ `
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var depth: texture_depth_${msaa ? 'multisampled_' : ''}2d;
 struct EffectFrame {
   params: vec4f, region: vec4f, timeWeight: vec4f,
   eye: vec4f, right: vec4f, up: vec4f, forward: vec4f,
+  ${opaque ? 'inverseViewProjection: mat4x4f, fogColorNear: vec4f, fog: vec4f,' : ''}
 }
 @group(0) @binding(2) var<uniform> frame: EffectFrame;
+${
+  opaque
+    ? /* wgsl */ `
+${opaqueFogWGSL}
+fn scene_mistOver(at: vec2i) -> f32 {
+  return scene_mistAt(at, textureLoad(depth, at, 0), frame.region, frame.inverseViewProjection, frame.eye.xyz,
+    frame.fogColorNear, frame.fog, frame.timeWeight.x);
+}
+fn scene_sourceAt(at: vec2i) -> vec4f {
+  return scene_withoutFog(textureLoad(source, at, 0), frame.fogColorNear.rgb, scene_mistOver(at));
+}`
+    : 'fn scene_sourceAt(at: vec2i) -> vec4f { return textureLoad(source, at, 0); }'
+}
 
 @vertex fn fullscreen(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
@@ -48,6 +65,7 @@ struct EffectFrame {
 type CompiledEffect = {
   pipeline: GPURenderPipeline
   layout: GPUBindGroupLayout | undefined
+  lights: boolean
   maps: MaterialMap[]
 }
 
@@ -61,6 +79,7 @@ export class EffectGpu {
     ldr: GPURenderPipeline
     depthOfField?: GPURenderPipeline
     motion?: Awaited<ReturnType<typeof motionGpu>>
+    temporal?: Awaited<ReturnType<typeof temporalGpu>>
   }
 
   static async create(
@@ -68,6 +87,7 @@ export class EffectGpu {
     post: PostStack,
     format: GPUTextureFormat,
     msaa: boolean,
+    lights: SceneLights,
   ) {
     const input = device.createBindGroupLayout({
       entries: [
@@ -84,7 +104,9 @@ export class EffectGpu {
         {
           binding: 2,
           visibility: GPUShaderStage.FRAGMENT,
-          buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 112 },
+          // no size here: an engine older than this one gives fewer bytes, and an effect
+          // that reads only those must still draw.
+          buffer: { type: 'uniform', hasDynamicOffset: true },
         },
       ],
     })
@@ -96,7 +118,7 @@ export class EffectGpu {
         ? undefined
         : post.createPipelineAsync('rgba8unorm', 'presentDisplay', displayPasses, true),
     ])
-    return new EffectGpu(device, msaa, sceneFormat, {
+    return new EffectGpu(device, msaa, sceneFormat, lights, {
       input,
       grade,
       canvas,
@@ -108,6 +130,7 @@ export class EffectGpu {
     private readonly device: GPUDevice,
     private readonly msaa: boolean,
     private readonly sceneFormat: GPUTextureFormat,
+    private readonly sceneLights: SceneLights,
     postPipelines: EffectGpu['postPipelines'],
   ) {
     this.postPipelines = postPipelines
@@ -146,7 +169,7 @@ export class EffectGpu {
         if (!this.pending.has(item.id)) load(this.compileAsync(item.id, item.value), id)
         continue
       }
-      const { pipeline, layout, maps } = gpu
+      const { pipeline, layout, lights, maps } = gpu
       if (maps.length && !uploads) continue
       const bound = uploads && maps.map((map) => uploads.bind(map, requestTarget))
       if (bound?.includes(undefined)) continue
@@ -154,8 +177,10 @@ export class EffectGpu {
         id,
         pipeline,
         layout,
+        lights,
         display: item.value.stage === 'display',
-        depth: Boolean(item.value.reads?.sceneDepth),
+        opaque: item.value.stage === 'opaque',
+        depth: item.value.stage === 'opaque' || Boolean(item.value.reads?.sceneDepth),
         maps: bound ?? [],
       })
     }
@@ -175,20 +200,27 @@ export class EffectGpu {
     )
   }
 
-  postPipeline(entryPoint: string, code: string, extra?: GPUBindGroupLayout) {
+  postPipeline(
+    entryPoint: string,
+    code: string,
+    groups: readonly GPUBindGroupLayout[] = [],
+    formats?: readonly GPUTextureFormat[],
+  ) {
     return this.pipeline(
       entryPoint,
-      effectShaderInput(this.msaa) + code,
-      extra,
+      unrollLoops(effectShaderInput(this.msaa) + code),
+      groups,
       this.device,
+      formats,
     )
   }
 
   private pipeline(
     entryPoint: string,
     code: string,
-    extra: GPUBindGroupLayout | undefined,
+    groups: readonly GPUBindGroupLayout[],
     owner: object,
+    formats: readonly GPUTextureFormat[] = [this.sceneFormat],
   ) {
     const key = `${this.sceneFormat}/${entryPoint}/${code}`
     return cachedPostPipeline(
@@ -198,12 +230,14 @@ export class EffectGpu {
         const module = this.device.createShaderModule({ code })
         return {
           layout: this.device.createPipelineLayout({
-            bindGroupLayouts: extra
-              ? [this.postPipelines.input, extra]
-              : [this.postPipelines.input],
+            bindGroupLayouts: [this.postPipelines.input, ...groups],
           }),
           vertex: { module, entryPoint: 'fullscreen' },
-          fragment: { module, entryPoint, targets: [{ format: this.sceneFormat }] },
+          fragment: {
+            module,
+            entryPoint,
+            targets: formats.map((format) => ({ format })),
+          },
         }
       },
       owner,
@@ -213,7 +247,8 @@ export class EffectGpu {
   private compileAsync(id: number, descriptor: Descriptor) {
     const existing = this.pending.get(id)
     if (existing) return existing
-    const { fragment, uniforms, textures, buffers, reads } = descriptor
+    const { fragment, uniforms, textures, buffers, reads, stage } = descriptor
+    const opaque = stage === 'opaque'
     const maps = [
       ...(textures ?? []).map(({ slot, texture }): MaterialMap => ({
         id: texture,
@@ -231,7 +266,7 @@ export class EffectGpu {
     const layout = entries.length
       ? this.device.createBindGroupLayout({ entries })
       : undefined
-    const code = unrollLoops(
+    const { lights, code } = this.sceneLights.withLights(
       tgpu.resolve({
         config,
         externals: {
@@ -241,28 +276,36 @@ export class EffectGpu {
           ...(values && { effectValues: values }),
         },
         template: /* wgsl */ `
-${effectShaderInput(this.msaa)}
+${effectShaderInput(this.msaa, opaque)}
 ${declarations}
 
 @fragment fn run(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  let color = textureLoad(source, vec2i(pos.xy), 0);
+  let drawn = textureLoad(source, vec2i(pos.xy), 0);
   let uv = (pos.xy - frame.region.xy) / frame.region.zw;
-  if (any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0))) { return color; }
+  if (any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0))) { return drawn; }
+  let color = scene_sourceAt(vec2i(pos.xy));
   let z = ${reads?.sceneDepth ? 'textureLoad(depth, vec2i(pos.xy), 0)' : '1.0'};
   let clip = uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
   let ray = normalize(frame.forward.xyz + frame.right.xyz * (clip.x + frame.right.w) + frame.up.xyz * (clip.y + frame.up.w));
   let input = EffectInput(color, uv, 1.0 / frame.region.zw, z, frame.params, frame.timeWeight.x, frame.eye.xyz, ray);
   let result = userEffect(input${values ? ', effectValues' : ''});
-  return mix(color, result, frame.timeWeight.y);
+  ${
+    opaque
+      ? `// only what the effect changed is fogged again, so one that changes nothing leaves the pixel exact
+  let changed = (result - color) * frame.timeWeight.y * vec4f(vec3f(1.0 - scene_mistOver(vec2i(pos.xy))), 1.0);
+  return max(vec4f(0.0), drawn + changed);`
+      : 'return mix(color, result, frame.timeWeight.y);'
+  }
 }
 `,
       }),
     )
-    const work = this.pipeline('run', code, layout, descriptor)
+    const groups = this.sceneLights.groupsWithLights(this.device, layout, lights)
+    const work = this.pipeline('run', unrollLoops(code), groups, descriptor)
       .then((pipeline) => {
         if (this.pending.get(id) === work) {
           this.pending.delete(id)
-          this.compiled.set(id, { pipeline, layout, maps })
+          this.compiled.set(id, { pipeline, layout, lights, maps })
         }
       })
       .catch((error) => {

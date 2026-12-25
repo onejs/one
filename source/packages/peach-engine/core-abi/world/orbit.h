@@ -113,8 +113,8 @@ class OrbitMotion {
       azimuth += spinX_ * travel;
       polar = std::clamp(polar + spinY_ * travel, options_.polar[0], options_.polar[1]);
     }
-    const double sinP = std::sin(polar), cosP = std::cos(polar);
-    const double sinA = std::sin(azimuth), cosA = std::cos(azimuth);
+    const auto [sinP, cosP] = core::sinCos(polar);
+    const auto [sinA, cosA] = core::sinCos(azimuth);
     pose.position = {float(options_.target[0] + sinP * sinA * radius),
       float(options_.target[1] + cosP * radius),
       float(options_.target[2] + sinP * cosA * radius)};

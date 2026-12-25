@@ -12,6 +12,7 @@ struct WebViewEditorTraits {
   uint8_t returnKeyType = 0;
   uint8_t autoCapitalize = 0;
   bool secure = false;
+  bool passwordAutofill = false;
   bool autoCorrect = true;
   bool spellCheck = true;
 };
@@ -29,7 +30,8 @@ class WebViewEditor {
                             std::string_view text, int32_t start, int32_t end,
                             std::string_view inputType, std::string_view inputMode,
                             std::string_view enterKey, std::string_view capital,
-                            std::string_view correct, bool spellCheck, bool gesture) {
+                            std::string_view correct, bool spellCheck, bool gesture,
+                            bool credential) {
     if (!instance || !frame || start < 0 || end < 0) return {};
     WebViewEditorUpdate result{true};
     if (frame_ && frame_ != frame) result.blurFrame = frame_;
@@ -55,12 +57,16 @@ class WebViewEditor {
     else if (enterKey == "next") traits_.returnKeyType = 3;
     else if (enterKey == "search") traits_.returnKeyType = 4;
     else if (enterKey == "send") traits_.returnKeyType = 5;
-    if (capital == "none" || capital == "off") traits_.autoCapitalize = 1;
+    // html never capitalizes or corrects these three, whatever the attributes say
+    const bool literal = inputType == "email" || inputType == "url" || inputType == "password";
+    if (literal || capital == "none" || capital == "off") traits_.autoCapitalize = 1;
     else if (capital == "words") traits_.autoCapitalize = 2;
     else if (capital == "characters") traits_.autoCapitalize = 3;
     traits_.secure = inputType == "password";
-    traits_.autoCorrect = correct != "off" && correct != "false";
-    traits_.spellCheck = spellCheck;
+    traits_.passwordAutofill = traits_.secure || credential;
+    const bool plain = !literal && !credential;
+    traits_.autoCorrect = plain && correct != "off" && correct != "false";
+    traits_.spellCheck = plain && spellCheck;
     const bool shown = hasShown(instance);
     result.showKeyboard = gesture || shown;
     if (gesture && !shown) keyboardShown_.push_back(instance);

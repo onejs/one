@@ -14,6 +14,23 @@ export function handleSkewError(destination?: string): boolean {
   return recoverSkew(skewRecoveryQuery, destination)
 }
 
+// browsers report a chunk a deploy replaced and a lost connection in the same words
+async function serverAnswers() {
+  if (typeof window === 'undefined' || !window.location?.protocol.startsWith('http'))
+    return true
+  try {
+    await fetch(window.location.href, {
+      method: 'HEAD',
+      cache: 'no-store',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(5000),
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
 export async function loadWithRetry<T>(
   load: () => Promise<T>,
   {
@@ -36,7 +53,7 @@ export async function loadWithRetry<T>(
         await delay(delayMs)
         continue
       }
-      if (isChunkLoadError(error) && onChunkErrorExhausted())
+      if (isChunkLoadError(error) && (await serverAnswers()) && onChunkErrorExhausted())
         return new Promise<never>(() => {})
       throw error
     }

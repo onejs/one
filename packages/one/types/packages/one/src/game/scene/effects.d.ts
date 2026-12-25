@@ -4,7 +4,7 @@ import type { BufferBinding } from "./buffers.js";
 import type { TextureBinding } from "./texture.js";
 import type { TgpuFn } from 'typegpu';
 type EffectOptions<S extends d.AnyWgslStruct = d.AnyWgslStruct> = {
-    stage: 'hdr' | 'display';
+    stage: 'opaque' | 'hdr' | 'display';
     reads?: {
         sceneDepth?: boolean;
     };

@@ -21,7 +21,7 @@ import {
 } from '@one/native-engine/json'
 import { oneRuntimePackageName } from '@one/native-engine/native-release'
 
-const runtimeFormat = 4
+const runtimeFormat = 5
 const androidTargets = ['android', 'android-x86_64'] as const
 const isTarget = jsonOneOf(androidTargets)
 type FileReference = { file: number }
@@ -44,6 +44,8 @@ type AndroidRuntimeManifest = {
   kernel: FileReference
   sysroot: (FileReference & { path: string })[]
   hosts: Record<string, FileReference>
+  // the game libraries (world/libraries.ts) an app carries only when it uses them
+  gameLibraries: Record<string, FileReference>
   // the host classes but for the androidLinkedServices, which each have their own
   // classes compiled linked to their Google library and unlinked
   classes: FileReference
@@ -124,6 +126,7 @@ function isManifest(value: unknown): value is AndroidRuntimeManifest {
     isFileReference(value.kernel) &&
     jsonArray(value.sysroot, isSysrootEntry) &&
     jsonRecord(value.hosts, isFileReference) &&
+    jsonRecord(value.gameLibraries, isFileReference) &&
     isFileReference(value.classes) &&
     jsonRecord(value.services, isServiceEntry) &&
     isAndroidServiceLock(value.serviceLock) &&
@@ -170,6 +173,7 @@ export function writeAndroidRuntime(
     sysroot: string
     sysrootFiles: readonly string[]
     hosts: Readonly<Record<string, string>>
+    gameLibraries: Readonly<Record<string, string>>
     classes: string
     services: Readonly<Record<string, { linked: string; unlinked: string }>>
     archives: readonly string[]
@@ -203,6 +207,9 @@ export function writeAndroidRuntime(
       })),
       hosts: Object.fromEntries(
         Object.entries(runtime.hosts).map(([key, path]) => [key, saveFile(path)]),
+      ),
+      gameLibraries: Object.fromEntries(
+        Object.entries(runtime.gameLibraries).map(([key, path]) => [key, saveFile(path)]),
       ),
       classes: saveFile(runtime.classes),
       services: Object.fromEntries(
@@ -302,6 +309,9 @@ export function readAndroidRuntime(
     compiler,
     hosts: new Map(
       Object.entries(manifest.hosts).map(([key, file]) => [key, path(file)]),
+    ),
+    gameLibraries: new Map(
+      Object.entries(manifest.gameLibraries).map(([key, file]) => [key, path(file)]),
     ),
     classes: path(manifest.classes),
     services: new Map(

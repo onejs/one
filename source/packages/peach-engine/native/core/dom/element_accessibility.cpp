@@ -370,7 +370,10 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
     return encode(r);
   }
 
-  const bool nativeControl = facts.hostFocus & kHostNativeControl;
+  const auto type = facts.attribute("type");
+  const auto loweredType = type ? lower(*type) : std::string();
+  const bool nativeControl = (facts.hostFocus & kHostNativeControl) &&
+      !(facts.drawsOwnControl && oneOf(loweredType, {"checkbox", "radio"}));
   const auto named = role(facts, tag);
   const uint32_t roleTrait = nativeControl ? 0 : trait(named);
   const uint32_t container = nativeControl ? 0 : containerType(named);
@@ -380,8 +383,6 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
     r.semanticRole = named;
     r.hasSemanticRole = true;
   }
-  const auto type = facts.attribute("type");
-  const auto loweredType = type ? lower(*type) : std::string();
   if (oneOf(tag, {"label", "legend", "fieldset"}))
     r.htmlLabel = tokenIndex({"label", "legend", "fieldset", "control"}, tag);
   else if (oneOf(tag, {"button", "input", "meter", "output", "progress", "select", "textarea"}) &&

@@ -1,1 +1,1 @@
-function n(e){return createImageBitmap(new Blob([e]),{premultiplyAlpha:"none",colorSpaceConversion:"none",imageOrientation:"none"})}export{n as decodeTexture};
+import{decodeKtx2 as r,isKtx2 as o}from"./ktx2.js";function t(e){return o(e)?r(e):createImageBitmap(new Blob([e]),{premultiplyAlpha:"none",colorSpaceConversion:"none",imageOrientation:"none"})}export{t as decodeTexture};

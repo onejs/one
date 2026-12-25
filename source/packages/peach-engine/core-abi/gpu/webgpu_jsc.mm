@@ -389,8 +389,26 @@ constexpr auto kFormat = makeEnumMap<TF>({
   {"rgba32float", TF::RGBA32Float}, {"rgba32uint", TF::RGBA32Uint}, {"rgba32sint", TF::RGBA32Sint},
   {"stencil8", TF::Stencil8}, {"depth16unorm", TF::Depth16Unorm}, {"depth24plus", TF::Depth24Plus},
   {"depth24plus-stencil8", TF::Depth24PlusStencil8}, {"depth32float", TF::Depth32Float}, {"depth32float-stencil8", TF::Depth32FloatStencil8},
-  {"etc2-rgb8unorm", TF::ETC2RGB8Unorm}, {"etc2-rgba8unorm", TF::ETC2RGBA8Unorm}, {"astc-4x4-unorm", TF::ASTC4x4Unorm},
-  {"bc1-rgba-unorm", TF::BC1RGBAUnorm}});
+  {"bc1-rgba-unorm", TF::BC1RGBAUnorm}, {"bc1-rgba-unorm-srgb", TF::BC1RGBAUnormSrgb}, {"bc2-rgba-unorm", TF::BC2RGBAUnorm},
+  {"bc2-rgba-unorm-srgb", TF::BC2RGBAUnormSrgb}, {"bc3-rgba-unorm", TF::BC3RGBAUnorm}, {"bc3-rgba-unorm-srgb", TF::BC3RGBAUnormSrgb},
+  {"bc4-r-unorm", TF::BC4RUnorm}, {"bc4-r-snorm", TF::BC4RSnorm}, {"bc5-rg-unorm", TF::BC5RGUnorm}, {"bc5-rg-snorm", TF::BC5RGSnorm},
+  {"bc6h-rgb-ufloat", TF::BC6HRGBUfloat}, {"bc6h-rgb-float", TF::BC6HRGBFloat}, {"bc7-rgba-unorm", TF::BC7RGBAUnorm},
+  {"bc7-rgba-unorm-srgb", TF::BC7RGBAUnormSrgb}, {"etc2-rgb8unorm", TF::ETC2RGB8Unorm}, {"etc2-rgb8unorm-srgb", TF::ETC2RGB8UnormSrgb},
+  {"etc2-rgb8a1unorm", TF::ETC2RGB8A1Unorm}, {"etc2-rgb8a1unorm-srgb", TF::ETC2RGB8A1UnormSrgb},
+  {"etc2-rgba8unorm", TF::ETC2RGBA8Unorm}, {"etc2-rgba8unorm-srgb", TF::ETC2RGBA8UnormSrgb}, {"eac-r11unorm", TF::EACR11Unorm},
+  {"eac-r11snorm", TF::EACR11Snorm}, {"eac-rg11unorm", TF::EACRG11Unorm}, {"eac-rg11snorm", TF::EACRG11Snorm},
+  {"astc-4x4-unorm", TF::ASTC4x4Unorm}, {"astc-4x4-unorm-srgb", TF::ASTC4x4UnormSrgb}, {"astc-5x4-unorm", TF::ASTC5x4Unorm},
+  {"astc-5x4-unorm-srgb", TF::ASTC5x4UnormSrgb}, {"astc-5x5-unorm", TF::ASTC5x5Unorm}, {"astc-5x5-unorm-srgb", TF::ASTC5x5UnormSrgb},
+  {"astc-6x5-unorm", TF::ASTC6x5Unorm}, {"astc-6x5-unorm-srgb", TF::ASTC6x5UnormSrgb}, {"astc-6x6-unorm", TF::ASTC6x6Unorm},
+  {"astc-6x6-unorm-srgb", TF::ASTC6x6UnormSrgb}, {"astc-8x5-unorm", TF::ASTC8x5Unorm}, {"astc-8x5-unorm-srgb", TF::ASTC8x5UnormSrgb},
+  {"astc-8x6-unorm", TF::ASTC8x6Unorm}, {"astc-8x6-unorm-srgb", TF::ASTC8x6UnormSrgb}, {"astc-8x8-unorm", TF::ASTC8x8Unorm},
+  {"astc-8x8-unorm-srgb", TF::ASTC8x8UnormSrgb}, {"astc-10x5-unorm", TF::ASTC10x5Unorm},
+  {"astc-10x5-unorm-srgb", TF::ASTC10x5UnormSrgb}, {"astc-10x6-unorm", TF::ASTC10x6Unorm},
+  {"astc-10x6-unorm-srgb", TF::ASTC10x6UnormSrgb}, {"astc-10x8-unorm", TF::ASTC10x8Unorm},
+  {"astc-10x8-unorm-srgb", TF::ASTC10x8UnormSrgb}, {"astc-10x10-unorm", TF::ASTC10x10Unorm},
+  {"astc-10x10-unorm-srgb", TF::ASTC10x10UnormSrgb}, {"astc-12x10-unorm", TF::ASTC12x10Unorm},
+  {"astc-12x10-unorm-srgb", TF::ASTC12x10UnormSrgb}, {"astc-12x12-unorm", TF::ASTC12x12Unorm},
+  {"astc-12x12-unorm-srgb", TF::ASTC12x12UnormSrgb}});
 constexpr auto kTexDim = makeEnumMap<wgpu::TextureDimension>({{"1d", wgpu::TextureDimension::e1D}, {"2d", wgpu::TextureDimension::e2D}, {"3d", wgpu::TextureDimension::e3D}});
 constexpr auto kViewDim = makeEnumMap<wgpu::TextureViewDimension>({{"1d", wgpu::TextureViewDimension::e1D}, {"2d", wgpu::TextureViewDimension::e2D}, {"2d-array", wgpu::TextureViewDimension::e2DArray}, {"cube", wgpu::TextureViewDimension::Cube}, {"cube-array", wgpu::TextureViewDimension::CubeArray}, {"3d", wgpu::TextureViewDimension::e3D}});
 constexpr auto kAspect = makeEnumMap<wgpu::TextureAspect>({{"all", wgpu::TextureAspect::All}, {"stencil-only", wgpu::TextureAspect::StencilOnly}, {"depth-only", wgpu::TextureAspect::DepthOnly},

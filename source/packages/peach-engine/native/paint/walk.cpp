@@ -242,6 +242,9 @@ sk_sp<SkImageFilter> buildFilterChain(const FilterRecord& record, int slot, floa
         return applyForegroundMix(std::move(chain));
     }
     const auto& ops = peach_style_store::effectRecord(slot).filterOps;
+    // consecutive shape style shadows all cast from the shape, each beneath the ones before it.
+    sk_sp<SkImageFilter> shape;
+    bool castShape = false;
     for (const auto& op : ops) {
         const int code = static_cast<int>(op[0]);
         if (backdrop && code == kDropShadow) continue;
@@ -266,7 +269,13 @@ sk_sp<SkImageFilter> buildFilterChain(const FilterRecord& record, int slot, floa
             resolved[kDropShadowOptions] = op[kDropShadowOptions];
             in = resolved;
         }
-        chain = filter(in, std::move(chain), sx, sy, sigma, backdrop);
+        const bool casts = code == kDropShadow && in[kDropShadowKnockout] != 0 &&
+                std::all_of(in + 1, in + 8, [](double value) { return std::isfinite(value); });
+        if (casts && !castShape) shape = chain;
+        chain = casts && castShape
+                ? SkImageFilters::Blend(SkBlendMode::kSrcOver, shapeStyleShadow(in, shape), std::move(chain))
+                : filter(in, std::move(chain), sx, sy, sigma, backdrop);
+        castShape = casts;
     }
     return applyForegroundMix(std::move(chain));
 }
@@ -2799,7 +2808,19 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     const bool glassBox = !wireframe && (bits & kPaintGlass) != 0 &&
                           (!(walk.flags & kWalkPrewarm) || prewarmRealize) && !glassLeavesThroughMorph(slot);
     const bool preOwnOpacity = ownOpacity && (shadowed || (!wireframe && (bits & kPaintMaterial)));
-    if (preOwnOpacity) canvas->saveLayerAlphaf(boundedOpacity ? &opacityBounds : nullptr, walk.swiftUIOpacity);
+    // a material and the tint blended over it read what is behind them, so both fade in one seeded layer.
+    const bool materialOpacity = preOwnOpacity && !wireframe && (bits & kPaintMaterial);
+    const bool tintOpacity = materialOpacity && (bits & kPaintFillBlend) &&
+                             !(bits & (kPaintBorderOver | kPaintBorderClipsContent));
+    if (materialOpacity) {
+        SkPaint paint;
+        peach_backdrop::opacityPaint(paint, walk.swiftUIOpacity);
+        canvas->saveLayer(SkCanvas::SaveLayerRec(
+                boundedOpacity ? &opacityBounds : nullptr, &paint, nullptr,
+                SkCanvas::kInitWithPrevious_SaveLayerFlag | peach_uikit_glass::backdropF16Flag(canvas)));
+    } else if (preOwnOpacity) {
+        canvas->saveLayerAlphaf(boundedOpacity ? &opacityBounds : nullptr, walk.swiftUIOpacity);
+    }
     addInk(walk, SkRect::MakeLTRB(static_cast<float>(x), static_cast<float>(y),
                                   static_cast<float>(x + w), static_cast<float>(y + h)));
     const double* radii = d + kRadii;
@@ -2863,7 +2884,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     // animation's one mask composites
     const bool borderOver = (bits & kPaintBorderOver) != 0;
     const bool borderClipsContent = !wireframe && (bits & kPaintBorderClipsContent) != 0;
-    if (preOwnOpacity) canvas->restore();
+    if (preOwnOpacity && !tintOpacity) canvas->restore();
     // ran: native rn keeps both dots complete even with overflow:hidden on the field.
     const int fieldSelection = paintFieldSelection(slot);
     if (fieldSelection >= 0) canvas->save();
@@ -2881,7 +2902,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     const bool postHasPaint = wireframe || edge || ripple || androidSwitchPaint ||
         activityIndicator || glassBox || (bits & (kPaintGradient | kPaintFill | kPaintOutline)) ||
         ((bits & kPaintBorder) && !borderOver) || shadowed || walk.android;
-    const bool postOwnOpacity = ownOpacity && !foldSwiftUIFill && postHasPaint;
+    const bool postOwnOpacity = ownOpacity && !foldSwiftUIFill && postHasPaint && !tintOpacity;
     if (postOwnOpacity) canvas->saveLayerAlphaf(boundedOpacity ? &opacityBounds : nullptr, walk.swiftUIOpacity);
     bool glass = false;
     // a replaying container poses its members' glass each frame, and paints out
@@ -3105,6 +3126,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
             }
         }
     }
+    if (tintOpacity) canvas->restore();
     if (fallbackOpacityLayer) {
         canvas->restore();
         if (pathFold) walk.pathAlpha = savedPathAlpha * static_cast<float>(opacity);
@@ -6275,14 +6297,24 @@ inline bool paintLegacyShadow(int slot, bool ownClip) {
 inline bool paintShadowSilhouette(int slot, std::vector<int>& links) {
     using namespace peach_scene;
     namespace store = peach_style_store;
-    const auto visit = [&](auto&& visit, int parent, int depth) -> bool {
+    // a material casts its own box; what the links cannot hold is then left out
+    bool material = false, omitted = false;
+    const auto visit = [&](auto&& visit, int parent, int depth) -> void {
         for (int child = policyInteger(parent,kFirstChild); child >= 0; child = policyInteger(child,kNextSibling)) {
-            if (policyRawText(child)) return false;
+            if (policyRawText(child)) {
+                omitted = true;
+                continue;
+            }
             const auto mark = links.size();
             const auto link = [&]() -> bool {
                 if (!policyKind(child,"view") || depth >= 16 || links.size() >= 64 * 3) return false;
                 if (policyStyle(child,"_liquidGlass").truthy()) {
                     links.insert(links.end(),{child,depth,1});
+                    return true;
+                }
+                if (store::backdropSigma(child) > 0 && !policyStyle(child,"_tenantBlur").truthy()) {
+                    links.insert(links.end(),{child,depth,2});
+                    material |= policyNumber(child,kOpacity) != 0;
                     return true;
                 }
                 const bool clips = paintClips(child);
@@ -6302,16 +6334,17 @@ inline bool paintShadowSilhouette(int slot, std::vector<int>& links) {
                     return true;
                 }
                 links.insert(links.end(),{child,depth,0});
-                return visit(visit,child,depth + 1);
+                visit(visit,child,depth + 1);
+                return true;
             };
             if (link()) continue;
-            if (policyNumber(child,kOpacity) != 0) return false;
+            omitted |= policyNumber(child,kOpacity) != 0;
             links.resize(mark);
         }
-        return true;
     };
-    bool valid = visit(visit,slot,1), member = false;
-    for (size_t i = 2; i < links.size(); i += 3) member |= links[i] == 1;
+    visit(visit,slot,1);
+    bool valid = !omitted || material, member = false;
+    for (size_t i = 2; i < links.size(); i += 3) member |= links[i] != 0;
     if (!valid || !member) links.clear();
     return valid && member;
 }
@@ -6327,15 +6360,30 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32_t peach_paint_node_flags(int slot) {
            (externalPaintSubtree(slot) ? peach_paint::kNodeExternalPaint : 0);
 }
 
+bool peach_paint::sourceHidden(int slot) {
+    if (!(styleFacts(slot).policyBits & kPolicyPortalSourceHidden)) return false;
+    const auto& hidden = policyStyle(slot, "_portalSourceHidden");
+    if (!hidden.truthy()) return false;
+#ifndef PEACH_STANDALONE_PAINT
+    if (hidden.kind == kNumber && hidden.number == kHiddenAtScrollTop) {
+        int scroll = -1;
+        for (int at = ints(ints(slot)[kParent])[kFirstChild]; at >= 0 && at != slot; at = ints(at)[kNextSibling])
+            scroll = at;
+        if (scroll < 0 || !policyKind(scroll, "scrollview")) return false;
+        const double inset = peach::scroll::sceneDragCandidate(
+            peach_core_scene::sceneSlots().handle(scroll), PEACH_PERSONALITY_IOS).inset_top;
+        return inset > 0 && doubles(scroll)[kScrollY] + inset <= 0.5;
+    }
+#endif
+    return true;
+}
+
 int peach_paint::paintNodeSkips(int slot, int display) {
     using namespace peach_paint;
     const auto& node = nodeFacts(slot);
     if (node.flags & (kNodeHidden | kNodeDetached)) return 1;
     if ((display >= 0 ? display : peach_style_store::visualDisplay(slot)) == 1) return 1;
-    if (styleFacts(slot).policyBits & kPolicyPortalSourceHidden) {
-        const auto* hidden = styleFacts(slot).key(paintField("_portalSourceHidden"));
-        if (hidden && (hidden->flags & kKeyTruthy) && slot != sourceRootShown) return 1;
-    }
+    if (slot != sourceRootShown && sourceHidden(slot)) return 1;
     if (slot != filterInputRoot && (node.flags & kNodePromoted) &&
         (!(node.flags & kNodeLiveCapture) || node.kind == paintField("scrollview"))) return 2;
     return 0;

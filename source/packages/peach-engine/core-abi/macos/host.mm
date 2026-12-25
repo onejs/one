@@ -851,15 +851,17 @@ static void startTestInput() {
   window.contentMinSize = minimum.count == 2
     ? NSMakeSize(minimum[0].doubleValue, minimum[1].doubleValue)
     : NSMakeSize(360, 320);
+  const BOOL contentTitleBar = [titleBar isEqualToString:@"content"];
+  const NSWindowTitleVisibility declaredTitle = title.length ? NSWindowTitleVisible : NSWindowTitleHidden;
   if (!borderless) {
     if (unifiedToolbar) {
-      window.titleVisibility = title.length ? NSWindowTitleVisible : NSWindowTitleHidden;
+      window.titleVisibility = declaredTitle;
       window.toolbarStyle = compactToolbar ? NSWindowToolbarStyleUnifiedCompact : NSWindowToolbarStyleUnified;
     } else if (titleBar) {
-      window.titleVisibility = NSWindowTitleVisible;
+      window.titleVisibility = contentTitleBar ? declaredTitle : NSWindowTitleVisible;
       window.toolbarStyle = NSWindowToolbarStyleAutomatic;
     }
-    if ([titleBar isEqualToString:@"content"]) window.titlebarAppearsTransparent = YES;
+    if (contentTitleBar) window.titlebarAppearsTransparent = YES;
   }
   window.acceptsMouseMovedEvents = YES;
   window.releasedWhenClosed = NO;
@@ -1564,6 +1566,14 @@ static bool readMacFrameDeadline(double* nowSec, double* targetSec, double* inte
       _immediateFrameQueued || _frameQueued.load(std::memory_order_relaxed)) return;
   _lastInputFlush = now;
   [self scheduleImmediateFrame];
+}
+// runs the frame inside the scroll's own turn, so appkit commits the new offset and its rows together
+- (void)drawScrolledRows {
+  if (!_running || !_linked || testFrameLog() != nullptr) return;
+  const double now = CACurrentMediaTime();
+  _lastUserInputTime = _lastFrameTime = now;
+  const double intervalSec = latestMacFrameIntervalSec.load(std::memory_order_relaxed);
+  peach::host::loopFrame(_loop, now * 1000, intervalSec > 0.004 && intervalSec < 0.05 ? intervalSec * 1000 : 0);
 }
 - (void)flushInputFrame {
   const double now = CACurrentMediaTime();

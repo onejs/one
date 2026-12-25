@@ -677,9 +677,21 @@ inline bool capturePyramidRaster(SkSurface* parent, const SkImage* backdrop, con
     const bool decal = tileMode == SkTileMode::kDecal;
     auto l0Data = SkData::MakeUninitialized(static_cast<size_t>(w0) * h0 * 4);
     auto* l0Pixels = static_cast<uint32_t*>(l0Data->writable_data());
-    captureRect(srcView, static_cast<float>(capture[0]), static_cast<float>(capture[1]),
-                static_cast<float>(capture[2]), static_cast<float>(capture[3]), decal,
-                SkIRect::MakeWH(w0, h0), l0Pixels, w0);
+    if (capture[2] > 4) {
+        std::vector<uint32_t> twice(static_cast<size_t>(w0) * h0 * 4);
+        captureRect(srcView, static_cast<float>(capture[0]), static_cast<float>(capture[1]),
+                    static_cast<float>(capture[2] / 2), 1, decal, SkIRect::MakeWH(2 * w0, 2 * h0),
+                    twice.data(), 2 * w0);
+        PixmapView twiceView = srcView;
+        twiceView.base = twice.data();
+        twiceView.width = twiceView.stride = 2 * w0;
+        twiceView.height = 2 * h0;
+        captureRect(twiceView, 0, 0, 2, 0, decal, SkIRect::MakeWH(w0, h0), l0Pixels, w0);
+    } else {
+        captureRect(srcView, static_cast<float>(capture[0]), static_cast<float>(capture[1]),
+                    static_cast<float>(capture[2]), static_cast<float>(capture[3]), decal,
+                    SkIRect::MakeWH(w0, h0), l0Pixels, w0);
+    }
     sk_sp<SkImage> level0 = makeSrgbImage(w0, h0, std::move(l0Data));
     if (!level0) return false;
 

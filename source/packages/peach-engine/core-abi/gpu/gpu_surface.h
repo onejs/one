@@ -28,10 +28,11 @@ template <typename T> class sk_sp;
 namespace peach_core_gpu {
 
 struct Surface;
+class FrameThread;
 class PipelineKeyCache;
 peach_status attach(peach_core* core, peach_surface surface, WGPUDevice device,
     WGPUTextureFormat format, PipelineKeyCache* pipelineKeys, bool contentOnly = false,
-    bool compositedHostScroll = false);
+    bool compositedHostScroll = false, FrameThread* thread = nullptr);
 void trim(peach_core* core, peach_surface surface, bool full);
 struct SurfaceDelete {
   void operator()(Surface* surface) const;
@@ -42,7 +43,8 @@ using SurfacePtr = std::unique_ptr<Surface, SurfaceDelete>;
 inline constexpr size_t kImageCacheBytes = 64 << 20;
 
 // null when the device cannot host graphite
-SurfacePtr make(WGPUDevice device, WGPUTextureFormat format, PipelineKeyCache* pipelineKeys);
+// with a thread, frames are submitted there, and its owner finishes it before the next frame paints
+SurfacePtr make(WGPUDevice device, WGPUTextureFormat format, PipelineKeyCache* pipelineKeys, FrameThread* thread);
 // the canvas surface the frame paints, width by height pixels; null on failure
 SkSurface* begin(Surface& surface, uint32_t backing, int width, int height, const SkSurfaceProps& props);
 // the painted frame becomes the frame layer's contents in the next transaction
@@ -54,9 +56,13 @@ void drop(Surface& surface, uint32_t backing);
 bool commit(Surface& surface, const double* ops, size_t count);
 void scrollViewport(Surface& surface, uint32_t parent, double x, double y, double width, double height, bool create);
 void moveScrollBacking(Surface& surface, uint32_t parent, double x, double y);
+// shows the scroll backing as a loop that begins at start px, there at x and y
+void placeScrollLoop(Surface& surface, uint32_t parent, bool vertical, int start, double x, double y);
 void dropScrollBacking(Surface& surface, uint32_t parent);
 inline constexpr uint32_t kScrollBacking = UINT32_MAX - 1;
 inline constexpr uint32_t kScrollViewport = kScrollBacking - 1;
+// what a looping backing shows from its start again, below the painter's scroll foreground
+inline constexpr uint32_t kScrollWrap = kScrollViewport - 2;
 // true when a compose would draw something the last one did not: published
 // transactions, motion still running at the last compose, or no compose yet. once a host takes
 // transactions, only published ones: its render owner runs the motion
@@ -74,6 +80,11 @@ struct Transaction {
 // full: the whole tree and every backing, for a render owner that starts its tree over
 bool takeTransaction(Surface& surface, Transaction& out, bool full);
 bool composeContent(Surface& surface, uint32_t backing, WGPUTexture target, double timeMs);
+// composeContent on the surface's thread, into the target asked for there. presented runs once it has drawn
+bool presentContent(peach_core* core, peach_surface surface, uint32_t backing,
+    std::function<WGPUTexture()> target, std::function<void()> presented);
+bool presentContent(Surface& surface, uint32_t backing, double timeMs,
+    std::function<WGPUTexture()> target, std::function<void()> presented);
 // moves each time the backing publishes a painted frame; zero before the first
 uint64_t contentGeneration(const Surface& surface, uint32_t backing);
 

@@ -118,7 +118,6 @@ inline PaintInputHeader readPaintInputHeader(int slot, const PaintNodeFacts& nod
 
 inline bool collectPaintInputs(int slot, PaintInputBuffer& into, PaintInputHeader* outHeader = nullptr) {
     using namespace peach_scene;
-    constexpr uint32_t kFPortalHidden = paintField("_portalSourceHidden");
     constexpr uint32_t kFDrivenKeys = paintField("___sootsimAnimatedDrivenKeys");
     constexpr uint32_t kFDrivenNames = paintField("___sootsimAnimatedDrivenKeyNames");
     constexpr uint32_t kFDrivenLease = paintField("___sootsimAnimatedDrivenLeaseState");
@@ -133,8 +132,8 @@ inline bool collectPaintInputs(int slot, PaintInputBuffer& into, PaintInputHeade
     paintInputWord(into,hdr.kind);
     paintInputWord(into,hdr.flags);
     static const PaintValue emptyValue;
-    const auto* portalHidden = (style.policyBits & kPolicyPortalSourceHidden) ? style.key(kFPortalHidden) : nullptr;
-    if (!paintInputValue(into,portalHidden ? portalHidden->value : emptyValue)) return false;
+    static const PaintValue hiddenValue = PaintValue::boolean(true);
+    if (!paintInputValue(into,sourceHidden(slot) ? hiddenValue : emptyValue)) return false;
     into.words.push_back(kNumber); into.words.push_back(hdr.widthBits);
     into.words.push_back(kNumber); into.words.push_back(hdr.heightBits);
     paintInputWord(into,hdr.children);

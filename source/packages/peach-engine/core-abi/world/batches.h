@@ -55,10 +55,12 @@ struct RenderSchema {
   uint32_t skybox = 0, atmosphere = 0, reflectionProbe = 0;
   uint32_t areaLight = 0, volumetricFog = 0, depthOfField = 0, motionBlur = 0;
   uint32_t compute = 0;
+  uint32_t lightProbes = 0;
 
-  static constexpr size_t words = 47;
+  static constexpr size_t words = 48;
   // published bundles keep sending the schema they were built with. words are only ever
-  // appended, and a bundle that stops short has none of the later components.
+  // appended. a bundle that stops short has none of the later components, and words past the
+  // ones this engine knows are ignored.
   static constexpr size_t published = 46;
   static RenderSchema fromIds(std::span<const uint32_t> sent) {
     std::array<uint32_t, words> ids{};
@@ -68,15 +70,23 @@ struct RenderSchema {
         ids[10], ids[11], ids[12], ids[13], ids[14], ids[15], ids[16], ids[17], ids[18], ids[19],
         ids[20], ids[21], ids[22], ids[23], ids[24], ids[25], ids[26], ids[27], ids[28], ids[29],
         ids[30], ids[31], ids[32], ids[33], ids[34], ids[35], ids[36], ids[37], ids[38],
-        ids[39], ids[40], ids[41], ids[42], ids[43], ids[44], ids[45], ids[46],
+        ids[39], ids[40], ids[41], ids[42], ids[43], ids[44], ids[45], ids[46], ids[47],
     };
   }
+};
+
+struct MeshLod {
+  uint32_t mesh;
+  // drawn while the mesh covers less than this share of the view's height
+  float below;
 };
 
 struct MeshBounds {
   uint32_t id;
   uint32_t indexCount;
+  // negative when the vertices can leave it, so the mesh is never culled
   float radius;
+  std::vector<MeshLod> lods;
 };
 
 struct MaterialFlags {
@@ -90,6 +100,7 @@ struct MaterialFlags {
   bool depthWrite;
   // tonemapped: false, drawn into the display layer after post
   bool display = false;
+  bool levels = false;
 };
 
 struct Batch {
@@ -100,7 +111,12 @@ struct Batch {
   // index of the indirect arguments a GPU-counted Instances batch draws with
   uint32_t countState = UINT32_MAX;
   uint32_t uniformOffset = 0;
+  // which level of its mesh a sorted Instances batch draws, below what size, and where its lists are
+  uint32_t level = UINT32_MAX, below = 0, levelState = UINT32_MAX;
+  uint32_t drawn() const { return level == UINT32_MAX || !level ? count : 0; }
 };
+
+constexpr uint32_t kMaxLevels = 8;
 
 struct SceneBatches {
   struct CameraBatches {
@@ -114,7 +130,13 @@ struct SceneBatches {
   std::vector<Candidate> candidates;
   std::vector<uint32_t> missingAssets;
   std::array<std::vector<IndirectDraw>, size_t(RenderPass::Count)> draws;
-  size_t modelCount() const { return candidates.size() - direct_.size(); }
+  // whether any Instances batch is sorted into levels
+  bool levels = false;
+  // the triangles of every model that others could hide, at its simplest level
+  uint64_t hideable = 0;
+  // whether a model of the last tick is gone, so what it hid has to be drawn again
+  bool uncovered = false;
+  size_t modelCount() const { return modelCount_; }
 
   bool update(const Ticks& ticks, std::optional<uint64_t> lastTick, const RenderSchema& schema,
       std::span<const MeshBounds> meshes, std::span<const MaterialFlags> materials);
@@ -136,7 +158,14 @@ struct SceneBatches {
     Slot& lookup(uint32_t id);
   };
   AssetIndex meshIndex_, materialIndex_;
-  std::vector<std::pair<uint32_t, Pair*>> models_;
+  struct Level {
+    uint32_t row;
+    Pair* pair;
+    uint32_t sizes;
+    float radius;
+  };
+  std::vector<Level> models_;
+  size_t modelCount_ = 0;
   bool fresh_ = false;
   std::vector<CameraBatches> cameraBatches_;
 };

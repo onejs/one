@@ -1,5 +1,6 @@
 #include "../text/word_fade_ink.h"
 #include "scene_publish.h"
+#include "scene_import.h"
 #include "one_surface.h"
 #include "paint_props_record.h"
 #include "paint_style_record.h"
@@ -8,6 +9,7 @@
 #include "style/style_entries.h"
 #include "../paint/paint_facts.h"
 #include "../paint/walk_order.h"
+#include <charconv>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -1099,8 +1101,20 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
         const auto trailer = bitmap.id != prevBitmap ? bitmap.record : std::span<const uint8_t>{};
         auto bytes = std::span<const uint8_t>(leaf.bytes, leaf.length);
         auto* offers = source.remoteScroll ? source.remoteScroll->rasterOffers : nullptr;
-        bool emittedSharedInline = false;
-        if (leaf.type == PEACH_SCENE_IMAGE && imageKey.empty() && offers && source.sharedInlineRaster) {
+        bool emitted = false;
+        if (source.remoteScroll && node->origin && imageKey.starts_with(peach_image_record::kPageCopy)) {
+          // the key names its page by the author's node, and this stream names nodes by ours
+          peach_node page = PEACH_NODE_NONE;
+          std::from_chars(imageKey.data() + peach_image_record::kPageCopy.size(),
+                          imageKey.data() + imageKey.size(), page);
+          const auto key = std::string(peach_image_record::kPageCopy) +
+              std::to_string(table_.imports().resolve({node->origin->owner, page}));
+          std::array<double, peach_image_record::kLanes> lanes;
+          std::memcpy(lanes.data(), leaf.bytes, sizeof lanes);
+          lanes[peach_image_record::kKeyLength] = double(key.size());
+          records.add(leaf.type, handle, lanes.data(), sizeof lanes, key.data(), key.size());
+          emitted = true;
+        } else if (leaf.type == PEACH_SCENE_IMAGE && imageKey.empty() && offers && source.sharedInlineRaster) {
           const auto inlineRaster = peach_image_record::View{leaf}.raster();
           if (inlineRaster.size() >= 4096) {
             std::string_view uri;
@@ -1113,11 +1127,11 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
               std::memcpy(lanes.data(), leaf.bytes, sizeof lanes);
               lanes[peach_image_record::kKeyLength] = double(uri.size());
               records.add(leaf.type, handle, lanes.data(), sizeof lanes, uri.data(), uri.size());
-              emittedSharedInline = true;
+              emitted = true;
             }
           }
         }
-        if (!emittedSharedInline) {
+        if (!emitted) {
           if (leaf.type == PEACH_SCENE_SVG_PICTURE && source.remotePicture && offers && density > 0) {
             bool provisional = false;
             const auto shared = source.remotePicture(bytes, *offers, density, &provisional);

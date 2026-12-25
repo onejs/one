@@ -96,3 +96,17 @@
  
      NSRef<NSString> name = AcquireNSRef(
          [[NSString alloc] initWithUTF8String:mslCompilation->remappedEntryPointName.c_str()]);
+astc from gpu family Apple2, which is what the iOS simulator reports
+--- a/src/dawn/native/metal/PhysicalDeviceMTL.mm
++++ b/src/dawn/native/metal/PhysicalDeviceMTL.mm
+@@ -643,9 +643,9 @@
+ 
+     if ([*mDevice supportsFamily:MTLGPUFamilyApple2]) {
+         EnableFeature(Feature::TextureCompressionETC2);
++        EnableFeature(Feature::TextureCompressionASTC);
+     }
+     if ([*mDevice supportsFamily:MTLGPUFamilyApple3]) {
+-        EnableFeature(Feature::TextureCompressionASTC);
+         EnableFeature(Feature::TextureCompressionASTCSliced3D);
+     }
+ 

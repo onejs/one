@@ -1803,7 +1803,9 @@ export interface OneNativeStyle {
   material?: Material
   accentColor?: SDKAccentColor | SDKColorRecord | null
   accessibilityAction?: () => void
+  /** Needs iOS 18. An older iOS leaves it out. */
   accessibilityActionWithAppIntent?: string
+  /** Needs iOS 18. An older iOS leaves it out. */
   accessibilityActivationPointWithActivationPointAndIsEnabled?: Readonly<{
     activationPoint:
       | 'zero'
@@ -1841,6 +1843,7 @@ export interface OneNativeStyle {
     }>[]
   }>
   accessibilityCustomContent?: Readonly<{ label: string; value: string }>
+  /** Needs iOS 26. An older iOS leaves it out. */
   accessibilityDefaultFocus?: boolean
   accessibilityDirectTouch?: Readonly<{
     isDirectTouchArea: boolean
@@ -1860,6 +1863,7 @@ export interface OneNativeStyle {
       | 'bottomTrailing'
     description: string
   }>
+  /** Needs iOS 18. An older iOS leaves it out. */
   accessibilityDragPointWithPointAndDescriptionAndIsEnabled?: Readonly<{
     point:
       | 'zero'
@@ -1889,6 +1893,7 @@ export interface OneNativeStyle {
       | 'bottomTrailing'
     description: string
   }>
+  /** Needs iOS 18. An older iOS leaves it out. */
   accessibilityDropPointWithPointAndDescriptionAndIsEnabled?: Readonly<{
     point:
       | 'zero'
@@ -1908,23 +1913,28 @@ export interface OneNativeStyle {
   accessibilityFocused?: Readonly<{ value: boolean; onChange: (value: boolean) => void }>
   accessibilityHeading?: SDKAccessibilityHeading
   accessibilityHiddenWithBool?: boolean
+  /** Needs iOS 18. An older iOS leaves it out. */
   accessibilityHiddenWithHiddenAndIsEnabled?: Readonly<{
     hidden: boolean
     isEnabled: boolean
   }>
+  /** Needs iOS 18. An older iOS leaves it out. */
   accessibilityHintWithHintAndIsEnabled?: Readonly<{ hint: string; isEnabled: boolean }>
   accessibilityHintWithText?: string
+  /** Needs iOS 18. An older iOS leaves it out. */
   accessibilityIdentifierWithIdentifierAndIsEnabled?: Readonly<{
     identifier: string
     isEnabled: boolean
   }>
   accessibilityIdentifierWithString?: string
   accessibilityIgnoresInvertColors?: boolean
+  /** Needs iOS 18. An older iOS leaves it out. */
   accessibilityInputLabels?: Readonly<{
     inputLabels: readonly string[]
     isEnabled: boolean
   }>
   accessibilityLabeledPair?: Readonly<{ role: 'label' | 'content'; id: string }>
+  /** Needs iOS 18. An older iOS leaves it out. */
   accessibilityLabelWithLabelAndIsEnabled?: Readonly<{
     label: string
     isEnabled: boolean
@@ -1933,6 +1943,7 @@ export interface OneNativeStyle {
   accessibilityLinkedGroup?: Readonly<{ id: string }>
   accessibilityRemoveTraits?: SDKAccessibilityRemoveTraits | SDKAccessibilityTraitsRecord
   accessibilityRespondsToUserInteractionWithBool?: boolean
+  /** Needs iOS 18. An older iOS leaves it out. */
   accessibilityRespondsToUserInteractionWithRespondsToUserInteractionAndIsEnabled?: Readonly<{
     respondsToUserInteraction: boolean
     isEnabled: boolean
@@ -1940,11 +1951,13 @@ export interface OneNativeStyle {
   accessibilityRotor?: Readonly<{ rotorLabel: string; entries: readonly string[] }>
   accessibilityRotorEntry?: Readonly<{ id: string }>
   accessibilityScrollAction?: (value: 'top' | 'leading' | 'bottom' | 'trailing') => void
+  /** Needs iOS 26. An older iOS leaves it out. */
   accessibilityScrollStatus?: Readonly<{ status: string; isEnabled: boolean }>
   accessibilityShowsLargeContentViewer?: boolean
   accessibilitySortPriority?: number | NativeState<number>
   accessibilityTextContentType?: SDKAccessibilityTextContentType
   accessibilityValueWithText?: string
+  /** Needs iOS 18. An older iOS leaves it out. */
   accessibilityValueWithValueDescriptionAndIsEnabled?: Readonly<{
     valueDescription: string
     isEnabled: boolean
@@ -1992,15 +2005,20 @@ export interface OneNativeStyle {
   allowedDynamicRange?: SDKAllowedDynamicRange | null
   allowsHitTesting?: boolean
   allowsTightening?: boolean
+  /** Needs iOS 18. An older iOS leaves it out. */
   allowsWindowActivationEventsWithNoArguments?: boolean
+  /** Needs iOS 18. An older iOS leaves it out. */
   allowsWindowActivationEventsWithOptionalBool?: boolean | null
   anchorPreference?: (value: {
     origin: { x: number; y: number }
     size: { width: number; height: number }
   }) => void
   animation?: SDKAnimation | SDKAnimationRecord | null
+  /** Needs iOS 18.4. An older iOS leaves it out. */
   appEntityIdentifier?: string | null
+  /** Needs iOS 18.4. An older iOS leaves it out. */
   appEntityUIElements?: string
+  /** Needs iOS 26. An older iOS leaves it out. */
   appStoreMerchandising?: Readonly<{
     isPresented: Readonly<{ value: boolean; onChange: (value: boolean) => void }>
     kind: string
@@ -2018,13 +2036,19 @@ export interface OneNativeStyle {
     aspectRatio: number | NativeState<number> | null
     contentMode: 'fit' | 'fill'
   }>
+  /** Needs iOS 26. An older iOS leaves it out. */
   assistiveAccessNavigationIconWithImage?: string
+  /** Needs iOS 26. An older iOS leaves it out. */
   assistiveAccessNavigationIconWithSystemImage?: string
+  /** Needs iOS 27. An older iOS leaves it out. */
   asyncImageURLSession?: SDKAsyncImageURLSession
+  /** Needs iOS 26. An older iOS leaves it out. */
   attributedTextFormattingDefinition?: string
   autocapitalization?: SDKAutocapitalization
   autocorrectionDisabled?: boolean
+  /** Needs iOS 26. An older iOS leaves it out. */
   backgroundExtensionEffectWithIsEnabled?: boolean
+  /** Needs iOS 26. An older iOS leaves it out. */
   backgroundExtensionEffectWithNoArguments?: boolean
   backgroundStyle?: SDKBackgroundStyle
   badgeProminence?: SDKBadgeProminence
@@ -2037,6 +2061,7 @@ export interface OneNativeStyle {
   brightness?: number | NativeState<number>
   buttonBorderShape?: SDKButtonBorderShape | SDKButtonBorderShapeRecord
   buttonRepeatBehavior?: SDKButtonRepeatBehavior
+  /** Needs iOS 26. An older iOS leaves it out. */
   buttonSizing?: SDKButtonSizing
   buttonStyle?: SDKButtonStyle
   clipped?: boolean
@@ -2046,6 +2071,7 @@ export interface OneNativeStyle {
   colorMultiply?: SDKColorMultiply | SDKColorRecord
   colorScheme?: SDKColorScheme
   compositingGroup?: boolean
+  /** Needs iOS 26. An older iOS leaves it out. */
   containerCornerOffset?: Readonly<{
     edges: 'top' | 'leading' | 'bottom' | 'trailing' | 'all' | 'horizontal' | 'vertical'
     sizeToFit: boolean
@@ -2092,6 +2118,7 @@ export interface OneNativeStyle {
       | 'trailingLastTextBaseline'
   }>
   containerShape?: SDKContainerShape
+  /** Needs iOS 18. An older iOS leaves it out. */
   containerValue?: string
   contentMarginsWithEdgesAndLengthAndPlacement?: Readonly<{
     edges: 'top' | 'leading' | 'bottom' | 'trailing' | 'all' | 'horizontal' | 'vertical'
@@ -2108,6 +2135,7 @@ export interface OneNativeStyle {
   controlGroupStyle?: SDKControlGroupStyle
   controlSize?: SDKControlSize
   coordinateSpace?: string
+  /** Needs iOS 27. An older iOS leaves it out. */
   copyable?: Readonly<{ payload: readonly string[] }>
   cornerRadiusWithRadiusAndAntialiased?: Readonly<{
     radius: number | NativeState<number>
@@ -2130,13 +2158,17 @@ export interface OneNativeStyle {
         | { case: 'unknown'; values: readonly [] },
     ) => void | Promise<void>
   }>
+  /** Needs iOS 27. An older iOS leaves it out. */
   cuttable?: Readonly<{ items: readonly string[]; onAction: () => void }>
+  /** Needs iOS 27. An older iOS leaves it out. */
   dataDetection?: boolean
   datePickerStyle?: SDKDatePickerStyle
+  /** Needs iOS 18. An older iOS leaves it out. */
   defaultAdaptableTabBarPlacement?: SDKDefaultAdaptableTabBarPlacement
   defaultAppStorage?: SDKDefaultAppStorage
   defaultFocus?: boolean
   defaultHoverEffect?: SDKDefaultHoverEffect | null
+  /** Needs iOS 18. An older iOS leaves it out. */
   defaultScrollAnchorWithAnchorAndRole?: Readonly<{
     anchor:
       | 'zero'
@@ -2153,6 +2185,7 @@ export interface OneNativeStyle {
     role: 'initialOffset' | 'sizeChanges' | 'alignment'
   }>
   defaultScrollAnchorWithOptionalUnitPoint?: SDKDefaultScrollAnchorWithOptionalUnitPoint | null
+  /** Needs iOS 27. An older iOS leaves it out. */
   defaultTabBarPlacement?: SDKDefaultTabBarPlacement
   defersSystemGestures?: SDKDefersSystemGestures
   deleteDisabled?: boolean
@@ -2173,17 +2206,24 @@ export interface OneNativeStyle {
     maxSampleOffset: Readonly<{ width: number; height: number }>
     isEnabled: boolean
   }>
+  /** Needs iOS 27. An older iOS leaves it out. */
   documentLaunchSubtitle?: string
+  /** Needs iOS 27. An older iOS leaves it out. */
   documentLaunchTitle?: string
+  /** Needs iOS 27. An older iOS leaves it out. */
   dragConfiguration?: boolean
+  /** Needs iOS 27. An older iOS leaves it out. */
   dragContainer?: boolean
+  /** Needs iOS 27. An older iOS leaves it out. */
   dragContainerSelection?: readonly string[]
   draggable?: Readonly<{ payload: string }>
+  /** Needs iOS 27. An older iOS leaves it out. */
   draggableWithContainerItemID?: string
   drawingGroup?: Readonly<{
     opaque: boolean
     colorMode: 'nonLinear' | 'linear' | 'extendedLinear'
   }>
+  /** Needs iOS 27. An older iOS leaves it out. */
   dropConfiguration?: Readonly<{
     result: 'cancel' | 'forbidden' | 'copy' | 'move'
     onAction: (value: {
@@ -2193,6 +2233,7 @@ export interface OneNativeStyle {
       location: { x: number; y: number }
     }) => void
   }>
+  /** Needs iOS 26. An older iOS leaves it out. */
   dropDestination?: (value: {
     items: readonly string[]
     session: {
@@ -2206,9 +2247,11 @@ export interface OneNativeStyle {
   edgesIgnoringSafeArea?: SDKEdgesIgnoringSafeArea
   environment?: string
   environmentAccessibilityEnabled?: boolean
+  /** Needs iOS 26.4. An older iOS leaves it out. */
   environmentAccessibilityPrefersCrossFadeTransitions?: boolean
   environmentAllowedDynamicRange?: SDKEnvironmentAllowedDynamicRange | null
   environmentAllowsTightening?: boolean
+  /** Needs iOS 18. An older iOS leaves it out. */
   environmentAppearsActive?: boolean
   environmentAutocorrectionDisabled?: boolean
   environmentBackgroundMaterial?:
@@ -2241,9 +2284,11 @@ export interface OneNativeStyle {
   environmentIsLuminanceReduced?: boolean
   environmentIsSceneCaptured?: boolean
   environmentIsScrollEnabled?: boolean
+  /** Needs iOS 18. An older iOS leaves it out. */
   environmentLabelsVisibility?: SDKEnvironmentLabelsVisibility
   environmentLayoutDirection?: SDKEnvironmentLayoutDirection
   environmentLegibilityWeight?: SDKEnvironmentLegibilityWeight | null
+  /** Needs iOS 26. An older iOS leaves it out. */
   environmentLineHeight?:
     | SDKEnvironmentLineHeight
     | SDKAttributedStringLineHeightRecord
@@ -2251,24 +2296,30 @@ export interface OneNativeStyle {
   environmentLineLimit?: number | null
   environmentLineSpacing?: number | NativeState<number>
   environmentLocale?: SDKEnvironmentLocale
+  /** Needs iOS 18. An older iOS leaves it out. */
   environmentMaterialActiveAppearance?: SDKEnvironmentMaterialActiveAppearance
   environmentMenuIndicatorVisibility?: SDKEnvironmentMenuIndicatorVisibility
   environmentMenuOrder?: SDKEnvironmentMenuOrder
   environmentMinimumScaleFactor?: number | NativeState<number>
   environmentMultilineTextAlignment?: SDKEnvironmentMultilineTextAlignment
   environmentObject?: string
+  /** Needs iOS 18. An older iOS leaves it out. */
   environmentRealityViewCameraControls?: SDKEnvironmentRealityViewCameraControls
   environmentRedactionReasons?: SDKEnvironmentRedactionReasons
   environmentScenePhase?: SDKEnvironmentScenePhase
   environmentScrollDismissesKeyboardMode?: SDKEnvironmentScrollDismissesKeyboardMode
   environmentSidebarRowSize?: SDKEnvironmentSidebarRowSize
   environmentSizeCategory?: SDKEnvironmentSizeCategory
+  /** Needs iOS 26. An older iOS leaves it out. */
   environmentSymbolColorRenderingMode?: SDKEnvironmentSymbolColorRenderingMode | null
   environmentSymbolRenderingMode?: SDKEnvironmentSymbolRenderingMode | null
+  /** Needs iOS 26. An older iOS leaves it out. */
   environmentSymbolVariableValueMode?: SDKEnvironmentSymbolVariableValueMode | null
   environmentSymbolVariants?: SDKEnvironmentSymbolVariants
+  /** Needs iOS 27. An older iOS leaves it out. */
   environmentSystemPrefersReducedResourceUsage?: boolean
   environmentTextCase?: SDKEnvironmentTextCase | null
+  /** Needs iOS 18. An older iOS leaves it out. */
   environmentTextSelectionAffinity?: SDKEnvironmentTextSelectionAffinity
   environmentTimeZone?: SDKEnvironmentTimeZone
   environmentTruncationMode?: SDKEnvironmentTruncationMode
@@ -2455,10 +2506,15 @@ export interface OneNativeStyle {
         onEnded: (value: { location: { x: number; y: number } }) => void
       }>
     | Readonly<{ kind: 'tap'; count?: number; onEnded: () => void }>
+  /** Needs iOS 18. An older iOS leaves it out. */
   gestureWithUITapRecognizer?: () => void
+  /** Needs iOS 26. An older iOS leaves it out. */
   glassEffectID?: Readonly<{ id: string | null }>
+  /** Needs iOS 26. An older iOS leaves it out. */
   glassEffectTransition?: SDKGlassEffectTransition
+  /** Needs iOS 26. An older iOS leaves it out. */
   glassEffectUnion?: Readonly<{ id: string | null }>
+  /** Needs iOS 26. An older iOS leaves it out. */
   glassEffectWithGlass?: SDKGlassEffectWithGlass | SDKGlassRecord
   grayscale?: number | NativeState<number>
   gridCellAnchor?: SDKGridCellAnchor
@@ -2466,11 +2522,13 @@ export interface OneNativeStyle {
   gridCellUnsizedAxes?: SDKGridCellUnsizedAxes
   gridColumnAlignment?: SDKGridColumnAlignment
   groupBoxStyle?: SDKGroupBoxStyle
+  /** Needs iOS 18. An older iOS leaves it out. */
   handGestureShortcut?: Readonly<{ shortcut: 'primaryAction'; isEnabled: boolean }>
   handlesExternalEvents?: Readonly<{
     preferring: readonly string[]
     allowing: readonly string[]
   }>
+  /** Needs iOS 18. An older iOS leaves it out. */
   handlesGameControllerEvents?: SDKHandlesGameControllerEvents
   headerProminence?: SDKHeaderProminence
   help?: string
@@ -2556,6 +2614,7 @@ export interface OneNativeStyle {
   hoverEffectWithHoverEffectFromSwiftUICore?: SDKHoverEffectWithHoverEffectFromSwiftUICore
   hueRotation?: SDKHueRotation | SDKAngleRecord
   id?: string
+  /** Needs iOS 27. An older iOS leaves it out. */
   ignoresSafeAreaWithRegionsAndEdgesAndAlignment?: Readonly<{
     regions: 'container' | 'keyboard' | 'all'
     edges: 'top' | 'leading' | 'bottom' | 'trailing' | 'all' | 'horizontal' | 'vertical'
@@ -2668,10 +2727,13 @@ export interface OneNativeStyle {
     repeating?: boolean
   }>
   labeledContentStyle?: SDKLabeledContentStyle
+  /** Needs iOS 26. An older iOS leaves it out. */
   labelIconToTitleSpacing?: number | NativeState<number>
+  /** Needs iOS 26. An older iOS leaves it out. */
   labelReservedIconWidth?: number | NativeState<number>
   labelsHidden?: boolean
   labelStyle?: SDKLabelStyle
+  /** Needs iOS 18. An older iOS leaves it out. */
   labelsVisibility?: SDKLabelsVisibility
   layerEffect?: Readonly<{
     shader: string
@@ -2681,6 +2743,7 @@ export interface OneNativeStyle {
   layoutDirectionBehavior?: SDKLayoutDirectionBehavior
   layoutPriority?: number | NativeState<number>
   layoutValue?: string
+  /** Needs iOS 26. An older iOS leaves it out. */
   lineHeight?: SDKLineHeight | SDKAttributedStringLineHeightRecord | null
   lineLimitWithClosedRange?: Readonly<{
     limit: Readonly<{ lower: number; upper: number }>
@@ -2695,6 +2758,7 @@ export interface OneNativeStyle {
     | SDKListItemTintWithOptionalListItemTint
     | SDKListItemTintRecord
     | null
+  /** Needs iOS 26. An older iOS leaves it out. */
   listRowInsets?: Readonly<{
     edges: 'top' | 'leading' | 'bottom' | 'trailing' | 'all' | 'horizontal' | 'vertical'
     length: number | NativeState<number> | null
@@ -2729,7 +2793,9 @@ export interface OneNativeStyle {
     edges: 'top' | 'bottom' | 'all'
   }>
   listRowSpacing?: number | NativeState<number> | null
+  /** Needs iOS 26. An older iOS leaves it out. */
   listSectionIndexVisibility?: SDKListSectionIndexVisibility
+  /** Needs iOS 26. An older iOS leaves it out. */
   listSectionMargins?: Readonly<{
     edges: 'top' | 'leading' | 'bottom' | 'trailing' | 'all' | 'horizontal' | 'vertical'
     length: number | NativeState<number> | null
@@ -2788,26 +2854,32 @@ export interface OneNativeStyle {
     frames: readonly Readonly<{ value: number; duration: number }>[]
   }>
   mapControlVisibility?: SDKMapControlVisibility
+  /** Needs iOS 18. An older iOS leaves it out. */
   mapFeatureSelectionAccessory?:
     | SDKMapFeatureSelectionAccessory
     | SDKMapItemDetailSelectionAccessoryStyleRecord
     | null
   mapFeatureSelectionContent?: string
   mapFeatureSelectionDisabled?: boolean
+  /** Needs iOS 18. An older iOS leaves it out. */
   mapItemDetailPopoverWithCurrentLocation?: Readonly<{
     isPresented: Readonly<{ value: boolean; onChange: (value: boolean) => void }>
   }>
+  /** Needs iOS 18. An older iOS leaves it out. */
   mapItemDetailPopoverWithCurrentLocationAndArrowEdge?: Readonly<{
     isPresented: Readonly<{ value: boolean; onChange: (value: boolean) => void }>
     arrowEdge: 'top' | 'leading' | 'bottom' | 'trailing'
   }>
+  /** Needs iOS 18. An older iOS leaves it out. */
   mapItemDetailSheetWithCurrentLocation?: Readonly<{
     isPresented: Readonly<{ value: boolean; onChange: (value: boolean) => void }>
   }>
   mapScope?: boolean
   mapStyle?: SDKMapStyle | SDKMapStyleRecord
   matchedGeometryEffect?: Readonly<{ id: string }>
+  /** Needs iOS 18. An older iOS leaves it out. */
   matchedTransitionSource?: Readonly<{ id: string }>
+  /** Needs iOS 18. An older iOS leaves it out. */
   materialActiveAppearance?: SDKMaterialActiveAppearance
   menuActionDismissBehavior?: SDKMenuActionDismissBehavior
   menuIndicator?: SDKMenuIndicator
@@ -2820,18 +2892,22 @@ export interface OneNativeStyle {
   monospaced?: boolean
   monospacedDigit?: boolean
   moveDisabled?: boolean
+  /** Needs iOS 26. An older iOS leaves it out. */
   multilineTextAlignmentWithStrategy?: SDKMultilineTextAlignmentWithStrategy
   multilineTextAlignmentWithTextAlignment?: SDKMultilineTextAlignmentWithTextAlignment
+  /** Needs iOS 27. An older iOS leaves it out. */
   musicPickerWithMusicVideo?: Readonly<{
     isPresented: Readonly<{ value: boolean; onChange: (value: boolean) => void }>
     title?: string
     onSelection: (id: string) => void
   }>
+  /** Needs iOS 27. An older iOS leaves it out. */
   musicPickerWithSong?: Readonly<{
     isPresented: Readonly<{ value: boolean; onChange: (value: boolean) => void }>
     title?: string
     onSelection: (id: string) => void
   }>
+  /** Needs iOS 27. An older iOS leaves it out. */
   musicPickerWithTrack?: Readonly<{
     isPresented: Readonly<{ value: boolean; onChange: (value: boolean) => void }>
     title?: string
@@ -2858,12 +2934,14 @@ export interface OneNativeStyle {
     max: number | NativeState<number> | null
   }>
   navigationSplitViewStyle?: SDKNavigationSplitViewStyle
+  /** Needs iOS 26. An older iOS leaves it out. */
   navigationSubtitle?: string
   navigationTitleWithBindingString?: Readonly<{
     value: string
     onChange: (value: string) => void
   }>
   navigationTitleWithText?: string
+  /** Needs iOS 18. An older iOS leaves it out. */
   navigationTransition?:
     | SDKNavigationTransition
     | Readonly<{ kind: 'automatic' | 'crossFade' }>
@@ -2872,14 +2950,17 @@ export interface OneNativeStyle {
   offerCodeRedemption?: Readonly<{ value: boolean; onChange: (value: boolean) => void }>
   offset?: Readonly<{ x: number | NativeState<number>; y: number | NativeState<number> }>
   onAppear?: () => void
+  /** Needs iOS 26. An older iOS leaves it out. */
   onAppIntentExecution?: string
   onApplePayCouponCodeChange?: string
   onApplePayPaymentMethodChange?: string
   onApplePayShippingContactChange?: string
   onApplePayShippingMethodChange?: string
+  /** Needs iOS 18. An older iOS leaves it out. */
   onCameraCaptureEvent?: (value: {
     phase: 'began' | 'cancelled' | 'ended' | 'unknown'
   }) => void
+  /** Needs iOS 26. An older iOS leaves it out. */
   onCameraCaptureEventWithIsEnabledAndDefaultSoundDisabledAndPrimaryActionAndSecondaryAction?: Readonly<{
     isEnabled: boolean
     defaultSoundDisabled: boolean
@@ -2892,6 +2973,7 @@ export interface OneNativeStyle {
       shouldPlaySound: boolean
     }) => void
   }>
+  /** Needs iOS 18. An older iOS leaves it out. */
   onCameraCaptureEventWithIsEnabledAndPrimaryActionAndSecondaryAction?: Readonly<{
     isEnabled: boolean
     primaryAction: (value: { phase: 'began' | 'cancelled' | 'ended' | 'unknown' }) => void
@@ -2921,17 +3003,20 @@ export interface OneNativeStyle {
   ) => void
   onDisappear?: () => void
   onDrag?: string
+  /** Needs iOS 27. An older iOS leaves it out. */
   onDragSessionUpdated?: (value: { location: { x: number; y: number } }) => void
   onDrop?: Readonly<{
     of: readonly string[]
     onDrop: (value: { type: string; data: string }) => void
   }>
+  /** Needs iOS 27. An older iOS leaves it out. */
   onDropSessionUpdated?: (value: {
     itemsCount: number
     suggestedOperations: { rawValue: number }
     size: { width: number; height: number }
     location: { x: number; y: number }
   }) => void
+  /** Needs iOS 18. An older iOS leaves it out. */
   onGeometryChangeWithSize?: (value: {
     oldValue: { width: number; height: number }
     newValue: { width: number; height: number }
@@ -2971,6 +3056,7 @@ export interface OneNativeStyle {
     displayPrice: string
     isFamilyShareable: boolean
   }) => void | Promise<void>
+  /** Needs iOS 26. An older iOS leaves it out. */
   onInteractiveResizeChange?: (value: boolean) => void
   onKeyPress?: Readonly<{
     result: 'handled' | 'ignored'
@@ -2982,7 +3068,9 @@ export interface OneNativeStyle {
     camera: { distance: number; heading: number; pitch: number }
   }) => void
   onOpenURLWithPerform?: (value: string) => void
+  /** Needs iOS 26. An older iOS leaves it out. */
   onOpenURLWithPrefersInApp?: boolean
+  /** Needs iOS 17.5. An older iOS leaves it out. */
   onPencilDoubleTap?: (value: {
     hoverPose: {
       location: { x: number; y: number }
@@ -2993,6 +3081,7 @@ export interface OneNativeStyle {
       roll: { radians: number }
     } | null
   }) => void
+  /** Needs iOS 17.5. An older iOS leaves it out. */
   onPencilSqueeze?: (
     value:
       | {
@@ -3031,32 +3120,40 @@ export interface OneNativeStyle {
     value: 'light' | 'dark' | 'unknown' | null,
   ) => void
   onReceive?: Readonly<{ name: string; onAction: () => void }>
+  /** Needs iOS 18. An older iOS leaves it out. */
   onScrollGeometryChangeWithContainerSize?: (value: {
     oldValue: { width: number; height: number }
     newValue: { width: number; height: number }
   }) => void
+  /** Needs iOS 18. An older iOS leaves it out. */
   onScrollGeometryChangeWithContentOffset?: (value: {
     oldValue: { x: number; y: number }
     newValue: { x: number; y: number }
   }) => void
+  /** Needs iOS 18. An older iOS leaves it out. */
   onScrollGeometryChangeWithContentSize?: (value: {
     oldValue: { width: number; height: number }
     newValue: { width: number; height: number }
   }) => void
+  /** Needs iOS 18. An older iOS leaves it out. */
   onScrollPhaseChange?: (
     oldValue: 'idle' | 'tracking' | 'interacting' | 'decelerating' | 'animating',
     newValue: 'idle' | 'tracking' | 'interacting' | 'decelerating' | 'animating',
   ) => void
+  /** Needs iOS 18. An older iOS leaves it out. */
   onScrollTargetVisibilityChange?: (value: readonly string[]) => void
+  /** Needs iOS 18. An older iOS leaves it out. */
   onScrollVisibilityChange?: (value: boolean) => void
   onSubmit?: () => void
   onTapGestureWithPerform?: (value: { x: number; y: number }) => void
   onTapGestureWithPerformFromSwiftUICore?: () => void
   paddingWithSet?: SDKPaddingWithSet
   paletteSelectionEffect?: SDKPaletteSelectionEffect | SDKPaletteSelectionEffectRecord
+  /** Needs iOS 27. An older iOS leaves it out. */
   pasteDestination?: (value: readonly string[]) => void
   payLaterViewAction?: SDKPayLaterViewAction
   payLaterViewDisplayStyle?: SDKPayLaterViewDisplayStyle
+  /** Needs iOS 26. An older iOS leaves it out. */
   payWithApplePayButtonDisableCardArt?: boolean
   payWithApplePayButtonStyle?: SDKPayWithApplePayButtonStyle
   persistentSystemOverlays?: SDKPersistentSystemOverlays
@@ -3076,22 +3173,28 @@ export interface OneNativeStyle {
     edges: 'top' | 'leading' | 'bottom' | 'trailing' | 'all' | 'horizontal' | 'vertical'
   }>
   photosPickerDisabledCapabilities?: SDKPhotosPickerDisabledCapabilities
+  /** Needs iOS 27. An older iOS leaves it out. */
   photosPickerMetadataOptions?: SDKPhotosPickerMetadataOptions
+  /** Needs iOS 27. An older iOS leaves it out. */
   photosPickerSearchText?: string | null
   photosPickerStyle?: SDKPhotosPickerStyle
+  /** Needs iOS 27. An older iOS leaves it out. */
   photosReferenceImageViewer?: Readonly<{
     fileURL: Readonly<{ value: string | null; onChange: (value: string | null) => void }>
     onProcessingCompletion: (
       result: Readonly<{ success: string } | { failure: string }>,
     ) => void
   }>
+  /** Needs iOS 27. An older iOS leaves it out. */
   photosSharedAlbumCreationSheet?: Readonly<{
     isPresented: Readonly<{ value: boolean; onChange: (value: boolean) => void }>
   }>
+  /** Needs iOS 27. An older iOS leaves it out. */
   photosSharedAlbumCustomizationSheet?: Readonly<{
     isPresented: Readonly<{ value: boolean; onChange: (value: boolean) => void }>
     albumIdentifier: string | null
   }>
+  /** Needs iOS 27. An older iOS leaves it out. */
   photosSharedAlbumPostingSheet?: Readonly<{
     isPresented: Readonly<{ value: boolean; onChange: (value: boolean) => void }>
     items: readonly string[]
@@ -3101,13 +3204,16 @@ export interface OneNativeStyle {
     x: number | NativeState<number>
     y: number | NativeState<number>
   }>
+  /** Needs iOS 26. An older iOS leaves it out. */
   postToPhotosSharedAlbumSheet?: Readonly<{
     isPresented: Readonly<{ value: boolean; onChange: (value: boolean) => void }>
     items: readonly string[]
   }>
   preferencePreferredColorScheme?: SDKPreferencePreferredColorScheme | null
   preferredColorScheme?: SDKPreferredColorScheme | null
+  /** Needs iOS 18. An older iOS leaves it out. */
   preferredSubscriptionOffer?: string
+  /** Needs iOS 26.4. An older iOS leaves it out. */
   preferredSubscriptionPricingTerms?: number
   presentationBackground?: SDKPresentationBackground
   presentationBackgroundInteraction?:
@@ -3122,7 +3228,9 @@ export interface OneNativeStyle {
   presentationCornerRadius?: number | NativeState<number> | null
   presentationDetents?: readonly SDKPresentationDetents[]
   presentationDragIndicator?: SDKPresentationDragIndicator
+  /** Needs iOS 27. An older iOS leaves it out. */
   presentationPlacement?: SDKPresentationPlacement
+  /** Needs iOS 18. An older iOS leaves it out. */
   presentationSizing?: SDKPresentationSizing
   previewContext?: Readonly<{
     family:
@@ -3158,7 +3266,9 @@ export interface OneNativeStyle {
     value: string | null
     onChange: (value: string | null) => void
   }>
+  /** Needs iOS 18. An older iOS leaves it out. */
   realityViewCameraControls?: SDKRealityViewCameraControls
+  /** Needs iOS 26. An older iOS leaves it out. */
   realityViewLayoutBehavior?: SDKRealityViewLayoutBehavior
   redacted?: SDKRedacted
   refreshable?: () => void | Promise<void>
@@ -3167,6 +3277,7 @@ export interface OneNativeStyle {
     isPresented: Readonly<{ value: boolean; onChange: (value: boolean) => void }>
   }>
   renameAction?: () => void
+  /** Needs iOS 27. An older iOS leaves it out. */
   reorderContainer?: string
   replaceDisabled?: boolean
   rotation3DEffect?: Readonly<{
@@ -3247,10 +3358,12 @@ export interface OneNativeStyle {
   scrollContentBackground?: SDKScrollContentBackground
   scrollDisabled?: boolean
   scrollDismissesKeyboard?: SDKScrollDismissesKeyboard
+  /** Needs iOS 26. An older iOS leaves it out. */
   scrollEdgeEffectHidden?: Readonly<{
     hidden: boolean
     edges: 'top' | 'leading' | 'bottom' | 'trailing' | 'all' | 'horizontal' | 'vertical'
   }>
+  /** Needs iOS 26. An older iOS leaves it out. */
   scrollEdgeEffectStyle?: Readonly<{
     style: 'automatic' | 'hard' | 'soft' | null
     edges: 'top' | 'leading' | 'bottom' | 'trailing' | 'all' | 'horizontal' | 'vertical'
@@ -3260,6 +3373,7 @@ export interface OneNativeStyle {
     axes: 'horizontal' | 'vertical'
   }>
   scrollIndicatorsFlash?: boolean
+  /** Needs iOS 18. An older iOS leaves it out. */
   scrollPositionWithBindingPoint?: Readonly<{
     value: Readonly<{ x: number; y: number }> | null
     onChange: (value: Readonly<{ x: number; y: number }> | null) => void
@@ -3276,8 +3390,11 @@ export interface OneNativeStyle {
   searchDictationBehavior?:
     | SDKSearchDictationBehavior
     | SDKTextInputDictationBehaviorRecord
+  /** Needs iOS 18. An older iOS leaves it out. */
   searchFocused?: Readonly<{ value: boolean; onChange: (value: boolean) => void }>
+  /** Needs iOS 17.1. An older iOS leaves it out. */
   searchPresentationToolbarBehavior?: SDKSearchPresentationToolbarBehavior
+  /** Needs iOS 26. An older iOS leaves it out. */
   searchSelection?: Readonly<{
     text: string
     value: readonly (readonly [start: number, end: number])[] | null
@@ -3287,7 +3404,9 @@ export interface OneNativeStyle {
     visibility: 'automatic' | 'visible' | 'hidden'
     placements: 'menu' | 'content'
   }>
+  /** Needs iOS 26. An older iOS leaves it out. */
   searchToolbarBehavior?: SDKSearchToolbarBehavior
+  /** Needs iOS 26. An older iOS leaves it out. */
   sectionIndexLabel?: string | null
   selectionDisabled?: boolean
   sensoryFeedback?: Readonly<{
@@ -3412,6 +3531,7 @@ export interface OneNativeStyle {
       }>
     | Readonly<{ kind: 'tap'; count?: number; onEnded: () => void }>
   siriTipViewStyle?: SDKSiriTipViewStyle
+  /** Needs iOS 26. An older iOS leaves it out. */
   sliderThumbVisibility?: SDKSliderThumbVisibility
   speechAdjustedPitch?: number | NativeState<number>
   speechAlwaysIncludesPunctuation?: boolean
@@ -3503,6 +3623,7 @@ export interface OneNativeStyle {
   }>
   submitLabel?: SDKSubmitLabel
   submitScope?: boolean
+  /** Needs iOS 26. An older iOS leaves it out. */
   subscriptionIntroductoryOffer?: Readonly<{
     applyOffer: boolean
     compactJWS: (value: {
@@ -3517,12 +3638,16 @@ export interface OneNativeStyle {
       subscriptionInfo: { subscriptionGroupID: string }
     }) => string | Promise<string>
   }>
+  /** Needs iOS 26. An older iOS leaves it out. */
   subscriptionOfferViewButtonVisibility?: Readonly<{
     visibility: 'automatic' | 'visible' | 'hidden'
     buttonKinds: 'detailLink'
   }>
+  /** Needs iOS 26. An older iOS leaves it out. */
   subscriptionOfferViewDetailAction?: () => void
+  /** Needs iOS 26. An older iOS leaves it out. */
   subscriptionOfferViewStyle?: SDKSubscriptionOfferViewStyle
+  /** Needs iOS 26. An older iOS leaves it out. */
   subscriptionPromotionalOffer?: Readonly<{
     offer: string
     compactJWS: (value: {
@@ -3570,6 +3695,7 @@ export interface OneNativeStyle {
   subscriptionStoreButtonLabel?: SDKSubscriptionStoreButtonLabel
   subscriptionStoreControlBackground?: SDKSubscriptionStoreControlBackground
   subscriptionStoreControlStyle?: SDKSubscriptionStoreControlStyle
+  /** Needs iOS 18. An older iOS leaves it out. */
   subscriptionStoreOptionGroupStyle?: SDKSubscriptionStoreOptionGroupStyle
   subscriptionStorePickerItemBackground?: SDKSubscriptionStorePickerItemBackground
   subscriptionStorePolicyDestination?: Readonly<{
@@ -3578,20 +3704,26 @@ export interface OneNativeStyle {
   }>
   subscriptionStorePolicyForegroundStyle?: SDKSubscriptionStorePolicyForegroundStyle
   subscriptionStoreSignInAction?: () => void
+  /** Needs iOS 27. An older iOS leaves it out. */
   swipeActionsContainer?: boolean
+  /** Needs iOS 26. An older iOS leaves it out. */
   symbolColorRenderingMode?: SDKSymbolColorRenderingMode | null
   symbolEffect?: SDKSymbolEffect
   symbolEffectsRemoved?: boolean
   symbolRenderingMode?: SDKSymbolRenderingMode | null
+  /** Needs iOS 26. An older iOS leaves it out. */
   symbolVariableValueMode?: SDKSymbolVariableValueMode | null
   symbolVariant?: SDKSymbolVariant
+  /** Needs iOS 26. An older iOS leaves it out. */
   tabBarMinimizeBehavior?: SDKTabBarMinimizeBehavior
   tableColumnHeaders?: SDKTableColumnHeaders
   tableStyle?: SDKTableStyle
+  /** Needs iOS 18. An older iOS leaves it out. */
   tabViewCustomization?: Readonly<{
     value: string | null
     onChange: (value: string) => void
   }>
+  /** Needs iOS 26. An older iOS leaves it out. */
   tabViewSearchActivation?: SDKTabViewSearchActivation
   tabViewStyle?:
     | SDKTabViewStyle
@@ -3607,14 +3739,18 @@ export interface OneNativeStyle {
   textEditorStyle?: SDKTextEditorStyle
   textFieldStyle?: SDKTextFieldStyle
   textInputAutocapitalization?: SDKTextInputAutocapitalization | null
+  /** Needs iOS 27. An older iOS leaves it out. */
   textInputBorderShape?: SDKTextInputBorderShape
+  /** Needs iOS 26. An older iOS leaves it out. */
   textInputFormattingControlVisibility?: Readonly<{
     visibility: 'automatic' | 'visible' | 'hidden'
     placement: 'contextMenu' | 'inputAssistant' | 'all' | 'default'
   }>
+  /** Needs iOS 18. An older iOS leaves it out. */
   textRenderer?: string
   textScale?: Readonly<{ scale: 'default' | 'secondary'; isEnabled: boolean }>
   textSelection?: SDKTextSelection
+  /** Needs iOS 18. An older iOS leaves it out. */
   textSelectionAffinity?: SDKTextSelectionAffinity
   tintWithOptionalColor?: SDKTintWithOptionalColor | SDKColorRecord | null
   toggleStyle?: SDKToggleStyle
@@ -3622,6 +3758,7 @@ export interface OneNativeStyle {
     visibility: 'automatic' | 'visible' | 'hidden'
     bars: 'automatic' | 'bottomBar' | 'navigationBar' | 'tabBar' | 'statusBar'
   }>
+  /** Needs iOS 18. An older iOS leaves it out. */
   toolbarBackgroundVisibility?: Readonly<{
     visibility: 'automatic' | 'visible' | 'hidden'
     bars: 'automatic' | 'bottomBar' | 'navigationBar' | 'tabBar' | 'statusBar'
@@ -3630,20 +3767,24 @@ export interface OneNativeStyle {
     colorScheme: 'light' | 'dark' | null
     bars: 'automatic' | 'bottomBar' | 'navigationBar' | 'tabBar' | 'statusBar'
   }>
+  /** Needs iOS 27. An older iOS leaves it out. */
   toolbarMinimizationBehavior?: Readonly<{
     behavior: 'automatic' | 'onScrollDown' | 'onScrollUp' | 'never'
     bars: 'automatic' | 'bottomBar' | 'navigationBar' | 'tabBar' | 'statusBar'
   }>
+  /** Needs iOS 27. An older iOS leaves it out. */
   toolbarMinimizationRestoration?: Readonly<{
     restoration: 'automatic' | 'atScrollEdge'
     bars: 'automatic' | 'bottomBar' | 'navigationBar' | 'tabBar' | 'statusBar'
   }>
+  /** Needs iOS 27. An older iOS leaves it out. */
   toolbarMinimizationSafeAreaAdjustment?: Readonly<{
     adjustment: 'automatic' | 'enabled' | 'disabled'
     bars: 'automatic' | 'bottomBar' | 'navigationBar' | 'tabBar' | 'statusBar'
   }>
   toolbarRole?: SDKToolbarRole
   toolbarTitleDisplayMode?: SDKToolbarTitleDisplayMode
+  /** Needs iOS 18. An older iOS leaves it out. */
   toolbarVisibility?: Readonly<{
     visibility: 'automatic' | 'visible' | 'hidden'
     bars: 'automatic' | 'bottomBar' | 'navigationBar' | 'tabBar' | 'statusBar'
@@ -3662,6 +3803,7 @@ export interface OneNativeStyle {
       tracksVelocity?: boolean
     }>
   }>
+  /** Needs iOS 18.1. An older iOS leaves it out. */
   transactionTask?: string
   transformAnchorPreference?: (value: {
     origin: { x: number; y: number }
@@ -3678,8 +3820,10 @@ export interface OneNativeStyle {
     }>
   }>
   transformEnvironmentAccessibilityEnabled?: boolean
+  /** Needs iOS 26.4. An older iOS leaves it out. */
   transformEnvironmentAccessibilityPrefersCrossFadeTransitions?: boolean
   transformEnvironmentAllowsTightening?: boolean
+  /** Needs iOS 18. An older iOS leaves it out. */
   transformEnvironmentAppearsActive?: boolean
   transformEnvironmentAutocorrectionDisabled?: boolean
   transformEnvironmentContentTransitionAddsDrawingGroup?: boolean
@@ -3693,13 +3837,16 @@ export interface OneNativeStyle {
   transformEnvironmentIsScrollEnabled?: boolean
   transformEnvironmentLineSpacing?: number | NativeState<number>
   transformEnvironmentMinimumScaleFactor?: number | NativeState<number>
+  /** Needs iOS 27. An older iOS leaves it out. */
   transformEnvironmentSystemPrefersReducedResourceUsage?: boolean
   transformPreferencePreferredColorScheme?: SDKTransformPreferencePreferredColorScheme | null
   transition?: SDKTransition | SDKAnyTransitionRecord
+  /** Needs iOS 17.4. An older iOS leaves it out. */
   translationPresentation?: Readonly<{
     isPresented: Readonly<{ value: boolean; onChange: (value: boolean) => void }>
     text: string
   }>
+  /** Needs iOS 18. An older iOS leaves it out. */
   translationTask?: Readonly<{
     sourceText: string
     onResult: (
@@ -3754,35 +3901,49 @@ export interface OneNativeStyle {
   }>
   verifyIdentityWithWalletButtonStyle?: SDKVerifyIdentityWithWalletButtonStyle
   visualEffect?: Readonly<{ kind: 'opacity' | 'scaleEffect'; value: number }>
+  /** Needs iOS 26. An older iOS leaves it out. */
   webViewBackForwardNavigationGestures?: SDKWebViewBackForwardNavigationGestures
+  /** Needs iOS 26. An older iOS leaves it out. */
   webViewContentBackground?: SDKWebViewContentBackground
+  /** Needs iOS 26. An older iOS leaves it out. */
   webViewElementFullscreenBehavior?: SDKWebViewElementFullscreenBehavior
+  /** Needs iOS 26. An older iOS leaves it out. */
   webViewLinkPreviews?: SDKWebViewLinkPreviews
+  /** Needs iOS 26. An older iOS leaves it out. */
   webViewMagnificationGestures?: SDKWebViewMagnificationGestures
+  /** Needs iOS 26. An older iOS leaves it out. */
   webViewOnScrollGeometryChangeWithContainerSize?: (value: {
     oldValue: { width: number; height: number }
     newValue: { width: number; height: number }
   }) => void
+  /** Needs iOS 26. An older iOS leaves it out. */
   webViewOnScrollGeometryChangeWithContentOffset?: (value: {
     oldValue: { x: number; y: number }
     newValue: { x: number; y: number }
   }) => void
+  /** Needs iOS 26. An older iOS leaves it out. */
   webViewOnScrollGeometryChangeWithContentSize?: (value: {
     oldValue: { width: number; height: number }
     newValue: { width: number; height: number }
   }) => void
+  /** Needs iOS 26. An older iOS leaves it out. */
   webViewScrollPosition?: Readonly<{
     value: Readonly<{ x: number; y: number }> | null
     onChange: (value: Readonly<{ x: number; y: number }> | null) => void
   }>
+  /** Needs iOS 26. An older iOS leaves it out. */
   webViewTextSelection?: SDKWebViewTextSelection
+  /** Needs iOS 18. An older iOS leaves it out. */
   windowToolbarFullScreenVisibility?: SDKWindowToolbarFullScreenVisibility
   workoutPreview?: Readonly<{
     workout: string
     isPresented: Readonly<{ value: boolean; onChange: (value: boolean) => void }>
   }>
+  /** Needs iOS 26. An older iOS leaves it out. */
   writingDirection?: SDKWritingDirection
+  /** Needs iOS 18.4. An older iOS leaves it out. */
   writingToolsAffordanceVisibility?: SDKWritingToolsAffordanceVisibility
+  /** Needs iOS 18. An older iOS leaves it out. */
   writingToolsBehavior?: SDKWritingToolsBehavior
   zIndex?: number | NativeState<number>
 }

@@ -3,6 +3,7 @@
 #include <webgpu/webgpu_cpp.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <list>
 #include <unordered_map>
@@ -26,6 +27,7 @@
 #include "include/gpu/graphite/dawn/DawnGraphiteTypes.h"
 #include "src/gpu/graphite/RasterPathUtils.h"
 #if !defined(__EMSCRIPTEN__)
+#include "frame_thread.h"
 #include "pipeline_key_cache.h"
 #endif
 #if defined(__APPLE__)
@@ -111,12 +113,15 @@ struct Surface {
   WGPUTextureFormat format;
 #if !defined(__EMSCRIPTEN__)
   std::unique_ptr<SkExecutor> executor;
+  // between a submit and its finish the context, the program and the composed rows are this thread's
+  FrameThread* thread = nullptr;
 #endif
   std::unique_ptr<skgpu::graphite::Context> context;
   std::unique_ptr<skgpu::graphite::Recorder> recorder;
   sk_sp<ImageProvider> imageProvider;
   std::unordered_map<uint32_t, Backing> backings;
-  bool pendingPaint = false, lost = false;
+  bool pendingPaint = false;
+  std::atomic_bool lost = false;
   // the last compose drew a still tree; another draws the same pixels until
   // pending holds a transaction
   bool still = false;
@@ -127,13 +132,19 @@ struct Surface {
   bool forwarding = false;
   std::vector<double> applied;
   std::vector<uint32_t> dropped;
-  bool sized = false;
+  bool sized = false, scrollLoops = false;
   LayerTree tree;
   std::unique_ptr<FrameProgram<WebGpuProcs>> program;
   std::vector<Layer> rows;
   std::vector<uint32_t> rowBackings;
   std::vector<WGPUTextureView> views;
 };
+
+static void finish([[maybe_unused]] const Surface& s) {
+#if !defined(__EMSCRIPTEN__)
+  if (s.thread) s.thread->finish();
+#endif
+}
 
 #if defined(__EMSCRIPTEN__)
 void retire(Surface* surface) {
@@ -152,6 +163,7 @@ void SurfaceDelete::operator()(Surface* surface) const {
 #if defined(__EMSCRIPTEN__)
   retire(surface);
 #else
+  finish(*surface);
   delete surface;
 #endif
 }
@@ -185,7 +197,8 @@ static void makeDrawingContext(const wgpu::Device& device,
   recorder = context->makeRecorder(recorderOptions);
 }
 
-SurfacePtr make(WGPUDevice device, WGPUTextureFormat format, [[maybe_unused]] PipelineKeyCache* pipelineKeys) {
+SurfacePtr make(WGPUDevice device, WGPUTextureFormat format, [[maybe_unused]] PipelineKeyCache* pipelineKeys,
+                [[maybe_unused]] FrameThread* thread) {
   if (!device || (format != WGPUTextureFormat_BGRA8Unorm && format != WGPUTextureFormat_RGBA8Unorm))
     return nullptr;
   SurfacePtr surface(new Surface);
@@ -194,6 +207,7 @@ SurfacePtr make(WGPUDevice device, WGPUTextureFormat format, [[maybe_unused]] Pi
   surface->format = format;
   skgpu::graphite::ContextOptions options;
 #if !defined(__EMSCRIPTEN__)
+  surface->thread = thread;
   if (pipelineKeys) {
     surface->executor = enablePipelineExecutor(options);
     pipelineKeys->observe(options);
@@ -220,7 +234,10 @@ SurfacePtr make(WGPUDevice device, WGPUTextureFormat format, [[maybe_unused]] Pi
 }
 
 void retain(Surface& s, uint32_t id) {
-  if (s.backings.try_emplace(id).second && id != kFrameBacking)
+  if (s.backings.contains(id)) return;
+  finish(s);
+  s.backings.try_emplace(id);
+  if (id != kFrameBacking)
     s.pending.insert(s.pending.end(), {kOpCreate, double(id), kBackingLayer, kOpParent, double(id), kRootLayer, -1});
 }
 
@@ -270,6 +287,7 @@ void publish(Surface& s, uint32_t id, bool painted) {
 void drop(Surface& s, uint32_t id) {
   const auto found = s.backings.find(id);
   if (found == s.backings.end()) return;
+  finish(s);
   if (found->second.view) s.program->forget(found->second.view.Get());
   s.backings.erase(found);
   s.pending.insert(s.pending.end(), {kOpDestroy, double(id)});
@@ -286,6 +304,7 @@ void scrollViewport(Surface& s, uint32_t parent, double x, double y, double widt
   const double viewport = kScrollViewport, backing = kScrollBacking;
   if (create) s.pending.insert(s.pending.end(), {kOpCreate, viewport, kGroupLayer,
       kOpParent, viewport, double(parent), -1, kOpParent, backing, viewport, -1});
+  if (create && s.scrollLoops) s.pending.insert(s.pending.end(), {kOpParent, double(kScrollWrap), viewport, -1});
   s.pending.insert(s.pending.end(), {
       kOpSetRange, viewport, kWidth, 2, width, height,
       kOpSetRange, viewport, kMatrix + 12, 2, x, y});
@@ -296,8 +315,26 @@ void moveScrollBacking(Surface& s, uint32_t parent, double x, double y) {
   ++s.backings.at(parent).composedGeneration;
 }
 
+void placeScrollLoop(Surface& s, uint32_t parent, bool vertical, int start, double x, double y) {
+  if (!std::exchange(s.scrollLoops, true)) s.pending.insert(s.pending.end(), {
+      kOpCreate, double(kScrollWrap), kBackingLayer, kOpParent, double(kScrollWrap), kRootLayer, -1});
+  const auto& b = s.backings.at(kScrollBacking);
+  const double rest = (vertical ? b.height : b.width) - start;
+  const auto place = [&](uint32_t id, double from, double length, double after) {
+    const double width = vertical ? b.width : length, height = vertical ? length : b.height;
+    s.pending.insert(s.pending.end(), {kOpSetRange, double(id), kWidth, 2, width, height,
+        kOpContents, double(id), length > 0 ? double(kScrollBacking) : 0, double(b.generation),
+        vertical ? 0 : from, vertical ? from : 0, width, height,
+        kOpSetRange, double(id), kMatrix + 12, 2, x + (vertical ? 0 : after), y + (vertical ? after : 0)});
+  };
+  place(kScrollBacking, start, rest, 0);
+  place(kScrollWrap, 0, start, rest);
+  ++s.backings.at(parent).composedGeneration;
+}
+
 void dropScrollBacking(Surface& s, uint32_t parent) {
   drop(s, kScrollBacking);
+  if (std::exchange(s.scrollLoops, false)) s.pending.insert(s.pending.end(), {kOpDestroy, double(kScrollWrap)});
   s.pending.insert(s.pending.end(), {kOpDestroy, double(kScrollViewport)});
   if (const auto found = s.backings.find(parent); found != s.backings.end())
     ++found->second.composedGeneration;
@@ -374,16 +411,35 @@ uint64_t contentGeneration(const Surface& s, uint32_t id) {
   return found == s.backings.end() ? 0 : found->second.composedGeneration;
 }
 
-bool composeContent(Surface& s, uint32_t id, WGPUTexture target, double timeMs) {
+static bool flattenContent(Surface& s, uint32_t id, double timeMs) {
   const auto found = s.backings.find(id);
-  if (s.lost || !target || found == s.backings.end() || !found->second.generation) return false;
+  if (s.lost || found == s.backings.end() || !found->second.generation || !applyPending(s)) return false;
+  s.tree.flatten(timeMs, s.rows, s.rowBackings, id);
+  return true;
+}
+
+static bool drawContent(Surface& s, WGPUTexture target) {
+  if (s.lost || !target) return false;
   const uint32_t width = wgpuTextureGetWidth(target), height = wgpuTextureGetHeight(target);
   if (wgpuTextureGetFormat(target) != s.format || !width || !height) return false;
-  if (!applyPending(s)) return false;
-  s.tree.flatten(timeMs, s.rows, s.rowBackings, id);
   submitCoreFrame(s, target, width, height);
   return true;
 }
+
+bool composeContent(Surface& s, uint32_t id, WGPUTexture target, double timeMs) {
+  return target && flattenContent(s, id, timeMs) && drawContent(s, target);
+}
+
+#if !defined(__EMSCRIPTEN__)
+bool presentContent(Surface& s, uint32_t id, double timeMs, std::function<WGPUTexture()> target,
+                    std::function<void()> presented) {
+  if (!flattenContent(s, id, timeMs)) return false;
+  s.thread->run([&s, target = std::move(target), presented = std::move(presented)] {
+    if (drawContent(s, target())) presented();
+  });
+  return true;
+}
+#endif
 
 struct ClientLayer {
   wgpu::Texture textures[2];
@@ -578,18 +634,22 @@ void finishCssForegrounds(CssEffectRenderer& r) {
 }
 #endif
 
+static void submitRecording(Surface& s, skgpu::graphite::Recording* recording) {
+  if (s.context->isDeviceLost() || (recording && (!s.context->insertRecording({recording}) ||
+      !s.context->submit(skgpu::graphite::SubmitInfo(skgpu::graphite::SyncToCpu::kNo)))))
+    s.lost = true;
+}
+
 static int submit(Surface& s) {
-  if (s.lost || s.context->isDeviceLost()) {
-    s.lost = true;
-    return -1;
-  }
-  std::unique_ptr<skgpu::graphite::Recording> recording = s.recorder->snap();
+  if (s.lost) return -1;
+  std::shared_ptr<skgpu::graphite::Recording> recording = s.recorder->snap();
   const int approximate = skgpu::graphite::TakeApproximateWholeMaskDraws() > 0 ? 2 : 0;
-  if (recording && (!s.context->insertRecording({recording.get()}) ||
-      !s.context->submit(skgpu::graphite::SubmitInfo(skgpu::graphite::SyncToCpu::kNo)))) {
-    s.lost = true;
-    return -1;
-  }
+#if !defined(__EMSCRIPTEN__)
+  if (s.thread) s.thread->run([&s, recording] { submitRecording(s, recording.get()); });
+  else
+#endif
+    submitRecording(s, recording.get());
+  if (s.lost) return -1;
   s.pendingPaint = false;
   return 1 | approximate;
 }
@@ -600,6 +660,7 @@ bool submitFrame(Surface& s) {
 
 void trim(Surface& s, bool full) {
   if (s.lost || !s.context || !s.recorder) return;
+  finish(s);
   if (full) {
     if (s.imageProvider) s.imageProvider->clear();
     s.recorder->freeGpuResources();
@@ -621,6 +682,7 @@ extern "C" int peach_frame_graphite_submit() {
 extern "C" int peach_frame_graphite_outstanding() {
   if (!gSubmitting) return 0;
   auto& s = *gSubmitting;
+  peach_core_gpu::finish(s);
   s.context->checkAsyncWorkCompletion();
   if (s.context->isDeviceLost()) s.lost = true;
   return s.lost ? -1 : 0;

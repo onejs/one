@@ -17,7 +17,7 @@ import { prepareWebGpuPort } from '../../scripts/canvaskit-webgpu-port.ts'
 import { worldFeatures, worldWasmSources } from '../../scripts/canvaskit-world-build.ts'
 import { cppChecks } from '../build/cpp-checks.ts'
 import { TIER1_GESTURES_BROTLI, WORLD_WASM_BROTLI } from '../web/tier-budgets.ts'
-import { buildPhysics, physicsInputs } from '../world/physics/build.ts'
+import { ktx2, physics, type GameLibrary } from '../world/libraries.ts'
 import { wasmSkiaTree } from './wasmSkia.ts'
 
 const here = import.meta.dirname
@@ -55,9 +55,10 @@ export function buildGestures() {
 }
 
 function buildBrowserKernel(
-  name: 'gestures' | 'list-policy' | 'world' | 'physics',
+  name: 'gestures' | 'list-policy' | 'world' | GameLibrary['name'],
   sources: readonly string[],
   brotliBudget?: number,
+  library?: GameLibrary,
 ) {
   const { emsdkRevision } = canvasKitRevisions(engine, 'headless')
   const cache = join(homedir(), 'builders/canvaskit', name)
@@ -101,13 +102,14 @@ function buildBrowserKernel(
       throw new Error(
         `browser ${name} requires Emscripten ${emscriptenVersion}: ${compiler}`,
       )
-    if (name === 'physics') {
-      buildPhysics(work, [
+    if (library) {
+      library.build(work, [
         '-DCMAKE_TOOLCHAIN_FILE=' +
           join(dirname(compiler), 'cmake/Modules/Platform/Emscripten.cmake'),
       ])
-    } else if (name !== 'world') linkKernel(compiler, staged, sources, name, brotliBudget)
-    if (name === 'world' || name === 'physics') checkBudget(staged, name, brotliBudget)
+    } else if (name === 'gestures' || name === 'list-policy')
+      linkKernel(compiler, staged, sources, name, brotliBudget)
+    if (name === 'world' || library) checkBudget(staged, name, brotliBudget)
     if (name === 'world')
       for (const feature of worldFeatures) {
         const filename = 'world-' + feature + '.wasm'
@@ -146,7 +148,13 @@ const builders = new Map([
         () => join(dirname(buildWorld()), 'world-' + feature + '.wasm'),
       ] as const,
   ),
-  ['physics', () => buildBrowserKernel('physics', physicsInputs)],
+  ...[physics, ktx2].map(
+    (library) =>
+      [
+        library.name,
+        () => buildBrowserKernel(library.name, library.inputs, undefined, library),
+      ] as const,
+  ),
 ])
 export const oneBrowserKernels = oneBrowserKernelPaths.map(
   ({ name, module, request }) => ({

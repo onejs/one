@@ -1,5 +1,5 @@
 diff --git a/wrangler-dist/cli.js b/wrangler-dist/cli.js
-index 6a5b3a9..1359dde 100644
+index 6a5b3a9..e4441ad 100644
 --- a/wrangler-dist/cli.js
 +++ b/wrangler-dist/cli.js
 @@ -147141,7 +147141,8 @@
@@ -12,7 +12,7 @@ index 6a5b3a9..1359dde 100644
    } catch {
    }
    if (url4 === void 0 || !url4.host.match(/[:.]/) && url4.hostname !== "localhost") {
-@@ -148303,20 +148304,24 @@ async function deployContainers(config2, containerDeployments, {
+@@ -148303,20 +148304,24 @@
    }
  }
  async function fetchUploadedVersion(config2, accountId, scriptName, versionId) {
@@ -41,7 +41,66 @@ index 6a5b3a9..1359dde 100644
  }
  function isUploadedVersionNotReadyError(error64) {
    return error64 instanceof Error && "code" in error64 && error64.code === 100146;
-@@ -186936,7 +186941,7 @@
+@@ -170221,6 +170226,31 @@
+     }, "hashFile");
+   }
+ });
++// a site's assets take 16 seconds to hash on one thread.
++async function hashFiles(files) {
++  const { Worker } = require("worker_threads");
++  const count = Math.min(8, os7.availableParallelism(), Math.ceil(files.length / 500));
++  const source = `const { parentPort, workerData } = require("worker_threads");
++const { readFileSync } = require("fs");
++const { extname } = require("path");
++const { hash } = require(workerData.blake3);
++parentPort.postMessage(workerData.files.map((file) =>
++  hash(readFileSync(file).toString("base64") + extname(file).substring(1)).toString("hex").slice(0, 32)));`;
++  const hashes = new Array(files.length);
++  await Promise.all(Array.from({ length: count }, (_2, shard) => new Promise((resolve3, reject) => {
++    const worker = new Worker(source, {
++      eval: true,
++      workerData: { blake3: require.resolve("blake3-wasm"), files: files.filter((_3, index) => index % count === shard) }
++    });
++    worker.once("message", (values) => {
++      values.forEach((value, index) => hashes[index * count + shard] = value);
++      resolve3();
++    });
++    worker.once("error", reject);
++    worker.once("exit", (code) => reject(new Error(`asset hashing worker exited with code ${code}`)));
++  })));
++  return hashes;
++}
+ 
+ // ../deploy-helpers/src/deploy/helpers/jwt.ts
+ var decodeJwtPayload, isJwtExpired;
+@@ -170804,6 +170834,7 @@
+       const files = await fs$1.readdir(dir2, { recursive: true });
+       logReadFilesFromDirectory(dir2, files);
+       const manifest = {};
++      const assets = [];
+       const { assetsIgnoreFunction, assetsIgnoreFilePresent } = await createAssetsIgnoreFunction(dir2).catch((error64) => {
+         if (error64 instanceof InvalidAssetsIgnoreError) {
+           throw new UserError(error64.message, {
+@@ -170845,13 +170876,14 @@
+                 { telemetryMessage: "Asset too large" }
+               );
+             }
+-            manifest[normalizeFilePath(relativeFilepath)] = {
+-              hash: hashFile(filepath),
+-              size: filestat.size
+-            };
++            assets.push({ key: normalizeFilePath(relativeFilepath), filepath, size: filestat.size });
+           }
+         })
+       );
++      const hashes = await hashFiles(assets.map((asset) => asset.filepath));
++      assets.forEach(({ key, size }, index) => {
++        manifest[key] = { hash: hashes[index], size };
++      });
+       return manifest;
+     }, "buildAssetManifest");
+     __name(logAssetUpload, "logAssetUpload");
+@@ -186936,7 +186968,7 @@
      // The one switch for local observability: this env var tells Miniflare core
      // to attach the trace collector to each user worker.
      unsafeObservability: getLocalObservabilityEnabledFromEnv(),

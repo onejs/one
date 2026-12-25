@@ -19,6 +19,8 @@ constexpr uint32_t kScrollReservedTitle = 1u << 15;
 constexpr uint32_t kScrollSoftTopEdge = 1u << 2;
 // the scroll hides its top edge effect, so a bar over it draws none
 constexpr uint32_t kScrollHiddenTopEdge = 1u << 3;
+// the offset command aligns a swiftui list row
+constexpr uint32_t kScrollListRow = 1u << 4;
 constexpr uint32_t kScrollIndicatorMask =
     PEACH_SCROLL_NO_HORIZONTAL_INDICATOR | PEACH_SCROLL_NO_VERTICAL_INDICATOR;
 enum KeyboardDismissMode : uint32_t {
@@ -76,6 +78,7 @@ ControllerState* const* controllerStateAddresses(size_t capacity);
 void configureController(int slot, const double* values, size_t count);
 void setNavigationInsets(peach_node node, double top, double bottom, bool reservedTitle = false,
                          double largeTitleHeight = 0);
+void setLargeTitle(peach_node node, double height, double topGap);
 void setControllerBottomInset(peach_node node, double bottom);
 bool stageSwiftLayoutInsets(int slot, peach_swift::Insets insets);
 bool swiftLayoutInsetsChanged(const SceneController& controller);
@@ -134,6 +137,8 @@ void updateReactKeyboardScroll(int rootSlot, peach_node editor, double keyboardT
 std::optional<std::array<double, 4>> reactKeyboardScrollInsets(peach_node scroll, bool client);
 // uikit's adjustedContentInset as the controller resolved it: top, left, bottom, right
 std::array<double, 4> adjustedScrollInsets(peach_node scroll);
+// the insets swiftui reads: a closed large title no longer counts
+std::array<double, 4> reportedScrollInsets(peach_node scroll);
 std::vector<ControllerAnchor> mountedAnchorFrames(peach_node scroll);
 std::optional<edge_effect::State> readEdgeEffect(const double* data);
 bool gestureScrollMatches(int slot, int axis);

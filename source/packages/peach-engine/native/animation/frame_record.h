@@ -124,6 +124,14 @@ struct alignas(64) FrameRecord {
 };
 
 static_assert(sizeof(FrameRecord) == kFrameRecordBytes, "FrameRecord must be 128 bytes");
+
+// what follows the record in its shared page. the guest and display clocks occupy bytes 128
+// through 191 (guest-clock.ts). a host that copies the page between processes copies
+// kFramePageBytes of it, so a new field goes before that and moves it (wire.js FRAME_PAGE_WORDS).
+inline constexpr size_t kStatusBackdropOffset = kFrameRecordBytes + 64;
+inline constexpr size_t kKeyboardShownOffset = kStatusBackdropOffset + sizeof(uint64_t);
+inline constexpr size_t kUiInputOffset = kKeyboardShownOffset + 2 * sizeof(uint64_t);
+inline constexpr size_t kFramePageBytes = kUiInputOffset + sizeof(uint64_t);
 static_assert(offsetof(FrameRecord, frame_number) == 16);
 static_assert(offsetof(FrameRecord, display_time_bits) == 24);
 static_assert(offsetof(FrameRecord, deadline_bits) == 32);

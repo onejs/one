@@ -10,11 +10,13 @@ export function gpuDevice(gpu: GPU) {
         shared = undefined
         return undefined
       }
-      const requiredFeatures: GPUFeatureName[] = adapter.features.has(
-        'rg11b10ufloat-renderable',
-      )
-        ? ['rg11b10ufloat-renderable']
-        : []
+      const requiredFeatures = (
+        [
+          'rg11b10ufloat-renderable',
+          'texture-compression-astc',
+          'texture-compression-bc',
+        ] as const
+      ).filter((feature) => adapter.features.has(feature))
       const device = await adapter.requestDevice(
         requiredFeatures.length ? { requiredFeatures } : undefined,
       )

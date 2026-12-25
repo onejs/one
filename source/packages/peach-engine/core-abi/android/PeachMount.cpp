@@ -40,16 +40,30 @@ constexpr jint kMountUnchanged = -1;
 // only nodes whose published record changed reached java
 constexpr jint kMountPartial = -2;
 using MountState = std::array<jlong, 8>;
-using MountRecord = std::array<uint64_t, 55>;
+using MountRecord = std::array<uint64_t, 54>;
 
 // what java last received for each node, so an unchanged node costs no jni call
 struct Published {
   struct Entry {
-    MountRecord record;
+    MountRecord record{};
     uint32_t pass = 0;
-    jint nextChild = 0;
+    // what a pass reads again below the node: nothing it was not told of, its children, or everything
+    enum { Told, Children, All } reads = Told;
+    // its children as java holds them, and as this pass places them
+    std::vector<jlong> children, placed;
+    // its place among its siblings, the last such place this pass met among its children, and whether
+    // they left that order. java keeps the order of what it holds, so a gap or a new sibling moves none
+    jint index = 0, last = -1;
+    bool reordered = false;
+    bool keeps(const Entry& child) {
+      if (child.index <= last) reordered = true;
+      last = child.index;
+      return !reordered;
+    }
   };
+  // entry 0 holds the roots
   std::unordered_map<jlong, Entry> nodes;
+  std::vector<jlong> visited;
   uint32_t pass = 0;
 };
 
@@ -64,8 +78,29 @@ struct Mount {
   bool partial;
   // java reads more than the record for these nodes, and places their children by call order
   const std::unordered_set<jlong>& forced;
-  jint nextRootChild = 0;
 };
+constexpr size_t kParentField = 0;
+
+int changesOf(const Mount& mount, int slot) {
+  const auto& changes = mount.core->active->mountChanges;
+  return size_t(slot) < changes.size() ? changes[slot] : 0;
+}
+
+// no change was reported in the subtree, and java holds it in this place
+bool same(void* user, int slot, int parent) {
+  auto& mount = *static_cast<Mount*>(user);
+  if (!mount.partial || mount.drawnScopes || changesOf(mount, slot)) return false;
+  const auto handle = static_cast<jlong>(mount.core->table->handle(slot));
+  const auto parentKey = static_cast<jlong>(mount.core->table->handle(parent));
+  auto& nodes = mount.published.nodes;
+  const auto entry = nodes.find(handle), place = nodes.find(parentKey);
+  if (entry == nodes.end() || place == nodes.end() || place->second.reads != Published::Entry::Told ||
+      static_cast<jlong>(entry->second.record[kParentField]) != parentKey ||
+      !place->second.keeps(entry->second)) return false;
+  entry->second.index = static_cast<jint>(place->second.placed.size());
+  place->second.placed.push_back(handle);
+  return true;
+}
 
 template <typename Channel>
 jint color(const Channel rgba[4]) {
@@ -108,6 +143,11 @@ void visit(void* user, const peach_mount_node* node) {
         (~presentation.bounceAxes & 3) << 3 | (~presentation.chainAxes & 3) << 5;
   }
   const bool drawn = mount.drawnScopes && peach_core_impl::layersDrawsContent(mount.core, node->node);
+  if (!mount.core->active->drawnEffects && parent >= 0 && peach_core_impl::layersPaintEffect(mount.core, slot)) {
+    for (int at = parent; at >= 0; at = mount.core->table->integers(at)[peach_scene::kParent])
+      if (mount.core->table->slot(at).kind == PEACH_NODE_SCROLL ||
+          peach_core_impl::hostedCssScrollAxis(mount.core, at) >= 0) mount.core->active->drawnEffects = true;
+  }
   peach_image_draw image{};
   if (node->kind == PEACH_NODE_IMAGE) peach_image_read(mount.core, node->node, &image);
   peach_accessibility_record semantic{};
@@ -138,7 +178,9 @@ void visit(void* user, const peach_mount_node* node) {
   const auto parentKey = static_cast<jlong>(parentHandle);
   auto& nodes = mount.published.nodes;
   // a parent always visits before its children, which java places by this index
-  const jint index = parentKey ? nodes[parentKey].nextChild++ : mount.nextRootChild++;
+  auto& holder = nodes[parentKey];
+  const auto index = static_cast<jint>(holder.placed.size());
+  holder.placed.push_back(handle);
   uint64_t textRevision = 0, textPaintRevision = 0, vectorRevision = 0;
   if (node->kind == PEACH_NODE_TEXT && !inlineRevision) {
     const peach_text_record* text;
@@ -159,7 +201,7 @@ void visit(void* user, const peach_mount_node* node) {
     else
       record[field++] = static_cast<uint64_t>(value);
   };
-  put(parentKey); put(index); put(kind); put(horizontal); put(cssScroll); put(semantic.flags);
+  put(parentKey); put(kind); put(horizontal); put(cssScroll); put(semantic.flags);
   put(node->interface_style); put(x); put(frame.y); put(frame.width); put(frame.height);
   put(node->opacity); put(color(node->background)); put(color(node->color)); put(node->font_size);
   put(weight); put(node->clips); put(image.resource); put(pixelated); put(image.repeat);
@@ -172,10 +214,16 @@ void visit(void* user, const peach_mount_node* node) {
   put(drawn); put(hidden); put(contentWidth); put(contentHeight); put(textRevision); put(textPaintRevision); put(vectorRevision);
   auto& entry = nodes[handle];
   const bool changed = entry.pass == 0 || entry.record != record;
+  using Entry = Published::Entry;
+  const bool inPlace = entry.pass && entry.record[kParentField] == record[kParentField] && holder.keeps(entry);
+  entry.index = index;
+  const int changes = changesOf(mount, slot);
+  entry.reads = holder.reads == Entry::All || (changes & peach_core_impl::kMountSubtree) ? Entry::All
+      : changed || mount.forced.contains(handle) ? Entry::Children : Entry::Told;
   if (changed) entry.record = record;
   entry.pass = mount.published.pass;
-  entry.nextChild = 0;
-  if (mount.partial && !changed && !drawn && !mount.forced.contains(handle) &&
+  mount.published.visited.push_back(handle);
+  if (mount.partial && !changed && inPlace && !drawn && !mount.forced.contains(handle) &&
       !(parentKey && mount.forced.contains(parentKey)))
     return;
   jfloatArray radii = nullptr;
@@ -260,8 +308,9 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
     env->GetLongArrayRegion(publishedState, 0, previous.size(), previous.data());
     if (env->ExceptionCheck()) return PEACH_E_HOST;
     if (state == previous && !propertiesChanged && !pendingLayout) return kMountUnchanged;
-    // the root, appearance and scheme reach every view, so they publish the whole tree
-    partial = std::equal(state.begin() + 3, state.end(), previous.begin() + 3);
+    // the root and the device's scheme reach every view, so they publish the whole tree. a css scheme
+    // is in each node's record, and java replaces the views under one that changed
+    partial = std::equal(state.begin() + 3, state.end() - 1, previous.begin() + 3);
   }
   const auto type = env->GetObjectClass(view);
   const auto node = env->GetMethodID(type, "node", "(JJIZIIIDDDDFIIFIZIZZDDDD[FJDDDDJ[FFFIIZZDDI)V");
@@ -274,20 +323,42 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
   }
   Mount mount{env, view, node, instance, accessibility != JNI_FALSE, drawnScopes != JNI_FALSE,
       published, partial, forced};
-  const auto result = peach_core_impl::readMount(instance, surfaceId, visit, &mount, mount.drawnScopes, false);
+  auto& nodes = published.nodes;
+  nodes[0].pass = published.pass;
+  published.visited.assign(1, 0);
+  for (const jlong handle : forced)
+    if (const int slot = peach_core_impl::slotOf(instance, handle); slot >= 0)
+      peach_core_impl::mountChanged(instance, slot, peach_core_impl::kMountSelf);
+  const auto result = peach_core_impl::readMount(instance, surfaceId, visit, &mount, mount.drawnScopes, false, same);
   if (result != PEACH_OK || env->ExceptionCheck()) {
-    published.nodes.clear();
+    nodes.clear();
     return result == PEACH_OK ? PEACH_E_HOST : result;
   }
+  for (const int slot : active.mountChangedSlots) instance->active->mountChanges[slot] = 0;
+  instance->active->mountChangedSlots.clear();
   std::vector<jlong> gone;
-  for (auto entry = published.nodes.begin(); entry != published.nodes.end();) {
-    if (entry->second.pass == published.pass) {
-      ++entry;
-      continue;
-    }
-    if (partial) gone.push_back(entry->first);
-    entry = published.nodes.erase(entry);
+  // a node its parent no longer places is gone with what is still under it
+  const auto drop = [&](auto&& self, jlong handle, jlong parent) -> void {
+    const auto found = nodes.find(handle);
+    if (found == nodes.end() || found->second.pass == published.pass ||
+        static_cast<jlong>(found->second.record[kParentField]) != parent) return;
+    const auto children = std::move(found->second.children);
+    nodes.erase(found);
+    gone.push_back(handle);
+    for (const jlong child : children) self(self, child, handle);
+  };
+  for (const jlong handle : published.visited) {
+    auto& entry = nodes[handle];
+    std::vector<jlong> before;
+    before.swap(entry.children);
+    entry.children.swap(entry.placed);
+    entry.last = -1;
+    entry.reordered = false;
+    if (before == entry.children) continue;
+    const std::unordered_set<jlong> kept(entry.children.begin(), entry.children.end());
+    for (const jlong child : before) if (!kept.contains(child)) drop(drop, child, handle);
   }
+  if (!partial) gone.clear();
   if (!gone.empty()) {
     const auto handles = env->NewLongArray(gone.size());
     if (!handles) return PEACH_E_NO_MEMORY;

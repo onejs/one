@@ -255,8 +255,8 @@ export async function uploadToR2(
   timeoutMs = 300_000,
 ): Promise<string> {
   // a native image is read by every host, so an address only its builder's bridge answers is a 404
-  if (key.startsWith('native/') && key.endsWith('.json') && !contentEncoding) {
-    let text = body.toString()
+  if (key.startsWith('native/') && key.endsWith('.json')) {
+    let text = (contentEncoding === 'br' ? brotliDecompressSync(body) : body).toString()
     // an escaped quote is text inside a value, such as a url in a header's comment.
     const local =
       /(?<!\\)"(?:\/__peach\/|https?:\/\/(?:[^"/]*\.)?(?:localhost|127\.0\.0\.1)[:/])[^"]*"/g

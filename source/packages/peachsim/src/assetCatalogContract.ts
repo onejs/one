@@ -224,6 +224,29 @@ export const SF_SYMBOL_WEIGHT_AXIS = {
   black: 1000,
 } as const
 export type SfSymbolWeight = keyof typeof SF_SYMBOL_WEIGHT_AXIS
+// a catalog symbol as native code asks for it, by indices into the lists here
+export type RecordedSymbolDrawing = readonly [
+  name: string,
+  scale: number,
+  weight: number,
+  colorMode: number,
+]
+
+export function isRecordedSymbolDrawings(
+  value: unknown,
+): value is RecordedSymbolDrawing[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (drawing) =>
+        Array.isArray(drawing) &&
+        drawing.length === 4 &&
+        typeof drawing[0] === 'string' &&
+        drawing.slice(1).every(Number.isSafeInteger),
+    )
+  )
+}
+
 export const SF_SYMBOL_WEIGHTS: readonly SfSymbolWeight[] = [
   'ultraLight',
   'thin',

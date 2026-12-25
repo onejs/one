@@ -1,9 +1,10 @@
 #pragma once
 #import <AppKit/AppKit.h>
 #import <JavaScriptCore/JavaScript.h>
+#import "PeachMacWindowHold.h"
 #include "../../native/core/peach_core.h"
 
-@interface PeachMacGPU : NSObject
+@interface PeachMacGPU : PeachMacWindowHold
 - (instancetype)initWithRoot:(NSView*)root;
 - (NSView*)view:(peach_node)node;
 - (BOOL)shader:(peach_node)node source:(NSString*)source backdrop:(BOOL)backdrop size:(NSUInteger)size;
@@ -14,7 +15,5 @@
                 node:(peach_node)node requestFrame:(void (^)(void))requestFrame;
 - (peach_status)draw:(peach_core*)core;
 - (void)remove:(peach_node)node;
-- (BOOL)holdWindow:(NSWindow*)window;
 - (void)skinRipple:(NSWindow*)window source:(NSString*)source duration:(double)duration;
-- (BOOL)settleHold;
 @end

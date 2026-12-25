@@ -42,16 +42,19 @@ export const worldWasmSources = (engine: string) => [
   ].map((file) => join(engine, 'core-abi/world', file + '.cpp')),
 ]
 
+// a published game asks only for the modules its own version knew, so a function that a released
+// base module had never moves into one of these
 const worldFeatureFunctions = {
   animation:
     /(^peach_web_world_(?:animation_asset|animate)$|peach::world::animation::|^peach::world::(?:Animator::(?:palette|tick|asset|find)|Renderer::uploadSkins)\\28)/,
   effects:
-    /(peach::world::(?:effectAssets|parseOutputs|oceanWaveAssets)<|^peach::world::Renderer::(?:collectEffects|drawEffects|ensureEffectTargets|encodeMotion|captureMotion|encodeOcean)\\28)/,
+    /(peach::world::(?:effectAssets|cameraMaterialAssets|parseOutputs|oceanWaveAssets)<|^peach::world::Renderer::(?:collectEffects|drawEffects|drawOpaqueEffects|effectFrame|drawCameraMaterial|ensureEffectTargets|encodeMotion|captureMotion|jitterProjection|drawTemporal|encodeOcean)\\28)/,
   particles:
-    /(peach::world::computeAssets<|^peach::world::Renderer::(?:syncParticles|simulateParticles|runComputes|runKernels|syncCounts)\\28)/,
+    /(peach::world::computeAssets<|^peach::world::Renderer::(?:syncParticles|simulateParticles|runComputes|collectKernels|encodeKernels|syncCounts|syncLevels|encodeLevels)\\28)/,
   environment:
-    /(peach::world::environmentAssets<|^peach::world::Renderer::(?:bindEnvironment|captureProbes)\\28)/,
-  lighting: /^peach::world::Renderer::(?:collectAreaLights|drawDepthOverlays)\\28/,
+    /(peach::world::environmentAssets<|^peach::world::Renderer::(?:bindEnvironment|captureProbes|updateLightProbes|relightProbes)\\28)/,
+  lighting:
+    /^peach::world::Renderer::(?:collectAreaLights|drawDepthOverlays|hideOccluded|captureOccluders)\\28/,
 }
 export const worldFeatures = [
   'animation',
@@ -311,6 +314,10 @@ export async function buildWorldWasm(
     '--no-inline=*effectAssets*',
     '--no-inline=*Renderer::collectEffects*',
     '--no-inline=*Renderer::drawEffects*',
+    '--no-inline=*Renderer::drawOpaqueEffects*',
+    '--no-inline=*Renderer::effectFrame*',
+    '--no-inline=*Renderer::drawCameraMaterial*',
+    '--no-inline=*cameraMaterialAssets*',
     '--no-inline=*Renderer::ensureEffectTargets*',
     '--no-inline=*Renderer::encodeMotion*',
     '--no-inline=*Renderer::captureMotion*',
@@ -320,12 +327,21 @@ export async function buildWorldWasm(
     '--no-inline=*Renderer::syncParticles*',
     '--no-inline=*Renderer::simulateParticles*',
     '--no-inline=*Renderer::runComputes*',
-    '--no-inline=*Renderer::runKernels*',
+    '--no-inline=*Renderer::collectKernels*',
+    '--no-inline=*Renderer::encodeKernels*',
     '--no-inline=*Renderer::syncCounts*',
+    '--no-inline=*Renderer::syncLevels*',
+    '--no-inline=*Renderer::hideOccluded*',
+    '--no-inline=*Renderer::captureOccluders*',
+    '--no-inline=*Renderer::jitterProjection*',
+    '--no-inline=*Renderer::drawTemporal*',
+    '--no-inline=*Renderer::encodeLevels*',
     '--no-inline=*computeAssets*',
     '--no-inline=*environmentAssets*',
     '--no-inline=*Renderer::bindEnvironment*',
     '--no-inline=*Renderer::captureProbes*',
+    '--no-inline=*Renderer::updateLightProbes*',
+    '--no-inline=*Renderer::relightProbes*',
     '--no-inline=*Renderer::collectAreaLights*',
     '--no-inline=*Renderer::drawDepthOverlays*',
     '-Oz',
@@ -371,13 +387,66 @@ function splitWorld(
   const primary = join(area, 'world-primary.wasm')
   const manifest = join(area, 'world-functions')
   run([join(binaryen, 'wasm-dis'), wasm, '--all-features', '-o', wat])
-  const names = Array.from(
-    readFileSync(wat, 'utf8').matchAll(/^ \(func \$([^ \n]+)/gm),
-    ([, name]) => name,
+  const text = readFileSync(wat, 'utf8')
+  const calls = new Map(
+    Array.from(
+      text.matchAll(/^ \(func \$([^ \n]+)([\s\S]*?)^ \)/gm),
+      ([, name, body]) => [
+        name!,
+        Array.from(body!.matchAll(/call \$([^\s)]+)/g), ([, callee]) => callee!),
+      ],
+    ),
   )
+  const owners = new Map<string, string>()
+  for (const name of calls.keys())
+    for (const feature of worldFeatures)
+      if (worldFeatureFunctions[feature].test(name)) owners.set(name, feature)
+  // the optimizer folds identical helpers of different features into one, which then has to stay
+  // in the base module: a feature cannot call into another that may never load
+  for (let moved = true; moved;) {
+    moved = false
+    for (const [name, callees] of calls)
+      for (const callee of callees) {
+        const owner = owners.get(callee)
+        const caller = owners.get(name)
+        if (!owner || owner === caller || (!caller && !callee.includes('lambda')))
+          continue
+        moved = owners.delete(callee)
+      }
+  }
+  // what only one feature calls loads with it. the table, exports and references reach a function
+  // without a call, so those stay
+  const callers = new Map<string, Set<string>>()
+  for (const [name, callees] of calls)
+    for (const callee of callees) {
+      const from = callers.get(callee) ?? new Set()
+      callers.set(callee, from.add(name))
+    }
+  const referenced = new Set<string>()
+  for (const [line] of text.matchAll(
+    /^ \((?:elem|export|start) .*$|\(ref\.func [^)]*\)/gm,
+  ))
+    for (const [, name] of line.matchAll(/\$([^\s)]+)/g)) referenced.add(name!)
+  for (let moved = true; moved;) {
+    moved = false
+    for (const [name, from] of callers) {
+      if (owners.has(name) || referenced.has(name) || !calls.has(name)) continue
+      const features = new Set(Array.from(from, (caller) => owners.get(caller)))
+      const [feature] = features
+      if (
+        !feature ||
+        features.size > 1 ||
+        calls.get(name)!.some((callee) => (owners.get(callee) ?? feature) !== feature)
+      )
+        continue
+      owners.set(name, feature)
+      moved = true
+    }
+  }
   const sections = worldFeatures.map((feature) => {
-    const pattern = worldFeatureFunctions[feature]
-    const selected = names.filter((name) => pattern.test(name))
+    const selected = Array.from(owners.keys()).filter(
+      (name) => owners.get(name) === feature,
+    )
     if (!selected.length)
       throw new Error('world ' + feature + ' functions are missing from the split link')
     return ['world-' + feature, ...selected].join('\n')

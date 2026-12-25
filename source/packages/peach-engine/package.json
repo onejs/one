@@ -209,6 +209,7 @@
     "./recording/headless": "./plugins/recording/headless.ts",
     "./recording/browser-upload": "./plugins/recording/browser-upload.ts",
     "./core-abi/apple/dev": "./core-abi/apple/dev.ts",
+    "./core-abi/android/gameLibraries": "./core-abi/android/gameLibraries.ts",
     "./core-abi/android/link-host": "./core-abi/android/link-host.ts",
     "./core-abi/android/linux-vm/kernel": "./core-abi/android/linux-vm/kernel.ts",
     "./core-abi/android/prepare-bun-engine": "./core-abi/android/prepare-bun-engine.ts",
@@ -216,7 +217,8 @@
     "./core-abi/android/sdk": "./core-abi/android/sdk.ts",
     "./core-abi/closure/bun-program": "./core-abi/closure/bun-program.ts",
     "./core-abi/native/background-workers": "./core-abi/native/background-workers.ts",
-    "./core-abi/build/one-sdk": "./core-abi/build/one-sdk.ts"
+    "./core-abi/build/one-sdk": "./core-abi/build/one-sdk.ts",
+    "./core-abi/world/libraries": "./core-abi/world/libraries.ts"
   },
   "scripts": {},
   "dependencies": {

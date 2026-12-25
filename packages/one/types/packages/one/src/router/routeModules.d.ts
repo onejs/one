@@ -38,7 +38,7 @@ interface LoadedRoute {
     SuspenseFallback?: ComponentType<SuspenseFallbackProps>;
 }
 export declare const routeName: (file: string) => string;
-export type RouteModules = Record<string, () => LoadedRoute | Promise<LoadedRoute>>;
+export type RouteModules = Record<string, (prefetch?: () => boolean) => LoadedRoute | Promise<LoadedRoute>>;
 export declare class RouteModuleCache {
     #private;
     constructor(modules: RouteModules);
@@ -47,11 +47,11 @@ export declare class RouteModuleCache {
         file: string;
         layouts: readonly RouteModule[];
     }): LoadedRoute[] | undefined;
-    load(file: string): Promise<LoadedRoute>;
+    load(file: string, prefetch?: boolean): Promise<LoadedRoute>;
     preload(route: {
         file: string;
         layouts: readonly RouteModule[];
-    }): Promise<LoadedRoute[]>;
+    }, prefetch?: boolean): Promise<LoadedRoute[]>;
     loadDocument(file: string): Promise<ComponentType<{
         children?: ReactNode | undefined;
     }>>;

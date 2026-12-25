@@ -131,7 +131,7 @@ export async function mount<P extends CreateAppProps>(
         : withBasePath(request)
     const module: { loader?: () => unknown } = await deployment.load(
       () => import(loaderUrl),
-      prefetch,
+      () => prefetch === true,
     )
     if (!module.loader) throw new Error(`Missing loader export in ${request}`)
     return module.loader()
@@ -142,7 +142,7 @@ export async function mount<P extends CreateAppProps>(
       routes: Object.fromEntries(
         Object.entries(options.routes).map(([file, load]) => [
           file,
-          () => deployment.load(load),
+          (prefetch?: () => boolean) => deployment.load(load, prefetch),
         ]),
       ),
       path: saved?.path ?? path,

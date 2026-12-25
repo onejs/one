@@ -135,12 +135,14 @@ struct Vertex { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 `
 
 export class EnvironmentGpu {
-  readonly shader = environmentWGSL
+  /** gains the light probe lookup once a scene has some */
+  shader = environmentWGSL
   readonly layout: GPUBindGroupLayout
   readonly emptyLayout: GPUBindGroupLayout
   readonly sampler: GPUSampler
   readonly emptySky: GPUTextureView
   readonly emptyProbe: GPUTextureView
+  readonly emptyVolume?: GPUTextureView
   readonly mip: GPURenderPipeline
   readonly textureIds = new Set<number>()
   readonly neutral: GPUTexture
@@ -148,6 +150,7 @@ export class EnvironmentGpu {
   static async create(
     device: GPUDevice,
     shadowEntries: readonly GPUBindGroupLayoutEntry[],
+    lightProbes: boolean,
     format: GPUTextureFormat = 'rgba16float',
   ) {
     const module = device.createShaderModule({ code: mipShader })
@@ -156,12 +159,13 @@ export class EnvironmentGpu {
       vertex: { module, entryPoint: 'vertex' },
       fragment: { module, entryPoint: 'fragment', targets: [{ format }] },
     })
-    return new EnvironmentGpu(device, shadowEntries, mip)
+    return new EnvironmentGpu(device, shadowEntries, lightProbes, mip)
   }
 
   private constructor(
     device: GPUDevice,
     shadowEntries: readonly GPUBindGroupLayoutEntry[],
+    lightProbes: boolean,
     mip: GPURenderPipeline,
   ) {
     const fragment = GPUShaderStage.FRAGMENT
@@ -176,6 +180,13 @@ export class EnvironmentGpu {
         { binding: 5, visibility: fragment, texture: { viewDimension: 'cube' } },
         { binding: 6, visibility: fragment, texture: { viewDimension: '2d-array' } },
         { binding: 7, visibility: fragment, sampler: { type: 'filtering' } },
+        ...(lightProbes
+          ? [
+              { binding: 8, visibility: fragment, buffer: { minBindingSize: 272 } },
+              { binding: 9, visibility: fragment, texture: {} },
+              { binding: 10, visibility: fragment, texture: {} },
+            ]
+          : []),
       ],
     })
     this.emptyLayout = device.createBindGroupLayout({ entries: [] })
@@ -191,6 +202,9 @@ export class EnvironmentGpu {
     })
     this.emptySky = this.neutral.createView({ dimension: 'cube' })
     this.emptyProbe = this.neutral.createView({ dimension: '2d-array' })
+    // sent only with light probes: the engine binds 8 to 10 when it gets this
+    if (lightProbes)
+      this.emptyVolume = this.neutral.createView({ dimension: '2d', arrayLayerCount: 1 })
     this.mip = mip
   }
 
@@ -206,6 +220,7 @@ export class EnvironmentGpu {
       sampler: this.sampler,
       emptySky: this.emptySky,
       emptyProbe: this.emptyProbe,
+      emptyVolume: this.emptyVolume,
       mip: this.mip,
       cubes,
     }

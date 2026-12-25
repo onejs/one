@@ -7,7 +7,6 @@
 #include "../peach_core_css.h"
 #include "../gpu/webgpu_jsc.h"
 #include <cstring>
-#include <dlfcn.h>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -124,15 +123,10 @@ static wgpu::Surface macGPUSurface(CALayer* layer) {
   NSMutableSet<PeachMacGPUView*>* _clockShaders;
   BOOL _shaderDrawFailed;
   NSMutableDictionary<NSNumber*, PeachMacGPUView*>* _views;
-  // the window as it looked before an appearance change, in a child window over all of it,
-  // titlebar included. a backdrop shader mounted during the change samples it and draws there.
-  NSWindow* _held;
-  id _heldImage;
-  NSView* _heldFrame;
+  // a backdrop shader mounted during an appearance change samples the held window and draws there.
   NSView* _heldDrawn;
   wgpu::Surface _heldSurface, _ownSurface;
   NSNumber* _heldOwner;
-  int _heldTicks;
   BOOL _drewHeld;
   std::optional<peach::apple::LayerShader> _skinRipple;
   double _skinRippleStart, _skinRippleDuration;
@@ -389,49 +383,17 @@ static wgpu::Surface macGPUSurface(CALayer* layer) {
 }
 
 - (BOOL)holdWindow:(NSWindow*)window {
-  if (!(window.occlusionState & NSWindowOcclusionStateVisible)) return NO;
-  using Capture = CGImageRef (*)(CGRect, CGWindowListOption, CGWindowID, CGWindowImageOption);
-  using CaptureList = CGImageRef (*)(CGRect, CFArrayRef, CGWindowImageOption);
-  // obsoleted in the macos 15 sdk for screen capture; an app may still image its own windows
-  static const auto capture = reinterpret_cast<Capture>(dlsym(RTLD_DEFAULT, "CGWindowListCreateImage"));
-  static const auto captureList = reinterpret_cast<CaptureList>(dlsym(RTLD_DEFAULT, "CGWindowListCreateImageFromArray"));
-  const auto options = kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution;
-  CGImageRef image = nullptr;
-  if (_skinRipple && _held.visible && captureList) {
-    NSArray* windows = @[@(_held.windowNumber), @(window.windowNumber)];
-    image = captureList(CGRectNull, (__bridge CFArrayRef)windows, options);
-  } else if (capture) {
-    image = capture(CGRectNull, kCGWindowListOptionIncludingWindow, CGWindowID(window.windowNumber), options);
-  }
-  if (!image) return NO;
-  _heldImage = CFBridgingRelease(image);
-  if (!_held) {
-    _held = [[NSWindow alloc] initWithContentRect:window.frame styleMask:NSWindowStyleMaskBorderless
-                                          backing:NSBackingStoreBuffered defer:NO];
-    _held.releasedWhenClosed = NO;
-    _held.opaque = NO;
-    _held.backgroundColor = NSColor.clearColor;
-    _held.hasShadow = NO;
-    _held.ignoresMouseEvents = YES;
-    _held.animationBehavior = NSWindowAnimationBehaviorNone;
+  if (![self holdWindow:window includingHold:_skinRipple.has_value()]) return NO;
+  if (!_heldDrawn) {
     NSView* content = _held.contentView;
-    _heldFrame = [[NSView alloc] initWithFrame:content.bounds];
-    _heldFrame.layer = [CALayer layer];
-    _heldFrame.wantsLayer = YES;
-    _heldFrame.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _heldDrawn = [[PeachMacHeldView alloc] initWithFrame:content.bounds];
     _heldDrawn.wantsLayer = YES;
     _heldDrawn.layer.opaque = NO;
     _heldDrawn.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    [content addSubview:_heldFrame];
     [content addSubview:_heldDrawn];
     _heldSurface = macGPUSurface(_heldDrawn.layer);
-    [window addChildWindow:_held ordered:NSWindowAbove];
   }
-  [_held setFrame:window.frame display:NO];
-  _heldFrame.layer.contents = _heldImage;
-  _heldFrame.hidden = NO;
-  _heldTicks = _heldOwner ? 30 : 8;
+  if (_heldOwner) _heldTicks = 30;
   return YES;
 }
 
@@ -458,9 +420,8 @@ static wgpu::Surface macGPUSurface(CALayer* layer) {
     owner->shader->surface = _ownSurface;
     owner->shader->width = 0;
   }
-  [_held.parentWindow removeChildWindow:_held];
-  [_held orderOut:nil];
-  _held = nil; _heldImage = nil; _heldFrame = nil; _heldDrawn = nil; _heldOwner = nil;
+  [super releaseHold];
+  _heldDrawn = nil; _heldOwner = nil;
   _heldSurface = nullptr; _ownSurface = nullptr;
 }
 

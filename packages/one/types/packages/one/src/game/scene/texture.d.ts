@@ -1,6 +1,7 @@
 import { type TgpuSlot } from 'typegpu';
 import * as d from 'typegpu/data';
 import { AssetStore, type AssetOptions } from "../assets.js";
+import type { BlockImage } from "./ktx2.js";
 type TextureKind = '2d' | 'cube' | '3d';
 type TextureFormats = {
     '2d': ReturnType<typeof d.texture2d>;
@@ -50,7 +51,7 @@ export declare function textureSlot(kind?: '2d', options?: SlotOptions): Texture
 export declare function textureSlot<K extends TextureKind>(kind: K, options?: SlotOptions): TextureSlot<K>;
 export declare function textureSlot(kind?: TextureKind, options?: SlotOptions): TextureBinding['slot'];
 type TextureAsset = {
-    source: Exclude<TextureSource, string | Uint8Array>;
+    source: Exclude<TextureSource, string | Uint8Array> | BlockImage;
     options: TextureOptions;
 };
 export declare function isImageBitmap(value: unknown): value is ImageBitmap;

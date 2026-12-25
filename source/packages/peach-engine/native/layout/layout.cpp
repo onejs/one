@@ -1109,10 +1109,12 @@ int32_t sceneParent(int32_t slot) {
   return peach_scene::scene_integers[slot * peach_scene::kI32Stride + peach_scene::kParent];
 }
 
-// a dirty node belongs to the nearest root above it, which may be nested under
-// imported or self-framed nodes. a held node whose owner was just freed is no
-// root: the tree above takes it back in the same sync, with the marks under it
-bool inDirtyRoot(int32_t slot, int32_t root, bool (*laysOut)(int32_t)) {
+// a dirty node belongs to the nearest root above it by layout parent, which may
+// be nested under imported or self-framed nodes. react content a native container
+// holds keeps its react layout parent, so that container's root leaves its marks.
+// a held node whose owner was just freed is no root: the tree above takes it back
+// in the same sync, with the marks under it
+bool inDirtyRoot(int32_t slot, int32_t root, bool (*laysOut)(int32_t), int32_t (*layoutParent)(int32_t)) {
   gDirtyPath.clear();
   int32_t at = slot;
   bool member = false;
@@ -1122,7 +1124,7 @@ bool inDirtyRoot(int32_t slot, int32_t root, bool (*laysOut)(int32_t)) {
     if (gDirtyMemberEpoch[at] == gDirtyEpoch) { member = gDirtyMember[at]; break; }
     gDirtyPath.push_back(at);
     if (laysOut(at)) break;
-    at = sceneParent(at);
+    at = layoutParent(at);
   }
   for (const int32_t node : gDirtyPath) {
     gDirtyMemberEpoch[node] = gDirtyEpoch;
@@ -1949,6 +1951,14 @@ bool fillsHeight(YGNodeRef node) {
 // size, as One's slot does: its content size, or the proposal when that is
 // smaller or the subtree fills it. yoga lays a root out at exactly the height
 // it is given, so a hugging subtree gets the proposed height only to clip.
+// yoga answers in floats; a whole number of pixels gets its double back, since a stack adds sizes
+// up and a text that starts on half a pixel is drawn by the last bit of the sum
+double wholePixels(int32_t slot, float length) {
+  const double scale = gBindings[slot].point;
+  const double exact = std::round(length * scale) / scale;
+  return static_cast<float>(exact) == length ? exact : length;
+}
+
 peach_swift::Size nestedYoga(YGNodeRef node, peach_swift::Proposal proposal) {
   const bool fills = !std::isnan(proposal.width) && fillsWidth(node);
   const bool bounded = std::isfinite(proposal.height);
@@ -1963,8 +1973,8 @@ peach_swift::Size nestedYoga(YGNodeRef node, peach_swift::Proposal proposal) {
     height = static_cast<float>(proposal.height);
     YGNodeCalculateLayout(node, width, height, YGDirectionLTR);
   }
-  if (fills && std::isinf(proposal.width)) return {INFINITY, YGNodeLayoutGetHeight(node)};
-  const double laidWidth = YGNodeLayoutGetWidth(node);
+  if (fills && std::isinf(proposal.width)) return {INFINITY, wholePixels(slotOf(node), YGNodeLayoutGetHeight(node))};
+  const double laidWidth = wholePixels(slotOf(node), YGNodeLayoutGetWidth(node));
   // yoga applies an aspect ratio only to a child, so a root takes the height
   // its ratio gives at its width. a root capped at a share of its proposal's
   // height is the ratio rect that fits inside the proposal, as
@@ -1977,9 +1987,9 @@ peach_swift::Size nestedYoga(YGNodeRef node, peach_swift::Proposal proposal) {
         : laidWidth;
     YGNodeCalculateLayout(node, static_cast<float>(ratioWidth),
                           static_cast<float>(ratioWidth / ratio), YGDirectionLTR);
-    return {ratioWidth, YGNodeLayoutGetHeight(node)};
+    return {ratioWidth, wholePixels(slotOf(node), YGNodeLayoutGetHeight(node))};
   }
-  return {laidWidth, YGNodeLayoutGetHeight(node)};
+  return {laidWidth, wholePixels(slotOf(node), YGNodeLayoutGetHeight(node))};
 }
 
 peach_swift::Size swiftText(int32_t slot, peach_swift::Proposal proposal,
@@ -2203,6 +2213,10 @@ class YogaSwiftTree final : public peach_swift::Tree {
   peach_swift::Cache& cache(int32_t slot) override { return gSwift.write(slot).cache; }
   double placementScale(int32_t slot) override {
     return gBindings[slot].rules ? 0 : gBindings[slot].scale;
+  }
+  double drawingScale(int32_t slot) override {
+    return !gBindings[slot].rules && kind(slot) == peach_swift::kLeaf && isText(slot) &&
+        params(slot)[peach_swift::kSpaceKind] == 1 ? gBindings[slot].point : 0;
   }
   peach_swift::Padding scrollInsets(int32_t slot) override { return peach::scroll::swiftContentInsets(slot); }
   bool canSkipCleanPlacement(int32_t slot) override {
@@ -5684,7 +5698,7 @@ void peach_layout_dirty_clear(int32_t slot) {
   clearDirty(slot);
 }
 
-uint32_t peach_layout_dirty_collect(int32_t root, bool (*laysOut)(int32_t)) {
+uint32_t peach_layout_dirty_collect(int32_t root, bool (*laysOut)(int32_t), int32_t (*layoutParent)(int32_t)) {
   if (!nodeAt(root, "dirty_collect")) return 0;
   if (++gDirtyEpoch == 0) {
     std::fill(gDirtyMemberEpoch.begin(), gDirtyMemberEpoch.end(), 0);
@@ -5695,7 +5709,7 @@ uint32_t peach_layout_dirty_collect(int32_t root, bool (*laysOut)(int32_t)) {
   for (const int kind : {1, 2, 0}) {
     for (int32_t slot = gDirtyHead[kind]; slot >= 0;) {
       const int32_t next = gDirtyNext[slot][kind];
-      if (inDirtyRoot(slot, root, laysOut)) gDirtyPropagation.push_back(slot);
+      if (inDirtyRoot(slot, root, laysOut, layoutParent)) gDirtyPropagation.push_back(slot);
       else if ((static_cast<size_t>(slot) >= gNodes.size() || !gNodes[slot]) && !underLayoutTree(slot))
         clearDirty(slot);
       slot = next;
@@ -5720,7 +5734,7 @@ uint32_t peach_layout_dirty_collect(int32_t root, bool (*laysOut)(int32_t)) {
   gDirtyRecords.clear();
   for (const int kind : {1, 2, 0})
     for (int32_t slot = gDirtyHead[kind]; slot >= 0; slot = gDirtyNext[slot][kind])
-      if (inDirtyRoot(slot, root, laysOut)) gDirtyRecords.push_back({slot, 1 << kind});
+      if (inDirtyRoot(slot, root, laysOut, layoutParent)) gDirtyRecords.push_back({slot, 1 << kind});
   for (const int32_t slot : gDirtyHosts) gDirtyRecords.push_back({slot, kDirtyTextHost});
   return static_cast<uint32_t>(gDirtyRecords.size());
 }

@@ -1,9 +1,9 @@
 import * as d from 'typegpu/data'
 import { bufferStore, countBuffers } from './buffers'
-import { InstanceBatch, materialStore, standard } from './components'
+import { InstanceBatch, materialStore, meshLods, standard } from './components'
 import type { TgpuFn } from 'typegpu'
 
-const variants = /* @__PURE__ */ new WeakMap<TgpuFn, Map<number, number>>()
+const variants = /* @__PURE__ */ new WeakMap<TgpuFn, Map<string, number>>()
 
 export const Instances = /* @__PURE__ */ Object.assign(
   function Instances({
@@ -30,13 +30,22 @@ export const Instances = /* @__PURE__ */ Object.assign(
     if (!entry) throw new RangeError('Scene.Instances requires a material asset')
     let byMaterial = variants.get(place)
     if (!byMaterial) variants.set(place, (byMaterial = new Map()))
-    let variant = byMaterial.get(source)
+    const { alpha, transmission, liquid } = entry.value
+    // blended instances keep their order, and a count on the GPU leaves the lists no size
+    const levels =
+      typeof count === 'number' &&
+      Boolean(meshLods(mesh)) &&
+      (alpha === 'opaque' || alpha === 'mask') &&
+      !transmission &&
+      !liquid
+    const key = `${source}/${levels}`
+    let variant = byMaterial.get(key)
     if (!variant || !materialStore.get(variant)) {
       variant = materialStore.register(
-        { ...entry.value, instances: { source, place } },
+        { ...entry.value, instances: { source, place, levels } },
         { forEachDependency: (visit) => visit(source) },
       )
-      byMaterial.set(source, variant)
+      byMaterial.set(key, variant)
     }
     // a batch needs a nonzero count to exist; the GPU value replaces it at draw time
     return InstanceBatch(

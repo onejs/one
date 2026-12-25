@@ -92,8 +92,9 @@ struct GlassBackdrop {
         int width = 0, height = 0, depth = 0, atlasWidth = 0, atlasHeight = 0;
         uint64_t generation = 0;
         double rects[peach_glass_input::kMaxLevels * 4] = {};
-        WGPUTexture level0 = nullptr, atlas = nullptr;
-        WGPUTextureView level0View = nullptr, atlasView = nullptr;
+        // `twice` holds level 0 at double its size while a texel spans more than four pixels
+        WGPUTexture level0 = nullptr, atlas = nullptr, twice = nullptr;
+        WGPUTextureView level0View = nullptr, atlasView = nullptr, twiceView = nullptr;
         std::vector<WGPUTexture> levels;
         std::vector<WGPUTextureView> levelViews;
     };
@@ -1053,6 +1054,10 @@ class GlassProgram {
             p.level0View = procs_.textureCreateView(p.level0, nullptr);
             p.atlas = target(atlasW, atlasH, WGPUTextureFormat_RGBA8Unorm);
             p.atlasView = procs_.textureCreateView(p.atlas, nullptr);
+            if (factor > 4) {
+                p.twice = target(2 * p.width, 2 * p.height, WGPUTextureFormat_RGBA8Unorm);
+                p.twiceView = procs_.textureCreateView(p.twice, nullptr);
+            }
             for (int i = 1; i + 1 < p.depth; i++) {
                 WGPUTexture level = target(std::max(1, p.width >> i), std::max(1, p.height >> i),
                                            WGPUTextureFormat_RGBA8Unorm);
@@ -1061,13 +1066,24 @@ class GlassProgram {
             }
         }
 
-        const double capture[4] = {x, y, factor, tap};
-        GlassGeometry g = whole(p.width, p.height, p.width, p.height);
+        // four taps average a block of at most four pixels a side, so a wider texel takes two passes
+        const int split = p.twice ? 2 : 1;
+        const double capture[4] = {x, y, factor / split, p.twice ? 1 : tap};
+        GlassGeometry g = whole(split * p.width, split * p.height, split * p.width, split * p.height);
         g.invA[0] = 1.0f / backdrop.width;
         g.invA[1] = 1.0f / backdrop.height;
         // backdrop.view belongs to the caller for this encode only, so keep its bind group ephemeral
-        draw(p.level0View, GlassEffect::kCapture, GlassShape::kSingle, WGPUTextureFormat_RGBA8Unorm, Blend::kReplace, g,
-             capture, 4, backdrop.view, nullptr, nullptr, nullptr, false, false);
+        draw(p.twice ? p.twiceView : p.level0View, GlassEffect::kCapture, GlassShape::kSingle,
+             WGPUTextureFormat_RGBA8Unorm, Blend::kReplace, g, capture, 4, backdrop.view, nullptr, nullptr, nullptr,
+             false, false);
+        if (p.twice) {
+            const double halved[4] = {0, 0, 2, 0};
+            GlassGeometry hg = whole(p.width, p.height, p.width, p.height);
+            hg.invA[0] = 0.5f / p.width;
+            hg.invA[1] = 0.5f / p.height;
+            draw(p.level0View, GlassEffect::kCapture, GlassShape::kSingle, WGPUTextureFormat_RGBA8Unorm,
+                 Blend::kReplace, hg, halved, 4, p.twiceView, nullptr, nullptr, nullptr, false);
+        }
         // p.rects are fixed for this pyramid's lifetime, so the unused bottom half of p.atlas only
         // needs zeroing once on allocation; depth == 2 covers the entire atlas in one pass.
         if (atlasNew && p.depth > 2) {
@@ -1122,6 +1138,12 @@ class GlassProgram {
     void releasePyramid(GlassBackdrop::Pyramid& p, bool destroy = false) {
         forgetBindGroups(p.level0View);
         forgetBindGroups(p.atlasView);
+        if (p.twiceView) {
+            forgetBindGroups(p.twiceView);
+            procs_.textureViewRelease(p.twiceView);
+            if (destroy) procs_.textureDestroy(p.twice);
+            procs_.textureRelease(p.twice);
+        }
         for (WGPUTextureView view : p.levelViews) forgetBindGroups(view);
         if (p.level0View) procs_.textureViewRelease(p.level0View);
         if (p.atlasView) procs_.textureViewRelease(p.atlasView);
@@ -1138,8 +1160,8 @@ class GlassProgram {
             if (destroy) procs_.textureDestroy(level);
             procs_.textureRelease(level);
         }
-        p.level0View = p.atlasView = nullptr;
-        p.level0 = p.atlas = nullptr;
+        p.level0View = p.atlasView = p.twiceView = nullptr;
+        p.level0 = p.atlas = p.twice = nullptr;
         p.levelViews.clear();
         p.levels.clear();
     }

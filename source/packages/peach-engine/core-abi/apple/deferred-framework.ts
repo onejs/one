@@ -51,7 +51,7 @@ export async function linkDeferredAppleFramework(
   return { framework, exports: hostImports(binary) }
 }
 
-function hostImports(binary: string) {
+export function hostImports(binary: string) {
   const imports = execFileSync('xcrun', ['dyld_info', '-imports', binary], {
     encoding: 'utf8',
     maxBuffer: 4 * 1024 * 1024,

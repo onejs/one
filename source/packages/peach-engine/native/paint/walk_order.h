@@ -37,6 +37,19 @@ struct ScrollViewport {
 bool retainedScrollViewport(int root, int slot, int width, int height, double scale, bool paintRoot,
                             bool allowForeground, bool compositedScroll, std::span<const int32_t> excluded,
                             ScrollViewport& viewport);
+// what a kept backing last painted of a box and of the boxes in it, in the backing's own points
+struct PaintedBox {
+    int slot = -1, tag = 0;
+    // it draws and clips nothing, so its own size and place show only through its children
+    bool plain = false;
+    double self = 0, sub = 0, bounds = 0;
+    std::array<double, 4> frame{};
+    std::array<double, 4> ink{};
+    std::vector<PaintedBox> children;
+};
+// brings `last` up to the children of `root` and appends the areas that no longer match it;
+// false when some change has no known area, which leaves the whole backing to repaint
+bool paintedChanges(int root, PaintedBox& last, std::vector<std::array<double, 4>>& areas);
 #endif
 
 extern std::vector<uint8_t> zeroStackingItems;
@@ -162,6 +175,8 @@ bool startCssFilterTransition(int32_t slot, bool backdrop, int count);
 bool sampleCssFilterTransition(int32_t slot, bool backdrop, double fraction, bool complete);
 void appendCssFilterKeyframe(int32_t slot, bool backdrop, int count, bool first, bool last, bool url);
 bool sampleCssFilterKeyframes(int32_t slot, bool backdrop, double position, double eased);
+// a css filter's operations as the `_filter` entry a compositor in another realm draws from
+void appendCssFilterStyle(int32_t slot, std::vector<peach_style_entry>& entries);
 bool cssFilterSolidFill(int32_t slot, const float* fill, float* result, double* shadow);
 // the standard deviation of a css filter's first blur, 0 without one
 double cssFilterBlur(int32_t slot);

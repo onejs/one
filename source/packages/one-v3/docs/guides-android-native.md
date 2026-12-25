@@ -64,7 +64,7 @@ Restart the command after you change Kotlin or Java modules or `one.config.ts`.
 
 ## Windows through WSL 2
 
-One has no Windows version of the `one` command. Install One, the JDK and the Linux Android SDK inside a WSL 2 distribution on an `x86_64` PC, and keep your project there. `one dev`, `one check` and `one build` then work as they do on Linux. See [Status](status.md) for building Windows desktop apps, which is still early.
+The Windows version of `one` does not build Android apps yet. Install One, the JDK and the Linux Android SDK inside a WSL 2 distribution on an `x86_64` PC, and keep your project there. `one dev`, `one check` and `one build` then work as they do on Linux.
 
 `one build --target android` needs nothing else. Install the APK from Windows with `adb install`, reading it through `\\wsl.localhost\<distribution>\...`.
 

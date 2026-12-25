@@ -84,6 +84,7 @@ export async function assembleInstalledMacApp({
   const kit = runtime.compileKit
   if (!runtime.swiftPackageLibrary || !kit)
     throw new Error('This One release is missing macOS Swift package support')
+  const linkSet = new Set(devURL || graph.oneLinkSet?.webgpu !== false ? ['webgpu'] : [])
   const link = prepareMacOSLink({
     output,
     aot: graph.aot,
@@ -163,8 +164,14 @@ export async function assembleInstalledMacApp({
     devURL,
     link,
     hostScript: runtime.hostScript,
-    inputs: [...runtime.inputs, ...nitroInputs],
-    swiftDylibs: [
+    inputs: [
+      ...runtime.inputs,
+      ...runtime.groupInputs.flatMap(({ requires, inputs, otherwise }) =>
+        requires.every((name) => linkSet.has(name)) ? inputs : otherwise,
+      ),
+      ...nitroInputs,
+    ],
+    dylibs: [
       support,
       ...packageDylibs,
       ...appPackages.linkFlags.filter(

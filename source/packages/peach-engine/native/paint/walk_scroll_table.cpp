@@ -1567,6 +1567,91 @@ std::optional<SkColor4f> solidColorBehind(int slot) {
 }
 
 #if defined(PEACH_CORE_GPU)
+static bool paintedChildren(int slot, double x, double y, PaintedBox* was, PaintedBox& now,
+                            std::vector<std::array<double, 4>>* areas);
+
+static bool paintedBox(int slot, double x, double y, PaintedBox* was, PaintedBox& now,
+                       std::vector<std::array<double, 4>>* areas) {
+    using namespace peach_scene;
+    constexpr int special = kPortalView | kPortalHost | kSourceLayerProjection | kTransformStyle |
+                            kPresentedBox | kHoisted | kStickyHeader | kSwiftUIOpacity;
+    constexpr int reads = kPaintBlendLayer | kPaintFillBlend | kPaintMixBlend | kPaintGlass |
+                          kPaintMaterial | kPaintViewMask;
+    const auto* i = ints(slot);
+    const auto* d = doubles(slot);
+    now.slot = slot;
+    now.tag = i[kTag];
+    now.self = d[kSelfGen];
+    now.sub = d[kSubGen];
+    now.bounds = d[kBoundsGen];
+    if ((i[kFlags] & special) || (i[kPaintBits] & reads) || (d[kZoomScale] != 0 && d[kZoomScale] != 1))
+        return false;
+    x += d[kX];
+    y += d[kY];
+    if (i[kFlags] & kTransform) {
+        const auto* matrix = d + kMatrix;
+        if (matrix[0] != 1 || matrix[1] || matrix[3] || matrix[4] != 1 || matrix[6] || matrix[7] || matrix[8] != 1)
+            return false;
+        x += matrix[2];
+        y += matrix[5];
+    }
+    now.frame = {x, y, d[kWidth], d[kHeight]};
+    const bool placed = was && was->frame == now.frame;
+    if (placed && was->sub == now.sub && was->bounds == now.bounds) {
+        now = std::move(*was);
+        return true;
+    }
+    const auto ink = computePaintExtent(slot, x, y, d[kWidth], d[kHeight], true, true, false);
+    if (!ink.known || ink.positionDependent || ink.keep || ink.ancestorDependent) return false;
+    now.ink = {ink.left, ink.top, ink.right, ink.bottom};
+    // a box whose own paint stands only changes where its children do
+    constexpr int inkless = kPaintAntialias | kPaintFold | kPaintLayer | kPaintSizeFree;
+    now.plain = i[kPaintKind] == kKindBox && !(i[kPaintBits] & ~inkless) && d[kOpacity] == 1 && !filterRecord(slot);
+    const bool stands = was && ((was->plain && now.plain) ||
+        (placed && was->self == now.self && i[kPaintKind] == kKindBox));
+    if (!stands && areas) {
+        if (was) areas->push_back(was->ink);
+        areas->push_back(now.ink);
+        areas = nullptr;
+    }
+    if (d[kScrollX] || d[kScrollY]) {
+        if (stands && areas) areas->insert(areas->end(), {was->ink, now.ink});
+        return true;
+    }
+    return paintedChildren(slot, x, y, stands ? was : nullptr, now, areas);
+}
+
+// `was` is the same box when its own paint stands. its boxes match in paint order, so one that
+// moved among its siblings leaves its old place and enters the new one
+static bool paintedChildren(int slot, double x, double y, PaintedBox* was, PaintedBox& now,
+                            std::vector<std::array<double, 4>>* areas) {
+    using namespace peach_scene;
+    size_t from = 0;
+    for (int child = ints(slot)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling]) {
+        PaintedBox* prior = nullptr;
+        for (size_t at = from; was && at < was->children.size() && !prior; ++at)
+            if (was->children[at].slot == child && was->children[at].tag == ints(child)[kTag]) {
+                prior = &was->children[at];
+                from = at + 1;
+            }
+        PaintedBox next;
+        if (!paintedBox(child, x, y, prior, next, areas)) return false;
+        if (prior) prior->slot = -1;
+        now.children.push_back(std::move(next));
+    }
+    if (was && areas)
+        for (const auto& gone : was->children)
+            if (gone.slot >= 0) areas->push_back(gone.ink);
+    return true;
+}
+
+bool paintedChanges(int root, PaintedBox& last, std::vector<std::array<double, 4>>& areas) {
+    PaintedBox now;
+    const bool known = paintedChildren(root, 0, 0, &last, now, &areas);
+    last = known ? std::move(now) : PaintedBox{};
+    return known;
+}
+
 bool retainedScrollViewport(int root, int slot, int width, int height, double scale, bool paintRoot,
                             bool allowForeground, bool compositedScroll, std::span<const int32_t> excluded,
                             ScrollViewport& viewport) {

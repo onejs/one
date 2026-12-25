@@ -1261,6 +1261,19 @@ inline Pyramid capturePyramid(SkSurface* parent, sk_sp<SkShader> source, const d
                           int w0, int h0, int sampledDepth,
                           SkTileMode tileMode = SkTileMode::kClamp) {
     const Effects& fx = effects();
+    // four taps average a block of at most four pixels a side, so a wider texel takes two passes
+    // (progressiveblur, ios 27: a texel holds the mean of its eight by eight block)
+    const double halved[] = {0, 0, 2, 0};
+    if (capture[2] > 4) {
+        const double wide[] = {capture[0], capture[1], capture[2] / 2, 1};
+        SkRuntimeEffect::ChildPtr wideChild[] = {source};
+        sk_sp<SkImage> twice =
+                drawInto(parent, 2 * w0, 2 * h0, fx.capture->makeShader(floats(wide, 4), wideChild));
+        if (!twice) return {};
+        source = twice->makeShader(tileMode, tileMode,
+                                   SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone));
+        capture = halved;
+    }
     SkRuntimeEffect::ChildPtr captureChild[] = {source};
     sk_sp<SkImage> level0 = drawInto(
             parent, w0, h0,
@@ -1986,6 +1999,10 @@ public:
             divisor = motion_.sample(slot, in[kInMotionId], reinterpret_cast<uintptr_t>(parent),
                     in[kInMotionTime], points, lanes[peach_scene::kGlassMotionSpeed],
                     lanes[peach_scene::kGlassMotionHoldMs], lanes[peach_scene::kGlassMotionDivisor]);
+            // glass still forming or dissolving shows part of its backdrop unblurred. below these
+            // steps a reduced copy shows more error than it does under fully formed glass.
+            const double formed = paramAt(off.fillOn);
+            if (formed > 0 && formed < 0.9) divisor = std::min(divisor, formed < 0.7 ? 1.0 : 2.0);
         }
         moving_ = divisor > 1;
         if (!backdrop) return true;

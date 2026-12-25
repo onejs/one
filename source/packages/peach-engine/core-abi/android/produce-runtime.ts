@@ -18,7 +18,9 @@ import { parseArgs } from 'node:util'
 import { unzipSync, zipSync } from 'fflate'
 import { readCoreABI } from '../apple/runtime'
 import { nativeSkiaAndroidNdk, nativeSkiaLibraries } from '../closure/nativeSkia'
+import { ktx2, physics } from '../world/libraries'
 import { androidEffectArchives } from './archive-inputs'
+import { androidGameLibrary } from './gameLibraries'
 import {
   androidHostJavaSources,
   androidLinkedServices,
@@ -162,12 +164,19 @@ const nativePromise = (async () => {
         hosts[key] = join(inputs, 'lib', abi, 'libpeach.so')
       }),
     )
-    return { engine, compiler, features, hosts }
+    const gameLibraries: Record<string, string> = {}
+    for (const library of [physics, ktx2])
+      gameLibraries[library.name] = await androidGameLibrary(library, {
+        target,
+        ndk,
+        engine,
+        output: join(work, 'game'),
+      })
+    return { engine, compiler, features, hosts, gameLibraries }
   })()
-  const [{ engine, compiler, features, hosts }, built] = await Promise.all([
-    coreAndHostsPromise,
-    nitroBuiltPromise,
-  ])
+  const [{ engine, compiler, features, hosts, gameLibraries }, built] = await Promise.all(
+    [coreAndHostsPromise, nitroBuiltPromise],
+  )
   const link = join(work, 'nitro-link')
   mkdirSync(link, { recursive: true })
   for (const [library, archive] of [
@@ -194,11 +203,14 @@ const nativePromise = (async () => {
     libraries: link,
     output: nitro.library,
   })
-  return { engine, features, hosts, nitro, nitroArchives: built.files }
+  return { engine, features, hosts, gameLibraries, nitro, nitroArchives: built.files }
 })()
 
-const [{ engine, features, hosts, nitro, nitroArchives }, archives, kernel] =
-  await Promise.all([nativePromise, archivesPromise, restoreLinuxVMKernel()])
+const [
+  { engine, features, hosts, gameLibraries, nitro, nitroArchives },
+  archives,
+  kernel,
+] = await Promise.all([nativePromise, archivesPromise, restoreLinuxVMKernel()])
 
 const runtimeArchives = reactNative
   ? reactNativeArchives(archives, nitroArchives)
@@ -285,6 +297,7 @@ console.log(
     sysroot,
     sysrootFiles,
     hosts,
+    gameLibraries,
     classes,
     services,
     serviceLock,

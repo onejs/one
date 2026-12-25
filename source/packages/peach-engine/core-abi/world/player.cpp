@@ -75,9 +75,11 @@ struct Player {
     const bool running = (!onDemand && settings->speed > 0) || interaction.hasCameraMotion();
     const auto ticks = readTicks(world.get());
     if (!ticks.current) return running;
-    if (!dirty && !running && ticks.current->number == lastRenderedTick) return false;
+    const bool changed = dirty || running || ticks.current->number != lastRenderedTick;
+    if (!changed && !renderer->settling()) return false;
     const auto texture = host.acquire(node, device, width, height);
     if (!texture) return running;
+    if (changed) renderer->wake();
     const auto started = std::chrono::steady_clock::now();
     const auto result = renderer->draw(ticks, *settings, targets, texture, started, interaction);
     if (!result) return running;
@@ -99,7 +101,7 @@ struct Player {
         std::atan2(-result->camera.forward[0], -result->camera.forward[2]), double(result->tilesUsed),
         double(result->lightsDropped), double(result->cachedSkips)});
     wakeInput();
-    return running;
+    return running || renderer->settling();
   }
 
   JSValueRef call(JSContextRef context, size_t count, const JSValueRef args[], JSValueRef* exception);

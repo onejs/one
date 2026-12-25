@@ -1,16 +1,20 @@
-import{hdrFormat as f}from"./post.js";import{viewPointWGSL as v}from"./screenDepth.js";import{unrollLoops as m}from"./unrollLoops.js";import{billboardBit as y,entityIndexMask as d}from"./visibility.js";var x=`
-@group(3) @binding(0) var<uniform> previousViewProjection: mat4x4f;
+import{hdrFormat as m}from"./post.js";import{viewPointWGSL as y}from"./screenDepth.js";import{unrollLoops as d}from"./unrollLoops.js";import{billboardBit as x,entityIndexMask as g}from"./visibility.js";var n=e=>`
+struct MotionFrame { previousViewProjection: mat4x4f, ${e?"jitter: vec4f":""} }
+fn cameraJitter() -> vec2f { return ${e?"motion.jitter.xy":"vec2f(0.0)"}; }`,b=e=>`
+${n(e)}
+@group(3) @binding(0) var<uniform> motion: MotionFrame;
 @group(3) @binding(1) var<storage, read> previousPose: array<f32>;
 @group(3) @binding(2) var<storage, read> entityIds: array<u32>;
 
 struct MotionVertex {
   @builtin(position) clip: vec4f,
   @location(0) previousClip: vec4f,
+  @location(1) steadyClip: vec4f,
 }
 
 @vertex fn motionVertex(in: VertexIn, @builtin(instance_index) instance: u32) -> MotionVertex {
   let v = geometryVertex(in, instance);
-  let entity = v.entityFlags & ${d}u;
+  let entity = v.entityFlags & ${g}u;
   let capacity = u32(frame.renderParams.y);
   let p = entity * 3u;
   let r = capacity * 3u + entity * 4u;
@@ -22,7 +26,7 @@ struct MotionVertex {
     let safeScale = select(vec3f(1.0), currentScale, abs(currentScale) > vec3f(0.00001));
     let previousPosition = vec3f(previousPose[p], previousPose[p + 1u], previousPose[p + 2u]);
     let offset = v.world - vec3At(0u, entity);
-    if ((v.entityFlags & ${y}u) != 0u) {
+    if ((v.entityFlags & ${x}u) != 0u) {
       let right = vec3f(frame.view[0].x, frame.view[1].x, frame.view[2].x);
       let up = vec3f(frame.view[0].y, frame.view[1].y, frame.view[2].y);
       let facing = mat3x3f(right, up, cross(right, up));
@@ -34,38 +38,42 @@ struct MotionVertex {
       prior = previousPosition + rotate(oldRotation, unrotated * previousScale / safeScale);
     }
   }
-  return MotionVertex(v.clip, previousViewProjection * vec4f(prior, 1.0));
+  return MotionVertex(v.clip, motion.previousViewProjection * vec4f(prior, 1.0),
+    vec4f(v.clip.xy - cameraJitter() * v.clip.w, v.clip.zw));
 }
 
+// the movement itself, because a half float holds a position to a quarter of a pixel only
 @fragment fn motionVector(in: MotionVertex) -> @location(0) vec4f {
   if (in.previousClip.w <= 0.00001) { return vec4f(0.0); }
-  return vec4f(clamp(in.previousClip.xy / in.previousClip.w, vec2f(-2.0), vec2f(2.0)), 1.0, 1.0);
+  let shift = in.previousClip.xy / in.previousClip.w - in.steadyClip.xy / in.steadyClip.w;
+  return vec4f(clamp(shift, vec2f(-4.0), vec2f(4.0)), 1.0, 1.0);
 }
-`,g=`
-@group(1) @binding(0) var<uniform> previousViewProjection: mat4x4f;
-@group(1) @binding(1) var priorPosition: texture_2d<f32>;
+`,w=e=>`
+${n(e)}
+@group(1) @binding(0) var<uniform> motion: MotionFrame;
+@group(1) @binding(1) var movement: texture_2d<f32>;
 
-${v}
+${y}
 
 fn boundedPixel(pixel: vec2f) -> vec2i {
   return vec2i(clamp(pixel, frame.region.xy, frame.region.xy + frame.region.zw - 1.0));
 }
 
 fn motionVectorAt(pixel: vec2f, depthValue: f32) -> vec2f {
-  let hit = textureLoad(priorPosition, boundedPixel(pixel), 0);
+  let hit = textureLoad(movement, boundedPixel(pixel), 0);
   let viewport = frame.region.zw;
   let uv = (pixel - frame.region.xy) / viewport;
   let ndc = uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
   var previousNdc = ndc;
   if (hit.z > 0.0) {
-    previousNdc = hit.xy / hit.z;
+    previousNdc = ndc + hit.xy / hit.z;
   } else {
     let z = vec4f(frame.eye.w, frame.right.w, frame.up.w, frame.forward.w);
     let view = viewPoint(ndc, depthValue, frame.timeWeight, z, frame.params.z > 0.0);
     let world = frame.eye.xyz + view.x * frame.right.xyz + view.y * frame.up.xyz + view.z * frame.forward.xyz;
-    let clip = previousViewProjection * vec4f(world, 1.0);
+    let clip = motion.previousViewProjection * vec4f(world, 1.0);
     if (clip.w <= 0.00001) { return vec2f(0.0); }
-    previousNdc = clip.xy / clip.w;
+    previousNdc = clip.xy / clip.w + cameraJitter();
   }
   let velocity = (previousNdc - ndc) * viewport * vec2f(0.5, -0.5) * frame.params.w;
   let limit = min(32.0, 0.06 * min(viewport.x, viewport.y));
@@ -95,4 +103,4 @@ fn motionVectorAt(pixel: vec2f, depthValue: f32) -> vec2f {
   }
   return sum / weight;
 }
-`;async function S(e,r){let t=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform"}},{binding:1,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}},{binding:2,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}}]}),o=e.createBindGroupLayout({entries:[]}),n=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}},{binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}}]});return{blur:await r.postPipeline("motionBlur",g,n),vertices:t,material(a,u,l,p,s,c){let i=e.createShaderModule({code:m(a+x)});return{layout:e.createPipelineLayout({bindGroupLayouts:[u,l,o,t]}),vertex:{module:i,entryPoint:"motionVertex",buffers:p},fragment:{module:i,entryPoint:"motionVector",targets:[{format:f}]},primitive:{topology:"triangle-list",cullMode:s?"none":"back"},depthStencil:{format:"depth32float",depthWriteEnabled:!1,depthCompare:"equal"},multisample:{count:c}}}}}export{S as motionGpu};
+`;async function L(e,a,t){let i=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform"}},{binding:1,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}},{binding:2,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}}]}),l=e.createBindGroupLayout({entries:[]}),r=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}},{binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}}]});return{blur:await a.postPipeline("motionBlur",w(t),[r]),input:r,vertices:i,material(u,p,c,s,f,v){let o=e.createShaderModule({code:d(u+b(t))});return{layout:e.createPipelineLayout({bindGroupLayouts:[p,c,l,i]}),vertex:{module:o,entryPoint:"motionVertex",buffers:s},fragment:{module:o,entryPoint:"motionVector",targets:[{format:m}]},primitive:{topology:"triangle-list",cullMode:f?"none":"back"},depthStencil:{format:"depth32float",depthWriteEnabled:!1,depthCompare:"equal"},multisample:{count:v}}}}}export{L as motionGpu};

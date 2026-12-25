@@ -614,6 +614,7 @@ void PeachMacPointerOverText(BOOL text) {
 
 @implementation PeachMacScroll {
   NSPoint _reportedContentOffset;
+  CFTimeInterval _reportTime;
   BOOL _seeking;
   NSTimer* _wheelEnd;
   CFTimeInterval _coastTime;
@@ -697,12 +698,22 @@ void PeachMacPointerOverText(BOOL text) {
   if (_mounting || !_core) return;
   const NSPoint point = self.contentView.bounds.origin;
   const NSPoint previous = std::exchange(_reportedContentOffset, point);
+  const double now = CACurrentMediaTime();
+  NSPoint velocity{};
+  if (phase == PEACH_SCROLL_MOVED && source == PEACH_SCROLL_USER) {
+    // a list requests the rows a scroll is about to reach from its velocity, at most a viewport of them
+    const NSSize viewport = self.contentView.bounds.size;
+    const double elapsed = std::max(now - _reportTime, 1.0 / std::max<NSInteger>(60, self.window.screen.maximumFramesPerSecond));
+    velocity = {std::clamp(point.x - previous.x, -viewport.width, viewport.width) / elapsed,
+                std::clamp(point.y - previous.y, -viewport.height, viewport.height) / elapsed};
+  }
+  _reportTime = now;
   // appkit can deliver wheel movement before the list's new anchor has mounted.
   const peach_core_impl::HostScrollProjection projection{
     {_appliedContentShift.x, _appliedContentShift.y}, !NSEqualPoints(previous, point)
   };
-  peach_core_impl::reportHostScroll(_core, _surface, _node, phase, point.x, point.y, 0, 0,
-      CACurrentMediaTime() * 1000, source, nullptr, _css || !_mounted ? nullptr : &projection);
+  peach_core_impl::reportHostScroll(_core, _surface, _node, phase, point.x, point.y, velocity.x, velocity.y,
+      now * 1000, source, nullptr, _css || !_mounted ? nullptr : &projection);
 }
 - (void)flushPendingScrollerReflection {
   if (!_scrollerReflectionPending) return;
@@ -739,6 +750,10 @@ void PeachMacPointerOverText(BOOL text) {
     }
   }
   [self report:PEACH_SCROLL_MOVED source:_liveScroll || _coasting ? PEACH_SCROLL_USER : PEACH_SCROLL_PROGRAMMATIC];
+  // appkit shows the new offset this turn, so rows it reveals that are not mounted yet render in it too
+  if (!_mounting && _core && peach_list_scroll_needs_refill(_core, _node) &&
+      [NSApp.delegate respondsToSelector:@selector(drawScrolledRows)])
+    [NSApp.delegate performSelector:@selector(drawScrolledRows)];
 }
 - (void)joinEnd {
   if (!_css && peach_list_scroll_joins_end(_core, _node, [self position], _dragTravel))
@@ -1386,6 +1401,8 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
   NSMutableDictionary<NSNumber*, PeachVideo*>* _videos;
 #endif
   PeachMacTextInput* _inputs;
+  PeachMacWindowHold* _hold;
+  // nil when the app links no webgpu
   PeachMacGPU* _gpu;
 }
 - (instancetype)initWithRoot:(NSView*)root core:(peach_core*)core {
@@ -1428,7 +1445,11 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
     _videos = [NSMutableDictionary dictionary];
 #endif
     _inputs = [[PeachMacTextInput alloc] initWithCore:core];
-    _gpu = [[PeachMacGPU alloc] initWithRoot:root];
+#if PEACH_NATIVE_WEBGPU
+    _hold = _gpu = [[PeachMacGPU alloc] initWithRoot:root];
+#else
+    _hold = [[PeachMacWindowHold alloc] init];
+#endif
     NSWorkspace* workspace = NSWorkspace.sharedWorkspace;
     _accessibilityNeedsTree = workspace.voiceOverEnabled || workspace.switchControlEnabled;
     for (NSString* key in @[@"voiceOverEnabled", @"switchControlEnabled"])
@@ -2469,7 +2490,7 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
   const bool uniform = !curves && (!cssRadii || std::all_of(cssRadii->begin() + 1, cssRadii->end(),
       [&](double radius) { return radius == (*cssRadii)[0]; }));
   const CGFloat cornerRadius = uniform
-    ? std::clamp(f[kRadius] / scale, 0.0, std::min(frame.size.width, frame.size.height) / 2) : 0;
+    ? std::clamp(double(corners[0].width), 0.0, std::min(frame.size.width, frame.size.height) / 2) : 0;
   if (backing.cornerRadius != cornerRadius) backing.cornerRadius = cornerRadius;
   // a view's backing layer turns on its view's clipping whenever its corner radius is set, which
   // would cut away box shadows and overflow, so clipping follows the node after the radius
@@ -3565,9 +3586,9 @@ static bool retainsOpaqueBackground(CALayer* root, CALayer* paint) {
     if (quiet) scroll.suppressScrollerFlash = NO;
   }
 }
-- (void)holdWindow:(NSWindow*)window { [_gpu holdWindow:window]; }
+- (void)holdWindow:(NSWindow*)window { [_hold holdWindow:window]; }
 - (void)skinRipple:(NSWindow*)window source:(NSString*)source duration:(double)duration {
   [_gpu skinRipple:window source:source duration:duration];
 }
-- (BOOL)settleHold { return [_gpu settleHold]; }
+- (BOOL)settleHold { return [_hold settleHold]; }
 @end
