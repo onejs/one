@@ -2629,7 +2629,7 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
         CGPathRef reversed = CGPathCreateCopy([NSBezierPath bezierPathWithCGPath:path].bezierPathByReversingPath.CGPath);
         CGPathRelease(path);
         return reversed;
-      }, shadowWidths, nil, bool(cssRadii));
+      }, shadowWidths, nil, bool(cssRadii), bool(curves));
       if (shadow) {
         [backing insertSublayer:shadow atIndex:unsigned(boxShadows.count)];
         [boxShadows addObject:shadow];

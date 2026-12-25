@@ -1049,7 +1049,7 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
       CALayer* shadow = PeachBoxShadow(v, scale, bounds, corners, [&](CGRect rect, const std::array<CGSize, 4>& radii, bool reverse) {
         UIBezierPath* path = contour(rect, radii);
         return CGPathCreateCopy(reverse ? [path bezierPathByReversingPath].CGPath : path.CGPath);
-      }, shadowWidths, old ? retained(0) : nil, bool(cssRadii),
+      }, shadowWidths, old ? retained(0) : nil, bool(cssRadii), bool(curves),
         [](CALayer* current, CGPathRef path, CGFloat scale, BOOL evenOdd) -> CALayer* {
           return pathCoverage(current, path, CGPathGetPathBoundingBox(path), CGPointZero, scale, evenOdd);
         });
