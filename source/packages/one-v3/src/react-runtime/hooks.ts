@@ -7,6 +7,7 @@ import {
   updateQueue,
   type Lane,
   type QueueState,
+  type Update,
 } from './lanes'
 import {
   ContextType,
@@ -61,7 +62,7 @@ export type RenderHooks = {
   hooks: Hook[]
   read(context: object): unknown
   contexts: ContextRead[] | null
-  schedule(owner: Owner, lane: Lane, hook?: RenderHook): void
+  schedule(owner: Owner, lane: Lane, hook?: RenderHook, update?: Update<unknown>): void
   refreshStore?: (owner: Owner) => void
   priority(): Lane
   id(): string
@@ -180,9 +181,10 @@ function useQueue(
         const lane =
           (acceptsLane ? forcedLane : undefined) ??
           (owner.hidden ? Transition : priority())
-        queue.pending.push({ lane, value: action })
+        const update = { lane, value: action }
+        queue.pending.push(update)
         owner.pendingStateUpdates++
-        schedule(owner, lane, kind)
+        schedule(owner, lane, kind, update)
       }
     })
   // an update-free render keeps the previous record; most renders consume no queue.
