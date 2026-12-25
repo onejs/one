@@ -70,7 +70,7 @@ class StyleQueries {
     Atom tag = 0;
     uint32_t state = 0;
     bool html = true;
-    std::vector<Atom> classes;
+    std::weak_ptr<const ClassList> classList;
     // each attribute's name with its value's id, so a plan nobody uses keeps no value
     std::vector<std::pair<Atom, uint64_t>> attributes;
     std::vector<Feature> absentAncestors;

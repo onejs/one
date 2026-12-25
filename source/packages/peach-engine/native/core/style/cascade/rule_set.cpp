@@ -66,20 +66,61 @@ void AtomTable::growTable() {
   buckets_ = std::move(next);
 }
 
-Atom AtomTable::intern(std::string_view text) {
-  if (buckets_.empty() || (strings_.size() - 1) * 2 >= buckets_.size()) growTable();
-  const uint32_t hash = hashAtomText(text);
+// the bucket the text is in, or the empty one it goes into
+size_t AtomTable::slotOf(uint32_t hash, std::string_view text) const {
   const size_t mask = buckets_.size() - 1;
   size_t slot = hash & mask;
   while (const Atom existing = buckets_[slot].atom) {
-    if (buckets_[slot].hash == hash && strings_[existing] == text) return existing;
+    if (buckets_[slot].hash == hash && strings_[existing] == text) break;
     slot = (slot + 1) & mask;
   }
-  const Atom id = static_cast<Atom>(strings_.size());
-  strings_.emplace_back(text);
-  buckets_[slot] = {hash, id};
-  lowercase_.push_back(0);
-  return id;
+  return slot;
+}
+
+Atom AtomTable::place(std::string_view text) {
+  if (buckets_.empty() || (strings_.size() - 1 - released_.size()) * 2 >= buckets_.size()) growTable();
+  const uint32_t hash = hashAtomText(text);
+  auto& bucket = buckets_[slotOf(hash, text)];
+  if (bucket.atom) return bucket.atom;
+  if (released_.empty()) {
+    bucket = {hash, static_cast<Atom>(strings_.size())};
+    strings_.emplace_back(text);
+    lowercase_.push_back(0);
+    holds_.push_back(0);
+  } else {
+    bucket = {hash, released_.back()};
+    released_.pop_back();
+    strings_[bucket.atom] = text;
+  }
+  return bucket.atom;
+}
+
+Atom AtomTable::intern(std::string_view text) {
+  const Atom atom = place(text);
+  holds_[atom] = kForGood;
+  return atom;
+}
+
+Atom AtomTable::hold(std::string_view text) {
+  const Atom atom = place(text);
+  if (holds_[atom] != kForGood) ++holds_[atom];
+  return atom;
+}
+
+void AtomTable::release(Atom atom) {
+  if (holds_[atom] == kForGood || --holds_[atom]) return;
+  const size_t mask = buckets_.size() - 1;
+  size_t gap = slotOf(hashAtomText(strings_[atom]), strings_[atom]);
+  // a search ends at an empty bucket, so each entry the gap would cut off from its own bucket moves into it
+  for (size_t slot = (gap + 1) & mask; buckets_[slot].atom; slot = (slot + 1) & mask) {
+    if (((slot - buckets_[slot].hash) & mask) < ((slot - gap) & mask)) continue;
+    buckets_[gap] = buckets_[slot];
+    gap = slot;
+  }
+  buckets_[gap] = {};
+  std::string().swap(strings_[atom]);
+  lowercase_[atom] = 0;
+  released_.push_back(atom);
 }
 
 Atom AtomTable::lower(Atom atom) {

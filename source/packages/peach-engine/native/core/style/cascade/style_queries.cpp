@@ -482,11 +482,13 @@ std::shared_ptr<StyleQueries::MatchPlan> StyleQueries::planFor(Element& element,
   const auto sameAttributes = [&](const SimplePlan& entry) {
     return std::ranges::equal(entry.attributes, element.attributes, {}, {}, attributeId);
   };
+  const auto sameClasses = [&](const SimplePlan& entry) {
+    return !entry.classList.owner_before(element.classList) && !element.classList.owner_before(entry.classList);
+  };
   if (simpleEligible) {
-    const auto classes = element.classes();
     simpleHash = element.tag;
     hashPart(simpleHash, (uint64_t(element.state) << 1) | uint64_t(element.html));
-    for (const Atom name : classes) hashPart(simpleHash, name);
+    for (const Atom name : element.classes()) hashPart(simpleHash, name);
     for (const auto& attr : element.attributes) {
       hashPart(simpleHash, attr.name);
       hashPart(simpleHash, size_t(attr.value->id));
@@ -496,7 +498,7 @@ std::shared_ptr<StyleQueries::MatchPlan> StyleQueries::planFor(Element& element,
       if (auto plan = it->second.plan.lock()) {
         const auto& entry = it->second;
         if (entry.tag == element.tag && entry.state == element.state && entry.html == element.html &&
-            std::ranges::equal(entry.classes, classes) && sameAttributes(entry)) {
+            sameClasses(entry) && sameAttributes(entry)) {
           bool ancestorsOk = entry.absentAncestors.empty();
           if (!ancestorsOk) {
             const auto& filter = document_.ancestorFilter(element.parent, ancestors);
@@ -567,12 +569,11 @@ std::shared_ptr<StyleQueries::MatchPlan> StyleQueries::planFor(Element& element,
     matchPlans_.emplace(hash, plan);
   }
   if (cacheable) {
-    const auto classes = element.classes();
     bool exists = false;
     for (auto [it, end] = simplePlans_.equal_range(simpleHash); it != end; ++it) {
       const auto& entry = it->second;
       if (!entry.plan.expired() && entry.tag == element.tag && entry.state == element.state &&
-          entry.html == element.html && std::ranges::equal(entry.classes, classes) &&
+          entry.html == element.html && sameClasses(entry) &&
           sameAttributes(entry) && entry.absentAncestors == absentAncestors_ &&
           entry.absentParents == absentParents_) {
         exists = true;
@@ -586,8 +587,7 @@ std::shared_ptr<StyleQueries::MatchPlan> StyleQueries::planFor(Element& element,
       std::ranges::transform(element.attributes, attributes.begin(), attributeId);
       simplePlans_.emplace(simpleHash, SimplePlan{
         element.tag, element.state, element.html,
-        std::vector<Atom>(classes.begin(), classes.end()),
-        std::move(attributes), absentAncestors_, absentParents_, plan,
+        element.classList, std::move(attributes), absentAncestors_, absentParents_, plan,
       });
     }
   }
