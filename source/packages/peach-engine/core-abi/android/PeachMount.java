@@ -583,6 +583,7 @@ public final class PeachMount {
     boolean flinging, held, dragging, gliding;
     // a glide to a snap point, or a copy of the view's own coast, whose end android does not report
     OverScroller coast;
+    final PeachScrollSteps.Once once = new PeachScrollSteps.Once();
 
     PlainScrollDrag(long handle, boolean horizontal, boolean css) {
       this.handle = handle;
@@ -769,6 +770,7 @@ public final class PeachMount {
   private final ArrayList<ScrollCommand> scrollCommands = new ArrayList<>();
   private Node followedScroll;
   private final ArrayList<ScrollSeek> scrollSeeks = new ArrayList<>();
+  final PeachScrollSteps scrollSteps;
   private final ViewTreeObserver.OnPreDrawListener applyScrollCommands = this::applyScrollCommands;
   private boolean viewTypesChanged = true;
   private boolean checkViewTypes;
@@ -814,6 +816,7 @@ public final class PeachMount {
                     PeachEditText.EventListener inputEvents,
                     PeachEditText.EventListener containerEvents) {
     this.root = root;
+    scrollSteps = new PeachScrollSteps(((PeachActivity) root.getContext())::requestFrame);
     this.images = images;
     this.imageLoader = imageLoader;
     this.takeNativeTouch = takeNativeTouch;
@@ -1207,8 +1210,14 @@ public final class PeachMount {
           }
 
           @Override public void computeScroll() {
+            if (!drag.once.now()) return;
             super.computeScroll();
             drag.step(this);
+          }
+
+          @Override public void postInvalidateOnAnimation() {
+            super.postInvalidateOnAnimation();
+            scrollSteps.goesOn(this);
           }
 
           // a scroll by nothing ends the view's own fling
@@ -1310,8 +1319,14 @@ public final class PeachMount {
           }
 
           @Override public void computeScroll() {
+            if (!drag.once.now()) return;
             super.computeScroll();
             drag.step(this);
+          }
+
+          @Override public void postInvalidateOnAnimation() {
+            super.postInvalidateOnAnimation();
+            scrollSteps.goesOn(this);
           }
 
           // a scroll by nothing ends the view's own fling

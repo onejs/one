@@ -189,6 +189,7 @@ export function androidHostJavaSources({
     'PeachDrawnSurface.java',
     'PeachTextureView.java',
     'PeachFrameLoop.java',
+    'PeachScrollSteps.java',
     'PeachSkinRipple.java',
     'PeachWindowRate.java',
     'PeachWorldAccessibility.java',

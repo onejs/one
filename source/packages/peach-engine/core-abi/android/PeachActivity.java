@@ -931,7 +931,8 @@ public class PeachActivity extends PeachActivityBase {
   }
 
   private boolean stepFrameScroll() {
-    return mount.stepScrollSeeks();
+    boolean seeking = mount.stepScrollSeeks();
+    return mount.scrollSteps.step() || seeking;
   }
 
   private boolean finishDisplayFrame(double displayTime) {
