@@ -20,6 +20,20 @@ export function stripConfiguredBundlePrefix(source: string): string {
   return end ? source.slice(hook + end.index + end[0].length) : source
 }
 
+// the prefix loads every file before the app defines a module, and a file may read the react
+// native its app installed. each file runs when it is first read instead.
+export function deferConfiguredBundleFiles(source: string): string {
+  const end = source.length - stripConfiguredBundlePrefix(source).length
+  const load = 'loaded[id]=require(id)'
+  const at = source.lastIndexOf(load, end)
+  if (end === 0 || at < 0) return source
+  return (
+    source.slice(0, at) +
+    'Object.defineProperty(loaded,id,{enumerable:true,get:()=>require(id)})' +
+    source.slice(at + load.length)
+  )
+}
+
 interface FooterIndex {
   source: string
   blockStart: number

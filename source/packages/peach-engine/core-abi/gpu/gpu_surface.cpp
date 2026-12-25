@@ -26,6 +26,7 @@
 #include "include/gpu/graphite/dawn/DawnBackendContext.h"
 #include "include/gpu/graphite/dawn/DawnGraphiteTypes.h"
 #include "src/gpu/graphite/RasterPathUtils.h"
+#include "src/gpu/graphite/RasterTileKey.h"
 #if !defined(__EMSCRIPTEN__)
 #include "frame_thread.h"
 #include "pipeline_key_cache.h"
@@ -50,7 +51,7 @@ namespace {
 
 class ImageProvider final : public skgpu::graphite::ImageProvider {
   struct Entry {
-    uint32_t id;
+    skgpu::graphite::RasterTileKey key;
     bool mipmapped;
     sk_sp<SkImage> image;
   };
@@ -63,8 +64,9 @@ class ImageProvider final : public skgpu::graphite::ImageProvider {
   sk_sp<SkImage> findOrCreate(skgpu::graphite::Recorder* recorder, const SkImage* image,
       SkImage::RequiredProperties properties) override {
     if (image->isTextureBacked()) return SkImages::TextureFromImage(recorder, image, properties);
+    const skgpu::graphite::RasterTileKey key(image);
     for (auto it = images.begin(); it != images.end(); ++it) {
-      if (it->id == image->uniqueID() && it->mipmapped == properties.fMipmapped) {
+      if (it->key == key && it->mipmapped == properties.fMipmapped) {
         images.splice(images.begin(), images, it);
         return images.front().image;
       }
@@ -78,7 +80,7 @@ class ImageProvider final : public skgpu::graphite::ImageProvider {
       bytes -= images.back().image->textureSize();
       images.pop_back();
     }
-    images.push_front({image->uniqueID(), properties.fMipmapped, texture});
+    images.push_front({key, properties.fMipmapped, texture});
     bytes += size;
     return texture;
   }

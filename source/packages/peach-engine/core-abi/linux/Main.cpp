@@ -79,7 +79,9 @@ extern "C" int __wrap_main(int argc, const char* const* argv) {
 
   Launcher launcher{ctx};
   const Runtime runtime{&launcher,
-      [](void* user, double time) { host::loopFrame(static_cast<Launcher*>(user)->loop, time); },
+      [](void* user, double time, double refreshInterval) {
+        host::loopFrame(static_cast<Launcher*>(user)->loop, time, refreshInterval);
+      },
       [](void* user) {
         host::loopRequestFrame(static_cast<Launcher*>(user)->loop, host::kFramePaint);
       },

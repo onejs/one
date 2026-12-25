@@ -90,6 +90,8 @@ peach_status sized(Store& store, Host& host, peach_resource id, uint32_t width, 
                    double scale);
 
 void show(Store& store, Host& host, int slot, peach_resource image, bool startNow = true);
+// the slot's next picture is of another item, so it waits for none
+void recycle(Store& store, int slot);
 bool ensureLoaded(Store& store, Host& host, int slot);
 void retireNode(Store& store, Host& host, int slot);
 peach_resource shown(const Store& store, int slot);

@@ -419,8 +419,11 @@ class BridgeCommit {
       const peach_node node = resolve(row + 1, nodes_);
       if (status_ == PEACH_OK) {
         if (row[3] > 1 || row[4]) status_ = PEACH_E_INVALID;
-        else if (row[3]) status_ = Host::stageRetirement(txn_, node);
-        else status_ = peach_txn_remove(txn_, node);
+        else if (row[3]) {
+          status_ = Host::stageRetirement(txn_, node);
+          // the branch leaves the screen now, though its nodes are released in later commits
+          if (status_ == PEACH_OK && scrollObserver_) scrollObserver_->release(scrollObserver_->context, node);
+        } else status_ = peach_txn_remove(txn_, node);
       }
       return;
     }

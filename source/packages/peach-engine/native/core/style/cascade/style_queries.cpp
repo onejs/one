@@ -478,6 +478,10 @@ std::shared_ptr<StyleQueries::MatchPlan> StyleQueries::planFor(Element& element,
   const bool simpleEligible = !rnTag && !element.id && element.generated == GeneratedPseudo::None &&
       element.parent != noSlot;
   size_t simpleHash = 0;
+  const auto attributeId = [](const Attribute& attr) { return std::pair{attr.name, attr.value->id}; };
+  const auto sameAttributes = [&](const SimplePlan& entry) {
+    return std::ranges::equal(entry.attributes, element.attributes, {}, {}, attributeId);
+  };
   if (simpleEligible) {
     const auto classes = element.classes();
     simpleHash = element.tag;
@@ -485,14 +489,14 @@ std::shared_ptr<StyleQueries::MatchPlan> StyleQueries::planFor(Element& element,
     for (const Atom name : classes) hashPart(simpleHash, name);
     for (const auto& attr : element.attributes) {
       hashPart(simpleHash, attr.name);
-      hashPart(simpleHash, attr.value);
+      hashPart(simpleHash, size_t(attr.value->id));
     }
     auto [first, last] = simplePlans_.equal_range(simpleHash);
     for (auto it = first; it != last;) {
       if (auto plan = it->second.plan.lock()) {
         const auto& entry = it->second;
         if (entry.tag == element.tag && entry.state == element.state && entry.html == element.html &&
-            std::ranges::equal(entry.classes, classes) && entry.attributes == element.attributes) {
+            std::ranges::equal(entry.classes, classes) && sameAttributes(entry)) {
           bool ancestorsOk = entry.absentAncestors.empty();
           if (!ancestorsOk) {
             const auto& filter = document_.ancestorFilter(element.parent, ancestors);
@@ -569,7 +573,7 @@ std::shared_ptr<StyleQueries::MatchPlan> StyleQueries::planFor(Element& element,
       const auto& entry = it->second;
       if (!entry.plan.expired() && entry.tag == element.tag && entry.state == element.state &&
           entry.html == element.html && std::ranges::equal(entry.classes, classes) &&
-          entry.attributes == element.attributes && entry.absentAncestors == absentAncestors_ &&
+          sameAttributes(entry) && entry.absentAncestors == absentAncestors_ &&
           entry.absentParents == absentParents_) {
         exists = true;
         break;
@@ -578,10 +582,12 @@ std::shared_ptr<StyleQueries::MatchPlan> StyleQueries::planFor(Element& element,
     if (!exists) {
       if (simplePlans_.size() >= 4096 && (simplePlans_.size() & 4095) == 0)
         std::erase_if(simplePlans_, [](const auto& entry) { return entry.second.plan.expired(); });
+      std::vector<std::pair<Atom, uint64_t>> attributes(element.attributes.size());
+      std::ranges::transform(element.attributes, attributes.begin(), attributeId);
       simplePlans_.emplace(simpleHash, SimplePlan{
         element.tag, element.state, element.html,
         std::vector<Atom>(classes.begin(), classes.end()),
-        element.attributes, absentAncestors_, absentParents_, plan,
+        std::move(attributes), absentAncestors_, absentParents_, plan,
       });
     }
   }
@@ -663,7 +669,7 @@ size_t StyleQueries::restyle(ValueResolver& resolver, const StyleRestyleContext&
       const auto& atoms = document_.atoms();
       for (const auto& attr : element->attributes)
         if (atoms.text(element->html ? attr.key : attr.name) == name)
-          return atoms.text(attr.value);
+          return attr.text();
       return std::nullopt;
     };
   }
@@ -792,7 +798,7 @@ size_t StyleQueries::restyle(ValueResolver& resolver, const StyleRestyleContext&
               const auto& cached = candidate.update;
               const bool inlineMatches = !candidate.inlineStyle.owner_before(element->inlineStyle) &&
                   !element->inlineStyle.owner_before(candidate.inlineStyle);
-              if (candidate.plan == state.plan && inlineMatches && candidate.hints == hints &&
+              if (candidate.plan == state.plan && inlineMatches && candidate.hints.view == hints &&
                   cached.computed->canReuseWithParent(cached.parent.get(), parentStyle.get())) {
                 bool varsMatch = cached.computed->dependencies.parentVariables.empty();
                 if (!varsMatch && candidate.variableRevision == variableRevision_ && cached.scope) {
@@ -852,8 +858,8 @@ size_t StyleQueries::restyle(ValueResolver& resolver, const StyleRestyleContext&
             one.parent = parentStyle;
             if (!dependencies.parentVariables.empty())
               one.scope = scope ? *scope : variableScope(element->parent);
-            if (!*initialEntry) *initialEntry = std::make_unique<InitialStyle>();
-            **initialEntry = {state.plan, element->inlineStyle, hints, variableRevision_, ++initialUse_, std::move(one)};
+            initialEntry->reset(new InitialStyle{state.plan, element->inlineStyle, OwnedHints(hints),
+                                                 variableRevision_, ++initialUse_, std::move(one)});
             change = &(*initialEntry)->update;
           } else if (share && reads.containers.empty() && !(bits & (AttributeValue | ContainerWidth | ContainerHeight))) {
             one.parent = parentStyle;

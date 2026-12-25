@@ -3424,14 +3424,19 @@ sk_sp<SkImage> peach_paint::renderCssBackdrop(peach_core* core, int slot, const 
          std::any_of(d + kRadii, d + kRadii + 4, [](double radius) { return radius != 0; })))
       return {};
   }
-  const auto target = cssPaintSurface(screenPixels);
+  // a picture drawn at half its size still gives each pixel the mean of its four, where any smaller one would skip
+  // some. the filter halves the page as drawn as far as the blur allows
+  const int reduction = cssBackdropHalves(cssBackdropBlur(slot) * device.scale) ? 2 : 1;
+  const auto target = cssPaintSurface(SkIRect::MakeWH((screenPixels.width() + reduction - 1) / reduction,
+      (screenPixels.height() + reduction - 1) / reduction));
   if (!target) return {};
+  target->getCanvas()->scale(1.f / reduction, 1.f / reduction);
   target->getCanvas()->translate(-screenPixels.left(), -screenPixels.top());
   peach_render::SurfaceRender frame;
   frame.root = slotOf(core, core->active->container);
   frame.physicalWidth = width;
   frame.physicalHeight = height;
-  CssBackdropCapture capture{slot, target.get(), screenPixels, cache, nullptr};
+  CssBackdropCapture capture{slot, target.get(), screenPixels, cache, reduction};
   cssBackdropCapture = &capture;
   renderCssPaint(core, target.get(), frame);
   cssBackdropCapture = nullptr;

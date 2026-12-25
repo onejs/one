@@ -1395,6 +1395,22 @@ float pointValue(int index) {
   return gRecord.units[index] == kUnitUndefined ? NAN : gRecord.values[index];
 }
 
+struct AbsolutePlacement {
+  peach_block::AbsoluteInputs inputs;
+  YGNodeRef parent;
+  std::array<float, 4> frame;
+  bool rtl;
+  bool insetMoved = false;
+  bool hasAtomicSize = false;
+  bool atomicUsesCbHeight = false;
+  double atomicBorderWidth = NAN;
+  double atomicOwnHeight = NAN;
+  double atomicCbWidth = NAN;
+  double atomicCbHeight = NAN;
+  double atomicBorderHeight = NAN;
+};
+std::unordered_map<int32_t, AbsolutePlacement> gAbsolutePlacements;
+
 void applyRecord(YGNodeRef n) {
   const Record& r = gRecord;
   const uint8_t* u = r.units;
@@ -1408,6 +1424,8 @@ void applyRecord(YGNodeRef n) {
   if (node->getNodeType() != nextNodeType) node->setNodeType(nextNodeType);
 
   bool dirty = false;
+  bool movedAbsoluteInset = false;
+  const bool wasAbsolute = style.positionType() == PositionType::Absolute;
   const auto update = [&]<typename Value>(Value current, Value next, auto set) {
     if (current == next) return;
     set(next);
@@ -1474,11 +1492,30 @@ void applyRecord(YGNodeRef n) {
     update(style.minDimension(axis), size(kMinWidth + offset), [&](auto value) { style.setMinDimension(axis, value); });
     update(style.maxDimension(axis), size(kMaxWidth + offset), [&](auto value) { style.setMaxDimension(axis, value); });
   }
+  const auto isAutoOrUndef = [](const StyleLength& value) {
+    return value.isUndefined() || value.isAuto();
+  };
+  const auto isUnitAutoOrUndef = [&](int index) {
+    return u[index] == kUnitUndefined || u[index] == kUnitAuto;
+  };
   for (int e = 0; e <= YGEdgeAll; ++e) {
     const auto edge = static_cast<Edge>(e);
     update(style.padding(edge), length(kPadding + e), [&](auto value) { style.setPadding(edge, value); });
     update(style.margin(edge), length(kMargin + e), [&](auto value) { style.setMargin(edge, value); });
-    update(style.position(edge), length(kPosition + e), [&](auto value) { style.setPosition(edge, value); });
+    const auto nextPos = length(kPosition + e);
+    if (style.position(edge) != nextPos) {
+      // only top without bottom keeps available width and inner layout unchanged
+      const bool pureTop = e == YGEdgeTop && wasAbsolute &&
+          style.positionType() == PositionType::Absolute &&
+          u[kPosition + YGEdgeTop] == kUnitPoint && style.position(Edge::Top).isPoints() &&
+          isAutoOrUndef(style.position(Edge::Bottom)) &&
+          isUnitAutoOrUndef(kPosition + YGEdgeBottom) &&
+          isUnitAutoOrUndef(kPosition + YGEdgeVertical) &&
+          isUnitAutoOrUndef(kPosition + YGEdgeAll);
+      style.setPosition(edge, nextPos);
+      if (pureTop) movedAbsoluteInset = true;
+      else dirty = true;
+    }
     update(style.border(edge), StyleLength::points(v[kBorder + e]),
            [&](auto value) { style.setBorder(edge, value); });
   }
@@ -1486,7 +1523,19 @@ void applyRecord(YGNodeRef n) {
     const auto gutter = static_cast<Gutter>(g);
     update(style.gap(gutter), length(kGap + g), [&](auto value) { style.setGap(gutter, value); });
   }
-  if (dirty) node->markDirtyAndPropagate();
+  if (dirty) {
+    node->markDirtyAndPropagate();
+  } else if (movedAbsoluteInset) {
+    const auto prior = gAbsolutePlacements.find(slotOf(node));
+    if (prior != gAbsolutePlacements.end() && !node->isDirty()) {
+      prior->second.insetMoved = true;
+      if (auto* owner = node->getOwner()) owner->markDirtyAndPropagate();
+    } else if (!node->isDirty() && node->getLayout().absoluteProposal.valid && node->getOwner()) {
+      node->getOwner()->markDirtyAndPropagate();
+    } else {
+      node->markDirtyAndPropagate();
+    }
+  }
 }
 
 void clearReadbackFlags(int32_t slot, YGNodeRef node) {
@@ -1494,14 +1543,6 @@ void clearReadbackFlags(int32_t slot, YGNodeRef node) {
   gFlags[slot] &= static_cast<uint8_t>(~(kFresh | kForced));
   YGNodeSetHasNewLayout(node, false);
 }
-
-struct AbsolutePlacement {
-  peach_block::AbsoluteInputs inputs;
-  YGNodeRef parent;
-  std::array<float, 4> frame;
-  bool rtl;
-};
-std::unordered_map<int32_t, AbsolutePlacement> gAbsolutePlacements;
 
 struct BlockPlacement {
   peach_block::BlockChildInputs inputs;
@@ -3008,17 +3049,64 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
         !(gFlags[slot] & dirtyFlags) && !YGNodeIsDirty(node) &&
         previous->second.parent == YGNodeGetOwner(node) &&
         previous->second.frame == absoluteFrame(node) &&
-        previous->second.rtl == rightToLeft(slot) && previous->second.inputs == inputs) return true;
+        previous->second.rtl == rightToLeft(slot)) {
+      if (!previous->second.insetMoved && previous->second.inputs == inputs) return true;
+      return false;
+    }
     // a measure pass can replace the glyph layout without writing frames
     gAbsolutePlacements.erase(previous);
     return false;
   }
+  bool absoluteAtomicSizeRetained(int32_t slot, double borderWidth, double ownHeight,
+                                  double cbWidth, bool usesCbHeight, double cbHeight,
+                                  double& borderHeight) override {
+    const auto previous = gAbsolutePlacements.find(slot);
+    if (previous == gAbsolutePlacements.end() || !previous->second.hasAtomicSize) return false;
+    const auto node = gNodes[slot];
+    const uint8_t dirtyFlags = kFresh | kForced | (peach_layout::isCssFlexContainer(slot) ? kPendingReadback : 0);
+    if (retainsAbsolutePlacement(slot) &&
+        !(gFlags[slot] & dirtyFlags) && !YGNodeIsDirty(node) &&
+        previous->second.parent == YGNodeGetOwner(node) &&
+        previous->second.frame == absoluteFrame(node) &&
+        previous->second.rtl == rightToLeft(slot) &&
+        matchValue(previous->second.atomicBorderWidth, borderWidth) &&
+        matchValue(previous->second.atomicOwnHeight, ownHeight) &&
+        matchValue(previous->second.atomicCbWidth, cbWidth) &&
+        previous->second.atomicUsesCbHeight == usesCbHeight &&
+        (!usesCbHeight || matchValue(previous->second.atomicCbHeight, cbHeight))) {
+      borderHeight = previous->second.atomicBorderHeight;
+      return true;
+    }
+    return false;
+  }
+  void rememberAbsoluteAtomicSize(int32_t slot, double borderWidth, double ownHeight,
+                                  double cbWidth, bool usesCbHeight, double cbHeight,
+                                  double borderHeight) override {
+    if (!placing_) return;
+    const auto node = gNodes[slot];
+    if (!retainsAbsolutePlacement(slot) || !YGNodeGetChildCount(node) ||
+        !gMeasureRequests.empty() || gHostMeasureFailed) return;
+    auto& entry = gAbsolutePlacements[slot];
+    entry.hasAtomicSize = true;
+    entry.atomicUsesCbHeight = usesCbHeight;
+    entry.atomicBorderWidth = borderWidth;
+    entry.atomicOwnHeight = ownHeight;
+    entry.atomicCbWidth = cbWidth;
+    entry.atomicCbHeight = usesCbHeight ? cbHeight : 0.0;
+    entry.atomicBorderHeight = borderHeight;
+  }
   void rememberAbsolutePlacement(int32_t slot, const peach_block::AbsoluteInputs& inputs) override {
+    if (!placing_) return;
     const auto node = gNodes[slot];
     if (retainsAbsolutePlacement(slot) && (YGNodeGetChildCount(node) || gReplacedSizes.contains(slot)) &&
-        gMeasureRequests.empty() && !gHostMeasureFailed)
-      gAbsolutePlacements.insert_or_assign(slot,
-          AbsolutePlacement{inputs, YGNodeGetOwner(node), absoluteFrame(node), rightToLeft(slot)});
+        gMeasureRequests.empty() && !gHostMeasureFailed) {
+      auto& entry = gAbsolutePlacements[slot];
+      entry.inputs = inputs;
+      entry.parent = YGNodeGetOwner(node);
+      entry.frame = absoluteFrame(node);
+      entry.rtl = rightToLeft(slot);
+      entry.insetMoved = false;
+    }
   }
   bool blockChildRetained(int32_t slot, const peach_block::BlockChildInputs& inputs,
                           peach_block::BlockChildResult& out) override {
@@ -4507,10 +4595,10 @@ void placeRoots() {
     bool dirty = std::isnan(placed.width);
     const int32_t window = swiftWindowRoot(slot);
     const bool windowRoot = window >= 0;
-    const auto [reservedTop, reservedBottom] =
+    const auto [reservedTop, reservedBottom, reservedLeft, reservedRight] =
         peach::one_safe_area::reservedNavigationBodyInsets(peach_core_scene::sceneSlots().handle(slot));
     const auto insets = windowRoot ? windowRootInsets(node, width, height)
-        : peach_swift::Insets{.top = reservedTop, .bottom = reservedBottom};
+        : peach_swift::Insets{reservedTop, reservedLeft, reservedBottom, reservedRight};
     if (windowRoot || insets != peach_swift::Insets{}) {
       auto [previous, inserted] = gSwiftRootInsets.try_emplace(slot, insets);
       dirty = dirty || inserted || previous->second != insets;

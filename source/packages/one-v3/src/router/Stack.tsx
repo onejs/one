@@ -38,6 +38,7 @@ import {
 import {
   fallbackScreen,
   layoutIndexScreenAliases,
+  layoutDepth,
   layoutScreenAtLocation,
   stackFrames,
   type StackFrame,
@@ -404,9 +405,8 @@ export function useLayoutNavigator({ children, initialRouteName }: LayoutNavigat
     )
       return
     return navigation.registerScreenIdentity((location) => {
-      if (location.match?.route.layouts.at(-1)?.file !== layout.file) return
       const name = layoutScreenAtLocation(layout, location, layoutParams)
-      if (name === undefined) return
+      if (name === undefined || !location.match) return
       const screen = config.screens.get(name)
       const defaults =
         screen?.initialParams === undefined
@@ -415,7 +415,14 @@ export function useLayoutNavigator({ children, initialRouteName }: LayoutNavigat
       const id = screen?.getId?.({
         params: routeParamsWithDefaults(location.params, defaults),
       })
-      if (id !== undefined) return JSON.stringify([layout.file, name, id])
+      if (id === undefined) return
+      // a page nested below the screen is the same place only when it is the same page
+      const { route, params } = location.match
+      const child = route.layouts[layoutDepth(route.layouts, layout) + 1] ?? route
+      const nested = route.segments
+        .slice(child.segments.length)
+        .map((segment) => ('name' in segment ? params[segment.name] : segment))
+      return JSON.stringify([layout.file, name, id, nested])
     })
   }, [navigation, layout, layoutParams, config, paramDefaults])
 

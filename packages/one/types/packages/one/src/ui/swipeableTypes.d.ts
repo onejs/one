@@ -1,4 +1,5 @@
 import { type ReactNode } from 'react';
+import type { SFSymbolName } from "../platform/types.js";
 export type SwipeEdge = 'leading' | 'trailing';
 export type SwipeableActionsProps = {
     edge: SwipeEdge;
@@ -10,6 +11,9 @@ export type SwipeableActionProps = {
     color?: string;
     destructive?: boolean;
     skin?: string;
+    ios?: {
+        icon: SFSymbolName;
+    };
     onAction(): void;
 };
 export type SwipeableAction = Omit<SwipeableActionProps, 'children'> & {

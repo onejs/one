@@ -31,6 +31,9 @@ typedef void (^PeachContainerEmit)(NSString* event, NSDictionary* payload);
 - (BOOL)applyTextStyleWithFontSize:(CGFloat)fontSize color:(UIColor*)color
                            caret:(UIColor*)caret placeholder:(UIColor*)placeholder;
 - (void)command:(NSString*)name payload:(NSDictionary*)payload;
+// whether a control out of sight can take this record once it comes near: nobody is in it, the
+// system fills nothing in, and what the record changes neither sizes it nor moves the focus
+- (BOOL)canWaitFor:(NSString*)kind record:(NSData*)record;
 - (PeachInputView*)inputView;
 // the UIKit view that is the node's one accessibility element; the box hosting it exposes nothing
 - (UIView*)accessibilityView;

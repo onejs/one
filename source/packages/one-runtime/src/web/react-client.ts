@@ -25,7 +25,10 @@ import {
   type ComponentRender,
 } from '../../../one-v3/src/react-runtime/renderDiagnostics'
 import { runtimeScheduler } from '../../../one-v3/src/react-runtime/scheduler'
-import { installRuntimeScheduler } from '../core/native/runtime-scheduler'
+import {
+  installRuntimeScheduler,
+  renderWithFrame,
+} from '../core/native/runtime-scheduler'
 import { styleField, styleKeyOf } from '../core/style/schema'
 import { STYLE_SCHEMA } from '../core/style/style-schema'
 import {
@@ -143,7 +146,7 @@ import {
 } from '../value/client'
 import { accessibilityRecord } from './accessibility-record'
 import { canvasStyleEntries, type CanvasStyleProps } from './canvas-style'
-import { readStyleRecord, style, styleRecord, type StyleEntry } from './client'
+import { readStyleFields, style, styleRecord, type StyleEntry } from './client'
 import { Commit } from './commit'
 import {
   AccessibilityAction,
@@ -238,6 +241,7 @@ import {
 import {
   commitDOMChecked,
   commitDOMInput,
+  commitDOMInputs,
   domCheckedSeeded,
   domInputChecked,
   domInputSelection,
@@ -254,7 +258,7 @@ import {
   reviseDOMInputFocus,
   reviseDOMInputSelection,
 } from './dom-input'
-import { domDisabled } from './dom-state'
+import { domDisabled, type DOMStateChange } from './dom-state'
 import { domLabel, replaceDOMText, type SelectionMode } from './dom-text'
 import { createPeachDocument, type PeachDocument } from './dom-view-transition'
 import {
@@ -1722,15 +1726,7 @@ export class PeachInstance extends ElementImage {
   }
 
   getAnimations(options?: { subtree?: boolean }): (ElementAnimation | ScriptAnimation)[] {
-    const now = Date.now()
-    const timings = this.container.core.animationTimes?.(this.node) ?? []
-    const own: ElementAnimation[] = []
-    for (let index = 0; index < timings.length; index += 2) {
-      const remaining = timings[index + 1]
-      own.push(
-        elementAnimation(timings[index], remaining < 0 ? undefined : now + remaining),
-      )
-    }
+    const own = effectTimes(this).map((times) => elementAnimation(this, times))
     const all = [...own, ...elementAnimations(this)]
     if (!options?.subtree) return all
     return [...all, ...this.children.flatMap((child) => child.getAnimations(options))]
@@ -2177,13 +2173,36 @@ type ElementAnimation = {
   finished: Promise<ElementAnimation>
 }
 
-// `end` is the Date.now() time it finishes, undefined while it is paused
-function elementAnimation(endTime: number, end: number | undefined) {
+// `id` stays the effect's own while it runs, and `left` is -1 while it is paused
+type EffectTimes = {
+  readonly id: number
+  readonly endTime: number
+  readonly left: number
+}
+
+function effectTimes({ container, node }: PeachInstance): readonly EffectTimes[] {
+  const times = container.core.animationTimes?.(node) ?? []
+  return Array.from({ length: times.length / 3 }, (_, at) => ({
+    id: times[at * 3],
+    endTime: times[at * 3 + 1],
+    left: times[at * 3 + 2],
+  }))
+}
+
+function elementAnimation(element: PeachInstance, { id, endTime, left }: EffectTimes) {
   const animation: ElementAnimation = {
     effect: { getComputedTiming: () => ({ endTime }) },
     finished: new Promise((resolve) => {
-      if (end !== undefined && Number.isFinite(end))
-        setTimeout(() => resolve(animation), Math.max(0, end - Date.now()))
+      const wait = (time: number) => {
+        if (time >= 0 && Number.isFinite(time)) setTimeout(check, time)
+      }
+      // an effect runs from its first picture, so it can end later than it said before that
+      const check = () => {
+        const now = effectTimes(element).find((times) => times.id === id)
+        if (now && now.left > 0) wait(now.left)
+        else resolve(animation)
+      }
+      wait(left)
     }),
   }
   return animation
@@ -2284,6 +2303,8 @@ type Container = {
   resources: Map<string, PeachResource>
   pending: Set<PeachInstance>
   domControls: Set<PeachInstance>
+  // the changes of state a batch holds back for one transaction
+  stateChanges?: DOMStateChange[]
   // focus changes the core made during a commit, dispatched once its handles resolve
   coreCommitting: boolean
   focusChanges: PeachFocusChange[]
@@ -2488,8 +2509,7 @@ function restoreStyleBindings(
   const restore = authored
     ? authored.filter(({ field }) => released.has(field))
     : computed
-      ? readStyleRecord(computed).flatMap((entry) => {
-          if (!released.has(entry.field)) return []
+      ? readStyleFields(computed, released).flatMap((entry) => {
           const next = styleEntry(entry)
           return next ? [next] : []
         })
@@ -3341,16 +3361,20 @@ function radioGroup(radio: PeachInstance) {
 
 // a checked radio unchecks the rest of its group; one not committed yet
 // checks its own default against the group when it is
-function uncheckRadioGroup(radio: PeachInstance) {
+function uncheckRadioGroup(radio: PeachInstance, configure = configureDOMInput) {
   if (inputType(radio.dom?.props.type) !== 'radio') return
   for (const other of radioGroup(radio))
     if (other !== radio && domCheckedSeeded(other) && other.checked)
-      writeDOMInput(other, false, () => configureDOMInput(other))
+      writeDOMInput(other, false, () => configure(other))
 }
 
-function writeChecked(input: PeachInstance, checked: boolean) {
-  writeDOMInput(input, checked, () => configureDOMInput(input))
-  if (checked) uncheckRadioGroup(input)
+function writeChecked(
+  input: PeachInstance,
+  checked: boolean,
+  configure = configureDOMInput,
+) {
+  writeDOMInput(input, checked, () => configure(input))
+  if (checked) uncheckRadioGroup(input, configure)
 }
 
 // the browser sends submit, so it is trusted even after requestSubmit()
@@ -3411,12 +3435,15 @@ function resetForm(form: PeachInstance) {
   const event = domEvent('reset', form)
   dispatchDOMEvent(event)
   if (event.defaultPrevented) return
-  for (const node of form.container.nodes.values()) {
-    if (!isDOMInput(node.dom?.tag) || formOwner(node) !== form) continue
-    if (node.dom?.tag === 'input' && isCheckable(inputType(node.dom.props.type)))
-      writeChecked(node, node.defaultChecked)
-    else writeDOMInput(node, node.defaultValue, () => configureDOMInput(node))
-  }
+  const { container } = form
+  commitDOMInputs(container, configureDOMInput, (configure) => {
+    for (const node of container.nodes.values()) {
+      if (!isDOMInput(node.dom?.tag) || formOwner(node) !== form) continue
+      if (node.dom?.tag === 'input' && isCheckable(inputType(node.dom.props.type)))
+        writeChecked(node, node.defaultChecked, configure)
+      else writeDOMInput(node, node.defaultValue, () => configure(node))
+    }
+  })
 }
 
 function isFileInput(instance: PeachInstance) {
@@ -5430,7 +5457,7 @@ function remove(
         child.offscreen && !container.unmounting && preparedBranchOwners.has(child)
       const nativeRoot = child.node
       const retirement: NativeRetirement | undefined =
-        process.env.ONE_PLATFORM === 'ios' &&
+        (process.env.ONE_PLATFORM === 'ios' || process.env.ONE_PLATFORM === 'android') &&
         container.core.applyCommit &&
         child.dom &&
         child.children.length > 0 &&
@@ -5652,13 +5679,22 @@ function flushCoreCommit(container: Container) {
     }
     for (const instance of renamedDOMControls(container))
       container.domControls.add(instance)
+    container.coreCommitting = true
+    try {
+      commitDOMInputs(container, configureDOMInput, (configure) => {
+        for (const instance of container.domControls) {
+          configureDOMButton(instance)
+          if (!isDOMInput(instance.dom?.tag)) continue
+          if (commitDOMChecked(instance)) uncheckRadioGroup(instance, configure)
+          configure(instance)
+        }
+      })
+    } finally {
+      container.coreCommitting = false
+    }
     for (const instance of container.domControls) {
       const change = () => dispatchDOMValue(instance)
-      configureDOMButton(instance)
-      if (isDOMInput(instance.dom?.tag)) {
-        if (commitDOMChecked(instance)) uncheckRadioGroup(instance)
-        configureDOMInput(instance)
-      } else if (instance.dom?.tag === 'progress')
+      if (instance.dom?.tag === 'progress')
         container.core.configureProgress?.(instance.node, {
           ...domProgress(instance),
           ...domControlName(instance),
@@ -6596,9 +6632,7 @@ function makeContainer(
 export function createRoot(
   core: PeachCore & PeachHtmlGeometry,
   surface: PeachSurface,
-  afterDefaultUpdateFrame: (callback: () => void) => void = (callback) => {
-    requestAnimationFrame(callback)
-  },
+  afterDefaultUpdateFrame: (callback: () => void) => void = renderWithFrame,
 ): PeachRoot {
   const txn = new Commit(core, surface)
   const created = txn.create(NodeKind.box)

@@ -24,7 +24,7 @@ struct ClosureHost {
   }
   static peach_status stageRetirement(peach_txn* txn, peach_node root) {
     const auto status = peach_txn_remove(txn, root);
-    if (status == PEACH_OK && txn->core->active->device.personality == PEACH_PERSONALITY_IOS)
+    if (status == PEACH_OK && txn->core->active->device.personality != PEACH_PERSONALITY_NONE)
       txn->retiringBranches.push_back(root);
     return status;
   }

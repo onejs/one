@@ -51,6 +51,7 @@ typedef enum peach_scene_record_op {
   PEACH_SCENE_LAYER_SHADER = 42,
   PEACH_SCENE_EDIT_MENU = 43,
   PEACH_SCENE_CONTROLLER_ACCESSIBILITY = 44,
+  PEACH_SCENE_HOST_METADATA = 45,
 } peach_scene_record_op;
 
 typedef struct peach_scene_flex_transform_record {

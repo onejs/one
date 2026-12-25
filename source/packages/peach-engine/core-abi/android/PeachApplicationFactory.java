@@ -10,7 +10,8 @@ public final class PeachApplicationFactory extends CoreComponentFactory {
     new Thread(() -> {
       try {
         for (String name : new String[] {"PeachHost", "PeachActivity", "PeachMount", "PeachText"})
-          Class.forName("dev.peach.core." + name, name.equals("PeachHost"), loader);
+          Class.forName("dev.peach.core." + name, true, loader);
+        PeachHost.prefault();
       } catch (ClassNotFoundException error) {
         throw new AssertionError(error);
       }

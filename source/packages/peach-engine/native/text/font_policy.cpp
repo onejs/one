@@ -209,6 +209,10 @@ const FontDesign* FontTypography::design(std::string_view family) const {
     static const FontDesign monospace = systemFontDesign(true);
     return &monospace;
   }
+  if (family == ".NewYork") {
+    static const FontDesign serif = systemFontDesign(false);
+    return &serif;
+  }
   const auto found = designs_.find(std::string(family));
   return found == designs_.end() ? nullptr : &found->second;
 }

@@ -41,12 +41,14 @@ class RowRetention {
 
   Plan apply(RowWindow window, bool urgent, bool reserve,
              std::span<const uint32_t> mounted, std::span<const uint32_t> pinned,
-             uint32_t retainedViewports = 2, uint32_t retainedRows = 0) {
+             uint32_t retainedViewports = 2, uint32_t retainedRows = 0,
+             uint32_t viewportRows = 0) {
     const uint32_t required = window.rows.end - window.rows.first;
-    const uint32_t visible = window.visible.end - window.visible.first;
+    const uint32_t visible = viewportRows ? viewportRows : (window.visible.end - window.visible.first);
     const uint64_t capacity = uint64_t(required) + retainedViewports * uint64_t(visible);
-    capacity_ = std::max(capacity_, capacity);
-    if (!retainedViewports) capacity_ = std::min(capacity_, capacity + retainedRows);
+    capacity_ = retainedViewports
+        ? capacity
+        : std::min(std::max(capacity_, capacity), capacity + retainedRows);
     uint64_t spare = capacity_ + (reserve ? capacity_ / 2 : 0) - required;
     const auto previous = recent_.empty() ? mounted : std::span<const uint32_t>(recent_);
     std::vector<uint32_t> next;

@@ -132,15 +132,74 @@ PEACH_MARKED_TEXT_METHODS
   return [super pointInside:point withEvent:event] || peachEditorContains(self, _core, _node, point);
 }
 @end
+
+// the blocks unicode keeps for the scripts read from right to left, and the marks that turn a text
+static NSCharacterSet* PeachRightToLeftCharacters() {
+  static NSCharacterSet* const characters = [] {
+    NSMutableCharacterSet* set = [NSMutableCharacterSet characterSetWithCharactersInString:@"\u200f\u202b\u202e\u2067"];
+    for (const NSRange block : {NSMakeRange(0x590, 0x370), NSMakeRange(0xFB1D, 0x2E3), NSMakeRange(0xFE70, 0x90),
+                                NSMakeRange(0x10800, 0x800), NSMakeRange(0x1E800, 0x800)})
+      [set addCharactersInRange:block];
+    return [set copy];
+  }();
+  return characters;
+}
+
+// uikit lays each text it is given out in an editor, with a caret and a selection, though nobody is in the field.
+// a label draws the text of a field at rest, and the editor takes it once somebody comes to it
 @interface PeachTextareaField : UITextField
 @property(nonatomic) UIEdgeInsets textContainerInset;
 @property(nonatomic, copy) PeachComposition composition;
 @property(nonatomic, copy) void (^attached)(void);
 @property(nonatomic) peach_core* core;
 @property(nonatomic) peach_node node;
+- (BOOL)readsLeftToRight:(NSString*)text;
+- (void)rest:(NSString*)text;
+- (void)wake;
 @end
-@implementation PeachTextareaField
+@implementation PeachTextareaField {
+  UILabel* _label;
+  NSString* _resting;
+}
 PEACH_MARKED_TEXT_METHODS
+- (BOOL)readsLeftToRight:(NSString*)text {
+  return self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionLeftToRight &&
+    ![text rangeOfCharacterFromSet:PeachRightToLeftCharacters()].length;
+}
+- (void)rest:(NSString*)text {
+  if (!_label) {
+    _label = [[UILabel alloc] initWithFrame:[self textRectForBounds:self.bounds]];
+    _label.isAccessibilityElement = NO;
+    _label.font = self.font;
+    _label.textColor = self.textColor;
+    [self addSubview:_label];
+  }
+  if ([super text].length) [super setText:@""];
+  _label.text = _resting = [text copy];
+  _label.hidden = NO;
+}
+- (void)wake {
+  if (_resting) self.text = _resting;
+}
+- (NSString*)text { return _resting ?: [super text]; }
+- (void)setText:(NSString*)text {
+  _resting = nil;
+  _label.hidden = YES;
+  [super setText:text];
+}
+- (NSString*)accessibilityValue { return _resting ?: [super accessibilityValue]; }
+- (void)setFont:(UIFont*)font { [super setFont:font]; _label.font = font; }
+- (void)setTextColor:(UIColor*)color { [super setTextColor:color]; _label.textColor = color; }
+- (void)layoutSubviews {
+  [super layoutSubviews];
+  if (_label) _label.frame = [self textRectForBounds:self.bounds];
+}
+// a tap places the caret, and a drop its text, by the editor's own
+- (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
+  UIView* hit = [super hitTest:point withEvent:event];
+  if (hit) [self wake];
+  return hit;
+}
 - (CGRect)textRectForBounds:(CGRect)bounds {
   return UIEdgeInsetsInsetRect([super textRectForBounds:bounds], _textContainerInset);
 }
@@ -280,6 +339,7 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
   UILabel* _placeholder;
   UIColor* _caret;
   BOOL _measurementChanged;
+  BOOL _sizedByText;
   BOOL _paragraphPending;
   BOOL _placeholderFitValid;
   CGFloat _placeholderFitWidth;
@@ -296,6 +356,7 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
   BOOL _configuring;
   BOOL _revealAfterMount;
   void (^_requestMount)(void);
+  void (^_catchUp)(void);
   BOOL _marking;
   NSString* _marked;
   NSInteger _focusCount;
@@ -316,13 +377,15 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
 - (instancetype)initWithKeyboard:(PeachKeyboard*)keyboard core:(peach_core*)core
                          surface:(peach_surface)surface
                             node:(peach_node)node multiline:(BOOL)multiline
-                    requestMount:(void (^)(void))requestMount {
+                    requestMount:(void (^)(void))requestMount
+                         catchUp:(void (^)(void))catchUp {
   if ((self = [super init])) {
     _keyboard = keyboard;
     _core = core;
     _surface = surface;
     _node = node;
     _requestMount = [requestMount copy];
+    _catchUp = [catchUp copy];
     __weak PeachTextarea* weak = self;
     PeachComposition composition = ^BOOL(NSString* text, BOOL before) {
       return [weak markedText:text before:before];
@@ -372,6 +435,14 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
   _requestMount();
 }
 
+- (BOOL)canWaitFor:(NSString*)kind record:(NSData*)record {
+  if (!_spec || _sizedByText || _editor.isFirstResponder || ![kind isEqualToString:@"domText"]) return NO;
+  // in sight or not, the system fills in a field it knows and the keyboard moves focus past a disabled one
+  if (_field.textContentType.length || _field.secureTextEntry) return NO;
+  const auto next = peach_container::readTextControl({static_cast<const uint8_t*>(record.bytes), record.length});
+  return next && !next->focused && NSInteger(next->focusRevision) == _focusRevision &&
+    next->disabled == _spec->disabled && next->fontSize == _spec->fontSize;
+}
 - (void)configureRecord:(NSData*)record emit:(PeachContainerEmit)emit {
   const auto control = peach_container::readTextControl({static_cast<const uint8_t*>(record.bytes), record.length});
   if (!control) [NSException raise:NSInvalidArgumentException format:@"invalid text control record"];
@@ -401,7 +472,10 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
     traits.spellCheckingType = !spec.spellCheck ? UITextSpellCheckingTypeDefault :
       *spec.spellCheck ? UITextSpellCheckingTypeYes : UITextSpellCheckingTypeNo;
   const BOOL secure = spec.kind == "password";
-  if (_field && _field.secureTextEntry != secure) _field.secureTextEntry = secure;
+  if (_field && _field.secureTextEntry != secure) {
+    [_field wake];
+    _field.secureTextEntry = secure;
+  }
   const BOOL noKeyboard = readOnly || spec.inputMode == "none";
   if (noKeyboard && !_emptyKeyboard) _emptyKeyboard = [UIView new];
   UIView* inputView = noKeyboard ? _emptyKeyboard : nil;
@@ -441,6 +515,7 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
   }
   if (changed(&Spec::tint)) _editor.tintColor = PeachRecordColor(spec.tint);
   if (placeholderChanged) {
+    [_field wake];
     _field.placeholder = _placeholder.text = placeholder;
     _placeholderFitValid = NO;
   }
@@ -485,7 +560,15 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
       }
       _paragraphPending = NO;
     }
-    if (replaced) {
+    // an edit leaves a text on the side of the one before it, and a new text goes to the side its letters read from
+    if (replaced && _field && !_field.isFirstResponder && [_field readsLeftToRight:value]) {
+      // nobody is in the field, so there is no caret an edit would have to keep. a password shows its dots, and a
+      // placeholder of the field's own shows wherever the editor has no text
+      if (_sizedByText || _field.secureTextEntry || _field.placeholder.length) _field.text = value;
+      else [_field rest:value];
+      _measurementChanged |= _sizedByText;
+    } else if (replaced) {
+      [_field wake];
       const NSUInteger oldLen = currentText.length;
       const NSUInteger newLen = value.length;
       NSUInteger prefix = 0;
@@ -611,6 +694,11 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
 }
 
 - (CGSize)sizeThatFits:(CGSize)proposal widthExact:(BOOL)widthExact {
+  // the one line of a field of a given width is as tall whatever it says
+  if (_view || !widthExact) {
+    _sizedByText = YES;
+    [_field wake];
+  }
   if (_field) return [_field sizeThatFits:proposal];
   _fitWidthExact = widthExact;
   const UIEdgeInsets inset = _view.textContainerInset;
@@ -790,6 +878,8 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
   }
 }
 
+- (BOOL)textViewShouldBeginEditing:(UITextView*)view { _catchUp(); return YES; }
+- (BOOL)textFieldShouldBeginEditing:(UITextField*)view { _catchUp(); [_field wake]; return YES; }
 - (void)textViewDidBeginEditing:(UITextView*)view { [self focusChanged:YES]; }
 - (void)textViewDidEndEditing:(UITextView*)view { [self focusChanged:NO]; }
 - (void)textFieldDidBeginEditing:(UITextField*)view { [self focusChanged:YES]; }

@@ -36,6 +36,7 @@ SlotRecords<BackdropRecord> records;
 std::vector<SubtreeRead> subtrees;
 BackdropRecord scratch;
 uint64_t revision = 1;
+bool paintedBackdrops = false;
 
 bool reads(const BackdropRecord& r) {
   return r.sigma > 0 || r.variableMaterial || r.matrix || r.legacy || r.plus ||
@@ -211,6 +212,12 @@ void retireBackdropSlot(int slot) {
 
 void backdropTopologyChanged() { ++revision; }
 
+void backdropPaintChanged(int slot) {
+  ensureBackdropCapacity(static_cast<size_t>(slot) + 1);
+  paintedBackdrops = true;
+  ++revision;
+}
+
 double backdropSigma(int slot) {
   const auto* filter = peach_paint::styleFacts(slot).key(kFilter);
   if (filter && filter->value.kind == peach_paint::kNumber) return filter->value.number;
@@ -230,7 +237,7 @@ bool backdropFilterPresent(int slot) {
 
 bool backdropSubtreeReads(int slot) {
   using namespace peach_scene;
-  if (records.empty() || slot < 0 || static_cast<size_t>(slot) >= records.size()) return false;
+  if ((records.empty() && !paintedBackdrops) || slot < 0) return false;
   hasSubtreeMemo = true;
   // descendants without a backdrop style are past the styled slots
   const auto memo = [](int node) -> SubtreeRead& {
@@ -247,7 +254,9 @@ bool backdropSubtreeReads(int slot) {
       continue;
     }
     const int first = scene_integers[current * kI32Stride + kFirstChild];
-    if (reads(records.read(current))) {
+    if (reads(records.read(current)) ||
+        ((peach_paint::styleFacts(current).policyBits & peach_paint::kPolicyBackdropFilter) &&
+         backdropSigma(current) > 0)) {
       markStyleRecordSlot(current, kStyleFamilyBackdrop);
       memo(current) = {revision, true};
       pending.pop_back();

@@ -207,9 +207,12 @@ class VariableResolver {
     }
     if (!found) result = inherited(name, registration);
     if (cyclic_.contains(name)) result.reset();
-    if (registration && registration->accepts && (!result || !registration->accepts(*result))) {
-      if (registration->inherits) reads_.readVariable(name);
-      result = inherited(name, registration);
+    if (registration && registration->compute) {
+      if (result) result = registration->compute(std::move(result));
+      if (!result) {
+        if (registration->inherits) reads_.readVariable(name);
+        result = inherited(name, registration);
+      }
     }
     resolving_.pop_back();
     resolved_.emplace(name, std::pair(result, found));

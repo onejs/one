@@ -129,6 +129,7 @@
 #include "src/gpu/graphite/GraphicsPipelineDesc.h"
 #include "src/gpu/graphite/PipelineManager.h"
 #include "src/gpu/graphite/RasterPathUtils.h"
+#include "src/gpu/graphite/RasterTileKey.h"
 #include "src/gpu/graphite/RecorderPriv.h"
 #include "src/gpu/graphite/RenderPassDesc.h"
 #include "src/gpu/graphite/ResourceCache.h"
@@ -447,6 +448,7 @@ struct GraphiteStatsCounters {
 struct GraphiteImageCacheKey {
     peach_pixel_surface::Reference source;
     bool mipmapped = false;
+    SkIRect tile = SkIRect::MakeEmpty();
 
     bool operator==(const GraphiteImageCacheKey&) const = default;
 };
@@ -456,7 +458,9 @@ struct GraphiteImageCacheKeyHash {
         if (key.source.scope) {
             return SkGoodHash{}(key.source);
         }
-        return (static_cast<size_t>(key.source.slot) << 1) | static_cast<size_t>(key.mipmapped);
+        const size_t id =
+                (static_cast<size_t>(key.source.slot) << 1) | static_cast<size_t>(key.mipmapped);
+        return key.tile.isEmpty() ? id : id ^ SkGoodHash{}(key.tile);
     }
 };
 
@@ -493,7 +497,8 @@ public:
             return SkImages::TextureFromImage(recorder, image, properties);
         }
 
-        return this->findOrCreate({{0, image->uniqueID(), 0}, properties.fMipmapped}, [&] {
+        const skgpu::graphite::RasterTileKey raster(image);
+        return this->findOrCreate({{0, raster.id, 0}, properties.fMipmapped, raster.tile}, [&] {
             return SkImages::TextureFromImage(recorder, image, properties);
         });
     }
@@ -673,9 +678,10 @@ struct GraphiteDeviceContext {
     static constexpr size_t kContextBudgetNumerator = 1;
     static constexpr size_t kBudgetDenominator = 2;
     static constexpr size_t kConstrainedContextBudgetCap = 20 * (1 << 20);
-    // holds the full-screen half-float textures one glass transition draws through. below that every
-    // frame destroys and remakes them, and webkit keeps charging for the destroyed ones.
-    static constexpr size_t kConstrainedRecorderBudgetCap = 96 * (1 << 20);
+    // holds what an animating screen draws through beside the layers it keeps. below that every frame
+    // destroys and remakes full-screen textures, and webkit keeps charging for the destroyed ones.
+    // unused ones leave after kConstrainedAgedResourceAgeMs, so a still screen holds none of it.
+    static constexpr size_t kConstrainedRecorderBudgetCap = 160 * (1 << 20);
     static constexpr size_t kConstrainedImageProviderCap = 16 * (1 << 20);
     wgpu::Device device;
     wgpu::Queue queue;
@@ -2230,6 +2236,7 @@ static GraphiteDeviceContext* makeGraphiteDeviceContext(
                     GraphiteDeviceContext::kDefaultDeviceBudget,
                     deviceContext->constrainedMemory));
     gFrameDevice = deviceContext.get();
+    peach_pixel_surface::maxImageSide = deviceContext->recorder->maxTextureSize();
     peach_pixel_surface::makeImage = [](const peach_pixel_surface::Pin& pin) -> SkImage* {
         if (!gFrameDevice || gFrameDevice->isDeviceLost()) return nullptr;
         // the uploaded texture is independent of the guest pin and immutable for its revision

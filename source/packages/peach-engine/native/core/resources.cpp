@@ -13,6 +13,7 @@
 #include <cmath>
 #include <set>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace peach::resources {
@@ -30,13 +31,16 @@ constexpr uint32_t kObjectFitScaleDown = 3;
 constexpr uint32_t kObjectFitNone = 4;
 
 struct ImageNode {
-  peach_resource image = 0;
+  // the picture the element shows, and the one it waits for
+  peach_resource image = 0, next = 0;
   uint32_t mode = kResizeModeCover;
   float tint[4]{};
   bool tinted = false;
   bool modeSet = false;
   bool positionSet = false;
   float position[4]{};
+  // its row took another item, whose picture follows none
+  bool recycled = false;
   enum Fade : uint8_t { unseen, drawn, fading, shown } fade = unseen;
   double fadeStart = 0;
 };
@@ -107,6 +111,26 @@ void dropUnused(Store& store, Host& host, Resource* resource) {
   store.byId.erase(resource->id);
 }
 
+void letGo(Store& store, Host& host, peach_resource id) {
+  auto* resource = find(store, id);
+  if (!resource) return;
+  resource->users--;
+  dropUnused(store, host, resource);
+}
+
+// the picture the element was last given
+peach_resource asked(const ImageNode& node) { return node.next ? node.next : node.image; }
+
+bool settled(const Resource& resource) {
+  return resource.state == Resource::loaded || resource.state == Resource::failed;
+}
+
+void replace(Store& store, Host& host, int slot, ImageNode& node, peach_resource image) {
+  letGo(store, host, std::exchange(node.image, image));
+  node.fade = ImageNode::unseen;
+  store.fading.erase(slot);
+}
+
 void report(Host& host, peach_surface surface, int slot, const Resource& resource) {
   peach_event value{resource.state == Resource::loaded ? PEACH_EVENT_RESOURCE_LOADED
                                                        : PEACH_EVENT_RESOURCE_FAILED,
@@ -136,9 +160,11 @@ void settle(Store& store, Host& host, Resource& resource, uint32_t width, uint32
   std::set<peach_surface> changedLayouts;
   std::vector<int> matching;
   store.nodes.forEach([&](int slot, const ImageNode& node) {
-    if (node.image == resource.id && host.slotLive(slot)) matching.push_back(slot);
+    if ((node.image == resource.id || node.next == resource.id) && host.slotLive(slot)) matching.push_back(slot);
   });
   for (const int slot : matching) {
+    if (auto& node = nodeOf(store, slot); node.next == resource.id)
+      replace(store, host, slot, node, std::exchange(node.next, 0));
     const auto surface = host.slotSurface(slot);
     const bool layoutChanged = peach_layout::setReplacedSize(
         slot, resource.state == Resource::loaded ? width : 0,
@@ -260,33 +286,36 @@ peach_status sized(Store& store, Host& host, peach_resource id, uint32_t width, 
 
 void show(Store& store, Host& host, int slot, peach_resource image, bool startNow) {
   if (slot < 0) return;
-  auto& shownNode = nodeOf(store, slot);
-  if (shownNode.image == image) return;
+  auto& node = nodeOf(store, slot);
+  const bool recycled = std::exchange(node.recycled, false);
+  if (asked(node) == image) return;
   store.appearances.erase(slot);
   store.readyAppearances.erase(slot);
-  if (auto* previous = find(store, shownNode.image)) {
-    previous->users--;
-    dropUnused(store, host, previous);
-  }
-  shownNode.fade = ImageNode::unseen;
-  store.fading.erase(slot);
+  letGo(store, host, std::exchange(node.next, 0));
   auto* next = find(store, image);
-  shownNode.image = next ? image : 0;
-  peach_layout::setReplacedSize(slot, next && next->state == Resource::loaded ? next->width : 0,
-                                next && next->state == Resource::loaded ? next->height : 0);
-  if (!next) return;
-  next->users++;
-  if (next->state == Resource::idle) {
-    if (startNow) startLoad(host, *next);
-  } else if (next->state != Resource::loading) {
-    report(host, host.slotSurface(slot), slot, *next);
+  if (next && node.image != image) next->users++;
+  // an <img> shows its picture until the next one is at hand
+  // https://html.spec.whatwg.org/multipage/images.html#updating-the-image-data
+  const auto* current = find(store, node.image);
+  if (next && !settled(*next) && current && current->state == Resource::loaded && !recycled &&
+      peach_layout::usesCssLayout(slot)) {
+    node.next = image;
+  } else if (node.image != image) {
+    replace(store, host, slot, node, next ? image : 0);
+    const bool loaded = next && next->state == Resource::loaded;
+    peach_layout::setReplacedSize(slot, loaded ? next->width : 0, loaded ? next->height : 0);
   }
+  if (!next) return;
+  if (settled(*next)) report(host, host.slotSurface(slot), slot, *next);
+  else if (startNow) startLoad(host, *next);
+}
+
+void recycle(Store& store, int slot) {
+  if (auto* node = slot >= 0 ? store.nodes.find(static_cast<size_t>(slot)) : nullptr) node->recycled = true;
 }
 
 bool ensureLoaded(Store& store, Host& host, int slot) {
-  const auto id = shown(store, slot);
-  if (!id) return false;
-  auto* res = find(store, id);
+  auto* res = find(store, slot < 0 ? 0 : asked(store.nodes.read(static_cast<size_t>(slot))));
   if (!res) return false;
   if (res->state == Resource::idle) return startLoad(host, *res);
   return true;
@@ -309,7 +338,7 @@ void watchAppearance(Store& store, Host& host, int slot, bool resize, ImageAppea
     store.appearances.erase(slot);
     return;
   }
-  const auto* resource = find(store, shown(store, slot));
+  const auto* resource = find(store, slot < 0 ? 0 : asked(store.nodes.read(static_cast<size_t>(slot))));
   if (!resource) return;
   store.appearances.insert_or_assign(slot, Store::AppearanceWatch{resource->id, resize, std::move(appearance)});
   if (resource->state == Resource::loaded || resource->state == Resource::failed) {

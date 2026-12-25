@@ -587,6 +587,7 @@ void PeachMacPointerOverText(BOOL text) {
 @property(nonatomic) uint32_t cssAxes;
 @property(nonatomic) NSPoint mountedOffset;
 @property(nonatomic) NSPoint appliedContentShift;
+@property(nonatomic) NSPoint mountTravel;
 - (void)seekEnd;
 - (void)seekFrame;
 - (void)endSeek;
@@ -664,6 +665,7 @@ void PeachMacPointerOverText(BOOL text) {
   _reportedContentOffset = NSZeroPoint;
   _appliedContentShift = NSZeroPoint;
   _mountedOffset = NSZeroPoint;
+  _mountTravel = NSZeroPoint;
   _lastUserScrollTime = 0;
   self.contentInsets = NSEdgeInsetsZero;
   self.scrollerInsets = NSEdgeInsetsZero;
@@ -698,14 +700,15 @@ void PeachMacPointerOverText(BOOL text) {
   if (_mounting || !_core) return;
   const NSPoint point = self.contentView.bounds.origin;
   const NSPoint previous = std::exchange(_reportedContentOffset, point);
+  const NSPoint mountTravel = std::exchange(_mountTravel, NSZeroPoint);
   const double now = CACurrentMediaTime();
   NSPoint velocity{};
   if (phase == PEACH_SCROLL_MOVED && source == PEACH_SCROLL_USER) {
     // a list requests the rows a scroll is about to reach from its velocity, at most a viewport of them
     const NSSize viewport = self.contentView.bounds.size;
     const double elapsed = std::max(now - _reportTime, 1.0 / std::max<NSInteger>(60, self.window.screen.maximumFramesPerSecond));
-    velocity = {std::clamp(point.x - previous.x, -viewport.width, viewport.width) / elapsed,
-                std::clamp(point.y - previous.y, -viewport.height, viewport.height) / elapsed};
+    velocity = {std::clamp(point.x - previous.x - mountTravel.x, -viewport.width, viewport.width) / elapsed,
+                std::clamp(point.y - previous.y - mountTravel.y, -viewport.height, viewport.height) / elapsed};
   }
   _reportTime = now;
   // appkit can deliver wheel movement before the list's new anchor has mounted.
@@ -1641,9 +1644,7 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
 }
 - (void)toggle:(peach_node)node label:(NSString*)label value:(BOOL)value acknowledged:(NSInteger)ack
       revision:(NSInteger)revision changed:(void (^)(BOOL, NSInteger, NSInteger))changed {
-#if PEACH_APP_SWIFT_PACKAGES
   PeachMacLoadSwiftPackages();
-#endif
   NSView<OneMacosToggleHosting>* host = (id)_controls[@(node)];
   if (!host) _controls[@(node)] = host = [[NSClassFromString(@"OneMacToggleHostView") alloc] initWithFrame:NSZeroRect];
   host.label = label; host.onChange = changed;
@@ -1676,7 +1677,10 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
       }
       if (view) [_idleButtons removeObjectIdenticalTo:(id)view];
     }
-    if (!view) view = [[NSClassFromString(className) alloc] initWithFrame:NSZeroRect];
+    if (!view) {
+      PeachMacLoadSwiftPackages();
+      view = [[NSClassFromString(className) alloc] initWithFrame:NSZeroRect];
+    }
     _controls[@(node)] = view;
   }
   if (buttonControl) {
@@ -1782,7 +1786,11 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
 - (BOOL)textInputFocused:(peach_node)node { return [_inputs focused:node]; }
 - (void)webView:(peach_node)node props:(NSDictionary*)props emit:(void (^)(NSString*, NSDictionary*))emit {
   PeachWebView* view = _webViews[@(node)];
-  if (!view) _webViews[@(node)] = view = [[PeachWebView alloc] initWithProps:props];
+  if (!view) {
+    Class webViewClass = NSClassFromString(@"PeachWebView");
+    if (!webViewClass) [NSException raise:NSInvalidArgumentException format:@"this app does not link WebView"];
+    _webViews[@(node)] = view = [[webViewClass alloc] initWithProps:props];
+  }
   view.emit = emit;
   [view configure:props];
   [self dirtyAttachment:@(node)];
@@ -1834,7 +1842,11 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
     emit:(void (^)(NSString*, NSDictionary*))emit {
   NSNumber* key = @(node);
   PeachWebView* view = _webViews[key];
-  if (!view) _webViews[key] = view = [[PeachWebView alloc] initWithProps:@{}];
+  if (!view) {
+    Class webViewClass = NSClassFromString(@"PeachWebView");
+    if (!webViewClass) [NSException raise:NSInvalidArgumentException format:@"this app does not link WebView"];
+    _webViews[key] = view = [[webViewClass alloc] initWithProps:@{}];
+  }
   view.emit = emit;
   [view configureIFrame:html title:title];
   [self dirtyAttachment:key];
@@ -2249,13 +2261,11 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
     if (_axNodes.erase(node.node)) [_axElements removeObjectForKey:key];
     const PeachMacElided place{host, CGPointMake(frame.origin.x + offset.x, frame.origin.y + offset.y)};
     const auto previous = _elided.find(layer);
-    const bool moved = previous == _elided.end() || previous->second.host != place.host ||
-        !CGPointEqualToPoint(previous->second.origin, place.origin);
+    const bool hostChanged = previous == _elided.end() || previous->second.host != place.host;
+    const bool moved = hostChanged || !CGPointEqualToPoint(previous->second.origin, place.origin);
     _elided[layer] = place;
-    if (moved) {
-      reorderedParents.insert(host);
-      mountChildren();
-    }
+    if (hostChanged) reorderedParents.insert(host);
+    if (moved) mountChildren();
     return;
   }
   // a box that gains a layer takes back the children its host held
@@ -2650,7 +2660,7 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
         CGPathRef reversed = CGPathCreateCopy([NSBezierPath bezierPathWithCGPath:path].bezierPathByReversingPath.CGPath);
         CGPathRelease(path);
         return reversed;
-      }, shadowWidths, nil, bool(cssRadii));
+      }, shadowWidths, nil, bool(cssRadii), bool(curves));
       if (shadow) {
         [backing insertSublayer:shadow atIndex:unsigned(boxShadows.count)];
         [boxShadows addObject:shadow];
@@ -2729,6 +2739,12 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
       if (applyTarget && !NSEqualPoints(scroll.contentView.bounds.origin, target)) {
         [scroll.contentView scrollToPoint:target];
         [scroll reflectScrolledClipView:scroll.contentView];
+      }
+      const NSPoint after = scroll.contentView.bounds.origin;
+      if (!NSEqualPoints(after, preMountScrollOffset)) {
+        const NSPoint prev = scroll.mountTravel;
+        scroll.mountTravel = NSMakePoint(prev.x + (after.x - preMountScrollOffset.x),
+                                         prev.y + (after.y - preMountScrollOffset.y));
       }
     }
   }

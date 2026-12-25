@@ -22,25 +22,25 @@ export const COMPAT_REACT_NATIVE_DEEP_STUBS = {
   platform: {
     specifier: 'react-native/Libraries/Utilities/Platform',
     stubFile: 'rn-libraries/PressabilityPlatform.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   batchedBridge: {
     specifier: 'react-native/Libraries/BatchedBridge/BatchedBridge',
     stubFile: 'rn-libraries/BatchedBridge.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   nativeModules: {
     specifier: 'react-native/Libraries/BatchedBridge/NativeModules',
     stubFile: 'rn-libraries/NativeModules.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   assetRegistry: {
     specifier: 'react-native/asset-registry',
     stubFile: 'rn-libraries/AssetRegistry.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['dep-prebundle'],
   },
   // react native 0.87 absorbed this package into react-native. packages built
@@ -48,7 +48,7 @@ export const COMPAT_REACT_NATIVE_DEEP_STUBS = {
   assetRegistryLegacy: {
     specifier: '@react-native/assets-registry/registry',
     stubFile: 'rn-libraries/AssetRegistry.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['dep-prebundle'],
   },
   // expo 58's keyboard interop deep-imports TextInputState, whose flow source
@@ -56,49 +56,49 @@ export const COMPAT_REACT_NATIVE_DEEP_STUBS = {
   textInputState: {
     specifier: 'react-native/Libraries/Components/TextInput/TextInputState',
     stubFile: 'rn-libraries/TextInputState.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   usePressability: {
     specifier: 'react-native/Libraries/Pressability/usePressability',
     stubFile: 'rn-libraries/usePressability.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   nativeEventEmitter: {
     specifier: 'react-native/Libraries/EventEmitter/NativeEventEmitter',
     stubFile: 'rn-libraries/NativeEventEmitter.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   vendorEventEmitter: {
     specifier: 'react-native/Libraries/vendor/emitter/EventEmitter',
     stubFile: 'rn-libraries/EventEmitter.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   rctNetworking: {
     specifier: 'react-native/Libraries/Network/RCTNetworking',
     stubFile: 'rn-libraries/RCTNetworking.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   rctDeviceEventEmitter: {
     specifier: 'react-native/Libraries/EventEmitter/RCTDeviceEventEmitter',
     stubFile: 'rn-libraries/RCTDeviceEventEmitter.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   pressability: {
     specifier: 'react-native/Libraries/Pressability/Pressability',
     stubFile: 'rn-libraries/Pressability.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   pressabilityDebug: {
     specifier: 'react-native/Libraries/Pressability/PressabilityDebug',
     stubFile: 'rn-libraries/PressabilityDebug.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   reactFabric: {
@@ -141,7 +141,7 @@ export const COMPAT_REACT_NATIVE_DEEP_STUBS = {
   registerCallableModule: {
     specifier: 'react-native/Libraries/Core/registerCallableModule',
     stubFile: 'rn-libraries/registerCallableModule.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   rendererImplementation: {
@@ -159,13 +159,13 @@ export const COMPAT_REACT_NATIVE_DEEP_STUBS = {
   getDevServer: {
     specifier: 'react-native/Libraries/Core/Devtools/getDevServer',
     stubFile: 'rn-libraries/getDevServer.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   codegenNativeCommands: {
     specifier: 'react-native/Libraries/Utilities/codegenNativeCommands',
     stubFile: 'rn-libraries/codegenNativeCommands.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   codegenNativeComponent: {
@@ -195,19 +195,19 @@ export const COMPAT_REACT_NATIVE_DEEP_STUBS = {
   assetSourceResolver: {
     specifier: 'react-native/Libraries/Image/AssetSourceResolver',
     stubFile: 'rn-libraries/AssetSourceResolver.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   resolveAssetSource: {
     specifier: 'react-native/Libraries/Image/resolveAssetSource',
     stubFile: 'rn-libraries/resolveAssetSource.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   viewConfigIgnore: {
     specifier: 'react-native/Libraries/NativeComponent/ViewConfigIgnore',
     stubFile: 'rn-libraries/ViewConfigIgnore.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   nativeComponentRegistry: {
@@ -223,19 +223,19 @@ export const COMPAT_REACT_NATIVE_DEEP_STUBS = {
   nativeSourceCode: {
     specifier: 'react-native/src/private/specs/modules/NativeSourceCode',
     stubFile: 'rn-libraries/NativeSourceCode.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   nativeSourceCodeDeprecated: {
     specifier: 'react-native/src/private/specs_DEPRECATED/modules/NativeSourceCode',
     stubFile: 'rn-libraries/NativeSourceCode.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   nativeSourceCodeLibraries: {
     specifier: 'react-native/Libraries/NativeModules/specs/NativeSourceCode',
     stubFile: 'rn-libraries/NativeSourceCode.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   // RN TurboModule spec for the Android StatusBar. libraries import it
@@ -245,14 +245,14 @@ export const COMPAT_REACT_NATIVE_DEEP_STUBS = {
     specifier:
       'react-native/Libraries/Components/StatusBar/NativeStatusBarManagerAndroid',
     stubFile: 'rn-libraries/NativeStatusBarManagerAndroid.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
   nativeStatusBarManagerAndroidDeprecated: {
     specifier:
       'react-native/src/private/specs_DEPRECATED/modules/NativeStatusBarManagerAndroid',
     stubFile: 'rn-libraries/NativeStatusBarManagerAndroid.ts',
-    runtimeTier: 'core',
+    runtimeTier: 'none',
     buildResolvers: ['vite', 'dep-prebundle'],
   },
 } as const satisfies Record<string, CompatPackageStubEntry>

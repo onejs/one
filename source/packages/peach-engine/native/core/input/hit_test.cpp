@@ -169,27 +169,6 @@ bool drawsTextAt(int slot, double px, double py, bool samplesTouch, int depth = 
   return false;
 }
 
-// fabric may place individual descendants of an adopted react branch in
-// a parallel uikit container. its empty space belongs to the authored branch.
-bool onlyPlacesSiblingContent(int slot) {
-  const int parent = ints(slot)[kParent];
-  int host = ints(slot)[kFirstChild];
-  if (parent < 0 || host < 0) return false;
-  for (; host >= 0; host = ints(host)[kNextSibling]) {
-    if (!(ints(host)[kFlags] & kHoistHost) || ints(host)[kFirstChild] >= 0 ||
-        size_t(host) >= peach_paint::cssStackingMembers.size()) return false;
-    const auto& members = peach_paint::cssStackingMembers[host];
-    if (members.empty()) return false;
-    for (const int child : members) {
-      if (peach_paint::nativePlacementParent(child) != host) return false;
-      int at = ints(child)[kParent];
-      while (at >= 0 && at != slot && at != parent) at = ints(at)[kParent];
-      if (at != parent) return false;
-    }
-  }
-  return true;
-}
-
 bool gapTakesNoTouch(int slot, double px, double py) {
   const Record& record = get(slot);
   const uint32_t flags = record.flags;
@@ -198,8 +177,6 @@ bool gapTakesNoTouch(int slot, double px, double py) {
     return false;
   if (!(flags & kHitDrawnOnly)) {
     if ((flags & kResponder) || record.localTouchPhases || hasContextPress(slot) || hasMenuTap(slot)) return false;
-    if (!record.press && !record.gesture && !(flags & (kScrollView | kTextInputHost)) &&
-        !ints(slot)[kPaintBits] && onlyPlacesSiblingContent(slot)) return true;
     bool inside = false;
     for (int ancestor = ints(slot)[kParent]; ancestor >= 0 && !inside;
          ancestor = ints(ancestor)[kParent])
@@ -213,15 +190,6 @@ bool gapTakesNoTouch(int slot, double px, double py) {
            py < record.padding[2] || py > d[kHeight] - record.padding[3]);
 }
 
-// a native box that only places a react view. that view keeps its authored children here, while
-// fabric may mount them beside it, so uikit's answer for the box says nothing about them.
-bool placesReactView(int slot) {
-  if (size_t(slot) >= peach_paint::cssStackingMembers.size()) return false;
-  const auto& members = peach_paint::cssStackingMembers[slot];
-  return std::any_of(members.begin(), members.end(),
-                     [&](int child) { return peach_paint::nativePlacementParent(child) == slot; });
-}
-
 struct Walk {
   Host& host;
   const Query& query;
@@ -229,13 +197,9 @@ struct Walk {
   int hostedRoot;
 };
 
-// fabric can mount the children of a layout-only view without mounting its box.
 bool hasPointerBox(int slot, uint32_t flags) {
-  if (!(flags & kView) || peach_paint::nativePlacementParent(slot) >= 0) return true;
-  auto& table = peach_core_scene::sceneSlots();
-  const auto handle = table.handle(slot);
-  const auto* record = table.record(handle);
-  return (record && record->fabricPlacedRemotely) || peach_node_stacking::formsView(handle);
+  if (!(flags & kView)) return true;
+  return peach_node_stacking::formsView(peach_core_scene::sceneSlots().handle(slot));
 }
 
 uint32_t pointerEvents(int slot, int styled) {
@@ -256,7 +220,7 @@ bool inheritsCssPointerNone(int slot) {
 bool hoistedAncestorBlocksHit(const Walk& walk, int host, int child) {
   for (int at = ints(child)[kParent]; at >= 0 && at != host; at = ints(at)[kParent]) {
     const uint32_t flags = get(at).flags;
-    if (hiddenRecord(at, flags)) return true;
+    if (flags & kHidden) return true;
     if (flags & kPortalView) break;
     if (at == walk.query.exclude) return true;
     const int display = peach_style_store::visualDisplay(at);
@@ -294,8 +258,7 @@ bool childHit(Walk& walk, int slot, double px, double py, double childX, double 
   const bool hoistHost = ints(slot)[kFlags] & kHoistHost;
   for (size_t index = order.size(); index-- > 0;) {
     const int child = order[index];
-    // a view a native owner mounts hits as that owner's subview, apart from its React ancestors
-    const bool hoisted = ints(child)[kParent] != slot && peach_paint::nativePlacementParent(child) != slot;
+    const bool hoisted = ints(child)[kParent] != slot;
     if (hoisted && hoistedAncestorBlocksHit(walk, slot, child)) continue;
     double x = childX, y = childY;
     if (hoistHost) walk.host.entryOrigin(slot, child, x, y);
@@ -311,7 +274,7 @@ bool visit(Walk& walk, int slot, double px, double py, double parentX, double pa
   if (i[kTextRole] == kTextFragment) return false;
   const Record& record = get(slot);
   const uint32_t flags = record.flags;
-  if (hiddenRecord(slot, flags)) return false;
+  if (flags & kHidden) return false;
   const bool portalView = flags & kPortalView;
   if (portalView && slot != walk.portalRoot) return false;
   if (slot == walk.query.exclude) return false;
@@ -339,7 +302,7 @@ bool visit(Walk& walk, int slot, double px, double py, double parentX, double pa
   const Point local =
       inverseTransform(walk.host, walk.query.presenting, slot, flags, px, py, x, y);
   // a compiled view can reject its entire subtree, even when a drawn subview covers the point.
-  if ((flags & kUIKitHitTest) && !placesReactView(slot)) {
+  if (flags & kUIKitHitTest) {
     std::array point{local.x - x, local.y - y};
     if (peach_uikit::input(peach_core_scene::sceneSlots().handle(slot), peach_uikit::Input::hitTest,
                            0, std::as_writable_bytes(std::span(point))) == 0) return false;
@@ -511,8 +474,7 @@ Result touch_point(Host& host, int slot, double x, double y) {
 
 Result local_point(Host& host, int slot, double x, double y, bool in_parent) {
   std::vector<int> chain;
-  // a react view placed in a native container sits where that container puts it
-  for (int at = slot; at >= 0; at = peach_paint::nativeInputParent(at)) {
+  for (int at = slot; at >= 0; at = ints(at)[kParent]) {
     chain.push_back(at);
     if (get(at).flags & kPortalView) break;
   }
@@ -522,8 +484,6 @@ Result local_point(Host& host, int slot, double x, double y, bool in_parent) {
     const int at = *it;
     const double* d = doubles(at);
     const uint32_t flags = get(at).flags;
-    if (it != chain.rbegin() && peach_paint::nativePlacementParent(at) >= 0)
-      host.entryOrigin(*std::prev(it), at, box_x, box_y);
     box_x += d[kX];
     box_y += d[kY];
     if (flags & kSticky) box_y += host.stickyTranslateY(at);
@@ -554,7 +514,7 @@ Explanation explain(Host& host, const Query& query, int hit, int target) {
   for (int at = target; at >= 0; at = ints(at)[kParent]) {
     const uint32_t flags = get(at).flags;
     const int display = peach_style_store::visualDisplay(at);
-    if (hiddenRecord(at, flags) || display == 1 ||
+    if ((flags & kHidden) || display == 1 ||
         (query.minimumOpacity > 0 && !(doubles(at)[kOpacity] >= query.minimumOpacity)))
       return {kMissHidden, at};
     const int styled = peach_style_store::visualPointerEvents(at);
@@ -741,7 +701,7 @@ bool owns_control_pan(int slot) {
 template<class IsScreen>
 static PopGuard content_pop_guard_for(Host& host, int slot, IsScreen is_screen) {
   bool horizontal = false, in_screen = false;
-  for (int at = slot; at >= 0 && !in_screen; at = peach_paint::nativeInputParent(at)) {
+  for (int at = slot; at >= 0 && !in_screen; at = peach_paint::parentSlot(at)) {
     const Record& r = get(at);
     horizontal |= (r.press & kPressPanAxisX) && (r.press & kPressPan);
     in_screen = is_screen(at, r);
@@ -755,7 +715,7 @@ static PopGuard content_pop_guard_for(Host& host, int slot, IsScreen is_screen) 
     if (!(std::isfinite(zoom) && zoom > 0)) zoom = 1;
     return host.contentWidth(candidate) * zoom - doubles(candidate)[kWidth] > 0.5;
   };
-  for (int at = slot; at >= 0; at = peach_paint::nativeInputParent(at)) {
+  for (int at = slot; at >= 0; at = peach_paint::parentSlot(at)) {
     const Record& r = get(at);
     if (scrollsHorizontally(at, r)) return kPopHorizontalScroll;
     for (int child = ints(at)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling]) {
@@ -870,7 +830,7 @@ std::vector<double> scroll_query_record(Host& host, int slot, double x, double y
     out.insert(out.end(), {double(scroll), tag});
     out[2]++;
   };
-  for (int at = slot; at >= 0; at = peach_paint::nativeInputParent(at)) {
+  for (int at = slot; at >= 0; at = peach_paint::parentSlot(at)) {
     const Record& r = get(at);
     if (r.flags & kScrollView) append(at, r.viewTag);
     for (int child = ints(at)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling]) {
@@ -889,7 +849,7 @@ std::vector<double> scroll_query_record(Host& host, int slot, double x, double y
     out.insert(out.end(), {double(bound), get(bound).viewTag, left, top, doubles(bound)[kWidth],
                            doubles(bound)[kHeight], 0});
     const size_t count = out.size() - 1;
-    for (int at = bound; at >= 0; at = peach_paint::nativeInputParent(at)) {
+    for (int at = bound; at >= 0; at = peach_paint::parentSlot(at)) {
       out.push_back(double(at));
       out[count]++;
       if (get(at).flags & kPortalView) break;
@@ -974,7 +934,7 @@ bool releases_axis_lock(int pan, int lock, double dx, double dy) {
 namespace {
 
 bool window_presented(int window_root) {
-  return !hiddenRecord(window_root, get(window_root).flags) && !hiddenLayer(window_root) &&
+  return !(get(window_root).flags & kHidden) && !hiddenLayer(window_root) &&
          peach_style_store::visualDisplay(window_root) != 1;
 }
 
@@ -1035,15 +995,5 @@ Result surface(Host& host, int root, const Query& query) {
   return document(host, root, query);
 }
 
-
-// a view drawn only where a native owner mounts it hits there once mounted
-bool hiddenRecord(int slot, uint32_t flags) {
-  if (flags & kHidden) return true;
-  if (!(flags & kDrawnByParent)) return false;
-  if (peach_paint::nativePlacementParent(slot) >= 0) return false;
-  auto& table = peach_core_scene::sceneSlots();
-  const auto* record = table.record(table.handle(slot));
-  return !record || !record->fabricPlacedRemotely;
-}
 
 }  // namespace peach::hit

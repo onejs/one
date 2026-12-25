@@ -55,6 +55,8 @@ export interface CompilerPlugin {
   ) => ResolvedModule | undefined
   load?: {
     filter: RegExp
+    // asked again for a file that no filter, no loader and no plugin took
+    otherFiles?: true
     run: (
       id: string,
       environment: BuildEnvironment,

@@ -952,11 +952,9 @@ export class Navigation {
     const identity = this.screenIdentity(location)
     if (operation === 'navigate') {
       if (location.href === current.location.href) return
-      if (identity) {
-        if (identity.identify(current.location) === identity.id) {
-          operation = 'replace'
-          preserveKey = true
-        }
+      if (identity && identity.identify(current.location) === identity.id) {
+        operation = 'replace'
+        preserveKey = true
       } else {
         const previous = entries
           .slice(0, index)

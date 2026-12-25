@@ -1725,6 +1725,9 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
         [owner invoke:"peachSwiftEvent" count:3 args:values];
       }];
   }
+  else if (op == "systemButton") {
+    [self.mount systemButton:node(1)];
+  }
   else if (op == "container") {
     // a container record (native/core/containers) crosses as bytes
     NSData* record = recordBytes(context, args[3], exception);
@@ -2516,10 +2519,10 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   [self advanceFrame:time];
 }
 
-- (void)frame:(double)time {
+- (void)frame:(double)time refreshInterval:(double)refreshInterval {
   if (!_loop) return;
   const double start = PeachProfilerActive ? CACurrentMediaTime() : 0;
-  peach::host::loopFrame(_loop, time);
+  peach::host::loopFrame(_loop, time, refreshInterval);
   if (start) PeachProfilerRecordHostFrame(start, CACurrentMediaTime());
 }
 

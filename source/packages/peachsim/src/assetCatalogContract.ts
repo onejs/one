@@ -457,3 +457,182 @@ export function parseAssetCatalogJson(raw: string): unknown {
   }
   return JSON.parse(out)
 }
+
+export function readHeifImageMediaType(
+  bytes: Uint8Array,
+): 'image/heic' | 'image/heif' | null {
+  if (bytes.byteLength < 12) return null
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (view.getUint32(4) !== 0x66747970) return null
+  const brand = view.getUint32(8)
+  if (
+    brand === 0x68656963 ||
+    brand === 0x68656978 ||
+    brand === 0x68657663 ||
+    brand === 0x68657678
+  )
+    return 'image/heic'
+  if (brand === 0x6d696631 || brand === 0x6d736631) return 'image/heif'
+  return null
+}
+
+function readIsoBmffBox(
+  view: DataView,
+  at: number,
+  end: number,
+): { type: number; headerSize: number; boxEnd: number } | null {
+  if (at + 8 > end) return null
+  let size = view.getUint32(at)
+  const type = view.getUint32(at + 4)
+  let headerSize = 8
+  if (size === 1) {
+    if (at + 16 > end) return null
+    size = Number(view.getBigUint64(at + 8))
+    headerSize = 16
+  } else if (size === 0) {
+    size = end - at
+  }
+  if (size < headerSize || at + size > end) return null
+  return { type, headerSize, boxEnd: at + size }
+}
+
+// reads the primary item's display dimensions from an ISO/IEC 23008-12 HEIF
+// meta box (pitm -> ipma -> ipco ispe/clap/irot), ignoring tile or thumbnail items.
+export function readHeifPrimaryDimensions(
+  bytes: Uint8Array,
+): { width: number; height: number } | null {
+  if (!readHeifImageMediaType(bytes)) return null
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let metaStart = -1
+  let metaEnd = -1
+  for (let at = 0; at + 8 <= bytes.byteLength;) {
+    const box = readIsoBmffBox(view, at, bytes.byteLength)
+    if (!box) break
+    if (box.type === 0x6d657461) {
+      metaStart = at + box.headerSize + 4
+      metaEnd = box.boxEnd
+      break
+    }
+    at = box.boxEnd
+  }
+  if (metaStart < 0 || metaStart > metaEnd) return null
+
+  let primaryItemId: number | null = null
+  const properties: Array<
+    | { kind: 'ispe'; width: number; height: number }
+    | { kind: 'clap'; width: number; height: number }
+    | { kind: 'irot'; angle: number }
+    | null
+  > = []
+  const associations = new Map<number, number[]>()
+
+  for (let at = metaStart; at + 8 <= metaEnd;) {
+    const box = readIsoBmffBox(view, at, metaEnd)
+    if (!box) break
+    const body = at + box.headerSize
+    if (box.type === 0x7069746d && body + 6 <= box.boxEnd) {
+      const version = bytes[body]!
+      primaryItemId =
+        version === 0
+          ? view.getUint16(body + 4)
+          : body + 8 <= box.boxEnd
+            ? view.getUint32(body + 4)
+            : null
+    } else if (box.type === 0x69707270) {
+      for (let p = body; p + 8 <= box.boxEnd;) {
+        const sub = readIsoBmffBox(view, p, box.boxEnd)
+        if (!sub) break
+        const sbody = p + sub.headerSize
+        if (sub.type === 0x6970636f) {
+          for (let c = sbody; c + 8 <= sub.boxEnd;) {
+            const prop = readIsoBmffBox(view, c, sub.boxEnd)
+            if (!prop) break
+            const pb = c + prop.headerSize
+            if (prop.type === 0x69737065 && pb + 12 <= prop.boxEnd) {
+              properties.push({
+                kind: 'ispe',
+                width: view.getUint32(pb + 4),
+                height: view.getUint32(pb + 8),
+              })
+            } else if (prop.type === 0x69726f74 && pb + 1 <= prop.boxEnd) {
+              properties.push({ kind: 'irot', angle: bytes[pb]! & 3 })
+            } else if (prop.type === 0x636c6170 && pb + 16 <= prop.boxEnd) {
+              const wn = view.getUint32(pb)
+              const wd = view.getUint32(pb + 4)
+              const hn = view.getUint32(pb + 8)
+              const hd = view.getUint32(pb + 12)
+              properties.push(
+                wd > 0 && hd > 0
+                  ? {
+                      kind: 'clap',
+                      width: Math.round(wn / wd),
+                      height: Math.round(hn / hd),
+                    }
+                  : null,
+              )
+            } else {
+              properties.push(null)
+            }
+            c = prop.boxEnd
+          }
+        } else if (sub.type === 0x69706d61 && sbody + 8 <= sub.boxEnd) {
+          const version = bytes[sbody]!
+          const flags =
+            (bytes[sbody + 1]! << 16) | (bytes[sbody + 2]! << 8) | bytes[sbody + 3]!
+          const entryCount = view.getUint32(sbody + 4)
+          let cur = sbody + 8
+          for (let i = 0; i < entryCount && cur < sub.boxEnd; i++) {
+            const itemId =
+              version < 1
+                ? cur + 2 <= sub.boxEnd
+                  ? view.getUint16(cur)
+                  : -1
+                : cur + 4 <= sub.boxEnd
+                  ? view.getUint32(cur)
+                  : -1
+            if (itemId < 0) break
+            cur += version < 1 ? 2 : 4
+            if (cur >= sub.boxEnd) break
+            const assocCount = bytes[cur++]!
+            const list = associations.get(itemId) ?? []
+            for (let j = 0; j < assocCount && cur < sub.boxEnd; j++) {
+              let propIndex: number
+              if (flags & 1) {
+                if (cur + 2 > sub.boxEnd) break
+                propIndex = view.getUint16(cur) & 0x7fff
+                cur += 2
+              } else {
+                propIndex = bytes[cur++]! & 0x7f
+              }
+              if (propIndex > 0) list.push(propIndex)
+            }
+            associations.set(itemId, list)
+          }
+        }
+        p = sub.boxEnd
+      }
+    }
+    at = box.boxEnd
+  }
+  if (primaryItemId === null) return null
+  const indices = associations.get(primaryItemId)
+  if (!indices?.length) return null
+  let width = 0
+  let height = 0
+  let rotateSwap = false
+  for (const idx of indices) {
+    const prop = properties[idx - 1]
+    if (!prop) continue
+    if (prop.kind === 'ispe') {
+      width = prop.width
+      height = prop.height
+    } else if (prop.kind === 'clap' && prop.width > 0 && prop.height > 0) {
+      width = prop.width
+      height = prop.height
+    } else if (prop.kind === 'irot' && (prop.angle === 1 || prop.angle === 3)) {
+      rotateSwap = true
+    }
+  }
+  if (!width || !height) return null
+  return rotateSwap ? { width: height, height: width } : { width, height }
+}

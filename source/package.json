@@ -234,6 +234,7 @@
     "limesync": {
       "typescript": "7.0.2"
     },
+    "orez-sync-executor@0.17.0-canary.1797366567792": "0.17.0-canary.1798198490893",
     "typescript": "7.1.0-beta",
     "@opentelemetry/api": "1.9.1",
     "@grpc/grpc-js": "1.14.6",

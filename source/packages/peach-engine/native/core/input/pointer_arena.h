@@ -119,6 +119,7 @@ class PointerArena {
   // leaves them all
   void hover(int root, bool exit, uint32_t id, double x, double y, double time,
              std::optional<int> hit = std::nullopt);
+  bool wants_wheel() const { return recognizers_.wants_wheel(); }
   bool wheel(int root, gesture::WheelPhase phase, const gesture::WheelEvent& event);
   void reset();
   enum ControlPanPhase { kControlDown, kControlMove, kControlEnd, kControlCancel, kControlTouchEnd };

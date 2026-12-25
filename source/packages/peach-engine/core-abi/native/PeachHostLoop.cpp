@@ -74,6 +74,8 @@ class Loop {
   uint32_t idleReadyThrough = 0;
   double idleDeadlineMs = 0;
   bool appEvents = false;
+  // react's turn in the frame under way is still to come
+  bool takesUpdates = false;
   bool runtimeTurnDeferred = false;
   AppPhase appPhase = AppPhase::Idle;
 
@@ -249,11 +251,12 @@ void runtimeTurn(Loop* loop) {
   if (!loop->idleCallbacks.empty()) runIdleCallbacks(loop);
   if (loop->hostClock) advance(loop, jsNow(loop));
   bun_embed_tick();
-  const bool continuationQueued = loop->scheduler && loop->scheduler->drainReady();
+  const bool inFrame = std::exchange(loop->takesUpdates, false);
+  // a promise that react's work settles goes on right after it, before anything is drawn, as in a browser
+  if (loop->scheduler && loop->scheduler->drainReady(inFrame)) bun_embed_tick();
   loop->appPhase = AppPhase::Idle;
   const bool deferred = std::exchange(loop->runtimeTurnDeferred, false);
-  // a native scheduler slice or deferred wake can queue a microtask after bun's checkpoint.
-  scheduleRuntime(loop, (continuationQueued || deferred) ? 0 : nextRuntimeDelay(loop));
+  scheduleRuntime(loop, deferred ? 0 : nextRuntimeDelay(loop));
 }
 
 void armIdleCallbacks(Loop* loop, uint32_t through, double deadline) {
@@ -345,6 +348,11 @@ JSValueRef cancelAnimationFrame(JSContextRef context, JSObjectRef function, JSOb
     loop->callbacks.erase(found);
   }
   return JSValueMakeUndefined(context);
+}
+
+JSValueRef frameTakesUpdates(JSContextRef context, JSObjectRef function, JSObjectRef, size_t, const JSValueRef[],
+                             JSValueRef*) {
+  return JSValueMakeBoolean(context, self(function)->takesUpdates);
 }
 
 #if TARGET_OS_IOS
@@ -506,6 +514,7 @@ void attach(Loop* loop) {
   JSObjectRef global = JSContextGetGlobalObject(context);
   install(context, global, "requestAnimationFrame", loop, requestAnimationFrame);
   install(context, global, "cancelAnimationFrame", loop, cancelAnimationFrame);
+  install(context, global, "__peachFrameTakesUpdates", loop, frameTakesUpdates);
 #if TARGET_OS_IOS
   install(context, global, "requestIdleCallback", loop, requestIdleCallback);
   install(context, global, "cancelIdleCallback", loop, cancelIdleCallback);
@@ -590,6 +599,8 @@ void advance(Loop* loop, double timeMs) {
 // the framework's frame turn when the app has work, then the runtime turn
 void appTurn(Loop* loop, double timeMs, bool delivered) {
   JSGlobalContextRef context = loop->context;
+  // on a fixed clock react's turns are timers, so no frame holds one
+  loop->takesUpdates = !loop->fixed;
   // flush timers already due before this frame so timer-driven updates enter this frame's rAF,
   // matching fixed-clock loopAdvance() and browser frame ordering.
   if (!loop->fixed && bun_embed_next_timeout() <= 0) {

@@ -44,8 +44,10 @@ std::optional<ValueTokens> substituteValue(ValueView value, const LookupVariable
 
 struct VariableRegistration {
   bool inherits = true;
+  // as computed, like each value the property has
   SharedValue initial;
-  std::function<bool(ValueView)> accepts;
+  // null for a value the syntax does not take, and unset where it takes any
+  std::function<SharedValue(SharedValue)> compute;
   std::optional<RegistrationType> singleType;
 };
 

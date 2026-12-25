@@ -34,6 +34,8 @@ The build stops on a background function that breaks these rules:
 - It takes and returns values `structuredClone` can copy.
 - Its body uses no `this`, JSX, `import()` or `import.meta`, and reads nothing from the module except imports. Pass anything else as an argument.
 
+Packaged native apps (iOS, macOS, Android, and Linux) run `'use background'` workers in One's embedded JavaScript runtime, without `node:*` built-ins or `Bun` APIs. For file I/O or OS subprocesses on macOS, use [`One.FileSystem`](native/file-system.md), [`One.DocumentPicker`](native/document-picker.md), or a direct [`.swift` module import](native-source.md). See [Background work](native/background-computation.md#node-and-bun-apis-in-native-apps) for details.
+
 ## 2. Commit worker outputs with `startTransition`
 
 Keep direct input (keystrokes, selection, button presses) synchronous and wrap derived list updates in React's `startTransition`, so typing does not wait for a large list:

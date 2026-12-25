@@ -319,7 +319,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   const double dy = precise ? event.scrollingDeltaY : event.deltaY * 40;
   uint32_t held = (event.modifierFlags & NSEventModifierFlagControl) ? PEACH_WHEEL_PINCH_DELTA_FLAG : 0u;
   const auto result = peach_input_wheel(_core, _surface, point.x, point.y, -dx, -dy, event.timestamp * 1000, &held);
-  if (_wake) _wake();
+  if (result != PEACH_WHEEL_PASSED && _wake) _wake();
   if (result == PEACH_WHEEL_PREVENTED) return YES;
   if (result != PEACH_WHEEL_HELD) return NO;
   _heldWheels[@(held)] = event;
@@ -344,7 +344,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   uint32_t held = PEACH_WHEEL_MAGNIFY_FLAG | uint32_t(phase);
   const auto result = peach_input_wheel(_core, _surface, point.x, point.y, scale, 0.0,
                                         event.timestamp * 1000, &held);
-  if (_wake) _wake();
+  if (result != PEACH_WHEEL_PASSED && _wake) _wake();
   return result == PEACH_WHEEL_PREVENTED;
 }
 - (PeachMacRuntime*)windowForSurface:(peach_surface)surface {
@@ -1111,7 +1111,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   const size_t pending = peach_core_pending_events(_core);
   peach_core_app_state(_core, NSApp.hidden || !hasUnminimizedWindow ? PEACH_APP_BACKGROUND : NSApp.active ? PEACH_APP_ACTIVE : PEACH_APP_INACTIVE, time);
   if (peach_core_pending_events(_core) > pending) {
-    peach::host::loopFrame(self.loop, time);
+    peach::host::loopFrame(self.loop, time, 0);
   }
 }
 - (void)stop {
@@ -1460,7 +1460,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
     [_mount webViewCommand:node(1) command:string(2) arguments:arguments];
     return nil;
   }
-  if ([op isEqualToString:@"webViewPolicy"]) { [PeachWebView policy:number(2) allowed:number(1)]; return nil; }
+  if ([op isEqualToString:@"webViewPolicy"]) { [NSClassFromString(@"PeachWebView") policy:number(2) allowed:number(1)]; return nil; }
   if ([op isEqualToString:@"webViewRelease"]) { [_mount releaseWebView:node(1)]; return nil; }
   if ([op isEqualToString:@"safeAreaProvider"]) {
     const peach_node target = node(1);

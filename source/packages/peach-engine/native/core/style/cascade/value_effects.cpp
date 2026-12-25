@@ -442,7 +442,7 @@ std::optional<FilterOperations> parseFilter(ValueView value, const LengthContext
     } else {
       std::string_view keyword;
       for (const auto candidate : {"brightness", "contrast", "grayscale", "invert",
-                                   "opacity", "saturate", "sepia"})
+                                   "opacity", "saturate", "sepia", "-peach-wireframe"})
         if (cssEqual(name, candidate)) keyword = candidate;
       if (keyword.empty()) return {};
       const auto factor = arg.empty() ? std::optional<double>(1) : number(arg, lengths, reads, true);

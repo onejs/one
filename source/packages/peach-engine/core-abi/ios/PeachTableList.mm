@@ -933,21 +933,29 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   return !visible;
 }
 
-- (void)discardDetachedRowsWithDeferRemaining:(int)deferRemaining {
+- (void)discardDetachedRowsFrom:(size_t)first deferRemaining:(int)deferRemaining {
   if (!_table || _table.window) return;
   const PeachInteractionState interaction = PeachDiagnosticsInteraction(CACurrentMediaTime());
   if ((interaction.touching || interaction.scrolling) && deferRemaining > 0) {
     __weak PeachTableList* weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-      [weakSelf discardDetachedRowsWithDeferRemaining:deferRemaining - 1];
+      [weakSelf discardDetachedRowsFrom:first deferRemaining:deferRemaining - 1];
     });
     return;
   }
-  [_retainedRowsHost releaseParkedRows];
+  if (!first) [_retainedRowsHost releaseParkedRows];
   PeachDisableActionsScope noActions;
-  for (const auto& row : _mountedRows) {
-    UIView* view = row.view;
+  // a few milliseconds a turn, so a touch that lands meanwhile is not held up
+  const CFTimeInterval deadline = CACurrentMediaTime() + 0.003;
+  for (size_t i = first; i < _mountedRows.size(); ++i) {
+    UIView* view = _mountedRows[i].view;
     if (view && !view.superview) PeachDiscardTextRasters(view.layer);
+    if (CACurrentMediaTime() < deadline || i + 1 >= _mountedRows.size()) continue;
+    __weak PeachTableList* weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf discardDetachedRowsFrom:i + 1 deferRemaining:deferRemaining];
+    });
+    return;
   }
 }
 
@@ -959,7 +967,7 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
     PeachTableList* owner = weakSelf;
     if (!owner || !owner->_table || owner->_table.window) return;
     if ([owner prepareNavigationSelection]) [owner updateRange];
-    [owner discardDetachedRowsWithDeferRemaining:40];
+    [owner discardDetachedRowsFrom:0 deferRemaining:40];
   });
 }
 

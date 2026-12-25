@@ -102,6 +102,8 @@ static BOOL hasRegisteredAppMenu;
   NSArray* explicitElements = super.accessibilityElements;
   if (explicitElements) return explicitElements;
   PeachMount* mount = self.runtime.mount;
+  // whoever reads the page's elements reads those out of sight too
+  [mount applyControlChanges:YES];
   NSArray* elements = mount.rootView == self ? [mount mountedAccessibilityElements] : nil;
   return elements ?: PeachAccessibilityChildren(self);
 }
@@ -693,6 +695,9 @@ static void profileTap(UITouch* touch) {
   else [UIView animateWithDuration:kSystemBarTransition animations:^{ [self setNeedsStatusBarAppearanceUpdate]; }];
 }
 - (void)loadView {
+  // the launch screen's status bar holds until the app chooses one
+  if ([[NSBundle.mainBundle objectForInfoDictionaryKey:@"UIStatusBarStyle"] isEqual:@"UIStatusBarStyleLightContent"])
+    _systemBarStyle = UIStatusBarStyleLightContent;
   self.view = [PeachInputView new];
   self.view.backgroundColor = UIColor.systemBackgroundColor;
 }
@@ -1647,7 +1652,7 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
 - (void)runRuntimeFrameAt:(double)timeMs {
   FrameWork work;
   _frameWork = &work;
-  [_runtime frame:timeMs];
+  [_runtime frame:timeMs refreshInterval:(_link.targetTimestamp - _link.timestamp) * 1000];
   _frameWork = nullptr;
 }
 

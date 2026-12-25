@@ -70,6 +70,7 @@ extern "C" void peach_paint_set_constrained_memory(int constrained);
 #include <android/looper.h>
 #include <android/native_window_jni.h>
 #include <jni.h>
+#include <link.h>
 #include <malloc.h>
 #include <time.h>
 #include <algorithm>
@@ -3325,6 +3326,34 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachHost_runRuntimeTasks(
   if (runtime.context) runtime.runRuntimeTasks();
 }
 
+extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachHost_prefault(JNIEnv*, jclass) {
+  struct Target { const char* name; size_t limit; };
+  // startup.order and bun-startup.order place cold-start code at the front of .text;
+  // touching those pages on OneStart moves minor page faults off the main thread
+  static constexpr Target targets[] = {
+    {"libbun.so", 2u * 1024 * 1024},
+    {"libpeach.so", 1536u * 1024},
+  };
+  dl_iterate_phdr([](struct dl_phdr_info* info, size_t, void*) -> int {
+    if (!info->dlpi_name) return 0;
+    size_t limit = 0;
+    for (const auto& target : targets)
+      if (std::strstr(info->dlpi_name, target.name)) { limit = target.limit; break; }
+    if (!limit) return 0;
+    for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
+      const auto& ph = info->dlpi_phdr[i];
+      if (ph.p_type != PT_LOAD || !(ph.p_flags & PF_X)) continue;
+      const auto* base = reinterpret_cast<const volatile uint8_t*>(info->dlpi_addr + ph.p_vaddr);
+      const size_t bytes = std::min<size_t>(ph.p_memsz, limit);
+      uint8_t sink = 0;
+      for (size_t off = 0; off < bytes; off += 4096) sink ^= base[off];
+      (void)sink;
+      break;
+    }
+    return 0;
+  }, nullptr);
+}
+
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachHost_bind(JNIEnv* env, jobject host) {
   env->GetJavaVM(&runtime.vm);
   runtime.host = env->NewGlobalRef(host);
@@ -3657,16 +3686,18 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_allowsSc
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportScroll(
     JNIEnv* env, jobject activity, jlong node, jint phase, jdouble x, jdouble y,
-    jdouble vx, jdouble vy, jdouble time) {
+    jdouble vx, jdouble vy, jdouble time, jint scrollSource) {
   if (!runtime.surface) return;
   const auto handle = static_cast<peach_node>(node);
-  auto source = PEACH_SCROLL_PROGRAMMATIC;
+  auto source = scrollSource == 2 ? PEACH_SCROLL_LAYOUT
+      : scrollSource == 1 ? PEACH_SCROLL_USER : PEACH_SCROLL_PROGRAMMATIC;
   {
     const peach_core_impl::SurfaceScope scope(runtime.core, runtime.surface);
     const int slot = scope ? peach_core_impl::slotOf(runtime.core, handle) : -1;
     x -= peach_core_impl::hostedCssScrollOrigin(runtime.core, slot);
     // a css scroller's view reports only what the reader moved
-    if (peach_core_impl::hostedCssScrollAxis(runtime.core, slot) >= 0) source = PEACH_SCROLL_USER;
+    if (source != PEACH_SCROLL_LAYOUT && peach_core_impl::hostedCssScrollAxis(runtime.core, slot) >= 0)
+      source = PEACH_SCROLL_USER;
   }
   peach_scroll_report(runtime.core, runtime.surface, handle,
       static_cast<peach_scroll_phase>(phase), x, y, vx, vy, time, source);
@@ -4066,13 +4097,18 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_register
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_imageReady(
-    JNIEnv* env, jobject activity, jint image, jint width, jint height, jbyteArray encoded, jlong svg) {
+    JNIEnv* env, jobject activity, jint image, jint width, jint height, jbyteArray encoded, jlong svg,
+    jobject picture) {
   const std::unique_ptr<std::shared_ptr<peach_paint::SvgImage>> parsed(
       reinterpret_cast<std::shared_ptr<peach_paint::SvgImage>*>(svg));
   if (!env->IsSameObject(runtime.activity, activity)) return JNI_FALSE;
   const auto resource = static_cast<peach_resource>(image);
-  if (auto* loading = parsed ? peach_core_impl::resourceOf(runtime.core, resource) : nullptr;
-      loading && loading->state == peach_core_impl::Resource::loading) loading->svg = *parsed;
+  if (auto* loading = peach_core_impl::resourceOf(runtime.core, resource);
+      loading && loading->state == peach_core_impl::Resource::loading) {
+    if (parsed) loading->svg = *parsed;
+    if (picture) loading->hostImage.reset(env->NewGlobalRef(picture),
+        [](jobject reference) { runtime.env->DeleteGlobalRef(reference); });
+  }
   if (encoded) {
     const auto size = env->GetArrayLength(encoded);
     const auto bytes = env->GetByteArrayElements(encoded, nullptr);
@@ -4083,4 +4119,12 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_imageRea
     if (status != PEACH_E_INVALID) return status == PEACH_OK;
   }
   return peach_core_resource_size(runtime.core, resource, width, height, 0) == PEACH_OK;
+}
+
+extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachActivity_picture(
+    JNIEnv* env, jobject activity, jint image) {
+  if (!env->IsSameObject(runtime.activity, activity)) return nullptr;
+  const auto* resource = peach_core_impl::resourceOf(runtime.core, static_cast<peach_resource>(image));
+  return resource && resource->hostImage
+      ? env->NewLocalRef(static_cast<jobject>(const_cast<void*>(resource->hostImage.get()))) : nullptr;
 }

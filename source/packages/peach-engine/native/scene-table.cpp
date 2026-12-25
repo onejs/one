@@ -347,11 +347,9 @@ void absolutePosition(int slot, bool self, double& outX, double& outY,
     const int32_t* i = scene_integers + at * kI32Stride;
     const double* d = scene_doubles + at * kF64Stride;
     const int flags = i[kFlags];
-    const int placed = peach_paint::nativePlacementParent(at);
-    // a native placement supplies both the parent and the fabric child's origin.
     const bool presented = !ignorePresentation && (flags & kPresentedBox) != 0;
-    const double left = placed < 0 ? d[presented ? kPresentedX : kX] : 0;
-    const double top = placed < 0 ? d[presented ? kPresentedY : kY] : 0;
+    const double left = d[presented ? kPresentedX : kX];
+    const double top = d[presented ? kPresentedY : kY];
     if (at != slot && (flags & kPortalView)) {
       x += left + d[kTranslateX];
       y += top + d[kTranslateY];
@@ -365,7 +363,7 @@ void absolutePosition(int slot, bool self, double& outX, double& outY,
     }
     if (sticky && (flags & kStickyHeader)) y += sticky(at);
     if (flags & kPortalView) break;
-    at = placed >= 0 ? placed : i[kParent];
+    at = i[kParent];
   }
   outX = x;
   outY = y;

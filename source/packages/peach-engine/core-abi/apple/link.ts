@@ -40,6 +40,7 @@ export function linkAppleProgram({
       '-target',
       appleTarget(sdk, deploymentTarget),
       '-Wl,-dead_strip',
+      ...(sdk === 'macosx' ? ['-Wl,-dead_strip_dylibs'] : []),
       '-Wl,-exported_symbol,_main',
       // native code can resolve the executable header by name.
       ...(sdk === 'macosx' ? [] : ['-Wl,-exported_symbol,__mh_execute_header']),

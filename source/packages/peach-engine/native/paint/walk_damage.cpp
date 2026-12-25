@@ -16,7 +16,7 @@ namespace peach_walk {
 bool projectionMatchesTree(int slot, bool insideDamageSubtree) {
     if (!(ints(slot)[kFlags] & kHoisted)) return true;
     const auto projection = peach_paint::cssPaintProjection(slot);
-    if (projection.host < 0 || projection.containing == slot) return false;
+    if (projection.host < 0) return false;
     const int complex = kTransform | kTransformStyle | kTransformUnbounded | kPresentedBox |
         kStickyHeader | kPortalView | kSourceLayerProjection | (insideDamageSubtree ? kOverflowClip : 0);
     int steps = 0;
@@ -89,15 +89,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE double* peach_paint_subtree_damage(int slot, int
             paintStyleInput.begin(), paintStyleInput.begin() + safeCovered, parent);
     };
     int walkSteps = 0;
-    for (int child = slot, parent; walkSteps < 512 && (parent = nativeInputParent(child)) >= 0;
+    for (int child = slot, parent; walkSteps < 512 && (parent = parentSlot(child)) >= 0;
          child = parent, ++walkSteps) {
         const auto& pf = nodeFacts(parent);
         if (pf.kind == paintField("portal-view")) break;
-        // a mounted fabric subtree paints at its uikit host's origin.
-        if (nativePlacementParent(child) >= 0) {
-            target = parent;
-            projectionSafe = false;
-        }
         if (coveredActive) {
             if (const auto* sf = findStyleFacts(parent); sf && (sf->policyBits & kPolicyLiquidGlass))
                 coveredActive = false;
@@ -161,13 +156,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_paint_resize_damage(int slot) {
     constexpr int flags = kPortalView | kPortalHost | kPresentationLayerTransform | kTransformUnbounded |
         kOverflowClip | kTransform | kTransformStyle | kLayoutTransform | kPresentedBox | kPresentationStyle |
         kMaskSlot | kStickyHeader | kHoistHost | kLiquidGlassStyle | kDisplayContents | kSourceLayerProjection;
-    if ((ints(slot)[kFlags] & flags) || nativePlacementParent(slot) >= 0) return 0;
+    if (ints(slot)[kFlags] & flags) return 0;
     int steps = 0;
     for (int parent = ints(slot)[kParent]; parent >= 0 && steps < 512; parent = ints(parent)[kParent], ++steps) {
         const auto& node = nodeFacts(parent);
         const double zoom = doubles(parent)[kZoomScale];
-        if (nativePlacementParent(parent) >= 0 ||
-            node.kind == paintField("portal-view") || node.kind == paintField("svg-root") ||
+        if (node.kind == paintField("portal-view") || node.kind == paintField("svg-root") ||
             (node.flags & kNodeLayoutAnimation) || (ints(parent)[kFlags] & kStickyHeader) ||
             (zoom != 0 && zoom != 1) || peach_style_store::transformHasNonTranslate(parent)) return 0;
     }
@@ -265,7 +259,7 @@ static bool nodeRounds(int slot) {
 
 static bool portalCoversRect(int slot, const peach_damage::Rect& rect, int depth, int& budget) {
     using namespace peach_paint;
-    if (slot < 0 || budget == 0 || peach_paint::paintNodeSkips(slot) || nativePlacementParent(slot) >= 0)
+    if (slot < 0 || budget == 0 || peach_paint::paintNodeSkips(slot))
         return false;
     --budget;
     if (!nodeMayCover(slot, depth, true)) return false;
@@ -343,8 +337,7 @@ static bool untransformedAncestorChain(int slot) {
                           kStickyHeader)) ||
             peach_style_store::transformActive(anc) ||
             (d[kZoomScale] != 0 && d[kZoomScale] != 1) ||
-            d[kTranslateX] != 0 || d[kTranslateY] != 0 ||
-            nativePlacementParent(anc) >= 0)
+            d[kTranslateX] != 0 || d[kTranslateY] != 0)
             return false;
     }
     return true;
@@ -358,13 +351,12 @@ static bool occludedByLaterSibling(int target, const peach_damage::Rect& rect, L
         return false;
     if (!subtreeProjectionMatchesTree(target)) return false;
     int steps = 0;
-    for (int child = target, parent = nativeInputParent(child); parent >= 0 && steps < 512;
-         child = parent, parent = nativeInputParent(child), ++steps) {
+    for (int child = target, parent = parentSlot(child); parent >= 0 && steps < 512;
+         child = parent, parent = parentSlot(child), ++steps) {
         const auto& cf = nodeFacts(child);
         const int32_t cflags = ints(child)[kFlags];
         if ((cf.flags & (kNodePromoted | kNodeLiveCapture)) ||
-            (cflags & (kHoisted | kPortalView | kPortalHost | kSourceLayerProjection)) ||
-            nativePlacementParent(child) >= 0)
+            (cflags & (kHoisted | kPortalView | kPortalHost | kSourceLayerProjection)))
             return false;
         if (!untransformedAncestorChain(parent)) continue;
         if (later.cover(parent, child, rect)) return true;

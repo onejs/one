@@ -1,7 +1,7 @@
 #import "PeachMacImage.h"
 #import <ImageIO/ImageIO.h>
-#import <VideoToolbox/VTUtilities.h>
 #include <cmath>
+#include <dlfcn.h>
 
 @interface PeachMacDecodedImage ()
 @property(nonatomic, readonly) NSUInteger byteCount;
@@ -46,7 +46,12 @@ CGImageRef prepareDisplayImage(CGImageRef pixels) {
     CVPixelBufferUnlockBaseAddress(buffer, 0);
     if (context) {
       CVBufferSetAttachment(buffer, kCVImageBufferCGColorSpaceKey, space, kCVAttachmentMode_ShouldPropagate);
-      VTCreateCGImageFromCVPixelBuffer(buffer, nullptr, &prepared);
+      using CreateImage = OSStatus (*)(CVPixelBufferRef, CFDictionaryRef, CGImageRef*);
+      static auto createImage = []() -> CreateImage {
+        void* vt = dlopen("/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox", RTLD_LAZY);
+        return vt ? reinterpret_cast<CreateImage>(dlsym(vt, "VTCreateCGImageFromCVPixelBuffer")) : nullptr;
+      }();
+      if (createImage) createImage(buffer, nullptr, &prepared);
     }
   }
   CVPixelBufferRelease(buffer);

@@ -120,7 +120,7 @@ On the web, One writes CSS for Chrome and Edge 111, Firefox 114, Safari 16.4 and
 
 ### Text
 
-`-webkit-background-clip` `-webkit-box-orient` `-webkit-hyphens` `-webkit-line-clamp` `-webkit-text-fill-color` `font` `font-family` `font-size` `font-variant` `font-variant-caps` `font-variant-numeric` `font-variation-settings` `font-weight` `initial-letter` `letter-spacing` `line-clamp` `line-height` `text-decoration` `text-decoration-color` `text-decoration-thickness` `text-indent` `text-size-adjust` `text-underline-offset` `text-wrap` `text-wrap-mode` `vertical-align` `word-spacing`
+`-webkit-background-clip` `-webkit-box-orient` `-webkit-line-clamp` `-webkit-text-fill-color` `font` `font-family` `font-size` `font-variant` `font-variant-caps` `font-variant-numeric` `font-variation-settings` `font-weight` `initial-letter` `letter-spacing` `line-clamp` `line-height` `text-decoration` `text-decoration-color` `text-decoration-thickness` `text-indent` `text-size-adjust` `text-underline-offset` `text-wrap` `text-wrap-mode` `vertical-align` `word-spacing`
 
 - `direction`: inherit, ltr, rtl
 - `font-style`: normal, italic, oblique

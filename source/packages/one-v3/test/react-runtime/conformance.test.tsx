@@ -1,4 +1,5 @@
-import { expect, mock, spyOn, test } from 'bun:test'
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test'
+import { renderWithFrame } from '@one/runtime/core/native/runtime-scheduler'
 import {
   Activity,
   Component,
@@ -1534,7 +1535,6 @@ test('One batches live store writes on the concurrent root without tearing', () 
     renderer.flushSyncWork()
     expect(textContent(container)).toBe('0initial')
     frames.shift()!(0)
-    work.shift()!(false)
     budget = 4
     const remaining = work.shift()!(false)
     expect(remaining).toBeFunction()
@@ -1679,6 +1679,243 @@ test('One redraws a subscribed reader whose store changes while a stale transiti
     }
     expect(started).toBe(2)
     expect(textContent(container)).toBe('1')
+  } finally {
+    globalThis.requestAnimationFrame = oldRaf
+  }
+})
+
+// a page of cells on a host that gives react one turn a frame, which holds a third of them
+function pageInTurns(native = true) {
+  const frames: FrameRequestCallback[] = []
+  const work: Work[] = []
+  const oldRaf = globalThis.requestAnimationFrame
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback)
+  let left = 0
+  const renderer = createRenderer(memoryHost, {
+    scheduler: {
+      schedule(task) {
+        work.push(task)
+        return () => {
+          const index = work.indexOf(task)
+          if (index !== -1) work.splice(index, 1)
+        }
+      },
+      shouldYield: () => left-- <= 0,
+    },
+  })
+  const container = memoryContainer()
+  const root = renderer.createRoot(
+    container,
+    null,
+    native ? (render) => void requestAnimationFrame(render) : 'concurrent',
+  )
+  let rendered = 0
+  const Cell = memo(function Cell({ step }: { step: number }) {
+    rendered++
+    return <i>{`${step} `}</i>
+  })
+  const commits: string[] = []
+  return {
+    commits,
+    renderer,
+    cells: (step: number, count = 12) =>
+      Array.from({ length: count }, (_, key) => <Cell key={key} step={step} />),
+    show(page: ReactElement) {
+      renderer.flushSync(() => root.render(page))
+      root.flushEffects()
+      container.notify = () => commits.push(textContent(container).trim())
+    },
+    // runs a frame, its input or its state set in it, and tells how many cells react rendered
+    frame(change?: () => void) {
+      for (const callback of frames.splice(0)) callback(0)
+      change?.()
+      left = 25
+      rendered = 0
+      const rest = work.shift()?.(false)
+      if (rest) work.unshift(rest)
+      return rendered
+    },
+    idle: () => !frames.length && !work.length,
+    [Symbol.dispose]() {
+      globalThis.requestAnimationFrame = oldRaf
+    },
+  }
+}
+
+for (const native of [false, true])
+  test(`One finishes a render that new state overtakes on a ${native ? 'native' : 'browser'} host`, () => {
+    using page = pageInTurns(native)
+    let show = (_step: number) => {}
+    const Echo = memo(function Echo() {
+      const [step, setStep] = useState(0)
+      const last = show
+      show = (next) => {
+        last(next)
+        setStep(next)
+      }
+      return page.cells(step, 1)
+    })
+    function Page() {
+      const [step, setStep] = useState(0)
+      show = setStep
+      return (
+        <section>
+          {page.cells(step)}
+          <Echo />
+        </section>
+      )
+    }
+    page.show(<Page />)
+    const setSteps = show
+    const turns: number[] = []
+    for (let step = 1; step <= 60; step++) turns.push(page.frame(() => setSteps(step)))
+    expect(page.commits.length).toBeGreaterThan(10)
+    // and no turn gets longer for it
+    expect(Math.max(...turns)).toBeLessThan(7)
+    while (!page.idle()) page.frame()
+    // the page and what follows it take each state together
+    const steps = page.commits.map((commit) => new Set(commit.split(' ')))
+    expect(steps.every((shown) => shown.size === 1)).toBe(true)
+    const shown = steps.map(([step]) => Number(step))
+    expect(shown).toEqual(shown.toSorted((a, b) => a - b))
+    expect(shown.at(-1)).toBe(60)
+  })
+
+for (const newer of ['input', 'a store'])
+  test(`One finishes a render that ${newer} overtakes at every frame`, () => {
+    using page = pageInTurns()
+    let count = 0
+    const listeners = new Set<() => void>()
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    }
+    const change = () => {
+      count++
+      for (const listener of listeners) listener()
+    }
+    const Counter = memo(function Counter() {
+      return <b>{`${useSyncExternalStore(subscribe, () => count)}: `}</b>
+    })
+    let load = (_step: number) => {}
+    function Page() {
+      const [step, setStep] = useState(0)
+      load = setStep
+      return (
+        <section>
+          <Counter />
+          {page.cells(step)}
+        </section>
+      )
+    }
+    page.show(<Page />)
+    load(1)
+    for (let frame = 1; frame <= 12; frame++)
+      page.frame(() => {
+        if (newer === 'input') page.renderer.flushSync(change)
+        else {
+          change()
+          page.renderer.flushSyncWork()
+        }
+      })
+    expect(page.commits.findIndex((commit) => commit.endsWith('1 1'))).toBeWithin(1, 6)
+    expect(page.commits.at(-1)).toStartWith('12: 1')
+  })
+
+test('One gives a dropped render no longer turns than it needs', () => {
+  using page = pageInTurns()
+  let press = (_pressed: boolean) => {}
+  let load = (_step: number) => {}
+  function Button() {
+    const [pressed, setPressed] = useState(false)
+    press = setPressed
+    return <b>{pressed ? 'down ' : 'up '}</b>
+  }
+  function Page() {
+    const [step, setStep] = useState(0)
+    load = setStep
+    return (
+      <section>
+        <Button />
+        {page.cells(step, 60)}
+      </section>
+    )
+  }
+  page.show(<Page />)
+  const twoTurns = () => Math.max(page.frame(), page.frame())
+  load(1)
+  const turn = twoTurns()
+  // a touch drops the render under way, whose next one takes turns twice as long
+  const turns = [page.frame(() => page.renderer.flushSync(() => press(true)))]
+  while (!page.idle()) turns.push(page.frame())
+  expect(Math.max(...turns)).toBeWithin(turn + 1, 2 * turn + 2)
+  expect(turns.reduce((sum, cells) => sum + cells)).toBe(60)
+  for (const step of [2, 3]) {
+    load(step)
+    expect(twoTurns()).toBe(turn)
+    while (!page.idle()) page.frame()
+  }
+})
+
+test('One keeps an update that waits for the frame a retry waits for', async () => {
+  const frames: FrameRequestCallback[] = []
+  const work: Work[] = []
+  const oldRaf = globalThis.requestAnimationFrame
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback)
+  const frame = () => {
+    for (const callback of frames.splice(0)) callback(0)
+    while (work.length) {
+      const rest = work.shift()!(false)
+      if (rest) work.unshift(rest)
+    }
+  }
+  try {
+    const renderer = createRenderer(memoryHost, {
+      scheduler: {
+        schedule(task) {
+          work.push(task)
+          return () => {
+            const index = work.indexOf(task)
+            if (index !== -1) work.splice(index, 1)
+          }
+        },
+        shouldYield: () => false,
+      },
+    })
+    const container = memoryContainer()
+    const root = renderer.createRoot(
+      container,
+      null,
+      (render) => void requestAnimationFrame(render),
+    )
+    const loaded = Promise.withResolvers<string>()
+    let load = (_value: boolean) => {}
+    let label = (_value: string) => {}
+    function Loaded() {
+      return <b>{use(loaded.promise)}</b>
+    }
+    function Page() {
+      const [loading, setLoading] = useState(false)
+      const [text, setText] = useState('first ')
+      load = setLoading
+      label = setText
+      return (
+        <section>
+          {text}
+          <Suspense fallback="waiting">{loading ? <Loaded /> : 'idle'}</Suspense>
+        </section>
+      )
+    }
+    renderer.flushSync(() => root.render(<Page />))
+    load(true)
+    frame()
+    expect(textContent(container)).toBe('first waiting')
+    loaded.resolve('ready')
+    await loaded.promise
+    await Promise.resolve()
+    label('second ')
+    frame()
+    expect(textContent(container)).toBe('second ready')
   } finally {
     globalThis.requestAnimationFrame = oldRaf
   }
@@ -2561,4 +2798,225 @@ test('One keeps its measured frame interval across idle gaps and commits once na
     clock.mockRestore()
     globalThis.requestAnimationFrame = oldRaf
   }
+})
+
+describe('same-frame native updates', () => {
+  const { requestAnimationFrame: hostAnimationFrame } = globalThis
+  afterEach(() => {
+    globalThis.requestAnimationFrame = hostAnimationFrame
+    globalThis.__peachFrameTakesUpdates = undefined
+  })
+
+  const promisesSettled = () => Bun.sleep(0)
+
+  async function mount(
+    page: ReactNode,
+    {
+      saysWhatItsFrameTakes = true,
+      concurrentStoreUpdates = false,
+      turn = Infinity,
+      full = false,
+    } = {},
+  ) {
+    const callbacks: FrameRequestCallback[] = []
+    const tasks: Work[] = []
+    const container = memoryContainer()
+    const drawn: string[] = []
+    let takesUpdates = false
+    let left = Infinity
+    globalThis.requestAnimationFrame = (callback) => callbacks.push(callback)
+    if (saysWhatItsFrameTakes) globalThis.__peachFrameTakesUpdates = () => takesUpdates
+    const renderer = createRenderer(memoryHost, {
+      concurrentStoreUpdates,
+      scheduler: {
+        schedule(task) {
+          tasks.push(task)
+          return () => {
+            const at = tasks.indexOf(task)
+            if (at !== -1) tasks.splice(at, 1)
+          }
+        },
+        shouldYield: () => left-- <= 0,
+      },
+    })
+    const runTask = async () => {
+      const rest = tasks.shift()?.(false)
+      if (rest) tasks.unshift(rest)
+      await promisesSettled()
+    }
+    const runTasks = async () => {
+      while (tasks.length) await runTask()
+    }
+    const root = renderer.createRoot(container, null, renderWithFrame)
+    renderer.flushSync(() => root.render(page))
+    await runTasks()
+    return async (frames: number) => {
+      for (let frame = 0; frame < frames; frame++) {
+        left = turn
+        takesUpdates = true
+        for (const callback of callbacks.splice(0)) callback(frame * 16)
+        await promisesSettled()
+        takesUpdates = false
+        await runTask()
+        drawn.push(textContent(container))
+        if (!full) await runTasks()
+      }
+      return drawn
+    }
+  }
+
+  function Clock() {
+    const [step, setStep] = useState(0)
+    useEffect(() => {
+      const tick = () => {
+        setStep((last) => last + 1)
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    }, [])
+    return <output>{step}</output>
+  }
+
+  test('a page that sets state in each animation frame draws a new step in each', async () => {
+    const frames = await mount(<Clock />)
+    expect(await frames(5)).toEqual(['1', '2', '3', '4', '5'])
+  })
+
+  test('so does one whose effects ask for the next step', async () => {
+    function Chain() {
+      const [step, setStep] = useState(0)
+      useEffect(() => void requestAnimationFrame(() => setStep(step + 1)), [step])
+      return <output>{step}</output>
+    }
+    const frames = await mount(<Chain />)
+    expect(await frames(5)).toEqual(['1', '2', '3', '4', '5'])
+  })
+
+  test('so does one that waits until the last step is committed', async () => {
+    let show = (_step: number) => {}
+    let committed = () => {}
+    function Stage() {
+      const [step, setStep] = useState(0)
+      show = setStep
+      useLayoutEffect(() => committed(), [step])
+      return <output>{step}</output>
+    }
+    const play = async () => {
+      for (let step = 1; ; step++) {
+        await new Promise(requestAnimationFrame)
+        const done = new Promise<void>((resolve) => (committed = resolve))
+        show(step)
+        await done
+      }
+    }
+    const frames = await mount(<Stage />)
+    void play()
+    expect(await frames(5)).toEqual(['1', '2', '3', '4', '5'])
+  })
+
+  test('updates made once react had its turn share the render of the next frame', async () => {
+    let renders = 0
+    function Echo() {
+      const [step, setStep] = useState(0)
+      const [echo, setEcho] = useState('')
+      const [length, setLength] = useState(0)
+      renders++
+      useEffect(() => void requestAnimationFrame(() => setStep(1)), [])
+      useLayoutEffect(() => {
+        if (!step) return
+        void Promise.resolve()
+          .then(() => setEcho('one'))
+          .then(() => setLength(3))
+      }, [step])
+      return <output>{`${step}${echo}${length}`}</output>
+    }
+    const frames = await mount(<Echo />)
+    expect(await frames(3)).toEqual(['10', '1one3', '1one3'])
+    expect(renders).toBe(3)
+  })
+
+  test('an update made between frames waits for the next', async () => {
+    let show = (_step: number) => {}
+    function Stage() {
+      const [step, setStep] = useState(0)
+      show = setStep
+      return <output>{step}</output>
+    }
+    const frames = await mount(<Stage />)
+    await frames(1)
+    show(1)
+    show(2)
+    expect(await frames(1)).toEqual(['0', '2'])
+  })
+
+  test('a host that cannot say what its frame takes draws an update with the next', async () => {
+    const frames = await mount(<Clock />, { saysWhatItsFrameTakes: false })
+    expect(await frames(5)).toEqual(['0', '2', '2', '4', '4'])
+  })
+
+  function tickingStore() {
+    let value = 0
+    const listeners = new Set<() => void>()
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    }
+    const start = (changed?: (value: number) => void) => {
+      const tick = () => {
+        value++
+        for (const listener of listeners) listener()
+        changed?.(value)
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    }
+    return { start, useValue: () => useSyncExternalStore(subscribe, () => value) }
+  }
+
+  for (const concurrentStoreUpdates of [false, true])
+    test(`a store that changes in each animation frame draws in each, its updates ${concurrentStoreUpdates ? '' : 'not '}concurrent`, async () => {
+      const { start, useValue } = tickingStore()
+      const Reader = () => <output>{useValue()}</output>
+      const frames = await mount(<Reader />, { concurrentStoreUpdates })
+      start()
+      expect(await frames(5)).toEqual(['1', '2', '3', '4', '5'])
+    })
+
+  test('a store and a state that change in one frame share its render', async () => {
+    const { start, useValue } = tickingStore()
+    let renders = 0
+    let show = (_step: number) => {}
+    function Page() {
+      const [step, setStep] = useState(0)
+      show = setStep
+      renders++
+      return <output>{`${useValue()}:${step}`}</output>
+    }
+    const frames = await mount(<Page />, { concurrentStoreUpdates: true })
+    start((value) => show(value))
+    expect(await frames(3)).toEqual(['1:1', '2:2', '3:3'])
+    expect(renders).toBe(4)
+  })
+
+  test('a store that changes in each frame of a slow render is drawn all the same', async () => {
+    const { start, useValue } = tickingStore()
+    const Cell = memo(function Cell({ value }: { value: number }) {
+      return <i>{`${value} `}</i>
+    })
+    function Page() {
+      const value = useValue()
+      return Array.from({ length: 12 }, (_, key) => <Cell key={key} value={value} />)
+    }
+    const frames = await mount(<Page />, {
+      concurrentStoreUpdates: true,
+      turn: 25,
+      full: true,
+    })
+    start()
+    const drawn = [...new Set(await frames(40))].map(
+      (page) => new Set(page.trim().split(' ')),
+    )
+    expect(drawn.length).toBeGreaterThan(5)
+    expect(drawn.every((values) => values.size === 1)).toBe(true)
+  })
 })

@@ -71,7 +71,8 @@ class StyleQueries {
     uint32_t state = 0;
     bool html = true;
     std::vector<Atom> classes;
-    std::vector<Attribute> attributes;
+    // each attribute's name with its value's id, so a plan nobody uses keeps no value
+    std::vector<std::pair<Atom, uint64_t>> attributes;
     std::vector<Feature> absentAncestors;
     std::vector<Feature> absentParents;
     std::weak_ptr<MatchPlan> plan;
@@ -110,7 +111,7 @@ class StyleQueries {
   struct InitialStyle {
     std::shared_ptr<MatchPlan> plan;
     std::weak_ptr<InlineStyle> inlineStyle;
-    StyleHints hints;
+    OwnedHints hints;
     uint64_t variableRevision = 0;
     uint32_t lastUse = 0;
     Update update;

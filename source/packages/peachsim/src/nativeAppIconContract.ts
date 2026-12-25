@@ -75,6 +75,60 @@ export function readNativeAppIconArtwork(
 
 export const homeIconImageName = (appIconName: string) => `${appIconName}60x60`
 
+export function includeAllAppIconNames(
+  resources: readonly string[],
+  primaryName: string,
+): string[] {
+  const names = new Set<string>()
+  for (const file of resources) {
+    const match = /(?:^|\/)([^/]+)\.(?:appiconset\/Contents|icon\/icon)\.json$/i.exec(
+      file,
+    )
+    if (match?.[1] && match[1] !== primaryName) names.add(match[1])
+  }
+  return [...names].sort()
+}
+
+export function legacyPlistIconFiles(
+  dictionary: unknown,
+  resolveReference: (value: string) => string,
+): string[] {
+  if (!isRecord(dictionary)) return []
+  const files: string[] = []
+  if (Array.isArray(dictionary.CFBundleIconFiles)) {
+    for (const value of dictionary.CFBundleIconFiles) {
+      if (typeof value !== 'string' || !value) continue
+      const resolved = resolveReference(value)
+      if (resolved) files.push(resolved)
+    }
+  }
+  if (typeof dictionary.CFBundleIconFile === 'string' && dictionary.CFBundleIconFile) {
+    const resolved = resolveReference(dictionary.CFBundleIconFile)
+    if (resolved) files.push(resolved)
+  }
+  return files
+}
+
+function iconComposerLayers(contents: unknown): string[] {
+  if (!isRecord(contents) || !Array.isArray(contents.groups)) return []
+  const names: string[] = []
+  for (const group of contents.groups) {
+    if (!isRecord(group) || !Array.isArray(group.layers)) continue
+    for (const layer of group.layers) {
+      if (!isRecord(layer)) continue
+      const image = layer['image-name']
+      if (
+        typeof image === 'string' &&
+        image.length > 0 &&
+        !/[/\\]/.test(image) &&
+        /\.(png|jpe?g|webp|heic|heif|pdf)$/i.test(image)
+      )
+        names.push(image)
+    }
+  }
+  return names
+}
+
 // only target-member resources can become installed icon artwork. names belong
 // to the compiled plist, while catalog and loose-file references belong to its resources.
 export function resolveNativeAppIconArtwork(
@@ -85,6 +139,7 @@ export function resolveNativeAppIconArtwork(
   primaryName: string,
   alternateNames: readonly string[],
   resolveReference: (value: string) => string,
+  legacyIconFiles: readonly string[] = [],
 ): NativeAppIconArtwork {
   const members = new Set(resources)
   const dictionary = isRecord(icons) ? icons : {}
@@ -95,15 +150,23 @@ export function resolveNativeAppIconArtwork(
         : {},
     ).map(([name, declaration]) => [resolveReference(name), declaration]),
   )
-  const resolve = (declaration: unknown, defaultName: string): SwiftImageVariants => {
+  const resolve = (
+    declaration: unknown,
+    defaultName: string,
+    fallbackFiles: readonly string[] = [],
+  ): SwiftImageVariants => {
     const entry = isRecord(declaration) ? declaration : {}
     const name =
       typeof entry.CFBundleIconName === 'string'
         ? resolveReference(entry.CFBundleIconName)
         : resolveReference(defaultName)
-    const catalogs = resources.filter((file) =>
-      file.endsWith(`/${name}.appiconset/Contents.json`),
-    )
+    const catalogs = name
+      ? resources.filter(
+          (file) =>
+            file === `${name}.appiconset/Contents.json` ||
+            file.endsWith(`/${name}.appiconset/Contents.json`),
+        )
+      : []
     const populatedCatalogs: { file: string; scale: number; size: number }[][] = []
     for (const catalog of catalogs) {
       const catalogCandidates: { file: string; scale: number; size: number }[] = []
@@ -115,7 +178,7 @@ export function resolveNativeAppIconArtwork(
             !isRecord(image) ||
             typeof image.filename !== 'string' ||
             /[/\\]/.test(image.filename) ||
-            !/\.(png|jpe?g|webp)$/i.test(image.filename) ||
+            !/\.(png|jpe?g|webp|heic|heif|pdf)$/i.test(image.filename) ||
             image.appearances !== undefined ||
             !['iphone', 'universal', 'ios-marketing'].includes(String(image.idiom))
           )
@@ -147,12 +210,35 @@ export function resolveNativeAppIconArtwork(
         })
         .sort((a, b) => a.scale - b.scale)
     }
-    const files = Array.isArray(entry.CFBundleIconFiles) ? entry.CFBundleIconFiles : []
+    if (name) {
+      const iconBundles = resources.filter(
+        (file) =>
+          file === `${name}.icon/icon.json` || file.endsWith(`/${name}.icon/icon.json`),
+      )
+      for (const bundle of iconBundles) {
+        const text = readText(bundle)
+        const contents: unknown = text === null ? null : parseAssetCatalogJson(text)
+        const prefix = bundle.slice(0, -'icon.json'.length) + 'Assets/'
+        for (const layer of iconComposerLayers(contents)) {
+          const file = prefix + layer
+          if (!members.has(file)) continue
+          const uri = resourceUri(file)
+          if (uri) return [{ uri, scale: 1 }]
+        }
+      }
+    }
+    const files = Array.isArray(entry.CFBundleIconFiles)
+      ? entry.CFBundleIconFiles
+      : fallbackFiles
     for (const iconFile of files) {
       if (typeof iconFile !== 'string' || /[/\\]/.test(iconFile)) continue
-      const base = resolveReference(iconFile).replace(/\.(png|jpe?g|webp)$/i, '')
+      const base = resolveReference(iconFile).replace(
+        /\.(png|jpe?g|webp|heic|heif|pdf)$/i,
+        '',
+      )
       for (const file of resources) {
-        const match = /(?:^|\/)([^/]+?)(?:@([23])x)?\.(png|jpe?g|webp)$/i.exec(file)
+        const match =
+          /(?:^|\/)([^/]+?)(?:@([23])x)?\.(png|jpe?g|webp|heic|heif|pdf)$/i.exec(file)
         if (!match || match[1] !== base) continue
         candidates.push({ file, scale: Number(match[2] ?? 1), size: 60 })
       }
@@ -164,7 +250,7 @@ export function resolveNativeAppIconArtwork(
       })
       .sort((a, b) => a.scale - b.scale)
   }
-  const primary = resolve(dictionary.CFBundlePrimaryIcon, primaryName)
+  const primary = resolve(dictionary.CFBundlePrimaryIcon, primaryName, legacyIconFiles)
   return {
     ...(primary.length ? { primary } : {}),
     alternates: Object.fromEntries(

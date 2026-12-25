@@ -809,6 +809,11 @@ double scrollAxisScale(int slot, bool horizontal, double scale) {
         uniform = op.sceneValKind == kTValNumber && std::isfinite(op.num) ? op.num : 1;
       if (op.keyKind == (horizontal ? kTKeyScaleX : kTKeyScaleY))
         axis = op.sceneValKind == kTValNumber && std::isfinite(op.num) ? op.num : 1;
+      // a native view's layer commits its flip as a matrix
+      if (op.keyKind == kTKeyMatrix && op.matrixValid) {
+        const double value = op.matrixVals[horizontal ? 0 : op.matrixLen == 16 ? 5 : 3];
+        if (value != 0) axis = value;
+      }
     }
     scale *= uniform;
     scale *= axis;
@@ -819,9 +824,28 @@ std::vector<std::pair<const char*, double>> numericTransformEntries(int slot) {
   static const char* names[] = {"", "translateX", "translateY", "scale", "scaleX", "scaleY",
     "perspective", "rotateX", "rotateY", "rotate", "rotateZ", "skewX", "skewY"};
   std::vector<std::pair<const char*, double>> result;
-  for (const auto& op : recordForRead(slot).ops)
+  for (const auto& op : recordForRead(slot).ops) {
     if (op.sceneValKind == kTValNumber && op.keyKind > 0 && op.keyKind < kTKeyMatrix && op.num != 0)
       result.emplace_back(names[op.keyKind], op.num);
+    // a native view's layer commits its transform as a matrix
+    if (op.keyKind != kTKeyMatrix || !op.matrixValid) continue;
+    const auto& m = op.matrixVals;
+    const int row = op.matrixLen == 16 ? 4 : 2, origin = op.matrixLen == 16 ? 12 : 4;
+    const double angle = std::atan2(m[1], m[0]);
+    const double x = std::hypot(m[0], m[1]);
+    const double y = x ? (m[0] * m[row + 1] - m[1] * m[row]) / x : std::hypot(m[row], m[row + 1]);
+    const auto add = [&](const char* name, double value, double rest) {
+      if (std::abs(value - rest) > 1e-9) result.emplace_back(name, value);
+    };
+    add("translateX", m[origin], 0);
+    add("translateY", m[origin + 1], 0);
+    add("rotate", angle, 0);
+    if (std::abs(x - y) <= 1e-9) add("scale", x, 1);
+    else {
+      add("scaleX", x, 1);
+      add("scaleY", y, 1);
+    }
+  }
   return result;
 }
 

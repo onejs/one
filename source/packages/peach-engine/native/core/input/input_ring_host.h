@@ -65,8 +65,6 @@ double take_overflow_ack(int handle);
 
 void set_tenant_owner(int handle, int owner);
 void set_tenant_clock(int handle, double time_origin_ms);
-// the frame clock less the page's pointer clock, for an app-surface ring's gesture arena
-void set_app_seam_clock(int handle, double frame_less_sample_ms);
 void set_tenant_surface(int handle, std::string_view id, int surface, int root_slot,
                         double generation, double half_width, double half_height);
 void set_accessibility_root(int handle, int root_slot, uint32_t root_generation);

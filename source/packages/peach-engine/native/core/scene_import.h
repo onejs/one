@@ -220,7 +220,6 @@ class SceneImports {
     const uint8_t* frameBytes = nullptr;
     const uint8_t* cssPaintParentBytes = nullptr;
     uint8_t kind = 0;
-    bool reactAuthored = false;
     bool positionOnlyFrame = false;
     bool hasOtherVisual = false;
     bool positionMoveRecorded = false;

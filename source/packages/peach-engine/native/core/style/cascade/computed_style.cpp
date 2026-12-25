@@ -527,24 +527,6 @@ uint64_t hintsHash(const StyleHints& hints) {
                    (hints.uikitSwitch << 11) | (uint32_t(hints.systemButton) << 12));
 }
 
-struct OwnedHints {
-  std::array<std::string, 8> strings;
-  StyleHints view;
-  explicit OwnedHints(const StyleHints& hints)
-      : strings{std::string(hints.tag), std::string(hints.inputType), std::string(hints.direction),
-                std::string(hints.width), std::string(hints.height), std::string(hints.columnSpan),
-                std::string(hints.rowSpan), std::string(hints.buttonLabel)}, view(hints) {
-    view.tag = strings[0];
-    view.inputType = strings[1];
-    view.direction = strings[2];
-    view.width = strings[3];
-    view.height = strings[4];
-    view.columnSpan = strings[5];
-    view.rowSpan = strings[6];
-    view.buttonLabel = strings[7];
-  }
-};
-
 struct InputKey {
   double rootFontSize;
   std::optional<double> viewportWidth, viewportHeight;
@@ -2067,7 +2049,8 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
       accepted_ = true;
       continue;
     }
-    if (name == "hyphens" || name == "-webkit-hyphens") {
+    // safari alone knows -webkit-hyphens, and tailwind asks for it to find one without @property
+    if (name == "hyphens") {
       if (word(value, "inherit") || word(value, "unset")) fromParent(*cssProperty("hyphens"));
       else if (word(value, "initial")) setKeyword("hyphens", "manual");
       else accepted_ |= set("hyphens", value);
