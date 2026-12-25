@@ -838,6 +838,8 @@ void loopFrame(Loop* loop, double displayTimeMs, double refreshIntervalMs, doubl
   // the framework's frame turn and the runtime turn
   const uint32_t idleThrough = loop->nextIdleCallback;
   const bool delivered = !loop->host.turn || loop->host.turn(loop->host.user, displayTimeMs);
+  // a scroll the host's turn stepped is shown by this frame too
+  if (loop->reasons.load() & kFrameScroll) loop->scrolled = true;
   if (loop->context)
     appTurn(loop, displayTimeMs, delivered || (reasons & (kFrameInput | kFrameExternal)) != 0);
   // 4. the frame body; it serves every native reason raised so far, so only
