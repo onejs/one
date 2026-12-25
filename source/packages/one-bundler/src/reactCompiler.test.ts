@@ -4,7 +4,7 @@ import { reactCompiler } from './reactCompiler'
 test('a compiler filter reads a module id with `/` between its folders on every host', async () => {
   const seen: string[] = []
   const plugin = reactCompiler(
-    'C:\\app',
+    'C:/app',
     {
       react: {
         compiler: (id) => {
@@ -17,7 +17,7 @@ test('a compiler filter reads a module id with `/` between its folders on every 
   )
   await plugin.transform?.run(
     { contents: 'export default function Page() { return null }', loader: 'tsx' },
-    'C:\\app\\src\\features\\Page.tsx',
+    'C:/app/src/features/Page.tsx',
     { name: 'client', consumer: 'client', mode: 'development', platform: 'web' },
     'file',
   )

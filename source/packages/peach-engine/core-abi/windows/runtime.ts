@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { copyFile, lstat, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
 import { removeRetrying, renameRetrying } from '@one/host-paths/files'
+import { modulePath } from '@one/host-paths/path'
 import { jsonObject, jsonPattern, jsonRecord } from '@one/native-engine/json'
 import {
   nativeTargetSlices,
@@ -72,7 +72,7 @@ export async function writeWindowsRuntime(
 ) {
   const output = resolve(destination)
   const names = Array.from(new Bun.Glob('**/*').scanSync({ cwd: host, onlyFiles: true }))
-    .map(posixSeparators)
+    .map(modulePath)
     .filter(isRuntimeFile)
     .sort()
   requireHostFiles(names)

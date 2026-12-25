@@ -6,7 +6,7 @@ import { androidApp, assembleInstalledAndroidApp } from './assemble'
 import { startEmulator } from './emulator'
 import { sdkTools } from './package-apk'
 import { androidABI, type AndroidRuntimeTarget } from './runtime'
-import { androidBunNdk, requireJdk } from './sdk'
+import { androidBunNdk, androidEmulator, requireJdk } from './sdk'
 
 export function installedAndroidDevHost(
   root: string,
@@ -100,7 +100,7 @@ export async function openAndroidDevHost({
     'platform-tools',
   ])
   const adb = join(sdk, 'platform-tools/adb')
-  const serial = await androidDevice(adb, join(sdk, 'emulator/emulator'), device)
+  const serial = await androidDevice(adb, androidEmulator(sdk), device)
   const shell = (...args: string[]) => command(adb, ['-s', serial, 'shell', ...args])
   const abi = await shell('getprop', 'ro.product.cpu.abi')
   const targets: AndroidRuntimeTarget[] = ['android', 'android-x86_64']

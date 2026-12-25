@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { dirname, isAbsolute, relative } from 'node:path'
 import { frameworkFile } from '@one/bundler/framework-files'
-import { leavesFolder, posixSeparators } from '@one/host-paths'
+import { leavesFolder } from '@one/host-paths'
+import { dirname, isAbsolute, relative } from '@one/host-paths/path'
 import type { NativeAotGraph, NativeAotModule } from '@one/native-engine/types'
 
 const frameworkRoot = frameworkFile('.')
@@ -44,7 +44,7 @@ const packageBoundary = '/node_modules/'
 
 // `file` relative to `directory` in its `/` form, where it lies inside it
 function inside(directory: string, file: string) {
-  const path = posixSeparators(relative(directory, file))
+  const path = relative(directory, file)
   if (!leavesFolder(path)) return path
 }
 
@@ -54,14 +54,13 @@ function moduleKey(root: string, output: string, workspace: string, file: string
   if (!isAbsolute(file)) return portable(root, output, workspace, file)
   const generated = inside(output, file)
   if (generated !== undefined) return 'gen:' + generated
-  const path = posixSeparators(file)
-  const installed = path.indexOf(packageBoundary)
-  if (installed !== -1) return 'package:' + path.slice(installed + packageBoundary.length)
+  const installed = file.indexOf(packageBoundary)
+  if (installed !== -1) return 'package:' + file.slice(installed + packageBoundary.length)
   const application = inside(root, file)
   if (application !== undefined) return 'app:' + application
   const framework = inside(frameworkRoot, file)
   if (framework !== undefined) return 'one:' + framework
-  return 'workspace:' + posixSeparators(relative(workspace, file))
+  return 'workspace:' + relative(workspace, file)
 }
 
 // the directory holding the app and every source module outside it, which both
@@ -71,7 +70,7 @@ function sharedRoot(root: string, output: string, ids: readonly string[]) {
   for (const id of ids) {
     if (
       !isAbsolute(id) ||
-      posixSeparators(id).includes(packageBoundary) ||
+      id.includes(packageBoundary) ||
       inside(output, id) !== undefined ||
       inside(frameworkRoot, id) !== undefined
     )

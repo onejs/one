@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { modulePath } from '@one/host-paths/path'
 import { packedFrameworkFiles } from './emit-app-types'
 import {
   hostStandaloneTarget,
@@ -73,7 +74,9 @@ process.env.ONE_NATIVE_ORIGIN ??= ${JSON.stringify(options.origin + '/one-native
     )
 
     const types = join(framework, 'types')
-    const paths = [...new Bun.Glob('**/*').scanSync({ cwd: types, dot: true })].sort()
+    const paths = [...new Bun.Glob('**/*').scanSync({ cwd: types, dot: true })]
+      .map(modulePath)
+      .sort()
     const entries = await Promise.all(
       paths.map(async (path): Promise<[string, Uint8Array]> => [
         path,

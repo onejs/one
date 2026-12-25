@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { join, resolve } from 'node:path'
+import { join, resolve } from '@one/host-paths/path'
 import type { NativeAotGraph, NativeAotModule } from '@one/native-engine/types'
 import { bindIOSModuleUpdates } from './iosModuleUpdates'
 
@@ -43,7 +43,7 @@ test('module keys are `/`-separated and name where each module lives, on every h
 })
 
 test('a module on another drive is never keyed as generated', () => {
-  const elsewhere = 'Q:\\shared\\theme.ts'
+  const elsewhere = 'Q:/shared/theme.ts'
   const contract = bind([
     module(bindings),
     module(app, { theme: elsewhere }),

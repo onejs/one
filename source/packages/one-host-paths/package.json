@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/hostPaths.ts",
-    "./files": "./src/hostFiles.ts"
+    "./files": "./src/hostFiles.ts",
+    "./path": "./src/modulePaths.ts"
   }
 }

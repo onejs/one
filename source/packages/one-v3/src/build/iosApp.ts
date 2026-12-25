@@ -7,7 +7,6 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
 import { absorbedSafeAreaAliases } from '@one/bundler/environment-aliases'
 import { frameworkFile } from '@one/bundler/framework-files'
 import { nativeSourceContract } from '@one/bundler/native-source-contract'
@@ -19,6 +18,7 @@ import {
   swiftPackageDirectories,
   swiftPackageId,
 } from '@one/bundler/swift-package-id'
+import { dirname, join, modulePath, resolve } from '@one/host-paths/path'
 import { androidKotlinRouteSource } from './android/androidKotlinRoutes'
 import {
   frameworkRoutes,
@@ -312,7 +312,7 @@ async function generateNativeApp(
     if (defer) throw new Error('module updates need the app to start itself')
     // the bundler names modules by real path, so a symlinked output (macOS
     // /var/folders) would never match the bindings module
-    const generated = realpathSync(output)
+    const generated = modulePath(realpathSync(output))
     const bindings = join(generated, 'one-module-update-bindings.ts')
     if (!existsSync(bindings))
       writeFileSync(bindings, 'export const embeddedModules = {}\n')
@@ -329,7 +329,7 @@ async function generateNativeApp(
     !defer &&
     manifest?.updates?.url !== undefined &&
     manifest.updates.runtimeVersion
-      ? join(realpathSync(output), 'one-app.tsx')
+      ? join(modulePath(realpathSync(output)), 'one-app.tsx')
       : undefined
   const updatable = moduleUpdates !== undefined || androidUpdates !== undefined
   const html = JSON.stringify(frameworkFile('packages/one-v3/src/router/html.apple.ts'))

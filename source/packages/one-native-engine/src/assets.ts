@@ -1,8 +1,7 @@
 import { statSync } from 'node:fs'
-import { dirname, extname, resolve } from 'node:path'
 import { Visitor } from '@one/bundler/oxc'
 import { urlAssetExtensions } from '@one/bundler/url-resource'
-import { posixSeparators } from '@one/host-paths'
+import { dirname, extname, resolve } from '@one/host-paths/path'
 import type { NativeEngineOptions } from './engine'
 import type { CompilerPlugin, LoadedModule } from '@one/bundler'
 
@@ -58,7 +57,7 @@ export function servedNativeAssetPlugin(
     if (
       reactNativeAssets &&
       !urlOnly &&
-      posixSeparators(file).includes('/node_modules/') &&
+      file.includes('/node_modules/') &&
       isReactNativeImageAsset(file)
     )
       return

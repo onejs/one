@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
 import { bunExecutable } from '@one/bundler/bun-process'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { dirname, join, resolve } from '@one/host-paths/path'
 import { buildCoreAppRelease } from '@one/native-engine/bundle-app'
 import { lazySdkFacadeGlobals } from '@one/native-engine/sdk-facade-globals'
 import { installBackgroundWorkers } from 'peach-engine/core-abi/native/background-workers'

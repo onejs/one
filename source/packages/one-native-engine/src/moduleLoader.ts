@@ -47,8 +47,7 @@ export function createModuleLoader(
           refresh ? (type, name) => refresh.register(type, `${id} ${name}`) : undefined,
           refresh?.createSignatureFunctionForTransform,
           id,
-          // a Windows host's module ids are `\`-separated
-          id.slice(0, Math.max(id.lastIndexOf('/'), id.lastIndexOf('\\'))),
+          id.slice(0, id.lastIndexOf('/')),
           (specifier) =>
             Promise.resolve()
               .then(async () => {

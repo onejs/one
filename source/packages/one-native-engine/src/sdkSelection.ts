@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   parseSync,
@@ -10,11 +9,12 @@ import {
   type Node,
   type Program,
 } from '@one/bundler/oxc'
+import { dirname, modulePath, resolve } from '@one/host-paths/path'
 import { macSdkFacadeId, sdkFacades } from '../../one-v3/native/apple/sdk/facades'
 import type { NativeAotGraph, NativeAotModule } from '@one/native-engine/types'
 
-const sdkTypesDir = fileURLToPath(
-  new URL('../../one-v3/native/apple/sdk/', import.meta.url),
+const sdkTypesDir = modulePath(
+  fileURLToPath(new URL('../../one-v3/native/apple/sdk/', import.meta.url)),
 )
 
 const primitiveTypeLeaves = new Set([

@@ -1,4 +1,4 @@
-import { dirname, isAbsolute } from 'node:path'
+import { dirname, hostPath, isAbsolute, moduleId, modulePath } from '@one/host-paths/path'
 import { mapMaybePromise } from './maybePromise'
 import { sourceLoader } from './pipeline'
 import { readInlineSourceMap } from './sourceMap'
@@ -117,9 +117,9 @@ export async function userBunPlugins(
       ) {
         throw new Error(`${plugin.name}: ${field} must contain absolute paths`)
       }
-      return paths
+      return paths.map(modulePath)
     }
-    const config = { root, target, entrypoints: [], plugins: [plugin] }
+    const config = { root: hostPath(root), target, entrypoints: [], plugins: [plugin] }
     const builder = {
       config: Object.freeze(config),
       onResolve(constraints, callback) {
@@ -151,7 +151,9 @@ export async function userBunPlugins(
         resolvers.some(
           ([constraints]) => matchingResolvePath(specifier, constraints) !== undefined,
         ),
-      resolve(specifier, importer, _environment, kind) {
+      // a user's plugin meets each file by the name Bun gives it on this host
+      resolve(specifier, importerId, _environment, kind) {
+        const importer = hostPath(importerId)
         for (const [constraints, callback] of resolvers) {
           const path = matchingResolvePath(specifier, constraints)
           if (path === undefined) continue
@@ -159,7 +161,7 @@ export async function userBunPlugins(
             path,
             importer,
             namespace: constraints.namespace ?? 'file',
-            resolveDir: isAbsolute(importer) ? dirname(importer) : root,
+            resolveDir: isAbsolute(importer) ? dirname(importer) : config.root,
             kind:
               kind === 'require'
                 ? 'require-call'
@@ -170,7 +172,11 @@ export async function userBunPlugins(
           if (result instanceof Promise) return unsupported('asynchronous onResolve')
           if (!result) continue
           if (result.external || !result.namespace || result.namespace === 'file')
-            return { kind: 'file', path: result.path, external: result.external }
+            return {
+              kind: 'file',
+              path: moduleId(result.path),
+              external: result.external,
+            }
           return { kind: 'virtual', id: `${result.namespace}:${result.path}` }
         }
       },
@@ -185,8 +191,9 @@ export async function userBunPlugins(
           run(id, _environment, kind) {
             if (file ? kind !== 'file' : kind !== 'virtual' || !id.startsWith(prefix))
               return
-            const path = file ? id : id.slice(prefix.length)
-            if (!filter.test(path)) return
+            const name = file ? id : id.slice(prefix.length)
+            if (!filter.test(name)) return
+            const path = file ? hostPath(name) : name
             const result = callback({
               path,
               namespace,

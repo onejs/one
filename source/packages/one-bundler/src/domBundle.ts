@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
-import { basename, relative } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
+import { basename, modulePath, relative } from '@one/host-paths/path'
 import { build, Glob, Transpiler } from 'bun'
 import { createBunPlugin } from './bun'
 import { environmentAliases } from './environmentAliases'
@@ -66,7 +65,7 @@ export function createDOMBundle(
   mode: 'development' | 'production',
   projectRoutes?: ProjectRoutes,
 ) {
-  root = realpathSync(root)
+  root = modulePath(realpathSync(root))
   const entries = new Map<string, string>()
   const devPages = new Map<string, Promise<Map<string, Blob>>>()
   let discovery: Promise<ProjectRoutes> | undefined
@@ -83,7 +82,7 @@ export function createDOMBundle(
         }
         const routes =
           projectRoutes ?? (await (discovery ??= loadProjectRoutes(root, oneOptions)))
-        const route = relative(routes.directory, file).replaceAll('\\', '/')
+        const route = relative(routes.directory, file)
         const ignored = (oneOptions.router?.ignoredRouteFiles ?? []).some((pattern) =>
           new Glob(pattern).match(route),
         )
@@ -92,8 +91,8 @@ export function createDOMBundle(
         const { exports } = new Transpiler({ loader: 'tsx' }).scan(contents)
         if (exports.length !== 1 || exports[0] !== 'default')
           fail('export one default component, plus types only')
-        const path = realpathSync(file)
-        const identity = posixSeparators(relative(root, path))
+        const path = modulePath(realpathSync(file))
+        const identity = relative(root, path)
         const id =
           'dom-' + createHash('sha256').update(identity).digest('hex').slice(0, 32)
         entries.set(id, path)

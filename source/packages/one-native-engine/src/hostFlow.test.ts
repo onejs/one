@@ -1,10 +1,13 @@
 import { expect, test } from 'bun:test'
+import { pathFunctions } from '@one/host-paths/path'
 import { nativeFlowSource } from './hostFlow'
 
-// each path as a POSIX host and a Windows host name it
+const { moduleId } = pathFunctions('win32')
+
+// a module id as a POSIX host names it and as Bun's name on Windows comes in
 const both = (...parts: string[]) => [
   ['', 'app', ...parts].join('/'),
-  ['C:', 'app', ...parts].join('\\'),
+  moduleId(['C:', 'app', ...parts].join('\\')),
 ]
 
 test('React Native’s Flow sources are stripped on Windows as on Linux and macOS', () => {

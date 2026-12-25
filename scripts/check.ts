@@ -4,6 +4,7 @@ import { mkdtemp, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { removeRetrying } from '../source/packages/one-host-paths/src/hostFiles'
+import { checkHostPaths } from './host-paths'
 import { readManifest } from './release'
 
 // the files a package tarball installs, read in process: the tar a Windows host runs
@@ -67,6 +68,8 @@ if (import.meta.main) {
   for (const peer of ['react', 'react-dom', 'scheduler'])
     if (!files.includes(`dist-lib/node_modules/${peer}/package.json`))
       failures.push(`does not pack its bundled ${peer}`)
+
+  failures.push(...(await checkHostPaths(repo)))
 
   if (failures.length) {
     console.error(failures.join('\n'))

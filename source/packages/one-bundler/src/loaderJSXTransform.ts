@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { relative } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
+import { relative } from '@one/host-paths/path'
 import { frameworkModule } from './frameworkFiles'
 import { parseSync, Visitor, type ModuleExportName, type Program } from './oxc'
 import { SourceEdits } from './sourceEdits'
@@ -71,7 +70,7 @@ export function transformUseClient(code: string, id: string, root: string) {
   const exports = collectClientExports(parsed.program)
   if (!exports.length) return
 
-  const path = posixSeparators(relative(root, id))
+  const path = relative(root, id)
   const s = new SourceEdits(code)
   const tags = exports
     .map(
@@ -166,12 +165,11 @@ export async function collectLoaderJSXRegistrationImports(
       const resolved = await resolve(source, importer)
       if (!resolved || resolved.external) continue
       if (/node_modules/.test(resolved.id)) {
-        usesLink ||= usesOnePackage(posixSeparators(resolved.id))
+        usesLink ||= usesOnePackage(resolved.id)
         continue
       }
       const file = resolved.id.split('?')[0]!
-      const posixFile = posixSeparators(file)
-      if (posixFile.includes('/packages/one-v3/')) continue
+      if (file.includes('/packages/one-v3/')) continue
       if (seen.has(file)) continue
       seen.add(file)
       if (!/\.(js|jsx|ts|tsx)$/.test(file)) continue

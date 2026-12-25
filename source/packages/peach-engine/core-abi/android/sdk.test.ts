@@ -4,6 +4,7 @@ import {
   androidBuildTools,
   androidBuildToolsVersion,
   androidClang,
+  androidEmulator,
   androidNdkTool,
   androidNdkToolchain,
   androidSdkLocation,
@@ -59,6 +60,12 @@ test('the native build tools carry the host executable suffix and the Java ones 
       aapt2: join(directory, 'aapt2'),
       zipalign: join(directory, 'zipalign'),
     })
+})
+
+test('the emulator carries the host executable suffix', () => {
+  expect(androidEmulator('sdk', 'win32')).toBe(join('sdk', 'emulator', 'emulator.exe'))
+  for (const platform of ['darwin', 'linux'] as const)
+    expect(androidEmulator('sdk', platform)).toBe(join('sdk', 'emulator', 'emulator'))
 })
 
 test('the NDK toolchain is the one built for the host', () => {

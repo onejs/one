@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
+import { join } from 'node:path'
+import { relative } from '@one/host-paths/path'
 import {
   isGuestEngineNativeInput,
   isGuestEngineSource,
@@ -18,7 +18,7 @@ function walkSources(
   const walk = (dir: string) => {
     for (const name of readdirSync(dir).sort()) {
       const path = join(dir, name)
-      const local = posixSeparators(relative(native, path))
+      const local = relative(native, path)
       if (statSync(path).isDirectory()) {
         if (!skipDir?.(local)) walk(path)
       } else if (/\.(cpp|cc)$/.test(name) && !isStandaloneWasmSource(local))

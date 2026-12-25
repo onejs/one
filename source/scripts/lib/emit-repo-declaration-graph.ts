@@ -8,8 +8,8 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
+import { dirname, join, resolve } from 'node:path'
+import { modulePath, relative } from '@one/host-paths/path'
 import { parseSync, Visitor } from 'oxc-parser'
 import { formatDiagnostics, type CompilerOptions, type Snapshot } from 'typescript/async'
 import { serverFS } from 'typescript/fs'
@@ -69,8 +69,8 @@ export async function emitRepoDeclarationGraph({
   outputPath?: (path: string) => string
 }) {
   // the compiler names every file in its `/` form, so the graph keys files that way too
-  const repository = posixSeparators(hostRepository)
-  const repositoryPath = (file: string) => posixSeparators(relative(repository, file))
+  const repository = modulePath(hostRepository)
+  const repositoryPath = (file: string) => relative(repository, file)
   const api = createCompilerAPI({
     cwd: repository,
     fs: {
@@ -96,7 +96,7 @@ export async function emitRepoDeclarationGraph({
     allowJs: true,
   }
   const resolver = await api.createModuleResolver(options)
-  const roots = relativeRoots.map((file) => posixSeparators(join(repository, file)))
+  const roots = relativeRoots.map((file) => modulePath(join(repository, file)))
   let snapshot: Snapshot = await api.createSnapshot({
     createPrograms: [{ rootFiles: roots, compilerOptions: options }],
   })
@@ -138,7 +138,7 @@ export async function emitRepoDeclarationGraph({
         .resolveModuleName(specifier, directory, undefined, { snapshot })
         .then(({ resolvedModule }) =>
           resolvedModule
-            ? posixSeparators(realpathSync(resolvedModule.resolvedFileName))
+            ? modulePath(realpathSync(resolvedModule.resolvedFileName))
             : null,
         )
       resolutions.set(key, cached)
@@ -227,7 +227,7 @@ export async function emitRepoDeclarationGraph({
     const resolvedDependencies = await Promise.all(
       references.map(({ specifier, path: isPath }) =>
         isPath
-          ? Promise.resolve(posixSeparators(realpathSync(resolve(directory, specifier))))
+          ? Promise.resolve(modulePath(realpathSync(resolve(directory, specifier))))
           : resolveImport(specifier, directory),
       ),
     )
@@ -252,7 +252,7 @@ export async function emitRepoDeclarationGraph({
         }
         path = declarationPath(dependency)
       }
-      const local = posixSeparators(relative(dirname(target), path))
+      const local = relative(dirname(target), path)
       const relativePath = isPath ? local : local.replace(/\.d\.([cm]?)ts$/, '.$1js')
       const next = relativePath.startsWith('.') ? relativePath : './' + relativePath
       replacements.push({ start, end, text: JSON.stringify(next) })

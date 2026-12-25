@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
-import { dirname, isAbsolute, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { dirname, hostPath, isAbsolute, modulePath, resolve } from '@one/host-paths/path'
 import { mapMaybePromise } from './maybePromise'
+import { modulePathBuilder, type ModuleBuilder } from './modulePathBuilder'
 import { createCompilerPipeline } from './pipeline'
 import { parseFlatSourceMap, remapSourceMap } from './sourceMap'
 import { virtualNamespace } from './types'
@@ -50,21 +51,15 @@ export function createBunPlugin(
     )
   }
 
-  type Input = { path: string; importer: string; kind?: string }
-  type Source = Bun.OnLoadResultSourceCode
   const plugin = {
     name: 'one-compiler',
-    setup(builder: {
-      onLoad(
-        filter: Bun.PluginConstraints,
-        load: (args: { path: string }) => Source | Promise<Source>,
-      ): void
-      onResolve(
-        filter: Bun.PluginConstraints,
-        resolve: (args: Input) => Bun.OnResolveResult | undefined,
-      ): void
-    }) {
-      const resolve = ({ path, importer, kind }: Input) => {
+    setup(host: ModuleBuilder) {
+      const builder = modulePathBuilder(host)
+      const resolve: Parameters<ModuleBuilder['onResolve']>[1] = ({
+        path,
+        importer,
+        kind,
+      }) => {
         const importKind: ImportKind =
           kind === 'import-statement'
             ? 'import'
@@ -91,7 +86,8 @@ export function createBunPlugin(
       if (fileResolutions)
         builder.onResolve({ filter: fileResolutions.filter }, (args) => {
           const result = resolve(args)
-          if (result) fileResolutions.requests.add(args.path)
+          // the next build's filter meets the specifier as its module wrote it
+          if (result) fileResolutions.requests.add(args.path).add(hostPath(args.path))
           return result
         })
       else builder.onResolve({ filter: /.*/ }, resolve)
@@ -121,7 +117,10 @@ export function createBunPlugin(
     const directory = dirname(resolve(path))
     const inputs = new Map<string, string>()
     map.sources = map.sources.map((source) => {
-      if (source === null || /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(source)) {
+      if (
+        source === null ||
+        (!isAbsolute(source) && /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(source))
+      ) {
         const input = source && modules.get(source)?.map
         if (source && input) inputs.set(source, input)
         return source
@@ -139,7 +138,7 @@ export function createBunPlugin(
         })
       : map
     output.sources = output.sources.map((source) =>
-      source?.startsWith('file:///') ? fileURLToPath(source) : source,
+      source?.startsWith('file:///') ? modulePath(fileURLToPath(source)) : source,
     )
     return output
   }

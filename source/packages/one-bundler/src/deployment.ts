@@ -1,5 +1,5 @@
 import { copyFile, cp, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, relative } from '@one/host-paths/path'
 
 const nodeListener = String.raw`import { createServer } from 'node:http'
 import { Readable } from 'node:stream'

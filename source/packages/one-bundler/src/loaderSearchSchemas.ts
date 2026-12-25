@@ -1,5 +1,5 @@
-import { join, relative, resolve } from 'node:path'
-import { leavesFolder, posixSeparators } from '@one/host-paths'
+import { leavesFolder } from '@one/host-paths'
+import { join, relative, resolve } from '@one/host-paths/path'
 import { createSearchSchemaScanner } from './searchParamSchemas'
 import type { CompilerPlugin } from './types'
 import type { RouteManifest } from '@one/route-manifest'
@@ -23,7 +23,7 @@ export function loaderSearchSchemas(
           return
         const offset = relative(appDir, id)
         if (leavesFolder(offset)) return
-        const contextKey = `./${posixSeparators(offset)}`
+        const contextKey = `./${offset}`
         const manifest = routeManifest()
         const files = new Set<string>()
         for (const route of manifest.pages) {

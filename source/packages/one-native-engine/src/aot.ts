@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
 import {
   createModuleResolver,
   type ModuleResolveOptions,
@@ -14,9 +13,9 @@ import {
   type ImportDeclaration,
 } from '@one/bundler/oxc'
 import { SourceEdits } from '@one/bundler/source-edits'
+import { basename, dirname, join, modulePath, resolve } from '@one/host-paths/path'
 import { platformSuffixes } from '@one/route-manifest'
 import { composeSourceMaps } from '../../one-bundler/src/sourceMap'
-import { posixSeparators } from '@one/host-paths'
 import { jsonArray, jsonObject, jsonRecord, jsonString } from './json'
 import type { NativeAotGraph, NativeAotModule } from './types'
 
@@ -208,7 +207,7 @@ export function nativeTypeScriptSource(file: string, platform: string): string {
         typeof pkg.source !== 'string'
       )
         return file
-      const built = posixSeparators(file.slice(directory.length + 1))
+      const built = file.slice(directory.length + 1)
       const relative = built.replace(
         /^(?:dist(?:\/(?:esm|cjs|mjs|commonjs|module))?|lib\/(?:module|commonjs|src))\//,
         '',
@@ -282,7 +281,7 @@ export async function writeNativeAotGraph(
   const canonicalPath = (file: string) => {
     let path = canonical.get(file)
     if (path === undefined) {
-      path = existsSync(file) ? realpathSync(file) : file
+      path = existsSync(file) ? modulePath(realpathSync(file)) : file
       canonical.set(file, path)
     }
     return path
@@ -383,7 +382,7 @@ export async function writeNativeAotGraph(
       m.loader === 'ts' &&
       m.sourcePath !== undefined &&
       m.sourcePath !== m.id &&
-      posixSeparators(m.id).endsWith('/node_modules/react/cjs/react.production.js'),
+      m.id.endsWith('/node_modules/react/cjs/react.production.js'),
   )
   const reactProdFile = reactProdModule ? files.get(reactProdModule.id) : undefined
   const productionJS = new Bun.Transpiler({

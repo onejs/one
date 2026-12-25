@@ -1,6 +1,6 @@
 // ported from One 2, packages/one/src/typed-routes
 import { readFileSync, statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve } from '@one/host-paths/path'
 import {
   parseSync,
   Visitor,

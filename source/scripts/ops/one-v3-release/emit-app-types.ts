@@ -14,8 +14,8 @@ import {
 import { cp, realpath, writeFile } from 'node:fs/promises'
 import { isBuiltin } from 'node:module'
 import { homedir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
+import { dirname, join, resolve } from 'node:path'
+import { relative } from '@one/host-paths/path'
 import framework from '../../../packages/one-v3/package.json'
 import { emitRepoDeclarationGraph } from '../../lib/emit-repo-declaration-graph'
 import {
@@ -44,17 +44,17 @@ export function packedPath(path: string) {
 
 // a declaration the packed types carry beside the framework's own, which keeps its import
 export function packsDeclaration(file: string) {
-  return packedSources.test(posixSeparators(relative(repo, file)))
+  return packedSources.test(relative(repo, file))
 }
 
 // whether a file sits in a node_modules folder nested below the package copied from source
 export function isNestedModule(source: string, file: string) {
-  return posixSeparators(relative(source, file)).split('/').includes('node_modules')
+  return relative(source, file).split('/').includes('node_modules')
 }
 
 // the specifier a packed React declaration imports the packed csstype by
 export function csstypeImport(declaration: string, output: string) {
-  return posixSeparators(relative(dirname(declaration), join(output, 'csstype/index.js')))
+  return relative(dirname(declaration), join(output, 'csstype/index.js'))
 }
 
 // the packed frameworkFiles module: the toolchain's one seam for finding framework
@@ -64,13 +64,14 @@ export function packedFrameworkFiles(root: string) {
 import { join } from 'node:path'
 const root = ${root}
 export function frameworkFile(path) {
-  return join(root, path.startsWith('${frameworkPath}/') ? '${packedFramework}' + path.slice(${frameworkPath.length}) : path)
+  const file = join(root, path.startsWith('${frameworkPath}/') ? '${packedFramework}' + path.slice(${frameworkPath.length}) : path)
+  return process.platform === 'win32' ? file.replaceAll('\\\\', '/') : file
 }
 // the packed layout holds compiled .js; bun's resolver answers a lookup made during a
 // build from that build's state, so the file is found directly
 export function frameworkModule(path) {
   const file = frameworkFile(path)
-  for (const candidate of [file + '.js', file, join(file, 'index.js')])
+  for (const candidate of [file + '.js', file, file + '/index.js'])
     if (statSync(candidate, { throwIfNoEntry: false })?.isFile()) return candidate
   throw new Error('Cannot find framework module ' + path)
 }

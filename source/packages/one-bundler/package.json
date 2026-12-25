@@ -48,6 +48,7 @@
     "./native-source": "./src/nativeSource.ts",
     "./native-source-contract": "./src/nativeSourceContract.ts",
     "./swift-package-id": "./src/swiftPackageId.ts",
+    "./module-path-builder": "./src/modulePathBuilder.ts",
     "./module-graph": "./src/moduleGraph.ts",
     "./module-resolver": "./src/moduleResolver.ts",
     "./framework-files": "./src/frameworkFiles.ts",

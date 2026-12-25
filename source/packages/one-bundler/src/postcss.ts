@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { basename, dirname, join, resolve } from '@one/host-paths/path'
 import {
   systemColorLightDark,
   systemColorPalette,

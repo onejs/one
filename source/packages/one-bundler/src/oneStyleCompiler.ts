@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { dirname, isAbsolute, resolve } from 'node:path'
+import { dirname, isAbsolute, resolve } from '@one/host-paths/path'
 import { createAtomicStyles } from '../../one-v3/src/style/atomic'
 import { frameworkModule } from './frameworkFiles'
 import { platformSpecifier } from './oneUI'

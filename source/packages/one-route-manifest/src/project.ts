@@ -1,6 +1,13 @@
 import { readdirSync, statSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { leavesFolder, posixSeparators } from '@one/host-paths'
+import { leavesFolder } from '@one/host-paths'
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from '@one/host-paths/path'
 import { routeFiles } from './files'
 import {
   compileRouteManifest,
@@ -51,7 +58,7 @@ export async function discoverProjectRoutes(root: string, explicitDirectory?: st
   root = resolve(root)
   const source = discoverRouteSource(root, explicitDirectory)
   let config = source.kind === 'config' ? await loadRouteConfig(source.file) : undefined
-  const routerRoot = posixSeparators(relative(root, source.directory)) || '.'
+  const routerRoot = relative(root, source.directory) || '.'
   return {
     ...source,
     routerRoot,
@@ -62,7 +69,7 @@ export async function discoverProjectRoutes(root: string, explicitDirectory?: st
     },
     watches(file: string) {
       if (source.kind === 'directory') return true
-      const path = posixSeparators(relative(source.directory, file))
+      const path = relative(source.directory, file)
       return !path
         .split('/')
         .some((part) => ['.git', '.one', 'dist', 'node_modules'].includes(part))
@@ -207,7 +214,7 @@ function configRouteEntries(
   const entries: RouteEntry[] = []
   const base = dirname(source.file)
   const relativeFile = (file: string) => {
-    const path = posixSeparators(relative(source.directory, file))
+    const path = relative(source.directory, file)
     if (leavesFolder(path))
       throw new Error(`${source.file}: route source must be inside the project: ${file}`)
     return './' + path

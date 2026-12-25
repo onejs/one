@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, isAbsolute, relative, resolve } from 'node:path'
-import { leavesFolder, posixSeparators } from '@one/host-paths'
 import { pathToFileURL } from 'node:url'
+import { leavesFolder } from '@one/host-paths'
+import { dirname, isAbsolute, relative, resolve } from '@one/host-paths/path'
 import { virtualNamespace, type CompilerPlugin } from './types'
 import type { ImageData, ImageMeta } from '../../one-v3/src/imageDataContract'
 
@@ -93,7 +93,7 @@ export function imageData(
         const file = id.slice(prefix.length)
         const insidePublic = relative(publicRoot, file)
         const fromPublic = !leavesFolder(insidePublic)
-        const src = `${basePath}/${posixSeparators(relative(fromPublic ? publicRoot : projectRoot, file))}`
+        const src = `${basePath}/${relative(fromPublic ? publicRoot : projectRoot, file)}`
         const metadata = await readImageMeta(
           file,
           await (sharp ??= loadSharp(projectRoot)),

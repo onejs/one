@@ -1,9 +1,10 @@
 import { realpathSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve, sep } from 'node:path'
 import { createDOMBundle } from '@one/bundler/dom-bundle'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { modulePathBuilder } from '@one/bundler/module-path-builder'
 import { swiftPackageDirOf } from '@one/bundler/swift-package-id'
+import { dirname, join, modulePath, resolve } from '@one/host-paths/path'
 import {
   buildNativeBundle,
   buildNativeModuleSource,
@@ -17,7 +18,6 @@ import {
 import { writeNativeAotGraph } from './aot'
 import { normalizeNativeAotCycles } from './aotCycles'
 import { nativeAppInput, oneRuntimeInput } from './appInput'
-import { posixSeparators } from '@one/host-paths'
 import { pruneMacPlatformCatalog } from './macPlatformCatalog'
 import { coreNativeCompiler } from './nativeCompiler'
 import {
@@ -115,8 +115,8 @@ type CoreAppBundleInput = Omit<
 const reactNativePackage =
   /(?:^|\/)node_modules\/(?:@react-native(?:-[^/]+)?\/|(?:@[^/]+\/)?react-native(?:[-/]|$))/
 const reactNativeAdapters = [
-  frameworkFile('packages/peach-engine/core-abi/react-native') + sep,
-  frameworkFile('packages/peach-engine/src/react-native') + sep,
+  frameworkFile('packages/peach-engine/core-abi/react-native') + '/',
+  frameworkFile('packages/peach-engine/src/react-native') + '/',
 ]
 const platformHostPreludes = {
   ios: frameworkFile('packages/peach-engine/core-abi/ios/globals.ts'),
@@ -130,7 +130,7 @@ const reactNativeRegistry = frameworkFile(
 export function reachableAppModules<
   Module extends Pick<NativeAotModule, 'id' | 'dependencies'>,
 >(modules: readonly Module[], appEntry: string): Module[] {
-  const entry = realpathSync(appEntry)
+  const entry = modulePath(realpathSync(appEntry))
   const byId = new Map(modules.map((module) => [module.id, module]))
   const reachable = new Set([entry])
   const appDependencies: Module[] = []
@@ -161,7 +161,7 @@ function verifyNativeModules(
   // in a plain app may
   const reached = new Set(
     appEntry
-      ? [realpathSync(appEntry)]
+      ? [modulePath(realpathSync(appEntry))]
       : appModules.flatMap(({ id }) => (importers.has(id) ? [] : [id])),
   )
   for (const id of reached) {
@@ -173,7 +173,7 @@ function verifyNativeModules(
     if (
       !isNitroPackageFile(id) &&
       (reactNativeAdapters.some((prefix) => id.startsWith(prefix)) ||
-        reactNativePackage.test(posixSeparators(id)))
+        reactNativePackage.test(id))
     ) {
       const from = (importers.get(id) ?? []).filter((importer) => reached.has(importer))
       throw new Error(
@@ -218,7 +218,8 @@ export async function bundleReleaseAot(aot: NativeAotGraph): Promise<string> {
     plugins: [
       {
         name: 'one-release-aot',
-        setup(build) {
+        setup(host) {
+          const build = modulePathBuilder(host)
           build.onResolve({ filter: /.*/ }, (args) => {
             if (!args.importer) return { path: aot.entry, namespace: 'aot' }
             const deps = byId.get(args.importer)?.dependencies

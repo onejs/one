@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, isAbsolute, resolve } from 'node:path'
+import { dirname, isAbsolute, modulePath, resolve } from '@one/host-paths/path'
 import { platformSuffixes } from '@one/route-manifest'
 import { oxcErrorText, parseSync, type Node } from './oxc'
 import { importedName, type SourceSyntax } from './sourceSyntax'
@@ -37,7 +37,7 @@ function resolveRelativeModule(
       if (existsSync(candidate)) return candidate
     }
   }
-  return Bun.resolveSync(specifier, fromDir)
+  return modulePath(Bun.resolveSync(specifier, fromDir))
 }
 
 const exportMaps = new Map<string, ReadonlyMap<string, Export>>()
@@ -176,7 +176,7 @@ function purePackageBarrel(
   let pkgJsonPath = packageJsonPaths.get(resolveKey)
   if (pkgJsonPath === undefined) {
     try {
-      pkgJsonPath = Bun.resolveSync(`${pkgName}/package.json`, importerDir)
+      pkgJsonPath = modulePath(Bun.resolveSync(`${pkgName}/package.json`, importerDir))
     } catch {
       pkgJsonPath = null
     }
@@ -657,7 +657,10 @@ export function specializeOne(
 ) {
   const oneMembers =
     oneSource?.named && isAbsolute(oneSource.source)
-      ? namespaceMembers(Bun.resolveSync(oneSource.source, '/'), oneSource.named)
+      ? namespaceMembers(
+          modulePath(Bun.resolveSync(oneSource.source, '/')),
+          oneSource.named,
+        )
       : undefined
   const { outer, rewriteMember } = memberReads(syntax, () => edit)
   for (const node of syntax.imports) {

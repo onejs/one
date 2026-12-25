@@ -1,5 +1,5 @@
-import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { dirname, join } from '@one/host-paths/path'
 import {
   engineInputJavaScriptPath,
   packedEngineInputDirectory,

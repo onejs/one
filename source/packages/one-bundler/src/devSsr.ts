@@ -1,9 +1,16 @@
 import { watch, type FSWatcher } from 'node:fs'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { leavesFolder } from '@one/host-paths'
 import { removeRetrying } from '@one/host-paths/files'
+import {
+  dirname,
+  isAbsolute,
+  join,
+  modulePath,
+  relative,
+  resolve,
+} from '@one/host-paths/path'
 import { projectRouteKey } from '@one/route-manifest'
 import { matchRoute } from '@one/route-manifest/match'
 import { plugin } from 'bun'
@@ -216,8 +223,9 @@ export async function createDevSsr(options: {
 
   function releaseModules(keep?: Set<string>) {
     // bun also registers dynamic imports in require.cache. reuse unchanged chunks.
-    for (const path of Object.keys(require.cache)) {
-      if (path.startsWith(outdir + sep) && !keep?.has(path)) delete require.cache[path]
+    for (const key of Object.keys(require.cache)) {
+      const path = modulePath(key)
+      if (path.startsWith(outdir + '/') && !keep?.has(path)) delete require.cache[key]
     }
   }
 
@@ -280,7 +288,7 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
             await writeFile(output.path, JSON.stringify(map))
           }),
       )
-      releaseModules(new Set(outputs.map((output) => output.path)))
+      releaseModules(new Set(outputs.map((output) => modulePath(output.path))))
       return import(pathToFileURL(entry.path).href)
     }
     let loaded: Promise<ServerGraph> | undefined

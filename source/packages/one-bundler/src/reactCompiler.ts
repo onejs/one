@@ -1,5 +1,5 @@
-import { join, relative } from 'node:path'
-import { leavesFolder, posixSeparators } from '@one/host-paths'
+import { leavesFolder } from '@one/host-paths'
+import { join, relative } from '@one/host-paths/path'
 import { frameworkFile } from './frameworkFiles'
 import { mapMaybePromise } from './maybePromise'
 import { scannedModuleInputs, type scanModuleInput } from './moduleSyntax'
@@ -12,7 +12,7 @@ import { transformCache } from './transformCache'
 import type { OneProjectOptions } from './projectOptions'
 import type { CompilerPlugin } from './types'
 
-const frameworkSource = posixSeparators(frameworkFile('packages/one-v3/src/'))
+const frameworkSource = frameworkFile('packages/one-v3/src/')
 
 type ReactCompilerDiagnostic = {
   offset: number
@@ -65,7 +65,7 @@ export function reactCompiler(
           kind !== 'file' ||
           typeof contents !== 'string' ||
           environment.consumer !== 'client' ||
-          !include(posixSeparators(path), contents) ||
+          !include(path, contents) ||
           contents.includes('<one-widget-')
         )
           return

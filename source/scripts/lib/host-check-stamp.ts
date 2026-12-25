@@ -15,8 +15,9 @@ import {
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { availableParallelism, homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { leavesFolder, posixSeparators } from '@one/host-paths'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { leavesFolder } from '@one/host-paths'
+import { relative } from '@one/host-paths/path'
 import { fileHash } from '../../packages/peachsim/scripts/library-inputs.ts'
 import { isRecord } from '../../src/helpers/objectGuards.ts'
 
@@ -183,7 +184,7 @@ function normalizeRepoPath(
       resolved = abs
     }
   }
-  const rel = posixSeparators(relative(realRoot, resolved))
+  const rel = relative(realRoot, resolved)
   if (!rel || leavesFolder(rel)) return null
   return rel
 }
@@ -406,7 +407,7 @@ export function collectLoadedRepoFiles(repoRoot: string): string[] {
     } catch {
       continue
     }
-    const rel = posixSeparators(relative(realRoot, real))
+    const rel = relative(realRoot, real)
     if (!rel || leavesFolder(rel)) continue
     if (rel.split('/').includes('node_modules')) continue
     files.add(rel)
@@ -486,7 +487,7 @@ export async function collectEntryClosureFiles(
       const resolved = req.resolve(specifier)
       if (!isAbsolute(resolved)) return null
       const real = realpathSync(resolved)
-      const rel = posixSeparators(relative(realRoot, real))
+      const rel = relative(realRoot, real)
       if (!rel || leavesFolder(rel)) return null
       if (rel.split('/').includes('node_modules')) return null
       return real

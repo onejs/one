@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, pathFunctions } from '@one/host-paths/path'
 import { bunExecutable } from './bunProcess'
 
 export type ModuleResolveOptions = {
@@ -13,16 +13,45 @@ export type ModuleResolveOptions = {
   alias?: Record<string, string>
 }
 
+type ResolveProfile = {
+  esm: boolean
+  conditionNames: string[]
+  extensions: string[]
+  mainFields: string[]
+  aliasFields: string[]
+  exports: boolean
+  extensionAliases: { suffix: string; replacements: string[] }[]
+  moduleRoots: string[] | undefined
+  aliases: { name: string; target: string }[]
+  workspaceSource: boolean
+  typeDeclarations: boolean
+}
+
+type ResolverHost = {
+  platform: NodeJS.Platform
+  resolveSync: (specifier: string, directory: string, profile: ResolveProfile) => string
+}
+
+const bunHost: ResolverHost = {
+  platform: process.platform,
+  resolveSync: (...request) => Reflect.apply(Bun.resolveSync, Bun, request),
+}
+
 let verifiedProfile = false
 
-export function createModuleResolver({ workspaceSource = false } = {}) {
+// Bun takes and answers host paths; a resolver's callers name modules by their module path
+export function createModuleResolver(
+  { workspaceSource = false } = {},
+  host: ResolverHost = bunHost,
+) {
+  const { hostPath, moduleId } = pathFunctions(host.platform)
   function configure(options: ModuleResolveOptions) {
     const {
       conditionNames = [],
       extensions = ['.js', '.json', '.node'],
       mainFields = ['main'],
     } = options
-    const profile = {
+    const profile: ResolveProfile = {
       esm: !conditionNames.includes('require'),
       conditionNames,
       extensions,
@@ -32,30 +61,30 @@ export function createModuleResolver({ workspaceSource = false } = {}) {
       extensionAliases: Object.entries(options.extensionAlias ?? {}).map(
         ([suffix, replacements]) => ({ suffix, replacements }),
       ),
-      moduleRoots: options.modules,
+      moduleRoots: options.modules?.map(hostPath),
       aliases: Object.entries(options.alias ?? {}).map(([name, target]) => ({
         name,
-        target,
+        target: hostPath(target),
       })),
       workspaceSource,
       typeDeclarations: extensions.includes('.d.ts'),
     }
     return (importer: string, specifier: string) => {
       try {
-        const path: string = Reflect.apply(Bun.resolveSync, Bun, [
-          specifier,
-          dirname(importer),
+        const path = host.resolveSync(
+          hostPath(specifier),
+          hostPath(dirname(importer)),
           profile,
-        ])
-        return path ? { path } : { ignored: true }
+        )
+        return path ? { path: moduleId(path) } : { ignored: true }
       } catch (error) {
         return { error: error instanceof Error ? error.message : String(error) }
       }
     }
   }
 
-  if (!verifiedProfile) {
-    const executable = realpathSync(bunExecutable)
+  if (host === bunHost && !verifiedProfile) {
+    const executable = moduleId(realpathSync(bunExecutable))
     const specifier = '@one/resolve-profile-probe'
     const probe = configure({ alias: { [specifier]: executable } })
     if (probe(executable, specifier).path !== executable)

@@ -29,8 +29,9 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { extname, join, posix, relative, resolve } from 'node:path'
-import { leavesFolder, posixSeparators } from '@one/host-paths'
+import { extname, join, posix, resolve } from 'node:path'
+import { leavesFolder } from '@one/host-paths'
+import { relative } from '@one/host-paths/path'
 import { parseSync, Visitor } from 'oxc-parser'
 import { isRecord } from '../../src/helpers/objectGuards'
 import type { Metafile, OutputFile } from 'esbuild'
@@ -39,7 +40,7 @@ const REPO = resolve(import.meta.dir, '../..')
 
 // receipts name inputs and outputs in their `/` form, whatever host wrote them
 function repoPath(path: string) {
-  return posixSeparators(relative(REPO, resolve(path)))
+  return relative(REPO, resolve(path))
 }
 
 // bind public output bytes to the actual contributing input graph.
@@ -82,7 +83,7 @@ export function publicOriginReceipt(
         rejected.add(input)
       }
     }
-    outputs[posixSeparators(relative(outputRoot, file.path))] = {
+    outputs[relative(outputRoot, file.path)] = {
       sha256: createHash('sha256').update(file.contents).digest('hex'),
       inputs,
     }
@@ -268,7 +269,7 @@ export function findPrivatePackageLeaks(
         )
           throw new Error(`private engine origin in ${file}`)
         const target = resolve(base, file)
-        const inside = posixSeparators(relative(base, target))
+        const inside = relative(base, target)
         if (!inside || leavesFolder(inside))
           throw new Error(`invalid output path ${file}`)
         const hashes = certified.get(target) ?? new Set<string>()

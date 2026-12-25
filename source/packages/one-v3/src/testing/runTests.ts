@@ -1,10 +1,10 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createBunPlugin } from '@one/bundler/bun'
 import { frameworkModule } from '@one/bundler/framework-files'
 import { webAliases } from '@one/bundler/web-aliases'
+import { join, modulePath, resolve } from '@one/host-paths/path'
 import { testSession } from './sdk'
 import type {
   Driver,
@@ -42,7 +42,9 @@ export function discoverTests(root: string, paths: string[]) {
   return [
     ...new Bun.Glob('*.one.test.{ts,tsx,js,mjs}').scanSync(root),
     ...new Bun.Glob('tests/**/*.one.test.{ts,tsx,js,mjs}').scanSync(root),
-  ].sort()
+  ]
+    .map(modulePath)
+    .sort()
 }
 
 export async function runTests(

@@ -1,7 +1,6 @@
 import { existsSync, statSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { posixSeparators } from '@one/host-paths'
+import { basename, join, modulePath, resolve } from '@one/host-paths/path'
 import { discoverProjectRoutes, type ProjectRoutes } from '@one/route-manifest/project'
 import type { environmentGuard } from './environmentGuard'
 import type { NativeAppIcon, NativeAppManifest } from './nativeAppManifest'
@@ -373,7 +372,7 @@ export function nativePublicFiles(root: string, include: boolean | readonly stri
   const globs =
     include === true ? undefined : include.map((pattern) => new Bun.Glob(pattern))
   return [...new Bun.Glob('**/*').scanSync({ cwd: directory })]
-    .map((file) => posixSeparators(file))
+    .map(modulePath)
     .filter((file) => !globs || globs.some((glob) => glob.match(file)))
     .sort()
     .map((file) => ({

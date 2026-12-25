@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, modulePath, resolve } from '@one/host-paths/path'
 
 interface TsConfigResult {
   path: string
@@ -44,7 +44,7 @@ export function resolveTsconfigExtends(
     `${specifier}/tsconfig.json`,
   ]) {
     try {
-      const resolved = req.resolve(candidate)
+      const resolved = modulePath(req.resolve(candidate))
       if (isFile(resolved)) return resolved
     } catch {}
   }

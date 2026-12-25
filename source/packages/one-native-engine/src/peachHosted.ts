@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
 import { frameworkFile } from '@one/bundler/framework-files'
 import { nativePublicFiles } from '@one/bundler/project-options'
+import { dirname, extname, isAbsolute, join, resolve } from '@one/host-paths/path'
 import { publicPath } from '@one/route-manifest'
 import { loaderRequestPath } from '@one/route-manifest/loaders'
 import { CORE_STUBS } from '@peach/globals/guest-modules/stub-tiers'
@@ -81,9 +80,9 @@ function hostedCoreAbiKey(
     : specifier.startsWith('@one/runtime/')
       ? '/one-runtime/src/' + specifier.slice('@one/runtime/'.length)
       : isAbsolute(specifier)
-        ? posixSeparators(specifier)
+        ? specifier
         : specifier.startsWith('.')
-          ? posixSeparators(resolve(dirname(importer), specifier))
+          ? resolve(dirname(importer), specifier)
           : undefined
   if (!candidate) return undefined
   for (const marker of CORE_ABI_MARKERS) {
@@ -210,7 +209,7 @@ registerHostedPeachTenant({
         return { kind: 'file', path: fontLoaderPeach }
       if (
         (specifier === 'react-native' || specifier.startsWith('react-native/')) &&
-        /\/OneNative\w+NativeComponent\.native\.[jt]sx?$/.test(posixSeparators(importer))
+        /\/OneNative\w+NativeComponent\.native\.[jt]sx?$/.test(importer)
       ) {
         const key = `${PEACH_CORE_ABI_PREFIX}/ios/swift-ui-codegen`
         hostModules.add(key)

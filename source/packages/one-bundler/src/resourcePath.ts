@@ -1,7 +1,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import { leavesFolder } from '@one/host-paths'
+import { dirname, isAbsolute, moduleId, relative, resolve } from '@one/host-paths/path'
 import { createPathsMatcher, getTsconfig } from './tsconfigPaths'
 
 export function createResourcePathResolver(root: string, publicDir = 'public') {
@@ -23,7 +23,7 @@ export function createResourcePathResolver(root: string, publicDir = 'public') {
     if (file) return { file }
     if (!isAbsolute(importer)) return
     try {
-      const file = createRequire(importer).resolve(name)
+      const file = moduleId(createRequire(importer).resolve(name))
       if (isAbsolute(file)) return { file }
     } catch (error) {
       if (

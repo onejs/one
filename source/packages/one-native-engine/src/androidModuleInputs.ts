@@ -1,6 +1,14 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
-import { leavesFolder, posixSeparators } from '@one/host-paths'
+import { leavesFolder } from '@one/host-paths'
+import {
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  modulePath,
+  relative,
+  resolve,
+} from '@one/host-paths/path'
 import type {
   LoadedOneProjectOptions,
   OneAndroidModulesOptions,
@@ -50,7 +58,11 @@ function packageModules(root: string, imported?: readonly string[]): DeclaredMod
         `${name} declares one.androidModules without string arrays for sources and dependencies`,
       )
     }
-    declared.push({ owner: name, root: realpathSync(dirname(manifest)), modules })
+    declared.push({
+      owner: name,
+      root: modulePath(realpathSync(dirname(manifest))),
+      modules,
+    })
   }
   return declared
 }
@@ -59,7 +71,7 @@ function packageModules(root: string, imported?: readonly string[]): DeclaredMod
 // names another drive's folder whole
 export function packageModuleFile(owner: string, base: string, path: string) {
   const target = resolve(base, path)
-  const inside = posixSeparators(relative(base, target))
+  const inside = relative(base, target)
   if (isAbsolute(path) || leavesFolder(inside)) {
     throw new Error(
       `${owner}: Android module path must be relative to its package: ${path}`,

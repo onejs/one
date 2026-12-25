@@ -1,5 +1,4 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, relative, resolve, sep } from 'node:path'
 import { bunExecutable, bunEnvironment } from '@one/bundler/bun-process'
 import { scanStylesheet } from '@one/bundler/css-syntax'
 import { parseSync, visitorKeys } from '@one/bundler/oxc'
@@ -12,6 +11,7 @@ import {
 } from '@one/bundler/project-options'
 import { reactCompiler } from '@one/bundler/react-compiler'
 import { writeTypedRoutes } from '@one/bundler/typed-routes'
+import { join, relative, resolve } from '@one/host-paths/path'
 import {
   checkSources,
   ignored,
@@ -30,8 +30,7 @@ type Options = {
   reactCompiler?: 'warn' | 'error'
 }
 
-const nameAt = (root: string, path: string) =>
-  relative(root, resolve(root, path)).split(sep).join('/')
+const nameAt = (root: string, path: string) => relative(root, resolve(root, path))
 
 function filesAt(root: string) {
   const files: string[] = []

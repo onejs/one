@@ -1,5 +1,5 @@
 import { readFile, readdir } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { join, relative } from '@one/host-paths/path'
 
 const secretPatterns: readonly [string, RegExp][] = [
   ['Anthropic API key', /sk-ant-[A-Za-z0-9_-]{20,}/g],

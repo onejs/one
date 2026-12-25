@@ -9,7 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join } from '@one/host-paths/path'
 import { nativeAppInput } from '@one/native-engine/app-input'
 import { writeNativeAssets } from '../../../one-native-engine/src/nativeAssets'
 import * as iosShell from '../../../one-v3/src/build/ios/iosAppShell'

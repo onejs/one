@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
-import { leavesFolder, posixSeparators } from '@one/host-paths'
+import { leavesFolder } from '@one/host-paths'
+import { dirname, join, modulePath, relative, resolve } from '@one/host-paths/path'
 
 type DesktopPlatform = 'macos' | 'linux'
 
@@ -26,7 +26,7 @@ function reactNativeRootOf(importerFile: string): string | null {
           'name' in pkg &&
           pkg.name === 'react-native'
         )
-          found = realpathSync(dir)
+          found = modulePath(realpathSync(dir))
       } catch {
         found = null
       }
@@ -53,18 +53,16 @@ const PLATFORM_MODULE = 'Libraries/Utilities/Platform'
 const BARE_PLATFORM =
   /^react-native\/Libraries\/Utilities\/Platform(?:\.(?:js|ts|tsx|jsx))?$/
 
-const relativePosix = (from: string, to: string) => posixSeparators(relative(from, to))
-
 function isPackageEntry(importerFile: string, rnRoot: string): boolean {
   try {
-    return relativePosix(rnRoot, realpathSync(importerFile)) === 'index.js'
+    return relative(rnRoot, modulePath(realpathSync(importerFile))) === 'index.js'
   } catch {
     return false
   }
 }
 
 function isPlatformTarget(rnRoot: string, target: string): boolean {
-  const rel = relativePosix(rnRoot, target).replace(/\.(tsx|ts|jsx|js)$/, '')
+  const rel = relative(rnRoot, target).replace(/\.(tsx|ts|jsx|js)$/, '')
   return rel === PLATFORM_MODULE
 }
 
@@ -98,9 +96,9 @@ export function desktopReactNativeFile(
         const directory = dirname(importerFile)
         let inside: string
         try {
-          inside = relativePosix(rnRoot, realpathSync(directory))
+          inside = relative(rnRoot, modulePath(realpathSync(directory)))
         } catch {
-          inside = relativePosix(rnRoot, directory)
+          inside = relative(rnRoot, directory)
         }
         if (!leavesFolder(inside)) return null
       }
@@ -113,11 +111,11 @@ export function desktopReactNativeFile(
   if (!rnRoot) return null
   let importerReal: string
   try {
-    importerReal = realpathSync(dirname(importerFile))
+    importerReal = modulePath(realpathSync(dirname(importerFile)))
   } catch {
     return null
   }
-  if (leavesFolder(relativePosix(rnRoot, importerReal))) return null
+  if (leavesFolder(relative(rnRoot, importerReal))) return null
 
   const target = resolve(importerReal, source)
   // the package entry re-exports Platform. its importer is index.js, so the

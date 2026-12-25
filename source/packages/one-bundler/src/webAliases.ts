@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, resolve } from 'node:path'
+import { dirname, modulePath, resolve } from '@one/host-paths/path'
 import onePackage from '../../one-v3/package.json'
 import { frameworkFile, frameworkModule } from './frameworkFiles'
 import { LOADER_JSX_PREFIX } from './loaderJSXTransform'
@@ -59,7 +59,7 @@ for (const name of ['react', 'react-dom', 'scheduler']) {
     if (entry !== './package.json')
       frameworkReact.set(
         name + entry.slice(1),
-        frameworkRequire.resolve(name + entry.slice(1)),
+        modulePath(frameworkRequire.resolve(name + entry.slice(1))),
       )
 }
 const routerModule = frameworkModule('packages/one-v3/src/router/web')
@@ -168,7 +168,9 @@ export function webAliases(
       if (/^(?:react|react-dom|scheduler)(?:\/|$)/.test(specifier))
         return {
           kind: 'file',
-          path: frameworkReact.get(specifier) ?? frameworkRequire.resolve(specifier),
+          path:
+            frameworkReact.get(specifier) ??
+            modulePath(frameworkRequire.resolve(specifier)),
         }
     },
     load: {

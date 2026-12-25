@@ -1,9 +1,8 @@
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { frameworkFile } from '@one/bundler/framework-files'
 import { nativeSourceContract } from '@one/bundler/native-source-contract'
-import { posixSeparators } from '@one/host-paths'
 import { loadProjectRoutes, type OneProjectOptions } from '@one/bundler/project-options'
+import { modulePath, resolve } from '@one/host-paths/path'
 
 export async function androidKotlinSourceFiles(root: string, options: OneProjectOptions) {
   const routes = await loadProjectRoutes(root, options)
@@ -18,7 +17,7 @@ export async function androidKotlinSourceFiles(root: string, options: OneProject
 }
 
 export function androidKotlinRouteSource(hostFile: string) {
-  const file = posixSeparators(hostFile)
+  const file = modulePath(hostFile)
   const contract = nativeSourceContract(file, readFileSync(file, 'utf8'))
   if (contract.views.length !== 1) {
     throw new Error(

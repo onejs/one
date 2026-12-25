@@ -1,9 +1,12 @@
 import { expect, test } from 'bun:test'
+import { pathFunctions } from '@one/host-paths/path'
 import { installedModule } from './aot-typed-packages'
+
+const { moduleId } = pathFunctions('win32')
 
 test('a module id names its installed package from a Windows path as from a POSIX one', () => {
   expect(
-    installedModule('C:\\app\\node_modules\\react\\cjs\\react.production.js'),
+    installedModule(moduleId('C:\\app\\node_modules\\react\\cjs\\react.production.js')),
   ).toEqual({
     packageRoot: 'C:/app/node_modules/react',
     name: 'react',
@@ -14,8 +17,8 @@ test('a module id names its installed package from a Windows path as from a POSI
     name: '@scope/kit',
     path: 'lib/index.js',
   })
-  expect(installedModule('C:\\app\\node_modules\\a\\node_modules\\b\\x.js')?.name).toBe(
-    'b',
-  )
-  expect(installedModule('C:\\app\\src\\App.tsx')).toBeUndefined()
+  expect(
+    installedModule(moduleId('C:\\app\\node_modules\\a\\node_modules\\b\\x.js'))?.name,
+  ).toBe('b')
+  expect(installedModule(moduleId('C:\\app\\src\\App.tsx'))).toBeUndefined()
 })

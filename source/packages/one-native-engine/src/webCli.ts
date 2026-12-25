@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 import { existsSync } from 'node:fs'
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { dirname, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { bunExecutable } from '@one/bundler/bun-process'
 import { frameworkFile, frameworkModule } from '@one/bundler/framework-files'
+import { dirname, join, relative, resolve } from '@one/host-paths/path'
 import {
   androidBuildFlags,
   iosReleaseSelection,

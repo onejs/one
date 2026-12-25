@@ -1,4 +1,4 @@
-import { resolve, sep } from 'node:path'
+import { resolve } from '@one/host-paths/path'
 
 export const packedEngineInputDirectory = 'native-app-inputs'
 
@@ -20,7 +20,7 @@ export function nativeAppInput(path: string) {
     '../..',
     packedEngineInputDirectory,
   )
-  return path.startsWith(packedEngineInputs + sep)
+  return path.startsWith(packedEngineInputs + '/')
     ? engineInputJavaScriptPath(path)
     : path
 }

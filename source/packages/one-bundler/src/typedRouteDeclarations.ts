@@ -1,5 +1,4 @@
-import { dirname, relative, resolve } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
+import { dirname, relative, resolve } from '@one/host-paths/path'
 import { routeDeclarations } from '@one/route-manifest/declarations'
 import { createSearchSchemaScanner, type SearchSchemaScan } from './searchParamSchemas'
 import type { RouteManifest } from '@one/route-manifest'
@@ -30,10 +29,7 @@ export function typedRouteDeclarations(
     return scan.schemas.map((schema) => {
       let module = schema.module
       if (schema.isFile) {
-        module = posixSeparators(relative(directory, module)).replace(
-          /\.(?:tsx?|jsx?|mjs)$/,
-          '',
-        )
+        module = relative(directory, module).replace(/\.(?:tsx?|jsx?|mjs)$/, '')
         if (!module.startsWith('.')) module = './' + module
       }
       return `typeof import(${JSON.stringify(module)})[${JSON.stringify(schema.name)}]`

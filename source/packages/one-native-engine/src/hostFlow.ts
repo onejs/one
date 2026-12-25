@@ -2,9 +2,8 @@ import { basename } from 'node:path'
 import { resolveFlowSyntax, stripFlowSource } from '@one/bundler/flow-syntax'
 import type { LoadedModule } from '@one/bundler'
 
-// a module id is a host path, so either separator
 export const nativeFlowSource =
-  /[\\/]node_modules[\\/](react-native|@react-native[\\/](?:js-polyfills|virtualized-lists))[\\/].*\.js$/
+  /\/node_modules\/(react-native|@react-native\/(?:js-polyfills|virtualized-lists))\/.*\.js$/
 
 export function nativeFlowTransform(require: NodeJS.Require, fallback?: NodeJS.Require) {
   let flow: ReturnType<typeof resolveFlowSyntax>

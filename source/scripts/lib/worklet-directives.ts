@@ -1,5 +1,4 @@
 import { basename } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
 import { SourceEdits, editRange } from '../../packages/one-bundler/src/sourceEdits'
 import { sourceWords, uniqueName } from './worklet-kernels'
 import {
@@ -161,7 +160,6 @@ function hasDirective(fn: Node, value: string) {
 type Done = { owner: Node; replacement: string; free: string[] }
 
 export function transformWorkletDirectives(source: string, path: string) {
-  const location = posixSeparators(path)
   const program = parseProgram(source, path)
   const analysis = analyze(program)
   const { parents } = analysis
@@ -487,7 +485,7 @@ export function transformWorkletDirectives(source: string, path: string) {
 
   let number = 1
   const workletNames = (fn: Node) => {
-    const parts = location.split('/')
+    const parts = path.split(/[\\/]/)
     const library = parts.indexOf('node_modules')
     const origin =
       library === -1 ? basename(path) : `${parts[library + 1]}_${basename(path)}`
@@ -684,6 +682,7 @@ export function transformWorkletDirectives(source: string, path: string) {
     if (release && !hasJSX) code = minifier.transformSync(code).trim().replace(/;$/, '')
     const hash = workletHash(code)
     const initName = uniqueName(`worklet_${hash}_init_data`, taken)
+    const location = path.replaceAll('\\', '/')
     const initProperties = [`code: ${JSON.stringify(code)}`]
     if (!release) initProperties.push(`location: ${JSON.stringify(location)}`)
     if (!release) {

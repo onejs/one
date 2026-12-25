@@ -12,6 +12,10 @@ import {
 } from 'node:fs/promises'
 import { builtinModules } from 'node:module'
 import { availableParallelism } from 'node:os'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+import { brotliCompress, constants } from 'node:zlib'
+import { removeRetrying } from '@one/host-paths/files'
 import {
   basename,
   dirname,
@@ -20,12 +24,7 @@ import {
   join,
   relative,
   resolve,
-} from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { promisify } from 'node:util'
-import { brotliCompress, constants } from 'node:zlib'
-import { posixSeparators } from '@one/host-paths'
-import { removeRetrying } from '@one/host-paths/files'
+} from '@one/host-paths/path'
 import { projectRouteKey } from '@one/route-manifest'
 import { nativeLoaderFile } from '@one/route-manifest/loaders'
 import { build } from 'bun'
@@ -527,8 +526,7 @@ process.exit(0);`
   if (fileAssets) {
     const deploy = options.oneOptions.web?.deploy
     const platform = typeof deploy === 'string' ? deploy : deploy?.target
-    const assetPath = (input: string) =>
-      '/' + posixSeparators(relative(fileAssets.directory, input))
+    const assetPath = (input: string) => '/' + relative(fileAssets.directory, input)
     // what a document loads before its first input compresses tightest, and first,
     // so its slower encodings overlap the server bundle
     const base = options.basePath ?? ''
@@ -630,7 +628,7 @@ process.exit(0);`
     const directory = relative(options.outdir, fileAssets.directory)
     const assetUrl = isAbsolute(directory)
       ? pathToFileURL(directory).href
-      : `./${posixSeparators(directory).split('/').map(encodeURIComponent).join('/')}/`
+      : `./${directory.split('/').map(encodeURIComponent).join('/')}/`
     fileAssetsEntry = `import {createFileAssets,selectEncoding} from ${JSON.stringify(assetModule)};
 export {selectEncoding};
 const fileAssets=createFileAssets(new URL(${JSON.stringify(assetUrl)},import.meta.url),new Set(${JSON.stringify([...compressedPaths].sort())}),${JSON.stringify(types)});`
@@ -653,7 +651,7 @@ const fileAssets=createFileAssets(new URL(${JSON.stringify(assetUrl)},import.met
   if (options.staticAssets) {
     const { directory, reserved } = options.staticAssets
     for (const file of reserved) {
-      const segments = posixSeparators(relative(directory, file)).split('/')
+      const segments = relative(directory, file).split('/')
       if (segments[0] === 'assets' && webWorkerFilePattern.test(segments.at(-1) ?? '')) {
         browserWorkerPaths.push('/' + segments.join('/'))
       }

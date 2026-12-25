@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
+import { modulePath } from '@one/host-paths/path'
 
 const STANDALONE_WASM_SOURCES = new Set([
   'peach/frame/frame_driver_wasm.cpp',
@@ -248,11 +248,11 @@ function isDerivedExcludedTranslationUnit(
 }
 
 export function isStandaloneWasmSource(file: string): boolean {
-  return STANDALONE_WASM_SOURCES.has(posixSeparators(file))
+  return STANDALONE_WASM_SOURCES.has(modulePath(file))
 }
 
 export function isGuestEngineSource(file: string, nativeRoot?: string): boolean {
-  const normalized = posixSeparators(file)
+  const normalized = modulePath(file)
   if (
     STANDALONE_WASM_SOURCES.has(normalized) ||
     STRUCTURAL_NON_GUEST_SOURCES.has(normalized) ||
@@ -271,7 +271,7 @@ export function isGuestEngineSource(file: string, nativeRoot?: string): boolean 
 // derives host/browser-only C++ exclusions from actual PEACH_GUEST preprocessor guards
 // so adding a guest symbol to any file immediately re-includes it in digest and build.
 export function isGuestEngineNativeInput(file: string, nativeRoot?: string): boolean {
-  const normalized = posixSeparators(file)
+  const normalized = modulePath(file)
   if (normalized.startsWith('canvaskit/')) return false
   if (normalized.startsWith('shell/'))
     return GUEST_SHELL_SOURCES.has(normalized) || GUEST_SHELL_HEADERS.has(normalized)

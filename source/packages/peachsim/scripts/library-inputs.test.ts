@@ -27,8 +27,8 @@ function withFolder(run: (folder: string) => void) {
   }
 }
 
-test('a directory below the repository reads in its `/` form on Windows as on POSIX', () => {
-  expect(repositoryDirectory('packages\\peachsim')).toEqual({
+test('a directory below the repository reads in its `/` form on every host', () => {
+  expect(repositoryDirectory(join('packages', 'peachsim'))).toEqual({
     path: 'packages/peachsim',
     portable: true,
   })
@@ -39,15 +39,17 @@ test('a directory below the repository reads in its `/` form on Windows as on PO
   expect(repositoryDirectory('')).toEqual({ path: '', portable: true })
 })
 
-test('a Windows directory outside the checkout or in a dependency tree is not portable', () => {
+test('a directory outside the checkout or in a dependency tree is not portable', () => {
   expect(repositoryDirectory('..').portable).toBe(false)
-  expect(repositoryDirectory('..\\other\\checkout').portable).toBe(false)
-  expect(repositoryDirectory('packages\\one\\node_modules\\react').portable).toBe(false)
-  expect(repositoryDirectory('..packages\\peachsim').portable).toBe(true)
+  expect(repositoryDirectory(join('..', 'other', 'checkout')).portable).toBe(false)
+  expect(
+    repositoryDirectory(join('packages', 'one', 'node_modules', 'react')).portable,
+  ).toBe(false)
+  expect(repositoryDirectory(join('..packages', 'peachsim')).portable).toBe(true)
 })
 
-test('a package’s generated outputs leave its inventory from a Windows path', () => {
-  const { path } = repositoryDirectory('packages\\peachsim')
+test('a package’s generated outputs leave its inventory by the host’s path to it', () => {
+  const { path } = repositoryDirectory(join('packages', 'peachsim'))
   expect(isGeneratedInventoryEntry(path, false, file('runtime-companion.json'))).toBe(
     true,
   )

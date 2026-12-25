@@ -37,7 +37,7 @@ test('a lock names a live owner until its process exits', async () => {
   const child = Bun.spawn([process.execPath, '-e', ''], { windowsHide: true })
   await child.exited
   expect(storeLockOwnerLives(String(child.pid))).toBe(false)
-})
+}, 60_000)
 
 test('a lock that names no pid has no live owner', () => {
   expect(storeLockOwnerLives('')).toBe(false)

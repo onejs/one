@@ -36,6 +36,13 @@ export function androidSdk() {
   return sdk
 }
 
+export function androidEmulator(
+  sdk: string,
+  platform: NodeJS.Platform = process.platform,
+) {
+  return join(sdk, 'emulator', platform === 'win32' ? 'emulator.exe' : 'emulator')
+}
+
 // the build tools a build runs, named as the host's SDK ships them: Windows ships the native
 // ones as .exe, and the Java ones run as jars on every host, as their wrappers run them
 export function androidBuildTools(

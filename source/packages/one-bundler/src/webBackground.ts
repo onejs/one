@@ -1,6 +1,12 @@
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
+import {
+  basename,
+  dirname,
+  join,
+  modulePath,
+  relative,
+  resolve,
+} from '@one/host-paths/path'
 import { build, resolveSync } from 'bun'
 import { backgroundClientSource, backgroundWorkerSource } from './backgroundWorker'
 import { createBunPlugin } from './bun'
@@ -28,7 +34,7 @@ function builtReferenceId(url: string) {
 }
 
 function workerId(root: string, path: string, contents: string) {
-  const key = assetHash(posixSeparators(relative(root, path)) + '\0' + contents, 20)
+  const key = assetHash(relative(root, path) + '\0' + contents, 20)
   return `one-worker-${key}.js`
 }
 
@@ -230,7 +236,7 @@ export function createWebBackground(options: {
               const relativeFile = resolve(directory, specifier.value)
               const path = statSync(relativeFile, { throwIfNoEntry: false })?.isFile()
                 ? relativeFile
-                : resolveSync(specifier.value, directory)
+                : modulePath(resolveSync(specifier.value, directory))
               urlPath = register(path, 'import ' + JSON.stringify(path) + ';', path)
               if (!development) {
                 if (!imports) {

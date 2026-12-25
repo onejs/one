@@ -10,7 +10,6 @@ import {
 } from 'node:fs'
 import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
 import { builtinModules, createRequire } from 'node:module'
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import {
@@ -47,6 +46,16 @@ import { SourceEdits } from '@one/bundler/source-edits'
 import { getTsconfig, resolveTsconfigExtends } from '@one/bundler/tsconfig-paths'
 import { userBunPlugins } from '@one/bundler/user-bun-plugins'
 import { createServerCss } from '@one/bundler/web-css'
+import { removeRetrying } from '@one/host-paths/files'
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  moduleId,
+  modulePath,
+  resolve,
+} from '@one/host-paths/path'
 import { platformSuffixes } from '@one/route-manifest'
 import {
   composeSourceMaps,
@@ -59,7 +68,6 @@ import { nativeTypeScriptSource } from './aot'
 import { applyRegisteredAotSources } from './aot-typed-packages'
 import { hasNativeAssetPlugin, nativeAssetUrls, servedNativeAssetPlugin } from './assets'
 import { commandLineBatches } from './commandLine'
-import { removeRetrying } from '@one/host-paths/files'
 import { jsonArray, jsonObject, jsonRecord, jsonString } from './json'
 import type {
   NativeBundle,
@@ -282,11 +290,11 @@ async function createNativeEngine(
       [])
     : []
   await mkdir(options.cacheDir, { recursive: true })
-  const cache = join(await realpath(options.cacheDir), randomUUID())
+  const cache = join(modulePath(await realpath(options.cacheDir)), randomUUID())
   // sources keep their paths across starts: refresh family ids name them, and
   // the module cache keeps only code that names no per-start path
   const sources = join(dirname(cache), 'sources')
-  const buildCwd = await realpath(root)
+  const buildCwd = modulePath(await realpath(root))
   const epoch = randomUUID()
   const bun = options.bun ?? 'bun'
   const buildInProcess =
@@ -294,7 +302,9 @@ async function createNativeEngine(
     bun === bunExecutable
       ? (await import('bun')).build
       : undefined
-  const metadataCwd = buildInProcess ? await realpath(process.cwd()) : buildCwd
+  const metadataCwd = buildInProcess
+    ? modulePath(await realpath(process.cwd()))
+    : buildCwd
   const { assetUrl } = options
   const plugins: readonly CompilerPlugin[] = [
     ...(await userBunPlugins(options.bunPlugins, root, 'browser')),
@@ -490,6 +500,7 @@ async function createNativeEngine(
       kind: string,
       optional = false,
     ): string | undefined {
+      specifier = moduleId(specifier)
       if (specifier === 'react-refresh/runtime') return '@one/refresh'
       if (options.platform !== 'web' && serverOnlyFile.test(specifier))
         return virtualPrefix + emptyModule
@@ -831,7 +842,7 @@ async function createNativeEngine(
           ? [
               './*',
               '../*',
-              // `/*` reaches posix roots only, so windows absolute imports are named whole below
+              // `/*` reaches posix roots only; a windows import is reached by its own volume below
               '/*',
               'react-refresh/runtime',
               // bun can add createElement and jsx-runtime imports after scanning.
@@ -845,7 +856,9 @@ async function createNativeEngine(
                     path.startsWith('node:') ||
                     path.startsWith('.')
                       ? []
-                      : [path],
+                      : isAbsolute(path)
+                        ? [path.slice(0, path.indexOf('/') + 1) + '*']
+                        : [path],
                   ),
                 ),
               ),
@@ -1454,8 +1467,8 @@ async function createNativeEngine(
       if (!watchOwners.has(file)) revisions.delete(file)
     for (const file of watchOwners.keys())
       if (
-        file.startsWith(root + sep) &&
-        !file.includes(`${sep}node_modules${sep}`) &&
+        file.startsWith(root + '/') &&
+        !file.includes('/node_modules/') &&
         !revisions.has(file)
       )
         revisions.set(file, revision(file))

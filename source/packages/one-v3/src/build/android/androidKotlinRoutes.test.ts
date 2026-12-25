@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
+import { modulePath } from '@one/host-paths/path'
 import { androidKotlinRouteSource } from './androidKotlinRoutes'
 
 const routes = mkdtempSync(join(tmpdir(), 'one-kotlin-routes-'))
@@ -27,6 +27,6 @@ test('a Kotlin layout is refused by its host path, on Windows as on POSIX', () =
 test('a Kotlin page imports its view by the `/` form of its path', () => {
   const file = route('index.kt')
   expect(androidKotlinRouteSource(file)).toContain(
-    `import { Settings as NativePage } from ${JSON.stringify(posixSeparators(file))}`,
+    `import { Settings as NativePage } from ${JSON.stringify(modulePath(file))}`,
   )
 })

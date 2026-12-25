@@ -1,5 +1,5 @@
-import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { join } from '@one/host-paths/path'
 import { createModuleResolver } from './resolveModule'
 
 export { createModuleResolver, type ModuleResolveOptions } from './resolveModule'

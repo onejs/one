@@ -1,5 +1,4 @@
-import { isAbsolute, relative, resolve } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
+import { isAbsolute, relative, resolve } from '@one/host-paths/path'
 import { projectRouteKey, type RouteModule } from '@one/route-manifest'
 import { environmentAliases } from './environmentAliases'
 import { frameworkModule } from './frameworkFiles'
@@ -130,7 +129,7 @@ export const mount=(host,styles)=>headlessPage(mountHeadless,{routes,manifest,ro
             options.development,
           )
           const asset = (file: string) =>
-            '/' + posixSeparators(relative(options.root, file)) + '?url&no-inline'
+            '/' + relative(options.root, file) + '?url&no-inline'
           const app = frameworkModule('packages/one-v3/src/stage/webWorkerApp')
           const page = frameworkModule('packages/one-v3/src/stage/webPage')
           const worker = options.registerWorker(

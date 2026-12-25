@@ -1,9 +1,8 @@
 import { existsSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
-import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { frameworkFile } from '@one/bundler/framework-files'
-import { posixSeparators } from '@one/host-paths'
+import { join, relative, resolve } from '@one/host-paths/path'
 import { jsonObject } from './json'
 
 type JsonRpcId = string | number | null
@@ -76,9 +75,7 @@ export async function listDocs(docsDir: string | null): Promise<DocEntry[]> {
   // the docs embedded in the executable have no real path to resolve
   const files = (await readdir(docsDir, { recursive: true, withFileTypes: true }))
     .filter((entry) => entry.name.endsWith('.md') && entry.isFile())
-    .map((entry) =>
-      posixSeparators(relative(docsDir, join(entry.parentPath, entry.name))),
-    )
+    .map((entry) => relative(docsDir, join(entry.parentPath, entry.name)))
     .sort((a, b) => (a === 'README.md' ? -1 : b === 'README.md' ? 1 : a.localeCompare(b)))
   const entries: DocEntry[] = []
   for (const file of files) {

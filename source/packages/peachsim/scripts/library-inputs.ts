@@ -30,8 +30,9 @@ import {
   sep,
 } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { leavesFolder, posixSeparators } from '@one/host-paths'
+import { leavesFolder } from '@one/host-paths'
 import { removeRetryingSync, renameRetryingSync } from '@one/host-paths/files'
+import { modulePath, pathFunctions } from '@one/host-paths/path'
 import globalsPackage from '../../peach-globals/package.json' with { type: 'json' }
 import {
   captureProofGlobRoots,
@@ -97,7 +98,7 @@ export function selectBuildCommand(
   platform: NodeJS.Platform = process.platform,
   executableSuffixes = process.env.PATHEXT ?? WINDOWS_EXECUTABLE_SUFFIXES,
 ): string {
-  const commandPath = posixSeparators(command)
+  const commandPath = pathFunctions(platform).modulePath(command)
   const directories = commandPath.includes('/')
     ? [cwd]
     : searchPath.split(delimiter).map((entry) => resolve(cwd, entry))
@@ -263,7 +264,7 @@ function fileIdentity(path: string): string | null {
   const stat = statSync(path, { bigint: true, throwIfNoEntry: false })
   if (!stat?.isFile()) return null
   // bun hardlinks node_modules across worktrees on linux; concurrent installs bump ctimeNs via st_nlink without changing bytes.
-  const isNodeModule = posixSeparators(path).includes('/node_modules/')
+  const isNodeModule = modulePath(path).includes('/node_modules/')
   return isNodeModule
     ? `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`
     : `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
@@ -456,7 +457,7 @@ export function repositoryDirectory(relativePath: string): {
   path: string
   portable: boolean
 } {
-  const path = posixSeparators(relativePath)
+  const path = modulePath(relativePath)
   return {
     path,
     portable: !(path.split('/').includes('node_modules') || leavesFolder(path)),

@@ -17,6 +17,7 @@ import { createRequire } from 'node:module'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { linkFile, removeRetrying } from '@one/host-paths/files'
+import { modulePath } from '@one/host-paths/path'
 import { oneSpecFiles } from '../../../one-native-engine/src/nitroInputs'
 import { oneNativeSources } from '../../../one-native-engine/src/serviceGraph'
 import { hashTree, storedModule } from '../build/store'
@@ -30,9 +31,10 @@ import { androidNitrogenInputs, generateAndroidNitro } from './nitro-inputs'
 import { androidBuildTools, androidSdk } from './sdk'
 import type { androidSQLiteInputs } from './sqlite-inputs'
 
-function files(root: string, pattern: RegExp) {
+export function files(root: string, pattern: RegExp) {
   return existsSync(root)
     ? readdirSync(root, { recursive: true, encoding: 'utf8' })
+        .map(modulePath)
         .filter((file) => pattern.test(file))
         .sort()
         .map((file) => ({ file, path: join(root, file) }))

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
 import { frameworkFile } from '@one/bundler/framework-files'
-import { installedPackageRoot, posixSeparators } from '@one/host-paths'
+import { installedPackageRoot } from '@one/host-paths'
+import { dirname, join } from '@one/host-paths/path'
 import { jsonArray, jsonObject, jsonRecord, jsonString } from './json'
 import type { NativeAotGraph } from './types'
 
@@ -16,7 +16,7 @@ export function installedModule(id: string) {
   return {
     packageRoot,
     name: packageRoot.slice(packageRoot.lastIndexOf(marker) + marker.length),
-    path: posixSeparators(id).slice(packageRoot.length + 1),
+    path: id.slice(packageRoot.length + 1),
   }
 }
 

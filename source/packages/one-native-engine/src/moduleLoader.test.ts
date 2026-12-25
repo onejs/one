@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { pathFunctions } from '@one/host-paths/path'
 import { createModuleLoader } from './moduleLoader'
 import type { ModuleDefinition } from './types'
 
@@ -17,7 +18,7 @@ test('a module’s __dirname is its id’s folder, on a Windows host as on a POS
     },
   })
   const posix = '/app/src/App.tsx'
-  const windows = 'C:\\app\\src\\screens\\Home.tsx'
+  const windows = pathFunctions('win32').moduleId('C:\\app\\src\\screens\\Home.tsx')
   createModuleLoader(null).start(
     [module(posix, { './screens/Home': windows }), module(windows)],
     posix,
@@ -25,7 +26,7 @@ test('a module’s __dirname is its id’s folder, on a Windows host as on a POS
   expect(folders).toEqual(
     new Map([
       [posix, '/app/src'],
-      [windows, 'C:\\app\\src\\screens'],
+      [windows, 'C:/app/src/screens'],
     ]),
   )
 })

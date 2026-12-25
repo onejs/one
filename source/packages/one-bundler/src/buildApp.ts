@@ -8,9 +8,9 @@ import {
   unlink,
   writeFile,
 } from 'node:fs/promises'
-import { dirname, join, relative, resolve } from 'node:path'
 import { leavesFolder } from '@one/host-paths'
 import { removeRetrying, renameRetrying } from '@one/host-paths/files'
+import { dirname, join, modulePath, relative, resolve } from '@one/host-paths/path'
 import { buildClient } from './buildClient'
 import { buildServer } from './buildServer'
 import { writeNodeListener, writeVercelOutput } from './deployment'
@@ -54,7 +54,7 @@ function checkAssetsDirectory(publicRoot: string, assets: string) {
 export async function buildApp(options: BuildAppOptions) {
   // bun names modules by their real path, so plugins that place a module relative to
   // the project need the project's real path too
-  const root = realpathSync(resolve(options.root))
+  const root = modulePath(realpathSync(resolve(options.root)))
   const oneOptions = options.oneOptions ?? (await loadOneOptions(root))
   const rendering = webRendering(oneOptions, options)
   const deploy = oneOptions.web?.deploy

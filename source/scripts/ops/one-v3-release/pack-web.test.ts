@@ -35,14 +35,14 @@ test('a packed file is reached by a `/` specifier on every host', () => {
   )
 })
 
-test('a module of a bundled dependency is told by its path on Windows as on POSIX', () => {
+test('a module of a bundled dependency is told by the host’s name for it as by its module path', () => {
   expect(
     isBundledDependency(
-      'C:\\app\\node_modules\\react-refresh\\cjs\\runtime.development.js',
+      join('/app/node_modules/react-refresh/cjs/runtime.development.js'),
     ),
   ).toBe(true)
   expect(isBundledDependency('/app/node_modules/tinyest-for-wgsl/dist/index.js')).toBe(
     true,
   )
-  expect(isBundledDependency('C:\\app\\node_modules\\react\\index.js')).toBe(false)
+  expect(isBundledDependency(join('/app/node_modules/react/index.js'))).toBe(false)
 })

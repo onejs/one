@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { cp, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { isBuiltin } from 'node:module'
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
+import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
+import { modulePath, relative } from '@one/host-paths/path'
 import { build } from 'esbuild'
 import { exportRuntimeDirectory } from '../../../packages/one-bundler/src/webStage'
 import framework from '../../../packages/one-v3/package.json'
@@ -43,17 +43,17 @@ const bundledDependency = /\/node_modules\/(?:react-refresh|tinyest(?:-for-wgsl)
 
 // a path below the repository in its `/` form, which the packed layout and its allowlist read
 export function repoRelative(file: string) {
-  return posixSeparators(relative(repo, file))
+  return relative(repo, file)
 }
 
 // the specifier a packed module or manifest reaches a packed file by, on every host
 export function packageSpecifier(directory: string, file: string) {
-  const local = posixSeparators(relative(directory, file))
+  const local = relative(directory, file)
   return local.startsWith('.') ? local : './' + local
 }
 
 export function isBundledDependency(importer: string) {
-  return bundledDependency.test(posixSeparators(importer))
+  return bundledDependency.test(modulePath(importer))
 }
 
 // where a source file lands below the packed dist-lib
@@ -89,6 +89,7 @@ export async function stageWebPackage(
   const sourcePackages = [
     'contrast-runtime-delivery',
     'one-bundler',
+    'one-host-paths',
     'one-native-engine',
     'one-route-manifest',
     'one-runtime',
@@ -313,7 +314,7 @@ export async function stageWebPackage(
         {
           name: 'one-release-modules',
           setup(builder) {
-            builder.onLoad({ filter: /\/frameworkFiles\.ts$/ }, ({ path }) =>
+            builder.onLoad({ filter: /[\\/]frameworkFiles\.ts$/ }, ({ path }) =>
               path === frameworkFiles
                 ? {
                     contents: packedFrameworkFiles("join(import.meta.dir, '../../..')"),

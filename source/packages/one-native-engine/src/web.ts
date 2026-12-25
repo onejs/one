@@ -1,5 +1,4 @@
 import { realpathSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
 import { bunExecutable } from '@one/bundler/bun-process'
 import { clientTreeShake } from '@one/bundler/client-tree-shake'
 import { createDevSsr, developmentCacheKey } from '@one/bundler/dev-ssr'
@@ -26,6 +25,7 @@ import { createWebEntry } from '@one/bundler/web-entry'
 import { webEnvironment } from '@one/bundler/web-environment'
 import { webPlatform } from '@one/bundler/web-platform'
 import { leavesFolder } from '@one/host-paths'
+import { join, modulePath, relative, resolve } from '@one/host-paths/path'
 import { file, serve, type ServerWebSocket } from 'bun'
 import { webSsrCssPath } from './client'
 import { createWebDevtools } from './devtools'
@@ -71,7 +71,7 @@ export async function createWebDevServer(options: {
   }
 }) {
   // bun names modules by their real path, and source locations are relative to the root
-  const root = realpathSync(resolve(options.root))
+  const root = modulePath(realpathSync(resolve(options.root)))
   const oneOptions = options.oneOptions ?? (await loadOneOptions(root))
   const rendering = webRendering(oneOptions, options)
   const projectRoutes = await loadProjectRoutes(root, oneOptions, options.routerRoot)

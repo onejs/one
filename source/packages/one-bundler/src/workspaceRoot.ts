@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join, matchesGlob, posix, relative } from 'node:path'
-import { posixSeparators } from '@one/host-paths'
+import { matchesGlob, posix } from 'node:path'
+import { dirname, join, relative } from '@one/host-paths/path'
 
 export function declaresWorkspaceMember(directory: string, app: string) {
   const manifest = join(directory, 'package.json')
@@ -8,7 +8,7 @@ export function declaresWorkspaceMember(directory: string, app: string) {
   const { workspaces } = JSON.parse(readFileSync(manifest, 'utf8'))
   const patterns: unknown = Array.isArray(workspaces) ? workspaces : workspaces?.packages
   if (!Array.isArray(patterns)) return false
-  const member = posixSeparators(relative(directory, app))
+  const member = relative(directory, app)
   let included = false
   for (const pattern of patterns) {
     if (typeof pattern !== 'string') continue

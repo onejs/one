@@ -1,5 +1,5 @@
-import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { resolve } from '@one/host-paths/path'
 import type { CompilerPlugin } from '@one/bundler'
 
 type MacOSSwiftInputs = {

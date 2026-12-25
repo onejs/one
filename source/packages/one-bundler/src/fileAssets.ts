@@ -1,11 +1,11 @@
 import { createReadStream } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
-import { extname, relative, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
+import { leavesFolder } from '@one/host-paths'
+import { extname, relative, resolve } from '@one/host-paths/path'
 import { hashedAssetDirectory } from './hashedAssets'
 import type { ReadableStreamDefaultReader } from 'node:stream/web'
-import { leavesFolder, posixSeparators } from '@one/host-paths'
 
 export function selectEncoding(header: string | null) {
   const weights = new Map<string, number>()
@@ -126,7 +126,7 @@ export function createFileAssets(
       if (!base) return missing()
       const candidate = resolve(base, `.${path}`)
       if (!contains(base, candidate)) return missing()
-      const canonicalPath = '/' + posixSeparators(relative(base, candidate))
+      const canonicalPath = '/' + relative(base, candidate)
       const variant = compressedPaths.has(canonicalPath)
       const range = generatedPath === undefined ? request.headers.get('range') : null
       const compressed =

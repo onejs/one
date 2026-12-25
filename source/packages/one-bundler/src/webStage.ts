@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { join } from '@one/host-paths/path'
 
 export const stageRuntimeDirectory = '.one/stage'
 // the packed one package's copy of its server-side runtime for one export

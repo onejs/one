@@ -6,7 +6,6 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { frameworkFile } from '@one/bundler/framework-files'
 import {
   nativeSourceContract,
@@ -17,7 +16,8 @@ import {
   frameworkGeneratedHeader as generatedHeader,
   swiftPackageDirOf,
 } from '@one/bundler/swift-package-id'
-import { leavesFolder, posixSeparators } from '@one/host-paths'
+import { leavesFolder } from '@one/host-paths'
+import { dirname, isAbsolute, join, relative, resolve } from '@one/host-paths/path'
 import { publicPath, type RouteManifest, type RouteModule } from '@one/route-manifest'
 import { routeDeclarations } from '@one/route-manifest/declarations'
 import type { ProjectRoutes } from '@one/route-manifest/project'
@@ -32,13 +32,13 @@ import type {
 
 // `file` relative to `directory` in its `/` form, where it lies below it
 function below(directory: string, file: string) {
-  const path = posixSeparators(relative(directory, file))
+  const path = relative(directory, file)
   if (path && !leavesFolder(path)) return path
 }
 
 // a relative import of `file` from a module in `directory`
 export function relativeSpecifier(directory: string, file: string) {
-  const path = posixSeparators(relative(directory, file))
+  const path = relative(directory, file)
   return path.startsWith('../') || isAbsolute(path) ? path : `./${path}`
 }
 
@@ -246,7 +246,7 @@ export async function generateFramework(
         {
           routes: routes.map(({ nativeViewProps: _, ...route }) => ({
             ...route,
-            file: posixSeparators(relative(root, route.file)),
+            file: relative(root, route.file),
           })),
         },
         null,
@@ -271,7 +271,7 @@ export async function generateFramework(
   if (swiftRoute) writeSwiftPackageArtifacts(swiftPackageDirOf(swiftRoute.file) ?? root)
   return {
     routes,
-    routerRoot: posixSeparators(relative(root, join(output, 'routes'))),
+    routerRoot: relative(root, join(output, 'routes')),
     sourceRouterRoot: projectRoutes.routerRoot,
     swift: join(output, swift),
     kotlin: join(output, kotlin),

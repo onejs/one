@@ -1,4 +1,4 @@
-import { resolve } from 'node:path'
+import { resolve } from '@one/host-paths/path'
 import { build } from 'bun'
 import { createBunPlugin, type FileResolutions } from './bun'
 import { writeClientAssets } from './clientAssets'

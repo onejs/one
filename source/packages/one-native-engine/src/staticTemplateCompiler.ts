@@ -1,5 +1,5 @@
-import { join } from 'node:path'
 import { SourceEdits } from '@one/bundler/source-edits'
+import { join } from '@one/host-paths/path'
 import { nativeAppInput } from '@one/native-engine/app-input'
 import {
   encodeStaticTemplate,
