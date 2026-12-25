@@ -19,7 +19,7 @@ import {
   type ProfilerCommitTiming,
   type ProfilerComponentEntry,
 } from '../../../one-v3/src/platform/profiler/reactCommits'
-import { createRenderer } from '../../../one-v3/src/react-runtime/reconciler'
+import { createRenderer, workDepth } from '../../../one-v3/src/react-runtime/reconciler'
 import {
   isDiscreteInputEvent,
   runWithInput,
@@ -5764,6 +5764,16 @@ export function flushSyncWork() {
   oneRenderer?.flushSyncWork()
 }
 
+// ./react-dom connects it, which only an app's own import of react-dom loads
+let hasReactDOMPriority = () => false
+export function connectReactDOM(join: (flush: () => boolean) => () => boolean) {
+  hasReactDOMPriority = join(() => {
+    if (workDepth > 0 || stockReconciler?.flushSyncWork()) return true
+    oneRenderer?.flushSyncWork()
+    return false
+  })
+}
+
 export function flushDOMUpdates(callback: () => void) {
   const run = () =>
     stockReconciler ? stockReconciler.flushSyncFromReconciler(callback) : callback()
@@ -6226,7 +6236,9 @@ const createStockReconciler = () => {
     },
     setCurrentUpdatePriority: (next) => void (priority = next),
     getCurrentUpdatePriority: () => priority,
-    resolveUpdatePriority: () => priority || DefaultEventPriority,
+    // an effect's own priority is default, and a flushSync inside it is urgent all the same
+    resolveUpdatePriority: () =>
+      hasReactDOMPriority() ? DiscreteEventPriority : priority || DefaultEventPriority,
     NotPendingTransition: null,
     HostTransitionContext: transitionContext,
     resetFormInstance: noop,
@@ -6477,6 +6489,7 @@ function createOneRenderer() {
     },
     {
       scheduler,
+      hasReactDOMPriority: () => hasReactDOMPriority(),
       hasEventPriority: () =>
         priority !== NoEventPriority && priority !== DefaultEventPriority,
       concurrentStoreUpdates:

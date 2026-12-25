@@ -73,6 +73,8 @@ import type { RefreshRuntime, RefreshUpdate } from '@one/native-engine/types'
 
 let preparingListRows = false
 export let commitDepth = 0
+// above 0 while a root renders, commits or runs its effects
+export let workDepth = 0
 const listRenderBudgetMs = 0.75
 const renderCommitBudgetMs = 0.6
 const initialHostBudgetMs = 2
@@ -560,6 +562,8 @@ type DefaultUpdateSchedule = 'concurrent' | ((callback: () => void) => void)
 export type RuntimeOptions<I, C> = {
   scheduler: RuntimeScheduler
   hasEventPriority?: () => boolean
+  // whether react-dom is in a flushSync or an event of its own, which commits this renderer's work as well
+  hasReactDOMPriority?: () => boolean
   concurrentStoreUpdates?: boolean
   diagnostics?: RenderDiagnostics<I, C>
   identifierPrefix?: string
@@ -578,7 +582,7 @@ export function createRenderer<I, C, H>(
   let microtask = false
   let flushing = false
   let syncDepth = 0
-  const inFlushSync = () => syncDepth !== 0
+  const inFlushSync = () => syncDepth !== 0 || !!options.hasReactDOMPriority?.()
 
   function flushUrgent() {
     if (flushing || !rootsWithUrgentWork.size) return
@@ -939,6 +943,7 @@ class RuntimeRoot<I, C, H> {
       this.#passiveTask = null
     }
     this.#drainingPassive = true
+    workDepth++
     try {
       while (this.#passiveIndex < this.#passive.length) {
         const { fiber, work } = this.#passive[this.#passiveIndex++]!
@@ -952,6 +957,7 @@ class RuntimeRoot<I, C, H> {
         this.#passiveIndex = 0
       }
       this.#drainingPassive = false
+      workDepth--
       // a flushSync inside an effect can request a render before its cleanup is installed.
       if (!this.#performing && this.#lanes & Urgent) this.enqueueUrgent(this)
     }
@@ -1249,11 +1255,13 @@ class RuntimeRoot<I, C, H> {
   #run(lane: Lane, timedOut: boolean) {
     if (this.#performing) return
     this.#performing = true
+    workDepth++
     try {
       this.#drainPassive(lane !== Urgent)
       if (!this.#passive.length) this.#renderLane(lane, timedOut)
     } finally {
       this.#performing = false
+      workDepth--
     }
   }
 

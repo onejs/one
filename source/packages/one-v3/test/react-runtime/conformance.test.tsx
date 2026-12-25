@@ -1,4 +1,15 @@
-import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from 'bun:test'
+import { createRequire } from 'node:module'
 import { renderWithFrame } from '@one/runtime/core/native/runtime-scheduler'
 import {
   Activity,
@@ -32,6 +43,7 @@ import {
   type RefObject,
 } from 'react'
 import * as compilerRuntime from 'react/compiler-runtime'
+import * as ReactDOM from 'react-dom'
 import {
   clearDevRenders,
   recentDevRenders,
@@ -40,6 +52,13 @@ import {
   setDevRenderCapture,
 } from '../../src/devMenu/inspect'
 import { summarizeComponentRenders } from '../../src/platform/profiler/reactCommits'
+import { oneV3NativeResolver } from '../../../contrast-bundler/src/oneFramework'
+import { reactDOMResolver } from '../../../one-native-engine/src/reactDOM'
+import { CommitOp } from '../../../one-runtime/src/web/commit'
+import { COMMIT_WORDS } from '../../../one-runtime/src/web/coreContract'
+import { createRoot as createRuntimeRoot } from '../../../one-runtime/src/web/react-client'
+import { createOneDOMRoot } from '../../src/react-runtime/browser'
+import { hasReactDOMPriority, registerDOMRenderer } from '../../src/react-runtime/flushRoots'
 import { createRenderer, startListPreparation } from '../../src/react-runtime/reconciler'
 import { runWithInput } from '../../src/react-runtime/renderDiagnostics'
 import { runtimeScheduler } from '../../src/react-runtime/scheduler'
@@ -47,6 +66,7 @@ import { counterChain, list, sparseCounter } from './fixtures'
 import { memoryContainer, memoryHost, textContent } from './memory'
 import { createOneRoot } from './one'
 import { createStockRoot } from './stock'
+import { flushPopupChanges } from '../../src/ui/primitives/flushPopupChanges'
 import type { HostPreparation, Work } from '../../src/react-runtime/hostContract'
 import type { ComponentRender } from '../../src/react-runtime/renderDiagnostics'
 
@@ -3805,5 +3825,278 @@ describe('same-frame native updates', () => {
     )
     expect(drawn.length).toBeGreaterThan(5)
     expect(drawn.every((values) => values.size === 1)).toBe(true)
+  })
+})
+
+describe("react-dom's flushSync", () => {
+  const { flushSync } = ReactDOM
+  const internals = Reflect.get(
+    ReactDOM,
+    '__DOM_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE',
+  )
+  const stops: (() => void)[] = []
+  afterEach(() => {
+    for (const stop of stops.splice(0)) stop()
+  })
+
+  function page() {
+    // nothing is drawn but what flushSync draws
+    const scheduler = { schedule: () => () => {}, shouldYield: () => false }
+    const renderer = createRenderer(memoryHost, { scheduler, hasReactDOMPriority })
+    const container = memoryContainer()
+    const listeners = new Set<() => void>()
+    let stored = 0
+    let set = (_value: number) => {}
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    }
+    function Page() {
+      const [value, setValue] = useState(0)
+      set = setValue
+      return <output>{`${value}:${useSyncExternalStore(subscribe, () => stored)}`}</output>
+    }
+    stops.push(registerDOMRenderer(renderer))
+    const root = renderer.createRoot(container, null, 'concurrent')
+    renderer.flushSync(() => root.render(<Page />))
+    root.flushEffects()
+    return {
+      set: (value: number) => set(value),
+      store(value: number) {
+        stored = value
+        for (const listener of listeners) listener()
+      },
+      text: () => textContent(container),
+    }
+  }
+
+  test("draws One's state before it returns what its callback does", () => {
+    const { set, text } = page()
+    const answer = flushSync(() => {
+      set(1)
+      return 'answer'
+    })
+    expect([answer, text()]).toEqual(['answer', '1:0'])
+  })
+
+  test("draws a store's change before it returns", () => {
+    const { store, text } = page()
+    flushSync(() => store(1))
+    expect(text()).toBe('0:1')
+  })
+
+  test('draws inside a transition', () => {
+    const { set, text } = page()
+    startTransition(() => flushSync(() => set(1)))
+    expect(text()).toBe('1:0')
+  })
+
+  test('leaves an update outside it to its turn', () => {
+    const { set, text } = page()
+    flushSync(() => {})
+    set(1)
+    flushSync(() => {})
+    expect(text()).toBe('0:0')
+  })
+
+  test('draws every root on the page', () => {
+    const [one, other] = [page(), page()]
+    flushSync(() => {
+      one.set(1)
+      other.set(2)
+    })
+    expect([one.text(), other.text()]).toEqual(['1:0', '2:0'])
+  })
+
+  describe('inside', () => {
+    type Place = 'a render' | 'a layout effect' | 'an effect'
+
+    // a page that calls flushSync there once, for a root of its own or for another page's
+    function calling(
+      from: Place,
+      work: (setValue: (value: number) => void) => void,
+      flush: (work: () => void) => void = flushSync,
+    ) {
+      const scheduler = { schedule: () => () => {}, shouldYield: () => false }
+      const renderer = createRenderer(memoryHost, { scheduler, hasReactDOMPriority })
+      stops.push(registerDOMRenderer(renderer))
+      const container = memoryContainer()
+      let called = false
+      let drawnInside = ''
+      function Page({ drawn }: { drawn: () => string }) {
+        const [value, setValue] = useState(0)
+        const call = (place: Place) => {
+          if (place !== from || called) return
+          called = true
+          flush(() => work(setValue))
+          drawnInside = drawn()
+        }
+        call('a render')
+        useLayoutEffect(() => call('a layout effect'))
+        useEffect(() => call('an effect'))
+        return String(value)
+      }
+      const root = renderer.createRoot(container)
+      return {
+        open(drawn = () => textContent(container)) {
+          renderer.flushSync(() => root.render(<Page drawn={drawn} />))
+          root.flushEffects()
+          return drawnInside
+        },
+        text: () => textContent(container),
+      }
+    }
+
+    // what react-dom is told of each call: with true its development build warns
+    let told: ReturnType<typeof spyOn>
+    beforeEach(() => {
+      told = spyOn(internals.d, 'f')
+    })
+    afterEach(() => told.mockRestore())
+    const answers = () => told.mock.results.map(({ value }: { value: unknown }) => !!value)
+
+    test.each(['a layout effect', 'an effect'] as const)(
+      '%s it draws once that is over, and tells react-dom so',
+      async (place: Place) => {
+        const { open, text } = calling(place, (setValue) => setValue(1))
+        expect(open()).toBe('0')
+        await Promise.resolve()
+        expect(text()).toBe('1')
+        expect(answers()).toEqual([true])
+      },
+    )
+
+    test.each(['a render', 'a layout effect', 'an effect'] as const)(
+      "%s it leaves another root's update until that is over",
+      async (place: Place) => {
+        const other = page()
+        const { open } = calling(place, () => other.set(1))
+        expect(open(other.text)).toBe('0:0')
+        await Promise.resolve()
+        expect(other.text()).toBe('1:0')
+        expect(answers()).toEqual([true])
+      },
+    )
+
+    test.each(['a layout effect', 'an effect'] as const)(
+      "%s it draws a popup's change once that is over, and react-dom has nothing to warn of",
+      async (place: Place) => {
+        const { open, text } = calling(place, (setValue) => setValue(1), flushPopupChanges)
+        expect(open()).toBe('0')
+        await Promise.resolve()
+        expect(text()).toBe('1')
+        expect(answers()).toEqual([false])
+      },
+    )
+
+    test("an effect it tells react-dom of an app's call that a popup's change makes", () => {
+      calling('an effect', () => flushSync(() => {}), flushPopupChanges).open()
+      expect(answers()).toEqual([true, false])
+    })
+
+    test('an effect it tells react-dom of a call that changes nothing too', () => {
+      calling('an effect', () => {}).open()
+      expect(answers()).toEqual([true])
+    })
+  })
+
+  test("joins the renderer where an app imports react-dom, and there takes the app's", () => {
+    const require = createRequire(import.meta.url)
+    const resolve = reactDOMResolver(require, [])
+    const joined = resolve(require.resolve('./memory'))
+    expect(joined).toBe(require.resolve('../../../one-runtime/src/web/react-dom.ts'))
+    expect(resolve(joined)).toBe(require.resolve('react-dom'))
+    const alias = oneV3NativeResolver('/app', 'ios').specifierAliases?.['react-dom']
+    expect(alias).toEqual({
+      specifier: expect.stringContaining('packages/one-runtime/src/web/react-dom.ts'),
+      esm: true,
+      exceptImporter: expect.stringContaining('packages/one-runtime/src/web/react-dom.ts'),
+    })
+  })
+
+  let setCount = (_value: number) => {}
+  function Count() {
+    const [value, setValue] = useState(0)
+    setCount = setValue
+    return String(value)
+  }
+
+  test('draws a page in the browser', () => {
+    class Box extends EventTarget {
+      readonly nodes: { nodeValue: string }[] = []
+      readonly ownerDocument = { createTextNode: (nodeValue: string) => ({ nodeValue }) }
+      replaceChildren() {}
+      insertBefore(node: { nodeValue: string }) {
+        this.nodes.push(node)
+      }
+      removeChild() {}
+    }
+    const dom = {
+      Element: Box,
+      Document: class {},
+      DocumentFragment: class {},
+      HTMLInputElement: class {},
+      HTMLSelectElement: class {},
+      HTMLTextAreaElement: class {},
+    }
+    Object.assign(globalThis, dom)
+    stops.push(() => {
+      for (const name of Object.keys(dom)) Reflect.deleteProperty(globalThis, name)
+    })
+    const box = new Box()
+    const root = createOneDOMRoot(box as unknown as Element)
+    stops.unshift(() => root.unmount())
+    const text = () => box.nodes.map(({ nodeValue }) => nodeValue).join()
+    flushSync(() => root.render(<Count />))
+    expect(text()).toBe('0')
+    flushSync(() => setCount(1))
+    expect(text()).toBe('1')
+  })
+
+  describe('on a phone', () => {
+    // its renderer joins react-dom as this module loads, which no page on the web does
+    const web = internals.d
+    beforeAll(async () => {
+      await import('../../../one-runtime/src/web/react-dom')
+    })
+    afterAll(() => {
+      internals.d = web
+    })
+
+    test.each(['one', undefined])('draws a page (%p)', (name: string | undefined) => {
+      const runtime = process.env.ONE_REACT_RUNTIME
+      const use = (next: string | undefined) => {
+        if (next === undefined) delete process.env.ONE_REACT_RUNTIME
+        else process.env.ONE_REACT_RUNTIME = next
+      }
+      use(name)
+      stops.push(() => use(runtime))
+      let commits = 0
+      let nodes = 0
+      const core = {
+        extension: () => 0,
+        begin: () => ({ commit() {}, abandon() {} }),
+        applyCommit(
+          _surface: number,
+          words: Uint32Array,
+          _payload: Uint8Array,
+          results: number,
+        ) {
+          commits++
+          const reply = new Uint32Array(results)
+          for (let at = 0; at < words.length; at += COMMIT_WORDS)
+            if (words[at] === CommitOp.create) reply[3 + 2 * reply[0]++] = ++nodes
+          return reply
+        },
+      }
+      const root = createRuntimeRoot(
+        core as unknown as Parameters<typeof createRuntimeRoot>[0],
+        1 as never,
+      )
+      root.render(<Count />)
+      commits = 0
+      flushSync(() => setCount(1))
+      expect(commits).toBe(1)
+    })
   })
 })

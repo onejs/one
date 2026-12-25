@@ -45,6 +45,7 @@ import {
   resolveReactNativeManifest,
 } from './hostPackages'
 import { nativeAssetModule, nativeFontFile, nativePublicAssets } from './nativeAssets'
+import { reactDOMResolver } from './reactDOM'
 import { staticTemplateCompiler } from './staticTemplateCompiler'
 import type { CompilerPlugin } from '@one/bundler'
 import type { NativeEngineOptions } from '@one/native-engine'
@@ -218,6 +219,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       'default',
     ],
   })
+  const resolveReactDOM = reactDOMResolver(projectRequire, [root, dependencyRoot])
   const plugin = {
     name: 'core-native-host',
     resolve(specifier, importer) {
@@ -226,6 +228,8 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
           kind: 'file',
           path: join(oneSource, specifier.slice('one/'.length) + '.ts'),
         }
+      if (specifier === 'react-dom')
+        return { kind: 'file', path: resolveReactDOM(importer) }
       if (
         platform === 'ios' &&
         specifier === 'scheduler' &&
