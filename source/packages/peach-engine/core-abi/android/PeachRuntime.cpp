@@ -359,6 +359,8 @@ struct Runtime {
   uint32_t framesSinceIdleTrim = 0;
   uint32_t retiredSinceIdleTrim = 0;
   wgpu::Device readyDrawnDevice;
+  // the surface whose layers were read last
+  peach_surface layersSurface = 0;
   peach_surface drawnSurface = 0;
   uint64_t drawnRevision = 0;
   std::vector<peach_layer_peer> drawnChanges;
@@ -430,14 +432,20 @@ struct Runtime {
     }
   }
 
-  uint64_t projectDrawn() {
-    if (drawnSurface != surface) return 0;
+  // reads the layers of a page with a scroller: what is too far out of sight to need a view, and what
+  // the drawn surface shows. answers how often the latter changed, and 0 while there is no such surface
+  uint64_t projectLayers() {
     const peach_core_impl::SurfaceScope scope(core, surface);
     if (!scope) return 0;
+    const bool drawn = drawnSurface == surface, first = layersSurface != surface;
+    if (first && !drawn && !peach_core_impl::layersScroll(core)) return 0;
+    layersSurface = surface;
+    peach_core_impl::layersSetDrawn(core, drawn);
+    const uint64_t revision = drawn ? drawnRevision : 0;
     auto platform = static_cast<jlongArray>(
-        env->CallObjectMethod(activity, platformAttachments, static_cast<jboolean>(drawnRevision == 0)));
+        env->CallObjectMethod(activity, platformAttachments, static_cast<jboolean>(first)));
     if (env->ExceptionCheck()) return 0;
-    if (!platform && drawnRevision && !peach_core_impl::layersPending(core)) return drawnRevision;
+    if (!platform && !peach_core_impl::layersPending(core)) return revision;
     if (platform) {
       const auto length = env->GetArrayLength(platform);
       std::vector<jlong> values(length);
@@ -460,7 +468,7 @@ struct Runtime {
           auto& changes = *static_cast<std::vector<peach_layer_peer>*>(owner);
           changes.assign(peers, peers + count);
         });
-    if (status != PEACH_OK) return 0;
+    if (status != PEACH_OK || !drawn) return 0;
     for (const auto& peer : drawnChanges) gpu.bindDrawn(core, surface, peer.node, peer.draws_content);
     if (!drawnChanges.empty() || !drawnRevision) ++drawnRevision;
     return drawnRevision;
@@ -672,7 +680,10 @@ struct Runtime {
       env->GetDoubleArrayRegion(bounds, 0, 4, window);
       env->DeleteLocalRef(bounds);
     } else {
-      if (env->ExceptionCheck() || !peach_core_impl::layersDrawsNode(core, target))
+      if (env->ExceptionCheck()) return JSValueMakeNull(context);
+      const peach_core_impl::SurfaceScope scope(core, surface);
+      if (!scope || (!peach_core_impl::layersDrawsNode(core, target) &&
+          !peach_core_impl::layersOutOfSight(core, peach_core_impl::slotOf(core, target))))
         return JSValueMakeNull(context);
       peach_rect drawn{};
       if (peach_node_bounding_client_rect(core, target, &drawn) != PEACH_OK)
@@ -3258,7 +3269,7 @@ host::FrameResult Runtime::mountFrame(double time) {
     env->SetLongArrayRegion(retired, 0, count, retiredMounts.data());
     retiredMounts.clear();
   }
-  const auto revision = projectDrawn();
+  const auto revision = projectLayers();
   if (++framesSinceIdleTrim >= 40 || retiredSinceIdleTrim >= 32)
     env->CallVoidMethod(activity, scheduleIdleTrim);
   env->CallVoidMethod(activity, publish, reinterpret_cast<jlong>(core), surface, retired,

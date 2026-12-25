@@ -788,6 +788,7 @@ public final class PeachMount {
   private final ArrayList<ScrollSeek> scrollSeeks = new ArrayList<>();
   final PeachScrollSteps scrollSteps;
   private final ViewTreeObserver.OnPreDrawListener applyScrollCommands = this::applyScrollCommands;
+  private boolean heldDraw;
   private boolean viewTypesChanged = true;
   private boolean pinnedDirty = true;
   private boolean checkViewTypes;
@@ -811,11 +812,13 @@ public final class PeachMount {
 
   private static final int MOUNT_UNCHANGED = -1;
   private static final int MOUNT_PARTIAL = -2;
+  // where the published state counts the elements that went too far to keep a view, or came back
+  private static final int FAR_REVISION = 3;
   // the native side keeps what each node last published and sends only changed nodes
   private long published = createPublished();
   private final MutableLongList touched = new MutableLongList();
   private boolean partialPublish, needsFullPublish;
-  private final long[] publishedState = new long[8];
+  private final long[] publishedState = new long[9];
   private Context darkContext, lightContext;
   private boolean publishedStateValid;
   private int publishedSurface;
@@ -975,21 +978,32 @@ public final class PeachMount {
       observer.removeOnPreDrawListener(applyScrollCommands);
       observer.addOnPreDrawListener(applyScrollCommands);
       root.requestLayout();
-    }
+    } else heldDraw = false;
     publishedDensity = density;
     publishedFontScale = fontScale;
     publishedStateValid = true;
     return 0;
   }
 
-  // nodes the native side no longer visits
+  // nodes the native side no longer visits, each after the one that held it
   private void removed(long[] handles) {
     for (long handle : handles) {
       staleHandles.add(handle);
-      // the ones placed after a view that was still there went one place too far
       Node node = nodes.get(handle);
-      if (node != null && !node.retired) needsFullPublish = true;
+      if (node == null || node.retired) continue;
+      Node parent = nodes.get(node.parentHandle);
+      if (parent != null && parent.retired) node.retired = true;
+      // the ones placed after a view that was still there went one place too far
+      else needsFullPublish = true;
     }
+  }
+
+  // an element the native side goes on without a view for. its siblings are placed as if it were gone
+  private void leave(long handle) {
+    Node node = nodes.get(handle);
+    if (node == null) return;
+    node.retired = true;
+    detach(node);
   }
 
   // java also reads these nodes from the core or places their children by call order
@@ -1901,6 +1915,7 @@ public final class PeachMount {
       if (nodes.get(scrollAnchors.keyAt(i)) == node) applyScrollAnchor(node);
     }
     scrollAnchors.clear();
+    boolean jumps = false;
     for (ScrollCommand command : scrollCommands) {
       Node node = nodes.get(command.handle);
       if (node == null || !(node.view instanceof ScrollIndicators)) continue;
@@ -1921,17 +1936,22 @@ public final class PeachMount {
       if (node.view instanceof HorizontalScrollView) {
         HorizontalScrollView scroll = (HorizontalScrollView) node.view;
         int x = end ? node.children.getWidth() : pixels(command.x);
+        jumps |= !command.animated && Math.abs(x - scroll.getScrollX()) > scroll.getWidth() / 2;
         if (command.animated) scroll.smoothScrollTo(x, 0);
         else scroll.scrollTo(x, 0);
       } else {
         ScrollView scroll = (ScrollView) node.view;
         int y = end ? node.children.getHeight() : pixels(command.y);
+        jumps |= !command.animated && Math.abs(y - scroll.getScrollY()) > scroll.getHeight() / 2;
         if (command.animated) scroll.smoothScrollTo(0, y);
         else scroll.scrollTo(0, y);
       }
     }
     scrollCommands.clear();
-    return true;
+    // what a jump lands on may have no views yet, so the next frame makes them and is drawn in place of
+    // this one. the second of two jumps is drawn, or a page that jumps at every frame would stand still
+    heldDraw = jumps && !heldDraw && publishedState[FAR_REVISION] != 0;
+    return !heldDraw;
   }
 
   private void applyScrollAnchor(Node node) {

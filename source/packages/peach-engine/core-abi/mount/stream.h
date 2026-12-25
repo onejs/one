@@ -8,6 +8,7 @@
 
 struct peach_core;
 struct peach_rect;
+namespace peach_damage { struct Damage; }
 namespace peach_core_impl {
 struct LayerStream;
 enum class LayerPlatformFact : uint8_t { attachment = 1, input = 2, placement = 4, capture = 8 };
@@ -54,9 +55,24 @@ int hostedCssScrollAxis(peach_core* core, int slot);
 // a right-to-left scroller's offset runs 0 to -max; its scroll view counts 0 to max from the left
 double hostedCssScrollOrigin(peach_core* core, int slot);
 bool layersDrawsNode(peach_core* core, peach_node node);
+// whether an element is too far from its scroller's window to keep a view, as the last
+// peach_layers_read left it, and a count that moves on whenever that changes for any
+bool layersNodeFar(peach_core* core, int slot);
+uint64_t layersFarRevision(peach_core* core);
+// where what is below an element shows, and a little around it. sight is that of the element around it
+peach_damage::Damage layersSight(peach_core* core, int slot, const peach_damage::Damage& sight);
+bool layersInSight(peach_core* core, int slot, const peach_damage::Damage& sight);
+// an element out of sight may have no view: a far one, and a near one whose view is still to be made
+bool layersOutOfSight(peach_core* core, int slot);
+// whether the page has a scroller, whose far elements a host needs no view for
+bool layersScroll(peach_core* core);
+// whether the host has a surface to draw a scroller's effects on
+void layersSetDrawn(peach_core* core, bool drawn);
 // true leaves a child and everything under it as the host last read them
 using MountSame = bool (*)(void* user, int slot, int parent);
+// true leaves a child and everything under it out, so the host has none of them
+using MountSkip = bool (*)(void* user, int slot, const peach_damage::Damage& sight);
 // hit fills each record's PEACH_MOUNT_HIT bits; a host that hit tests through the core leaves them 0
 peach_status readMount(peach_core* core, peach_surface surface, peach_mount_visit visit,
-    void* user, bool drawnScopes, bool hit, MountSame same = nullptr);
+    void* user, bool drawnScopes, bool hit, MountSame same = nullptr, MountSkip skip = nullptr);
 }

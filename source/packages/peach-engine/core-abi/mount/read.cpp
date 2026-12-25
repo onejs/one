@@ -15,6 +15,7 @@
 #include "../../native/layout/layout.h"
 #include "../../native/core/style/style_store.h"
 #include "../../native/core/style/visual_style.h"
+#include "../../native/paint/damage.h"
 #include "../../native/paint/walk_order.h"
 #include <algorithm>
 #include <cmath>
@@ -62,9 +63,16 @@ peach_mount_node readNode(peach_core* core, int slot, int parent, bool hit) {
   node.text_len = cold.text.size();
   return node;
 }
-void visitNode(peach_core* core, int slot, int parent, peach_mount_visit visit,
-               void* user, bool drawnScopes, bool hit, MountSame same) {
-  auto node = readNode(core, slot, parent, hit);
+struct MountWalk {
+  peach_mount_visit visit;
+  void* user;
+  bool drawnScopes, hit;
+  MountSame same;
+  MountSkip skip;
+};
+
+void visitNode(peach_core* core, int slot, int parent, const MountWalk& walk, const peach_damage::Damage& around) {
+  auto node = readNode(core, slot, parent, walk.hit);
   const auto* i = core->table->integers(slot);
   const auto* d = core->table->doubles(slot);
   if (i[kFlags] & kTransform) {
@@ -87,13 +95,18 @@ void visitNode(peach_core* core, int slot, int parent, peach_mount_visit visit,
        peach_paint::cssFilterBlur(slot) > 0))
     node.background_revision = 1 + 2 * static_cast<uint64_t>(core->cold[slot].localPaintRevision)
         + core->active->device.dark;
-  visit(user, &node);
-  if (drawnScopes && layersDrawsContent(core, node.node)) return;
+  walk.visit(walk.user, &node);
+  const int first = i[kFirstChild];
+  if (first < 0 || (walk.drawnScopes && layersDrawsContent(core, node.node))) return;
+  const auto sight = walk.skip ? layersSight(core, slot, around) : around;
+  const auto visitChild = [&](int child) {
+    if (walk.skip && walk.skip(walk.user, child, sight)) return;
+    if (!walk.same || !walk.same(walk.user, child, slot)) visitNode(core, child, slot, walk, sight);
+  };
   const auto nextSibling = [core](int child) {
     return core->table->integers(child)[kNextSibling];
   };
   const auto zIndex = [core](int child) { return core->table->doubles(child)[kZIndex]; };
-  const int first = i[kFirstChild];
   for (int child = first; child >= 0; child = nextSibling(child)) {
     const int next = nextSibling(child);
     if (next < 0 || zIndex(child) <= zIndex(next)) continue;
@@ -102,12 +115,10 @@ void visitNode(peach_core* core, int slot, int parent, peach_mount_visit visit,
       siblings.push_back(sibling);
     std::stable_sort(siblings.begin(), siblings.end(),
         [&](int a, int b) { return zIndex(a) < zIndex(b); });
-    for (const int sibling : siblings)
-      if (!same || !same(user, sibling, slot)) visitNode(core, sibling, slot, visit, user, drawnScopes, hit, same);
+    for (const int sibling : siblings) visitChild(sibling);
     return;
   }
-  for (int child = first; child >= 0; child = nextSibling(child))
-    if (!same || !same(user, child, slot)) visitNode(core, child, slot, visit, user, drawnScopes, hit, same);
+  for (int child = first; child >= 0; child = nextSibling(child)) visitChild(child);
 }
 }
 
@@ -140,13 +151,14 @@ extern "C" peach_status peach_mount_next_frame(peach_core* core, peach_surface s
 }
 
 peach_status peach_core_impl::readMount(peach_core* core, peach_surface surface,
-    peach_mount_visit visit, void* user, bool drawnScopes, bool hit, MountSame same) {
+    peach_mount_visit visit, void* user, bool drawnScopes, bool hit, MountSame same, MountSkip skip) {
   const SurfaceScope scope(core, surface);
   if (!scope || !visit) return PEACH_E_INVALID;
   if (core->active->transaction) return PEACH_E_STATE;
   settleLayout(core);
   if (core->active->root)
-    visitNode(core, slotOf(core, core->active->root), -1, visit, user, drawnScopes, hit, same);
+    visitNode(core, slotOf(core, core->active->root), -1, {visit, user, drawnScopes, hit, same, skip},
+        peach_damage::kFullDamage);
   return PEACH_OK;
 }
 
