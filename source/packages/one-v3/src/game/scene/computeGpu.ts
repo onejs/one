@@ -1,7 +1,6 @@
 import tgpu from 'typegpu'
 import { recordOf } from '../assets'
 import { gpuBuffer } from './bufferGpu'
-import { countBuffers } from './buffers'
 import { ViewCamera } from './cameraInput'
 import { Compute, ComputeInput, computeStore } from './compute'
 import {
@@ -95,13 +94,17 @@ export class ComputeGpu {
   }
 
   /** compute assets that sample or write textures need the texture tools first */
-  needsTextures() {
-    for (const [, value] of computeStore.entries())
-      if ('kernel' in value && value.textures?.length) return true
+  needsTextures(ids: Iterable<number>) {
+    for (const id of ids) {
+      const value = computeStore.get(id)
+      if (value && 'kernel' in value && value.textures?.length) return true
+    }
     return false
   }
 
   assets(
+    computeIds: ReadonlySet<number>,
+    countBufferIds: ReadonlySet<number>,
     uploads: TextureUploads | undefined,
     target: (id: number) => GPUTextureView | undefined,
     load: (work: Promise<unknown>, id: number) => void,
@@ -113,11 +116,13 @@ export class ComputeGpu {
       bindings?: GPUBindGroup
       buffer?: GPUBuffer
     })[] = []
-    for (const id of countBuffers) {
+    for (const id of countBufferIds) {
       const buffer = gpuBuffer(this.device, id)
       if (buffer) list.push({ id, buffer })
     }
-    for (const [id, value] of computeStore.entries()) {
+    for (const id of computeIds) {
+      const value = computeStore.get(id)
+      if (!value) continue
       const gpu = this.compiled.get(id)
       if (!gpu) {
         if (!this.pending.has(id)) load(this.compile(id, value), id)
@@ -134,9 +139,12 @@ export class ComputeGpu {
           entries.push({ binding, resource: { buffer } })
         } else {
           if (!uploads) break
-          const drawn = recordOf(map.id)?.kind === 'renderTarget'
+          const asset = recordOf(map.id)
+          const drawn = asset?.kind === 'renderTarget'
           if (drawn && !target(map.id)) break
           const { view: own, sampler } = uploads.get(map, drawn)
+          // resolving starts the load, but a kernel must never write to a shared placeholder
+          if (map.slot?.access === 'write' && asset?.state !== 'ready') break
           const view = target(map.id) ?? own
           resources.push(view)
           entries.push({ binding, resource: view })

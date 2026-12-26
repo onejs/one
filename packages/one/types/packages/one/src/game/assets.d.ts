@@ -48,6 +48,8 @@ type AssetRecord = {
     label: string;
     state: AssetState;
     holds: number;
+    owner?: AssetRecord;
+    owned?: Set<AssetRecord>;
     uses: number;
     cpu: number;
     gpu: number;
@@ -84,6 +86,7 @@ export declare class AssetStore<T> {
     get(id: number): T | undefined;
     entries(): MapIterator<[number, T]>;
 }
+export declare function ownAssets(owner: AssetRecord, ...ids: number[]): void;
 export declare function hold(id: number): void;
 export declare function release(id: number): void;
 export declare function info(id: number): AssetInfo;

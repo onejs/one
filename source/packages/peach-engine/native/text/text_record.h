@@ -7,10 +7,12 @@
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace peach_text {
 std::vector<peach_font_axis> fontVariationAxes(std::string_view);
+std::pair<double, bool> pillSpacing(const peach_text_run* runs, size_t index);
 
 struct Font {
   peach_font_descriptor descriptor{};

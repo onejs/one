@@ -440,10 +440,16 @@ class GlassPrograms {
     std::vector<double> packet(int slot) const;
     bool receive(const uint8_t* bytes, size_t length, int slot, double localTag = -1);
     void drop(int slot) {
-        if (slot >= 0 && slot < static_cast<int>(programs_.size()) && programs_[slot]) {
-            --activeProgramCount_;
-            programs_[slot].reset();
+        if (!has(slot)) return;
+        auto& program = programs_[slot];
+        if (program->hasRect) {
+            const int last = rectangleSlots_.back();
+            rectangleSlots_[program->rectangleIndex] = last;
+            programs_[last]->rectangleIndex = program->rectangleIndex;
+            rectangleSlots_.pop_back();
         }
+        --activeProgramCount_;
+        program.reset();
     }
     void clear() {
         programs_.clear();
@@ -536,10 +542,7 @@ class GlassPrograms {
         return true;
     }
     template <typename Visit> void rectangles(Visit&& visit) const {
-        for (int slot : rectangleSlots_) {
-            const auto* program = programs_[slot].get();
-            if (program && program->hasRect) visit(slot, program->tag);
-        }
+        for (int slot : rectangleSlots_) visit(slot, programs_[slot]->tag);
     }
 
     bool draw(SkCanvas* canvas, int slot, const Key& targetKey, bool masked = false) {
@@ -757,6 +760,7 @@ class GlassPrograms {
     };
     struct Program {
         bool hasRect = false;
+        uint32_t rectangleIndex = 0;
         double rect[4] = {};
         double spacing = 0, capturePadding = 0;
         std::vector<double> members;
@@ -785,11 +789,12 @@ class GlassPrograms {
                 break;
             }
         }
-        if (program->hasRect &&
-            std::find(rectangleSlots_.begin(), rectangleSlots_.end(), slot) == rectangleSlots_.end())
+        drop(slot);
+        if (program->hasRect) {
+            program->rectangleIndex = static_cast<uint32_t>(rectangleSlots_.size());
             rectangleSlots_.push_back(slot);
-        if (bool(program) != bool(programs_[slot]))
-            activeProgramCount_ += program ? 1u : static_cast<uint32_t>(-1);
+        }
+        ++activeProgramCount_;
         programs_[slot] = std::move(program);
     }
     static sk_sp<SkRuntimeEffect> packetEffect(int id) {
@@ -1116,7 +1121,6 @@ class GlassPrograms {
         swap(matrixBackdrop_, other.matrixBackdrop_);
         swap(frameGlassRects_, other.frameGlassRects_);
         swap(frameCompositeIds_, other.frameCompositeIds_);
-        swap(activeProgramCount_, other.activeProgramCount_);
     }
 
     GlassTable& glasses_;
@@ -1456,7 +1460,7 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
             return;
         }
         if (frozen)
-            cache_.storeMotion(surfaceId_, motionKey, peach::pointerLane(blurred.get()));
+            cache_.storeMotion(surfaceId_, motionKey, blurred);
         else if (v[42])
             persistent = cache_.store(surfaceId_, cacheKey, snapshot, peach::pointerLane(blurred.get()), scale,
                                       cx, cy, cw, ch, key.portal, layered, proven ? &inputs : nullptr,

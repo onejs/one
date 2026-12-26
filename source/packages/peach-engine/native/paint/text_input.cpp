@@ -392,15 +392,11 @@ void prepareSelection(int slot, const double* paragraph, double* out) {
   std::copy_n(handle, 4, out + 23);
   std::copy_n(cursor, 4, out + 27);
   out[31] = pad[0]; out[32] = pad[2];
-  // a UITextField highlights its caret's height less the point above and third below the line.
-  if (ios && input && field && std::isfinite(natural) && scale > 0)
-    out[33] = std::ceil((natural + 5.0 / 3) * scale - 1e-6) / scale - 4.0 / 3;
-  // a UITextView highlights its caret's whole span, from a point above the line.
-  if (ios && input && !field && std::isfinite(natural) && scale > 0 &&
-      (props.get("multiline").truthy() ||
-       layoutStyleFlag(fieldOwner, peach_style_store::field("_textKitLeadingAbove")))) {
-    out[33] = peach_text::textViewCaretHeight(natural, scale);
-    out[34] = 1;
+  if (ios && input) {
+    if (field) setSelectionSpan(out, kTextFieldSpan);
+    else if (props.get("multiline").truthy() ||
+             layoutStyleFlag(fieldOwner, peach_style_store::field("_textKitLeadingAbove")))
+      setSelectionSpan(out, kTextViewSpan);
   }
 }
 

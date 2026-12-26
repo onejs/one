@@ -4,7 +4,6 @@
 #include "../core/bridge-commit.h"
 #include <sys/mman.h>
 #include <condition_variable>
-#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <memory>
@@ -167,31 +166,6 @@ void peachCommitStreamSettle() {
   if (PeachCommitStream::gOpen) PeachCommitStream::gOpen->settle();
 }
 
-JSObjectRef peachCommitBufferGuard(JSContextRef context) {
-  // a vm lock does not exclude writers to a SharedArrayBuffer in another vm.
-  const auto script = JSStringCreateWithUTF8CString(R"JS(
-    (() => {
-      const words = Uint32Array, bytes = Uint8Array
-      const typedArray = Object.getPrototypeOf(bytes.prototype)
-      const bind = getter => Function.prototype.call.bind(getter)
-      const buffer = bind(Object.getOwnPropertyDescriptor(typedArray, 'buffer').get)
-      const byteLength = bind(Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get)
-      return (commands, payload) => {
-        try {
-          byteLength(buffer(commands))
-          byteLength(buffer(payload))
-        } catch {
-          return [new words(commands), new bytes(payload)]
-        }
-      }
-    })()
-  )JS");
-  JSValueRef exception = nullptr;
-  const auto guard = JSEvaluateScript(context, script, nullptr, nullptr, 1, &exception);
-  JSStringRelease(script);
-  return guard && !exception ? JSValueToObject(context, guard, nullptr) : nullptr;
-}
-
 JSValueRef peachApplyCommit(JSContextRef context, peach_core* core, peach_surface surface,
                             size_t count, const JSValueRef* args, JSValueRef* exception,
                             JSObjectRef bufferGuard,
@@ -199,64 +173,29 @@ JSValueRef peachApplyCommit(JSContextRef context, peach_core* core, peach_surfac
                             PeachCommitStream* stream) {
   peach::JscApiLock lock(context);
   if (PeachCommitStream::gOpen && PeachCommitStream::gOpen != stream) peachCommitStreamSettle();
-  if ((count != 2 && count != 3) || JSValueGetTypedArrayType(context, args[0], exception) != kJSTypedArrayTypeUint32Array ||
-      JSValueGetTypedArrayType(context, args[1], exception) != kJSTypedArrayTypeUint8Array)
+  const bool staging = count == 3 && JSValueToNumber(context, args[2], exception) == 0;
+  if (*exception) return JSValueMakeUndefined(context);
+  peach::jsc::CommitInput input;
+  if ((count != 2 && count != 3) || !input.read(context, args, bufferGuard, exception)) {
+    if (*exception) return JSValueMakeUndefined(context);
     return refuse(context, exception, @"a commit requires command and payload buffers");
-  JSObjectRef commands = JSValueToObject(context, args[0], exception);
-  JSObjectRef payload = JSValueToObject(context, args[1], exception);
-  size_t length = JSObjectGetTypedArrayLength(context, commands, exception);
-  size_t byteLength = JSObjectGetTypedArrayByteLength(context, payload, exception);
-  // a stack snapshot is cheaper than calling the shared-buffer guard for short commits.
-  uint32_t smallWords[256];
-  uint8_t smallBytes[2048];
-  const bool small = length <= std::size(smallWords) && byteLength <= std::size(smallBytes);
-  if (!small) {
-    const JSValueRef buffers[]{commands, payload};
-    const auto snapshot = JSObjectCallAsFunction(context, bufferGuard, nullptr, 2, buffers, exception);
-    if (!snapshot) return JSValueMakeUndefined(context);
-    if (JSValueIsObject(context, snapshot)) {
-      const auto array = JSValueToObject(context, snapshot, exception);
-      commands = JSValueToObject(context, JSObjectGetPropertyAtIndex(context, array, 0, exception), exception);
-      payload = JSValueToObject(context, JSObjectGetPropertyAtIndex(context, array, 1, exception), exception);
-      length = JSObjectGetTypedArrayLength(context, commands, exception);
-      byteLength = JSObjectGetTypedArrayByteLength(context, payload, exception);
-    }
   }
+  const auto* words = input.words;
+  const auto* bytes = input.bytes;
+  const auto length = input.length, byteLength = input.byteLength;
   if (length % peach::commit::stride) return refuse(context, exception, @"invalid commit stride");
   peach::bridge_watch::count("__peachCommit", byteLength + length * sizeof(uint32_t));
-  const size_t commandOffset = JSObjectGetTypedArrayByteOffset(context, commands, exception);
-  const size_t payloadOffset = JSObjectGetTypedArrayByteOffset(context, payload, exception);
-  // jsc pins the backing store and the active call roots both views.
-  const auto* commandStorage = length
-    ? static_cast<const uint8_t*>(JSObjectGetTypedArrayBytesPtr(context, commands, exception)) : nullptr;
-  if (length && !commandStorage) return refuse(context, exception, @"command buffer has no storage");
-  const auto* payloadStorage = byteLength
-    ? static_cast<const uint8_t*>(JSObjectGetTypedArrayBytesPtr(context, payload, exception)) : nullptr;
-  if (byteLength && !payloadStorage) return refuse(context, exception, @"payload buffer has no storage");
-  const auto* words = commandStorage ? reinterpret_cast<const uint32_t*>(commandStorage + commandOffset) : nullptr;
-  const auto* bytes = payloadStorage ? payloadStorage + payloadOffset : nullptr;
-  if (small) {
-    if (length) std::memcpy(smallWords, words, length * sizeof(uint32_t));
-    if (byteLength) std::memcpy(smallBytes, bytes, byteLength);
-    words = smallWords;
-    bytes = smallBytes;
-  }
   // zero result words hands down finished rows of a commit still being written,
   // as a view at their place in it
-  if (count == 3 && JSValueToNumber(context, args[2], exception) == 0) {
+  if (staging) {
     if (stream && length)
       stream->push(words, length / peach::commit::stride,
-                   commandOffset / (sizeof(uint32_t) * peach::commit::stride), bytes, byteLength);
+                   input.commandOffset / (sizeof(uint32_t) * peach::commit::stride), bytes, byteLength);
     return JSValueMakeUndefined(context);
   }
-  std::unique_ptr<uint32_t, decltype(&std::free)> result(nullptr, &std::free);
-  size_t resultBytes = 0;
+  peach::jsc::CommitResult result;
   std::vector<peach::NativeContainerCommand> containers;
-  const auto allocate = [&](size_t count) {
-    resultBytes = count * sizeof(uint32_t);
-    result.reset(static_cast<uint32_t*>(std::malloc(resultBytes)));
-    return result.get();
-  };
+  const auto allocate = [&](size_t count) { return result.allocate(count); };
   peach_status status = PEACH_OK;
   if (!(stream && stream->open() &&
         stream->finish(words, length, bytes, byteLength, allocate, configure ? &containers : nullptr, status)))
@@ -280,6 +219,5 @@ JSValueRef peachApplyCommit(JSContextRef context, peach_core* core, peach_surfac
   }
   for (const auto& container : containers)
     configure(container.node, container.payload.data(), container.payload.size(), container.kindLength);
-  return JSObjectMakeTypedArrayWithBytesNoCopy(context, kJSTypedArrayTypeUint32Array, result.release(), resultBytes,
-    [](void* data, void*) { std::free(data); }, nullptr, exception);
+  return result.release(context, exception);
 }

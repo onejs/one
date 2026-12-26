@@ -2717,14 +2717,6 @@ bool peach_core_impl::keyScroll(peach_core* core, int slot, int axis, ScrollStep
   return false;
 }
 
-void peach_core_impl::revealNode(peach_core* core, int slot) {
-  settleLayout(core);
-  const ClosureDomHost<DomTree> tree(core);
-  nodeReveal(tree, slot, [&](int at, double x, double y) {
-    core->active->input->scroll_to(at, x, y, false, core->active->time);
-  });
-}
-
 extern "C" peach_status peach_core_animate_scroll(peach_core* core, peach_node handle, double x, double y) {
   const peach_core_impl::SurfaceScope scope(core, handle);
   if (!core || !std::isfinite(x) || !std::isfinite(y)) return PEACH_E_INVALID;
@@ -4329,7 +4321,7 @@ extern "C" peach_status peach_txn_css_sheet(peach_txn* txn, peach_css_sheet_op o
 }
 
 extern "C" void peach_css_platform_colors(peach_core* core, peach_css_platform_color_fn resolve, uint32_t traits) {
-  core->css.platformColor = resolve;
+  if (resolve) core->css.platformColor = resolve;
   core->css.colorTraits = traits;
   ++core->css.generation;
 }
@@ -4566,9 +4558,9 @@ std::vector<std::pair<int, std::string_view>> cssStyleViewTransitionNames(const 
   return cssStyleViewTransitionNames(core->active->cssStyle);
 }
 
-CssSelectionPaint cssStyleSelection(peach_core* core, int slot) {
+CssSelectionPaint cssStyleSelection(peach_core* core, int slot, bool withDefault) {
   ClosureCssHost host(core);
-  return cssStyleSelection(host, slot);
+  return cssStyleSelection(host, slot, withDefault);
 }
 
 CssSelectionPaint cssStyleFieldSelection(peach_core* core, int slot) {

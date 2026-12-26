@@ -4,6 +4,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { removeRetrying } from '@one/bundler/host-files'
+import { downloadVerifiedFile } from '@one/native-engine/verified-download'
 import { hashFileBytes } from '../build/file-hash'
 import { storedModule } from '../build/store'
 import {
@@ -123,15 +124,14 @@ async function downloadAndroidLibraries(
     ['files'],
     async (directory) => {
       const files = await Promise.all(
-        libraries.map(async ([path, digest]) => {
-          const result = await fetch(path)
-          if (!result.ok)
-            throw new Error(`Android library request failed (${result.status}): ${path}`)
-          const bytes = Buffer.from(await result.arrayBuffer())
-          if (createHash('sha256').update(bytes).digest('hex') !== digest)
-            throw new Error(`Android library checksum mismatch: ${path}`)
-          const file = basename(path)
-          writeFileSync(join(directory, file), bytes)
+        libraries.map(async ([url, sha256]) => {
+          const file = basename(url)
+          await downloadVerifiedFile({
+            url,
+            sha256,
+            destPath: join(directory, file),
+            label: file,
+          })
           return file
         }),
       )
@@ -145,20 +145,24 @@ async function downloadAndroidLibraries(
 export function androidArchiveClasses(file: string) {
   const classes = (archive: ZipArchive) =>
     zipEntryNames(archive).filter((name) => name.endsWith('.class'))
-  const archive = readZipFile(file)
+  using archive = readZipFile(file)
   if (extname(file) === '.jar') return classes(archive)
   if (!archive.entries.has('classes.jar')) return []
   return classes(openZip(readZipEntry(archive, 'classes.jar'), `${file}!/classes.jar`))
 }
 
 export function unpackAndroidArchives(
-  paths: string[],
+  paths: readonly string[],
   staging: string,
-  excludeOneResources: readonly string[] = [],
+  app?: {
+    abis: ReadonlySet<string>
+    excludeNativeLibraries: readonly string[]
+    excludeOneResources: readonly string[]
+  },
 ) {
   return paths.map((path, index) => {
     const directory = join(staging, `archive-${index}`)
-    const archive = readZipFile(path)
+    using archive = readZipFile(path)
     const manifest = readZipEntry(archive, 'AndroidManifest.xml').toString('utf8')
     const name = manifest.match(/\bpackage\s*=\s*"([a-z][\w]*(?:\.[a-z][\w]*)+)"/i)?.[1]
     if (!name) throw new Error(`Android archive missing a package name: ${path}`)
@@ -169,16 +173,23 @@ export function unpackAndroidArchives(
     const resourceFiles = files.filter(
       (file) =>
         /^res\/[\w+-]+\/[\w.-]+\.[\w]+$/.test(file) &&
-        (name !== 'dev.onejs.one' || !excludeOneResources.includes(file)),
+        (name !== 'dev.onejs.one' || !app?.excludeOneResources.includes(file)),
     )
-    const assetFiles = files.filter((file) =>
-      /^assets(?:\/(?!\.{1,2}(?:\/|$))[\w.+ -]+)+$/.test(file),
-    )
-    const nativeLibraries = files.filter((file) =>
-      /^jni\/[\w-]+\/lib[\w.+-]+\.so$/.test(file),
-    )
-    // the archive's consumer rules keep what its classes reach by reflection
-    const rules = files.includes('proguard.txt') ? join(directory, 'proguard.txt') : null
+    const assetFiles = app
+      ? files.filter((file) => /^assets(?:\/(?!\.{1,2}(?:\/|$))[\w.+ -]+)+$/.test(file))
+      : []
+    const nativeLibraries = app
+      ? files.filter((file) => {
+          const library = /^jni\/([\w-]+)\/(lib[\w.+-]+\.so)$/.exec(file)
+          return (
+            library &&
+            app.abis.has(library[1]!) &&
+            !app.excludeNativeLibraries.includes(library[2]!)
+          )
+        })
+      : []
+    const rules =
+      app && files.includes('proguard.txt') ? join(directory, 'proguard.txt') : null
     const resources = join(directory, 'res')
     const manifestFile = join(directory, 'AndroidManifest.xml')
     mkdirSync(directory, { recursive: true })

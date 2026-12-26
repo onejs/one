@@ -1,9 +1,19 @@
+const utf8Encoder = new TextEncoder()
+
 export function encodeWasmNumber(value: number): number[] {
+  if (value < 0x80) return [value]
+  if (value < 0x4000) return [(value & 0x7f) | 0x80, value >>> 7]
+  if (value < 0x200000) {
+    return [(value & 0x7f) | 0x80, ((value >>> 7) & 0x7f) | 0x80, value >>> 14]
+  }
   const bytes: number[] = []
   for (let rest = value; ;) {
     const byte = rest % 128
     rest = Math.floor(rest / 128)
-    if (rest === 0) return [...bytes, byte]
+    if (rest === 0) {
+      bytes.push(byte)
+      return bytes
+    }
     bytes.push(byte | 128)
   }
 }
@@ -22,8 +32,20 @@ export function encodeWasmSigned(value: bigint): number[] {
 }
 
 export function encodeWasmName(name: string): number[] {
-  const bytes = new TextEncoder().encode(name)
-  return [...encodeWasmNumber(bytes.length), ...bytes]
+  const n = name.length
+  const prefix = encodeWasmNumber(n)
+  const pLen = prefix.length
+  const out = new Array<number>(pLen + n)
+  for (let i = 0; i < pLen; i++) out[i] = prefix[i]!
+  for (let i = 0; i < n; i++) {
+    const c = name.charCodeAt(i)
+    if (c >= 0x80) {
+      const bytes = utf8Encoder.encode(name)
+      return [...encodeWasmNumber(bytes.length), ...bytes]
+    }
+    out[pLen + i] = c
+  }
+  return out
 }
 
 export function readULEB(
@@ -68,11 +90,39 @@ export function skipLEB(bytes: Uint8Array, offset: number): number {
 }
 
 export function readWasmSection(bytes: Uint8Array, start: number, end: number) {
+  const rawBuf = Buffer.isBuffer(bytes)
+    ? bytes
+    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let at = start
   const number = () => {
-    const [value, next] = readULEB(bytes, at, end)
-    at = next
-    return value
+    if (at < end) {
+      const b0 = bytes[at]!
+      if (b0 < 128) {
+        at++
+        return b0
+      }
+      if (at + 1 < end) {
+        const b1 = bytes[at + 1]!
+        if (b1 < 128) {
+          at += 2
+          return (b0 & 127) | (b1 << 7)
+        }
+        if (at + 2 < end) {
+          const b2 = bytes[at + 2]!
+          if (b2 < 128) {
+            at += 3
+            return (b0 & 127) | ((b1 & 127) << 7) | (b2 << 14)
+          }
+        }
+      }
+    }
+    let value = 0
+    for (let shift = 0; ; shift += 7) {
+      if (at >= end || shift > 63) throw new Error('invalid wasm integer')
+      const byte = bytes[at++]!
+      value += (byte & 127) * 2 ** shift
+      if (!(byte & 128)) return value
+    }
   }
   return {
     number,
@@ -82,9 +132,10 @@ export function readWasmSection(bytes: Uint8Array, start: number, end: number) {
     },
     name: () => {
       const length = number()
+      const nameStart = at
       at += length
       if (at > end) throw new Error('truncated wasm name')
-      return Buffer.from(bytes.buffer, bytes.byteOffset + at - length, length).toString()
+      return rawBuf.toString('utf8', nameStart, at)
     },
     skip: (length: number) => {
       at += length
@@ -98,15 +149,24 @@ export function readWasmSection(bytes: Uint8Array, start: number, end: number) {
 export function wasmSections(
   bytes: Uint8Array,
 ): { id: number; offset: number; start: number; end: number }[] {
-  if (Buffer.from(bytes.subarray(0, 8)).toString('hex') !== '0061736d01000000')
+  const len = bytes.length
+  if (
+    len < 8 ||
+    bytes[0] !== 0x00 ||
+    bytes[1] !== 0x61 ||
+    bytes[2] !== 0x73 ||
+    bytes[3] !== 0x6d ||
+    bytes[4] !== 0x01 ||
+    bytes[5] !== 0x00 ||
+    bytes[6] !== 0x00 ||
+    bytes[7] !== 0x00
+  )
     throw new Error('not a wasm module')
   const found: { id: number; offset: number; start: number; end: number }[] = []
-  for (let at = 8; at < bytes.length;) {
-    const header = readWasmSection(bytes, at, bytes.length)
-    const id = header.byte()
-    const size = header.number()
-    const start = header.position()
-    if (start + size > bytes.length) throw new Error('truncated wasm section')
+  for (let at = 8; at < len;) {
+    const id = bytes[at]!
+    const [size, start] = readULEB(bytes, at + 1, len)
+    if (start + size > len) throw new Error('truncated wasm section')
     found.push({ id, offset: at, start, end: start + size })
     at = start + size
   }
@@ -165,7 +225,9 @@ export function withoutWasmDebugNames(bytes: Buffer): Buffer {
     pieces.push(bytes.subarray(offset, section.offset))
     offset = section.end
   }
-  return offset === 0 ? bytes : Buffer.concat([...pieces, bytes.subarray(offset)])
+  if (offset === 0) return bytes
+  if (offset === bytes.length && pieces.length === 1) return pieces[0]!
+  return Buffer.concat([...pieces, bytes.subarray(offset)])
 }
 
 export function readWasmImportSection(buf: Uint8Array, rawBuf: Buffer, start: number) {

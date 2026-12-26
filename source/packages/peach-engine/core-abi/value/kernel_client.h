@@ -2,39 +2,9 @@
 
 #include "../../native/animation/kernel.h"
 #include <array>
-#include <bit>
 #include <cmath>
-#include <limits>
-#include <span>
-#include <unordered_map>
-#include <vector>
 
 namespace peach::kernels {
-class Builder {
-  using Key = std::vector<uint64_t>;
-  struct Hash {
-    size_t operator()(const Key& words) const {
-      uint64_t hash = 14695981039346656037ull;
-      for (const auto word : words) hash = (hash ^ word) * 1099511628211ull;
-      return size_t(hash);
-    }
-  };
-  std::array<std::unordered_map<Key, uint32_t, Hash>, 2> entries;
-public:
-  uint32_t intern(bool table, uint32_t offset, std::span<const double> values) {
-    Key key;
-    key.reserve(values.size());
-    for (size_t i = 0; i < values.size(); ++i) {
-      // JS's integer operands equate signed zeros. Constants and pool words preserve them.
-      double value = values[i];
-      if (!table && i < 4 && value == 0) value = 0;
-      if (std::isnan(value)) value = std::numeric_limits<double>::quiet_NaN();
-      key.push_back(std::bit_cast<uint64_t>(value));
-    }
-    return entries[table].try_emplace(std::move(key), offset).first->second;
-  }
-};
-
 template<class Host>
 bool read(Host& host, typename Host::Value object, peach_kernel_ir::Kernel& out, bool rejectNaN) {
   if (host.isNull(object) || host.isUndefined(object)) return false;

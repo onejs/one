@@ -82,14 +82,7 @@ static UIFont* tabTitleFont(const peach_container::TabItemState& state) {
   NSString* weightName = PeachRecordString(state.tabBarItemTitleFontWeight);
   const NSUInteger numeric = [weightName isEqualToString:@"bold"] ? 700 : weightName.integerValue;
   const UIFontWeight weight = numeric ? PeachFontWeight(numeric) : UIFontWeightRegular;
-  UIFont* font = [UIFont systemFontOfSize:size weight:weight];
-  if (family.length && ![family isEqualToString:@"System"]) {
-    UIFontDescriptor* descriptor = [UIFontDescriptor fontDescriptorWithFontAttributes:@{
-      UIFontDescriptorFamilyAttribute: family,
-      UIFontDescriptorTraitsAttribute: @{UIFontWeightTrait: @(weight)},
-    }];
-    font = [UIFont fontWithName:family size:size] ?: [UIFont fontWithDescriptor:descriptor size:size];
-  }
+  UIFont* font = PeachResolveBarFont(family, size, weight);
   if (state.tabBarItemTitleFontStyle == "italic") {
     UIFontDescriptor* italic = [font.fontDescriptor fontDescriptorWithSymbolicTraits:
       font.fontDescriptor.symbolicTraits | UIFontDescriptorTraitItalic];

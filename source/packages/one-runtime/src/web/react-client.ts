@@ -2021,6 +2021,8 @@ function attachFocusClient(container: Container) {
       if (!instance) return false
       const composition = compositionEvents[kind - textEditTypes.length]
       if (composition) {
+        const reconcile = composition === 'compositionend'
+        const previousSpec = reconcile ? lastDOMInputSpec(instance) : undefined
         const event = asDOMEvent(
           new WebCompositionEvent(composition, {
             bubbles: true,
@@ -2032,7 +2034,16 @@ function attachFocusClient(container: Container) {
           instance,
         )
         event.isTrusted = true
-        dispatchDOMEvent(event)
+        if (reconcile) runDiscreteSync(() => dispatchDOMEvent(event))
+        else dispatchDOMEvent(event)
+        if (
+          reconcile &&
+          container.nodes.get(target) === instance &&
+          lastDOMInputSpec(instance) === previousSpec
+        ) {
+          markDOMInputSelection(instance)
+          configureDOMInput(instance)
+        }
         return false
       }
       const inputType = textEditTypes[kind]
@@ -2262,6 +2273,7 @@ type Container = {
   }
   commits: number
   committing: boolean
+  rootKeys?: boolean
   profilerCommitStart?: number
   oneProfilerCommit?: ProfilerCommitTiming
   scrolling?: Set<PeachNode>
@@ -4583,6 +4595,8 @@ function materialize(
   if (dom && native && !native.body) {
     const body = container.blockRoot ? ROOT_CSS.document : ROOT_CSS.native
     txn.setCssElement(container.root.node, 'body', body, undefined, true)
+    if (container.rootKeys)
+      txn.appendCss(container.root.node, txn.payload.state(FocusFlag.keys))
     native.body = body
   }
   const template = dom && native && staticTemplates.get(dom.props)
@@ -5712,13 +5726,11 @@ function syncRootCSS(container: Container, blockRoot: boolean) {
         inlineStyle: new Map([...reactInlineStyle(base.style), ...css.documentStyle]),
       }
     : base
-  transaction(container).setCssElement(
-    container.root.node,
-    'body',
-    body,
-    css.body,
-    !css.body,
-  )
+  const first = !css.body
+  const txn = transaction(container)
+  txn.setCssElement(container.root.node, 'body', body, css.body, first)
+  if (first && container.rootKeys)
+    txn.appendCss(container.root.node, txn.payload.state(FocusFlag.keys))
   css.body = body
 }
 
@@ -6763,17 +6775,17 @@ function rootHandle(
     select,
   })
   // window and document listeners hear the keys the core routes to the root
-  // when nothing is focused
-  let rootKeys = false
+  // when nothing is focused; keep the flag in root's CSS host state so
+  // deriveDomElement preserves it across setDomListen and body adoption
   const syncRootKeys = () => {
     const listening = outerListensFor(KEY_TYPES)
-    if (listening === rootKeys || !container.core.focus) return
-    rootKeys = listening
-    transaction(container).setFocus(
-      container.root.node,
-      listening ? FocusFlag.keys : 0,
-      0,
-    )
+    if (listening === !!container.rootKeys || !container.core.focus) return
+    container.rootKeys = listening
+    const flags = listening ? FocusFlag.keys : 0
+    const txn = transaction(container)
+    if (container.nativeCSS?.body)
+      txn.appendCss(container.root.node, txn.payload.state(flags))
+    else txn.setFocus(container.root.node, flags, 0)
     if (!container.committing) flushCoreCommit(container)
   }
   syncRootKeys()

@@ -126,6 +126,7 @@ class AppFontLoadState {
   bool claim(const std::string& hash, const std::string& family);
   void remember(const std::string& family, std::vector<double> symbols);
   void forget(const std::string& family, const std::vector<double>& symbols, bool keepFamily);
+  void retireAlias(const std::string& family);
   void accept(const std::string& hash);
   bool mapsSymbol(const std::string& family, double codePoint) const;
   bool registered(const std::string& family) const;

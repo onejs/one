@@ -132,13 +132,26 @@ void flatten(TextRecords& records, const TextSlots& slots, int slot, const Attri
 bool sameMetrics(const peach_text_run& a, const peach_text_run& b) {
   return a.kind == b.kind && a.start == b.start && a.end == b.end && a.node == b.node && a.font == b.font &&
          std::memcmp(a.attachment_size, b.attachment_size, sizeof a.attachment_size) == 0 &&
-         std::memcmp(&a.background_padding_x, &b.background_padding_x, sizeof a.background_padding_x) == 0 &&
          std::memcmp(&a.letter_spacing, &b.letter_spacing, sizeof a.letter_spacing) == 0 &&
          std::memcmp(&a.line_height, &b.line_height, sizeof a.line_height) == 0 &&
          a.transform == b.transform && a.allow_font_scaling == b.allow_font_scaling &&
          a.dynamic_type_ramp == b.dynamic_type_ramp && a.font_size_specified == b.font_size_specified &&
          std::memcmp(&a.max_font_size_multiplier, &b.max_font_size_multiplier, sizeof(double)) == 0;
 }
+}
+std::pair<double, bool> pillSpacing(const peach_text_run* runs, size_t index) {
+  const auto& current = runs[index];
+  if (current.kind == PEACH_TEXT_RUN_ATTACHMENT || current.end <= current.start ||
+      !(current.background[3] > 0) || !(current.background_padding_x > 0))
+    return {0.0, false};
+  if (index == 0) return {current.background_padding_x, false};
+  const auto& previous = runs[index - 1];
+  const bool joined = previous.kind != PEACH_TEXT_RUN_ATTACHMENT &&
+      previous.end > previous.start && previous.end == current.start &&
+      previous.background_padding_x == current.background_padding_x &&
+      previous.background_radius == current.background_radius &&
+      std::ranges::equal(previous.background, current.background);
+  return {current.background_padding_x, joined};
 }
 peach_font TextRecords::intern(const Attributes& a) {
   auto& m = *this;
@@ -173,7 +186,9 @@ TextChange TextRecords::update(const TextSlots& slots, int slot, const peach_par
   if (next.runs.empty()) next.runs.push_back(run(*this, slots.attributes(slot, Attributes{}, false), slots.handle(slot), 0, 0));
   bool metrics = !record.built || next.text != record.text || next.runs.size() != record.runs.size() ||
       std::memcmp(&props, &record.view.paragraph, sizeof props) != 0;
-  for (size_t i = 0; !metrics && i < next.runs.size(); ++i) metrics = !sameMetrics(next.runs[i], record.runs[i]);
+  for (size_t i = 0; !metrics && i < next.runs.size(); ++i)
+    metrics = !sameMetrics(next.runs[i], record.runs[i]) ||
+        pillSpacing(next.runs.data(), i) != pillSpacing(record.runs.data(), i);
   const bool paint = metrics || std::memcmp(next.runs.data(), record.runs.data(), next.runs.size() * sizeof(peach_text_run)) != 0;
   if (!paint) return TextChange::same;
   next.built = true;

@@ -109,7 +109,6 @@ function lookupNumericPositions(
   const result = new Map<string, number>()
   const wantedIds = new Map<number, string>()
   for (const key of wantedKeys) {
-    if (result.has(key)) continue
     const num = parseCanonicalUint(key)
     if (num >= 0) wantedIds.set(num + 1, key)
   }
@@ -150,96 +149,157 @@ function listModel<T>(
   }
   if (!previous || previous.numeric) {
     const maxLimit = Math.min(0x3fffffff, Math.max(n * 4, 65536))
-    const ids = new Uint32Array(n)
-    let seen = new Uint32Array(
-      Math.max(16, (Math.min(maxLimit, Math.max(n * 2, 1024)) + 31) >>> 5),
-    )
-    let maxNum = 0
-    let ok = true
-    for (let i = 0; i < n; i++) {
-      const raw = keyExtractor(data[i]!, i)
-      let num: number
-      if (typeof raw === 'number') {
-        if (raw < 0 || raw >= maxLimit || (raw | 0) !== raw) {
-          ok = false
-          break
-        }
-        num = raw
-      } else {
-        num = parseCanonicalUint(raw)
-        if (num < 0 || num >= maxLimit) {
-          ok = false
-          break
-        }
-      }
-      const word = num >>> 5
-      if (word >= seen.length) {
-        let nextLen = seen.length
-        while (word >= nextLen) nextLen <<= 1
-        const grown = new Uint32Array(nextLen)
-        grown.set(seen)
-        seen = grown
-      }
-      const bit = 1 << (num & 31)
-      if (seen[word]! & bit) throw new Error(`duplicate list key ${raw}`)
-      seen[word]! |= bit
-      ids[i] = num + 1
-      if (num > maxNum) maxNum = num
+    let firstNum = -1
+    if (n > 0) {
+      const raw0 = keyExtractor(data[0]!, 0)
+      firstNum =
+        typeof raw0 === 'number'
+          ? raw0 >= 0 && raw0 < maxLimit && (raw0 | 0) === raw0
+            ? raw0
+            : -1
+          : parseCanonicalUint(raw0)
+      if (firstNum >= maxLimit) firstNum = -1
     }
-    if (ok) {
-      if (previous && previous.numeric && previous.props.keys.length === n) {
-        const prevIds = previous.props.keys
-        let same = true
-        for (let i = 0; i < n; i++) {
-          if (ids[i] !== prevIds[i]) {
-            same = false
-            break
+    if (n === 0 || firstNum >= 0) {
+      const ids = new Uint32Array(n)
+      let seen = new Uint32Array(
+        Math.max(16, (Math.min(maxLimit, Math.max(n * 2, 1024)) + 31) >>> 5),
+      )
+      let maxNum = 0
+      let ok = true
+      for (let i = 0; i < n; i++) {
+        let num: number
+        if (i === 0) {
+          num = firstNum
+        } else {
+          const raw = keyExtractor(data[i]!, i)
+          if (typeof raw === 'number') {
+            if (raw < 0 || raw >= maxLimit || (raw | 0) !== raw) {
+              ok = false
+              break
+            }
+            num = raw
+          } else {
+            num = parseCanonicalUint(raw)
+            if (num < 0 || num >= maxLimit) {
+              ok = false
+              break
+            }
           }
         }
-        if (same) return sameProps(previous)
+        const word = num >>> 5
+        if (word >= seen.length) {
+          let nextLen = seen.length
+          while (word >= nextLen) nextLen <<= 1
+          const grown = new Uint32Array(nextLen)
+          grown.set(seen)
+          seen = grown
+        }
+        const bit = 1 << (num & 31)
+        if (seen[word]! & bit)
+          throw new Error(`duplicate list key ${keyExtractor(data[i]!, i)}`)
+        seen[word]! |= bit
+        ids[i] = num + 1
+        if (num > maxNum) maxNum = num
       }
-      return {
-        data,
-        keyExtractor,
-        length: n,
-        numeric: true,
-        next: Math.max(previous?.next ?? 0, maxNum + 1),
-        props: { keys: ids, estimate, lead, followEnd },
+      if (ok) {
+        if (previous && previous.numeric && previous.props.keys.length === n) {
+          const prevIds = previous.props.keys
+          let same = true
+          for (let i = 0; i < n; i++) {
+            if (ids[i] !== prevIds[i]) {
+              same = false
+              break
+            }
+          }
+          if (same) return sameProps(previous)
+        }
+        return {
+          data,
+          keyExtractor,
+          length: n,
+          numeric: true,
+          next: Math.max(previous?.next ?? 0, maxNum + 1),
+          props: { keys: ids, estimate, lead, followEnd },
+        }
       }
     }
   }
   const keys = new Array<string>(n)
-  for (let i = 0; i < n; i++) keys[i] = String(keyExtractor(data[i]!, i))
-  if (
-    previous &&
-    !previous.numeric &&
-    previous.keys!.length === keys.length &&
-    keys.every((key, i) => key === previous.keys![i])
-  ) {
-    return sameProps(previous)
+  const prevKeys = previous && !previous.numeric ? previous.keys! : undefined
+  let sameKeys = prevKeys !== undefined && prevKeys.length === n
+  for (let i = 0; i < n; i++) {
+    const key = String(keyExtractor(data[i]!, i))
+    keys[i] = key
+    if (sameKeys && key !== prevKeys![i]) sameKeys = false
+  }
+  if (sameKeys) {
+    return sameProps(previous!)
   }
   const positions = new Map<string, number>()
-  for (let i = 0; i < n; i++) {
-    positions.set(keys[i]!, i)
-    if (positions.size === i) throw new Error(`duplicate list key ${keys[i]}`)
-  }
   const ids = new Uint32Array(n)
   let next = previous?.next ?? n
   if (!previous) {
-    for (let i = 0; i < n; i++) ids[i] = i + 1
+    for (let i = 0; i < n; i++) {
+      const key = keys[i]!
+      positions.set(key, i)
+      if (positions.size === i) throw new Error(`duplicate list key ${key}`)
+      ids[i] = i + 1
+    }
   } else if (previous.numeric) {
     const prevIds = new Set(previous.props.keys)
     for (let i = 0; i < n; i++) {
-      const num = parseCanonicalUint(keys[i]!)
+      const key = keys[i]!
+      positions.set(key, i)
+      if (positions.size === i) throw new Error(`duplicate list key ${key}`)
+      const num = parseCanonicalUint(key)
       ids[i] = num >= 0 && prevIds.has(num + 1) ? num + 1 : ++next
     }
   } else {
     const prevPositions = previous.positions!
     const prevIds = previous.props.keys
-    for (let i = 0; i < n; i++) {
-      const at = prevPositions.get(keys[i]!)
-      ids[i] = at === undefined ? ++next : prevIds[at]!
+    // keep string-keyed row ids compact across filter/data swaps so native diffing stays on dense tables
+    let compactUsed: Uint32Array | undefined
+    let compactMax = 0
+    if (next + n > Math.max(n * 2, 4096)) {
+      let prevMax = 0
+      for (let i = 0; i < prevIds.length; i++) {
+        const id = prevIds[i]!
+        if (id > prevMax) prevMax = id
+      }
+      if (prevMax <= Math.max(n, prevIds.length, 4096) * 4) {
+        compactMax = prevMax
+        compactUsed = new Uint32Array((prevMax >>> 5) + 1)
+        for (let i = 0; i < prevIds.length; i++) {
+          const id = prevIds[i]!
+          compactUsed[id >>> 5]! |= 1 << (id & 31)
+        }
+      }
     }
+    let fresh = 1
+    let maxAssigned = 0
+    for (let i = 0; i < n; i++) {
+      const key = keys[i]!
+      positions.set(key, i)
+      if (positions.size === i) throw new Error(`duplicate list key ${key}`)
+      const at = prevPositions.get(key)
+      let id: number
+      if (at !== undefined) {
+        id = prevIds[at]!
+      } else if (compactUsed) {
+        while (
+          fresh <= compactMax &&
+          (compactUsed[fresh >>> 5]! & (1 << (fresh & 31))) !== 0
+        )
+          fresh++
+        id = fresh++
+      } else {
+        id = ++next
+      }
+      ids[i] = id
+      if (id > maxAssigned) maxAssigned = id
+    }
+    if (compactUsed) next = maxAssigned
   }
   return {
     data,
@@ -364,15 +424,16 @@ function useListModel<T>({
   }, [model.length, pinnedIndices, retainInitialCount])
   const [mounted, setMounted] = useState<MountedState>(() => {
     const rows = new Set(pinned)
-    const end = Math.min(model.length, initialIndex + initialCount)
-    for (let index = initialIndex; index < end; ++index) rows.add(index)
+    const first = Math.min(initialIndex, model.length)
+    const end = Math.min(model.length, first + initialCount)
+    for (let index = first; index < end; ++index) rows.add(index)
     const indices: readonly number[] = [...rows].sort((a, b) => a - b)
     return {
       ids: model.props.keys,
       keys: model.keys,
       numeric: model.numeric,
       rows: indices,
-      first: initialIndex,
+      first,
       end,
       anchorTop,
     }
@@ -500,6 +561,7 @@ function ListWindow<T>({
   onRange,
   windowed = true,
   initialCount = 0,
+  initialIndex = 0,
   motion,
   followThreshold,
   rowContext,
@@ -600,9 +662,11 @@ function ListWindow<T>({
   if (windowed && mounted.ids !== model.props.keys) {
     const { first, end } = mounted
     const prevLen = mounted.ids.length
-    const span = end - first || (prevLen === 0 ? Math.min(model.length, initialCount) : 0)
+    // the first batch may have ended before the requested row was available
+    const reseed = first === prevLen
+    const span = reseed ? Math.min(model.length, initialCount) : end - first
     const resetTop = anchorTop !== mounted.anchorTop
-    const atTop = first === 0 && !model.props.followEnd
+    const atTop = !reseed && first === 0 && !model.props.followEnd
     let positions: Map<string, number>
     if (model.numeric) {
       const wanted: string[] = []
@@ -625,11 +689,13 @@ function ListWindow<T>({
     // fill one full visible window around the new anchor before native layout measures
     // this update, and keep only previously mounted rows that stay near that window
     let anchor = -1
+    let anchorShift: number | null = null
     if (!resetTop) {
       for (let old = first; old < end; old++) {
         const index = positions.get(mountedKeyAt(mounted, old)!)
         if (index !== undefined) {
           anchor = index
+          anchorShift = index - old
           break
         }
       }
@@ -640,8 +706,8 @@ function ListWindow<T>({
       winStart = 0
     } else if (model.props.followEnd && end === prevLen) {
       winStart = maxStart
-    } else if (anchor >= 0) {
-      winStart = Math.min(anchor, maxStart)
+    } else if (reseed || anchor >= 0) {
+      winStart = Math.min(reseed ? initialIndex : anchor, maxStart)
     } else {
       let fallback = -1
       for (const previous of indices) {
@@ -668,6 +734,9 @@ function ListWindow<T>({
     const winEnd = Math.min(model.length, winStart + span)
     const keepStart = Math.max(0, winStart - span)
     const keepEnd = Math.min(model.length, winEnd + span)
+    const oldKeepStart = Math.max(0, first - span)
+    const oldKeepEnd = Math.min(prevLen, end + span)
+    const lengthShift = model.length - prevLen
     const anchorKeepStart =
       atTop && !resetTop && anchor >= 0 ? Math.max(0, anchor - span) : -1
     const anchorKeepEnd =
@@ -676,12 +745,19 @@ function ListWindow<T>({
     for (let index = winStart; index < winEnd; index++) remapped.add(index)
     for (const previous of indices) {
       const index = positions.get(mountedKeyAt(mounted, previous)!)
-      if (
-        index !== undefined &&
-        ((index >= keepStart && index < keepEnd) ||
-          (anchorKeepStart >= 0 && index >= anchorKeepStart && index < anchorKeepEnd))
-      )
-        remapped.add(index)
+      if (index === undefined) continue
+      const near =
+        (index >= keepStart && index < keepEnd) ||
+        (anchorKeepStart >= 0 && index >= anchorKeepStart && index < anchorKeepEnd)
+      // preserve rows native retention intentionally kept far from the previous viewport
+      // when an append/prepend/local edit leaves them in place instead of scattering them
+      const retainedFar =
+        !resetTop &&
+        (previous < oldKeepStart || previous >= oldKeepEnd) &&
+        (index === previous ||
+          (anchorShift !== null && index - previous === anchorShift) ||
+          index - previous === lengthShift)
+      if (near || retainedFar) remapped.add(index)
     }
     for (const key of removed.keys()) {
       const index = positions.get(key)

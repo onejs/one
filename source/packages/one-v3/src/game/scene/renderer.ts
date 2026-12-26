@@ -5,6 +5,7 @@ import {
   markUploaded,
   onAssetEvict,
   recordOf,
+  release,
   scheduleNotify,
   touchAsset,
 } from '../assets'
@@ -27,7 +28,7 @@ import {
   type Material,
   meshLods,
 } from './components'
-import { Compute, firstCompute } from './compute'
+import { Compute } from './compute'
 import { Atmosphere, LightProbes, ReflectionProbe, Skybox } from './environment'
 import { fogWGSL } from './fog'
 import { sceneHooks } from './input'
@@ -1408,6 +1409,17 @@ type TextureTools = {
   materialLayoutEntries: typeof materialLayoutEntries
 }
 
+type RenderMaterial = NonNullable<ReturnType<typeof renderMaterial>>
+
+function releaseVariants<K>(variants?: Map<K, number>, used?: ReadonlySet<number>) {
+  if (!variants) return
+  for (const [key, id] of variants) {
+    if (used?.has(id)) continue
+    variants.delete(key)
+    release(id)
+  }
+}
+
 function needsTextures(mat: Material) {
   return (
     mat.colorTexture ||
@@ -1529,6 +1541,8 @@ export class Renderer {
   private areaLight?: string
   private loadingAreaLights?: Promise<void>
   private readonly effectIds = new Set<number>()
+  private readonly computeIds = new Set<number>()
+  private readonly countBufferIds = new Set<number>()
   private size: [number, number] = [0, 0]
   private msaaCount: 1 | 4
 
@@ -1608,6 +1622,8 @@ export class Renderer {
         renderer.loadingPost,
         renderer.needsOutputs && renderer.loadOutputs(),
         renderer.effectIds.size && renderer.loadEffects(),
+        (renderer.computeIds.size || renderer.countBufferIds.size) &&
+          renderer.loadComputes(),
         world.count(DepthOfField) && renderer.loadLens('depthOfField'),
         lighting.then(() => renderer.prepareCorePipelines()),
         Promise.all([lighting, motion]).then(() => renderer.prepareMaterials()),
@@ -1686,6 +1702,9 @@ export class Renderer {
         this.outputs?.evict(rec.id)
       } else if (rec.kind === 'compute') {
         this.computes?.evict(rec.id)
+        this.computeIds.delete(rec.id)
+      } else if (rec.kind === 'buffer') {
+        this.countBufferIds.delete(rec.id)
       } else if (rec.kind === 'effect') {
         this.effects?.evict(rec.id)
         this.effectIds.delete(rec.id)
@@ -2074,8 +2093,16 @@ export class Renderer {
     this.clusterPipeline = base.cluster
   }
 
+  private currentMaterial(asset: RenderMaterial) {
+    return (
+      !this.disposed &&
+      this.nativeAssetIds.has(asset.id) &&
+      recordOf(asset.sourceId)?.version === asset.version
+    )
+  }
+
   private ensureMaterialGpu(
-    resolved: NonNullable<ReturnType<typeof renderMaterial>>,
+    resolved: RenderMaterial,
     skin?: SkinGpu,
   ): MaterialGpu | undefined {
     const { id, value: mat } = resolved
@@ -2159,12 +2186,7 @@ export class Renderer {
         : undefined,
     ])
       .then(([pipelines, skinPipelines]) => {
-        if (this.disposed) return
-        if (
-          renderMaterial(id)?.version !== resolved.version ||
-          this.materialFeatures !== features
-        )
-          return
+        if (!this.currentMaterial(resolved) || this.materialFeatures !== features) return
         const gpu = this.installMaterialGpu(
           resolved,
           pipelines,
@@ -2199,7 +2221,7 @@ export class Renderer {
             this.compilePipelineAsync(key, descriptor),
           ),
         )
-        if (!this.disposed && renderMaterial(asset.id)?.version === asset.version)
+        if (this.currentMaterial(asset))
           this.installMaterialGpu(asset, pipelines, layout, textures?.maps)
       }),
     )
@@ -2388,7 +2410,7 @@ export class Renderer {
   }
 
   private installMaterialGpu(
-    asset: NonNullable<ReturnType<typeof renderMaterial>>,
+    asset: RenderMaterial,
     [scenePipeline, reflectionPipeline, motion, displayPipeline, ...shadowVariants]: [
       GPURenderPipeline,
       GPURenderPipeline | undefined,
@@ -2526,9 +2548,23 @@ export class Renderer {
     if (kind === 'effect') {
       if (this.effectIds.has(id)) return false
       this.effectIds.add(id)
-      if (this.post && !this.loadingEffects) this.load(this.loadEffects(), id)
+      if (this.loadingPost && !this.loadingEffects) this.load(this.loadEffects(), id)
       else if (!this.textures && this.effects?.needsTextures([id]))
         this.load(this.loadTextures(), id)
+      return true
+    }
+    if (kind === 'compute') {
+      if (this.computeIds.has(id)) return false
+      this.computeIds.add(id)
+      if (this.loadingPost && !this.loadingComputes) this.load(this.loadComputes(), id)
+      else if (this.loadingPost && !this.textures && this.computes?.needsTextures([id]))
+        this.load(this.loadTextures(), id)
+      return true
+    }
+    if (kind === 'buffer') {
+      if (this.countBufferIds.has(id)) return false
+      this.countBufferIds.add(id)
+      if (this.loadingPost && !this.loadingComputes) this.load(this.loadComputes(), id)
       return true
     }
     if (
@@ -2539,7 +2575,7 @@ export class Renderer {
     this.nativeAssetIds.add(id)
     if (kind === 'renderTarget') {
       this.needsOutputs = true
-      if (this.post && !this.loadingOutputs) {
+      if (this.loadingPost && !this.loadingOutputs) {
         this.load(this.loadOutputs(), id)
       }
     }
@@ -2551,14 +2587,12 @@ export class Renderer {
       import('./computeGpu'),
       loadSceneLights(),
       this.world.nativeWorld?.(6, 2),
-    ]).then(([{ ComputeGpu }, lights]) => {
-      if (!this.disposed)
-        this.computes = new ComputeGpu(
-          this.device,
-          this.msaaCount > 1,
-          this.world,
-          lights,
-        )
+    ]).then(async ([{ ComputeGpu }, lights]) => {
+      if (this.disposed) return
+      const computes = new ComputeGpu(this.device, this.msaaCount > 1, this.world, lights)
+      this.computes = computes
+      if (!this.textures && computes.needsTextures(this.computeIds))
+        await this.loadTextures()
     }))
   }
 
@@ -2728,11 +2762,6 @@ export class Renderer {
 
   /** exports Dawn GPU asset handles for Peach native AOT compositor */
   nativeAssets() {
-    // compute entities are not drawables, so no batch asks for their assets
-    const compute = firstCompute()
-    if (compute && !this.loadingComputes) this.load(this.loadComputes(), compute)
-    if (compute && !this.textures && this.computes?.needsTextures())
-      this.load(this.loadTextures(), compute)
     const meshes: Array<{
       id: number
       vertices: GPUBuffer
@@ -2779,10 +2808,17 @@ export class Renderer {
       maps?: ReturnType<TextureUploads['bind']>[]
       levels?: ReturnType<InstanceLevels['get']>
     }> = []
+    // only the current cameras and probes can keep this view's variants alive
+    const variants = this.cameraMaterials?.variants
+    const surveys = this.lightProbes?.surveys
+    if (variants) for (const id of variants.values()) this.nativeAssetIds.delete(id)
+    if (surveys) for (const id of surveys.values()) this.nativeAssetIds.delete(id)
     const cameraMaterials = [
       ...(this.cameraMaterials?.assets(this.world, this.nativeAssetIds) ?? []),
       ...(this.lightProbes?.materials(this.nativeAssetIds) ?? []),
     ]
+    releaseVariants(variants, this.nativeAssetIds)
+    releaseVariants(surveys, this.nativeAssetIds)
     const uploads = this.textures?.uploads
     const skin = meshes.some((mesh) => mesh.skin) ? this.skinGpu : undefined
     for (const { id, asset } of this.deviceCache.surfaces.collect(this.nativeAssetIds)) {
@@ -2868,6 +2904,8 @@ export class Renderer {
       ...this.depthOverlays,
       effects,
       computes: this.computes?.assets(
+        this.computeIds,
+        this.countBufferIds,
         uploads,
         (id) => this.outputs?.view(id),
         (work, id) => this.load(work, id),
@@ -2992,6 +3030,8 @@ export class Renderer {
     this.deviceCache.renderers.delete(this)
     this.unsubEvict()
     this.unsubAsset()
+    releaseVariants(this.cameraMaterials?.variants)
+    releaseVariants(this.lightProbes?.surveys)
     this.textures?.uploads.dispose()
     for (const b of [
       this.frameBuffer,

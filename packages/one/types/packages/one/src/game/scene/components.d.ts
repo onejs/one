@@ -348,6 +348,7 @@ export declare const meshStore: AssetStore<MeshGeometry>;
 export declare const materialStore: AssetStore<Material>;
 export declare function renderMaterial(id: number): {
     id: number;
+    sourceId: number;
     value: Material;
     version: number;
 } | undefined;

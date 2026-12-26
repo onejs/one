@@ -97,7 +97,7 @@ export function call(key, args, createWorker) {
       event.preventDefault();
       fail(new Error(event.message || 'background worker failed to load'));
     };
-    worker.onmessageerror = () => fail(new Error('background worker response could not be decoded'));
+    worker.addEventListener('messageerror', () => fail(new Error('background worker response could not be decoded')));
     connection = { worker, pending, close, next: 0 };
     active.set(key, connection);
   }

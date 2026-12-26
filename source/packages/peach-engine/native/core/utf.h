@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -67,6 +68,33 @@ inline std::u16string_view readLengthPrefixedText(const char16_t*& cursor) {
   const auto* start = cursor;
   cursor += length;
   return {start, length};
+}
+
+template<class Text>
+inline bool betweenSurrogates(const Text& text, int at) {
+  return at > 0 && at < static_cast<int>(text.size()) &&
+         text[at - 1] >= 0xd800 && text[at - 1] <= 0xdbff &&
+         text[at] >= 0xdc00 && text[at] <= 0xdfff;
+}
+
+struct Utf16Edit {
+  int start, beforeEnd, afterEnd;
+};
+
+template<class Text>
+inline Utf16Edit utf16Edit(const Text& before, const Text& after) {
+  int start = 0;
+  const int limit = std::min(before.size(), after.size());
+  while (start < limit && before[start] == after[start]) ++start;
+  if (betweenSurrogates(before, start) || betweenSurrogates(after, start)) --start;
+  int beforeEnd = before.size(), afterEnd = after.size();
+  while (beforeEnd > start && afterEnd > start && before[beforeEnd - 1] == after[afterEnd - 1]) {
+    --beforeEnd;
+    --afterEnd;
+  }
+  if (betweenSurrogates(before, beforeEnd)) ++beforeEnd;
+  if (betweenSurrogates(after, afterEnd)) ++afterEnd;
+  return {start, beforeEnd, afterEnd};
 }
 
 }  // namespace peach

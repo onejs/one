@@ -1,6 +1,7 @@
 // animated values: plain, kernel-driven, scroll-linked and platform values
 // and the node fields they drive, over a scene-table host (values.h)
 #include "values.h"
+#include "../bridge_records.h"
 #include "../peach_core_closure.h"
 #include "../style/mutation_flags.h"
 #include "../style/peach_core_closure_fields.h"
@@ -996,20 +997,14 @@ peach_status valueWrite(ValuesHost& host, const uint8_t* bytes, size_t length) {
   std::vector<std::pair<Slot*, Data>> writes;
   size_t at = 0;
   while (at < length) {
-    if (length - at < 48) return PEACH_E_SCHEMA;
-    peach_value id; uint32_t kind, size;
-    std::memcpy(&id, bytes + at, 8);
-    std::memcpy(&kind, bytes + at + 8, 4);
-    std::memcpy(&size, bytes + at + 12, 4);
-    if (size > length - at - 48) return PEACH_E_SCHEMA;
-    const size_t span = 48 + ((size_t(size) + 7) / 8) * 8;
+    peach_value_data data;
+    if (!peach::ValueRecord::read(bytes + at, length - at, data)) return PEACH_E_SCHEMA;
+    const auto span = peach::ValueRecord::size(data);
     if (span > length - at) return PEACH_E_SCHEMA;
+    const auto id = peach::BridgeRecord(bytes + at, span).read<peach_value>(0);
     auto* value = slot(host, id);
     if (!value) return PEACH_E_STALE_HANDLE;
     if (value->kernel || value->platform) return PEACH_E_STATE;
-    peach_value_data data{}; data.kind = static_cast<peach_value_kind>(kind);
-    std::memcpy(data.number, bytes + at + 16, 32);
-    data.bytes = bytes + at + 48; data.length = size;
     Data next;
     const auto status = read(&data, next);
     if (status != PEACH_OK) return status;

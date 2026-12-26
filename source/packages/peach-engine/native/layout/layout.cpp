@@ -1753,7 +1753,7 @@ std::unordered_map<int32_t, PlacedInline> gInlineFragments;
 struct PreciseLayoutOrigin {
   int32_t slot;
   int32_t swiftParent;
-  double x, y;
+  double x, y, textOffsetY;
 };
 std::vector<PreciseLayoutOrigin> gPreciseLayoutOrigins;
 #if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS)
@@ -1808,7 +1808,7 @@ const std::vector<facebook::yoga::Node*>& sourceChildren(int32_t slot) {
 }
 
 void writeFrame(YGNodeRef ref, double x, double y, double width, double height,
-                bool preserveOrigin = false) {
+                bool preserveOrigin = false, double textOffsetY = 0) {
   facebook::yoga::Node* node = facebook::yoga::resolveRef(ref);
   node->invalidateDisplayNoneLayout();
   using facebook::yoga::Dimension;
@@ -1816,11 +1816,11 @@ void writeFrame(YGNodeRef ref, double x, double y, double width, double height,
   const auto& layout = node->getLayout();
   const float fx = static_cast<float>(x), fy = static_cast<float>(y);
   const float fw = static_cast<float>(width), fh = static_cast<float>(height);
-  const bool precise = preserveOrigin ? (x != fx || y != fy) :
+  const bool precise = preserveOrigin ? (x != fx || y != fy || textOffsetY != 0) :
       (std::abs(x - fx) >= 1.0 / 64 || std::abs(y - fy) >= 1.0 / 64);
   const int32_t slot = slotOf(node);
   const auto* owner = preserveOrigin ? YGNodeGetOwner(ref) : nullptr;
-  const PreciseLayoutOrigin origin{slot, owner ? slotOf(owner) : -1, x, y};
+  const PreciseLayoutOrigin origin{slot, owner ? slotOf(owner) : -1, x, y, textOffsetY};
   bool hadPrecise = !gPreciseLayoutOrigins.empty() && gBindings[slot].preciseOrigin;
 #if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS)
   if (gCardPlacementWrites) {
@@ -2285,7 +2285,7 @@ class YogaSwiftTree final : public peach_swift::Tree {
     return true;
   }
   void place(int32_t slot, double x, double y, peach_swift::Size size,
-             peach_swift::Proposal proposal, peach_swift::Insets insets) override {
+             peach_swift::Proposal proposal, peach_swift::Insets insets, double textOffsetY = 0) override {
     if (tracksGeometrySafeArea_) peach_swift_readbacks::geometryLayoutChanged(slot, size, insets);
     YGNodeRef node = gNodes[slot];
     if (kind(slot) == peach_swift::kScroll &&
@@ -2307,7 +2307,7 @@ class YogaSwiftTree final : public peach_swift::Tree {
       if (canSkipCleanPlacement(slot) && placed.valid &&
           sameNum(placed.size.width, size.width) && sameNum(placed.size.height, size.height) &&
           sameNum(placed.proposal.width, proposal.width) && sameNum(placed.proposal.height, proposal.height)) {
-        writeFrame(node, x, y, size.width, size.height, swiftTextLeaf);
+        writeFrame(node, x, y, size.width, size.height, swiftTextLeaf, textOffsetY);
         return;
       }
       // a leaf ends laid out at the proposal it was placed with
@@ -2333,7 +2333,7 @@ class YogaSwiftTree final : public peach_swift::Tree {
       if (!gSwiftTextPlacements)
         placed = {.valid = true, .size = size, .proposal = proposal, .x = x, .y = y};
     }
-    writeFrame(node, x, y, size.width, size.height, swiftTextLeaf);
+    writeFrame(node, x, y, size.width, size.height, swiftTextLeaf, textOffsetY);
     for (const int32_t absolute : lists(slot).absolute) {
       YGNodeRef absNode = gNodes[absolute];
       auto* child = facebook::yoga::resolveRef(absNode);
@@ -5688,6 +5688,11 @@ bool hasHeldReadback(int32_t rootSlot) { return gReadbackHeld && gReadbackRoot =
 
 double roundToGrid(double value, double scale) { return roundFrame(value, scale); }
 
+double swiftTextFrameOffsetY(int32_t slot) {
+  const auto index = holdsNode(slot) ? gBindings[slot].preciseOrigin : 0;
+  return index ? gPreciseLayoutOrigins[index - 1].textOffsetY : 0;
+}
+
 void restoreSwiftLayoutOrigin(int32_t slot, double* origin) {
 #ifndef PEACH_NO_SWIFT_LAYOUT
   if (!holdsNode(slot)) return;
@@ -5743,11 +5748,15 @@ void writeFrame(int32_t slot, const double* frame) {
   gReadback.back().marks = syncDirection(slot);
 }
 
+void invalidateMeasurement(int32_t slot) {
+  if (holdsNode(slot)) facebook::yoga::resolveRef(gNodes[slot])->markDirtyAndPropagate();
+}
+
 void observeContentInsets(int32_t slot, bool observe) {
   if (!observe) gContentInsetObservers.erase(slot);
   else if (gContentInsetObservers.try_emplace(slot, std::array<double, 4>{NAN}).second) {
     markDirty(slot, kDirtyStyle);
-    if (holdsNode(slot)) facebook::yoga::resolveRef(gNodes[slot])->markDirtyAndPropagate();
+    invalidateMeasurement(slot);
   }
 }
 
@@ -5774,7 +5783,7 @@ void observeMarginBox(int32_t slot, bool observe) {
   if (!observe) gMarginBoxObservers.erase(slot);
   else if (gMarginBoxObservers.try_emplace(slot, std::array<double, 4>{NAN}).second) {
     markDirty(slot, kDirtyStyle);
-    if (holdsNode(slot)) facebook::yoga::resolveRef(gNodes[slot])->markDirtyAndPropagate();
+    invalidateMeasurement(slot);
   }
 }
 

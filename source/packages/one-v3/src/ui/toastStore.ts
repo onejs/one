@@ -155,11 +155,16 @@ export class ToastStore {
         (id === undefined || toast.id === id) && toast.transitionStatus !== 'ending',
     )
     if (!closing.length) return
-    for (const toast of closing) this.clearTimer(toast.id)
+    let releasedPress = false
+    for (const toast of closing) {
+      this.clearTimer(toast.id)
+      if (this.pressed.delete(toast.id)) releasedPress = true
+    }
     const ids = new Set(closing.map((toast) => toast.id))
     const ending = (toast: ToastObject): ToastObject =>
       ids.has(toast.id) ? { ...toast, transitionStatus: 'ending', height: 0 } : toast
     this.setToasts(markLimited(this.state.toasts.map(ending), this.limit))
+    if (releasedPress) this.syncTimers()
     for (const toast of closing) toast.onClose?.(reason)
   }
 
@@ -167,7 +172,9 @@ export class ToastStore {
   remove(id: string) {
     const toast = this.find(id)
     if (toast?.transitionStatus !== 'ending') return
+    const releasedPress = this.pressed.delete(id)
     this.setToasts(this.state.toasts.filter((item) => item.id !== id))
+    if (releasedPress) this.syncTimers()
     toast.onRemove?.()
   }
 

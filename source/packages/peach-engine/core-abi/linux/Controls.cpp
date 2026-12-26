@@ -463,7 +463,7 @@ struct Controls::Field : Slot {
   TextStyle authoredStyle;
   std::optional<uint64_t> styleGeneration;
   std::string appliedStyle;
-  int eventCount = 0, maxLength = -1;
+  int eventCount = 0, domRevision = 0, maxLength = -1;
   bool updating = false, pendingFocus = false, composing = false;
   std::string submitBehavior;
   std::pair<int, int> lastSelection = {-1, -1};
@@ -478,9 +478,57 @@ struct Controls::Toggle : Slot {
     }), this);
   }
 
+  Toggle(Controls& owner, peach_node node, bool radio)
+      : owner(owner), node(node), widget(gtk_check_button_new()), style(gtk_css_provider_new()) {
+    // gtk draws a radio for a grouped check button. the dom owns the actual group and its clicks.
+    if (radio) {
+      group = GTK_CHECK_BUTTON(g_object_ref_sink(gtk_check_button_new()));
+      gtk_check_button_set_group(GTK_CHECK_BUTTON(widget), group);
+    }
+    gtk_widget_set_focusable(widget, FALSE);
+    gtk_widget_set_can_target(widget, FALSE);
+    if (auto* indicator = gtk_widget_get_first_child(widget))
+      gtk_style_context_add_provider(gtk_widget_get_style_context(indicator),
+          GTK_STYLE_PROVIDER(style), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    mount(owner.layer_, widget);
+  }
+
+  ~Toggle() {
+    g_signal_handlers_disconnect_by_data(widget, this);
+    g_clear_object(&group);
+    g_clear_object(&style);
+  }
+
+  void configure(bool value, bool disabled, const std::string& label, const std::string& hint,
+      std::optional<uint32_t> tint = std::nullopt) {
+    updating = true;
+    gtk_widget_set_sensitive(widget, !disabled);
+    if (GTK_IS_SWITCH(widget)) gtk_switch_set_active(GTK_SWITCH(widget), value);
+    else {
+      gtk_check_button_set_active(GTK_CHECK_BUTTON(widget), value);
+      if (style && appliedTint != tint) {
+        appliedTint = tint;
+        char css[128] = "";
+        if (tint) {
+          const uint32_t rgba = (*tint << 8) | (*tint >> 24);
+          std::snprintf(css, sizeof css,
+              "check:checked, radio:checked { background-image: none; background-color: #%08x; border-color: #%08x; }",
+              rgba, rgba);
+        }
+        gtk_css_provider_load_from_string(style, css);
+      }
+    }
+    gtk_accessible_update_property(GTK_ACCESSIBLE(widget),
+        GTK_ACCESSIBLE_PROPERTY_LABEL, label.c_str(), GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, hint.c_str(), -1);
+    updating = false;
+  }
+
   Controls& owner;
   peach_node node;
   GtkWidget* widget;
+  GtkCheckButton* group = nullptr;
+  GtkCssProvider* style = nullptr;
+  std::optional<uint32_t> appliedTint;
   bool updating = false;
 };
 
@@ -745,6 +793,8 @@ void Controls::detach() {
   canvas_ = nullptr;
 }
 
+void Controls::removeInput(peach_node node) { fields_.erase(node); }
+
 void Controls::configure(peach_node node, const Props& props) {
   auto& field = fields_[node];
   if (!field || bool(field->buffer) != props.multiline) {
@@ -752,6 +802,7 @@ void Controls::configure(peach_node node, const Props& props) {
     field = std::make_unique<Field>(*this, node, props.multiline);
     field->pendingFocus = props.autoFocus;
   }
+  if (std::exchange(field->domRevision, props.domRevision) != props.domRevision) field->eventCount = 0;
   field->authoredStyle = props.style;
   field->styleGeneration.reset();
   field->maxLength = props.maxLength;
@@ -834,13 +885,18 @@ bool Controls::fill(peach_node node, const std::string& value) {
 void Controls::toggle(peach_node node, bool value, bool disabled, const std::string& label,
     const std::string& hint) {
   auto& control = toggles_[node];
-  if (!control) control = std::make_unique<Toggle>(*this, node);
-  control->updating = true;
-  gtk_widget_set_sensitive(control->widget, !disabled);
-  gtk_switch_set_active(GTK_SWITCH(control->widget), value);
-  gtk_accessible_update_property(GTK_ACCESSIBLE(control->widget),
-      GTK_ACCESSIBLE_PROPERTY_LABEL, label.c_str(), GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, hint.c_str(), -1);
-  control->updating = false;
+  if (!control || !GTK_IS_SWITCH(control->widget)) control = std::make_unique<Toggle>(*this, node);
+  control->configure(value, disabled, label, hint);
+}
+
+void Controls::checkable(peach_node node, const peach_container::DomCheckable& field) {
+  if (!field.mounted) return removeToggle(node);
+  auto& control = toggles_[node];
+  if (!control || !GTK_IS_CHECK_BUTTON(control->widget) || bool(control->group) != field.radio)
+    control = std::make_unique<Toggle>(*this, node, field.radio);
+  const auto tint = field.tint.type == peach_container::Color::Type::argb
+      ? std::optional(field.tint.argb) : std::nullopt;
+  control->configure(field.checked, field.disabled, std::string(field.label), std::string(field.hint), tint);
 }
 
 void Controls::removeToggle(peach_node node) { toggles_.erase(node); }

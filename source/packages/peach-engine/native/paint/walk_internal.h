@@ -156,8 +156,10 @@ extern "C" double* peach_scene_bookkeeping_clock();
 #include "include/utils/SkParsePath.h"
 #include "css_clip.h"
 #include "css_mask.h"
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
 #include "css_backdrop.h"
+#endif
+#if defined(__APPLE__)
 #include "css_circle_blur.h"
 #endif
 #include "modules/skparagraph/include/Paragraph.h"
@@ -1290,7 +1292,6 @@ inline void clearMaterialRecord(int slot) {
     if (slot >= 0 && slot < static_cast<int>(materials.size())) materials[slot].reset();
 }
 extern std::unordered_map<int, VariableBlurRecord> variableBlurs;
-extern std::unordered_map<int, sk_sp<SkImageFilter>> materialBlurs;
 extern peach_uikit_glass::VariableBlur variableBlur;
 
 struct BackdropGroupCapture {

@@ -874,6 +874,7 @@ public final class PeachMount {
   private boolean publishedStateValid;
   private int publishedSurface;
   private float publishedDensity, publishedFontScale;
+  private boolean publishedDrawnScopes;
   private int revision;
   private long core;
   private boolean accessibilityEnabled;
@@ -913,7 +914,8 @@ public final class PeachMount {
     float fontScale = root.getResources().getConfiguration().fontScale;
     // a service asks for what an element says and does by itself, and only gives a text another view
     boolean canDiff = publishedStateValid && this.core == core && publishedSurface == surface
-        && accessibilityEnabled == accessibility && scrollAnchors.size() == 0
+        && accessibilityEnabled == accessibility && publishedDrawnScopes == drawnScopes
+        && scrollAnchors.size() == 0
         && publishedDensity == density && publishedFontScale == fontScale;
     boolean propertiesChanged = touched.getSize() != 0;
     long[] forced = canDiff ? forcedHandles() : null;
@@ -1036,6 +1038,7 @@ public final class PeachMount {
     } else heldDraw = false;
     publishedDensity = density;
     publishedFontScale = fontScale;
+    publishedDrawnScopes = drawnScopes;
     publishedStateValid = true;
     return 0;
   }
@@ -1291,6 +1294,14 @@ public final class PeachMount {
 
           @Override public boolean contained() { return !rests() && containsScroll(handle, CSS_SCROLL_CONTAINED_X); }
 
+          @Override public boolean dispatchNestedScroll(int consumedX, int consumedY, int x, int y, int[] window) {
+            return !contained() && super.dispatchNestedScroll(consumedX, consumedY, x, y, window);
+          }
+
+          @Override public boolean dispatchNestedFling(float x, float y, boolean consumed) {
+            return !contained() && super.dispatchNestedFling(x, y, consumed);
+          }
+
           // unlike ScrollView, HorizontalScrollView takes a drag along its axis with nothing to scroll
           private boolean rests() {
             return cssScroll != 0 && !canScrollHorizontally(-1) && !canScrollHorizontally(1);
@@ -1339,8 +1350,10 @@ public final class PeachMount {
               deltaY = 0;
               scrollY = activity.heldScrollY(this, scrollY);
             }
+            // clamp overfling distance to 0 so Android's ScrollView uses EdgeEffect stretch
+            // instead of translating content by -6dp into empty background void
             return super.overScrollBy(deltaX, deltaY, scrollX, scrollY,
-                scrollRangeX, scrollRangeY, maxOverScrollX, maxOverScrollY, isTouchEvent);
+                scrollRangeX, scrollRangeY, 0, 0, isTouchEvent);
           }
 
           @Override public void fling(int velocity) {
@@ -1461,8 +1474,10 @@ public final class PeachMount {
               deltaY = 0;
               scrollY = activity.heldScrollY(this, scrollY);
             }
+            // clamp overfling distance to 0 so Android's ScrollView uses EdgeEffect stretch
+            // instead of translating content by -6dp into empty background void
             return super.overScrollBy(deltaX, deltaY, scrollX, scrollY,
-                scrollRangeX, scrollRangeY, maxOverScrollX, maxOverScrollY, isTouchEvent);
+                scrollRangeX, scrollRangeY, 0, 0, isTouchEvent);
           }
 
           @Override public void fling(int velocity) {
@@ -2032,11 +2047,11 @@ public final class PeachMount {
         ((ScrollIndicators) node.view).flash();
         continue;
       }
-      if (command.command == SEEK_SCROLL_END) {
+      if (command.command == SEEK_SCROLL_END && node.cssScroll == 0) {
         startScrollSeek(command.handle, node, node.coastVelocity);
         continue;
       }
-      boolean end = command.command == SCROLL_TO_END;
+      boolean end = command.command == SCROLL_TO_END || command.command == SEEK_SCROLL_END;
       beginScrollCommand(node);
       if (command.animated && node.view instanceof PlainScroll) {
         ((PlainScroll) node.view).motion().animate(node.view);

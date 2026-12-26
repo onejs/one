@@ -257,4 +257,5 @@ export function configureInput(
 
 export function clearControl(node: PeachNode) {
   containerListeners.delete(node)
+  __peachCall('clearControl', node)
 }

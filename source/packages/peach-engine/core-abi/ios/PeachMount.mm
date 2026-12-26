@@ -14,6 +14,7 @@
 #import "PeachSafeArea.h"
 #import "PeachReservedRegions.h"
 #import "PeachMount.h"
+#include "../core/calls.h"
 #import "PeachDiagnostics.h"
 #import "PeachDrawnRow.h"
 #import "PeachGestures.h"
@@ -91,6 +92,7 @@
 #include <unordered_set>
 #include <utility>
 using namespace peach_composite;
+using peach::core_calls::ScrollCommand;
 
 static void runDiscardDetachedRasters(__weak UIView* detached, int deferRemaining) {
   UIView* candidate = detached;
@@ -798,14 +800,11 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
     double position, offset;
     BOOL clampToContent;
   };
-  struct ScrollCommand {
-    peach_node node;
-    PeachScrollCommand command;
-    CGPoint offset;
-    BOOL animated;
+  struct PendingScroll {
+    ScrollCommand command;
     std::optional<ListScrollTarget> item;
   };
-  std::vector<ScrollCommand> _scrollCommands;
+  std::vector<PendingScroll> _scrollCommands;
 }
 
 - (instancetype)initWithRoot:(UIView*)root requestFrame:(void (^)(void))requestFrame {
@@ -951,43 +950,43 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
   [_imageZoomMarker setContent:view];
   return identifier;
 }
-- (void)queueScroll:(ScrollCommand)command {
-  const auto& entry = _mounted[command.node];
-  if (entry.cssClip || entry.clipsOwnBounds || entry.flat) _dirtyAttachments.insert(command.node);
-  _scrollCommands.push_back(std::move(command));
+- (void)queueScroll:(PendingScroll)pending {
+  const auto& entry = _mounted[pending.command.node];
+  if (entry.cssClip || entry.clipsOwnBounds || entry.flat) _dirtyAttachments.insert(pending.command.node);
+  _scrollCommands.push_back(std::move(pending));
 }
-- (void)scroll:(peach_node)node command:(PeachScrollCommand)command offset:(CGPoint)offset animated:(BOOL)animated {
-  [self queueScroll:{node, command, offset, animated, std::nullopt}];
+- (void)scroll:(ScrollCommand)command {
+  [self queueScroll:{command, std::nullopt}];
 }
 - (peach_status)scrollList:(peach_node)list index:(uint32_t)index position:(double)position
                    offset:(double)offset animated:(BOOL)animated clampToContent:(BOOL)clampToContent {
   peach::list::ItemTarget item{index};
   const auto status = peach_core_impl::readListItem(_core, list, item, nullptr);
   if (status == PEACH_OK)
-    [self queueScroll:{item.scroll, PeachScrollCommandTo, CGPointZero, animated,
+    [self queueScroll:{{item.scroll, ScrollCommand::To, 0, 0, bool(animated)},
                        ListScrollTarget{list, item, position, offset, clampToContent}}];
   return status;
 }
 - (void)flushScrollCommands {
-  std::vector<ScrollCommand> commands;
+  std::vector<PendingScroll> commands;
   commands.swap(_scrollCommands);
-  for (auto& command : commands) {
+  for (auto& [command, target] : commands) {
     // a css scroll container scrolls in the scroll view inside its box
     const auto& entry = _mounted[command.node];
     PeachScrollView* view = entry.cssScroll ?: static_cast<PeachScrollView*>(entry.view);
     if (![view isKindOfClass:PeachScrollView.class]) continue;
-    if (auto& target = command.item) {
+    if (target) {
       peach_list_item_record item{};
       if (peach_core_impl::readListItem(_core, target->list, target->item, &item) == PEACH_OK)
         [view scrollToItem:item.frame position:target->position offset:target->offset
                   animated:command.animated clampToContent:target->clampToContent];
       continue;
     }
-    switch (command.command) {
-      case PeachScrollCommandTo: [view scrollTo:command.offset animated:command.animated]; break;
-      case PeachScrollCommandEnd: [view scrollToEnd:command.animated]; break;
-      case PeachScrollCommandSeekEnd: [view seekEnd]; break;
-      case PeachScrollCommandFlash: [view flashScrollIndicators]; break;
+    switch (command.kind) {
+      case ScrollCommand::To: [view scrollTo:CGPointMake(command.x, command.y) animated:command.animated]; break;
+      case ScrollCommand::End: [view scrollToEnd:command.animated]; break;
+      case ScrollCommand::SeekEnd: [view seekEnd]; break;
+      case ScrollCommand::Flash: [view flashScrollIndicators]; break;
     }
   }
 }
@@ -1892,8 +1891,8 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
 
 - (void)markBackdropDirtyForMotionsAndScrollCommands {
   if (!_gpu.hasBackdropShaders) return;
-  for (const auto& command : _scrollCommands) {
-    const auto& entry = _mounted[command.node];
+  for (const auto& pending : _scrollCommands) {
+    const auto& entry = _mounted[pending.command.node];
     if (UIView* view = entry.cssScroll ?: entry.view) [self markBackdropDirtyInView:view];
     else if (entry.backing) [self markBackdropDirtyInLayer:entry.backing order:nullptr];
   }
@@ -2322,14 +2321,22 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
 - (void)dropContainer:(peach_node)node {
   [PeachFindNodeObject(_containers, node) detach];
   _containers.erase(node);
+  _controlChanges.erase(node);
+  NSNumber* key = @(node);
+  [_cssColoredControls removeObject:key];
+  [_cssTextControls removeObject:key];
   peach_core_impl::layersSetPlatformFact(_core, node, peach_core_impl::LayerPlatformFact::placement, false);
 }
 
-- (void)systemButton:(peach_node)node {
+- (void)clearControl:(peach_node)node {
   id<PeachContainer> container = PeachFindNodeObject(_containers, node);
-  // an input keeps its element when its type changes
   if ([(id)container isKindOfClass:PeachTextarea.class] || [(id)container isKindOfClass:PeachSwiftUIClassIfLoaded()])
     [self dropContainer:node];
+}
+
+- (void)systemButton:(peach_node)node {
+  // an input keeps its element when its type changes
+  [self clearControl:node];
   if (_systemButtons.try_emplace(node, nil).second) _cssControlsConfigured = YES;
 }
 
@@ -4311,7 +4318,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   const auto* doubles = _core->table->doubles(slot);
   return (uint32_t((*model.scroll)[kScrollFlags]) & kScrollEnabled) ||
       doubles[peach_scene::kScrollX] != 0 || doubles[peach_scene::kScrollY] != 0 ||
-      std::ranges::any_of(_scrollCommands, [&](const ScrollCommand& command) { return command.node == node; });
+      std::ranges::any_of(_scrollCommands, [&](const auto& pending) { return pending.command.node == node; });
 }
 
 - (void)classifyLayer:(uint32_t)id changed:(const std::vector<PeachLayerUpdate>&)changed {

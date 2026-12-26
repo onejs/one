@@ -602,7 +602,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
     bool current = kind == kKindText    ? textCurrent(walk, slot)
                    : kind == kKindImage ? imageCurrent(walk, slot)
                                         : kind == kKindPicture && pictureCurrent(walk, slot);
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
     if (!current && kind == kKindPicture && peach_paint::cssRasterPictures) {
         const auto& source = *peach_paint::cssRasterPictures;
         current = source.prepare(source.context, slot);

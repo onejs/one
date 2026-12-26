@@ -9,6 +9,7 @@
 #include "../peach_core_leaf.h"
 #include "../peach_core_mount.h"
 #include "../../native/core/peach_core_scroll.h"
+#include "../../native/core/peach_core_text.h"
 #include "peach_core_closure_fields.h"
 
 #include <fontconfig/fontconfig.h>
@@ -111,34 +112,69 @@ void core_viewport_class_init(CoreViewportClass* klass) {
 
 double now() { return g_get_monotonic_time() / 1000.0; }
 
-void systemFont(peach_core* core, GtkWidget* widget) {
+}  // namespace
+
+void DesktopApplication::ensureSystemFonts(GtkWidget* widget) {
+  if (!core_) return;
   auto* settings = gtk_widget_get_settings(widget);
   char* name = nullptr;
   g_object_get(settings, "gtk-font-name", &name, nullptr);
   auto* description = pango_font_description_from_string(name);
-  auto* pattern = FcPatternCreate();
-  FcPatternAddString(pattern, FC_FAMILY,
-      reinterpret_cast<const FcChar8*>(pango_font_description_get_family(description)));
-  FcConfigSubstitute(nullptr, pattern, FcMatchPattern);
-  FcDefaultSubstitute(pattern);
-  FcResult result;
-  auto* match = FcFontMatch(nullptr, pattern, &result);
-  FcChar8* path = nullptr;
-  if (match && FcPatternGetString(match, FC_FILE, 0, &path) == FcResultMatch) {
-    char* bytes = nullptr;
-    gsize size = 0;
-    if (g_file_get_contents(reinterpret_cast<const char*>(path), &bytes, &size, nullptr)) {
-      peach_closure_font(core, 0, reinterpret_cast<const uint8_t*>(bytes), size);
-      g_free(bytes);
+  const char* uiFamily = pango_font_description_get_family(description);
+  std::unordered_map<std::string, std::string> fileCache;
+  static constexpr std::pair<int, int> styles[] = {
+      {FC_WEIGHT_REGULAR, FC_SLANT_ROMAN},
+      {FC_WEIGHT_BOLD, FC_SLANT_ROMAN},
+      {FC_WEIGHT_REGULAR, FC_SLANT_ITALIC},
+      {FC_WEIGHT_BOLD, FC_SLANT_ITALIC},
+  };
+  const auto loadFamily = [&](const char* queryFamily, const char* registerFamily) {
+    if (!queryFamily || !*queryFamily) return;
+    peach_atom familyAtom = 0;
+    if (registerFamily && *registerFamily &&
+        peach_core_atom(core_, registerFamily, std::strlen(registerFamily), &familyAtom) != PEACH_OK)
+      return;
+    for (const auto& [weight, slant] : styles) {
+      auto* pattern = FcPatternCreate();
+      FcPatternAddString(pattern, FC_FAMILY, reinterpret_cast<const FcChar8*>(queryFamily));
+      FcPatternAddInteger(pattern, FC_WEIGHT, weight);
+      FcPatternAddInteger(pattern, FC_SLANT, slant);
+      FcConfigSubstitute(nullptr, pattern, FcMatchPattern);
+      FcDefaultSubstitute(pattern);
+      FcResult result;
+      auto* match = FcFontMatch(nullptr, pattern, &result);
+      FcChar8* path = nullptr;
+      if (match && FcPatternGetString(match, FC_FILE, 0, &path) == FcResultMatch && path) {
+        const std::string file(reinterpret_cast<const char*>(path));
+        std::string key(registerFamily ? registerFamily : "");
+        key.push_back('\0');
+        key += file;
+        if (loadedFonts_.insert(key).second) {
+          auto cached = fileCache.find(file);
+          if (cached == fileCache.end()) {
+            char* bytes = nullptr;
+            gsize size = 0;
+            if (g_file_get_contents(file.c_str(), &bytes, &size, nullptr)) {
+              cached = fileCache.emplace(file, std::string(bytes, size)).first;
+              g_free(bytes);
+            }
+          }
+          if (cached != fileCache.end() && !cached->second.empty())
+            peach_closure_font(core_, familyAtom,
+                reinterpret_cast<const uint8_t*>(cached->second.data()), cached->second.size());
+        }
+      }
+      if (match) FcPatternDestroy(match);
+      FcPatternDestroy(pattern);
     }
-  }
-  if (match) FcPatternDestroy(match);
-  FcPatternDestroy(pattern);
+  };
+  loadFamily(uiFamily, nullptr);
+  loadFamily("sans-serif", "sans-serif");
+  loadFamily("serif", "serif");
+  loadFamily("monospace", "monospace");
   pango_font_description_free(description);
   g_free(name);
 }
-
-}  // namespace
 
 DesktopApplication::~DesktopApplication() { close(); }
 
@@ -195,7 +231,7 @@ bool DesktopApplication::open(const char* id, const char* title) {
     auto& app = *static_cast<DesktopApplication*>(self);
     if (app.resource) app.resource(id, "");
   }, this);
-  peach_css_set_dom_capabilities(core_, PEACH_DOM_OPENS_LINKS | PEACH_DOM_NATIVE_CHECKBOX);
+  peach_css_set_dom_capabilities(core_, PEACH_DOM_OPENS_LINKS);
   imageLoads_ = g_cancellable_new();
   imageDecoders_ = g_thread_pool_new_full(decodeRasterImage, nullptr, g_object_unref, 2, FALSE, nullptr);
   const peach_leaf_measurer leaves{this, [](void* user, peach_node node,
@@ -223,6 +259,7 @@ void DesktopApplication::close() {
   g_clear_object(&imageLoads_);
   if (core_) peach_core_destroy(core_);
   core_ = nullptr;
+  loadedFonts_.clear();
   if (style_) {
     gtk_style_context_remove_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(style_));
     g_clear_object(&style_);
@@ -425,7 +462,7 @@ bool Desktop::open(const char* title, const WindowStyle& style) {
   }
 
   configure(style);
-  systemFont(core_, canvas_);
+  app_.ensureSystemFonts(canvas_);
   installInput();
 
   g_signal_connect(window_, "close-request", G_CALLBACK(+[](GtkWindow*, Desktop* self) -> gboolean {
@@ -437,13 +474,14 @@ bool Desktop::open(const char* title, const WindowStyle& style) {
   }), this);
   g_signal_connect_swapped(gtk_widget_get_settings(canvas_), "notify::gtk-font-name", G_CALLBACK(+[](
       Desktop* self) {
-    systemFont(self->core_, self->canvas_);
+    self->app_.ensureSystemFonts(self->canvas_);
     self->requestFrame();
   }), this);
-  g_signal_connect_swapped(adw_style_manager_get_default(), "notify::dark", G_CALLBACK(+[](
-      Desktop* self) { self->queueWindowUpdate(); }), this);
-  g_signal_connect_swapped(canvas_, "resize", G_CALLBACK(+[](
-      Desktop* self) { self->queueWindowUpdate(); }), this);
+  const auto changed = G_CALLBACK(+[](Desktop* self) { self->queueWindowUpdate(); });
+  g_signal_connect_swapped(gtk_widget_get_settings(canvas_), "notify::gtk-enable-animations", changed, this);
+  for (const auto* signal : {"notify::dark", "notify::high-contrast"})
+    g_signal_connect_swapped(adw_style_manager_get_default(), signal, changed, this);
+  g_signal_connect_swapped(canvas_, "resize", changed, this);
   g_signal_connect(canvas_, "map", G_CALLBACK(+[](GtkWidget*, Desktop* self) {
     if (!self->mount()) {
       std::fputs("GTK could not mount the core Vulkan surface\n", stderr);
@@ -722,11 +760,14 @@ void Desktop::close() {
   surface_ = 0;
 }
 
-peach_device Desktop::metrics() const {
+desktop::Metrics Desktop::metrics() const {
   auto* gdkSurface = gtk_native_get_surface(GTK_NATIVE(window_));
-  return {PEACH_PERSONALITY_NONE, double(gtk_widget_get_width(canvas_)),
-      double(gtk_widget_get_height(canvas_)), gdk_surface_get_scale(gdkSurface),
-      0, 0, 0, 0, uint32_t(appearance_.value_or(adw_style_manager_get_dark(adw_style_manager_get_default())))};
+  auto* style = adw_style_manager_get_default();
+  gboolean animations = TRUE;
+  g_object_get(gtk_widget_get_settings(canvas_), "gtk-enable-animations", &animations, nullptr);
+  return {double(gtk_widget_get_width(canvas_)), double(gtk_widget_get_height(canvas_)),
+      gdk_surface_get_scale(gdkSurface), appearance_.value_or(adw_style_manager_get_dark(style)),
+      !animations, bool(adw_style_manager_get_high_contrast(style))};
 }
 
 void Desktop::requestFrame() {
@@ -749,28 +790,22 @@ void Desktop::updateWindow() {
   if (!gtk_widget_get_mapped(canvas_)) return;
   const auto next = metrics();
   if (next.width <= 0 || next.height <= 0) return;
-  if (!surface_) {
-    if (peach_surface_create(core_, &next, &surface_) != PEACH_OK) {
-      running_ = false;
-      return;
-    }
+  const bool initial = !surface_;
+  const bool changed = initial || device_ != next;
+  if (changed && device_.apply(core_, surface_, next) != PEACH_OK) {
+    running_ = false;
+    return;
+  }
+  if (initial) {
     app_.add(surface_, *this);
     if (peach_scroll_host(core_, surface_, PEACH_SCROLL_HOST_PLATFORM) != PEACH_OK ||
         !target_.attach(core_, surface_)) {
       running_ = false;
       return;
     }
-    device_ = next;
-  } else if (next.width != device_.width || next.height != device_.height ||
-      next.scale != device_.scale || next.dark != device_.dark) {
-    if (peach_surface_set_device(core_, surface_, &next) != PEACH_OK) {
-      running_ = false;
-      return;
-    }
-    device_ = next;
   }
   reportTitlebarArea();
-  if (windowChanged) windowChanged(device_);
+  if (windowChanged) windowChanged(device_, changed);
   requestFrame();
 }
 
@@ -804,14 +839,8 @@ void Desktop::reportTitlebarArea() {
   peach_css_titlebar_area(core_, surface_, &area);
 }
 
-bool Desktop::reducedMotion() const {
-  gboolean enabled = TRUE;
-  g_object_get(gtk_widget_get_settings(canvas_), "gtk-enable-animations", &enabled, nullptr);
-  return !enabled;
-}
-
 void Desktop::skinRipple(const char* source, double duration) {
-  if (!canvas_ || !surface_ || reducedMotion()) return;
+  if (!canvas_ || !surface_ || device_.reducedMotion) return;
   target_.skinRipple(core_, surface_, source, duration);
   requestFrame();
 }
@@ -905,7 +934,7 @@ peach_status Desktop::paint(double time) {
       if (desktop.surface_) desktop.accessibility_.layout(desktop.core_, desktop.surface_, desktop.controls);
       return G_SOURCE_REMOVE;
     }, this);
-  return target_.present(core_, surface_, time, 0, target_.rippling() && reducedMotion());
+  return target_.present(core_, surface_, time, 0, target_.rippling() && device_.reducedMotion);
 }
 
 void Desktop::pointer(peach_pointer_phase phase, double x, double y, uint32_t id) {
@@ -1073,11 +1102,8 @@ void Desktop::hover(GtkEventControllerMotion* controller, double x, double y) {
   if (!synthetic) peach_input_hover(core_, surface_, PEACH_HOVER_MOVE, 1, x, y, now());
   const auto style = peach_css_generation(core_);
   if (!sameTarget || hover_->style != style) {
-    const peach_core_impl::SurfaceScope scope(core_, surface_);
-    const auto slot = peach_core_impl::domPointerTarget(core_, peach_core_impl::slotOf(core_, target));
-    const auto element = slot >= 0 ? core_->table->handle(slot) : target;
     char name[32]{};
-    const auto size = element ? peach_node_computed_value(core_, element, "cursor", 6, name, sizeof(name) - 1) : 0;
+    const auto size = peach_mount_cursor(core_, surface_, target, name, sizeof(name) - 1);
     const bool automatic = size == 0 || size >= sizeof(name) || std::string_view(name) == "auto";
     auto* cursor = gtk_widget_get_cursor(canvas);
     if (automatic ? cursor != nullptr : !cursor || g_strcmp0(gdk_cursor_get_name(cursor), name))

@@ -18,8 +18,7 @@ export class KernelBuilder implements Kernel {
   #interned = new Map<string, number>()
   #tables = new Map<string, number>()
 
-  // pure-js interning matches kernel_client.h (integer operands equate -0/0,
-  // imm and pool words preserve signed zeros) without a bridge call per op
+  // integer operands equate signed zeros, while constants and pool entries preserve them
   instruction(op: number, a = 0, b = 0, c = 0, imm = 0) {
     const key = `${op || 0}:${a || 0}:${b || 0}:${c || 0}:${numberKey(imm)}`
     const held = this.#interned.get(key)

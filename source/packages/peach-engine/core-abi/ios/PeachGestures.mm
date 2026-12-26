@@ -14,6 +14,7 @@
 #import <objc/runtime.h>
 #include "../core/core.h"
 #include "../native/JscApiLock.h"
+#include "../native/JscEventObjects.h"
 #include "../peach_core_layers.h"
 #include "../peach_core_world.h"
 #include <cstdio>
@@ -291,8 +292,6 @@ struct GestureKeys {
   JSStringRef rotation = JSStringCreateWithUTF8CString("rotation");
   JSStringRef focalX = JSStringCreateWithUTF8CString("focalX");
   JSStringRef focalY = JSStringCreateWithUTF8CString("focalY");
-  JSStringRef pointer = JSStringCreateWithUTF8CString("pointer");
-  JSStringRef stationary = JSStringCreateWithUTF8CString("stationary");
   JSStringRef width = JSStringCreateWithUTF8CString("width");
   JSStringRef height = JSStringCreateWithUTF8CString("height");
 };
@@ -300,15 +299,6 @@ struct GestureKeys {
 static const GestureKeys& gestureKeys() {
   static const GestureKeys keys;
   return keys;
-}
-
-static JSValueRef handleString(JSContextRef context, uint64_t handle) {
-  char buf[24];
-  std::snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(handle));
-  JSStringRef str = JSStringCreateWithUTF8CString(buf);
-  JSValueRef value = JSValueMakeString(context, str);
-  JSStringRelease(str);
-  return value;
 }
 
 static inline void setNum(JSContextRef ctx, JSObjectRef obj, JSStringRef key, double val) {
@@ -601,7 +591,7 @@ static BOOL allTouchesFinished(UIGestureRecognizer* recognizer, UIEvent* event) 
   JSGlobalContextRef ctx = self.owner.context;
   if (!ctx) return;
   peach::JscApiLock lock(ctx);
-  const JSValueRef args[2] = {handleString(ctx, self.node), JSValueMakeBoolean(ctx, self.on)};
+  const JSValueRef args[2] = {peach::jsc::eventHandle(ctx, self.node), JSValueMakeBoolean(ctx, self.on)};
   [self.owner.runtime invoke:"peachSwitchChange" count:2 args:args];
 }
 @end
@@ -1021,7 +1011,7 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
   setNum(ctx, payload, k.rotation, event->rotation);
   setNum(ctx, payload, k.focalX, event->focal_x);
   setNum(ctx, payload, k.focalY, event->focal_y);
-  const JSValueRef args[2] = {handleString(ctx, handle), payload};
+  const JSValueRef args[2] = {peach::jsc::eventHandle(ctx, handle), payload};
   [self.runtime invoke:"peachGestureEvent" count:2 args:args];
   JSValueUnprotect(ctx, payload);
   return YES;
@@ -1553,29 +1543,10 @@ void PeachPrepareGestures(PeachJSC* runtime, JSGlobalContextRef context) {
       JSGlobalContextRef ctx = owner.context;
       if (!ctx) return;
       peach::JscApiLock lock(ctx);
-      const auto& k = gestureKeys();
-      JSObjectRef list = JSObjectMakeArray(ctx, 0, nullptr, nullptr);
-      JSValueProtect(ctx, list);
-      for (size_t index = 0; index < count; ++index) {
-        JSObjectRef item = JSObjectMake(ctx, nullptr, nullptr);
-        JSValueProtect(ctx, item);
-        setNum(ctx, item, k.pointer, points[index].pointer);
-        setBool(ctx, item, k.stationary, points[index].stationary != 0);
-        setNum(ctx, item, k.x, points[index].x);
-        setNum(ctx, item, k.y, points[index].y);
-        setNum(ctx, item, k.surfaceX, points[index].surface_x);
-        setNum(ctx, item, k.surfaceY, points[index].surface_y);
-        JSObjectSetPropertyAtIndex(ctx, list, static_cast<unsigned>(index), item, nullptr);
-        JSValueUnprotect(ctx, item);
-      }
-      const JSValueRef args[4] = {
-        handleString(ctx, handle),
-        JSValueMakeNumber(ctx, phase),
-        list,
-        JSValueMakeBoolean(ctx, contentTouch != 0),
-      };
-      [owner.runtime invoke:"peachGesturePointer" count:4 args:args];
-      JSValueUnprotect(ctx, list);
+      peach::jsc::gesturePointers(ctx, handle, phase, points, count, contentTouch,
+          [&](const char* name, size_t length, const JSValueRef* args) {
+            [owner.runtime invoke:name count:length args:args];
+          });
     },
     [](void* user, peach_recognizer handle, const int* pointers, size_t count) {
       PeachGestures* owner = (__bridge PeachGestures*)user;

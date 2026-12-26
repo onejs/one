@@ -3,6 +3,7 @@
 // ExpoModulesCore, so expo-font's JavaScript runs unchanged. A family that
 // finishes loading posts PeachFontFamilyLoaded before its promise settles.
 #import "PeachText.h"
+#import "PeachContainer.h"
 #import <CoreText/CoreText.h>
 #if !PEACH_PLAIN_IOS
 #import <React/RCTBridgeModule.h>
@@ -82,9 +83,12 @@ void swizzleFontNames();
 
 void setFaces(std::vector<Face> faces, NSString* alias) {
   swizzleFontNames();
-  std::lock_guard lock(aliasLock);
-  if (auto existing = facesFor(alias)) *existing = std::move(faces);
-  else aliases().emplace_back(alias, std::move(faces));
+  {
+    std::lock_guard lock(aliasLock);
+    if (auto existing = facesFor(alias)) *existing = std::move(faces);
+    else aliases().emplace_back(alias, std::move(faces));
+  }
+  PeachClearBarFontCache();
 }
 }  // namespace
 
@@ -308,6 +312,7 @@ RCT_EXPORT_MODULE(ExpoFontLoader)
 // text that measured with a fallback re-measures before the promise settles
 - (void)loaded:(NSString*)alias resolve:(RCTPromiseResolveBlock)resolve {
   dispatch_async(dispatch_get_main_queue(), ^{
+    PeachClearBarFontCache();
     [NSNotificationCenter.defaultCenter postNotificationName:PeachFontFamilyLoaded object:alias];
     resolve(nil);
   });

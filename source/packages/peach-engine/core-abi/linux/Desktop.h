@@ -4,6 +4,7 @@
 #include "Controls.h"
 #include "Runtime.h"
 #include "WaylandTarget.h"
+#include "../native/DesktopMetrics.h"
 #include "../../native/composite/shader_pass.h"
 
 #include <adwaita.h>
@@ -16,6 +17,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace peach::linux_host {
@@ -40,6 +42,7 @@ class DesktopApplication {
   void disconnectRuntime();
   const Runtime* runtime = nullptr;
   void resourceReady(peach_resource, std::span<const uint8_t> bytes);
+  void ensureSystemFonts(GtkWidget* widget);
   size_t takeActionGroup() { return ++actionGroups_; }
   GtkApplication* gtk() const { return app_ ? GTK_APPLICATION(app_) : nullptr; }
   peach_core* core() const { return core_; }
@@ -63,6 +66,7 @@ class DesktopApplication {
   guint tick_ = 0;
   bool frameArmed_ = false;
   std::unordered_map<peach_surface, Desktop*> surfaces_;
+  std::unordered_set<std::string> loadedFonts_;
 };
 
 class Desktop {
@@ -104,7 +108,7 @@ class Desktop {
   void shaderUniforms(peach_node node, std::span<const uint8_t> data);
   void canvasFrame(peach_node node, uint32_t width, uint32_t height, uint32_t stride,
                    std::span<const uint8_t> pixels, bool bgra, bool opaque);
-  peach_device metrics() const;
+  desktop::Metrics metrics() const;
   std::optional<graphene_point_t> inputOrigin() const;
 
   peach_core* core() const { return core_; }
@@ -137,7 +141,7 @@ class Desktop {
   // the client's answer to a wheel the core held
   void resolveWheel(uint32_t held, bool prevented);
 
-  std::function<void(const peach_device&)> windowChanged;
+  std::function<void(const desktop::Metrics&, bool)> windowChanged;
   std::function<void(double)> frame;
   Key key;
   PresentationEvent presentationEvent;
@@ -159,7 +163,6 @@ class Desktop {
   void touchScroll(GdkEvent* event);
   void prepareScroll(GdkEvent* event, const graphene_point_t& local);
   void aimScroll(double x, double y, bool horizontal);
-  bool reducedMotion() const;
   bool dismissTopPresentation(bool popoversOnly);
   void bindPresentations();
   peach_node paintPresentations(double time);
@@ -208,7 +211,7 @@ class Desktop {
   };
   void applyWheel(const HeldWheel& wheel);
   std::unordered_map<uint32_t, HeldWheel> heldWheels_;
-  peach_device device_{};
+  desktop::Metrics device_{};
   std::optional<bool> appearance_;
   double nextDue_ = NAN;
   bool running_ = false, needsPaint_ = false, pressed_ = false;

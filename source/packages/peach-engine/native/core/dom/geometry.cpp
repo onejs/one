@@ -69,18 +69,34 @@ double scrollPadding(const CssSnapStyle& style, int edge, double span) {
   return std::max(0.0, style.padding[edge] + span * style.fraction[edge]);
 }
 
+enum class AlignMode { Start, Center, End, Nearest, CenterIfNeeded };
+
+AlignMode toAlignMode(peach_scroll_align align) {
+  switch (align) {
+    case PEACH_SCROLL_ALIGN_START: return AlignMode::Start;
+    case PEACH_SCROLL_ALIGN_CENTER: return AlignMode::Center;
+    case PEACH_SCROLL_ALIGN_END: return AlignMode::End;
+    default: return AlignMode::Nearest;
+  }
+}
+
 // one axis of cssom view's scroll-into-view position: the offset that aligns
 // the element's span [low, high) in the scrollport [portLow, portHigh)
-double alignedOffset(peach_scroll_align align, double offset, double low, double high,
+double alignedOffset(AlignMode align, double offset, double low, double high,
                      double portLow, double portHigh) {
   const double size = high - low, port = portHigh - portLow;
-  if (align == PEACH_SCROLL_ALIGN_NEAREST) {
-    if (low >= portLow && high <= portHigh) return offset;
-    if (low < portLow && high > portHigh) return offset;
-    align = (low < portLow) == (size <= port) ? PEACH_SCROLL_ALIGN_START : PEACH_SCROLL_ALIGN_END;
+  if (align == AlignMode::Nearest || align == AlignMode::CenterIfNeeded) {
+    if ((low >= portLow && high <= portHigh) || (low <= portLow && high >= portHigh))
+      return offset;
+    if (align == AlignMode::CenterIfNeeded && (high <= portLow || low >= portHigh)) {
+      align = size <= port ? AlignMode::Center
+                           : (low >= portHigh ? AlignMode::Start : AlignMode::End);
+    } else {
+      align = (low < portLow) == (size <= port) ? AlignMode::Start : AlignMode::End;
+    }
   }
-  if (align == PEACH_SCROLL_ALIGN_START) return std::round(offset + low - portLow);
-  if (align == PEACH_SCROLL_ALIGN_END) return std::round(offset + high - portHigh);
+  if (align == AlignMode::Start) return std::round(offset + low - portLow);
+  if (align == AlignMode::End) return std::round(offset + high - portHigh);
   return std::round(offset + (low + high - portLow - portHigh) / 2);
 }
 
@@ -208,21 +224,39 @@ peach_rect peach_core_impl::projectNodeBox(const DomTree& tree, int slot, peach_
     }
     ox += d[flags & kPresentedBox ? kPresentedX : kX];
     oy += d[flags & kPresentedBox ? kPresentedY : kY];
-    const int projected = peach_paint::cssPaintParent(at);
+    int projected = peach_paint::cssPaintParent(at);
     // Screen-space projection walks the visual scene parent so adopted subtrees
     // (e.g. a sheet's content inside SheetCard) include their container's frame.
-    const int parent = projected >= 0 ? projected
+    int parent = projected >= 0 ? projected
         : stop >= 0 ? tree.parent(at)
                     : tree.integers(at)[kParent];
-    if (parent < 0) break;
+    bool projectedScroll = true;
     if (projected >= 0) {
-      const auto place = peach_paint::projectedPlacement(at);
+      auto projection = peach_paint::cssPaintProjection(at);
+      if (stop >= 0) {
+        bool hitContaining = projection.containing < 0;
+        for (int cur = tree.integers(at)[kParent]; cur >= 0 && cur != projected;
+             cur = tree.integers(cur)[kParent]) {
+          hitContaining |= cur == projection.containing;
+          if (cur == stop) {
+            projection.host = stop;
+            projected = stop;
+            parent = stop;
+            projectedScroll = hitContaining;
+            break;
+          }
+        }
+      }
+      const auto place = peach_paint::projectedPlacement(at, projection);
       ox += place.x;
       oy += place.y;
     }
-    const auto* pd = tree.doubles(parent);
-    ox -= pd[kScrollX];
-    oy -= pd[kScrollY];
+    if (parent < 0) break;
+    if (projectedScroll) {
+      const auto* pd = tree.doubles(parent);
+      ox -= pd[kScrollX];
+      oy -= pd[kScrollY];
+    }
     at = parent;
   }
   if (!transformed) return {box.x + ox, box.y + oy, box.width, box.height};
@@ -261,30 +295,35 @@ size_t peach_core_impl::nodeClientRects(const DomTree& tree, int slot, peach_rec
   return 1;
 }
 
-size_t peach_core_impl::nodeScrollIntoView(GeometryHost& host, int slot, peach_scroll_align block,
-                                           peach_scroll_align inline_align,
-                                           peach_scroll_target* out, size_t cap) {
+namespace {
+size_t scrollTargets(GeometryHost& host, int slot, AlignMode block, AlignMode inline_align,
+                     peach_scroll_target* out, size_t cap) {
   if (!nodeRendered(host, slot)) return 0;
-  auto element = nodeClientRect(host, slot);
-  if (const auto* style = host.snapStyle(slot)) {
-    const auto& margin = style->margin;
-    element.x -= margin[3];
-    element.y -= margin[0];
-    element.width += margin[3] + margin[1];
-    element.height += margin[0] + margin[2];
-  }
+  if ((inline_align == AlignMode::Start || inline_align == AlignMode::End) &&
+      peach_layout::holdsNode(slot) && peach_layout::rightToLeft(slot))
+    inline_align = inline_align == AlignMode::Start ? AlignMode::End : AlignMode::Start;
+  peach_rect box = localBox(slot, host.doubles(slot));
+  const auto* targetSnap = host.snapStyle(slot);
+  const double margin[4] = {
+    targetSnap ? targetSnap->margin[0] : 0.0,
+    targetSnap ? targetSnap->margin[1] : 0.0,
+    targetSnap ? targetSnap->margin[2] : 0.0,
+    targetSnap ? targetSnap->margin[3] : 0.0,
+  };
+  int origin = slot;
   size_t count = 0;
   size_t steps = 0;
   for (int at = scrollIntoViewParent(host, slot); at >= 0 && steps < 4096;
        at = scrollIntoViewParent(host, at), ++steps) {
     if (!host.isScrollContainer(at)) continue;
+    box = projectNodeBox(host, origin, box, at);
     const auto* d = host.doubles(at);
     const auto* border = d + kBorderWidths;
-    const auto box = nodeClientRect(host, at);
-    double portLeft = box.x + border[3], portTop = box.y + border[0];
-    double portRight = box.x + box.width - border[1], portBottom = box.y + box.height - border[2];
+    double portLeft = border[3], portTop = border[0];
+    double portRight = d[kWidth] - border[1], portBottom = d[kHeight] - border[2];
     if (const auto* style = host.snapStyle(at)) {
-      const double width = portRight - portLeft, height = portBottom - portTop;
+      const double width = std::max(0.0, portRight - portLeft);
+      const double height = std::max(0.0, portBottom - portTop);
       portLeft += scrollPadding(*style, 3, width);
       portTop += scrollPadding(*style, 0, height);
       portRight -= scrollPadding(*style, 1, width);
@@ -292,21 +331,33 @@ size_t peach_core_impl::nodeScrollIntoView(GeometryHost& host, int slot, peach_s
     }
     if (portRight <= portLeft) portRight = portLeft + 1.0 / 64;
     if (portBottom <= portTop) portBottom = portTop + 1.0 / 64;
-    const auto [right, bottom] = host.scrollableOverflowEnd(at);
-    const double maxX = std::max(0.0, right - d[kWidth] + border[1]);
-    const double maxY = std::max(0.0, bottom - d[kHeight] + border[2]);
-    const double rawX = alignedOffset(inline_align, d[kScrollX], element.x,
-                                      element.x + element.width, portLeft, portRight);
-    const double rawY = alignedOffset(block, d[kScrollY], element.y,
-                                      element.y + element.height, portTop, portBottom);
-    const double x = std::isfinite(rawX) ? std::clamp(rawX, 0.0, maxX) : 0.0;
-    const double y = std::isfinite(rawY) ? std::clamp(rawY, 0.0, maxY) : 0.0;
+    const auto [minX, maxX] = host.scrollRange(at, true);
+    const auto [minY, maxY] = host.scrollRange(at, false);
+    const double rawX = alignedOffset(inline_align, d[kScrollX], box.x - margin[3],
+                                      box.x + box.width + margin[1], portLeft, portRight);
+    const double rawY = alignedOffset(block, d[kScrollY], box.y - margin[0],
+                                      box.y + box.height + margin[2], portTop, portBottom);
+    const double x = std::isfinite(rawX) ? std::clamp(rawX, minX, maxX) : std::clamp(0.0, minX, maxX);
+    const double y = std::isfinite(rawY) ? std::clamp(rawY, minY, maxY) : std::clamp(0.0, minY, maxY);
     if (out && count < cap) out[count] = {host.handle(at), x, y};
     ++count;
-    element.x -= x - d[kScrollX];
-    element.y -= y - d[kScrollY];
+    box.x -= x - d[kScrollX];
+    box.y -= y - d[kScrollY];
+    origin = at;
   }
   return count;
+}
+}  // namespace
+
+size_t peach_core_impl::nodeScrollIntoView(GeometryHost& host, int slot, peach_scroll_align block,
+                                           peach_scroll_align inline_align,
+                                           peach_scroll_target* out, size_t cap) {
+  return scrollTargets(host, slot, toAlignMode(block), toAlignMode(inline_align), out, cap);
+}
+
+size_t peach_core_impl::nodeRevealTargets(GeometryHost& host, int slot,
+                                          peach_scroll_target* out, size_t cap) {
+  return scrollTargets(host, slot, AlignMode::CenterIfNeeded, AlignMode::CenterIfNeeded, out, cap);
 }
 
 static peach_rect contentBox(int slot, const double* d) {

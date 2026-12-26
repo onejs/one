@@ -42,6 +42,7 @@ import {
   type ScrollReportHandler,
   type VideoSnapshot,
 } from '../../web/coreContract'
+import { installDesktopVirtualKeyboard } from '../../web/dom-virtual-keyboard'
 import {
   clearAndroidInput,
   configureAndroidInput,
@@ -49,7 +50,11 @@ import {
   supportsAndroidInput,
 } from '../android/dom-input'
 import { androidPresentation } from '../android/dom-presentation'
-import { clearNativeTextInput, configureDesktopInput } from '../native/dom-text-input'
+import {
+  clearNativeInput,
+  configureDesktopInput,
+  supportsNativeInput,
+} from '../native/dom-input'
 import { androidIFrameContainer, iframeContainer } from '../native/iframe-container'
 import { packedListRecord, type PeachListPlan } from '../native/list-record'
 import { EVENT_BYTES, EVENT_CAP, readEvents } from '../web/event-record'
@@ -316,7 +321,7 @@ export function createNativeCore() {
     configureDisclosure,
     configurePresentation,
     clearDOMControl: clearControl,
-    clearPresentation: clearControl,
+    clearPresentation: releaseNativeContainer,
     iframeContainer,
     queueNativeContainer,
     observeNativeContainer,
@@ -349,14 +354,13 @@ export function createDesktopCore(
   platform: 'macos' | 'linux' | 'windows',
   bridge?: NativeSurfaceBridge,
 ) {
+  installDesktopVirtualKeyboard()
   return createCore(
     platform,
     {
+      supportsInput: supportsNativeInput,
       configureInput: configureDesktopInput,
-      clearDOMControl(node: PeachNode) {
-        clearNativeTextInput(node)
-        if (platform === 'windows') __peachCall('removeWindowsControl', node)
-      },
+      clearDOMControl: clearNativeInput,
       ...(platform !== 'windows' && {
         configurePresentation: configureDesktopPresentation,
         clearPresentation: clearDesktopPresentation,
@@ -388,17 +392,19 @@ function createCore(
 ): NativeCore {
   const binary = platform === 'ios' || platform === 'linux' || platform === 'windows'
   const desktop = platform === 'linux' || platform === 'windows'
-  const { wgsl } = skinRippleProgram()
-  installSkinFrameCapture((element) => {
-    if (
-      element &&
-      'node' in element &&
-      typeof element.node === 'number' &&
-      element.node !== 0
-    )
-      __peachCall('skinRipple', element.node, wgsl, skinRippleDuration)
-    return undefined
-  })
+  if (platform !== 'windows') {
+    const { wgsl } = skinRippleProgram()
+    installSkinFrameCapture((element) => {
+      if (
+        element &&
+        'node' in element &&
+        typeof element.node === 'number' &&
+        element.node !== 0
+      )
+        __peachCall('skinRipple', element.node, wgsl, skinRippleDuration)
+      return undefined
+    })
+  }
   if (platform === 'ios') {
     installSkinShaderPrewarm((source, byteLength, backdrop) => {
       __peachCall('layerShader', 0, source, backdrop ? 'live' : false, byteLength, false)

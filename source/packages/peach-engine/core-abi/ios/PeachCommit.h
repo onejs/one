@@ -1,5 +1,5 @@
 #pragma once
-#include <JavaScriptCore/JavaScript.h>
+#include "../native/JscCommit.h"
 #include "../../native/core/peach_core.h"
 
 typedef void (^PeachCommitContainer)(peach_node, const uint8_t*, size_t, size_t);
@@ -7,8 +7,6 @@ struct PeachCommitObservation {
   peach_node node = 0;
   const char* property = nullptr;
 };
-
-JSObjectRef peachCommitBufferGuard(JSContextRef context);
 
 // a large commit whose rows javascript hands down while it is still writing
 // them, decoded on a worker into the open transaction and committed there as

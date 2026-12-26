@@ -853,8 +853,7 @@ void PeachSetDocumentDirection(UIWindowScene* scene, NSString* dir) {
             if (badge->font.any()) {
               const CGFloat size = badge->font.size.value_or(UIFont.smallSystemFontSize);
               const UIFontWeight weight = badge->font.weight ? PeachFontWeight(unsigned(*badge->font.weight)) : UIFontWeightRegular;
-              NSString* family = PeachRecordString(badge->font.family);
-              value.font = (family ? [UIFont fontWithName:family size:size] : nil) ?: [UIFont systemFontOfSize:size weight:weight];
+              value.font = PeachResolveBarFont(PeachRecordString(badge->font.family), size, weight);
             }
             button.badge = value;
           } else if (reuseInPlace) {

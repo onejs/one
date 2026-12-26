@@ -363,6 +363,7 @@ struct ListMotion {
 };
 
 struct LinkedProgress {
+  int owner;
   uint64_t value = 0, frame = 0;
   double progress = 0;
   bool finished = false;
@@ -788,7 +789,7 @@ public:
         if (!key) { valid = false; break; }
         if (key > maxKey) maxKey = key;
       }
-      if (valid && maxKey <= std::max<uint64_t>(uint64_t(count) * 2, 4096)) {
+      if (valid && maxKey <= std::max<uint64_t>(uint64_t(count) * 2, 16384)) {
         dense_.assign(size_t(maxKey) + 1, 0);
         return;
       }
@@ -882,7 +883,7 @@ peach_status validateKeys(const peach_list_props& props, const uint8_t* keys) {
       if (!key) return PEACH_E_INVALID;
       if (key > maxKey) maxKey = key;
     }
-    const uint64_t bitsetCap = std::max<uint64_t>(uint64_t(props.count) * 4, 4096);
+    const uint64_t bitsetCap = std::max<uint64_t>(uint64_t(props.count) * 4, 32768);
     if (maxKey <= bitsetCap) {
       std::vector<uint64_t> seen((size_t(maxKey) >> 6) + 1, 0);
       for (uint32_t i = 0; i < props.count; ++i) {
@@ -1510,9 +1511,11 @@ void present(Lists& lists, Host& host) {
     int displacementRow = -1;
     const auto& config = motion.config;
     const double time = host.nowMs();
-    const auto announce = [&](int row, RowMotion& animation, uint32_t kind) {
+    const auto announce = [&](int row, RowMotion& animation, uint32_t kind,
+                              const std::shared_ptr<LinkedProgress>& linked) {
       if (animation.run && !animation.settled)
         host.emitProjection(row, animation.change, animation.run, true);
+      animation.linked = linked && linked->owner == row ? linked : nullptr;
       animation.run = ++lists.nextRun;
       animation.change = kind;
       animation.settled = false;
@@ -1530,11 +1533,10 @@ void present(Lists& lists, Host& host) {
         animation.exiting = true;
         const auto& driver = config[PEACH_LIST_REMOVE];
         animation.exitFades = animate && bool(driver);
-        if (animation.exitFades) {
-          if (driver->front() == 6) animation.linked = std::make_shared<LinkedProgress>();
-          animation.opacity.retarget(1, time, driver, animation.linked);
-        }
-        announce(row, animation, PEACH_LIST_REMOVE);
+        const auto linked = animation.exitFades && driver->front() == 6
+            ? std::make_shared<LinkedProgress>(row) : nullptr;
+        if (animation.exitFades) animation.opacity.retarget(1, time, driver, linked);
+        announce(row, animation, PEACH_LIST_REMOVE, linked);
         host.presentationChanged(row);
       }
       if (binding.index >= list.count ||
@@ -1607,7 +1609,7 @@ void present(Lists& lists, Host& host) {
       }
     }
     const auto displacementLink = displacement && displacement->front() == 6 && displacementRow >= 0
-        ? std::make_shared<LinkedProgress>() : nullptr;
+        ? std::make_shared<LinkedProgress>(displacementRow) : nullptr;
     for (const auto& [key, row] : next) {
       if (!animate) break;
       const auto old = motion.before.find(key);
@@ -1628,7 +1630,7 @@ void present(Lists& lists, Host& host) {
       const Driver driver = same && !ownDriver ? placement : ownDriver;
       const auto linked = !driver || driver->front() != 6 ? nullptr
           : (!ownDriver || row.slot == displacementRow) && displacementLink
-              ? displacementLink : std::make_shared<LinkedProgress>();
+              ? displacementLink : std::make_shared<LinkedProgress>(row.slot);
       if (!driver && !observed && !returning) continue;
       const auto& binding = lists.rows.at(row.slot);
       const auto insertion = motion.inserted.find(key);
@@ -1650,10 +1652,7 @@ void present(Lists& lists, Host& host) {
         if (project) animation.opacity.retarget(opacity - 1, time, driver, linked);
         else animation.position = animation.clip = {};
       }
-      if (observed || returning) {
-        animation.linked = linked;
-        announce(row.slot, animation, kind);
-      }
+      if (observed || returning) announce(row.slot, animation, kind, linked);
       if (project && std::abs(shift) >= 0.01)
         animation.position.retarget(shift, time, driver, linked, entry ? entry->speed : 0);
       if (project && std::abs(clip) >= 0.01) {
@@ -1851,9 +1850,11 @@ void frame(Lists& lists, Host& host, double frameTime) {
     if (row.settled) { ++it; continue; }
     if (host.reducedMotion()) row.position = row.clip = row.opacity = {};
     for (const auto* track : {&row.position, &row.clip, &row.opacity})
-      if (auto& link = track->linked; link && link->value && link->frame != lists.frame) {
+      if (auto& link = track->linked; link && !link->finished && link->frame != lists.frame) {
         link->frame = lists.frame;
-        link->progress = host.progress(it->first, link->value);
+        const auto owner = lists.presenting.find(link->owner);
+        if (owner == lists.presenting.end() || owner->second.linked != link) link->finished = true;
+        else if (link->value) link->progress = host.progress(link->owner, link->value);
       }
     host.presentationChanged(it->first);
     if (row.position.active(time) || row.opacity.active(time) || row.clip.active(time)) ++it;

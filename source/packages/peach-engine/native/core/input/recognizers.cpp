@@ -400,9 +400,8 @@ void onEvent(const CoreState& coreState, Table& table, Host& host, int slot,
   out.state = static_cast<uint32_t>(gesture.state);
   out.old_state = static_cast<uint32_t>(gesture.old_state);
   out.pointers = static_cast<uint32_t>(gesture.pointers);
-  const uint32_t source = gesture.wheel ? PEACH_GESTURE_SOURCE_WHEEL
-      : found->kind == PEACH_RECOGNIZER_HOVER ? PEACH_GESTURE_SOURCE_POINTER
-                                              : PEACH_GESTURE_SOURCE_TOUCH;
+  const uint32_t source = found->kind == PEACH_RECOGNIZER_HOVER
+      ? PEACH_GESTURE_SOURCE_POINTER : static_cast<uint32_t>(gesture.source);
   out.pointer_inside = (gesture.pointer_inside ? PEACH_GESTURE_POINTER_INSIDE : 0u) |
                        (source << PEACH_GESTURE_SOURCE_SHIFT);
   out.x = gesture.x;

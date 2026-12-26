@@ -530,8 +530,13 @@ static void contract() {
         {"line-height", "20px"}, {"overflow-wrap", "anywhere"}}, invite);
     const auto minBreakWord = measureText(wide, {{"width", "min-content"}, {"font-size", "14px"},
         {"line-height", "20px"}, {"overflow-wrap", "break-word"}}, invite);
+    const auto minBreakWordIndent = measureText(wide, {{"width", "min-content"}, {"text-indent", "4px"},
+        {"font-size", "14px"}, {"line-height", "20px"}, {"overflow-wrap", "break-word"}}, "00000000");
+    const auto minAnywhereIndent = measureText(wide, {{"width", "min-content"}, {"text-indent", "4px"},
+        {"font-size", "14px"}, {"line-height", "20px"}, {"overflow-wrap", "anywhere"}}, "00000000");
     check(minAnywhere.width > 0 && minAnywhere.width < 40);
     check(minBreakWord.width > 200);
+    check(minBreakWordIndent.width > minAnywhereIndent.width * 2);
     // pure-ascii simple path: single long token wraps, ordinary words stay single-line
     const std::string_view token = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz";
     const auto asciiWrapped = measureText({{"display", "block"}, {"width", "100px"}},
@@ -599,59 +604,30 @@ static void contract() {
     cullDevice.personality = PEACH_PERSONALITY_ANDROID;
     cullDevice.width = 360; cullDevice.height = 640; cullDevice.scale = 2;
     check(peach_surface_create(cullCore, &cullDevice, &cullSurface) == PEACH_OK);
-    peach_txn* cullTxn = nullptr;
-    check(peach_txn_begin(cullCore, cullSurface, &cullTxn) == PEACH_OK);
-    const auto writeCss = [&](peach_node node, const Styles& declarations, std::string_view tag) {
-      std::vector<uint8_t> record;
-      const auto word = [&](uint32_t v) {
-        const auto* bytes = reinterpret_cast<const uint8_t*>(&v);
-        record.insert(record.end(), bytes, bytes + sizeof(v));
-      };
-      const auto str = [&](std::string_view v) {
-        word(v.size());
-        record.insert(record.end(), v.begin(), v.end());
-      };
-      word(1 | 16);
-      str(tag);
-      word(declarations.size());
-      for (const auto& [name, val] : declarations) { str(name); word(0); str(val); }
-      check(peach_txn_css_element(cullTxn, node, record.data(), record.size()) == PEACH_OK);
-    };
-    peach_node root, main, teal, contentsDiv, purple, zeroDiv, zeroCard, spacer,
-        footer, farInner, fixedBar, fixedText, farWrap, farCard;
-    for (auto* n : {&root, &main, &teal, &contentsDiv, &purple, &zeroDiv, &zeroCard, &spacer,
-                    &footer, &farInner, &fixedBar, &farWrap, &farCard})
-      check(peach_txn_create(cullTxn, PEACH_NODE_BOX, n) == PEACH_OK);
-    check(peach_txn_create(cullTxn, PEACH_NODE_TEXT, &fixedText) == PEACH_OK);
+    check(peach_txn_begin(cullCore, cullSurface, &txn) == PEACH_OK);
+    const Styles card = {{"display", "block"}, {"height", "48px"}, {"position", "relative"}};
+    const Styles zero = {{"display", "block"}, {"height", "0px"}};
+    const auto root = cssNode(PEACH_NODE_BOX, PEACH_NODE_NONE,
+        {{"display", "block"}, {"width", "360px"}, {"height", "640px"}});
     check(peach_surface_set_root(cullCore, cullSurface, root) == PEACH_OK);
-    check(peach_txn_insert(cullTxn, root, main, PEACH_NODE_NONE) == PEACH_OK);
-    for (auto child : {teal, contentsDiv, zeroDiv, spacer, footer, farWrap})
-      check(peach_txn_insert(cullTxn, main, child, PEACH_NODE_NONE) == PEACH_OK);
-    check(peach_txn_insert(cullTxn, contentsDiv, purple, PEACH_NODE_NONE) == PEACH_OK);
-    check(peach_txn_insert(cullTxn, zeroDiv, zeroCard, PEACH_NODE_NONE) == PEACH_OK);
-    check(peach_txn_insert(cullTxn, footer, farInner, PEACH_NODE_NONE) == PEACH_OK);
-    check(peach_txn_insert(cullTxn, footer, fixedBar, PEACH_NODE_NONE) == PEACH_OK);
-    check(peach_txn_insert(cullTxn, fixedBar, fixedText, PEACH_NODE_NONE) == PEACH_OK);
-    check(peach_txn_insert(cullTxn, farWrap, farCard, PEACH_NODE_NONE) == PEACH_OK);
-    writeCss(root, {{"display", "block"}, {"width", "360px"}, {"height", "640px"}}, "div");
-    writeCss(main, {{"display", "block"}, {"width", "360px"}, {"height", "400px"},
-        {"overflow-y", "auto"}, {"padding", "48px 24px"}}, "main");
-    writeCss(teal, {{"display", "block"}, {"height", "48px"}, {"position", "relative"}}, "div");
-    writeCss(contentsDiv, {{"display", "contents"}}, "div");
-    writeCss(purple, {{"display", "block"}, {"height", "48px"}, {"position", "relative"}}, "div");
-    writeCss(zeroDiv, {{"display", "block"}, {"height", "0px"}}, "div");
-    writeCss(zeroCard, {{"display", "block"}, {"height", "48px"}, {"position", "relative"}}, "div");
-    writeCss(spacer, {{"display", "block"}, {"height", "3000px"}}, "p");
-    writeCss(footer, {{"display", "block"}, {"height", "40px"}}, "footer");
-    writeCss(farInner, {{"display", "block"}, {"height", "20px"}}, "div");
+    const auto main = cssNode(PEACH_NODE_BOX, root, {{"display", "block"}, {"width", "360px"},
+        {"height", "400px"}, {"overflow-y", "auto"}, {"padding", "48px 24px"}}, "main");
+    const auto teal = cssNode(PEACH_NODE_BOX, main, card);
+    const auto contentsDiv = cssNode(PEACH_NODE_BOX, main, {{"display", "contents"}});
+    const auto purple = cssNode(PEACH_NODE_BOX, contentsDiv, card);
+    const auto zeroDiv = cssNode(PEACH_NODE_BOX, main, zero);
+    const auto zeroCard = cssNode(PEACH_NODE_BOX, zeroDiv, card);
+    cssNode(PEACH_NODE_BOX, main, {{"display", "block"}, {"height", "3000px"}}, "p");
+    const auto footer = cssNode(PEACH_NODE_BOX, main, {{"display", "block"}, {"height", "40px"}}, "footer");
+    const auto farInner = cssNode(PEACH_NODE_BOX, footer, {{"display", "block"}, {"height", "20px"}});
     // fixed below main's 400px scroll box to verify hoisted sight escapes the scroll clip too
-    writeCss(fixedBar, {{"display", "block"}, {"position", "fixed"}, {"bottom", "24px"},
-        {"left", "24px"}, {"right", "24px"}, {"height", "48px"}}, "div");
-    writeCss(fixedText, {}, "#text");
-    check(peach_txn_set_text(cullTxn, fixedText, "Fixed bar", 9) == PEACH_OK);
-    writeCss(farWrap, {{"display", "block"}, {"height", "0px"}}, "div");
-    writeCss(farCard, {{"display", "block"}, {"height", "48px"}, {"position", "relative"}}, "div");
-    check(peach_txn_commit(cullTxn) == PEACH_OK);
+    const auto fixedBar = cssNode(PEACH_NODE_BOX, footer, {{"display", "block"}, {"position", "fixed"},
+        {"bottom", "24px"}, {"left", "24px"}, {"right", "24px"}, {"height", "48px"}});
+    const auto farWrap = cssNode(PEACH_NODE_BOX, main, zero);
+    const auto farCard = cssNode(PEACH_NODE_BOX, farWrap, card);
+    const auto fixedText = cssNode(PEACH_NODE_TEXT, fixedBar, {}, "#text");
+    check(peach_txn_set_text(txn, fixedText, "Fixed bar", 9) == PEACH_OK);
+    check(peach_txn_commit(txn) == PEACH_OK);
     check(peach_core_frame(cullCore, cullSurface, 0) == PEACH_OK);
     const auto noopPeers = [](void*, const peach_layer_peer*, size_t) {};
     check(peach_layers_read(cullCore, cullSurface, nullptr, nullptr, noopPeers) == PEACH_OK);
@@ -681,9 +657,9 @@ static void contract() {
       check(peach_core_impl::layersOutOfSight(cullCore, peach_core_impl::slotOf(cullCore, farCard)));
     }
     // removing the fixed bar lets the far footer return to culled state
-    check(peach_txn_begin(cullCore, cullSurface, &cullTxn) == PEACH_OK);
-    check(peach_txn_remove(cullTxn, fixedBar) == PEACH_OK);
-    check(peach_txn_commit(cullTxn) == PEACH_OK);
+    check(peach_txn_begin(cullCore, cullSurface, &txn) == PEACH_OK);
+    check(peach_txn_remove(txn, fixedBar) == PEACH_OK);
+    check(peach_txn_commit(txn) == PEACH_OK);
     check(peach_core_frame(cullCore, cullSurface, 16) == PEACH_OK);
     check(peach_layers_read(cullCore, cullSurface, nullptr, nullptr, noopPeers) == PEACH_OK);
     visited.clear();

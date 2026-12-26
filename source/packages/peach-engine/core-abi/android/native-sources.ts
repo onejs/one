@@ -410,7 +410,7 @@ function stageCompileOnlyArchives(project: string, archives: readonly string[]) 
       copyFileSync(file, target)
       return
     }
-    const archive = readZipFile(file)
+    using archive = readZipFile(file)
     if (!archive.entries.has('classes.jar')) return
     const bytes = readZipEntry(archive, 'classes.jar')
     // a zip with no entries is its 22-byte end record alone

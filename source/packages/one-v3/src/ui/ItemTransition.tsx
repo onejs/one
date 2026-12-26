@@ -7,7 +7,8 @@ const useCommit =
   platform === 'ios' ||
   platform === 'macos' ||
   platform === 'android' ||
-  platform === 'linux'
+  platform === 'linux' ||
+  platform === 'windows'
     ? useInsertionEffect
     : useLayoutEffect
 

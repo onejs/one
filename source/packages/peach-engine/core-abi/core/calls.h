@@ -5,6 +5,7 @@
 #include "PeachCoreOp.h"
 
 #include <cmath>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <type_traits>
@@ -21,6 +22,30 @@ template<class Handle = peach_node>
 inline Handle handleFromNumber(double value) {
   constexpr double limit = std::is_same_v<Handle, peach_resource> ? UINT32_MAX : 9007199254740991.0;
   return value > 0 && value <= limit && value == std::floor(value) ? static_cast<Handle>(value) : 0;
+}
+
+// the command kinds also cross jni to PeachMount
+struct ScrollCommand {
+  enum Kind { To = 0, End = 1, Flash = 2, SeekEnd = 3 };
+  peach_node node;
+  Kind kind;
+  double x = 0, y = 0;
+  bool animated = false;
+};
+
+inline std::optional<ScrollCommand> scrollCommand(std::string_view op, const auto& number) {
+  using Command = ScrollCommand;
+  if (op == "scrollTo" || op == "animateScroll")
+    return Command{handleFromNumber(number(1)), Command::To, number(2), number(3),
+                   op == "animateScroll" || number(4) != 0};
+  if (op == "scrollToEnd") {
+    // mode 2 follows the end while it moves
+    const double mode = number(2);
+    return Command{handleFromNumber(number(1)), mode == 2 ? Command::SeekEnd : Command::End,
+                   0, 0, mode != 0};
+  }
+  if (op == "flashScrollIndicators") return Command{handleFromNumber(number(1)), Command::Flash};
+  return std::nullopt;
 }
 
 // what the core borrows from the host that installed the javascript entry

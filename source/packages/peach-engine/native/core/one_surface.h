@@ -3,6 +3,7 @@
 #include "node_table.h"
 #include "peach_core.h"
 #include "peach_core_gesture.h"
+#include "input/gesture_arena.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -119,6 +120,8 @@ bool encodeLayout(int slot, bool suppressMinHeight, float* values, uint8_t* unit
                   uint32_t flags);
 // a DOM element a system control draws holds that control's view in its own box
 void setNativeControl(int slot, bool native);
+// refreshes CSS generated children (e.g. ::placeholder) after TextHost attaches or detaches
+void syncPlaceholderHost(int slot);
 void onLayoutApplied(int slot, bool wasBlock, bool nowBlock);
 bool isPositionedOverlay(int slot);
 bool listOverflowAnchor(int slot);
@@ -182,6 +185,7 @@ struct PointerHit {
   uint32_t pointer;
   int slot;
   std::optional<uint32_t> companion = std::nullopt;
+  peach::input::gesture::Source source = peach::input::gesture::Source::kTouch;
 };
 peach_status inputPointers(peach_surface surface, peach_pointer_phase phase,
                            const peach_pointer_point* points, size_t count, double timeMs,

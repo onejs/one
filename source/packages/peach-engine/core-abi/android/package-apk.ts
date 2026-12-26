@@ -198,7 +198,17 @@ export async function packageAndroidApk(inputs: AndroidApk) {
   try {
     const compiled = join(staging, 'resources.zip')
     if (resources) run(aapt2, ['compile', '--dir', resources, '-o', compiled])
-    const unpacked = unpackAndroidArchives(archives, staging, excludeOneResources)
+    const hostLibraries = join(libraries, 'lib')
+    const abis = new Set(
+      readdirSync(hostLibraries, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name),
+    )
+    const unpacked = unpackAndroidArchives(archives, staging, {
+      abis,
+      excludeNativeLibraries,
+      excludeOneResources,
+    })
     const mergedManifest = join(staging, 'AndroidManifest.xml')
     runJava('java', [
       '-cp',
@@ -293,19 +303,10 @@ export async function packageAndroidApk(inputs: AndroidApk) {
         nativeSymbols!,
         '.',
       ])
-    const hostLibraries = join(libraries, 'lib')
-    const abis = new Set(
-      readdirSync(hostLibraries, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name),
-    )
     const archiveLibraries = join(staging, 'lib')
     const supplied = new Map<string, string>()
-    const excluded = new Set(excludeNativeLibraries)
     for (const archive of unpacked) {
       for (const { path, location } of archive.nativeLibraries) {
-        if (excluded.has(basename(location))) continue
-        if (!abis.has(location.slice(0, location.indexOf('/')))) continue
         const host = join(hostLibraries, location)
         const previous = supplied.get(location) ?? host
         if (existsSync(previous)) {
@@ -425,7 +426,8 @@ function packageAndroidBundle({
   linkResources(aapt2, proto, ['--proto-format', ...link])
   const module = join(staging, 'base')
   mkdirSync(join(module, 'manifest'), { recursive: true })
-  extractZip(readZipFile(proto), module)
+  using archive = readZipFile(proto)
+  extractZip(archive, module)
   renameSync(
     join(module, 'AndroidManifest.xml'),
     join(module, 'manifest/AndroidManifest.xml'),

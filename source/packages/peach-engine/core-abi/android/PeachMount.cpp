@@ -31,6 +31,7 @@
 #include <cmath>
 #include <cstring>
 #include <jni.h>
+#include <mutex>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
@@ -89,12 +90,26 @@ struct Published {
     }
   }
   std::vector<jlong> visited;
-  std::unordered_set<jlong> pinned, pinnedAncestors, directParents;
-  uint64_t pinnedAncestorsGen = ~uint64_t(0);
+  std::unordered_set<jlong> pinned, pinnedAncestors, statefulAncestors, directParents;
+  jlong core = 0;
+  uint64_t pinnedAncestorsGen = ~uint64_t(0), userScrollKey = ~uint64_t(0);
   uint32_t pass = 0;
   // elements out of sight still wait for their views
   bool waiting = false;
 };
+
+struct MaskCacheKey {
+  jlong handle;
+  jlong node;
+  bool operator==(const MaskCacheKey&) const = default;
+};
+struct MaskCacheKeyHash {
+  size_t operator()(const MaskCacheKey& key) const noexcept {
+    return std::hash<jlong>{}(key.handle) ^ (std::hash<jlong>{}(key.node) * 1099511628211ull);
+  }
+};
+std::mutex maskRasterMutex;
+std::unordered_map<MaskCacheKey, peach_paint::CssMaskRaster, MaskCacheKeyHash> maskRasterCache;
 
 template <typename Value>
 bool displays(peach_core* core, int slot, Value value) {
@@ -130,7 +145,9 @@ struct Mount {
     return parent;
   }
   jlong key(int slot) const {
-    return slot < 0 || slot == core->active->container ? 0 : static_cast<jlong>(core->table->handle(slot));
+    if (slot < 0) return 0;
+    const auto handle = core->table->handle(slot);
+    return handle == core->active->container ? 0 : static_cast<jlong>(handle);
   }
 
   // only skip a gap if java has already detached those rows. a live sibling can still
@@ -189,8 +206,8 @@ bool needsView(const Mount& mount, int slot, jlong handle, jlong parentKey) {
 bool same(void* user, int slot, int parent) {
   auto& mount = *static_cast<Mount*>(user);
   if (!mount.partial || mount.drawnScopes || changesOf(mount, slot)) return false;
-  const auto handle = static_cast<jlong>(mount.core->table->handle(slot));
-  const auto parentKey = static_cast<jlong>(mount.core->table->handle(parent));
+  const auto handle = mount.key(slot);
+  const auto parentKey = mount.key(mount.viewParent(parent));
   auto& published = mount.published;
   const auto found = published.nodes.find(handle), parentFound = published.nodes.find(parentKey);
   if (found == published.nodes.end() || parentFound == published.nodes.end()) return false;
@@ -207,11 +224,18 @@ bool same(void* user, int slot, int parent) {
 
 bool skip(void* user, int slot, const peach_damage::Damage& sight) {
   auto& mount = *static_cast<Mount*>(user);
+  const int parent = mount.core->table->integers(slot)[peach_scene::kParent];
+  // a text's spans are read with it, and nothing tells how far they are
+  if (parent >= 0 && mount.core->table->slot(parent).kind == PEACH_NODE_TEXT) return false;
+  const jlong handle = mount.key(slot);
+  if (parent >= 0 && (displays(mount.core, slot, PEACH_ENUM_display_none) || mount.core->cold[slot].hiddenByParent) &&
+      !mount.published.pinned.contains(handle) && !mount.published.statefulAncestors.contains(handle) &&
+      !mount.forced.contains(handle) && !mount.published.directParents.contains(mount.key(mount.viewParent(parent)))) {
+    mount.leaveOut(slot);
+    return true;
+  }
   if (!peach_core_impl::layersNodeFar(mount.core, slot)) {
-    // a text's spans are read with it
-    const int parent = mount.core->table->integers(slot)[peach_scene::kParent];
-    if ((parent >= 0 && mount.core->table->slot(parent).kind == PEACH_NODE_TEXT) ||
-        displaysContents(mount.core, slot) || mount.published.nodes.contains(mount.key(slot)) ||
+    if (displaysContents(mount.core, slot) || mount.published.nodes.contains(handle) ||
         peach_core_impl::layersInSight(mount.core, slot, sight)) return false;
     if (mount.ahead < kViewsAhead) {
       ++mount.ahead;
@@ -286,8 +310,9 @@ void visit(void* user, const peach_mount_node* node) {
   const auto rawParentKey = mount.key(parent);
   auto& published = mount.published;
   auto& nodes = published.nodes;
+  auto& entry = nodes[handle];
   // a parent always visits before its children: an elided parent passes its host and dp offset down
-  auto& above = nodes[rawParentKey];
+  auto& above = nodes.at(rawParentKey);
   if (above.elided && above.hidden) hidden = true;
   const jlong parentKey = above.elided ? above.host : rawParentKey;
   const double effX = above.elided ? x + above.offsetX : x;
@@ -299,7 +324,6 @@ void visit(void* user, const peach_mount_node* node) {
   const uint64_t backgroundRevision = maskDrawnInTexture ? 0 : node->background_revision;
   // once a box owns a real view, keep it real so press/animation settles never reparent children or
   // force a full-tree republish; never elide ancestors of stateful views (inputs, scrolls, webviews, etc.)
-  auto& entry = nodes[handle];
   const bool alreadyReal = entry.pass != 0 && !entry.elided;
   const bool elides = !alreadyReal && !mount.accessibility && kind == PEACH_NODE_BOX &&
       rawParentKey != 0 && !drawn && !node->clips &&
@@ -307,7 +331,7 @@ void visit(void* user, const peach_mount_node* node) {
       !node->transform && !hasRadii && !(outline.width > 0 && outlineColor != 0) &&
       node->interface_style == 0 && scrollX == 0 && node->scroll_y == 0 &&
       !needsView(mount, slot, handle, rawParentKey);
-  auto& holder = above.elided ? nodes[parentKey] : above;
+  auto& holder = above.elided ? nodes.at(parentKey) : above;
   using Entry = Published::Entry;
   const int changes = changesOf(mount, slot);
   // the place of its first view among the holder's at the last pass, -1 for one that stood elsewhere
@@ -417,7 +441,12 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachMount_createPublishe
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachMount_releasePublished(
     JNIEnv*, jclass, jlong published) {
-  delete reinterpret_cast<Published*>(published);
+  auto* entry = reinterpret_cast<Published*>(published);
+  if (entry && entry->core) {
+    std::lock_guard<std::mutex> lock(maskRasterMutex);
+    std::erase_if(maskRasterCache, [core = entry->core](const auto& item) { return item.first.handle == core; });
+  }
+  delete entry;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachMount_scrollNeedsRefill(
@@ -448,6 +477,7 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
     jlong publishedHandle) {
   auto* instance = reinterpret_cast<peach_core*>(core);
   auto& published = *reinterpret_cast<Published*>(publishedHandle);
+  published.core = core;
   const auto loadSet = [&](jlongArray array, std::unordered_set<jlong>& target) -> bool {
     if (!array) return true;
     target.clear();
@@ -493,35 +523,47 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
     // is in each node's record, and java replaces the views under one that changed
     partial = std::equal(state.begin() + 4, state.end() - 1, previous.begin() + 4);
   }
-  const auto type = env->GetObjectClass(view);
-  const auto node = env->GetMethodID(type, "node", "(JJIZIIIDDDDFIIFIZIZZDDDD[FJDDDDJ[FFFIIZZDDI)V");
-  const auto removed = env->GetMethodID(type, "removed", "([J)V");
-  const auto leave = env->GetMethodID(type, "leave", "(J)V");
-  env->DeleteLocalRef(type);
+  static jmethodID node = nullptr;
+  static jmethodID removed = nullptr;
+  static jmethodID leave = nullptr;
+  if (!node) {
+    const auto type = env->GetObjectClass(view);
+    node = env->GetMethodID(type, "node", "(JJIZIIIDDDDFIIFIZIZZDDDD[FJDDDDJ[FFFIIZZDDI)V");
+    removed = env->GetMethodID(type, "removed", "([J)V");
+    leave = env->GetMethodID(type, "leave", "(J)V");
+    env->DeleteLocalRef(type);
+  }
   if (!node || !removed || !leave) return PEACH_E_HOST;
   if (++published.pass == 0) {
     published.nodes.clear();
     published.pass = 1;
   }
-  if (pinnedHandles || published.pinnedAncestorsGen != active.transactionGeneration) {
+  uint64_t userScrollKey = 0;
+  for (const auto& css : active.cssScrolls)
+    if (css.userAxes && peach_core_impl::live(instance, css.slot))
+      userScrollKey = userScrollKey * 1315423911ull + static_cast<uint64_t>(css.slot + 1);
+  if (pinnedHandles || published.pinnedAncestorsGen != active.transactionGeneration ||
+      published.userScrollKey != userScrollKey) {
     published.pinnedAncestors.clear();
-    const auto pinAncestors = [&](int slot) {
+    published.statefulAncestors.clear();
+    const auto pinAncestors = [&](int slot, bool stateful) {
       for (int at = instance->table->integers(slot)[peach_scene::kParent]; at >= 0;
            at = instance->table->integers(at)[peach_scene::kParent]) {
         if (!peach_core_impl::live(instance, at)) break;
         const auto h = static_cast<jlong>(instance->table->handle(at));
-        if (!published.pinnedAncestors.insert(h).second) break;
+        const bool addedPinned = published.pinnedAncestors.insert(h).second;
+        const bool addedStateful = stateful && published.statefulAncestors.insert(h).second;
+        if (!addedPinned && !addedStateful) break;
       }
     };
     for (const jlong handle : published.pinned)
-      if (const int slot = peach_core_impl::slotOf(instance, handle); slot >= 0) pinAncestors(slot);
+      if (const int slot = peach_core_impl::slotOf(instance, handle); slot >= 0) pinAncestors(slot, true);
     for (const auto& css : active.cssScrolls)
-      if (peach_core_impl::live(instance, css.slot)) pinAncestors(css.slot);
-    const int cap = static_cast<int>(instance->table->capacity());
-    for (int slot = 0; slot < cap; ++slot)
-      if (peach_core_impl::live(instance, slot) && instance->table->slot(slot).kind == PEACH_NODE_SCROLL)
-        pinAncestors(slot);
+      if (css.userAxes && peach_core_impl::live(instance, css.slot)) pinAncestors(css.slot, false);
+    for (const int slot : active.nativeScrollNodes)
+      if (peach_core_impl::live(instance, slot)) pinAncestors(slot, false);
     published.pinnedAncestorsGen = active.transactionGeneration;
+    published.userScrollKey = userScrollKey;
   }
   Mount mount{env, view, node, leave, instance, accessibility != JNI_FALSE, drawnScopes != JNI_FALSE,
       published, partial, forced};
@@ -579,18 +621,36 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
 static jobject skImageToBitmap(JNIEnv* env, const sk_sp<SkImage>& image) {
   if (!image || image->width() <= 0 || image->height() <= 0) return nullptr;
   const int width = image->width(), height = image->height();
-  jclass bitmapClass = env->FindClass("android/graphics/Bitmap");
-  jclass configClass = env->FindClass("android/graphics/Bitmap$Config");
-  if (!bitmapClass || !configClass) return nullptr;
-  jfieldID argbField = env->GetStaticFieldID(configClass, "ARGB_8888", "Landroid/graphics/Bitmap$Config;");
-  jmethodID createMethod = env->GetStaticMethodID(bitmapClass, "createBitmap",
-      "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;");
-  if (!argbField || !createMethod) return nullptr;
-  jobject config = env->GetStaticObjectField(configClass, argbField);
-  jobject bitmap = env->CallStaticObjectMethod(bitmapClass, createMethod, width, height, config);
-  env->DeleteLocalRef(config);
-  env->DeleteLocalRef(configClass);
-  env->DeleteLocalRef(bitmapClass);
+  static std::mutex jniMutex;
+  static jclass bitmapClass = nullptr;
+  static jmethodID createMethod = nullptr;
+  static jobject argbConfig = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(jniMutex);
+    if (!argbConfig) {
+      jclass localBitmap = env->FindClass("android/graphics/Bitmap");
+      jclass localConfig = env->FindClass("android/graphics/Bitmap$Config");
+      if (!localBitmap || !localConfig) {
+        if (localBitmap) env->DeleteLocalRef(localBitmap);
+        if (localConfig) env->DeleteLocalRef(localConfig);
+        return nullptr;
+      }
+      jfieldID argbField = env->GetStaticFieldID(localConfig, "ARGB_8888", "Landroid/graphics/Bitmap$Config;");
+      jmethodID method = env->GetStaticMethodID(localBitmap, "createBitmap",
+          "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;");
+      jobject localArgb = argbField ? env->GetStaticObjectField(localConfig, argbField) : nullptr;
+      if (method && localArgb) {
+        bitmapClass = static_cast<jclass>(env->NewGlobalRef(localBitmap));
+        createMethod = method;
+        argbConfig = env->NewGlobalRef(localArgb);
+      }
+      if (localArgb) env->DeleteLocalRef(localArgb);
+      env->DeleteLocalRef(localConfig);
+      env->DeleteLocalRef(localBitmap);
+      if (!bitmapClass || !createMethod || !argbConfig) return nullptr;
+    }
+  }
+  jobject bitmap = env->CallStaticObjectMethod(bitmapClass, createMethod, width, height, argbConfig);
   if (!bitmap || env->ExceptionCheck()) return nullptr;
   const bool copied = peach::android::withBitmapPixels(env, bitmap, [&](const SkPixmap& pixels) {
     return image->readPixels(nullptr, pixels, 0, 0);
@@ -655,20 +715,6 @@ extern "C" JNIEXPORT jdoubleArray JNICALL Java_dev_peach_core_PeachBackground_re
   return result;
 }
 
-namespace {
-struct MaskCacheKey {
-  jlong handle;
-  jlong node;
-  bool operator==(const MaskCacheKey&) const = default;
-};
-struct MaskCacheKeyHash {
-  size_t operator()(const MaskCacheKey& key) const noexcept {
-    return std::hash<jlong>{}(key.handle) ^ (std::hash<jlong>{}(key.node) * 1099511628211ull);
-  }
-};
-std::unordered_map<MaskCacheKey, peach_paint::CssMaskRaster, MaskCacheKeyHash> maskRasterCache;
-}
-
 extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachBackground_raster(
     JNIEnv* env, jclass, jlong handle, jlong node, jint kind, jfloat density, jintArray outBounds, jobject previous) {
   auto* core = reinterpret_cast<peach_core*>(handle);
@@ -681,6 +727,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachBackground_raster(
     return skImageToBitmap(env, image->image);
   }
   if (kind == 1) {
+    std::lock_guard<std::mutex> lock(maskRasterMutex);
     if (maskRasterCache.size() > 32) maskRasterCache.clear();
     auto& raster = maskRasterCache[{handle, node}];
     if (!previous) raster = {};

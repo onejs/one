@@ -1,5 +1,5 @@
 #pragma once
-#include "../peach_core_value.h"
+#include "bridge.h"
 #include "motion_source.h"
 #include "../vector/path-commands.h"
 #include "../vector/prop-renderer.h"
@@ -7,11 +7,8 @@
 #include "../native/JscApiLock.h"
 #include "../native/JscWorkletKernel.h"
 #include "../../native/animation/kernel.h"
-#include "../../native/animation/spring.h"
 #include "../../native/core/one_host_calls.h"
-#include "../../native/core/scene_slots.h"
 #include <JavaScriptCore/JavaScript.h>
-#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -195,17 +192,6 @@ inline bool readKernel(JSContextRef context, JSValueRef words, size_t inputs,
   return encoded && length >= peach_kernel_ir::kHeaderWords &&
       peach_kernel_ir::read(encoded, length, kernel, int(inputs)) == length;
 }
-inline JSClassRef kernelBuilderClass() {
-  static const JSClassRef klass = [] {
-    JSClassDefinition def = kJSClassDefinitionEmpty;
-    def.className = "PeachKernelBuilder";
-    def.finalize = [](JSObjectRef self) {
-      delete static_cast<peach::kernels::Builder*>(JSObjectGetPrivate(self));
-    };
-    return JSClassCreate(&def);
-  }();
-  return klass;
-}
 inline JSClassRef motionSourceClass() {
   static const JSClassRef klass = [] {
     JSClassDefinition def = kJSClassDefinitionEmpty;
@@ -233,43 +219,62 @@ inline JSValueRef sampleKernel(JSContextRef context, const JSValueRef args[], JS
   if (!*exception) *exception = fail(context, "invalid kernel sample");
   return JSValueMakeUndefined(context);
 }
-inline JSValueRef springLeaf(JSContextRef context, const JSValueRef args[], JSValueRef* exception) {
-  const bool durationMissing = JSValueIsUndefined(context, args[5]);
-  if (!JSValueIsNumber(context, args[1]) || !JSValueIsNumber(context, args[2]) ||
-      !JSValueIsNumber(context, args[4]) || (!durationMissing && !JSValueIsNumber(context, args[5])))
-    return JSValueMakeNull(context);
-  peach_worklet_jsc::Host host(context, exception);
-  const auto config = host.hold(args[3]);
-  const auto profile = config["uikit"];
-  const auto field = [&](const char* key) { return host.number(config[key]); };
-  double epsilon = field("uikitRestEpsilon"), response = NAN, ratio = NAN;
-  if (!host.isUndefined(profile) && !host.isNull(profile)) {
-    response = host.number(profile[0]);
-    ratio = host.number(profile[1]);
-    const auto pixels = profile[2], span = profile[3];
-    if (std::isnan(epsilon) && !host.isUndefined(pixels) && !host.isNull(pixels)) {
-      const double scale = peach_core_scene::sceneDevice().scale;
-      epsilon = host.number(pixels) / (std::isfinite(scale) && scale > 0 ? scale : 1) /
-          (host.isUndefined(span) || host.isNull(span) ? 1 : host.number(span));
-    }
+struct ValueCall {
+  using Result = JSValueRef;
+  JSContextRef context;
+  const JSValueRef* args;
+  JSValueRef* exception;
+
+  uint64_t id(size_t index) const {
+    const auto source = JSValueToStringCopy(context, args[index], exception);
+    if (!source) return 0;
+    char digits[21];
+    const auto length = JSStringGetLength(source);
+    const auto size = JSStringGetUTF8CString(source, digits, sizeof digits);
+    JSStringRelease(source);
+    return size == length + 1 ? peach::value_bridge::handle(digits, length) : 0;
   }
-  const auto spring = peach_spring::resolve({
-    field("stiffness"), field("damping"), field("mass"), field("bounciness"),
-    field("speed"), field("tension"), field("friction"), field("velocity"),
-    field("overshootClamping"), field("restDisplacementThreshold"), field("restSpeedThreshold"),
-    field("restVelocityThreshold"), epsilon, field("animationKitScalarEpsilon"), response, ratio,
-  });
-  const double from = host.number(host.hold(args[1])), to = host.number(host.hold(args[2])),
-      anchor = host.number(host.hold(args[4])), fixed = host.number(host.hold(args[5]));
-  if (*exception || (std::isnan(fixed) && !durationMissing))
-    return JSValueMakeNull(context);
-  const double rest = peach_spring::graphDuration(spring, from, to, anchor, 0, fixed);
-  if (std::isnan(rest)) return JSValueMakeNull(context);
-  const std::array<double, peach_motion::kLeafParams> leaf{
-    anchor, from, to, spring.stiffness, spring.damping, spring.mass, spring.initialVelocity, rest, 0,
-  };
-  return numbers(context, leaf, exception);
-}
+  std::optional<double> num(size_t index) const {
+    if (!JSValueIsNumber(context, args[index])) return std::nullopt;
+    return JSValueToNumber(context, args[index], exception);
+  }
+  std::optional<bool> flag(size_t index) const {
+    if (!JSValueIsBoolean(context, args[index])) return std::nullopt;
+    return JSValueToBoolean(context, args[index]);
+  }
+  peach::value_bridge::Bytes bytes(size_t index) const {
+    if (JSValueGetTypedArrayType(context, args[index], exception) != kJSTypedArrayTypeUint8Array) return std::nullopt;
+    const auto array = JSValueToObject(context, args[index], exception);
+    const auto length = JSObjectGetTypedArrayByteLength(context, array, exception);
+    const auto offset = JSObjectGetTypedArrayByteOffset(context, array, exception);
+    const auto* bytes = static_cast<const uint8_t*>(JSObjectGetTypedArrayBytesPtr(context, array, exception));
+    if (*exception || (length && !bytes)) return std::nullopt;
+    return std::span<const uint8_t>(length ? bytes + offset : nullptr, length);
+  }
+  JSValueRef record(const peach_value_data& data) const {
+    const auto size = peach::ValueRecord::size(data);
+    auto* bytes = static_cast<uint8_t*>(std::malloc(size));
+    if (!bytes) {
+      *exception = fail(context, "cannot allocate a value record");
+      return JSValueMakeUndefined(context);
+    }
+    peach::ValueRecord::write(bytes, data);
+    return JSObjectMakeArrayBufferWithBytesNoCopy(context, bytes, size,
+        [](void* data, void*) { std::free(data); }, nullptr, exception);
+  }
+  JSValueRef boolean(bool value) const { return JSValueMakeBoolean(context, value); }
+  JSValueRef result(peach_value value) const {
+    return value ? text(context, std::to_string(value)) : JSValueMakeUndefined(context);
+  }
+  JSValueRef error(peach_core* core, std::string_view op, peach_status status) const {
+    char message[256]{};
+    peach_core_last_error(core, message, sizeof message);
+    if (!*exception) *exception = fail(context, "core value " + std::string(op) + ": " +
+        (*message ? std::string(message) : "status " + std::to_string(status)));
+    return JSValueMakeUndefined(context);
+  }
+};
+
 template<class Host>
 inline JSValueRef call(JSContextRef context, JSObjectRef function, JSObjectRef,
     size_t count, const JSValueRef args[], JSValueRef* exception) {
@@ -316,20 +321,6 @@ inline JSValueRef call(JSContextRef context, JSObjectRef function, JSObjectRef,
     if (*exception || (length && !bytes)) return host.error("invalid kernel inputs").ref;
     const auto record = peach::motion_source::record(*source, clock, {length ? bytes + offset : nullptr, length});
     return byteArray(context, record, exception);
-  }
-  if (op == "kernelBuilder" && count == 1)
-    return JSObjectMake(context, kernelBuilderClass(), new peach::kernels::Builder());
-  if (op == "kernelIntern" && count == 5 && JSValueIsObjectOfClass(context, args[1], kernelBuilderClass()) &&
-      JSValueGetTypedArrayType(context, args[4], exception) == kJSTypedArrayTypeFloat64Array) {
-    auto* builder = static_cast<peach::kernels::Builder*>(JSObjectGetPrivate(JSValueToObject(context, args[1], exception)));
-    const bool table = JSValueToBoolean(context, args[2]);
-    const double offset = JSValueToNumber(context, args[3], exception);
-    if (!(offset >= 0 && offset <= UINT32_MAX && offset == std::floor(offset))) return JSValueMakeUndefined(context);
-    const auto array = JSValueToObject(context, args[4], exception);
-    const auto length = JSObjectGetTypedArrayLength(context, array, exception);
-    const auto* bytes = float64Bytes(context, array, exception);
-    if (*exception || (length && !bytes)) return JSValueMakeUndefined(context);
-    return JSValueMakeNumber(context, builder->intern(table, uint32_t(offset), {bytes, length}));
   }
   if (op == "validKernel" && count == 4) {
     Host host(context, exception);
@@ -383,110 +374,14 @@ inline JSValueRef call(JSContextRef context, JSObjectRef function, JSObjectRef,
         inputs <= std::numeric_limits<int>::max() && inputs == std::floor(inputs) &&
         readKernel(context, args[1], size_t(inputs), kernel, exception));
   }
-  if (op == "springLeaf" && count == 6) return springLeaf(context, args, exception);
-  const auto id = [&](size_t index) -> uint64_t {
-    const auto source = JSValueToStringCopy(context, args[index], exception);
-    if (!source) return 0;
-    char digits[21];
-    const auto length = JSStringGetLength(source);
-    const auto size = JSStringGetUTF8CString(source, digits, sizeof digits);
-    JSStringRelease(source);
-    if (!length || size != length + 1) return 0;
-    uint64_t result = 0;
-    const auto end = digits + length;
-    const auto parsed = std::from_chars(digits, end, result);
-    return parsed.ec == std::errc{} && parsed.ptr == end ? result : 0;
-  };
-  const auto number = [&](size_t index) { return index < count ? JSValueToNumber(context, args[index], exception) : 0; };
-  peach_status status = PEACH_E_INVALID;
-  peach_value output = 0;
-  if ((op == "create" || op == "write") && count == 2 && JSValueIsObject(context, args[1])) {
-    const auto array = JSValueToObject(context, args[1], exception);
-    const auto type = JSValueGetTypedArrayType(context, array, exception);
-    if (type != kJSTypedArrayTypeUint8Array) { *exception = fail(context, "value writes require Uint8Array"); return JSValueMakeUndefined(context); }
-    const auto length = JSObjectGetTypedArrayByteLength(context, array, exception);
-    const auto offset = JSObjectGetTypedArrayByteOffset(context, array, exception);
-    const auto* bytes = static_cast<const uint8_t*>(JSObjectGetTypedArrayBytesPtr(context, array, exception)) + offset;
-    if (op == "write") status = peach_value_write(core, bytes, length);
-    else if (length >= 48) {
-      uint32_t kind, size;
-      std::memcpy(&kind, bytes + 8, 4); std::memcpy(&size, bytes + 12, 4);
-      if (size <= length - 48) {
-        peach_value_data data{}; data.kind = static_cast<peach_value_kind>(kind);
-        std::memcpy(data.number, bytes + 16, 32); data.bytes = bytes + 48; data.length = size;
-        status = peach_value_create(core, &data, &output);
-      }
-    }
-  } else if (op == "source" && count == 3 && JSValueGetTypedArrayType(context, args[2], exception) == kJSTypedArrayTypeUint8Array) {
-    const auto target = id(1);
-    const auto array = JSValueToObject(context, args[2], exception);
-    const auto length = JSObjectGetTypedArrayByteLength(context, array, exception);
-    const auto offset = JSObjectGetTypedArrayByteOffset(context, array, exception);
-    const auto* bytes = static_cast<const uint8_t*>(JSObjectGetTypedArrayBytesPtr(context, array, exception));
-    status = peach_value_source_record(core, target, length ? bytes + offset : nullptr, length);
-  } else if (op == "inputs" && count == 3 && JSValueGetTypedArrayType(context, args[2], exception) == kJSTypedArrayTypeUint8Array) {
-    const auto array = JSValueToObject(context, args[2], exception);
-    const auto length = JSObjectGetTypedArrayByteLength(context, array, exception);
-    const auto offset = JSObjectGetTypedArrayByteOffset(context, array, exception);
-    std::vector<peach_value> inputs(length / 8);
-    if (length % 8 == 0) {
-      if (length) std::memcpy(inputs.data(), static_cast<const uint8_t*>(JSObjectGetTypedArrayBytesPtr(context, array, exception)) + offset, length);
-      status = peach_value_inputs(core, id(1), inputs.data(), inputs.size());
-    }
-  } else if (op == "gesture" && count == 4 &&
-             JSValueGetTypedArrayType(context, args[2], exception) == kJSTypedArrayTypeUint8Array) {
-    const auto handle = id(1);
-    const auto updates = JSValueToBoolean(context, args[3]);
-    const auto array = JSValueToObject(context, args[2], exception);
-    const auto length = JSObjectGetTypedArrayByteLength(context, array, exception);
-    const auto offset = JSObjectGetTypedArrayByteOffset(context, array, exception);
-    peach_gesture_values values{};
-    if (length == sizeof values) {
-      std::memcpy(&values, static_cast<const uint8_t*>(JSObjectGetTypedArrayBytesPtr(context, array, exception)) + offset, length);
-      status = peach_value_bind_gesture(core, handle, &values, updates);
-    }
-  } else if (op == "gesturePointers" && count == 3) {
-    status = peach_core_observe_gesture_pointers(core, id(1), uint32_t(number(2)));
-  } else if (op == "scroll" && count == 4) {
-    status = peach_value_bind_scroll(core, id(1), id(2), uint32_t(number(3)));
-  } else if (op == "get" && count == 2) {
-    peach_value_data data{}; status = peach_value_get(core, id(1), &data);
-    if (status == PEACH_OK) {
-      const size_t size = 48 + ((data.length + 7) / 8) * 8;
-      auto* bytes = static_cast<uint8_t*>(std::calloc(size, 1));
-      if (!bytes) status = PEACH_E_NO_MEMORY;
-      else {
-        const uint32_t kind = data.kind, length = uint32_t(data.length);
-        std::memcpy(bytes + 8, &kind, 4); std::memcpy(bytes + 12, &length, 4);
-        std::memcpy(bytes + 16, data.number, 32);
-        if (data.length) std::memcpy(bytes + 48, data.bytes, data.length);
-        return JSObjectMakeArrayBufferWithBytesNoCopy(context, bytes, size, [](void* data, void*) { std::free(data); }, nullptr, exception);
-      }
-    }
-  } else if (op == "platform" && count == 2) status = peach_value_platform(core, static_cast<peach_platform_value>(number(1)), &output);
-  else if (op == "release" && count == 2) status = peach_value_release(core, id(1));
-  else if (op == "text" && count == 3) status = peach_value_bind_text(core, id(1), id(2));
-  else if (op == "style" && count == 5) status = peach_value_bind_style(core, id(1), uint32_t(number(3)), uint32_t(number(4)), id(2));
-  else if (op == "unbind" && count == 3) status = peach_value_unbind(core, id(1), uint32_t(number(2)));
-  else if (op == "flush" && count == 1) status = peach_value_flush(core);
-  else if (op == "batchBegin" && count == 1) status = peach_value_batch_begin(core);
-  else if (op == "batchEnd" && count == 1) status = peach_value_batch_end(core);
-  else if (op == "observe" && count == 3) {
-    if constexpr (std::is_same_v<Host, LegacyValueHost>) {
-      status = peach_value_observe(core, id(1), uint32_t(number(2)));
-      if (status == PEACH_OK) return JSValueMakeBoolean(context, true);
-    } else {
-      return JSValueMakeBoolean(context, false);
-    }
-  } else if constexpr (std::is_same_v<Host, LegacyValueHost>) {
-    if (op == "takeChanged" && count == 1) return JSValueMakeBoolean(context, peach_value_take_changed(core, 1) != 0);
+  if (op == "springLeaf" && count == 6) {
+    Host host(context, exception);
+    const auto leaf = peach::motion_source::springLeaf(host, host.hold(args[1]), host.hold(args[2]),
+        host.hold(args[3]), host.hold(args[4]), host.hold(args[5]));
+    return leaf ? numbers(context, *leaf, exception) : JSValueMakeNull(context);
   }
-  if (status != PEACH_OK) {
-    char error[256]{};
-    peach_core_last_error(core, error, sizeof error);
-    *exception = fail(context, "core value " + op + ": " + (*error ? std::string(error) : "status " + std::to_string(status)));
-  }
-  return output ? text(context, std::to_string(output)) : JSValueMakeUndefined(context);
+  return peach::value_bridge::call(core, op, count, ValueCall{context, args, exception},
+                                   std::is_same_v<Host, LegacyValueHost>);
 }
 template<class Host>
 inline void install(JSContextRef context, Bridge* bridge) {

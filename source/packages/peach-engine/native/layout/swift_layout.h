@@ -259,7 +259,8 @@ class Tree {
   virtual void selectChild(int32_t node, int32_t index) = 0;
   virtual double gridAvailable(int32_t node, bool horizontal, double available, bool placing) = 0;
   // origin relative to the node's swiftui parent
-  virtual void place(int32_t node, double x, double y, Size size, Proposal proposal, Insets insets) = 0;
+  virtual void place(int32_t node, double x, double y, Size size, Proposal proposal, Insets insets,
+                     double textOffsetY) = 0;
 };
 
 class ListMarginScope {

@@ -1,47 +1,37 @@
-import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { installVerifiedTarball } from '../../../one-native-engine/src/verifiedDownload'
+import { extractZip, readZipFile, zipEntryNames } from '../build/zip'
 
 const digest = '9ad895a6b039e3a8f8c22a1009f866800b840a74b50db9218d13319e215ea8a4'
 const release =
   'https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505.1/dxc_2025_07_14.zip'
 
+const runtimeLibraries = ['dxcompiler.dll', 'dxil.dll']
+const licenses = ['LICENSE-LLVM.txt', 'LICENSE-MIT.txt', 'LICENSE-MS.txt']
+
 export async function windowsDxcRoot(output: string) {
-  const cache = join(output, 'dxc')
-  const root = join(cache, digest)
-  if (existsSync(root)) return root
-  mkdirSync(cache, { recursive: true })
-  const staging = mkdtempSync(join(cache, 'download-'))
-  try {
-    const response = await fetch(release)
-    if (!response.ok) throw new Error(`DXC download returned ${response.status}`)
-    const bytes = Buffer.from(await response.arrayBuffer())
-    if (createHash('sha256').update(bytes).digest('hex') !== digest)
-      throw new Error('Windows DXC archive digest did not match')
-    const archive = join(staging, 'dxc.zip')
-    const contents = join(staging, 'contents')
-    mkdirSync(contents)
-    writeFileSync(archive, bytes)
-    execFileSync('tar.exe', ['-xf', archive, '-C', contents], { stdio: 'inherit' })
-    try {
-      renameSync(contents, root)
-    } catch (error) {
-      if (!existsSync(root)) throw error
-    }
-    return root
-  } finally {
-    rmSync(staging, { recursive: true, force: true })
+  const root = join(output, 'dxc', digest)
+  const installedMarker = 'lib/x64/dxcompiler.lib'
+  if (!existsSync(join(root, installedMarker))) {
+    await installVerifiedTarball({
+      url: release,
+      label: 'Windows DXC',
+      destDir: root,
+      installedMarker,
+      digest: { algorithm: 'sha256', encoding: 'hex', value: digest },
+      async extractZip(file, directory) {
+        using archive = readZipFile(file)
+        extractZip(archive, directory, [
+          installedMarker,
+          ...runtimeLibraries.map((name) => 'bin/x64/' + name),
+          ...licenses,
+          ...zipEntryNames(archive).filter((name) => name.startsWith('inc/')),
+        ])
+      },
+    })
   }
+  return root
 }
 
 export function buildDawnWithDxc(
@@ -81,8 +71,7 @@ add_custom_target(copy_dxil_dll
 }
 
 export function installWindowsDxc(root: string, host: string) {
-  for (const name of ['dxcompiler.dll', 'dxil.dll'])
+  for (const name of runtimeLibraries)
     copyFileSync(join(root, 'bin/x64', name), join(host, name))
-  for (const name of ['LICENSE-LLVM.txt', 'LICENSE-MIT.txt', 'LICENSE-MS.txt'])
-    copyFileSync(join(root, name), join(host, 'DXC-' + name))
+  for (const name of licenses) copyFileSync(join(root, name), join(host, 'DXC-' + name))
 }

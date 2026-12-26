@@ -3,6 +3,7 @@ package dev.peach.core;
 import dev.onejs.onenative.OneNativeBlurView;
 import dev.onejs.onenative.OneNativeMaskView;
 
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.AlertDialog;
 import android.app.UiModeManager;
 import android.content.ActivityNotFoundException;
@@ -467,6 +468,20 @@ public class PeachActivity extends PeachActivityBase {
     void close() { manager.removeContrastChangeListener(changed); }
   }
 
+  // android 13's listener stays out of the activity for ahead-of-time verification on older releases
+  private static final class AccessibilityServicesWatch {
+    private final AccessibilityManager manager;
+    private final AccessibilityManager.AccessibilityServicesStateChangeListener changed;
+
+    AccessibilityServicesWatch(AccessibilityManager manager, Runnable onChange) {
+      this.manager = manager;
+      changed = ignored -> onChange.run();
+      manager.addAccessibilityServicesStateChangeListener(changed);
+    }
+
+    void close() { manager.removeAccessibilityServicesStateChangeListener(changed); }
+  }
+
   private static final class GestureScrollTarget {
     final WeakReference<View> viewRef;
 
@@ -531,9 +546,15 @@ public class PeachActivity extends PeachActivityBase {
     // without dynamic color the app theme is the baseline palette, so dynamic roles read it
     if (role.isEmpty()) return null;
     dynamic = dynamic && DynamicColors.isDynamicColorAvailable();
-    String attribute = "color" + Character.toUpperCase(role.charAt(0)) + role.substring(1);
-    int id = role.equals("background") ? android.R.attr.colorBackground
-        : getResources().getIdentifier(attribute, "attr", getPackageName());
+    int id;
+    switch (role) {
+      case "background": id = android.R.attr.colorBackground; break;
+      case "onSecondaryContainer": id = com.google.android.material.R.attr.colorOnSecondaryContainer; break;
+      case "onSurface": id = com.google.android.material.R.attr.colorOnSurface; break;
+      default:
+        String attribute = "color" + Character.toUpperCase(role.charAt(0)) + role.substring(1);
+        id = getResources().getIdentifier(attribute, "attr", getPackageName());
+    }
     if (id == 0) return null;
     int slot = (dynamic ? 2 : 0) | (dark ? 1 : 0);
     Context themed = materialContexts[slot];
@@ -692,8 +713,82 @@ public class PeachActivity extends PeachActivityBase {
     return skinRipple;
   }
   private final Handler runtimeHandler = new Handler(Looper.getMainLooper());
+  private boolean accessibilityTree;
+  private AccessibilityServicesWatch accessibilityServices;
   private final AccessibilityManager.AccessibilityStateChangeListener accessibilityChanged =
-      enabled -> requestFrame();
+      enabled -> refreshAccessibilityTree();
+  private final AccessibilityManager.TouchExplorationStateChangeListener touchExplorationChanged =
+      enabled -> refreshAccessibilityTree();
+
+  private static boolean sameAccessibilityService(
+      String token, android.content.ComponentName target, AccessibilityServiceInfo info) {
+    if (info == null) return false;
+    String id = info.getId();
+    if (token.equals(id)) return true;
+    if (target == null || id == null) return false;
+    return target.equals(android.content.ComponentName.unflattenFromString(id));
+  }
+
+  // gesture-only services set isEnabled() without requesting window content, so keep elision and
+  // lightweight text views unless a service reads the accessibility tree
+  private boolean computeAccessibilityTree() {
+    if (accessibility == null || !accessibility.isEnabled()) return false;
+    if (accessibility.isTouchExplorationEnabled()) return true;
+    List<AccessibilityServiceInfo> services = accessibility.getEnabledAccessibilityServiceList(
+        AccessibilityServiceInfo.FEEDBACK_ALL_MASK);
+    if (services != null) {
+      for (int index = 0; index < services.size(); index++) {
+        AccessibilityServiceInfo info = services.get(index);
+        if (info == null || (info.getCapabilities()
+            & AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT) != 0)
+          return true;
+      }
+    }
+    // pre-AOSP 9b42ce714f4c omits feedbackType=0 services from FEEDBACK_ALL_MASK even when other
+    // services are enabled, so cross-check any enabled component missing from services
+    String enabled = Settings.Secure.getString(
+        getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+    if (enabled == null || enabled.isEmpty()) return services == null || services.isEmpty();
+    List<AccessibilityServiceInfo> installed = null;
+    for (String token : enabled.split(":")) {
+      if (token.isEmpty()) continue;
+      android.content.ComponentName target = android.content.ComponentName.unflattenFromString(token);
+      boolean inServices = false;
+      if (services != null) {
+        for (int index = 0; index < services.size(); index++) {
+          if (sameAccessibilityService(token, target, services.get(index))) {
+            inServices = true;
+            break;
+          }
+        }
+      }
+      if (inServices) continue;
+      if (installed == null) {
+        installed = accessibility.getInstalledAccessibilityServiceList();
+        if (installed == null || installed.isEmpty()) return true;
+      }
+      boolean matched = false;
+      for (int index = 0; index < installed.size(); index++) {
+        AccessibilityServiceInfo info = installed.get(index);
+        if (sameAccessibilityService(token, target, info)) {
+          matched = true;
+          if ((info.getCapabilities()
+              & AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT) != 0)
+            return true;
+          break;
+        }
+      }
+      if (!matched) return true;
+    }
+    return false;
+  }
+
+  private void refreshAccessibilityTree() {
+    boolean next = computeAccessibilityTree();
+    if (next == accessibilityTree) return;
+    accessibilityTree = next;
+    requestFrame();
+  }
   private final ContentObserver animatorScaleChanged = new ContentObserver(new Handler(Looper.getMainLooper())) {
     @Override public void onChange(boolean selfChange) { attachDevice(); }
   };
@@ -735,6 +830,15 @@ public class PeachActivity extends PeachActivityBase {
     private Drawable lastHandle;
     private boolean handlesLoaded;
     protected RootFrame() { super(PeachActivity.this); }
+
+    @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+      super.onInitializeAccessibilityNodeInfo(info);
+      // ui automation queries nodes without appearing in getEnabledAccessibilityServiceList
+      if (!accessibilityTree && accessibility != null && accessibility.isEnabled()) {
+        accessibilityTree = true;
+        requestFrame();
+      }
+    }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
       return dispatchCoreTouch(event, 0, () -> super.dispatchTouchEvent(event));
@@ -795,6 +899,11 @@ public class PeachActivity extends PeachActivityBase {
       readNotificationResponse(launchIntent);
     accessibility = getSystemService(AccessibilityManager.class);
     accessibility.addAccessibilityStateChangeListener(accessibilityChanged);
+    accessibility.addTouchExplorationStateChangeListener(touchExplorationChanged);
+    if (Build.VERSION.SDK_INT >= 33) {
+      accessibilityServices = new AccessibilityServicesWatch(accessibility, this::refreshAccessibilityTree);
+    }
+    accessibilityTree = computeAccessibilityTree();
     getWindow().setSoftInputMode((getWindow().getAttributes().softInputMode
         & ~WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
         | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -910,6 +1019,7 @@ public class PeachActivity extends PeachActivityBase {
 
   @Override protected void onResume() {
     super.onResume();
+    refreshAccessibilityTree();
     browser.onResume();
     if (display != null) display.resume();
     resumed = true;
@@ -1316,11 +1426,11 @@ public class PeachActivity extends PeachActivityBase {
   private boolean isImageCached(String url) { return imageLoader.isCached(url); }
 
   private long[] platformAttachments(boolean first) {
-    return mount.platformAttachments(first, accessibility.isEnabled());
+    return mount.platformAttachments(first, accessibilityTree);
   }
 
   private void publish(long core, int surface, long[] retired, boolean drawnScopes) {
-    int status = mount.update(core, surface, accessibility.isEnabled(), retired, drawnScopes);
+    int status = mount.update(core, surface, accessibilityTree, retired, drawnScopes);
     if (status != 0) throw new IllegalStateException("Android view mount failed with status " + status);
     if (accessibilityEvents != null) {
       ArrayList<Runnable> events = accessibilityEvents;
@@ -2520,6 +2630,8 @@ public class PeachActivity extends PeachActivityBase {
     if (audio != null) audio.close();
     if (nativeSources != null) nativeSources.close();
     accessibility.removeAccessibilityStateChangeListener(accessibilityChanged);
+    accessibility.removeTouchExplorationStateChangeListener(touchExplorationChanged);
+    if (accessibilityServices != null) accessibilityServices.close();
     if (animatorScaleRegistered) {
       getContentResolver().unregisterContentObserver(animatorScaleChanged);
       animatorScaleRegistered = false;

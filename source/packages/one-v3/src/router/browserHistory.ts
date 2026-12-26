@@ -54,6 +54,18 @@ export function historyEntry(value: unknown): HistoryEntry | undefined {
 export type RunNavigation = (
   run: (navigation: Navigation) => Promise<void>,
 ) => Promise<void>
+const MAX_SCROLL_POSITIONS = 256
+
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V, limit: number) {
+  map.delete(key)
+  map.set(key, value)
+  while (map.size > limit) {
+    const oldest = map.keys().next().value
+    if (oldest === undefined) break
+    map.delete(oldest)
+  }
+}
+
 export function connectBrowserHistory(
   session: NavigationSession,
   run: RunNavigation,
@@ -92,9 +104,10 @@ export function connectBrowserHistory(
     const position = { x: window.scrollX, y: window.scrollY }
     const { key, location } = session.entry()
     const group = session.active?.scrollGroup(location.pathname)
-    positions.set(key, position)
-    if (current?.scrollGroup !== undefined) groups.set(current.scrollGroup, position)
-    if (group !== undefined) groups.set(group, position)
+    setBounded(positions, key, position, MAX_SCROLL_POSITIONS)
+    if (current?.scrollGroup !== undefined)
+      setBounded(groups, current.scrollGroup, position, MAX_SCROLL_POSITIONS)
+    if (group !== undefined) setBounded(groups, group, position, MAX_SCROLL_POSITIONS)
     return group
   }
 

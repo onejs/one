@@ -2,9 +2,25 @@
 #include <array>
 #include <cmath>
 #include "../core/style/text_style.h"
+#include "text_measurements.h"
 namespace peach_text {
 inline double textViewCaretHeight(double lineHeight, double scale) {
   return std::ceil(lineHeight * scale + 5 - 1e-6) / scale;
+}
+
+// TXT2 previously repeated the attributed flag (0 or 1) in the span lane.
+constexpr double kLineSpan = 0, kTextFieldSpan = 2, kTextViewSpan = 3;
+inline void setSelectionSpan(double* record, double span) {
+  const double natural = record[6], scale = record[7];
+  record[33] = record[34] = 0;
+  if (!std::isfinite(natural) || !(scale > 0)) return;
+  if (span == kTextFieldSpan) {
+    // a field excludes the point above and third below its caret.
+    record[33] = std::ceil((natural + 5.0 / 3) * scale - 1e-6) / scale - 4.0 / 3;
+  } else if (span == kTextViewSpan) {
+    record[33] = textViewCaretHeight(natural, scale);
+    record[34] = 1;
+  }
 }
 
 struct SelectionStyle {
@@ -15,10 +31,9 @@ struct SelectionStyle {
   void textStyle(const double* t) {
     using namespace peach_style_store;
     fontSize = t[kTOutHasFontSize] && t[kTOutFontSize] > 0 ? t[kTOutFontSize] : 16;
-    const int code = t[kTOutTextAlign];
-    const int alignments[] = {0, 0, 1, 2, 3, 4, 5};
-    align = code >= 0 && code <= 6 ? alignments[code] : 0;
-    rtl = t[kTOutWritingDirection] == 2;
+    const auto direction = paragraphDirection(t[kTOutHasWritingDirection] ? int(t[kTOutWritingDirection]) : -1);
+    align = paragraphAlignment(t[kTOutHasTextAlign] ? int(t[kTOutTextAlign]) : -1, direction);
+    rtl = direction == 0u;
   }
 };
 inline std::array<double, 30> selectionOptions(const double* record, const SelectionStyle& style) {

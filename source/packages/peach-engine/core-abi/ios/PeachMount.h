@@ -24,12 +24,9 @@ typedef NS_ENUM(NSInteger, PeachCapture) {
   PeachCaptureStarted,
 };
 
-typedef NS_ENUM(NSInteger, PeachScrollCommand) {
-  PeachScrollCommandTo,
-  PeachScrollCommandEnd,
-  PeachScrollCommandSeekEnd,
-  PeachScrollCommandFlash,
-};
+#ifdef __cplusplus
+namespace peach::core_calls { struct ScrollCommand; }
+#endif
 
 @interface PeachMount : NSObject <PeachViewLookup>
 @property(nonatomic, readonly) UITraitCollection* traitCollection;
@@ -97,7 +94,9 @@ typedef NS_ENUM(NSInteger, PeachScrollCommand) {
 // whether the node or anything under it changed in the current mount pass
 - (BOOL)subtreeChangedForNode:(peach_node)node;
 - (NSString*)imageZoomSource:(peach_node)node;
-- (void)scroll:(peach_node)node command:(PeachScrollCommand)command offset:(CGPoint)offset animated:(BOOL)animated;
+#ifdef __cplusplus
+- (void)scroll:(peach::core_calls::ScrollCommand)command;
+#endif
 - (peach_status)scrollList:(peach_node)list index:(uint32_t)index position:(double)position
                    offset:(double)offset animated:(BOOL)animated clampToContent:(BOOL)clampToContent;
 - (void)nativeView:(peach_node)node view:(UIView*)view;
@@ -127,6 +126,7 @@ typedef NS_ENUM(NSInteger, PeachScrollCommand) {
 - (void)containerCommand:(peach_node)node name:(NSString*)name payload:(NSDictionary*)payload;
 // hands the form controls that came near the changes they wait for, or every control
 - (void)applyControlChanges:(BOOL)all;
+- (void)clearControl:(peach_node)node;
 - (void)systemButton:(peach_node)node;
 - (BOOL)gpu:(peach_core*)core surface:(peach_surface)surface node:(peach_node)node scale:(double)scale;
 - (BOOL)shader:(peach_core*)core surface:(peach_surface)surface node:(peach_node)node

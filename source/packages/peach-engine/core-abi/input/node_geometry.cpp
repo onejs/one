@@ -15,6 +15,11 @@ class ClosureGeometryHost final : public ClosureDomHost<GeometryHost> {
   std::pair<double, double> scrollableOverflowEnd(int slot) override {
     return peach_core_impl::scrollableOverflowEnd(core_, slot);
   }
+  std::pair<double, double> scrollRange(int slot, bool horizontal) override {
+    if (!core_->active->input) return GeometryHost::scrollRange(slot, horizontal);
+    const auto range = core_->active->input->scroll_range(slot, horizontal);
+    return {range.min, range.max};
+  }
   const CssSnapStyle* snapStyle(int slot) const override {
     const auto style = core_->css.snapStyles.find(slot);
     return style == core_->css.snapStyles.end() ? nullptr : &style->second;
@@ -71,6 +76,18 @@ void peach_core_impl::resizeTargetsUpdate(peach_core* core) {
 void peach_core_impl::resizeTargetsDestroy(peach_core* core) {
   delete core->active->resizeTargets;
   core->active->resizeTargets = nullptr;
+}
+
+void peach_core_impl::revealNode(peach_core* core, int slot) {
+  settleLayout(core);
+  ClosureGeometryHost host(core);
+  nodeReveal(host, slot, [&](peach_node target, double x, double y) {
+    const int at = slotOf(core, target);
+    if (at < 0) return;
+    const auto* d = core->table->doubles(at);
+    if (x == d[peach_scene::kScrollX] && y == d[peach_scene::kScrollY]) return;
+    core->active->input->scroll_to(at, x, y, false, core->active->time);
+  });
 }
 
 extern "C" size_t peach_node_scroll_into_view(peach_core* core, peach_node handle, peach_scroll_align block,

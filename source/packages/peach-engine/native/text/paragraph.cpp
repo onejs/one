@@ -1,8 +1,8 @@
 #include "include/core/SkColor.h"
 #include "attributed_paragraph.h"
 #ifndef PEACH_STANDALONE_CORE
-#include "../core/controls/control.h"
 #include "font_extras.h"
+#include "paragraph_style.h"
 #endif
 #include "paragraph_build.h"
 #include "paragraph_edit.h"
@@ -35,7 +35,7 @@ peach_text::SystemTextFace importedTextFace(const para::TextStyle& style) {
 void demandImportedTextFonts(std::u16string_view text, const para::TextStyle& style) {
     if (!peach_text::lazyFontScope()) return;
     if (!std::any_of(text.begin(), text.end(), [](char16_t unit) { return unit >= 0x80; })) return;
-    const bool android = peach::controls::device().personality == PEACH_PERSONALITY_ANDROID;
+    const bool android = peach_text::textPlatform().android;
     peach_text::demandNativeTextFonts(text, android, importedTextFace(style).style());
 }
 #endif
@@ -108,12 +108,15 @@ struct Reader {
         for (uint32_t i = 0; i < length && valid; ++i) values.push_back(string());
 #ifndef PEACH_STANDALONE_CORE
         if (valid && peach_text::lazyFontScope()) {
+            const bool android = peach_text::textPlatform().android;
             const auto& extras = peach_text::fontExtras();
+            if (android && !values.empty())
+                peach_text::notePendingRobotoFont({values.front().c_str(), values.front().size()}, true);
             for (const auto& family : values) {
                 const std::string_view view(family.c_str(), family.size());
-                peach_text::notePendingRobotoFont(view, false);
+                if (!android) peach_text::notePendingRobotoFont(view, false);
                 if (view.empty() || view == "SF Pro" || view == "SootSimEmojiMetrics") continue;
-                if (view == "SF Pro Variant") {
+                if (!android && view == "SF Pro Variant") {
                     peach_text::requestSystemCompanion(peach_text::ExtraFace::variant);
                     if (extras.states[static_cast<size_t>(peach_text::ExtraFace::variant)] ==
                         peach_text::FontLoadState::loading)
@@ -121,7 +124,7 @@ struct Reader {
                     continue;
                 }
                 extras.features(std::string(view), std::nullopt, std::nullopt, {}, false, false,
-                                false, peach_text::requestSystemCompanion,
+                                android, peach_text::requestSystemCompanion,
                                 peach_text::requestSystemNamed, peach_text::notePendingSystemFont);
             }
         }
@@ -169,7 +172,7 @@ struct Reader {
             const std::string primary = families.empty()
                     ? std::string()
                     : std::string(families.front().c_str(), families.front().size());
-            peach_text::fontExtras().italic(true, primary, false,
+            peach_text::fontExtras().italic(true, primary, peach_text::textPlatform().android,
                                             peach_text::requestSystemCompanion,
                                             peach_text::notePendingSystemFont);
         }
@@ -323,8 +326,6 @@ struct PreparedParagraph {
 std::shared_ptr<para::Paragraph> makeParagraph(sk_sp<para::FontCollection> collection,
                                               uintptr_t pointer, uint32_t length, int32_t slot, uint32_t revision) {
     if (!pointer || length < 16) return nullptr;
-    // the builder shapes against the collection the host last built with
-    peach_text::setFontCollection(collection);
     auto* bytes = reinterpret_cast<uint8_t*>(pointer);
     uint32_t header[4];
     std::memcpy(header, bytes, 16);
@@ -406,15 +407,7 @@ struct Rebuilt {
     }
     void word(uint32_t value) { raw(&value, 4); }
     void scalar(float value) { raw(&value, 4); }
-    void add(const std::u16string& value, int32_t style) {
-        if (style >= 0) {
-            const size_t last = runs.size();
-            if (last && runs[last - 1] == static_cast<int32_t>(text.size()) && runs[last - 3] == style)
-                runs[last - 1] += static_cast<int32_t>(value.size());
-            else
-                runs.insert(runs.end(), {style, static_cast<int32_t>(text.size()),
-                                         static_cast<int32_t>(text.size() + value.size())});
-        }
+    void add(const std::u16string& value) {
         text += value;
         const SkString utf8 = SkUnicode::convertUtf16ToUtf8(value);
         word(2);
@@ -443,11 +436,8 @@ bool rebuild(const std::vector<uint8_t>& program, const std::u16string* replacem
         const uint32_t left = static_cast<uint32_t>(para::TextAlign::kLeft);
         std::memcpy(out.bytes.data() + reader.alignOffset, &left, 4);
     }
-    const auto styleAt = [&](uint32_t offset) {
-        for (const auto& run : sourceRuns)
-            if (offset >= run.start && offset < run.end) return run.style;
-        return -1;
-    };
+    struct AppliedEdit { uint32_t at; bool spacer; };
+    std::vector<AppliedEdit> applied;
     uint32_t offset = 0;
     size_t next = 0;
     for (uint32_t index = 0; index < header[2] && reader.valid; ++index) {
@@ -472,15 +462,17 @@ bool rebuild(const std::vector<uint8_t>& program, const std::u16string* replacem
                         ++out.operations;
                         out.text += u'\ufffc';
                     } else {
-                        out.add(u"\n", styleAt(offset));
+                        out.add(u"\n");
                     }
+                    if (!sourceRuns.empty() && edit.skip == 0)
+                        applied.push_back({offset, edit.spacer});
                     used = std::min(value.size(), used + edit.skip);
                     offset += edit.skip;
                 }
                 const size_t count = next < edits.size()
                         ? std::min<size_t>(value.size() - used, edits[next].at - offset)
                         : value.size() - used;
-                if (count) out.add(value.substr(used, count), styleAt(offset));
+                if (count) out.add(value.substr(used, count));
                 used += count;
                 offset += static_cast<uint32_t>(count);
             }
@@ -493,6 +485,29 @@ bool rebuild(const std::vector<uint8_t>& program, const std::u16string* replacem
         ++out.operations;
     }
     if (!reader.valid) return false;
+    out.runs.reserve(sourceRuns.size() * 3);
+    for (const auto& run : sourceRuns) {
+        if (run.style < 0) continue;
+        const uint32_t srcEnd = std::min(run.end, offset);
+        if (run.start >= srcEnd) continue;
+        auto it = std::lower_bound(applied.begin(), applied.end(), run.start,
+                [](const AppliedEdit& edit, uint32_t pos) { return edit.at < pos; });
+        uint32_t shift = static_cast<uint32_t>(it - applied.begin());
+        uint32_t start = run.start + shift;
+        const auto emit = [&](uint32_t end) {
+            if (end > start)
+                out.runs.insert(out.runs.end(),
+                                {run.style, static_cast<int32_t>(start), static_cast<int32_t>(end)});
+        };
+        for (; it != applied.end() && it->at < srcEnd; ++it) {
+            if (it->spacer) {
+                emit(it->at + shift);
+                start = it->at + shift + 1;
+            }
+            ++shift;
+        }
+        emit(srcEnd + shift);
+    }
     const uint32_t length = static_cast<uint32_t>(out.bytes.size()), status = 0;
     std::memcpy(out.bytes.data() + 4, &length, 4);
     std::memcpy(out.bytes.data() + 8, &out.operations, 4);
@@ -618,6 +633,9 @@ std::shared_ptr<para::Paragraph> peach_text::buildProgram(
 std::shared_ptr<para::Paragraph> peach_text::buildHostProgram(
     sk_sp<para::FontCollection> collection, uint8_t* program, uint32_t length, int32_t slot,
     uint32_t revision) {
+    if (!program || length < 16) return nullptr;
+    // the builder shapes against the collection the host last built with
+    peach_text::setFontCollection(collection);
     return makeParagraph(std::move(collection), reinterpret_cast<uintptr_t>(program), length, slot,
                          revision);
 }

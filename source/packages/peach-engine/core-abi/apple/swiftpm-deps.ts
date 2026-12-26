@@ -248,9 +248,8 @@ export function planSwiftPMDependencies(
           throw new Error(
             `${dir}: could not read local SwiftPM dependency from Package.swift`,
           )
-        const resolved = existsSync(rawPath)
-          ? realpathSync(rawPath)
-          : resolve(dir, rawPath)
+        const candidate = resolve(dir, rawPath)
+        const resolved = existsSync(candidate) ? realpathSync(candidate) : candidate
         depByIdentity.set(identity, {
           kind: 'local',
           identity,

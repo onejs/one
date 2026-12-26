@@ -6,6 +6,7 @@ import { addListener, dispatchOuter, Event, hasListener } from '../../web/dom-ev
 import {
   encodeCSSQueries,
   instruction,
+  preferenceQuery,
   QueryComparison,
   QueryDomain,
   QueryFeature,
@@ -24,23 +25,7 @@ const watched = new Set<MediaQueryList>()
 
 const simpleLengthMedia =
   /^\s*\(\s*(min-width|max-width|width|min-height|max-height|height)\s*:\s*([+-]?(?:\d+\.?\d*|\.\d+))(px)?\s*\)\s*$/i
-const simpleKeywordMedia =
-  /^\s*\(\s*(prefers-color-scheme|prefers-reduced-motion|orientation)\s*:\s*([a-z-]+)\s*\)\s*$/i
-
-const keywordMediaValues: Record<
-  string,
-  { feature: QueryFeature; values: readonly string[] }
-> = {
-  'prefers-color-scheme': {
-    feature: QueryFeature.ColorScheme,
-    values: ['light', 'dark'],
-  },
-  'prefers-reduced-motion': {
-    feature: QueryFeature.ReducedMotion,
-    values: ['no-preference', 'reduce'],
-  },
-  orientation: { feature: QueryFeature.Orientation, values: ['landscape', 'portrait'] },
-}
+const simpleKeywordMedia = /^\s*\(\s*([a-z-]+)\s*(?::\s*([a-z-]+)\s*)?\)\s*$/i
 
 // fast path for single-feature media queries so startup never loads css-tree
 function parseSimpleMediaQuery(
@@ -68,18 +53,12 @@ function parseSimpleMediaQuery(
     }
   }
   const keywordMatch = simpleKeywordMedia.exec(query)
-  if (keywordMatch) {
-    const rawName = keywordMatch[1]!.toLowerCase()
-    const rawValue = keywordMatch[2]!.toLowerCase()
-    const spec = keywordMediaValues[rawName]
-    if (!spec) return
-    const ordinal = spec.values.indexOf(rawValue)
-    if (ordinal < 0) return
-    return {
-      media: `(${rawName}: ${rawValue})`,
-      code: [instruction(spec.feature, QueryComparison.Equal, ordinal)],
-    }
-  }
+  if (!keywordMatch) return
+  const name = keywordMatch[1]!.toLowerCase()
+  const value = keywordMatch[2]?.toLowerCase()
+  const preference = preferenceQuery(name, value)
+  if (preference)
+    return { media: value ? `(${name}: ${value})` : `(${name})`, code: [preference] }
 }
 
 export class MediaQueryListEvent extends Event {

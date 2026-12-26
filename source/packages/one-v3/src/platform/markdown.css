@@ -101,6 +101,7 @@
   table-layout: fixed;
   width: 100%;
   font-size: 0.875em;
+  overflow-wrap: normal;
 }
 /* an inset document's table scrolls through the side inset, which pads it instead */
 .one-markdown[data-inset] > .one-markdown-text > .one-markdown-table {

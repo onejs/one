@@ -1,8 +1,10 @@
 #pragma once
 
+#include "../core/bridge-commit.h"
 #include "../core/calls.h"
 #include "../mount/PeachMeasurement.h"
 #include "../peach_core_gesture.h"
+#include "DesktopMetrics.h"
 
 #include <node_api.h>
 
@@ -56,6 +58,15 @@ struct Call {
     if (size > args.size()) size = args.size();
   }
 
+  bool operation(uint32_t& op) const {
+    double value;
+    if (!size || napi_get_value_double(env, args[0], &value) != napi_ok) return false;
+    const auto code = uint32Field(value);
+    if (!code) return false;
+    op = *code;
+    return true;
+  }
+
   double num(size_t index) const {
     double result = 0;
     if (index < size) napi_get_value_double(env, args[index], &result);
@@ -78,14 +89,18 @@ struct Call {
   peach_node node(size_t index) const { return core_calls::handleFromNumber(num(index)); }
   peach_resource resource(size_t index) const { return core_calls::handleFromNumber<peach_resource>(num(index)); }
 
-  template<class T> std::span<T> array(size_t index, napi_typedarray_type expected) const {
+  template<class T> std::optional<std::span<T>> typedArray(size_t index, napi_typedarray_type expected) const {
     size_t length = 0;
     void* data = nullptr;
     napi_typedarray_type type;
     if (index >= size || napi_get_typedarray_info(env, args[index], &type, &length, &data, nullptr, nullptr)
-        != napi_ok || type != expected)
-      return {};
-    return {static_cast<T*>(data), length};
+        != napi_ok || type != expected || (length && !data))
+      return std::nullopt;
+    return std::span<T>(static_cast<T*>(data), length);
+  }
+
+  template<class T> std::span<T> array(size_t index, napi_typedarray_type expected) const {
+    return typedArray<T>(index, expected).value_or(std::span<T>{});
   }
 
   void reference(size_t index, napi_ref& ref) const {
@@ -97,6 +112,37 @@ struct Call {
       napi_create_reference(env, args[index], 1, &ref);
   }
 };
+
+inline napi_value coreError(napi_env env, peach_core* core, peach_status status) {
+  char message[200]{};
+  char error[256]{};
+  peach_core_last_error(core, message, sizeof message);
+  std::snprintf(error, sizeof error, "core operation failed (%u): %s", status, message);
+  napi_throw_error(env, nullptr, error);
+  return nullptr;
+}
+
+inline napi_value applyCommit(peach_core* core, peach_surface surface, const Call& call) {
+  const auto env = call.env;
+  const auto words = call.typedArray<uint32_t>(0, napi_uint32_array);
+  const auto bytes = call.typedArray<uint8_t>(1, napi_uint8_array);
+  if (!words || !bytes) {
+    napi_throw_type_error(env, nullptr, "a commit requires command and payload buffers");
+    return nullptr;
+  }
+  napi_value result = nullptr;
+  const auto allocate = [&](size_t count) -> uint32_t* {
+    napi_value buffer;
+    void* data = nullptr;
+    if (napi_create_arraybuffer(env, count * sizeof(uint32_t), &data, &buffer) != napi_ok ||
+        napi_create_typedarray(env, napi_uint32_array, count, buffer, 0, &result) != napi_ok)
+      return nullptr;
+    return static_cast<uint32_t*>(data);
+  };
+  const auto status = applyBridgeCommit(core, surface, words->data(), words->size(),
+      bytes->data(), bytes->size(), allocate, false);
+  return status == PEACH_OK ? result : coreError(env, core, status);
+}
 
 inline napi_value number(napi_env env, double input) {
   napi_value value;
@@ -153,6 +199,18 @@ inline peach_status attachGestures(peach_core* core, napi_env env) {
   return peach_core_set_gesture_host(core, &gestures);
 }
 
+inline napi_value desktopMetrics(napi_env env, const desktop::Metrics& metrics) {
+  napi_value result;
+  napi_create_object(env, &result);
+  setNumber(env, result, "width", metrics.width);
+  setNumber(env, result, "height", metrics.height);
+  setNumber(env, result, "scale", metrics.scale);
+  napi_set_named_property(env, result, "dark", boolean(env, metrics.dark));
+  napi_set_named_property(env, result, "reducedMotion", boolean(env, metrics.reducedMotion));
+  napi_set_named_property(env, result, "highContrast", boolean(env, metrics.highContrast));
+  return result;
+}
+
 inline napi_value rect(napi_env env, const peach_rect& box) {
   napi_value result;
   napi_create_object(env, &result);
@@ -178,17 +236,14 @@ inline napi_value measure(napi_env env, peach_core* core, peach_node node) {
 }
 
 inline std::optional<peach_status> scroll(peach_core* core, std::string_view op, const Call& call) {
-  if (op != "animateScroll" && op != "scrollTo" && op != "scrollToEnd") return std::nullopt;
-  const auto node = call.node(1);
-  double x = call.num(2), y = call.num(3);
-  bool animated = op == "animateScroll" || call.num(4) != 0;
-  if (op == "scrollToEnd") {
-    double extent[2];
-    if (!peach_node_content_size(core, node, extent)) return PEACH_OK;
-    const bool horizontal = call.num(3) != 0;
-    x = horizontal ? extent[0] : 0;
-    y = horizontal ? 0 : extent[1];
-    animated = call.num(2) != 0;
+  const auto command = core_calls::scrollCommand(op, [&](size_t index) { return call.num(index); });
+  if (!command || command->kind == core_calls::ScrollCommand::Flash) return std::nullopt;
+  auto [node, kind, x, y, animated] = *command;
+  if (kind != core_calls::ScrollCommand::To) {
+    peach_element_geometry box{};
+    if (peach_node_read_geometry(core, node, &box) != PEACH_OK) return PEACH_OK;
+    if (call.num(3)) x = box.scroll_width;
+    else y = box.scroll_height;
   }
   return animated ? peach_core_animate_scroll(core, node, x, y)
                   : peach_core_scroll_to(core, node, x, y, 0);

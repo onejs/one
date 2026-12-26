@@ -527,7 +527,7 @@ bool syncGenerated(CssHost& host, CssStyle& style, std::span<const Node> dirty, 
       const auto current = existing.empty() ? Node{} : existing[size_t(pseudo) - 1];
       const auto placeholder = isPlaceholder ? style.document.placeholder(origin) : std::string_view{};
       const bool needs = markers ? displayOf(style.document.element(origin)->computed.get()) == PEACH_ENUM_display_list_item :
-          isPlaceholder ? !placeholder.empty() && (container || host.generatesLeafPlaceholder(origin.slot)) :
+          isPlaceholder ? !placeholder.empty() && host.generatesPlaceholder(origin.slot, container) :
           style.document.needsGenerated(origin, pseudo);
       if (needs == bool(current)) {
         if (isPlaceholder && current)
@@ -1160,10 +1160,10 @@ static CssSelectionPaint declaredSelection(CssHost& host, int slot) {
   return paint;
 }
 
-CssSelectionPaint peach_core_impl::cssStyleSelection(CssHost& host, int slot) {
+CssSelectionPaint peach_core_impl::cssStyleSelection(CssHost& host, int slot, bool withDefault) {
   if (!host.hasSelection(slot)) return {};
   auto paint = declaredSelection(host, host.parent(slot));
-  if (!paint.background && !paint.color) {
+  if (withDefault && !paint.background && !paint.color) {
     paint.color = std::array{1.0f, 1.0f, 1.0f, 1.0f};
     paint.background = std::array{0.1f, 0.28f, 0.5f, 1.0f};
   }
@@ -2271,7 +2271,8 @@ uint32_t peach_core_impl::cssTextStyle(CssHost& host, int slot,
   if (output->has_caret)
     std::copy(style.text().caret->begin(), style.text().caret->end(), output->caret);
   output->has_placeholder = 0;
-  if (host.kind(slot) == PEACH_NODE_LEAF && !css.document.placeholder(node).empty()) {
+  if ((host.kind(slot) == PEACH_NODE_LEAF || !host.generatesPlaceholder(slot, true)) &&
+      !css.document.placeholder(node).empty()) {
     PlatformColorScope palette(host.state.platformColor, host.state.colorTraits);
     if (const auto color = css.queries.placeholderColor(node, css.values)) {
       std::copy(color->begin(), color->end(), output->placeholder);
@@ -2279,6 +2280,12 @@ uint32_t peach_core_impl::cssTextStyle(CssHost& host, int slot,
     }
   }
   return 1;
+}
+
+void peach_core_impl::cssStyleInvalidate(CssHost& host, int slot) {
+  if (!host.style || slot < 0 || !host.live(slot)) return;
+  const auto node = styleNode(host, slot);
+  if (host.style->document.element(node)) host.style->document.invalidate(node);
 }
 
 uint32_t peach_core_impl::cssClassTextStyle(CssHost& host, int slot, std::string_view tag,

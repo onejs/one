@@ -270,7 +270,7 @@ fn survey(in: VertexOut, front: bool, lit: bool) -> vec4u {
 }
 
 export class LightProbesGpu {
-  private readonly surveys = new Map<number, number>()
+  readonly surveys = new Map<number, number>()
 
   static async create(device: GPUDevice, lights: SceneLights) {
     const { code } = lights.withLights(kernelsWGSL)

@@ -216,6 +216,14 @@ id foundationValue(JSContextRef context, JSValueRef value) {
 }
 
 
+// the dom dispatches the click and reconciles checkedness after its handlers run.
+@interface PeachMacCheckable : NSButton
+@end
+@implementation PeachMacCheckable
+- (NSView*)hitTest:(NSPoint)point { return nil; }
+- (BOOL)acceptsFirstResponder { return NO; }
+@end
+
 @interface PeachMacSDKView : NSObject
 + (NSView*)takeView:(NSInteger)viewID;
 @end
@@ -430,7 +438,6 @@ id foundationValue(JSContextRef context, JSValueRef value) {
       y = origin.y;
       return true;
     };
-    peach_css_set_dom_capabilities(_core, PEACH_DOM_NATIVE_CHECKBOX);
     peach::core_calls::attach(_core, {
       (__bridge void*)self,
       [](void* user, const peach::core_calls::Value& function, std::span<const peach::core_calls::Value> args,
@@ -525,15 +532,10 @@ id foundationValue(JSContextRef context, JSValueRef value) {
         PeachMacRuntime* owner = (__bridge PeachMacRuntime*)user;
         JSContextRef context = owner.context;
         peach::JscApiLock lock(context);
-        NSMutableArray* batch = [NSMutableArray arrayWithCapacity:count];
-        for (size_t index = 0; index < count; ++index) {
-          const auto& point = points[index];
-          [batch addObject:@{@"pointer": @(point.pointer), @"stationary": @(point.stationary != 0),
-            @"x": @(point.x), @"y": @(point.y), @"surfaceX": @(point.surface_x), @"surfaceY": @(point.surface_y)}];
-        }
-        const JSValueRef args[] = {text(context, [@(recognizer) stringValue]),
-          JSValueMakeNumber(context, phase), nativeValue(context, batch), JSValueMakeBoolean(context, contentTouch)};
-        [owner invoke:"peachGesturePointer" count:4 args:args];
+        peach::jsc::gesturePointers(context, recognizer, phase, points, count, contentTouch,
+            [&](const char* name, size_t length, const JSValueRef* args) {
+              [owner invoke:name count:length args:args];
+            });
       }};
     peach_core_set_gesture_host(_core, &gestures);
 #if PEACH_APP_SWIFT_PACKAGES
@@ -815,6 +817,28 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   if (!reader) return [@"invalid Mac container record: " stringByAppendingString:kind];
   __weak PeachMacRuntime* weak = self;
   switch (reader->kind()) {
+    case kDomCheckable: {
+      const auto field = readDomCheckable(*reader);
+      if (!field) break;
+      if (!field->mounted) {
+        [_mount nativeView:target view:nil];
+        return nil;
+      }
+      NSView* existing = [_mount nativeViewForNode:target];
+      PeachMacCheckable* button = [existing isKindOfClass:PeachMacCheckable.class] ? (PeachMacCheckable*)existing : nil;
+      if (!button) {
+        button = [PeachMacCheckable new];
+        [_mount nativeView:target view:button];
+      }
+      [button setButtonType:field->radio ? NSButtonTypeRadio : NSButtonTypeSwitch];
+      button.title = @"";
+      button.enabled = !field->disabled;
+      button.state = field->checked ? NSControlStateValueOn : NSControlStateValueOff;
+      button.contentTintColor = field->tint.type == peach_container::Color::Type::argb ? PeachMacColor(@(field->tint.argb)) : nil;
+      button.accessibilityLabel = MacRecordString(field->label);
+      button.accessibilityHelp = MacRecordString(field->hint);
+      return nil;
+    }
     case kIFrame: {
       if (const auto spec = readIFrame(*reader)) {
         [_mount iframe:target html:MacRecordString(spec->html) title:MacRecordString(spec->title)
@@ -1251,7 +1275,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   if (!_secondary && count > 1) {
     static NSSet<NSString*>* nodeOperations = [NSSet setWithArray:@[
       @"activityIndicator", @"container", @"containerCommand", @"safeAreaValues", @"systemImage", @"swiftView",
-      @"textInput", @"textInputCommand", @"webView", @"webViewCommand", @"webViewRelease",
+      @"textInput", @"textInputCommand", @"textInputRelease", @"webView", @"webViewCommand", @"webViewRelease",
       @"safeAreaProvider", @"scrollTo", @"scrollToEnd", @"flashScrollIndicators", @"listItemFrame", @"virtualView",
       @"measure", @"uiMeasure", @"toggle", @"layerShader", @"layerShaderUniforms",
       @"gpuCanvas", @"skinRipple", @"markdown", @"markdownTask",
@@ -1284,8 +1308,9 @@ id foundationValue(JSContextRef context, JSValueRef value) {
     *jsResult = [self drainHostEvents:context keyboard:count == 2 ? args[1] : nullptr exception:exception delivered:nullptr];
     return nil;
   }
-  if (const uint32_t code = peach_op_code(std::string_view(op.UTF8String)); peach::core_calls::answers(code)) {
-    *jsResult = peach::jsc::callCore(context, _core, _surface, code, op.UTF8String, count - 1, args + 1, exception);
+  const std::string_view operation(op.UTF8String);
+  if (const uint32_t code = peach_op_code(operation); peach::core_calls::answers(code)) {
+    *jsResult = peach::jsc::callCore(context, _core, _surface, code, operation, count - 1, args + 1, exception);
     return nil;
   }
   auto string = [&](NSUInteger i) { return i < count ? ::string(context, args[i]) : @""; };
@@ -1347,7 +1372,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   }
   if ([op isEqualToString:@"fontWeightAxis"] || [op isEqualToString:@"fontOpticalSizeAxis"] ||
       [op isEqualToString:@"fontTracking"]) {
-    *jsResult = peachJscFontTypography(context, op.UTF8String, count, args, exception);
+    *jsResult = peachJscFontTypography(context, operation, count, args, exception);
     return nil;
   }
   if ([op isEqualToString:@"hasHybridView"]) return @NO;
@@ -1446,6 +1471,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
     }];
     return nil;
   }
+  if ([op isEqualToString:@"textInputRelease"]) { [_mount releaseTextInput:node(1)]; return nil; }
   if ([op isEqualToString:@"textInputCommand"]) {
     id arguments = [NSJSONSerialization JSONObjectWithData:[string(3) dataUsingEncoding:NSUTF8StringEncoding]
       options:0 error:nil];
@@ -1504,7 +1530,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
     if (const peach_core_impl::SurfaceScope created(_core, _surface); status == PEACH_OK && created) {
       __weak PeachMacMount* mount = _mount;
       _core->active->requestScroll = [mount](peach_node node, double x, double y) {
-        [mount scroll:node command:0 offset:NSMakePoint(x, y) animated:NO];
+        [mount scroll:{node, peach::core_calls::ScrollCommand::To, x, y}];
       };
       status = peach_focus_set_native_handler(_core, +[](void* user, peach_node node, uint32_t focused) {
         [((__bridge PeachMacRuntime*)user).mount textInputCommand:node name:focused ? @"focus" : @"blur" args:@[]];
@@ -1521,12 +1547,9 @@ id foundationValue(JSContextRef context, JSValueRef value) {
     } else if (entry) peach_core_resource_size(_core, resource, 0, 0, 0);
   }
   else if ([op isEqualToString:@"animateScroll"]) status = peach_core_animate_scroll(_core, node(1), number(2), number(3));
-  else if ([op isEqualToString:@"scrollTo"] || [op isEqualToString:@"scrollToEnd"] || [op isEqualToString:@"flashScrollIndicators"]) {
-    const BOOL end = [op isEqualToString:@"scrollToEnd"];
-    const int command = [op isEqualToString:@"flashScrollIndicators"] ? 2 : end ? (number(2) == 2 ? 3 : 1) : 0;
-    const NSPoint offset = command == 0 ? NSMakePoint(number(2), number(3)) : NSZeroPoint;
-    const BOOL animated = command == 2 ? NO : number(end ? 2 : 4) != 0;
-    [_mount scroll:node(1) command:command offset:offset animated:animated];
+  else if (const auto command = peach::jsc::scrollCommand(context, operation, number, exception)) {
+    if (*exception) return nil;
+    [_mount scroll:*command];
     _requested = YES;
     if (_wake) _wake();
   }

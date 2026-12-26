@@ -557,7 +557,7 @@ void applyInlineTextShadow(CALayer* layer, const InlineTextPaint& paint) {
   for (const auto& run : *paint.glyphs) {
     CTFontRef typeface = SkTypeface_GetCTFontRef(run.font.getTypeface());
     if (!typeface) continue;
-    CTFontRef font = CTFontCreateCopyWithAttributes(typeface, run.font.getSize(), nullptr, nullptr);
+    CTFontRef font = peach::paragraph_ink::sizedCTFont(typeface, run.font.getSize());
     for (size_t index = 0; index < run.ids.size(); ++index) {
       const auto& position = run.positions[index];
       const CGAffineTransform origin = CGAffineTransformMake(1, 0, 0, -1, position.x(), position.y());
@@ -566,7 +566,6 @@ void applyInlineTextShadow(CALayer* layer, const InlineTextPaint& paint) {
         CGPathRelease(glyph);
       }
     }
-    CFRelease(font);
   }
   layer.shadowPath = path;
   CGPathRelease(path);
@@ -2602,23 +2601,6 @@ void drawInlineDecorations(CGContextRef context,
   CGContextRestoreGState(context);
 }
 
-static CTFontRef sizedCTFont(CTFontRef face, CGFloat size) {
-  if (std::abs(CTFontGetSize(face) - size) <= 0.01) return face;
-  struct SizedFontEntry {
-    sk_cfp<CTFontRef> face;
-    sk_cfp<CTFontRef> font;
-    CGFloat size;
-  };
-  thread_local std::deque<SizedFontEntry> cache;
-  for (const auto& entry : cache)
-    if (entry.face.get() == face && entry.size == size) return entry.font.get();
-  sk_cfp<CTFontRef> font(CTFontCreateCopyWithAttributes(face, size, nullptr, nullptr));
-  if (!font) return face;
-  if (cache.size() == 64) cache.pop_front();
-  cache.push_back({sk_cfp<CTFontRef>(SkCFSafeRetain(face)), std::move(font), size});
-  return cache.back().font.get();
-}
-
 void drawInlineInk(const InlineRaster& ink, CGContextRef context) {
   if (ink.selectionBackground) {
     CGContextSetFillColorWithColor(context, ink.selectionBackground);
@@ -2633,7 +2615,7 @@ void drawInlineInk(const InlineRaster& ink, CGContextRef context) {
     for (const auto& run : ink.glyphs) {
       CTFontRef face = SkTypeface_GetCTFontRef(run.font.getTypeface());
       if (!face) continue;
-      CTFontRef font = sizedCTFont(face, run.font.getSize());
+      CTFontRef font = peach::paragraph_ink::sizedCTFont(face, run.font.getSize());
       const size_t n = run.positions.size();
       CGPoint stackPositions[128];
       std::vector<CGPoint> heapPositions;
@@ -2674,7 +2656,7 @@ static CGRect trimmedInlineBounds(const InlineRaster& raster) {
     const size_t n = run.ids.size();
     if (!face || !n) continue;
     if (n != run.positions.size()) return bounds;
-    CTFontRef font = sizedCTFont(face, run.font.getSize());
+    CTFontRef font = peach::paragraph_ink::sizedCTFont(face, run.font.getSize());
     if (n <= 128) {
       CGRect rects[128];
       CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationDefault, run.ids.data(), rects, CFIndex(n));

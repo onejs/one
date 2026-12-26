@@ -1,4 +1,5 @@
 #import "PeachMacImage.h"
+#include "../paint/svg_images.h"
 #import <ImageIO/ImageIO.h>
 #include <cmath>
 #include <dlfcn.h>
@@ -195,6 +196,10 @@ NSString* decodeCacheKey(NSString* address, double maxPixels) {
          [_decoded objectForKey:decodeCacheKey(address, 0)] != nil;
 }
 + (CGSize)size:(NSData*)data {
+  if (auto svg = peach_core_impl::decodeSvg(static_cast<const uint8_t*>(data.bytes), data.length, {})) {
+    const auto size = svg->size();
+    return CGSizeMake(size.width(), size.height());
+  }
   CGImageSourceRef source = data ? CGImageSourceCreateWithData((__bridge CFDataRef)data, nullptr) : nullptr;
   if (!source) return CGSizeZero;
   NSDictionary* properties = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, nullptr));

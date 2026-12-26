@@ -223,6 +223,7 @@ inline void snapMountedAxis(double& origin, double& size, double scale) {
 
 // SwiftUI geometry readers see layout coordinates before mounting on the display grid.
 void restoreSwiftLayoutOrigin(int32_t slot, double* origin);
+double swiftTextFrameOffsetY(int32_t slot);
 double roundToGrid(double value, double scale);
 double snapHalfPixel(double value, double scale);
 constexpr int kClientPublishFittedText = 9;
@@ -233,6 +234,7 @@ struct VerticalFrame {
 std::optional<VerticalFrame> swiftUIListRenderFrameY(int32_t slot, double top,
                                                     double bottom, double pixel);
 void contentInsets(int32_t slot, double* content, double* border);
+void invalidateMeasurement(int32_t slot);
 void observeContentInsets(int32_t slot, bool observe);
 void observeMarginBox(int32_t slot, bool observe);
 void marginBoxOutsets(int32_t slot, double* margins);

@@ -8,6 +8,9 @@ import { Worker } from 'node:worker_threads'
 import {
   removeRetryingSync,
   renameRetryingSync,
+  storeLockOwner,
+  storeLockOwnerLives,
+  takeStoreLock,
 } from '../../one-bundler/src/hostFiles.ts'
 import { terminateProcessTree } from './process-group.ts'
 
@@ -34,39 +37,26 @@ export async function withRuntimeInstallLock<T>(
   const lock = `${destDir}.lock`
   for (;;) {
     signal?.throwIfAborted()
-    try {
-      fs.writeFileSync(lock, String(process.pid), { flag: 'wx' })
-      break
-    } catch (err) {
-      if (!isErrnoCode(err, 'EEXIST')) throw err
-      if (lockOwnerGone(lock)) {
-        // serialize reapers so a late one cannot unlink the next installer's lock.
-        await withRuntimeInstallLock(
-          lock,
-          async () => {
-            if (lockOwnerGone(lock)) fs.rmSync(lock, { force: true })
-          },
-          signal,
-        )
-      } else await new Promise((resolve) => setTimeout(resolve, 250))
+    const owner = storeLockOwner(lock)
+    if (owner === undefined) {
+      if (takeStoreLock(lock)) break
+    } else if (!storeLockOwnerLives(owner)) {
+      // serialize reapers so a late one cannot unlink the next installer's lock
+      await withRuntimeInstallLock(
+        lock,
+        async () => {
+          if (storeLockOwner(lock) === owner) removeRetryingSync(lock, { force: true })
+        },
+        signal,
+      )
+      continue
     }
+    await new Promise((resolve) => setTimeout(resolve, 250))
   }
   try {
     return await install()
   } finally {
-    fs.rmSync(lock, { force: true })
-  }
-}
-
-// a lock file is a plain file so that a runtimes directory never lists it as an
-// installed version. one whose owner died belongs to no installer
-function lockOwnerGone(lock: string): boolean {
-  try {
-    process.kill(Number(fs.readFileSync(lock, 'utf8')), 0)
-    return false
-  } catch (err) {
-    // EPERM: the owner lives under another user. ENOENT: it just released
-    return !isErrnoCode(err, 'EPERM', 'ENOENT')
+    removeRetryingSync(lock, { force: true })
   }
 }
 
@@ -240,7 +230,10 @@ export async function downloadToFile(
       const nonRetryable =
         proxyRefused || (err instanceof DownloadHttpError && !err.retryable)
       if (signal?.aborted || nonRetryable || attempt === 4) throw err
-      await waitRetryDelay(250 * attempt, signal)
+      // a server that answers with an error is often back within seconds
+      const wait =
+        err instanceof DownloadHttpError ? 1000 * 3 ** (attempt - 1) : 250 * attempt
+      await waitRetryDelay(wait, signal)
     }
   }
 }

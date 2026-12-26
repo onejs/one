@@ -2,6 +2,7 @@
 
 #include "host.h"
 #include "../../scene_table.h"
+#include <algorithm>
 #include <array>
 #include <utility>
 #include <vector>
@@ -60,6 +61,15 @@ class GeometryHost : public DomTree {
 
   // where the slot's scrollable overflow ends, from its padding box's origin
   virtual std::pair<double, double> scrollableOverflowEnd(int slot) = 0;
+  // per-axis [min, max] scroll offset bounds (e.g. [-max, 0] for RTL CSS horizontal scrollers)
+  virtual std::pair<double, double> scrollRange(int slot, bool horizontal) {
+    const auto* d = doubles(slot);
+    const auto* border = d + peach_scene::kBorderWidths;
+    const auto [right, bottom] = scrollableOverflowEnd(slot);
+    const double max = horizontal ? std::max(0.0, right - d[peach_scene::kWidth] + border[1])
+                                  : std::max(0.0, bottom - d[peach_scene::kHeight] + border[2]);
+    return {0.0, max};
+  }
   virtual const CssSnapStyle* snapStyle(int slot) const = 0;
   virtual void intersectionChanged(uint32_t id, peach_node target, const peach_intersection& geometry) = 0;
 };
@@ -90,37 +100,22 @@ peach_status readIntersection(const Intersections*, uint32_t id, peach_intersect
 bool intersectionsUpdate(GeometryHost&);
 void intersectionsDestroy(Intersections*&);
 
-// scrolls each container around slot to show its border box, as chromium
-// reveals a node that script or a key focused: scrollTo(container, x, y)
-// moves one container, which the next ancestor's box then reads
+// computes scroll targets around slot using chromium's CenterIfNeeded rules
+// (respecting scroll-padding, scroll-margin, and keeping oversized elements stationary)
+size_t nodeRevealTargets(GeometryHost&, int slot, peach_scroll_target* out, size_t cap);
+
 template <class ScrollTo>
-void nodeReveal(const DomTree& tree, int slot, ScrollTo scrollTo) {
-  using namespace peach_scene;
-  const auto* d = tree.doubles(slot);
-  // the node's box in its parent's unscrolled border box space
-  double box[4] = {d[kX], d[kY], d[kWidth], d[kHeight]};
-  for (int at = tree.parent(slot); at >= 0; at = tree.parent(at)) {
-    const auto* a = tree.doubles(at);
-    if (tree.isScrollContainer(at)) {
-      const auto* border = a + kBorderWidths;
-      double target[2] = {a[kScrollX], a[kScrollY]};
-      for (int axis = 0; axis < 2; ++axis) {
-        const double before = border[axis ? 0 : 3], after = border[axis ? 2 : 1];
-        const double view = a[kWidth + axis] - before - after;
-        const double start = box[axis], end = start + box[2 + axis];
-        const double low = target[axis] + before, high = low + view;
-        // chromium's CenterIfNeeded: a visible node stays, a hidden one centers,
-        // a partly visible one moves to the closest edge
-        if (end <= low || start >= high) target[axis] = (start + end - view) / 2 - before;
-        else if (start < low) target[axis] = start - before;
-        else if (end > high) target[axis] = end - before - view;
-      }
-      scrollTo(at, target[0], target[1]);
-    }
-    box[0] = a[kX] + box[0] - a[kScrollX];
-    box[1] = a[kY] + box[1] - a[kScrollY];
-    if (at == tree.container()) break;
+void nodeReveal(GeometryHost& host, int slot, ScrollTo scrollTo) {
+  peach_scroll_target stack[16];
+  const size_t total = nodeRevealTargets(host, slot, stack, std::size(stack));
+  std::vector<peach_scroll_target> heap;
+  const peach_scroll_target* targets = stack;
+  if (total > std::size(stack)) {
+    heap.resize(total);
+    nodeRevealTargets(host, slot, heap.data(), heap.size());
+    targets = heap.data();
   }
+  for (size_t i = 0; i < total; ++i) scrollTo(targets[i].node, targets[i].x, targets[i].y);
 }
 
 }  // namespace peach_core_impl

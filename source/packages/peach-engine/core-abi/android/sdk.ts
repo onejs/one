@@ -1,58 +1,26 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
+import {
+  androidDevTools,
+  androidSdkLocation,
+  executable,
+  type AndroidHost,
+} from '../../../one-native-engine/src/androidSdk.ts'
 import type { AndroidRuntimeTarget } from './runtime'
 
 export const androidBuildToolsVersion = '37.0.0'
-
-export type AndroidHost = {
-  readonly platform: NodeJS.Platform
-  readonly environment: Readonly<Record<string, string | undefined>>
-}
-
-// where Android Studio installs the SDK on each host, unless a variable names it
-export function androidSdkLocation({
-  platform,
-  environment,
-  home,
-}: AndroidHost & { readonly home: string }) {
-  if (environment.ANDROID_HOME) return environment.ANDROID_HOME
-  if (environment.ANDROID_SDK_ROOT) return environment.ANDROID_SDK_ROOT
-  if (platform === 'darwin') return join(home, 'Library/Android/sdk')
-  if (platform === 'win32')
-    return join(environment.LOCALAPPDATA ?? join(home, 'AppData/Local'), 'Android/Sdk')
-  return join(home, 'Android/Sdk')
-}
 
 export const androidBunNdk = '27.1.12297006'
 export const androidNdkApi = 29
 
 export function androidSdk() {
-  const sdk = androidSdkLocation({
-    platform: process.platform,
-    environment: process.env,
-    home: process.env.HOME || homedir(),
-  })
+  const sdk = androidSdkLocation()
   if (!existsSync(sdk))
     throw new Error(
       `No Android SDK at ${sdk}. Install it with Android Studio, or set ANDROID_HOME to it.`,
     )
   return sdk
-}
-
-function executable(path: string, platform: NodeJS.Platform) {
-  return platform === 'win32' ? path + '.exe' : path
-}
-
-export function androidDevTools(
-  sdk: string,
-  platform: NodeJS.Platform = process.platform,
-) {
-  return {
-    adb: executable(join(sdk, 'platform-tools/adb'), platform),
-    emulator: executable(join(sdk, 'emulator/emulator'), platform),
-  }
 }
 
 // the build tools a build runs, named as the host's SDK ships them: Windows ships the native

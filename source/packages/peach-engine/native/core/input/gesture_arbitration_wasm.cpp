@@ -260,7 +260,7 @@ struct Core {
                                          e.timestamp,
                                          e.pointer_inside ? 1.0 : 0.0,
                                          e.time,
-                                         e.wheel ? 1.0 : 0.0};
+                                         e.source == peach::input::gesture::Source::kWheel ? 1.0 : 0.0};
               std::copy(std::begin(values), std::end(values), event_buffer);
               peach_gesture_event(index);
 #else

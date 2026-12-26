@@ -13,6 +13,7 @@
 #include "../text/font_extras.h"
 #include "../text/grapheme_boundaries.h"
 #include "../text/paragraph_build.h"
+#include "../text/selection_geometry.h"
 #include "../pointer_lane.h"
 #include "../scene_table.h"
 #include "include/core/SkPixmap.h"
@@ -523,8 +524,12 @@ void archive(int slot, const Archive& input) {
     std::copy_n(input.geometry, 10, lanes);
     lanes[10] = data[3]; lanes[11] = data[4]; lanes[12] = data[5];
     lanes[13] = rich ? rich->width() : plain->getMaxWidth();
-    if (input.selection) std::copy_n(input.selection, 33, lanes + portable::kSelection);
-    lanes[portable::kSelection] = 0;
+    if (const auto* source = input.selection) {
+        auto* selection = lanes + portable::kSelection;
+        selection[1] = source[34] ? peach_text::kTextViewSpan
+                : source[33] ? peach_text::kTextFieldSpan : peach_text::kLineSpan;
+        std::copy_n(source + 2, portable::kSelectionLanes - 2, selection + 2);
+    }
     const auto& numeric = input.numeric;
     const double config[] = {double(numeric.enabled), numeric.fontSize, numeric.speed, numeric.delay,
             numeric.direction, numeric.now, input.inputTop, input.inputBottom};

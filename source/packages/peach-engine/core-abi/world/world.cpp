@@ -67,7 +67,10 @@ std::shared_ptr<Animator>& animator(peach_world& world) { return world.animation
 
 namespace animation {
 [[gnu::noinline]] void publish(const Animator& animator, AnimationFrame& next) {
-  if (next.revision != animator.frame().revision) next = animator.frame();
+  const auto& frame = animator.frame();
+  if (next.revision == frame.revision) return;
+  if (frame.palettes.empty()) next = {.revision = frame.revision};
+  else next = frame;
 }
 }
 

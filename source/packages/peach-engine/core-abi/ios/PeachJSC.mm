@@ -27,6 +27,7 @@
 #include "PeachCommit.h"
 #include "../native/JscOneScrollReports.h"
 #include "../core/PeachCoreOp.h"
+#include "../core/bridge-records.h"
 #include "../peach_core_css.h"
 #include "../native/jsi/JscRuntime.h"
 #include "../native/BridgeWatch.h"
@@ -1012,6 +1013,7 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
     NSString* name = [NSString stringWithUTF8String:key.c_str()];
     UIFont* face = [UIFont fontWithName:name size:12];
     peach_core_impl::painterCoreTextFontRegistered(_core, (__bridge CTFontRef)face, key.c_str());
+    PeachClearBarFontCache();
     [NSNotificationCenter.defaultCenter postNotificationName:PeachFontFamilyLoaded object:name];
     if (self.onWake) self.onWake();
   }
@@ -1665,19 +1667,9 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
                              offset:offset animated:animated clampToContent:clampToContent];
     if (status == PEACH_OK && self.onWake) self.onWake();
   }
-  else if (op == "scrollTo" || op == "scrollToEnd" || op == "flashScrollIndicators") {
-    // one asks for 2: its animated scroll to the end follows the end while it moves
-    const auto command = op == "scrollTo" ? PeachScrollCommandTo
-      : op != "scrollToEnd" ? PeachScrollCommandFlash
-      : number(2) == 2 ? PeachScrollCommandSeekEnd : PeachScrollCommandEnd;
-    const CGPoint offset = command == PeachScrollCommandTo ? CGPointMake(number(2), number(3)) : CGPointZero;
-    if (!std::isfinite(offset.x) || !std::isfinite(offset.y)) {
-      *exception = text(context, "scrollTo requires finite offsets");
-      return result;
-    }
-    const BOOL animated = command == PeachScrollCommandTo ? number(4) != 0
-      : command == PeachScrollCommandEnd && number(2) != 0;
-    [self.mount scroll:node(1) command:command offset:offset animated:animated];
+  else if (const auto command = peach::jsc::scrollCommand(context, op, number, exception)) {
+    if (*exception) return result;
+    [self.mount scroll:*command];
     if (self.onWake) self.onWake();
   }
   else if (op == "safeAreaProvider") {
@@ -1725,6 +1717,9 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
         JSValueRef values[] = {text(context, std::to_string(target).c_str()), text(context, name.UTF8String), text(context, args.UTF8String)};
         [owner invoke:"peachSwiftEvent" count:3 args:values];
       }];
+  }
+  else if (op == "clearControl") {
+    [self.mount clearControl:node(1)];
   }
   else if (op == "systemButton") {
     [self.mount systemButton:node(1)];
@@ -1993,23 +1988,23 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
 - (JSValueRef)callCore:(JSContextRef)context count:(size_t)count args:(const JSValueRef*)args exception:(JSValueRef*)exception {
   peach::JscApiLock lock(context);
   NSAssert(NSThread.isMainThread, @"the core must run on main");
-  const auto code = JSValueToNumber(context, args[0], exception);
-  if (!std::isfinite(code) || code < 0 || code > UINT32_MAX || code != std::floor(code)) {
+  const auto code = peach::uint32Field(JSValueToNumber(context, args[0], exception));
+  if (!code) {
     *exception = text(context, "invalid core operation");
     return JSValueMakeUndefined(context);
   }
   // the core answers every op in its call table; the host answers its surface, storage,
   // url launcher and mount view
-  const char* name = peach::core_calls::name(uint32_t(code));
-  if (uint32_t(code) == uint32_t(PeachCoreOp::extension) && count == 2 && JSValueIsString(context, args[1])) {
+  const char* name = peach::core_calls::name(*code);
+  if (*code == uint32_t(PeachCoreOp::extension) && count == 2 && JSValueIsString(context, args[1])) {
     const auto capability = string(context, args[1]);
     if (capability == "direct-scroll-reports-v1" || capability == "native-table-scroll-reports-v1" ||
         capability == "native-table-window-reports-v2")
       return JSValueMakeNumber(context, 1);
   }
-  if (peach::core_calls::answers(uint32_t(code)))
-    return peach::jsc::callCore(context, _core, _surface, uint32_t(code), name, count - 1, args + 1, exception);
-  const auto op = static_cast<PeachCoreOp>(code);
+  if (peach::core_calls::answers(*code))
+    return peach::jsc::callCore(context, _core, _surface, *code, name, count - 1, args + 1, exception);
+  const auto op = static_cast<PeachCoreOp>(*code);
   const auto number = [&](size_t at) { return at < count ? JSValueToNumber(context, args[at], exception) : 0; };
   const auto node = [&](size_t at) { return at < count ? JSValueToUInt64(context, args[at], exception) : 0; };
   peach_status status = PEACH_OK;

@@ -161,7 +161,30 @@ static inline UIFontWeight PeachFontWeight(uint32_t weight) {
   return weights[(std::clamp<uint32_t>(weight, 100, 900) + 50) / 100 - 1];
 }
 
-static inline UIFont* PeachResolveBarFont(NSString* familyList, CGFloat size, UIFontWeight weight) {
+inline NSCache<NSString*, UIFont*>* PeachBarFontCache() {
+  static NSCache<NSString*, UIFont*>* cache = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    cache = [[NSCache alloc] init];
+    cache.countLimit = 64;
+    [NSNotificationCenter.defaultCenter addObserverForName:@"PeachFontFamilyLoaded"
+                                                    object:nil
+                                                     queue:nil
+                                                usingBlock:^(__unused NSNotification* note) {
+                                                  [cache removeAllObjects];
+                                                }];
+  });
+  return cache;
+}
+
+inline void PeachClearBarFontCache() {
+  [PeachBarFontCache() removeAllObjects];
+}
+
+inline UIFont* PeachResolveBarFont(NSString* familyList, CGFloat size, UIFontWeight weight) {
+  if (!familyList.length || [familyList isEqualToString:@"System"])
+    return [UIFont systemFontOfSize:size weight:weight];
+  NSCache<NSString*, UIFont*>* cache = PeachBarFontCache();
   static NSDictionary<NSString*, UIFontDescriptorSystemDesign>* designs = nil;
   static dispatch_once_t onceToken;
   dispatch_once(&onceToken, ^{
@@ -174,6 +197,9 @@ static inline UIFont* PeachResolveBarFont(NSString* familyList, CGFloat size, UI
       @"monospace": UIFontDescriptorSystemDesignMonospaced,
     };
   });
+  NSString* key = [NSString stringWithFormat:@"%@|%.3f|%.4f", familyList, size, weight];
+  if (UIFont* cached = [cache objectForKey:key]) return cached;
+  UIFont* resolved = nil;
   NSCharacterSet* trim = [NSCharacterSet whitespaceAndNewlineCharacterSet];
   NSCharacterSet* quotes = [NSCharacterSet characterSetWithCharactersInString:@"\"'"];
   for (NSString* part in [familyList componentsSeparatedByString:@","]) {
@@ -183,13 +209,15 @@ static inline UIFont* PeachResolveBarFont(NSString* familyList, CGFloat size, UI
     NSString* lower = token.lowercaseString;
     if ([lower isEqualToString:@"-apple-system"] || [lower isEqualToString:@"system-ui"] ||
         [lower isEqualToString:@"ui-sans-serif"] || [lower isEqualToString:@"sans-serif"] ||
-        [lower isEqualToString:@"blinkmacsystemfont"]) {
-      return [UIFont systemFontOfSize:size weight:weight];
+        [lower isEqualToString:@"blinkmacsystemfont"] || [lower isEqualToString:@"system"]) {
+      resolved = [UIFont systemFontOfSize:size weight:weight];
+      break;
     }
     if (UIFontDescriptorSystemDesign design = designs[lower]) {
       UIFont* base = [UIFont systemFontOfSize:size weight:weight];
       UIFontDescriptor* designed = [base.fontDescriptor fontDescriptorWithDesign:design];
-      return designed ? [UIFont fontWithDescriptor:designed size:size] : base;
+      resolved = designed ? [UIFont fontWithDescriptor:designed size:size] : base;
+      break;
     }
     if (NSArray<NSString*>* names = [UIFont fontNamesForFamilyName:token]; names.count) {
       UIFont* best = nil;
@@ -206,11 +234,17 @@ static inline UIFont* PeachResolveBarFont(NSString* familyList, CGFloat size, UI
           bestDelta = delta;
         }
       }
-      return best ?: [UIFont fontWithName:names[0] size:size];
+      resolved = best ?: [UIFont fontWithName:names[0] size:size];
+      break;
     }
-    if (UIFont* named = [UIFont fontWithName:token size:size]) return named;
+    if (UIFont* named = [UIFont fontWithName:token size:size]) {
+      resolved = named;
+      break;
+    }
   }
-  return [UIFont systemFontOfSize:size weight:weight];
+  if (!resolved) resolved = [UIFont systemFontOfSize:size weight:weight];
+  [cache setObject:resolved forKey:key];
+  return resolved;
 }
 
 static inline peach_container::BarTextStyle PeachResolveBarTextStyle(

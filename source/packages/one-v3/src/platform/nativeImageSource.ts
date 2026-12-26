@@ -1,3 +1,5 @@
+import { decodeRouteSegment } from '@one/route-manifest/match'
+
 declare global {
   var __oneServerURL: string | undefined
   function __peachCall(op: 'assetURL', name: string): string
@@ -31,7 +33,7 @@ const publicAssets: Record<string, string> | null = JSON.parse(
 
 export function resolveImageURL(raw: string) {
   if (raw.startsWith('/') && !raw.startsWith('//')) {
-    const asset = publicAssets?.[raw.replace(/[?#].*/, '')]
+    const asset = publicAssets?.[decodeRouteSegment(raw.replace(/[?#].*/, ''))]
     if (asset) return __peachCall('assetURL', asset)
     const base = resolveDocumentBaseURI()
     if (base) return URL.parse(raw, base)?.href ?? raw

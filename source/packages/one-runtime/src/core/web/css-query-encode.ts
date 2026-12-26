@@ -58,6 +58,43 @@ export function instruction(
   return { feature, comparison, unit, atom, value }
 }
 
+const preferences = new Map([
+  [
+    'orientation',
+    { feature: QueryFeature.Orientation, values: ['landscape', 'portrait'] },
+  ],
+  [
+    'prefers-color-scheme',
+    { feature: QueryFeature.ColorScheme, values: ['light', 'dark'] },
+  ],
+  [
+    'prefers-reduced-motion',
+    { feature: QueryFeature.ReducedMotion, values: ['no-preference', 'reduce'] },
+  ],
+  ['hover', { feature: QueryFeature.Hover, values: ['none', 'hover'] }],
+  ['any-hover', { feature: QueryFeature.AnyHover, values: ['none', 'hover'] }],
+  ['pointer', { feature: QueryFeature.Pointer, values: ['none', 'coarse', 'fine'] }],
+  [
+    'any-pointer',
+    { feature: QueryFeature.AnyPointer, values: ['none', 'coarse', 'fine'] },
+  ],
+  [
+    'prefers-contrast',
+    {
+      feature: QueryFeature.Contrast,
+      values: ['no-preference', 'more', 'less', 'custom'],
+    },
+  ],
+])
+
+export function preferenceQuery(name: string, value: string | undefined) {
+  const preference = preferences.get(name)
+  if (!preference) return
+  if (value === undefined) return instruction(preference.feature)
+  const ordinal = preference.values.indexOf(value)
+  if (ordinal >= 0) return instruction(preference.feature, QueryComparison.Equal, ordinal)
+}
+
 function writeCSSQueryInstruction(view: DataView, offset: number, op: QueryInstruction) {
   view.setUint8(offset, op.feature)
   view.setUint8(offset + 1, op.comparison)

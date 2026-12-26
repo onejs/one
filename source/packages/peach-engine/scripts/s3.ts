@@ -500,13 +500,20 @@ export async function uploadToR2Immutable(
     cacheControl?: string
     // repair an interrupted entry or a verified catalog input
     unpublished?: boolean
+    // caller already proved the key is absent (e.g. via listR2Objects or headR2Object)
+    skipHead?: boolean
     signal?: AbortSignal
   } = {},
 ): Promise<string> {
   // destructuring a bare bucket name would silently select the public bucket.
   if (!options || typeof options !== 'object' || Array.isArray(options))
     throw new TypeError('Pass R2 upload options as { bucket, cacheControl }')
-  const { bucket, cacheControl = 'public, max-age=31536000', unpublished } = options
+  const {
+    bucket,
+    cacheControl = 'public, max-age=31536000',
+    unpublished,
+    skipHead,
+  } = options
   const { payload, encoding, decode } = await prepareR2Payload(
     key,
     body,
@@ -527,11 +534,11 @@ export async function uploadToR2Immutable(
       undefined,
       options.signal,
     )
-  // try a conditional put directly for small payloads (1 RTT on the common new-key
-  // path); check HEAD first for larger payloads to avoid sending megabytes on a hit.
-  let tryConditionalPut = payload.length <= 256 * 1024
+  // check HEAD first ($0.36/M) unless the caller already proved the key absent:
+  // a conditional PUT returning 412 still bills as Class A PutObject ($4.50/M).
+  let tryConditionalPut = Boolean(skipHead)
   if (!tryConditionalPut) {
-    const head = await headR2Object(key, undefined, bucket)
+    const head = await headR2Object(key, undefined, bucket, options.signal)
     if (head === null) {
       tryConditionalPut = true
     } else if (
@@ -548,7 +555,7 @@ export async function uploadToR2Immutable(
       if (!(error instanceof R2PreconditionFailed)) throw error
     }
   }
-  const existing = await readR2ObjectWithMetadata(key, undefined, bucket)
+  const existing = await readR2ObjectWithMetadata(key, undefined, bucket, options.signal)
   if (existing === null) return put(true)
   const expected = decode()
   const existingDecoded =
@@ -571,7 +578,7 @@ export async function uploadToR2Immutable(
     return await put({ etag: existing.etag })
   } catch (error) {
     if (!(error instanceof R2PreconditionFailed)) throw error
-    const winner = await readR2ObjectWithMetadata(key, undefined, bucket)
+    const winner = await readR2ObjectWithMetadata(key, undefined, bucket, options.signal)
     if (
       winner?.bytes.equals(expected) &&
       (winner.contentEncoding ?? undefined) === encoding
@@ -747,8 +754,13 @@ export async function readR2ObjectParallel(
       : raw
 }
 
-export function headR2Object(key: string, timeoutMs = 5000, bucket?: string) {
-  return requestR2Object('HEAD', key, timeoutMs, bucket)
+export function headR2Object(
+  key: string,
+  timeoutMs = 5000,
+  bucket?: string,
+  signal?: AbortSignal,
+) {
+  return requestR2Object('HEAD', key, timeoutMs, bucket, signal)
 }
 
 export async function r2ObjectExists(
@@ -759,8 +771,13 @@ export async function r2ObjectExists(
   return (await headR2Object(key, timeoutMs, bucket)) !== null
 }
 
-export function readR2ObjectWithMetadata(key: string, timeoutMs = 5000, bucket?: string) {
-  return requestR2Object('GET', key, timeoutMs, bucket)
+export function readR2ObjectWithMetadata(
+  key: string,
+  timeoutMs = 5000,
+  bucket?: string,
+  signal?: AbortSignal,
+) {
+  return requestR2Object('GET', key, timeoutMs, bucket, signal)
 }
 
 function waitForR2Retry(ms: number, signal?: AbortSignal): Promise<void> {
@@ -880,6 +897,7 @@ async function requestR2Object(
   key: string,
   timeoutMs: number,
   bucket?: string,
+  signal?: AbortSignal,
 ) {
   const config = requireR2Config()
   return requestR2({
@@ -888,6 +906,7 @@ async function requestR2Object(
     label: key,
     timeoutMs,
     allowNotFound: true,
+    signal,
   })
 }
 
@@ -915,6 +934,85 @@ export type R2Object = {
   key: string
   size: number
   lastModified: string
+  etag?: string
+}
+
+// single-part uncompressed R2 objects carry the lowercase md5 hex of their bytes
+// as ETag; multipart ETags contain '-' and return false so callers fall back to PUT.
+export function r2ObjectMatchesBytes(
+  existing: R2Object | undefined,
+  bytes: Buffer,
+): boolean {
+  if (!existing || existing.size !== bytes.length || !existing.etag) return false
+  if (existing.etag.includes('-')) return false
+  return existing.etag === createHash('md5').update(bytes).digest('hex')
+}
+
+const R2_HEADS_PER_LIST_PAGE = 15
+
+function isAscii(value: string): boolean {
+  for (let i = 0; i < value.length; i++) if (value.charCodeAt(i) > 0x7f) return false
+  return true
+}
+
+function estimateHexPrefixPages(prefix: string, lastKey: string): number | null {
+  if (!lastKey.startsWith(prefix)) return null
+  const hex8 = /^([0-9a-f]{8})/.exec(lastKey.slice(prefix.length))?.[1]
+  if (!hex8) return null
+  return 0x1_0000_0000 / (Number.parseInt(hex8, 16) + 1)
+}
+
+async function listR2ObjectsPage(
+  prefix: string,
+  continuationToken: string,
+  bucket?: string,
+  options?: { timeoutMs?: number; signal?: AbortSignal },
+): Promise<{ objects: R2Object[]; nextToken: string | null }> {
+  const config = requireR2Config()
+  const path = `/${bucket ?? config.bucket}`
+  const params = new URLSearchParams({
+    'list-type': '2',
+    prefix,
+    'max-keys': '1000',
+  })
+  if (continuationToken) {
+    params.set('continuation-token', continuationToken)
+  }
+  const page = await requestR2({
+    method: 'GET',
+    path,
+    query: params.toString(),
+    label: `list ${prefix}`,
+    timeoutMs: options?.timeoutMs ?? 25_000,
+    signal: options?.signal,
+  })
+  const xml = page?.bytes.toString('utf8') ?? ''
+  const objects: R2Object[] = []
+  for (const match of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+    const block = match[1]
+    const key = block.match(/<Key>([^<]+)<\/Key>/)?.[1]
+    const size = Number(block.match(/<Size>(\d+)<\/Size>/)?.[1])
+    const lastModified = block.match(/<LastModified>([^<]+)<\/LastModified>/)?.[1]
+    const rawEtag = block.match(/<ETag>([^<]+)<\/ETag>/)?.[1]
+    const etag = rawEtag
+      ? decodeXmlText(rawEtag).replace(/^"|"$/g, '').toLowerCase()
+      : undefined
+    if (key && Number.isFinite(size) && lastModified) {
+      objects.push({
+        key: decodeXmlText(key),
+        size,
+        lastModified: decodeXmlText(lastModified),
+        ...(etag ? { etag } : {}),
+      })
+    }
+  }
+  const nextTokenMatch = xml.match(
+    /<NextContinuationToken>([^<]+)<\/NextContinuationToken>/,
+  )
+  return {
+    objects,
+    nextToken: nextTokenMatch ? decodeXmlText(nextTokenMatch[1]) : null,
+  }
 }
 
 export async function listR2Objects(
@@ -922,49 +1020,70 @@ export async function listR2Objects(
   bucket?: string,
   options?: { timeoutMs?: number; signal?: AbortSignal },
 ): Promise<R2Object[]> {
-  const config = requireR2Config()
-  const path = `/${bucket ?? config.bucket}`
   const objects: R2Object[] = []
   let continuationToken = ''
 
   while (true) {
-    const params = new URLSearchParams({
-      'list-type': '2',
-      prefix,
-      'max-keys': '1000',
-    })
-    if (continuationToken) {
-      params.set('continuation-token', continuationToken)
-    }
-    const page = await requestR2({
-      method: 'GET',
-      path,
-      query: params.toString(),
-      label: `list ${prefix}`,
-      timeoutMs: options?.timeoutMs ?? 25_000,
-      signal: options?.signal,
-    })
-    const xml = page?.bytes.toString('utf8') ?? ''
-    for (const match of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
-      const block = match[1]
-      const key = block.match(/<Key>([^<]+)<\/Key>/)?.[1]
-      const size = Number(block.match(/<Size>(\d+)<\/Size>/)?.[1])
-      const lastModified = block.match(/<LastModified>([^<]+)<\/LastModified>/)?.[1]
-      if (key && Number.isFinite(size) && lastModified) {
-        objects.push({
-          key: decodeXmlText(key),
-          size,
-          lastModified: decodeXmlText(lastModified),
-        })
-      }
-    }
-
-    const nextToken = xml.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/)
-    if (!nextToken) break
-    continuationToken = decodeXmlText(nextToken[1])
+    const page = await listR2ObjectsPage(prefix, continuationToken, bucket, options)
+    objects.push(...page.objects)
+    if (!page.nextToken) break
+    continuationToken = page.nextToken
   }
 
   return objects
+}
+
+// list `prefix` only while Class A ListObjects ($4.50/M) stays cheaper than
+// Class B HeadObject ($0.36/M) for `candidateCount` probes; once a shared
+// files/ folder grows past break-even, stop early and HEAD past the frontier.
+export async function createExistingR2KeyLookup(
+  prefix: string,
+  candidateCount: number,
+  bucket?: string,
+  options?: { timeoutMs?: number; signal?: AbortSignal },
+): Promise<(key: string) => Promise<boolean>> {
+  const headCheck = async (key: string) =>
+    Boolean(await headR2Object(key, options?.timeoutMs, bucket, options?.signal))
+  const maxPages = Math.floor(candidateCount / R2_HEADS_PER_LIST_PAGE)
+  if (maxPages < 1) return headCheck
+
+  const listed = new Set<string>()
+  let continuationToken = ''
+  let lastKey = ''
+  let pages = 0
+
+  while (true) {
+    const page = await listR2ObjectsPage(prefix, continuationToken, bucket, options)
+    pages++
+    for (const object of page.objects) {
+      listed.add(object.key)
+      lastKey = object.key
+    }
+    if (!page.nextToken) {
+      return async (key) => (key.startsWith(prefix) ? listed.has(key) : headCheck(key))
+    }
+    if (pages === 1 && lastKey) {
+      const estimatedPages = estimateHexPrefixPages(prefix, lastKey)
+      if (estimatedPages !== null && estimatedPages > maxPages) break
+    }
+    if (pages >= maxPages) break
+    continuationToken = page.nextToken
+  }
+
+  const coveredThrough = lastKey
+  const asciiFrontier =
+    Boolean(coveredThrough) && isAscii(prefix) && isAscii(coveredThrough)
+  return async (key) => {
+    if (
+      asciiFrontier &&
+      key.startsWith(prefix) &&
+      isAscii(key) &&
+      key <= coveredThrough
+    ) {
+      return listed.has(key)
+    }
+    return headCheck(key)
+  }
 }
 
 export async function listR2(prefix: string): Promise<string[]> {

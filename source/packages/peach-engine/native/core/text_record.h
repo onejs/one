@@ -7,6 +7,7 @@ constexpr size_t kLanes = 69;
 constexpr size_t kHeaderBytes = 40 + kLanes * sizeof(double);
 constexpr size_t kSelection = 14;
 constexpr size_t kNumeric = 47;
+constexpr size_t kSelectionLanes = kNumeric - kSelection;
 constexpr size_t kAttributed = 55;
 constexpr size_t kResolvedGeometry = 56;
 constexpr size_t kPlaced = 61;

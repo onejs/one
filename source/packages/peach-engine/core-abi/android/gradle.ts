@@ -1,10 +1,14 @@
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempDisposableSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { renameRetrying } from '@one/bundler/host-files'
-import { extractZip, openZip } from '../build/zip'
-import { jdkTool, type AndroidHost } from './sdk'
+import {
+  downloadVerifiedFile,
+  withRuntimeInstallLock,
+} from '@one/native-engine/verified-download'
+import { extractZip, readZipFile } from '../build/zip'
+import { jdkTool } from './sdk'
+import type { AndroidHost } from '../../../one-native-engine/src/androidSdk'
 
 // the Gradle, Android Gradle plugin and Kotlin that React Native 0.88 builds with; its
 // Gradle plugin's Kotlin cannot read later Gradle APIs. Gradle is fetched once per machine
@@ -12,8 +16,6 @@ const gradleVersion = '9.4.1'
 const gradleSha256 = '2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb'
 
 export type GradleCommand = readonly [string, ...string[]]
-
-const pendingGradle = new Map<string, Promise<GradleCommand>>()
 
 const gradleLauncher = (home: string, version: string) =>
   join(home, 'lib', `gradle-gradle-cli-main-${version}.jar`)
@@ -134,38 +136,30 @@ export const androidServicesGradle = () =>
     '553c78f50dafcd54d65b9a444649057857469edf836431389695608536d6b746',
   )
 
-export function androidGradle(version = gradleVersion, sha256 = gradleSha256) {
-  const key = `${version}:${sha256}`
-  const inflight = pendingGradle.get(key)
-  if (inflight) return inflight
-  const host = { platform: process.platform, environment: process.env }
-  const promise = (async () => {
-    const cache = join(process.env.ONE_HOME || join(homedir(), '.one'), 'native/gradle')
-    const home = join(cache, 'gradle-' + version)
-    const launcher = gradleLauncher(home, version)
-    if (existsSync(launcher)) return gradleCommand(home, version, host)
-    const name = `gradle-${version}-bin.zip`
-    const response = await fetch('https://services.gradle.org/distributions/' + name)
-    if (!response.ok) throw new Error(`Could not download ${name}: ${response.status}`)
-    const bytes = Buffer.from(await response.arrayBuffer())
-    if (createHash('sha256').update(bytes).digest('hex') !== sha256)
-      throw new Error(name + ' failed its checksum')
-    mkdirSync(cache, { recursive: true })
-    const staging = mkdtempSync(join(cache, '.gradle-'))
-    try {
-      extractZip(openZip(bytes, name), staging)
-      try {
-        await renameRetrying(join(staging, 'gradle-' + version), home)
-      } catch (error) {
-        if (!existsSync(launcher)) throw error
-      }
-    } finally {
-      rmSync(staging, { recursive: true, force: true })
-    }
-    return gradleCommand(home, version, host)
-  })().finally(() => {
-    pendingGradle.delete(key)
+export async function androidGradle(version = gradleVersion, sha256 = gradleSha256) {
+  const cache = join(process.env.ONE_HOME || join(homedir(), '.one'), 'native/gradle')
+  const folder = 'gradle-' + version
+  const home = join(cache, folder)
+  const launcher = gradleLauncher(home, version)
+  if (!existsSync(launcher)) {
+    await withRuntimeInstallLock(home, async () => {
+      if (existsSync(launcher)) return
+      using staging = mkdtempDisposableSync(join(cache, '.gradle-'))
+      const name = folder + '-bin.zip'
+      const destPath = join(staging.path, name)
+      await downloadVerifiedFile({
+        url: 'https://services.gradle.org/distributions/' + name,
+        destPath,
+        sha256,
+        label: name,
+      })
+      using archive = readZipFile(destPath)
+      extractZip(archive, staging.path)
+      await renameRetrying(join(staging.path, folder), home)
+    })
+  }
+  return gradleCommand(home, version, {
+    platform: process.platform,
+    environment: process.env,
   })
-  pendingGradle.set(key, promise)
-  return promise
 }

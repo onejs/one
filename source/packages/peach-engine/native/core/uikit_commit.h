@@ -30,6 +30,7 @@ inline constexpr uint32_t kHeaderBytes = 8;
 inline constexpr uint32_t kMaxBytes = 64 * 1024 * 1024;
 inline constexpr uint64_t kGuestNode = uint64_t{1} << 63;
 inline constexpr uint32_t kHostedRootCreate = uint32_t{1} << 31;
+inline constexpr uint32_t kDetachedRootCreate = uint32_t{1} << 30;
 // the kUIKitCommit hot op's scope operations, shared by the core and every host
 namespace scope_op {
 enum Code : uint8_t {
@@ -106,6 +107,7 @@ enum class ContentsMode : uint32_t {
   stretchNearestMagnification, nineSliceNearestMagnification, tiledSourceRect,
   stretchNearestMinification, nineSliceNearestMinification, stretchNearest, nineSliceNearest,
   stretchTrilinear, nineSliceTrilinear, stretchTrilinearNearest, nineSliceTrilinearNearest,
+  liveWithAlpha,
 };
 // an image node's layer contents drawn into its frame; bitmap 0 with a
 // nonempty UTF-8 live image URI appended selects a shared frame instead.

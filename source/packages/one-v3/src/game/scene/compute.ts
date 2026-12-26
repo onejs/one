@@ -1,7 +1,7 @@
 import * as d from 'typegpu/data'
 import { AssetStore, touchAsset, type AssetOptions } from '../assets'
 import { assetField, entityField, enumField, renderComponent } from '../world'
-import { countBuffers, type BufferBinding } from './buffers'
+import type { BufferBinding } from './buffers'
 import type { TextureBinding } from './texture'
 import type { TgpuFn } from 'typegpu'
 
@@ -71,10 +71,6 @@ export function compute<S extends d.AnyWgslStruct>(
   touchAsset(id)
   return id
 }
-
-/** an asset that needs the compute GPU code: a kernel, or a buffer an Instances count reads */
-export const firstCompute = () =>
-  computeStore.entries().next().value?.[0] ?? countBuffers.values().next().value
 
 export const Compute = renderComponent(
   {

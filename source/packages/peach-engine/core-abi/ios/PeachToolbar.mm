@@ -49,14 +49,7 @@ static UIFont* toolbarFont(const peach_container::BarFont& font, CGFloat default
   const double weightValue = font.weight.value_or(0);
   const UIFontWeight weight = weightValue > 0 ? PeachFontWeight(static_cast<uint32_t>(std::min(weightValue, 900.0)))
     : UIFontWeightRegular;
-  NSString* family = PeachRecordString(font.family);
-  if (!family.length || [family isEqualToString:@"System"]) return [UIFont systemFontOfSize:size weight:weight];
-  if (UIFont* named = [UIFont fontWithName:family size:size]) return named;
-  UIFontDescriptor* descriptor = [UIFontDescriptor fontDescriptorWithFontAttributes:@{
-    UIFontDescriptorFamilyAttribute: family,
-    UIFontDescriptorTraitsAttribute: @{UIFontWeightTrait: @(weight)},
-  }];
-  return [UIFont fontWithDescriptor:descriptor size:size];
+  return PeachResolveBarFont(PeachRecordString(font.family), size, weight);
 }
 
 @interface PeachToolbarEntry () <PeachToolbarParent>

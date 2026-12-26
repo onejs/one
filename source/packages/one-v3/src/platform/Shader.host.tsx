@@ -137,6 +137,30 @@ function mountShader(
 
 const mountFallback: ShaderMount = () => null
 
+export function ShaderFallback(props: ShaderProps) {
+  return <ShaderSurface {...props} sampling="none" mount={mountFallback} />
+}
+
+export function ShaderEffectFallback({
+  backdrop: _backdrop,
+  children,
+  active,
+  prepare,
+  overflow,
+  ...props
+}: ShaderEffectProps) {
+  return (
+    <ShaderSurface
+      {...props}
+      sampling={children === undefined ? 'backdrop' : 'content'}
+      effect={
+        children === undefined ? undefined : { children, active, prepare, overflow }
+      }
+      mount={mountFallback}
+    />
+  )
+}
+
 export function hostShaders(
   nativeValues: boolean,
   nativeTimeOnly = false,
@@ -194,25 +218,5 @@ export function hostShaders(
     )
   }
 
-  function ShaderEffectFallback({
-    backdrop: _backdrop,
-    children,
-    active,
-    prepare,
-    overflow,
-    ...props
-  }: ShaderEffectProps) {
-    return (
-      <ShaderSurface
-        {...props}
-        sampling={children === undefined ? 'backdrop' : 'content'}
-        effect={
-          children === undefined ? undefined : { children, active, prepare, overflow }
-        }
-        mount={mountFallback}
-      />
-    )
-  }
-
-  return { Shader, ShaderEffect, ShaderEffectFallback }
+  return { Shader, ShaderEffect, ShaderFallback, ShaderEffectFallback }
 }

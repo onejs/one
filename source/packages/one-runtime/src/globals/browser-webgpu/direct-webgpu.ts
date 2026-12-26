@@ -103,9 +103,9 @@ function reuseRenderTargets(
   create: (device: GPUDevice, descriptor: GPUTextureDescriptor) => GPUTexture,
   destroy: (texture: GPUTexture) => void,
 ) {
-  const reusable = new WeakSet<GPUTexture>()
+  // late releases from a previous device must never enter the current pool.
+  let reusable = new WeakSet<GPUDevice | GPUTexture>()
   const kept = new Map<string, GPUTexture[]>()
-  let owner: GPUDevice | undefined
   let keptBytes = 0
   let expiry: ReturnType<typeof setTimeout> | undefined
   const bytesOf = (texture: GPUTexture) => texture.width * texture.height * 4
@@ -118,9 +118,9 @@ function reuseRenderTargets(
   }
   return {
     create(device: GPUDevice, descriptor: GPUTextureDescriptor) {
-      if (device !== owner) {
+      if (!reusable.has(device)) {
         release()
-        owner = device
+        reusable = new WeakSet([device])
       }
       const { size, format, usage } = descriptor
       if (
@@ -130,14 +130,20 @@ function reuseRenderTargets(
         !format.endsWith('8unorm') ||
         (usage & (RENDER_ATTACHMENT | TRANSIENT_ATTACHMENT)) !== RENDER_ATTACHMENT ||
         descriptor.dimension !== '2d' ||
+        descriptor.textureBindingViewDimension !== undefined ||
         descriptor.mipLevelCount !== 1 ||
         descriptor.sampleCount !== 1 ||
         [...(descriptor.viewFormats ?? [])].length > 0
       )
         return create(device, descriptor)
-      let texture = kept.get(kindOf(size.width, size.height ?? 1, format, usage))?.pop()
+      const kind = kindOf(size.width, size.height ?? 1, format, usage)
+      const textures = kept.get(kind)
+      let texture = textures?.pop()
       if (texture) {
+        if (!textures?.length) kept.delete(kind)
         keptBytes -= bytesOf(texture)
+        const label = descriptor.label ?? ''
+        if (texture.label !== label) texture.label = label
         const encoder = device.createCommandEncoder()
         encoder
           .beginRenderPass({

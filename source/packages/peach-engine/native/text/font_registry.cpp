@@ -228,8 +228,20 @@ void FontRegistry::registerAppFace(const std::vector<std::string>& aliases, Regi
 }
 void FontRegistry::unregisterAppFace(const std::string& alias, const std::string& name, bool keepFamily) {
   if (auto found = families_->appFaces.find(alias); found != families_->appFaces.end()) {
-    std::erase_if(found->second, [&](const auto& face) { return face.family == name; });
-    if (found->second.empty()) families_->appFaces.erase(found);
+    if (!keepFamily && name.empty()) {
+      families_->appFaces.erase(found);
+    } else {
+      std::erase_if(found->second, [&](const auto& face) { return face.family == name; });
+      if (found->second.empty()) {
+        families_->appFaces.erase(found);
+      } else if (keepFamily && !systemFamilies_.registered.contains(alias) && found->second.size() == 1) {
+        if (const auto metric = families_->metrics.find(found->second.front().family);
+            metric != families_->metrics.end()) {
+          const FontMetrics refreshed = metric->second;
+          families_->metrics.insert_or_assign(alias, refreshed);
+        }
+      }
+    }
   }
   if (!keepFamily && !systemFamilies_.registered.contains(alias)) {
     families_->registered.erase(alias);
@@ -513,7 +525,7 @@ std::optional<std::vector<FontVariation>> FontRegistry::variations(const std::st
       }
     }
   } else if (!system(family,android)) {
-    const auto key = firstFamily(family); const auto found = families_->appFaces.find(key);
+    const auto key = canonical(family,android); const auto found = families_->appFaces.find(key);
     if (found != families_->appFaces.end()) {
       const auto* selected = selectedAppFace(key,weight,italic,namedWeight,namedItalic,android);
       if (!selected && found->second.size() == 1) selected = &found->second.front();
@@ -569,6 +581,12 @@ void AppFontLoadState::forget(const std::string& family, const std::vector<doubl
     if (match != found->second.end()) found->second.erase(match);
     if (found->second.empty()) symbols_.erase(found);
   }
+}
+void AppFontLoadState::retireAlias(const std::string& family) {
+  families_.erase(family);
+  symbols_.erase(family);
+  const std::string suffix = "::" + family;
+  std::erase_if(seen_, [&](const std::string& entry) { return entry.ends_with(suffix); });
 }
 void AppFontLoadState::accept(const std::string& hash) { hashes_.insert(hash); }
 bool AppFontLoadState::mapsSymbol(const std::string& family, double codePoint) const {

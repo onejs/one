@@ -273,7 +273,7 @@ export async function linkAndroidNitroAddon({
         if (!archive) throw new Error('React Native did not resolve ' + prefix + '*.aar')
         const headers = 'prefab/modules/' + name + '/include'
         const library = 'jni/' + reactModules.abi + '/lib' + name + '.so'
-        const packed = readZipFile(archive)
+        using packed = readZipFile(archive)
         extractZip(packed, work, [
           ...zipEntryNames(packed).filter((entry) => entry.startsWith(headers + '/')),
           library,

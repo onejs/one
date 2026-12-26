@@ -19,11 +19,14 @@ import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.text.method.KeyListener;
+import android.text.method.QwertyKeyListener;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputConnectionWrapper;
@@ -34,6 +37,7 @@ import android.widget.EditText;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -79,7 +83,46 @@ final class PeachEditText extends EditText {
   private int editDepth, connectionDepth;
   private long domEditGeneration;
   private JSONObject deferredProps;
+  private long deferredGeneration;
+  private boolean deferredPosted;
+  private JSONObject pendingCompositionProps;
+  private long pendingCompositionGeneration;
+  private int appliedSelectionRevision = -1;
+  private final Runnable applyDeferred = () -> {
+    deferredPosted = false;
+    flushDeferredConfigure();
+  };
   private InputFilter.LengthFilter lengthFilter;
+  private UnfilteredKeyListener unfilteredKeyListener;
+  private final Path selectionPath = new Path();
+
+  private static final KeyListener FULL_KEYBOARD_LISTENER =
+      QwertyKeyListener.getInstanceForFullKeyboard();
+
+  // preserves numeric/phone soft keyboard inputType without DigitsKeyListener/DialerKeyListener stripping text
+  private static final class UnfilteredKeyListener implements KeyListener {
+    private int inputType;
+
+    void setInputType(int inputType) { this.inputType = inputType; }
+    @Override public int getInputType() { return inputType; }
+    @Override public boolean onKeyDown(View view, Editable text, int keyCode, KeyEvent event) {
+      return FULL_KEYBOARD_LISTENER.onKeyDown(view, text, keyCode, event);
+    }
+    @Override public boolean onKeyUp(View view, Editable text, int keyCode, KeyEvent event) {
+      return FULL_KEYBOARD_LISTENER.onKeyUp(view, text, keyCode, event);
+    }
+    @Override public boolean onKeyOther(View view, Editable text, KeyEvent event) {
+      return FULL_KEYBOARD_LISTENER.onKeyOther(view, text, event);
+    }
+    @Override public void clearMetaKeyState(View view, Editable content, int states) {
+      FULL_KEYBOARD_LISTENER.clearMetaKeyState(view, content, states);
+    }
+  }
+
+  private static boolean isRestrictedClass(int type) {
+    int cls = type & InputType.TYPE_MASK_CLASS;
+    return cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE;
+  }
 
   private CharSequence filterLength(CharSequence source, int start, int end, Spanned dest, int dstart,
       int dend) {
@@ -219,6 +262,13 @@ final class PeachEditText extends EditText {
   private void endComposition(String data) {
     marked = null;
     dispatchComposition(COMPOSITION_END, data);
+    flushDeferredConfigure();
+    if (pendingCompositionProps != null) {
+      JSONObject pending = pendingCompositionProps;
+      long generation = pendingCompositionGeneration;
+      pendingCompositionProps = null;
+      if (generation == domEditGeneration) applyProps(pending, true);
+    }
     reportSelection();
   }
 
@@ -253,7 +303,8 @@ final class PeachEditText extends EditText {
       boolean report = selectionChanged;
       selectionChanged = false;
       if (textChanged) didEdit(-1);
-      if (report && marked == null) reportSelection();
+      boolean reconfigured = flushDeferredConfigure();
+      if (report && !reconfigured && marked == null) reportSelection();
     }
     return result;
   }
@@ -299,7 +350,8 @@ final class PeachEditText extends EditText {
     pasting = id == android.R.id.paste || id == android.R.id.pasteAsPlainText;
     try {
       if (pasting && inspectPaste && isEnabled() && preventPaste()) return true;
-      return super.onTextContextMenuItem(id);
+      if (!isDOMInput()) return super.onTextContextMenuItem(id);
+      return performDOMEdit(() -> super.onTextContextMenuItem(id));
     } finally {
       pasting = false;
     }
@@ -499,7 +551,8 @@ final class PeachEditText extends EditText {
       return;
     }
     int start = getSelectionStart(), end = getSelectionEnd();
-    Path band = new Path();
+    Path band = selectionPath;
+    band.rewind();
     layout.getSelectionPath(Math.min(start, end), Math.max(start, end), band);
     int left = getTotalPaddingLeft(), top = getTotalPaddingTop();
     band.offset(left, top);
@@ -553,73 +606,160 @@ final class PeachEditText extends EditText {
   }
 
   void configure(JSONObject props) {
+    if (marked == null) pendingCompositionProps = null;
     if (editDepth > 0) {
       // app code handling beforeinput or input can synchronously reconfigure this editor
-      if (deferredProps == null) post(() -> {
-        JSONObject next = deferredProps;
-        deferredProps = null;
-        if (next != null) configure(next);
-      });
       deferredProps = props;
+      deferredGeneration = domEditGeneration;
+      if (!deferredPosted) {
+        deferredPosted = true;
+        post(applyDeferred);
+      }
       return;
     }
     deferredProps = null;
+    applyProps(props, true);
+  }
+
+  private boolean flushDeferredConfigure() {
+    JSONObject next = deferredProps;
+    if (next == null || editDepth > 0) return false;
+    deferredProps = null;
+    if (deferredPosted) {
+      deferredPosted = false;
+      removeCallbacks(applyDeferred);
+    }
+    return applyProps(next, deferredGeneration == domEditGeneration);
+  }
+
+  private boolean applyProps(JSONObject props, boolean allowTextAndSelection) {
     applying = true;
-    nativeTag = props.optInt("_nativeTag", -1);
-    int revision = props.optInt("domRevision", -1);
-    if (revision != domRevision) {
-      eventCount = 0;
-      domRevision = revision;
-      ++domEditGeneration;
+    boolean textOrSelectionApplied = false;
+    try {
+      nativeTag = props.optInt("_nativeTag", -1);
+      int revision = props.optInt("domRevision", -1);
+      if (revision != domRevision) {
+        eventCount = 0;
+        domRevision = revision;
+        appliedSelectionRevision = -1;
+        pendingCompositionProps = null;
+        ++domEditGeneration;
+      }
+      multiline = props.optBoolean("multiline");
+      boolean editable = props.optBoolean("editable", true);
+      boolean readOnly = props.optBoolean("readOnly");
+      inspectPaste = !readOnly && editable;
+      submitBehavior = props.optString("submitBehavior", multiline ? "newline" : "blurAndSubmit");
+      setShowSoftInputOnFocus(!readOnly && props.optBoolean("showSoftInputOnFocus", true));
+      boolean cursorVisible = !readOnly && !props.optBoolean("caretHidden");
+      if (isCursorVisible() != cursorVisible) setCursorVisible(cursorVisible);
+      // caret-color; transparent tints the caret away. auto keeps the theme's accent
+      Drawable cursor = Build.VERSION.SDK_INT >= 29 ? getTextCursorDrawable() : null;
+      if (cursor != null) {
+        if (props.has("cursorColor")) cursor.mutate().setTint(props.optInt("cursorColor"));
+        else cursor.setTintList(null);
+      }
+      setSelectAllOnFocus(props.optBoolean("selectTextOnFocus"));
+      String hint = props.optString("placeholder", "");
+      if (!TextUtils.equals(getHint(), hint)) setParagraphHint(hint);
+      // a dom field takes both colors from the page's style
+      if (!isDOMInput()) {
+        setPlaceholderColor(props.has("placeholderTextColor") ? props.optInt("placeholderTextColor") : null);
+        setSelectionColor(props.has("selectionColor") ? props.optInt("selectionColor") : null);
+      }
+      if (props.has("accessibilityLabel")) setContentDescription(props.optString("accessibilityLabel"));
+      int type = inputType(props, multiline);
+      boolean allowAllChars = !props.optBoolean("numericOnly") && isRestrictedClass(type);
+      if (readOnly) {
+        if (getKeyListener() != null) setKeyListener(null);
+      } else {
+        KeyListener current = getKeyListener();
+        boolean hasUnfiltered = current instanceof UnfilteredKeyListener;
+        if (getInputType() != type || current == null || hasUnfiltered != allowAllChars) {
+          setInputType(type);
+          if (allowAllChars) {
+            if (unfilteredKeyListener == null) unfilteredKeyListener = new UnfilteredKeyListener();
+            unfilteredKeyListener.setInputType(type);
+            setKeyListener(unfilteredKeyListener);
+          }
+        }
+      }
+      if (isDOMInput() && multiline)
+        setGravity((getGravity() & ~Gravity.VERTICAL_GRAVITY_MASK) | Gravity.TOP);
+      if (isEnabled() != editable) setEnabled(editable);
+      setFocusableInTouchMode(editable && props.optBoolean("focusable", true));
+      int maxLines = multiline ? props.optInt("numberOfLines", Integer.MAX_VALUE) : 1;
+      if (getMaxLines() != maxLines) setMaxLines(maxLines);
+      int ime = imeOptions(props, multiline);
+      if (getImeOptions() != ime) setImeOptions(ime);
+      int maxLength = props.optInt("maxLength", -1);
+      if (maxLength < 0) lengthFilter = null;
+      else if (lengthFilter == null || lengthFilter.getMax() != maxLength)
+        lengthFilter = new InputFilter.LengthFilter(maxLength);
+      configureAutofill(props);
+      if (marked == null) pendingCompositionProps = null;
+      if (allowTextAndSelection && props.optInt("mostRecentEventCount") == eventCount) {
+        if (marked != null) {
+          // retain the latest generation-valid controlled update until composition finishes
+          pendingCompositionProps = props;
+          pendingCompositionGeneration = domEditGeneration;
+        } else {
+          pendingCompositionProps = null;
+          int nextSelectionRevision = props.optInt("selectionRevision", -1);
+          boolean applySelection = nextSelectionRevision >= 0
+              && nextSelectionRevision != appliedSelectionRevision
+              && props.has("selectionStart") && props.has("selectionEnd");
+          int selectionStart = applySelection ? props.optInt("selectionStart", -1) : -1;
+          int selectionEnd = applySelection ? props.optInt("selectionEnd", -1) : -1;
+          String text = props.isNull("text") ? null : props.optString("text");
+          textOrSelectionApplied = replaceTextAndSelection(text, selectionStart, selectionEnd);
+          if (applySelection) appliedSelectionRevision = nextSelectionRevision;
+        }
+      }
+      boolean shouldWatch = props.optBoolean("onContentSizeChange");
+      if (watchContentSize != shouldWatch) {
+        watchContentSize = shouldWatch;
+        contentWidth = contentHeight = 0;
+        reportContentSize();
+      }
+    } finally {
+      applying = false;
     }
-    multiline = props.optBoolean("multiline");
-    boolean editable = props.optBoolean("editable", true);
-    boolean readOnly = props.optBoolean("readOnly");
-    inspectPaste = !readOnly && editable;
-    submitBehavior = props.optString("submitBehavior", multiline ? "newline" : "blurAndSubmit");
-    setShowSoftInputOnFocus(!readOnly && props.optBoolean("showSoftInputOnFocus", true));
-    setCursorVisible(!readOnly && !props.optBoolean("caretHidden"));
-    // caret-color; transparent tints the caret away. auto keeps the theme's accent
-    Drawable cursor = Build.VERSION.SDK_INT >= 29 ? getTextCursorDrawable() : null;
-    if (cursor != null) {
-      if (props.has("cursorColor")) cursor.mutate().setTint(props.optInt("cursorColor"));
-      else cursor.setTintList(null);
+    return textOrSelectionApplied;
+  }
+
+  // mutate the existing editable in place so android keeps the ime session alive instead of
+  // calling InputMethodManager.invalidateInput() and dropping queued keyboard edits
+  private boolean replaceTextAndSelection(String text, int selectionStart, int selectionEnd) {
+    Editable editable = getText();
+    boolean changeText = text != null && (editable == null || !text.contentEquals(editable));
+    boolean explicitSelection = selectionStart >= 0 && selectionEnd >= 0;
+    if (!changeText && !explicitSelection) return false;
+    int prevStart = getSelectionStart();
+    int prevEnd = getSelectionEnd();
+    beginBatchEdit();
+    try {
+      if (changeText) {
+        if (editable == null) {
+          setTextKeepState(text);
+        } else {
+          BaseInputConnection.removeComposingSpans(editable);
+          editable.replace(0, editable.length(), text);
+        }
+      }
+      int length = length();
+      int targetStart = explicitSelection ? Math.min(selectionStart, length)
+          : (changeText && prevStart >= 0 && prevEnd >= 0 ? Math.min(prevStart, length) : -1);
+      int targetEnd = explicitSelection ? Math.min(selectionEnd, length)
+          : (changeText && prevStart >= 0 && prevEnd >= 0 ? Math.min(prevEnd, length) : -1);
+      if (targetStart >= 0 && targetEnd >= 0
+          && (getSelectionStart() != targetStart || getSelectionEnd() != targetEnd)) {
+        setSelection(targetStart, targetEnd);
+      }
+    } finally {
+      endBatchEdit();
     }
-    setSelectAllOnFocus(props.optBoolean("selectTextOnFocus"));
-    String hint = props.optString("placeholder", "");
-    if (!TextUtils.equals(getHint(), hint)) setParagraphHint(hint);
-    // a dom field takes both colors from the page's style
-    if (!isDOMInput()) {
-      setPlaceholderColor(props.has("placeholderTextColor") ? props.optInt("placeholderTextColor") : null);
-      setSelectionColor(props.has("selectionColor") ? props.optInt("selectionColor") : null);
-    }
-    if (props.has("accessibilityLabel")) setContentDescription(props.optString("accessibilityLabel"));
-    int type = inputType(props, multiline);
-    if (readOnly) setKeyListener(null);
-    else if (getInputType() != type || getKeyListener() == null) setInputType(type);
-    if (isDOMInput() && multiline)
-      setGravity((getGravity() & ~Gravity.VERTICAL_GRAVITY_MASK) | Gravity.TOP);
-    setEnabled(editable);
-    setFocusableInTouchMode(editable && props.optBoolean("focusable", true));
-    setMaxLines(multiline ? props.optInt("numberOfLines", Integer.MAX_VALUE) : 1);
-    setImeOptions(imeOptions(props, multiline));
-    int maxLength = props.optInt("maxLength", -1);
-    if (maxLength < 0) lengthFilter = null;
-    else if (lengthFilter == null || lengthFilter.getMax() != maxLength)
-      lengthFilter = new InputFilter.LengthFilter(maxLength);
-    configureAutofill(props);
-    if (marked == null && props.optInt("mostRecentEventCount") == eventCount
-        && !props.isNull("text")) {
-      String text = props.optString("text");
-      if (!text.contentEquals(getText())) setTextKeepState(text);
-    }
-    boolean shouldWatch = props.optBoolean("onContentSizeChange");
-    if (watchContentSize != shouldWatch) {
-      watchContentSize = shouldWatch;
-      contentWidth = contentHeight = 0;
-      reportContentSize();
-    }
-    applying = false;
+    return true;
   }
 
   int nativeTag() { return nativeTag; }
@@ -627,6 +767,7 @@ final class PeachEditText extends EditText {
   void restoreEditor(PeachEditText previous, boolean focused) {
     applying = true;
     eventCount = previous.eventCount;
+    appliedSelectionRevision = previous.appliedSelectionRevision;
     setText(previous.getText().toString());
     if (focused) focusInput();
     int start = previous.getSelectionStart(), end = previous.getSelectionEnd();
@@ -652,15 +793,14 @@ final class PeachEditText extends EditText {
       blurInput();
     } else if ("setTextAndSelection".equals(name) && args.optInt(0, -1) == eventCount) {
       applying = true;
-      if (!args.isNull(1)) {
-        String text = args.optString(1);
-        if (!text.contentEquals(getText())) setTextKeepState(text);
+      try {
+        String text = args.isNull(1) ? null : args.optString(1);
+        int start = args.optInt(2, -1);
+        int end = args.optInt(3, -1);
+        replaceTextAndSelection(text, start, end);
+      } finally {
+        applying = false;
       }
-      int start = args.optInt(2, -1);
-      int end = args.optInt(3, -1);
-      int length = length();
-      if (start >= 0 && end >= 0) setSelection(Math.min(start, length), Math.min(end, length));
-      applying = false;
     }
   }
 
@@ -733,7 +873,8 @@ final class PeachEditText extends EditText {
       case "street-address": hint = View.AUTOFILL_HINT_POSTAL_ADDRESS; break;
       case "off": hint = ""; break;
     }
-    setAutofillHints(hint.isEmpty() ? null : new String[] {hint});
+    String[] hints = hint.isEmpty() ? null : new String[] {hint};
+    if (!Arrays.equals(getAutofillHints(), hints)) setAutofillHints(hints);
     int mode = hint.isEmpty() ? IMPORTANT_FOR_AUTOFILL_NO : IMPORTANT_FOR_AUTOFILL_AUTO;
     switch (props.optString("importantForAutofill")) {
       case "yes": mode = IMPORTANT_FOR_AUTOFILL_YES; break;
@@ -741,7 +882,7 @@ final class PeachEditText extends EditText {
       case "yesExcludeDescendants": mode = IMPORTANT_FOR_AUTOFILL_YES_EXCLUDE_DESCENDANTS; break;
       case "noExcludeDescendants": mode = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS; break;
     }
-    setImportantForAutofill(mode);
+    if (getImportantForAutofill() != mode) setImportantForAutofill(mode);
   }
 
   @Override public void draw(Canvas canvas) {

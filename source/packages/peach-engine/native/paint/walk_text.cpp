@@ -1,4 +1,5 @@
 #include "walk_internal.h"
+#include "../text/selection_geometry.h"
 
 using namespace peach_walk;
 using namespace peach_scene;
@@ -40,7 +41,11 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
     const double selectionY = contentY + (inlineField ? g[text::kOffsetY] : 0);
     using peach_text_input::PaintStage;
     const auto selection = [&](PaintStage stage, uint32_t options = 0) {
-        peach_text_input::paintTextInput(stage, slot, canvas, contentX, selectionY, walkDpr, options);
+        // the empty caret aligns in the field, independently of the placeholder glyphs
+        const bool placeholder = stage == PaintStage::caret && input && g[text::kClipOffset] != 0 &&
+                (peach_paint::nodeFacts(slot).flags & peach_paint::kNodePlaceholder);
+        const double selectionX = placeholder ? contentX - g[text::kClipOffset] : contentX;
+        peach_text_input::paintTextInput(stage, slot, canvas, selectionX, selectionY, walkDpr, options);
     };
     if (!rich) selection(PaintStage::highlight);
     x += record.padLeft;
@@ -676,7 +681,10 @@ bool importedTextLeaf(double dpr, double fontGeneration, int slot) {
     std::copy_n(placement + portable::kResolvedGeometry, 5, record.geometry + 10);
     record.geometry[4] = dpr;
     if (imported.changed) {
-        std::copy_n(placement + portable::kSelection,33,record.selection);
+        static_assert(peach_text_input::kSelectionRecordSize == portable::kSelectionLanes + 2);
+        const auto* selection = placement + portable::kSelection;
+        std::copy_n(selection + 2, portable::kSelectionLanes - 2, record.selection + 2);
+        peach_text::setSelectionSpan(record.selection, selection[1]);
         record.selectionLive = true;
         imported.placeEmbeds(slot);
     }

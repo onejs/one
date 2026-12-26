@@ -675,6 +675,10 @@ class Paragraphs final : public Engine {
       : source_(source), factory_(factory), unicode_(SkUnicodes::ICU::Make()) {}
 
 #if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS)
+  ~Paragraphs() override {
+    if (!frozenSource_ && factory_ == makeCoreTextParagraph) shapes_.clear();
+  }
+
   std::unique_ptr<peach_block::FrozenInlineLayout> freezeForLayout(std::span<const int32_t> nodes) override {
     FontCollection* fonts = source_.fonts();
     if (factory_ != makeCoreTextParagraph || !fonts) return {};
@@ -890,7 +894,7 @@ class Paragraphs final : public Engine {
     runFonts_.reset();
     runFontGeneration_ = 0;
 #if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS)
-    shapes_.clear();
+    if (factory_ == makeCoreTextParagraph) shapes_.clear();
 #endif
   }
 
@@ -973,6 +977,10 @@ class Paragraphs final : public Engine {
 #endif
       out.inkRevision = ++nextInkRevision_;
     entry->layout = RunLayout{width, out, (*glyphs_)[slot]};
+#if defined(__ANDROID__)
+    // singleRuns_ and glyphs_ now hold the shaped result; drop the full SkParagraph build
+    if (contexts_.find(slot)) contexts_.remove(slot);
+#endif
   }
 
   void widths(int32_t container, const std::vector<InlineItem>& items, bool firstLine, double& min,
@@ -1850,24 +1858,35 @@ class Paragraphs final : public Engine {
         }
       }
       if (!atomic && !negativeAdvances) max = snapUp(max);
-      min = indent == 0 ? paragraph.getMinIntrinsicWidth() : indented(built, 0);
-      if (!atomic && !negativeAdvances && std::all_of(items.begin(), items.end(), [&](const InlineItem& item) {
+      const bool allNoWrap = !atomic && !negativeAdvances &&
+          std::all_of(items.begin(), items.end(), [&](const InlineItem& item) {
             if (item.kind != InlineItem::kRun) return true;
             Face storage;
-            const auto mode = sourceFace(item.node, storage).whiteSpace;
-            return noSoftWrap(mode);
-          })) {
+            return noSoftWrap(sourceFace(item.node, storage).whiteSpace);
+          });
+      const bool adaptiveAtomic = atomic && std::any_of(items.begin(), items.end(), [](const InlineItem& item) {
+        return item.kind == InlineItem::kAtomicInline && item.minWidth != item.width;
+      });
+      const bool breakWordIndent = !allNoWrap && indent != 0 &&
+          std::any_of(items.begin(), items.end(), [&](const InlineItem& item) {
+            if (item.kind != InlineItem::kRun) return false;
+            Face storage;
+            return sourceFace(item.node, storage).overflowWrap == PEACH_ENUM_overflowWrap_break_word;
+          });
+      if (allNoWrap) {
         min = max;
-      }
-    }
-    const bool adaptiveAtomic = atomic && std::any_of(items.begin(), items.end(), [](const InlineItem& item) {
-      return item.kind == InlineItem::kAtomicInline && item.minWidth != item.width;
-    });
-    if (adaptiveAtomic) {
-      Built& minimum = context(container, items, rtl, kMinimum);
-      if (minimum.paragraph) {
-        minimum.layout(1e9);
-        min = indent == 0 ? minimum.paragraph->getMinIntrinsicWidth() : indented(minimum, 0);
+      } else if (adaptiveAtomic || breakWordIndent) {
+        Built& minimum = context(container, items, rtl, kMinimum);
+        if (minimum.paragraph) {
+          if (indent == 0) {
+            minimum.layout(1e9);
+            min = minimum.paragraph->getMinIntrinsicWidth();
+          } else {
+            min = indented(minimum, 0);
+          }
+        }
+      } else {
+        min = indent == 0 ? paragraph.getMinIntrinsicWidth() : indented(built, 0);
       }
     }
     if (negativeAdvances) min = std::min(min, max);
@@ -2077,12 +2096,19 @@ class Paragraphs final : public Engine {
     if (trailingSpace) trailingSpace->pop_back();
     Face rootStorage;
     const Face& root = face(container, rootStorage);
-    ParagraphStyle style;
+    const auto withStyle = [&](int32_t node, const Face& value, auto use) {
+      // break-word allows emergency breaks during layout, never in min-content sizing
+      const bool suppressBreakWord = minimum && value.overflowWrap == PEACH_ENUM_overflowWrap_break_word;
 #if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS)
-    if (frozenSource_ && initialLetterScale_ <= 0) style.setTextStyle(frozenSource_->metricFace(container).style);
-    else
+      if (frozenSource_ && initialLetterScale_ <= 0 && !suppressBreakWord)
+        return use(frozenSource_->metricFace(node).style);
 #endif
-    style.setTextStyle(textStyle(root));
+      auto resolved = textStyle(value);
+      if (suppressBreakWord) resolved.setCssOverflowWrap(PEACH_ENUM_overflowWrap_normal);
+      use(resolved);
+    };
+    ParagraphStyle style;
+    withStyle(container, root, [&](const TextStyle& value) { style.setTextStyle(value); });
     if (rtl) style.setTextDirection(TextDirection::kRtl);
     style.setTextAlign(root.align == kJustify ? TextAlign::kJustify : TextAlign::kLeft);
     style.setApplyRoundingHack(false);
@@ -2139,12 +2165,9 @@ class Paragraphs final : public Engine {
           cursor += static_cast<uint32_t>(utf16Length(text));
           bytes += static_cast<uint32_t>(text.size());
           built.text += text;
-#if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS)
-          if (frozenSource_ && initialLetterScale_ <= 0)
-            builder->addText(frozenSource_->metricFace(item.node).style, std::move(text));
-          else
-#endif
-          builder->addText(textStyle(*faces[index]), std::move(text));
+          withStyle(item.node, *faces[index], [&](const TextStyle& value) {
+            builder->addText(value, std::move(text));
+          });
         }
       } else if (item.kind == InlineItem::kAtomicInline) {
         const auto mode = wrapping.empty() ? root.whiteSpace : wrapping.back();
@@ -2170,7 +2193,11 @@ class Paragraphs final : public Engine {
   uint64_t runFontGeneration_ = 0;
   uint64_t nextInkRevision_ = 0;
   std::array<std::optional<SingleRun>, 128> singleRuns_;
+#if defined(__ANDROID__)
+  SkLRUCache<int32_t, Context> contexts_{64};
+#else
   SkLRUCache<int32_t, Context> contexts_{512};
+#endif
   std::unordered_map<int32_t, Context> coldContexts_;
 #if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS)
   CoreTextShapeCache shapes_;

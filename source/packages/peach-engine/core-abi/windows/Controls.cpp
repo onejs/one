@@ -9,18 +9,22 @@
 #include <winrt/Microsoft.UI.Content.h>
 #include <winrt/Microsoft.UI.Input.h>
 #include <winrt/Microsoft.UI.Xaml.h>
+#include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
 #include <winrt/Microsoft.Web.WebView2.Core.h>
 #include <winrt/Microsoft.UI.Xaml.Input.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
 
 #include "Controls.h"
+#include "../../native/core/utf.h"
 #include "../peach_core_mount.h"
 
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace peach::windows_host {
@@ -108,8 +112,9 @@ Controls::Element Controls::create(peach_node node, Control& control) {
       if (found == controls_.end()) return;
       found->second.composing = false;
       const auto value = textOf(sender);
+      const auto length = found->second.zeroLimit ? 0 : args.Length();
       textChanged(node, value);
-      composition(node, PEACH_DOM_COMPOSITION_END, value, args.StartIndex(), args.Length());
+      composition(node, PEACH_DOM_COMPOSITION_END, value, args.StartIndex(), length);
     });
     text.SelectionChanged([this, node](const auto& sender, const auto&) {
       const auto found = controls_.find(node);
@@ -139,6 +144,8 @@ Controls::Element Controls::create(peach_node node, Control& control) {
     button.Click([this, node](const auto&, const auto&) { send(node, "press", {}); });
     return button;
   }
+  if (control.kind == L"checkbox") return CheckBox();
+  if (control.kind == L"radio") return RadioButton();
   if (control.kind == L"toggle") {
     ToggleSwitch toggle;
     toggle.Toggled([this, node](const auto& sender, const auto&) {
@@ -188,80 +195,171 @@ Windows::Data::Json::JsonObject navigation(const CoreWebView& web) {
 }
 }  // namespace
 
-// a WebView (its webView events) or an iframe (frame: one iframeLoad per load)
-void Controls::startWebView(peach_node node, Control& control) {
-  const auto view = control.element.as<WebView2>();
-  view.DefaultBackgroundColor(Windows::UI::Color{0, 0, 0, 0});
-  view.CoreWebView2Initialized([this, node](const WebView2& view, const auto& args) {
-    const auto found = controls_.find(node);
-    if (args.Exception() || found == controls_.end()) return;
+fire_and_forget Controls::startWebView(peach_node node, WebView2 view, std::weak_ptr<WebPage> pending) {
+  auto emit = [this, node, pending](std::string_view name, const JsonObject& event) {
+    if (!pending.expired()) send(node, name, event);
+  };
+  try {
+    view.DefaultBackgroundColor(Windows::UI::Color{0, 0, 0, 0});
+    co_await view.EnsureCoreWebView2Async();
+    if (pending.expired()) co_return;
     const auto web = view.CoreWebView2();
-    const bool frame = found->second.web.GetNamedBoolean(L"frame", false);
-    if (frame) {
-      web.NavigationCompleted([this, node](const auto&, const auto& args) {
-        if (args.IsSuccess()) send(node, "iframeLoad", {});
+    if (pending.lock()->spec.GetNamedBoolean(L"frame", false)) {
+      web.NavigationCompleted([emit](const auto&, const auto& args) {
+        if (args.IsSuccess()) emit("iframeLoad", {});
       });
     } else {
-      web.WebMessageReceived([this, node](const auto&, const auto& message) {
+      web.WebMessageReceived([emit](const auto&, const auto& message) {
         JsonObject event;
         event.SetNamedValue(L"data", JsonValue::CreateStringValue(message.TryGetWebMessageAsString()));
-        send(node, "onMessage", event);
+        emit("onMessage", event);
       });
-      web.NavigationStarting([this, node](const CoreWebView& web, const auto&) {
-        send(node, "onLoadingStart", navigation(web));
+      web.NavigationStarting([emit](const CoreWebView& web, const auto&) {
+        emit("onLoadingStart", navigation(web));
       });
-      web.NavigationCompleted([this, node](const CoreWebView& web, const auto& args) {
+      web.NavigationCompleted([emit](const CoreWebView& web, const auto& args) {
         if (!args.IsSuccess()) {
           JsonObject event;
           event.SetNamedValue(L"description", JsonValue::CreateStringValue(
               L"navigation failed with WebView2 status " + to_hstring(int32_t(args.WebErrorStatus()))));
-          send(node, "onLoadingError", event);
+          emit("onLoadingError", event);
           return;
         }
         if (const auto status = args.HttpStatusCode(); status >= 400) {
           JsonObject event;
           event.SetNamedValue(L"statusCode", JsonValue::CreateNumberValue(status));
-          send(node, "onHttpError", event);
+          emit("onHttpError", event);
         }
-        send(node, "onLoadingFinish", navigation(web));
+        emit("onLoadingFinish", navigation(web));
       });
-      web.ProcessFailed([this, node](const auto&, const auto&) {
-        send(node, "onContentProcessDidTerminate", {});
+      web.ProcessFailed([emit](const auto&, const auto&) {
+        emit("onContentProcessDidTerminate", {});
       });
-      web.AddScriptToExecuteOnDocumentCreatedAsync(webViewBridge);
+      web.DOMContentLoaded([pending](const CoreWebView& web, const auto&) {
+        if (const auto page = pending.lock()) {
+          const auto script = page->spec.GetNamedString(L"injectedJavaScript", L"");
+          if (!script.empty()) web.ExecuteScriptAsync(L"(() => {\n" + script + L"\n})()");
+        }
+      });
+      // WebView2 only guarantees the bridge on navigations started after registration.
+      co_await web.AddScriptToExecuteOnDocumentCreatedAsync(webViewBridge);
     }
-    found->second.webReady = true;
-    showWebView(node, found->second);
-  });
-  view.EnsureCoreWebView2Async();
+    if (const auto page = pending.lock()) {
+      page->ready = true;
+      showWebView(view, *page);
+    }
+  } catch (const hresult_error& error) {
+    JsonObject event;
+    event.SetNamedValue(L"description", JsonValue::CreateStringValue(error.message()));
+    emit("onLoadingError", event);
+  }
 }
 
-void Controls::showWebView(peach_node node, Control& control) {
-  const auto web = control.element.as<WebView2>().CoreWebView2();
-  const auto spec = control.web;
-  const auto script = spec.GetNamedString(L"injectedJavaScript", L"");
-  if (script != control.script) {
-    if (!control.scriptId.empty()) web.RemoveScriptToExecuteOnDocumentCreated(control.scriptId);
-    control.script = script;
-    control.scriptId = {};
-    // injectedJavaScript runs at document end, as on apple and android
-    if (!script.empty())
-      web.AddScriptToExecuteOnDocumentCreatedAsync(
-          L"document.readyState === 'loading' ? addEventListener('DOMContentLoaded', () => {" +
-          script + L"\n}) : (() => {" + script + L"\n})()")
-          .Completed([this, node](const auto& operation, const auto&) {
-            if (const auto found = controls_.find(node); found != controls_.end())
-              found->second.scriptId = operation.GetResults();
-          });
+namespace {
+std::wstring escapeHtmlAttr(std::wstring_view text) {
+  std::wstring out;
+  out.reserve(text.size());
+  for (wchar_t ch : text) {
+    switch (ch) {
+      case L'&': out += L"&amp;"; break;
+      case L'"': out += L"&quot;"; break;
+      case L'<': out += L"&lt;"; break;
+      case L'>': out += L"&gt;"; break;
+      default: out.push_back(ch); break;
+    }
   }
-  const auto source = spec.GetNamedObject(L"source", JsonObject());
+  return out;
+}
+
+bool startsWithAsciiIcase(std::wstring_view text, size_t offset, std::wstring_view prefix) {
+  if (offset + prefix.size() > text.size()) return false;
+  for (size_t i = 0; i < prefix.size(); ++i) {
+    wchar_t a = text[offset + i];
+    if (a >= L'A' && a <= L'Z') a = static_cast<wchar_t>(a - L'A' + L'a');
+    if (a != prefix[i]) return false;
+  }
+  return true;
+}
+
+bool isHtmlSpace(wchar_t ch) {
+  return ch == L' ' || ch == L'\t' || ch == L'\r' || ch == L'\n' || ch == L'\f';
+}
+
+size_t findTagEnd(std::wstring_view html, size_t pos) {
+  wchar_t quote = 0;
+  for (size_t i = pos; i < html.size(); ++i) {
+    const wchar_t ch = html[i];
+    if (quote) {
+      if (ch == quote) quote = 0;
+      continue;
+    }
+    if (ch == L'"' || ch == L'\'') quote = ch;
+    else if (ch == L'>') return i;
+  }
+  return std::wstring_view::npos;
+}
+
+void skipSpaceAndComments(std::wstring_view html, size_t& pos) {
+  while (pos < html.size()) {
+    while (pos < html.size() && isHtmlSpace(html[pos])) ++pos;
+    if (!startsWithAsciiIcase(html, pos, L"<!--")) break;
+    const auto end = html.find(L"-->", pos + 4);
+    if (end == std::wstring_view::npos) {
+      pos = html.size();
+      break;
+    }
+    pos = end + 3;
+  }
+}
+
+bool matchesTagName(std::wstring_view html, size_t pos, std::wstring_view name) {
+  if (!startsWithAsciiIcase(html, pos, name)) return false;
+  const size_t after = pos + name.size();
+  return after < html.size() && (html[after] == L'>' || html[after] == L'/' || isHtmlSpace(html[after]));
+}
+
+// insert <base> inside a real prolog <head>, or right after <html> / <!DOCTYPE> before content
+std::wstring injectBaseHref(std::wstring_view html, std::wstring_view base) {
+  const std::wstring tag = L"<base href=\"" + escapeHtmlAttr(base) + L"\">";
+  size_t pos = (!html.empty() && html[0] == 0xFEFF) ? 1 : 0;
+  size_t insertAt = pos;
+  skipSpaceAndComments(html, pos);
+  if (startsWithAsciiIcase(html, pos, L"<!doctype")) {
+    const auto close = findTagEnd(html, pos + 9);
+    if (close != std::wstring_view::npos) {
+      pos = close + 1;
+      insertAt = pos;
+      skipSpaceAndComments(html, pos);
+    }
+  }
+  if (matchesTagName(html, pos, L"<html")) {
+    const auto close = findTagEnd(html, pos + 5);
+    if (close != std::wstring_view::npos) {
+      pos = close + 1;
+      insertAt = pos;
+      skipSpaceAndComments(html, pos);
+    }
+  }
+  if (matchesTagName(html, pos, L"<head")) {
+    const auto close = findTagEnd(html, pos + 5);
+    if (close != std::wstring_view::npos) insertAt = close + 1;
+  }
+  return std::wstring(html.substr(0, insertAt)) + tag + std::wstring(html.substr(insertAt));
+}
+}
+
+void Controls::showWebView(const WebView2& view, WebPage& page) {
+  const auto web = view.CoreWebView2();
+  const auto source = page.spec.GetNamedObject(L"source", JsonObject());
   const auto uri = source.GetNamedString(L"uri", L"");
   const auto html = source.GetNamedString(L"html", L"");
   const auto base = source.GetNamedString(L"baseUrl", L"");
   // NavigateToString takes no base, so a document's relative links resolve through <base>
-  const auto shown = uri.empty() ? (base.empty() ? L"" : L"<base href=\"" + base + L"\">") + html : uri;
-  if (shown == control.shown) return;
-  control.shown = shown;
+  const auto shown = uri.empty()
+      ? (base.empty() ? html : hstring(injectBaseHref(std::wstring_view(html), std::wstring_view(base))))
+      : uri;
+  if (shown == page.shown) return;
+  page.shown = shown;
   if (uri.empty()) web.NavigateToString(shown);
   else web.Navigate(uri);
 }
@@ -272,7 +370,7 @@ void Controls::theme(ElementTheme theme) {
   for (auto& [_, control] : controls_) control.slot.RequestedTheme(theme);
 }
 
-void Controls::configure(peach_node node, const hstring& kind, const JsonObject& props) {
+std::pair<Controls::Control&, bool> Controls::mount(peach_node node, const hstring& kind) {
   if (const auto found = controls_.find(node); found != controls_.end() && found->second.kind != kind)
     remove(node);
   auto [it, created] = controls_.try_emplace(node);
@@ -293,9 +391,13 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
         send(node, "size", event);
       });
     }
-    if (kind == L"menu") {
-      // the menu flyout needs a window-sized xaml root.
+    if (kind == L"menu" || kind == L"checkbox" || kind == L"radio") {
+      // the flyout needs the window-sized root. passive controls pass taps to its pointer grid.
       menuLayer_.Children().Append(control.slot);
+      if (kind != L"menu") {
+        control.slot.IsHitTestVisible(false);
+        return {control, created};
+      }
     } else {
       control.placement = compositor_.CreateContainerVisual();
       control.island = XamlIsland();
@@ -318,6 +420,66 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
       send(node, "blur", {});
     });
   }
+  return {control, created};
+}
+
+void Controls::checkable(peach_node node, const peach_container::DomCheckable& field) {
+  if (!field.mounted) return remove(node);
+  auto [control, created] = mount(node, field.radio ? L"radio" : L"checkbox");
+  const auto button = control.element.as<Primitives::ToggleButton>();
+  if (created) {
+    button.IsTabStop(false);
+    button.MinWidth(0);
+    button.MinHeight(0);
+    Automation::AutomationProperties::SetAccessibilityView(button, Automation::Peers::AccessibilityView::Raw);
+  }
+  const auto tint = field.tint.type == peach_container::Color::Type::argb
+      ? std::optional(field.tint.argb) : std::nullopt;
+  if (control.tint != tint) {
+    control.tint = tint;
+    static constexpr const wchar_t* kCheckKeys[] = {
+      L"CheckBoxCheckBackgroundFillChecked",
+      L"CheckBoxCheckBackgroundFillCheckedPointerOver",
+      L"CheckBoxCheckBackgroundFillCheckedPressed",
+      L"CheckBoxCheckBackgroundStrokeChecked",
+      L"CheckBoxCheckBackgroundStrokeCheckedPointerOver",
+      L"CheckBoxCheckBackgroundStrokeCheckedPressed",
+    };
+    static constexpr const wchar_t* kRadioKeys[] = {
+      L"RadioButtonOuterEllipseCheckedFill",
+      L"RadioButtonOuterEllipseCheckedFillPointerOver",
+      L"RadioButtonOuterEllipseCheckedFillPressed",
+      L"RadioButtonOuterEllipseCheckedStroke",
+      L"RadioButtonOuterEllipseCheckedStrokePointerOver",
+      L"RadioButtonOuterEllipseCheckedStrokePressed",
+    };
+    const auto resources = button.Resources();
+    const auto apply = [&](const auto& keys) {
+      if (tint) {
+        const winrt::Microsoft::UI::Xaml::Media::SolidColorBrush brush(winrt::Windows::UI::Color{
+            static_cast<uint8_t>(*tint >> 24), static_cast<uint8_t>(*tint >> 16),
+            static_cast<uint8_t>(*tint >> 8), static_cast<uint8_t>(*tint)});
+        for (const wchar_t* key : keys) resources.Insert(winrt::box_value(winrt::hstring(key)), brush);
+      } else {
+        for (const wchar_t* key : keys) {
+          const auto boxed = winrt::box_value(winrt::hstring(key));
+          if (resources.HasKey(boxed)) resources.Remove(boxed);
+        }
+      }
+    };
+    if (field.radio) apply(kRadioKeys);
+    else apply(kCheckKeys);
+    // re-evaluate ThemeResource bindings inside the WinUI control template
+    button.RequestedTheme(ElementTheme::Dark);
+    button.RequestedTheme(ElementTheme::Light);
+    button.RequestedTheme(ElementTheme::Default);
+  }
+  button.IsEnabled(!field.disabled);
+  button.IsChecked(box_value(field.checked).as<winrt::Windows::Foundation::IReference<bool>>());
+}
+
+void Controls::configure(peach_node node, const hstring& kind, const JsonObject& props) {
+  auto [control, created] = mount(node, kind);
   struct Updating {
     bool& flag;
     ~Updating() { flag = false; }
@@ -326,28 +488,34 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
   const auto label = props.GetNamedString(L"label", props.GetNamedString(L"accessibilityLabel", L""));
   Automation::AutomationProperties::SetName(control.element, label);
   const auto enabled = !props.GetNamedBoolean(L"disabled", false);
+  auto configureEditor = [&](const auto& editor, hstring current, auto setValue) {
+    const auto revision = props.GetNamedNumber(L"domRevision", 0);
+    if (std::exchange(control.domRevision, revision) != revision) control.eventCount = 0;
+    const auto limit = static_cast<int>(props.GetNamedNumber(L"maxLength", -1));
+    editor.MaxLength(std::max(0, limit));
+    editor.PlaceholderText(props.GetNamedString(L"placeholder", L""));
+    configureKeyboard(editor, props, kind == L"password");
+    if (!control.composing && props.GetNamedNumber(L"mostRecentEventCount", 0) >= control.eventCount) {
+      const auto value = props.GetNamedString(L"text", L"");
+      if (current != value) setValue(value);
+      current = value;
+    }
+    // winui zero means unlimited. dom zero still allows deletion and controlled values.
+    if (limit != 0) control.zeroLimit.reset();
+    else if (!control.composing || !control.zeroLimit) control.zeroLimit = std::move(current);
+  };
   if (kind == L"text") {
     const auto text = control.element.as<TextBox>();
     text.IsEnabled(enabled);
     text.IsReadOnly(!props.GetNamedBoolean(L"editable", true));
-    configureKeyboard(text, props, false);
     text.IsSpellCheckEnabled(props.GetNamedBoolean(L"spellCheck", props.GetNamedBoolean(L"autoCorrect", true)));
     text.AcceptsReturn(props.GetNamedBoolean(L"multiline", false) && props.GetNamedString(L"submitBehavior", L"") == L"newline");
     text.TextWrapping(props.GetNamedBoolean(L"multiline", false) ? TextWrapping::Wrap : TextWrapping::NoWrap);
-    text.PlaceholderText(props.GetNamedString(L"placeholder", L""));
-    text.MaxLength(static_cast<int>(props.GetNamedNumber(L"maxLength", 0)));
-    const auto value = props.GetNamedString(L"text", L"");
-    if (!control.composing && props.GetNamedNumber(L"mostRecentEventCount", 0) >= control.eventCount && textOf(text) != value)
-      text.Text(value);
+    configureEditor(text, textOf(text), [&](const hstring& value) { text.Text(value); });
   } else if (kind == L"password") {
     const auto password = control.element.as<PasswordBox>();
     password.IsEnabled(enabled && props.GetNamedBoolean(L"editable", true));
-    configureKeyboard(password, props, true);
-    password.MaxLength(static_cast<int>(props.GetNamedNumber(L"maxLength", 0)));
-    password.PlaceholderText(props.GetNamedString(L"placeholder", L""));
-    const auto value = props.GetNamedString(L"text", L"");
-    if (props.GetNamedNumber(L"mostRecentEventCount", 0) >= control.eventCount && password.Password() != value)
-      password.Password(value);
+    configureEditor(password, password.Password(), [&](const hstring& value) { password.Password(value); });
   } else if (kind == L"button") {
     const auto button = control.element.as<Button>();
     button.Content().as<TextBlock>().Text(label);
@@ -361,9 +529,11 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
     const auto scroll = control.element.as<ScrollViewer>();
     scroll.Content().as<TextBlock>().Text(props.GetNamedString(L"text", L""));
   } else if (kind == L"webView") {
-    control.web = props;
-    if (created) startWebView(node, control);
-    else if (control.webReady) showWebView(node, control);
+    if (created) control.web = std::make_shared<WebPage>();
+    control.web->spec = props;
+    const auto view = control.element.as<WebView2>();
+    if (created) startWebView(node, view, control.web);
+    else if (control.web->ready) showWebView(view, *control.web);
   } else if (kind == L"menu") {
     const auto menu = control.element.as<DropDownButton>();
     menu.Content().as<TextBlock>().Text(label);
@@ -386,12 +556,30 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
   if (created && props.GetNamedBoolean(L"autoFocus", false)) focus(node, true);
 }
 
-void Controls::textChanged(peach_node node, const hstring& value) {
+void Controls::textChanged(peach_node node, hstring value) {
   const auto found = controls_.find(node);
   if (found == controls_.end() || found->second.updating || found->second.composing) return;
+  auto& control = found->second;
+  if (control.zeroLimit) {
+    const std::wstring_view previous = *control.zeroLimit;
+    const auto [start, beforeEnd, afterEnd] = peach::utf16Edit(previous, std::wstring_view(value));
+    if (afterEnd > start) {
+      value = hstring(previous.substr(0, start)) + hstring(previous.substr(beforeEnd));
+      control.updating = true;
+      if (control.kind == L"password") control.element.as<PasswordBox>().Password(value);
+      else {
+        const auto text = control.element.as<TextBox>();
+        text.Text(value);
+        text.Select(start, 0);
+      }
+      control.updating = false;
+    }
+    if (value == *control.zeroLimit) return;
+    control.zeroLimit = value;
+  }
   JsonObject event;
   event.SetNamedValue(L"text", JsonValue::CreateStringValue(value));
-  event.SetNamedValue(L"eventCount", JsonValue::CreateNumberValue(++found->second.eventCount));
+  event.SetNamedValue(L"eventCount", JsonValue::CreateNumberValue(++control.eventCount));
   send(node, "change", event);
 }
 
@@ -421,11 +609,15 @@ void Controls::remove(peach_node node) {
   if (found == controls_.end()) return;
   auto control = std::move(found->second);
   controls_.erase(found);
-  if (control.kind == L"menu") {
+  if (!control.link) {
     uint32_t index = 0;
     const auto children = menuLayer_.Children();
     if (children.IndexOf(control.slot, index)) children.RemoveAt(index);
     return;
+  }
+  if (control.web) {
+    control.web.reset();
+    control.element.as<WebView2>().Close();
   }
   if (control.link) control.link.Close();
   if (control.island) control.island.Close();
@@ -434,7 +626,7 @@ void Controls::remove(peach_node node) {
 
 winrt::com_ptr<IRawElementProviderFragmentRoot> Controls::automationProvider(peach_node node) const {
   const auto found = controls_.find(node);
-  if (found == controls_.end() || !found->second.visible()) return nullptr;
+  if (found == controls_.end() || !found->second.visible() || !found->second.interactive()) return nullptr;
   const auto link = found->second.link ? found->second.link : menuLink_;
   return link.AutomationProvider().try_as<IRawElementProviderFragmentRoot>();
 }
@@ -443,7 +635,7 @@ std::vector<winrt::com_ptr<IRawElementProviderFragmentRoot>> Controls::automatio
   std::vector<winrt::com_ptr<IRawElementProviderFragmentRoot>> providers;
   bool hasMenu = false;
   for (const auto& [node, control] : controls_) {
-    if (!control.visible()) continue;
+    if (!control.visible() || !control.interactive()) continue;
     if (!control.link) {
       hasMenu = true;
       continue;
@@ -506,7 +698,8 @@ void Controls::layout(peach_core* core, peach_surface surface, float scale) {
 void Controls::focus(peach_node node, bool focused) {
   const auto found = controls_.find(node);
   // the page answers each focus report with the state it reported; moving focus for it never settles
-  if (found == controls_.end() || found->second.focused == focused) return;
+  if (found == controls_.end() || !found->second.interactive() ||
+      found->second.focused == focused) return;
   found->second.focused = focused;
   if (focused) {
     const auto link = found->second.link ? found->second.link : menuLink_;
@@ -526,7 +719,7 @@ void Controls::command(peach_node node, std::string_view command, const Windows:
   }
   const auto found = controls_.find(node);
   if (found != controls_.end() && found->second.kind == L"webView") {
-    if (!found->second.webReady) return;
+    if (!found->second.web->ready) return;
     const auto web = found->second.element.as<WebView2>().CoreWebView2();
     if (command == "goBack") web.GoBack();
     else if (command == "goForward") web.GoForward();
@@ -539,7 +732,9 @@ void Controls::command(peach_node node, std::string_view command, const Windows:
   const auto text = control.element.try_as<TextBox>();
   if (!text || control.composing || args.GetNumberAt(0) < control.eventCount) return;
   control.updating = true;
-  if (const auto value = args.GetStringAt(1); textOf(text) != value) text.Text(value);
+  const auto value = args.GetStringAt(1);
+  if (textOf(text) != value) text.Text(value);
+  if (control.zeroLimit) control.zeroLimit = value;
   const auto size = int(text.Text().size());
   const auto start = std::clamp(int(args.GetNumberAt(2)), 0, size);
   const auto end = std::clamp(int(args.GetNumberAt(3)), start, size);

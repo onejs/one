@@ -224,7 +224,7 @@ export function ensureHeavyCoreGrant(
   requestedCores: number,
   scriptFile: string,
   args: readonly string[],
-  options?: { memoryMib?: number; maxDuration?: string },
+  options?: { memoryMib?: number; maxDuration?: string; priority?: number },
 ): number | null {
   const cores = boundedHeavyCores(requestedCores)
   const granted =
@@ -256,6 +256,8 @@ export function ensureHeavyCoreGrant(
   if (options?.maxDuration) {
     tmArgs.push('--max', options.maxDuration)
   }
+  if (options?.priority !== undefined)
+    tmArgs.push('--param', `priority=${options.priority}`)
   tmArgs.push('--', process.execPath, ...runtimeArgs, scriptFile, ...args)
   const admitted = spawnSync('tm', tmArgs, {
     stdio: 'inherit',

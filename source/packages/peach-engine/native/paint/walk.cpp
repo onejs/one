@@ -625,7 +625,6 @@ int viewBlendEffect(unsigned mode) {
 
 std::vector<std::unique_ptr<MaterialRecord>> materials;
 std::unordered_map<int, VariableBlurRecord> variableBlurs;
-std::unordered_map<int, sk_sp<SkImageFilter>> materialBlurs;
 peach_uikit_glass::VariableBlur variableBlur;
 std::unordered_map<SkSurface*, std::unordered_map<std::string, BackdropGroupCapture>> backdropGroups;
 uint64_t backdropGroupVersion = 0;
@@ -1555,12 +1554,18 @@ extern "C" int peach_is_constrained_memory() {
 
 extern "C" void peach_paint_set_constrained_memory(int constrained) {
     gPaintConstrainedMemory = constrained != 0;
+    glassBackdropCache.setConstrainedMemory(gPaintConstrainedMemory);
     motionMaxBytes = constrained ? kConstrainedMotionMaxBytes : kDefaultMotionMaxBytes;
     hosts.params.maxTotalBytes = constrained ? (24.0 * 1024.0 * 1024.0) : (128.0 * 1024.0 * 1024.0);
     hosts.params.maxAreaPt = constrained ? (220.0 * 1024.0) : (512.0 * 1024.0);
     peach_box_set_border_image_budget(constrained ? (4u << 20) : (32u << 20));
+#if defined(__ANDROID__)
+    SkResourceCache::SetTotalByteLimit(constrained ? (4u << 20) : (32u << 20));
+    SkGraphics::SetFontCacheLimit(constrained ? (2u << 20) : (8u << 20));
+#else
     SkResourceCache::SetTotalByteLimit(constrained ? (12u << 20) : (32u << 20));
     SkGraphics::SetFontCacheLimit(constrained ? (4u << 20) : (8u << 20));
+#endif
 #ifdef __EMSCRIPTEN__
     SkGraphics::SetFontCacheCountLimit(constrained ? 256 : 512);
 #endif
@@ -6882,7 +6887,17 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_paint_backing_count() { return backing
 
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_paint_backings_clear(SkCanvas* canvas) {
     if (canvas) backings.clearFor(canvas);
-    else backings.clear();
+    else {
+        backings.clear();
+        // drop captured images before graphite purges, keeping authored programs and live tenants.
+        glassPrograms.frame(nullptr, 0, 1, 0);
+        glasses.inks().clear();
+        glassBackdropCache.clear();
+        glassBlurSurfaces.clear();
+        glassMaterial.clear();
+        variableBlur.clear();
+        peach_uikit_glass::SdfDisplacementDraw::clearCache();
+    }
     const uintptr_t targetId = reinterpret_cast<uintptr_t>(canvas);
     releaseScrollBackings(targetId);
     releaseFrameTables(targetId);

@@ -7,7 +7,9 @@ import { handleHigh, handleLow } from '@one/runtime/core/web/handle'
 import {
   desktopDevice,
   createDesktopHost,
+  createDesktopNativeModuleProxy,
   desktopMetrics,
+  type DesktopMetrics,
   emitDesktopEvent,
   openDesktopStorage,
   updateDesktopMetrics,
@@ -33,10 +35,8 @@ import type { PeachDevice } from '@one/runtime/web/coreContract'
 type WindowChanged = (
   id: string,
   state: WindowState,
-  width: number,
-  height: number,
-  scale: number,
-  dark: boolean,
+  metrics: DesktopMetrics,
+  changed: boolean,
 ) => void
 type TextEventName =
   | 'focus'
@@ -79,12 +79,14 @@ type LinuxAddon = {
     event: (...event: HostEvent) => boolean | void,
   ): boolean
   hostCall: (...args: unknown[]) => unknown
-  operate<K extends string>(
-    id: string,
-    ...args: Parameters<NativeCoreOperate>
-  ): NativeResult<K>
+  operate: typeof __peachCommit & {
+    <K extends string>(
+      id: string,
+      ...args: Parameters<NativeCoreOperate>
+    ): NativeResult<K>
+    (id: string, words: Uint32Array, bytes: Uint8Array): Uint32Array
+  }
   value: (...args: unknown[]) => unknown
-  commit(id: string, words: Uint32Array, bytes: Uint8Array): Uint32Array
   attachRoot(id: string, dispatch: (() => void) | undefined): void
   requestFrame(id?: string): void
   headlessFrame(x?: number, y?: number, value?: string): false | Promise<boolean>
@@ -177,13 +179,7 @@ const saveWindow = storage.query<unknown, [string, number, number, WindowMode]>(
   insert into desktop_window_state (id, width, height, mode) values (?, ?, ?, ?)
   on conflict (id) do update set width = excluded.width, height = excluded.height, mode = excluded.mode
 `)
-const settingsKey = 'ReactNative.Settings'
-const settings: Record<string, unknown> = JSON.parse(
-  localStorage.getItem(settingsKey) ?? '{}',
-)
-let metrics:
-  | { width: number; height: number; scale: number; dark: boolean; active: boolean }
-  | undefined
+let metrics: (DesktopMetrics & { active: boolean }) | undefined
 let appFailure: unknown
 const commandSnapshots = new Map<string, string>()
 const desktopWindows = new Map<
@@ -344,8 +340,7 @@ function linuxDesktopCall(
 
 function deviceMetrics(): DeviceMetrics {
   if (!metrics) throw new Error('window size is unavailable')
-  const { width, height, scale, dark } = metrics
-  return desktopMetrics(width, height, scale, dark)
+  return desktopMetrics(metrics)
 }
 
 function colorScheme() {
@@ -371,60 +366,19 @@ const host = createDesktopHost({
 
 Object.assign(globalThis, {
   __DEV__: false,
-  nativeModuleProxy: {
-    DevSettings: {},
-    ExceptionsManager: {
-      reportException({ isFatal, message }: { isFatal: boolean; message: string }) {
-        const error = new Error(message)
-        if (isFatal) globalThis.peachLinuxStartupFailed(error)
-        else console.error(error)
-      },
-    },
-    ImageLoader: {
-      getConstants: () => ({}),
-      async getSize(url: string) {
-        const { width, height } = await host.getImageSize(url)
-        return [width, height]
-      },
-      getSizeWithHeaders: host.getImageSize,
-      prefetchImage: host.prefetchImage,
-      queryCache: host.queryCache,
-    },
-    SettingsManager: {
-      getConstants: () => ({ settings: { ...settings } }),
-      setValues(values: Record<string, unknown>) {
-        Object.assign(settings, values)
-        localStorage.setItem(settingsKey, JSON.stringify(settings))
-      },
-      deleteValues(keys: string[]) {
-        for (const key of keys) delete settings[key]
-        localStorage.setItem(settingsKey, JSON.stringify(settings))
-      },
-    },
-    Appearance: {
-      getColorScheme: colorScheme,
-      setColorScheme: (scheme: string) => native.setColorScheme(scheme),
-      addListener() {},
-      removeListeners() {},
-    },
-    AppState: host.AppState,
-    LinkingManager: {
-      openURL: native.openLink,
-      getInitialURL: async () => null,
-      addListener() {},
-      removeListeners() {},
-    },
-  },
+  nativeModuleProxy: createDesktopNativeModuleProxy(host, {
+    colorScheme,
+    setColorScheme: (scheme) => native.setColorScheme(scheme),
+    openURL: native.openLink,
+    reportFatal: (error) => globalThis.peachLinuxStartupFailed(error),
+  }),
   peachLinuxStartupFailed(error: unknown) {
     appFailure = error
     close()
   },
   __peachDesktop: linuxDesktopCall,
   __peachValue: native.value,
-  __peachCommit: (...args: unknown[]) =>
-    args[0] instanceof Uint32Array && args[1] instanceof Uint8Array
-      ? native.commit('main', args[0], args[1])
-      : Reflect.apply(native.operate, native, ['main', ...args]),
+  __peachCommit: native.operate,
   __peachCall(op: string, ...args: unknown[]) {
     switch (op) {
       case 'commandRole':
@@ -494,18 +448,18 @@ function applyCommands(id: string, state: unknown, structure: number) {
   native.hostCall('commandsChanged', state, previous === undefined ? 1 : structure, id)
 }
 
-const windowChanged: WindowChanged = (id, state, width, height, scale, dark) => {
+const windowChanged: WindowChanged = (id, state, next, changed) => {
   const previousAppState = appState()
   const entry = desktopWindows.get(id)
   const previous = metrics
   if (id === 'main') {
-    metrics = { width, height, scale, dark, active: state.focused }
+    metrics = { ...next, active: state.focused }
     if (!previous) {
-      globalThis.peachDevice = desktopDevice(width, height, scale, dark)
+      globalThis.peachDevice = desktopDevice(next)
       void import(fileURLToPath(app)).catch(globalThis.peachLinuxStartupFailed)
       return
     }
-    updateDesktopMetrics(width, height, scale, dark)
+    if (changed) updateDesktopMetrics(next)
   }
   if (entry) {
     const previous = entry.saved
@@ -536,11 +490,11 @@ const windowChanged: WindowChanged = (id, state, width, height, scale, dark) => 
   if (entry) {
     const viewport = entry.viewport
     if (!viewport) {
-      const device = desktopDevice(width, height, scale, dark)
+      const device = desktopDevice(next)
       entry.viewport = device
       entry.root = globalThis.peachMountLinuxWindow(id, entry.request.route, device, {
         call: globalThis.__peachCall,
-        commit: (words, bytes) => native.commit(id, words, bytes),
+        commit: (words, bytes) => native.operate(id, words, bytes),
         operate: <K extends string>(...args: Parameters<NativeCoreOperate>) =>
           native.operate<K>(id, ...args),
         requestFrame: () => native.requestFrame(id),
@@ -551,13 +505,8 @@ const windowChanged: WindowChanged = (id, state, width, height, scale, dark) => 
         },
       })
       applyCommands(id, globalThis.peachReadCommands?.(id, entry.request.kind), 1)
-    } else if (
-      viewport.width !== width ||
-      viewport.height !== height ||
-      viewport.scale !== scale ||
-      viewport.dark !== dark
-    ) {
-      Object.assign(viewport, { width, height, scale, dark })
+    } else if (changed) {
+      Object.assign(viewport, next)
       for (const change of entry.changes) change()
     }
     entry.root?.focus(state.focused)
