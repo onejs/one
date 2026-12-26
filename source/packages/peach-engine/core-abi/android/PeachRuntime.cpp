@@ -211,7 +211,7 @@ struct Runtime {
   // started by a background job, before any activity attached a window
   bool headless = false;
   jmethodID scheduleDisplay = nullptr, publish = nullptr, loadImage = nullptr, cancelImage = nullptr;
-  jmethodID stepFrameScroll = nullptr, finishDisplayFrame = nullptr;
+  jmethodID stepFrameScroll = nullptr, finishDisplayFrame = nullptr, deliverContainerEvents = nullptr;
   jmethodID platformAttachments = nullptr;
   jmethodID pagerPageOffset = nullptr;
   jmethodID configureGPU = nullptr;
@@ -278,7 +278,7 @@ struct Runtime {
   jmethodID sqlitePaths = nullptr;
 #endif
   std::unique_ptr<host::Loop, decltype(&host::loopDestroy)> loop{nullptr, host::loopDestroy};
-  bool scrolling = false;
+  bool scrolling = false, containerMoved = false;
   JSObjectRef backCallback = nullptr, linkCallback = nullptr;
   JSObjectRef commandKeyCallback = nullptr;
   bool clientRan = false;
@@ -1058,10 +1058,12 @@ struct Runtime {
       auto& runtime = *static_cast<Runtime*>(user);
       runtime.scrolling = runtime.activity &&
           runtime.env->CallBooleanMethod(runtime.activity, runtime.stepFrameScroll) == JNI_TRUE;
+      const bool reported = std::exchange(runtime.containerMoved, false) && runtime.activity &&
+          runtime.env->CallBooleanMethod(runtime.activity, runtime.deliverContainerEvents) == JNI_TRUE;
       runtime.runHostTasks();
       if (runtime.core && runtime.surface) runtime.attachDrawn();
       runtime.sampleValues();
-      if (peach_core_pending_events(runtime.core)) return true;
+      if (reported || peach_core_pending_events(runtime.core)) return true;
       if (!runtime.core || !runtime.surface) return false;
       const peach_core_impl::SurfaceScope scope(runtime.core, runtime.surface);
       return scope && runtime.core->active->commitLayoutPending;
@@ -2459,6 +2461,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     }
     runtime.scheduleDisplay = env->GetMethodID(type, "scheduleDisplay", "(D)V");
     runtime.stepFrameScroll = env->GetMethodID(type, "stepFrameScroll", "()Z");
+    runtime.deliverContainerEvents = env->GetMethodID(type, "deliverContainerEvents", "()Z");
     runtime.finishDisplayFrame = env->GetMethodID(type, "finishDisplayFrame", "(D)Z");
     runtime.configureGPU = env->GetMethodID(type, "configureGPU", "(J)V");
     runtime.isShaderVisible = env->GetMethodID(type, "isShaderVisible", "(J)Z");
@@ -3459,11 +3462,19 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverMeasu
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverContainer(
-    JNIEnv* env, jobject activity, jlong node, jstring name, jstring payload) {
+    JNIEnv* env, jobject activity, jlong node, jstring name, jstring payload, jboolean inFrame) {
   if (!env->IsSameObject(runtime.activity, activity)) return;
   runtime.containerEvent(static_cast<peach_node>(node), jsString(env, runtime.context, name),
       jsString(env, runtime.context, payload));
-  host::loopRuntimeTurn(runtime.loop.get());
+  // a frame gives the runtime its turn itself
+  if (!inFrame) host::loopRuntimeTurn(runtime.loop.get());
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_requestContainerFrame(
+    JNIEnv* env, jobject activity) {
+  if (!env->IsSameObject(runtime.activity, activity)) return;
+  runtime.containerMoved = true;
+  runtime.requestFrame(host::kFrameScroll);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_detach(

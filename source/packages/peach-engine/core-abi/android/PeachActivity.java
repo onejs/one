@@ -432,6 +432,9 @@ public class PeachActivity extends PeachActivityBase {
   private boolean nativeOwnsTouch;
   // reports from native fields the page has not heard yet
   private int inputReports;
+  private final PeachContainerEvents containerEvents = new PeachContainerEvents(event -> root.post(event),
+      (node, name, payload, inFrame) -> { if (attached) deliverContainer(node, name, payload, inFrame); },
+      this::requestFrame);
   private boolean scrollClaimedCoreTouch;
   private float panX;
   private float panY;
@@ -804,12 +807,7 @@ public class PeachActivity extends PeachActivityBase {
             }
           });
         },
-        (node, name, payload) -> root.post(() -> {
-          if (attached) {
-            deliverContainer(node, name, payload);
-            requestFrame();
-          }
-        }));
+        containerEvents);
     root.addOnLayoutChangeListener((view, left, top, right, bottom,
                                     oldLeft, oldTop, oldRight, oldBottom) -> attachDevice());
     new PeachKeyboard(root, (phase, height, progress, duration, target) ->
@@ -992,6 +990,10 @@ public class PeachActivity extends PeachActivityBase {
     scrollGoesOn(scroll);
     if (attached) frames.schedule(0);
   }
+
+  final void containerMoved() { if (attached) requestContainerFrame(); }
+
+  private boolean deliverContainerEvents() { return containerEvents.deliver(true); }
 
   private boolean stepFrameScroll() {
     boolean seeking = mount.stepScrollSeeks();
@@ -2522,7 +2524,8 @@ public class PeachActivity extends PeachActivityBase {
   private native void reportReactKeyboard(boolean visible, float x, float y, float width, float height);
   private native void deliverMeasurements();
   private native void deliverInput(long node, String name, String payload);
-  private native void deliverContainer(long node, String event, String payload);
+  private native void deliverContainer(long node, String event, String payload, boolean inFrame);
+  private native void requestContainerFrame();
   private native void deliverImageRequest(int request, int width, int height, String error);
   native boolean registerInlineFont(String family, byte[] bytes);
   // the core keeps the picture for as long as an element shows the resource
