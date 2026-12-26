@@ -153,6 +153,8 @@ class Tree {
   virtual peach_block::Size measure(int32_t slot, Request request, peach_block::Size containing,
                                    const InheritedTracks* inherited = nullptr, bool widthOnly = false) = 0;
   virtual bool sameIntrinsicWidths(int32_t slot) = 0;
+  // the border box width that min-content or max-content gives a box, whatever its own width and limits
+  virtual double contentWidth(int32_t slot, peach_block::Size containing, peach_block::Unit keyword) = 0;
   virtual double firstBaseline(int32_t slot, Request request, peach_block::Size containing,
                               const InheritedTracks* inherited) = 0;
   virtual void place(int32_t slot, Request request, peach_block::Size containing, double x, double y,
@@ -162,6 +164,6 @@ class Tree {
 peach_block::Size layout(Tree& tree, int32_t root, const Style& style, Request request,
                          const double inset[4], bool placing, const InheritedTracks* inherited = nullptr,
                          const std::array<RepeatSize, 2>& repeatSizes = {}, double* firstBaseline = nullptr,
-                         RowLimits rowLimits = {});
+                         RowLimits rowLimits = {}, bool widthOnly = false);
 
 }  // namespace peach_grid

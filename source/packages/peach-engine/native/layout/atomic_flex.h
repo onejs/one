@@ -7,6 +7,20 @@
 
 namespace peach_layout {
 
+// a control its host measures has one width, whatever its container asks, and so has react native's own view
+inline bool hasOneContentWidth(const facebook::yoga::Node* node) {
+  return (node->hasMeasureFunc() && !node->hasMinContentMeasureFunc()) ||
+      node->hasErrata(facebook::yoga::Errata::MinSizeUndefinedInsteadOfAuto);
+}
+
+// the border box width that min-content or max-content gives a flex box, whatever its own width and limits
+inline double flexContentWidth(facebook::yoga::Node* node, bool least, double containingWidth) {
+  using namespace facebook::yoga;
+  const auto keyword = least && !hasOneContentWidth(node) ? StyleSizeLength::ofMinContent()
+                                                          : StyleSizeLength::ofMaxContent();
+  return measureContentWidth(node, keyword, static_cast<float>(containingWidth));
+}
+
 inline peach_block::Size layoutAtomicFlex(facebook::yoga::Node* node, double borderWidth,
                                          double containingWidth, double containingHeight,
                                          double borderHeight) {

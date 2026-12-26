@@ -494,6 +494,7 @@ struct BoxAxis {
   double start, end, startEdge, endEdge, edges, preferred, min, max;
   bool startAuto, endAuto;
   uint8_t preferredUnit;
+  bool contentLimits = false;
 
   std::array<double, 2> outerEdges(bool reverse) const {
     const double first = start + startEdge, last = end + endEdge;
@@ -520,6 +521,22 @@ BoxAxis boxAxis(const Style& style, Axis axis, Size containing) {
       startEdge, endEdge, edges,
       size(preferred, NAN), size(min, edges), size(max, kInfinity),
       style.margin[start].unit == peach_block::kAuto, style.margin[end].unit == peach_block::kAuto, preferred.unit};
+}
+
+// css sizing §4: a limit can be a width that the item's content gives. where no room is known yet, what fits into
+// it is the least there can be
+BoxAxis itemAxis(Tree& tree, int32_t slot, Axis axis, Size containing) {
+  const auto& style = tree.box(slot);
+  auto box = boxAxis(style, axis, containing);
+  if (axis == kRow || (!style.minWidth.intrinsic() && !style.maxWidth.intrinsic())) return box;
+  const double min = tree.contentWidth(slot, containing, peach_block::kMinContent);
+  const double max = tree.contentWidth(slot, containing, peach_block::kMaxContent);
+  const double room = containing.width - box.start - box.end;
+  if (style.minWidth.intrinsic())
+    box.min = peach_block::intrinsicWidth(style.minWidth, std::isfinite(room) ? room : 0, min, max);
+  if (style.maxWidth.intrinsic()) box.max = peach_block::intrinsicWidth(style.maxWidth, room, min, max);
+  box.contentLimits = true;
+  return box;
 }
 
 double bound(double value, const BoxAxis& box) {
@@ -562,6 +579,13 @@ AxisSize itemSize(const BoxAxis& box, Align align, double available, bool subgri
   return {SizeKind::FitContent, free};
 }
 
+AxisSize itemWidth(Tree& tree, int32_t slot, const BoxAxis& box, Align align, double available, Size containing,
+                   bool subgrid = false) {
+  const auto size = itemSize(box, align, available, subgrid);
+  if (!box.contentLimits || size.kind == SizeKind::Exact) return size;
+  return {SizeKind::Exact, bound(tree.measure(slot, {size, kMax}, containing, nullptr, true).width, box)};
+}
+
 enum class ContributionEdges : uint8_t { Both, Start, End };
 
 struct Contribution {
@@ -583,15 +607,17 @@ Contribution contribution(Tree& tree, const Item& item, const peach_grid::Style&
     const auto [start, end] = axes[other].bounds(item.range[other]);
     const double available = end - start;
     (other == kColumn ? containing.width : containing.height) = available;
-    const auto cross = boxAxis(box, other, containing);
+    const auto cross = itemAxis(tree, item.slot, other, containing);
     const bool nestedRtl = nested && other == kColumn && tree.rightToLeft(item.slot);
     borrowTracks(inherited, nested, other, axes[other], nestedRtl, item.range[other], available,
                  cross.outerEdges(nestedRtl));
     const bool hasIntrinsicSize = box.replaced || (axis == kColumn && box.aspectRatio > 0);
     const auto alignment = itemAlignment(style, tree.item(item.slot), other, hasIntrinsicSize);
-    request[other] = itemSize(cross, alignment, available, inherited.axes[other].span > 0);
+    const bool subgrid = inherited.axes[other].span > 0;
+    request[other] = other == kColumn ? itemWidth(tree, item.slot, cross, alignment, available, containing, subgrid)
+        : itemSize(cross, alignment, available, subgrid);
   }
-  auto size = boxAxis(box, axis, containing);
+  auto size = itemAxis(tree, item.slot, axis, containing);
   if (!std::isfinite(size.preferred) && box.aspectRatio > 0 && request[other].kind != SizeKind::Exact) {
     const double preferred = boxAxis(box, other, containing).preferred;
     if (std::isfinite(preferred))
@@ -605,12 +631,14 @@ Contribution contribution(Tree& tree, const Item& item, const peach_grid::Style&
   };
   const bool compressible = box.replaced && axis == kColumn &&
       (box.width.relative() || box.maxWidth.relative());
+  const bool least = axis == kColumn && size.preferredUnit == peach_block::kMinContent;
+  const bool whole = axis == kColumn && size.preferredUnit == peach_block::kMaxContent;
   const double min = compressible ? size.min
-      : std::isfinite(size.preferred) ? bound(size.preferred, size) : measure(kMin);
+      : std::isfinite(size.preferred) ? bound(size.preferred, size) : measure(whole ? kMax : kMin);
   const double max = std::isfinite(size.preferred) ? bound(size.preferred, size)
-      : axis == kRow || tree.sameIntrinsicWidths(item.slot) ? min : measure(kMax);
+      : axis == kRow || least || whole || tree.sameIntrinsicWidths(item.slot) ? min : measure(kMax);
   const double margin = size.start + size.end;
-  const double specifiedMinimum = std::isfinite(size.preferred) ? min : size.min;
+  const double specifiedMinimum = std::isfinite(size.preferred) || least || whole ? min : size.min;
   const auto minimumUnit = (axis == kColumn ? box.minWidth : box.minHeight).unit;
   const bool automaticMinimum = minimumUnit == peach_block::kUnset || minimumUnit == peach_block::kAuto;
   const double minimum = automaticMinimum && !box.clips ? min : specifiedMinimum;
@@ -824,7 +852,7 @@ void measureRowBaselines(Tree& tree, const peach_grid::Style& style,
     }
     const auto row = boxAxis(box, kRow, containing);
     if (row.startAuto || row.endAuto) continue;
-    const auto column = boxAxis(box, kColumn, containing);
+    const auto column = itemAxis(tree, item.slot, kColumn, containing);
     const bool nestedRtl = nested && tree.rightToLeft(item.slot);
     InheritedTracks inherited;
     borrowTracks(inherited, nested, kColumn, axes[kColumn], nestedRtl, item.range[kColumn],
@@ -833,7 +861,8 @@ void measureRowBaselines(Tree& tree, const peach_grid::Style& style,
     const auto rowRequest = fixedRows ? itemSize(row, Align::FirstBaseline, containing.height) : kMax;
     const auto columnAlign = itemAlignment(style, properties, kColumn,
         box.replaced || (box.aspectRatio > 0 && std::isfinite(row.preferred)));
-    const Request request{itemSize(column, columnAlign, containing.width, shared), rowRequest};
+    const Request request{
+        itemWidth(tree, item.slot, column, columnAlign, containing.width, containing, shared), rowRequest};
     const auto size = tree.measure(item.slot, request, containing, shared);
     const Request exact{{{SizeKind::Exact, size.width}, {SizeKind::Exact, size.height}}};
     const double baseline = tree.firstBaseline(item.slot, exact, containing, shared);
@@ -1186,7 +1215,7 @@ double sizeTracks(Tree& tree, std::array<AxisState, 2>& axes, const peach_grid::
 peach_block::Size layout(Tree& tree, int32_t root, const peach_grid::Style& style, Request request,
                          const double inset[4], bool placing, const InheritedTracks* inherited,
                          const std::array<RepeatSize, 2>& repeatSizes, double* firstBaseline,
-                         RowLimits rowLimits) {
+                         RowLimits rowLimits, bool widthOnly) {
   const auto definite = [&](Axis axis) {
     return request[axis].kind == SizeKind::Exact ? request[axis].value : NAN;
   };
@@ -1200,15 +1229,18 @@ peach_block::Size layout(Tree& tree, int32_t root, const peach_grid::Style& styl
   double height = 0;
   if (fixedRows) height = sizeAxis(tree, axes, style, kRow, request[kRow], items);
   double width = sizeAxis(tree, axes, style, kColumn, request[kColumn], items);
+  const bool rowsWidenColumns = !fixedRows &&
+      !fixedTracks(axes[kColumn], style.implicitTracks[kColumn], request[kColumn]) &&
+      std::any_of(items.begin(), items.end(), [&](const auto& item) {
+        const auto* child = tree.container(item.slot);
+        return child && child->explicitTracks[kRow].subgrid && !child->explicitTracks[kColumn].subgrid;
+      });
+  if (widthOnly && !rowsWidenColumns) return {width, 0};
   std::vector<BaselineOffset> baselineOffsets;
   alignRowBaselines(tree, style, axes, items, fixedRows, baselineOffsets);
   if (!fixedRows) {
     height = sizeAxis(tree, axes, style, kRow, request[kRow], items);
-    if (!fixedTracks(axes[kColumn], style.implicitTracks[kColumn], request[kColumn]) &&
-        std::any_of(items.begin(), items.end(), [&](const auto& item) {
-          const auto* child = tree.container(item.slot);
-          return child && child->explicitTracks[kRow].subgrid && !child->explicitTracks[kColumn].subgrid;
-        })) {
+    if (rowsWidenColumns) {
       width = sizeAxis(tree, axes, style, kColumn, request[kColumn], items);
       alignRowBaselines(tree, style, axes, items, false, baselineOffsets);
       height = sizeAxis(tree, axes, style, kRow, request[kRow], items);
@@ -1257,7 +1289,7 @@ peach_block::Size layout(Tree& tree, int32_t root, const peach_grid::Style& styl
     const auto* nested = tree.container(item.slot);
     const auto& box = tree.box(item.slot);
     const auto& itemStyle = tree.item(item.slot);
-    std::array<BoxAxis, 2> margins{boxAxis(box, kColumn, containing), boxAxis(box, kRow, containing)};
+    std::array<BoxAxis, 2> margins{itemAxis(tree, item.slot, kColumn, containing), boxAxis(box, kRow, containing)};
     InheritedTracks subgrid;
     const bool nestedRtl = nested && tree.rightToLeft(item.slot);
     borrowTracks(subgrid, nested, kColumn, axes[kColumn], nestedRtl, item.range[kColumn], containing.width,
@@ -1271,7 +1303,9 @@ peach_block::Size layout(Tree& tree, int32_t root, const peach_grid::Style& styl
     const auto blockSize = itemSize(margins[kRow], blockAlign, containing.height, sharedRows);
     const bool sizeFromBlock = box.replaced || (box.aspectRatio > 0 && blockSize.kind == SizeKind::Exact);
     const std::array<Align, 2> align{itemAlignment(style, itemStyle, kColumn, sizeFromBlock), blockAlign};
-    const Request itemRequest{itemSize(margins[kColumn], align[kColumn], containing.width, sharedColumns), blockSize};
+    const Request itemRequest{
+        itemWidth(tree, item.slot, margins[kColumn], align[kColumn], containing.width, containing, sharedColumns),
+        blockSize};
     Size measured{itemRequest[kColumn].value, itemRequest[kRow].value};
     if (itemRequest[kColumn].kind != SizeKind::Exact || itemRequest[kRow].kind != SizeKind::Exact)
       measured = tree.measure(item.slot, itemRequest, containing, inheritedTracks);
@@ -1331,7 +1365,7 @@ peach_block::Size layout(Tree& tree, int32_t root, const peach_grid::Style& styl
     }
     const Size containing{end[kColumn] - start[kColumn], end[kRow] - start[kRow]};
     const std::array<double, 2> available{containing.width, containing.height};
-    const std::array<BoxAxis, 2> margins{boxAxis(box, kColumn, containing), boxAxis(box, kRow, containing)};
+    const std::array<BoxAxis, 2> margins{itemAxis(tree, slot, kColumn, containing), boxAxis(box, kRow, containing)};
     std::array<double, 2> before, after;
     std::array<Align, 2> align = item.align;
     Request child;
@@ -1351,7 +1385,8 @@ peach_block::Size layout(Tree& tree, int32_t root, const peach_grid::Style& styl
       const bool stretch = opposed && (normal || align[axis] == Align::Stretch);
       const double room = available[axis] - (std::isnan(before[axis]) ? 0 : before[axis])
           - (std::isnan(after[axis]) ? 0 : after[axis]);
-      child[axis] = itemSize(size, stretch ? Align::Stretch : Align::Start, room);
+      const auto fill = stretch ? Align::Stretch : Align::Start;
+      child[axis] = axis == kColumn ? itemWidth(tree, slot, size, fill, room, containing) : itemSize(size, fill, room);
     }
     if (box.aspectRatio > 0) {
       const auto normalAuto = [&](Axis axis) {

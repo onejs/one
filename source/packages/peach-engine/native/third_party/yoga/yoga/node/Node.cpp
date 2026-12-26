@@ -220,7 +220,7 @@ void Node::setDirty(bool isDirty) {
   }
   isDirty_ = isDirty;
   if (isDirty) {
-    for (auto& measurement : layout_.minContentMeasurements) {
+    for (auto& measurement : layout_.contentMeasurements) {
       measurement.epoch = 0;
     }
   }
@@ -408,7 +408,7 @@ FloatOptional Node::resolveFlexBasis(
 
 void Node::processDimensions() {
   for (auto dim : {Dimension::Width, Dimension::Height}) {
-    if (style_.maxDimension(dim).isDefined() &&
+    if (style_.maxDimension(dim).isDefined() && !style_.maxIsSizedByContent(dim) &&
         yoga::inexactEquals(
             style_.maxDimension(dim), style_.minDimension(dim)) &&
         // a relative limit resolves to nothing while the owner is measured, and a

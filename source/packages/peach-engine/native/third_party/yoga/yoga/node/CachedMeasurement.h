@@ -16,18 +16,30 @@
 
 namespace facebook::yoga {
 
+// the width of the container that a box was measured in, which its percentages are parts of
+enum class ContainerWidth : uint8_t {
+  // none that is known yet
+  Indefinite,
+  // the definite one that the box's layout results name
+  Last,
+  // a definite one before that
+  Former,
+};
+
 struct CachedMeasurement {
   float availableWidth{-1};
   float availableHeight{-1};
   SizingMode widthSizingMode{SizingMode::MaxContent};
   SizingMode heightSizingMode{SizingMode::MaxContent};
+  ContainerWidth ownerWidth{ContainerWidth::Indefinite};
 
   float computedWidth{-1};
   float computedHeight{-1};
 
   bool operator==(CachedMeasurement measurement) const {
     bool isEqual = widthSizingMode == measurement.widthSizingMode &&
-        heightSizingMode == measurement.heightSizingMode;
+        heightSizingMode == measurement.heightSizingMode &&
+        ownerWidth == measurement.ownerWidth;
 
     if (!yoga::isUndefined(availableWidth) ||
         !yoga::isUndefined(measurement.availableWidth)) {

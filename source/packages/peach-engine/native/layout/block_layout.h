@@ -7,6 +7,7 @@
 
 #include <span>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -42,6 +43,13 @@ struct Length {
     return calculation ? (*calculation)(basis) : NAN;
   }
 };
+
+// css sizing §4: the width that a content keyword gives in the room available, NaN for none
+inline double intrinsicWidth(Length length, double available, double min, double max) {
+  if (length.unit == kMinContent) return min;
+  if (length.unit == kMaxContent || std::isnan(available)) return max;
+  return std::clamp(available, min, std::max(min, max));
+}
 
 enum Display : uint8_t {
   kBlock = 0,
@@ -317,8 +325,8 @@ class Tree {
                             double containingHeight, double borderHeight = NAN,
                             double* firstBaseline = nullptr) = 0;
   virtual IntrinsicSize intrinsicSize(int32_t node) = 0;
-  // an atomic box's min-content and max-content border box widths
-  virtual void atomicWidths(int32_t node, Size containing, double& min, double& max) = 0;
+  // the border box width that min-content or max-content gives an atomic box, whatever its own width and limits
+  virtual double contentWidth(int32_t node, Size containing, Unit keyword) = 0;
   virtual bool measuredWidths(int32_t node, WidthConstraint space, double& min, double& max) = 0;
   virtual void rememberWidths(int32_t node, WidthConstraint space, double min, double max) = 0;
   // origin relative to the parent's border box

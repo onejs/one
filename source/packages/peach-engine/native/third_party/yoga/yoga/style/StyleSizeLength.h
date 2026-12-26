@@ -96,6 +96,11 @@ class StyleSizeLength {
     return unit_ == Unit::FitContent;
   }
 
+  // min-content, max-content or fit-content
+  constexpr bool isSizedByContent() const {
+    return isMinContent() || isMaxContent() || isFitContent();
+  }
+
   constexpr bool isStretch() const {
     return unit_ == Unit::Stretch;
   }

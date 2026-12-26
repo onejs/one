@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <type_traits>
@@ -350,6 +351,38 @@ class YG_EXPORT Style {
                                                : FloatOptional{0.0});
   }
 
+  bool hasRelativePadding() const {
+    return hasRelativeLength(padding_);
+  }
+  bool hasRelativeMargin() const {
+    return hasRelativeLength(margin_);
+  }
+
+  bool hasRelativeLimits(Dimension axis) const {
+    return minDimensions_[yoga::to_underlying(axis)].isRelative() ||
+        maxDimensions_[yoga::to_underlying(axis)].isRelative();
+  }
+
+  bool hasMinDimension(Dimension axis) const {
+    return minDimensions_[yoga::to_underlying(axis)].isDefined();
+  }
+  bool hasMaxDimension(Dimension axis) const {
+    return maxDimensions_[yoga::to_underlying(axis)].isDefined();
+  }
+
+  bool minIsSizedByContent(Dimension axis) const {
+    return minDimensions_[yoga::to_underlying(axis)].isSizedByContent();
+  }
+  bool maxIsSizedByContent(Dimension axis) const {
+    return maxDimensions_[yoga::to_underlying(axis)].isSizedByContent();
+  }
+  bool hasContentLimits(Dimension axis) const {
+    return minIsSizedByContent(axis) || maxIsSizedByContent(axis);
+  }
+  bool hasContentLimits() const {
+    return hasContentLimits(Dimension::Width) || hasContentLimits(Dimension::Height);
+  }
+
   FloatOptional aspectRatio() const {
     return pool_.getNumber(aspectRatio_);
   }
@@ -684,6 +717,12 @@ class YG_EXPORT Style {
   using Dimensions = std::array<StyleValueHandle, ordinalCount<Dimension>()>;
   using Edges = std::array<StyleValueHandle, ordinalCount<Edge>()>;
   using Gutters = std::array<StyleValueHandle, ordinalCount<Gutter>()>;
+
+  static bool hasRelativeLength(const Edges& lengths) {
+    return std::any_of(lengths.begin(), lengths.end(), [](const StyleValueHandle& length) {
+      return length.isRelative();
+    });
+  }
 
   static inline bool numbersEqual(
       const StyleValueHandle& lhsHandle,
