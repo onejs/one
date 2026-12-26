@@ -48,28 +48,50 @@ struct Published {
     MountRecord record{};
     uint32_t pass = 0;
     // what a pass reads again below the node: nothing it was not told of, its children, or everything
-    enum { Told, Children, All } reads = Told;
-    // its children as java holds them, and as this pass places them
+    enum Reads { Told, Children, All } reads = Told;
+    // the parent it was read under, and its own children as the last pass and this one place them
+    jlong parent = 0;
     std::vector<jlong> children, placed;
-    // elided descendants whose views live under this host, kept so removal never leaks them
-    std::vector<jlong> elidedOwned, elidedPlaced;
     // an elided layout-only box holds no android view; its children mount under host with dp offset
     bool elided = false;
     bool hidden = false;
     jlong host = 0;
     double offsetX = 0, offsetY = 0, width = 0, height = 0;
-    // its place among its siblings, the last such place this pass met among its children, and whether
-    // they left that order. java keeps the order of what it holds, so a gap or a new sibling moves none
-    jint index = 0, last = -1;
+    // the views it holds, or gives its host when elided, and where it stands among its parent's
+    jint views = 0, index = 0;
+    // an elided box's first place among its host's views, at the last pass (-1 for none) and at this one
+    jint stood = 0, stands = 0;
+    // the last place this pass met among the views it holds, and whether they left that order.
+    // java keeps the order of what it holds, so a gap or a new sibling moves none
+    jint last = -1;
     bool reordered = false;
-    bool keeps(const Entry& child) {
-      if (child.index <= last) reordered = true;
-      last = child.index;
+    bool follows(jint at) const { return !reordered && at > last; }
+    bool keeps(jint at) {
+      reordered = !follows(at);
+      last = at;
       return !reordered;
+    }
+    void read(uint32_t in, Reads below, jint before = 0, jint now = 0) {
+      pass = in;
+      reads = below;
+      stood = before;
+      stands = now;
+      views = 0;
+      last = -1;
+      reordered = false;
     }
   };
   // entry 0 holds the roots
   std::unordered_map<jlong, Entry> nodes;
+  // puts a node next under its parent, and its views next in the host they stand in
+  void add(jlong handle, Entry& entry, Entry& parent, const Entry& host, jint views) {
+    entry.index = host.views - parent.stands;
+    parent.placed.push_back(handle);
+    for (auto* holder = &parent;; holder = &nodes.at(holder->parent)) {
+      holder->views += views;
+      if (!holder->elided) return;
+    }
+  }
   std::vector<jlong> visited;
   std::unordered_set<jlong> pinned, pinnedAncestors, directParents;
   uint64_t pinnedAncestorsGen = ~uint64_t(0);
@@ -95,21 +117,35 @@ int changesOf(const Mount& mount, int slot) {
   return size_t(slot) < changes.size() ? changes[slot] : 0;
 }
 
-// no change was reported in the subtree, and java holds it in this place
+// a layout-only box that needs a view all the same
+bool needsView(const Mount& mount, int slot, jlong handle, jlong parentKey) {
+  const auto& cold = mount.core->cold[slot];
+  const auto& published = mount.published;
+  return cold.listRow || cold.hasTransform || cold.hasMotions() || published.pinned.contains(handle) ||
+      published.pinnedAncestors.contains(handle) || published.directParents.contains(parentKey);
+}
+
+// no change was reported in the subtree, and java holds its views in this place
 bool same(void* user, int slot, int parent) {
   auto& mount = *static_cast<Mount*>(user);
   if (!mount.partial || mount.drawnScopes || changesOf(mount, slot)) return false;
   const auto handle = static_cast<jlong>(mount.core->table->handle(slot));
   const auto parentKey = static_cast<jlong>(mount.core->table->handle(parent));
-  auto& nodes = mount.published.nodes;
-  const auto entry = nodes.find(handle), place = nodes.find(parentKey);
-  if (entry == nodes.end() || place == nodes.end() ||
-      entry->second.elided || place->second.elided ||
-      place->second.reads != Published::Entry::Told ||
-      static_cast<jlong>(entry->second.record[kParentField]) != parentKey ||
-      !place->second.keeps(entry->second)) return false;
-  entry->second.index = static_cast<jint>(place->second.placed.size());
-  place->second.placed.push_back(handle);
+  auto& published = mount.published;
+  const auto found = published.nodes.find(handle), parentFound = published.nodes.find(parentKey);
+  if (found == published.nodes.end() || parentFound == published.nodes.end()) return false;
+  auto& entry = found->second;
+  auto& above = parentFound->second;
+  if (entry.parent != parentKey || above.pass != published.pass || above.reads != Published::Entry::Told ||
+      (entry.elided && needsView(mount, slot, handle, parentKey))) return false;
+  auto& holder = above.elided ? published.nodes.at(above.host) : above;
+  const jint views = entry.elided ? entry.views : 1;
+  if (views) {
+    const jint stood = above.stood + entry.index;
+    if (!holder.follows(stood)) return false;
+    holder.last = stood + views - 1;
+  }
+  published.add(handle, entry, above, holder, views);
   return true;
 }
 
@@ -187,38 +223,37 @@ void visit(void* user, const peach_mount_node* node) {
   const bool pixelated = image.resource && peach_core_impl::imagePixelated(mount.core, node->node);
   const auto handle = static_cast<jlong>(node->node);
   const auto rawParentKey = static_cast<jlong>(parentHandle);
-  auto& nodes = mount.published.nodes;
+  auto& published = mount.published;
+  auto& nodes = published.nodes;
   // a parent always visits before its children: an elided parent passes its host and dp offset down
-  const auto parentIt = nodes.find(rawParentKey);
-  const bool parentElided = parentIt != nodes.end() && parentIt->second.elided;
-  if (parentElided && parentIt->second.hidden) hidden = true;
-  const jlong parentKey = parentElided ? parentIt->second.host : rawParentKey;
-  const double effX = parentElided ? x + parentIt->second.offsetX : x;
-  const double effY = parentElided ? frame.y + parentIt->second.offsetY : frame.y;
-  const bool parentReadsAll = parentElided && parentIt->second.reads == Published::Entry::All;
+  auto& above = nodes[rawParentKey];
+  if (above.elided && above.hidden) hidden = true;
+  const jlong parentKey = above.elided ? above.host : rawParentKey;
+  const double effX = above.elided ? x + above.offsetX : x;
+  const double effY = above.elided ? frame.y + above.offsetY : frame.y;
   const bool hasRadii = std::any_of(node->corner_radii, node->corner_radii + 4,
       [](double radius) { return radius > 0; });
   const jint bgColor = color(node->background);
-  const auto& cold = mount.core->cold[slot];
   // once a box owns a real view, keep it real so press/animation settles never reparent children or
   // force a full-tree republish; never elide ancestors of stateful views (inputs, scrolls, webviews, etc.)
-  const auto existing = nodes.find(handle);
-  const bool alreadyReal = existing != nodes.end() && existing->second.pass != 0 && !existing->second.elided;
+  auto& entry = nodes[handle];
+  const bool alreadyReal = entry.pass != 0 && !entry.elided;
   const bool elides = !alreadyReal && !mount.accessibility && kind == PEACH_NODE_BOX &&
       rawParentKey != 0 && !drawn && !node->clips &&
       node->opacity == 1.0 && bgColor == 0 && node->background_revision == 0 &&
       !node->transform && !hasRadii && !(outline.width > 0 && outlineColor != 0) &&
       node->interface_style == 0 && scrollX == 0 && node->scroll_y == 0 &&
-      !cold.listRow && !cold.hasTransform && !cold.hasMotions() &&
-      !mount.published.pinned.contains(handle) &&
-      !mount.published.pinnedAncestors.contains(handle) &&
-      !mount.published.directParents.contains(rawParentKey);
-  auto& holder = nodes[parentKey];
+      !needsView(mount, slot, handle, rawParentKey);
+  auto& holder = above.elided ? nodes[parentKey] : above;
   using Entry = Published::Entry;
+  const int changes = changesOf(mount, slot);
+  // the place of its first view among the holder's at the last pass, -1 for one that stood elsewhere
+  const jint stood = entry.pass != 0 && entry.parent == rawParentKey && above.stood >= 0
+      ? above.stood + entry.index : -1;
+  entry.parent = rawParentKey;
   if (elides) {
-    auto& entry = nodes[handle];
-    const bool moved = entry.pass == 0 || !entry.elided || entry.host != parentKey ||
-        entry.hidden != hidden || entry.offsetX != effX || entry.offsetY != effY;
+    const bool moved = stood < 0 || entry.host != parentKey || entry.hidden != hidden ||
+        entry.offsetX != effX || entry.offsetY != effY;
     entry.elided = true;
     entry.hidden = hidden;
     entry.host = parentKey;
@@ -226,15 +261,12 @@ void visit(void* user, const peach_mount_node* node) {
     entry.offsetY = effY;
     entry.width = frame.width;
     entry.height = frame.height;
-    const int changes = changesOf(mount, slot);
-    entry.reads = moved || holder.reads == Entry::All || parentReadsAll ||
-        (changes & peach_core_impl::kMountSubtree) ? Entry::All : Entry::Told;
-    entry.pass = mount.published.pass;
-    holder.elidedPlaced.push_back(handle);
+    entry.read(published.pass, above.reads == Entry::All || (changes & peach_core_impl::kMountSubtree) ? Entry::All
+        : moved || mount.forced.contains(parentKey) ? Entry::Children : Entry::Told, stood, holder.views);
+    published.add(handle, entry, above, holder, 0);
+    published.visited.push_back(handle);
     return;
   }
-  const auto index = static_cast<jint>(holder.placed.size());
-  holder.placed.push_back(handle);
   uint64_t textRevision = 0, textPaintRevision = 0, vectorRevision = 0;
   if (node->kind == PEACH_NODE_TEXT && !inlineRevision) {
     const peach_text_record* text;
@@ -266,18 +298,17 @@ void visit(void* user, const peach_mount_node* node) {
   for (int i = 0; i < 4; ++i) put(node->corner_radii[i]);
   put(outline.width); put(outline.offset); put(outlineColor); put(outline.style);
   put(drawn); put(hidden); put(contentWidth); put(contentHeight); put(textRevision); put(textPaintRevision); put(vectorRevision);
-  auto& entry = nodes[handle];
-  const bool wasElided = entry.pass != 0 && entry.elided;
-  if (wasElided) entry.elided = false;
+  const bool wasElided = entry.elided;
+  entry.elided = false;
   const bool changed = entry.pass == 0 || wasElided || entry.record != record;
-  const bool inPlace = entry.pass && !wasElided && entry.record[kParentField] == record[kParentField] && holder.keeps(entry);
-  entry.index = index;
-  const int changes = changesOf(mount, slot);
-  entry.reads = wasElided || holder.reads == Entry::All || (changes & peach_core_impl::kMountSubtree) ? Entry::All
-      : changed || mount.forced.contains(handle) ? Entry::Children : Entry::Told;
+  const bool inPlace = stood >= 0 && !wasElided && entry.record[kParentField] == record[kParentField] &&
+      holder.keeps(stood);
   if (changed) entry.record = record;
-  entry.pass = mount.published.pass;
-  mount.published.visited.push_back(handle);
+  entry.read(published.pass, wasElided || above.reads == Entry::All || (changes & peach_core_impl::kMountSubtree)
+      ? Entry::All : changed || mount.forced.contains(handle) ? Entry::Children : Entry::Told);
+  const jint index = holder.views;
+  published.add(handle, entry, above, holder, 1);
+  published.visited.push_back(handle);
   if (mount.partial && !changed && inPlace && !drawn && !mount.forced.contains(handle) &&
       !(parentKey && mount.forced.contains(parentKey)))
     return;
@@ -425,7 +456,7 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
   Mount mount{env, view, node, instance, accessibility != JNI_FALSE, drawnScopes != JNI_FALSE,
       published, partial, forced};
   auto& nodes = published.nodes;
-  nodes[0].pass = published.pass;
+  nodes[0].read(published.pass, Published::Entry::Told);
   published.visited.assign(1, 0);
   for (const jlong handle : forced)
     if (const int slot = peach_core_impl::slotOf(instance, handle); slot >= 0)
@@ -442,31 +473,17 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
   const auto drop = [&](auto&& self, jlong handle, jlong parent) -> void {
     const auto found = nodes.find(handle);
     if (found == nodes.end() || found->second.pass == published.pass ||
-        found->second.elided || static_cast<jlong>(found->second.record[kParentField]) != parent) return;
+        found->second.parent != parent) return;
     const auto children = std::move(found->second.children);
-    const auto elidedOwned = std::move(found->second.elidedOwned);
+    if (!found->second.elided) gone.push_back(handle);
     nodes.erase(found);
-    gone.push_back(handle);
-    for (const jlong e : elidedOwned) {
-      const auto ef = nodes.find(e);
-      if (ef != nodes.end() && ef->second.elided && ef->second.host == handle) nodes.erase(ef);
-    }
     for (const jlong child : children) self(self, child, handle);
   };
   for (const jlong handle : published.visited) {
     auto& entry = nodes[handle];
-    std::vector<jlong> beforeElided;
-    beforeElided.swap(entry.elidedOwned);
-    entry.elidedOwned.swap(entry.elidedPlaced);
-    for (const jlong e : beforeElided) {
-      const auto ef = nodes.find(e);
-      if (ef != nodes.end() && ef->second.elided && ef->second.pass != published.pass) nodes.erase(ef);
-    }
     std::vector<jlong> before;
     before.swap(entry.children);
     entry.children.swap(entry.placed);
-    entry.last = -1;
-    entry.reordered = false;
     if (before == entry.children) continue;
     const std::unordered_set<jlong> kept(entry.children.begin(), entry.children.end());
     for (const jlong child : before) if (!kept.contains(child)) drop(drop, child, handle);
