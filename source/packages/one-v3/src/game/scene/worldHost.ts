@@ -366,7 +366,7 @@ export function createWorldHost(
     function call(op: 9): Float32Array
     function call(op: 10, onDemand: boolean): void
     function call(op: 11): void
-    function call(op: 11, wake: () => void): boolean
+    function call(op: 11, wake: () => void, report: boolean): boolean
     function call(op: 12, entity: number): Float32Array
     function call(op: 13): Uint32Array | undefined
     function call(op: 14): Float32Array
@@ -381,7 +381,7 @@ export function createWorldHost(
         | [7 | 8 | 9]
         | [10, boolean]
         | [11]
-        | [11, () => void]
+        | [11, () => void, boolean]
         | [12, number]
         | [13]
         | [14]
@@ -389,7 +389,7 @@ export function createWorldHost(
       if (args[0] === 3) return attachment.close()
       if (!attachment.active) {
         if (args[0] === 2 || args[0] === 7) return new Float64Array(0)
-        if (args[0] === 11 && args.length === 2) return false
+        if (args[0] === 11 && args[1]) return false
         return args[0] === 9 || args[0] === 12 || args[0] === 14
           ? new Float32Array(0)
           : undefined

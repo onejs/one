@@ -35,6 +35,7 @@ class PermissionStore : public std::enable_shared_from_this<PermissionStore> {
   Future check(std::string app, std::string platform, std::string kind);
   Future set(std::string app, std::string platform, std::string kind, Value mutation);
   Future request(Value arguments);
+  Future requestAlwaysLocation(Value arguments, Value state);
   Future install(std::string app, std::string platform);
   Future boot(Value arguments);
   Future notifications(Value arguments);

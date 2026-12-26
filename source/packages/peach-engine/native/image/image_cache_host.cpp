@@ -1964,8 +1964,9 @@ bool publishNativeLiveImage(std::string_view channel, SkImage* image,
   const std::string uri = std::string("live:") + key;
   if (!image) {
     peach_image::live_frames().apply(peach_image::LiveFrames::kClear, key, 0);
-    // a retiring scene keeps its last drawable until its view leaves the tree.
-    if (channel.substr(channel.rfind('\0') + 1).starts_with("one-world-")) {
+    // a retiring scene or Metal layer keeps its last drawable until its view leaves the tree.
+    const auto tail = channel.substr(channel.rfind('\0') + 1);
+    if (tail.starts_with("one-world-") || tail.starts_with("metal-")) {
       device_frames.erase(uri);
       return true;
     }

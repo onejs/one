@@ -199,16 +199,22 @@ Future PermissionStore::set(std::string app, std::string platform, std::string k
 Future PermissionStore::request(Value args) {
   const auto context = args.get("context");
   const auto app = context.get("appId").text, platform = context.get("platform").text, kind = args.get("kind").text;
-  const auto key = permissionKey(app, platform, kind);
-  auto pending = pending_.find(key);
-  if (pending != pending_.end()) return pending->second;
-  auto settled = std::make_shared<bool>(false);
+  // ios asks one location question at a time: the first request wins and later ones wait for its answer
+  const bool location = platform == "ios" && (kind == "location-always" || kind == "location-when-in-use");
+  const auto key = permissionKey(app, platform, location ? "location-when-in-use" : kind);
   auto self = shared_from_this();
+  auto pending = pending_.find(key);
+  if (pending != pending_.end()) {
+    if (!location) return pending->second;
+    return pending->second.then([self, app, platform, kind](const Reply& reply) { return reply.error ? self->rejected(reply.error) : self->check(app, platform, kind); });
+  }
+  auto settled = std::make_shared<bool>(false);
   auto future = afterReady([self, app, platform, kind, args, context] {
     return self->check(app, platform, kind).then([self, app, platform, kind, args, context](const Reply& reply) {
       if (reply.error) return self->rejected(reply.error);
       const auto& state = reply.value;
       const auto& status = state.get("status").text;
+      if (platform == "ios" && kind == "location-always" && status == "not-determined") return self->requestAlwaysLocation(args, state);
       const bool firstRequest = status == "not-determined";
       const bool calendarUpgrade = platform == "ios" && kind == "calendars" && status == "limited";
       if (!calendarUpgrade && !firstRequest && !(platform == "android" && status == "denied" && state.get("canAskAgain").truthy())) return self->resolved(state);
@@ -229,6 +235,38 @@ Future PermissionStore::request(Value args) {
   }).map([self, key, settled](const Reply& reply) { *settled = true; self->pending_.erase(key); return reply; });
   if (!*settled) pending_.emplace(key, future);
   return future;
+}
+// RAN iOS 27.0: a first request for always asks the when-in-use question, and allowing it grants always.
+// the question about always comes only once the app is allowed while in use, and never after allow once.
+Future PermissionStore::requestAlwaysLocation(Value args, Value state) {
+  const auto context = args.get("context");
+  const auto app = context.get("appId").text, platform = context.get("platform").text;
+  auto self = shared_from_this();
+  return check(app, platform, "location-when-in-use").then([self, app, platform, args, context, state](const Reply& reply) {
+    if (reply.error) return self->rejected(reply.error);
+    const auto status = reply.value.get("status").text;
+    const bool upgrade = status == "authorized" && reply.value.get("authorizationScope").text != "once";
+    if (!upgrade && status != "not-determined") return self->resolved(state);
+    return self->registerApp(context, false).then([self, app, platform, args, context, upgrade](const Reply& registered) {
+      if (registered.error) return self->rejected(registered.error);
+      const std::string asked = upgrade ? "location-always" : "location-when-in-use";
+      auto prompt = record({{"app", context}, {"kind", asked}, {"purpose", args.get("purpose")}, {"presenter", args.get("presenter")}});
+      return self->io(PEACH_PERMISSION_PRESENT, prompt).then([self, app, platform, upgrade](const Reply& presented) {
+        if (presented.error) return self->rejected(presented.error);
+        const auto mutation = presented.value;
+        if (upgrade) return self->set(app, platform, "location-always", mutation);
+        const bool grants = mutation.get("status").text == "authorized" && mutation.get("authorizationScope").text != "once";
+        // always goes first, so nobody reads the app as allowed only while in use in between
+        auto granted = grants ? self->set(app, platform, "location-always", mutation) : self->resolved();
+        return granted.then([self, app, platform, mutation](const Reply& always) {
+          if (always.error) return self->rejected(always.error);
+          return self->set(app, platform, "location-when-in-use", mutation).then([self, app, platform](const Reply& used) {
+            return used.error ? self->rejected(used.error) : self->check(app, platform, "location-always");
+          });
+        });
+      });
+    });
+  });
 }
 Future PermissionStore::install(std::string app, std::string platform) {
   if (platform != "android") return rejected("[sootsim] install grants are android-only");

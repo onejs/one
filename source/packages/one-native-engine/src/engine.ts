@@ -85,6 +85,149 @@ const emptyModule = 'one:empty-module'
 const unavailableNodeModule = 'one:node-module:'
 const nodeBuiltins = new Set(builtinModules)
 
+function skipTrivia(source: string, pos: number, limit: number) {
+  while (pos < limit) {
+    const ch = source.charCodeAt(pos)
+    if (ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 12 || ch === 11) {
+      pos++
+      continue
+    }
+    if (ch === 47 && pos + 1 < limit) {
+      const next = source.charCodeAt(pos + 1)
+      if (next === 47) {
+        const nl = source.indexOf('\n', pos + 2)
+        pos = nl === -1 || nl >= limit ? limit : nl + 1
+        continue
+      }
+      if (next === 42) {
+        const end = source.indexOf('*/', pos + 2)
+        pos = end === -1 || end + 2 > limit ? limit : end + 2
+        continue
+      }
+    }
+    break
+  }
+  return pos
+}
+
+// Bun and native AoT compile TypeScript with useDefineForClassFields: true, so
+// uninitialized `override` / `!` declarations (common in packages authored for
+// useDefineForClassFields: false, such as TanStack Query) emit own fields set to
+// undefined and shadow inherited prototype methods. Mark them ambient `declare`
+// so TypeScript keeps their types while JS emits no shadowing field.
+function preserveAmbientClassFields(id: string, module: LoadedModule): LoadedModule {
+  if (
+    (module.loader !== 'ts' && module.loader !== 'tsx') ||
+    typeof module.contents !== 'string'
+  )
+    return module
+  const source = module.contents
+  if (
+    !/\bclass\b/.test(source) ||
+    (!source.includes('override') && !source.includes('!'))
+  )
+    return module
+  const parsed = parseSync(id, source, { lang: module.loader })
+  if (parsed.errors.length) return module
+
+  let edits: SourceEdits | undefined
+  const stack: unknown[] = [parsed.program]
+  while (stack.length) {
+    const node = stack.pop()
+    if (!node || typeof node !== 'object') continue
+    if (Array.isArray(node)) {
+      for (const item of node) stack.push(item)
+      continue
+    }
+    if (!jsonObject(node)) continue
+    if (node.declare) continue
+    if (
+      (node.type === 'ClassDeclaration' || node.type === 'ClassExpression') &&
+      node.superClass &&
+      jsonObject(node.body) &&
+      Array.isArray(node.body.body)
+    ) {
+      for (const member of node.body.body) {
+        if (!jsonObject(member)) continue
+        if (
+          member.type !== 'PropertyDefinition' ||
+          member.value ||
+          member.declare ||
+          (!member.override && !member.definite)
+        )
+          continue
+        const decorators = member.decorators
+        if (Array.isArray(decorators) && decorators.length) continue
+        const key = member.key
+        if (
+          !jsonObject(key) ||
+          key.type === 'PrivateIdentifier' ||
+          typeof member.start !== 'number' ||
+          typeof member.end !== 'number' ||
+          typeof key.start !== 'number' ||
+          typeof key.end !== 'number'
+        )
+          continue
+
+        let pos = member.start
+        let nameStart = key.start
+        let overrideStart = -1
+        let overrideEnd = -1
+        let readonlyStart = -1
+        while (pos < key.start) {
+          pos = skipTrivia(source, pos, key.start)
+          if (pos >= key.start) break
+          if (member.computed && source.charCodeAt(pos) === 91) {
+            nameStart = pos
+            break
+          }
+          const wordStart = pos
+          while (pos < key.start && /[A-Za-z_]/.test(source[pos]!)) pos++
+          if (pos === wordStart) break
+          const word = source.slice(wordStart, pos)
+          if (word === 'override') {
+            overrideStart = wordStart
+            overrideEnd = pos
+          } else if (word === 'readonly') {
+            readonlyStart = wordStart
+          }
+        }
+
+        edits ??= new SourceEdits(source)
+        if (overrideStart !== -1) edits.overwrite(overrideStart, overrideEnd, 'declare')
+        else
+          edits.prependLeft(readonlyStart !== -1 ? readonlyStart : nameStart, 'declare ')
+
+        if (member.definite) {
+          let after = key.end
+          if (member.computed) {
+            after = skipTrivia(source, after, member.end)
+            if (source.charCodeAt(after) === 93) after++
+          }
+          after = skipTrivia(source, after, member.end)
+          if (source.charCodeAt(after) === 33) edits.remove(after, after + 1)
+        }
+      }
+    }
+    for (const value of Object.values(node)) {
+      if (value && typeof value === 'object') stack.push(value)
+    }
+  }
+
+  if (!edits) return module
+  const map = composeSourceMaps(
+    edits
+      .generateMap({
+        source: pathToFileURL(id).href,
+        includeContent: true,
+        hires: true,
+      })
+      .toString(),
+    module.map,
+  )
+  return { ...module, contents: edits.toString(), map }
+}
+
 function sameList<T>(a: readonly T[], b: readonly T[]) {
   return a.length === b.length && a.every((value, index) => value === b[index])
 }
@@ -1213,10 +1356,12 @@ async function createNativeEngine(
         loaded = (async () => {
           const virtual = id.startsWith(virtualPrefix)
           if (!virtual) files?.add(id)
-          const module = await pipeline(
+          const loadedModule = await pipeline(
             virtual ? id.slice(virtualPrefix.length) : id,
             virtual,
           )
+          const module =
+            virtual || web ? loadedModule : preserveAmbientClassFields(id, loadedModule)
           if (virtual || !['ios', 'android', 'macos'].includes(options.platform))
             return module
           const split = await extractNativeBackground(module, id, root, {

@@ -1761,9 +1761,14 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
   if (tag == "ol" || tag == "ul" || tag == "menu")
     setKeyword("list-style-type", tag == "ol" ? "decimal" : "disc");
   lengths_.lineHeight = text_.lineHeight;
-  if (tag == "html" && inputs_.normalLineHeight) {
-    result.dependencies.bits |= FontMetrics;
-    lengths_.rootLineHeight = inputs_.normalLineHeight(kInitialFontFamily, 16, 400, false).value_or(19.2);
+  if (tag == "html") {
+    lengths_.rootFontSize = 16;
+    if (inputs_.normalLineHeight) {
+      result.dependencies.bits |= FontMetrics;
+      lengths_.rootLineHeight = inputs_.normalLineHeight(kInitialFontFamily, 16, 400, false).value_or(19.2);
+    } else {
+      lengths_.rootLineHeight = 19.2;
+    }
   }
   enum FontUnit { Ch = 1, Ex = 2 };
   unsigned units = 0, inheritedUnits = 0;
@@ -1873,7 +1878,8 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
         accepted_ = true;
         text_.fontSize = font->size;
         text_.fontUsesPlatform = font->sizeValue.empty() ||
-            fontUsesPlatform(font->sizeValue, inheritedPlatformFont, inputs_.query.rootFontUsesPlatform);
+            fontUsesPlatform(font->sizeValue, inheritedPlatformFont,
+                             tag == "html" ? false : inputs_.query.rootFontUsesPlatform);
         set("font-family", font->family);
         records.erase(Group::Inherited, PEACH_FIELD_fontStyle);
         records.erase(Group::Inherited, PEACH_FIELD_fontWeight);
@@ -1894,7 +1900,8 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
       } else if (font && *font >= 0 && *font <= 256) {
         accepted_ = true;
         text_.fontSize = *font;
-        text_.fontUsesPlatform = fontUsesPlatform(value, inheritedPlatformFont, inputs_.query.rootFontUsesPlatform);
+        text_.fontUsesPlatform = fontUsesPlatform(
+            value, inheritedPlatformFont, tag == "html" ? false : inputs_.query.rootFontUsesPlatform);
       }
     } else if (name == "text-size-adjust") {
       using Adjustment = ComputedText::SizeAdjustment;

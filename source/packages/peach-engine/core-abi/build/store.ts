@@ -11,9 +11,12 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join, posix } from 'node:path'
-import { removeRetryingSync, renameRetryingSync } from '@one/bundler/host-files'
-import { posixSeparators } from '@one/bundler/host-paths'
+import { join, posix } from 'node:path'
+import {
+  removeRetryingSync,
+  renameRetryingSync,
+} from '../../../one-bundler/src/hostFiles'
+import { posixSeparators } from '../../../one-bundler/src/hostPaths'
 import { iosFleetObjects } from './ios-fleet-objects'
 import { storeLockOwner, storeLockOwnerLives, takeStoreLock } from './store-lock'
 import type { Hash } from 'node:crypto'
@@ -77,6 +80,14 @@ export function relocateStoredItem(item: string, directory: string): string {
   return item.slice(0, start) + directory + '/' + path.slice(index + marker.length)
 }
 
+function removeOnExit(path: string) {
+  return {
+    [Symbol.dispose]() {
+      removeRetryingSync(path, { force: true })
+    },
+  }
+}
+
 export async function storedModule<Field extends string>(
   name: string,
   key: string,
@@ -95,8 +106,7 @@ export async function storedModule<Field extends string>(
   const directory = join(root, name + '-' + key)
   const record = join(directory, 'module.json')
   const lock = directory + '.lock'
-  const claim = lock + '.' + process.pid
-  writeFileSync(claim, String(process.pid))
+  const stale: string[] = []
   let held = lock
   for (;;) {
     if (existsSync(record)) {
@@ -118,19 +128,28 @@ export async function storedModule<Field extends string>(
       const now = new Date()
       utimesSync(record, now, now)
       utimesSync(directory, now, now)
-      rmSync(claim, { force: true })
       return { directory, ...value }
     }
     const owner = storeLockOwner(held)
-    if (!owner && takeStoreLock(claim, held)) {
-      // the last holder may have finished between the check above and the link
-      if (!existsSync(record)) break
-      rmSync(held)
-    } else if (owner && !storeLockOwnerLives(owner))
+    if (!owner) {
+      const claim = lock + '.' + crypto.randomUUID()
+      writeFileSync(claim, String(process.pid))
+      using pending = removeOnExit(claim)
+      if (takeStoreLock(claim, held)) {
+        // the last holder may have finished between the check above and the link
+        if (!existsSync(record)) break
+        removeRetryingSync(held)
+        continue
+      }
+    } else if (!storeLockOwnerLives(owner)) {
       // a dead build's lock stays as a marker and its successor locks beside it, so no waiter removes a lock
+      stale.push(held)
       held += '-' + owner
-    else await new Promise((resume) => setTimeout(resume, 500))
+      continue
+    }
+    await new Promise((resume) => setTimeout(resume, 500))
   }
+  using ownership = removeOnExit(held)
   mkdirSync(directory, { recursive: true })
   // another module's name may extend this one, so a sibling is this name and a key
   const siblings = readdirSync(root)
@@ -163,9 +182,7 @@ export async function storedModule<Field extends string>(
   if (!restored) await fleet?.publish()
   writeFileSync(record + '.tmp', JSON.stringify(value))
   renameRetryingSync(record + '.tmp', record)
-  for (const entry of readdirSync(root))
-    if (entry.startsWith(basename(lock)))
-      removeRetryingSync(join(root, entry), { force: true })
+  for (const marker of stale) removeRetryingSync(marker, { force: true })
   for (const sibling of siblings) {
     if (sibling === directory) continue
     const stamp =

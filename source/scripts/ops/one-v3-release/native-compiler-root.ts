@@ -22,7 +22,7 @@ export function packedCompilerPath(path: string) {
 
 // injected into the bundled compiler to locate its app graph inputs from any install
 export function nativeCompilerPath(path: string) {
-  return join(root, packedCompilerPath(path))
+  return join(root, packedCompilerPath(path)).replaceAll('\\', '/')
 }
 
 export function nativeCompilerURL(path: string) {

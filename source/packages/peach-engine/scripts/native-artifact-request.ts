@@ -102,7 +102,7 @@ export async function withR2SingleFlight<T>({
   leaseKey,
   label,
   ttlMs = 5 * 60_000,
-  heartbeatMs = 30_000,
+  heartbeatMs = Math.min(90_000, Math.max(1_000, Math.floor(ttlMs / 3))),
   pollMs = 5_000,
   timeoutMs = 45 * 60_000,
   waitOnly = false,

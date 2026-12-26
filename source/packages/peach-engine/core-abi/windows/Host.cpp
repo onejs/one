@@ -510,41 +510,7 @@ napi_value array(napi_env env, std::initializer_list<napi_value> values) {
   return result;
 }
 
-struct Call {
-  napi_env env;
-  size_t size = 9;
-  napi_value args[9]{};
-
-  Call(napi_env env, napi_callback_info info) : env(env) {
-    napi_get_cb_info(env, info, &size, args, nullptr, nullptr);
-  }
-
-  double num(size_t index) const {
-    double value = 0;
-    if (index < size) napi_get_value_double(env, args[index], &value);
-    return value;
-  }
-
-  std::string string(size_t index) const {
-    size_t length = 0;
-    if (index >= size || napi_get_value_string_utf8(env, args[index], nullptr, 0, &length) != napi_ok) return {};
-    std::string result(length + 1, '\0');
-    napi_get_value_string_utf8(env, args[index], result.data(), result.size(), &length);
-    result.resize(length);
-    return result;
-  }
-
-  std::span<const napi_value> rest() const { return {args + 1, size ? size - 1 : 0}; }
-
-  template<class T> std::span<T> array(size_t index, napi_typedarray_type expected) const {
-    napi_typedarray_type type;
-    void* data = nullptr;
-    size_t length = 0;
-    if (index >= size || napi_get_typedarray_info(env, args[index], &type, &length, &data, nullptr, nullptr) != napi_ok || type != expected)
-      return {};
-    return {static_cast<T*>(data), length};
-  }
-};
+using peach::napi::Call;
 
 void Host::emit(peach_node node, std::string_view name, std::string_view data) {
   if (!events_) return;
@@ -597,6 +563,7 @@ napi_value operate(napi_env env, napi_callback_info info) {
     case PeachCoreOp::setDevice:
     case PeachCoreOp::destroySurface:
     case PeachCoreOp::destroy: return result;
+    case PeachCoreOp::uiMeasure: return peach::napi::measure(env, host->core(), call.node(1));
     case PeachCoreOp::openDOMLink:
       ShellExecuteW(nullptr, L"open", to_hstring(call.string(1)).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
       return result;
@@ -619,7 +586,7 @@ napi_value value(napi_env env, napi_callback_info info) {
   const auto op = call.string(0);
   if (const auto result = peach::napiMotionValue(env, op, call)) return *result;
   if (const auto result = peach::napiDomSvg(env, op, call, host->paths())) return *result;
-  return peach::napiCoreValue(env, host->core(), op, {call.args, call.size});
+  return peach::napiCoreValue(env, host->core(), op, {call.args.data(), call.size});
 }
 
 napi_value hostCall(napi_env env, napi_callback_info info) {
@@ -634,7 +601,8 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
   }
   if (const auto code = peach_op_code(op); host->surface() && peach::core_calls::answers(code))
     return peach::napi::callCore(env, host->core(), host->surface(), code, call.rest());
-  const auto node = static_cast<peach_node>(call.num(1));
+  const auto node = call.node(1);
+  if (op == "uiMeasure") return peach::napi::measure(env, host->core(), node);
   using namespace winrt::Windows::Data::Json;
   try {
     if (op == "textInput") {
@@ -663,22 +631,8 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
       frame.SetNamedValue(L"frame", JsonValue::CreateBooleanValue(true));
       frame.SetNamedValue(L"label", JsonValue::CreateStringValue(to_hstring(std::string(iframe->title))));
       host->controls().configure(node, L"webView", frame);
-    } else if (op == "animateScroll") {
-      check(peach_core_animate_scroll(host->core(), node, call.num(2), call.num(3)), "animate scroll");
-    } else if (op == "scrollTo" || op == "scrollToEnd") {
-      double offset[] = {call.num(2), call.num(3)};
-      bool animated = call.num(4);
-      if (op == "scrollToEnd") {
-        double extent[2];
-        if (!peach_node_content_size(host->core(), node, extent)) return result;
-        const bool horizontal = call.num(3);
-        offset[0] = horizontal ? extent[0] : 0;
-        offset[1] = horizontal ? 0 : extent[1];
-        animated = call.num(2);
-      }
-      const auto status = animated ? peach_core_animate_scroll(host->core(), node, offset[0], offset[1])
-                                   : peach_core_scroll_to(host->core(), node, offset[0], offset[1], 0);
-      check(status, "scroll");
+    } else if (const auto status = peach::napi::scroll(host->core(), op, call)) {
+      check(*status, "scroll");
     } else if (op == "resourceData") {
       const auto bytes = call.array<uint8_t>(2, napi_uint8_array);
       auto* core = host->core();

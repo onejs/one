@@ -259,9 +259,19 @@ class Motion {
 // to that leg's target
 class Channel {
  public:
+  static bool isImmediateTiming(const RepeatAnimation& animation) {
+    return animation.base.curve != AnimationCurve::spring &&
+        animation.base.curve != AnimationCurve::fluidSpring &&
+        animation.outerDelaySeconds == 0 && animation.base.delaySeconds == 0 &&
+        animation.base.durationSeconds <= 0 && !std::isinf(animation.repeatCount);
+  }
+
+  static Channel rested(double target) { return Channel{target}; }
+
   // a change while at rest. nullopt keeps the channel at rest
   static std::optional<Channel> start(const RepeatAnimation& animation, double from, double to) {
     if (!std::isfinite(from) || !std::isfinite(to) || from == to) return std::nullopt;
+    if (isImmediateTiming(animation)) return std::nullopt;
     Channel channel{to};
     channel.base_.emplace(animation, from, to, baseVelocity(animation.base, from, to));
     channel.fluidBase_ = isPlainFluid(animation);
@@ -300,6 +310,14 @@ class Channel {
   }
 
   void retarget(const RepeatAnimation& animation, double to) {
+    if (isImmediateTiming(animation)) {
+      base_.reset();
+      ops_.clear();
+      fluidBase_ = false;
+      newest_ = -1;
+      target_ = to;
+      return;
+    }
     if (to == target_) return;
     // at rest the channel starts over from the target it rests on
     if (!base_) {

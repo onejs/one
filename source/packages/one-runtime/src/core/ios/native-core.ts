@@ -29,15 +29,14 @@ import {
   type PeachDevice,
   type PeachEvent,
   type PeachNode,
+  type PeachRecognizer,
   type PeachSurface,
   type AnimationState,
   type PeachRect,
   type PeachResizeBox,
   type PeachTxn,
-  type NestedScrollEvent,
   type NestedScrollResult,
   type NestedScrollHandler,
-  type PeachFocusClient,
   type PeachHostKey,
   type ScrollReportHandler,
   type VideoSnapshot,
@@ -99,24 +98,17 @@ function observeAndSendContainer(
     sendNativeContainer(node, spec.kind, containerSpecPayload(spec, previous))
 }
 
-type EncodedEvent<E extends PeachEvent> = E extends { type: 5 }
-  ? Omit<E, 'node' | 'recognizer'> & { node: string; recognizer: string }
-  : Omit<E, 'node'> & { node: string }
-type NativeEvent = EncodedEvent<PeachEvent>
-type NativeNestedEvent = Omit<NestedScrollEvent, 'target' | 'parent' | 'child'> & {
-  target: string
-  parent: string
-  child: string
-}
-
-type HandlePair = readonly [low: number, high: number]
-type Handle = number | string | HandlePair
-// the host calls one function for each of the focus client's callbacks; Linux sends string handles
 type FocusCall =
-  | [kind: 'focus', previous: Handle, next: Handle, visible: boolean]
-  | [kind: 'key', target: Handle, key: PeachHostKey]
-  | [kind: 'text', target: Handle, before: boolean, kindCode: number, data: string | null]
-  | [kind: 'activate' | 'close', target: Handle]
+  | [kind: 'focus', previous: PeachNode, next: PeachNode, visible: boolean]
+  | [kind: 'key', target: PeachNode, key: PeachHostKey]
+  | [
+      kind: 'text',
+      target: PeachNode,
+      before: boolean,
+      kindCode: number,
+      data: string | null,
+    ]
+  | [kind: 'activate' | 'close', target: PeachNode]
 
 type Results = {
   appleAppState: AppleAppState
@@ -145,10 +137,10 @@ type Results = {
   extension: number
   styleSchema: number
   createSurface: number
-  create: Handle
+  create: PeachNode
   localStorage: number | string | null | undefined
   cssMaskSupports: boolean
-  querySelector: Handle[]
+  querySelector: PeachNode[]
   cssAnimate: number
   cssAnimation: AnimationState
   animationTimes: number[]
@@ -167,11 +159,11 @@ type Results = {
   cssReadState: number | null
   computedValue: string
   fontZeroAdvance: number
-  hitTest: Handle
+  hitTest: PeachNode
   accessibilityName: [string, string]
   domRoute: number
-  focus: [previous: Handle, next: Handle, visible: boolean]
-  focused: [node: Handle, visible: boolean]
+  focus: [previous: PeachNode, next: PeachNode, visible: boolean]
+  focused: [node: PeachNode, visible: boolean]
   cssViewTransition: boolean
   selection: number
   windowsControl: [number, number]
@@ -179,7 +171,6 @@ type Results = {
   listPlan: PeachListPlan | null
   uiMeasure: NativeMeasurement
   uiMeasureLayout: PeachRect | null
-  drainEvents: NativeEvent[]
   drainHostEvents: PeachEvent[]
   nodeEventListener: number
   drainEventRecords: number
@@ -201,7 +192,7 @@ type Results = {
   socketOpen: number
   resourceCreate: number
   platformValue: string
-  addRecognizer: Handle
+  addRecognizer: PeachRecognizer
   nestedScroll: NestedScrollResult
   gestureCurrentResponder: number
 }
@@ -220,7 +211,6 @@ type Value =
   | ((time: number, deadline: number) => void)
   | boolean
   | ((geometry: Results['uiMeasure']) => void)
-  | ((event: NativeNestedEvent) => ReturnType<NestedScrollHandler>)
   | ((event: Uint8Array) => ReturnType<NestedScrollHandler>)
   | ((...call: FocusCall) => boolean)
   | ((key: string, modifiers: number) => boolean)
@@ -247,13 +237,6 @@ declare global {
 
 // PeachCoreOp.h names each op
 const coreOpCodes: Record<string, number> = {}
-
-const unpackHandle = (id: Handle) =>
-  typeof id === 'number'
-    ? id
-    : typeof id === 'string'
-      ? Number(id)
-      : handleOf(id[0], id[1])
 
 const deviceArgs = (device: PeachDevice) => [
   device.width,
@@ -362,7 +345,7 @@ export function createNativeCore(
           (bytes) => __peachCall('resourceData', resource, bytes),
           () => __peachCall('resourceData', resource, new Uint8Array()),
         )
-  if (!desktop && platform !== 'android')
+  if (!desktop)
     nodeEvents.subscribe = (node, kind, handler) => {
       const subscription = __peachCall('nodeEventListener', node, kind, handler)
       return () => __peachCall('nodeEventListener', node, subscription)
@@ -370,7 +353,7 @@ export function createNativeCore(
   const eventBytes = desktop ? new Uint8Array(EVENT_BYTES * EVENT_CAP) : undefined
   const eventView = eventBytes && new DataView(eventBytes.buffer)
   const transaction: PeachTxn = {
-    create: (kind) => unpackHandle(call('create', kind)),
+    create: (kind) => call('create', kind),
     insert: (parent, child, before) => call('insert', parent, child, before),
     remove: (node) => call('remove', node),
     release: (node) => call('release', node),
@@ -384,24 +367,13 @@ export function createNativeCore(
     setAccessibility: (node, record) => call('setAccessibility', node, record),
     setPolyline: (node, line) => call('setPolyline', node, polylineRecord(line)),
     setImage: (node, resource) => call('setImage', node, resource),
-    setScroll: (node, props) =>
-      call(
-        'setScroll',
-        node,
-        platform === 'android' ? JSON.stringify(props) : scrollRecord(props),
-      ),
+    setScroll: (node, props) => call('setScroll', node, scrollRecord(props)),
     setList: (node, props) => call('setList', node, packedListRecord(props)),
     bindList: (node, index) => call('bindList', node, index),
-    setParagraph: (node, props) =>
-      call(
-        'setParagraph',
-        node,
-        platform === 'android' ? JSON.stringify(props) : paragraphRecord(props),
-      ),
+    setParagraph: (node, props) => call('setParagraph', node, paragraphRecord(props)),
     observe: (node, bits) => call('observe', node, bits),
     setFocus: (node, flags, tabIndex) => call('setFocus', node, flags, tabIndex),
-    addRecognizer: (node, desc) =>
-      unpackHandle(call('addRecognizer', node, recognizerRecord(desc))),
+    addRecognizer: (node, desc) => call('addRecognizer', node, recognizerRecord(desc)),
     setRecognizer: (recognizer, desc) =>
       call('setRecognizer', recognizer, recognizerRecord(desc)),
     removeRecognizer: (recognizer) => call('removeRecognizer', recognizer),
@@ -429,10 +401,10 @@ export function createNativeCore(
         : (bridge?.commit ?? __peachCommit)(commands, payload, results),
     focus(_surface, node, origin) {
       const [previous, next, visible] = call('focus', node, origin)
-      return { previous: unpackHandle(previous), next: unpackHandle(next), visible }
+      return { previous, next, visible }
     },
     hitTest: (x: number, y: number, _surface: PeachSurface, root = 0) =>
-      unpackHandle(call('hitTest', x, y, root)),
+      call('hitTest', x, y, root),
     accessibilityName(node) {
       const [name, description] = call('accessibilityName', node)
       return { name, description }
@@ -441,7 +413,7 @@ export function createNativeCore(
       call('domRoute', target, type, flags, out, related),
     focused() {
       const [node, visible] = call('focused')
-      return { node: unpackHandle(node), visible }
+      return { node, visible }
     },
     cssState: (_surface, node, set, clear) => call('cssState', node, set, clear),
     cssReadState: (node) => call('cssReadState', node) ?? 0,
@@ -503,9 +475,7 @@ export function createNativeCore(
     nodeVector: (node) => call('nodeVector', node),
     computedStyle: (node) => call('computedStyle', node),
     querySelector: (node, query, selector, compile) =>
-      call('querySelector', node, query, compile(selector, call('styleSchema'))).map(
-        unpackHandle,
-      ),
+      call('querySelector', node, query, compile(selector, call('styleSchema'))),
     nodeContentSize: (node) => call('nodeContentSize', node) ?? undefined,
     nodeClientRects(node) {
       const values = call('nodeClientRects', node)
@@ -520,7 +490,7 @@ export function createNativeCore(
         clientRect: rectAt(values, 0),
         offsetRect: rectAt(values, 4),
         contentBox: rectAt(values, 8),
-        offsetParent: unpackHandle([values[12]!, values[13]!]),
+        offsetParent: handleOf(values[12]!, values[13]!),
         clientLeft: values[14]!,
         clientTop: values[15]!,
         clientWidth: values[16]!,
@@ -531,7 +501,7 @@ export function createNativeCore(
         scrollHeight: values[21]!,
       }
     },
-    ...((platform === 'macos' || platform === 'ios') && {
+    ...(!desktop && {
       resizeBox: (node: PeachNode) => call('resizeBox', node),
     }),
     ...(platform === 'ios' && {
@@ -606,32 +576,19 @@ export function createNativeCore(
       videoCommand: (node: PeachNode, name: 'play' | 'pause' | 'seek', time?: number) =>
         __peachCall('containerCommand', node, name, JSON.stringify({ time })),
     }),
-    ...((binary || platform === 'macos' || platform === 'android') && {
-      setFocusClient(client: PeachFocusClient | null) {
-        if (!client) return call('setFocusClient')
-        call('setFocusClient', (...focusCall: FocusCall) => {
-          if (focusCall[0] === 'key')
-            return client.key(unpackHandle(focusCall[1]), focusCall[2])
-          if (focusCall[0] === 'text')
-            return client.text(
-              unpackHandle(focusCall[1]),
-              focusCall[2],
-              focusCall[3],
-              focusCall[4],
-            )
-          if (focusCall[0] === 'focus') {
-            const [, previous, next, visible] = focusCall
-            client.focus({
-              previous: unpackHandle(previous),
-              next: unpackHandle(next),
-              visible,
-            })
-          } else if (focusCall[0] === 'close') client.close(unpackHandle(focusCall[1]))
-          else client.activate(unpackHandle(focusCall[1]))
-          return false
-        })
-      },
-    }),
+    setFocusClient(client) {
+      if (!client) return call('setFocusClient')
+      call('setFocusClient', (...args: FocusCall) => {
+        if (args[0] === 'key') return client.key(args[1], args[2])
+        if (args[0] === 'text') return client.text(args[1], args[2], args[3], args[4])
+        if (args[0] === 'focus') {
+          const [, previous, next, visible] = args
+          client.focus({ previous, next, visible })
+        } else if (args[0] === 'close') client.close(args[1])
+        else client.activate(args[1])
+        return false
+      })
+    },
     ...(binary
       ? ({
           fontZeroAdvance: (family, size, weight, italic) =>
@@ -677,52 +634,27 @@ export function createNativeCore(
     setNestedScrollHandler(handler) {
       call(
         'setNestedScrollHandler',
-        !handler
-          ? 0
-          : platform !== 'android'
-            ? (event: Uint8Array) =>
-                handler(
-                  nestedEvent(
-                    new DataView(event.buffer, event.byteOffset, event.byteLength),
-                    0,
-                  ),
-                )
-            : (event: NativeNestedEvent) =>
-                handler({
-                  ...event,
-                  target: Number(event.target),
-                  parent: Number(event.parent),
-                  child: Number(event.child),
-                }),
+        handler
+          ? (event: Uint8Array) =>
+              handler(
+                nestedEvent(
+                  new DataView(event.buffer, event.byteOffset, event.byteLength),
+                  0,
+                ),
+              )
+          : 0,
       )
     },
     nestedScroll: (request) => call('nestedScroll', nestedRequest(request)),
     pointer: (_surface, ...args) => call('pointer', ...args),
     pointers: (_surface, phase, points, time) =>
-      call(
-        'pointers',
-        phase,
-        binary ? pointerRecord(points) : JSON.stringify({ points }),
-        time,
-      ),
+      call('pointers', phase, pointerRecord(points), time),
     hover: (_surface, ...args) => call('hover', ...args),
     domText: (node, command, request, reply) =>
       call('domText', node, command, request, reply),
     wheelResolve: (_surface, held, prevented) =>
       call('wheelResolve', held, Number(prevented)),
     drainEvents() {
-      if (platform === 'android')
-        return dispatchNativeNodeEvents(
-          __peachCall('drainEvents').map((event) =>
-            event.type === 5
-              ? {
-                  ...event,
-                  node: Number(event.node),
-                  recognizer: Number(event.recognizer),
-                }
-              : { ...event, node: Number(event.node) },
-          ),
-        )
       if (!eventBytes || !eventView)
         return (bridge?.call ?? __peachCall)('drainHostEvents', publishKeyboardEvent)
       const events: PeachEvent[] = []
@@ -763,7 +695,7 @@ export function createNativeCore(
     scrollIntoView(node, block, inline) {
       const values = call('scrollIntoView', node, block, inline)
       return Array.from({ length: values.length / 4 }, (_, index) => ({
-        node: unpackHandle([values[index * 4]!, values[index * 4 + 1]!]),
+        node: handleOf(values[index * 4]!, values[index * 4 + 1]!),
         x: values[index * 4 + 2]!,
         y: values[index * 4 + 3]!,
       }))

@@ -74,6 +74,7 @@ type MountedState = {
   rows: readonly number[]
   first: number
   end: number
+  anchorTop: number
 }
 
 function parseCanonicalUint(s: string): number {
@@ -316,6 +317,7 @@ type ItemsProps<T> = Pick<
     release?: () => void,
   ) => void
   retainExits?: boolean
+  anchorTop?: number
 }
 
 function useListModel<T>({
@@ -329,6 +331,7 @@ function useListModel<T>({
   initialIndex = 0,
   retainInitialCount = 0,
   retainExits,
+  anchorTop = 0,
 }: ItemsProps<T>) {
   if (!Number.isInteger(initialCount) || initialCount < 0)
     throw new Error('initialCount must be a nonnegative integer')
@@ -371,6 +374,7 @@ function useListModel<T>({
       rows: indices,
       first: initialIndex,
       end,
+      anchorTop,
     }
   })
   const [removed, setRemoved] = useState(new Map<string, { item: T; index: number }>())
@@ -495,11 +499,13 @@ function ListWindow<T>({
   onPrefetch,
   onRange,
   windowed = true,
+  initialCount = 0,
   motion,
   followThreshold,
   rowContext,
   onChildListProjection,
   retainExits,
+  anchorTop = 0,
 }: ItemsProps<T> & ReturnType<typeof useListModel<T>>) {
   const core = useContext(CoreContext)
   const listProps = useMemo(
@@ -540,7 +546,13 @@ function ListWindow<T>({
         setMounted((current) => {
           const first = event.visibleFirst
           const end = event.visibleEnd
-          if (!rows && first === current.first && end === current.end) return current
+          if (
+            !rows &&
+            first === current.first &&
+            end === current.end &&
+            current.anchorTop === anchorTop
+          )
+            return current
           return {
             ids: rows ? model.props.keys : current.ids,
             keys: rows ? model.keys : current.keys,
@@ -548,6 +560,7 @@ function ListWindow<T>({
             rows: rows ?? current.rows,
             first,
             end,
+            anchorTop,
           }
         })
         if (rows && retainExits)
@@ -570,16 +583,26 @@ function ListWindow<T>({
       if (rows) startTransition(() => publish(rows))
       if (!urgent && !rows && !planOnly) publish()
     },
-    [core, model, onPrefetch, onRange, retainExits, setMounted, setRemoved, windowed],
+    [
+      anchorTop,
+      core,
+      model,
+      onPrefetch,
+      onRange,
+      retainExits,
+      setMounted,
+      setRemoved,
+      windowed,
+    ],
   )
   let indices = mounted.rows
   let removedPos: Map<string, number> | undefined
   if (windowed && mounted.ids !== model.props.keys) {
     const { first, end } = mounted
     const prevLen = mounted.ids.length
-    const span = end - first
-    const reach = Math.max(0, first - span)
-    const lookEnd = Math.min(prevLen, end + span)
+    const span = end - first || (prevLen === 0 ? Math.min(model.length, initialCount) : 0)
+    const resetTop = anchorTop !== mounted.anchorTop
+    const atTop = first === 0 && !model.props.followEnd
     let positions: Map<string, number>
     if (model.numeric) {
       const wanted: string[] = []
@@ -587,13 +610,11 @@ function ListWindow<T>({
         const k = mountedKeyAt(mounted, previous)
         if (k !== undefined) wanted.push(k)
       }
-      if (reach === 0 && prevLen) {
-        const k = mountedKeyAt(mounted, 0)
-        if (k !== undefined) wanted.push(k)
-      }
-      for (let old = reach; old < lookEnd; old++) {
-        const k = mountedKeyAt(mounted, old)
-        if (k !== undefined) wanted.push(k)
+      if (!resetTop) {
+        for (let old = first; old < end; old++) {
+          const k = mountedKeyAt(mounted, old)
+          if (k !== undefined) wanted.push(k)
+        }
       }
       for (const key of removed.keys()) wanted.push(key)
       positions = lookupNumericPositions(model.props.keys, wanted)
@@ -601,51 +622,67 @@ function ListWindow<T>({
     } else {
       positions = model.positions!
     }
-    const remapped = new Set<number>()
+    // fill one full visible window around the new anchor before native layout measures
+    // this update, and keep only previously mounted rows that stay near that window
+    let anchor = -1
+    if (!resetTop) {
+      for (let old = first; old < end; old++) {
+        const index = positions.get(mountedKeyAt(mounted, old)!)
+        if (index !== undefined) {
+          anchor = index
+          break
+        }
+      }
+    }
+    const maxStart = Math.max(0, model.length - span)
+    let winStart: number
+    if (resetTop || atTop) {
+      winStart = 0
+    } else if (model.props.followEnd && end === prevLen) {
+      winStart = maxStart
+    } else if (anchor >= 0) {
+      winStart = Math.min(anchor, maxStart)
+    } else {
+      let fallback = -1
+      for (const previous of indices) {
+        if (previous < end) continue
+        const index = positions.get(mountedKeyAt(mounted, previous)!)
+        if (index !== undefined) {
+          fallback = Math.max(0, Math.min(index - (previous - first), maxStart))
+          break
+        }
+      }
+      if (fallback < 0) {
+        for (let i = indices.length - 1; i >= 0; i--) {
+          const previous = indices[i]!
+          if (previous >= first) continue
+          const index = positions.get(mountedKeyAt(mounted, previous)!)
+          if (index !== undefined) {
+            fallback = Math.max(0, Math.min(index - (previous - first), maxStart))
+            break
+          }
+        }
+      }
+      winStart = fallback >= 0 ? fallback : 0
+    }
+    const winEnd = Math.min(model.length, winStart + span)
+    const keepStart = Math.max(0, winStart - span)
+    const keepEnd = Math.min(model.length, winEnd + span)
+    const anchorKeepStart =
+      atTop && !resetTop && anchor >= 0 ? Math.max(0, anchor - span) : -1
+    const anchorKeepEnd =
+      anchorKeepStart >= 0 ? Math.min(model.length, anchor + 2 * span) : -1
+    const remapped = new Set<number>(pinned)
+    for (let index = winStart; index < winEnd; index++) remapped.add(index)
     for (const previous of indices) {
       const index = positions.get(mountedKeyAt(mounted, previous)!)
-      if (index !== undefined) remapped.add(index)
-    }
-    const full = remapped.size + span
-    // fill the slots the core already put on screen before native layout measures
-    // this update. a large batch adds at most one visible window of new rows.
-    let low = model.length
-    let high = 0
-    for (let old = first; old < end; old++) {
-      const index = positions.get(mountedKeyAt(mounted, old)!)
-      if (index === undefined) continue
-      low = Math.min(low, index)
-      high = Math.max(high, index + 1)
-    }
-    if (model.props.followEnd && end === prevLen && low < high) {
-      high = model.length
-      low = Math.max(low, high - (end - first))
-    }
-    const limit = Math.min(high, low + span)
-    for (let index = low; index < limit && remapped.size < full; index++)
-      remapped.add(index)
-    // the core anchors on the row at the viewport's edge when the update lands, up
-    // to a window from the last published one; rows inserted after a kept row
-    // there, or before the first row of a reader at the start, come on screen with it.
-    // a cleared filter opens a gap after most kept rows, so fill the nearest up to a window.
-    const head =
-      reach === 0 && prevLen ? positions.get(mountedKeyAt(mounted, 0)!) : undefined
-    if (head !== undefined)
-      for (
-        let index = Math.max(0, head - span);
-        index < head && remapped.size < full;
-        index++
+      if (
+        index !== undefined &&
+        ((index >= keepStart && index < keepEnd) ||
+          (anchorKeepStart >= 0 && index >= anchorKeepStart && index < anchorKeepEnd))
       )
         remapped.add(index)
-    for (let away = 0; away < 2 * span && remapped.size < full; away++)
-      for (const old of [first + away, first - away - 1]) {
-        if (old < reach || old + 1 >= lookEnd) continue
-        const at = positions.get(mountedKeyAt(mounted, old)!)
-        const next = positions.get(mountedKeyAt(mounted, old + 1)!)
-        if (at === undefined || next === undefined) continue
-        for (let index = at + 1; index < next && remapped.size < full; index++)
-          remapped.add(index)
-      }
+    }
     for (const key of removed.keys()) {
       const index = positions.get(key)
       if (index !== undefined) remapped.add(index)

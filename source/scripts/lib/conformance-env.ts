@@ -1,6 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fnv1a32 } from '@one/runtime/globals/fnv1a'
+// relative, because the containers deploy cleans its runner before packages are installed,
+// and with its extension, because the shell server also starts in Node
+import { fnv1a32 } from '../../packages/one-runtime/src/globals/fnv1a.ts'
 
 export const CONFORMANCE_WATCHMAN_DISABLED_ENV = {
   USE_WATCHMAN: '0',

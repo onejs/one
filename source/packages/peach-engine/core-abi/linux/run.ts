@@ -1,10 +1,15 @@
-import { Database } from 'bun:sqlite'
 import { existsSync, mkdirSync } from 'node:fs'
 import { mkdir, mkdtemp } from 'node:fs/promises'
-import { homedir, release } from 'node:os'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { handleHigh, handleLow } from '@one/runtime/core/web/handle'
+import {
+  desktopDevice,
+  desktopHostCall,
+  desktopMetrics,
+  openDesktopStorage,
+} from '../desktop/host'
 import { LinuxGPUCanvas } from './gpu-canvas'
 import type {
   DesktopDeclaration,
@@ -159,10 +164,7 @@ const app = new URL('./app.js', pathToFileURL(process.execPath))
 const dataDir = join(process.env.XDG_DATA_HOME ?? join(homedir(), '.local/share'), appId)
 mkdirSync(dataDir, { recursive: true })
 process.env.LIMESYNC_LOCAL_DIR ??= dataDir
-const storage = new Database(join(dataDir, 'storage.sqlite'))
-storage.run(
-  'create table if not exists storage (key text primary key, value text not null)',
-)
+const storage = openDesktopStorage(dataDir)
 storage.run(`
   create table if not exists desktop_window_state (
     id text primary key,
@@ -183,22 +185,9 @@ const saveWindow = storage.query<unknown, [string, number, number, WindowMode]>(
   insert into desktop_window_state (id, width, height, mode) values (?, ?, ?, ?)
   on conflict (id) do update set width = excluded.width, height = excluded.height, mode = excluded.mode
 `)
-const storedValue = storage.query<{ value: string }, [string]>(
-  'select value from storage where key = ?',
-)
-const storedKey = storage.query<{ key: string }, [number]>(
-  'select key from storage order by rowid limit 1 offset ?',
-)
-const storageSize = storage.query<{ count: number }, []>(
-  'select count(*) as count from storage',
-)
-const setStoredValue = storage.query(
-  'insert into storage (key, value) values (?, ?) on conflict (key) do update set value = excluded.value',
-)
-const removeStoredValue = storage.query('delete from storage where key = ?')
 const settingsKey = 'ReactNative.Settings'
 const settings: Record<string, unknown> = JSON.parse(
-  storedValue.get(settingsKey)?.value ?? '{}',
+  localStorage.getItem(settingsKey) ?? '{}',
 )
 const imageCache = new Map<string, Uint8Array>()
 const cacheLimit = 16 * 1024 * 1024
@@ -366,16 +355,7 @@ function linuxDesktopCall(
 function deviceMetrics(): DeviceMetrics {
   if (!metrics) throw new Error('window size is unavailable')
   const { width, height, scale, dark } = metrics
-  return {
-    window: { width, height, scale },
-    screen: { width, height, scale },
-    fontScale: 1,
-    contentSizeCategory: 0,
-    isIPhoneX_deprecated: false,
-    dark,
-    safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
-    cornerRadii: [0, 0, 0, 0],
-  }
+  return desktopMetrics(width, height, scale, dark)
 }
 
 function emit(name: string, value: unknown) {
@@ -394,24 +374,16 @@ function appState() {
   return metrics?.active ? 'active' : 'background'
 }
 
+const desktopCall = desktopHostCall({
+  systemName: 'Linux',
+  bundleURL: app.href,
+  call: native.hostCall,
+  appState,
+  deviceMetrics,
+})
+
 Object.assign(globalThis, {
   __DEV__: false,
-  localStorage: {
-    get length() {
-      return storageSize.get()?.count ?? 0
-    },
-    key: (index: number) => (index < 0 ? null : (storedKey.get(index)?.key ?? null)),
-    getItem: (key: string) => storedValue.get(String(key))?.value ?? null,
-    setItem: (key: string, value: string) => {
-      setStoredValue.run(String(key), String(value))
-    },
-    removeItem: (key: string) => {
-      removeStoredValue.run(String(key))
-    },
-    clear: () => {
-      storage.run('delete from storage')
-    },
-  },
   nativeModuleProxy: {
     DevSettings: {},
     ExceptionsManager: {
@@ -449,11 +421,11 @@ Object.assign(globalThis, {
       getConstants: () => ({ settings: { ...settings } }),
       setValues(values: Record<string, unknown>) {
         Object.assign(settings, values)
-        setStoredValue.run(settingsKey, JSON.stringify(settings))
+        localStorage.setItem(settingsKey, JSON.stringify(settings))
       },
       deleteValues(keys: string[]) {
         for (const key of keys) delete settings[key]
-        setStoredValue.run(settingsKey, JSON.stringify(settings))
+        localStorage.setItem(settingsKey, JSON.stringify(settings))
       },
     },
     Appearance: {
@@ -489,44 +461,6 @@ Object.assign(globalThis, {
       : Reflect.apply(native.operate, native, ['main', ...args]),
   __peachCall(op: string, ...args: unknown[]) {
     switch (op) {
-      case 'measure': {
-        const [node, callback] = args
-        if (typeof callback === 'function')
-          queueMicrotask(() => callback(native.hostCall('uiMeasure', node)))
-        return
-      }
-      case 'uiMeasure':
-      case 'uiMeasureLayout':
-      case 'gestureResponder':
-      case 'gestureCurrentResponder':
-      case 'gestureClearResponder':
-      case 'gestureSwitchSize':
-      case 'gestureRemoveSwitch':
-      case 'clearPresentation':
-      case 'animateScroll':
-      case 'scrollTo':
-      case 'scrollToEnd':
-      case 'listItemFrame':
-      case 'virtualView':
-      case 'layerShader':
-      case 'layerShaderUniforms':
-      case 'skinRipple':
-      case 'linuxInputOrigin':
-      case 'linuxMenu':
-      case 'linuxDropTarget':
-      case 'linuxTerminalConfigure':
-      case 'linuxTerminalFeed':
-      case 'linuxIFrameRelease':
-      case 'webView':
-      case 'webViewCommand':
-      case 'webViewRelease':
-      case 'linuxAudio':
-      case 'normalizeBarColor':
-      case 'markdown':
-      case 'markdownTask':
-      case 'markdownRelease':
-      case 'markdownPrefetch':
-        return native.hostCall(op, ...args)
       case 'imagePrefetch':
         return
       case 'commandRole':
@@ -561,8 +495,6 @@ Object.assign(globalThis, {
         return native.hostCall(op, args[0], JSON.parse(String(args[1])))
       case 'textInputCommand':
         return native.hostCall(op, args[0], args[1], JSON.parse(String(args[2])))
-      case 'container':
-        return native.hostCall(op, ...args)
       case 'sendLinuxNotification':
         return native.sendNotification(String(args[0]), String(args[1]), String(args[2]))
       case 'withdrawLinuxNotification':
@@ -582,29 +514,10 @@ Object.assign(globalThis, {
         const url = source.startsWith('/') ? pathToFileURL(source).href : source
         return getImageDimensions(url)
       }
-      case 'now':
-        return Number(process.hrtime.bigint()) / 1e6
-      case 'assetURL':
-        return 'data:application/octet-stream;base64,' + args[1]
-      case 'decodeUtf8':
-        return args[0] instanceof Uint8Array ? new TextDecoder().decode(args[0]) : ''
-      case 'appState':
-        return appState()
-      case 'platformConstants':
-        return {
-          interfaceIdiom: 'unknown',
-          osVersion: release(),
-          systemName: 'Linux',
-          isTesting: false,
-        }
-      case 'bundleURL':
-        return app.href
-      case 'deviceMetrics':
-        return deviceMetrics()
       case 'requestFrame':
         return native.requestFrame()
       default:
-        throw new Error(`unknown Linux host operation: ${op}`)
+        return desktopCall(op, ...args)
     }
   },
   peachLinuxAttachRoot: native.attachRoot,
@@ -627,18 +540,7 @@ const windowChanged: WindowChanged = (id, state, width, height, scale, dark) => 
   if (id === 'main') {
     metrics = { width, height, scale, dark, active: state.focused }
     if (!previous) {
-      globalThis.peachDevice = {
-        personality: 0,
-        width,
-        height,
-        scale,
-        dark,
-        safeTop: 0,
-        safeRight: 0,
-        safeBottom: 0,
-        safeLeft: 0,
-        cornerRadii: [0, 0, 0, 0],
-      }
+      globalThis.peachDevice = desktopDevice(width, height, scale, dark)
       void import(fileURLToPath(app)).catch(globalThis.peachLinuxStartupFailed)
       return
     }
@@ -681,18 +583,7 @@ const windowChanged: WindowChanged = (id, state, width, height, scale, dark) => 
   if (entry) {
     const viewport = entry.viewport
     if (!viewport) {
-      const device: PeachDevice = {
-        personality: 0,
-        width,
-        height,
-        scale,
-        dark,
-        safeTop: 0,
-        safeRight: 0,
-        safeBottom: 0,
-        safeLeft: 0,
-        cornerRadii: [0, 0, 0, 0],
-      }
+      const device = desktopDevice(width, height, scale, dark)
       entry.viewport = device
       entry.root = globalThis.peachMountLinuxWindow(id, entry.request.route, device, {
         call: globalThis.__peachCall,

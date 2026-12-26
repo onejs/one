@@ -165,6 +165,7 @@ function ScrollVirtualList<T>({
 }: MeasuredListProps<T> & { macTable: boolean }) {
   const scroll = useRef<ScrollHandle>(null)
   const content = useRef<PeachInstance>(null)
+  const [topAnchor, setTopAnchor] = useState(0)
   const [projections] = useState(createListProjectionManager)
   useLayoutEffect(() => {
     projections.sync(motion)
@@ -344,7 +345,15 @@ function ScrollVirtualList<T>({
   useImperativeHandle(
     ref,
     () => ({
-      scrollTo: ({ y, animated }) => scroll.current?.scrollTo({ x: 0, y, animated }),
+      scrollTo: ({ y, animated }) => {
+        if (
+          y <= 0 &&
+          animated === false &&
+          (offset.current === null || offset.current > 0)
+        )
+          setTopAnchor((count) => count + 1)
+        scroll.current?.scrollTo({ x: 0, y, animated })
+      },
       scrollToEnd: (options) => scroll.current?.scrollToEnd(options),
       scrollToIndex({ index, animated = true, viewPosition = 0, viewOffset = 0 }) {
         const { count, inset } = layout.current
@@ -493,6 +502,7 @@ function ScrollVirtualList<T>({
             retainExits={Boolean(changeMotion(motion, 'remove'))}
             pinnedIndices={pinnedIndices}
             contentRef={content}
+            anchorTop={topAnchor}
             onRange={onRange ? handleRange : undefined}
             prefetchLookahead={prefetchItem ? prefetchLookahead : 0}
             onPrefetch={prefetchItem ? prefetchRows : undefined}
