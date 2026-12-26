@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { AndroidRuntimeTarget } from './runtime'
@@ -45,11 +45,14 @@ function executable(path: string, platform: NodeJS.Platform) {
   return platform === 'win32' ? path + '.exe' : path
 }
 
-export function androidEmulator(
+export function androidDevTools(
   sdk: string,
   platform: NodeJS.Platform = process.platform,
 ) {
-  return executable(join(sdk, 'emulator/emulator'), platform)
+  return {
+    adb: executable(join(sdk, 'platform-tools/adb'), platform),
+    emulator: executable(join(sdk, 'emulator/emulator'), platform),
+  }
 }
 
 // the build tools a build runs, named as the host's SDK ships them: Windows ships the native
@@ -112,6 +115,48 @@ export function androidClang(
 }
 
 export type AndroidClang = ReturnType<typeof androidClang>
+
+// check the files the build will open, since an interrupted SDK update leaves directories behind
+export function sdkTools(
+  compileSdk: number,
+  { ndk: version, device }: { ndk?: string; device?: boolean } = {},
+) {
+  const sdk = androidSdk()
+  const tools = androidBuildTools(sdk)
+  const { adb, emulator } = androidDevTools(sdk)
+  const platform = `android-${compileSdk === 37 ? '37.0' : compileSdk}`
+  const api = join(sdk, 'platforms', platform, 'android.jar')
+  const ndk = process.env.ANDROID_NDK_ROOT || join(sdk, 'ndk', version ?? androidBunNdk)
+  const strip = androidNdkTool(ndk, 'llvm-strip')
+  const cli = join(sdk, 'cmdline-tools')
+  const manifestTools = existsSync(cli)
+    ? readdirSync(cli)
+        .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+        .map((name) => [
+          join(cli, name, 'lib/apkanalyzer-classpath.jar'),
+          join(cli, name, 'lib/build-system/manifest-merger/tools.manifest-merger.jar'),
+        ])
+        .find((files) => files.every(existsSync))
+    : undefined
+  const missing = []
+  if (!manifestTools) missing.push('cmdline-tools;latest')
+  if (!Object.values(tools).every(existsSync))
+    missing.push(`build-tools;${androidBuildToolsVersion}`)
+  if (!existsSync(api)) missing.push(`platforms;${platform}`)
+  if (version && !existsSync(strip)) {
+    if (process.env.ANDROID_NDK_ROOT)
+      throw new Error(
+        `Missing Android NDK tool ${strip}. Set ANDROID_NDK_ROOT to an installed NDK or install ndk;${version} and unset ANDROID_NDK_ROOT.`,
+      )
+    missing.push(`ndk;${version}`)
+  }
+  if (device && !existsSync(adb)) missing.push('platform-tools')
+  if (!manifestTools || missing.length)
+    throw new Error(
+      `Install these Android SDK packages from Android Studio's SDK Manager, or run:\n  sdkmanager ${missing.map((name) => `"${name}"`).join(' ')}`,
+    )
+  return { sdk, manifestTools, tools, api, adb, emulator, ndk, strip }
+}
 
 export function jdkTool(
   name: 'java' | 'javac' | 'jar' | 'keytool' | 'jarsigner',

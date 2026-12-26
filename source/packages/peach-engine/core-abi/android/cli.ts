@@ -1,10 +1,9 @@
 import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { findProjectModule } from '@one/bundler/module-resolver'
 import { requireAndroidCompilerHost } from '@one/native-engine/native-hosts'
+import { installedRuntimeDirectory } from '@one/native-engine/native-release'
 import { assembleInstalledAndroidApp } from './assemble'
-import { androidRuntimePackageName } from './runtime'
 
 export async function buildInstalledAndroidApp(
   toolDirectory: string,
@@ -41,19 +40,11 @@ export async function buildInstalledAndroidApp(
     throw new Error('--signing-key and --unsigned cannot be combined')
   requireAndroidCompilerHost()
   const root = resolve(values.project)
-  const manifest = values.runtime
-    ? resolve(values.runtime, 'runtime.json')
-    : (findProjectModule(root, androidRuntimePackageName(target) + '/runtime.json') ??
-      findProjectModule(root, androidRuntimePackageName(target, true) + '/runtime.json'))
-  if (!manifest) throw new Error(`This One release is missing the runtime for ${target}`)
-  // the app graph reads the selected platform and mode from the environment
-  process.env.NODE_ENV = 'production'
-  process.env.ONE_PLATFORM = 'android'
   const abi = readFileSync(resolve(toolDirectory, 'core-abi-version'), 'utf8').trim()
   return assembleInstalledAndroidApp({
     root,
     output: resolve(values.out, target),
-    runtimeDirectory: dirname(manifest),
+    runtimeDirectory: await installedRuntimeDirectory(root, target, values.runtime),
     toolDirectory,
     target,
     abi,

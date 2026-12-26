@@ -23,7 +23,7 @@ void setFlexBasisBatch(FlexBasisBatch batch);
 void setFlexTailBatch(FlexBasisBatch batch);
 void setNaturalHeightRoot(Node* root);
 void setLayoutLeaseRoot(Node* root);
-void invalidateMinContentMeasurements();
+void invalidateContentMeasurements();
 
 void calculateLayout(
     yoga::Node* node,
@@ -49,7 +49,7 @@ bool calculateLayoutInternal(
     uint32_t depth,
     uint32_t generationCount);
 
-void constrainMaxSizeForMode(
+void constrainToMaxSize(
     const yoga::Node* node,
     Direction direction,
     FlexDirection axis,
@@ -57,6 +57,19 @@ void constrainMaxSizeForMode(
     float ownerWidth,
     /*in_out*/ SizingMode* mode,
     /*in_out*/ float* size);
+
+inline void constrainMaxSizeForMode(
+    const yoga::Node* node,
+    Direction direction,
+    FlexDirection axis,
+    float ownerAxisSize,
+    float ownerWidth,
+    /*in_out*/ SizingMode* mode,
+    /*in_out*/ float* size) {
+  if (node->style().hasMaxDimension(isRow(axis) ? Dimension::Width : Dimension::Height)) [[unlikely]] {
+    constrainToMaxSize(node, direction, axis, ownerAxisSize, ownerWidth, mode, size);
+  }
+}
 
 float calculateAvailableInnerDimension(
     const yoga::Node* const node,
@@ -66,6 +79,35 @@ float calculateAvailableInnerDimension(
     float paddingAndBorder,
     const float ownerDim,
     const float ownerWidth);
+
+// css sizing §4: the border box width that min-content, max-content or fit-content gives in a room
+float computeContentWidth(
+    yoga::Node* node,
+    const Style::SizeLength& width,
+    Direction ownerDirection,
+    float room,
+    float ownerWidth,
+    float definiteHeight = YGUndefined);
+
+// the same for a box that no flex container lays out, by its content alone: min-content or max-content
+float measureContentWidth(
+    yoga::Node* node,
+    const Style::SizeLength& width,
+    float ownerWidth,
+    float definiteHeight = YGUndefined);
+
+// keeps on a box what its content makes of its limits, for all that bounds it from there on. an undefined room
+// is one not known yet
+void resolveContentWidthLimits(
+    yoga::Node* child,
+    Direction direction,
+    float ownerWidth,
+    float room);
+void resolveContentHeightLimits(
+    yoga::Node* child,
+    Direction direction,
+    float width,
+    float ownerWidth);
 
 void zeroOutLayoutRecursively(yoga::Node* const node);
 

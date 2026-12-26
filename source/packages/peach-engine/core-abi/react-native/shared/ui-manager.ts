@@ -23,8 +23,14 @@ type Rect = {
   pageY: number
 }
 type EventName = 'click' | 'focus' | 'viewHoverEnter' | 'windowStateChange'
+const AccessibilityEventTypes = {
+  typeViewClicked: 1,
+  typeViewFocused: 8,
+  typeWindowStateChanged: 32,
+}
 
 export function createUIManager<T extends HostNode<T>>(host: {
+  isAndroid: () => boolean
   measureNativeNode: (
     target: unknown,
     cb: (
@@ -63,6 +69,7 @@ export function createUIManager<T extends HostNode<T>>(host: {
   sendAccessibilityEvent: (target: unknown, event: EventName) => void
 }) {
   const {
+    isAndroid,
     measureNativeNode,
     measureNativeNodeInWindow,
     measureNodeHandleRelativeTo,
@@ -199,28 +206,17 @@ export function createUIManager<T extends HostNode<T>>(host: {
       callback(hit.id, measured.pageX, measured.pageY, measured.width, measured.height)
     },
     sendAccessibilityEvent: (reactTag: unknown, eventType: number) => {
-      let eventName: string | null = null
-      if (eventType === 0x00000008) eventName = 'focus'
-      else if (eventType === 0x00000020) eventName = 'windowStateChange'
-      else if (eventType === 0x00000001) eventName = 'click'
-      else if (eventType === 0x00000080) eventName = 'viewHoverEnter'
-      else {
-        console.error(
-          `sendAccessibilityEvent() dropping event: Called with unsupported eventType: ${eventType}`,
-        )
-        return
-      }
-      sendAccessibilityEvent(
-        reactTag,
-        eventName === 'click'
-          ? 'click'
-          : eventName === 'viewHoverEnter'
-            ? 'viewHoverEnter'
-            : eventName === 'windowStateChange'
-              ? 'windowStateChange'
-              : 'focus',
+      if (eventType === AccessibilityEventTypes.typeViewFocused)
+        return sendAccessibilityEvent(reactTag, 'focus')
+      if (eventType === AccessibilityEventTypes.typeWindowStateChanged)
+        return sendAccessibilityEvent(reactTag, 'windowStateChange')
+      if (eventType === AccessibilityEventTypes.typeViewClicked)
+        return sendAccessibilityEvent(reactTag, 'click')
+      if (eventType === 128) return sendAccessibilityEvent(reactTag, 'viewHoverEnter')
+      console.error(
+        `sendAccessibilityEvent() dropping event: Called with unsupported eventType: ${eventType}`,
       )
     },
-    getConstants: () => ({}),
+    getConstants: () => (isAndroid() ? { AccessibilityEventTypes } : {}),
   }
 }

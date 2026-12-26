@@ -2845,6 +2845,31 @@ extern "C" peach_status peach_input_pointer(peach_core* core, peach_surface surf
 extern "C" peach_node peach_mount_hit_test(peach_core* core, peach_surface surface, double x, double y) {
   return peach_mount_hit_test_in_root(core, surface, 0, x, y);
 }
+namespace {
+bool hasHoistedDescendantAbove(peach_core* core, int root, int container) {
+  for (const int projected : core->active->cssProjectedNodes) {
+    const int host = peach_paint::cssPaintParent(projected);
+    if (host < 0) continue;
+    for (int at = projected; at >= 0 && at != host; at = ints(core, at)[kParent])
+      if (at == root) return true;
+  }
+  std::vector<int32_t> members;
+  for (int up = ints(core, root)[kParent]; up >= 0; up = ints(core, up)[kParent]) {
+    if (transformStylePreservesDepth(core, up)) return true;
+    if ((ints(core, up)[kFlags] & kHoistHost) && peach_paint::hasFabricHoistMembers(up)) {
+      members.clear();
+      peach_paint::appendHoistedMembers(up, members);
+      for (const int member : members) {
+        for (int at = member; at >= 0 && at != up; at = ints(core, at)[kParent])
+          if (at == root) return true;
+      }
+    }
+    if (up == container) break;
+  }
+  return false;
+}
+}  // namespace
+
 extern "C" peach_node peach_mount_hit_test_in_root(peach_core* core, peach_surface surface, peach_node subtree,
     double x, double y) {
   const SurfaceScope scope(core, surface);
@@ -2852,8 +2877,8 @@ extern "C" peach_node peach_mount_hit_test_in_root(peach_core* core, peach_surfa
   settleLayout(core);
   // a native host's subtree hit-tests on its own: sibling hosts (other tabs, stacked screens) share
   // its coordinates in the core but are not on screen where uikit delivered the touch. a descendant
-  // hoisted above the subtree hit-tests in its stacking host, so try the container first and keep
-  // hits inside the subtree; if a sibling covered it there, fall back to the subtree itself.
+  // hoisted above the subtree hit-tests in its stacking host, so walk the container only when a
+  // strict ancestor actually hosts a member from this subtree.
   const int root = surfaceSlot(core, subtree ? subtree : core->active->container);
   if (root < 0) return 0;
   const int container = slotOf(core, core->active->container);
@@ -2866,7 +2891,7 @@ extern "C" peach_node peach_mount_hit_test_in_root(peach_core* core, peach_surfa
       return 0;
     }
   }
-  if (root != container && container >= 0) {
+  if (root != container && container >= 0 && hasHoistedDescendantAbove(core, root, container)) {
     const int hoisted = inputHit(core, container, x, y);
     for (int at = hoisted; at >= 0; at = ints(core, at)[kParent])
       if (at == root) return handleOf(core, hoisted);

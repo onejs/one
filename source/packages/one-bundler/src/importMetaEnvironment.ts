@@ -1,40 +1,5 @@
-import type { MemberExpression, Node } from './oxc'
+import type { MemberExpression } from './oxc'
 import type { CompilerPlugin } from './types'
-
-function collectWriteTargets(node: Node, targets: WeakSet<MemberExpression>) {
-  switch (node.type) {
-    case 'MemberExpression':
-      targets.add(node)
-      break
-    case 'ArrayPattern':
-      for (const element of node.elements) {
-        if (element) collectWriteTargets(element, targets)
-      }
-      break
-    case 'ObjectPattern':
-      for (const property of node.properties) {
-        collectWriteTargets(
-          property.type === 'Property' ? property.value : property,
-          targets,
-        )
-      }
-      break
-    case 'AssignmentPattern':
-      collectWriteTargets(node.left, targets)
-      break
-    case 'RestElement':
-      collectWriteTargets(node.argument, targets)
-      break
-    case 'ParenthesizedExpression':
-    case 'ChainExpression':
-    case 'TSAsExpression':
-    case 'TSSatisfiesExpression':
-    case 'TSNonNullExpression':
-    case 'TSTypeAssertion':
-      collectWriteTargets(node.expression, targets)
-      break
-  }
-}
 
 function propertyName(node: MemberExpression) {
   return node.computed
@@ -81,25 +46,13 @@ export function importMetaEnvironment(
           environment.consumer === 'server'
             ? `({...process.env,${replacement.slice(1)})`
             : `(${replacement})`
-        const writeTargets = new WeakSet<MemberExpression>()
         const replacedEnvironments = new WeakSet<MemberExpression>()
         for (const node of syntax.nodes) {
-          if (
-            node.type === 'AssignmentExpression' ||
-            node.type === 'ForInStatement' ||
-            node.type === 'ForOfStatement'
-          )
-            collectWriteTargets(node.left, writeTargets)
-          if (
-            node.type === 'UpdateExpression' ||
-            (node.type === 'UnaryExpression' && node.operator === 'delete')
-          )
-            collectWriteTargets(node.argument, writeTargets)
           if (node.type !== 'MemberExpression') continue
           if (replacedEnvironments.has(node)) continue
           const property = propertyName(node)
           if (
-            !writeTargets.has(node) &&
+            !syntax.writes.has(node) &&
             typeof property === 'string' &&
             Object.hasOwn(constants, property) &&
             node.object.type === 'MemberExpression' &&
@@ -115,7 +68,7 @@ export function importMetaEnvironment(
           }
           if (
             processValues &&
-            !writeTargets.has(node) &&
+            !syntax.writes.has(node) &&
             typeof property === 'string' &&
             Object.hasOwn(processValues, property) &&
             node.object.type === 'MemberExpression' &&

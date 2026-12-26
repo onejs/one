@@ -24,6 +24,7 @@ import {
   PeachError,
   PeachStatus,
   resourceInfo,
+  type NativeControlHost,
   type PeachCore,
   type PeachHtmlGeometry,
   type PeachDevice,
@@ -47,7 +48,7 @@ import {
   configureAndroidSelect,
   supportsAndroidInput,
 } from '../android/dom-input'
-import { configureAndroidPresentation } from '../android/dom-presentation'
+import { androidPresentation } from '../android/dom-presentation'
 import { clearNativeTextInput, configureDesktopInput } from '../native/dom-text-input'
 import { androidIFrameContainer, iframeContainer } from '../native/iframe-container'
 import { packedListRecord, type PeachListPlan } from '../native/list-record'
@@ -304,8 +305,84 @@ export type NativeSurfaceBridge = Pick<
 // a phone's host draws the system's button behind the element while the core leaves it to the system
 const configureButton = (node: PeachNode) => __peachCall('systemButton', node)
 
-export function createNativeCore(
-  platform: 'ios' | 'macos' | 'android' | 'linux' | 'windows' = 'ios',
+// separate entry points let the bundler drop other hosts' control encoders.
+export function createNativeCore() {
+  return createCore('ios', {
+    configureSelect,
+    supportsInput: () => true,
+    configureInput,
+    configureProgress,
+    configureButton,
+    configureDisclosure,
+    configurePresentation,
+    clearDOMControl: clearControl,
+    clearPresentation: clearControl,
+    iframeContainer,
+    queueNativeContainer,
+    observeNativeContainer,
+    releaseNativeContainer,
+  })
+}
+
+export function createAndroidCore(plain: boolean) {
+  return createCore(
+    'android',
+    {
+      supportsInput: supportsAndroidInput,
+      configureInput: configureAndroidInput,
+      configureButton,
+      configureSelect: configureAndroidSelect,
+      ...androidPresentation(sendNativeContainer),
+      clearDOMControl(node: PeachNode) {
+        clearAndroidInput(node)
+        releaseNativeContainer(node)
+      },
+      iframeContainer: androidIFrameContainer,
+      observeNativeContainer: observeAndSendContainer,
+      releaseNativeContainer,
+    },
+    plain,
+  )
+}
+
+export function createDesktopCore(
+  platform: 'macos' | 'linux' | 'windows',
+  bridge?: NativeSurfaceBridge,
+) {
+  return createCore(
+    platform,
+    {
+      configureInput: configureDesktopInput,
+      clearDOMControl(node: PeachNode) {
+        clearNativeTextInput(node)
+        if (platform === 'windows') __peachCall('removeWindowsControl', node)
+      },
+      ...(platform !== 'windows' && {
+        configurePresentation: configureDesktopPresentation,
+        clearPresentation: clearDesktopPresentation,
+      }),
+      iframeContainer,
+      ...(platform === 'macos'
+        ? { observeNativeContainer, queueNativeContainer }
+        : { observeNativeContainer: observeAndSendContainer }),
+      releaseNativeContainer(node) {
+        releaseNativeContainer(node)
+        if (platform === 'windows') __peachCall('removeWindowsControl', node)
+        else
+          __peachCall(
+            platform === 'linux' ? 'linuxIFrameRelease' : 'webViewRelease',
+            node,
+          )
+      },
+    },
+    false,
+    bridge,
+  )
+}
+
+function createCore(
+  platform: 'ios' | 'macos' | 'android' | 'linux' | 'windows',
+  controls: NativeControlHost,
   plainAndroid = false,
   bridge?: NativeSurfaceBridge,
 ): NativeCore {
@@ -516,47 +593,7 @@ export function createNativeCore(
       },
       requestFrame: bridge?.requestFrame ?? (() => __peachCall('requestFrame')),
     }),
-    ...(platform === 'android' && {
-      supportsInput: supportsAndroidInput,
-      configureInput: configureAndroidInput,
-      configureButton,
-      configureSelect: configureAndroidSelect,
-      configurePresentation: configureAndroidPresentation,
-      presentationContentSlot: false,
-      clearPresentation: releaseNativeContainer,
-      clearDOMControl(node: PeachNode) {
-        clearAndroidInput(node)
-        releaseNativeContainer(node)
-      },
-      iframeContainer: androidIFrameContainer,
-      observeNativeContainer: observeAndSendContainer,
-      releaseNativeContainer,
-    }),
-    ...((desktop || platform === 'macos') && {
-      configureInput: configureDesktopInput,
-      clearDOMControl(node: PeachNode) {
-        clearNativeTextInput(node)
-        if (platform === 'windows') __peachCall('removeWindowsControl', node)
-      },
-    }),
-    ...(platform === 'windows' && {
-      iframeContainer,
-      observeNativeContainer: observeAndSendContainer,
-      releaseNativeContainer(node: PeachNode) {
-        releaseNativeContainer(node)
-        __peachCall('removeWindowsControl', node)
-      },
-    }),
-    ...((platform === 'linux' || platform === 'macos') && {
-      configurePresentation: configureDesktopPresentation,
-      clearPresentation: clearDesktopPresentation,
-      iframeContainer,
-      observeNativeContainer: observeAndSendContainer,
-      releaseNativeContainer(node: PeachNode) {
-        releaseNativeContainer(node)
-        __peachCall(platform === 'linux' ? 'linuxIFrameRelease' : 'webViewRelease', node)
-      },
-    }),
+    ...controls,
     ...(platform === 'ios' &&
       call('extension', 'direct-scroll-reports-v1') === 1 && {
         observeScrollReport: (node: PeachNode, report: ScrollReportHandler | null) =>
@@ -585,43 +622,11 @@ export function createNativeCore(
         return false
       })
     },
-    ...(binary
-      ? ({
-          fontZeroAdvance: (family, size, weight, italic) =>
-            call('fontZeroAdvance', family, size, weight, italic),
-          ...(platform === 'ios' && {
-            configureSelect,
-            supportsInput: () => true,
-            configureInput,
-            configureProgress,
-            configureButton,
-            configureDisclosure,
-            configurePresentation,
-            clearDOMControl: clearControl,
-            clearPresentation: clearControl,
-            iframeContainer,
-            queueNativeContainer,
-            observeNativeContainer,
-            releaseNativeContainer,
-          }),
-        } satisfies Pick<
-          PeachCore,
-          | 'fontZeroAdvance'
-          | 'configureSelect'
-          | 'supportsInput'
-          | 'configureInput'
-          | 'configureProgress'
-          | 'configureButton'
-          | 'configureDisclosure'
-          | 'configurePresentation'
-          | 'clearDOMControl'
-          | 'clearPresentation'
-          | 'iframeContainer'
-          | 'queueNativeContainer'
-          | 'observeNativeContainer'
-          | 'releaseNativeContainer'
-        >)
-      : {}),
+    ...(binary &&
+      ({
+        fontZeroAdvance: (family, size, weight, italic) =>
+          call('fontZeroAdvance', family, size, weight, italic),
+      } satisfies Pick<PeachCore, 'fontZeroAdvance'>)),
     animateScroll: (node, x, y) =>
       platform === 'ios'
         ? __peachCall('scrollTo', node, x, y, 1)

@@ -21,6 +21,7 @@ const implementations = new Proxy(
 )
 
 export const UIManager = createUIManager({
+  isAndroid: () => process.env.VXRN_PLATFORM === 'android',
   getNodeByHandle: getCoreUINode,
   measureNodeHandle: measureCoreNode,
   measureNodeHandleRelativeTo: measureCoreNodeRelativeTo,
@@ -52,9 +53,7 @@ export const UIManager = createUIManager({
     throw new Error('layout animation has no core host')
   },
   findNodeAtPoint: findCoreNodeAtPoint,
-  sendAccessibilityEvent(target, event) {
-    sendAccessibilityEvent(target, event)
-  },
+  sendAccessibilityEvent,
 })
 
 export default UIManager

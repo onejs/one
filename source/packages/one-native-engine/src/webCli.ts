@@ -130,15 +130,7 @@ async function runCommand(
     iosReleaseSelection(values)
     const { nativeBuildPackages, runNativeBuild, runNativeProgram } =
       await import('./nativeRelease')
-    const { loadOneOptions } = await import('@one/bundler/project-options')
-    const releaseOptions = await loadOneOptions(root)
-    const { entry, runtime } = await nativeBuildPackages(
-      root,
-      releaseRoot,
-      'ios',
-      undefined,
-      releaseOptions.native !== false && releaseOptions.native.reactNative,
-    )
+    const { entry, runtime } = await nativeBuildPackages(root, releaseRoot, 'ios')
     const options = [...commandArgs]
     if (!values['device-app']) {
       const app = runNativeBuild(
@@ -369,15 +361,16 @@ async function runCommand(
     !devTarget
   ) {
     const { target, runtime, outdir } = values
-    const { isNativeBuildTarget, nativeBuildPackages, runNativeBuild } =
-      await import('./nativeRelease')
+    const {
+      isNativeBuildTarget,
+      nativeBuildPackages,
+      runNativeBuild,
+      setNativeBuildEnvironment,
+    } = await import('./nativeRelease')
     if (command !== 'build' || !isNativeBuildTarget(target))
       throw new Error(oneCommandUsage('build'))
-    const android = target === 'android' || target === 'android-x86_64'
-    const linux = target === 'linux'
-    const windows = target === 'windows'
-    if (linux && !runtime) requireLinuxReleaseHost()
-    if (windows) requireWindowsReleaseHost()
+    if (target === 'linux' && !runtime) requireLinuxReleaseHost()
+    if (target === 'windows') requireWindowsReleaseHost()
     // simulator and emulator builds are the fast dev loop; a release build refuses code
     // that reads a member or export that does not exist
     if (
@@ -385,11 +378,9 @@ async function runCommand(
       target !== 'android-x86_64' &&
       existsSync(join(root, 'tsconfig.json'))
     ) {
+      const platform = setNativeBuildEnvironment(target)
       const { missingMembers } = await import('../../one-v3/src/check')
-      const errors = await missingMembers(
-        root,
-        android ? 'android' : linux || windows || target === 'macos' ? target : 'ios',
-      )
+      const errors = await missingMembers(root, platform)
       if (errors.length) {
         for (const { file, line, column, message } of errors)
           console.error(`${file}:${line}:${column} ${message}`)
@@ -398,14 +389,11 @@ async function runCommand(
         )
       }
     }
-    const { loadOneOptions } = await import('@one/bundler/project-options')
-    const buildOptions = await loadOneOptions(root)
     const { entry, runtime: resolvedRuntime } = await nativeBuildPackages(
       root,
       releaseRoot,
       target,
       runtime,
-      buildOptions.native !== false && buildOptions.native.reactNative,
     )
     const options = [
       ...(resolvedRuntime ? ['--runtime', resolvedRuntime] : []),
@@ -482,7 +470,9 @@ async function runCommand(
   const { createWebDevServer } = await import('./web')
   const { loadOneOptions, loadProjectRoutes } =
     await import('@one/bundler/project-options')
+  const platform = devTarget === 'macos' ? 'macos' : androidDev ? 'android' : 'ios'
   process.env.NODE_ENV = 'development'
+  if (devTarget) process.env.ONE_PLATFORM = platform
   const oneOptions = await loadOneOptions(root)
   async function loadNative() {
     const tools = releaseRoot ? await import('./nativeRelease') : undefined
@@ -529,7 +519,6 @@ async function runCommand(
     return { ...compiler, dependencyRoot, host }
   }
   const targetPackages = devTarget ? await loadNative() : undefined
-  const platform = devTarget === 'macos' ? 'macos' : androidDev ? 'android' : 'ios'
   let rebuildNativeHost: (() => Promise<void>) | undefined
   const canRebuildNativeHost =
     devTarget === 'android' || devTarget === 'ios' || devTarget === 'ios-simulator'

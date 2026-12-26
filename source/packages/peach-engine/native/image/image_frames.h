@@ -14,7 +14,9 @@ namespace peach_pixel_surface { class Pin; }
 
 namespace peach_image {
 
+using RemoteImageHeaders = std::vector<std::pair<std::string, std::string>>;
 std::string sourceIdentity(std::string_view uri, std::string_view headers);
+std::string sourceIdentity(std::string_view uri, RemoteImageHeaders headers);
 std::string requestIdentity(std::string_view uri, std::string_view sourceKey);
 
 const std::vector<uint8_t>* readEncodedBytes(const std::string& key);
@@ -35,7 +37,6 @@ void dropMediaType(const std::string& key);
 std::string createAssetScope(std::string_view id);
 std::string scopeAssetUri(const std::string& scopeId, std::string_view original);
 std::vector<std::string> disposeAssetScope(const std::string& scopeId);
-using RemoteImageHeaders = std::vector<std::pair<std::string, std::string>>;
 bool isRemoteImageUri(std::string_view uri);
 std::string remoteImageKey(const std::string& scope, std::string_view uri, RemoteImageHeaders headers);
 bool remoteImageKeyMatches(std::string_view key, std::string_view scope, std::string_view uri);

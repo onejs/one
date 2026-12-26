@@ -125,8 +125,16 @@ export function createObjectCompiler({
   portablePrefixes = [],
   run,
 }: ObjectCompiler) {
+  const rawBuildersRoot = process.env.CONTRAST_BUILDERS_ROOT?.trim()
+  // ignore a macOS /Users/... path forwarded into a Linux remote shell (or vice versa)
+  const validBuildersRoot =
+    rawBuildersRoot &&
+    !(process.platform === 'linux' && rawBuildersRoot.startsWith('/Users/')) &&
+    !(process.platform === 'darwin' && rawBuildersRoot.startsWith('/home/'))
+      ? rawBuildersRoot
+      : null
   const sharedCacheRoot = join(
-    process.env.CONTRAST_BUILDERS_ROOT?.trim() || join(homedir(), 'builders'),
+    validBuildersRoot || join(homedir(), 'builders'),
     'cache/peach-closure-objects',
   )
 

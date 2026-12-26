@@ -21,7 +21,6 @@ import {
   jsonString,
 } from '@one/native-engine/json'
 import { requireAndroidCompilerHost } from '@one/native-engine/native-hosts'
-import { oneRuntimePackageName } from '@one/native-engine/native-release'
 import { androidCompiler } from './compiler'
 
 const runtimeFormat = 5
@@ -141,16 +140,6 @@ function isManifest(value: unknown): value is AndroidRuntimeManifest {
 }
 
 export type AndroidRuntimeTarget = (typeof androidTargets)[number]
-
-export function androidRuntimePackageName(
-  target: AndroidRuntimeTarget,
-  reactNative = false,
-) {
-  return oneRuntimePackageName(
-    (target === 'android' ? 'android-arm64' : 'android-x86_64') +
-      (reactNative ? '-react-native' : ''),
-  )
-}
 
 export const androidABI = (target: AndroidRuntimeTarget) =>
   target === 'android' ? 'arm64-v8a' : 'x86_64'

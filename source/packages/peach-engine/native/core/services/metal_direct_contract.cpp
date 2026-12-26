@@ -458,8 +458,10 @@ bool renderPass(const Value& v, double limit, size_t renderTextures) {
   for (size_t i = 0; i <= colors.items.size() && !v.has("depthOnly"); ++i) {
     const auto& color = i ? colors.items[i - 1] : v;
     const auto& clear = color.get("clear");
+    const bool msaaOnly = v.has("samples") && color.has("privateMultisampleTexture") &&
+        !color.has("privateTexture") && !color.has("attachment") && color.get("bytes").text.empty();
     if (!base64(color.get("bytes")) || (color.has("colorFormat") && !colorFormat(color.get("colorFormat"))) ||
-        ((i || color.has("attachment")) && !boundedInteger(color.get("attachment"), 0, INT32_MAX)) ||
+        ((i || color.has("attachment")) && !msaaOnly && !boundedInteger(color.get("attachment"), 0, INT32_MAX)) ||
         (color.has("discardColor") && (v.has("samples") || !isTrue(color.get("discardColor")))) ||
         (!oneOf(color.get("load"), {"clear"}) && (v.has("samples") || !oneOf(color.get("load"), {"load"}))) ||
         !tuple(clear, 4) || !std::all_of(clear.items.begin(), clear.items.end(), number)) return false;
@@ -484,12 +486,13 @@ bool renderPass(const Value& v, double limit, size_t renderTextures) {
       if (!boundedInteger(color.get("privateTexture"), 1, INT32_MAX) || !color.get("bytes").text.empty() ||
           color.get("privateTexture").same(resolveDepth) ||
           color.get("privateTexture").same(v.get("privateDepthTexture"))) return false;
-    } else {
+    } else if (!msaaOnly) {
       sharedBytes += width * height * texelSize(colorFormatOr(color));
     }
     for (size_t j = 0; j < i; ++j) {
       const auto& other = j ? colors.items[j - 1] : v;
-      if (color.get("attachment").number == other.get("attachment").number ||
+      if ((color.has("attachment") && other.has("attachment") &&
+           color.get("attachment").number == other.get("attachment").number) ||
           (color.has("privateTexture") && color.get("privateTexture").same(other.get("privateTexture"))) ||
           (color.has("privateMultisampleTexture") &&
            (color.get("privateMultisampleTexture").same(other.get("privateMultisampleTexture")) ||
@@ -745,12 +748,18 @@ bool renderStages(const Value& v, bool sequence, double limit, size_t renderText
         }
       }
     } else {
-      if (!renderPass(stage, limit, renderTextures) || (!stage.has("depthOnly") && !stage.has("attachment"))) return false;
+      const auto isMsaaOnly = [&](const Value& c) {
+        return stage.has("samples") && c.has("privateMultisampleTexture") &&
+            !c.has("privateTexture") && !c.has("attachment") && c.get("bytes").text.empty();
+      };
+      if (!renderPass(stage, limit, renderTextures) ||
+          (!stage.has("depthOnly") && !stage.has("attachment") && !isMsaaOnly(stage))) return false;
       const auto& colors = stage.get("additionalColors").items;
       // multisample draws can read the resolve target before the pass resolves it.
       const auto* directWriter = stage.has("samples") ? nullptr : &stage;
       for (size_t i = 0; i <= colors.size() && !stage.has("depthOnly"); ++i) {
         const auto& color = i ? colors[i - 1] : stage;
+        if (isMsaaOnly(color)) continue;
         const auto id = color.get("attachment").number;
         const Attachment attachment{stage.get("width").number, stage.get("height").number,
             colorFormatOr(color), color.get("privateTexture").number, directWriter};

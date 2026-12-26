@@ -31,13 +31,9 @@ import {
   jsonRecord,
   jsonString,
 } from '@one/native-engine/json'
-import { oneRuntimePackageName } from '@one/native-engine/native-release'
 import { generation } from '../../../one-v3/native/apple/sdk-generation.json'
 import { appleTarget, type AppleSDK } from './link'
 
-export function appleRuntimePackageName(sdk: AppleSDK, reactNative = false) {
-  return oneRuntimePackageName(sdk + '-arm64' + (reactNative ? '-react-native' : ''))
-}
 const isSha256 = jsonPattern(/^[0-9a-f]{64}$/)
 const orderFileFlag = '-Wl,-order_file,'
 const relocatableArguments = new Set([

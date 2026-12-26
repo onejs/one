@@ -345,6 +345,7 @@ export async function uploadToR2(
   bucket?: string,
   contentEncoding?: string,
   timeoutMs = 300_000,
+  signal?: AbortSignal,
 ): Promise<string> {
   // a native image is read by every host, so an address only its builder's bridge answers is a 404
   if (key.startsWith('native/') && key.endsWith('.json')) {
@@ -437,6 +438,8 @@ export async function uploadToR2(
   // request is idempotent (content-addressed key, same bytes), so retry it.
   let uncertain = false
   for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted()
+    const timeout = AbortSignal.timeout(timeoutMs)
     let response: Response
     try {
       response = await fetch(`${config.endpoint}${path}`, {
@@ -450,9 +453,10 @@ export async function uploadToR2(
           payload.byteOffset,
           payload.byteLength,
         ) as BodyInit,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       })
     } catch (error) {
+      signal?.throwIfAborted()
       if (attempt === r2Attempts - 1) throw error
       uncertain = true
       await new Promise((resolve) => setTimeout(resolve, r2BackoffMs(attempt)))
@@ -464,8 +468,12 @@ export async function uploadToR2(
     // prove that this exact immutable write completed.
     if (condition && uncertain && response.status === 412) {
       const text = await response.text()
-      const existing = await readR2Object(key, 5000, bucket)
-      if (existing?.equals(decode())) return r2PublicUrl(key)
+      const existing = await readR2ObjectWithMetadata(key, 5000, bucket)
+      if (
+        existing?.bytes.equals(decode()) &&
+        (existing.contentEncoding ?? undefined) === encoding
+      )
+        return r2PublicUrl(key)
       throw new R2PreconditionFailed(`R2 upload failed (${response.status}): ${text}`)
     }
     if (attempt < r2Attempts - 1 && (response.status === 429 || response.status >= 500)) {
@@ -490,9 +498,9 @@ export async function uploadToR2Immutable(
   options: {
     bucket?: string
     cacheControl?: string
-    // the key belongs to an entry whose completion marker is absent, so differing
-    // bytes are an interrupted writer's leftover that nothing serves yet
+    // repair an interrupted entry or a verified catalog input
     unpublished?: boolean
+    signal?: AbortSignal
   } = {},
 ): Promise<string> {
   // destructuring a bare bucket name would silently select the public bucket.
@@ -507,6 +515,18 @@ export async function uploadToR2Immutable(
     bucket,
   )
   const resolvedEncoding = encoding ?? 'identity'
+  const put = (condition: true | { etag: string }) =>
+    uploadToR2(
+      key,
+      payload,
+      contentType,
+      cacheControl,
+      condition,
+      bucket,
+      resolvedEncoding,
+      undefined,
+      options.signal,
+    )
   // try a conditional put directly for small payloads (1 RTT on the common new-key
   // path); check HEAD first for larger payloads to avoid sending megabytes on a hit.
   let tryConditionalPut = payload.length <= 256 * 1024
@@ -523,30 +543,13 @@ export async function uploadToR2Immutable(
   }
   if (tryConditionalPut) {
     try {
-      return await uploadToR2(
-        key,
-        payload,
-        contentType,
-        cacheControl,
-        true,
-        bucket,
-        resolvedEncoding,
-      )
+      return await put(true)
     } catch (error) {
       if (!(error instanceof R2PreconditionFailed)) throw error
     }
   }
   const existing = await readR2ObjectWithMetadata(key, undefined, bucket)
-  if (existing === null)
-    return uploadToR2(
-      key,
-      payload,
-      contentType,
-      cacheControl,
-      true,
-      bucket,
-      resolvedEncoding,
-    )
+  if (existing === null) return put(true)
   const expected = decode()
   const existingDecoded =
     encoding === 'br' &&
@@ -555,32 +558,27 @@ export async function uploadToR2Immutable(
     existing.bytes[1] === 0x8b
       ? gunzipSync(existing.bytes)
       : existing.bytes
-  if (!existingDecoded.equals(expected)) {
-    if (unpublished)
-      return uploadToR2(
-        key,
-        payload,
-        contentType,
-        cacheControl,
-        false,
-        bucket,
-        resolvedEncoding,
-      )
+  if (existingDecoded.equals(expected)) {
+    if ((existing.contentEncoding ?? undefined) === encoding) return r2PublicUrl(key)
+  } else if (!unpublished) {
     throw new R2ImmutableConflict(
       `${key} already holds different bytes: refusing to overwrite`,
     )
   }
-  if ((existing.contentEncoding ?? undefined) !== encoding)
-    return uploadToR2(
-      key,
-      payload,
-      contentType,
-      cacheControl,
-      false,
-      bucket,
-      resolvedEncoding,
+  // a retry can outlive the lease that observed these bytes.
+  if (!existing.etag) throw new Error(`${key} has no ETag for replacement`)
+  try {
+    return await put({ etag: existing.etag })
+  } catch (error) {
+    if (!(error instanceof R2PreconditionFailed)) throw error
+    const winner = await readR2ObjectWithMetadata(key, undefined, bucket)
+    if (
+      winner?.bytes.equals(expected) &&
+      (winner.contentEncoding ?? undefined) === encoding
     )
-  return r2PublicUrl(key)
+      return r2PublicUrl(key)
+    throw error
+  }
 }
 
 export function r2PublicUrl(key: string): string {

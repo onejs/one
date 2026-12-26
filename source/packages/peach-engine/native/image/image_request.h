@@ -5,6 +5,7 @@
 #include <array>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <deque>
 #include <list>
 #include <optional>
@@ -65,6 +66,7 @@ class ImageRequests {
                         const std::string& mode, bool source_rect, bool raster);
   static std::optional<DecodeRequest> prefetch(const std::string& uri, const std::string& key);
   static bool svg_uri(const std::string& uri);
+  static bool svg_bytes(const uint8_t* data, size_t size);
   static bool video_uri(const std::string& uri);
   static DecodePlan decode_plan(const std::string& uri, bool svg_bytes,
                                std::optional<double> width, std::optional<double> height,

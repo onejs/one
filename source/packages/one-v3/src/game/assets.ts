@@ -77,9 +77,7 @@ type AssetRecord = {
   cpu: number
   gpu: number
   lastUsedFrame: number
-  loader?: () => Promise<unknown>
-  measureCpu: (data: unknown) => number
-  setData: (data: unknown) => void
+  load?: () => Promise<void>
   clearData: () => void
   retainCpu: boolean
   error?: string
@@ -99,7 +97,12 @@ const freeSlots: number[] = []
 const pools: PoolRecord[] = [
   { id: 0, label: 'default', cpuBudget: Infinity, gpuBudget: Infinity },
 ]
-const attachedWorlds = new Set<World>()
+// a world created during server rendering or an abandoned render never mounts a view to detach it
+const attachedWorlds = new Set<WeakRef<World>>()
+const worldRefs = new WeakMap<World, WeakRef<World>>()
+const releasedWorlds = new FinalizationRegistry<WeakRef<World>>((ref) =>
+  attachedWorlds.delete(ref),
+)
 const changeListeners = new Set<() => void>()
 const evictListeners = new Set<(record: AssetRecord) => void>()
 let notifyPending = false
@@ -125,15 +128,23 @@ export function scheduleNotify() {
 }
 
 function emitAssetEvent(payload: AssetEventPayload) {
-  for (const world of attachedWorlds) {
+  for (const ref of attachedWorlds) {
+    const world = ref.deref()
+    if (!world) continue
     world.write(AssetEvent, payload)
     world.requestRender()
   }
 }
 
 export function attachWorldAssets(world: World) {
-  attachedWorlds.add(world)
-  return () => void attachedWorlds.delete(world)
+  let ref = worldRefs.get(world)
+  if (!ref) {
+    ref = new WeakRef(world)
+    worldRefs.set(world, ref)
+    releasedWorlds.register(world, ref)
+  }
+  attachedWorlds.add(ref)
+  return () => void attachedWorlds.delete(ref)
 }
 
 export function watchAssets(listener: () => void) {
@@ -186,7 +197,6 @@ export class AssetStore<T> {
   ): number {
     const poolId = options.pool ?? 0
     if (!pools[poolId]) throw new RangeError(`unknown asset pool ${poolId}`)
-    const loader = isLoaderFn(dataOrLoader) ? dataOrLoader : undefined
     let slot = freeSlots.pop()
     let generation = 1
     if (slot !== undefined) {
@@ -196,13 +206,12 @@ export class AssetStore<T> {
       slot = records.length
     }
     const id = (slot | (generation << genShift)) >>> 0
+    let loader: (() => Promise<T>) | undefined
     let cpu = 0
-    if (!loader) {
-      // dataOrLoader is T when not a function (asset data types are objects/typed arrays)
-      const data = dataOrLoader
-      if (isLoaderFn(data)) throw new Error('unreachable')
-      this.values.set(id, data)
-      cpu = this.measure(data)
+    if (isLoaderFn(dataOrLoader)) loader = dataOrLoader
+    else {
+      this.values.set(id, dataOrLoader)
+      cpu = this.measure(dataOrLoader)
     }
     const record: AssetRecord = {
       slot,
@@ -218,15 +227,6 @@ export class AssetStore<T> {
       cpu,
       gpu: 0,
       lastUsedFrame: frameCounter,
-      loader,
-      measureCpu: (raw) => {
-        const stored = this.values.get(id)
-        return stored !== undefined ? this.measure(stored) : 0
-      },
-      setData: (raw) => {
-        // loader returned T directly via wrapLoader below
-        void raw
-      },
       clearData: () => {
         const value = this.values.get(id)
         this.values.delete(id)
@@ -237,10 +237,30 @@ export class AssetStore<T> {
       forEachDependency: options.forEachDependency,
     }
     if (loader) {
-      record.loader = async () => {
-        const loaded = await loader()
-        this.values.set(id, loaded)
-        return loaded
+      // evicting a loader keeps its handle, so two requests can finish out of order
+      let latest = 0
+      record.load = async () => {
+        const attempt = ++latest
+        const current = () => attempt === latest && record.state === 'loading'
+        record.state = 'loading'
+        record.error = undefined
+        try {
+          const value = await loader()
+          if (!current()) return options.onDrop?.(value)
+          record.cpu = this.measure(value)
+          this.values.set(id, value)
+        } catch (error) {
+          if (!current()) return
+          record.state = 'failed'
+          record.error = error instanceof Error ? error.message : String(error)
+          emitAssetEvent({ id, state: 'failed', error: record.error })
+          return
+        }
+        record.state = 'ready'
+        record.version++
+        record.lastUsedFrame = frameCounter
+        scheduleNotify()
+        emitAssetEvent({ id, state: 'ready' })
       }
     }
     records[slot] = record
@@ -263,7 +283,7 @@ export class AssetStore<T> {
       const value = this.values.get(id)
       if (value !== undefined) return { id, record: rec, value }
     }
-    if (rec.state === 'evicted' && rec.loader) triggerLoad(rec)
+    if (rec.state === 'evicted') void rec.load?.()
     if (rec.fallback) return this.resolve(rec.fallback)
     return undefined
   }
@@ -275,24 +295,8 @@ export class AssetStore<T> {
     return this.values.get(id)
   }
 
-  /** sets updated data in place (e.g. setMaterial) and bumps version */
-  set(id: number, value: T) {
-    const rec = lookup(id)
-    if (!rec || rec.kind !== this.kind) return
-    this.values.set(id, value)
-    rec.cpu = this.measure(value)
-    rec.version++
-    scheduleNotify()
-  }
-
-  entries(): Array<{ id: number; record: AssetRecord; value: T | undefined }> {
-    const out: Array<{ id: number; record: AssetRecord; value: T | undefined }> = []
-    for (const rec of records) {
-      if (rec && rec.kind === this.kind) {
-        out.push({ id: rec.id, record: rec, value: this.values.get(rec.id) })
-      }
-    }
-    return out
+  entries() {
+    return this.values.entries()
   }
 }
 
@@ -309,7 +313,7 @@ export function hold(id: number) {
     return
   }
   rec.holds++
-  if (rec.state === 'evicted' && rec.loader) triggerLoad(rec)
+  if (rec.state === 'evicted') void rec.load?.()
 }
 
 export function release(id: number) {
@@ -343,7 +347,7 @@ export function custom<T>(
 export function read(id: number): unknown {
   const rec = lookup(id)
   if (!rec || rec.kind !== 'custom') return undefined
-  if (rec.state === 'evicted' && rec.loader) triggerLoad(rec)
+  if (rec.state === 'evicted') void rec.load?.()
   return customStore.get(id)
 }
 
@@ -370,35 +374,8 @@ export function touchAsset(id: number) {
   scheduleNotify()
 }
 
-function triggerLoad(rec: AssetRecord) {
-  if (!rec.loader || rec.state === 'loading' || rec.state === 'ready') return
-  rec.state = 'loading'
-  rec.error = undefined
-  const expectedGen = rec.generation
-  void rec
-    .loader()
-    .then((data) => {
-      if (rec.generation !== expectedGen || rec.state === 'released') {
-        rec.clearData()
-        return
-      }
-      rec.cpu = rec.measureCpu(data)
-      rec.state = 'ready'
-      rec.version++
-      rec.lastUsedFrame = frameCounter
-      scheduleNotify()
-      emitAssetEvent({ id: rec.id, state: 'ready' })
-    })
-    .catch((err: unknown) => {
-      if (rec.generation !== expectedGen || rec.state === 'released') return
-      rec.state = 'failed'
-      rec.error = err instanceof Error ? err.message : String(err)
-      emitAssetEvent({ id: rec.id, state: 'failed', error: rec.error })
-    })
-}
-
 function evictRecord(rec: AssetRecord) {
-  const wasLoader = Boolean(rec.loader)
+  const wasLoader = Boolean(rec.load)
   rec.clearData()
   rec.cpu = 0
   rec.gpu = 0
@@ -446,12 +423,12 @@ export function syncAssetLifetimes(): AssetMemoryStats {
     if (!rec || rec.state === 'released') return
     rec.uses++
     rec.lastUsedFrame = frameCounter
-    if (rec.state === 'evicted' && rec.loader) triggerLoad(rec)
+    if (rec.state === 'evicted') void rec.load?.()
     if (rec.fallback && rec.state !== 'ready') markUse(rec.fallback)
     rec.forEachDependency?.(markUse)
   }
 
-  for (const world of attachedWorlds) world.forEachReferencedAsset(markUse)
+  for (const ref of attachedWorlds) ref.deref()?.forEachReferencedAsset(markUse)
 
   for (const rec of records) {
     if (!rec || rec.pool !== 0) continue

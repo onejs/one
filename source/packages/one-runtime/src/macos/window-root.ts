@@ -6,13 +6,12 @@ import {
   type ReactNode,
 } from 'react'
 import { setFrameEventDispatch } from '../core/ios/frame-event-registration'
+import { createDesktopCore, type NativeSurfaceBridge } from '../core/ios/native-core'
 import { setStyleScheme, type DeviceMetrics } from '../native/style-viewport'
 import { withNativeStylesheets } from '../one/native-stylesheets'
 import { Personality, type PeachDevice } from '../web/coreContract'
 import { installDOMGlobals } from '../web/dom-window'
 import { createRoot } from '../web/react-client'
-import { createMacNativeCore } from './native-core'
-import type { NativeSurfaceBridge } from '../core/ios/native-core'
 
 type Mount = (identifier: string, route: string) => ReactNode | Promise<ReactNode>
 
@@ -71,7 +70,7 @@ export function installMacWindowRenderer(
       cornerRadii: metrics.cornerRadii,
     }
     const changes = new Set<() => void>()
-    const core = createMacNativeCore({
+    const core = createDesktopCore('macos', {
       call,
       commit,
       styleViewport: () => device,

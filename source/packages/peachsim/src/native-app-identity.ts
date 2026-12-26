@@ -10,6 +10,7 @@
 
 import { findBundleFooter } from '@peach/globals/bundle-global-footer'
 import { nativeAppIdentityFromAndroidManifest } from './android-app-identity'
+import { isAndroidManifestPermissions } from './androidGradleContract'
 export {
   applyNativeAppIdentity,
   applyNativeRootModuleName,
@@ -227,20 +228,7 @@ export function isNativeAppIdentity(value: unknown): value is NativeAppIdentity 
     return false
   if (
     value.androidManifestPermissions !== undefined &&
-    (!Array.isArray(value.androidManifestPermissions) ||
-      !value.androidManifestPermissions.every(
-        (permission: unknown) =>
-          isRecord(permission) &&
-          typeof permission.name === 'string' &&
-          permission.name.length > 0 &&
-          Number.isInteger(permission.minSdkVersion) &&
-          typeof permission.minSdkVersion === 'number' &&
-          permission.minSdkVersion > 0 &&
-          (permission.maxSdkVersion === undefined ||
-            (typeof permission.maxSdkVersion === 'number' &&
-              Number.isInteger(permission.maxSdkVersion) &&
-              permission.maxSdkVersion >= 0)),
-      ))
+    !isAndroidManifestPermissions(value.androidManifestPermissions)
   )
     return false
   if (

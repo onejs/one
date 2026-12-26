@@ -204,15 +204,17 @@ export async function buildCoreAppRelease(
   return release
 }
 
-// bundle a production AOT module graph into one tree-shaken, minified IIFE so
-// shipped bundles drop unused framework exports and per-module ESM interop helpers.
-export async function bundleReleaseAot(aot: NativeAotGraph): Promise<string> {
+// desktop hosts import app.js as a module, which preserves top-level await in lazy routes.
+export async function bundleReleaseAot(
+  aot: NativeAotGraph,
+  format: 'iife' | 'esm' = 'iife',
+): Promise<string> {
   const oneSource = frameworkFile('packages/one-v3/src') + '/'
   const byId = new Map(aot.modules.map((module) => [module.id, module]))
   const result = await Bun.build({
     entrypoints: [aot.entry],
     target: 'browser',
-    format: 'iife',
+    format,
     minify: true,
     define: aot.define,
     plugins: [

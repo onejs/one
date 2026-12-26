@@ -6321,7 +6321,7 @@ function trackInteraction(container: Container, event: PeachEvent) {
 }
 
 function createOneRenderer() {
-  if (typeof globalThis.__peachSchedulerPolicy === 'function') installRuntimeScheduler()
+  installRuntimeScheduler()
   type LiveSample = { props: ReactHostProps; sources: Set<Value<unknown>> }
   type LiveProps = {
     type: string

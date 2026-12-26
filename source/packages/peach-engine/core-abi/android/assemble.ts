@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import {
   copyFileSync,
-  existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -40,15 +39,15 @@ import {
   nitroActivity,
   nitroActivitySource,
 } from './nitro-packages'
-import { type AndroidReleaseSigning, sdkTools } from './package-apk'
 import {
   androidABI,
   androidHostKey,
   readAndroidRuntime,
   type AndroidRuntimeTarget,
 } from './runtime'
-import { androidNdkTool, jdkTool, requireJdk } from './sdk'
+import { jdkTool, requireJdk, sdkTools } from './sdk'
 import { androidServiceLibraries } from './service-inputs'
+import type { AndroidReleaseSigning } from './package-apk'
 import type { AndroidModuleInputs } from '@one/bundler/android-modules'
 
 // the keystore's passwords and, when it holds more than one key, the alias
@@ -124,13 +123,7 @@ export async function assembleInstalledAndroidApp({
     output,
     join(toolDirectory, 'bin/one-linux-vm'),
   )
-  const { sdk } = sdkTools(37, process.env.ANDROID_NDK_ROOT ? undefined : runtime.ndk)
-  const ndk = process.env.ANDROID_NDK_ROOT || join(sdk, 'ndk', runtime.ndk)
-  const strip = androidNdkTool(ndk, 'llvm-strip')
-  if (!existsSync(strip))
-    throw new Error(
-      `Missing Android NDK tool ${strip}. Set ANDROID_NDK_ROOT to an installed NDK or install ndk;${runtime.ndk} and unset ANDROID_NDK_ROOT.`,
-    )
+  const { sdk, ndk, strip } = sdkTools(37, { ndk: runtime.ndk })
   // gradle and the sdk tools the build starts find the same sdk
   process.env.ANDROID_HOME = sdk
   const app = await generateAndroidApp(root, output)

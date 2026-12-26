@@ -11,7 +11,7 @@ import {
 } from 'node:fs'
 import { mkdtemp, rename, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { bunExecutable, bunEnvironment } from '@one/bundler/bun-process'
 import { findProjectModule } from '@one/bundler/module-resolver'
@@ -31,8 +31,18 @@ export const nativeCompilerPackage = '@one/native-compiler'
 export const headlessRuntimeArchivePrefix = 'one-headless-runtime-'
 export const stageRuntimeArchivePrefix = 'one-stage-runtime-'
 
-export function oneRuntimePackageName(slice: string) {
-  return `@one/runtime-${slice}`
+export function oneRuntimePackageName(slice: string, reactNative = false) {
+  return `@one/runtime-${slice}${reactNative ? '-react-native' : ''}`
+}
+
+export function nativeArchiveStem(name: string) {
+  return name.replace(/^@/, '').replace('/', '-')
+}
+
+// the plain slice's name also prefixes the react-native slice
+export function isNativePackageArchive(file: string, name: string) {
+  const prefix = nativeArchiveStem(name) + '-'
+  return file.startsWith(prefix) && /^\d/.test(file.slice(prefix.length))
 }
 
 export const nativeTargetSlices = {
@@ -204,8 +214,7 @@ export async function installNativeRelease(
     if (!missing.length) return installRoot
     const archives = await releaseArchives(commit, origin)
     const selected = missing.map((name) => {
-      const prefix = name.replace(/^@/, '').replace('/', '-') + '-'
-      const archive = archives.find((entry) => entry.name.startsWith(prefix))
+      const archive = archives.find((entry) => isNativePackageArchive(entry.name, name))
       if (!archive) throw new Error(`This One release has no ${label}`)
       return archive
     })
@@ -265,26 +274,29 @@ export async function installWebRuntime(releaseRoot: URL, kind: 'headless' | 'st
   })
 }
 
+// the first import of one.config.ts fixes its values for the rest of the process
+export function setNativeBuildEnvironment(target: NativeBuildTarget) {
+  const platform =
+    target === 'android-x86_64' ? 'android' : target === 'ios-simulator' ? 'ios' : target
+  process.env.NODE_ENV = 'production'
+  process.env.ONE_PLATFORM = platform
+  return platform
+}
+
 export async function nativeBuildPackages(
   root: string,
   releaseRoot: URL | undefined,
   target: NativeBuildTarget,
   runtime?: string,
-  reactNative = false,
 ) {
-  const platform = target.startsWith('android')
-    ? 'android'
-    : target === 'linux' || target === 'windows'
-      ? target
-      : 'apple'
+  const platform = setNativeBuildEnvironment(target)
   return nativeToolPackages(
     root,
     releaseRoot,
-    platform,
+    platform === 'ios' || platform === 'macos' ? 'apple' : platform,
     nativeTargetNames[target] + ' build support',
     target,
     runtime,
-    reactNative,
   )
 }
 
@@ -307,15 +319,40 @@ export async function nativeDevPackages(
 
 // a react native app downloads the react native runtime slice for its target
 // instead of the plain one; every other app never fetches it
-function runtimeSlice(target: NativeBuildTarget, reactNative: boolean) {
+async function runtimePackageFor(
+  root: string,
+  target: NativeBuildTarget,
+  reactNative?: boolean,
+) {
   const slice = nativeTargetSlices[target]
-  return reactNative &&
-    (target === 'ios' ||
-      target === 'ios-simulator' ||
-      target === 'android' ||
-      target === 'android-x86_64')
-    ? slice + '-react-native'
-    : slice
+  if (target === 'macos' || target === 'linux' || target === 'windows')
+    return oneRuntimePackageName(slice)
+  if (reactNative === undefined) {
+    const { loadOneOptions } = await import('@one/bundler/project-options')
+    const { native } = await loadOneOptions(root)
+    reactNative = native !== false && native.reactNative
+  }
+  return oneRuntimePackageName(slice, reactNative)
+}
+
+function runtimeDirectory(root: string, name: string, label: string) {
+  const manifest = findProjectModule(root, name + '/runtime.json')
+  if (!manifest) throw new Error(`This One release is missing ${label} (${name})`)
+  return dirname(manifest)
+}
+
+export async function installedRuntimeDirectory(
+  root: string,
+  target: NativeBuildTarget,
+  runtime?: string,
+) {
+  setNativeBuildEnvironment(target)
+  if (runtime) return resolve(runtime)
+  return runtimeDirectory(
+    root,
+    await runtimePackageFor(root, target),
+    nativeTargetNames[target] + ' runtime',
+  )
 }
 
 async function nativeToolPackages(
@@ -325,24 +362,23 @@ async function nativeToolPackages(
   label: string,
   target?: NativeBuildTarget,
   runtime?: string,
-  reactNative = false,
+  reactNative?: boolean,
 ) {
   const runtimePackage =
-    target && oneRuntimePackageName(runtimeSlice(target, reactNative))
+    !runtime &&
+    target &&
+    releaseRoot &&
+    (await runtimePackageFor(root, target, reactNative))
   const packageRoot = releaseRoot
     ? await installNativeRelease(
         root,
         releaseRoot,
-        [nativeCompilerPackage, ...(!runtime && runtimePackage ? [runtimePackage] : [])],
+        [nativeCompilerPackage, ...(runtimePackage ? [runtimePackage] : [])],
         label,
       )
     : root
   const entry = nativeToolEntry(packageRoot, platform, label)
-  if (!runtime && runtimePackage && releaseRoot) {
-    const manifest = findProjectModule(packageRoot, runtimePackage + '/runtime.json')
-    if (!manifest) throw new Error(`This One release is missing ${label}`)
-    runtime = dirname(manifest)
-  }
+  if (runtimePackage) runtime = runtimeDirectory(packageRoot, runtimePackage, label)
   return { entry, runtime, dependencyRoot: packageRoot }
 }
 

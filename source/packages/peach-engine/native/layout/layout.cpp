@@ -2664,6 +2664,7 @@ struct GridMeasure {
   peach_block::Size containing;
   peach_block::Size size;
   bool widthOnly;
+  bool rawContent;
 };
 
 struct BlockCache {
@@ -2966,20 +2967,12 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
     return size;
   }
   peach_block::IntrinsicSize intrinsicSize(int32_t slot) override { return gReplacedSizes.at(slot).intrinsic(); }
-  // yoga has no min-content size, so an atomic box's is its max-content size
-  void atomicWidths(int32_t slot, peach_block::Size containing, double& min, double& max) override {
+  double contentWidth(int32_t slot, peach_block::Size containing, peach_block::Unit keyword) override {
+    using peach_grid::SizeKind;
     probed();
     eraseBlockPlacementsUp(gNodes[slot]);
-    if (gridDisplay(gBlock[slot])) {
-      using peach_grid::SizeKind;
-      min = layoutGridItem(slot, {{{SizeKind::MinContent}, {SizeKind::MaxContent}}}, containing, false).width;
-      max = layoutGridItem(slot, {{{SizeKind::MaxContent}, {SizeKind::MaxContent}}}, containing, false).width;
-      return;
-    }
-    const BlockStyleOverride scopedStyle(slot);
-    const auto size = peach_layout::layoutAtomicFlex(facebook::yoga::resolveRef(gNodes[slot]),
-                                                    NAN, containing.width, containing.height, NAN);
-    min = max = size.width;
+    const peach_grid::AxisSize width{keyword == peach_block::kMinContent ? SizeKind::MinContent : SizeKind::MaxContent};
+    return cachedGridMeasure(slot, {{width, {SizeKind::MaxContent}}}, containing, true, true).width;
   }
   bool measuredWidths(int32_t slot, peach_block::WidthConstraint space, double& min,
                       double& max) override {
@@ -3190,7 +3183,8 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
   peach_block::Size gridContents(int32_t slot, peach_grid::Request request, const double inset[4], bool placing,
                                  const peach_grid::InheritedTracks* inherited = nullptr,
                                  const std::array<peach_grid::RepeatSize, 2>& repeatSizes = {},
-                                 double* firstBaseline = nullptr, peach_grid::RowLimits rowLimits = {}) {
+                                 double* firstBaseline = nullptr, peach_grid::RowLimits rowLimits = {},
+                                 bool widthOnly = false) {
     static const peach_grid::Style initial;
     const auto contained = style(slot).containedSize;
     if (!std::isnan(contained.width) && request[0].kind != peach_grid::SizeKind::Exact)
@@ -3199,7 +3193,26 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
       request[1] = {peach_grid::SizeKind::Exact, std::max(rowLimits.min, std::min(rowLimits.max, contained.height))};
     const auto* authored = peach_grid::styles(slot).container;
     return peach_grid::layout(*this, slot, authored ? *authored : initial, request, inset, placing, inherited,
-                             repeatSizes, firstBaseline, rowLimits);
+                             repeatSizes, firstBaseline, rowLimits, widthOnly);
+  }
+
+  peach_block::Size cachedGridMeasure(int32_t slot, peach_grid::Request request, peach_block::Size containing,
+                                      bool widthOnly, bool rawContent) {
+    auto& cache = blockCache(slot);
+    for (const auto& previous : cache.grid) {
+      if (previous.rawContent == rawContent &&
+          (!previous.widthOnly || widthOnly) &&
+          previous.request[0].kind == request[0].kind &&
+          previous.request[1].kind == request[1].kind &&
+          matchValue(previous.request[0].value, request[0].value) &&
+          matchValue(previous.request[1].value, request[1].value) &&
+          matchValue(previous.containing.width, containing.width) &&
+          matchValue(previous.containing.height, containing.height)) return previous.size;
+    }
+    const auto size = layoutGridItem(slot, request, containing, false, nullptr, nullptr, widthOnly, rawContent);
+    if (gMeasureRequests.empty() && !gHostMeasureFailed)
+      saveBlockMeasurement(cache.grid, cache.nextGrid, {request, containing, size, widthOnly, rawContent});
+    return size;
   }
 
   peach_block::Size measure(int32_t slot, peach_grid::Request request, peach_block::Size containing,
@@ -3210,26 +3223,13 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
       return layoutGridText(slot, request);
     }
     if (inherited) return layoutGridItem(slot, request, containing, false, inherited);
-    widthOnly &= !gridDisplay(gBlock[slot]) && !box.replaced && box.display != peach_block::kAtomic;
-    auto& cache = blockCache(slot);
-    for (const auto& previous : cache.grid) {
-      if ((!previous.widthOnly || widthOnly) &&
-          previous.request[0].kind == request[0].kind &&
-          previous.request[1].kind == request[1].kind &&
-          matchValue(previous.request[0].value, request[0].value) &&
-          matchValue(previous.request[1].value, request[1].value) &&
-          matchValue(previous.containing.width, containing.width) &&
-          matchValue(previous.containing.height, containing.height)) return previous.size;
-    }
-    const auto size = layoutGridItem(slot, request, containing, false, nullptr, nullptr, widthOnly);
-    if (gMeasureRequests.empty() && !gHostMeasureFailed)
-      saveBlockMeasurement(cache.grid, cache.nextGrid, {request, containing, size, widthOnly});
-    return size;
+    widthOnly &= !box.replaced;
+    return cachedGridMeasure(slot, request, containing, widthOnly, false);
   }
   bool sameIntrinsicWidths(int32_t slot) override {
     const auto& box = style(slot);
-    // the yoga path treats both intrinsic width modes as an undefined width
-    return !gridDisplay(gBlock[slot]) && box.display == peach_block::kAtomic && !box.replaced;
+    return !gridDisplay(gBlock[slot]) && box.display == peach_block::kAtomic && !box.replaced &&
+        peach_layout::hasOneContentWidth(facebook::yoga::resolveRef(gNodes[slot]));
   }
   double firstBaseline(int32_t slot, peach_grid::Request request, peach_block::Size containing,
                        const peach_grid::InheritedTracks* inherited) override {
@@ -3346,7 +3346,8 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
 
   peach_block::Size layoutGridItem(int32_t slot, peach_grid::Request request, peach_block::Size containing, bool placing,
                                   const peach_grid::InheritedTracks* inherited = nullptr,
-                                  double* firstBaseline = nullptr, bool widthOnly = false) {
+                                  double* firstBaseline = nullptr, bool widthOnly = false,
+                                  bool contentWidth = false) {
     using peach_grid::SizeKind;
     const auto& box = style(slot);
     const auto usedPadding = gridPadding(box, containing.width);
@@ -3356,7 +3357,7 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
     const double edges[] = {inset[peach_block::kLeft] + inset[peach_block::kRight],
                             inset[peach_block::kTop] + inset[peach_block::kBottom]};
     for (int axis = 0; axis < 2; ++axis) {
-      if (request[axis].kind == SizeKind::Exact) continue;
+      if (request[axis].kind == SizeKind::Exact || (contentWidth && axis == 0)) continue;
       const auto preferred = axis == 0 ? box.width : box.height;
       const double basis = axis == 0 ? containing.width : containing.height;
       const double points = preferred.resolve(basis);
@@ -3366,21 +3367,44 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
     const double ratio = box.aspectRatio;
     bool ratioHeightMinimum = false;
     if (ratio > 0 && (request[0].kind == SizeKind::Exact) != (request[1].kind == SizeKind::Exact)) {
-      const int from = request[0].kind == SizeKind::Exact ? 0 : 1;
-      const int to = 1 - from;
-      const double size = request[from].value - (box.contentBox ? edges[from] : 0);
-      const double preferred = (from == 0 ? size / ratio : size * ratio) + (box.contentBox ? edges[to] : 0);
+      const auto to = request[0].kind == SizeKind::Exact ? peach_grid::kRow : peach_grid::kColumn;
+      const int from = 1 - to;
+      const double preferred = peach_grid::sizeFromAspectRatio(box, to, request[from].value, edges[from], edges[to]);
       request[to] = {SizeKind::Exact, std::max(edges[to], preferred)};
-      ratioHeightMinimum = grid && to == 1 && !box.clips &&
+      ratioHeightMinimum = grid && to == peach_grid::kRow && !box.clips &&
           (box.minHeight.unit == peach_block::kUnset || box.minHeight.unit == peach_block::kAuto);
     }
     if (!placing && !firstBaseline && !ratioHeightMinimum &&
         request[0].kind == SizeKind::Exact && request[1].kind == SizeKind::Exact)
       return {request[0].value, request[1].value};
+    const auto limit = [&](int axis, peach_block::Length length, double otherwise) {
+      if (contentWidth && axis == 0) return otherwise;
+      const double basis = axis == 0 ? containing.width : containing.height;
+      const double value = length.resolve(basis);
+      return std::isfinite(value) ? std::max(0.0, value - (box.contentBox ? 0 : edges[axis])) : otherwise;
+    };
+    const auto constrain = [&](int axis, double value) {
+      const double min = limit(axis, axis == 0 ? box.minWidth : box.minHeight, 0);
+      const double max = limit(axis, axis == 0 ? box.maxWidth : box.maxHeight, INFINITY);
+      return std::max(min, std::min(max, value));
+    };
     if (!grid && box.display == peach_block::kAtomic && !box.replaced) {
       probed();
       YGNodeRef node = gNodes[slot];
       auto* yoga = facebook::yoga::resolveRef(node);
+      if (request[0].kind != SizeKind::Exact) {
+        const double definiteHeight = request[1].kind == SizeKind::Exact
+            ? constrain(1, request[1].value - edges[1]) + edges[1]
+            : NAN;
+        const auto width = [&](bool least) {
+          return peach_layout::flexContentWidth(yoga, least, containing.width, definiteHeight);
+        };
+        double used = width(request[0].kind == SizeKind::MinContent);
+        if (request[0].kind == SizeKind::FitContent && used > request[0].value)
+          used = std::max(width(true), request[0].value);
+        request[0] = {SizeKind::Exact, constrain(0, used - edges[0]) + edges[0]};
+      }
+      if (widthOnly) return {request[0].value, 0};
       using facebook::yoga::Dimension;
       const auto width = yoga->style().dimension(Dimension::Width);
       const auto height = yoga->style().dimension(Dimension::Height);
@@ -3392,12 +3416,12 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
                 std::max(0.0, request[axis].value - (box.contentBox ? edges[axis] : 0)))));
       }
       yoga->setDirty(true);
-      YGNodeCalculateLayout(node,
-          request[0].kind == SizeKind::Exact ? yogaLength(containing.width) : YGUndefined,
+      YGNodeCalculateLayout(node, yogaLength(containing.width),
           request[1].kind == SizeKind::Exact ? yogaLength(containing.height) : YGUndefined,
           YGDirectionLTR);
       yoga->style().setDimension(Dimension::Width, width);
       yoga->style().setDimension(Dimension::Height, height);
+      if (placing && YGNodeGetHasNewLayout(node)) markReadbackPath(node);
       if (placing && box.sizeContainment)
         gContainedContent[slot] = {YGNodeLayoutGetWidth(node) - edges[0],
                                   YGNodeLayoutGetHeight(node) - edges[1]};
@@ -3405,16 +3429,6 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
     }
     for (int axis = 0; axis < 2; ++axis)
       request[axis].value = std::max(0.0, request[axis].value - edges[axis]);
-    const auto limit = [&](int axis, peach_block::Length length, double otherwise) {
-      const double basis = axis == 0 ? containing.width : containing.height;
-      const double value = length.resolve(basis);
-      return std::isfinite(value) ? std::max(0.0, value - (box.contentBox ? 0 : edges[axis])) : otherwise;
-    };
-    const auto constrain = [&](int axis, double value) {
-      const double min = limit(axis, axis == 0 ? box.minWidth : box.minHeight, 0);
-      const double max = limit(axis, axis == 0 ? box.maxWidth : box.maxHeight, INFINITY);
-      return std::max(min, std::min(max, value));
-    };
     peach_block::Size size{request[0].value, request[1].value};
     if (grid) {
       double min = limit(1, box.minHeight, 0);
@@ -3448,7 +3462,7 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
       repeats[peach_grid::kRow] = repeatSize(peach_grid::kRow, min, max, minWidth, maxWidth);
       if (exact && bounded) request[1].value = std::max(min, std::min(max, request[1].value));
       size = gridContents(slot, request, inset, placing, inherited, repeats, firstBaseline,
-                          bounded && !exact ? peach_grid::RowLimits{min, max} : peach_grid::RowLimits{});
+                          bounded && !exact ? peach_grid::RowLimits{min, max} : peach_grid::RowLimits{}, widthOnly);
     } else if (box.replaced) {
       const bool widthExact = request[0].kind == SizeKind::Exact;
       const bool heightExact = request[1].kind == SizeKind::Exact;
@@ -3526,7 +3540,8 @@ YGSize blockMeasure(int32_t slot, float width, YGMeasureMode widthMode, float he
       if (mode == YGMeasureModeAtMost) return {SizeKind::FitContent, size};
       return {SizeKind::MaxContent};
     };
-    const auto size = tree.gridContents(slot, {request(width, widthMode), request(height, heightMode)}, inset, false);
+    const auto size = tree.gridContents(slot, {request(width, widthMode), request(height, heightMode)}, inset, false,
+                                        nullptr, {}, nullptr, {}, widthOnly);
     return {static_cast<float>(size.width), static_cast<float>(size.height)};
   }
   double used = width;
@@ -4318,6 +4333,21 @@ YGSize measureBlockNode(YGNodeConstRef node, float width, YGMeasureMode widthMod
   return size;
 }
 
+// whether a block's content is as wide whatever its height: text, and boxes that state their width in pixels
+bool isOneWidthAtAnyHeight(YGNodeConstRef node) {
+  const int32_t slot = slotOf(node);
+  const uint8_t block = gBlock[slot];
+  if (block != kDisplayBlock && block != kDisplayFlowRoot && block != kDisplayInlineBlock) return false;
+  YogaBlockTree tree(false);
+  const auto& children = sourceChildren(slot);
+  return std::all_of(children.begin(), children.end(), [&](const facebook::yoga::Node* child) {
+    const auto& style = tree.style(slotOf(child));
+    return style.display == peach_block::kText ||
+        (style.width.unit == peach_block::kPoint && !style.replaced &&
+         !style.minWidth.intrinsic() && !style.maxWidth.intrinsic());
+  });
+}
+
 void updateBlockDelegate(int32_t slot) {
   using Node = facebook::yoga::Node;
   static constexpr YGMeasureFunc measure = [](YGNodeConstRef node, float width, YGMeasureMode widthMode,
@@ -4328,8 +4358,14 @@ void updateBlockDelegate(int32_t slot) {
       YGMeasureMode widthMode, float height, YGMeasureMode heightMode) {
     return measureBlockNode(node, width, widthMode, height, heightMode, widthMode == YGMeasureModeAtMost);
   };
-  static constexpr Node::ExternalLayout block{measure, minContent, nullptr, invalidateBlockRoot, queueBlockRoot};
-  static constexpr Node::ExternalLayout cssBlock{measure, minContent, blockBaseline, invalidateBlockRoot, queueBlockRoot};
+  static constexpr auto maxContentWidth = [](YGNodeConstRef node, float height) {
+    return measureBlockNode(node, YGUndefined, YGMeasureModeUndefined, height,
+        YGFloatIsUndefined(height) ? YGMeasureModeUndefined : YGMeasureModeExactly, true).width;
+  };
+  static constexpr Node::ExternalLayout block{measure, minContent, nullptr, invalidateBlockRoot, queueBlockRoot,
+      false, maxContentWidth, isOneWidthAtAnyHeight};
+  static constexpr Node::ExternalLayout cssBlock{measure, minContent, blockBaseline, invalidateBlockRoot,
+      queueBlockRoot, false, maxContentWidth, isOneWidthAtAnyHeight};
   auto* node = facebook::yoga::resolveRef(gNodes[slot]);
   const auto policy = gTextMeasures[slot].policy;
   const bool css = gFlags[slot] & kCssLayout;
@@ -4645,6 +4681,7 @@ void placeRoots() {
         auto bleed = insets;
         auto band = safeBand;
         bleed.keyboardBottom = band.keyboardBottom = keyboardInset - consumed;
+        const peach_swift::ContainerScope container(tree, {proposal.width, proposal.height});
         peach_swift::placeChildren(tree, slot, {width, availableHeight}, proposal, rootInsets, bleed, band);
       }
       if (!gSwiftMatches.empty()) placeMatchedChildren(tree, node, slot);
@@ -4858,7 +4895,7 @@ void calculateWithRoots(YGNodeRef root, float width, float height, YGDirection d
   if (calculateDirtyBoundaries(root, direction)) {
     if (!gRootTasks.empty()) placeRoots();
     if (!gMeasureRequests.empty() || gHostMeasureFailed)
-      facebook::yoga::invalidateMinContentMeasurements();
+      facebook::yoga::invalidateContentMeasurements();
     return;
   }
   for (size_t index = 0; index < gPreciseLayoutOrigins.size();) {
@@ -4927,7 +4964,7 @@ void calculateWithRoots(YGNodeRef root, float width, float height, YGDirection d
   }
 #endif
   if (!gMeasureRequests.empty() || gHostMeasureFailed)
-    facebook::yoga::invalidateMinContentMeasurements();
+    facebook::yoga::invalidateContentMeasurements();
 }
 
 }  // namespace
@@ -7048,7 +7085,7 @@ void peach_layout_calculate(int32_t rootSlot, float width, float height, int dir
   if (!gViewportFixed.empty()) {
     placeViewportFixed(root, width, height);
     if (!gMeasureRequests.empty() || gHostMeasureFailed)
-      facebook::yoga::invalidateMinContentMeasurements();
+      facebook::yoga::invalidateContentMeasurements();
     if (failedHostMeasure()) return;
     flushTextMetadata();
   }

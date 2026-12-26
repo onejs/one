@@ -140,17 +140,39 @@ function boundedHeavyCores(requestedCores: number): number {
   return Math.max(1, Math.min(Math.floor(requestedCores), maxCores))
 }
 
+// explicit memory reservation matching runner-status.sh so heavy windows never
+// take an unsized grant that reserves a builder's entire heavy memory budget.
+function defaultHeavyMemoryMib(cores: number): number {
+  return Math.max(4096, Math.min(49152, Math.floor(cores) * 1536))
+}
+
 export function heavyCommand(
   command: string[],
   cores = defaultHeavyCores(),
+  memoryMib?: number,
 ): [string, string[]] {
   if (process.env.CI === 'true' || heavyAdmission() || !teamMachineInstalled()) {
     return [command[0]!, command.slice(1)]
   }
   const bounded = boundedHeavyCores(cores)
+  const mem =
+    memoryMib && Number.isFinite(memoryMib) && memoryMib > 0
+      ? Math.floor(memoryMib)
+      : defaultHeavyMemoryMib(bounded)
   return [
     'tm',
-    ['run', '--window', 'heavy', '--wait', '--cores', String(bounded), '--', ...command],
+    [
+      'run',
+      '--window',
+      'heavy',
+      '--wait',
+      '--cores',
+      String(bounded),
+      '--param',
+      `memory_mib=${mem}`,
+      '--',
+      ...command,
+    ],
   ]
 }
 
@@ -159,6 +181,7 @@ export function heavyCommand(
 export function localHeavyCommand(
   command: string[],
   requestedCores = defaultHeavyCores(),
+  memoryMib?: number,
 ): [string, string[]] {
   const cores = boundedHeavyCores(requestedCores)
   const granted =
@@ -171,6 +194,10 @@ export function localHeavyCommand(
   ) {
     return [command[0]!, command.slice(1)]
   }
+  const mem =
+    memoryMib && Number.isFinite(memoryMib) && memoryMib > 0
+      ? Math.floor(memoryMib)
+      : defaultHeavyMemoryMib(cores)
   return [
     'tm',
     [
@@ -181,6 +208,8 @@ export function localHeavyCommand(
       '--wait',
       '--cores',
       String(cores),
+      '--param',
+      `memory_mib=${mem}`,
       '--',
       ...command,
     ],
@@ -242,6 +271,7 @@ export function admitBrowserJobs(requested: number, scriptFile: string): number 
     requested * perBrowser,
     scriptFile,
     process.argv.slice(2),
+    { memoryMib: Math.max(4096, Math.min(49152, Math.floor(requested) * 3072)) },
   )
   return cores === null
     ? requested

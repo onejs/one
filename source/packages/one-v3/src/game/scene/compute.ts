@@ -74,7 +74,7 @@ export function compute<S extends d.AnyWgslStruct>(
 
 /** an asset that needs the compute GPU code: a kernel, or a buffer an Instances count reads */
 export const firstCompute = () =>
-  computeStore.entries()[0]?.id ?? countBuffers.values().next().value
+  computeStore.entries().next().value?.[0] ?? countBuffers.values().next().value
 
 export const Compute = renderComponent(
   {

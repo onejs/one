@@ -593,14 +593,15 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
     },
   }
   const styles =
-    platform === 'ios' || platform === 'macos'
+    plain || platform === 'ios' || platform === 'macos'
       ? oneStyleCompiler(platform, oneOptions?.style?.media, undefined, {
           registry: nativeAppInput(join(runtime, 'one/native-stylesheets.tsx')),
           compile: compileNativeStylesheet,
         })
       : undefined
   const staticTemplates =
-    (styles && plain) || (platform === 'macos' && nativeOptions?.reactNative !== true)
+    (platform === 'ios' && plain) ||
+    (platform === 'macos' && nativeOptions?.reactNative !== true)
   // the app's export conditions apply to native builds as they do to the web build
   const conditions = [
     ...(plain ? ['one-native'] : []),

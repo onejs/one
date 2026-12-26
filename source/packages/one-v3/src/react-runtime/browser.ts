@@ -25,9 +25,11 @@ type DOMHostContext = { namespace: string } & (
   | { document: null; container: Element | DocumentFragment }
 )
 type Stop = () => void
+type Caret = readonly [Node, number, Node, number]
 type HeldFocus = {
   readonly element: HTMLElement | SVGElement
-  readonly caret: readonly [Node, number, Node, number] | null
+  // undefined in editable text until it moves
+  caret: Caret | null | undefined
 }
 // its first move reads the focus
 type HostCommit = { changesPage: boolean; focus?: HeldFocus | null }
@@ -227,20 +229,33 @@ function focusOnPage(tree: Node): HeldFocus | null {
     return null
   // firefox keeps the focused element of a frame the user has left, whose focus() would take the focus back
   if (window !== window.top && !document.hasFocus()) return null
+  // isContentEditable updates the page's style first
+  const editable =
+    element instanceof HTMLElement &&
+    (element.contentEditable === 'true' || element.contentEditable === 'plaintext-only')
+  return { element, caret: editable ? undefined : null }
+}
+
+function caretIn(element: Element): Caret | null {
   const selection = getSelection()
-  return {
-    element,
-    caret:
-      selection?.anchorNode &&
-      selection.focusNode &&
-      element.contains(selection.anchorNode)
-        ? [
-            selection.anchorNode,
-            selection.anchorOffset,
-            selection.focusNode,
-            selection.focusOffset,
-          ]
-        : null,
+  return selection?.anchorNode &&
+    selection.focusNode &&
+    element.contains(selection.anchorNode)
+    ? [
+        selection.anchorNode,
+        selection.anchorOffset,
+        selection.focusNode,
+        selection.focusOffset,
+      ]
+    : null
+}
+
+function containsThroughShadow(parent: Node, node: Node): boolean {
+  for (let at: Node = node; ;) {
+    if (parent.contains(at)) return true
+    const root = at.getRootNode()
+    if (!(root instanceof ShadowRoot)) return false
+    at = root.host
   }
 }
 
@@ -249,6 +264,10 @@ function place(parent: Node, child: DOMNode, before: Node | null) {
   // a browser takes the focus from an element that leaves its place, if only to move
   if (commit && commit.focus === undefined && child.parentNode)
     commit.focus = focusOnPage(child.getRootNode())
+  const focus = commit?.focus
+  // chromium lays the page out to read a selection
+  if (focus && focus.caret === undefined && containsThroughShadow(child, focus.element))
+    focus.caret = caretIn(focus.element)
   parent.insertBefore(child, before)
 }
 

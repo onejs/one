@@ -1,7 +1,6 @@
 import { attachCommandFocus } from '../../../one-v3/src/commands/runtime'
 import { setFrameEventDispatch } from '../core/ios/frame-event-registration'
-import { createNativeCore } from '../core/ios/native-core'
-import { createMacNativeCore } from '../macos/native-core'
+import { createDesktopCore, createNativeCore } from '../core/ios/native-core'
 import { Personality } from '../web/coreContract'
 import { installDOMGlobals } from '../web/dom-window'
 import { createRoot } from '../web/react-client'
@@ -23,7 +22,7 @@ export function startAppleRoot(platform: 'ios' | 'macos', prepare: PrepareAppleR
     : globalThis.peachDevice
   const core =
     process.env.ONE_PLATFORM !== 'ios' && !ios
-      ? createMacNativeCore()
+      ? createDesktopCore('macos')
       : createNativeCore()
   installDOMGlobals(core)
   const surface = core.createSurface(device)

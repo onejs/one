@@ -59,6 +59,10 @@ class StyleValueHandle {
     return type() == Type::Point;
   }
 
+  constexpr bool isSizedByContent() const {
+    return type() == Type::Keyword && !isKeyword(Keyword::Stretch);
+  }
+
  private:
   friend class StyleValuePool;
 

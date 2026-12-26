@@ -1,0 +1,5 @@
+@layer {
+  :where(body) {
+    background-color: Canvas;
+  }
+}

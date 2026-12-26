@@ -75,6 +75,8 @@ class YG_EXPORT Node : public ::YGNode {
     void (*invalidate)(Node*);
     void (*place)(Node*);
     bool textRounding = false;
+    float (*maxContentWidth)(YGNodeConstRef, float height) = nullptr;
+    bool (*isOneWidthAtAnyHeight)(YGNodeConstRef) = nullptr;
   };
 
   const ExternalLayout* externalLayout() const { return externalLayout_; }
@@ -254,6 +256,30 @@ class YG_EXPORT Node : public ::YGNode {
     return value +
         (dimensionPaddingAndBorder.isDefined() ? dimensionPaddingAndBorder
                                                : FloatOptional{0.0});
+  }
+
+  FloatOptional resolvedMinDimension(
+      Direction direction,
+      Dimension axis,
+      float referenceLength,
+      float ownerWidth) const {
+    if (layout_.ignoresLimits) return {};
+    return style_.minIsSizedByContent(axis)
+        ? layout_.contentLimits.min[to_underlying(axis)]
+        : style_.resolvedMinDimension(
+              direction, axis, referenceLength, ownerWidth);
+  }
+
+  FloatOptional resolvedMaxDimension(
+      Direction direction,
+      Dimension axis,
+      float referenceLength,
+      float ownerWidth) const {
+    if (layout_.ignoresLimits) return {};
+    return style_.maxIsSizedByContent(axis)
+        ? layout_.contentLimits.max[to_underlying(axis)]
+        : style_.resolvedMaxDimension(
+              direction, axis, referenceLength, ownerWidth);
   }
 
   // Setters

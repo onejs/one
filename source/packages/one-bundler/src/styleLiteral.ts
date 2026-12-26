@@ -72,14 +72,10 @@ export function styleLiteral(
       if (typeof resolved !== 'string' && typeof resolved !== 'number') return
       key = resolved
     }
-    if (Array.isArray(target)) {
-      const index = typeof key === 'number' ? key : Number(key)
-      if (!Number.isInteger(index) || index < 0 || index >= target.length) return
-      return target[index]
-    }
-    const name = String(key)
-    if (name === '__proto__' || !Object.hasOwn(target, name)) return
-    return target[name]
+    if (key === '__proto__' || !Object.hasOwn(target, key)) return
+    if (Array.isArray(target))
+      return key === 'length' ? target.length : target[Number(key)]
+    return target[key]
   }
   if (node?.type === 'ArrayExpression') {
     const items: Literal[] = []

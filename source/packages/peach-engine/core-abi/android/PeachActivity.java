@@ -61,6 +61,7 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
@@ -417,6 +418,7 @@ public class PeachActivity extends PeachActivityBase {
     void close();
   }
   private AccessibilityManager accessibility;
+  private ArrayList<Runnable> accessibilityEvents;
   private boolean attached;
   private boolean resumed;
   private PeachWindowRate windowRate;
@@ -974,6 +976,27 @@ public class PeachActivity extends PeachActivityBase {
 
   protected final boolean hasAttachedRuntime() { return attached; }
 
+  private void accessibilityEvent(long node, String name) {
+    if (!accessibility.isEnabled()) return;
+    int type;
+    switch (name) {
+      case "focus": type = AccessibilityEvent.TYPE_VIEW_FOCUSED; break;
+      case "click": type = AccessibilityEvent.TYPE_VIEW_CLICKED; break;
+      case "viewHoverEnter": type = AccessibilityEvent.TYPE_VIEW_HOVER_ENTER; break;
+      case "windowStateChange": type = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED; break;
+      default: throw new IllegalArgumentException("Unknown accessibility event " + name);
+    }
+    // a layout effect can target a view the current commit has yet to mount
+    if (accessibilityEvents == null) {
+      accessibilityEvents = new ArrayList<>();
+      requestFrame();
+    }
+    accessibilityEvents.add(() -> {
+      View view = mount.view(node);
+      if (view != null) view.sendAccessibilityEvent(type);
+    });
+  }
+
   protected double androidAccessibilityInfo(String operation, double argument, String announcement) {
     if ("available".equals(operation)) return 0;
     throw new UnsupportedOperationException("AccessibilityInfo requires the React Native Android host");
@@ -1274,6 +1297,11 @@ public class PeachActivity extends PeachActivityBase {
   private void publish(long core, int surface, long[] retired, boolean drawnScopes) {
     int status = mount.update(core, surface, accessibility.isEnabled(), retired, drawnScopes);
     if (status != 0) throw new IllegalStateException("Android view mount failed with status " + status);
+    if (accessibilityEvents != null) {
+      ArrayList<Runnable> events = accessibilityEvents;
+      accessibilityEvents = null;
+      for (Runnable event : events) event.run();
+    }
     PeachText.applyFades(core, surface, mount);
   }
 

@@ -52,9 +52,7 @@ type AssetRecord = {
     cpu: number;
     gpu: number;
     lastUsedFrame: number;
-    loader?: () => Promise<unknown>;
-    measureCpu: (data: unknown) => number;
-    setData: (data: unknown) => void;
+    load?: () => Promise<void>;
     clearData: () => void;
     retainCpu: boolean;
     error?: string;
@@ -83,12 +81,7 @@ export declare class AssetStore<T> {
         value: T;
     } | undefined;
     get(id: number): T | undefined;
-    set(id: number, value: T): void;
-    entries(): Array<{
-        id: number;
-        record: AssetRecord;
-        value: T | undefined;
-    }>;
+    entries(): MapIterator<[number, T]>;
 }
 export declare function hold(id: number): void;
 export declare function release(id: number): void;

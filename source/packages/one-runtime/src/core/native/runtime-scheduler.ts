@@ -42,15 +42,16 @@ interface RuntimeSchedulerTask {
 
 declare global {
   var nativeRuntimeScheduler: unknown
-  var __peachSchedulerPolicy: SchedulerPolicy
+  var __peachSchedulerPolicy: SchedulerPolicy | undefined
   // whether react's turn in the frame under way is still to come
   var __peachFrameTakesUpdates: (() => boolean) | undefined
 }
 
 export function installRuntimeScheduler() {
-  globalThis.nativeRuntimeScheduler ??= createRuntimeScheduler(
-    globalThis.__peachSchedulerPolicy,
-  ).nativeRuntimeScheduler
+  const policy = globalThis.__peachSchedulerPolicy
+  if (policy)
+    globalThis.nativeRuntimeScheduler ??=
+      createRuntimeScheduler(policy).nativeRuntimeScheduler
 }
 
 // updates made outside input render once a frame: in the frame that is under way, while

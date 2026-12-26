@@ -1,4 +1,4 @@
-import { installLinuxWindowRenderer, startLinuxRoot } from '@one/runtime/linux/root'
+import { installLinuxWindowRenderer, mountLinuxRoot } from '@one/runtime/linux/root'
 import { CommandWindow } from '../commands/react'
 import { configureDesktop, DesktopWindow } from '../desktop/runtime'
 import { prepareDesktopRoot } from './desktopEntry'
@@ -11,7 +11,8 @@ export async function createLinuxApp(
 ) {
   const { desktop } = options
   if (!desktop) {
-    startLinuxRoot(
+    const root = mountLinuxRoot()
+    root.render(
       await prepareDesktopRoot(
         options,
         Providers,

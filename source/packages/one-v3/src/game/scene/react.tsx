@@ -219,12 +219,14 @@ export function View({
   }, [world, resolvedQuality])
 
   useEffect(() => {
+    const detachAssets = attachWorldAssets(world)
     mountedViews.set(world, (mountedViews.get(world) ?? 0) + 1)
     return () => {
       const remaining = (mountedViews.get(world) ?? 1) - 1
       if (remaining) mountedViews.set(world, remaining)
       else {
         mountedViews.delete(world)
+        detachAssets()
         sceneHooks.unmount?.(world)
       }
     }
@@ -234,7 +236,6 @@ export function View({
     const element = canvas.current
     if (!element) return
     setPresented(false)
-    const detachAssets = attachWorldAssets(world)
     const unwatchAssets = watchAssets(() => {
       world.requestRender()
       if (nativeSceneRef.current && rendererRef.current) {
@@ -423,7 +424,6 @@ export function View({
       unwatchWorld?.()
       if (frame !== undefined) cancelAnimationFrame(frame)
       unwatchAssets()
-      detachAssets()
       unbindCameraReader?.()
       nativeScene?.(3)
       nativeSceneRef.current = null

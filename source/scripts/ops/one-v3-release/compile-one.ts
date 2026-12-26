@@ -150,6 +150,15 @@ await runOne(process.argv.slice(2), {
   }
 }
 
+function resolveTarget(raw: string): StandaloneTarget | undefined {
+  const normalized = raw.startsWith('bun-') ? raw : `bun-${raw}`
+  const targets: readonly StandaloneTarget[] = [
+    ...standaloneTargets,
+    windowsStandaloneTarget,
+  ]
+  return targets.find((name) => name === normalized)
+}
+
 if (import.meta.main) {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
@@ -159,18 +168,28 @@ if (import.meta.main) {
       tarball: { type: 'string' },
     },
   })
-  const [output, target = 'bun-darwin-arm64'] = positionals
+  const [output, ...rawTargets] = positionals
+  const requested = rawTargets.length > 0 ? rawTargets : ['bun-darwin-arm64']
   const targets = [...standaloneTargets, windowsStandaloneTarget]
-  const selected = targets.find((name) => name === target)
-  if (!output || !selected)
+  const selected = requested.map(resolveTarget)
+  if (!output || selected.some((target) => !target))
     throw new Error(
-      `usage: bun compile-one.ts <output directory> [${targets.join('|')}] [--version <v>] [--channel <preview|latest>] [--tarball <tgz>]`,
+      `usage: bun compile-one.ts <output directory> [${targets.map((t) => t.slice('bun-'.length)).join('|')} ...] [--version <v>] [--channel <preview|latest>] [--tarball <tgz>]`,
     )
-  console.log(
-    await compileOne(resolve(output), selected, {
-      version: values.version,
-      channel: values.channel,
-      tarball: values.tarball ? resolve(values.tarball) : undefined,
-    }),
-  )
+  const directory = resolve(output)
+  await mkdir(directory, { recursive: true })
+  let tarball = values.tarball ? resolve(values.tarball) : undefined
+  if (!tarball && selected.length > 1) {
+    const { packWeb } = await import('./pack-web')
+    tarball = await packWeb(join(directory, 'artifacts'))
+  }
+  for (const target of selected) {
+    console.log(
+      await compileOne(directory, target!, {
+        version: values.version,
+        channel: values.channel,
+        tarball,
+      }),
+    )
+  }
 }
