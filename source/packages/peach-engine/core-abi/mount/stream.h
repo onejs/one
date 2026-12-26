@@ -55,8 +55,8 @@ int hostedCssScrollAxis(peach_core* core, int slot);
 // a right-to-left scroller's offset runs 0 to -max; its scroll view counts 0 to max from the left
 double hostedCssScrollOrigin(peach_core* core, int slot);
 bool layersDrawsNode(peach_core* core, peach_node node);
-// whether an element is too far from its scroller's window to keep a view, as the last
-// peach_layers_read left it, and a count that moves on whenever that changes for any
+// whether an element is too far from its scroller's window to keep a view, with all that is mounted in
+// it, as the last peach_layers_read left it, and a count that moves on whenever that changes for any
 bool layersNodeFar(peach_core* core, int slot);
 uint64_t layersFarRevision(peach_core* core);
 // where what is below an element shows, and a little around it. sight is that of the element around it

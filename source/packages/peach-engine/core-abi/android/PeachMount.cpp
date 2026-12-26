@@ -207,11 +207,11 @@ bool same(void* user, int slot, int parent) {
 
 bool skip(void* user, int slot, const peach_damage::Damage& sight) {
   auto& mount = *static_cast<Mount*>(user);
+  const int parent = mount.core->table->integers(slot)[peach_scene::kParent];
+  // a text's spans are read with it, and nothing tells how far they are
+  if (parent >= 0 && mount.core->table->slot(parent).kind == PEACH_NODE_TEXT) return false;
   if (!peach_core_impl::layersNodeFar(mount.core, slot)) {
-    // a text's spans are read with it
-    const int parent = mount.core->table->integers(slot)[peach_scene::kParent];
-    if ((parent >= 0 && mount.core->table->slot(parent).kind == PEACH_NODE_TEXT) ||
-        displaysContents(mount.core, slot) || mount.published.nodes.contains(mount.key(slot)) ||
+    if (displaysContents(mount.core, slot) || mount.published.nodes.contains(mount.key(slot)) ||
         peach_core_impl::layersInSight(mount.core, slot, sight)) return false;
     if (mount.ahead < kViewsAhead) {
       ++mount.ahead;
