@@ -459,12 +459,18 @@ function fontParts(
     else if (fontStretches.has(part)) out.fontStretch = part
     else if (part !== 'normal') break
   }
-  const rest = parts.slice(index).join(' ')
+  // the spaces inside a component, as in `clamp(1rem, 2vw, 3rem)`, don't separate anything
+  const rest = parts
+    .slice(index)
+    .map((part) => part.replace(/\s/g, '\0'))
+    .join(' ')
   const match = /^(\S+?)\s*(?:\/\s*(\S+))?\s+(\S.*)$/.exec(rest)
-  if (!match || !(lengthLike.test(match[1]) || fontSize.test(match[1]))) return
-  out.fontSize = match[1]
-  out.lineHeight = match[2] ?? 'normal'
-  out.fontFamily = match[3]
+  if (!match) return
+  const [size, line, family] = match.slice(1).map((part) => part?.replaceAll('\0', ' '))
+  if (!(lengthLike.test(size) || fontSize.test(size))) return
+  out.fontSize = size
+  out.lineHeight = line ?? 'normal'
+  out.fontFamily = family
   return out
 }
 define('font', [
