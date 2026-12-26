@@ -220,7 +220,7 @@ struct Runtime {
   // started by a background job, before any activity attached a window
   bool headless = false;
   jmethodID scheduleDisplay = nullptr, publish = nullptr, loadImage = nullptr, cancelImage = nullptr;
-  jmethodID stepFrameScroll = nullptr, finishDisplayFrame = nullptr, deliverContainerEvents = nullptr;
+  jmethodID stepFrameScroll = nullptr, finishDisplayFrame = nullptr, deliverReports = nullptr;
   jmethodID platformAttachments = nullptr;
   jmethodID pagerPageOffset = nullptr;
   jmethodID configureGPU = nullptr;
@@ -844,7 +844,8 @@ struct Runtime {
     invoke("peachContainerEvent", 4, args);
   }
 
-  void deviceEvent(const char* name, JSValueRef value) {
+  // a frame gives the runtime its turn itself
+  void deviceEvent(const char* name, JSValueRef value, bool inFrame = false) {
     const JSValueRef items[] = {text(context, name), value};
     const JSValueRef args[] = {
       text(context, "RCTDeviceEventEmitter"),
@@ -852,7 +853,7 @@ struct Runtime {
       JSObjectMakeArray(context, 2, items, nullptr),
     };
     invoke("__peachCallJSModule", 3, args);
-    host::loopRuntimeTurn(loop.get());
+    if (!inFrame) host::loopRuntimeTurn(loop.get());
   }
 
   void appState(bool active) {
@@ -1085,7 +1086,7 @@ struct Runtime {
       runtime.scrolling = runtime.activity &&
           runtime.env->CallBooleanMethod(runtime.activity, runtime.stepFrameScroll) == JNI_TRUE;
       const bool reported = std::exchange(runtime.containerMoved, false) && runtime.activity &&
-          runtime.env->CallBooleanMethod(runtime.activity, runtime.deliverContainerEvents) == JNI_TRUE;
+          runtime.env->CallBooleanMethod(runtime.activity, runtime.deliverReports) == JNI_TRUE;
       runtime.runHostTasks();
       if (runtime.core && runtime.surface) runtime.attachDrawn();
       runtime.sampleValues();
@@ -2537,7 +2538,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     }
     runtime.scheduleDisplay = env->GetMethodID(type, "scheduleDisplay", "(D)V");
     runtime.stepFrameScroll = env->GetMethodID(type, "stepFrameScroll", "()Z");
-    runtime.deliverContainerEvents = env->GetMethodID(type, "deliverContainerEvents", "()Z");
+    runtime.deliverReports = env->GetMethodID(type, "deliverReports", "()Z");
     runtime.finishDisplayFrame = env->GetMethodID(type, "finishDisplayFrame", "(D)Z");
     runtime.configureGPU = env->GetMethodID(type, "configureGPU", "(J)V");
     runtime.isShaderVisible = env->GetMethodID(type, "isShaderVisible", "(J)Z");
@@ -3557,7 +3558,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportAccess
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportKeyboard(
     JNIEnv* env, jobject activity, jint phase, jfloat height, jfloat progress, jlong duration,
-    jint target) {
+    jint target, jboolean inFrame) {
   if (!env->IsSameObject(runtime.activity, activity)) return;
   peach::JscApiLock lock(runtime.context);
   const bool geometryChanged = phase != 0 && runtime.updateKeyboardFrame(height, progress);
@@ -3567,7 +3568,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportKeyboa
   }
   const bool notified = runtime.notifyKeyboard(phase, height, duration);
   if (runtime.keyboardControllers.empty()) {
-    if (notified || geometryChanged) host::loopRuntimeTurn(runtime.loop.get());
+    if ((notified || geometryChanged) && !inFrame) host::loopRuntimeTurn(runtime.loop.get());
     return;
   }
   constexpr std::array names{"onKeyboardMoveStart", "onKeyboardMove", "onKeyboardMoveEnd"};
@@ -3588,11 +3589,12 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportKeyboa
     runtime.containerEvent(node, text(context, names[phase]), JSValueMakeString(context, json));
   }
   JSStringRelease(json);
-  host::loopRuntimeTurn(runtime.loop.get());
+  if (!inFrame) host::loopRuntimeTurn(runtime.loop.get());
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportReactKeyboard(
-    JNIEnv* env, jobject activity, jboolean visible, jfloat x, jfloat y, jfloat width, jfloat height) {
+    JNIEnv* env, jobject activity, jboolean visible, jfloat x, jfloat y, jfloat width, jfloat height,
+    jboolean inFrame) {
   if (!env->IsSameObject(runtime.activity, activity)) return;
   const auto context = runtime.context;
   peach::JscApiLock lock(context);
@@ -3605,7 +3607,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportReactK
   set(context, event, "endCoordinates", coordinates);
   set(context, event, "easing", text(context, "keyboard"));
   set(context, event, "duration", runtime.number(0));
-  runtime.deviceEvent(visible ? "keyboardDidShow" : "keyboardDidHide", event);
+  runtime.deviceEvent(visible ? "keyboardDidShow" : "keyboardDidHide", event, inFrame);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverInput(

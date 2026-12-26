@@ -437,11 +437,8 @@ public class PeachActivity extends PeachActivityBase {
   private boolean nativeOwnsTouch;
   // reports from native fields the page has not heard yet
   private int inputReports;
-  private final PeachContainerEvents containerEvents = new PeachContainerEvents(
-      () -> Looper.myLooper() == Looper.getMainLooper(),
-      event -> root.post(event),
-      (node, name, payload, inFrame) -> { if (attached) deliverContainer(node, name, payload, inFrame); },
-      this::requestFrame);
+  private final PeachReports reports = new PeachReports(
+      () -> Looper.myLooper() == Looper.getMainLooper(), report -> root.post(report), this::requestFrame);
   private boolean scrollClaimedCoreTouch;
   private float panX;
   private float panY;
@@ -832,18 +829,16 @@ public class PeachActivity extends PeachActivityBase {
             }
           });
         },
-        containerEvents);
+        (node, name, payload) -> reports.add(
+            inFrame -> { if (attached) deliverContainer(node, name, payload, inFrame); }));
     root.addOnLayoutChangeListener((view, left, top, right, bottom,
                                     oldLeft, oldTop, oldRight, oldBottom) -> attachDevice());
-    new PeachKeyboard(root, (phase, height, progress, duration, target) ->
-        root.post(() -> {
-          if (attached) {
-            reportKeyboard(phase, height, progress, duration, target);
-            onKeyboardTransition(phase, height, duration, target);
-            if (phase == 2) reportReactKeyboardFrame(height);
-            requestFrame();
-          }
-        }), () -> root.post(this::attachDevice));
+    new PeachKeyboard(root, reports, frames, (phase, height, progress, duration, target, inFrame) -> {
+      if (!attached) return;
+      reportKeyboard(phase, height, progress, duration, target, inFrame);
+      onKeyboardTransition(phase, height, duration, target);
+      if (phase == 2) reportReactKeyboardFrame(height, inFrame);
+    }, () -> root.post(this::attachDevice));
     if (Build.VERSION.SDK_INT >= 34) {
       contrast = new ContrastWatch(this);
     }
@@ -867,7 +862,7 @@ public class PeachActivity extends PeachActivityBase {
 
   protected void onKeyboardTransition(int phase, float height, long duration, int target) {}
 
-  private void reportReactKeyboardFrame(float height) {
+  private void reportReactKeyboardFrame(float height, boolean inFrame) {
     WindowInsets insets = root.getRootWindowInsets();
     if (insets == null) return;
     float density = root.getResources().getDisplayMetrics().density;
@@ -891,7 +886,7 @@ public class PeachActivity extends PeachActivityBase {
     if (!visible) screenY += bottomBar;
     else if (adjust == WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING) screenY -= eventHeight;
     reportReactKeyboard(visible, visible ? frame.left / density : 0, screenY / density,
-        frame.width() / density, eventHeight / density);
+        frame.width() / density, eventHeight / density, inFrame);
   }
 
   @Override protected void onStart() {
@@ -1039,7 +1034,9 @@ public class PeachActivity extends PeachActivityBase {
 
   final void containerMoved() { if (attached) requestContainerFrame(); }
 
-  private boolean deliverContainerEvents() { return containerEvents.deliver(true); }
+  final void keyboardSettles() { frames.startSteps(); }
+
+  private boolean deliverReports() { return reports.deliver(true); }
 
   private boolean stepFrameScroll() {
     boolean seeking = mount.stepScrollSeeks();
@@ -2532,7 +2529,7 @@ public class PeachActivity extends PeachActivityBase {
     if (menu != null) menu.close();
     finishAllHeldScrolls();
     if (attached) {
-      containerEvents.deliver(false);
+      reports.deliver(false);
       detach();
     }
     attached = false;
@@ -2592,8 +2589,10 @@ public class PeachActivity extends PeachActivityBase {
   private native void reportAppState(boolean resumed);
   private native void reportAppFocus(boolean focused);
   private native void reportAccessibilityState(String event, boolean enabled);
-  private native void reportKeyboard(int phase, float height, float progress, long duration, int target);
-  private native void reportReactKeyboard(boolean visible, float x, float y, float width, float height);
+  private native void reportKeyboard(int phase, float height, float progress, long duration, int target,
+                                     boolean inFrame);
+  private native void reportReactKeyboard(boolean visible, float x, float y, float width, float height,
+                                          boolean inFrame);
   private native void deliverMeasurements();
   private native void deliverInput(long node, String name, String payload);
   private native void deliverContainer(long node, String event, String payload, boolean inFrame);

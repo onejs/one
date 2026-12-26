@@ -8,6 +8,7 @@ import android.view.AttachedSurfaceControl;
 import android.view.SurfaceControl;
 import android.view.View;
 import android.view.ViewTreeObserver;
+import android.view.animation.AnimationUtils;
 import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
 
@@ -21,13 +22,15 @@ final class PeachFrameLoop {
   private static final int LONGEST_LINE = 3;
 
   private final Handler main = new Handler(Looper.getMainLooper());
-  private final PeachDisplayLink display = new PeachDisplayLink(this::run);
+  private final PeachDisplayLink display = new PeachDisplayLink(this::onVsync);
   private final Supplier<View> window;
   private final DoubleSupplier refresh;
   private final Frame frame;
   private final Runnable onMoved;
   // ms until the core needs a frame, NaN while it needs none
   private volatile double delay = Double.NaN;
+  // ms of the vsync's clock it needs that frame at
+  private double wanted = Double.NaN;
   private boolean visible, held, running;
   // ms of the vsync's clock the display's next frame was asked for at, NaN while none is
   private double due = Double.NaN;
@@ -40,6 +43,15 @@ final class PeachFrameLoop {
   private int measure;
   // refreshes to begin no frame at
   private int surplus;
+  // the window moves by itself, as it does for its keyboard
+  private boolean moving;
+  // its steps come once the display's callbacks have run
+  private boolean stepsAfter;
+  // ms of the vsync that had a step last, and of the display's last callback
+  private long stepped, called;
+  // the display's frame, while it waits for the window's step
+  private Runnable waiting;
+  private final Runnable unstepped = this::goOnWithoutStep;
 
   // onMoved fires when a frame wants the next at the next vsync
   PeachFrameLoop(Supplier<View> window, DoubleSupplier refresh, Frame frame, Runnable onMoved) {
@@ -74,28 +86,98 @@ final class PeachFrameLoop {
   }
 
   // a frame between two vsyncs, whose picture's time nobody tells. time is in ns
-  void runNow(long time) { run(time / 1_000_000.0, Double.NaN, Double.NaN); }
+  void runNow(long time) {
+    stopWaiting();
+    run(time / 1_000_000.0, Double.NaN, Double.NaN);
+  }
+
+  // android takes a step of the window's own once the display's callbacks have run, and draws it at once. so while
+  // the window moves the display is asked at each refresh, and its frame waits for the step
+  void startSteps() {
+    moving = true;
+    stepsAfter = true;
+    ask();
+  }
+
+  // a finger's comes ahead of the display's callbacks, which have none to wait for then
+  void step() {
+    moving = true;
+    stepped = AnimationUtils.currentAnimationTimeMillis();
+    // one that comes while the display is not asked tells nothing of the next
+    if (called == stepped) stepsAfter = true;
+    else if (!Double.isNaN(due)) stepsAfter = false;
+    if (waiting != null) begin();
+  }
+
+  void endSteps() {
+    moving = false;
+    ask();
+  }
 
   void close() {
     visible = false;
     delay = Double.NaN;
+    waiting = null;
     display.cancel();
     main.removeCallbacksAndMessages(null);
   }
 
   private void arm() {
-    if (running) return;
+    wanted = SystemClock.uptimeMillis() + delay;
+    ask();
+  }
+
+  private void ask() {
+    if (running || waiting != null) return;
     display.cancel();
     due = Double.NaN;
     // the display's line drains while the app rests
     if (delay != 0) surplus = 0;
-    if (!visible || held || Double.isNaN(delay)) return;
-    due = SystemClock.uptimeMillis() + delay;
-    display.schedule(delay);
+    double next = moving ? 0 : Math.max(0, wanted - SystemClock.uptimeMillis());
+    if (!visible || held || Double.isNaN(next)) return;
+    due = SystemClock.uptimeMillis() + next;
+    display.schedule(next);
+  }
+
+  private void onVsync(double vsync, double deadline, double shown) {
+    called = AnimationUtils.currentAnimationTimeMillis();
+    if (!moving || stepped == called) {
+      run(vsync, deadline, shown);
+      return;
+    }
+    // until the step comes, or another movement starts
+    moving = false;
+    waiting = () -> run(vsync, deadline, shown);
+    // ahead of what a pending draw holds back
+    if (stepsAfter) main.postAtFrontOfQueue(unstepped);
+    else goOnWithoutStep();
+  }
+
+  // as when a finger holds the keyboard still
+  private void goOnWithoutStep() {
+    if (delay == 0 || wanted <= called) {
+      begin();
+      return;
+    }
+    stopWaiting();
+    ask();
+  }
+
+  private void stopWaiting() {
+    waiting = null;
+    main.removeCallbacks(unstepped);
+  }
+
+  private void begin() {
+    Runnable frame = waiting;
+    stopWaiting();
+    if (visible && !held) frame.run();
+    else ask();
   }
 
   private void run(double vsync, double deadline, double shown) {
-    if (surplus > 0) {
+    // a window that takes a step draws in this refresh, whether a frame begins or not
+    if (surplus > 0 && stepped != called) {
       surplus--;
       arm();
       return;

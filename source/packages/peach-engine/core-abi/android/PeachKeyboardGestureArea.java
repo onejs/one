@@ -33,9 +33,12 @@ final class PeachKeyboardGestureArea extends FrameLayout {
   private CancellationSignal request;
   private WindowInsetsAnimationController animation;
   private ValueAnimator settle;
+  private final Runnable settles;
 
-  PeachKeyboardGestureArea(Context context) {
+  // settles is told once the finger is gone and the keyboard goes the rest of its way by itself
+  PeachKeyboardGestureArea(Context context, Runnable settles) {
     super(context);
+    this.settles = settles;
     touch = ViewConfiguration.get(context);
   }
 
@@ -177,6 +180,7 @@ final class PeachKeyboardGestureArea extends FrameLayout {
       }
     });
     settle.start();
+    settles.run();
   }
 
   private void resetControl() {
