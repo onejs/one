@@ -32,7 +32,9 @@ function releaseSigning(keystore: string): AndroidReleaseSigning {
       { encoding: 'utf8', windowsHide: true },
     )
     const keys = [
-      ...listing.matchAll(/^Alias name: (.+)\n(?:.+\n)*?Entry type: PrivateKeyEntry$/gm),
+      ...listing.matchAll(
+        /^Alias name: (.+)\r?\n(?:.+\r?\n)*?Entry type: PrivateKeyEntry$/gm,
+      ),
     ]
     if (keys.length !== 1)
       throw new Error(

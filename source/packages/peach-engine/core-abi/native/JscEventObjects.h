@@ -39,11 +39,12 @@ inline void setEventProperty(JSContextRef context, JSObjectRef object, JSStringR
   JSObjectSetProperty(context, object, key, value, kJSPropertyAttributeNone, nullptr);
 }
 
-inline JSValueRef eventHandle(JSContextRef context, uint64_t handle) {
-  const auto digits = std::to_string(handle);
-  const auto text = JSStringCreateWithUTF8CString(digits.c_str());
-  const auto value = JSValueMakeString(context, text);
-  JSStringRelease(text);
+inline JSObjectRef eventRect(JSContextRef context, const peach_rect& rect, bool screen = false) {
+  const auto value = JSObjectMake(context, nullptr, nullptr);
+  setEventProperty(context, value, screen ? eventName<"screenX">() : eventName<"x">(), JSValueMakeNumber(context, rect.x));
+  setEventProperty(context, value, screen ? eventName<"screenY">() : eventName<"y">(), JSValueMakeNumber(context, rect.y));
+  setEventProperty(context, value, eventName<"width">(), JSValueMakeNumber(context, rect.width));
+  setEventProperty(context, value, eventName<"height">(), JSValueMakeNumber(context, rect.height));
   return value;
 }
 
@@ -54,16 +55,11 @@ inline JSObjectRef eventPair(JSContextRef context, double x, double y) {
   return pair;
 }
 
-inline JSValueRef gestureEventFields(JSContextRef context, JSObjectRef value,
-                                     const peach_gesture_event& gesture, JSValueRef entity,
-                                     bool apple = false) {
+inline void gestureEventFields(JSContextRef context, JSObjectRef value, const peach_gesture_event& gesture) {
   const auto put = [&](JSStringRef name, double item) {
     setEventProperty(context, value, name, JSValueMakeNumber(context, item));
   };
-  const auto recognizer = apple ? JSValueMakeNumber(context, gesture.recognizer)
-                                : eventHandle(context, gesture.recognizer);
-  if (entity) setEventProperty(context, value, eventName<"entity">(), entity);
-  setEventProperty(context, value, eventName<"recognizer">(), recognizer);
+  put(eventName<"recognizer">(), gesture.recognizer);
   put(eventName<"state">(), gesture.state);
   put(eventName<"oldState">(), gesture.old_state);
   put(eventName<"pointers">(), gesture.pointers);
@@ -87,17 +83,14 @@ inline JSValueRef gestureEventFields(JSContextRef context, JSObjectRef value,
                               : sourceCode == PEACH_GESTURE_SOURCE_POINTER ? eventName<"pointer">()
                                                                            : eventName<"touch">();
   setEventProperty(context, value, eventName<"source">(), JSValueMakeString(context, sourceStr));
-  return recognizer;
 }
 
-template <typename Rect, typename Gesture>
-JSObjectRef eventObject(JSContextRef context, const peach_event& event, Rect rect, Gesture gesture,
-                        bool apple, double timeOriginMs) {
-  if (apple && (event.type == PEACH_EVENT_PRESS ||
+inline JSObjectRef eventObject(JSContextRef context, const peach_event& event, double timeOriginMs) {
+  if (event.type == PEACH_EVENT_PRESS ||
       (event.type == PEACH_EVENT_TOUCH && static_cast<unsigned>(event.data.touch.phase) > PEACH_TOUCH_MOVED_IN_SLOP) ||
       (event.type == PEACH_EVENT_SCROLL && static_cast<unsigned>(event.data.scroll.phase) > PEACH_SCROLL_TO_TOP) ||
       (event.type == PEACH_EVENT_GESTURE && (event.data.gesture.state > PEACH_GESTURE_ENDED ||
-                                           event.data.gesture.old_state > PEACH_GESTURE_ENDED)))) return nullptr;
+                                           event.data.gesture.old_state > PEACH_GESTURE_ENDED))) return nullptr;
   const auto value = JSObjectMake(context, nullptr, nullptr);
   const auto put = [&](JSStringRef name, double item) {
     setEventProperty(context, value, name, JSValueMakeNumber(context, item));
@@ -105,8 +98,7 @@ JSObjectRef eventObject(JSContextRef context, const peach_event& event, Rect rec
   put(eventName<"type">(), event.type);
   put(eventName<"surface">(), event.surface);
   put(eventName<"timeMs">(), event.time_ms - timeOriginMs);
-  setEventProperty(context, value, eventName<"node">(), apple ? JSValueMakeNumber(context, event.node)
-                                                          : eventHandle(context, event.node));
+  put(eventName<"node">(), event.node);
   switch (event.type) {
     case PEACH_EVENT_TEXT_SELECT:
     case PEACH_EVENT_TEXT_LINK:
@@ -116,12 +108,10 @@ JSObjectRef eventObject(JSContextRef context, const peach_event& event, Rect rec
       put(eventName<"surfaceY">(), event.data.context_menu.y);
       break;
     case PEACH_EVENT_FRAME_CHANGED:
-      setEventProperty(context, value, eventName<"frame">(), rect(event.data.frame));
+      setEventProperty(context, value, eventName<"frame">(), eventRect(context, event.data.frame));
       break;
     case PEACH_EVENT_TOUCH:
       if (event.data.touch.focus_press) put(eventName<"focusPress">(), event.data.touch.focus_press);
-      [[fallthrough]];
-    case PEACH_EVENT_PRESS:
       put(eventName<"phase">(), event.data.touch.phase);
       put(eventName<"pointer">(), event.data.touch.pointer);
       put(eventName<"x">(), event.data.touch.x);
@@ -130,7 +120,6 @@ JSObjectRef eventObject(JSContextRef context, const peach_event& event, Rect rec
       put(eventName<"surfaceY">(), event.data.touch.surface_y);
       break;
     case PEACH_EVENT_WHEEL:
-      if (!apple) return nullptr;
       put(eventName<"surfaceX">(), event.data.wheel.surface_x);
       put(eventName<"surfaceY">(), event.data.wheel.surface_y);
       put(eventName<"deltaX">(), event.data.wheel.dx);
@@ -154,8 +143,8 @@ JSObjectRef eventObject(JSContextRef context, const peach_event& event, Rect rec
       put(eventName<"first">(), range.first);
       put(eventName<"end">(), range.end);
       put(eventName<"sequence">(), range.sequence);
-      put(eventName<"visibleFirst">(), apple && !range.visible_end ? range.first : range.visible_first);
-      put(eventName<"visibleEnd">(), apple && !range.visible_end ? range.end : range.visible_end);
+      put(eventName<"visibleFirst">(), !range.visible_end ? range.first : range.visible_first);
+      put(eventName<"visibleEnd">(), !range.visible_end ? range.end : range.visible_end);
       break;
     }
     case PEACH_EVENT_LIST_PROJECTION:
@@ -164,7 +153,7 @@ JSObjectRef eventObject(JSContextRef context, const peach_event& event, Rect rec
       setEventProperty(context, value, eventName<"settled">(), JSValueMakeBoolean(context, event.data.list_projection.settled));
       break;
     case PEACH_EVENT_GESTURE:
-      gesture(value, event.data.gesture);
+      gestureEventFields(context, value, event.data.gesture);
       break;
     case PEACH_EVENT_RESOURCE_FAILED:
     case PEACH_EVENT_RESOURCE_LOADED:
@@ -174,12 +163,11 @@ JSObjectRef eventObject(JSContextRef context, const peach_event& event, Rect rec
       break;
     case PEACH_EVENT_TEXT_FAILED: {
       const auto status = peach_event_text_status(&event);
-      if (apple && static_cast<unsigned>(status) > PEACH_E_HOST) return nullptr;
+      if (static_cast<unsigned>(status) > PEACH_E_HOST) return nullptr;
       put(eventName<"status">(), status);
       break;
     }
     case PEACH_EVENT_CONTROL: {
-      if (!apple) return nullptr;
       const auto& control = event.data.control;
       put(eventName<"kind">(), control.kind);
       put(eventName<"phase">(), control.phase);
@@ -205,15 +193,13 @@ JSObjectRef eventObject(JSContextRef context, const peach_event& event, Rect rec
     case PEACH_EVENT_INTERSECTION: {
       const auto& [id, geometry] = event.data.intersection;
       put(eventName<"id">(), id);
-      if (apple) {
-        const auto measured = JSObjectMake(context, nullptr, nullptr);
-        setEventProperty(context, measured, eventName<"bounds">(), rect(geometry.bounds));
-        setEventProperty(context, measured, eventName<"intersection">(), rect(geometry.intersection));
-        setEventProperty(context, measured, eventName<"root">(), rect(geometry.root));
-        setEventProperty(context, measured, eventName<"ratio">(), JSValueMakeNumber(context, geometry.ratio));
-        setEventProperty(context, measured, eventName<"intersecting">(), JSValueMakeBoolean(context, geometry.intersecting));
-        setEventProperty(context, value, eventName<"geometry">(), measured);
-      }
+      const auto measured = JSObjectMake(context, nullptr, nullptr);
+      setEventProperty(context, measured, eventName<"bounds">(), eventRect(context, geometry.bounds));
+      setEventProperty(context, measured, eventName<"intersection">(), eventRect(context, geometry.intersection));
+      setEventProperty(context, measured, eventName<"root">(), eventRect(context, geometry.root));
+      setEventProperty(context, measured, eventName<"ratio">(), JSValueMakeNumber(context, geometry.ratio));
+      setEventProperty(context, measured, eventName<"intersecting">(), JSValueMakeBoolean(context, geometry.intersecting));
+      setEventProperty(context, value, eventName<"geometry">(), measured);
       break;
     }
     case PEACH_EVENT_CSS_ANIMATION_FINISHED:
@@ -233,35 +219,13 @@ JSObjectRef eventObject(JSContextRef context, const peach_event& event, Rect rec
     case PEACH_EVENT_APP_STATE: {
       uint32_t state;
       __builtin_memcpy(&state, &event.data, sizeof state);
-      if (apple && state > PEACH_APP_BACKGROUND) return nullptr;
+      if (state > PEACH_APP_BACKGROUND) return nullptr;
       put(eventName<"state">(), state);
       break;
     }
     default:
       return nullptr;
   }
-  return value;
-}
-
-template <typename Rect, typename Gesture>
-JSObjectRef drainEventObjects(JSContextRef context, peach_core* core, Rect rect, Gesture gesture,
-                              double timeOriginMs) {
-  const auto events = JSObjectMakeArray(context, 0, nullptr, nullptr);
-  peach_event event{};
-  unsigned index = 0;
-  while (peach_core_drain_events(core, &event, 1)) {
-    if (const auto value = eventObject(context, event, rect, gesture, false, timeOriginMs))
-      JSObjectSetPropertyAtIndex(context, events, index++, value, nullptr);
-  }
-  return events;
-}
-
-inline JSObjectRef eventRect(JSContextRef context, const peach_rect& rect, bool screen = false) {
-  const auto value = JSObjectMake(context, nullptr, nullptr);
-  setEventProperty(context, value, screen ? eventName<"screenX">() : eventName<"x">(), JSValueMakeNumber(context, rect.x));
-  setEventProperty(context, value, screen ? eventName<"screenY">() : eventName<"y">(), JSValueMakeNumber(context, rect.y));
-  setEventProperty(context, value, eventName<"width">(), JSValueMakeNumber(context, rect.width));
-  setEventProperty(context, value, eventName<"height">(), JSValueMakeNumber(context, rect.height));
   return value;
 }
 
@@ -407,6 +371,8 @@ class NodeEventListeners {
   uint64_t next_ = 0;
 
 public:
+  bool empty() const { return targets_.empty(); }
+
   void clear(JSContextRef context) {
     for (const auto& target : targets_) {
       for (const auto& registration : *target.second) JSValueUnprotect(context, registration.second.function);
@@ -528,7 +494,7 @@ private:
 };
 
 template <typename Drain, typename Observe, typename Encode = std::nullptr_t>
-JSObjectRef drainAppleEvents(JSContextRef context, JSValueRef keyboardListener,
+JSObjectRef drainHostEvents(JSContextRef context, JSValueRef keyboardListener,
                             JSValueRef* exception, NodeEventListeners& listeners, double timeOriginMs,
                             Drain drain, Observe observe, size_t* delivered = nullptr,
                             ObserverDelivery* observers = nullptr, Encode encode = nullptr, AppleEventRoutes* routes = nullptr) {
@@ -545,13 +511,7 @@ JSObjectRef drainAppleEvents(JSContextRef context, JSValueRef keyboardListener,
   struct Delivery { peach_node node; peach_event_type kind; unsigned rawIndex; JSObjectRef value; };
   std::vector<Delivery> nodeEvents;
   std::vector<peach_event> compactEvents;
-  const auto raw = [&](const peach_event& event) {
-    return eventObject(context, event,
-        [context](const peach_rect& rect) { return eventRect(context, rect); },
-        [context](JSObjectRef record, const peach_gesture_event& gesture) {
-          gestureEventFields(context, record, gesture, nullptr, true);
-        }, true, timeOriginMs);
-  };
+  const auto raw = [&](const peach_event& event) { return eventObject(context, event, timeOriginMs); };
   peach_event batch[64];
   unsigned index = 0;
   size_t count;
@@ -575,6 +535,7 @@ JSObjectRef drainAppleEvents(JSContextRef context, JSValueRef keyboardListener,
       if (routes) routes->append(event, value, compact);
       else JSObjectSetPropertyAtIndex(context, events, index, value, nullptr);
       ++index;
+      if (listeners.empty()) continue;
       nodeEvents.push_back({event.node, event.type, static_cast<unsigned>(compactEvents.size()), compact ? nullptr : value});
       if (compact) compactEvents.push_back(event);
     }

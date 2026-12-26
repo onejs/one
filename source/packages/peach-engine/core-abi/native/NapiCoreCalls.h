@@ -1,10 +1,14 @@
 #pragma once
 
 #include "../core/calls.h"
+#include "../mount/PeachMeasurement.h"
 
 #include <node_api.h>
 
+#include <algorithm>
+#include <array>
 #include <cstdio>
+#include <optional>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -38,6 +42,109 @@ inline std::string utf8(napi_env env, napi_value value) {
   std::string text(length, '\0');
   napi_get_value_string_utf8(env, value, text.data(), length + 1, &length);
   return text;
+}
+
+struct Call {
+  napi_env env;
+  std::array<napi_value, 18> args{};
+  size_t size = args.size();
+  void* owner = nullptr;
+
+  Call(napi_env env, napi_callback_info info) : env(env) {
+    napi_get_cb_info(env, info, &size, args.data(), nullptr, &owner);
+    if (size > args.size()) size = args.size();
+  }
+
+  double num(size_t index) const {
+    double result = 0;
+    if (index < size) napi_get_value_double(env, args[index], &result);
+    return result;
+  }
+
+  std::string string(size_t index) const {
+    return index < size ? utf8(env, args[index]) : std::string{};
+  }
+
+  std::span<const napi_value> rest() const { return {args.data() + 1, size ? size - 1 : 0}; }
+
+  void skip() {
+    if (size) {
+      std::move(args.begin() + 1, args.begin() + size, args.begin());
+      --size;
+    }
+  }
+
+  // handles arrive as exact javascript numbers (web/handle.ts)
+  uint64_t node(size_t index) const {
+    const auto result = num(index);
+    return result > 0 ? static_cast<uint64_t>(result) : 0;
+  }
+
+  template<class T> std::span<T> array(size_t index, napi_typedarray_type expected) const {
+    size_t length = 0;
+    void* data = nullptr;
+    napi_typedarray_type type;
+    if (index >= size || napi_get_typedarray_info(env, args[index], &type, &length, &data, nullptr, nullptr)
+        != napi_ok || type != expected)
+      return {};
+    return {static_cast<T*>(data), length};
+  }
+
+  void reference(size_t index, napi_ref& ref) const {
+    if (ref) napi_delete_reference(env, ref);
+    ref = nullptr;
+    if (index >= size) return;
+    napi_valuetype type;
+    if (napi_typeof(env, args[index], &type) == napi_ok && type == napi_function)
+      napi_create_reference(env, args[index], 1, &ref);
+  }
+};
+
+inline void setNumber(napi_env env, napi_value object, const char* key, double value) {
+  napi_value field;
+  napi_create_double(env, value, &field);
+  napi_set_named_property(env, object, key, field);
+}
+
+inline napi_value rect(napi_env env, const peach_rect& box) {
+  napi_value result;
+  napi_create_object(env, &result);
+  setNumber(env, result, "x", box.x);
+  setNumber(env, result, "y", box.y);
+  setNumber(env, result, "width", box.width);
+  setNumber(env, result, "height", box.height);
+  return result;
+}
+
+inline napi_value measure(napi_env env, peach_core* core, peach_node node) {
+  peach_rect frame;
+  double x, y;
+  if (!measureLayer(core, node, frame, x, y)) {
+    napi_value result;
+    napi_get_null(env, &result);
+    return result;
+  }
+  const auto result = rect(env, frame);
+  setNumber(env, result, "pageX", x);
+  setNumber(env, result, "pageY", y);
+  return result;
+}
+
+inline std::optional<peach_status> scroll(peach_core* core, std::string_view op, const Call& call) {
+  if (op != "animateScroll" && op != "scrollTo" && op != "scrollToEnd") return std::nullopt;
+  const auto node = call.node(1);
+  double x = call.num(2), y = call.num(3);
+  bool animated = op == "animateScroll" || call.num(4) != 0;
+  if (op == "scrollToEnd") {
+    double extent[2];
+    if (!peach_node_content_size(core, node, extent)) return PEACH_OK;
+    const bool horizontal = call.num(3) != 0;
+    x = horizontal ? extent[0] : 0;
+    y = horizontal ? 0 : extent[1];
+    animated = call.num(2) != 0;
+  }
+  return animated ? peach_core_animate_scroll(core, node, x, y)
+                  : peach_core_scroll_to(core, node, x, y, 0);
 }
 
 inline const char* typedArrayName(napi_typedarray_type type) {

@@ -210,6 +210,7 @@ function defineWindow(
   const scrollY = { get: () => scrolling()?.scrollTop ?? 0, configurable: true }
   Object.defineProperties(ownWindow, {
     self: { value: ownWindow, configurable: true, writable: true },
+    parent: { value: ownWindow, configurable: true, writable: true },
     document: { value: ownDocument, configurable: true, writable: true },
     screen: {
       configurable: true,

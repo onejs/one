@@ -15,7 +15,7 @@ import { createRequire } from 'node:module'
 import { basename, dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { linkFile, removeRetrying } from '@one/bundler/host-files'
-import { posixSeparators } from '@one/bundler/host-paths'
+import { leavesFolder, posixSeparators } from '@one/bundler/host-paths'
 import {
   kotlinSourceId,
   nativeSourceContract,
@@ -222,6 +222,15 @@ export async function buildAndroidKotlinSources({
     )
   }
   const authored = sources.map((file) => resolve(file)).sort()
+  const stagedPath = (file: string) => {
+    const path = relative(root, file)
+    if (!leavesFolder(path)) return path
+    const id = createHash('sha256')
+      .update(posixSeparators(file))
+      .digest('hex')
+      .slice(0, 16)
+    return join('external', id, basename(file))
+  }
   const generated = new Map<string, string>()
   const compiled: KotlinSource[] = []
   for (const file of authored) {
@@ -275,7 +284,7 @@ export async function buildAndroidKotlinSources({
     hash.update(path).update('\0').update(readFileSync(path))
   }
   for (const file of authored)
-    hash.update(relative(root, file)).update('\0').update(readFileSync(file))
+    hash.update(stagedPath(file)).update('\0').update(readFileSync(file))
   for (const [file, source] of generated) hash.update(file).update('\0').update(source)
   const buildInto = async (cache: string) => {
     const [java, ...gradle] = await androidServicesGradle()
@@ -311,7 +320,7 @@ export async function buildAndroidKotlinSources({
         linkFile(path, target, process.platform)
       }
       for (const file of authored) {
-        const target = join(library, 'authored', relative(root, file))
+        const target = join(library, 'authored', stagedPath(file))
         mkdirSync(dirname(target), { recursive: true })
         linkFile(file, target, process.platform)
       }

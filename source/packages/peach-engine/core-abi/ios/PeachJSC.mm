@@ -916,7 +916,7 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
                     exception:(JSValueRef*)exception delivered:(size_t*)delivered
                        routes:(peach::jsc::AppleEventRoutes*)routes {
   const auto core = _core;
-  return peach::jsc::drainAppleEvents(
+  return peach::jsc::drainHostEvents(
       context, keyboard, exception, _nodeEvents, _timeOriginMs,
       [core](peach_event* events, size_t capacity) {
         return peach_core_drain_events(core, events, capacity);

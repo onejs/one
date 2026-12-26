@@ -153,6 +153,11 @@ inline uint32_t policyGlassLabel(int slot) {
     return 0;
 }
 
+// an image draws its own colors unless it has a tint, and a lottie always does
+inline bool policyTakesInk(int slot) {
+    return policyKind(slot, "image") ? policyTrue(nodeProps(slot).get("__hasTint")) : !policyKind(slot, "lottie");
+}
+
 inline void policyGlassInk(int slot, int& glassOut, uint32_t& labelOut) {
     glassOut = -1;
     labelOut = 0;

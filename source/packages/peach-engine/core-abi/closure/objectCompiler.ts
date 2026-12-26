@@ -16,8 +16,8 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { renameRetryingSync } from '@one/bundler/host-files'
-import { posixSeparators } from '@one/bundler/host-paths'
+import { renameRetryingSync } from '../../../one-bundler/src/hostFiles'
+import { posixSeparators } from '../../../one-bundler/src/hostPaths'
 import { dependencyPaths } from '../build/store'
 import {
   nativeSkiaInputPrefixes,

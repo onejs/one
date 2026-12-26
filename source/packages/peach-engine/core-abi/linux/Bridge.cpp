@@ -154,15 +154,7 @@ napi_value handle(napi_env env, uint64_t handle) {
   return text(env, std::to_string(handle));
 }
 
-napi_value rect(napi_env env, const peach_rect& box) {
-  napi_value result;
-  napi_create_object(env, &result);
-  napi_set_named_property(env, result, "x", number(env, box.x));
-  napi_set_named_property(env, result, "y", number(env, box.y));
-  napi_set_named_property(env, result, "width", number(env, box.width));
-  napi_set_named_property(env, result, "height", number(env, box.height));
-  return result;
-}
+using peach::napi::rect;
 
 napi_value reject(napi_env env, const char* message) {
   napi_throw_error(env, nullptr, message);
@@ -178,59 +170,7 @@ struct ValueHost : peach::NapiValueHost {
   }
 };
 
-struct Call {
-  napi_env env;
-  std::array<napi_value, 18> args{};
-  size_t size = args.size();
-  void* owner = nullptr;
-
-  Call(napi_env env, napi_callback_info info) : env(env) {
-    napi_get_cb_info(env, info, &size, args.data(), nullptr, &owner);
-  }
-
-  double num(size_t index) const {
-    double result = 0;
-    if (index < size) napi_get_value_double(env, args[index], &result);
-    return result;
-  }
-
-  std::string string(size_t index) const {
-    return index < size ? optionalText(env, args[index]).value_or("") : std::string{};
-  }
-
-  void skip() {
-    if (size) {
-      std::move(args.begin() + 1, args.begin() + size, args.begin());
-      --size;
-    }
-  }
-
-  // handles arrive as exact javascript numbers (web/handle.ts)
-  uint64_t node(size_t index) const {
-    double result = 0;
-    if (index < size) napi_get_value_double(env, args[index], &result);
-    return result > 0 ? static_cast<uint64_t>(result) : 0;
-  }
-
-  template<class T> std::span<T> array(size_t index, napi_typedarray_type expected) const {
-    size_t length = 0;
-    void* data = nullptr;
-    napi_typedarray_type type;
-    if (index >= size || napi_get_typedarray_info(env, args[index], &type, &length, &data, nullptr, nullptr)
-        != napi_ok || type != expected)
-      return {};
-    return {static_cast<T*>(data), length};
-  }
-
-  void reference(size_t index, napi_ref& ref) const {
-    if (ref) napi_delete_reference(env, ref);
-    ref = nullptr;
-    if (index >= size) return;
-    napi_valuetype type;
-    if (napi_typeof(env, args[index], &type) == napi_ok && type == napi_function)
-      napi_create_reference(env, args[index], 1, &ref);
-  }
-};
+using peach::napi::Call;
 
 struct WindowState {
   int width, height;
@@ -453,28 +393,6 @@ struct Host {
   }
 };
 
-napi_value geometry(napi_env env, peach_core* core, peach_node node) {
-  peach_mount_node record{};
-  if (peach_layers_node(core, peach_layers_id(node), &record) != PEACH_OK || record.node != node) {
-    napi_value value;
-    napi_get_null(env, &value);
-    return value;
-  }
-  auto page = record.frame;
-  auto parent = record.parent;
-  while (parent) {
-    peach_mount_node ancestor{};
-    if (peach_layers_node(core, peach_layers_id(parent), &ancestor) != PEACH_OK) break;
-    page.x += ancestor.frame.x - ancestor.scroll_x;
-    page.y += ancestor.frame.y - ancestor.scroll_y;
-    parent = ancestor.parent;
-  }
-  const auto value = rect(env, record.frame);
-  napi_set_named_property(env, value, "pageX", number(env, page.x));
-  napi_set_named_property(env, value, "pageY", number(env, page.y));
-  return value;
-}
-
 void updateVirtualViews(Host& host) {
   for (auto view = host.virtualViews.begin(); view != host.virtualViews.end();) {
     auto& [node, state] = *view;
@@ -662,8 +580,7 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
   if (const auto code = peach_op_code(op); peach::core_calls::answers(code)) {
     const auto surface = host.desktop().surface();
     const peach_core_impl::SurfaceScope active(core, surface);
-    return peach::napi::callCore(env, core, surface, code,
-        std::span<const napi_value>(call.args.data() + 1, call.size ? call.size - 1 : 0));
+    return peach::napi::callCore(env, core, surface, code, call.rest());
   }
   if (op == "markdown") {
     napi_valuetype callbackType;
@@ -787,6 +704,7 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
   }
 
   const auto node = call.node(1);
+  if (op == "uiMeasure") return peach::napi::measure(env, core, node);
   if (!node) return nullptr;
   if (op == "skinRipple" && call.size == 4) {
     host.desktop().skinRipple(call.string(2).c_str(), call.num(3));
@@ -821,21 +739,8 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
     if (peach_gpu_layer_clear(core, node) == PEACH_OK) host.desktop().requestFrame();
     return nullptr;
   }
-  if (op == "uiMeasure") return geometry(env, core, node);
-  if (op == "animateScroll") {
-    const auto status = peach_core_animate_scroll(core, node, call.num(2), call.num(3));
-    if (status != PEACH_OK) return coreError(env, core, status);
-    host.desktop().requestFrame();
-  } else if (op == "scrollTo" || op == "scrollToEnd") {
-    double x = call.num(2), y = call.num(3);
-    if (op == "scrollToEnd") {
-      double content[2];
-      if (!peach_node_content_size(core, node, content)) return nullptr;
-      x = content[0];
-      y = content[1];
-    }
-    const auto status = peach_core_scroll_to(core, node, x, y, 0);
-    if (status != PEACH_OK) return coreError(env, core, status);
+  if (const auto status = peach::napi::scroll(core, op, call)) {
+    if (*status != PEACH_OK) return coreError(env, core, *status);
     host.desktop().requestFrame();
   } else if (op == "container" && call.size == 4) {
     auto reader = peach_container::Reader::open(call.array<uint8_t>(3, napi_uint8_array));
@@ -996,7 +901,7 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
     };
     host.desktop().controls.command(node, call.string(2), integer(0), optionalText(env, arg(1)),
         integer(2), integer(3));
-  }
+  } else return reject(env, ("unsupported Linux host operation " + op).c_str());
   return nullptr;
 }
 
@@ -1105,8 +1010,7 @@ napi_value operate(napi_env env, napi_callback_info info) {
   const peach_core_impl::SurfaceScope scope(core, surface);
   const auto op = uint32_t(call.num(0));
   if (peach::core_calls::answers(op)) {
-    const auto reply = peach::napi::callCore(env, core, surface, op,
-        std::span<const napi_value>(call.args.data() + 1, call.size ? call.size - 1 : 0));
+    const auto reply = peach::napi::callCore(env, core, surface, op, call.rest());
     if (reply) watchAnimation(*window, call, reply);
     return reply;
   }
@@ -1122,7 +1026,7 @@ napi_value operate(napi_env env, napi_callback_info info) {
     case PeachCoreOp::setDevice:
     case PeachCoreOp::destroySurface:
     case PeachCoreOp::destroy: return result;
-    case PeachCoreOp::uiMeasure: return geometry(env, core, call.node(1));
+    case PeachCoreOp::uiMeasure: return peach::napi::measure(env, core, call.node(1));
     case PeachCoreOp::openDOMLink: {
       const auto url = call.string(1);
       launchUri(env, desktop.window(), url.c_str(), false);

@@ -7,8 +7,14 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { frameworkFile } from '@one/bundler/framework-files'
-import { leavesFolder } from '@one/bundler/host-paths'
-import { dirname, isAbsolute, join, relative, resolve } from '@one/bundler/host-paths'
+import {
+  dirname,
+  isAbsolute,
+  join,
+  leavesFolder,
+  relative,
+  resolve,
+} from '@one/bundler/host-paths'
 import {
   nativeSourceContract,
   writeSwiftPackageArtifacts,
@@ -30,12 +36,6 @@ import type {
 } from './types'
 import type { ProjectRoutes } from '@one/route-manifest/project'
 
-// `file` relative to `directory` in its `/` form, where it lies below it
-function below(directory: string, file: string) {
-  const path = relative(directory, file)
-  if (path && !leavesFolder(path)) return path
-}
-
 // a relative import of `file` from a module in `directory`
 export function relativeSpecifier(directory: string, file: string) {
   const path = relative(directory, file)
@@ -48,9 +48,8 @@ export function overlapsAuthoredRoutes(
   { kind, directory }: Pick<ProjectRoutes, 'kind' | 'directory'>,
 ) {
   return (
-    output === directory ||
-    (kind === 'directory' && below(directory, output) !== undefined) ||
-    below(output, directory) !== undefined
+    !leavesFolder(relative(output, directory)) ||
+    (kind === 'directory' && !leavesFolder(relative(directory, output)))
   )
 }
 

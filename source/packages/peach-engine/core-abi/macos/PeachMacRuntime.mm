@@ -1038,7 +1038,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   PeachMacRuntime* owner = _shared ?: self;
   const auto core = _core;
   const auto surface = _surface;
-  return peach::jsc::drainAppleEvents(
+  return peach::jsc::drainHostEvents(
       context, keyboard, exception, owner->_nodeEvents,
       owner.loop ? peach::host::loopTimeOriginMs(owner.loop) : 0,
       [core, surface](peach_event* events, size_t capacity) {

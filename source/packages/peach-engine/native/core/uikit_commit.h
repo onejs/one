@@ -192,6 +192,8 @@ bool dispatchAction(uint32_t scope, EventSlot event, peach_node node, std::strin
 bool scrollFramePending();
 bool scrollMotionPending();
 int displayFrameDemand();
+int displayFrameDemand(uint32_t scope);
+uint64_t displayFrameStep(uint32_t scope);
 int stepDisplayFrames(bool idle = false);
 int stepDisplayFramesForContainerFlush();
 bool inFrame();

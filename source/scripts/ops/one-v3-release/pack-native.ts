@@ -587,7 +587,7 @@ async function bundleCompiler(
             if (path === frameworkFiles)
               return {
                 contents: `export function frameworkFile(path) { return nativeCompilerPath(path) }
-export function frameworkModule(path) { return Bun.resolveSync(nativeCompilerPath(path), '/') }`,
+export function frameworkModule(path) { return Bun.resolveSync(nativeCompilerPath(path), '/').replaceAll('\\\\', '/') }`,
                 loader: 'js',
               }
             const source = await readFile(path, 'utf8')

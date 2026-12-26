@@ -1,20 +1,16 @@
-#include "../core/bridge-records.h"
 #include "../core/bridge-commit.h"
 #include "../core/core.h"
-#include "../core/PeachCoreOp.h"
 #include "../input/host_scroll.h"
 #include "../markdown/markdown-jsc.h"
+#include "../mount/PeachMeasurement.h"
 #include "../native/JscCoreCalls.h"
 #include "../native/JscEventObjects.h"
-#include "../native/JscResponder.h"
 #include "../native/PeachFrames.h"
 #include "../native/PeachHostLoop.h"
 #include "../native/PeachScheduler.h"
-#include "../peach_core_accessibility.h"
 #include "../peach_core_closure.h"
 #include "../peach_core_css.h"
 #include "../peach_core_dom_text.h"
-#include "../input/node_geometry_values.h"
 #include "../peach_core_focus.h"
 #include "../peach_core_image.h"
 #include "../peach_core_keyboard.h"
@@ -22,7 +18,6 @@
 #include "../mount/stream.h"
 #include "../peach_core_list.h"
 #include "../peach_core_mount.h"
-#include "../peach_core_vector.h"
 #include "../value/jsc.h"
 #include "../value/values.h"
 #include "../world/image-jsc.h"
@@ -33,9 +28,7 @@
 #include "../../native/core/containers/keyboard_record.h"
 #include "../../native/core/containers/media_record.h"
 #include "../../native/core/input/touch_action.h"
-#include "../../native/core/list/plan_value.h"
 #include "../../native/core/peach_core_scroll.h"
-#include "../../native/core/style/color_parse.h"
 #include "../../native/scene_table.h"
 #include "../closure/android-text.h"
 #include "../paint/svg_images.h"
@@ -47,10 +40,7 @@ extern "C" void peach_paint_set_constrained_memory(int constrained);
 #include <android/hardware_buffer_jni.h>
 #include <charconv>
 #include "PeachText.h"
-#include "peach_core_closure_fields.h"
 #include "../native/BunContext.h"
-#include "../native/JscDOMSelector.h"
-#include "../native/JscDOMText.h"
 #include "../../native/core/host_now.h"
 #include "../../native/core/utf.h"
 #include "../../native/text/sf_pro_metrics.h"
@@ -175,27 +165,6 @@ JSValueRef jsJson(JNIEnv* env, JSContextRef context, jstring value) {
   return result;
 }
 
-struct Record {
-  JSContextRef context;
-  JSObjectRef object;
-
-  JSValueRef at(const char* key) const {
-    return object ? get(context, object, key) : JSValueMakeUndefined(context);
-  }
-
-  double number(const char* key, double fallback = 0) const {
-    const auto value = at(key);
-    return JSValueIsNumber(context, value) ? JSValueToNumber(context, value, nullptr) : fallback;
-  }
-
-  Record child(const char* key) const {
-    const auto value = at(key);
-    return {context, JSValueIsObject(context, value) ? JSValueToObject(context, value, nullptr) : nullptr};
-  }
-
-  uint32_t integer(const char* key) const { return static_cast<uint32_t>(number(key)); }
-};
-
 constexpr std::array safeAreaFields{
     "top", "right", "bottom", "left", "x", "y", "width", "height"};
 constexpr std::array safeAreaEventFields{
@@ -312,8 +281,8 @@ struct Runtime {
   bool scrolling = false;
   JSObjectRef backCallback = nullptr, linkCallback = nullptr;
   JSObjectRef commandKeyCallback = nullptr;
-  JSObjectRef focusCallback = nullptr;
-  bool focusRan = false;
+  bool clientRan = false;
+  peach::jsc::NodeEventListeners nodeEvents;
   JSObjectRef keyboardListener = nullptr;
   JSObjectRef localAuthenticationCallback = nullptr;
   JSObjectRef passkeyResolve = nullptr, passkeyReject = nullptr;
@@ -324,7 +293,6 @@ struct Runtime {
   jint nextAlert = 0;
   peach_core* core = nullptr;
   std::unique_ptr<peach::markdown::HostMarkdown> markdownHost;
-  peach_txn* transaction = nullptr;
   peach_surface surface = 0;
   peach_device device{};
   double windowHeight = 0;
@@ -348,6 +316,7 @@ struct Runtime {
 
     void clear() { scroll.clear(); released.clear(); }
   } pendingCommitChanges;
+  const peach::ScrollCommitObserver scrollObserver{&pendingCommitChanges, stageScrollOptions, stageNodeRelease};
   std::vector<jlong> retiredMounts;
   // per node host calls (containers, inputs, switches, stacks) and status bar settings live in
   // the activity's views, so an activity that replaces a destroyed one receives them again
@@ -634,27 +603,10 @@ struct Runtime {
     return size;
   }
 
-  bool geometry(peach_node target, peach_rect& frame, double& pageX, double& pageY) {
-    peach_mount_node item{};
-    if (peach_layers_node(core, peach_layers_id(target), &item) != PEACH_OK || item.node != target)
-      return false;
-    frame = item.frame;
-    pageX = frame.x;
-    pageY = frame.y;
-    while (item.parent) {
-      const auto parent = item.parent;
-      if (peach_layers_node(core, peach_layers_id(parent), &item) != PEACH_OK || item.node != parent)
-        return false;
-      pageX += item.frame.x - item.scroll_x;
-      pageY += item.frame.y - item.scroll_y;
-    }
-    return true;
-  }
-
   JSValueRef geometry(peach_node target) {
     peach_rect frame{};
     double pageX, pageY;
-    if (!geometry(target, frame, pageX, pageY)) return JSValueMakeNull(context);
+    if (!peach::measureLayer(core, target, frame, pageX, pageY)) return JSValueMakeNull(context);
     const auto result = rect(frame);
     set(context, result, "pageX", number(pageX));
     set(context, result, "pageY", number(pageY));
@@ -709,7 +661,7 @@ struct Runtime {
       auto& [node, area] = *entry;
       peach_rect frame{};
       double x, y;
-      if (!geometry(node, frame, x, y)) {
+      if (!peach::measureLayer(core, node, frame, x, y)) {
         if (peach_node_frame(core, node, &frame) == PEACH_E_STALE_HANDLE) {
           for (auto value : area.values) if (value) peach_value_release(core, value);
           entry = safeAreas.erase(entry);
@@ -945,72 +897,33 @@ struct Runtime {
     JSValueUnprotect(context, reject);
   }
 
-  bool focusCall(const char* name, std::initializer_list<JSValueRef> arguments) {
-    if (!focusCallback) return false;
-    focusRan = true;
-    std::vector<JSValueRef> values{text(context, name)};
-    values.insert(values.end(), arguments);
-    const auto result = invoke(focusCallback, values.size(), values.data());
-    return result && JSValueToBoolean(context, result);
-  }
-
-  JSValueRef focusHandle(peach_node handle) { return text(context, std::to_string(handle)); }
-
-  uint32_t focusKey(peach_node target, const peach_key_event& key) {
-    const auto event = JSObjectMake(context, nullptr, nullptr);
-    set(context, event, "type", text(context, key.phase == PEACH_KEY_DOWN ? "keydown" : "keyup"));
-    set(context, event, "key", text(context, std::string(key.key, key.key_len)));
-    set(context, event, "code", text(context, std::string(key.code, key.code_len)));
-    set(context, event, "shiftKey", JSValueMakeBoolean(context, key.modifiers & PEACH_KEY_SHIFT));
-    set(context, event, "ctrlKey", JSValueMakeBoolean(context, key.modifiers & PEACH_KEY_CONTROL));
-    set(context, event, "altKey", JSValueMakeBoolean(context, key.modifiers & PEACH_KEY_ALT));
-    set(context, event, "metaKey", JSValueMakeBoolean(context, key.modifiers & PEACH_KEY_META));
-    set(context, event, "repeat", JSValueMakeBoolean(context, key.repeat));
-    set(context, event, "isComposing", JSValueMakeBoolean(context, key.composing));
-    return focusCall("key", {focusHandle(target), event});
-  }
-
-  peach_status setFocusClient(JSValueRef value, JSValueRef* error) {
-    if (!replaceCallback(focusCallback, value, error)) return PEACH_E_INVALID;
-    const peach_focus_client client{
+  void attachCoreCalls() {
+    using peach::core_calls::Value;
+    peach::core_calls::attach(core, {
       this,
-      +[](void* user, const peach_focus_change* change) {
+      [](void* user, const Value& function, std::span<const Value> args, Value& result) {
         auto& self = *static_cast<Runtime*>(user);
-        self.focusCall("focus", {self.focusHandle(change->previous), self.focusHandle(change->next),
-            JSValueMakeBoolean(self.context, change->visible)});
+        JSValueRef error = nullptr;
+        self.clientRan = true;
+        const bool ran = peach::jsc::invokeHeld(self.context, function, args, result, &error);
+        if (error) self.reportException(error);
+        return ran;
       },
-      +[](void* user, peach_node target, const peach_key_event* event) {
-        return static_cast<Runtime*>(user)->focusKey(target, *event);
-      },
-      +[](void* user, peach_node target) {
+      [](void* user, std::string_view selection) {
         auto& self = *static_cast<Runtime*>(user);
-        self.focusCall("activate", {self.focusHandle(target)});
-      },
-      +[](void* user, peach_node target) {
-        auto& self = *static_cast<Runtime*>(user);
-        self.focusCall("close", {self.focusHandle(target)});
-      },
-      +[](void* user, peach_node target, uint32_t before, peach_dom_edit_kind kind,
-          const uint16_t* data, size_t length) -> uint32_t {
-        auto& self = *static_cast<Runtime*>(user);
-        JSValueRef value = JSValueMakeNull(self.context);
-        if (data) {
-          const auto string = JSStringCreateWithCharacters(data, length);
-          value = JSValueMakeString(self.context, string);
-          JSStringRelease(string);
-        }
-        return self.focusCall("text", {self.focusHandle(target),
-            JSValueMakeBoolean(self.context, before), self.number(kind), value});
-      },
-      +[](void* user, const char* bytes, size_t length) {
-        auto& self = *static_cast<Runtime*>(user);
-        const auto text = peach::utf16(std::string_view(bytes, length));
+        const auto text = peach::utf16(selection);
         const auto value = self.env->NewString(reinterpret_cast<const jchar*>(text.data()), text.size());
         self.env->CallVoidMethod(self.activity, self.copySelection, value);
         self.env->DeleteLocalRef(value);
       },
-    };
-    return peach_focus_set_client(core, focusCallback ? &client : nullptr);
+      &scrollObserver,
+      [](void*, peach_txn* txn) { txn->deferLayout = true; },
+      [](void* user, bool committed) {
+        auto& self = *static_cast<Runtime*>(user);
+        if (committed) self.publishCommitChanges(self.pendingCommitChanges);
+        else self.pendingCommitChanges.clear();
+      },
+    });
   }
 
   void reportException(JSValueRef error) {
@@ -1057,11 +970,11 @@ struct Runtime {
 
   JSValueRef call(size_t count, const JSValueRef* args, JSValueRef* error);
 
-  JSValueRef gestureFields(JSObjectRef value, const peach_gesture_event& gesture) {
+  void gestureEntity(JSObjectRef value, const peach_gesture_event& gesture) {
     peach_world_hit hit;
     const auto entity = peach_world_pick(core, surface, gesture.surface_x, gesture.surface_y, &hit) == PEACH_OK
         ? number(hit.entity) : JSValueMakeNull(context);
-    return peach::jsc::gestureEventFields(context, value, gesture, entity);
+    peach::jsc::setEventProperty(context, value, peach::jsc::eventName<"entity">(), entity);
   }
 
   void compatibilityGesture(const peach_gesture_event& gesture, double time) {
@@ -1069,18 +982,13 @@ struct Runtime {
     set(context, value, "type", number(PEACH_EVENT_GESTURE));
     set(context, value, "surface", number(surface));
     set(context, value, "timeMs", number(time - timeOriginMs()));
-    const JSValueRef args[] = {gestureFields(value, gesture), value};
+    peach::jsc::gestureEventFields(context, value, gesture);
+    gestureEntity(value, gesture);
+    const JSValueRef args[] = {text(context, std::to_string(gesture.recognizer)), value};
     invoke("peachGestureEvent", 2, args);
   }
 
   double timeOriginMs() const { return loop ? host::loopTimeOriginMs(loop.get()) : 0; }
-
-  JSObjectRef drainEvents() {
-    return peach::jsc::drainEventObjects(context, core,
-        [this](peach_rect frame) { return rect(frame); },
-        [this](JSObjectRef value, const peach_gesture_event& gesture) { gestureFields(value, gesture); },
-        timeOriginMs());
-  }
 
   void gesturePointers(peach_recognizer recognizer, peach_pointer_phase phase,
       const peach_gesture_pointer* points, size_t count, bool contentTouch) {
@@ -1183,6 +1091,7 @@ struct Runtime {
       runtime.env->DeleteLocalRef(description);
     };
     if (peach_core_create(&services, &core) != PEACH_OK) return false;
+    attachCoreCalls();
     peach_paint_set_constrained_memory(1);
     peach_core_impl::painterUseAndroidFonts(core);
     peach_css_set_reduced_motion(core, reducedMotion);
@@ -1316,15 +1225,11 @@ struct Runtime {
 
 JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error) {
   const auto op = count ? string(context, args[0]) : "";
-  const auto code = static_cast<PeachCoreOp>(peach_op_code(op));
+  const auto code = peach_op_code(op);
+  if (peach::core_calls::answers(code))
+    return peach::jsc::callCore(context, core, surface, code, op, count - 1, args + 1, error);
   const auto arg = [&](size_t index) {
     return index < count ? args[index] : JSValueMakeUndefined(context);
-  };
-  const auto record = [&](size_t index) -> Record {
-    const auto json = JSValueToStringCopy(context, arg(index), error);
-    const auto value = json ? JSValueMakeFromJSONString(context, json) : nullptr;
-    if (json) JSStringRelease(json);
-    return {context, value && JSValueIsObject(context, value) ? JSValueToObject(context, value, error) : nullptr};
   };
   const auto bytes = [&](size_t index) -> std::span<const uint8_t> {
     const auto input = arg(index);
@@ -1353,7 +1258,6 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
   }
   auto result = JSValueMakeUndefined(context);
   peach_status status = PEACH_OK;
-  if (code == PeachCoreOp::abiVersion) return number(peach_core_abi_version());
   if (op == "applyAndroidCommit") {
     const auto snapshot = [&](JSValueRef input, JSTypedArrayType kind, auto& output) {
       if (JSValueGetTypedArrayType(context, input, error) != kind) return false;
@@ -1421,25 +1325,6 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     return result;
   }
 #endif
-  if (code == PeachCoreOp::domText) return number(peachJscDOMText(context, core, node(1), count, args, error));
-  if (code == PeachCoreOp::domRoute) return number(peachJscDOMRoute(context, core, node(1), count, args, error));
-  if (code == PeachCoreOp::selection) return number(peachJscSelection(context, core, surface, count, args, error));
-  if (code == PeachCoreOp::querySelector) return peachJscDOMSelector(context, core, node(1), count, args, error);
-  if (code == PeachCoreOp::styleSchema) return number(peach_core_style_schema(core));
-  if (code == PeachCoreOp::computedStyle) {
-    const auto target = node(1);
-    const size_t size = peach_node_computed_style(core, target, nullptr, 0);
-    const auto array = JSObjectMakeTypedArray(context, kJSTypedArrayTypeUint8Array, size, error);
-    if (array && size) {
-      auto* bytes = static_cast<uint8_t*>(JSObjectGetTypedArrayBytesPtr(context, array, error));
-      if (bytes) peach_node_computed_style(core, target, bytes, size);
-    }
-    return array;
-  }
-  if (op == "normalizeBarColor") {
-    const auto color = peach_style_store::packCssColor(string(context, arg(1)));
-    return color ? number(*color) : JSValueMakeNull(context);
-  }
   if (op == "markdown" || op == "markdownTask" || op == "markdownRelease" ||
       op == "markdownPrefetch") {
     using namespace peach::markdown;
@@ -1452,7 +1337,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       auto present = count == 11 && JSValueIsObject(context, arg(10))
           ? JSValueToObject(context, arg(10), error) : nullptr;
       peach_core_impl::SurfaceScope scope(core, surface);
-      if (!present || !JSObjectIsFunction(context, present) || !scope || transaction ||
+      if (!present || !JSObjectIsFunction(context, present) || !scope ||
+          peach::core_calls::transaction(core, surface) ||
           core->active->layoutBatch) {
         *error = text(context, "markdown requires a presentation callback and an active surface outside a transaction");
         return result;
@@ -1481,10 +1367,9 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       } else if (status == PEACH_OK) {
         result = number(update.sealedSource);
       }
-      if (transaction) {
-        peach_txn_abandon(transaction);
-        transaction = nullptr;
-        pendingCommitChanges.clear();
+      if (peach::core_calls::transaction(core, surface)) {
+        peach::core_calls::Value none;
+        peach::core_calls::call(core, surface, uint32_t(PeachCoreOp::abandon), {}, none);
       }
       if (first < 0) peach_core_impl::finishLayoutBatch(core);
     } else if (op == "markdownTask") {
@@ -1507,150 +1392,6 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     }
     if (!*error) requestFrame(host::kFrameCommit);
     return result;
-  }
-  if (code == PeachCoreOp::extension) return number(peach_core_extension(string(context, arg(1)).c_str()));
-  if (code == PeachCoreOp::cssMaskSupports) {
-    const auto name = string(context, arg(1));
-    const auto value = string(context, arg(2));
-    return JSValueMakeBoolean(context, peach_css_mask_supports(
-        name.data(), name.size(), value.data(), value.size()));
-  }
-  if (code == PeachCoreOp::cssAnimate) {
-    const auto target = node(1);
-    const auto timing = string(context, arg(3));
-    const double duration = value(4), delay = value(5), iterations = value(6);
-    const double direction = value(7), fill = value(8);
-    const auto input = arg(2);
-    if (JSValueGetTypedArrayType(context, input, error) != kJSTypedArrayTypeUint8Array) {
-      if (!*error) *error = text(context, "Expected compiled animation bytes");
-      return result;
-    }
-    const auto array = JSValueToObject(context, input, error);
-    const auto length = JSObjectGetTypedArrayByteLength(context, array, error);
-    const auto offset = JSObjectGetTypedArrayByteOffset(context, array, error);
-    const auto bytes = static_cast<const uint8_t*>(
-        JSObjectGetTypedArrayBytesPtr(context, array, error));
-    if (*error) return result;
-    return number(peach_css_animate(core, target, offset ? bytes + offset : bytes, length,
-        timing.data(), timing.size(), duration, delay, iterations, direction, fill));
-  }
-  if (code == PeachCoreOp::cssAnimation) {
-    double times[2]{};
-    const auto command = static_cast<peach_animation_command>(value(3));
-    const auto state = peach_css_animation(core, node(1), value(2), command, value(4), times);
-    const JSValueRef values[] = {number(state), number(times[0]), number(times[1])};
-    return JSObjectMakeArray(context, 3, values, error);
-  }
-  if (code == PeachCoreOp::nodeVector) {
-    const uint8_t* bytes = nullptr;
-    size_t size = 0;
-    uint64_t revision = 0;
-    if (peach_vector_read(core, node(1), &bytes, &size, &revision) != PEACH_OK) return result;
-    const auto array = JSObjectMakeTypedArray(context, kJSTypedArrayTypeUint8Array, size, error);
-    if (array && size) std::memcpy(JSObjectGetTypedArrayBytesPtr(context, array, error), bytes, size);
-    return array;
-  }
-  if (code == PeachCoreOp::cssReadState) {
-    uint32_t state = 0;
-    if (peach_css_read_state(core, node(1), &state) != PEACH_OK) return JSValueMakeNull(context);
-    return number(state);
-  }
-  if (code == PeachCoreOp::cssMaskSupports) {
-    const auto name = string(context, arg(1));
-    const auto source = string(context, arg(2));
-    return JSValueMakeBoolean(context, peach_css_mask_supports(name.data(), name.size(), source.data(), source.size()));
-  }
-  if (code == PeachCoreOp::querySelector || code == PeachCoreOp::cssAnimate) {
-    const size_t index = code == PeachCoreOp::querySelector ? 3 : 2;
-    const auto array = JSValueToObject(context, arg(index), error);
-    const auto size = JSObjectGetTypedArrayByteLength(context, array, error);
-    const auto offset = JSObjectGetTypedArrayByteOffset(context, array, error);
-    const auto* bytes = static_cast<const uint8_t*>(JSObjectGetTypedArrayBytesPtr(context, array, error));
-    if (offset) bytes += offset;
-    if (code == PeachCoreOp::cssAnimate) {
-      const auto easing = string(context, arg(3));
-      return number(peach_css_animate(core, node(1), bytes, size, easing.data(), easing.size(),
-        value(4), value(5), value(6), value(7), value(8)));
-    }
-    const auto query = static_cast<peach_selector_query>(value(2));
-    const auto target = node(1);
-    std::vector<peach_node> nodes(peach_css_query_selector(core, target, query, bytes, size, nullptr, 0));
-    if (!nodes.empty()) peach_css_query_selector(core, target, query, bytes, size, nodes.data(), nodes.size());
-    std::vector<JSValueRef> handles;
-    for (const auto handle : nodes) handles.push_back(text(context, std::to_string(handle)));
-    return JSObjectMakeArray(context, handles.size(), handles.data(), error);
-  }
-  if (code == PeachCoreOp::cssAnimation) {
-    double values[2]{};
-    const auto command = static_cast<peach_animation_command>(value(3));
-    const auto state = peach_css_animation(core, node(1), value(2), command, value(4), values);
-    JSValueRef result[] = {number(state), number(values[0]), number(values[1])};
-    return JSObjectMakeArray(context, 3, result, error);
-  }
-  if (code == PeachCoreOp::nodeClientRects) {
-    const auto values = peachClientRectsValues(core, node(1));
-    std::vector<JSValueRef> numbers;
-    numbers.reserve(values.size());
-    for (const double coordinate : values) numbers.push_back(number(coordinate));
-    return JSObjectMakeArray(context, numbers.size(), numbers.data(), error);
-  }
-  if (code == PeachCoreOp::nodeGeometry) {
-    double values[kNodeGeometryValues];
-    if (!peachNodeGeometryValues(core, node(1), values)) return JSValueMakeNull(context);
-    JSValueRef numbers[kNodeGeometryValues];
-    for (int i = 0; i < kNodeGeometryValues; ++i) numbers[i] = number(values[i]);
-    return JSObjectMakeArray(context, kNodeGeometryValues, numbers, error);
-  }
-  if (code == PeachCoreOp::nodeContentSize) {
-    double size[2];
-    if (!peach_node_content_size(core, node(1), size)) return result;
-    const auto dimensions = JSObjectMake(context, nullptr, nullptr);
-    set(context, dimensions, "width", number(size[0]));
-    set(context, dimensions, "height", number(size[1]));
-    return dimensions;
-  }
-  if (code == PeachCoreOp::readIntersection) {
-    double values[kIntersectionValues];
-    if (!peachIntersectionValues(core, value(1), values)) return JSValueMakeNull(context);
-    JSValueRef numbers[kIntersectionValues];
-    for (int i = 0; i < kIntersectionValues; ++i) numbers[i] = number(values[i]);
-    return JSObjectMakeArray(context, kIntersectionValues, numbers, error);
-  }
-  if (code == PeachCoreOp::computedValue) {
-    const auto property = string(context, arg(2));
-    std::string computed(peach_node_computed_value(core, node(1), property.data(), property.size(), nullptr, 0), '\0');
-    peach_node_computed_value(core, node(1), property.data(), property.size(), computed.data(), computed.size());
-    return text(context, computed);
-  }
-  if (code == PeachCoreOp::scrollIntoView) {
-    std::vector<JSValueRef> numbers;
-    for (const double item : peachScrollIntoViewValues(core, node(1), value(2), value(3))) numbers.push_back(number(item));
-    return JSObjectMakeArray(context, numbers.size(), numbers.data(), error);
-  }
-  if (code == PeachCoreOp::resourceRead) {
-    peach_resource_info info{};
-    if (peach_resource_read(core, value(1), &info) != PEACH_OK) return JSValueMakeNull(context);
-    JSValueRef values[] = {number(info.state), number(info.width), number(info.height)};
-    return JSObjectMakeArray(context, 3, values, error);
-  }
-  if (code == PeachCoreOp::mediaMatch) {
-    const auto array = JSValueToObject(context, arg(1), error);
-    const auto length = JSObjectGetTypedArrayByteLength(context, array, error);
-    const auto bytes = static_cast<const uint8_t*>(JSObjectGetTypedArrayBytesPtr(context, array, error));
-    uint32_t matches = 0;
-    if (!bytes || peach_css_media_match(core, bytes, length, &matches) != PEACH_OK)
-      return JSValueMakeNull(context);
-    return JSValueMakeBoolean(context, matches);
-  }
-  if (code == PeachCoreOp::animationTimes) {
-    const auto target = node(1);
-    std::vector<double> times(peach_node_css_animation_times(core, target, nullptr, 0));
-    if (!times.empty())
-      peach_node_css_animation_times(core, target, times.data(), times.size());
-    std::vector<JSValueRef> values;
-    values.reserve(times.size());
-    for (const double time : times) values.push_back(number(time));
-    return JSObjectMakeArray(context, values.size(), values.data(), error);
   }
   if (op == "hasHybridView") return JSValueMakeBoolean(context, false);
   if (op == "swiftUIControl") return JSValueMakeNull(context);
@@ -1772,8 +1513,19 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     return constants;
   }
   if (op == "bundleURL") return text(context, "app://one");
-  if (op == "drainEvents") return drainEvents();
-  if (code == PeachCoreOp::uiMeasure) return geometry(node(1));
+  if (op == "nodeEventListener")
+    return peach::jsc::updateNodeEventListener(context, nodeEvents, count, args, error);
+  if (op == "drainHostEvents")
+    return peach::jsc::drainHostEvents(context, arg(1), error, nodeEvents, timeOriginMs(),
+        [this](peach_event* events, size_t capacity) {
+          return peach_core_drain_events(core, events, capacity);
+        }, [](const peach_event&) { return true; }, nullptr, nullptr,
+        [this](const peach_event& event, const auto& raw, bool&) {
+          const auto value = raw(event);
+          if (value && event.type == PEACH_EVENT_GESTURE) gestureEntity(value, event.data.gesture);
+          return value;
+        });
+  if (op == "uiMeasure") return geometry(node(1));
   if (op == "measure" && activity) {
     const auto callback = JSValueToObject(context, arg(2), error);
     if (!callback) return result;
@@ -1781,11 +1533,6 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     pendingMeasurements.push_back({node(1), callback});
     requestFrame(host::kFramePaint);
     return result;
-  }
-  if (op == "uiMeasureLayout") {
-    peach_rect frame{};
-    return peach_mount_measure_layout(core, node(1), node(2), &frame) == PEACH_OK
-        ? rect(frame) : JSValueMakeNull(context);
   }
   if (op == "virtualView") {
     const int renderState = static_cast<int>(value(3));
@@ -2081,13 +1828,6 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
   if (op == "gestureScrollRelease" && activity) {
     if (count >= 2)
       env->CallVoidMethod(activity, gestureScrollRelease, static_cast<jint>(value(1)));
-    return result;
-  }
-  if (op == "gestureResponder" && count == 4)
-    return number(peach::negotiateResponder(core, context, args, error));
-  if (op == "gestureCurrentResponder") return number(peach_core_current_responder(core));
-  if (op == "gestureClearResponder") {
-    peach_core_clear_responder(core);
     return result;
   }
   if (op == "log" || op == "error") {
@@ -2517,7 +2257,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       gpu.write(target, bytes, size);
     return result;
   }
-  if (code == PeachCoreOp::createSurface) {
+  if (op == "createSurface") {
     plainSurface = JSValueToBoolean(context, arg(1));
     // a plain app's links open through the platform (native-core.ts openLink)
     peach_css_set_dom_capabilities(core, plainSurface ? PEACH_DOM_OPENS_LINKS | PEACH_DOM_ANDROID_CHECKABLES |
@@ -2535,9 +2275,10 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       applyStatusBar();
     }
     result = number(surface);
-  } else if (code == PeachCoreOp::setDevice) status = peach_surface_set_device(core, surface, &device);
-  else if (code == PeachCoreOp::setRoot) status = peach_surface_set_root(core, surface, node(1));
-  else if (code == PeachCoreOp::destroySurface) {
+  } else if (op == "setDevice") status = peach_surface_set_device(core, surface, &device);
+  else if (op == "destroySurface") {
+    nodeEvents.clear(context);
+    peach::core_calls::detach(core);
     host::loopClearFrameCallbacks(loop.get());
     for (const auto& [node, area] : safeAreas)
       for (const auto value : area.values) if (value) peach_value_release(core, value);
@@ -2560,111 +2301,9 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
 #endif
     peach_surface_destroy(core, surface);
     surface = 0;
-  } else if (code == PeachCoreOp::begin) status = peach_txn_begin(core, surface, &transaction);
-  else if (code == PeachCoreOp::create) {
-    peach_node created = 0;
-    status = peach_txn_create(transaction, static_cast<peach_node_kind>(value(1)), &created);
-    result = text(context, std::to_string(created));
-  } else if (code == PeachCoreOp::insert) status = peach_txn_insert(transaction, node(1), node(2), node(3));
-  else if (code == PeachCoreOp::remove) status = peach_txn_remove(transaction, node(1));
-  else if (code == PeachCoreOp::release) {
-    const auto target = node(1);
-    status = peach_txn_release(transaction, target);
-    if (status == PEACH_OK) stageNodeRelease(&pendingCommitChanges, target);
-  }
-  else if (code == PeachCoreOp::setText) {
-    const auto content = string(context, arg(2));
-    status = peach_txn_set_text(transaction, node(1), content.data(), content.size());
-  } else if (code == PeachCoreOp::setParagraph) {
-    const auto source = record(2);
-    peach_paragraph_props props{};
-    props.number_of_lines = source.integer("numberOfLines");
-    props.ellipsize_mode = source.integer("ellipsizeMode");
-    props.adjusts_font_size_to_fit = JSValueToBoolean(context, source.at("adjustsFontSizeToFit"));
-    props.minimum_font_scale = source.number("minimumFontScale");
-    props.text_align = PEACH_ENUM_textAlign_COUNT;
-    props.writing_direction = PEACH_ENUM_writingDirection_auto;
-    props.include_font_padding = JSValueToBoolean(context, source.at("includeFontPadding"));
-    props.text_align_vertical = PEACH_ENUM_textAlignVertical_auto;
-    props.metrics = source.integer("metrics");
-    status = source.object ? peach_txn_set_paragraph(transaction, node(1), &props) : PEACH_E_INVALID;
-  } else if (code == PeachCoreOp::setScroll) {
-    const auto source = record(2);
-    const auto offsets = source.child("snapOffsets");
-    std::vector<double> snapOffsets(offsets.integer("length"));
-    for (size_t index = 0; index < snapOffsets.size(); index++)
-      snapOffsets[index] = JSValueToNumber(context, JSObjectGetPropertyAtIndex(
-          context, offsets.object, index, error), error);
-    peach_scroll_props props{};
-    props.flags = source.integer("flags");
-    props.always_bounce = static_cast<peach_toggle>(source.integer("alwaysBounce"));
-    props.deceleration = static_cast<peach_deceleration>(source.integer("deceleration"));
-    props.deceleration_rate = source.number("decelerationRate");
-    props.snap_interval = source.number("snapInterval");
-    props.snap_alignment = static_cast<peach_snap_alignment>(source.integer("snapAlignment"));
-    props.snap_offsets = snapOffsets.data();
-    props.snap_offset_count = snapOffsets.size();
-    const auto contentOffset = source.child("contentOffset");
-    if (contentOffset.object) {
-      props.flags |= PEACH_SCROLL_CONTENT_OFFSET;
-      props.content_offset_x = contentOffset.number("x");
-      props.content_offset_y = contentOffset.number("y");
-    }
-    const auto target = node(1);
-    status = source.object ? peach_txn_set_scroll(transaction, target, &props) : PEACH_E_INVALID;
-    if (status == PEACH_OK) stageScrollOptions(&pendingCommitChanges, target, props);
-  } else if (code == PeachCoreOp::addRecognizer || code == PeachCoreOp::setRecognizer) {
-    const auto input = arg(2);
-    if (JSValueGetTypedArrayType(context, input, error) != kJSTypedArrayTypeUint8Array) {
-      status = PEACH_E_INVALID;
-    } else {
-      const auto array = JSValueToObject(context, input, error);
-      const auto length = JSObjectGetTypedArrayByteLength(context, array, error);
-      const auto offset = JSObjectGetTypedArrayByteOffset(context, array, error);
-      const auto bytes = static_cast<const uint8_t*>(JSObjectGetTypedArrayBytesPtr(context, array, error));
-      const auto record = offset ? bytes + offset : bytes;
-      const peach::RecognizerRecord desc(record, length, [](peach_recognizer value) { return value; });
-      peach_recognizer created = 0;
-      status = !desc.valid ? PEACH_E_INVALID : code == PeachCoreOp::addRecognizer
-          ? peach_txn_add_recognizer(transaction, node(1), &desc.value, &created)
-          : peach_txn_set_recognizer(transaction, node(1), &desc.value);
-      if (created) result = text(context, std::to_string(created));
-    }
-  } else if (code == PeachCoreOp::removeRecognizer) {
-    status = peach_txn_remove_recognizer(transaction, node(1));
-  } else if (code == PeachCoreOp::setRecognizerState) {
-    status = peach_core_set_recognizer_state(core, node(1), static_cast<peach_gesture_state>(value(2)), value(3));
-  } else if (code == PeachCoreOp::bindList) {
-    status = peach_txn_list_bind(transaction, node(1), static_cast<uint32_t>(value(2)));
-  } else if (code == PeachCoreOp::setStyle || code == PeachCoreOp::setAccessibility || code == PeachCoreOp::setVector || code == PeachCoreOp::setList ||
-             code == PeachCoreOp::setCssElement || code == PeachCoreOp::setCssSheet) {
-    const bool sheet = code == PeachCoreOp::setCssSheet;
-    const auto target = sheet ? 0 : node(1);
-    const auto input = arg(sheet ? 4 : 2);
-    if (JSValueGetTypedArrayType(context, input, error) != kJSTypedArrayTypeUint8Array) {
-      status = PEACH_E_INVALID;
-    } else {
-      const auto array = JSValueToObject(context, input, error);
-      const auto length = JSObjectGetTypedArrayByteLength(context, array, error);
-      const auto offset = JSObjectGetTypedArrayByteOffset(context, array, error);
-      const auto bytes = static_cast<const uint8_t*>(JSObjectGetTypedArrayBytesPtr(context, array, error));
-      const auto record = offset ? bytes + offset : bytes;
-      if (sheet) status = peach_txn_css_sheet(transaction, static_cast<peach_css_sheet_op>(value(1)),
-          static_cast<uint32_t>(value(2)), static_cast<int32_t>(value(3)), record, length);
-      else if (code == PeachCoreOp::setCssElement) status = peach_txn_css_element(transaction, target, record, length);
-      else if (code == PeachCoreOp::setStyle)
-        status = (count > 3 && value(3) ? peach_txn_replace_style : peach_txn_set_style)(transaction, target, record, length);
-      else if (code == PeachCoreOp::setAccessibility) status = peach_txn_set_accessibility(transaction, target, record, length);
-      else if (code == PeachCoreOp::setList) status = peach_txn_list_set_record(transaction, target, record, length);
-      else status = peach_txn_set_vector(transaction, target, record, length);
-    }
-  } else if (code == PeachCoreOp::resourceCreate) {
-    const auto url = string(context, arg(1));
-    peach_resource resource = 0;
-    status = peach_resource_create(core, url.data(), url.size(), &resource);
-    result = number(resource);
-  } else if (code == PeachCoreOp::resourceRelease) peach_resource_release(core, value(1));
-  else if (op == "fontRegistered") {
+    // a dev reload reuses the process core for the next app.
+    attachCoreCalls();
+  } else if (op == "fontRegistered") {
     const auto family = string(context, arg(1));
     peach_atom atom = 0;
     status = peach_core_atom(core, family.data(), family.size(), &atom);
@@ -2692,86 +2331,6 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     }
     const auto data = string(context, arg(2));
     return text(context, "data:application/octet-stream;base64," + data);
-  } else if (code == PeachCoreOp::setImage) status = peach_txn_set_image(transaction, node(1), value(2));
-  else if (code == PeachCoreOp::observe) status = peach_txn_observe(transaction, node(1), value(2));
-  else if (op == "listItemFrame") {
-    peach_list_item_record item{};
-    status = peach_list_item_read(core, node(1), static_cast<uint32_t>(value(2)), &item);
-    if (status == PEACH_OK) {
-      const auto frame = rect(item.frame);
-      set(context, frame, "measured", JSValueMakeBoolean(context, item.measured != 0));
-      result = frame;
-    }
-  } else if (code == PeachCoreOp::listPlan) {
-    const double sequence = value(2);
-    if (!(sequence >= 0 && sequence <= UINT32_MAX && sequence == std::floor(sequence))) status = PEACH_E_INVALID;
-    else result = peach::jsc::jsValue(context, peach::list::planValue(core, node(1), uint32_t(sequence)), error);
-  } else if (code == PeachCoreOp::nodeFrame || code == PeachCoreOp::nodeBoundingClientRect) {
-    peach_rect frame{};
-    status = code == PeachCoreOp::nodeBoundingClientRect ? peach_node_bounding_client_rect(core, node(1), &frame)
-                                           : peach_node_frame(core, node(1), &frame);
-    result = rect(frame);
-  } else if (code == PeachCoreOp::hitTest) return text(context, std::to_string(peach_mount_hit_test_in_root(core, surface, node(3), value(1), value(2))));
-  else if (code == PeachCoreOp::accessibilityName) {
-    const auto read = [&](auto property) {
-      std::string value(property(core, node(1), nullptr, 0), '\0');
-      if (!value.empty()) property(core, node(1), value.data(), value.size());
-      return text(context, value);
-    };
-    const JSValueRef name[]{read(peach_accessibility_label), read(peach_accessibility_description)};
-    result = JSObjectMakeArray(context, 2, name, error);
-  }
-  else if (op == "scrollAnchor") {
-    const double index = value(3), threshold = value(4);
-    if (!(index >= 0 && index <= UINT32_MAX && index == std::floor(index)) || !std::isfinite(threshold))
-      status = PEACH_E_INVALID;
-    else status = peach_mount_scroll_anchor(core, node(1), node(2), static_cast<uint32_t>(index), threshold);
-  }
-  else if (code == PeachCoreOp::setScrollOffset) status = peach_core_scroll_to(core, node(1), value(2), value(3), value(4));
-  else if (code == PeachCoreOp::motion) {
-    const auto input = bytes(2);
-    const peach::MotionRecord kernel(input.data(), input.size());
-    status = kernel.bind(core, node(1), value(3), node(4), value(5));
-  } else if (code == PeachCoreOp::setFocus) {
-    const peach_focus_record record{static_cast<uint32_t>(value(2)), static_cast<int32_t>(value(3))};
-    status = peach_txn_set_focus(transaction, node(1), &record);
-  } else if (code == PeachCoreOp::setFocusClient) {
-    status = setFocusClient(count > 1 ? args[1] : JSValueMakeNull(context), error);
-  } else if (code == PeachCoreOp::focus || code == PeachCoreOp::focused) {
-    peach_focus_change change{};
-    uint32_t visible = 0;
-    const double origin = value(2);
-    if (code == PeachCoreOp::focused) change.next = peach_focus_current(core, surface, &visible);
-    else if (origin >= PEACH_FOCUS_ORIGIN_SCRIPT && origin <= PEACH_FOCUS_ORIGIN_PRESS_CANCEL)
-      status = peach_focus_set(core, surface, node(1), static_cast<peach_focus_origin>(origin), &change);
-    else status = PEACH_E_INVALID;
-    const JSValueRef previous = text(context, std::to_string(change.previous));
-    const JSValueRef next = text(context, std::to_string(change.next));
-    const JSValueRef shown = JSValueMakeBoolean(context, code == PeachCoreOp::focused ? visible : change.visible);
-    const JSValueRef focusValues[]{previous, next, shown};
-    if (status == PEACH_OK)
-      result = code == PeachCoreOp::focused ? JSObjectMakeArray(context, 2, focusValues + 1, error)
-                               : JSObjectMakeArray(context, 3, focusValues, error);
-  }
-  else if (code == PeachCoreOp::cssState) status = peach_css_state(core, surface, node(1), value(2), value(3));
-  else if (code == PeachCoreOp::unobserveIntersection) status = peach_core_unobserve_intersection(core, value(1));
-  else if (code == PeachCoreOp::observeIntersection) {
-    const auto array = JSValueToObject(context, arg(4), error);
-    const auto length = JSObjectGetTypedArrayByteLength(context, array, error);
-    const auto bytes = static_cast<const uint8_t*>(JSObjectGetTypedArrayBytesPtr(context, array, error));
-    status = peachObserveIntersectionRecord(core, value(1), node(2), node(3), bytes, length);
-  }
-  else if (code == PeachCoreOp::commit) {
-    if (transaction) transaction->deferLayout = true;
-    status = peach_txn_commit(transaction);
-    if (status == PEACH_OK) {
-      transaction = nullptr;
-      publishCommitChanges(pendingCommitChanges);
-    }
-  } else if (code == PeachCoreOp::abandon) {
-    peach_txn_abandon(transaction);
-    transaction = nullptr;
-    pendingCommitChanges.clear();
   } else {
     *error = text(context, "Android host operation unavailable: " + op);
     return result;
@@ -3424,10 +2983,10 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_deliverK
       static_cast<uint32_t>(modifiers) | PEACH_KEY_HOST_TEXT, repeat, composing, name.data(), name.size(),
       location.data(), location.size(), static_cast<double>(time)};
   uint32_t handled = 0;
-  runtime.focusRan = false;
+  runtime.clientRan = false;
   if (peach_input_key(runtime.core, runtime.surface, &event, &handled) != PEACH_OK) return false;
   host::loopRuntimeTurn(runtime.loop.get());
-  if (runtime.focusRan) runtime.requestFrame(host::kFrameInput);
+  if (runtime.clientRan) runtime.requestFrame(host::kFrameInput);
   return handled != 0;
 }
 

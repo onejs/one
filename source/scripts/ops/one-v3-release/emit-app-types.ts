@@ -46,13 +46,13 @@ export function packedFrameworkFiles(root: string) {
 import { join } from 'node:path'
 const root = ${root}
 export function frameworkFile(path) {
-  return join(root, path.startsWith('${frameworkPath}/') ? '${packedFramework}' + path.slice(${frameworkPath.length}) : path)
+  return join(root, path.startsWith('${frameworkPath}/') ? '${packedFramework}' + path.slice(${frameworkPath.length}) : path).replaceAll('\\\\', '/')
 }
 // the packed layout holds compiled .js; bun's resolver answers a lookup made during a
 // build from that build's state, so the file is found directly
 export function frameworkModule(path) {
   const file = frameworkFile(path)
-  for (const candidate of [file + '.js', file, join(file, 'index.js')])
+  for (const candidate of [file + '.js', file, file + '/index.js'])
     if (statSync(candidate, { throwIfNoEntry: false })?.isFile()) return candidate
   throw new Error('Cannot find framework module ' + path)
 }

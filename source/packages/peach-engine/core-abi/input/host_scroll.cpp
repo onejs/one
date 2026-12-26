@@ -767,24 +767,41 @@ void refreshCssPositionProjection(peach_core* core, bool containerMoved) {
       containing = peach_layout::fixedContainingBlock(slot);
       if (containing < 0) containing = viewport;
       host = containing;
-      // a fixed box paints with a fixed ancestor on the same containing block, which
-      // moves alongside it, and stays in a native parent box that a host may present
-      // apart from the root, such as a dialog shown in its own window
+      // a fixed box stays in its enclosing stacking context (css 2.2 §9.9.1) when
+      // nothing between that context and its containing block scrolls or clips it,
+      // paints with a fixed ancestor on the same containing block, and stays in a
+      // native parent box that a host may present apart from the root, such as a
+      // dialog shown in its own window
+      int stackingHost = -1;
       for (int at = parent; at >= 0 && at != containing && at != root;
            at = core->table->integers(at)[kParent]) {
+        const bool scrollsOrClips =
+            isScrollContainer(core, at) || (core->table->integers(at)[kFlags] & kOverflowClip);
         if (at == parent && !peach_layout::usesCssLayout(at)) {
           host = at;
+          stackingHost = -1;
           break;
         }
         if (cssPosition(core, at) == PEACH_ENUM_position_fixed) {
           const int block = peach_layout::fixedContainingBlock(at);
           if ((block < 0 ? viewport : block) == containing) {
-            host = at;
+            host = (stackingHost >= 0 && !scrollsOrClips) ? stackingHost : at;
+            stackingHost = -1;
             break;
           }
         }
+        if (stackingHost < 0 &&
+            !(core->table->integers(at)[kFlags] & kDisplayContents) &&
+            cssStackingContext(core, at)) {
+          stackingHost = at;
+        }
+        if (stackingHost >= 0 && scrollsOrClips) {
+          stackingHost = -1;
+        }
       }
+      if (stackingHost >= 0) host = stackingHost;
       bool withinContaining = false;
+      bool withinHost = false;
       for (int at = slot; at >= 0; at = core->table->integers(at)[kParent]) {
         const uint8_t walk = walkFacts(at);
         if (walk & kHidden) {
@@ -793,9 +810,11 @@ void refreshCssPositionProjection(peach_core* core, bool containerMoved) {
         }
         if (at == slot) continue;
         withinContaining |= at == containing;
+        withinHost |= at == host;
         // a native pager page carries all of its descendants on the same moving view.
         if (walk & kPagerPage) {
-          if (host < 0 || !withinContaining) host = containing = at;
+          if (!withinContaining) containing = at;
+          if (host < 0 || !withinHost) host = at;
           break;
         }
         if (host < 0 && ((hostFacts(at) & (kHost | kScroll)) || (negative && at == documentViewport)))

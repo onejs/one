@@ -7382,11 +7382,9 @@ void buildPaintInk(int slot) {
             peach_scene_set_ink(slot, -1, 0, 0);
         return;
     }
-    const bool inked = policyKind(slot,"image") ? policyTrue(nodeProps(slot).get("__hasTint")) :
-        !policyKind(slot,"lottie");
     int glass = -1;
     uint32_t label = 0;
-    if (inked) policyGlassInk(slot, glass, label);
+    if (policyTakesInk(slot)) policyGlassInk(slot, glass, label);
     peach_scene_set_ink(slot, glass, glass >= 0 ? policyInteger(glass,peach_scene::kTag) : 0, label);
 }
 
