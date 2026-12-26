@@ -7,6 +7,7 @@
 #ifdef __cplusplus
 namespace facebook::jsi { class Runtime; }
 namespace peach::host { class Loop; }
+namespace peach::core_calls { struct ScrollCommand; }
 namespace peach_container { struct DesktopPresentation; class Reader; }
 #endif
 
@@ -54,11 +55,11 @@ BOOL PeachMacLookUpKey(NSEvent* event, NSWindow* window);
 - (void)activityIndicator:(peach_node)node props:(NSDictionary*)props;
 - (void)systemImage:(peach_node)node props:(NSDictionary*)props;
 - (void)image:(peach_resource)resource data:(NSData*)data decoded:(NSImage*)decoded pixelSize:(CGSize)pixelSize;
-- (void)scroll:(peach_node)node command:(int)command offset:(NSPoint)offset animated:(BOOL)animated;
 - (void)toggle:(peach_node)node label:(NSString*)label value:(BOOL)value acknowledged:(NSInteger)ack
       revision:(NSInteger)revision changed:(void (^)(BOOL, NSInteger, NSInteger))changed;
 - (void)textInput:(peach_node)node props:(NSDictionary*)props emit:(void (^)(NSString*, NSDictionary*))emit;
 - (void)textInputCommand:(peach_node)node name:(NSString*)name args:(NSArray*)args;
+- (void)releaseTextInput:(peach_node)node;
 - (BOOL)textInputFocused:(peach_node)node;
 - (BOOL)presentsWindow:(NSWindow*)window;
 #if PEACH_APP_SWIFT_PACKAGES
@@ -73,6 +74,7 @@ BOOL PeachMacLookUpKey(NSEvent* event, NSWindow* window);
 - (void)safeArea:(peach_node)node changed:(void (^)(NSDictionary*))changed;
 - (NSDictionary<NSString*, NSString*>*)safeAreaValues:(peach_node)node;
 #ifdef __cplusplus
+- (void)scroll:(peach::core_calls::ScrollCommand)command;
 - (BOOL)container:(peach_node)node record:(peach_container::Reader&)record
     emit:(void (^)(NSString*, NSDictionary*))emit;
 - (void)presentation:(peach_node)node spec:(const peach_container::DesktopPresentation&)spec

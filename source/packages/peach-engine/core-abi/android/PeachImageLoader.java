@@ -16,6 +16,7 @@ import android.util.Base64;
 import android.util.LruCache;
 import android.util.SparseArray;
 import android.webkit.URLUtil;
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -269,6 +270,11 @@ final class PeachImageLoader {
     abort(id);
     if (headers.length() == 0 && (prefetch || loading.containsKey(source) || isCached(source))) {
       loading.computeIfAbsent(source, Load::new).subscribe(pending, id, image -> {
+        if (image != null && image.svg != 0) {
+          int[] size = PeachVector.svgSize(image.svg);
+          finish(id, size[0], size[1]);
+          return;
+        }
         Picture picture = image == null ? null : image.picture;
         finish(id, picture == null ? 0 : picture.width, picture == null ? 0 : picture.height);
       });
@@ -282,12 +288,18 @@ final class PeachImageLoader {
         options.inJustDecodeBounds = true;
         try {
           Uri uri = uri(source);
-          if ("data".equalsIgnoreCase(uri.getScheme())) {
-            byte[] bytes = dataBytes(uri);
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
-          } else {
-            decode(uri, headers, input -> BitmapFactory.decodeStream(input, null, options));
-          }
+          byte[] bytes = "data".equalsIgnoreCase(uri.getScheme()) ? dataBytes(uri)
+              : decode(uri, headers, input -> {
+                // only a possible xml document needs the rest of the stream
+                BufferedInputStream stream = new BufferedInputStream(input);
+                stream.mark(1);
+                int first = stream.read();
+                stream.reset();
+                if (first == '<' || first == 0xef || Character.isWhitespace(first)) return readAll(stream);
+                BitmapFactory.decodeStream(stream, null, options);
+                return null;
+              });
+          if (bytes != null) bounds(bytes, options);
         } catch (IOException | IllegalArgumentException | SecurityException error) {
           options.outWidth = options.outHeight = 0;
         }
@@ -301,6 +313,20 @@ final class PeachImageLoader {
       @Override public void cancel() { task.cancel(true); }
     }
     pending.put(id, new Bounds());
+  }
+
+  private static void bounds(byte[] bytes, BitmapFactory.Options options) {
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+    if (options.outWidth > 0 || Thread.currentThread().isInterrupted()) return;
+    long svg = PeachVector.decodeSvg(bytes, "");
+    if (svg == 0) return;
+    try {
+      int[] size = PeachVector.svgSize(svg);
+      options.outWidth = size[0];
+      options.outHeight = size[1];
+    } finally {
+      PeachVector.releaseSvg(svg);
+    }
   }
 
   private void finish(int id, int width, int height) {
@@ -336,23 +362,56 @@ final class PeachImageLoader {
     return "data".equalsIgnoreCase(uri.getScheme()) ? dataBytes(uri) : decode(uri, headers, PeachImageLoader::readAll);
   }
 
+  private static boolean sameOrigin(URL a, URL b) {
+    int portA = a.getPort() >= 0 ? a.getPort() : a.getDefaultPort();
+    int portB = b.getPort() >= 0 ? b.getPort() : b.getDefaultPort();
+    return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+        && a.getHost().equalsIgnoreCase(b.getHost())
+        && portA == portB;
+  }
+
   private <T> T decode(Uri uri, JSONObject headers, Decode<T> decoder) throws IOException {
     String scheme = uri.getScheme();
-    if ("http".equals(scheme) || "https".equals(scheme)) {
-      HttpURLConnection connection = (HttpURLConnection) new URL(uri.toString()).openConnection();
-      try {
-        connection.setConnectTimeout(15000);
-        connection.setReadTimeout(15000);
-        for (Iterator<String> keys = headers.keys(); keys.hasNext();) {
-          String name = keys.next();
-          connection.setRequestProperty(name, headers.optString(name));
+    if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+      URL initial = new URL(uri.toString());
+      URL current = initial;
+      for (int hop = 0; hop <= 5; hop++) {
+        HttpURLConnection connection = (HttpURLConnection) current.openConnection();
+        try {
+          connection.setInstanceFollowRedirects(false);
+          connection.setConnectTimeout(15000);
+          connection.setReadTimeout(15000);
+          boolean keepCredentials = sameOrigin(initial, current);
+          for (Iterator<String> keys = headers.keys(); keys.hasNext();) {
+            String name = keys.next();
+            if (!keepCredentials && ("authorization".equalsIgnoreCase(name)
+                || "cookie".equalsIgnoreCase(name)
+                || "proxy-authorization".equalsIgnoreCase(name))) continue;
+            connection.setRequestProperty(name, headers.optString(name));
+          }
+          int status = connection.getResponseCode();
+          if (status == HttpURLConnection.HTTP_MOVED_PERM || status == HttpURLConnection.HTTP_MOVED_TEMP
+              || status == HttpURLConnection.HTTP_SEE_OTHER || status == 307 || status == 308) {
+            String location = connection.getHeaderField("Location");
+            if (location == null || location.isEmpty() || hop == 5)
+              throw new IOException("Android image redirect failed (" + status + ")");
+            URL next = new URL(current, location);
+            String nextScheme = next.getProtocol();
+            if (!"http".equalsIgnoreCase(nextScheme) && !"https".equalsIgnoreCase(nextScheme))
+              throw new IOException("Unsupported Android image redirect scheme: " + nextScheme);
+            current = next;
+            continue;
+          }
+          if (status < 200 || status >= 300)
+            throw new IOException("Android image request failed (" + status + ")");
+          try (InputStream input = connection.getInputStream()) {
+            return decoder.run(input);
+          }
+        } finally {
+          connection.disconnect();
         }
-        try (InputStream input = connection.getInputStream()) {
-          return decoder.run(input);
-        }
-      } finally {
-        connection.disconnect();
       }
+      throw new IOException("Too many Android image redirects");
     }
     if ("asset".equals(scheme)) {
       String path = uri.getPath();

@@ -415,21 +415,22 @@ export async function linuxRuntime(source: Source, store: Store | undefined) {
 
 async function stageRuntime(source: Source, store: Store | undefined) {
   const fingerprint = stageRuntimeKey()
+  const work = join(builderHome, 'builders/cache/one-v3-release/producer/stage')
   return cachedArtifact(source, 'stage', fingerprint, store, async (staging) =>
-    withAppleBuildTurn(async () => {
-      const work = join(source.root, 'stage-build')
-      const runtime = buildStageRuntime(work, run)
-      source.verifySource()
-      if (stageRuntimeKey() !== fingerprint)
-        throw new Error('Stage runtime inputs changed while it built')
-      const archive = join(
-        staging,
-        `${stageRuntimeArchivePrefix}${fingerprint.slice(0, 16)}.tgz`,
-      )
-      execFileSync('tar', ['-czf', archive, '-C', runtime, ...stageRuntimeFiles])
-      rmSync(work, { recursive: true, force: true })
-      return { archive, sdkFrameworks: [] }
-    }),
+    withAppleBuildTurn(() =>
+      withKernelLock(work + '.lock', async () => {
+        const runtime = buildStageRuntime(work, run)
+        source.verifySource()
+        if (stageRuntimeKey() !== fingerprint)
+          throw new Error('Stage runtime inputs changed while it built')
+        const archive = join(
+          staging,
+          `${stageRuntimeArchivePrefix}${fingerprint.slice(0, 16)}.tgz`,
+        )
+        execFileSync('tar', ['-czf', archive, '-C', runtime, ...stageRuntimeFiles])
+        return { archive, sdkFrameworks: [] }
+      }),
+    ),
   )
 }
 
@@ -450,12 +451,8 @@ export function platformIndexes(commit: string) {
   return [...appleIndexes(keys.apple), ...androidIndexes(keys.android)]
 }
 
-function appleAndStageIndexes() {
-  return [...appleIndexes(), { name: 'stage', key: stageIndexKey() }]
-}
-
 async function runtimesStored(store: Store) {
-  const indexes = [...appleAndStageIndexes(), ...androidIndexes()]
+  const indexes = [...appleIndexes(), ...androidIndexes(), { key: stageIndexKey() }]
   return !(await missingIndexes(store, indexes)).length
 }
 
@@ -603,7 +600,7 @@ if (import.meta.main) {
       apple: { type: 'boolean' },
       android: { type: 'boolean' },
       linux: { type: 'boolean' },
-      'warm-apple': { type: 'string' },
+      'warm-runtime': { type: 'string' },
     },
   })
   const [output] = positionals
@@ -611,7 +608,7 @@ if (import.meta.main) {
     const store = openReleaseStore(releaseStorePrefix)
     const outputFile = process.env.GITHUB_OUTPUT
     if (values.apple) {
-      const missing = (await missingIndexes(store, appleAndStageIndexes())).map(
+      const missing = (await missingIndexes(store, appleIndexes())).map(
         ({ name }) => name,
       )
       if (outputFile) {
@@ -622,7 +619,8 @@ if (import.meta.main) {
       console.log(JSON.stringify(missing))
       process.exit(0)
     }
-    const needed = (await missingIndexes(store, androidIndexes())).length > 0
+    const indexes = [...androidIndexes(), { key: stageIndexKey() }]
+    const needed = (await missingIndexes(store, indexes)).length > 0
     if (outputFile) appendFileSync(outputFile, `needed=${needed ? 'true' : 'false'}\n`)
     console.log(JSON.stringify({ needed }))
     process.exit(0)
@@ -632,19 +630,19 @@ if (import.meta.main) {
     if (values.android) {
       process.exit((await missingIndexes(store, androidIndexes())).length ? 1 : 0)
     }
-    if (values['warm-apple'] === 'stage') {
+    if (values['warm-runtime'] === 'stage') {
       process.exit((await store.read(stageIndexKey())) ? 0 : 1)
     }
-    if (values['warm-apple'] !== undefined) {
-      const slice = appleSlices.find(({ name }) => name === values['warm-apple'])
-      if (!slice) throw new Error('Unknown Apple runtime: ' + values['warm-apple'])
+    if (values['warm-runtime'] !== undefined) {
+      const slice = appleSlices.find(({ name }) => name === values['warm-runtime'])
+      if (!slice) throw new Error('Unknown Apple runtime: ' + values['warm-runtime'])
       process.exit((await store.read(appleIndexKey(slice))) ? 0 : 1)
     }
     process.exit((await runtimesStored(store)) ? 0 : 1)
   }
   if (positionals.length !== 1 || !output)
     throw new Error(
-      'usage: bun produce.ts <new directory outside Contrast> [--store] [--android | --linux | --warm-apple <runtime>]',
+      'usage: bun produce.ts <new directory outside Contrast> [--store] [--android | --linux | --warm-runtime <runtime>]',
     )
   const store = values.store ? openReleaseStore(releaseStorePrefix) : undefined
   // the Linux host's own runtime, stored for the Mac release to pack
@@ -693,9 +691,7 @@ if (import.meta.main) {
     })
     process.exit(0)
   }
-  if (process.platform !== 'darwin' || process.arch !== 'arm64')
-    throw new Error('One release artifacts build on an Apple Silicon Mac with Xcode')
-  if (values['warm-apple'] === 'stage') {
+  if (values['warm-runtime'] === 'stage') {
     const key = stageIndexKey()
     if (await store?.read(key)) {
       console.log('Already stored stage')
@@ -712,9 +708,11 @@ if (import.meta.main) {
     }
     process.exit(0)
   }
-  if (values['warm-apple'] !== undefined) {
-    const slice = appleSlices.find(({ name }) => name === values['warm-apple'])
-    if (!slice) throw new Error('Unknown Apple runtime: ' + values['warm-apple'])
+  if (process.platform !== 'darwin' || process.arch !== 'arm64')
+    throw new Error('One release artifacts build on an Apple Silicon Mac with Xcode')
+  if (values['warm-runtime'] !== undefined) {
+    const slice = appleSlices.find(({ name }) => name === values['warm-runtime'])
+    if (!slice) throw new Error('Unknown Apple runtime: ' + values['warm-runtime'])
     const key = appleIndexKey(slice)
     if (await store?.read(key)) {
       console.log('Already stored ' + slice.name)

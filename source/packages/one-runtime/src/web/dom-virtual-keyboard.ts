@@ -89,3 +89,16 @@ export function installDOMVirtualKeyboard(host: Host) {
     configurable: true,
   })
 }
+
+export function installDesktopVirtualKeyboard() {
+  if (
+    typeof globalThis.navigator === 'object' &&
+    globalThis.navigator !== null &&
+    !('virtualKeyboard' in globalThis.navigator)
+  )
+    installDOMVirtualKeyboard({
+      overlay: () => [0, 0, 0, 0],
+      show() {},
+      hide() {},
+    })
+}

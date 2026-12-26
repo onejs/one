@@ -140,7 +140,7 @@ class CssHost : public DomTree {
   virtual bool hasSelection(int slot) const = 0;
   // the routed types the element's own listeners handle (dom/route.h)
   virtual uint32_t domOwnListen(int slot) const = 0;
-  virtual bool generatesLeafPlaceholder(int) const { return false; }
+  virtual bool generatesPlaceholder(int, bool container) const { return container; }
 
   virtual bool commitGenerated(std::span<CssGeneratedEdit>) = 0;
   virtual bool setGeneratedText(int slot, std::string_view) = 0;
@@ -207,6 +207,7 @@ void cssStyleRetire(CssHost&, int slot);
 void cssStyleResetSubtree(CssHost&, int slot);
 void cssStyleExcludeRetiringBranch(CssHost&, int slot);
 void cssStyleChildren(CssHost&, int slot);
+void cssStyleInvalidate(CssHost&, int slot);
 bool cssTextRequiresRestyle(CssHost&, int slot, std::string_view next);
 void cssStyleElement(CssHost&, int slot, std::span<const uint8_t>, CssElementBatch*);
 void cssStyleSheet(CssHost&, std::span<const uint8_t>, CssElementBatch* = nullptr);
@@ -226,7 +227,7 @@ bool cssStyleMeasureContainers(CssHost&);
 bool cssStyleMeasureAnchors(CssHost&);
 bool cssStyleHasAnchors(const CssStyle*);
 std::vector<std::pair<int, std::string_view>> cssStyleViewTransitionNames(const CssStyle*);
-CssSelectionPaint cssStyleSelection(CssHost&, int slot);
+CssSelectionPaint cssStyleSelection(CssHost&, int slot, bool withDefault = true);
 // what the page's ::selection gives a field, whose text and band the platform draws
 CssSelectionPaint cssStyleFieldSelection(CssHost&, int slot);
 // the color the page's ::placeholder gives it, whether its placeholder shows or not

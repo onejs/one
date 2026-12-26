@@ -686,6 +686,7 @@ static NSRect OneMacosCenteredLine(NSRect rect, NSFont *font)
 }
 
 - (void)configure:(NSDictionary*)props attributes:(NSDictionary*)attributes {
+  if ([_props[@"domRevision"] integerValue] != [props[@"domRevision"] integerValue]) _mostRecentEventCount = 0;
   _props = props; _attributes = attributes;
   [self installEditorForMultiline:[props[@"multiline"] boolValue] secure:[props[@"secureTextEntry"] boolValue]];
   const BOOL enabled = ![props[@"disabled"] boolValue];

@@ -50,7 +50,7 @@ const worldFeatureFunctions = {
   effects:
     /(peach::world::(?:effectAssets|cameraMaterialAssets|parseOutputs|oceanWaveAssets)<|^peach::world::Renderer::(?:collectEffects|drawEffects|drawOpaqueEffects|effectFrame|drawCameraMaterial|ensureEffectTargets|encodeMotion|captureMotion|jitterProjection|drawTemporal|encodeOcean)\\28)/,
   particles:
-    /(peach::world::computeAssets<|^peach::world::Renderer::(?:syncParticles|simulateParticles|runComputes|collectKernels|encodeKernels|syncCounts|syncLevels|encodeLevels)\\28)/,
+    /(peach::world::computeAssets<|^peach::world::Renderer::(?:syncParticles|simulateParticles|pruneComputes|runComputes|collectKernels|encodeKernels|syncCounts|syncLevels|encodeLevels)\\28)/,
   environment:
     /(peach::world::environmentAssets<|^peach::world::Renderer::(?:bindEnvironment|captureProbes|updateLightProbes|relightProbes)\\28)/,
   lighting:
@@ -326,6 +326,7 @@ export async function buildWorldWasm(
     '--no-inline=*oceanWaveAssets*',
     '--no-inline=*Renderer::syncParticles*',
     '--no-inline=*Renderer::simulateParticles*',
+    '--no-inline=*Renderer::pruneComputes*',
     '--no-inline=*Renderer::runComputes*',
     '--no-inline=*Renderer::collectKernels*',
     '--no-inline=*Renderer::encodeKernels*',

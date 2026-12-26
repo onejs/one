@@ -52,7 +52,7 @@ export function dataTarget(world: World, target: number) {
 
 /** batches that place their own instances need the camera's material compiled with that placement */
 export class CameraMaterials {
-  private readonly variants = new Map<string, number>()
+  readonly variants = new Map<string, number>()
 
   assets(world: World, ids: Set<number>) {
     const list: CameraMaterial[] = []

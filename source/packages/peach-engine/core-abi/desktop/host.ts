@@ -10,32 +10,23 @@ export function emitDesktopEvent(name: string, value: unknown) {
   globalThis.__peachCallJSModule?.('RCTDeviceEventEmitter', 'emit', [name, value])
 }
 
-export function updateDesktopMetrics(
-  width: number,
-  height: number,
-  scale: number,
-  dark: boolean,
-) {
-  if (
-    peachDevice.width === width &&
-    peachDevice.height === height &&
-    peachDevice.scale === scale &&
-    peachDevice.dark === dark
-  )
-    return
-  if (peachDevice.dark !== dark)
-    emitDesktopEvent('appearanceChanged', { colorScheme: dark ? 'dark' : 'light' })
+export type DesktopMetrics = DeviceMetrics['window'] &
+  Required<Pick<DeviceMetrics, 'dark' | 'reducedMotion' | 'highContrast'>>
+
+export function updateDesktopMetrics(next: DesktopMetrics) {
+  if (peachDevice.dark !== next.dark)
+    emitDesktopEvent('appearanceChanged', { colorScheme: next.dark ? 'dark' : 'light' })
   if (globalThis.peachDeviceMetricsChanged)
-    globalThis.peachDeviceMetricsChanged(desktopMetrics(width, height, scale, dark))
-  else Object.assign(peachDevice, { width, height, scale, dark })
+    globalThis.peachDeviceMetricsChanged(desktopMetrics(next))
+  else Object.assign(peachDevice, next)
 }
 
-export function desktopDevice(
-  width: number,
-  height: number,
-  scale: number,
-  dark: boolean,
-): PeachDevice {
+export function desktopDevice({
+  width,
+  height,
+  scale,
+  dark,
+}: DesktopMetrics): PeachDevice {
   return {
     personality: Personality.none,
     width,
@@ -50,23 +41,34 @@ export function desktopDevice(
   }
 }
 
-export function desktopMetrics(
-  width: number,
-  height: number,
-  scale: number,
-  dark: boolean,
-): DeviceMetrics {
+export function desktopMetrics({
+  width,
+  height,
+  scale,
+  dark,
+  reducedMotion,
+  highContrast,
+}: DesktopMetrics): DeviceMetrics {
   const window = { width, height, scale }
   return {
     window,
     screen: window,
     dark,
+    reducedMotion,
+    highContrast,
     fontScale: 1,
     safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
     cornerRadii: [0, 0, 0, 0],
     contentSizeCategory: 0,
     isIPhoneX_deprecated: false,
   }
+}
+
+declare global {
+  function __peachValue(
+    op: 'svgImageSize',
+    bytes: Uint8Array,
+  ): [number, number] | undefined
 }
 
 export function createDesktopHost(host: {
@@ -129,10 +131,15 @@ export function createDesktopHost(host: {
   }
 
   async function getImageSize(url: string, headers?: Record<string, string>) {
-    const { width, height } = await new Bun.Image(
-      await (headers ? read(url, headers) : loadImage(url).bytes),
-    ).metadata()
-    return { width, height }
+    const bytes = await (headers ? read(url, headers) : loadImage(url).bytes)
+    try {
+      const { width, height } = await new Bun.Image(bytes).metadata()
+      return { width, height }
+    } catch (error) {
+      const size = __peachValue('svgImageSize', bytes)
+      if (!size) throw error
+      return { width: size[0], height: size[1] }
+    }
   }
 
   async function prefetchImage(url: string) {
@@ -230,6 +237,82 @@ export function createDesktopHost(host: {
       pending.clear()
       requests.abort()
       cache.clear()
+    },
+  }
+}
+
+export function createDesktopNativeModuleProxy(
+  host: ReturnType<typeof createDesktopHost>,
+  {
+    colorScheme,
+    setColorScheme,
+    openURL,
+    reportFatal,
+  }: {
+    colorScheme(): 'dark' | 'light'
+    setColorScheme(scheme: string): void
+    openURL(url: string): Promise<void>
+    reportFatal(error: Error): void
+  },
+) {
+  const settingsKey = 'ReactNative.Settings'
+  let settings: Record<string, unknown> | undefined
+  const readSettings = () => {
+    if (!settings) {
+      const stored =
+        typeof localStorage !== 'undefined' ? localStorage.getItem(settingsKey) : null
+      settings = stored ? JSON.parse(stored) : {}
+    }
+    return settings!
+  }
+  const persistSettings = (current: Record<string, unknown>) => {
+    if (typeof localStorage !== 'undefined')
+      localStorage.setItem(settingsKey, JSON.stringify(current))
+  }
+  return {
+    DevSettings: {},
+    ExceptionsManager: {
+      reportException({ isFatal, message }: { isFatal: boolean; message: string }) {
+        const error = new Error(message)
+        if (isFatal) reportFatal(error)
+        else console.error(error)
+      },
+    },
+    ImageLoader: {
+      getConstants: () => ({}),
+      async getSize(url: string) {
+        const { width, height } = await host.getImageSize(url)
+        return [width, height]
+      },
+      getSizeWithHeaders: host.getImageSize,
+      prefetchImage: host.prefetchImage,
+      queryCache: host.queryCache,
+    },
+    SettingsManager: {
+      getConstants: () => ({ settings: { ...readSettings() } }),
+      setValues(values: Record<string, unknown>) {
+        const current = readSettings()
+        Object.assign(current, values)
+        persistSettings(current)
+      },
+      deleteValues(keys: string[]) {
+        const current = readSettings()
+        for (const key of keys) delete current[key]
+        persistSettings(current)
+      },
+    },
+    Appearance: {
+      getColorScheme: colorScheme,
+      setColorScheme,
+      addListener() {},
+      removeListeners() {},
+    },
+    AppState: host.AppState,
+    LinkingManager: {
+      openURL,
+      getInitialURL: async () => null,
+      addListener() {},
+      removeListeners() {},
     },
   }
 }

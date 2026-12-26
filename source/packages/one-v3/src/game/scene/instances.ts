@@ -1,5 +1,6 @@
 import * as d from 'typegpu/data'
-import { bufferStore, countBuffers } from './buffers'
+import { ownAssets } from '../assets'
+import { bufferStore } from './buffers'
 import { InstanceBatch, materialStore, meshLods, standard } from './components'
 import type { TgpuFn } from 'typegpu'
 
@@ -22,7 +23,6 @@ export const Instances = /* @__PURE__ */ Object.assign(
       const bytes = bufferStore.get(buffer)?.bytes
       if (!bytes || !Number.isInteger(offset) || offset < 0 || offset * 4 + 4 > bytes)
         throw new RangeError('Scene.Instances count needs a u32 inside a buffer asset')
-      countBuffers.add(buffer)
     } else if (!Number.isInteger(count) || count < 0 || count > 0xffffffff)
       throw new RangeError('Scene.Instances count must be a nonnegative u32')
     const source = material || standard
@@ -43,8 +43,12 @@ export const Instances = /* @__PURE__ */ Object.assign(
     if (!variant || !materialStore.get(variant)) {
       variant = materialStore.register(
         { ...entry.value, instances: { source, place, levels } },
-        { forEachDependency: (visit) => visit(source) },
+        {
+          forEachDependency: (visit) => visit(source),
+          onDrop: () => byMaterial.delete(key),
+        },
       )
+      ownAssets(entry.record, variant)
       byMaterial.set(key, variant)
     }
     // a batch needs a nonzero count to exist; the GPU value replaces it at draw time

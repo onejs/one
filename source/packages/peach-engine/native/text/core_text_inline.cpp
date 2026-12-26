@@ -21,6 +21,7 @@
 #include <deque>
 #include <functional>
 #include <limits>
+#include <mutex>
 #include <span>
 #include <tuple>
 #include <thread>
@@ -164,10 +165,7 @@ bool sameFont(const TextStyle& left, const TextStyle& right) {
 // a screen cycles through more resolved fonts (sizes, weights, mono, features) than a
 // small ring holds, and a round-robin ring that small then misses on every paragraph
 constexpr size_t kRecentFonts = 64;
-
-sk_cfp<CTFontRef> fontFor(const TextStyle& style, FontCollection& fonts) {
-  const CGFloat size = std::max(0.01, static_cast<double>(style.getFontSize()));
-  auto fontFeatures = style.getFontFeatures();
+struct RecentFonts {
   struct Entry {
     CGFloat size = 0;
     SkFontStyle style;
@@ -176,10 +174,66 @@ sk_cfp<CTFontRef> fontFor(const TextStyle& style, FontCollection& fonts) {
     std::vector<FontFeature> features;
     sk_cfp<CTFontRef> font;
   };
-  // reuse core text's glyph caches across paragraphs with the same resolved font.
-  static thread_local std::array<Entry, kRecentFonts> recent;
-  static thread_local size_t next;
-  static thread_local sk_sp<FontCollection> collection;
+  struct CachedTypeface {
+    sk_cfp<CTFontRef> font;
+    sk_sp<SkTypeface> typeface;
+  };
+  struct CachedEllipsis {
+    sk_cfp<CTFontRef> font;
+    sk_cfp<CFMutableAttributedStringRef> attributed;
+    sk_cfp<CTLineRef> line;
+    double width = 0;
+  };
+  std::array<Entry, kRecentFonts> resolved;
+  std::array<CachedTypeface, kRecentFonts> typefaces;
+  std::array<CachedEllipsis, kRecentFonts> ellipses;
+  size_t nextFont = 0, nextTypeface = 0, nextEllipsis = 0;
+  sk_sp<FontCollection> collection;
+};
+
+// dispatch workers can be idle during a purge. only active calls hold a second reference.
+struct FontSlot;
+struct FontCacheTable {
+  std::mutex mutex;
+  std::unordered_map<FontSlot*, std::shared_ptr<RecentFonts>> slots;
+};
+
+FontCacheTable& fontCacheTable() {
+  // dispatch threads can exit after static destruction.
+  static auto* const table = new FontCacheTable;
+  return *table;
+}
+
+struct FontSlot {
+  std::weak_ptr<RecentFonts> recent;
+  ~FontSlot() {
+    const auto held = recent.lock();
+    if (!held) return;
+    auto& table = fontCacheTable();
+    std::lock_guard lock(table.mutex);
+    table.slots.erase(this);
+  }
+};
+
+std::shared_ptr<RecentFonts> recentFonts() {
+  thread_local FontSlot slot;
+  if (auto fonts = slot.recent.lock()) return fonts;
+  // a parked worker's weak reference must not pin the arrays after a purge.
+  auto fonts = std::shared_ptr<RecentFonts>(new RecentFonts());
+  slot.recent = fonts;
+  auto& table = fontCacheTable();
+  std::lock_guard lock(table.mutex);
+  table.slots[&slot] = fonts;
+  return fonts;
+}
+
+sk_cfp<CTFontRef> fontFor(const TextStyle& style, FontCollection& fonts) {
+  const CGFloat size = std::max(0.01, static_cast<double>(style.getFontSize()));
+  auto fontFeatures = style.getFontFeatures();
+  const auto cache = recentFonts();
+  auto& recent = cache->resolved;
+  auto& next = cache->nextFont;
+  auto& collection = cache->collection;
   if (collection.get() != &fonts) {
     recent = {};
     collection = sk_ref_sp(&fonts);
@@ -326,15 +380,10 @@ Run readRun(CTRunRef ref, size_t indexBase) {
   return run;
 }
 
-SkFont paintFont(CTFontRef font) {
-  struct CachedTypeface {
-    sk_cfp<CTFontRef> font;
-    sk_sp<SkTypeface> typeface;
-  };
-  // retain the font while its identity is a cache key.
-  static thread_local std::array<CachedTypeface, kRecentFonts> recent;
-  static thread_local size_t next;
-  const auto cached = std::ranges::find_if(recent, [font](const CachedTypeface& entry) {
+SkFont paintFont(RecentFonts& cache, CTFontRef font) {
+  auto& recent = cache.typefaces;
+  auto& next = cache.nextTypeface;
+  const auto cached = std::ranges::find_if(recent, [font](const auto& entry) {
     return entry.font.get() == font;
   });
   auto typeface = cached != recent.end() ? cached->typeface : SkMakeTypefaceFromCTFont(font);
@@ -961,6 +1010,7 @@ class CoreTextInlineParagraph final : public InlineParagraph {
 
   void visit(const Paragraph::Visitor& visitor) override {
     if (!lines_) return;
+    const auto cache = recentFonts();
     for (size_t index = 0; index < lines_->size(); ++index) {
       auto& line = (*lines_)[index];
       if (line.advanceSlice) {
@@ -974,7 +1024,7 @@ class CoreTextInlineParagraph final : public InlineParagraph {
         for (const auto& run : ascii.runs) {
           const size_t begin = std::max(start, run.start), limit = std::min(end, run.end);
           if (begin >= limit || !run.font) continue;
-          const Paragraph::VisitorInfo info{paintFont(run.font.get()), SkPoint::Make(0, 0), 0,
+          const Paragraph::VisitorInfo info{paintFont(*cache, run.font.get()), SkPoint::Make(0, 0), 0,
               static_cast<int>(limit - begin), ascii.glyphs.data() + begin, positions.data() + (begin - start),
               prepared_->bytes.data() + begin, 0};
           visitor(static_cast<int>(index), &info);
@@ -983,7 +1033,7 @@ class CoreTextInlineParagraph final : public InlineParagraph {
       }
       for (const auto& ink : lineInk(line)) {
         if (ink.glyphs.empty()) continue;
-        const Paragraph::VisitorInfo info{paintFont(ink.font.get()), SkPoint::Make(0, 0), 0,
+        const Paragraph::VisitorInfo info{paintFont(*cache, ink.font.get()), SkPoint::Make(0, 0), 0,
             static_cast<int>(ink.glyphs.size()), ink.glyphs.data(), ink.positions.data(), ink.offsets.data(), 0};
         visitor(static_cast<int>(index), &info);
       }
@@ -994,16 +1044,11 @@ class CoreTextInlineParagraph final : public InlineParagraph {
     TruncatedLine out;
     const auto start = (*lines_)[index].metrics.fStartIndex;
     const auto content = CFRangeMake(start, end - start);
-    struct CachedEllipsis {
-      sk_cfp<CTFontRef> font;
-      sk_cfp<CFMutableAttributedStringRef> attributed;
-      sk_cfp<CTLineRef> line;
-      double width = 0;
-    };
-    static thread_local std::array<CachedEllipsis, kRecentFonts> recentEllipses;
-    static thread_local size_t nextEllipsis = 0;
+    const auto cache = recentFonts();
+    auto& recentEllipses = cache->ellipses;
+    auto& nextEllipsis = cache->nextEllipsis;
     CTFontRef font = markerFont_.get();
-    auto cached = std::ranges::find_if(recentEllipses, [font](const CachedEllipsis& entry) {
+    auto cached = std::ranges::find_if(recentEllipses, [font](const auto& entry) {
       return entry.attributed && entry.font.get() == font;
     });
     if (cached == recentEllipses.end()) {
@@ -1041,7 +1086,7 @@ class CoreTextInlineParagraph final : public InlineParagraph {
         auto glyphs = readRunInk(run, indices, 0, {});
         if (glyphs.positions.empty()) continue;
         markerOrigin = std::min(markerOrigin, static_cast<double>(glyphs.positions.front().x()));
-        out.marker.push_back({paintFont(glyphs.font.get()), std::move(glyphs.glyphs), std::move(glyphs.positions), 0, {}});
+        out.marker.push_back({paintFont(*cache, glyphs.font.get()), std::move(glyphs.glyphs), std::move(glyphs.positions), 0, {}});
       } else {
         for (const auto offset : indices) out.retained.push_back(prepared_->bytes[start + offset]);
       }
@@ -1606,6 +1651,10 @@ CoreTextShapeCache::~CoreTextShapeCache() = default;
 
 void CoreTextShapeCache::clear() {
   if (entries_) entries_->shapes.reset();
+  auto& table = fontCacheTable();
+  decltype(table.slots) retired;
+  std::lock_guard lock(table.mutex);
+  retired.swap(table.slots);
 }
 
 void CoreTextShapeCache::reuse(InlineParagraph& base, uint64_t fontGeneration) {

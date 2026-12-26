@@ -154,17 +154,18 @@ void TextWrapper::lookAhead(SkScalar& maxWidth, Cluster* endOfClusters, bool app
             // extending fWords clears fClusters, so the next word can start here.
             const auto wordStart = fClusters.empty() ? cluster : fClusters.startCluster();
             auto wordEnd = cluster;
-            const bool forcedSingleCluster = fWords.empty() && fClusters.empty() &&
-                cluster->width() > maxWidth &&
-                cluster->width() - this->edgeLetterSpacing(cluster, cluster + 1) > maxWidth;
-            if (forcedSingleCluster &&
-                (fParagraph->hasCssMinContentBreaks() ||
-                 (fOverlongWordEnd != nullptr && cluster <= fOverlongWordEnd))) {
-                fClusters.extend(cluster);
-                fTooLongCluster = true;
+            const bool overlongPrefix = fWords.empty() && !cluster->isIntraWordBreak() &&
+                fClusters.width() + cluster->width() > maxWidth &&
+                fClusters.width() + cluster->width() - this->edgeLetterSpacing(wordStart, cluster + 1) > maxWidth;
+            if (overlongPrefix && fOverlongWordEnd != nullptr && cluster <= fOverlongWordEnd) {
                 fTooLongWord = true;
+                if (cluster->width() - this->edgeLetterSpacing(cluster, cluster + 1) > maxWidth) {
+                    fClusters.extend(cluster);
+                    fTooLongCluster = true;
+                }
                 break;
             }
+            bool nonNegative = true;
             for (auto further = cluster; further != endOfClusters; ++further) {
                 if (further->isSoftBreak() || further->isHardBreak() || further->isWhitespaceBreak()) {
                     break;
@@ -180,6 +181,7 @@ void TextWrapper::lookAhead(SkScalar& maxWidth, Cluster* endOfClusters, bool app
                     nextShortWordLength = nextWordLength;
                 }
 
+                if (further->width() < 0) nonNegative = false;
                 if (maxWidth == 0) {
                     // This is a tricky flutter case: layout(width:0) places 1 cluster on each line
                     nextWordLength = std::max(nextWordLength, further->width());
@@ -210,7 +212,7 @@ void TextWrapper::lookAhead(SkScalar& maxWidth, Cluster* endOfClusters, bool app
                 // If the word is too long we can break it right now and hope it's enough
                 fMinIntrinsicWidth = std::max(fMinIntrinsicWidth, nextWordLength -
                     this->edgeLetterSpacing(wordStart, wordEnd + 1));
-                if (forcedSingleCluster) fOverlongWordEnd = wordEnd;
+                if (overlongPrefix && nonNegative) fOverlongWordEnd = wordEnd;
                 if ((fClusters.endPos() - fClusters.startPos() > 1 &&
                      !fParagraph->paragraphStyle().deferOverlongWords()) ||
                     fWords.empty()) {

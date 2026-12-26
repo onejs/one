@@ -1,5 +1,6 @@
 #include "core.h"
 #include "css.h"
+#include "../peach_core_css.h"
 #include "../peach_core_mount.h"
 
 namespace {
@@ -55,6 +56,16 @@ extern "C" void peach_mount_context_menu(peach_core* core, peach_surface surface
   peach_event menu{PEACH_EVENT_CONTEXT_MENU, surface, core->table->handle(target), time};
   menu.data.context_menu = {x, y};
   event(core, menu);
+}
+
+extern "C" size_t peach_mount_cursor(peach_core* core, peach_surface surface, peach_node target,
+    char* out, size_t cap) {
+  using namespace peach_core_impl;
+  const SurfaceScope scope(core, surface);
+  if (!scope || !target) return 0;
+  const int slot = domPointerTarget(core, slotOf(core, target));
+  const peach_node element = slot >= 0 ? core->table->handle(slot) : target;
+  return element ? peach_node_computed_value(core, element, "cursor", 6, out, cap) : 0;
 }
 
 extern "C" size_t peach_dom_route(peach_core* core, peach_node target, uint32_t type, uint32_t flags,

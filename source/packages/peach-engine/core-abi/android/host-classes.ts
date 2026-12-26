@@ -39,7 +39,7 @@ export function compileAndroidHostClasses({
   const run = (tool: string, args: string[]) =>
     execFileSync(tool, args, { stdio: 'inherit', windowsHide: true })
   try {
-    const unpacked = unpackAndroidArchives([...archives], staging)
+    const unpacked = unpackAndroidArchives(archives, staging)
     const { aapt2 } = tools
     const resources = unpacked.flatMap((archive, index) => {
       if (!archive.resources) return []

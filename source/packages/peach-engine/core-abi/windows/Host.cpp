@@ -1,5 +1,6 @@
 #include "SystemHeaders.h"
 
+#include <commctrl.h>
 #include <delayimp.h>
 #include <node_api.h>
 #include <roapi.h>
@@ -30,12 +31,10 @@
 #include "../gpu/dawn_init.h"
 
 #include "../peach_core_gpu.h"
-#include "../core/bridge-commit.h"
 #include "../input/host_scroll.h"
 #include "../keyboard/pc_key.h"
 #include "../native/NapiCoreCalls.h"
 #include "../native/NapiCoreValue.h"
-#include "../native/NapiDomSvg.h"
 #include "../../native/core/containers/desktop_record.h"
 #include "../peach_core_css.h"
 #include "../peach_core_image.h"
@@ -55,7 +54,6 @@
 #include <string_view>
 #include <unordered_set>
 #include <utility>
-#include <vector>
 
 namespace {
 using namespace winrt;
@@ -158,6 +156,8 @@ class Host {
     root_ = compositor_.CreateContainerVisual();
     island_ = content::ContentIsland::Create(root_);
     window_ = windowing::AppWindow::Create();
+    hwnd_ = winrt::Microsoft::UI::GetWindowFromWindowId(window_.Id());
+    check_bool(SetWindowSubclass(hwnd_, settingsChanged, 0, reinterpret_cast<DWORD_PTR>(this)));
     window_.Title(title);
     window_.Resize({960, 640});
     window_.AssociateWithDispatcherQueue(queue_.DispatcherQueue());
@@ -207,7 +207,7 @@ class Host {
         std::span<const peach::core_calls::Value> args, peach::core_calls::Value& result) {
       return peach::napi::invokeHeld(static_cast<Host*>(user)->env_, function, args, result);
     }, [](void*, std::string_view selection) { writeClipboard(selection); }});
-    peach_css_set_dom_capabilities(core_, PEACH_DOM_OPENS_LINKS | PEACH_DOM_NATIVE_CHECKBOX);
+    peach_css_set_dom_capabilities(core_, PEACH_DOM_OPENS_LINKS);
     // a leaf (a web view) takes its css size; without a measurer it lays out as empty text
     const peach_leaf_measurer leaves{nullptr, [](void*, peach_node, double width, peach_measure_mode widthMode,
         double height, peach_measure_mode heightMode, double* measuredWidth, double* measuredHeight) {
@@ -253,25 +253,36 @@ class Host {
     const auto scale = std::max(1.0f, island_.RasterizationScale());
     if (!width || !height || state == "background") return true;
     const bool resized = width_ != width || height_ != height || scale_ != scale;
-    if (resized) {
-      width_ = width;
-      height_ = height;
-      scale_ = scale;
-      const auto logicalWidth = width / scale;
-      const auto logicalHeight = height / scale;
-      placement_.Size({float(width), float(height)});
-      renderLink_.ActualSize({logicalWidth, logicalHeight});
-      panel_.Width(logicalWidth);
-      panel_.Height(logicalHeight);
-      metrics_.width = logicalWidth;
-      metrics_.height = logicalHeight;
-      metrics_.scale = scale;
-    }
     if (resized || themeChanged_) {
-      themeChanged_ = false;
-      metrics_.dark = panel_.ActualTheme() == xaml::ElementTheme::Dark;
-      if (!surface_) {
-        check(peach_surface_create(core_, &metrics_, &surface_), "create surface");
+      auto next = metrics_;
+      if (resized) {
+        width_ = width;
+        height_ = height;
+        scale_ = scale;
+        const auto logicalWidth = width / scale;
+        const auto logicalHeight = height / scale;
+        placement_.Size({float(width), float(height)});
+        renderLink_.ActualSize({logicalWidth, logicalHeight});
+        panel_.Width(logicalWidth);
+        panel_.Height(logicalHeight);
+        next.width = logicalWidth;
+        next.height = logicalHeight;
+        next.scale = scale;
+      }
+      if (!surface_ || themeChanged_) {
+        themeChanged_ = false;
+        next.dark = panel_.ActualTheme() == xaml::ElementTheme::Dark;
+        BOOL animations;
+        if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0))
+          next.reducedMotion = !animations;
+        HIGHCONTRASTW contrast{sizeof(HIGHCONTRASTW)};
+        if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0))
+          next.highContrast = (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
+      }
+      const bool initial = !surface_;
+      const bool changed = next != metrics_;
+      if (changed) check(metrics_.apply(core_, surface_, next), "apply display settings");
+      if (initial) {
         check(peach_gpu_attach(core_, surface_, device_.Get(), WGPUTextureFormat_BGRA8Unorm), "attach Graphite");
         peach_txn* txn;
         check(peach_txn_begin(core_, surface_, &txn), "begin root");
@@ -279,10 +290,7 @@ class Host {
         check(peach_txn_create(txn, PEACH_NODE_BOX, &node), "create root");
         check(peach_surface_set_root(core_, surface_, node), "set root");
         check(peach_txn_commit(txn), "commit root");
-      } else {
-        check(peach_surface_set_device(core_, surface_, &metrics_), "update surface");
-        emit(0, "deviceMetrics", "");
-      }
+      } else if (changed) emit(0, "deviceMetrics", "");
     }
     if (resized) {
       wgpu::SurfaceConfiguration configuration;
@@ -331,7 +339,7 @@ class Host {
     return true;
   }
 
-  const peach_device& metrics() const { return metrics_; }
+  const peach::desktop::Metrics& metrics() const { return metrics_; }
   void colorScheme(std::string_view scheme) {
     const auto theme = scheme == "dark" ? xaml::ElementTheme::Dark :
         scheme == "light" ? xaml::ElementTheme::Light : xaml::ElementTheme::Default;
@@ -342,9 +350,8 @@ class Host {
   peach_surface surface() const { return surface_; }
   double now() const { return time_; }
   std::string_view appState() const {
-    const auto hwnd = winrt::Microsoft::UI::GetWindowFromWindowId(window_.Id());
-    if (IsIconic(hwnd)) return "background";
-    return GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == hwnd ? "active" : "inactive";
+    if (IsIconic(hwnd_)) return "background";
+    return GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == hwnd_ ? "active" : "inactive";
   }
   void notifyFrame() {
     if (peach_core_pending_events(core_) || peach_value_take_changed(core_, 0)) emit(0, "frame", "");
@@ -438,12 +445,57 @@ class Host {
     args.Handled(handled != 0);
   }
 
+  static std::optional<input::InputSystemCursorShape> cssCursorShape(std::string_view name) {
+    using Shape = input::InputSystemCursorShape;
+    if (name == "pointer" || name == "grab" || name == "grabbing") return Shape::Hand;
+    if (name == "text" || name == "vertical-text") return Shape::IBeam;
+    if (name == "wait") return Shape::Wait;
+    if (name == "progress") return Shape::AppStarting;
+    if (name == "crosshair" || name == "cell") return Shape::Cross;
+    if (name == "help") return Shape::Help;
+    if (name == "not-allowed" || name == "no-drop") return Shape::UniversalNo;
+    if (name == "move" || name == "all-scroll") return Shape::SizeAll;
+    if (name == "ew-resize" || name == "e-resize" || name == "w-resize" || name == "col-resize")
+      return Shape::SizeWestEast;
+    if (name == "ns-resize" || name == "n-resize" || name == "s-resize" || name == "row-resize")
+      return Shape::SizeNorthSouth;
+    if (name == "nesw-resize" || name == "ne-resize" || name == "sw-resize")
+      return Shape::SizeNortheastSouthwest;
+    if (name == "nwse-resize" || name == "nw-resize" || name == "se-resize")
+      return Shape::SizeNorthwestSoutheast;
+    return std::nullopt;
+  }
+
+  void setCursor(std::optional<input::InputSystemCursorShape> next) {
+    if (cursorShape_ == next) return;
+    cursorShape_ = next;
+    const input::InputCursor cursor = next
+        ? input::InputSystemCursor::Create(*next) : input::InputCursor{nullptr};
+    pointerGrid_.as<xaml::IUIElementProtected>().ProtectedCursor(cursor);
+  }
+
+  void updateCursor(double x, double y) {
+    const auto target = peach_mount_hit_test(core_, surface_, x, y);
+    const auto style = peach_css_generation(core_);
+    if (target == hoverTarget_ && style == hoverStyle_) return;
+    hoverTarget_ = target;
+    hoverStyle_ = style;
+    char name[32]{};
+    const auto size = peach_mount_cursor(core_, surface_, target, name, sizeof(name) - 1);
+    setCursor(size && size < sizeof(name) ? cssCursorShape({name, size}) : std::nullopt);
+  }
+
   void pointer(peach_pointer_phase phase, const xaml::Input::PointerRoutedEventArgs& args) {
     if (!surface_) return;
     const auto point = args.GetCurrentPoint(pointerGrid_);
     const auto id = point.PointerId();
     const auto p = point.Position();
     if (phase == PEACH_POINTER_DOWN) {
+      if (point.Properties().IsRightButtonPressed()) {
+        peach_mount_context_menu(core_, surface_, PEACH_NODE_NONE, p.X, p.Y, time_);
+        args.Handled(true);
+        return;
+      }
       if (!point.Properties().IsLeftButtonPressed()) return;
       pointers_.insert(id);
       pointerGrid_.CapturePointer(args.Pointer());
@@ -451,6 +503,7 @@ class Host {
       if (phase == PEACH_POINTER_MOVE) {
         hoverPointer_ = id;
         peach_input_hover(core_, surface_, PEACH_HOVER_MOVE, id, p.X, p.Y, time_);
+        updateCursor(p.X, p.Y);
       }
       return;
     } else if (phase == PEACH_POINTER_UP || phase == PEACH_POINTER_CANCEL) {
@@ -458,6 +511,13 @@ class Host {
     }
     peach_input_pointer(core_, surface_, phase, id, p.X, p.Y, time_);
     args.Handled(true);
+  }
+
+  static LRESULT CALLBACK settingsChanged(HWND hwnd, UINT message, WPARAM w, LPARAM l,
+      UINT_PTR id, DWORD_PTR data) {
+    if (message == WM_SETTINGCHANGE) reinterpret_cast<Host*>(data)->themeChanged_ = true;
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(hwnd, settingsChanged, id);
+    return DefSubclassProc(hwnd, message, w, l);
   }
 
   void installPointer() {
@@ -468,6 +528,8 @@ class Host {
       const auto point = args.GetCurrentPoint(pointerGrid_);
       if (point.PointerId() != *hoverPointer_) return;
       hoverPointer_.reset();
+      hoverTarget_ = PEACH_NODE_NONE;
+      setCursor(std::nullopt);
       const auto p = point.Position();
       peach_input_hover(core_, surface_, PEACH_HOVER_EXIT, point.PointerId(), p.X, p.Y, time_);
     });
@@ -565,7 +627,7 @@ class Host {
   xaml::Controls::SwapChainPanel panel_{nullptr};
   xaml::Controls::Grid pointerGrid_{nullptr};
   input::InputKeyboardSource keyboard_{nullptr};
-  HWND bridgeHwnd_ = nullptr;
+  HWND hwnd_ = nullptr, bridgeHwnd_ = nullptr;
   wgpu::Instance instance_;
   wgpu::Device device_;
   wgpu::Surface swapchain_;
@@ -574,9 +636,12 @@ class Host {
   napi_ref events_ = nullptr;
   peach_core* core_ = nullptr;
   peach_surface surface_ = 0;
-  peach_device metrics_{};
+  peach::desktop::Metrics metrics_{};
   std::unordered_set<uint32_t> pointers_;
   std::optional<uint32_t> hoverPointer_;
+  peach_node hoverTarget_ = PEACH_NODE_NONE;
+  uint64_t hoverStyle_ = 0;
+  std::optional<input::InputSystemCursorShape> cursorShape_;
   peach::windows_host::Controls controls_;
   peach::windows_host::Accessibility accessibility_;
   peach_vector::PathCommands paths_;
@@ -611,32 +676,6 @@ void Host::emit(peach_node node, std::string_view name, std::string_view data) {
   napi_get_undefined(env_, &receiver);
   const napi_value args[] = {peach::napi::handle(env_, node), text(env_, name), text(env_, data)};
   napi_call_function(env_, receiver, callback, std::size(args), args, nullptr);
-}
-
-napi_value apply(napi_env env, napi_callback_info info) {
-  Call call(env, info);
-  const auto commands = call.array<uint32_t>(0, napi_uint32_array);
-  const auto payload = call.array<uint8_t>(1, napi_uint8_array);
-  if (!host || !host->surface() || !commands.data()) {
-    napi_throw_type_error(env, nullptr, "expected a live window and commit buffers");
-    return nullptr;
-  }
-  std::vector<uint32_t> result;
-  const auto status = peach::applyBridgeCommit(host->core(), host->surface(), commands.data(), commands.size(),
-      payload.data(), payload.size(), result, false);
-  if (status != PEACH_OK) {
-    char reason[256]{};
-    peach_core_last_error(host->core(), reason, std::size(reason));
-    napi_throw_error(env, nullptr, ("One commit failed: " + std::to_string(status) + " " + reason).c_str());
-    return nullptr;
-  }
-  napi_value value, buffer;
-  void* data = nullptr;
-  const auto bytes = result.size() * sizeof(uint32_t);
-  napi_create_arraybuffer(env, bytes, &data, &buffer);
-  if (bytes) std::memcpy(data, result.data(), bytes);
-  napi_create_typedarray(env, napi_uint32_array, result.size(), buffer, 0, &value);
-  return value;
 }
 
 struct HostPromise {
@@ -675,7 +714,8 @@ napi_value operate(napi_env env, napi_callback_info info) {
     return nullptr;
   }
   Call call(env, info);
-  const auto op = uint32_t(call.num(0));
+  uint32_t op;
+  if (!call.operation(op)) return peach::napi::applyCommit(host->core(), host->surface(), call);
   if (peach::core_calls::answers(op))
     return peach::napi::callCore(env, host->core(), host->surface(), op, call.rest());
   napi_value result;
@@ -704,11 +744,9 @@ napi_value value(napi_env env, napi_callback_info info) {
     napi_throw_error(env, nullptr, "the core value host has closed");
     return nullptr;
   }
-  const Call call(env, info);
-  const auto op = call.string(0);
-  if (const auto result = peach::napiMotionValue(env, op, call)) return *result;
-  if (const auto result = peach::napiDomSvg(env, op, call, host->paths())) return *result;
-  return peach::napiCoreValue(env, host->core(), op, {call.args.data(), call.size});
+  return peach::napi::callValue(host->core(), Call(env, info), host->paths(), [](const auto& text, auto& path) {
+    peach_vector::shapeParagraphText(host->core(), text, path);
+  });
 }
 
 fire_and_forget readClipboard(HostPromise promise) {
@@ -756,7 +794,7 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
       host->controls().configure(node, to_hstring(call.string(2)), JsonObject::Parse(to_hstring(call.string(3))));
       const auto size = host->controls().measure(node);
       return array(env, {number(env, size.Width), number(env, size.Height)});
-    } else if (op == "removeWindowsControl" || op == "webViewRelease") {
+    } else if (op == "removeWindowsControl" || op == "textInputRelease" || op == "webViewRelease") {
       host->controls().remove(node);
     } else if (op == "webView") {
       host->controls().configure(node, L"webView", JsonObject::Parse(to_hstring(call.string(2))));
@@ -765,14 +803,17 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
     } else if (op == "container") {
       const auto bytes = call.array<uint8_t>(3, napi_uint8_array);
       auto reader = peach_container::Reader::open({bytes.data(), bytes.size()});
-      const auto iframe = reader ? peach_container::readIFrame(*reader) : std::nullopt;
-      if (!iframe) throw std::invalid_argument("invalid Windows container record");
-      JsonObject source, frame;
-      source.SetNamedValue(L"html", JsonValue::CreateStringValue(to_hstring(std::string(iframe->html))));
-      frame.SetNamedValue(L"source", source);
-      frame.SetNamedValue(L"frame", JsonValue::CreateBooleanValue(true));
-      frame.SetNamedValue(L"label", JsonValue::CreateStringValue(to_hstring(std::string(iframe->title))));
-      host->controls().configure(node, L"webView", frame);
+      if (!reader) throw std::invalid_argument("invalid Windows container record");
+      if (const auto field = peach_container::readDomCheckable(*reader)) {
+        host->controls().checkable(node, *field);
+      } else if (const auto iframe = peach_container::readIFrame(*reader)) {
+        JsonObject source, frame;
+        source.SetNamedValue(L"html", JsonValue::CreateStringValue(to_hstring(std::string(iframe->html))));
+        frame.SetNamedValue(L"source", source);
+        frame.SetNamedValue(L"frame", JsonValue::CreateBooleanValue(true));
+        frame.SetNamedValue(L"label", JsonValue::CreateStringValue(to_hstring(std::string(iframe->title))));
+        host->controls().configure(node, L"webView", frame);
+      } else throw std::invalid_argument("invalid Windows container record");
     } else if (const auto status = peach::napi::scroll(host->core(), op, call)) {
       check(*status, "scroll");
     } else if (op == "resourceData") {
@@ -814,8 +855,7 @@ napi_value metrics(napi_env env, napi_callback_info) {
     napi_throw_error(env, nullptr, "the One window is not open");
     return nullptr;
   }
-  const auto& metrics = host->metrics();
-  return array(env, {number(env, metrics.width), number(env, metrics.height), number(env, metrics.scale), boolean(env, metrics.dark)});
+  return peach::napi::desktopMetrics(env, host->metrics());
 }
 
 napi_value appState(napi_env env, napi_callback_info) {
@@ -873,7 +913,6 @@ napi_value install(napi_env env, napi_value exports) {
   embeddedEnv = env;
   const napi_property_descriptor calls[] = {
       {"open", nullptr, open, nullptr, nullptr, nullptr, napi_default, nullptr},
-      {"apply", nullptr, apply, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"operate", nullptr, operate, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"value", nullptr, value, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"metrics", nullptr, metrics, nullptr, nullptr, nullptr, napi_default, nullptr},

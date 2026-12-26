@@ -1,8 +1,6 @@
 #pragma once
 
 #include "../../native/animation/kernel_worklet.h"
-#include "../../native/animation/spring.h"
-#include "../../native/core/scene_slots.h"
 #include "../value/motion_source.h"
 
 #include <node_api.h>
@@ -252,30 +250,6 @@ std::optional<napi_value> napiMotionValue(napi_env env, std::string_view op, con
     const auto bytes = peach::motion_source::record(source, clock, ids);
     return typedArray<uint8_t>(env, napi_uint8_array, bytes);
   }
-  static constexpr napi_type_tag builderTag{0x542d6a2735274018ull, 0x8bd79eef19280886ull};
-  if (op == "kernelBuilder" && call.size == 1) {
-    napi_value builder;
-    napi_create_object(env, &builder);
-    auto state = std::make_unique<peach::kernels::Builder>();
-    if (napi_type_tag_object(env, builder, &builderTag) != napi_ok ||
-        napi_wrap(env, builder, state.get(), [](napi_env, void* ptr, void*) {
-          delete static_cast<peach::kernels::Builder*>(ptr);
-        }, nullptr, nullptr) != napi_ok) return reject(env, "cannot create native kernel builder");
-    state.release();
-    return builder;
-  }
-  if (op == "kernelIntern" && call.size == 5) {
-    bool valid = false, table = false;
-    void* state = nullptr;
-    uint32_t offset = 0;
-    if (napi_check_object_type_tag(env, call.args[1], &builderTag, &valid) != napi_ok || !valid ||
-        napi_unwrap(env, call.args[1], &state) != napi_ok ||
-        napi_get_value_bool(env, call.args[2], &table) != napi_ok ||
-        napi_get_value_uint32(env, call.args[3], &offset) != napi_ok)
-      return reject(env, "invalid native kernel builder");
-    return number(env, static_cast<peach::kernels::Builder*>(state)->intern(table, offset,
-        call.template array<double>(4, napi_float64_array)));
-  }
   if (op == "validKernel" && call.size == 4) {
     bool strict = false;
     napi_get_value_bool(env, call.args[3], &strict);
@@ -306,46 +280,12 @@ std::optional<napi_value> napiMotionValue(napi_env env, std::string_view op, con
     return result;
   }
   if (op == "springLeaf" && call.size == 6) {
-    napi_worklet::Host host{env};
-    const napi_worklet::Value config{env, call.args[3]}, duration{env, call.args[5]};
-    const auto numeric = [&](napi_worklet::Value value) {
-      double result;
-      return napi_get_value_double(env, value.ref, &result) == napi_ok ? result : NAN;
-    };
-    const auto field = [&](const char* key) { return numeric(config[key]); };
-    bool clamp = false;
-    napi_get_value_bool(env, config["overshootClamping"].ref, &clamp);
-    const auto profile = config["uikit"];
-    double epsilon = field("uikitRestEpsilon"), response = NAN, ratio = NAN;
-    if (!host.isUndefined(profile) && !host.isNull(profile)) {
-      response = numeric(profile[0]);
-      ratio = numeric(profile[1]);
-      const auto pixels = profile[2], span = profile[3];
-      if (std::isnan(epsilon) && !host.isUndefined(pixels) && !host.isNull(pixels)) {
-        const double scale = peach_core_scene::sceneDevice().scale;
-        epsilon = numeric(pixels) / (std::isfinite(scale) && scale > 0 ? scale : 1) /
-            (host.isUndefined(span) || host.isNull(span) ? 1 : numeric(span));
-      }
-    }
-    const auto spring = peach_spring::resolve({
-      field("stiffness"), field("damping"), field("mass"), field("bounciness"),
-      field("speed"), field("tension"), field("friction"), field("velocity"),
-      double(clamp), field("restDisplacementThreshold"), field("restSpeedThreshold"),
-      field("restVelocityThreshold"), epsilon, field("animationKitScalarEpsilon"), response, ratio,
-    });
-    const double from = numeric({env, call.args[1]}), to = numeric({env, call.args[2]}),
-        anchor = numeric({env, call.args[4]}), fixed = numeric(duration);
-    const double rest = peach_spring::graphDuration(spring, from, to, anchor, 0, fixed);
+    NapiValueHost host(env);
+    const auto leaf = motion_source::springLeaf(host, {env, call.args[1]}, {env, call.args[2]},
+        {env, call.args[3]}, {env, call.args[4]}, {env, call.args[5]});
+    if (leaf) return host.numbers(*leaf).ref;
     napi_value result;
-    if (std::isnan(rest) || (std::isnan(fixed) && !host.isUndefined(duration))) {
-      napi_get_null(env, &result);
-      return result;
-    }
-    const double parameters[] = {anchor, from, to, spring.stiffness, spring.damping,
-        spring.mass, spring.initialVelocity, rest, 0};
-    napi_create_array_with_length(env, std::size(parameters), &result);
-    for (size_t i = 0; i < std::size(parameters); ++i)
-      napi_set_element(env, result, i, number(env, parameters[i]));
+    napi_get_null(env, &result);
     return result;
   }
   return std::nullopt;

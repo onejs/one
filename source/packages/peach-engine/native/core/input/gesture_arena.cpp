@@ -1435,7 +1435,7 @@ void Arena::emit_wheel(Recognizer& r, int state, int old_state, double vx, doubl
   e.absolute_y = r.wheel_abs_y;
   e.duration = std::max(0.0, now_ - r.wheel_start_t);
   e.pointer_inside = r.wheel_inside;
-  e.wheel = true;
+  e.source = Source::kWheel;
   if (r.config.kind == Kind::kPan) {
     e.translation_x = r.wheel_cur_x;
     e.translation_y = r.wheel_cur_y;

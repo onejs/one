@@ -27,4 +27,5 @@ public:
   void close() { emit(PEACH_VECTOR_CLOSE); }
 };
 using ShapeVectorText = void (*)(const VectorText&, GlyphOutline&);
+void shapeParagraphText(peach_core*, const VectorText&, GlyphOutline&);
 }

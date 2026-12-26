@@ -1,6 +1,15 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  closeSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
+import { readFileRange } from '../../../one-native-engine/src/fileRange'
 import {
   forwardSlashEntryNames,
   readZipDirectory,
@@ -15,7 +24,7 @@ export type ZipArchive = {
   readonly entries: ReadonlyMap<string, ZipEntry>
 }
 
-export function openZip(bytes: Uint8Array, label: string): ZipArchive {
+export function openZip(bytes: ZipDirectory['bytes'], label: string): ZipArchive {
   const directory = readZipDirectory(bytes)
   return {
     label,
@@ -24,8 +33,25 @@ export function openZip(bytes: Uint8Array, label: string): ZipArchive {
   }
 }
 
+function openZipFile(file: string, mode: 'r' | 'r+') {
+  const fd = openSync(file, mode)
+  try {
+    const archive = openZip(
+      {
+        length: fstatSync(fd).size,
+        subarray: (start, end) => readFileRange(fd, start, end - start, file),
+      },
+      file,
+    )
+    return { ...archive, fd, [Symbol.dispose]: () => closeSync(fd) }
+  } catch (error) {
+    closeSync(fd)
+    throw error
+  }
+}
+
 export function readZipFile(file: string) {
-  return openZip(readFileSync(file), file)
+  return openZipFile(file, 'r')
 }
 
 export function zipEntryNames({ entries }: ZipArchive) {
@@ -72,6 +98,10 @@ export function extractZip(
 
 // aapt2 on Windows writes an assets folder's nested files as assets/fonts\a.ttf, a name Android never finds
 export function writeForwardSlashEntryNames(file: string) {
-  const bytes = readFileSync(file)
-  if (forwardSlashEntryNames(bytes)) writeFileSync(file, bytes)
+  using archive = openZipFile(file, 'r+')
+  for (const { bytes, local, central } of forwardSlashEntryNames(archive.directory)) {
+    for (const offset of [local, central])
+      if (writeSync(archive.fd, bytes, 0, bytes.length, offset) !== bytes.length)
+        throw new Error(`Could not update ZIP entry name in ${file}`)
+  }
 }

@@ -7,6 +7,7 @@
 #include "../../native/core/peach_core_keyboard.h"
 #include "../../native/core/peach_core_text.h"
 #include <JavaScriptCore/JavaScript.h>
+#include <charconv>
 #include <cmath>
 #include <iterator>
 #include <map>
@@ -53,6 +54,37 @@ inline JSObjectRef eventPair(JSContextRef context, double x, double y) {
   setEventProperty(context, pair, eventName<"x">(), JSValueMakeNumber(context, x));
   setEventProperty(context, pair, eventName<"y">(), JSValueMakeNumber(context, y));
   return pair;
+}
+
+inline JSValueRef eventHandle(JSContextRef context, uint64_t handle) {
+  char digits[21];
+  *std::to_chars(digits, digits + 20, handle).ptr = '\0';
+  const auto text = JSStringCreateWithUTF8CString(digits);
+  const auto value = JSValueMakeString(context, text);
+  JSStringRelease(text);
+  return value;
+}
+
+template<class Invoke>
+inline void gesturePointers(JSContextRef context, peach_recognizer handle, peach_pointer_phase phase,
+                            const peach_gesture_pointer* points, size_t count, bool contentTouch, Invoke invoke) {
+  const auto batch = JSObjectMakeArray(context, 0, nullptr, nullptr);
+  JSValueProtect(context, batch);
+  for (size_t index = 0; index < count; ++index) {
+    const auto& point = points[index];
+    const auto item = JSObjectMake(context, nullptr, nullptr);
+    setEventProperty(context, item, eventName<"pointer">(), JSValueMakeNumber(context, point.pointer));
+    setEventProperty(context, item, eventName<"stationary">(), JSValueMakeBoolean(context, point.stationary));
+    setEventProperty(context, item, eventName<"x">(), JSValueMakeNumber(context, point.x));
+    setEventProperty(context, item, eventName<"y">(), JSValueMakeNumber(context, point.y));
+    setEventProperty(context, item, eventName<"surfaceX">(), JSValueMakeNumber(context, point.surface_x));
+    setEventProperty(context, item, eventName<"surfaceY">(), JSValueMakeNumber(context, point.surface_y));
+    JSObjectSetPropertyAtIndex(context, batch, index, item, nullptr);
+  }
+  const JSValueRef args[]{eventHandle(context, handle), JSValueMakeNumber(context, phase), batch,
+                          JSValueMakeBoolean(context, contentTouch)};
+  invoke("peachGesturePointer", std::size(args), args);
+  JSValueUnprotect(context, batch);
 }
 
 inline void gestureEventFields(JSContextRef context, JSObjectRef value, const peach_gesture_event& gesture) {

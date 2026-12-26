@@ -141,6 +141,7 @@ export function texture(
       (kind === 'cube'
         ? width !== height || depth !== 6
         : kind !== '3d' && depth !== 1) ||
+      ((kind === '3d' || format === 'r32uint') && isImageBitmap(image)) ||
       ('data' in image &&
         image.data &&
         image.data.byteLength !==

@@ -1,19 +1,13 @@
-import { closeSync, openSync, readSync, statSync } from 'node:fs'
+import { closeSync, openSync, statSync } from 'node:fs'
+import { readFileRange } from './fileRange'
 
 export function readMachO(path: string) {
   const fileSize = statSync(path).size
   function read(offset: number, size: number) {
     if (offset + size > fileSize) throw new Error('Mach-O read exceeds the image')
-    const buffer = Buffer.allocUnsafe(size)
     const fd = openSync(path, 'r')
     try {
-      let done = 0
-      while (done < size) {
-        const length = readSync(fd, buffer, done, size - done, offset + done)
-        if (!length) throw new Error('truncated Mach-O image')
-        done += length
-      }
-      return buffer
+      return readFileRange(fd, offset, size, 'Mach-O image')
     } finally {
       closeSync(fd)
     }

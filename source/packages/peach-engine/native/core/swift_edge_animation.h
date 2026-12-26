@@ -442,6 +442,7 @@ bool frame(double now);
 // layout dimensions present in-between values. a pass over presented
 // dimensions notifies no reader; after a commit while one animates, the scene
 // lays out once with every animated dimension at its model value first
+void requestModelLayout();
 bool presentsLayout();
 bool beginModelLayout();
 void endModelLayout();

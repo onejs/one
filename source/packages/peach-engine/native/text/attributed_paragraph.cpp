@@ -149,6 +149,7 @@ void AttributedParagraph::layout(double width) {
   if (std::isnan(width) || width < 0) width = 0;
   clear(); width_ = width; height_ = 0; exceeded_ = false; intrinsicWidth_ = 0; lines_.clear();
   const double limit = style_.getMaxLines() == SIZE_MAX ? INFINITY : style_.getMaxLines();
+  const bool rtl = style_.getTextDirection() == para::TextDirection::kRtl;
   uint32_t start = 0;
   size_t runIndex = 0;
   do {
@@ -158,6 +159,7 @@ void AttributedParagraph::layout(double width) {
     const uint32_t hardEnd = boundary ? end + (text_[end] == '\r' && end + 1 < text_.size() && text_[end + 1] == '\n' ? 2 : 1) : end;
     while (runIndex + 1 < runs_.size() && runs_[runIndex].end <= start) ++runIndex;
     const auto attributes = start == text_.size() ? emptyStyle_ : runs_.empty() ? ParagraphAttributes{} : runs_[runIndex].paragraph;
+    const auto align = attributes.align >= 0 ? static_cast<para::TextAlign>(attributes.align) : style_.getTextAlign();
     uint32_t fragmentStart = start;
     bool first = true;
     std::vector<uint32_t> plannedEnds;
@@ -175,13 +177,9 @@ void AttributedParagraph::layout(double width) {
           planned ? 1 : std::isfinite(remaining) ? static_cast<size_t>(remaining) : SIZE_MAX, {}, unwrapped);
       if (!paragraph) return;
       paragraph->layout(unwrapped ? kUnwrappedWidth : available);
-      if (unwrapped) {
-        auto align = attributes.align >= 0 ? static_cast<para::TextAlign>(attributes.align) : style_.getTextAlign();
-        if (attributes.align < 0 && align != para::TextAlign::kCenter && align != para::TextAlign::kRight && align != para::TextAlign::kEnd)
-          align = para::TextAlign::kLeft;
+      if (unwrapped && fragmentStart < buildEnd) {
         // alignment places only a line that fits. a longer one starts at its leading edge (RAN: iOS 27, centered and
         // right-aligned UILabels, fixtures/fundamentals/clippedlabel)
-        const bool rtl = style_.getTextDirection() == para::TextDirection::kRtl;
         if (rtl || paragraph->getLongestLine() <= available)
           x += singleLineClipOffset(static_cast<int>(align), rtl, available, paragraph->getLongestLine());
       }
@@ -217,12 +215,10 @@ void AttributedParagraph::layout(double width) {
       std::vector<para::LineMetrics> local;
       paragraph->getLineMetrics(local);
       if (fragmentStart == fragmentEnd && local.empty()) {
-        const auto align = attributes.align >= 0 ? static_cast<para::TextAlign>(attributes.align) : style_.getTextAlign();
-        const bool right = align == para::TextAlign::kRight || align == para::TextAlign::kEnd;
         const double baseline = paragraph->getAlphabeticBaseline(), height = paragraph->getHeight();
         para::LineMetrics line;
         line.fAscent = baseline; line.fDescent = height - baseline; line.fHeight = height;
-        line.fLeft = right ? available : align == para::TextAlign::kCenter ? available / 2 : 0;
+        line.fLeft = singleLineClipOffset(static_cast<int>(align), rtl, available, 0);
         line.fBaseline = baseline;
         local.push_back(std::move(line));
       }

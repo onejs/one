@@ -498,6 +498,7 @@ std::array<double,15> geometryInputs(int slot, const ParagraphInputs& inputs, do
         double layoutWidth, bool fits, bool isCompressed) {
     namespace g = peach_text_paint;
     const auto& style = inputs.style;
+    const auto direction = paragraphDirection(style.writingDirection);
     const bool apple = textPlatform().appleText();
     const int parent = policyParent(slot);
     const int inputOwner = ((nodeFacts(slot).flags & kNodeTextInput) || nodeProps(slot).get("_isTextInput").truthy())
@@ -511,7 +512,7 @@ std::array<double,15> geometryInputs(int slot, const ParagraphInputs& inputs, do
     const int flags = (style.coreTextLine ? g::kCoreText : 0) | (style.swiftUIText ? g::kSwiftUI : 0) |
             (policyStyle(slot,"_textBackingRaster").truthy() ? g::kBacking : 0) |
             (policyStyle(slot,"_swiftUIPickerValue").truthy() ? g::kPicker : 0) |
-            (apple ? g::kCoreGlyphs : 0) | (style.writingDirection == 1 ? g::kRtl : 0) |
+            (apple ? g::kCoreGlyphs : 0) | (direction == 0u ? g::kRtl : 0) |
             (!inputs.text.empty() ? g::kText : 0) |
             (inputs.numberOfLines == 1 && inputs.ellipsize == Ellipsis::clip ? g::kClipLine : 0) |
             (style.fieldLine ? g::kField : 0) | (!apple ? g::kInputPadding : 0) |
@@ -523,7 +524,7 @@ std::array<double,15> geometryInputs(int slot, const ParagraphInputs& inputs, do
             (style.uikitLabel ? g::kLabel : 0) |
             (inputs.numberOfLines > 0 && inputs.ellipsize == Ellipsis::clip ? g::kOverflowLines : 0);
     return {double(flags),width,height,layoutWidth,inputs.rasterScale,inputs.pad.left,inputs.pad.top,inputs.offsetY,
-            inputs.letterSpacing,double(style.textAlign == 3 ? 2 : style.textAlign == 2 ? 1 : style.textAlign == 6 ? 5 : style.textAlign == 5 || style.textAlign == 0 ? 4 : 0),0,0,0,0,0};
+            inputs.letterSpacing,double(paragraphAlignment(style.textAlign, direction)),0,0,0,0,0};
 }
 
 sk_sp<SkPicture> placeholderUnderlay(const BuiltParagraph& built, const ParagraphInputs& inputs) {

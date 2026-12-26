@@ -30,6 +30,29 @@ inline std::optional<DesktopPresentation> readDesktopPresentation(Reader& reader
                              uint32_t(revision), uint32_t(acknowledged), width, height, manual};
 }
 
+// packages/one-runtime/src/core/native/dom-input.ts
+struct DomCheckable {
+  bool mounted, radio, checked, disabled;
+  Color tint;
+  std::string_view label, hint;
+};
+
+inline std::optional<DomCheckable> readDomCheckable(Reader& reader) {
+  if (reader.kind() != kDomCheckable) return std::nullopt;
+  DomCheckable field{};
+  field.mounted = reader.flag();
+  if (field.mounted) {
+    field.radio = reader.flag();
+    field.checked = reader.flag();
+    field.disabled = reader.flag();
+    field.tint = reader.color();
+    field.label = reader.stringOr("");
+    field.hint = reader.stringOr("");
+  }
+  if (!reader.ok()) return std::nullopt;
+  return field;
+}
+
 // packages/one-runtime/src/core/native/iframe-container.ts
 struct IFrame {
   std::string_view html, title;

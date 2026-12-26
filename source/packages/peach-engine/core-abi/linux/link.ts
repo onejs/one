@@ -110,7 +110,7 @@ export async function linkLinuxHost({
     `-ffile-prefix-map=${repo}=/src/contrast`,
     `-ffile-prefix-map=${builderHome}=/build`,
     '-I' + headers,
-    ...[output, dirname(coreArchive), join(here, '..'), ...dawn].map(
+    ...[output, dirname(coreArchive), join(here, '..'), skia, ...dawn].map(
       (path) => '-I' + path,
     ),
     ...pkgConfig('--cflags', ...dependencies, 'webkitgtk-6.0')

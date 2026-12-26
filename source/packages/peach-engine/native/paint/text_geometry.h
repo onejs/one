@@ -38,7 +38,8 @@ inline void resolveTextGeometry(int slot, uintptr_t pointer, bool attributed, do
     const double width = data[kWidth], contentHeight = data[kHeight];
     double clipOffset = 0;
     const bool leadingClip = (flags & kClipLine) && (flags & (kField | kLabel)) && !(flags & (kCoreText | kRtl)) && longest > width;
-    if (!attributed) {
+    // skparagraph reports a negative longest line for empty text. selection places its caret.
+    if (!attributed && longest >= 0) {
         double lineWidth = data[kLayoutWidth];
         if (flags & kCoreText)
             lineWidth = std::max(0.0, ordinary->getMaxIntrinsicWidth() -
@@ -50,8 +51,8 @@ inline void resolveTextGeometry(int slot, uintptr_t pointer, bool attributed, do
                     data[kAlign], flags & kRtl, width, lineWidth);
     }
     // a left-aligned label already starts without skparagraph's half tracking; an overflowing one starts there too
-    const int align = data[kAlign];
-    if (leadingClip && (flags & kLabel) && (align == 1 || align == 2 || align == 5)) clipOffset = -data[kKern] / 2;
+    const int align = peach_text::physicalTextAlignment(data[kAlign], flags & kRtl);
+    if (leadingClip && (flags & kLabel) && (align == 1 || align == 2)) clipOffset = -data[kKern] / 2;
     data[kClipOffset] = clipOffset;
     double x = data[kPadLeft] + ((flags & kCoreText) ? 0 : clipOffset);
     double y = data[kPadTop];

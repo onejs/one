@@ -26,13 +26,8 @@ sk_sp<SkImage> blurMaterialImage(SkSurface* parent, sk_sp<SkImage> image, float 
                                                std::move(shader));
     }
 #endif
-    const int key = (kx * 4096 + ky) * 2 + (tile == SkTileMode::kMirror ? 1 : 0);
-    sk_sp<SkImageFilter>& filter = materialBlurs[key];
-    if (!filter) {
-        filter = SkImageFilters::Blur(std::max(0.01f, static_cast<float>(kx) / 20.0f),
-                                      std::max(0.01f, static_cast<float>(ky) / 20.0f), tile,
-                                      nullptr);
-    }
+    auto filter = glassBlurSurfaces.blurFilter(std::max(0.01f, static_cast<float>(kx) / 20.0f),
+                                               std::max(0.01f, static_cast<float>(ky) / 20.0f), tile);
     if (!filter) return nullptr;
     const SkIRect bounds = SkIRect::MakeWH(image->width(), image->height());
     SkIRect out;
@@ -77,38 +72,12 @@ void sampleBackdrop(SkCanvas* canvas, int damageId, double dpr, const SkMatrix& 
 // blurs at reduced scale
 sk_sp<SkImageFilter> backdropBlurFilter(double sigma, bool motion, bool quarterResolution) {
     if (!(sigma > 0)) return nullptr;
-    static std::unordered_map<int, sk_sp<SkImageFilter>> cache;
-    static std::vector<int> order;
     const double sigmaKey = sigma < 4 ? jsRound(sigma * 8) : jsRound(sigma) * 8;
-    const int key = static_cast<int>(sigmaKey) * 4 + (motion ? 1 : 0) + (quarterResolution ? 2 : 0);
-    if (auto found = cache.find(key); found != cache.end()) return found->second;
     const double quantized = jsMax(0.01, sigmaKey / 8);
-    const double factor = motion && !quarterResolution ? 8 : 4;
-    const SkSamplingOptions sampling(SkFilterMode::kLinear, SkMipmapMode::kNone);
-    sk_sp<SkImageFilter> filter;
-    if (quarterResolution || quantized >= (motion ? 3 : 6)) {
-        const float inverse = static_cast<float>(1 / factor);
-        sk_sp<SkImageFilter> down = SkImageFilters::MatrixTransform(
-                SkMatrix::Scale(inverse, inverse), sampling, nullptr);
-        sk_sp<SkImageFilter> blur = SkImageFilters::Blur(
-                static_cast<float>(quantized / factor), static_cast<float>(quantized / factor),
-                SkTileMode::kClamp, std::move(down));
-        if (blur)
-            filter = SkImageFilters::MatrixTransform(
-                    SkMatrix::Scale(static_cast<float>(factor), static_cast<float>(factor)),
-                    sampling, std::move(blur));
-    } else {
-        filter = SkImageFilters::Blur(static_cast<float>(quantized),
-                                      static_cast<float>(quantized), SkTileMode::kClamp, nullptr);
-    }
-    if (!filter) return nullptr;
-    cache[key] = filter;
-    order.push_back(key);
-    if (order.size() > 96) {
-        cache.erase(order.front());
-        order.erase(order.begin());
-    }
-    return filter;
+    const bool downsample = quarterResolution || quantized >= (motion ? 3 : 6);
+    const uint32_t factor = downsample ? (motion && !quarterResolution ? 8 : 4) : 1;
+    const float reduced = static_cast<float>(quantized / factor);
+    return glassBlurSurfaces.blurFilter(reduced, reduced, SkTileMode::kClamp, factor);
 }
 
 // the backdrop blurred under the box's clip, from a layer that starts from

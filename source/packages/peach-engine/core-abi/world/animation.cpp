@@ -252,12 +252,23 @@ peach_status Animator::tick(float dt, std::span<uint32_t> words) {
     const bool active = playing && (to && !complete ? true
         : complete ? moving(toTime, to->duration, speed, loop)
         : from && moving(fromTime, from->duration, speed, loop));
-    samples_.push_back({from, to, fromTime, toTime, weight, blend});
+    if (skins) samples_.push_back({from, to, fromTime, toTime, weight, blend});
     words[2] = std::bit_cast<uint32_t>(complete ? toTime : fromTime);
     words[5] = (active ? 1u : 0u) | (complete ? 2u : 0u);
     words[7] = std::bit_cast<uint32_t>(elapsed);
   }
 
+  if (!skins) {
+    if (!frame_.palettes.empty()) {
+      frame_ = {.revision = frame_.revision + 1};
+      scratch_ = {};
+      std::vector<PoseSample>().swap(samples_);
+      std::vector<core::Pose>().swap(from_);
+      std::vector<core::Pose>().swap(to_);
+      std::vector<core::Mat4>().swap(world_);
+    }
+    return PEACH_OK;
+  }
   scratch_.palettes.clear();
   scratch_.joints.clear();
   const PoseSample rest{nullptr, nullptr, 0, 0, 1, 0};

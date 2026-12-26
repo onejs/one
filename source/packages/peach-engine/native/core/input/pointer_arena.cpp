@@ -972,11 +972,11 @@ void PointerArena::feed_content_touch(const Stream& stream, peach_touch_phase ph
   if (phase != PEACH_TOUCH_MOVED) notify();
 }
 
-void PointerArena::emitted(const gesture::Event& event) {
+void PointerArena::emitted(gesture::Event event) {
   for (Stream& stream : streams_) {
-    if (stream.done || std::find(stream.recognizers.begin(), stream.recognizers.end(), event.recognizer) ==
-                           stream.recognizers.end())
-      continue;
+    if (std::ranges::find(stream.recognizers, event.recognizer) == stream.recognizers.end()) continue;
+    if (event.source != gesture::Source::kWheel) event.source = stream.source;
+    if (stream.done) continue;
     if (event.state == gesture::kBegan) {
       include(stream.undecided, event.recognizer);
     } else {
@@ -1115,7 +1115,7 @@ bool PointerArena::view_touch(uint32_t pointer, peach_touch_phase phase, double 
 
 peach_status PointerArena::pointers(int root, peach_pointer_phase phase, const peach_pointer_point* points,
                                     size_t count, double time, const int* hits, bool native_view_touches,
-                                    const uint8_t* delays_content_touches) {
+                                    const uint8_t* delays_content_touches, gesture::Source source) {
   nested_status_ = PEACH_OK;
   for (size_t i = 0; i < count; i++) {
     const auto& point = points[i];
@@ -1186,6 +1186,7 @@ peach_status PointerArena::pointers(int root, peach_pointer_phase phase, const p
       }
       Stream stream;
       stream.pointer = point.pointer;
+      stream.source = source;
       stream.live = true;
       stream.native_view_touches = native_view_touches;
       for (const int slot : hit.path)

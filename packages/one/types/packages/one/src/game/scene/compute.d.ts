@@ -1,6 +1,6 @@
 import * as d from 'typegpu/data';
 import { AssetStore, type AssetOptions } from "../assets.js";
-import { type BufferBinding } from "./buffers.js";
+import type { BufferBinding } from "./buffers.js";
 import type { TextureBinding } from "./texture.js";
 import type { TgpuFn } from 'typegpu';
 export declare const ComputeInput: d.WgslStruct<{
@@ -33,7 +33,6 @@ type ComputeAsset = ComputeOptions | {
 };
 export declare const computeStore: AssetStore<ComputeAsset>;
 export declare function compute<S extends d.AnyWgslStruct>(options: ComputeOptions<S>, asset?: AssetOptions): number;
-export declare const firstCompute: () => number | undefined;
 export declare const Compute: import("../world.js").DataComponent<{
     compute: import("../world.js").AssetField;
     count: d.Vec3f;

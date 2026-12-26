@@ -1,11 +1,14 @@
 import {
   copyFileSync,
+  linkSync,
   lstatSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   statSync,
   symlinkSync,
+  writeFileSync,
 } from 'node:fs'
 import { mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -117,6 +120,59 @@ const sleep = (milliseconds: number) =>
 
 export function removeRetryingSync(path: string, options?: RemoveOptions) {
   retryingSync(() => rmSync(path, options), block, heldRemoveCodes)
+}
+
+const errorCode = (error: unknown) =>
+  error instanceof Error && 'code' in error ? error.code : undefined
+
+// only a missing file is unlocked. an interrupted writer can leave an empty file.
+export function storeLockOwner(lock: string) {
+  try {
+    return readFileSync(lock, 'utf8')
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return
+    throw error
+  }
+}
+
+const unsupportedLinkCodes = new Set(['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS'])
+
+// publish the pid and take the lock in one step
+export function takeStoreLock(lock: string) {
+  const claim = lock + '.' + crypto.randomUUID()
+  writeFileSync(claim, String(process.pid), { flag: 'wx' })
+  try {
+    linkSync(claim, lock)
+    return true
+  } catch (error) {
+    if (errorCode(error) === 'EEXIST') return false
+    if (unsupportedLinkCodes.has(String(errorCode(error)))) {
+      try {
+        writeFileSync(lock, String(process.pid), { flag: 'wx' })
+        return true
+      } catch (fallback) {
+        if (errorCode(fallback) === 'EEXIST') return false
+        throw fallback
+      }
+    }
+    throw error
+  } finally {
+    removeRetryingSync(claim, { force: true })
+  }
+}
+
+// signal 0 checks a pid without signalling it. EPERM names a live process another user owns.
+export function storeLockOwnerLives(owner: string) {
+  const pid = Number(owner)
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    if (errorCode(error) === 'ESRCH') return false
+    if (errorCode(error) === 'EPERM') return true
+    throw error
+  }
 }
 
 export function removeRetrying(path: string, options?: RemoveOptions) {

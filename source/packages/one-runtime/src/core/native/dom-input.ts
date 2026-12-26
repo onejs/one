@@ -1,10 +1,18 @@
+import { sendNativeContainer } from '../../ios/container-events'
+import { ContainerKind, ContainerRecord } from '../../ios/container-record'
+import {
+  isCheckable,
+  isTextInput,
+  type DOMInputSpec,
+  type DOMTextInputSpec,
+  type InputType,
+} from '../../web/dom-input'
 import { clearTextInputListener, setTextInputListener } from './text-input-events'
 import type { DOMInputEvents, PeachCore, PeachNode } from '../../web/coreContract'
-import type { DOMTextInputSpec } from '../../web/dom-input'
 
 const fields = new Map<
   PeachNode,
-  { focus: DOMTextInputSpec['focus']; selectionRevision: number }
+  'checkable' | { focus: DOMTextInputSpec['focus']; selectionRevision: number }
 >()
 
 const keyboardTypes: Record<string, string> = {
@@ -17,14 +25,28 @@ const keyboardTypes: Record<string, string> = {
   search: 'web-search',
 }
 
-export function hasNativeTextInput(node: PeachNode) {
+export function supportsNativeInput(type: InputType) {
+  return isTextInput(type) || isCheckable(type)
+}
+
+export function hasNativeInput(node: PeachNode) {
   return fields.has(node)
 }
 
-export function clearNativeTextInput(node: PeachNode) {
-  if (!fields.delete(node)) return false
+export function clearNativeInput(node: PeachNode) {
+  const field = fields.get(node)
+  if (!field) return
+  fields.delete(node)
+  if (field === 'checkable') {
+    sendNativeContainer(
+      node,
+      'domCheckable',
+      new ContainerRecord(ContainerKind.domCheckable).flag(false).bytes(),
+    )
+    return
+  }
   clearTextInputListener(node)
-  return true
+  __peachCall('textInputRelease', node)
 }
 
 export const configureDesktopInput: NonNullable<PeachCore['configureInput']> = (
@@ -33,17 +55,35 @@ export const configureDesktopInput: NonNullable<PeachCore['configureInput']> = (
   _serialized,
   ...events
 ) => {
-  if ('focus' in spec) configureNativeTextInput(node, spec, 'desktop', ...events)
+  configureNativeInput(node, spec, 'desktop', ...events)
 }
 
-export function configureNativeTextInput(
+export function configureNativeInput(
   node: PeachNode,
-  spec: DOMTextInputSpec,
+  spec: DOMInputSpec,
   host: 'android' | 'desktop',
   ...[change, focus, selection, submit, paste]: DOMInputEvents
 ) {
   const android = host === 'android'
-  const previous = fields.get(node)
+  let previous = fields.get(node)
+  if (spec.kind === 'checkbox' || spec.kind === 'radio') {
+    if (previous && previous !== 'checkable') clearNativeInput(node)
+    fields.set(node, 'checkable')
+    const record = new ContainerRecord(ContainerKind.domCheckable)
+      .flag(true)
+      .flag(spec.kind === 'radio')
+      .flag(spec.value)
+      .flag(spec.disabled)
+      .color(spec.tint)
+    if (!android) record.string(spec.label).string(spec.hint)
+    sendNativeContainer(node, 'domCheckable', record.bytes())
+    return
+  }
+  if (!('focus' in spec)) return
+  if (previous === 'checkable') {
+    clearNativeInput(node)
+    previous = undefined
+  }
   const { revision, start, end } = spec.selection
   fields.set(node, { focus: spec.focus, selectionRevision: revision })
   let focusCount = spec.focus.acknowledged
@@ -80,6 +120,7 @@ export function configureNativeTextInput(
     JSON.stringify({
       text: spec.value,
       mostRecentEventCount: spec.acknowledged,
+      domRevision: spec.revision,
       placeholder: !android && spec.cssPlaceholder ? '' : spec.placeholder,
       accessibilityLabel: spec.label,
       multiline,
@@ -93,8 +134,11 @@ export function configureNativeTextInput(
       submitBehavior: multiline && !spec.enterKeyHint ? 'newline' : 'submit',
       ...(android
         ? {
-            domRevision: spec.revision,
+            selectionRevision: revision,
+            selectionStart: start,
+            selectionEnd: end,
             readOnly: spec.readOnly,
+            numericOnly: spec.type === 'number' || undefined,
             autoComplete: spec.autoComplete,
             returnKeyType:
               spec.enterKeyHint || (spec.type === 'search' ? 'search' : undefined),
@@ -112,8 +156,6 @@ export function configureNativeTextInput(
   const command = (name: string, args: unknown[] = []) =>
     __peachCall('textInputCommand', node, name, JSON.stringify(args))
   if (android) {
-    if (previous?.selectionRevision !== revision)
-      command('setTextAndSelection', [spec.acknowledged, null, start, end])
     if (spec.focus.value !== (previous?.focus.value ?? false))
       command(spec.focus.value ? 'focus' : 'blur')
   } else if (previous) {

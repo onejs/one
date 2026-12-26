@@ -1,15 +1,8 @@
 import { createDesktopCore, type NativeSurfaceBridge } from '../core/ios/native-core'
 import { mountWindowRoot } from '../one/window-root'
-import { installDOMVirtualKeyboard } from '../web/dom-virtual-keyboard'
 import type { PeachDevice, PeachNode } from '../web/coreContract'
 import type { PeachRoot } from '../web/react-client'
 import type { ReactNode } from 'react'
-
-installDOMVirtualKeyboard({
-  overlay: () => [0, 0, 0, 0],
-  show() {},
-  hide() {},
-})
 
 type LinuxWindow = {
   focus(active: boolean): void

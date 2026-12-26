@@ -626,6 +626,7 @@ export function renderMaterial(id: number) {
   const source = variant && materialStore.resolve(variant.source)
   return {
     id: entry.id,
+    sourceId: source?.id ?? entry.id,
     value: source
       ? { ...source.value, instances, particles, cameraMaterial }
       : entry.value,
@@ -705,7 +706,10 @@ const defaultResponse: Response = {
 }
 
 // the uniform-only optical fields, validated over `base`
-function response(options: Partial<Response>, base: Response): Response {
+function response(
+  options: Pick<MaterialOptions, keyof Response>,
+  base: Response,
+): Response {
   const t = options.attenuationColor ?? base.attenuationColor
   return {
     ior: atLeast(options.ior ?? base.ior, 1, 'ior'),

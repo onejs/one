@@ -8,6 +8,7 @@ import type {
   CameraProps,
   CameraRecording,
   CameraState,
+  CameraTake,
 } from './types'
 
 export type {
@@ -121,6 +122,103 @@ function processFrames<Result>(
   }
 }
 
+function recordVideo(
+  track: MediaStreamTrack,
+  { videoWidth: width, videoHeight: height }: HTMLVideoElement,
+  audio: boolean,
+) {
+  const start = Promise.withResolvers<CameraTake>()
+  const finish = Promise.withResolvers<CameraRecording>()
+  const finished = finish.promise
+  // an app can await just startRecording or stopRecording
+  finished.catch(() => {})
+  let microphone: MediaStream | undefined
+  let recorder: MediaRecorder | undefined
+  let since: number | undefined
+
+  const take = { started: start.promise, finished, done: false, stop }
+  function release() {
+    take.done = true
+    track.removeEventListener('ended', stop)
+    microphone?.getTracks().forEach((each) => each.stop())
+    microphone = undefined
+    recorder = undefined
+  }
+  function fail(error: unknown) {
+    release()
+    start.reject(error)
+    finish.reject(error)
+  }
+  function stop() {
+    if (take.done) return
+    if (recorder && recorder.state !== 'inactive') recorder.stop()
+    if (since === undefined) fail(new Error('Camera stopped before recording started'))
+  }
+
+  async function begin() {
+    if (audio) {
+      microphone = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (take.done) return release()
+    }
+    const current = new MediaRecorder(
+      new MediaStream([track, ...(microphone?.getAudioTracks() ?? [])]),
+    )
+    recorder = current
+    const chunks: Blob[] = []
+    current.ondataavailable = (event) => {
+      if (event.data.size) chunks.push(event.data)
+    }
+    current.onstart = () => {
+      since = performance.now()
+      start.resolve({ finished })
+    }
+    current.onerror = () => fail(new Error('Camera recording failed'))
+    current.onstop = () => {
+      if (take.done) return
+      if (since === undefined) return stop()
+      release()
+      finish.resolve({
+        uri: URL.createObjectURL(new Blob(chunks, { type: current.mimeType })),
+        duration: (performance.now() - since) / 1000,
+        width,
+        height,
+      })
+    }
+    current.start()
+  }
+  track.addEventListener('ended', stop)
+  void begin().catch(fail)
+  return take
+}
+
+function applyTrackConstraints(
+  current: MediaStreamTrack | null,
+  torch: boolean,
+  zoom: CameraProps['zoom'],
+) {
+  if (!current) return
+  const capabilities: TrackCapabilities = current.getCapabilities?.() ?? {}
+  const advanced: Record<string, number | boolean>[] = []
+  if (capabilities.torch) advanced.push({ torch })
+  if (capabilities.zoom) {
+    const raw = typeof zoom === 'number' ? zoom : (zoom?.get() ?? 0)
+    advanced.push({
+      zoom:
+        capabilities.zoom.min +
+        (capabilities.zoom.max - capabilities.zoom.min) * Math.min(1, Math.max(0, raw)),
+    })
+  }
+  if (advanced.length) void current.applyConstraints({ advanced })
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(binary)
+}
+
 function failureState(error: unknown): CameraState {
   const name = error instanceof DOMException ? error.name : ''
   if (name === 'NotAllowedError' || name === 'SecurityError') return 'permission-required'
@@ -150,13 +248,10 @@ export function Camera<Result = unknown>({
 }: CameraProps<Result> & { ref?: Ref<CameraHandle> }) {
   const video = useRef<HTMLVideoElement>(null)
   const track = useRef<MediaStreamTrack | null>(null)
-  const recording = useRef<{
-    recorder: MediaRecorder
-    finished: Promise<CameraRecording>
-  } | null>(null)
-  const latest = useRef({ onStateChange, onCodeScanned, onFrameResult })
+  const recording = useRef<ReturnType<typeof recordVideo> | null>(null)
+  const latest = useRef({ onStateChange, onCodeScanned, onFrameResult, torch, zoom })
   useLayoutEffect(() => {
-    latest.current = { onStateChange, onCodeScanned, onFrameResult }
+    latest.current = { onStateChange, onCodeScanned, onFrameResult, torch, zoom }
   })
   const processor = processorWorker(frameProcessor)
   checkFrameWidth(frameWidth)
@@ -194,8 +289,10 @@ export function Camera<Result = unknown>({
         stream = opened
         if (stopped) return opened.getTracks().forEach((each) => each.stop())
         track.current = opened.getVideoTracks()[0] ?? null
+        applyTrackConstraints(track.current, latest.current.torch, latest.current.zoom)
         element.srcObject = opened
         await element.play()
+        if (stopped) return
         report('ready')
         if (processor && track.current)
           stopProcessing = processFrames<Result>(
@@ -222,6 +319,7 @@ export function Camera<Result = unknown>({
           detector
             .detect(element)
             .then((codes) => {
+              if (stopped) return
               const code = codes[0]
               const type = code && CODE_TYPES.get(code.format)
               const key = type ? type + ':' + code.rawValue : ''
@@ -240,6 +338,7 @@ export function Camera<Result = unknown>({
       })
     return () => {
       stopped = true
+      recording.current?.stop()
       stopProcessing?.()
       if (frame) element.cancelVideoFrameCallback(frame)
       stream?.getTracks().forEach((each) => each.stop())
@@ -249,20 +348,10 @@ export function Camera<Result = unknown>({
   }, [active, facing, fps, codeKey, processor, frameWidth])
 
   useEffect(() => {
-    const current = track.current
-    if (!current) return
-    const capabilities: TrackCapabilities = current.getCapabilities?.() ?? {}
-    const advanced: Record<string, number | boolean>[] = []
-    if (capabilities.torch) advanced.push({ torch })
-    if (capabilities.zoom)
-      advanced.push({
-        zoom:
-          capabilities.zoom.min +
-          (capabilities.zoom.max - capabilities.zoom.min) *
-            Math.min(1, Math.max(0, typeof zoom === 'number' ? zoom : zoom.get())),
-      })
-    if (advanced.length) void current.applyConstraints({ advanced })
-  })
+    const apply = () => applyTrackConstraints(track.current, latest.current.torch, zoom)
+    apply()
+    if (typeof zoom !== 'number') return zoom.subscribe(apply)
+  }, [torch, zoom])
 
   useImperativeHandle(
     ref,
@@ -270,51 +359,19 @@ export function Camera<Result = unknown>({
       async startRecording({ audio = false } = {}) {
         if (typeof audio !== 'boolean')
           throw new TypeError('startRecording audio must be a boolean')
-        const source = video.current?.srcObject
-        if (!(source instanceof MediaStream) || !video.current?.videoWidth)
+        const source = track.current
+        if (source?.readyState !== 'live' || !video.current?.videoWidth)
           throw new Error('Camera is not ready')
-        if (recording.current?.recorder.state === 'recording')
+        if (recording.current && !recording.current.done)
           throw new Error('Camera is already recording')
-        const microphone = audio
-          ? await navigator.mediaDevices.getUserMedia({ audio: true })
-          : null
-        const recorder = new MediaRecorder(
-          new MediaStream([
-            ...source.getVideoTracks(),
-            ...(microphone?.getAudioTracks() ?? []),
-          ]),
-        )
-        const chunks: Blob[] = []
-        recorder.ondataavailable = (event) => {
-          if (event.data.size) chunks.push(event.data)
-        }
-        const { videoWidth: width, videoHeight: height } = video.current
-        let started = 0
-        // the recorder also stops by itself when the camera turns off
-        const finished = new Promise<CameraRecording>((resolve) => {
-          recorder.onstop = () => {
-            microphone?.getTracks().forEach((each) => each.stop())
-            resolve({
-              uri: URL.createObjectURL(new Blob(chunks, { type: recorder.mimeType })),
-              duration: (performance.now() - started) / 1000,
-              width,
-              height,
-            })
-          }
-        })
-        await new Promise<void>((resolve, reject) => {
-          recorder.onstart = () => resolve()
-          recorder.onerror = () => reject(new Error('Camera could not start recording'))
-          recorder.start()
-        })
-        started = performance.now()
-        recording.current = { recorder, finished }
-        return { finished }
+        const take = recordVideo(source, video.current, audio)
+        recording.current = take
+        return take.started
       },
       async stopRecording() {
         const current = recording.current
-        if (!current) throw new Error('Camera is not recording')
-        if (current.recorder.state !== 'inactive') current.recorder.stop()
+        if (!current || current.done) throw new Error('Camera is not recording')
+        current.stop()
         return current.finished
       },
       async takePicture(options = {}) {
@@ -336,9 +393,7 @@ export function Camera<Result = unknown>({
           width: canvas.width,
           height: canvas.height,
           format: 'jpg',
-          ...(base64
-            ? { base64: canvas.toDataURL('image/jpeg', quality).split(',')[1] }
-            : {}),
+          ...(base64 ? { base64: await blobToBase64(blob) } : {}),
         }
       },
     }),

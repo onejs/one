@@ -102,8 +102,8 @@ export class TextureUploads {
     if (target && kind !== '2d') throw new Error('Scene.renderTarget is a 2d texture')
     const asset = target ? undefined : textureStore.resolve(id)
     if (!asset) {
-      const format = target ? slot?.format : undefined
-      const key = target ? `target/${format}` : normal ? 'normal' : kind
+      const format = slot?.format
+      const key = target || format ? `${kind}/${format}` : normal ? 'normal' : kind
       const ready = this.neutral.get(key)
       if (ready) return ready
       const depth = kind === 'cube' ? 6 : 1
@@ -174,13 +174,12 @@ export class TextureUploads {
       usage:
         GPUTextureUsage.COPY_DST |
         GPUTextureUsage.TEXTURE_BINDING |
-        (options.format
+        (options.format || (dimension === '3d' && levels > 1)
           ? GPUTextureUsage.STORAGE_BINDING
-          : dimension === '2d'
-            ? GPUTextureUsage.RENDER_ATTACHMENT
-            : levels > 1
-              ? GPUTextureUsage.STORAGE_BINDING
-              : 0),
+          : 0) |
+        (bitmap || (dimension === '2d' && !options.format)
+          ? GPUTextureUsage.RENDER_ATTACHMENT
+          : 0),
     })
     if (!bitmap) {
       if (source.data)

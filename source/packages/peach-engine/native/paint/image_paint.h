@@ -111,6 +111,7 @@ enum Flag {
     kPlaced = 4096,       // kPlacement holds a resolved placement
     kPremultiply = 8192,  // sample unpremultiplied pixels premultiplied
     kContentsCenter = 16384,  // kSlices stores x, y, width, height
+    kLiveHasAlpha = 32768,
 };
 
 inline constexpr int kNearestMagnification = 3;

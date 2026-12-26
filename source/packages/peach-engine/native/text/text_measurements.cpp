@@ -51,27 +51,23 @@ std::u16string join(const std::vector<std::u16string>& parts, size_t end) {
   return text;
 }
 }
-void TextWidthCache::clear() { widths_.clear(); order_.clear(); }
-void TextWidthCache::reset(uintptr_t provider, const std::u16string& state) {
-  if (!numericState_ && provider_ == provider && state_ == state) return;
-  clear(); provider_ = provider; state_ = state; numericState_ = false;
-}
 void TextWidthCache::reset(uintptr_t provider, uint64_t gen0, uint64_t gen1) {
-  if (numericState_ && provider_ == provider && gen0_ == gen0 && gen1_ == gen1) return;
-  clear(); provider_ = provider; gen0_ = gen0; gen1_ = gen1; numericState_ = true; state_.clear();
+  if (provider_ == provider && gen0_ == gen0 && gen1_ == gen1) return;
+  clear();
+  provider_ = provider;
+  gen0_ = gen0;
+  gen1_ = gen1;
 }
 double TextWidthCache::measure(const std::u16string& style, const std::u16string& text,
     const TextWidth& shape, const std::function<double()>& misses) {
-  const auto key = style + u'\x01' + text;
-  const auto cached = widths_.find(key);
-  if (cached != widths_.end()) return cached->second;
+  std::u16string key;
+  key.reserve(style.size() + 1 + text.size());
+  key.append(style).append(1, u'\x01').append(text);
+  const auto cached = widths_.values.find(key);
+  if (cached != widths_.values.end()) return cached->second;
   const auto before = misses();
   const auto width = shape(text);
-  if (misses() != before) return width;
-  if (widths_.size() >= 8192) for (size_t i = 0; i < 4096 && !order_.empty(); ++i) {
-    widths_.erase(order_.front()); order_.pop_front();
-  }
-  widths_.emplace(key, width); order_.push_back(key);
+  if (std::isfinite(width) && misses() == before) widths_.put(std::move(key), width);
   return width;
 }
 std::u16string tailCandidate(const std::u16string& prefix, const std::u16string& token) { return trimEnd(prefix) + token; }
@@ -85,11 +81,10 @@ std::u16string middleCandidate(const std::u16string& text, int start, int end, c
 }
 int middleKeepStart(int keep, bool even) { return std::max(0, static_cast<int>(std::floor((keep - (even ? 0 : 1)) / 2.0))); }
 double singleLineClipOffset(int align, bool rtl, double content, double line) {
+  if (!std::isfinite(content)) return 0;
   const double remaining = content - line;
-  if (align == 2) return remaining / 2;
-  if (align == 1) return remaining;
-  if (align == 5) return rtl ? 0 : remaining;
-  return align == 4 && rtl ? remaining : 0;
+  const int physical = physicalTextAlignment(align, rtl);
+  return physical == 2 ? remaining / 2 : physical == 1 ? remaining : 0;
 }
 TailTruncation truncateTail(const std::u16string& text, double maximum, const TextWidth& shape,
     const TextSegments& segment, std::optional<double> untruncated) {

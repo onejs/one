@@ -2,6 +2,7 @@ import { generate, ident, type CssNode } from 'css-tree'
 import {
   encodeCSSQueries,
   instruction,
+  preferenceQuery,
   QueryComparison,
   QueryDomain,
   QueryFeature,
@@ -43,34 +44,6 @@ const dimensions = new Map([
   ['block-size', QueryFeature.BlockSize],
   ['aspect-ratio', QueryFeature.AspectRatio],
   ['resolution', QueryFeature.Resolution],
-])
-const preferences = new Map([
-  [
-    'orientation',
-    { feature: QueryFeature.Orientation, values: ['landscape', 'portrait'] },
-  ],
-  [
-    'prefers-color-scheme',
-    { feature: QueryFeature.ColorScheme, values: ['light', 'dark'] },
-  ],
-  [
-    'prefers-reduced-motion',
-    { feature: QueryFeature.ReducedMotion, values: ['no-preference', 'reduce'] },
-  ],
-  ['hover', { feature: QueryFeature.Hover, values: ['none', 'hover'] }],
-  ['any-hover', { feature: QueryFeature.AnyHover, values: ['none', 'hover'] }],
-  ['pointer', { feature: QueryFeature.Pointer, values: ['none', 'coarse', 'fine'] }],
-  [
-    'any-pointer',
-    { feature: QueryFeature.AnyPointer, values: ['none', 'coarse', 'fine'] },
-  ],
-  [
-    'prefers-contrast',
-    {
-      feature: QueryFeature.Contrast,
-      values: ['no-preference', 'more', 'less', 'custom'],
-    },
-  ],
 ])
 const pixels = new Map([
   ['px', 1],
@@ -173,14 +146,10 @@ function sizeFeature(node: CssNode, container: boolean): QueryInstruction[] | un
   if (node.type === 'FeatureRange') return sizeRange(node, container)
   if (node.type !== 'Feature') return
   const name = ident.decode(node.name).toLowerCase()
-  const preference = preferences.get(name)
-  if (preference && (!container || preference.feature === QueryFeature.Orientation)) {
-    if (!node.value) return [instruction(preference.feature)]
-    const value = featureName(node.value)
-    const ordinal = value === undefined ? -1 : preference.values.indexOf(value)
-    if (ordinal >= 0)
-      return [instruction(preference.feature, QueryComparison.Equal, ordinal)]
-    return
+  if (!node.value || node.value.type === 'Identifier') {
+    const preference = preferenceQuery(name, featureName(node.value))
+    if (preference && (!container || preference.feature === QueryFeature.Orientation))
+      return [preference]
   }
   const comparison = name.startsWith('min-')
     ? QueryComparison.GreaterEqual

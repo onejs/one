@@ -21,6 +21,17 @@ inline peach_resource resourceId(JSContextRef context, JSValueRef value) {
       ? core_calls::handleFromNumber<peach_resource>(JSValueToNumber(context, value, nullptr)) : 0;
 }
 
+inline std::optional<core_calls::ScrollCommand> scrollCommand(
+    JSContextRef context, std::string_view op, const auto& number, JSValueRef* exception) {
+  auto command = core_calls::scrollCommand(op, number);
+  if (command && !*exception && (!std::isfinite(command->x) || !std::isfinite(command->y))) {
+    const auto message = JSStringCreateWithUTF8CString("scrollTo requires finite offsets");
+    *exception = JSValueMakeString(context, message);
+    JSStringRelease(message);
+  }
+  return command;
+}
+
 struct HeldFunction {
   JSContextRef context;
   JSObjectRef function;

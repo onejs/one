@@ -84,8 +84,9 @@ struct MeasurementCache {
       append(run.start);
       append(run.end);
       append(run.font);
-      const double pillPadding = run.background[3] > 0 ? run.background_padding_x : 0;
-      append(pillPadding);
+      const auto [padding, joined] = peach_text::pillSpacing(record.runs, index);
+      append(padding);
+      if (padding > 0) append(joined);
       append(run.letter_spacing);
       append(run.line_height);
       append(run.transform);

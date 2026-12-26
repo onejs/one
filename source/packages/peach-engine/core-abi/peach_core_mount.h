@@ -72,6 +72,9 @@ peach_node peach_mount_tracked_vertical_scroll(peach_core* core, peach_surface s
 peach_node peach_mount_hit_test_in_root(peach_core* core, peach_surface surface, peach_node root, double surface_x, double surface_y);
 void peach_mount_context_menu(peach_core* core, peach_surface surface, peach_node root,
     double x, double y, double time_ms);
+// computed css cursor keyword for the owning pointer target of `target`; returns required byte count
+size_t peach_mount_cursor(peach_core* core, peach_surface surface, peach_node target,
+    char* out, size_t cap);
 int peach_mount_hit_slop_contains(peach_core* core, peach_node node, double local_x, double local_y);
 // whether a gesture-handler blocker holds the touch away from a node's native view gesture
 int peach_mount_native_gesture_blocked(peach_core* core, peach_node node);

@@ -233,6 +233,42 @@ export function domCheckedSeeded(instance: PeachInstance) {
   return inputs.get(instance)?.type === inputType(instance.dom?.props.type)
 }
 
+function inputState(
+  instance: PeachInstance,
+  type: InputType,
+  value: InputState['value'],
+  previous?: InputState,
+): InputState {
+  if (previous && isTextInput(previous.type) && !isTextInput(type))
+    writeDOMText(instance, TextCommand.clear)
+  return {
+    type,
+    value,
+    acknowledged: 0,
+    revision: (previous?.revision ?? -1) + 1,
+    focusAcknowledged: 0,
+    focusRevision: (previous?.focusRevision ?? -1) + 1,
+    selectionRevision: 0,
+  }
+}
+
+function setInputValue(
+  instance: PeachInstance,
+  type: InputType,
+  value: string | boolean,
+  previous?: InputState,
+) {
+  if (previous?.type === type) previous.value = value
+  else {
+    if (
+      previous?.spec !== undefined &&
+      !(isTextInput(previous.type) && isTextInput(type))
+    )
+      instance.container.core.clearDOMControl?.(instance.node)
+    inputs.set(instance, inputState(instance, type, value, previous))
+  }
+}
+
 // a checkbox or radio's checkedness after a commit or an event: a controlled
 // `checked` wins, else the default seeds it once. true when it became checked
 export function commitDOMChecked(instance: PeachInstance) {
@@ -243,20 +279,7 @@ export function commitDOMChecked(instance: PeachInstance) {
   const kept = previous?.type === type
   const was = kept && previous.value === true
   const checked = !!(props.checked ?? (kept ? was : props.defaultChecked))
-  if (kept) previous.value = checked
-  else {
-    if (previous?.spec !== undefined)
-      instance.container.core.clearDOMControl?.(instance.node)
-    inputs.set(instance, {
-      type,
-      value: checked,
-      acknowledged: 0,
-      revision: (previous?.revision ?? -1) + 1,
-      focusAcknowledged: 0,
-      focusRevision: (previous?.focusRevision ?? -1) + 1,
-      selectionRevision: 0,
-    })
-  }
+  setInputValue(instance, type, checked, previous)
   showChecked(instance)
   return checked && !was
 }
@@ -270,18 +293,7 @@ export function writeDOMInput(
   const props = instance.dom?.props
   if (!props) return
   const type = inputType(props.type)
-  const state = inputs.get(instance)
-  if (state?.type === type) state.value = value
-  else
-    inputs.set(instance, {
-      type,
-      value,
-      acknowledged: 0,
-      revision: (state?.revision ?? -1) + 1,
-      focusAcknowledged: 0,
-      focusRevision: (state?.focusRevision ?? -1) + 1,
-      selectionRevision: 0,
-    })
+  setInputValue(instance, type, value, inputs.get(instance))
   if (
     typeof value === 'string' &&
     isTextInput(type) &&
@@ -364,31 +376,15 @@ export function commitDOMInput(
   const multiline = dom.tag === 'textarea'
   const type = multiline ? 'text' : inputType(props.type)
   const previous = inputs.get(instance)
-  if (!isTextInput(type) && previous && isTextInput(previous.type))
-    writeDOMText(instance, TextCommand.clear)
   if (isPaintedInput(type)) {
-    if (previous && previous.type !== 'hidden') {
-      core.clearDOMControl?.(instance.node)
-      inputs.set(instance, {
-        ...previous,
-        type,
-        value: props.value ?? String(previous.value),
-      })
-    }
+    if (previous && previous.type !== type)
+      setInputValue(instance, type, String(props.value ?? previous.value), previous)
     return
   }
-  const state: InputState =
+  const state =
     previous?.type === type
       ? previous
-      : {
-          type,
-          value: instance.defaultValue,
-          acknowledged: 0,
-          revision: (previous?.revision ?? -1) + 1,
-          focusAcknowledged: 0,
-          focusRevision: (previous?.focusRevision ?? -1) + 1,
-          selectionRevision: 0,
-        }
+      : inputState(instance, type, instance.defaultValue, previous)
   const disabled = domDisabled(instance)
   let field: ReturnType<typeof readDOMText>
   if (isTextInput(type)) {
@@ -548,8 +544,15 @@ export function commitDOMInput(
     setDOMState(instance.container, instance.node, PLACEHOLDER_SHOWN, placeholderShown)
   }
   if (!nativeInput) {
-    if (previous?.spec !== undefined) core.clearDOMControl?.(instance.node)
-    state.spec = undefined
+    if (previous?.spec !== undefined) {
+      core.clearDOMControl?.(instance.node)
+      if (previous === state)
+        inputs.set(instance, {
+          ...state,
+          ...inputState(instance, type, state.value, state),
+          spec: undefined,
+        })
+    }
     return
   }
   const serialized = JSON.stringify(spec)

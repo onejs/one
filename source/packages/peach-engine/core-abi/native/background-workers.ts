@@ -39,7 +39,9 @@ function createBackgroundPool(createWorker: (module: string) => Worker) {
       fail(new Error(event.message))
     }
     worker.addEventListener('close', () => fail(new Error('background worker closed')))
-    worker.onmessageerror = () => fail(new Error('could not read the background result'))
+    worker.addEventListener('messageerror', () =>
+      fail(new Error('could not read the background result')),
+    )
     worker.onmessage = ({ data }: MessageEvent<BackgroundReply>) => {
       const job = slot.job
       if (!workers.has(slot) || !job || job.id !== data.id) return

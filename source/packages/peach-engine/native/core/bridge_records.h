@@ -4,8 +4,11 @@
 #include "peach_core_gesture.h"
 #include "peach_core_list.h"
 #include "peach_core_text.h"
+#include "peach_core_value.h"
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <vector>
 
 extern "C" peach_status peach_txn_list_set_record(peach_txn* txn, peach_node list,
@@ -14,6 +17,12 @@ extern "C" peach_status peach_txn_list_transition(peach_txn* txn, peach_node row
                                                   const uint8_t* bytes, size_t length);
 
 namespace peach {
+
+inline std::optional<uint32_t> uint32Field(std::optional<double> number, uint32_t maximum = UINT32_MAX) {
+  if (number && *number >= 0 && *number <= maximum && std::trunc(*number) == *number)
+    return static_cast<uint32_t>(*number);
+  return std::nullopt;
+}
 
 class BridgeRecord {
  public:
@@ -50,6 +59,35 @@ class BridgeRecord {
  private:
   const uint8_t* bytes;
   size_t length;
+};
+
+struct ValueRecord {
+  static constexpr size_t headerSize = 48;
+  static size_t size(const peach_value_data& data) {
+    return headerSize + ((data.length + 7) & ~size_t(7));
+  }
+
+  static bool read(const uint8_t* bytes, size_t length, peach_value_data& data) {
+    if (length < headerSize) return false;
+    const BridgeRecord record(bytes, length);
+    data.length = record.read<uint32_t>(12);
+    if (data.length > length - headerSize) return false;
+    if (!record.readEnum(8, PEACH_VALUE_NUMBER, PEACH_VALUE_OPAQUE, data.kind)) return false;
+    std::memcpy(data.number, bytes + 16, sizeof data.number);
+    data.bytes = bytes + headerSize;
+    return true;
+  }
+
+  static void write(uint8_t* bytes, const peach_value_data& data) {
+    const uint32_t kind = data.kind, length = uint32_t(data.length);
+    std::memset(bytes, 0, sizeof(peach_value));
+    std::memcpy(bytes + 8, &kind, sizeof kind);
+    std::memcpy(bytes + 12, &length, sizeof length);
+    std::memcpy(bytes + 16, data.number, sizeof data.number);
+    if (length) std::memcpy(bytes + headerSize, data.bytes, length);
+    const auto end = headerSize + length;
+    std::memset(bytes + end, 0, size(data) - end);
+  }
 };
 
 struct ScrollRecord {

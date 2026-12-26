@@ -182,6 +182,7 @@ FontSelection FontCatalog::select(std::string_view family, int weight, bool ital
   if (folded == "ui-serif") wanted = "New York";
   else if (folded == "ui-rounded") wanted = "SF Pro Rounded";
   else if (folded == "ui-monospace") wanted = "SF Mono";
+  else if (folded == "monospace" || folded == "serif" || folded == "sans-serif") wanted = folded;
   if (family.empty() || family == "System" || folded == "system-ui") wanted = system->family;
   // the system face ships smcp, tnum and pnum in its companion, same outlines and cmap
   // (scripts/build/sf-pro-font.py --extras)
@@ -200,19 +201,38 @@ FontSelection FontCatalog::select(std::string_view family, int weight, bool ital
     return found;
   };
   auto faces = members(wanted);
+  if (faces.empty() && folded == "ui-monospace") faces = members("monospace");
+  if (faces.empty() && folded == "ui-serif") faces = members("serif");
+  const Face* chosen = nullptr;
+  const Candidate* best = nullptr;
+  Candidate namedDefault;
   // a font name rather than a family selects that font's family
-  if (faces.empty())
-    for (const auto& face : faces_)
-      if (face.postScript == wanted || face.fullName == wanted) {
-        faces = members(face.family);
+  if (faces.empty()) {
+    for (const auto& face : faces_) {
+      const bool baseName = face.postScript == wanted || face.fullName == wanted;
+      const auto found = std::ranges::find(
+          face.candidates, baseName ? std::string_view(face.postScript) : wanted, &Candidate::name);
+      if (found != face.candidates.end()) {
+        chosen = &face;
+        best = &*found;
         break;
       }
+      if (baseName) {
+        const auto style = face.typeface->fontStyle();
+        const auto& name = face.postScript.empty() ? face.fullName : face.postScript;
+        namedDefault = {name, {}, style.slant() != SkFontStyle::kUpright_Slant, uiWeight(name, style.weight())};
+        chosen = &face;
+        best = &namedDefault;
+        break;
+      }
+    }
+    if (chosen) faces = members(chosen->family);
+  }
   if (faces.empty()) faces = members(system->family);
   if (faces.empty()) return selection;
   const int clampedWeight = std::clamp(weight, 100, 900);
-  const double requested = kRequested[std::clamp((clampedWeight + 50) / 100 - 1, 0, 8)];
-  const Face* chosen = nullptr;
-  const Candidate* best = nullptr;
+  double requested = kRequested[std::clamp((clampedWeight + 50) / 100 - 1, 0, 8)];
+  if (best && requested == 0) requested = best->uiWeight;
   double closest = INFINITY;
   for (const Face* face : faces)
     for (const auto& candidate : face->candidates) {

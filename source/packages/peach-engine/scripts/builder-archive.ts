@@ -24,6 +24,7 @@ import {
   listR2Objects,
   loadBuilderR2Credentials,
   readR2Object,
+  readR2ObjectParallel,
   R2PreconditionFailed,
   r2ObjectExists,
   uploadToR2,
@@ -94,12 +95,14 @@ export function builderArchive(
   // public origin by the sha256 pinned here
   const pinned = publicPrebuilts[object]
   if (!fleet && !pinned) return undefined
+  const readObject =
+    component === 'swift-framework-products' ? readR2ObjectParallel : readR2Object
   const read = async () => {
     const staged = inputs && join(inputs, filename)
     const bytes =
       staged && existsSync(staged)
         ? readFileSync(staged)
-        : await readR2Object(object, 90_000, BUILDER_ARCHIVE_BUCKET)
+        : await readObject(object, 90_000, BUILDER_ARCHIVE_BUCKET)
     if (!bytes) return
     const archive = bytes.subarray(32)
     if (!digest(archive).equals(bytes.subarray(0, 32)))

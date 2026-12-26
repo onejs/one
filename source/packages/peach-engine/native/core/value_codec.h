@@ -147,11 +147,17 @@ class Writer {
       case PEACH_SERVICE_NULL: byte(kNull); return;
       case PEACH_SERVICE_BOOLEAN: byte(value.truthy() ? kTrue : kFalse); return;
       case PEACH_SERVICE_NUMBER: byte(kNumber); f64(value.number); return;
-      case PEACH_SERVICE_TEXT: byte(kText); text(value.text); return;
+      case PEACH_SERVICE_TEXT:
+        if (value.raw) {
+          const auto data = value.rawBytes();
+          typedBytes("Uint8Array", data.data(), data.size());
+        } else {
+          byte(kText); text(value.text);
+        }
+        return;
       case PEACH_SERVICE_RESOURCE:
         if (const auto* data = bytesOf(value)) {
-          byte(kBytes); text(value.text); u32(static_cast<uint32_t>(data->size()));
-          if (!data->empty()) raw(data->data(), data->size());
+          typedBytes(value.text, data->data(), data->size());
           return;
         }
         byte(kHandle); u32(handleOf(value)); text(value.text); f64(value.number);
@@ -184,6 +190,10 @@ class Writer {
   void u32(uint32_t v) { raw(&v, 4); }
   void f64(double v) { raw(&v, 8); }
   void text(const std::string& s) { u32(static_cast<uint32_t>(s.size())); raw(s.data(), s.size()); }
+  void typedBytes(const std::string& type, const void* data, size_t size) {
+    byte(kBytes); text(type); u32(static_cast<uint32_t>(size));
+    if (size) raw(data, size);
+  }
 };
 
 // the value typescript framed at `bytes` (writeNativeValue). decode before

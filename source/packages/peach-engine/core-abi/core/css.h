@@ -29,7 +29,7 @@ bool cssStyleMeasureContainers(peach_core*);
 bool cssStyleMeasureAnchors(peach_core*);
 bool cssStyleHasAnchors(const peach_core*);
 std::vector<std::pair<int, std::string_view>> cssStyleViewTransitionNames(const peach_core*);
-CssSelectionPaint cssStyleSelection(peach_core*, int slot);
+CssSelectionPaint cssStyleSelection(peach_core*, int slot, bool withDefault = true);
 CssSelectionPaint cssStyleFieldSelection(peach_core*, int slot);
 std::optional<peach::css::Color> cssStyleFieldPlaceholder(peach_core*, int slot);
 // moves whenever what a pseudo-element of the page takes can have changed

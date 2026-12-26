@@ -133,7 +133,8 @@ class PointerArena {
   // recognizers on its own hit path and its own touch stream
   peach_status pointers(int root, peach_pointer_phase phase, const peach_pointer_point* points,
                         size_t count, double time, const int* hits = nullptr, bool native_view_touches = false,
-                        const uint8_t* delays_content_touches = nullptr);
+                        const uint8_t* delays_content_touches = nullptr,
+                        gesture::Source source = gesture::Source::kTouch);
   bool view_touch(uint32_t pointer, peach_touch_phase phase, double x, double y, double time);
   int tap_target(int hit) const;
   // one display tick: recognizer timers, then every decelerating container
@@ -194,6 +195,7 @@ class PointerArena {
   // its hit path
   struct Stream {
     uint32_t pointer = 0;
+    gesture::Source source = gesture::Source::kTouch;
     int observer = -1;
     std::vector<int> recognizers;
     std::vector<int> undecided, recognized;
@@ -240,7 +242,7 @@ class PointerArena {
   bool simultaneous_with_scroll(int tag, int scroll_slot) const;
   bool follows_content_touch(int tag) const;
   void feed_content_touch(const Stream& stream, peach_touch_phase phase, double x, double y, double time);
-  void emitted(const gesture::Event& event);
+  void emitted(gesture::Event event);
   bool cancels(int tag) const;
   bool delays_began(int tag) const;
   bool delays_ended(int tag) const;

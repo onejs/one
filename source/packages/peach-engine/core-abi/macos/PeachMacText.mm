@@ -644,7 +644,10 @@ static void drawMacTextKitParagraph(PeachMacTextLayout* layout,
   std::vector<peach_rect> _paragraphSelection;
   std::vector<peach_text::WordFadeSpan> _fadeSpans;
   NSColor* _inlineColor;
+  NSColor* _selectionBackground;
+  NSColor* _selectionColor;
   std::array<float, 4> _inlineRGBA;
+  std::optional<std::array<float, 4>> _selectionBgRGBA, _selectionFgRGBA;
   uint64_t _inlineRevision;
   BOOL _hasInline;
   __weak NSWindow* _selectionWindow;
@@ -698,6 +701,10 @@ static void drawMacTextKitParagraph(PeachMacTextLayout* layout,
   _insets = insets;
   _layoutBounds = self.bounds.size;
   _inlineColor = nil;
+  _selectionBackground = nil;
+  _selectionColor = nil;
+  _selectionBgRGBA.reset();
+  _selectionFgRGBA.reset();
   _hasInline = NO;
   _inlineRevision = 0;
   if (scaleChanged) self.contentsScale = scale;
@@ -763,13 +770,17 @@ static void drawMacTextKitParagraph(PeachMacTextLayout* layout,
           [](const auto& a, const auto& b) {
             return a.bounds == b.bounds && a.color == b.color && a.style == b.style && a.strike == b.strike;
           });
+  const bool sameGlyphs = _hasInline && !_layout && _node == node.node && hasGlyphs &&
+      ink.revision != 0 && ink.revision == _inlineRevision &&
+      glyphs->size() == _inlineGlyphs.size();
   const bool unchanged = _hasInline && !_layout && _node == node.node &&
       _paragraphSelection.empty() && self.contentsScale == scale &&
       CGSizeEqualToSize(_layoutBounds, self.bounds.size) &&
-      nextSelectionRects == _selectionRects && sameDecorations &&
+      nextSelectionRects == _selectionRects &&
+      selection.background == _selectionBgRGBA && selection.color == _selectionFgRGBA &&
+      sameDecorations &&
       ((!hasGlyphs && _inlineGlyphs.empty() && !_inlineColor) ||
-       (hasGlyphs && ink.revision != 0 && ink.revision == _inlineRevision &&
-        glyphs->size() == _inlineGlyphs.size() && nextRGBA == _inlineRGBA));
+       (sameGlyphs && nextRGBA == _inlineRGBA));
   if (unchanged) {
     [self observeSelectionInView:view];
     return;
@@ -779,11 +790,21 @@ static void drawMacTextKitParagraph(PeachMacTextLayout* layout,
   _hasInline = YES;
   _inlineRevision = hasGlyphs ? ink.revision : 0;
   _inlineRGBA = nextRGBA;
+  _selectionBgRGBA = hasGlyphs ? selection.background : std::nullopt;
+  _selectionFgRGBA = hasGlyphs ? selection.color : std::nullopt;
+  _selectionBackground = _selectionBgRGBA
+      ? [NSColor colorWithSRGBRed:(*_selectionBgRGBA)[0] green:(*_selectionBgRGBA)[1]
+                             blue:(*_selectionBgRGBA)[2] alpha:(*_selectionBgRGBA)[3]]
+      : nil;
+  _selectionColor = _selectionFgRGBA
+      ? [NSColor colorWithSRGBRed:(*_selectionFgRGBA)[0] green:(*_selectionFgRGBA)[1]
+                             blue:(*_selectionFgRGBA)[2] alpha:(*_selectionFgRGBA)[3]]
+      : nil;
   _selectionRects = std::move(nextSelectionRects);
   _paragraphSelection.clear();
   _decorations = std::move(nextDecorations);
   if (hasGlyphs) {
-    _inlineGlyphs = *glyphs;
+    if (!sameGlyphs) _inlineGlyphs = *glyphs;
     _inlineColor = [NSColor colorWithSRGBRed:nextRGBA[0] green:nextRGBA[1] blue:nextRGBA[2] alpha:nextRGBA[3]];
   } else {
     _inlineGlyphs.clear();
@@ -804,7 +825,7 @@ static void drawMacTextKitParagraph(PeachMacTextLayout* layout,
   }
   if (_inlineColor) {
     if (!_selectionRects.empty()) {
-      CGContextSetFillColorWithColor(context, self.selectionBackground.CGColor);
+      CGContextSetFillColorWithColor(context, (_selectionBackground ?: self.selectionBackground).CGColor);
       for (const auto& bounds : _selectionRects)
         CGContextFillRect(context, CGRectMake(bounds.x(), bounds.y(), bounds.width(), bounds.height()));
     }
@@ -813,32 +834,45 @@ static void drawMacTextKitParagraph(PeachMacTextLayout* layout,
       CGContextSaveGState(context);
       CGContextScaleCTM(context, 1, -1);
       CGContextSetFillColorWithColor(context, color.CGColor);
-      // runs of one paragraph share few faces and sizes: copy each once per draw
-      std::vector<std::pair<std::pair<CTFontRef, CGFloat>, CTFontRef>> fonts;
+      CGPoint stackPositions[128];
+      std::vector<CGPoint> heapPositions;
       for (const auto& run : _inlineGlyphs) {
         CTFontRef face = SkTypeface_GetCTFontRef(run.font.getTypeface());
         if (!face) continue;
-        const CGFloat size = run.font.getSize();
-        CTFontRef font = nullptr;
-        for (const auto& entry : fonts)
-          if (entry.first.first == face && entry.first.second == size) font = entry.second;
-        if (!font) font = fonts.emplace_back(std::make_pair(face, size), CTFontCreateCopyWithAttributes(face, size, nullptr, nullptr)).second;
-        std::vector<CGPoint> positions;
-        positions.reserve(run.positions.size());
-        for (const SkPoint& point : run.positions) positions.push_back(CGPointMake(point.x(), -point.y()));
-        CTFontDrawGlyphs(font, run.ids.data(), positions.data(), positions.size(), context);
+        CTFontRef font = peach::paragraph_ink::sizedCTFont(face, run.font.getSize());
+        const size_t n = run.positions.size();
+        CGPoint* positions = stackPositions;
+        if (n > std::size(stackPositions)) {
+          heapPositions.resize(n);
+          positions = heapPositions.data();
+        }
+        for (size_t i = 0; i < n; ++i) positions[i] = CGPointMake(run.positions[i].x(), -run.positions[i].y());
+        CTFontDrawGlyphs(font, run.ids.data(), positions, n, context);
       }
-      for (const auto& entry : fonts) CFRelease(entry.second);
       CGContextRestoreGState(context);
     };
-    draw(_tableRowEmphasized ? NSColor.alternateSelectedControlTextColor : _inlineColor);
+    NSColor* normalColor = _tableRowEmphasized ? NSColor.alternateSelectedControlTextColor : _inlineColor;
     if (!_selectionRects.empty()) {
       CGContextSaveGState(context);
-      for (const auto& bounds : _selectionRects)
+      const CGRect clip = CGContextGetClipBoundingBox(context);
+      const CGRect outer = CGRectIsInfinite(clip) ? self.bounds : clip;
+      for (const auto& bounds : _selectionRects) {
+        CGContextAddRect(context, outer);
         CGContextAddRect(context, CGRectMake(bounds.x(), bounds.y(), bounds.width(), bounds.height()));
-      CGContextClip(context);
-      draw(self.selectionEmphasized ? NSColor.selectedTextColor : NSColor.unemphasizedSelectedTextColor);
+        CGContextEOClip(context);
+      }
+      draw(normalColor);
       CGContextRestoreGState(context);
+      if (!_selectionFgRGBA || (*_selectionFgRGBA)[3] > 0.0f) {
+        CGContextSaveGState(context);
+        for (const auto& bounds : _selectionRects)
+          CGContextAddRect(context, CGRectMake(bounds.x(), bounds.y(), bounds.width(), bounds.height()));
+        CGContextClip(context);
+        draw(_selectionColor ?: (self.selectionEmphasized ? NSColor.selectedTextColor : NSColor.unemphasizedSelectedTextColor));
+        CGContextRestoreGState(context);
+      }
+    } else {
+      draw(normalColor);
     }
     drawInlineDecorations(context, _decorations, true);
   } else if (_layout) {

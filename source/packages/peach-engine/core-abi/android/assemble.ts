@@ -306,12 +306,10 @@ export async function assembleInstalledAndroidApp({
   if (nitro) {
     // packages may bundle their own C++ runtime; the add-on links react-android's, and
     // React Native's Gradle plugin likewise keeps one
+    using archive = readZipFile(nitro.reactAndroid)
     writeFileSync(
       join(libraries, 'libc++_shared.so'),
-      readZipEntry(
-        readZipFile(nitro.reactAndroid),
-        `jni/${androidABI(target)}/libc++_shared.so`,
-      ),
+      readZipEntry(archive, `jni/${androidABI(target)}/libc++_shared.so`),
     )
   }
   // an app with Kotlin modules or routes compiles just its own sources

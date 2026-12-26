@@ -2,9 +2,11 @@
 
 #include "kernel_client.h"
 #include "../../native/animation/spring.h"
+#include "../../native/core/scene_slots.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <optional>
 
 namespace peach::motion_source {
 using peach_kernel_ir::Instruction;
@@ -20,6 +22,40 @@ struct Source {
 template<class Host>
 double scalar(Host& host, typename Host::Value value) {
   return host.isNumber(value) ? host.number(value) : NAN;
+}
+
+template<class Host>
+std::optional<std::array<double, peach_motion::kLeafParams>> springLeaf(
+    Host& host, typename Host::Value start, typename Host::Value target, typename Host::Value config,
+    typename Host::Value clock, typename Host::Value duration) {
+  const double from = scalar(host, start), to = scalar(host, target), anchor = scalar(host, clock);
+  const double fixed = scalar(host, duration);
+  if (std::isnan(fixed) && !host.isUndefined(duration)) return std::nullopt;
+  const auto field = [&](const char* key) { return scalar(host, config[key]); };
+  const auto profile = config["uikit"];
+  double epsilon = field("uikitRestEpsilon"), response = NAN, ratio = NAN;
+  if (!host.isUndefined(profile) && !host.isNull(profile)) {
+    response = scalar(host, profile[0]);
+    ratio = scalar(host, profile[1]);
+    const auto pixels = profile[2], span = profile[3];
+    if (std::isnan(epsilon) && !host.isUndefined(pixels) && !host.isNull(pixels)) {
+      const double scale = peach_core_scene::sceneDevice().scale;
+      epsilon = scalar(host, pixels) / (std::isfinite(scale) && scale > 0 ? scale : 1) /
+          (host.isUndefined(span) || host.isNull(span) ? 1 : scalar(host, span));
+    }
+  }
+  const auto spring = peach_spring::resolve({
+    field("stiffness"), field("damping"), field("mass"), field("bounciness"),
+    field("speed"), field("tension"), field("friction"), field("velocity"),
+    double(host.truthy(config["overshootClamping"])), field("restDisplacementThreshold"), field("restSpeedThreshold"),
+    field("restVelocityThreshold"), epsilon, field("animationKitScalarEpsilon"), response, ratio,
+  });
+  if (host.failed()) return std::nullopt;
+  const double rest = peach_spring::graphDuration(spring, from, to, anchor, 0, fixed);
+  if (std::isnan(rest)) return std::nullopt;
+  return std::array<double, peach_motion::kLeafParams>{
+    anchor, from, to, spring.stiffness, spring.damping, spring.mass, spring.initialVelocity, rest, 0,
+  };
 }
 
 template<class Host>

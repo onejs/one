@@ -63,6 +63,11 @@ final class PeachBackground extends LayerDrawable {
   private double[] border;
   // box shadows: x, y, blur sigma, spread, rgba, inset
   private ArrayList<double[]> shadows;
+  private Path[] outerShadowPaths;
+  private Paint[] outerShadowPaints;
+  private Path insetShadowClip;
+  private Path[] insetShadowPaths;
+  private Paint[] insetShadowPaints;
   // the padding box inside the border, where inset shadows draw
   private final RectF paddingBox = new RectF();
   private final float[] paddingCorners = new float[8];
@@ -616,6 +621,11 @@ final class PeachBackground extends LayerDrawable {
     ringPaint = null;
     contentClip = null;
     paddingBox.setEmpty();
+    outerShadowPaths = null;
+    outerShadowPaints = null;
+    insetShadowClip = null;
+    insetShadowPaths = null;
+    insetShadowPaints = null;
     if (bounds.isEmpty()) return;
     float[] widths = new float[4];
     if (border != null) for (int side = 0; side < 4; side++) widths[side] = (float) border[side] * density;
@@ -637,6 +647,7 @@ final class PeachBackground extends LayerDrawable {
       innerCorners[corner * 2] = Math.max(0, corners[corner * 2] - widths[corner == 0 || corner == 3 ? 3 : 1]);
       innerCorners[corner * 2 + 1] = Math.max(0, corners[corner * 2 + 1] - widths[corner < 2 ? 0 : 2]);
     }
+    updateShadows(bounds);
     if (border == null) return;
     contentClip = new Path();
     if (inner.width() > 0 && inner.height() > 0)
@@ -719,65 +730,92 @@ final class PeachBackground extends LayerDrawable {
         : style == DOTTED ? new DashPathEffect(new float[] {0, 2 * width}, 0) : null);
   }
 
-  // a box shadow draws outside its box only, as css clips it there
-  private void drawShadows(Canvas canvas) {
-    Rect bounds = getBounds();
-    int restore = canvas.save();
-    if (radii == null) canvas.clipOutRect(bounds);
-    else canvas.clipOutPath(shape);
-    Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private void updateShadows(Rect bounds) {
+    if (shadows.isEmpty()) return;
+    ArrayList<Path> outerPaths = null;
+    ArrayList<Paint> outerPaints = null;
+    ArrayList<Path> insetPaths = null;
+    ArrayList<Paint> insetPaints = null;
+    RectF rect = new RectF();
+    RectF reach = new RectF();
+    float[] corners = new float[8];
     for (double[] shadow : shadows) {
-      if (shadow[8] != 0) continue;
-      float spread = (float) shadow[3] * density;
+      float x = (float) shadow[0] * density, y = (float) shadow[1] * density;
       float sigma = (float) shadow[2] * density;
-      RectF box = new RectF(bounds);
-      box.offset((float) shadow[0] * density, (float) shadow[1] * density);
-      box.inset(-spread, -spread);
+      float spread = (float) shadow[3] * density;
+      Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
       paint.setColor(Color.argb((float) shadow[7], (float) shadow[4], (float) shadow[5], (float) shadow[6]));
       // skia turns a mask filter's radius into the sigma 0.57735 * radius + 0.5
-      paint.setMaskFilter(sigma > 0.5f ? new BlurMaskFilter((sigma - 0.5f) / 0.57735f, BlurMaskFilter.Blur.NORMAL) : null);
-      float[] corners = new float[8];
-      if (radii != null) for (int corner = 0; corner < 4; corner++)
-        corners[corner * 2] = corners[corner * 2 + 1] = radii[corner] == 0 ? 0 : Math.max(0, radii[corner] + spread);
-      Path path = new Path();
-      path.addRoundRect(box, corners, Path.Direction.CW);
-      canvas.drawPath(path, paint);
+      if (sigma > 0.5f)
+        paint.setMaskFilter(new BlurMaskFilter((sigma - 0.5f) / 0.57735f, BlurMaskFilter.Blur.NORMAL));
+      if (shadow[8] == 0) {
+        rect.set(bounds);
+        rect.offset(x, y);
+        rect.inset(-spread, -spread);
+        Arrays.fill(corners, 0);
+        if (radii != null) for (int corner = 0; corner < 4; corner++)
+          corners[corner * 2] = corners[corner * 2 + 1] = radii[corner] == 0 ? 0 : Math.max(0, radii[corner] + spread);
+        Path path = new Path();
+        path.addRoundRect(rect, corners, Path.Direction.CW);
+        if (outerPaths == null) {
+          outerPaths = new ArrayList<>();
+          outerPaints = new ArrayList<>();
+        }
+        outerPaths.add(path);
+        outerPaints.add(paint);
+      } else if (!paddingBox.isEmpty()) {
+        rect.set(paddingBox);
+        rect.offset(x, y);
+        rect.inset(spread, spread);
+        for (int index = 0; index < 8; index++)
+          corners[index] = paddingCorners[index] == 0 ? 0 : Math.max(0, paddingCorners[index] - spread);
+        // the ring reaches past the padding box by the offset, spread and blur, so its edge never shows
+        reach.set(paddingBox);
+        float past = Math.abs(x) + Math.abs(y) + Math.abs(spread) + 3 * sigma + 1;
+        reach.inset(-past, -past);
+        Path ring = new Path();
+        ring.setFillType(Path.FillType.EVEN_ODD);
+        ring.addRect(reach, Path.Direction.CW);
+        if (rect.width() > 0 && rect.height() > 0) ring.addRoundRect(rect, corners, Path.Direction.CW);
+        if (insetPaths == null) {
+          insetPaths = new ArrayList<>();
+          insetPaints = new ArrayList<>();
+        }
+        insetPaths.add(ring);
+        insetPaints.add(paint);
+      }
     }
+    if (outerPaths != null) {
+      outerShadowPaths = outerPaths.toArray(new Path[0]);
+      outerShadowPaints = outerPaints.toArray(new Paint[0]);
+    }
+    if (insetPaths != null) {
+      insetShadowClip = new Path();
+      insetShadowClip.addRoundRect(paddingBox, paddingCorners, Path.Direction.CW);
+      insetShadowPaths = insetPaths.toArray(new Path[0]);
+      insetShadowPaints = insetPaints.toArray(new Paint[0]);
+    }
+  }
+
+  // a box shadow draws outside its box only, as css clips it there
+  private void drawShadows(Canvas canvas) {
+    if (outerShadowPaths == null) return;
+    int restore = canvas.save();
+    if (radii == null) canvas.clipOutRect(getBounds());
+    else canvas.clipOutPath(shape);
+    for (int index = 0; index < outerShadowPaths.length; index++)
+      canvas.drawPath(outerShadowPaths[index], outerShadowPaints[index]);
     canvas.restoreToCount(restore);
   }
 
   // an inset shadow draws inside the padding box, around its box moved by the offset and
   // shrunk by the spread, over the background and under the border
   private void drawInsetShadows(Canvas canvas) {
-    if (paddingBox.isEmpty()) return;
-    Path padding = new Path();
-    padding.addRoundRect(paddingBox, paddingCorners, Path.Direction.CW);
+    if (insetShadowPaths == null) return;
     int restore = canvas.save();
-    canvas.clipPath(padding);
-    Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    for (double[] shadow : shadows) {
-      if (shadow[8] == 0) continue;
-      float x = (float) shadow[0] * density, y = (float) shadow[1] * density;
-      float spread = (float) shadow[3] * density;
-      float sigma = (float) shadow[2] * density;
-      RectF hole = new RectF(paddingBox);
-      hole.offset(x, y);
-      hole.inset(spread, spread);
-      float[] corners = new float[8];
-      for (int index = 0; index < 8; index++)
-        corners[index] = paddingCorners[index] == 0 ? 0 : Math.max(0, paddingCorners[index] - spread);
-      // the ring reaches past the padding box by the offset, spread and blur, so its edge never shows
-      RectF reach = new RectF(paddingBox);
-      float past = Math.abs(x) + Math.abs(y) + Math.abs(spread) + 3 * sigma + 1;
-      reach.inset(-past, -past);
-      Path ring = new Path();
-      ring.setFillType(Path.FillType.EVEN_ODD);
-      ring.addRect(reach, Path.Direction.CW);
-      if (hole.width() > 0 && hole.height() > 0) ring.addRoundRect(hole, corners, Path.Direction.CW);
-      paint.setColor(Color.argb((float) shadow[7], (float) shadow[4], (float) shadow[5], (float) shadow[6]));
-      paint.setMaskFilter(sigma > 0.5f ? new BlurMaskFilter((sigma - 0.5f) / 0.57735f, BlurMaskFilter.Blur.NORMAL) : null);
-      canvas.drawPath(ring, paint);
-    }
+    canvas.clipPath(insetShadowClip);
+    for (int index = 0; index < insetShadowPaths.length; index++)
+      canvas.drawPath(insetShadowPaths[index], insetShadowPaints[index]);
     canvas.restoreToCount(restore);
   }
 

@@ -360,14 +360,16 @@ RestoreTarget& Renderer::copyToRestoreScratch(
   return *slot;
 }
 
+void Renderer::releaseSkinBuffers() {
+  skinBuffer_ = nullptr;
+  std::vector<uint32_t>().swap(skinUpload_);
+  std::vector<uint32_t>().swap(skinHashes_);
+}
+
 void Renderer::updateResources(RenderAssets next) {
   resources_.skinned = next.skinned;
   resources_.areaLights = next.areaLights;
-  if (!next.skinned && skinBuffer_) {
-    skinBuffer_ = nullptr;
-    skinUpload_.clear();
-    skinHashes_.clear();
-  }
+  if (!next.skinned && skinBuffer_) releaseSkinBuffers();
   resources_.meshes = std::move(next.meshes);
   resources_.materials = std::move(next.materials);
   resources_.outputs = std::move(next.outputs);
@@ -979,6 +981,7 @@ constexpr uint32_t kEffectFrameBytes = 208;
   }
 
   // one vec4 header, two (matrix offset, joint count) pairs per vec4, then column-major matrices.
+  if (!extent && !skinHashes_.empty()) releaseSkinBuffers();
   const size_t table = 1 + size_t(extent + 1) / 2;
   const size_t words = table * 4;
   skinUpload_.resize(words + (extent ? frame.joints.size() * 16 : 0));
@@ -1083,56 +1086,118 @@ void Renderer::updateBatchOffsets() {
   }
 }
 
+[[gnu::noinline]] void Renderer::pruneComputes(const Tick& now) {
+  const auto mask = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_MASK);
+  const auto entities = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_ID);
+  const auto kernels = column(now, schema_.compute, 0);
+  const auto stages = column(now, schema_.compute, 5);
+  const auto cameras = column(now, schema_.compute, 6);
+  bool usesCamera = false;
+  std::erase_if(computeSlots_, [&](const ComputeSlot& slot) {
+    const uint32_t row = slot.entity & 0xfffff;
+    if (word(entities, row) != slot.entity || !present(mask, schema_.compute, row) ||
+        word(kernels, row) != slot.kernel ||
+        (slot.camera && word(entities, slot.camera & 0xfffff) != slot.camera))
+      return true;
+    // a completed one-shot remembers its camera even while the camera is offscreen
+    if (!slot.frame) return false;
+    if (bool(word(stages, row)) != bool(slot.camera)) return true;
+    if (!slot.camera) return false;
+    const auto chosen = word(cameras, row);
+    if ((chosen && chosen != slot.camera) ||
+        std::ranges::find(cameras_, slot.camera, &View::entity) == cameras_.end()) return true;
+    usesCamera = true;
+    return false;
+  });
+  if (!usesCamera) computeCamera_ = nullptr;
+  if (counts_.empty()) return;
+  const auto buffers = column(now, schema_.instances, 3);
+  std::erase_if(counts_, [&](const CountState& state) {
+    const uint32_t row = state.entity & 0xfffff;
+    return word(entities, row) != state.entity || !present(mask, schema_.instances, row) || !word(buffers, row);
+  });
+}
+
 [[gnu::noinline]] void Renderer::runComputes(const Ticks& ticks, float alpha, float time) {
   const auto& now = *ticks.current;
   const bool advanced = time != computeTime_;
   computeDt_ = computeTime_ < 0.f ? 0.f : time - computeTime_;
   computeTime_ = time;
-  const auto mask = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_MASK);
-  const auto entities = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_ID);
-  std::erase_if(computeSlots_, [&](const ComputeSlot& slot) {
-    const uint32_t row = slot.entity & 0xfffff;
-    return word(entities, row) != slot.entity || !present(mask, schema_.compute, row) ||
-        (slot.camera && word(entities, slot.camera & 0xfffff) != slot.camera);
-  });
   // a web pipeline gets a new handle on every update, and a freed handle can name another pipeline
   if (computeSlotsStale_) for (auto& slot : computeSlots_) slot.pipeline = nullptr;
   computeSlotsStale_ = false;
-  const auto encoder = resources_.device.CreateCommandEncoder();
-  if (advanced && collectKernels(now, 0, computeFrame_++)) encodeKernels(ticks, alpha, time, encoder, nullptr);
+  wgpu::CommandEncoder encoder;
+  if (advanced) {
+    if (collectKernels(now, 0, computeFrame_++)) {
+      encoder = resources_.device.CreateCommandEncoder();
+      encodeKernels(ticks, alpha, time, encoder, nullptr);
+    }
+  } else if (const auto ids = column(now, schema_.compute, 0)) {
+    const auto mask = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_MASK);
+    const auto stages = column(now, schema_.compute, 5);
+    for (uint32_t row = 0; row < now.extent; ++row) {
+      if (!present(mask, schema_.compute, row) || present(mask, schema_.hidden, row) ||
+          present(mask, schema_.inheritedHidden, row) || word(stages, row)) continue;
+      const uint32_t id = word(ids, row);
+      if (id && std::ranges::find(resources_.computes, id, &ComputeAsset::id) == resources_.computes.end())
+        requestAsset(id);
+    }
+  }
   // kernels first, so a count they wrote this frame is the one drawn
-  syncCounts(now, advanced ? encoder : wgpu::CommandEncoder{});
-  const auto command = encoder.Finish();
-  resources_.device.GetQueue().Submit(1, &command);
+  syncCounts(now, encoder);
+  if (encoder) {
+    const auto command = encoder.Finish();
+    resources_.device.GetQueue().Submit(1, &command);
+  }
 }
 
-[[gnu::noinline]] void Renderer::syncCounts(const Tick& now, const wgpu::CommandEncoder& encoder) {
+[[gnu::noinline]] void Renderer::syncCounts(const Tick& now, wgpu::CommandEncoder& encoder) {
   const auto buffers = column(now, schema_.instances, 3);
-  if (!buffers) return;
+  if (!buffers) {
+    counts_.clear();
+    hasCounts_ = false;
+    for (auto& batch : batches_.groups) batch.countState = Batch::kNoCount;
+    return;
+  }
   const auto mask = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_MASK);
   const auto ids = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_ID);
   const auto offsets = column(now, schema_.instances, 4);
-  std::erase_if(counts_, [&](const CountState& state) {
-    const uint32_t row = state.entity & 0xfffff;
-    return word(ids, row) != state.entity || !present(mask, schema_.instances, row) || !word(buffers, row);
-  });
+  hasCounts_ = false;
   for (auto& batch : batches_.groups) {
-    batch.countState = UINT32_MAX;
+    batch.countState = Batch::kNoCount;
     const uint32_t row = batch.offset & 0xfffff;
-    if (!batch.direct || !present(mask, schema_.instances, row) || !word(buffers, row)) continue;
-    const auto source = std::ranges::find(resources_.computes, word(buffers, row), &ComputeAsset::id);
-    if (source == resources_.computes.end() || !source->buffer) continue;
+    if (!batch.direct || !present(mask, schema_.instances, row)) continue;
+    const uint32_t bufferId = word(buffers, row);
+    if (!bufferId) continue;
+    const auto source = std::ranges::find(resources_.computes, bufferId, &ComputeAsset::id);
+    if (source == resources_.computes.end()) {
+      requestAsset(bufferId);
+      batch.countState = Batch::kMissingCount;
+      hasCounts_ = true;
+      continue;
+    }
+    if (!source->buffer) {
+      batch.countState = Batch::kMissingCount;
+      hasCounts_ = true;
+      continue;
+    }
     const uint32_t entity = word(ids, row);
+    const uint32_t indexCount = resources_.meshes[batch.mesh].bounds.indexCount;
     auto found = std::ranges::find(counts_, entity, &CountState::entity);
     if (found == counts_.end()) {
       const wgpu::BufferDescriptor desc{.usage = wgpu::BufferUsage::Indirect | wgpu::BufferUsage::CopyDst,
           .size = sizeof(IndirectDraw)};
-      found = counts_.insert(found, {entity, resources_.device.CreateBuffer(&desc)});
-      const IndirectDraw draw{resources_.meshes[batch.mesh].bounds.indexCount, 0};
+      found = counts_.insert(found, {entity, resources_.device.CreateBuffer(&desc), indexCount});
+      const IndirectDraw draw{indexCount, 0};
       resources_.device.GetQueue().WriteBuffer(found->args, 0, &draw, sizeof(draw));
+    } else if (found->indexCount != indexCount) {
+      found->indexCount = indexCount;
+      resources_.device.GetQueue().WriteBuffer(found->args, 0, &indexCount, sizeof(indexCount));
     }
     batch.countState = uint32_t(found - counts_.begin());
-    if (encoder) encoder.CopyBufferToBuffer(source->buffer, uint64_t(word(offsets, row)) * 4, found->args, 4, 4);
+    hasCounts_ = true;
+    if (!encoder) encoder = resources_.device.CreateCommandEncoder();
+    encoder.CopyBufferToBuffer(source->buffer, uint64_t(word(offsets, row)) * 4, found->args, 4, 4);
   }
 }
 
@@ -1222,17 +1287,21 @@ void Renderer::updateBatchOffsets() {
     const uint32_t chosen = word(cameras, row);
     if (!id || (camera && chosen && chosen != camera)) continue;
     const auto asset = std::ranges::find(resources_.computes, id, &ComputeAsset::id);
-    if (asset == resources_.computes.end() || !asset->pipeline || (asset->camera && !camera)) continue;
+    if (asset == resources_.computes.end()) {
+      requestAsset(id);
+      continue;
+    }
+    if (!asset->pipeline || (asset->camera && !camera)) continue;
     const auto found = std::ranges::find_if(computeSlots_, [&](const ComputeSlot& slot) {
       return slot.entity == entity && slot.camera == camera;
     });
     const auto slot = uint32_t(found - computeSlots_.begin());
     if (every ? frame % every != 0 : found != computeSlots_.end()) continue;
-    if (found == computeSlots_.end()) computeSlots_.push_back({entity, camera});
+    if (found == computeSlots_.end()) computeSlots_.push_back({entity, camera, id});
     const auto order = std::bit_cast<int32_t>(word(orders, row));
     auto at = computesScratch_.end();
     while (at != computesScratch_.begin() && (at - 1)->order > order) --at;
-    computesScratch_.insert(at, {&*asset, order, row, slot});
+    computesScratch_.insert(at, {&*asset, order, row, slot, !every});
     reads |= AnyKernel | (asset->depth ? KernelDepth : 0) | (asset->color ? KernelColor : 0);
   }
   return reads;
@@ -1356,6 +1425,7 @@ void Renderer::updateBatchOffsets() {
     pass.DispatchWorkgroups((count[0] + group[0] - 1) / group[0], (count[1] + group[1] - 1) / group[1],
         (count[2] + group[2] - 1) / group[2]);
     pass.End();
+    if (use.once) slot = {slot.entity, slot.camera, slot.kernel};
   }
 }
 
@@ -1396,7 +1466,7 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
   const bool direct = batch.direct || resources_.directDraws;
   const bool compact = resources_.directDraws && !batch.direct;
   const uint32_t count = compact ? culler_.count(view, index) : batch.count;
-  if (!count) return;
+  if (!count || batch.countState == Batch::kMissingCount) return;
   const auto& mesh = resources_.meshes[batch.mesh];
   const auto& mat = state.material ? *state.material : resources_.materials[batch.material];
   if (mat.particles) {
@@ -1427,7 +1497,7 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
     const uint64_t size = uint64_t(sorted.count) * sizeof(uint32_t);
     pass.SetVertexBuffer(skinned ? 3 : 2, sorted.slots, batch.level * size, size);
     pass.DrawIndexedIndirect(sorted.args, batch.level * sizeof(IndirectDraw));
-  } else if (batch.countState != UINT32_MAX) pass.DrawIndexedIndirect(counts_[batch.countState].args, 0);
+  } else if (batch.countState != Batch::kNoCount) pass.DrawIndexedIndirect(counts_[batch.countState].args, 0);
   else if (direct) pass.DrawIndexed(mesh.bounds.indexCount, count, 0, 0, compact ? batch.offset : 0);
   else pass.DrawIndexedIndirect(culler_.draws(view), index * sizeof(IndirectDraw));
 }
@@ -1914,11 +1984,14 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
     return drop;
   });
   const uint64_t frame = frameIndex_++;
+  if (!computeSlots_.empty() || !counts_.empty()) pruneComputes(now);
   std::erase_if(cameras_, [frame](const View& view) { return frame % view.every != 0; });
   if (cameras_.empty()) return {};
   if (resources_.directDraws) culler_.prepareDirect(ticks, schema_, batches_.candidates, alpha);
   if (hasParticles_) simulateParticles(ticks, alpha, gameTime);
-  if (!resources_.computes.empty()) runComputes(ticks, alpha, gameTime);
+  if (!resources_.computes.empty() || hasCounts_ ||
+      column(now, schema_.compute, 0) || column(now, schema_.instances, 3))
+    runComputes(ticks, alpha, gameTime);
 
   volumesScratch_.clear();
   for (uint32_t row = 0; row < now.extent; ++row) {
@@ -2793,7 +2866,7 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
         requestAsset(word(ids, row));
   }
   // kernels that run between this camera's opaque and blended surfaces
-  const uint32_t kernels = plain || resources_.computes.empty() ? 0 :
+  const uint32_t kernels = plain || (resources_.computes.empty() && !column(now, schema_.compute, 0)) ? 0 :
       collectKernels(now, camera.entity, frameIndex_ - 1);
   const bool opaqueEffects = effects & EffectOpaque;
   bool effectDepth = (effects & EffectDepth) || (kernels & KernelDepth);

@@ -73,6 +73,8 @@ type AssetRecord = {
   label: string
   state: AssetState
   holds: number
+  owner?: AssetRecord
+  owned?: Set<AssetRecord>
   uses: number
   cpu: number
   gpu: number
@@ -321,20 +323,36 @@ function settledRecord(id: number) {
   return rec
 }
 
+// the owner takes the initial hold of each private data asset
+export function ownAssets(owner: AssetRecord, ...ids: number[]) {
+  const owned = (owner.owned ??= new Set())
+  for (const id of ids) {
+    const child = lookup(id)!
+    child.owner = owner
+    owned.add(child)
+  }
+}
+
 export function hold(id: number) {
   const rec = settledRecord(id)
   if (!rec || rec.state === 'released') {
     if (isDev()) throw new Error(`Assets.hold: stale or released asset id ${id}`)
     return
   }
+  if (rec.owner) hold(rec.owner.id)
   rec.holds++
   if (rec.state === 'evicted') void rec.load?.()
 }
 
-export function release(id: number) {
+export function release(id: number): void {
   const rec = lookup(id)
   if (!rec || rec.state === 'released') return
   if (rec.holds > 0) rec.holds--
+  if (rec.owner) {
+    if (rec.holds) return release(rec.owner.id)
+    rec.owner.owned?.delete(rec)
+    rec.owner = undefined
+  }
   if (rec.holds || rec.pool || rec.state === 'evicted') return
   if (!attachedWorlds.size) return evictRecord(rec)
   if (rec.load) rec.releasing = true
@@ -397,6 +415,13 @@ function evictRecord(rec: AssetRecord) {
   rec.gpu = 0
   rec.state = wasLoader ? 'evicted' : 'released'
   rec.version++
+  // uses are already counted, so retire the owner's assets before the next export
+  if (rec.owned)
+    for (const child of rec.owned) {
+      child.owner = undefined
+      child.holds--
+      if (!child.holds && !child.uses) evictRecord(child)
+    }
   for (const listener of evictListeners) listener(rec)
   emitAssetEvent({ id: rec.id, state: 'evicted' })
   if (!wasLoader) {

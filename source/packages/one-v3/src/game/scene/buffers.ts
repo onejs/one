@@ -3,17 +3,18 @@ import * as d from 'typegpu/data'
 import { AssetStore, type AssetOptions } from '../assets'
 
 type BufferAsset = {
-  schema: d.AnyWgslData
   count: number
   bytes: number
-  /** writes the GPU has not taken yet, in order; byte offsets */
-  writes: { offset: number; data: Uint8Array<ArrayBuffer> }[]
-  reads: {
-    offset: number
-    size: number
-    resolve: (data: ArrayBuffer) => void
-    reject: (error: unknown) => void
-  }[]
+  /** reads and writes in submission order, with byte offsets */
+  pending: (
+    | { offset: number; data: Uint8Array<ArrayBuffer> }
+    | {
+        offset: number
+        size: number
+        resolve: (data: ArrayBuffer) => void
+        reject: (error: unknown) => void
+      }
+  )[]
 }
 
 export type BufferSlot<S extends d.AnyWgslData = d.AnyWgslData> = {
@@ -29,9 +30,6 @@ export const bufferStore = /* @__PURE__ */ new AssetStore<BufferAsset>(
   ({ bytes }) => bytes,
   true,
 )
-
-/** buffers an Instances count reads on the GPU; the renderer hands these to Frame Core */
-export const countBuffers = /* @__PURE__ */ new Set<number>()
 
 /** set by the GPU side once a buffer is uploaded; sends queued writes and reads */
 export const bufferGpu: { flush?: (id: number) => void } = {}
@@ -55,18 +53,15 @@ export function buffer(
     throw new RangeError('Scene.buffer data is larger than count elements')
   const id = bufferStore.register(
     {
-      schema,
       count,
       bytes,
-      writes: data?.byteLength ? [{ offset: 0, data: snapshot(data) }] : [],
-      reads: [],
+      pending: data?.byteLength ? [{ offset: 0, data: snapshot(data) }] : [],
     },
     {
       ...asset,
-      onDrop({ reads }) {
-        countBuffers.delete(id)
-        for (const read of reads)
-          read.reject(new Error('Scene.buffer released before read'))
+      onDrop({ pending }) {
+        for (const op of pending)
+          if ('reject' in op) op.reject(new Error('Scene.buffer released before read'))
       },
     },
   )
@@ -94,7 +89,7 @@ export function writeBuffer(id: number, data: ArrayBufferView, offset = 0) {
     throw new RangeError(
       'Scene.writeBuffer must start and end on four-byte boundaries or end at the buffer limit',
     )
-  value.writes.push({ offset: start, data: snapshot(data) })
+  value.pending.push({ offset: start, data: snapshot(data) })
   bufferGpu.flush?.(id)
 }
 
@@ -106,7 +101,7 @@ export function readBuffer(id: number, offset = 0, count?: number) {
   if (!length) return Promise.resolve(new ArrayBuffer(0))
   const size = length * stride
   return new Promise<ArrayBuffer>((resolve, reject) => {
-    value.reads.push({ offset: offset * stride, size, resolve, reject })
+    value.pending.push({ offset: offset * stride, size, resolve, reject })
     bufferGpu.flush?.(id)
   })
 }

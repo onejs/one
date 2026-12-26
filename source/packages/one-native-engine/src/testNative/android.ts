@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { framePerformance } from '../../../one-v3/src/testing/performance'
+import { androidDevTools, androidSdkLocation } from '../androidSdk'
 import { command } from './transport'
 import type { OpenOptions } from '../../../one-v3/src/testing/types'
 import type { NativeApp, NativeOptions, TestNode } from './transport'
@@ -113,13 +114,15 @@ const shellQuote = (part: string) => "'" + part.replaceAll("'", "'\\''") + "'"
 
 export async function androidTarget(
   config: NativeOptions,
-  executable = Bun.which('adb', { PATH: process.env.PATH }),
+  executable = Bun.which('adb', { PATH: process.env.PATH }) ??
+    Bun.which(androidDevTools(androidSdkLocation()).adb),
 ) {
   const { device, bundleId } = config
   if (!device) throw new Error('The Android target requires --device <ADB serial>')
   if (!bundleId || !/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/.test(bundleId))
     throw new Error('The Android target requires --bundle-id <application ID>')
-  if (!executable) throw new Error('The Android target requires adb on PATH')
+  if (!executable)
+    throw new Error('Install Android SDK Platform-Tools or put adb on PATH')
   const adb = (...args: string[]) => command(executable, ['-s', device, ...args])
   const shell = (...args: string[]) => adb('shell', args.map(shellQuote).join(' '))
   if (config.app) await adb('install', '-r', resolve(config.app))

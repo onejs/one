@@ -2,3 +2,9 @@
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
+
+/* fixed layout sizes from the header so streamed rows cannot shift the columns */
+.one-markdown :where(table) {
+  min-width: max-content;
+  overflow-wrap: break-word;
+}

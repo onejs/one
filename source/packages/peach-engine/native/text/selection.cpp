@@ -73,6 +73,7 @@ void collect(int slot, int depth, std::vector<Range>* ranges) {
 std::pair<int, int> grapheme(int index) {
   const auto boundaries = peach_text::graphemeBoundaries(text, status);
   if (boundaries.size() < 2) return {0, 0};
+  index = std::clamp(index, 0, static_cast<int>(text.size()));
   auto end = std::upper_bound(boundaries.begin(), boundaries.end(), index);
   if (end == boundaries.end()) end = std::prev(boundaries.end());
   return {*std::prev(end), *end};
@@ -112,7 +113,7 @@ const double* prepare(uint64_t node) {
   const double* t = peach_style_store::outputBuffer();
   peach_text::SelectionStyle style;
   style.height = value(slot, peach_scene::kHeight);
-  style.parentWidth = value(inlineField ? slot : parent, peach_scene::kWidth);
+  style.parentWidth = inlineField ? record[10] : value(parent, peach_scene::kWidth);
   style.x = inlineField ? 0 : value(slot, peach_scene::kX);
   style.textStyle(t);
   style.input = fieldOwner >= 0;
@@ -156,26 +157,39 @@ struct Paragraph {
           options[6] > 0 ? options[6]
           : options[0] ? options[1] + (index == 0 ? options[2] : 0) + (index + 1 == metrics.size() ? options[3] : 0) : bottom - clamped});
     };
+    const auto heightStyle = options[15] > 0 ? para::RectHeightStyle::kMax : para::RectHeightStyle::kTight;
     if (attributed) {
-      for (const auto& r : record()->rects(start, end, para::RectHeightStyle::kTight, para::RectWidthStyle::kTight))
+      for (const auto& r : record()->rects(start, end, heightStyle, para::RectWidthStyle::kTight))
         append(static_cast<float>(r.left), static_cast<float>(r.top), static_cast<float>(r.right), static_cast<float>(r.bottom));
     } else {
-      for (const auto& r : ordinary()->getRectsForRange(start, end, para::RectHeightStyle::kTight, para::RectWidthStyle::kTight))
+      for (const auto& r : ordinary()->getRectsForRange(start, end, heightStyle, para::RectWidthStyle::kTight))
         append(r.rect.left(), r.rect.top(), r.rect.right(), r.rect.bottom());
     }
     // a text view's spans are taller than its lines, so each line starts where the last one ended.
-    if (options[15] > 0)
+    if (options[15] > 0 && result.size() > 1) {
+      double lineY = result.front().y;
+      double prevBottom = -INFINITY;
+      double lineBottom = result.front().y + result.front().height;
       for (size_t i = 1; i < result.size(); ++i) {
-        const double covered = result[i - 1].y + result[i - 1].height - result[i].y;
-        if (result[i].y > result[i - 1].y && covered > 0) {
-          result[i].y += covered;
-          result[i].height -= covered;
+        const double rawY = result[i].y;
+        if (rawY > lineY) {
+          prevBottom = lineBottom;
+          lineY = rawY;
+          lineBottom = -INFINITY;
         }
+        const double covered = prevBottom - rawY;
+        if (covered > 0) {
+          result[i].y += covered;
+          result[i].height = std::max(0.0, result[i].height - covered);
+        }
+        lineBottom = std::max(lineBottom, result[i].y + result[i].height);
       }
+    }
     return result;
   }
   std::vector<Rect> graphemeRects(int index, bool previous) const {
-    const auto [start, end] = grapheme(previous ? std::max(0, index - 1) : index);
+    const int clamped = std::clamp(index, 0, static_cast<int>(text.size()));
+    const auto [start, end] = grapheme(previous && clamped > 0 ? clamped - 1 : clamped);
     return rects(start, end);
   }
 };
@@ -223,35 +237,39 @@ int hitHandle(double x, double y) {
   return 0;
 }
 void caret(const Paragraph& paragraph, int pos, bool nativeTextView) {
+  const int length = static_cast<int>(text.size());
+  pos = std::clamp(pos, 0, length);
   double x, top = 0, height;
   double emptyX = 0;
   if (paragraph.pointer && paragraph.attributed) {
     const auto lines = paragraph.lines();
     if (!lines.empty()) emptyX = lines.front().fLeft;
-  } else if (options[24] && (options[12] == 1 || options[12] == 2 || options[12] == 5)) {
+  } else if (options[24] && (text.empty() || options[9])) {
     const double width = options[25] - options[26] - options[27];
-    emptyX = options[26] + (options[12] == 2 ? width / 2 : width) - options[28];
+    const double offset = peach_text::singleLineClipOffset(options[12], options[13], width, 0);
+    if (offset > 0) emptyX = options[26] + offset - options[28];
   }
   if (text.empty()) { x = emptyX; height = options[4] > 0 ? options[4] : options[5] * 1.2; }
   else {
     if (!paragraph.pointer) { output = {0}; return; }
-    const auto rects = paragraph.graphemeRects(pos, pos >= text.size());
+    const auto rects = paragraph.graphemeRects(pos, pos == length);
     if (rects.empty()) { output = {0}; return; }
-    const auto& r = pos < text.size() ? rects.front() : rects.back();
-    x = r.x + (pos < text.size() ? 0 : r.width); top = r.y; height = r.height;
-    if (pos >= text.size() && pos > 0 && text[pos - 1] == u'\n') {
+    const auto& r = pos < length ? rects.front() : rects.back();
+    x = r.x + (pos < length ? 0 : r.width); top = r.y; height = r.height;
+    if (pos == length && pos > 0 && text[pos - 1] == u'\n') {
+      const size_t at = static_cast<size_t>(pos);
       const auto lines = paragraph.lines();
       const para::LineMetrics* trailing = nullptr;
       const para::LineMetrics* hard = nullptr;
       for (const auto& line : lines) {
-        if (!trailing && line.fStartIndex == pos && line.fEndIndex == pos) trailing = &line;
+        if (!trailing && line.fStartIndex == at && line.fEndIndex == at) trailing = &line;
       }
       if (!trailing) for (const auto& line : lines)
-        if (line.fEndIncludingNewline == pos && line.fStartIndex == pos) { trailing = &line; break; }
+        if (line.fEndIncludingNewline == at && line.fStartIndex == at) { trailing = &line; break; }
       for (const auto& line : lines)
-        if (line.fEndIncludingNewline == pos && line.fStartIndex <= pos - 1 && pos - 1 <= line.fEndIncludingNewline) { hard = &line; break; }
+        if (line.fEndIncludingNewline == at && line.fStartIndex <= at - 1 && at - 1 <= line.fEndIncludingNewline) { hard = &line; break; }
       if (!hard) for (const auto& line : lines)
-        if (line.fStartIndex <= pos - 1 && pos - 1 <= line.fEndIndex) { hard = &line; break; }
+        if (line.fStartIndex <= at - 1 && at - 1 <= line.fEndIndex) { hard = &line; break; }
       const auto* line = trailing ? trailing : hard;
       const double lineHeight = line && line->fHeight > 0 ? line->fHeight : r.height;
       const double lineTop = line && std::isfinite(line->fAscent) && std::isfinite(line->fBaseline)
@@ -259,7 +277,7 @@ void caret(const Paragraph& paragraph, int pos, bool nativeTextView) {
       double width = paragraph.attributed ? paragraph.record()->width() : paragraph.ordinary()->getMaxWidth();
       if (!std::isfinite(width)) width = options[14];
       x = trailing && line && std::isfinite(line->fLeft) ? std::max(0.0, line->fLeft)
-          : options[12] == 1 || options[12] == 5 ? width : options[12] == 2 ? width / 2 : 0;
+          : peach_text::singleLineClipOffset(options[12], options[13], width, 0);
       top = trailing ? lineTop : lineTop + lineHeight;
       height = lineHeight;
     }
@@ -272,14 +290,14 @@ void caret(const Paragraph& paragraph, int pos, bool nativeTextView) {
     height = std::ceil((options[10] + 5.0 / 3) * options[11] - 1e-6) / options[11];
   }
   if (paragraph.pointer && paragraph.attributed && !options[8] && options[7]) {
-    if (const auto c = paragraph.record()->caret(pos, options[11], options[12], options[13])) {
+    if (const auto c = paragraph.record()->caret(static_cast<uint32_t>(pos), options[11], options[12], options[13])) {
       top = c->top; height = c->height; if (c->x) x = *c->x;
     }
   }
   if (nativeTextView && !empty && !paragraph.attributed && paragraph.pointer) {
     auto* shaped = paragraph.ordinary();
-    const size_t offset = std::min<size_t>(static_cast<size_t>(std::max(0, pos)), text.size() - 1);
-    const bool extraLine = pos >= static_cast<int>(text.size()) && text.back() == u'\n';
+    const size_t offset = std::min<size_t>(static_cast<size_t>(pos), text.size() - 1);
+    const bool extraLine = pos == length && text.back() == u'\n';
     para::LineMetrics line;
     if (shaped->getLineMetricsAt(shaped->getLineNumberAtUTF16Offset(offset), &line)) {
       const double lineTop = line.fBaseline - line.fAscent + (extraLine ? line.fHeight : 0);

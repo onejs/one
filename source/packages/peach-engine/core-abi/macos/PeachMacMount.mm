@@ -1,4 +1,5 @@
 #import "PeachMac.h"
+#include "../core/calls.h"
 #import "../mount/PeachBoxShadow.h"
 #import "../mount/PeachProjectedClip.h"
 #import "../mount/PeachGradient.h"
@@ -896,12 +897,7 @@ void PeachMacPointerOverText(BOOL text) {
 }
 @end
 
-struct MacScrollCommand {
-  peach_node node;
-  int command;
-  NSPoint offset;
-  BOOL animated;
-};
+using peach::core_calls::ScrollCommand;
 
 @interface PeachMacTable : NSTableView <NSTableViewDataSource, NSTableViewDelegate>
 @property(nonatomic, weak) PeachMacMount* owner;
@@ -1364,7 +1360,7 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
   LayerTree _tree;
   std::unordered_map<uint32_t, peach_node> _nodes;
   std::unordered_map<uint32_t, PeachMacElided> _elided;
-  std::vector<MacScrollCommand> _scrollCommands;
+  std::vector<ScrollCommand> _scrollCommands;
   NSMutableDictionary<NSNumber*, NSView*>* _views;
   std::unordered_map<peach_node, __unsafe_unretained NSView*> _viewIndex;
   const std::unordered_set<const void*>* _retiringViews;
@@ -1783,6 +1779,7 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
 - (void)textInputCommand:(peach_node)node name:(NSString*)name args:(NSArray*)args {
   [_inputs command:node name:name args:args];
 }
+- (void)releaseTextInput:(peach_node)node { [_inputs forget:node]; }
 - (BOOL)textInputFocused:(peach_node)node { return [_inputs focused:node]; }
 - (void)webView:(peach_node)node props:(NSDictionary*)props emit:(void (^)(NSString*, NSDictionary*))emit {
   PeachWebView* view = _webViews[@(node)];
@@ -3558,25 +3555,26 @@ static bool retainsOpaqueBackground(CALayer* root, CALayer* paint) {
   return [NSString stringWithFormat:@"{\"x\":%.2f,\"y\":%.2f,\"width\":%.2f,\"height\":%.2f}",
           frame.origin.x, frame.origin.y, frame.size.width, frame.size.height];
 }
-- (void)scroll:(peach_node)node command:(int)command offset:(NSPoint)offset animated:(BOOL)animated {
-  _scrollCommands.push_back({node, command, offset, animated});
+- (void)scroll:(ScrollCommand)command {
+  _scrollCommands.push_back(command);
 }
 - (void)flushScrollCommands {
   if (_scrollCommands.empty()) return;
-  std::vector<MacScrollCommand> commands;
+  std::vector<ScrollCommand> commands;
   commands.swap(_scrollCommands);
   for (const auto& command : commands) {
     NSView* view = _views[@(command.node)];
     if (![view isKindOfClass:PeachMacScroll.class]) continue;
     PeachMacScroll* scroll = (PeachMacScroll*)view;
-    if (command.command == 2) {
+    if (command.kind == ScrollCommand::Flash) {
       [scroll flashScrollers];
       continue;
     }
-    const BOOL quiet = !command.animated && !(command.command == 3 && !scroll.css && scroll.window);
+    const BOOL seek = command.kind == ScrollCommand::SeekEnd && !scroll.css && scroll.window;
+    const BOOL quiet = !command.animated && !seek;
     if (quiet) scroll.suppressScrollerFlash = YES;
     [scroll tile];
-    if (command.command == 3 && !scroll.css && scroll.window) {
+    if (seek) {
       [scroll seekEnd];
       continue;
     }
@@ -3585,9 +3583,9 @@ static bool retainsOpaqueBackground(CALayer* root, CALayer* paint) {
     const NSSize clipSize = scroll.contentView.bounds.size;
     const CGFloat maxX = std::max(0.0, docSize.width - clipSize.width);
     const CGFloat maxY = std::max(0.0, docSize.height - clipSize.height);
-    NSPoint point = command.command != 0
+    NSPoint point = command.kind != ScrollCommand::To
       ? (scroll.horizontal ? NSMakePoint(maxX, 0) : NSMakePoint(0, maxY))
-      : command.offset;
+      : NSMakePoint(command.x, command.y);
     point.x = std::clamp(point.x, 0.0, maxX);
     point.y = std::clamp(point.y, 0.0, maxY);
     if (command.animated) {

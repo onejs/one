@@ -13,7 +13,7 @@
 #include "../peach_core_gesture.h"
 #include "../peach_core_list.h"
 #include "../peach_core_mount.h"
-#include "../peach_core_value.h"
+#include "../value/bridge.h"
 #include "../peach_core_vector.h"
 #include "../../native/core/peach_core_text.h"
 #include "../../native/core/polyline_record.h"
@@ -421,9 +421,10 @@ peach_status answer(peach_core* core, peach_surface surface, State& state, Peach
       return PEACH_OK;
     }
     case Op::platformValue: {
+      const auto& field = args.at(0);
+      if (field.kind != PEACH_SERVICE_NUMBER) return PEACH_E_INVALID;
       peach_value value = 0;
-      const auto status =
-          peach_value_platform(core, static_cast<peach_platform_value>(args.number(0)), &value);
+      const auto status = value_bridge::platform(core, field.number, &value);
       result = std::to_string(value);
       return status;
     }

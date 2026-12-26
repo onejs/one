@@ -127,9 +127,10 @@ struct PeerState {
   uint32_t subtree = 0;
   bool dirty = false;
   bool viewport = false;
+  bool fitsTexture = true;
   bool effect = false, effectsInside = false;
   // android's own scroll view and the views in it show a viewport without effects
-  bool needsDrawing() const { return viewport && subtree == 1 && effectsInside; }
+  bool needsDrawing() const { return viewport && fitsTexture && subtree == 1 && effectsInside; }
 };
 // the composited record exists only while the slot is emitted, so the per-slot table stays small
 // for the many slots that are culled or never mount.
@@ -413,9 +414,11 @@ struct peach_core_impl::LayerStream {
   bool holdsPlatformView(peach_core* core, int slot) const {
     if (platformFacts.empty()) return false;
     if (facts(core->table->handle(slot))) return true;
-    for (int child = core->table->integers(slot)[kFirstChild]; child >= 0;
-         child = core->table->integers(child)[kNextSibling])
-      if (holdsPlatformView(core, child)) return true;
+    auto* table = core->table.get();
+    for (const auto& [handle, _] : platformFacts) {
+      for (int at = slotOf(core, handle); at >= 0; at = table->integers(at)[kParent])
+        if (at == slot) return true;
+    }
     return false;
   }
   bool focusedInput(peach_core* core, int slot) const {
@@ -522,7 +525,7 @@ struct peach_core_impl::LayerStream {
         continue;
       }
       ++it;
-      if (isPaintFar(slot)) continue;
+      if (isPaintFar(slot) || (isCulled(slot) && !holdsPlatformView(core, slot))) continue;
       for (int at = core->table->integers(slot)[kParent];
            at >= 0 && at != paintParent && size_t(at) < visibilityStates.size();
            at = core->table->integers(at)[kParent]) {
@@ -558,7 +561,11 @@ struct peach_core_impl::LayerStream {
     if (std::exchange(visibilityStates[slot].far, far) == far) return;
     ++farRevision;
     // android's mount makes the view of one that came near, and lets go of one that went, below its parent
-    if (live(core, slot)) mountChanged(core, core->table->integers(slot)[kParent], kMountSelf);
+    if (live(core, slot)) {
+      mountChanged(core, core->table->integers(slot)[kParent], kMountSelf);
+      // a retained nearHoisted wrapper keeps its own view while its non-hoisted subtree inherits far
+      if (visibilityStates[slot].nearHoisted) mountChanged(core, slot, kMountSubtree);
+    }
   }
   bool draws(const PeerState& peer) const { return hostDraws && peer.needsDrawing(); }
   void adjustEmittedDescendants(int parent, int32_t delta) {
@@ -994,19 +1001,22 @@ struct peach_core_impl::LayerStream {
   void syncPeerReasons(peach_core* core, int slot) {
     auto& peer = peerStates[slot];
     const bool previous = peer.viewport || peer.reasons, effect = peer.effect;
+    const bool drew = draws(peer);
     const bool mounted = live(core, slot);
     peer.reasons = mounted ? nativeViewReasons(core, slot) : 0;
     peer.viewport = mounted && mountScrollViewport(core, slot, true) && scrollsContent(core, slot);
+    peer.fitsTexture = !peer.viewport || fitsOneTexture(core, slot);
 #if defined(__ANDROID__)
     peer.effect = mounted && layersPaintEffect(core, slot);
 #endif
     if (previous != bool(peer.viewport || peer.reasons) || effect != peer.effect) markPeerCount(slot);
+    if (entries[slot].emitted && drew != draws(peer)) changedScopes.insert(slot);
   }
   void updatePeer(peach_core* core, int slot) {
     auto& peer = peerStates[slot];
     auto& previous = peer.mounted;
     const uint32_t reasons = peer.reasons;
-    const bool needsDrawing = peer.needsDrawing() && fitsOneTexture(core, slot);
+    const bool needsDrawing = peer.needsDrawing();
     core->active->drawnEffects |= needsDrawing;
     const bool drawsContent = needsDrawing && hostDraws;
     if (!reasons && !drawsContent) {
@@ -2231,6 +2241,7 @@ extern "C" peach_status peach_layers_read(peach_core* core, peach_surface surfac
           contacts.swap(nextContacts);
           for (int child : stream.entries[container].children)
             stream.visibility(core, child, peach_damage::kFullDamage, peach_damage::kFullDamage);
+          stream.hasCullState = true;
           stream.refreshNearHoisted(core);
         }
       } else {

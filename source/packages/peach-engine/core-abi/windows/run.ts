@@ -4,33 +4,30 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { handleHigh, handleLow } from '@one/runtime/core/web/handle'
-import { opCode } from '@one/runtime/core/web/op-code'
 import {
   desktopDevice,
   createDesktopHost,
+  createDesktopNativeModuleProxy,
   desktopMetrics,
+  type DesktopMetrics,
   emitDesktopEvent,
   openDesktopStorage,
   updateDesktopMetrics,
 } from '../desktop/host'
-import type { NativeCoreOperate, NativeResult } from '@one/runtime/core/ios/native-core'
+import type {} from '@one/runtime/core/ios/native-core'
 import type {} from '@one/runtime/windows/native-controls'
 import type {} from '@one/runtime/windows/root'
 
 type WindowsHost = {
   open(title: string, software: boolean): number
-  apply(commands: Uint32Array, payload: Uint8Array): Uint32Array
-  operate: NativeCoreOperate
+  operate: typeof __peachCommit
   value: typeof __peachValue
   call(op: string, ...args: unknown[]): unknown
   onEvent(callback: (node: string, name: string, payload: string) => void): void
-  metrics(): [width: number, height: number, scale: number, dark: boolean]
+  metrics(): DesktopMetrics
   appState(): string
   close(): void
 }
-
-type CoreArgument =
-  Parameters<NativeCoreOperate> extends [number, ...infer Args] ? Args[number] : never
 
 const {
   positionals: [requestedTitle],
@@ -53,15 +50,6 @@ const title =
     : 'One')
 process.env.MICROSOFT_WINDOWSAPPRUNTIME_BASE_DIRECTORY = hostDirectory
 const host: WindowsHost = require(join(hostDirectory, 'peach-windows.node'))
-function commit<K extends string>(op: number, ...args: CoreArgument[]): NativeResult<K>
-function commit(commands: Uint32Array, payload: Uint8Array): Uint32Array
-function commit(op: number | Uint32Array, ...args: CoreArgument[]) {
-  if (typeof op === 'number') return host.operate(op, ...args)
-  const [payload] = args
-  if (!(payload instanceof Uint8Array)) throw new TypeError('expected a commit payload')
-  return host.apply(op, payload)
-}
-
 let frameRequested = false
 const desktop = createDesktopHost({
   systemName: 'Windows',
@@ -72,11 +60,23 @@ const desktop = createDesktopHost({
   },
   resourceReady: (id, bytes) => host.call('resourceData', id, bytes),
   appState: host.appState,
-  deviceMetrics: () => desktopMetrics(...host.metrics()),
+  deviceMetrics: () => desktopMetrics(host.metrics()),
 })
-globalThis.__peachCommit = commit
+globalThis.__peachCommit = host.operate
 Object.assign(globalThis, {
-  nativeModuleProxy: { AppState: desktop.AppState },
+  __DEV__: false,
+  nativeModuleProxy: createDesktopNativeModuleProxy(desktop, {
+    colorScheme: () => (host.metrics().dark ? 'dark' : 'light'),
+    setColorScheme(scheme) {
+      host.call('colorScheme', scheme)
+    },
+    async openURL(url) {
+      await host.call('openURL', url)
+    },
+    reportFatal(error) {
+      globalThis.peachWindowsStartupFailed(error)
+    },
+  }),
   __peachValue: host.value,
   __peachDesktop: (op: string, ...args: unknown[]) => host.call(op, ...args),
   __peachCall: desktop.call,
@@ -131,12 +131,8 @@ host.onEvent((node, name, payload) => {
 console.log(`One core ABI ${abi >>> 16}.${abi & 0xffff}, Bun ${Bun.version}`)
 let storage: ReturnType<typeof openDesktopStorage> | undefined
 try {
-  globalThis.peachDevice = desktopDevice(...host.metrics())
+  globalThis.peachDevice = desktopDevice(host.metrics())
   if (appFile) {
-    const windows = process.env.WINDIR
-    if (!windows) throw new Error('the Windows system fonts directory is unavailable')
-    const font = await Bun.file(join(windows, 'Fonts', 'segoeui.ttf')).bytes()
-    host.operate(opCode('font'), font, '')
     const local = process.env.LOCALAPPDATA
     if (!local) throw new Error('the Windows local app data directory is unavailable')
     const data = join(local, 'One', createHash('sha256').update(appFile).digest('hex'))
@@ -160,7 +156,7 @@ function afterFrame(time: number) {
   }
   if (metricsChanged) {
     metricsChanged = false
-    updateDesktopMetrics(...host.metrics())
+    updateDesktopMetrics(host.metrics())
   }
   if (host.value('takeChanged')) globalThis.peachSampleValues?.()
   if (frameCallbacks.size) {

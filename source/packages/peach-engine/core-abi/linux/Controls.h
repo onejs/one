@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../peach_core_mount.h"
+#include "../../native/core/containers/desktop_record.h"
 
 #include <gtk/gtk.h>
 
@@ -26,7 +27,7 @@ class Controls {
     std::optional<std::string> text;
     std::string placeholder, label, submitBehavior, keyboardType, autoCapitalize;
     std::optional<bool> spellCheck;
-    int eventCount = 0, maxLength = -1, rows = 0;
+    int eventCount = 0, domRevision = 0, maxLength = -1, rows = 0;
     bool multiline = false, editable = true, disabled = false, secure = false, autoFocus = false;
     bool showSoftInput = true;
     TextStyle style;
@@ -44,11 +45,13 @@ class Controls {
   void attach(GtkFixed* layer, GtkWidget* canvas);
   void detach();
   void configure(peach_node node, const Props& props);
+  void removeInput(peach_node node);
   void command(peach_node node, std::string_view name, int count,
       const std::optional<std::string>& text, int start, int end);
   bool fill(peach_node node, const std::string& value);
   void layout(peach_core* core, peach_surface surface, peach_node dialog);
   void toggle(peach_node node, bool value, bool disabled, const std::string& label, const std::string& hint);
+  void checkable(peach_node node, const peach_container::DomCheckable& field);
   void removeToggle(peach_node node);
   void spinner(peach_node node, bool animating, bool hidesWhenStopped, bool large,
       std::optional<uint32_t> color);

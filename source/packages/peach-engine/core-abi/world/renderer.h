@@ -385,6 +385,7 @@ class Renderer {
   void encodeOcean(const wgpu::CommandEncoder& commands, float time);
   void syncParticles(const Tick& tick);
   void simulateParticles(const Ticks& ticks, float alpha, float time);
+  void pruneComputes(const Tick& now);
   void runComputes(const Ticks& ticks, float alpha, float time);
   // what a kernel or an opaque effect sees of its camera, once the opaque surfaces are lit
   struct CameraStage {
@@ -402,7 +403,7 @@ class Renderer {
   uint32_t collectKernels(const Tick& tick, uint32_t camera, uint64_t frame);
   void encodeKernels(const Ticks& ticks, float alpha, float time, const wgpu::CommandEncoder& encoder,
       const CameraStage* stage);
-  void syncCounts(const Tick& tick, const wgpu::CommandEncoder& encoder);
+  void syncCounts(const Tick& tick, wgpu::CommandEncoder& encoder);
   struct BatchPass {
     const wgpu::RenderPassEncoder& encoder;
     RenderPass view;
@@ -425,6 +426,7 @@ class Renderer {
   wgpu::Buffer skinBuffer_;
   uint64_t skinRevision_ = 0;
   std::vector<uint32_t> skinUpload_, skinHashes_;
+  void releaseSkinBuffers();
   std::vector<uint32_t> batchOffsets_;
   std::vector<uint32_t> reportedMissingAssets_;
   std::optional<uint64_t> lastTick_;
@@ -476,11 +478,12 @@ class Renderer {
     const ComputeAsset* asset;
     int32_t order;
     uint32_t row, slot;
+    bool once;
   };
   std::vector<ComputeUse> computesScratch_;
   // one per compute entity and the camera it runs in, or no camera
   struct ComputeSlot {
-    uint32_t entity, camera;
+    uint32_t entity, camera, kernel;
     wgpu::Buffer frame;
     wgpu::BindGroup group;
     WGPUComputePipeline pipeline = nullptr;
@@ -497,8 +500,10 @@ class Renderer {
   struct CountState {
     uint32_t entity;
     wgpu::Buffer args;
+    uint32_t indexCount = 0;
   };
   std::vector<CountState> counts_;
+  bool hasCounts_ = false;
   struct LevelState {
     uint32_t entity, count;
     wgpu::Buffer slots, args, frame;

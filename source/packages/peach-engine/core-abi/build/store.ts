@@ -15,11 +15,13 @@ import { join, posix } from 'node:path'
 import {
   removeRetryingSync,
   renameRetryingSync,
+  storeLockOwner,
+  storeLockOwnerLives,
+  takeStoreLock,
 } from '../../../one-bundler/src/hostFiles'
 import { posixSeparators } from '../../../one-bundler/src/hostPaths'
 import { hashFileBytes } from './file-hash'
 import { iosFleetObjects } from './ios-fleet-objects'
-import { storeLockOwner, storeLockOwnerLives, takeStoreLock } from './store-lock'
 import type { Hash } from 'node:crypto'
 
 // plans/one/one-v3/host-build.md
@@ -132,11 +134,8 @@ export async function storedModule<Field extends string>(
       return { directory, ...value }
     }
     const owner = storeLockOwner(held)
-    if (!owner) {
-      const claim = lock + '.' + crypto.randomUUID()
-      writeFileSync(claim, String(process.pid))
-      using pending = removeOnExit(claim)
-      if (takeStoreLock(claim, held)) {
+    if (owner === undefined) {
+      if (takeStoreLock(held)) {
         // the last holder may have finished between the check above and the link
         if (!existsSync(record)) break
         removeRetryingSync(held)

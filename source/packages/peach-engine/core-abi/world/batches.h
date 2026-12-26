@@ -104,16 +104,19 @@ struct MaterialFlags {
 };
 
 struct Batch {
+  static constexpr uint32_t kNoCount = UINT32_MAX;
+  static constexpr uint32_t kMissingCount = UINT32_MAX - 1;
   uint32_t mesh, material, offset, count;
   uint32_t layers = 0, shadowLayers = 0;
   bool direct = false;
   uint32_t particleState = UINT32_MAX;
-  // index of the indirect arguments a GPU-counted Instances batch draws with
-  uint32_t countState = UINT32_MAX;
+  // index of the indirect arguments a GPU-counted Instances batch draws with,
+  // or kMissingCount while its count buffer is unavailable
+  uint32_t countState = kNoCount;
   uint32_t uniformOffset = 0;
   // which level of its mesh a sorted Instances batch draws, below what size, and where its lists are
   uint32_t level = UINT32_MAX, below = 0, levelState = UINT32_MAX;
-  uint32_t drawn() const { return level == UINT32_MAX || !level ? count : 0; }
+  uint32_t drawn() const { return countState == kNoCount && (level == UINT32_MAX || !level) ? count : 0; }
 };
 
 constexpr uint32_t kMaxLevels = 8;

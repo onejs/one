@@ -4,6 +4,7 @@
 #include "../input/host_scroll.h"
 #include "../markdown/markdown-jsc.h"
 #include "../mount/PeachMeasurement.h"
+#include "../native/JscCommit.h"
 #include "../native/JscCoreCalls.h"
 #include "../native/JscEventObjects.h"
 #include "../native/PeachFrames.h"
@@ -63,7 +64,9 @@ extern "C" void peach_paint_set_constrained_memory(int constrained);
 #include <jni.h>
 #include <link.h>
 #include <malloc.h>
+#include <sys/mman.h>
 #include <time.h>
+#include <unistd.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -284,6 +287,7 @@ struct Runtime {
   jmethodID launchScreen = nullptr;
   jmethodID scheduleIdleTrim = nullptr;
   JSGlobalContextRef context = nullptr;
+  JSObjectRef commitBufferGuard = nullptr;
   void* nitro = nullptr;
 #ifdef PEACH_ANDROID_SQLITE
   jmethodID sqlitePaths = nullptr;
@@ -454,7 +458,12 @@ struct Runtime {
           changes.assign(peers, peers + count);
         });
     if (status != PEACH_OK || !drawn) return 0;
-    for (const auto& peer : drawnChanges) gpu.bindDrawn(core, surface, peer.node, peer.draws_content);
+    for (const auto& peer : drawnChanges) {
+      gpu.bindDrawn(core, surface, peer.node, peer.draws_content);
+      if (const int slot = peach_core_impl::surfaceSlot(core, peer.node); slot >= 0)
+        peach_core_impl::mountChanged(core, slot, peach_core_impl::kMountSubtree);
+    }
+    if (!drawnChanges.empty()) ++core->active->mountAppearanceGeneration;
     if (!drawnChanges.empty() || !drawnRevision) ++drawnRevision;
     return drawnRevision;
   }
@@ -712,7 +721,7 @@ struct Runtime {
         area.attached = true;
         const auto event = JSObjectMake(context, nullptr, nullptr);
         set(context, event, "attached", JSValueMakeBoolean(context, true));
-        const JSValueRef args[] = {text(context, std::to_string(node)), event};
+        const JSValueRef args[] = {peach::jsc::eventHandle(context, node), event};
         invoke("peachSafeAreaChanged", 2, args);
       }
       const std::array next{
@@ -735,7 +744,7 @@ struct Runtime {
         const auto event = JSObjectMake(context, nullptr, nullptr);
         for (size_t i = 0; i < next.size(); i++)
           set(context, event, safeAreaEventFields[i], number(next[i]));
-        const JSValueRef args[] = {text(context, std::to_string(node)), event};
+        const JSValueRef args[] = {peach::jsc::eventHandle(context, node), event};
         invoke("peachSafeAreaChanged", 2, args);
       }
     }
@@ -764,7 +773,7 @@ struct Runtime {
       set(context, event, "mode", number(record.mode));
       set(context, event, "targetRect", rect(record.target));
       set(context, event, "thresholdRect", rect(record.threshold));
-      const JSValueRef args[] = {text(context, std::to_string(node)), event};
+      const JSValueRef args[] = {peach::jsc::eventHandle(context, node), event};
       invoke("peachVirtualViewEvent", 2, args);
     }
   }
@@ -1005,6 +1014,7 @@ struct Runtime {
     return 0;
   }
 
+  JSValueRef applyCommit(size_t count, const JSValueRef* args, JSValueRef* error);
   JSValueRef call(size_t count, const JSValueRef* args, JSValueRef* error);
 
   void gestureEntity(JSObjectRef value, const peach_gesture_event& gesture) {
@@ -1021,30 +1031,11 @@ struct Runtime {
     set(context, value, "timeMs", number(time - timeOriginMs()));
     peach::jsc::gestureEventFields(context, value, gesture);
     gestureEntity(value, gesture);
-    const JSValueRef args[] = {text(context, std::to_string(gesture.recognizer)), value};
+    const JSValueRef args[] = {peach::jsc::eventHandle(context, gesture.recognizer), value};
     invoke("peachGestureEvent", 2, args);
   }
 
   double timeOriginMs() const { return loop ? host::loopTimeOriginMs(loop.get()) : 0; }
-
-  void gesturePointers(peach_recognizer recognizer, peach_pointer_phase phase,
-      const peach_gesture_pointer* points, size_t count, bool contentTouch) {
-    const auto values = JSObjectMakeArray(context, 0, nullptr, nullptr);
-    for (size_t i = 0; i < count; ++i) {
-      const auto& point = points[i];
-      const auto object = JSObjectMake(context, nullptr, nullptr);
-      set(context, object, "pointer", number(point.pointer));
-      set(context, object, "stationary", JSValueMakeBoolean(context, point.stationary != 0));
-      set(context, object, "x", number(point.x));
-      set(context, object, "y", number(point.y));
-      set(context, object, "surfaceX", number(point.surface_x));
-      set(context, object, "surfaceY", number(point.surface_y));
-      JSObjectSetPropertyAtIndex(context, values, i, object, nullptr);
-    }
-    const JSValueRef args[] = {text(context, std::to_string(recognizer)), number(phase), values,
-      JSValueMakeBoolean(context, contentTouch)};
-    invoke("peachGesturePointer", 4, args);
-  }
 
   // the metrics the app's root reads as it creates its surface
   void publishDeviceGlobal() {
@@ -1066,6 +1057,12 @@ struct Runtime {
       __android_log_write(ANDROID_LOG_ERROR, "One", "Bun could not open the app's embedded program");
       return false;
     }
+    commitBufferGuard = peachCommitBufferGuard(context);
+    if (!commitBufferGuard) {
+      __android_log_write(ANDROID_LOG_ERROR, "One", "Bun could not install the commit bridge");
+      return false;
+    }
+    JSValueProtect(context, commitBufferGuard);
     peach::frames::install();
     host::LoopHost loopHost;
     loopHost.user = this;
@@ -1148,7 +1145,11 @@ struct Runtime {
       },
       [](void* user, peach_recognizer recognizer, peach_pointer_phase phase,
           const peach_gesture_pointer* points, size_t count, double, uint32_t contentTouch) {
-        static_cast<Runtime*>(user)->gesturePointers(recognizer, phase, points, count, contentTouch != 0);
+        auto& runtime = *static_cast<Runtime*>(user);
+        peach::jsc::gesturePointers(runtime.context, recognizer, phase, points, count, contentTouch,
+            [&](const char* name, size_t length, const JSValueRef* args) {
+              runtime.invoke(name, length, args);
+            });
       }};
     if (peach_core_set_gesture_host(core, &gestures) != PEACH_OK) return false;
     // a headless start installs text when the first activity attaches
@@ -1267,8 +1268,30 @@ struct Runtime {
   }
 };
 
+JSValueRef Runtime::applyCommit(size_t count, const JSValueRef* args, JSValueRef* error) {
+  peach::jsc::CommitInput input;
+  if (count != 2 || !input.read(context, args, commitBufferGuard, error)) {
+    if (!*error) *error = text(context, "a commit requires command and payload buffers");
+    return JSValueMakeUndefined(context);
+  }
+  CommitChanges changes;
+  const peach::ScrollCommitObserver observer{&changes, stageScrollOptions, stageNodeRelease};
+  peach::jsc::CommitResult output;
+  const auto status = peach::applyBridgeCommit(core, surface, input.words, input.length, input.bytes, input.byteLength,
+      [&](size_t length) { return output.allocate(length); }, true, nullptr, false, &observer);
+  if (status != PEACH_OK) {
+    char detail[256]{};
+    peach_core_last_error(core, detail, sizeof(detail));
+    *error = text(context, "commit failed with status " + std::to_string(status) + ": " + detail);
+    return JSValueMakeUndefined(context);
+  }
+  publishCommitChanges(changes);
+  return output.release(context, error);
+}
+
 JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error) {
   const auto op = count ? string(context, args[0]) : "";
+  if (op == "applyAndroidCommit") return applyCommit(count - 1, args + 1, error);
   const auto code = peach_op_code(op);
   if (peach::core_calls::answers(code))
     return peach::jsc::callCore(context, core, surface, code, op, count - 1, args + 1, error);
@@ -1302,46 +1325,6 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
   }
   auto result = JSValueMakeUndefined(context);
   peach_status status = PEACH_OK;
-  if (op == "applyAndroidCommit") {
-    const auto snapshot = [&](JSValueRef input, JSTypedArrayType kind, auto& output) {
-      if (JSValueGetTypedArrayType(context, input, error) != kind) return false;
-      const auto array = JSValueToObject(context, input, error);
-      const auto length = JSObjectGetTypedArrayLength(context, array, error);
-      if (*error) return false;
-      if (!length) return true;
-      const auto offset = JSObjectGetTypedArrayByteOffset(context, array, error);
-      const auto* bytes = static_cast<const uint8_t*>(JSObjectGetTypedArrayBytesPtr(context, array, error));
-      if (*error || !bytes) return false;
-      output.resize(length);
-      std::memcpy(output.data(), bytes + offset, length * sizeof(output[0]));
-      return true;
-    };
-    std::vector<uint32_t> words;
-    std::vector<uint8_t> bytes;
-    if (count != 3 || !snapshot(args[1], kJSTypedArrayTypeUint32Array, words) ||
-        !snapshot(args[2], kJSTypedArrayTypeUint8Array, bytes)) {
-      if (!*error) *error = text(context, "a commit requires command and payload buffers");
-      return result;
-    }
-    CommitChanges changes;
-    const peach::ScrollCommitObserver observer{&changes, stageScrollOptions, stageNodeRelease};
-    std::vector<uint32_t> output;
-    status = peach::applyBridgeCommit(core, surface, words.data(), words.size(), bytes.data(), bytes.size(),
-        [&](size_t length) { output.resize(length); return output.data(); }, true, nullptr, false, &observer);
-    if (status != PEACH_OK) {
-      char detail[256]{};
-      peach_core_last_error(core, detail, sizeof(detail));
-      *error = text(context, "commit failed with status " + std::to_string(status) + ": " + detail);
-      return result;
-    }
-    publishCommitChanges(changes);
-    const auto array = JSObjectMakeTypedArray(context, kJSTypedArrayTypeUint32Array, output.size(), error);
-    if (array) {
-      if (auto* storage = JSObjectGetTypedArrayBytesPtr(context, array, error))
-        std::memcpy(storage, output.data(), output.size() * sizeof(output[0]));
-    }
-    return array ? array : result;
-  }
 #ifdef PEACH_ANDROID_DRAWING
   if (op == "drawingAPI" || op == "drawingAttach" || op == "drawingDetach" || op == "drawingPicture") {
     try {
@@ -1625,7 +1608,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
           return result;
         }
       }
-      set(context, values, safeAreaFields[i], text(context, std::to_string(area.values[i])));
+      set(context, values, safeAreaFields[i], peach::jsc::eventHandle(context, area.values[i]));
     }
     return values;
   }
@@ -1662,31 +1645,24 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
         static_cast<jboolean>(!hold && value(1) != 0));
     return result;
   }
-  if (op == "animateScroll") {
-    if (!activity) return result;
-    const auto handle = static_cast<peach_node>(node(1));
-    double x = value(2), y = value(3);
-    const peach_core_impl::SurfaceScope scope(core, handle);
-    if (!scope) return result;
-    peach_core_impl::settleLayout(core);
-    const int slot = peach_core_impl::slotOf(core, handle);
-    if (peach_core_impl::hostedCssScrollAxis(core, slot) < 0) {
-      // overflow:hidden has no Android scroll view.
-      peach_core_animate_scroll(core, handle, x, y);
-      return result;
+  if (auto command = peach::jsc::scrollCommand(context, op, value, error)) {
+    if (!activity || *error) return result;
+    auto& [handle, kind, x, y, animated] = *command;
+    if (op == "animateScroll") {
+      const peach_core_impl::SurfaceScope scope(core, handle);
+      if (!scope) return result;
+      peach_core_impl::settleLayout(core);
+      const int slot = peach_core_impl::slotOf(core, handle);
+      if (peach_core_impl::hostedCssScrollAxis(core, slot) < 0) {
+        // overflow:hidden has no android scroll view
+        peach_core_animate_scroll(core, handle, x, y);
+        return result;
+      }
+      peach_core_impl::cssScrollTarget(core, handle, 3, x, y, NAN, NAN);
+      x += peach_core_impl::hostedCssScrollOrigin(core, slot);
     }
-    peach_core_impl::cssScrollTarget(core, handle, 3, x, y, NAN, NAN);
-    x += peach_core_impl::hostedCssScrollOrigin(core, slot);
-    env->CallVoidMethod(activity, commandScroll, static_cast<jlong>(handle), 0, x, y, JNI_TRUE);
-    return result;
-  }
-  if (op == "scrollTo" || op == "scrollToEnd" || op == "flashScrollIndicators") {
-    if (!activity) return result;
-    const jint command = op == "scrollTo" ? 0 : op == "scrollToEnd" ? (value(2) == 2 ? 3 : 1) : 2;
-    const jdouble x = command == 0 ? value(2) : 0;
-    const jdouble y = command == 0 ? value(3) : 0;
-    const jboolean animated = command != 2 && value(command == 0 ? 4 : 2) != 0;
-    env->CallVoidMethod(activity, commandScroll, static_cast<jlong>(node(1)), command, x, y, animated);
+    env->CallVoidMethod(activity, commandScroll, static_cast<jlong>(handle), static_cast<jint>(kind),
+        x, y, static_cast<jboolean>(animated));
     return result;
   }
   if (op == "container") {
@@ -1802,7 +1778,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       case peach_container::kAndroidKotlinSource: method = configureKotlinSource; break;
       case peach_container::kAndroidDateInput: method = configureDateInput; break;
       case peach_container::kAndroidRangeInput: method = configureRangeInput; break;
-      case peach_container::kAndroidCheckable: method = configureCheckable; break;
+      case peach_container::kDomCheckable: method = configureCheckable; break;
       case peach_container::kAndroidSelect: method = configureSelect; break;
       case peach_container::kAndroidToolbar: method = configureToolbar; break;
       case peach_container::kAndroidCompose: method = configureCompose; break;
@@ -2804,14 +2780,23 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_trimMemory(
     JNIEnv* env, jobject activity, jboolean full) {
   if (!env->IsSameObject(runtime.activity, activity)) return;
   const bool hide = full == JNI_TRUE;
+  if (!hide && runtime.scrolling) {
+    env->CallVoidMethod(activity, runtime.scheduleIdleTrim);
+    return;
+  }
+  const bool settle = hide || runtime.framesSinceIdleTrim >= 40 || runtime.retiredSinceIdleTrim >= 32;
   if (runtime.core && runtime.surface) {
     peach_core_gpu::trim(runtime.core, runtime.surface, hide);
-    if (hide) peach_core_impl::painterPurgeTextCaches(runtime.core);
+    if (settle) peach_core_impl::painterPurgeTextCaches(runtime.core);
   }
   if (runtime.context) {
-    if (hide) bun_embed_collect_full();
+    if (settle) bun_embed_collect_full();
     else bun_embed_collect_idle();
   }
+#ifdef M_PURGE_ALL
+  if (settle && android_get_device_api_level() >= 34) mallopt(M_PURGE_ALL, 0);
+  else
+#endif
 #ifdef M_PURGE
   if (android_get_device_api_level() >= 28) mallopt(M_PURGE, 0);
 #endif
@@ -3081,31 +3066,42 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachHost_runRuntimeTasks(
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachHost_prefault(JNIEnv*, jclass) {
-  struct Target { const char* name; size_t limit; };
+  struct Target { const char* name; size_t limit; uintptr_t symbol; size_t before; };
+  struct Context { const Target* targets; size_t page; };
   // startup.order and bun-startup.order place cold-start code at the front of .text;
-  // touching those pages on OneStart moves minor page faults off the main thread
-  static constexpr Target targets[] = {
-    {"libbun.so", 2u * 1024 * 1024},
-    {"libpeach.so", 1536u * 1024},
+  // advising the kernel on OneStart warms the page cache off the main thread without
+  // faulting unexecuted pages into the process page tables.
+  // libbun.so can place .bun_builtins or metadata before .text, so anchor near
+  // bun_embed_create (which sits ~700 KiB into .text in bun-startup.order).
+  const Target targets[] = {
+    {"libbun.so", 2u * 1024 * 1024, reinterpret_cast<uintptr_t>(&bun_embed_create), 768u * 1024},
+    {"libpeach.so", 1536u * 1024, 0, 0},
   };
-  dl_iterate_phdr([](struct dl_phdr_info* info, size_t, void*) -> int {
+  Context ctx{targets, static_cast<size_t>(std::max<long>(sysconf(_SC_PAGESIZE), 4096))};
+  dl_iterate_phdr([](struct dl_phdr_info* info, size_t, void* data) -> int {
     if (!info->dlpi_name) return 0;
-    size_t limit = 0;
-    for (const auto& target : targets)
-      if (std::strstr(info->dlpi_name, target.name)) { limit = target.limit; break; }
-    if (!limit) return 0;
+    const auto* ctx = static_cast<const Context*>(data);
+    const Target* hit = nullptr;
+    for (size_t k = 0; k < 2; ++k)
+      if (std::strstr(info->dlpi_name, ctx->targets[k].name)) { hit = &ctx->targets[k]; break; }
+    if (!hit) return 0;
+    const size_t mask = ~(ctx->page - 1);
     for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
       const auto& ph = info->dlpi_phdr[i];
       if (ph.p_type != PT_LOAD || !(ph.p_flags & PF_X)) continue;
-      const auto* base = reinterpret_cast<const volatile uint8_t*>(info->dlpi_addr + ph.p_vaddr);
-      const size_t bytes = std::min<size_t>(ph.p_memsz, limit);
-      uint8_t sink = 0;
-      for (size_t off = 0; off < bytes; off += 4096) sink ^= base[off];
-      (void)sink;
+      const uintptr_t segStart = info->dlpi_addr + ph.p_vaddr;
+      const uintptr_t segEnd = segStart + ph.p_memsz;
+      if (hit->symbol && (hit->symbol < segStart || hit->symbol >= segEnd)) continue;
+      const uintptr_t raw = (hit->symbol && hit->symbol > segStart + hit->before)
+          ? hit->symbol - hit->before
+          : segStart;
+      const uintptr_t start = raw & mask;
+      if (segEnd > start)
+        madvise(reinterpret_cast<void*>(start), std::min<size_t>(segEnd - start, hit->limit), MADV_WILLNEED);
       break;
     }
     return 0;
-  }, nullptr);
+  }, &ctx);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachHost_bind(JNIEnv* env, jobject host) {

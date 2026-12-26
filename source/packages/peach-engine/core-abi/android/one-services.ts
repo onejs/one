@@ -472,9 +472,7 @@ export async function stageOneAndroidServices(
     ['libNitroModules.so', nitroArchive],
     ['libOneAndroidServices.so', join(archives, 'services-release.aar')],
   ]) {
-    writeFileSync(
-      join(libraries, file),
-      readZipEntry(readZipFile(archive), 'jni/' + abi + '/' + file),
-    )
+    using packed = readZipFile(archive)
+    writeFileSync(join(libraries, file), readZipEntry(packed, 'jni/' + abi + '/' + file))
   }
 }

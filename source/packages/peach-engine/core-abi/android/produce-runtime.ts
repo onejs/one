@@ -8,16 +8,15 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { unzipSync, zipSync } from 'fflate'
+import { zipSync } from 'fflate'
 import { readCoreABI } from '../apple/runtime'
-import { readZipEntry, readZipFile } from '../build/zip'
+import { readZipEntry, readZipFile, zipEntryNames } from '../build/zip'
 import { nativeSkiaAndroidNdk, nativeSkiaLibraries } from '../closure/nativeSkia'
 import { ktx2, physics } from '../world/libraries'
 import { androidArchiveClasses, androidEffectArchives } from './archive-inputs'
@@ -180,10 +179,8 @@ const nativePromise = (async () => {
   ] as const) {
     const source = built.files.find((file) => basename(file) === archive)
     if (!source) throw new Error('Nitro build produced no ' + archive)
-    writeFileSync(
-      join(link, library),
-      readZipEntry(readZipFile(source), `jni/${abi}/${library}`),
-    )
+    using packed = readZipFile(source)
+    writeFileSync(join(link, library), readZipEntry(packed, `jni/${abi}/${library}`))
   }
   copyFileSync(hosts.plain!, join(link, 'libpeach.so'))
   copyFileSync(join(engine, 'libbun.so'), join(link, 'libbun.so'))
@@ -337,12 +334,12 @@ function reactNativeArchives(plain: string[], nitro: string[]) {
 // prefab carries C++ headers for native builds against the library; app Nitro packages
 // build against their own node_modules, and a release ships no source
 function withoutPrefab(file: string) {
-  const entries = unzipSync(readFileSync(file))
-  const keys = Object.keys(entries)
+  using archive = readZipFile(file)
+  const keys = zipEntryNames(archive)
   if (!keys.some((entry) => entry.startsWith('prefab/'))) return file
   const filtered: Record<string, Uint8Array> = {}
   for (const key of keys) {
-    if (!key.startsWith('prefab/')) filtered[key] = entries[key]!
+    if (!key.startsWith('prefab/')) filtered[key] = readZipEntry(archive, key)
   }
   const copy = join(work, 'react-native-archives', basename(file))
   mkdirSync(dirname(copy), { recursive: true })

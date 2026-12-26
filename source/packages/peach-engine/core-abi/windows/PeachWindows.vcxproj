@@ -50,7 +50,7 @@
       <AdditionalOptions>/bigobj /utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>$([MSBuild]::Unescape('$(PeachLibraries)'));delayimp.lib;d3d12.lib;dxgi.lib;dxguid.lib;dwrite.lib;gdi32.lib;oleaut32.lib;shell32.lib;user32.lib;windowsapp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$([MSBuild]::Unescape('$(PeachLibraries)'));comctl32.lib;delayimp.lib;d3d12.lib;dxgi.lib;dxguid.lib;dwrite.lib;gdi32.lib;oleaut32.lib;shell32.lib;user32.lib;windowsapp.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <DelayLoadDLLs>node.exe;%(DelayLoadDLLs)</DelayLoadDLLs>
       <OptimizeReferences>true</OptimizeReferences>
       <!-- defer unresolved-symbol diagnostics until lto removes unused browser entry points -->

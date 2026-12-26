@@ -18,6 +18,7 @@ struct peach_service_resource {
 
 struct peach_service_value {
   peach_service_value_kind kind = PEACH_SERVICE_UNDEFINED;
+  bool raw = false;
   double number = 0;
   uint64_t event_id = 0;
   std::string text;
@@ -37,11 +38,20 @@ struct peach_service_value {
   static peach_service_value array() { return peach_service_value(PEACH_SERVICE_ARRAY); }
   static peach_service_value null() { return peach_service_value(PEACH_SERVICE_NULL); }
   bool defined() const { return kind != PEACH_SERVICE_UNDEFINED; }
+  std::string_view rawBytes() const {
+    if (raw && resource && resource->user) {
+      const auto* buf = static_cast<const std::string*>(resource->user);
+      const size_t off = static_cast<size_t>(event_id >> 32);
+      const size_t len = static_cast<size_t>(event_id & 0xffffffffu);
+      return std::string_view(buf->data() + off, len);
+    }
+    return text;
+  }
   bool truthy() const {
     if (!defined() || kind == PEACH_SERVICE_NULL) return false;
     if (kind == PEACH_SERVICE_RESOURCE && text == "bigint") return number != 0;
     if (kind == PEACH_SERVICE_BOOLEAN || kind == PEACH_SERVICE_NUMBER) return number != 0 && !std::isnan(number);
-    return kind != PEACH_SERVICE_TEXT || !text.empty();
+    return kind != PEACH_SERVICE_TEXT || !(raw ? rawBytes().empty() : text.empty());
   }
   const peach_service_value& get(std::string_view name) const {
     static const peach_service_value absent;
@@ -74,6 +84,9 @@ struct peach_service_value {
     if (kind == PEACH_SERVICE_NUMBER)
       return (std::isnan(number) && std::isnan(other.number)) ||
           (number == other.number && (number != 0 || std::signbit(number) == std::signbit(other.number)));
+    if (kind == PEACH_SERVICE_TEXT)
+      return (raw ? rawBytes() : std::string_view(text)) ==
+          (other.raw ? other.rawBytes() : std::string_view(other.text));
     if (number != other.number || text != other.text || keys != other.keys || items.size() != other.items.size()) return false;
     for (size_t i = 0; i < items.size(); ++i) if (!items[i].same(other.items[i])) return false;
     return true;

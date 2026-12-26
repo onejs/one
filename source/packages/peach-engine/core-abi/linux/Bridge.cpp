@@ -2,7 +2,6 @@
 #include "PeachGI.h"
 #include "VectorText.h"
 
-#include "../core/bridge-commit.h"
 #include "../core/calls.h"
 #include "../core/core.h"
 #include "../keyboard/pc_key.h"
@@ -19,9 +18,7 @@
 #include "../peach_core_mount.h"
 #include "../native/NapiCoreCalls.h"
 #include "../native/NapiCoreValue.h"
-#include "../native/NapiDomSvg.h"
 #include "../vector/path-commands.h"
-#include "../vector/prop-renderer.h"
 #include "../../native/core/containers/desktop_record.h"
 #include "../../native/core/scene_slots.h"
 #include "../../native/scene_table.h"
@@ -83,6 +80,7 @@ std::string_view physicalCode(guint code) {
 }
 
 using peach::napi::boolean;
+using peach::napi::coreError;
 using peach::napi::handle;
 using peach::napi::number;
 using peach::napi::text;
@@ -127,15 +125,6 @@ napi_value reject(napi_env env, const char* message) {
   return nullptr;
 }
 
-struct ValueHost : peach::NapiValueHost {
-  explicit ValueHost(napi_env env) : NapiValueHost(env) {}
-  GtkWidget* widget = nullptr;
-  bool outline(const peach_vector::VectorText& text, peach_vector::GlyphOutline& path) {
-    shapeVectorText(widget, text, path);
-    return true;
-  }
-};
-
 using peach::napi::Call;
 
 struct WindowState {
@@ -148,7 +137,6 @@ struct WindowState {
 
 WindowState readWindowState(GtkWindow* window);
 napi_value windowState(napi_env env, const WindowState& state);
-constexpr uint32_t animationRunning = 1, animationFinished = 3;
 
 // drops the surface's open transaction, as the app's abandon would
 void abandonTransaction(peach_core* core, peach_surface surface) {
@@ -171,7 +159,6 @@ struct Host {
       detach();
       desktop.close();
       if (onEvents) napi_delete_reference(host.env, std::exchange(onEvents, nullptr));
-      domAnimations.clear();
       reportedState.reset();
       observeFrame = notifyFrame = false;
       pressedKeys.clear();
@@ -181,9 +168,7 @@ struct Host {
     const std::string id;
     Desktop desktop;
     napi_ref onEvents = nullptr;
-    std::map<uint32_t, peach_node> domAnimations;
     std::optional<WindowState> reportedState;
-    peach_device reportedDevice{};
     bool observeFrame = false, notifyFrame = false;
 
     bool hasPendingEvents() const {
@@ -383,8 +368,6 @@ void updateVirtualViews(Host& host) {
     host.emit(host.onEvent, {handle(env, node), text(env, "virtualView"), payload});
   }
 }
-
-napi_value coreError(napi_env env, peach_core* core, peach_status status);
 
 napi_value linuxAudio(Host& host, const Call& call) {
   const auto env = call.env;
@@ -712,6 +695,13 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
   } else if (op == "container" && call.size == 4) {
     auto reader = peach_container::Reader::open(call.array<uint8_t>(3, napi_uint8_array));
     if (!reader) return reject(env, "invalid Linux container record");
+    if (reader->kind() == peach_container::kDomCheckable) {
+      const auto field = peach_container::readDomCheckable(*reader);
+      if (!field) return reject(env, "invalid Linux checkbox or radio");
+      host.desktop().controls.checkable(node, *field);
+      host.desktop().requestFrame();
+      return nullptr;
+    }
     if (reader->kind() == peach_container::kIFrame) {
       const auto iframe = peach_container::readIFrame(*reader);
       if (!iframe) return reject(env, "invalid Linux iframe");
@@ -851,6 +841,7 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
         .autoCapitalize = string("autoCapitalize").value_or(""),
         .spellCheck = hasSpelling ? std::optional(spelling) : std::nullopt,
         .eventCount = integer("mostRecentEventCount"),
+        .domRevision = integer("domRevision"),
         .maxLength = integer("maxLength", -1),
         .rows = integer("rows"),
         .multiline = flag("multiline"),
@@ -862,6 +853,8 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
         .style = std::move(style),
     });
     host.desktop().requestFrame();
+  } else if (op == "textInputRelease") {
+    host.desktop().controls.removeInput(node);
   } else if (op == "textInputCommand" && call.size == 4) {
     const auto arg = [&](uint32_t index) {
       napi_value result = nullptr;
@@ -877,39 +870,6 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
         integer(2), integer(3));
   } else return reject(env, ("unsupported Linux host operation " + op).c_str());
   return nullptr;
-}
-
-napi_value coreError(napi_env env, peach_core* core, peach_status status) {
-  char message[200]{};
-  char error[256]{};
-  peach_core_last_error(core, message, sizeof message);
-  std::snprintf(error, sizeof error, "core operation failed (%u): %s", status, message);
-  return reject(env, error);
-}
-
-using peach::napi_worklet::typedArray;
-
-napi_value apply(napi_env env, napi_callback_info info) {
-  Call call(env, info);
-  auto& host = *static_cast<Host*>(call.owner);
-  auto* window = host.find(call.string(0));
-  if (!window) return reject(env, "unknown Linux window");
-  const Host::Scope selected(*window);
-  call.skip();
-  auto* core = host.desktop().core();
-  const auto surface = host.desktop().surface();
-  if (!surface) return reject(env, "the Linux core surface is not ready");
-
-  const auto words = call.array<uint32_t>(0, napi_uint32_array);
-  const auto bytes = call.array<uint8_t>(1, napi_uint8_array);
-  if (!words.data() && words.empty()) return reject(env, "a commit requires command and payload buffers");
-  std::vector<uint32_t> result;
-  const uint8_t empty = 0;
-  const auto status = applyBridgeCommit(core, surface, words.data(), words.size(),
-      bytes.empty() ? &empty : bytes.data(), bytes.size(), result, false);
-  if (status != PEACH_OK) return coreError(env, core, status);
-  host.desktop().requestFrame();
-  return typedArray<uint32_t>(env, napi_uint32_array, result);
 }
 
 napi_value launchUri(napi_env env, GtkWindow* parent, const char* uri, bool awaitResult) {
@@ -951,43 +911,30 @@ napi_value launchUri(napi_env env, GtkWindow* parent, const char* uri, bool awai
   return promise;
 }
 
-// the frame wakes the app's event drain when a css animation the app started finishes
-void watchAnimation(Host::Window& window, const Call& call, napi_value reply) {
-  const auto env = call.env;
-  const auto op = static_cast<PeachCoreOp>(call.num(0));
-  double value = 0;
-  if (op == PeachCoreOp::cssAnimate) {
-    napi_get_value_double(env, reply, &value);
-    if (value) window.domAnimations.emplace(uint32_t(value), call.node(1));
-  } else if (op == PeachCoreOp::cssAnimation && call.num(3) != PEACH_ANIMATION_READ) {
-    napi_value state;
-    napi_get_element(env, reply, 0, &state);
-    napi_get_value_double(env, state, &value);
-    const auto animation = uint32_t(call.num(2));
-    if (value == animationRunning) window.domAnimations.insert_or_assign(animation, call.node(1));
-    else window.domAnimations.erase(animation);
-    if (value == animationFinished) window.observeFrame = true;
-  }
-}
-
 napi_value operate(napi_env env, napi_callback_info info) {
   Call call(env, info);
   auto& host = *static_cast<Host*>(call.owner);
-  auto* window = host.find(call.string(0));
-  if (!window) return reject(env, "unknown Linux window");
+  auto* window = &host.primary;
+  napi_valuetype type;
+  if (call.size && napi_typeof(env, call.args[0], &type) == napi_ok && type == napi_string) {
+    window = host.find(call.string(0));
+    if (!window) return reject(env, "unknown Linux window");
+    call.skip();
+  }
   const Host::Scope selected(*window);
-  call.skip();
   auto& desktop = window->desktop;
   auto* core = desktop.core();
   const auto surface = desktop.surface();
   if (!surface) return reject(env, "the Linux core surface is not ready");
-  const peach_core_impl::SurfaceScope scope(core, surface);
-  const auto op = uint32_t(call.num(0));
-  if (peach::core_calls::answers(op)) {
-    const auto reply = peach::napi::callCore(env, core, surface, op, call.rest());
-    if (reply) watchAnimation(*window, call, reply);
-    return reply;
+  uint32_t op;
+  if (!call.operation(op)) {
+    const auto result = peach::napi::applyCommit(core, surface, call);
+    if (result) desktop.requestFrame();
+    return result;
   }
+  const peach_core_impl::SurfaceScope scope(core, surface);
+  if (peach::core_calls::answers(op))
+    return peach::napi::callCore(env, core, surface, op, call.rest());
   napi_value result;
   napi_get_undefined(env, &result);
   switch (static_cast<PeachCoreOp>(op)) {
@@ -1098,20 +1045,15 @@ void bindWindow(Host::Window& window) {
     napi_set_element(env, detail, 1, text(env, payload));
     host.emit(host.onEvent, {handle(env, node), text(env, "webView"), detail});
   };
-  window.desktop.windowChanged = [&host, &window](const peach_device& device) {
+  window.desktop.windowChanged = [&host, &window](const desktop::Metrics& device, bool changed) {
     const auto state = readWindowState(window.desktop.window());
     if (!state.focused) window.pressedKeys.clear();
-    const auto& previous = window.reportedDevice;
-    if (window.reportedState == state && previous.width == device.width &&
-        previous.height == device.height && previous.scale == device.scale &&
-        previous.dark == device.dark) return;
+    if (!changed && window.reportedState == state) return;
     window.reportedState = state;
-    window.reportedDevice = device;
     const auto env = host.env;
     const Host::Scope selected(window);
     host.emit(host.onWindowChanged, {text(env, window.id), windowState(env, state),
-        number(env, device.width), number(env, device.height), number(env, device.scale),
-        boolean(env, device.dark)});
+        napi::desktopMetrics(env, device), boolean(env, changed)});
   };
   window.desktop.frame = [&host, &window](double time) {
     const Host::Scope selected(window);
@@ -1124,12 +1066,6 @@ void bindWindow(Host::Window& window) {
     updateVirtualViews(host);
     auto* core = window.desktop.core();
     window.notifyFrame |= std::exchange(window.observeFrame, false);
-    std::erase_if(window.domAnimations, [&](const auto& animation) {
-      double values[2]{};
-      const auto state = peach_css_animation(core, animation.second, animation.first, PEACH_ANIMATION_READ, 0, values);
-      window.notifyFrame |= state == animationFinished;
-      return state != animationRunning;
-    });
     if (peach_value_take_changed(core, 1)) {
       napi_value global, sample;
       napi_valuetype type;
@@ -1768,26 +1704,13 @@ napi_value pickDocuments(napi_env env, napi_callback_info info) {
 
 napi_value value(napi_env env, napi_callback_info info) {
   const Call call(env, info);
-  auto& desktop = static_cast<Host*>(call.owner)->desktop();
+  auto& host = *static_cast<Host*>(call.owner);
+  auto& desktop = host.desktop();
   auto* core = desktop.core();
   if (!core) return reject(env, "the core value host has closed");
-  const auto op = call.string(0);
-
-  if (const auto result = peach::napiMotionValue(env, op, call)) return *result;
-  auto& paths = static_cast<Host*>(call.owner)->paths;
-  if (const auto result = peach::napiDomSvg(env, op, call, paths)) return *result;
-  if (op == "svgContent" && call.size == 3) {
-    ValueHost host(env);
-    host.widget = GTK_WIDGET(desktop.window());
-    std::vector<double> words;
-    std::string error;
-    if (!peach_vector::svg::PropRenderer(host, paths, words, error)
-             .render({env, call.args[1]}, {env, call.args[2]}))
-      return host.failed() ? nullptr : text(env, error);
-    return typedArray<uint8_t>(env, napi_uint8_array,
-        {reinterpret_cast<const uint8_t*>(words.data()), words.size() * sizeof(double)});
-  }
-  return peach::napiCoreValue(env, core, op, {call.args.data(), call.size});
+  return peach::napi::callValue(core, call, host.paths, [&](const auto& text, auto& path) {
+    shapeVectorText(GTK_WIDGET(desktop.window()), text, path);
+  });
 }
 
 napi_value setColorScheme(napi_env env, napi_callback_info info) {
@@ -1909,7 +1832,7 @@ napi_value install(napi_env env, napi_value exports) {
     delete static_cast<Host*>(data);
   }, nullptr);
   const std::pair<const char*, napi_callback> operations[] = {
-      {"start", start}, {"operate", operate}, {"hostCall", hostCall}, {"commit", apply},
+      {"start", start}, {"operate", operate}, {"hostCall", hostCall},
       {"desktopWindow", desktopWindow},
       {"value", value}, {"requestFrame", requestFrame}, {"resourceReady", resourceReady}, {"openLink", openLink},
       {"attachRoot", attachRoot}, {"headlessFrame", headlessFrame}, {"headlessSnapshot", headlessSnapshot},

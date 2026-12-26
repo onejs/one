@@ -3,12 +3,13 @@ import UIKit
 @objcMembers public final class OneNativeSystemSliderView: UIView, OneNativeDirectMeasure {
   // swiftui proposes 31 points even when the liquid glass control's intrinsic height is 34.
   private static let trackHeight: CGFloat = 31
-  private let control = SystemSlider()
+  private var control = SystemSlider()
   private var controlled = OneNativeControlled<Double>(0)
   private var minimumValue = 0.0
   private var maximumValue = 100.0
   private var stepValue = 1.0
   private var showsTicks = false
+  private var hasTrackConfiguration = false
   private var span: Double { maximumValue - minimumValue }
   private var stepCount: Double { span / stepValue }
   private var lastStep: Double { stepCount.rounded(.down) }
@@ -16,11 +17,14 @@ import UIKit
 
   public override init(frame: CGRect) {
     super.init(frame: frame)
+    attachControl()
+  }
+
+  private func attachControl() {
     control.addTarget(self, action: #selector(sliderChanged), for: .valueChanged)
     control.adjustStep = { [weak self] direction in self?.adjustSlider(direction) }
     addSubview(control)
     accessibilityElements = [control]
-    configureTrack()
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
@@ -61,11 +65,22 @@ import UIKit
   private func configureTrack() {
     guard #available(iOS 26.0, *) else { return }
     // dense ranges still snap without allocating one tick per step.
-    guard showsTicks, lastStep >= 1, lastStep <= 10_000 else { control.trackConfiguration = nil; return }
+    guard showsTicks, lastStep >= 1, lastStep <= 10_000 else {
+      // setting trackConfiguration = nil on iOS 26/27 breaks value reads and finger drags
+      guard hasTrackConfiguration else { return }
+      let frame = control.frame
+      control.removeFromSuperview()
+      control = SystemSlider()
+      control.frame = frame
+      hasTrackConfiguration = false
+      attachControl()
+      return
+    }
     let ticks = (0...Int(lastStep)).map {
       UISlider.TrackConfiguration.Tick(position: Float(Double($0) / stepCount))
     }
     control.trackConfiguration = .init(ticks: ticks)
+    hasTrackConfiguration = true
   }
 
   private func snappedStep(at position: Double) -> Double {

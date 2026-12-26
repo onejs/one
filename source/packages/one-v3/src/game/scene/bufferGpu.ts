@@ -41,11 +41,14 @@ export function gpuBuffer(device: GPUDevice, id: number) {
     byId.set(item.id, gpu)
     markUploaded(item.id, gpu.size, false)
   }
-  const { writes, reads } = item.value
-  for (const { offset, data } of writes.splice(0))
-    device.queue.writeBuffer(gpu, offset, data)
-  for (const read of reads.splice(0))
-    void readback(device, gpu, read.offset, read.size).then(read.resolve, read.reject)
+  const { pending } = item.value
+  if (pending.length) {
+    for (const op of pending) {
+      if ('data' in op) device.queue.writeBuffer(gpu, op.offset, op.data)
+      else void readback(device, gpu, op.offset, op.size).then(op.resolve, op.reject)
+    }
+    pending.length = 0
+  }
   return gpu
 }
 

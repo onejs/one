@@ -137,6 +137,8 @@ struct WheelEvent {
   bool zoom = false;
 };
 
+enum class Source : uint8_t { kTouch, kPointer, kWheel };
+
 struct Event {
   int recognizer = 0;
   int state = kPossible, old_state = kPossible;
@@ -158,8 +160,8 @@ struct Event {
   // it reports the last pointer, as an app or api state change and an
   // arbitration cancel do
   bool last_pointer = false;
-  // produced by trackpad wheel or magnify rather than direct touch/pointer
-  bool wheel = false;
+  // a finger, a mouse or pen, or a trackpad wheel or magnify
+  Source source = Source::kTouch;
 };
 
 // a surface point in a recognizer's view, as ios locationInView gives it, with

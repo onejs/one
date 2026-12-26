@@ -394,6 +394,12 @@ function tsType(
   fail(file, list[0], `unsupported native export type ${value}`)
 }
 
+function splitComma(list: Token[]): Token[][] {
+  const parts = split(list, ',')
+  if (parts.length > 1 && parts.at(-1)!.length === 0) parts.pop()
+  return parts
+}
+
 function parameters(
   file: string,
   list: Token[],
@@ -401,7 +407,7 @@ function parameters(
   named: NamedTypes,
 ): NativeSourceMethod['parameters'] {
   if (list.length === 0) return []
-  return split(list, ',').map((part, index) => {
+  return splitComma(list).map((part, index) => {
     if (part.some((token) => token.text === '='))
       fail(file, part[0], 'default native export arguments are unsupported')
     const colon = part.findIndex((token) => token.text === ':')
@@ -527,7 +533,7 @@ function subscriptionPayload(
     if (!voidResult) return null
     const inner = fn.slice(1, arrow - 1)
     if (inner.length === 0) return []
-    return split(inner, ',').map((arg) => {
+    return splitComma(inner).map((arg) => {
       const colon = arg.findIndex((token) => token.text === ':')
       const type = colon < 0 ? arg : arg.slice(colon + 1)
       const resolved = tsType(file, type, language, named)
@@ -596,7 +602,7 @@ function methods(
     // never hits call typing, which rejects it.
     let subscription: NativeSourceMethod['subscription'] | undefined
     if (!hidden && type.text === 'void') {
-      const parts = split(list.slice(open + 1, closing), ',')
+      const parts = splitComma(list.slice(open + 1, closing))
       if (parts.length === 1 && parts[0].length > 0) {
         const colon = parts[0].findIndex((token) => token.text === ':')
         if (colon >= 0) {
@@ -678,7 +684,7 @@ function callbackProp(
   const callback =
     inner.length === 0
       ? []
-      : split(inner, ',').map((arg) => {
+      : splitComma(inner).map((arg) => {
           // a labeled closure parameter (`_ value: Double`) names only its type
           const colon = arg.findIndex((token) => token.text === ':')
           const type = colon < 0 ? arg : arg.slice(colon + 1)

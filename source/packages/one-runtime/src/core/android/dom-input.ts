@@ -1,27 +1,19 @@
 import { containerListeners, sendNativeContainer } from '../../ios/container-events'
 import { ContainerKind, ContainerRecord } from '../../ios/container-record'
+import { isDateInput, type InputType } from '../../web/dom-input'
 import {
-  isCheckable,
-  isDateInput,
-  isTextInput,
-  type InputType,
-} from '../../web/dom-input'
-import {
-  clearNativeTextInput,
-  configureNativeTextInput,
-  hasNativeTextInput,
-} from '../native/dom-text-input'
+  clearNativeInput,
+  configureNativeInput,
+  hasNativeInput,
+  supportsNativeInput,
+} from '../native/dom-input'
 import type { PeachCore, PeachNode } from '../../web/coreContract'
 
-// the native control an input with no text mounts
-const controls = new Map<
-  PeachNode,
-  'androidDateInput' | 'androidRangeInput' | 'androidCheckable'
->()
+const controls = new Map<PeachNode, 'androidDateInput' | 'androidRangeInput'>()
 const selects = new Set<PeachNode>()
 
 export function supportsAndroidInput(type: InputType) {
-  return isTextInput(type) || isDateInput(type) || isCheckable(type) || type === 'range'
+  return supportsNativeInput(type) || isDateInput(type) || type === 'range'
 }
 
 export const configureAndroidSelect: NonNullable<PeachCore['configureSelect']> = (
@@ -57,23 +49,9 @@ export const configureAndroidInput: NonNullable<PeachCore['configureInput']> = (
   submit,
   paste,
 ) => {
-  if (spec.kind === 'checkbox' || spec.kind === 'radio') {
-    const kind = 'androidCheckable'
-    if (hasNativeTextInput(node) || (controls.get(node) ?? kind) !== kind)
-      clearAndroidInput(node)
-    controls.set(node, kind)
-    const record = new ContainerRecord(ContainerKind[kind])
-      .flag(true)
-      .flag(spec.kind === 'radio')
-      .flag(spec.value)
-      .flag(spec.disabled)
-      .color(spec.tint)
-    sendNativeContainer(node, kind, record.bytes())
-    return
-  }
   if (spec.kind === 'date' || spec.kind === 'range') {
     const kind = spec.kind === 'date' ? 'androidDateInput' : 'androidRangeInput'
-    if (hasNativeTextInput(node) || (controls.get(node) ?? kind) !== kind)
+    if (hasNativeInput(node) || (controls.get(node) ?? kind) !== kind)
       clearAndroidInput(node)
     controls.set(node, kind)
     containerListeners.set(node, ({ event, payload }) => {
@@ -108,9 +86,8 @@ export const configureAndroidInput: NonNullable<PeachCore['configureInput']> = (
     sendNativeContainer(node, kind, record.flag(spec.disabled).bytes())
     return
   }
-  if (!('focus' in spec)) return
   if (controls.has(node)) clearAndroidInput(node)
-  configureNativeTextInput(node, spec, 'android', change, focus, selection, submit, paste)
+  configureNativeInput(node, spec, 'android', change, focus, selection, submit, paste)
 }
 
 export function clearAndroidInput(node: PeachNode) {
@@ -132,5 +109,5 @@ export function clearAndroidInput(node: PeachNode) {
       new ContainerRecord(ContainerKind[control]).flag(false).bytes(),
     )
   }
-  if (clearNativeTextInput(node)) __peachCall('textInputRelease', node)
+  clearNativeInput(node)
 }

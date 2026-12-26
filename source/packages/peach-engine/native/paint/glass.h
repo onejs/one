@@ -26,6 +26,7 @@
 #include "include/effects/SkGradient.h"
 #include "include/effects/SkImageFilters.h"
 #include "include/effects/SkRuntimeEffect.h"
+#include "src/core/SkLRUCache.h"
 #include "src/shaders/SkImageShader.h"
 #if defined(SK_GRAPHITE)
 #include "include/gpu/graphite/Image.h"
@@ -38,6 +39,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -309,10 +311,7 @@ public:
             }
         }
 #endif
-        sk_sp<SkImageFilter>& filter = filters_[sigmaKey];
-        if (!filter) {
-            filter = SkImageFilters::Blur(rounded, rounded, SkTileMode::kClamp, nullptr);
-        }
+        auto filter = blurFilter(rounded, rounded, SkTileMode::kClamp);
         if (!filter) return nullptr;
         const SkIRect bounds = SkIRect::MakeSize(size);
         SkIRect out;
@@ -341,7 +340,26 @@ public:
         return peach_surface_snapshot::take(std::move(target));
     }
 
-    void clear() { filters_.clear(); }
+    sk_sp<SkImageFilter> blurFilter(float x, float y, SkTileMode tile, uint32_t factor = 1) {
+        const std::array<uint32_t, 4> key{std::bit_cast<uint32_t>(x), std::bit_cast<uint32_t>(y),
+                                          static_cast<uint32_t>(tile), factor};
+        if (const auto* cached = filters_.find(key)) return *cached;
+        const SkSamplingOptions sampling(SkFilterMode::kLinear, SkMipmapMode::kNone);
+        sk_sp<SkImageFilter> input;
+        if (factor > 1) {
+            const float inverse = 1.0f / factor;
+            input = SkImageFilters::MatrixTransform(SkMatrix::Scale(inverse, inverse), sampling,
+                                                     nullptr);
+        }
+        auto filter = SkImageFilters::Blur(x, y, tile, std::move(input));
+        if (filter && factor > 1)
+            filter = SkImageFilters::MatrixTransform(SkMatrix::Scale(factor, factor), sampling,
+                                                      std::move(filter));
+        if (filter) filters_.insert(key, filter);
+        return filter;
+    }
+
+    void clear() { filters_.reset(); }
 
 private:
     // a target drawn once and handed to its image whole: the backend's
@@ -351,7 +369,7 @@ private:
                                                      kPremul_SkAlphaType, SkColorSpace::MakeSRGB()));
     }
 
-    std::unordered_map<int, sk_sp<SkImageFilter>> filters_;
+    SkLRUCache<std::array<uint32_t, 4>, sk_sp<SkImageFilter>> filters_{96};
 };
 
 // canvas.concat of a 3x3 array: the row-major 4x4 CanvasKit upscales it to
@@ -2946,6 +2964,10 @@ struct GlassPyramidKey {
 // budget. authored programs survive an image's eviction.
 class GlassBackdropCache {
 public:
+    void setConstrainedMemory(bool constrained) {
+        maxBytes_ = constrained ? kConstrainedBackdropBytes : kBackdropBytes;
+        prune();
+    }
 
     int frame(double surface, double dpr, const peach_damage::Damage* source,
               const peach_damage::Damage* portal,
@@ -2957,8 +2979,10 @@ public:
         cache.used = ++tick_;
         cache.paint++;
         for (auto it = cache.moving.begin(); it != cache.moving.end();) {
-            if (it->second.paint < cache.paint - 1) it = cache.moving.erase(it);
-            else ++it;
+            if (it->second.paint < cache.paint - 1) {
+                releaseMotion(cache, it->second);
+                it = cache.moving.erase(it);
+            } else ++it;
         }
         int invalidated = 0;
         for (auto it = cache.entries.begin(); it != cache.entries.end();) {
@@ -3132,25 +3156,31 @@ public:
         const bool frozen = staticBackdrop && moving && found != cache.moving.end() &&
                             found->second.sigmaPx == sigmaPx &&
                             (held == 0 || found->second.image);
-        if (!frozen && found != cache.moving.end()) found->second.image.reset();
         Moving& record = cache.moving[key];
         record.paint = cache.paint;
         record.snapshot = snapshot;
         record.sigmaPx = sigmaPx;
         record.held = held;
         if (frozen) {
+            record.used = cache.used;
             if (record.image) return record.image;
             motionOut_[1] = 1;
-        }
+        } else releaseMotion(cache, record);
         return nullptr;
     }
 
-    void storeMotion(double surface, const std::string& key, double imageHandle) {
+    void storeMotion(double surface, const std::string& key, const sk_sp<SkImage>& image) {
         auto owner = surfaces_.find(surface);
         if (owner == surfaces_.end()) return;
-        auto found = owner->second.moving.find(key);
-        if (found == owner->second.moving.end()) return;
-        found->second.image = imageRef(imageHandle);
+        Surface& cache = owner->second;
+        auto found = cache.moving.find(key);
+        if (found == cache.moving.end()) return;
+        releaseMotion(cache, found->second);
+        if (!image || imageBytes(image) > maxBytes_) return;
+        ++cache.frozen;
+        bytes_ += imageBytes(image);
+        found->second.image = image;
+        prune(&cache, &found->second);
     }
 
     double* motionStatus() { return motionOut_; }
@@ -3180,7 +3210,7 @@ public:
         entry.used = ++tick_;
         bytes_ += imageBytes(image);
         cache.entries.emplace(key, std::move(entry));
-        prune(cache);
+        prune(&cache);
         return cache.entries.find(key) != cache.entries.end();
     }
 
@@ -3203,7 +3233,7 @@ public:
         bytes_ -= pyramidBytes(entry.pyramid);
         entry.pyramid = std::move(pyramid);
         bytes_ += pyramidBytes(entry.pyramid);
-        prune(cache);
+        prune();
     }
 
     sk_sp<SkImage> source(double surface, const std::string& key) {
@@ -3235,7 +3265,7 @@ public:
         entry.narrow = narrow == entry.source ? nullptr : std::move(narrow);
         entry.narrowSigma = sigma;
         bytes_ += imageBytes(entry.source) + imageBytes(entry.narrow);
-        prune(cache);
+        prune();
     }
 
     sk_sp<SkImage> composite(double surface, const std::string& key,
@@ -3266,7 +3296,7 @@ public:
         entry.compositeKey = compositeKey;
         entry.used = ++tick_;
         bytes_ += imageBytes(entry.composite);
-        prune(cache);
+        prune();
         return cache.entries.find(key) != cache.entries.end();
     }
 
@@ -3314,6 +3344,7 @@ private:
 
     struct Moving {
         int64_t paint = 0;
+        uint64_t used = 0;
         std::string snapshot;
         sk_sp<SkImage> image;
         int sigmaPx = 0;
@@ -3323,6 +3354,7 @@ private:
     struct Surface {
         std::unordered_map<std::string, Entry> entries;
         std::unordered_map<std::string, Moving> moving;
+        size_t frozen = 0;
         int64_t paint = 0;
         uint64_t used = 0;
     };
@@ -3395,28 +3427,50 @@ private:
         return cache.entries.erase(it);
     }
 
+    void releaseMotion(Surface& cache, Moving& record) {
+        if (!record.image) return;
+        bytes_ -= imageBytes(record.image);
+        --cache.frozen;
+        record.image.reset();
+    }
+
     void clear(Surface& cache) {
+        for (auto& [key, record] : cache.moving) releaseMotion(cache, record);
         for (auto it = cache.entries.begin(); it != cache.entries.end();) it = erase(cache, it);
     }
 
-    void prune(Surface& cache) {
-        while (cache.entries.size() > maxEntries_ || bytes_ > maxBytes_) {
+    void prune(const Surface* cache = nullptr, const Moving* incoming = nullptr) {
+        for (;;) {
+            const bool local = cache && cache->entries.size() + cache->frozen > maxEntries_;
+            if (!local && bytes_ <= maxBytes_) return;
             Surface* oldestSurface = nullptr;
             std::unordered_map<std::string, Entry>::iterator oldestEntry;
+            Moving* oldestMotion = nullptr;
             uint64_t oldestTick = UINT64_MAX;
-            const bool local = cache.entries.size() > maxEntries_;
             for (auto& [id, candidate] : surfaces_) {
-                if (local && &candidate != &cache) continue;
+                if (local && &candidate != cache) continue;
                 for (auto it = candidate.entries.begin(); it != candidate.entries.end(); ++it) {
                     if (it->second.used < oldestTick) {
                         oldestSurface = &candidate;
                         oldestEntry = it;
+                        oldestMotion = nullptr;
                         oldestTick = it->second.used;
+                    }
+                }
+                if (!candidate.frozen) continue;
+                for (auto& [key, record] : candidate.moving) {
+                    // cycling through more moving panels than fit must not recapture every panel.
+                    if (incoming && cache == &candidate && &record != incoming) continue;
+                    if (record.image && record.used < oldestTick) {
+                        oldestSurface = &candidate;
+                        oldestMotion = &record;
+                        oldestTick = record.used;
                     }
                 }
             }
             if (!oldestSurface) break;
-            erase(*oldestSurface, oldestEntry);
+            if (oldestMotion) releaseMotion(*oldestSurface, *oldestMotion);
+            else erase(*oldestSurface, oldestEntry);
         }
     }
 
@@ -3428,7 +3482,7 @@ private:
     bool refused_ = false;
     const size_t maxSurfaces_ = kBackdropSurfaces;
     const size_t maxEntries_ = kBackdropEntries;
-    const size_t maxBytes_ = kBackdropBytes;
+    size_t maxBytes_ = kBackdropBytes;
     const int settledPaints_ = kBackdropSettledPaints;
 };
 
