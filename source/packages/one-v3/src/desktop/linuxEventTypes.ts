@@ -1,7 +1,3 @@
-declare global {
-  var peachOpenLinuxLink: (href: string) => Promise<void>
-}
-
 export type DesktopEvents = {
   linuxMenuSelected: number
   linuxFilesDropped: string[]

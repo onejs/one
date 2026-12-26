@@ -1,8 +1,9 @@
 import { buildCoreAppRelease } from '@one/native-engine/bundle-app'
-import { generateLinuxApp } from '../../../one-v3/src/build/iosApp'
+import { generateNativeApp } from '../../../one-v3/src/build/iosApp'
 import type { CompilerPlugin } from '@one/bundler'
 
-export async function bundleLinuxApp({
+export async function bundleDesktopApp({
+  platform,
   root,
   output,
   routes,
@@ -10,6 +11,7 @@ export async function bundleLinuxApp({
   plugins,
   dependencyRoot,
 }: {
+  platform: 'linux' | 'windows'
   root: string
   output: string
   routes?: string
@@ -17,7 +19,11 @@ export async function bundleLinuxApp({
   plugins?: CompilerPlugin[]
   dependencyRoot?: string
 }) {
-  const app = await generateLinuxApp(root, output, routes, reactNative)
+  const app = await generateNativeApp(root, output, {
+    platform,
+    routerRoot: routes,
+    reactNative: platform === 'windows' ? false : reactNative,
+  })
   const { code } = await buildCoreAppRelease({
     root,
     plugins,
@@ -26,7 +32,7 @@ export async function bundleLinuxApp({
     oneOptions: app.options,
     output,
     bun: process.execPath,
-    platform: 'linux',
+    platform,
     dependencyRoot,
   })
   return { code, nativeApp: app.options.native ? app.options.native.app : undefined }

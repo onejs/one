@@ -11,7 +11,10 @@ import { createRequire } from 'node:module'
 import { availableParallelism } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { loadOneOptions } from '@one/bundler/project-options'
-import { androidModuleInputs } from '../../../one-native-engine/src/androidModuleInputs'
+import {
+  readAndroidModulesPlan,
+  type AndroidModuleInputs,
+} from '../../../one-native-engine/src/androidModuleInputs'
 import { androidKotlinSourceFiles } from '../../../one-v3/src/build/android/androidKotlinRoutes'
 import {
   nativeSkiaAndroidNdk,
@@ -25,9 +28,9 @@ import { drawingBindingSources } from '../drawing/binding-sources'
 import { buildAndroidKotlinSources } from './native-sources'
 import { androidNitroInputs } from './nitro-inputs'
 import { stageOneAndroidServices } from './one-services'
-import { androidClang, androidNdkToolchain } from './sdk'
+import { androidABI, type AndroidRuntimeTarget } from './runtime'
+import { androidClang, androidNdkTool } from './sdk'
 import { androidSQLiteInputs } from './sqlite-inputs'
-import type { AndroidRuntimeTarget } from './runtime'
 
 export async function linkAndroidHost({
   target,
@@ -38,6 +41,7 @@ export async function linkAndroidHost({
   inputs,
   nitroApp,
   appModules = false,
+  androidModules,
   drawing = false,
   oneServices = false,
   sharedNitro = oneServices,
@@ -53,6 +57,7 @@ export async function linkAndroidHost({
   inputs: string
   nitroApp?: string
   appModules?: boolean
+  androidModules?: AndroidModuleInputs
   drawing?: boolean
   oneServices?: boolean
   sharedNitro?: boolean
@@ -65,10 +70,8 @@ export async function linkAndroidHost({
   const libraries = process.env.PEACH_CLOSURE_LIBS ?? nativeSkiaLibraries(target)
   const skia = process.env.PEACH_CLOSURE_SKIA ?? nativeSkiaTree(target).skia
   const ndk = nativeSkiaAndroidNdk(libraries)
-  const arch = target === 'android' ? 'aarch64' : 'x86_64'
-  const abi = target === 'android' ? 'arm64-v8a' : arch
-  const toolchain = join(androidNdkToolchain(ndk), 'bin')
-  const clang = androidClang(ndk, arch)
+  const abi = androidABI(target)
+  const clang = androidClang(ndk, target)
   const host = import.meta.dirname
   const markdown = join(host, '../markdown')
   const markdownBuild = join(corePath, 'markdown')
@@ -108,23 +111,33 @@ export async function linkAndroidHost({
       ),
       omittedServices,
     )
-    const sources = await androidKotlinSourceFiles(app, options)
-    if (sources.length) await buildAndroidKotlinSources({ app, sources, inputs, ndk })
+    const plan = androidModules ?? readAndroidModulesPlan(resolve(inputs))
+    if (plan && (plan.maven.length || plan.archives.length))
+      throw new Error(
+        'Android Maven and archive dependencies in one.android.json require native.reactNative: false',
+      )
+    const sources = plan?.sources ?? (await androidKotlinSourceFiles(app, options))
+    if (sources.length)
+      await buildAndroidKotlinSources({
+        app,
+        sources,
+        imported: plan?.imported,
+        inputs,
+        ndk,
+      })
   }
   if (appModules && nitroApp) {
     const app = resolve(nitroApp)
-    const options = await loadOneOptions(app)
-    const modules = androidModuleInputs(app, options)
-    const routes = await androidKotlinSourceFiles(app, options)
-    if (!modules && !routes.length)
-      throw new Error('configure native.androidModules in one.config.ts')
-    const inputsForModules = modules ?? { sources: [], archives: [], maven: [] }
+    const modules = androidModules ?? readAndroidModulesPlan(resolve(inputs))
+    if (!modules || !modules.sources.length)
+      throw new Error('No imported Android Kotlin modules found for --app-modules')
     await buildAndroidKotlinSources({
       app,
-      sources: [...new Set([...inputsForModules.sources, ...routes])].sort(),
+      sources: modules.sources,
+      imported: modules.imported,
       inputs,
       ndk,
-      appModules: inputsForModules,
+      appModules: modules,
     })
   }
   const pending = join(output, `libpeach-${process.pid}.so`)
@@ -167,7 +180,7 @@ export async function linkAndroidHost({
         '',
         compilerVersion,
         slots,
-        join(toolchain, 'llvm-ar'),
+        clang.ar,
         false,
         'shaping',
       )),
@@ -345,7 +358,7 @@ export async function linkAndroidHost({
         '-o',
         pending,
       ]),
-      runAsync(join(toolchain, 'llvm-strip'), [
+      runAsync(androidNdkTool(ndk, 'llvm-strip'), [
         '--strip-all',
         '-o',
         pendingEngine,

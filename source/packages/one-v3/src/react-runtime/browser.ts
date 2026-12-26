@@ -11,7 +11,7 @@ import {
   setChangeHandler,
 } from './browserForms'
 import { registerDOMRenderer } from './flushRoots'
-import { createRenderer } from './reconciler'
+import { commitDepth, createRenderer } from './reconciler'
 import { isDiscreteInputEvent, isInputEventType, runWithInput } from './renderDiagnostics'
 import { scheduler } from './scheduler'
 import type { HostProps, HydrationHost, MutationHost } from './hostContract'
@@ -25,11 +25,19 @@ type DOMHostContext = { namespace: string } & (
   | { document: null; container: Element | DocumentFragment }
 )
 type Stop = () => void
+type HeldFocus = {
+  readonly element: HTMLElement | SVGElement
+  readonly caret: readonly [Node, number, Node, number] | null
+}
+// its first move reads the focus
+type HostCommit = { changesPage: boolean; focus?: HeldFocus | null }
 const SVG = 'http://www.w3.org/2000/svg'
 const HTML = 'http://www.w3.org/1999/xhtml'
 const bindings = new WeakMap<DOMNode, Map<string, Stop>>()
 const hidden = new WeakMap<DOMNode, string>()
 const pendingMounts = new WeakSet<Element | DocumentFragment>()
+// by commitDepth, since an effect's cleanup can commit another root
+const commits: HostCommit[] = []
 
 const attributes: Readonly<Record<string, string>> = {
   className: 'class',
@@ -203,6 +211,47 @@ function cssName(name: string): string {
         .replace(/^ms-/, '-ms-')
 }
 
+function validCaretOffset(node: Node, offset: number) {
+  if (!node.isConnected || offset < 0) return false
+  return offset <= (node instanceof CharacterData ? node.length : node.childNodes.length)
+}
+
+function focusOnPage(tree: Node): HeldFocus | null {
+  let element =
+    (tree instanceof ShadowRoot && tree.activeElement) || document.activeElement
+  while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement
+  if (
+    element === document.body ||
+    !(element instanceof HTMLElement || element instanceof SVGElement)
+  )
+    return null
+  // firefox keeps the focused element of a frame the user has left, whose focus() would take the focus back
+  if (window !== window.top && !document.hasFocus()) return null
+  const selection = getSelection()
+  return {
+    element,
+    caret:
+      selection?.anchorNode &&
+      selection.focusNode &&
+      element.contains(selection.anchorNode)
+        ? [
+            selection.anchorNode,
+            selection.anchorOffset,
+            selection.focusNode,
+            selection.focusOffset,
+          ]
+        : null,
+  }
+}
+
+function place(parent: Node, child: DOMNode, before: Node | null) {
+  const commit = commits[commitDepth]
+  // a browser takes the focus from an element that leaves its place, if only to move
+  if (commit && commit.focus === undefined && child.parentNode)
+    commit.focus = focusOnPage(child.getRootNode())
+  parent.insertBefore(child, before)
+}
+
 function setDOMProp(node: Element, name: string, value: unknown, previous: unknown) {
   if (name === 'ref' || name === 'children' || name === 'key' || name === 'autoFocus')
     return
@@ -229,7 +278,10 @@ function setDOMProp(node: Element, name: string, value: unknown, previous: unkno
     current?.get(name)?.()
     current?.delete(name)
     if (typeof value === 'function') {
+      const ofFocus = event === 'focusin' || event === 'focusout'
       const listener = (native: Event) => {
+        // as in react-dom, no handler hears the focus a commit moves as it changes the page
+        if (ofFocus && commits[commitDepth]?.changesPage) return
         if (!('nativeEvent' in native))
           Object.defineProperty(native, 'nativeEvent', { value: native })
         try {
@@ -424,12 +476,8 @@ const host: MutationHost<DOMNode, DOMContainer, DOMHostContext> = {
   appendInitialChild(parent, child) {
     if (child.parentNode !== parent) parent.appendChild(child)
   },
-  appendChild: (parent, child) => {
-    parent.appendChild(child)
-  },
-  insertBefore: (parent, child, before) => {
-    parent.insertBefore(child, before)
-  },
+  appendChild: (parent, child) => place(parent, child, null),
+  insertBefore: place,
   removeChild: (parent, child) => {
     parent.removeChild(child)
   },
@@ -439,23 +487,45 @@ const host: MutationHost<DOMNode, DOMContainer, DOMHostContext> = {
   },
   appendChildToContainer(container, child) {
     if (container instanceof Document && child === container.documentElement) return
-    containerParent(container).appendChild(child)
+    place(containerParent(container), child, null)
   },
   insertInContainerBefore: (container, child, before) => {
     if (container instanceof Document && child === container.documentElement) return
     const parent = containerParent(container)
-    parent.insertBefore(child, before.parentNode === parent ? before : null)
+    place(parent, child, before.parentNode === parent ? before : null)
   },
   removeChildFromContainer: (container, child) => {
     if (container instanceof Document && child === container.documentElement) return
     containerParent(container).removeChild(child)
   },
   prepareForCommit(container) {
+    commits[commitDepth] = { changesPage: true }
     if (!(container instanceof Document) && pendingMounts.delete(container))
       container.replaceChildren()
     return null
   },
-  resetAfterCommit: finishSelects,
+  resetAfterCommit() {
+    finishSelects()
+    const commit = commits[commitDepth]
+    if (!commit) return
+    if (commit.focus) {
+      const { element, caret } = commit.focus
+      commit.focus = null
+      if (
+        element.isConnected &&
+        (document.activeElement === document.body || document.activeElement === null)
+      ) {
+        element.focus({ preventScroll: true })
+        if (
+          caret &&
+          validCaretOffset(caret[0], caret[1]) &&
+          validCaretOffset(caret[2], caret[3])
+        )
+          getSelection()?.setBaseAndExtent(...caret)
+      }
+    }
+    commit.changesPage = false
+  },
   hideInstance(node) {
     if (!(node instanceof HTMLElement || node instanceof SVGElement)) return
     hidden.set(node, node.style.display)

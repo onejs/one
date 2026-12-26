@@ -218,27 +218,27 @@ function listModel<T>(
   ) {
     return sameProps(previous)
   }
-  const positions = new Map<string, number>(),
-    ids = new Uint32Array(keys.length)
-  let prevNumericSet: Set<number> | undefined
-  if (previous?.numeric) {
-    prevNumericSet = new Set<number>()
-    const prevIds = previous.props.keys
-    for (let i = 0; i < prevIds.length; i++) prevNumericSet.add(prevIds[i]!)
+  const positions = new Map<string, number>()
+  for (let i = 0; i < n; i++) {
+    positions.set(keys[i]!, i)
+    if (positions.size === i) throw new Error(`duplicate list key ${keys[i]}`)
   }
-  let next = previous?.next ?? keys.length
-  for (let i = 0; i < keys.length; i++) {
-    const key = keys[i]!
-    positions.set(key, i)
-    if (positions.size === i) throw new Error(`duplicate list key ${key}`)
-    if (!previous) {
-      ids[i] = i + 1
-    } else if (prevNumericSet) {
-      const num = parseCanonicalUint(key)
-      ids[i] = num >= 0 && prevNumericSet.has(num + 1) ? num + 1 : ++next
-    } else {
-      const at = previous.positions!.get(key)
-      ids[i] = at === undefined ? ++next : previous.props.keys[at]!
+  const ids = new Uint32Array(n)
+  let next = previous?.next ?? n
+  if (!previous) {
+    for (let i = 0; i < n; i++) ids[i] = i + 1
+  } else if (previous.numeric) {
+    const prevIds = new Set(previous.props.keys)
+    for (let i = 0; i < n; i++) {
+      const num = parseCanonicalUint(keys[i]!)
+      ids[i] = num >= 0 && prevIds.has(num + 1) ? num + 1 : ++next
+    }
+  } else {
+    const prevPositions = previous.positions!
+    const prevIds = previous.props.keys
+    for (let i = 0; i < n; i++) {
+      const at = prevPositions.get(keys[i]!)
+      ids[i] = at === undefined ? ++next : prevIds[at]!
     }
   }
   return {

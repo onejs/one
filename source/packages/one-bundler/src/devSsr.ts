@@ -1,4 +1,4 @@
-import { watch, type FSWatcher } from 'node:fs'
+import { realpathSync, watch, type FSWatcher } from 'node:fs'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { projectRouteKey } from '@one/route-manifest'
@@ -11,8 +11,16 @@ import { environmentAliases } from './environmentAliases'
 import { environmentGuard } from './environmentGuard'
 import { createFileChanges, createTreeChanges } from './fileChanges'
 import { removeRetrying } from './hostFiles'
-import { leavesFolder } from './hostPaths'
-import { dirname, isAbsolute, join, modulePath, relative, resolve } from './hostPaths'
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  leavesFolder,
+  modulePath,
+  relative,
+  resolve,
+} from './hostPaths'
 import { imageData } from './imageData'
 import { importMetaGlob } from './importMetaGlob'
 import { loaderClient } from './loaderClient'
@@ -102,9 +110,11 @@ export async function createDevSsr(options: {
     routes: { refetch: string[]; reload: string[]; routeFilesChanged: boolean },
   ) => void
 }) {
-  const root = resolve(options.root)
+  const root = modulePath(realpathSync(resolve(options.root)))
   const { routerRoot } = options.projectRoutes
   const appDir = options.projectRoutes.directory
+  const underRoot = (path: string) => !leavesFolder(relative(root, path))
+  const appDirUnderRoot = underRoot(appDir)
   const renderer = resolveWebRenderer(root, options.renderer)
   const resources = createUrlResource(root, options.publicDir)
   const environment = webEnvironment({
@@ -133,7 +143,9 @@ export async function createDevSsr(options: {
     onDependency(path, isDirectory) {
       if (isBunEmbedded(path)) return
       if (isDirectory) {
+        if (watchedDirectories.has(path)) return
         watchedDirectories.add(path)
+        contents.remember(path)
         if (watching) watchDirectory(path)
         return
       }
@@ -141,8 +153,9 @@ export async function createDevSsr(options: {
       const directory = dirname(path)
       let files = watchedFiles.get(directory)
       if (!files) watchedFiles.set(directory, (files = new Set()))
-      if (!files.has(path)) contents.remember(path)
+      if (files.has(path)) return
       files.add(path)
+      contents.remember(path)
       if (watching) watchDirectory(directory)
     },
   })
@@ -388,35 +401,43 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
     }
     options.onUpdate?.(affected, { refetch, reload, routeFilesChanged })
   }
+  function handleDirectoryEvent(
+    directory: string,
+    event: string,
+    filename: string | null,
+  ) {
+    if (filename) typedRoutes.changed(resolve(directory, filename), event === 'rename')
+    const changed = contents.in(
+      directory,
+      filename,
+      watchedFiles.get(directory) ?? new Set(),
+    )
+    if (watchedDirectories.has(directory) && contents.changed(directory))
+      changed.push(directory)
+    if (changed.length) update(changed, false)
+  }
   function watchDirectory(directory: string) {
-    if (watchers.has(directory)) return
-    if (watchedDirectories.has(directory)) contents.remember(directory)
+    if ((rootWatcher && underRoot(directory)) || watchers.has(directory)) return
     watchers.set(
       directory,
-      watch(directory, (event, filename) => {
-        if (filename)
-          typedRoutes.changed(resolve(directory, filename.toString()), event === 'rename')
-        const changed = contents.in(
-          directory,
-          filename?.toString() ?? null,
-          watchedFiles.get(directory) ?? new Set(),
-        )
-        if (watchedDirectories.has(directory) && contents.changed(directory))
-          changed.push(directory)
-        if (changed.length) update(changed, false)
-      }),
+      watch(directory, (event, filename) =>
+        handleDirectoryEvent(directory, event, filename?.toString() ?? null),
+      ),
     )
   }
   // macOS can lose an edit's event altogether, so a request looks for itself
   let checkedAt = 0
-  function findLostChanges() {
-    if (!watching || Date.now() - checkedAt < 1000) return
+  function checkWatchedFiles() {
     const changed = [
       ...[...watchedFiles.values()].flatMap((files) => [...files]),
       ...watchedDirectories,
     ].filter(contents.changed)
     checkedAt = Date.now()
     if (changed.length) update(changed, false)
+  }
+  function findLostChanges() {
+    if (!watching || Date.now() - checkedAt < 1000) return
+    checkWatchedFiles()
     onRouteEvent(null)
   }
   let routeChanges = Promise.resolve()
@@ -445,12 +466,32 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
       })
       .catch((error: unknown) => console.error('[one] route update failed', error))
   }
-  const routeWatcher = routeFileChanges
-    ? watch(appDir, { recursive: true }, (_event, filename) =>
-        onRouteEvent(filename?.toString() ?? null),
-      )
-    : undefined
-  if (routeWatcher) {
+  // on macOS, opening or closing any fs.watch restarts Bun's process-wide FSEvents stream
+  // and drops events for sibling watchers, so keep one recursive watcher per root
+  const rootWatcher =
+    routeFileChanges && process.platform === 'darwin'
+      ? watch(root, { recursive: true }, (event, filename) => {
+          if (!filename) {
+            checkWatchedFiles()
+            if (appDirUnderRoot) onRouteEvent(null)
+            return
+          }
+          const full = resolve(root, filename.toString())
+          if (appDirUnderRoot && isRoutePath(full)) onRouteEvent(relative(appDir, full))
+          const directory = dirname(full)
+          if (watchedFiles.has(directory) || watchedDirectories.has(directory))
+            handleDirectoryEvent(directory, event, basename(full))
+          if (watchedDirectories.has(full) && contents.changed(full))
+            update([full], false)
+        })
+      : undefined
+  const routeWatcher =
+    routeFileChanges && !(rootWatcher && appDirUnderRoot)
+      ? watch(appDir, { recursive: true }, (_event, filename) =>
+          onRouteEvent(filename?.toString() ?? null),
+        )
+      : undefined
+  if (rootWatcher || routeWatcher) {
     watching = true
     for (const directory of watchedFiles.keys()) watchDirectory(directory)
     for (const directory of watchedDirectories) watchDirectory(directory)
@@ -501,6 +542,7 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
     async close() {
       watching = false
       typedRoutes.close()
+      rootWatcher?.close()
       routeWatcher?.close()
       await routeChanges
       for (const watcher of watchers.values()) watcher.close()

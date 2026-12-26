@@ -533,9 +533,9 @@ void planRows(const Lists& lists, Host& host, int slot, List& list) {
   }
   std::sort(mounted.begin(), mounted.end());
   const RowWindow window{{list.first, list.end}, {list.visibleFirst, list.visibleEnd}};
-  const bool keepExtraRows = list.lead > 0;
+  const uint32_t retainedViewports = list.lead > 0 && host.expandOverscan() ? 1 : 0;
   plan.plan.rows = plan.retention.apply(
-      window, true, keepExtraRows && plan.reserve, mounted, plan.pinned, keepExtraRows ? 1 : 0, 0,
+      window, true, list.lead > 0 && plan.reserve, mounted, plan.pinned, retainedViewports, 0,
       list.viewportRows);
   if (list.estimate == 0 && list.extents.hasUnknown()) {
     const auto unknown = [&](uint32_t i) { return !(list.extentAt(i) >= 0); };
@@ -635,7 +635,8 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
   if (viewport <= 0) return;
   const double now = host.nowMs();
   const double lead = list.lead * viewport;
-  const double ahead = std::max(lead, std::min(std::fabs(list.rangeVelocity) * 0.25, lead * 2));
+  const double ahead = host.expandOverscan()
+      ? std::max(lead, std::min(std::fabs(list.rangeVelocity) * 0.25, lead * 2)) : lead;
   const double behind = list.firstFrame ? lead * 0.5 : lead;
   if (list.rangeVelocity != 0) list.lastBack = list.rangeVelocity < 0;
   const bool back = list.lastBack;

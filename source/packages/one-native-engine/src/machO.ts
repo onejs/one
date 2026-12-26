@@ -32,31 +32,6 @@ function name(binary: Buffer, offset: number, end: number): string {
   return binary.toString('utf8', offset, zero)
 }
 
-export function nativeRuntimeTemplate(source: Buffer): Buffer {
-  const binary = Buffer.from(source)
-  const loadCommands = commands(binary)
-  const identity = loadCommands.find(({ type, offset, size }) => {
-    if (type !== 0xd) return false
-    if (size < 24) throw new Error('Mach-O dylib identity is truncated')
-    const at = offset + binary.readUInt32LE(offset + 8)
-    if (at < offset + 24 || at >= offset + size)
-      throw new Error('invalid Mach-O dylib identity offset')
-    return name(binary, at, offset + size) === '@rpath/Bun.framework/Bun'
-  })
-  if (!identity) throw new Error('runtime is not @rpath/Bun.framework/Bun')
-  binary.writeUInt32LE(0xc, identity.offset)
-  const encryption = loadCommands.find(({ type }) => type === 0x2c)
-  if (encryption) {
-    if (encryption.size !== 24) throw new Error('invalid Mach-O encryption command size')
-    const end = 32 + binary.readUInt32LE(20)
-    binary.copy(binary, encryption.offset, encryption.offset + encryption.size, end)
-    binary.fill(0, end - encryption.size, end)
-    binary.writeUInt32LE(loadCommands.length - 1, 16)
-    binary.writeUInt32LE(end - 32 - encryption.size, 20)
-  }
-  return binary
-}
-
 // bun splits a payload that holds compiled code into back-to-back data, code and data segments
 export function compiledProgramRange(binary: Buffer) {
   let range: { address: number; offset: number; size: number } | undefined
@@ -81,9 +56,4 @@ export function compiledProgramRange(binary: Buffer) {
   if (range.offset + range.size > binary.length)
     throw new Error('Bun program exceeds the image')
   return range
-}
-
-export function extractCompiledProgram(binary: Buffer): Buffer {
-  const { offset, size } = compiledProgramRange(binary)
-  return Buffer.from(binary.subarray(offset, offset + size))
 }

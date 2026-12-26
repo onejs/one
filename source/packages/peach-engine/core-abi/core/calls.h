@@ -4,8 +4,10 @@
 #include "../../native/core/value_codec.h"
 #include "PeachCoreOp.h"
 
+#include <cmath>
 #include <span>
 #include <string_view>
+#include <type_traits>
 
 // the app's calls into the core, answered once for every native host
 // (specs/peach/core-abi/core-calls.md). a host installs one javascript entry
@@ -13,6 +15,13 @@
 namespace peach::core_calls {
 
 using Value = peach::services::Value;
+
+// node and recognizer handles use 53 bits, resources use 32 (peach_core.h)
+template<class Handle = peach_node>
+inline Handle handleFromNumber(double value) {
+  constexpr double limit = std::is_same_v<Handle, peach_resource> ? UINT32_MAX : 9007199254740991.0;
+  return value > 0 && value <= limit && value == std::floor(value) ? static_cast<Handle>(value) : 0;
+}
 
 // what the core borrows from the host that installed the javascript entry
 struct Host {
@@ -41,6 +50,8 @@ struct Host {
 // binds a core's calls to its host; detach drops its transactions and held functions
 void attach(peach_core* core, const Host& host);
 void detach(peach_core* core);
+// release the active surface's transaction and focus callback before destroying it
+void detachSurface(peach_core* core, peach_surface surface);
 
 struct VideoSnapshot {
   double currentTime;

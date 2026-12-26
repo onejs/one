@@ -19,7 +19,7 @@ export async function androidGameLibrary(
     output,
   }: { target: AndroidRuntimeTarget; ndk: string; engine: string; output: string },
 ) {
-  const clang = androidClang(ndk, target === 'android' ? 'aarch64' : 'x86_64')
+  const clang = androidClang(ndk, target)
   const file = `lib${framework}.so`
   const headers = posixSeparators(join(engine, 'jsc'))
   const configure = [

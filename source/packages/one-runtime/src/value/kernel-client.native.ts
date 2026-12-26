@@ -41,10 +41,6 @@ export class KernelBuilder implements Kernel {
   }
 }
 
-export function isKernel(value: unknown, inputs = 1): value is Kernel {
-  return __peachValue('validKernel', value, inputs, true)
-}
-
 export function validKernel(kernel: Kernel, inputs = 1): boolean {
   return __peachValue('validKernel', kernel, inputs, false)
 }

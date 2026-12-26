@@ -287,13 +287,21 @@ export function assembleMacOSApp({
   })
   const libraryNames = new Set(dylibs.map((library) => basename(library)))
   for (const name of readdirSync(swiftFrameworks)) {
-    if (/^(OneSwiftPackage_|libOne)\w+\.dylib$/.test(name) && !libraryNames.has(name))
+    if (
+      /^(OneSwiftPackage_|OneSwiftPMDeps|libOne)\w*\.dylib$/.test(name) &&
+      !libraryNames.has(name)
+    )
       rmSync(join(swiftFrameworks, name))
   }
   if (dylibs.length) {
     for (const library of dylibs) {
       const installed = join(swiftFrameworks, basename(library))
-      cpSync(library, installed)
+      if (library.endsWith('.framework')) {
+        rmSync(installed, { recursive: true, force: true })
+        cpSync(library, installed, { recursive: true, verbatimSymlinks: true })
+      } else {
+        cpSync(library, installed)
+      }
       codesign([...signingFlags, installed])
     }
   }

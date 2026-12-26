@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, realpathSync } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
 import { loadOneOptions } from '@one/bundler/project-options'
-import { androidModuleInputs } from '../../../one-native-engine/src/androidModuleInputs'
+import { readAndroidModulesPlan } from '../../../one-native-engine/src/androidModuleInputs'
 import { androidKotlinSourceFiles } from '../../../one-v3/src/build/android/androidKotlinRoutes'
 import { androidCredentialArchives, androidEffectArchives } from './archive-inputs'
 import {
@@ -58,21 +58,23 @@ const linked = {
 const peachActivity = plain || reactActivity
 if (options.native && !options.native.reactNative && reactActivity)
   throw new Error(`${activity} requires native.reactNative: true`)
-const kotlinSources = await androidKotlinSourceFiles(root, options)
+const appModules = readAndroidModulesPlan(resolve(inputs))
+const kotlinSources = oneActivity
+  ? (appModules?.sources ?? (await androidKotlinSourceFiles(root, options)))
+  : []
 const serviceArchives = join(inputs, 'one-services')
 const sourceArchives = join(inputs, 'one-native-sources')
-const appModules = androidModuleInputs(root, options)
 const moduleArchives = join(inputs, androidModuleArchiveDirectory)
 // a standalone PeachActivity host compiles app modules and Kotlin routes together
 const standaloneKotlin =
-  activity === 'dev.peach.core.PeachActivity' &&
-  Boolean(appModules || kotlinSources.length)
+  activity === 'dev.peach.core.PeachActivity' && Boolean(appModules)
 if (
-  (appModules || (kotlinSources.length && !oneActivity)) &&
+  appModules &&
+  (appModules.maven.length || appModules.archives.length) &&
   activity !== 'dev.peach.core.PeachActivity'
 ) {
   throw new Error(
-    'native.androidModules and Kotlin source routes require dev.peach.core.PeachActivity',
+    'Android Maven and archive dependencies in one.android.json require dev.peach.core.PeachActivity',
   )
 }
 if (standaloneKotlin && !existsSync(moduleArchives)) {
@@ -88,9 +90,10 @@ if (peachActivity && !oneActivity && !standaloneKotlin) {
   await buildAndroidKotlinSources({
     app: root,
     sources: [],
+    imported: [],
     inputs,
     ndk: process.env.ANDROID_NDK_ROOT ?? androidBunNdk,
-    appModules: { sources: [], archives: [], maven: [] },
+    appModules: { sources: [], imported: [], archives: [], maven: [] },
   })
 }
 const nativeArchives = [

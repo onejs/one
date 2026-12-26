@@ -1771,10 +1771,10 @@ static void resolveFlexibleLength(
   // computeAutoMinMainSize returns Undefined when the feature is off or an
   // explicit `min-{w,h}` already pins the floor, in which case the cached
   // value is also Undefined and `boundAxisWithAutoMin` reduces to `boundAxis`.
+  const float definiteMainSize = sizingModeMainDim == SizingMode::StretchFit
+      ? availableInnerMainDim : YGUndefined;
   if (!node->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto)) {
     // a constrained but indefinite flex container cannot resolve percentages.
-    const float definiteMainSize = sizingModeMainDim == SizingMode::StretchFit
-        ? availableInnerMainDim : YGUndefined;
     const float intrinsicHeight = sizingModeCrossDim != SizingMode::StretchFit ? YGUndefined
         : depth == 1 && layoutMarkerData.rootIntrinsicHeight >= 0
         ? std::min(availableInnerHeight, layoutMarkerData.rootIntrinsicHeight) : availableInnerHeight;
@@ -1802,7 +1802,7 @@ static void resolveFlexibleLength(
     if (flexLine.itemsInFlow.size() > localTargets.size())
       largeTargets.resize(flexLine.itemsInFlow.size());
     targets = largeTargets.empty() ? localTargets.data() : largeTargets.data();
-    resolveCssFlexTargets(flexLine, direction, mainAxis, ownerWidth, mainAxisOwnerSize,
+    resolveCssFlexTargets(flexLine, direction, mainAxis, availableInnerWidth, definiteMainSize,
                           availableInnerMainDim, availableInnerWidth, targets);
   } else {
     for (auto currentLineChild : flexLine.itemsInFlow) {
@@ -1825,8 +1825,8 @@ static void resolveFlexibleLength(
       mainAxis,
       crossAxis,
       direction,
-      ownerWidth,
-      mainAxisOwnerSize,
+      targets ? availableInnerWidth : ownerWidth,
+      targets ? definiteMainSize : mainAxisOwnerSize,
       availableInnerMainDim,
       availableInnerCrossDim,
       availableInnerWidth,
@@ -2380,12 +2380,17 @@ static void calculateLayoutImpl(
   // Max main dimension of all the lines.
   float maxLineMainDim = 0;
   const bool isNodeBaselineLayout = isBaselineLayout(node);
+  const bool cssFlex = !node->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto);
+  const float itemMinMaxMainOwner = cssFlex
+      ? (sizingModeMainDim == SizingMode::StretchFit ? availableInnerMainDim : YGUndefined)
+      : mainAxisOwnerSize;
+  const float itemMinMaxWidthOwner = cssFlex ? availableInnerWidth : ownerWidth;
   for (; startOfLineIterator != flexChildren.end(); lineCount++) {
     auto flexLine = calculateFlexLine(
         node,
         ownerDirection,
-        ownerWidth,
-        mainAxisOwnerSize,
+        itemMinMaxWidthOwner,
+        itemMinMaxMainOwner,
         availableInnerWidth,
         availableInnerMainDim,
         startOfLineIterator,
@@ -2444,7 +2449,7 @@ static void calculateLayoutImpl(
               flexLine.layout.totalFlexGrowFactors > 0
           ? measureGrowingRowWidth(
                 node, flexLine, mainAxis, availableInnerMainDim, availableInnerHeight,
-                heightSizingMode, direction, ownerWidth, mainAxisOwnerSize,
+                heightSizingMode, direction, itemMinMaxWidthOwner, itemMinMaxMainOwner,
                 layoutMarkerData, depth, generationCount)
           : flexLine.sizeConsumed;
       canSkipFlex = canSkipFlex && contentMainDim == flexLine.sizeConsumed;

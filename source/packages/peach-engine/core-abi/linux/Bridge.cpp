@@ -5,13 +5,13 @@
 #include "../core/bridge-commit.h"
 #include "../core/calls.h"
 #include "../core/core.h"
+#include "../keyboard/pc_key.h"
 #include "../markdown/markdown-napi.h"
 #include "../core/PeachCoreOp.h"
 #include "../peach_core_closure.h"
 #include "../peach_core_accessibility.h"
 #include "../peach_core_focus.h"
 #include "../peach_core_css.h"
-#include "../peach_core_gesture.h"
 #include "../peach_core_image.h"
 #include "../peach_core_list.h"
 #include "../peach_core_layers.h"
@@ -60,62 +60,32 @@ void wakeRuntime() {
 constexpr guint xkbOffset = 8;
 
 std::string_view physicalCode(guint code) {
-  static constexpr auto names = [] {
-    std::array<std::string_view, KEY_MAX + 1> names{};
-    names.fill("");
-    for (const auto& [index, name] : std::to_array<std::pair<unsigned, std::string_view>>({
-        {KEY_ESC, "Escape"}, {KEY_TAB, "Tab"}, {KEY_ENTER, "Enter"}, {KEY_SPACE, "Space"},
-        {KEY_LEFTSHIFT, "ShiftLeft"}, {KEY_RIGHTSHIFT, "ShiftRight"},
-        {KEY_LEFTCTRL, "ControlLeft"}, {KEY_RIGHTCTRL, "ControlRight"},
-        {KEY_LEFTALT, "AltLeft"}, {KEY_RIGHTALT, "AltRight"},
-        {KEY_LEFTMETA, "MetaLeft"}, {KEY_RIGHTMETA, "MetaRight"}, {KEY_COMPOSE, "ContextMenu"},
-        {KEY_CAPSLOCK, "CapsLock"}, {KEY_BACKSPACE, "Backspace"}, {KEY_DELETE, "Delete"},
-        {KEY_UP, "ArrowUp"}, {KEY_DOWN, "ArrowDown"}, {KEY_LEFT, "ArrowLeft"}, {KEY_RIGHT, "ArrowRight"},
-        {KEY_HOME, "Home"}, {KEY_END, "End"}, {KEY_PAGEUP, "PageUp"}, {KEY_PAGEDOWN, "PageDown"}, {KEY_INSERT, "Insert"},
-        {KEY_F1, "F1"}, {KEY_F2, "F2"}, {KEY_F3, "F3"}, {KEY_F4, "F4"}, {KEY_F5, "F5"}, {KEY_F6, "F6"},
-        {KEY_F7, "F7"}, {KEY_F8, "F8"}, {KEY_F9, "F9"}, {KEY_F10, "F10"}, {KEY_F11, "F11"}, {KEY_F12, "F12"},
-        {KEY_1, "Digit1"}, {KEY_2, "Digit2"}, {KEY_3, "Digit3"}, {KEY_4, "Digit4"}, {KEY_5, "Digit5"},
-        {KEY_6, "Digit6"}, {KEY_7, "Digit7"}, {KEY_8, "Digit8"}, {KEY_9, "Digit9"}, {KEY_0, "Digit0"},
-        {KEY_Q, "KeyQ"}, {KEY_W, "KeyW"}, {KEY_E, "KeyE"}, {KEY_R, "KeyR"}, {KEY_T, "KeyT"},
-        {KEY_Y, "KeyY"}, {KEY_U, "KeyU"}, {KEY_I, "KeyI"}, {KEY_O, "KeyO"}, {KEY_P, "KeyP"},
-        {KEY_A, "KeyA"}, {KEY_S, "KeyS"}, {KEY_D, "KeyD"}, {KEY_F, "KeyF"}, {KEY_G, "KeyG"},
-        {KEY_H, "KeyH"}, {KEY_J, "KeyJ"}, {KEY_K, "KeyK"}, {KEY_L, "KeyL"},
-        {KEY_Z, "KeyZ"}, {KEY_X, "KeyX"}, {KEY_C, "KeyC"}, {KEY_V, "KeyV"},
-        {KEY_B, "KeyB"}, {KEY_N, "KeyN"}, {KEY_M, "KeyM"},
-        {KEY_GRAVE, "Backquote"}, {KEY_MINUS, "Minus"}, {KEY_EQUAL, "Equal"},
-        {KEY_LEFTBRACE, "BracketLeft"}, {KEY_RIGHTBRACE, "BracketRight"},
-        {KEY_BACKSLASH, "Backslash"}, {KEY_102ND, "IntlBackslash"},
-        {KEY_SEMICOLON, "Semicolon"}, {KEY_APOSTROPHE, "Quote"}, {KEY_COMMA, "Comma"},
-        {KEY_DOT, "Period"}, {KEY_SLASH, "Slash"},
-        {KEY_NUMLOCK, "NumLock"}, {KEY_KPENTER, "NumpadEnter"}, {KEY_KPDOT, "NumpadDecimal"},
-        {KEY_KPPLUS, "NumpadAdd"}, {KEY_KPMINUS, "NumpadSubtract"},
-        {KEY_KPASTERISK, "NumpadMultiply"}, {KEY_KPSLASH, "NumpadDivide"},
-        {KEY_KP0, "Numpad0"}, {KEY_KP1, "Numpad1"}, {KEY_KP2, "Numpad2"}, {KEY_KP3, "Numpad3"},
-        {KEY_KP4, "Numpad4"}, {KEY_KP5, "Numpad5"}, {KEY_KP6, "Numpad6"}, {KEY_KP7, "Numpad7"},
-        {KEY_KP8, "Numpad8"}, {KEY_KP9, "Numpad9"},
-    })) names[index] = name;
-    return names;
-  }();
-  return code >= xkbOffset && code - xkbOffset < names.size() ? names[code - xkbOffset] : "";
+  switch (code - xkbOffset) {
+    case KEY_RIGHTCTRL: return "ControlRight";
+    case KEY_RIGHTALT: return "AltRight";
+    case KEY_LEFTMETA: return "MetaLeft";
+    case KEY_RIGHTMETA: return "MetaRight";
+    case KEY_COMPOSE: return "ContextMenu";
+    case KEY_DELETE: return "Delete";
+    case KEY_UP: return "ArrowUp";
+    case KEY_DOWN: return "ArrowDown";
+    case KEY_LEFT: return "ArrowLeft";
+    case KEY_RIGHT: return "ArrowRight";
+    case KEY_HOME: return "Home";
+    case KEY_END: return "End";
+    case KEY_PAGEUP: return "PageUp";
+    case KEY_PAGEDOWN: return "PageDown";
+    case KEY_INSERT: return "Insert";
+    case KEY_KPENTER: return "NumpadEnter";
+    case KEY_KPSLASH: return "NumpadDivide";
+    default: return peach::input::pcKeyCode(code - xkbOffset);
+  }
 }
 
-napi_value number(napi_env env, double number) {
-  napi_value value;
-  napi_create_double(env, number, &value);
-  return value;
-}
-
-napi_value boolean(napi_env env, bool boolean) {
-  napi_value value;
-  napi_get_boolean(env, boolean, &value);
-  return value;
-}
-
-napi_value text(napi_env env, std::string_view string) {
-  napi_value value;
-  napi_create_string_utf8(env, string.data(), string.size(), &value);
-  return value;
-}
+using peach::napi::boolean;
+using peach::napi::handle;
+using peach::napi::number;
+using peach::napi::text;
 
 std::optional<std::string> optionalText(napi_env env, napi_value value) {
   size_t length = 0;
@@ -148,10 +118,6 @@ std::vector<napi_value> elements(napi_env env, napi_value array) {
   for (uint32_t index = 0; index < length; ++index)
     napi_get_element(env, array, index, &result[index]);
   return result;
-}
-
-napi_value handle(napi_env env, uint64_t handle) {
-  return text(env, std::to_string(handle));
 }
 
 using peach::napi::rect;
@@ -196,12 +162,13 @@ struct Host {
         : host(host), id(std::move(identifier)), desktop(host.application) {}
     ~Window() { close(); }
 
-    void abandon() {
-      if (desktop.core() && desktop.surface()) abandonTransaction(desktop.core(), desktop.surface());
+    void detach() {
+      if (const peach_core_impl::SurfaceScope scope(desktop.core(), desktop.surface()); scope)
+        peach::core_calls::detachSurface(desktop.core(), desktop.surface());
     }
 
     void close() {
-      abandon();
+      detach();
       desktop.close();
       if (onEvents) napi_delete_reference(host.env, std::exchange(onEvents, nullptr));
       domAnimations.clear();
@@ -366,8 +333,8 @@ struct Host {
 
   void closeDesktop() {
     stay = false;
-    primary.abandon();
-    for (auto& [id, window] : windows) window->abandon();
+    primary.detach();
+    for (auto& [id, window] : windows) window->detach();
     markdownHost.reset();
     windows.clear();
     primary.close();
@@ -844,10 +811,9 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
       if (auto property = field(key)) napi_get_value_bool(env, property, &result);
       return result;
     };
-    const auto integer = [&](const char* key) {
-      int32_t result = 0;
-      if (auto property = field(key)) napi_get_value_int32(env, property, &result);
-      return result;
+    const auto integer = [&](const char* key, int32_t initial = 0) {
+      int32_t result;
+      return napi_get_value_int32(env, field(key), &result) == napi_ok ? result : initial;
     };
     Controls::TextStyle style;
     const auto styleProps = field("style");
@@ -873,18 +839,26 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
               float(argb & 255) / 255, float(argb >> 24) / 255};
       }
     }
+    bool spelling;
+    const bool hasSpelling = napi_get_value_bool(env, field("spellCheck"), &spelling) == napi_ok ||
+        napi_get_value_bool(env, field("autoCorrect"), &spelling) == napi_ok;
     host.desktop().controls.configure(node, {
         .text = string("text"),
         .placeholder = string("placeholder").value_or(""),
         .label = string("accessibilityLabel").value_or(""),
         .submitBehavior = string("submitBehavior").value_or(""),
+        .keyboardType = string("keyboardType").value_or(""),
+        .autoCapitalize = string("autoCapitalize").value_or(""),
+        .spellCheck = hasSpelling ? std::optional(spelling) : std::nullopt,
         .eventCount = integer("mostRecentEventCount"),
-        .maxLength = integer("maxLength"),
+        .maxLength = integer("maxLength", -1),
         .rows = integer("rows"),
         .multiline = flag("multiline"),
         .editable = flag("editable", true),
+        .disabled = flag("disabled"),
         .secure = flag("secureTextEntry"),
         .autoFocus = flag("autoFocus"),
+        .showSoftInput = flag("showSoftInputOnFocus", true),
         .style = std::move(style),
     });
     host.desktop().requestFrame();
@@ -1260,33 +1234,8 @@ napi_value start(napi_env env, napi_callback_info info) {
   if (host.application.remote()) return boolean(env, false);
   if (!host.primary.desktop.open(title.c_str(), {}))
     return reject(env, "could not open the Linux desktop host");
-  const peach_gesture_host gestures{&host, nullptr,
-    [](void* user, peach_recognizer recognizer, peach_pointer_phase phase,
-       const peach_gesture_pointer* points, size_t count, double, uint32_t contentTouch) {
-      auto& host = *static_cast<Host*>(user);
-      const auto env = host.env;
-      napi_value batch;
-      napi_create_array_with_length(env, count, &batch);
-      for (size_t index = 0; index < count; ++index) {
-        const auto& point = points[index];
-        napi_value entry;
-        napi_create_object(env, &entry);
-        napi_set_named_property(env, entry, "pointer", number(env, point.pointer));
-        napi_set_named_property(env, entry, "stationary", boolean(env, point.stationary));
-        napi_set_named_property(env, entry, "x", number(env, point.x));
-        napi_set_named_property(env, entry, "y", number(env, point.y));
-        napi_set_named_property(env, entry, "surfaceX", number(env, point.surface_x));
-        napi_set_named_property(env, entry, "surfaceY", number(env, point.surface_y));
-        napi_set_element(env, batch, index, entry);
-      }
-      napi_value payload;
-      napi_create_object(env, &payload);
-      napi_set_named_property(env, payload, "phase", number(env, phase));
-      napi_set_named_property(env, payload, "points", batch);
-      napi_set_named_property(env, payload, "contentTouch", boolean(env, contentTouch));
-      host.emit(host.onEvent, {handle(env, recognizer), text(env, "gesturePointer"), payload});
-    }};
-  peach_core_set_gesture_host(host.application.core(), &gestures);
+  if (peach::napi::attachGestures<wakeRuntime>(host.application.core(), env) != PEACH_OK)
+    return reject(env, "could not install gesture pointers");
   peach::core_calls::attach(host.application.core(), {
     &host,
     // a throw stays pending for the caller, or for the main loop to report
@@ -1532,8 +1481,8 @@ napi_value requestFrame(napi_env env, napi_callback_info info) {
 
 napi_value resourceReady(napi_env env, napi_callback_info info) {
   const Call call(env, info);
-  const auto id = static_cast<peach_resource>(call.num(0));
-  static_cast<Host*>(call.owner)->application.resourceReady(id, call.array<uint8_t>(1, napi_uint8_array));
+  static_cast<Host*>(call.owner)->application.resourceReady(
+      call.resource(0), call.array<uint8_t>(1, napi_uint8_array));
   return nullptr;
 }
 
@@ -1817,26 +1766,6 @@ napi_value pickDocuments(napi_env env, napi_callback_info info) {
   return promise;
 }
 
-napi_value imageSize(napi_env env, napi_callback_info info) {
-  const Call call(env, info);
-  const auto bytes = call.array<uint8_t>(0, napi_uint8_array);
-  auto* encoded = g_bytes_new_static(bytes.data(), bytes.size());
-  GError* error = nullptr;
-  auto* image = gdk_texture_new_from_bytes(encoded, &error);
-  g_bytes_unref(encoded);
-  if (!image) {
-    reject(env, error->message);
-    g_error_free(error);
-    return nullptr;
-  }
-  napi_value result;
-  napi_create_array_with_length(env, 2, &result);
-  napi_set_element(env, result, 0, number(env, gdk_texture_get_width(image)));
-  napi_set_element(env, result, 1, number(env, gdk_texture_get_height(image)));
-  g_object_unref(image);
-  return result;
-}
-
 napi_value value(napi_env env, napi_callback_info info) {
   const Call call(env, info);
   auto& desktop = static_cast<Host*>(call.owner)->desktop();
@@ -1987,7 +1916,7 @@ napi_value install(napi_env env, napi_value exports) {
       {"sendNotification", sendNotification}, {"withdrawNotification", withdrawNotification},
       {"readClipboard", readClipboard}, {"writeClipboard", writeClipboard}, {"pickDocuments", pickDocuments},
       {"desktopPasswords", desktopPasswords}, {"promptAttachmentPath", promptAttachmentPath},
-      {"setColorScheme", setColorScheme}, {"imageSize", imageSize}, {"close", close}};
+      {"setColorScheme", setColorScheme}, {"close", close}};
   for (const auto& [name, callback] : operations) {
     napi_value fn;
     napi_create_function(env, name, NAPI_AUTO_LENGTH, callback, host, &fn);

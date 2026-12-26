@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 
@@ -59,9 +60,10 @@ class ImageSvg final : public peach_paint::SvgImage {
   }
 
   sk_sp<SkPicture> picture(SkSize viewport) override {
-    SkSVGSVG* root = document_->getRoot();
     if (viewport.isEmpty() || !std::isfinite(viewport.width()) || !std::isfinite(viewport.height()))
       return {};
+    std::lock_guard<std::mutex> guard(pictureLock_);
+    SkSVGSVG* root = document_->getRoot();
     if (recorded_ && viewport == viewport_) return recorded_;
     if (!viewBox_) {
       using Axis = SkSVGLengthContext::LengthType;
@@ -85,6 +87,7 @@ class ImageSvg final : public peach_paint::SvgImage {
   sk_sp<SkPicture> maskPicture(SkSize viewport) override {
     if (!maskDocument_ || viewport.isEmpty() ||
         !std::isfinite(viewport.width() + viewport.height())) return {};
+    std::lock_guard<std::mutex> guard(pictureLock_);
     if (maskRecorded_ && viewport == maskViewport_) return maskRecorded_;
     const SkSize unit = SkSize::Make(1, 1);
     const SkSVGLengthContext lengths(maskObjectUnits_ ? unit : viewport, 96);
@@ -170,6 +173,7 @@ class ImageSvg final : public peach_paint::SvgImage {
     maskRegion_ = {mask.getX(), mask.getY(), mask.getWidth(), mask.getHeight()};
   }
 
+  std::mutex pictureLock_;
   sk_sp<SkSVGDOM> document_;
   const SkSVGLength width_, height_;
   const std::optional<SkRect> viewBox_;

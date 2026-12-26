@@ -542,7 +542,6 @@ export type AccessibilityProps = {
   owns?: readonly string[]
   errorMessage?: readonly string[]
 }
-export const AccessibilityRelevant = { additions: 1, removals: 2, text: 4 } as const
 export const AccessibilityRelations = [
   'labelledBy',
   'describedBy',

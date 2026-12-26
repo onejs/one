@@ -3,6 +3,7 @@
 #import "PeachDrawnRow.h"
 #import "PeachHitTest.h"
 #import "PeachJSC.h"
+#import "PeachMenu.h"
 #import "PeachMount.h"
 #import "PeachReactViewController.h"
 #import "PeachScroll.h"
@@ -77,13 +78,17 @@ static uint64_t eventSequence;
 static NSHashTable<PeachGestures*>* activeGestures;
 void PeachBeginGestureEvent(void) { ++eventSequence; }
 
-static bool delaysContentTouches(UIView* target) {
+// bit 0: content view forwards delayed touches to PeachDeliverViewTouches;
+// bit 1: a UIControl consumes them, so only CSS :active highlight still delays.
+static uint8_t delaysContentTouches(UIView* target, bool onField) {
+  bool control = false;
   for (UIView* view = target; view; view = view.superview) {
+    if (!onField && [view isKindOfClass:UIControl.class]) control = true;
     if (![view isKindOfClass:UIScrollView.class]) continue;
     UIScrollView* scroll = static_cast<UIScrollView*>(view);
-    if (scroll.scrollEnabled) return scroll.delaysContentTouches;
+    if (scroll.scrollEnabled) return scroll.delaysContentTouches ? (control ? 2u : 1u) : 0u;
   }
-  return false;
+  return 0u;
 }
 
 // a view by its own testID, else its class inside the nearest testID above it
@@ -605,7 +610,9 @@ static BOOL allTouchesFinished(UIGestureRecognizer* recognizer, UIEvent* event) 
 - (BOOL)selectsRange { return YES; }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer*)recognizer shouldReceiveTouch:(UITouch*)touch {
   if (self.numberOfTouches || PeachInputRootOf(touch.view) != self.view) return NO;
-  self.paragraph = PeachRangeTextAtPoint(touch.view, self.view, [touch locationInView:self.view]);
+  const CGPoint point = [touch locationInView:self.view];
+  if ([PeachContextMenu opensFrom:touch.view in:self.view at:point]) return NO;
+  self.paragraph = PeachRangeTextAtPoint(touch.view, self.view, point);
   return self.paragraph != 0;
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer*)recognizer
@@ -1250,7 +1257,8 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
         }
       }
       hits.push_back(hit);
-      contentTouchDelays.push_back(!stationary && delaysContentTouches(PeachDrawnRowTouchTarget(touch.view)));
+      contentTouchDelays.push_back(
+          stationary ? 0u : delaysContentTouches(PeachDrawnRowTouchTarget(touch.view), onField));
     }
     points.push_back({pointer, stationary ? 1u : 0u, x, y});
     // no responder callback reaches a view uikit dropped or the mount moved, so its lift ends

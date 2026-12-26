@@ -16,6 +16,7 @@ import {
   useState,
 } from 'react'
 import { observeNativeFontLoads } from '../platform/fonts/createNativeFonts'
+import { dispatchPrefetchHint } from '../platform/nativePrefetch'
 import { Scroll, type ScrollEvent, type ScrollHandle } from '../platform/Scroll.ios'
 import { ExactList, type ExactListPlatform, type MeasuredListProps } from './exactList'
 import { ListRowProjection, RowKeyContext } from './itemProjection'
@@ -28,19 +29,9 @@ import {
 } from './nativeListMotion'
 import { NativeTableList } from './nativeTableList'
 import { changeMotion, followThreshold } from './virtualListPolicy'
-import type { VirtualListPrefetchHint, VirtualListProps } from './virtualListTypes'
+import type { VirtualListProps } from './virtualListTypes'
 import type {} from '@one/runtime/native/hostCallContract'
 import type { PeachFrameEvent, PeachListRangeEvent } from '@one/runtime/web/coreContract'
-
-declare global {
-  function __peachCall(op: 'markdownPrefetch', source: string, streaming: number): void
-  function __peachCall(
-    op: 'imagePrefetch',
-    urls: readonly string[],
-    width: number,
-    height: number,
-  ): void
-}
 
 export type {
   VirtualListHandle,
@@ -51,30 +42,6 @@ export type {
 
 const viewportStyle = { flex: 1 }
 const nativeScrollListOverscan = 0.75
-
-function dispatchPrefetchHint(hint: VirtualListPrefetchHint | void) {
-  if (!hint) return
-  if (typeof hint.markdown === 'string' && hint.markdown.length > 0) {
-    const text = hint.markdown.includes('\r')
-      ? hint.markdown.replace(/\r\n?/g, '\n')
-      : hint.markdown
-    __peachCall('markdownPrefetch', text.toWellFormed(), 0)
-  } else if (Array.isArray(hint.markdown)) {
-    for (const part of hint.markdown) {
-      if (!part) continue
-      const text = part.includes('\r') ? part.replace(/\r\n?/g, '\n') : part
-      __peachCall('markdownPrefetch', text.toWellFormed(), 0)
-    }
-  }
-  if (hint.images && hint.images.length > 0) {
-    __peachCall(
-      'imagePrefetch',
-      hint.images,
-      hint.imageSize?.width ?? 0,
-      hint.imageSize?.height ?? 0,
-    )
-  }
-}
 
 const exactPlatform: ExactListPlatform = {
   backgroundBatch: 4,

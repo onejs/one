@@ -1978,10 +1978,12 @@ extern "C" void peach_scene_set_scroll_indicator(
         int white, int rtl) {
     if (slot >= static_cast<int>(scrollIndicators.size())) scrollIndicators.resize(slot + 1);
     ScrollIndicatorRecord& s = scrollIndicators[slot];
-    if (std::isnan(s.lastScroll) || s.horizontal != horizontal)
-        s.lastScroll = minOffset;
+    const bool resetLast = std::isnan(s.lastScroll) || s.horizontal != horizontal;
     s.track = true;
     s.horizontal = horizontal;
+    // seed from the live scroll offset so mounting or re-mounting a view with a
+    // non-zero contentInset or preserved offset does not flash its scrollbar.
+    if (resetLast) s.lastScroll = indicatorOffset(slot, s);
     // peach_core.h PEACH_PERSONALITY_IOS; its peach_surface typedef collides here
     s.ios = personality == 1;
     s.minOffset = minOffset;

@@ -14,9 +14,11 @@ final class PeachScrollSteps {
 
   // a coast asks for its next frame after a step that moved nothing too, as its first one or one at an edge
   void goesOn(View scroll) {
-    if (!coasting.contains(scroll)) coasting.add(scroll);
+    if (!scheduled(scroll)) coasting.add(scroll);
     requestFrame.run();
   }
+
+  boolean scheduled(View scroll) { return coasting.contains(scroll); }
 
   // whether a coast goes on. a frame asked for within one's own turn is taken for that one, so the
   // answer has to ask for the next

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
 import { basename, dirname, extname, join, relative } from '@one/bundler/host-paths'
+import { platformSuffixes } from '@one/route-manifest'
 import { isReactNativeImageAsset } from './assets'
 import { imageDimensions } from './imageDimensions'
 
@@ -16,9 +17,10 @@ function packagedType(path: string) {
 
 function assetName(path: string) {
   const extension = extname(path)
-  const match = /^(.*?)(?:@(\d+(?:\.\d+)?)x)?(?:\.(ios|macos|android|native))?$/.exec(
-    basename(path, extension),
-  )!
+  const match =
+    /^(.*?)(?:@(\d+(?:\.\d+)?)x)?(?:\.(ios|macos|android|windows|linux|desktop|native))?$/.exec(
+      basename(path, extension),
+    )!
   return {
     name: match[1],
     scale: Number(match[2] ?? 1),
@@ -36,25 +38,19 @@ export async function nativeAssetModule(
 ) {
   const directory = dirname(path),
     requested = assetName(path)
-  const variants = new Map<number, string>()
+  const suffixes = platformSuffixes(platform)
+  const variants = new Map<number, { file: string; priority: number }>()
   for (const file of (await readdir(directory)).sort()) {
     const item = assetName(file)
-    if (
-      item.name !== requested.name ||
-      item.type !== requested.type ||
-      (item.platform && item.platform !== platform && item.platform !== 'native')
-    )
-      continue
+    if (item.name !== requested.name || item.type !== requested.type) continue
+    const priority = item.platform ? suffixes.indexOf(item.platform) : suffixes.length
+    if (priority < 0) continue
     const previous = variants.get(item.scale)
-    if (
-      !previous ||
-      item.platform === platform ||
-      (item.platform === 'native' && !assetName(previous).platform)
-    )
-      variants.set(item.scale, join(directory, file))
+    if (!previous || priority < previous.priority)
+      variants.set(item.scale, { file: join(directory, file), priority })
   }
   const scales = [...variants.keys()].sort((a, b) => a - b)
-  const files = scales.map((scale) => variants.get(scale)!)
+  const files = scales.map((scale) => variants.get(scale)!.file)
   if (!files.length) throw new Error(`no native asset variants: ${path}`)
   const bytes = await Promise.all(files.map((file) => readFile(file)))
   const hash = createHash('md5')

@@ -9,7 +9,6 @@
     "./web": "./src/web.ts",
     "./web-cli": "./src/webCli.ts",
     "./peach": "./src/peach.ts",
-    "./release": "./src/release.ts",
     "./runtime": "./src/runtime.ts",
     "./types": "./src/types.ts",
     "./native-hosts": "./src/nativeHosts.ts",

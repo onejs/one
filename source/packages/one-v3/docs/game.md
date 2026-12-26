@@ -5,6 +5,8 @@ description: "ECS-first 3D game engine with typed numeric columns, plugins, sche
 
 `one/game` is One's ECS-first 3D game engine. Everything in a game — entities, transforms, hierarchy, cameras, lights, shadows, look volumes, post effects, audio sources, animations, and physics bodies — is stored in typed numeric columns (`World`). On native platforms the frame path runs in C++ against Dawn/WebGPU directly from shared memory with zero framework JavaScript per frame; on the web the same C++ Frame Core runs lazily as a small standalone Wasm module against browser WebGPU. HTML, CSS, and `one/ui` draw on top as the HUD.
 
+Install the optional `typegpu` peer dependency (`bun add typegpu`) in projects that import `one/game`. Set `typegpu: true` in `one.config.ts` when authoring custom TypeGPU shader functions.
+
 <DocExample name="tidekeep-embed" />
 
 ## World ECS

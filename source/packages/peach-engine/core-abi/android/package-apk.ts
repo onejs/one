@@ -26,7 +26,7 @@ import {
   unpackAndroidArchives,
 } from './archive-inputs'
 import { runJava } from './java'
-import { androidBuildTools, androidBuildToolsVersion, androidSdk } from './sdk'
+import { androidBuildTools, androidBuildToolsVersion, androidSdk, jdkTool } from './sdk'
 
 const PACKAGER_FILE = fileURLToPath(import.meta.url)
 const HOST_RULES = fileURLToPath(new URL('peach-host.pro', import.meta.url))
@@ -133,7 +133,7 @@ function debugKey() {
   const staging = mkdtempSync(join(directory, '.signing-'))
   try {
     const pending = join(staging, 'debug.keystore')
-    run('keytool', [
+    run(jdkTool('keytool'), [
       '-genkeypair',
       '-keystore',
       pending,
@@ -313,7 +313,7 @@ export async function packageAndroidApk(inputs: AndroidApk) {
       copyFileSync(map, mapping)
     }
     if (symbolArchive)
-      run('jar', [
+      runJava('jar', [
         '--create',
         '--no-manifest',
         '--file',
@@ -350,7 +350,7 @@ export async function packageAndroidApk(inputs: AndroidApk) {
         supplied.set(location, destination)
       }
     }
-    run('jar', [
+    runJava('jar', [
       '--update',
       '--no-manifest',
       '--no-compress',
@@ -465,7 +465,7 @@ function packageAndroidBundle({
   for (const [location, path] of archiveLibraries)
     cpSync(path, join(module, 'lib', location), { recursive: true })
   const base = join(staging, 'base.zip')
-  run('jar', ['--create', '--no-manifest', '--file', base, '-C', module, '.'])
+  runJava('jar', ['--create', '--no-manifest', '--file', base, '-C', module, '.'])
   // native libraries stay stored and 16 KB aligned, as in the APK
   const config = join(staging, 'BundleConfig.json')
   writeFileSync(
@@ -499,7 +499,7 @@ function packageAndroidBundle({
       : []),
   ])
   const signed = join(staging, 'signed.aab')
-  run('jarsigner', [
+  run(jdkTool('jarsigner'), [
     '-keystore',
     signing.keystore,
     '-storepass:env',

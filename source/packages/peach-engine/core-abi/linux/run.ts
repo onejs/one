@@ -6,9 +6,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { handleHigh, handleLow } from '@one/runtime/core/web/handle'
 import {
   desktopDevice,
-  desktopHostCall,
+  createDesktopHost,
   desktopMetrics,
+  emitDesktopEvent,
   openDesktopStorage,
+  updateDesktopMetrics,
 } from '../desktop/host'
 import { LinuxGPUCanvas } from './gpu-canvas'
 import type {
@@ -50,15 +52,6 @@ type HostEvent =
       node: string,
       name: 'virtualView',
       value: Parameters<typeof globalThis.peachVirtualViewEvent>[1],
-    ]
-  | [
-      recognizer: string,
-      name: 'gesturePointer',
-      value: {
-        phase: Parameters<typeof globalThis.peachGesturePointer>[1]
-        points: Parameters<typeof globalThis.peachGesturePointer>[2]
-        contentTouch: boolean
-      },
     ]
   | [node: string, name: TextEventName, value: Record<string, unknown>, window: string]
   | [node: string, name: 'switchChange', value: boolean]
@@ -136,7 +129,6 @@ type LinuxAddon = {
   writeClipboard(...args: unknown[]): boolean
   pickDocuments(...args: unknown[]): Promise<{ uri: string; name: string }[] | null>
   setColorScheme(scheme: string): void
-  imageSize(bytes: Uint8Array): [width: number, height: number]
   close(): void
   gi(namespace: string, version: string, name: string): unknown
 }
@@ -189,9 +181,6 @@ const settingsKey = 'ReactNative.Settings'
 const settings: Record<string, unknown> = JSON.parse(
   localStorage.getItem(settingsKey) ?? '{}',
 )
-const imageCache = new Map<string, Uint8Array>()
-const cacheLimit = 16 * 1024 * 1024
-let imageCacheBytes = 0
 let metrics:
   | { width: number; height: number; scale: number; dark: boolean; active: boolean }
   | undefined
@@ -219,6 +208,7 @@ function close() {
     for (const { root } of desktopWindows.values()) root?.close()
     desktopWindows.clear()
   } finally {
+    host.close()
     native.close()
   }
 }
@@ -358,10 +348,6 @@ function deviceMetrics(): DeviceMetrics {
   return desktopMetrics(width, height, scale, dark)
 }
 
-function emit(name: string, value: unknown) {
-  globalThis.__peachCallJSModule?.('RCTDeviceEventEmitter', 'emit', [name, value])
-}
-
 function colorScheme() {
   return metrics?.dark ? 'dark' : 'light'
 }
@@ -374,7 +360,8 @@ function appState() {
   return metrics?.active ? 'active' : 'background'
 }
 
-const desktopCall = desktopHostCall({
+const host = createDesktopHost({
+  resourceReady: native.resourceReady,
   systemName: 'Linux',
   bundleURL: app.href,
   call: native.hostCall,
@@ -395,27 +382,13 @@ Object.assign(globalThis, {
     },
     ImageLoader: {
       getConstants: () => ({}),
-      getSize: async (url: string) => native.imageSize(await loadBytes(url)),
-      getSizeWithHeaders: getImageDimensions,
-      async prefetchImage(url: string) {
-        if (imageCache.has(url)) return true
-        const bytes = await loadBytes(url)
-        if (!imageCache.has(url) && bytes.length <= cacheLimit) {
-          for (const [key, cached] of imageCache) {
-            if (imageCacheBytes + bytes.length <= cacheLimit) break
-            imageCache.delete(key)
-            imageCacheBytes -= cached.length
-          }
-          imageCache.set(url, bytes)
-          imageCacheBytes += bytes.length
-        }
-        return true
+      async getSize(url: string) {
+        const { width, height } = await host.getImageSize(url)
+        return [width, height]
       },
-      async queryCache(urls: string[]) {
-        return Object.fromEntries(
-          urls.filter((url) => imageCache.has(url)).map((url) => [url, 'memory']),
-        )
-      },
+      getSizeWithHeaders: host.getImageSize,
+      prefetchImage: host.prefetchImage,
+      queryCache: host.queryCache,
     },
     SettingsManager: {
       getConstants: () => ({ settings: { ...settings } }),
@@ -434,21 +407,14 @@ Object.assign(globalThis, {
       addListener() {},
       removeListeners() {},
     },
-    AppState: {
-      getConstants: () => ({ initialAppState: appState() }),
-      getCurrentAppState: (receive: (state: { app_state: string }) => void) =>
-        receive({ app_state: appState() }),
-      addListener() {},
-      removeListeners() {},
-    },
+    AppState: host.AppState,
     LinkingManager: {
-      openURL: (href: string) => native.openLink(href),
+      openURL: native.openLink,
       getInitialURL: async () => null,
       addListener() {},
       removeListeners() {},
     },
   },
-  peachOpenLinuxLink: (href: string) => native.openLink(href),
   peachLinuxStartupFailed(error: unknown) {
     appFailure = error
     close()
@@ -461,8 +427,6 @@ Object.assign(globalThis, {
       : Reflect.apply(native.operate, native, ['main', ...args]),
   __peachCall(op: string, ...args: unknown[]) {
     switch (op) {
-      case 'imagePrefetch':
-        return
       case 'commandRole':
         if (desktop && args[0] === 'quit') {
           if (args[1]) globalThis.peachDesktopQuitRequested()
@@ -503,21 +467,18 @@ Object.assign(globalThis, {
         return native.promptAttachmentPath()
       case 'linuxDesktopPasswords':
         return native.desktopPasswords(...args)
-      case 'readLinuxClipboard':
+      case 'openURL':
+        return native.openLink(String(args[0]))
+      case 'readClipboard':
         return native.readClipboard()
-      case 'writeLinuxClipboard':
+      case 'writeClipboard':
         return native.writeClipboard(...args)
       case 'pickLinuxDocuments':
         return pickDocuments(...args)
-      case 'getImageSize': {
-        const source = String(args[0])
-        const url = source.startsWith('/') ? pathToFileURL(source).href : source
-        return getImageDimensions(url)
-      }
       case 'requestFrame':
         return native.requestFrame()
       default:
-        return desktopCall(op, ...args)
+        return host.call(op, ...args)
     }
   },
   peachLinuxAttachRoot: native.attachRoot,
@@ -544,15 +505,7 @@ const windowChanged: WindowChanged = (id, state, width, height, scale, dark) => 
       void import(fileURLToPath(app)).catch(globalThis.peachLinuxStartupFailed)
       return
     }
-    if (previous.dark !== dark) emit('appearanceChanged', { colorScheme: colorScheme() })
-    if (
-      previous.width !== width ||
-      previous.height !== height ||
-      previous.scale !== scale ||
-      previous.dark !== dark
-    ) {
-      globalThis.peachDeviceMetricsChanged?.(deviceMetrics())
-    }
+    updateDesktopMetrics(width, height, scale, dark)
   }
   if (entry) {
     const previous = entry.saved
@@ -579,7 +532,7 @@ const windowChanged: WindowChanged = (id, state, width, height, scale, dark) => 
   }
   const nextAppState = appState()
   if (previousAppState !== nextAppState)
-    emit('appStateDidChange', { app_state: nextAppState })
+    emitDesktopEvent('appStateDidChange', { app_state: nextAppState })
   if (entry) {
     const viewport = entry.viewport
     if (!viewport) {
@@ -611,21 +564,6 @@ const windowChanged: WindowChanged = (id, state, width, height, scale, dark) => 
   }
 }
 
-async function loadBytes(url: string, headers?: Record<string, string>) {
-  const cached = headers ? undefined : imageCache.get(url)
-  if (cached) return cached
-  const resolved = new URL(url, app)
-  if (resolved.protocol === 'file:') return Bun.file(fileURLToPath(resolved)).bytes()
-  const response = await fetch(resolved, { headers })
-  if (!response.ok) throw new Error('asset request failed (' + response.status + ')')
-  return response.bytes()
-}
-
-async function getImageDimensions(url: string, headers?: Record<string, string>) {
-  const [width, height] = native.imageSize(await loadBytes(url, headers))
-  return { width, height }
-}
-
 async function pickDocuments(...args: unknown[]) {
   const files = await native.pickDocuments(...args)
   if (!files) return { canceled: true, assets: null }
@@ -647,19 +585,8 @@ async function pickDocuments(...args: unknown[]) {
   return { canceled: false, assets }
 }
 
-function loadResource(id: number, url: string) {
-  void loadBytes(url).then(
-    (data) => native.resourceReady(id, data),
-    () => native.resourceReady(id, new Uint8Array()),
-  )
-}
-
 function hostEvent(...event: HostEvent) {
   const [node, name, value] = event
-  if (name === 'gesturePointer') {
-    globalThis.peachGesturePointer?.(node, value.phase, value.points, value.contentTouch)
-    return
-  }
   if (name === 'containerPresentation') {
     const id = Number(node)
     return globalThis.peachContainerEvent(
@@ -691,7 +618,7 @@ function hostEvent(...event: HostEvent) {
       name === 'linuxMenuSelected' ||
       name === 'linuxFilesDropped'
     ) {
-      emit(name, { node, value })
+      emitDesktopEvent(name, { node, value })
       globalThis.peachLinuxDesktopEvent?.(...event)
     } else {
       globalThis.peachTextInputEvent?.(node, name, JSON.stringify(value))
@@ -755,7 +682,7 @@ function finish() {
 
 Object.assign(globalThis, { peachLinuxFinish: finish })
 try {
-  native.start(appId, title, windowChanged, loadResource, hostEvent)
+  native.start(appId, title, windowChanged, host.loadResource, hostEvent)
   const appearance = headlessSocket && process.env.ONE_TEST_APPEARANCE
   if (appearance === 'dark' || appearance === 'light') native.setColorScheme(appearance)
 } catch (error) {

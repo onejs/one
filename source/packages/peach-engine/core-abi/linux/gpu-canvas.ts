@@ -7,6 +7,7 @@ export class LinuxGPUCanvas implements GPUCanvasContext {
 
   private config: GPUCanvasConfigurationOut | null = null
   private current: GPUTexture | undefined
+  private pending: GPUTexture | undefined
   private staging: GPUBuffer | undefined
   private mapping = false
   private version = 0
@@ -63,8 +64,12 @@ export class LinuxGPUCanvas implements GPUCanvasContext {
     })
     const texture = this.current
     queueMicrotask(() => {
-      if (this.current === texture)
-        void this.present().catch((error: unknown) => console.error(error))
+      if (this.current !== texture) return
+      this.current = undefined
+      // keep the latest draw while the previous frame maps, even if drawing stops here.
+      this.pending?.destroy()
+      this.pending = texture
+      this.presentPending()
     })
     return this.current
   }
@@ -73,6 +78,8 @@ export class LinuxGPUCanvas implements GPUCanvasContext {
     this.version++
     this.current?.destroy()
     this.current = undefined
+    this.pending?.destroy()
+    this.pending = undefined
     this.hostCall('resetGPUCanvas', this.node)
   }
 
@@ -84,13 +91,18 @@ export class LinuxGPUCanvas implements GPUCanvasContext {
     return undefined
   }
 
-  private async present() {
-    const config = this.config
-    const texture = this.current
-    this.current = undefined
-    if (!texture || !config) return
+  private presentPending() {
+    if (this.mapping || !this.pending || !this.config) return
+    const texture = this.pending
+    this.pending = undefined
+    void this.present(texture, this.config).catch((error: unknown) =>
+      console.error(error),
+    )
+  }
+
+  private async present(texture: GPUTexture, config: GPUCanvasConfigurationOut) {
     try {
-      if (this.mapping || !texture.width || !texture.height) return
+      if (!texture.width || !texture.height) return
       const { device } = config
       const { width, height } = texture
       const stride = Math.ceil((width * 4) / 256) * 256
@@ -133,6 +145,7 @@ export class LinuxGPUCanvas implements GPUCanvasContext {
       }
     } finally {
       texture.destroy()
+      this.presentPending()
     }
   }
 }

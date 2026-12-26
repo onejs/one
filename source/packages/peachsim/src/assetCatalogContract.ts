@@ -189,14 +189,6 @@ export interface SfSymbolImageMetadata extends Omit<
   rightToLeft?: SfSymbolImageMetadata
 }
 
-// the drawing a symbol image view shows in its laid out direction
-export function sfSymbolImageForDirection(
-  drawing: SfSymbolImageMetadata,
-  rightToLeft: boolean,
-): SfSymbolImageMetadata {
-  return rightToLeft && drawing.rightToLeft ? drawing.rightToLeft : drawing
-}
-
 // roundtrip Float64 decimal coordinates with shared svg verb programs.
 export interface SfSymbolPathEncoding {
   format: 'float64-table'

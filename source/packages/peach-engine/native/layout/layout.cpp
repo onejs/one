@@ -1934,7 +1934,12 @@ struct MatchSource {
 };
 using MatchSources = std::unordered_map<std::string, MatchSource>;
 std::unordered_map<int32_t, MatchSources> gMatchSources;
-std::unordered_map<int32_t, peach_swift::Insets> gSwiftRootInsets;
+struct SwiftRootInsets {
+  peach_swift::Insets insets{};
+  peach_swift::Insets band{};
+  bool operator==(const SwiftRootInsets&) const = default;
+};
+std::unordered_map<int32_t, SwiftRootInsets> gSwiftRootInsets;
 
 YGNodeRef rowOwner(YGNodeRef node) {
   YGNodeRef owner = YGNodeGetOwner(node);
@@ -2325,7 +2330,8 @@ class YogaSwiftTree final : public peach_swift::Tree {
       } else
         YGNodeCalculateLayout(node, static_cast<float>(size.width),
                               static_cast<float>(size.height), YGDirectionLTR);
-      if (!gSwiftTextPlacements) placed = {true, size, proposal, {}, {}, {}, x, y};
+      if (!gSwiftTextPlacements)
+        placed = {.valid = true, .size = size, .proposal = proposal, .x = x, .y = y};
     }
     writeFrame(node, x, y, size.width, size.height, swiftTextLeaf);
     for (const int32_t absolute : lists(slot).absolute) {
@@ -4595,14 +4601,17 @@ void placeRoots() {
     bool dirty = std::isnan(placed.width);
     const int32_t window = swiftWindowRoot(slot);
     const bool windowRoot = window >= 0;
-    const auto [reservedTop, reservedBottom, reservedLeft, reservedRight] =
-        peach::one_safe_area::reservedNavigationBodyInsets(peach_core_scene::sceneSlots().handle(slot));
+    const auto [reserved, navBand] =
+        peach::one_safe_area::navigationBodyBand(peach_core_scene::sceneSlots().handle(slot));
     const auto insets = windowRoot ? windowRootInsets(node, width, height)
-        : peach_swift::Insets{reservedTop, reservedLeft, reservedBottom, reservedRight};
-    if (windowRoot || insets != peach_swift::Insets{}) {
-      auto [previous, inserted] = gSwiftRootInsets.try_emplace(slot, insets);
-      dirty = dirty || inserted || previous->second != insets;
-      previous->second = insets;
+        : peach_swift::Insets{reserved[0], reserved[2], reserved[1], reserved[3]};
+    const auto safeBand = windowRoot ? insets
+        : peach_swift::Insets{navBand[0], navBand[2], navBand[1], navBand[3]};
+    const SwiftRootInsets nextRoot{insets, safeBand};
+    if (windowRoot || nextRoot != SwiftRootInsets{}) {
+      auto [previous, inserted] = gSwiftRootInsets.try_emplace(slot, nextRoot);
+      dirty = dirty || inserted || previous->second != nextRoot;
+      previous->second = nextRoot;
     } else {
       dirty |= gSwiftRootInsets.erase(slot) > 0;
     }
@@ -4633,9 +4642,10 @@ void placeRoots() {
         if (window != slot) tree.place(window, 0, 0, {width, height}, proposal, rootInsets);
         peach_swift::placeWindowRoot(tree, window, {width, height}, rootInsets);
       } else {
-        auto band = insets;
-        band.keyboardBottom = keyboardInset - consumed;
-        peach_swift::placeChildren(tree, slot, {width, availableHeight}, proposal, rootInsets, band);
+        auto bleed = insets;
+        auto band = safeBand;
+        bleed.keyboardBottom = band.keyboardBottom = keyboardInset - consumed;
+        peach_swift::placeChildren(tree, slot, {width, availableHeight}, proposal, rootInsets, bleed, band);
       }
       if (!gSwiftMatches.empty()) placeMatchedChildren(tree, node, slot);
       else if (!gMatchSources.empty()) gMatchSources.erase(slot);

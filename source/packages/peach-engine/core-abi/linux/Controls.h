@@ -24,9 +24,11 @@ class Controls {
   };
   struct Props {
     std::optional<std::string> text;
-    std::string placeholder, label, submitBehavior;
-    int eventCount = 0, maxLength = 0, rows = 0;
-    bool multiline = false, editable = true, secure = false, autoFocus = false;
+    std::string placeholder, label, submitBehavior, keyboardType, autoCapitalize;
+    std::optional<bool> spellCheck;
+    int eventCount = 0, maxLength = -1, rows = 0;
+    bool multiline = false, editable = true, disabled = false, secure = false, autoFocus = false;
+    bool showSoftInput = true;
     TextStyle style;
   };
   struct Event {

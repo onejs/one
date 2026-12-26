@@ -8,6 +8,7 @@ import {
   TouchPhase,
   type PeachEvent,
 } from '../../web/coreContract'
+import { resizeEventType } from './dom-observers'
 import { readHandle } from './handle'
 
 export const EVENT_BYTES = 152
@@ -65,7 +66,11 @@ export function readEvents(
       })
     } else if (type === EventType.contextMenu) {
       events.push({ ...base, type, surfaceX: f(24), surfaceY: f(32) })
-    } else if (type === EventType.textSelect || type === EventType.textLink) {
+    } else if (
+      type === EventType.textSelect ||
+      type === EventType.textLink ||
+      type === resizeEventType
+    ) {
       events.push({ ...base, type })
     } else if (type === EventType.frameChanged) {
       events.push({

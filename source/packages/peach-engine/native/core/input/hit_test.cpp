@@ -937,7 +937,6 @@ double deferred_pan_start(int pan, int scroll, double dx, double dy, double step
 bool releases_axis_lock(int pan, int lock, double dx, double dy) {
   if (pan >= 0) {
     const uint32_t gesture = get(pan).gesture;
-    if (gesture & kGestureSwitch) return false;
     if ((gesture & (kGestureDeferredX | kGestureControlTrack)) == (kGestureDeferredX | kGestureControlTrack))
       return false;
     if (gesture & kGestureControl)

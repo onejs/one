@@ -60,7 +60,10 @@ export function renderSwiftPackageModule(
   )
   // sibling contract edits change this hash and require a native rebuild; stale js fails closed.
   const hash = artifacts.hash
-  const watchFiles = Object.keys(artifacts.files).map((file) => join(packageDir, file))
+  const watchFiles = [
+    join(packageDir, 'Package.swift'),
+    ...Object.keys(artifacts.files).map((file) => join(packageDir, file)),
+  ]
   const fill = /@main\s+struct\s+\w+\s*:\s*(SwiftUI\.)?App\b/.test(
     readFileSync(id, 'utf8'),
   )

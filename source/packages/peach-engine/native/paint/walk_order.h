@@ -75,6 +75,12 @@ inline int32_t parentSlot(int32_t slot) {
     return peach_scene::scene_integers[slot * peach_scene::kI32Stride + peach_scene::kParent];
 }
 
+// a positioned box escapes scrolling and clipping below its containing block
+inline int32_t scrollParent(int32_t slot, int32_t parent) {
+    const auto projection = cssPaintProjection(slot);
+    return projection.host >= 0 && projection.containing >= 0 ? projection.containing : parent;
+}
+
 // the realm that lays out a css box projects it and the realm that imports its
 // scene receives that projection; both keep the host's member list and flags here
 bool setCssPaintParent(int32_t slot, CssPaintParent next);

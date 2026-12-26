@@ -51,6 +51,7 @@ R"(
   shadow: f32,
   sigma: f32,
   screen: f32,
+  seam: f32,
   offset: vec2f,
   shift: vec2f,
   color: vec4f,
@@ -145,10 +146,15 @@ R"(
   if (quad.shadow < 0.5 && all(quad.radii == vec4f(0.0))) {
     let pixel = max(vec2f(length(vec2f(dpdx(in.local.x), dpdy(in.local.x))),
                           length(vec2f(dpdx(in.local.y), dpdy(in.local.y)))), vec2f(1e-4));
+    let mask = u32(quad.seam + 0.5);
+    let dMin = vec2f(select(in.local.x, pixel.x, (mask & 1u) != 0u),
+                     select(in.local.y, pixel.y, (mask & 4u) != 0u));
+    let dMax = vec2f(select(quad.size.x - in.local.x, pixel.x, (mask & 2u) != 0u),
+                     select(quad.size.y - in.local.y, pixel.y, (mask & 8u) != 0u));
 )"
     // independent edges retain full coverage at a pixel-aligned square corner
 R"(
-    let edge = clamp(min(in.local, quad.size - in.local) / pixel + vec2f(0.5), vec2f(0.0), vec2f(1.0));
+    let edge = clamp(min(dMin, dMax) / pixel + vec2f(0.5), vec2f(0.0), vec2f(1.0));
     return texel * (quad.opacity * edge.x * edge.y);
   }
   let halfSize = quad.size * 0.5;
@@ -317,7 +323,7 @@ struct QuadUniforms {
   float radii[4];
   float size[2];
   float continuous, opacity, shadow, sigma, screen;
-  float unused;
+  float seam;
   float offset[2];
   float shift[2];
   float color[4];
@@ -608,7 +614,7 @@ class FrameProgram {
         f[kTranslateX] != 0 || f[kTranslateY] != 0 || f[kWidth] != width || f[kHeight] != height ||
         f[kSource] != 0 || f[kSource+1] != 0 || f[kSource+2] != width || f[kSource+3] != height ||
         f[kRadius] != 0 || f[kCornerRadii] != 0 || f[kCornerRadii+1] != 0 || f[kCornerRadii+2] != 0 ||
-        f[kShadowColor+3] != 0 || f[kInkMaterial] > 0)
+        f[kShadowColor+3] != 0 || f[kInkMaterial] > 0 || f[kBackingSeam] != 0)
       return false;
     static constexpr double identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     return std::equal(identity, identity + 16, f + kMatrix) &&
@@ -1075,6 +1081,7 @@ class FrameProgram {
     u.opacity = static_cast<float>(f[kOpacity]);
     u.sigma = static_cast<float>(f[kShadowSigma]);
     u.screen = screen ? 1 : 0;
+    u.seam = f[kKind] == kBackingLayer && !screen ? static_cast<float>(f[kBackingSeam]) : 0.0f;
     u.shift[0] = static_cast<float>(shiftX);
     u.shift[1] = static_cast<float>(shiftY);
     u.offset[0] = static_cast<float>(f[kShadowX]);

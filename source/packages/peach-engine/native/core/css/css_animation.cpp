@@ -942,10 +942,11 @@ bool CssAnimations::sample(NodeAnimations& node, double time, Slot slot, const d
   }
   node.dashOffset.reset();
   for (auto& track : node.tracks) {
-    if (frame && track.base.field == PEACH_FIELD_opacity && node.presentsOpacity()) {
-      // a presented opacity plays on the layer: frames neither sample it nor wait on it.
-      node.opacityEffect |= node.heldOpacityVisible;
-      node.sampled.push_back(node.heldOpacity);
+    if (track.base.field == PEACH_FIELD_opacity && node.presentsOpacity()) {
+      // a presented opacity plays on the layer; keep the un-animated base opacity as the
+      // model so removed/backwards fill reveals the CSS base value at animation end.
+      node.opacityEffect = true;
+      node.sampled.push_back(track.base);
       continue;
     }
     bool settled = false;
@@ -990,10 +991,6 @@ bool CssAnimations::sample(NodeAnimations& node, double time, Slot slot, const d
     }
     if (found == node.sampled.end()) node.sampled.push_back(entry);
     else *found = entry;
-    if (track.base.field == PEACH_FIELD_opacity) {
-      node.heldOpacity = entry;
-      node.heldOpacityVisible = visible;
-    }
   }
   if (!node.shadowTracks.empty()) {
     auto layers = node.shadowBase;
@@ -1149,7 +1146,20 @@ bool CssAnimations::advance(CssHost& host, double time, std::vector<int>& transf
     }
     if (run.unsettled && std::ranges::all_of(run.runs, &Run::settled)) {
       present(host, slot, run, &run, *std::exchange(run.unsettled, nullptr));
-      if (!run.presented.empty()) presented_.insert(slot);
+      if (!run.presented.empty()) {
+        presented_.insert(slot);
+        if (run.presentsOpacity()) {
+          for (const auto& track : run.tracks) {
+            if (track.base.field != PEACH_FIELD_opacity) continue;
+            const auto found = std::ranges::find(run.sampled, PEACH_FIELD_opacity, &peach_style_entry::field);
+            if (found != run.sampled.end()) *found = track.base;
+            else run.sampled.push_back(track.base);
+            const peach_style_entry base[] = {track.base};
+            host.apply(slot, base, layout, transform);
+            break;
+          }
+        }
+      }
     }
     return running;
   };

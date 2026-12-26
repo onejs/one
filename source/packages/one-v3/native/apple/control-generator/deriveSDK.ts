@@ -5148,7 +5148,6 @@ export function deriveViews(
         return value
       }
       for (const argument of byField.values()) {
-        const optionalProp = !required(argument) || choosing || !shared(argument.field)
         if (argument.kind === 'action') {
           actions.push({ prop: argument.field, event: argument.field.slice(2) })
           continue

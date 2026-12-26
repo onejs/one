@@ -177,6 +177,8 @@ constexpr int kMaterialHeight = 29;
 // a backing whose alpha is inked with the UIKit material's adaptive foreground
 constexpr int kInkMaterial = kRecolor;
 constexpr int kInkPoint = kRecolor + 1;
+// interior strip edges of a striped backing (bit 0 left, 1 right, 2 top, 3 bottom)
+constexpr int kBackingSeam = kRecolor + 3;
 
 // a published uikit glass: the op's input block as liquid-glass.ts drawLiquidGlass writes it, and
 // layer pixels per point

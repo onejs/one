@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { androidModuleForFile } from './androidModules'
 import { join } from './hostPaths'
 import {
   kotlinSourceId,
@@ -95,6 +96,7 @@ export function renderKotlinSourceModule(
     ]
       .filter(Boolean)
       .join('\n') + '\n'
-  // the module reads the source itself, so the bundler's watcher never sees it.
-  return { code, watchFiles: [id] }
+  // watch the imported file, its sibling/module sources, manifest and local archives
+  const watchFiles = androidModuleForFile(root, id).watchFiles
+  return { code, watchFiles }
 }

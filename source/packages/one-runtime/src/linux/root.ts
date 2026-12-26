@@ -44,6 +44,7 @@ function mountLinuxRoot(id: string, device: PeachDevice, bridge?: NativeSurfaceB
       ? globalThis.peachLinuxGPUCanvas(node, canvas)
       : null
   core.resetGPUCanvas = globalThis.peachLinuxResetGPUCanvas
+  core.releaseGPUCanvas = (context) => context.unconfigure()
   if (id === 'main') installDOMGlobals(core, () => activeRoot?.activeElement ?? null)
   const surface = core.createSurface(device)
   const root = createRoot(core, surface)

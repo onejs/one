@@ -1,4 +1,3 @@
-import { pathToFileURL } from 'node:url'
 import { join } from './hostPaths'
 import { createModuleResolver } from './resolveModule'
 
@@ -13,11 +12,4 @@ export function findProjectModule(root: string, name: string) {
     mainFields: ['main'],
   })
   return projectModule(join(root, 'package.json'), name).path
-}
-
-export async function importProjectModule(root: string, name: string) {
-  const path = findProjectModule(root, name)
-  if (!path) throw new Error(`Install ${name} in ${root} to use this build plugin`)
-  const { default: entry } = await import(pathToFileURL(path).href)
-  return entry?.__esModule && Object.hasOwn(entry, 'default') ? entry.default : entry
 }

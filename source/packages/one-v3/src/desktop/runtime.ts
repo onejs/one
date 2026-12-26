@@ -77,6 +77,7 @@ const closing = new Map<
 const changeListeners = new Set<Listener>()
 const listListeners = new Set<Listener>()
 const appEvents = new Map<AppEvent, Set<AppHandler>>()
+const opening = new Map<string, () => void>()
 const modeRequests = new Map<string, { mode: WindowMode; done(mode: WindowMode): void }>()
 let windows: readonly WindowRef[] = []
 let desktop: DesktopDeclaration
@@ -219,8 +220,16 @@ export async function openWindow<K extends WindowKind>(
   })
   if (!state) throw new Error('Could not open window ' + kind)
   entries.set(id, { ref, state, close: new Set() })
+  opening.get(id)?.()
+  opening.delete(id)
   publishWindows()
   return ref
+}
+
+// the native open call can mount a window's app before it returns the window's state
+export function windowOpened(id: string) {
+  if (entries.has(id)) return Promise.resolve()
+  return new Promise<void>((resolve) => opening.set(id, resolve))
 }
 
 function closeResult(id: string, outcome: Outcome) {

@@ -2700,21 +2700,19 @@ extern "C" peach_status peach_core_scroll_to(peach_core* core, peach_node handle
 bool peach_core_impl::keyScroll(peach_core* core, int slot, int axis, ScrollStep step, double sign) {
   settleLayout(core);
   for (int at = slot; at >= 0;) {
-    if (auto* css = cssScrollFor(core, at); css && (css->userAxes & (1 << axis))) {
+    if (userScroll(core, at).axes & (1 << axis)) {
       const auto* bounds = lanes(core, at);
       const double before[2] = {bounds[kScrollX], bounds[kScrollY]};
       const double length = bounds[2 + axis];
-      // chromium: 40 px a line, 87.5% of the visible length a page
-      const double distance = step == ScrollStep::line ? 40
-        : step == ScrollStep::page ? std::max(std::floor(length * 0.875), 1.0)
+      const double distance = step == ScrollStep::line ? scrollLine
+        : step == ScrollStep::page ? scrollPage(length)
         : scrollContentExtent(core, at, axis == 0);
       double target[2] = {before[0], before[1]};
       target[axis] += sign * distance;
-      core->active->input->scroll_to(at, target[0], target[1], false, core->active->time);
+      core->active->input->scroll_to(at, target[0], target[1], false, core->active->time, PEACH_SCROLL_USER);
       if (bounds[kScrollX] != before[0] || bounds[kScrollY] != before[1]) return true;
     }
-    const auto projection = peach_paint::cssPaintProjection(at);
-    at = projection.host >= 0 && projection.containing >= 0 ? projection.containing : ints(core, at)[kParent];
+    at = peach_paint::scrollParent(at, ints(core, at)[kParent]);
   }
   return false;
 }
@@ -2745,24 +2743,24 @@ extern "C" peach_status peach_core_animate_scroll(peach_core* core, peach_node h
   return PEACH_OK;
 }
 namespace {
-// each css scroller under the point takes what it can, innermost first
+// each scroller under the point takes what it can, innermost first
 peach_wheel_result wheelScroll(peach_core* core, int hit, double dx, double dy, double time) {
   if (core->active->hostCssScroll) return PEACH_WHEEL_PASSED;
   bool moved = false;
   for (int at = hit; at >= 0 && (dx || dy);) {
-    if (auto* css = cssScrollFor(core, at); css && css->userAxes) {
+    const auto [axes, css] = userScroll(core, at);
+    if ((dx && (axes & 1)) || (dy && (axes & 2))) {
       const auto* bounds = lanes(core, at);
       const double beforeX = bounds[kScrollX], beforeY = bounds[kScrollY];
-      core->active->input->scroll_to(at, beforeX + (css->userAxes & 1 ? dx : 0),
-                                beforeY + (css->userAxes & 2 ? dy : 0), false, time);
+      core->active->input->scroll_to(at, beforeX + (axes & 1 ? dx : 0),
+          beforeY + (axes & 2 ? dy : 0), false, time, PEACH_SCROLL_USER);
       const double consumedX = bounds[kScrollX] - beforeX, consumedY = bounds[kScrollY] - beforeY;
       dx -= consumedX;
       dy -= consumedY;
       moved |= consumedX != 0 || consumedY != 0;
-      if (consumedX || consumedY) cssSnapWheel(core, *css, beforeX, beforeY, time);
+      if (css && (consumedX || consumedY)) cssSnapWheel(core, *css, beforeX, beforeY, time);
     }
-    const auto projection = peach_paint::cssPaintProjection(at);
-    at = projection.host >= 0 && projection.containing >= 0 ? projection.containing : ints(core, at)[kParent];
+    at = peach_paint::scrollParent(at, ints(core, at)[kParent]);
   }
   return moved ? PEACH_WHEEL_SCROLLED : PEACH_WHEEL_PASSED;
 }
@@ -2776,29 +2774,24 @@ extern "C" peach_wheel_result peach_input_wheel(peach_core* core, peach_surface 
   const SurfaceScope scope(core, surface);
   if (!scope || core->active->transaction || !std::isfinite(x) || !std::isfinite(y) ||
       !std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(time)) return PEACH_WHEEL_PASSED;
-  if (inputMode & PEACH_WHEEL_MAGNIFY_FLAG) {
-    if (!core->active->input->wants_wheel()) return PEACH_WHEEL_PASSED;
-    settleLayout(core);
-    const int root = slotOf(core, core->active->container);
-    if (root < 0) return PEACH_WHEEL_PASSED;
-    const uint32_t phase = inputMode & 3u;
-    const auto wp = phase == 0 ? peach::input::gesture::WheelPhase::kPinchStart
-                  : phase == 1 ? peach::input::gesture::WheelPhase::kPinchChange
-                  : phase == 2 ? peach::input::gesture::WheelPhase::kPinchEnd
-                               : peach::input::gesture::WheelPhase::kDelta;
-    if (core->active->input->wheel(root, wp, {x, y, dx, dy, time, true})) {
-      if (core->services.request_frame)
-        core->services.request_frame(core->services.user, core->active->surface);
-      return PEACH_WHEEL_PREVENTED;
-    }
-    return PEACH_WHEEL_PASSED;
-  }
+  const bool zoom = inputMode & PEACH_WHEEL_MAGNIFY_FLAG;
+  const auto phase = peach::recognizers::wheelPhase(inputMode);
+  const bool magnify = phase != peach::input::gesture::WheelPhase::kDelta;
   const bool wantsGestureWheel = core->active->input->wants_wheel();
-  if (!core->active->wheelObservers && core->active->hostCssScroll && !wantsGestureWheel)
+  if (!wantsGestureWheel && (magnify || (!core->active->wheelObservers && core->active->hostCssScroll)))
     return PEACH_WHEEL_PASSED;
   settleLayout(core);
   const int root = slotOf(core, core->active->container);
   if (root < 0) return PEACH_WHEEL_PASSED;
+  const auto gesture = [&] {
+    if (!core->active->input->wheel(root, phase, {x, y, dx, dy, time, zoom})) return false;
+    if (core->services.request_frame)
+      core->services.request_frame(core->services.user, core->active->surface);
+    return true;
+  };
+  // unclaimed ctrl+wheel deltas can scroll. native magnify events carry scale.
+  if (zoom && wantsGestureWheel && gesture()) return PEACH_WHEEL_PREVENTED;
+  if (magnify) return PEACH_WHEEL_PASSED;
   const int hit = (core->active->wheelObservers || !core->active->hostCssScroll)
       ? hitWalk(core, root, x, y).slot : -1;
   if (core->active->wheelObservers) {
@@ -2825,12 +2818,7 @@ extern "C" peach_wheel_result peach_input_wheel(peach_core* core, peach_surface 
       if (blocking) return PEACH_WHEEL_HELD;
     }
   }
-  if (wantsGestureWheel && core->active->input->wheel(root, peach::input::gesture::WheelPhase::kDelta,
-                                                      {x, y, dx, dy, time, false})) {
-    if (core->services.request_frame)
-      core->services.request_frame(core->services.user, core->active->surface);
-    return PEACH_WHEEL_PREVENTED;
-  }
+  if (!zoom && wantsGestureWheel && gesture()) return PEACH_WHEEL_PREVENTED;
   if (core->active->hostCssScroll) return PEACH_WHEEL_PASSED;
   return wheelScroll(core, hit, dx, dy, time);
 }
@@ -3370,7 +3358,12 @@ struct CoreListHost final : peach::list::Host {
 #if defined(__APPLE__)
     if (layersListPreparationPending(core)) return 0;
 #endif
-    return 1;
+    // an Android fling can advance more than a row between display frames.
+    return core->active->device.personality == PEACH_PERSONALITY_ANDROID ? 2 : 1;
+  }
+  bool expandOverscan() const override {
+    // on Android the extra rows keep their subtrees and nearby native views after the fling.
+    return !core->active->hostScroll || core->active->device.personality != PEACH_PERSONALITY_ANDROID;
   }
   void placeRowHidden(int row) override {
     namespace style = peach_core_style;

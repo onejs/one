@@ -29,6 +29,7 @@ globalThis.peachDeviceMetricsChanged = (metrics) => {
     peachDevice.dark !== metrics.dark ||
     peachDevice.width !== metrics.window.width ||
     peachDevice.height !== metrics.window.height ||
+    peachDevice.scale !== metrics.window.scale ||
     reducedMotion !== metrics.reducedMotion ||
     highContrast !== metrics.highContrast
   reducedMotion = metrics.reducedMotion

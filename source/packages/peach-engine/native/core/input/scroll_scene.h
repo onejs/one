@@ -119,6 +119,8 @@ struct PointerGroup {
 };
 enum class WorkerPointerScroll { down, move, up, cancel };
 bool deferPointerScrollDelivery(bool defer);
+// tells the app where a finger's last moves scrolled, when the display frame has yet to
+void deliverHeldPointerScroll(peach_node node);
 bool nativeWheelPhase(int slot, bool ended);
 struct ScrollPanTransfer {
   double adjusted_delta = NAN, sheet_scale = NAN, origin_time = NAN;

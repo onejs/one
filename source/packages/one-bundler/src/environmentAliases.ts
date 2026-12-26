@@ -59,11 +59,11 @@ export function environmentAliases(
           : general && Object.hasOwn(general, specifier)
             ? general[specifier]
             : undefined
+      const isGameTypegpu =
+        importer.startsWith(gameSource) && /^typegpu(?:\/|$)/.test(specifier)
       const target =
         configured ??
-        (importer.startsWith(gameSource) && /^typegpu(?:\/|$)/.test(specifier)
-          ? specifier
-          : undefined) ??
+        (isGameTypegpu ? specifier : undefined) ??
         (specifier === safeAreaPackage
           ? (absorbed[platform] ??= absorbedSafeAreaAliases(root, platform))[specifier]
           : undefined)
@@ -76,8 +76,22 @@ export function environmentAliases(
           try {
             path = resolvePath(target, root)
           } catch (error) {
-            if (!isAbsolute(importer)) throw error
-            path = resolvePath(target, dirname(importer))
+            if (!isAbsolute(importer)) {
+              if (isGameTypegpu)
+                throw new Error(
+                  'one/game requires the optional peer dependency "typegpu". Install it with: bun add typegpu',
+                )
+              throw error
+            }
+            try {
+              path = resolvePath(target, dirname(importer))
+            } catch (nested) {
+              if (isGameTypegpu)
+                throw new Error(
+                  'one/game requires the optional peer dependency "typegpu". Install it with: bun add typegpu',
+                )
+              throw nested
+            }
             cache = false
           }
         }

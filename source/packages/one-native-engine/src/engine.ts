@@ -1,13 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import {
-  existsSync,
-  readFileSync,
-  readdirSync,
-  statSync,
-  watch,
-  type FSWatcher,
-} from 'node:fs'
+import { existsSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs'
 import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
 import { builtinModules, createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
@@ -22,7 +15,7 @@ import {
 import { createBunPlugin } from '@one/bundler/bun'
 import { bunExecutable, bunEnvironment, isBunEmbedded } from '@one/bundler/bun-process'
 import { frameworkFile, frameworkModule } from '@one/bundler/framework-files'
-import { removeRetrying } from '@one/bundler/host-files'
+import { removeRetrying, watchRevision, watchStat } from '@one/bundler/host-files'
 import {
   basename,
   dirname,
@@ -377,7 +370,7 @@ export interface NativeEngineOptions {
   // served URL for an asset referenced by a module
   assetUrl?: (file: string) => string
   onUpdate?: (update: NativeUpdate) => void
-  rebuildSwiftHost?: () => Promise<void>
+  rebuildNativeHost?: () => Promise<void>
 }
 
 export type WebEngineOptions = Omit<NativeEngineOptions, 'platform'> & {
@@ -425,7 +418,7 @@ async function createNativeEngine(
   options: NativeEngineOptions | WebEngineOptions,
   dev: boolean,
 ) {
-  const root = resolve(options.root)
+  const root = modulePath(await realpath(resolve(options.root)))
   const projectImporter = join(root, 'package.json')
   const projectPackages = new Set(options.projectPackages)
   const dependencyPaths = options.dependencyRoot
@@ -437,7 +430,7 @@ async function createNativeEngine(
   // sources keep their paths across starts: refresh family ids name them, and
   // the module cache keeps only code that names no per-start path
   const sources = join(dirname(cache), 'sources')
-  const buildCwd = modulePath(await realpath(root))
+  const buildCwd = root
   const epoch = randomUUID()
   const bun = options.bun ?? 'bun'
   const buildInProcess =
@@ -553,24 +546,20 @@ async function createNativeEngine(
   const ordinals = new Map<string, number>()
   const maps = new Map<string, string>()
   const watchers = new Map<string, FSWatcher>()
+  let rootWatcher: FSWatcher | undefined
+  const underRoot = (path: string) => path === root || path.startsWith(root + '/')
   let watchOwners = new Map<string, Set<string>>()
   let directoryOwners = new Map<string, Set<string>>()
   // a directory owner depends on the entries a directory lists (resolution and
   // globs); macOS also reports metadata-only events on watched directories,
   // which must not invalidate it.
   const directoryListings = new Map<string, string>()
-  const listing = (directory: string) =>
-    existsSync(directory) ? readdirSync(directory).sort().join('\0') : ''
   let deferredModules = new Set<string>()
   const dirty = new Set<string>()
   const revisions = new Map<string, string>()
-  function revision(file: string) {
-    const stat = statSync(file, { throwIfNoEntry: false, bigint: true })
-    return stat ? `${stat.ino}:${stat.mtimeNs}:${stat.size}` : ''
-  }
   function markChanged(file: string) {
     if (revisions.has(file)) {
-      const next = revision(file)
+      const next = watchRevision(file)
       if (revisions.get(file) === next) return
       revisions.set(file, next)
     }
@@ -580,6 +569,19 @@ async function createNativeEngine(
     | { files: Set<string>; directories: Set<string>; error: unknown }
     | undefined
   let scheduled: ReturnType<typeof setTimeout> | undefined
+  let watcherSweep: ReturnType<typeof setTimeout> | undefined
+  function scheduleWatcherSweep(delay = 500) {
+    if (closed || process.platform !== 'darwin' || (!rootWatcher && !watchers.size))
+      return
+    clearTimeout(watcherSweep)
+    watcherSweep = setTimeout(() => {
+      watcherSweep = undefined
+      if (closed || (!rootWatcher && !watchers.size)) return
+      const started = performance.now()
+      if (!scheduled && !pendingUpdates) flushWatchedUpdates()
+      scheduleWatcherSweep(Math.max(500, Math.ceil((performance.now() - started) * 100)))
+    }, delay)
+  }
   const web = options.platform === 'web'
   const deferredRoutes = web || options.deferredRouteUrl !== undefined
   const reactNative = !web && !options.conditions?.includes('one-native')
@@ -700,8 +702,7 @@ async function createNativeEngine(
         if (optional) return
         if (missingDirectories && (specifier.startsWith('.') || isAbsolute(specifier))) {
           let directory = dirname(resolve(dirname(origin), specifier))
-          while (!statSync(directory, { throwIfNoEntry: false })?.isDirectory())
-            directory = dirname(directory)
+          while (!watchStat(directory)?.isDirectory()) directory = dirname(directory)
           missingDirectories.add(directory)
         }
         throw new Error(
@@ -1553,8 +1554,17 @@ async function createNativeEngine(
     }
   }
 
+  function syncDirectory(directory: string) {
+    if (!directoryOwners.has(directory)) return
+    const next = watchRevision(directory)
+    if (next === directoryListings.get(directory)) return
+    directoryListings.set(directory, next)
+    for (const id of directoryOwners.get(directory) ?? []) dirty.add(id)
+  }
+
   // a bundle request can beat delivery of the filesystem events for the same edit.
   function flushWatchedUpdates() {
+    for (const directory of directoryListings.keys()) syncDirectory(directory)
     for (const file of revisions.keys()) markChanged(file)
     clearTimeout(scheduled)
     scheduled = undefined
@@ -1608,7 +1618,7 @@ async function createNativeEngine(
     if (failedUpdate) {
       const retry = new Set([entry])
       for (const file of failedUpdate.files)
-        if (!watchOwners.has(file) && existsSync(dirname(file)))
+        if (!watchOwners.has(file) && watchStat(dirname(file))?.isDirectory())
           watchOwners.set(file, retry)
       for (const directory of failedUpdate.directories)
         directoryOwners.set(
@@ -1625,33 +1635,50 @@ async function createNativeEngine(
         !file.includes('/node_modules/') &&
         !revisions.has(file)
       )
-        revisions.set(file, revision(file))
+        revisions.set(file, watchRevision(file))
     const directories = new Set(
       [
         ...[...watchOwners.keys()].map((file) => dirname(file)),
         ...directoryOwners.keys(),
       ].filter((directory) => !isBunEmbedded(directory)),
     )
+    for (const directory of directoryListings.keys())
+      if (!directoryOwners.has(directory)) directoryListings.delete(directory)
+    for (const directory of directoryOwners.keys())
+      if (!directoryListings.has(directory))
+        directoryListings.set(directory, watchRevision(directory))
+    // on macOS, opening or closing any fs.watch restarts Bun's process-wide FSEvents stream
+    // and drops events for sibling watchers, so keep one recursive watcher per root
+    if (process.platform === 'darwin' && !rootWatcher) {
+      rootWatcher = watch(root, { recursive: true }, (_, filename) => {
+        if (filename) {
+          const changed = modulePath(resolve(root, filename.toString()))
+          syncDirectory(dirname(changed))
+          syncDirectory(changed)
+          markChanged(changed)
+        } else {
+          for (const directory of directoryListings.keys()) syncDirectory(directory)
+          for (const file of revisions.keys()) markChanged(file)
+        }
+        if (dirty.size && !scheduled) scheduled = setTimeout(flushWatchedUpdates, 0)
+      })
+    }
+    const perDirectory = new Set(
+      rootWatcher
+        ? [...directories].filter((directory) => !underRoot(directory))
+        : directories,
+    )
     for (const [directory, watcher] of watchers) {
-      if (!directories.has(directory)) {
+      if (!perDirectory.has(directory)) {
         watcher.close()
         watchers.delete(directory)
-        directoryListings.delete(directory)
       }
     }
-    for (const directory of directories) {
-      if (directoryOwners.has(directory) && !directoryListings.has(directory))
-        directoryListings.set(directory, listing(directory))
+    for (const directory of perDirectory) {
       if (watchers.has(directory)) continue
       const watcher = watch(directory, (_, filename) => {
         const changed = filename ? resolve(directory, filename.toString()) : undefined
-        if (directoryOwners.has(directory)) {
-          const next = listing(directory)
-          if (next !== directoryListings.get(directory)) {
-            directoryListings.set(directory, next)
-            for (const id of directoryOwners.get(directory) ?? []) dirty.add(id)
-          }
-        }
+        syncDirectory(directory)
         if (changed) markChanged(changed)
         else
           for (const file of watchOwners.keys())
@@ -1659,6 +1686,14 @@ async function createNativeEngine(
         if (dirty.size && !scheduled) scheduled = setTimeout(flushWatchedUpdates, 0)
       })
       watchers.set(directory, watcher)
+    }
+    // macos fsevents attaches asynchronously in bun and can drop edits silently
+    if (process.platform === 'darwin') {
+      if ((rootWatcher || watchers.size) && !watcherSweep) scheduleWatcherSweep()
+      else if (!rootWatcher && !watchers.size && watcherSweep) {
+        clearTimeout(watcherSweep)
+        watcherSweep = undefined
+      }
     }
   }
 
@@ -1912,8 +1947,11 @@ globalThis.__oneConnectReactDevTools = () => {
         `],${JSON.stringify(removed)});\n`,
       )
       if (!closed) {
-        if (options.rebuildSwiftHost && sent.some(({ id }) => id.endsWith('.swift')))
-          await options.rebuildSwiftHost()
+        if (
+          options.rebuildNativeHost &&
+          sent.some(({ id }) => id.endsWith('.swift') || id.endsWith('.kt'))
+        )
+          await options.rebuildNativeHost()
         else options.onUpdate?.({ type: 'update', bundle })
       }
       return bundle
@@ -2150,6 +2188,10 @@ globalThis.__oneConnectReactDevTools = () => {
       closed = true
       clearTimeout(scheduled)
       scheduled = undefined
+      clearTimeout(watcherSweep)
+      watcherSweep = undefined
+      rootWatcher?.close()
+      rootWatcher = undefined
       for (const watcher of watchers.values()) watcher.close()
       await work
       await preparedUpdate

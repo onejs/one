@@ -1977,12 +1977,11 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   UITableViewCell* cell = [tableView cellForRowAtIndexPath:indexPath];
   UIView* hit = [tableView hitTest:point withEvent:nil];
   if (!cell || ![hit isDescendantOfView:cell]) return nil;
-  if (PeachRangeTextAtPoint(hit, tableView, point)) return nil;
   // a touch on a drawn row lands on its drawing; hit-test the shelved subtree so nested triggers are found
   for (UIView* view = PeachDrawnRowHitTarget(hit, tableView, point); view && view != cell; view = view.superview) {
     if (PeachDrawnRowView* owner = PeachDrawnRowForShelf(view)) view = owner;
     if (PeachContextMenu* menu = [PeachContextMenu menuForView:view inTable:tableView]) {
-      return [menu tableConfiguration];
+      return [menu tableConfigurationFrom:hit at:point];
     }
   }
   return nil;

@@ -165,6 +165,35 @@ inline bool hasGlassCover(int root) {
     return !rootGlassCoversFor(root).empty();
 }
 
+inline bool hasActiveGlassCover(double now) {
+    if (glassCoverSlots.empty() || !(now > 0)) return false;
+    for (const int coverSlot : glassCoverSlots) {
+        const auto& own = nodeProps(coverSlot).get("__peachCoversGlass");
+        if (!validGlassCoverValue(own)) continue;
+        const double from = own.get("from").number;
+        const double to = own.get("to").number;
+        const double start = own.get("start").number;
+        if (from == to) continue;
+        if (now <= start || std::abs(glassCoverProgress(from, to, start, now) - to) >= 1.0 / 2048)
+            return true;
+    }
+    return false;
+}
+
+inline void activeGlassCoverSlots(double now, std::vector<int>& out) {
+    if (glassCoverSlots.empty() || !(now > 0)) return;
+    for (const int coverSlot : glassCoverSlots) {
+        const auto& own = nodeProps(coverSlot).get("__peachCoversGlass");
+        if (!validGlassCoverValue(own)) continue;
+        const double from = own.get("from").number;
+        const double to = own.get("to").number;
+        const double start = own.get("start").number;
+        if (from == to) continue;
+        if (now <= start || std::abs(glassCoverProgress(from, to, start, now) - to) >= 1.0 / 2048)
+            out.push_back(coverSlot);
+    }
+}
+
 inline bool glassMemberCurrent(const GlassMemberFacts& member) {
     using namespace peach_scene;
     return member.slot >= 0 && scene_integers[member.slot * kI32Stride + kTag] == member.tag;

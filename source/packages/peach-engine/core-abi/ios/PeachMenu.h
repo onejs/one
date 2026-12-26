@@ -20,10 +20,12 @@ UIMenuElement* PeachRecordMenuElement(const peach_container::MenuElement& elemen
 @interface PeachContextMenu : NSObject <PeachContainer, UIContextMenuInteractionDelegate>
 + (PeachContextMenu*)menuForView:(UIView*)view inTable:(UITableView*)table;
 + (PeachContextMenu*)menuForConfiguration:(UIContextMenuConfiguration*)configuration;
+// whether holding `point` opens a context menu, which then takes the hold from the text there
++ (BOOL)opensFrom:(UIView*)hit in:(UIView*)view at:(CGPoint)point;
 // a context menu opens from view or one of its ancestors
 - (void)configureMenu:(const peach_container::ContextMenu&)spec emit:(PeachContainerEmit)emit;
 - (void)attachToView:(UIView*)view table:(UITableView*)table;
-- (UIContextMenuConfiguration*)tableConfiguration;
+- (UIContextMenuConfiguration*)tableConfigurationFrom:(UIView*)hit at:(CGPoint)point;
 - (UITargetedPreview*)preview;
 - (void)unmount;
 + (BOOL)hasSettlingPress;

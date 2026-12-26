@@ -3,10 +3,6 @@
 
 const KEYS = new Set(['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageDown', 'PageUp'])
 
-export function isListKey(key: string) {
-  return KEYS.has(key)
-}
-
 // the index `key` moves to from `current` (-1 for none), or undefined when the
 // key does not move. `page` is how many items a page key skips.
 export function listIndex(

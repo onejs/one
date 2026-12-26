@@ -14,11 +14,9 @@ import { basename, dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveAppleApp, type OneNativeApp } from '@one/bundler/project-options'
 import { bundleCoreApp } from '@one/native-engine/bundle-app'
-import { androidModuleInputs } from '../../../one-native-engine/src/androidModuleInputs'
 import { resolveReactNativeManifest } from '../../../one-native-engine/src/hostPackages'
 import { writeNativeAssets } from '../../../one-native-engine/src/nativeAssets'
 import { requireNitroGenerator } from '../../../one-native-engine/src/serviceGraph'
-import { androidKotlinSourceFiles } from '../../../one-v3/src/build/android/androidKotlinRoutes'
 import { generateAndroidApp } from '../../../one-v3/src/build/iosApp'
 import { embeddedUpdate } from '../../../one-v3/src/updates/embeddedUpdate'
 import { readZipEntry, readZipFile } from '../build/zip'
@@ -49,8 +47,46 @@ import {
   readAndroidRuntime,
   type AndroidRuntimeTarget,
 } from './runtime'
-import { androidNdkTool, requireJdk } from './sdk'
+import { androidNdkTool, jdkTool, requireJdk } from './sdk'
 import { androidServiceLibraries } from './service-inputs'
+import type { AndroidModuleInputs } from '@one/bundler/android-modules'
+
+// the keystore's passwords and, when it holds more than one key, the alias
+function releaseSigning(keystore: string): AndroidReleaseSigning {
+  const storePassword = 'ONE_ANDROID_KEYSTORE_PASSWORD'
+  if (!process.env[storePassword])
+    throw new Error(`Set ${storePassword} to sign with ${keystore}`)
+  const keyPassword = process.env.ONE_ANDROID_KEY_PASSWORD
+    ? 'ONE_ANDROID_KEY_PASSWORD'
+    : storePassword
+  let alias = process.env.ONE_ANDROID_KEY_ALIAS
+  if (!alias) {
+    const listing = execFileSync(
+      jdkTool('keytool'),
+      [
+        '-J-Duser.language=en',
+        '-list',
+        '-v',
+        '-keystore',
+        keystore,
+        '-storepass:env',
+        storePassword,
+      ],
+      { encoding: 'utf8', windowsHide: true },
+    )
+    const keys = [
+      ...listing.matchAll(
+        /^Alias name: (.+)\r?\n(?:.+\r?\n)*?Entry type: PrivateKeyEntry$/gm,
+      ),
+    ]
+    if (keys.length !== 1)
+      throw new Error(
+        `${keystore} holds ${keys.length} keys; set ONE_ANDROID_KEY_ALIAS to choose one`,
+      )
+    alias = keys[0][1]
+  }
+  return { keystore, alias, storePassword, keyPassword }
+}
 
 export async function assembleInstalledAndroidApp({
   root,
@@ -60,7 +96,7 @@ export async function assembleInstalledAndroidApp({
   target,
   abi,
   unsigned,
-  signing,
+  keystore,
   version,
   versionCode,
   devURL,
@@ -72,12 +108,14 @@ export async function assembleInstalledAndroidApp({
   target: AndroidRuntimeTarget
   abi: string
   unsigned: boolean
-  signing?: AndroidReleaseSigning
+  keystore?: string
   version?: string
   versionCode?: number
   // a development app loads and reloads its bundle from this dev server URL
   devURL?: URL
 }) {
+  requireJdk()
+  const signing = keystore ? releaseSigning(keystore) : undefined
   mkdirSync(output, { recursive: true })
   const runtime = readAndroidRuntime(
     runtimeDirectory,
@@ -86,7 +124,6 @@ export async function assembleInstalledAndroidApp({
     output,
     join(toolDirectory, 'bin/one-linux-vm'),
   )
-  requireJdk()
   const { sdk } = sdkTools(37, process.env.ANDROID_NDK_ROOT ? undefined : runtime.ndk)
   const ndk = process.env.ANDROID_NDK_ROOT || join(sdk, 'ndk', runtime.ndk)
   const strip = androidNdkTool(ndk, 'llvm-strip')
@@ -140,7 +177,6 @@ export async function assembleInstalledAndroidApp({
     throw new Error(
       'Set native.reactNative to true to use the One React Native Android runtime',
     )
-  const kotlinRoutes = await androidKotlinSourceFiles(root, app.options)
   const services = androidConfiguredServices(manifest)
   if (reactNative && Object.values(services).some(Boolean))
     throw new Error(
@@ -158,7 +194,7 @@ export async function assembleInstalledAndroidApp({
     platform: 'android',
     compiled: !devURL,
   })
-  const appModules = androidModuleInputs(root, app.options, graph.androidModulePackages)
+  const appModules = graph.androidModules
   if (graph.nativeAssets?.size && !runtime.features.includes('bundledAssets'))
     throw new Error('Install a One Android runtime with bundled asset support')
   const features = graph.drawing ? ['drawing'] : []
@@ -286,18 +322,16 @@ export async function assembleInstalledAndroidApp({
   }
   // an app with Kotlin modules or routes compiles just its own sources
   // against the runtime; an app with neither runs no Gradle at all
-  const appKotlin =
-    appModules || kotlinRoutes.length
-      ? await appKotlinInputs({
-          root,
-          output,
-          runtime,
-          ndk,
-          modules: appModules ?? { sources: [], archives: [], maven: [] },
-          routes: kotlinRoutes,
-          shipped,
-        })
-      : []
+  const appKotlin = appModules
+    ? await appKotlinInputs({
+        root,
+        output,
+        runtime,
+        ndk,
+        modules: appModules,
+        shipped,
+      })
+    : []
   // a service library may need one an unlinked feature leaves out
   const runtimeLibraries = await androidServiceLibraries(
     androidLinkedServices
@@ -445,21 +479,20 @@ async function appKotlinInputs({
   runtime,
   ndk,
   modules,
-  routes,
   shipped,
 }: {
   root: string
   output: string
   runtime: ReturnType<typeof readAndroidRuntime>
   ndk: string
-  modules: NonNullable<ReturnType<typeof androidModuleInputs>>
-  routes: string[]
+  modules: AndroidModuleInputs
   shipped: string[]
 }) {
   const inputs = join(output, 'app-kotlin')
   const { archive } = await buildAndroidKotlinSources({
     app: root,
-    sources: [...new Set([...modules.sources, ...routes])].sort(),
+    sources: modules.sources,
+    imported: modules.imported,
     inputs,
     ndk,
     appModules: modules,

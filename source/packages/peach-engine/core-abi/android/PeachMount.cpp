@@ -1,6 +1,7 @@
 #include "../peach_core_accessibility.h"
 #include "../peach_core_image.h"
 #include "../peach_core_layers.h"
+#include "../peach_core_list.h"
 #include "../peach_core_mount.h"
 #include "../peach_core_vector.h"
 #include "../closure/android-text.h"
@@ -15,6 +16,11 @@
 #include "../../native/core/resources.h"
 #include "../../native/core/vector/picture.h"
 #include "../paint/svg_images.h"
+#include "../../native/core/style/gradient_style.h"
+#include "../../native/core/style/visual_style.h"
+#include "../../native/paint/border_image.h"
+#include "../../native/paint/css_mask.h"
+#include "../../native/paint/damage.h"
 #include "../../native/paint/walk_order.h"
 #include "../../native/scene_table.h"
 #include "include/core/SkCanvas.h"
@@ -39,7 +45,10 @@ namespace {
 constexpr jint kMountUnchanged = -1;
 // only nodes whose published record changed reached java
 constexpr jint kMountPartial = -2;
-using MountState = std::array<jlong, 8>;
+// how many elements out of sight one publish makes views for, so a scroll finds them ready and no
+// frame is late for them
+constexpr uint32_t kViewsAhead = 32;
+using MountState = std::array<jlong, 9>;
 using MountRecord = std::array<uint64_t, 54>;
 
 // what java last received for each node, so an unchanged node costs no jni call
@@ -48,38 +57,65 @@ struct Published {
     MountRecord record{};
     uint32_t pass = 0;
     // what a pass reads again below the node: nothing it was not told of, its children, or everything
-    enum { Told, Children, All } reads = Told;
-    // its children as java holds them, and as this pass places them
+    enum Reads { Told, Children, All } reads = Told;
+    // the parent it was read under, and its own children as the last pass and this one place them
+    jlong parent = 0;
     std::vector<jlong> children, placed;
-    // elided descendants whose views live under this host, kept so removal never leaks them
-    std::vector<jlong> elidedOwned, elidedPlaced;
     // an elided layout-only box holds no android view; its children mount under host with dp offset
     bool elided = false;
     bool hidden = false;
     jlong host = 0;
     double offsetX = 0, offsetY = 0, width = 0, height = 0;
-    // its place among its siblings, the last such place this pass met among its children, and whether
-    // they left that order. java keeps the order of what it holds, so a gap or a new sibling moves none
-    jint index = 0, last = -1;
-    bool reordered = false;
-    bool keeps(const Entry& child) {
-      if (child.index <= last) reordered = true;
-      last = child.index;
-      return !reordered;
+    // the views it holds, or gives its host when elided, and where it stands among its parent's
+    jint views = 0, index = 0;
+    // an elided box's first place among its host's views, at the last pass (-1 for none) and at this one
+    jint stood = 0, stands = 0;
+    // next view in the old order, or -1 once the order changed
+    jint next = 0;
+    void read(uint32_t in, Reads below, jint before = 0, jint now = 0) {
+      pass = in;
+      reads = below;
+      stood = before;
+      stands = now;
+      views = 0;
+      next = 0;
     }
   };
   // entry 0 holds the roots
   std::unordered_map<jlong, Entry> nodes;
+  // puts a node next under its parent, and its views next in the host they stand in
+  void add(jlong handle, Entry& entry, Entry& parent, const Entry& host, jint views) {
+    entry.index = host.views - parent.stands;
+    parent.placed.push_back(handle);
+    for (auto* holder = &parent;; holder = &nodes.at(holder->parent)) {
+      holder->views += views;
+      if (!holder->elided) return;
+    }
+  }
   std::vector<jlong> visited;
   std::unordered_set<jlong> pinned, pinnedAncestors, directParents;
   uint64_t pinnedAncestorsGen = ~uint64_t(0);
   uint32_t pass = 0;
+  // elements out of sight still wait for their views
+  bool waiting = false;
 };
+
+template <typename Value>
+bool displays(peach_core* core, int slot, Value value) {
+  const auto& layout = core->cold[slot].layout();
+  const auto display = peach_core_style::k_display;
+  return layout.unit[display] && layout.value[display] == value;
+}
+
+// it has no view, and its children go in the one around it
+bool displaysContents(peach_core* core, int slot) {
+  return displays(core, slot, PEACH_ENUM_display_contents);
+}
 
 struct Mount {
   JNIEnv* env;
   jobject view;
-  jmethodID node;
+  jmethodID node, leave;
   peach_core* core;
   bool accessibility;
   bool drawnScopes;
@@ -87,6 +123,56 @@ struct Mount {
   bool partial;
   // java reads more than the record for these nodes, and places their children by call order
   const std::unordered_set<jlong>& forced;
+  uint32_t ahead = 0;
+  // the elements above those out of sight that still wait for their views
+  std::vector<int> waiting;
+
+  // the slot of the element whose view holds another's, given its parent's
+  int viewParent(int parent) const {
+    while (parent >= 0 && displaysContents(core, parent))
+      parent = core->table->integers(parent)[peach_scene::kParent];
+    return parent;
+  }
+  jlong key(int slot) const {
+    return slot < 0 || slot == core->active->container ? 0 : static_cast<jlong>(core->table->handle(slot));
+  }
+
+  // only skip a gap if java has already detached those rows. a live sibling can still
+  // move later in the walk, shifting any view we skipped ahead of it.
+  bool keeps(Published::Entry& holder, jint at, jint views) const {
+    auto& next = holder.next;
+    if (next < 0) return false;
+    while (next < at && size_t(next) < holder.children.size()) {
+      const auto handle = holder.children[next];
+      const auto& child = published.nodes.at(handle);
+      if (child.elided || child.index != next || (child.pass && peach_core_impl::slotOf(core, handle) >= 0)) break;
+      ++next;
+    }
+    if (next != at) {
+      next = -1;
+      return false;
+    }
+    next += views;
+    return true;
+  }
+
+  // java lets go of the view of an element left out before it places its siblings. one with no view of its
+  // own has its children's in the one around it
+  void leaveOut(int slot) {
+    const auto handle = key(slot);
+    const auto entry = published.nodes.find(handle);
+    const bool known = entry != published.nodes.end();
+    if (displaysContents(core, slot) || (known && entry->second.elided)) {
+      for (int child = core->table->integers(slot)[peach_scene::kFirstChild]; child >= 0;
+           child = core->table->integers(child)[peach_scene::kNextSibling])
+        leaveOut(child);
+      return;
+    }
+    if (known && !env->ExceptionCheck()) {
+      entry->second.pass = 0;
+      env->CallVoidMethod(view, leave, handle);
+    }
+  }
 };
 constexpr size_t kParentField = 0;
 
@@ -95,21 +181,49 @@ int changesOf(const Mount& mount, int slot) {
   return size_t(slot) < changes.size() ? changes[slot] : 0;
 }
 
-// no change was reported in the subtree, and java holds it in this place
+// a layout-only box that needs a view all the same
+bool needsView(const Mount& mount, int slot, jlong handle, jlong parentKey) {
+  const auto& cold = mount.core->cold[slot];
+  const auto& published = mount.published;
+  return cold.listRow || cold.hasTransform || cold.hasMotions() || published.pinned.contains(handle) ||
+      published.pinnedAncestors.contains(handle) || published.directParents.contains(parentKey);
+}
+
+// no change was reported in the subtree, and java holds its views in this place
 bool same(void* user, int slot, int parent) {
   auto& mount = *static_cast<Mount*>(user);
   if (!mount.partial || mount.drawnScopes || changesOf(mount, slot)) return false;
   const auto handle = static_cast<jlong>(mount.core->table->handle(slot));
   const auto parentKey = static_cast<jlong>(mount.core->table->handle(parent));
-  auto& nodes = mount.published.nodes;
-  const auto entry = nodes.find(handle), place = nodes.find(parentKey);
-  if (entry == nodes.end() || place == nodes.end() ||
-      entry->second.elided || place->second.elided ||
-      place->second.reads != Published::Entry::Told ||
-      static_cast<jlong>(entry->second.record[kParentField]) != parentKey ||
-      !place->second.keeps(entry->second)) return false;
-  entry->second.index = static_cast<jint>(place->second.placed.size());
-  place->second.placed.push_back(handle);
+  auto& published = mount.published;
+  const auto found = published.nodes.find(handle), parentFound = published.nodes.find(parentKey);
+  if (found == published.nodes.end() || parentFound == published.nodes.end()) return false;
+  auto& entry = found->second;
+  auto& above = parentFound->second;
+  if (entry.parent != parentKey || above.pass != published.pass || above.reads != Published::Entry::Told ||
+      (entry.elided && (mount.accessibility || needsView(mount, slot, handle, parentKey)))) return false;
+  auto& holder = above.elided ? published.nodes.at(above.host) : above;
+  const jint views = entry.elided ? entry.views : 1;
+  if (views && !mount.keeps(holder, above.stood + entry.index, views)) return false;
+  published.add(handle, entry, above, holder, views);
+  return true;
+}
+
+bool skip(void* user, int slot, const peach_damage::Damage& sight) {
+  auto& mount = *static_cast<Mount*>(user);
+  if (!peach_core_impl::layersNodeFar(mount.core, slot)) {
+    // a text's spans are read with it
+    const int parent = mount.core->table->integers(slot)[peach_scene::kParent];
+    if ((parent >= 0 && mount.core->table->slot(parent).kind == PEACH_NODE_TEXT) ||
+        displaysContents(mount.core, slot) || mount.published.nodes.contains(mount.key(slot)) ||
+        peach_core_impl::layersInSight(mount.core, slot, sight)) return false;
+    if (mount.ahead < kViewsAhead) {
+      ++mount.ahead;
+      return false;
+    }
+    if (mount.waiting.empty() || mount.waiting.back() != parent) mount.waiting.push_back(parent);
+  }
+  mount.leaveOut(slot);
   return true;
 }
 
@@ -126,22 +240,11 @@ void visit(void* user, const peach_mount_node* node) {
   auto& mount = *static_cast<Mount*>(user);
   auto* env = mount.env;
   if (env->ExceptionCheck()) return;
-  const auto displays = [&](int slot, auto value) {
-    const auto& layout = mount.core->cold[slot].layout();
-    const auto display = peach_core_style::k_display;
-    return layout.unit[display] && layout.value[display] == value;
-  };
-  const auto displayContents = [&](int slot) { return displays(slot, PEACH_ENUM_display_contents); };
   const int slot = peach_core_impl::slotOf(mount.core, node->node);
-  if (displayContents(slot)) return;
-  auto parentHandle = node->parent;
-  int parent = parentHandle ? peach_core_impl::slotOf(mount.core, parentHandle) : -1;
-  while (parent >= 0 && displayContents(parent)) {
-    parent = mount.core->table->integers(parent)[peach_scene::kParent];
-    parentHandle = parent < 0 || parent == mount.core->active->container
-        ? PEACH_NODE_NONE : mount.core->table->handle(parent);
-  }
-  bool hidden = mount.core->cold[slot].hiddenByParent || displays(slot, PEACH_ENUM_display_none);
+  if (displaysContents(mount.core, slot)) return;
+  const int parent = mount.viewParent(node->parent ? peach_core_impl::slotOf(mount.core, node->parent) : -1);
+  bool hidden = mount.core->cold[slot].hiddenByParent ||
+      displays(mount.core, slot, PEACH_ENUM_display_none);
   const int cssAxis = node->kind == PEACH_NODE_SCROLL ? -1 : peach_core_impl::hostedCssScrollAxis(mount.core, slot);
   const auto kind = cssAxis >= 0 ? PEACH_NODE_SCROLL : node->kind;
   const bool horizontal = cssAxis >= 0 ? cssAxis == 0
@@ -154,11 +257,6 @@ void visit(void* user, const peach_mount_node* node) {
         (~presentation.bounceAxes & 3) << 3 | (~presentation.chainAxes & 3) << 5;
   }
   const bool drawn = mount.drawnScopes && peach_core_impl::layersDrawsContent(mount.core, node->node);
-  if (!mount.core->active->drawnEffects && parent >= 0 && peach_core_impl::layersPaintEffect(mount.core, slot)) {
-    for (int at = parent; at >= 0; at = mount.core->table->integers(at)[peach_scene::kParent])
-      if (mount.core->table->slot(at).kind == PEACH_NODE_SCROLL ||
-          peach_core_impl::hostedCssScrollAxis(mount.core, at) >= 0) mount.core->active->drawnEffects = true;
-  }
   peach_image_draw image{};
   if (node->kind == PEACH_NODE_IMAGE) peach_image_read(mount.core, node->node, &image);
   peach_accessibility_record semantic{};
@@ -181,44 +279,46 @@ void visit(void* user, const peach_mount_node* node) {
       ? peach_core_impl::painterAndroidTextRevision(mount.core, node->node) : 0;
   const auto& outline = peach_core_impl::outlineStyleRecord(mount.core->outlineStyles, mount.core, slot);
   const auto outlineColor = outline.width > 0 ? color(outline.color) : 0;
-  const bool extends = drawn || cssAxis >= 0;
+  // a scroller's own children may be left out, and its views cannot tell how far it scrolls then
+  const bool extends = drawn || kind == PEACH_NODE_SCROLL;
   const double contentWidth = extends ? peach_core_impl::scrollContentExtent(mount.core, slot, true) : 0.;
   const double contentHeight = extends ? peach_core_impl::scrollContentExtent(mount.core, slot, false) : 0.;
   const bool pixelated = image.resource && peach_core_impl::imagePixelated(mount.core, node->node);
   const auto handle = static_cast<jlong>(node->node);
-  const auto rawParentKey = static_cast<jlong>(parentHandle);
-  auto& nodes = mount.published.nodes;
+  const auto rawParentKey = mount.key(parent);
+  auto& published = mount.published;
+  auto& nodes = published.nodes;
   // a parent always visits before its children: an elided parent passes its host and dp offset down
-  const auto parentIt = nodes.find(rawParentKey);
-  const bool parentElided = parentIt != nodes.end() && parentIt->second.elided;
-  if (parentElided && parentIt->second.hidden) hidden = true;
-  const jlong parentKey = parentElided ? parentIt->second.host : rawParentKey;
-  const double effX = parentElided ? x + parentIt->second.offsetX : x;
-  const double effY = parentElided ? frame.y + parentIt->second.offsetY : frame.y;
-  const bool parentReadsAll = parentElided && parentIt->second.reads == Published::Entry::All;
+  auto& above = nodes[rawParentKey];
+  if (above.elided && above.hidden) hidden = true;
+  const jlong parentKey = above.elided ? above.host : rawParentKey;
+  const double effX = above.elided ? x + above.offsetX : x;
+  const double effY = above.elided ? frame.y + above.offsetY : frame.y;
   const bool hasRadii = std::any_of(node->corner_radii, node->corner_radii + 4,
       [](double radius) { return radius > 0; });
-  const jint bgColor = color(node->background);
-  const auto& cold = mount.core->cold[slot];
+  const bool maskDrawnInTexture = drawn && peach_paint::nodeFacts(slot).gradientMask;
+  const jint bgColor = maskDrawnInTexture ? 0 : color(node->background);
+  const uint64_t backgroundRevision = maskDrawnInTexture ? 0 : node->background_revision;
   // once a box owns a real view, keep it real so press/animation settles never reparent children or
   // force a full-tree republish; never elide ancestors of stateful views (inputs, scrolls, webviews, etc.)
-  const auto existing = nodes.find(handle);
-  const bool alreadyReal = existing != nodes.end() && existing->second.pass != 0 && !existing->second.elided;
+  auto& entry = nodes[handle];
+  const bool alreadyReal = entry.pass != 0 && !entry.elided;
   const bool elides = !alreadyReal && !mount.accessibility && kind == PEACH_NODE_BOX &&
       rawParentKey != 0 && !drawn && !node->clips &&
-      node->opacity == 1.0 && bgColor == 0 && node->background_revision == 0 &&
+      node->opacity == 1.0 && bgColor == 0 && backgroundRevision == 0 &&
       !node->transform && !hasRadii && !(outline.width > 0 && outlineColor != 0) &&
       node->interface_style == 0 && scrollX == 0 && node->scroll_y == 0 &&
-      !cold.listRow && !cold.hasTransform && !cold.hasMotions() &&
-      !mount.published.pinned.contains(handle) &&
-      !mount.published.pinnedAncestors.contains(handle) &&
-      !mount.published.directParents.contains(rawParentKey);
-  auto& holder = nodes[parentKey];
+      !needsView(mount, slot, handle, rawParentKey);
+  auto& holder = above.elided ? nodes[parentKey] : above;
   using Entry = Published::Entry;
+  const int changes = changesOf(mount, slot);
+  // the place of its first view among the holder's at the last pass, -1 for one that stood elsewhere
+  const jint stood = entry.pass != 0 && entry.parent == rawParentKey && above.stood >= 0
+      ? above.stood + entry.index : -1;
+  entry.parent = rawParentKey;
   if (elides) {
-    auto& entry = nodes[handle];
-    const bool moved = entry.pass == 0 || !entry.elided || entry.host != parentKey ||
-        entry.hidden != hidden || entry.offsetX != effX || entry.offsetY != effY;
+    const bool moved = stood < 0 || entry.host != parentKey || entry.hidden != hidden ||
+        entry.offsetX != effX || entry.offsetY != effY;
     entry.elided = true;
     entry.hidden = hidden;
     entry.host = parentKey;
@@ -226,15 +326,12 @@ void visit(void* user, const peach_mount_node* node) {
     entry.offsetY = effY;
     entry.width = frame.width;
     entry.height = frame.height;
-    const int changes = changesOf(mount, slot);
-    entry.reads = moved || holder.reads == Entry::All || parentReadsAll ||
-        (changes & peach_core_impl::kMountSubtree) ? Entry::All : Entry::Told;
-    entry.pass = mount.published.pass;
-    holder.elidedPlaced.push_back(handle);
+    entry.read(published.pass, above.reads == Entry::All || (changes & peach_core_impl::kMountSubtree) ? Entry::All
+        : moved || mount.forced.contains(parentKey) ? Entry::Children : Entry::Told, stood, holder.views);
+    published.add(handle, entry, above, holder, 0);
+    published.visited.push_back(handle);
     return;
   }
-  const auto index = static_cast<jint>(holder.placed.size());
-  holder.placed.push_back(handle);
   uint64_t textRevision = 0, textPaintRevision = 0, vectorRevision = 0;
   if (node->kind == PEACH_NODE_TEXT && !inlineRevision) {
     const peach_text_record* text;
@@ -261,23 +358,22 @@ void visit(void* user, const peach_mount_node* node) {
   put(weight); put(node->clips); put(image.resource); put(pixelated); put(image.repeat);
   put(place.x); put(place.y); put(place.width); put(place.height); put(node->transform != nullptr);
   for (int i = 0; i < 9; ++i) put(node->transform ? node->transform[i] : 0.);
-  put(node->background_revision); put(node->scroll_shift); put(node->scroll_anchor_threshold);
+  put(backgroundRevision); put(node->scroll_shift); put(node->scroll_anchor_threshold);
   put(scrollX); put(node->scroll_y); put(inlineRevision);
   for (int i = 0; i < 4; ++i) put(node->corner_radii[i]);
   put(outline.width); put(outline.offset); put(outlineColor); put(outline.style);
   put(drawn); put(hidden); put(contentWidth); put(contentHeight); put(textRevision); put(textPaintRevision); put(vectorRevision);
-  auto& entry = nodes[handle];
-  const bool wasElided = entry.pass != 0 && entry.elided;
-  if (wasElided) entry.elided = false;
+  const bool wasElided = entry.elided;
+  entry.elided = false;
   const bool changed = entry.pass == 0 || wasElided || entry.record != record;
-  const bool inPlace = entry.pass && !wasElided && entry.record[kParentField] == record[kParentField] && holder.keeps(entry);
-  entry.index = index;
-  const int changes = changesOf(mount, slot);
-  entry.reads = wasElided || holder.reads == Entry::All || (changes & peach_core_impl::kMountSubtree) ? Entry::All
-      : changed || mount.forced.contains(handle) ? Entry::Children : Entry::Told;
+  const bool inPlace = stood >= 0 && !wasElided && entry.record[kParentField] == record[kParentField] &&
+      mount.keeps(holder, stood, 1);
   if (changed) entry.record = record;
-  entry.pass = mount.published.pass;
-  mount.published.visited.push_back(handle);
+  entry.read(published.pass, wasElided || above.reads == Entry::All || (changes & peach_core_impl::kMountSubtree)
+      ? Entry::All : changed || mount.forced.contains(handle) ? Entry::Children : Entry::Told);
+  const jint index = holder.views;
+  published.add(handle, entry, above, holder, 1);
+  published.visited.push_back(handle);
   if (mount.partial && !changed && inPlace && !drawn && !mount.forced.contains(handle) &&
       !(parentKey && mount.forced.contains(parentKey)))
     return;
@@ -308,7 +404,7 @@ void visit(void* user, const peach_mount_node* node) {
       static_cast<jboolean>(node->clips != 0), static_cast<jint>(image.resource),
       static_cast<jboolean>(pixelated), static_cast<jboolean>(image.repeat),
       place.x, place.y, place.width, place.height, transform,
-      static_cast<jlong>(node->background_revision), node->scroll_shift, node->scroll_anchor_threshold,
+      static_cast<jlong>(backgroundRevision), node->scroll_shift, node->scroll_anchor_threshold,
       scrollX, node->scroll_y, inlineRevision, radii, static_cast<jfloat>(outline.width),
       static_cast<jfloat>(outline.offset), outlineColor, static_cast<jint>(outline.style),
       static_cast<jboolean>(drawn), static_cast<jboolean>(hidden), contentWidth, contentHeight, index);
@@ -324,6 +420,11 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachMount_createPublishe
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachMount_releasePublished(
     JNIEnv*, jclass, jlong published) {
   delete reinterpret_cast<Published*>(published);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachMount_scrollNeedsRefill(
+    JNIEnv*, jclass, jlong core, jlong handle) {
+  return peach_list_scroll_needs_refill(reinterpret_cast<peach_core*>(core), static_cast<peach_node>(handle));
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachMount_elidedBox(
@@ -372,6 +473,7 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
   const MountState state{std::bit_cast<jlong>(instance->paintGen - active.nativeScrollGeneration),
       std::bit_cast<jlong>(instance->boundsGen - active.nativeScrollGeneration),
       static_cast<jlong>(active.transactionGeneration),
+      static_cast<jlong>(peach_core_impl::layersFarRevision(instance)),
       static_cast<jlong>(active.root), static_cast<jlong>(active.container),
       static_cast<jlong>(active.device.dark), static_cast<jlong>(selectingText),
       static_cast<jlong>(active.mountAppearanceGeneration)};
@@ -388,16 +490,17 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
     MountState previous;
     env->GetLongArrayRegion(publishedState, 0, previous.size(), previous.data());
     if (env->ExceptionCheck()) return PEACH_E_HOST;
-    if (state == previous && !propertiesChanged && !pendingLayout) return kMountUnchanged;
+    if (state == previous && !propertiesChanged && !pendingLayout && !published.waiting) return kMountUnchanged;
     // the root and the device's scheme reach every view, so they publish the whole tree. a css scheme
     // is in each node's record, and java replaces the views under one that changed
-    partial = std::equal(state.begin() + 3, state.end() - 1, previous.begin() + 3);
+    partial = std::equal(state.begin() + 4, state.end() - 1, previous.begin() + 4);
   }
   const auto type = env->GetObjectClass(view);
   const auto node = env->GetMethodID(type, "node", "(JJIZIIIDDDDFIIFIZIZZDDDD[FJDDDDJ[FFFIIZZDDI)V");
   const auto removed = env->GetMethodID(type, "removed", "([J)V");
+  const auto leave = env->GetMethodID(type, "leave", "(J)V");
   env->DeleteLocalRef(type);
-  if (!node || !removed) return PEACH_E_HOST;
+  if (!node || !removed || !leave) return PEACH_E_HOST;
   if (++published.pass == 0) {
     published.nodes.clear();
     published.pass = 1;
@@ -422,51 +525,40 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
         pinAncestors(slot);
     published.pinnedAncestorsGen = active.transactionGeneration;
   }
-  Mount mount{env, view, node, instance, accessibility != JNI_FALSE, drawnScopes != JNI_FALSE,
+  Mount mount{env, view, node, leave, instance, accessibility != JNI_FALSE, drawnScopes != JNI_FALSE,
       published, partial, forced};
   auto& nodes = published.nodes;
-  nodes[0].pass = published.pass;
+  nodes[0].read(published.pass, Published::Entry::Told);
   published.visited.assign(1, 0);
   for (const jlong handle : forced)
     if (const int slot = peach_core_impl::slotOf(instance, handle); slot >= 0)
       peach_core_impl::mountChanged(instance, slot, peach_core_impl::kMountSelf);
-  const auto result = peach_core_impl::readMount(instance, surfaceId, visit, &mount, mount.drawnScopes, false, same);
+  const auto result =
+      peach_core_impl::readMount(instance, surfaceId, visit, &mount, mount.drawnScopes, false, same, skip);
   if (result != PEACH_OK || env->ExceptionCheck()) {
     nodes.clear();
     return result == PEACH_OK ? PEACH_E_HOST : result;
   }
   for (const int slot : active.mountChangedSlots) instance->active->mountChanges[slot] = 0;
   instance->active->mountChangedSlots.clear();
+  published.waiting = !mount.waiting.empty();
+  for (const int slot : mount.waiting) peach_core_impl::mountChanged(instance, slot, peach_core_impl::kMountSelf);
   std::vector<jlong> gone;
   // a node its parent no longer places is gone with what is still under it
   const auto drop = [&](auto&& self, jlong handle, jlong parent) -> void {
     const auto found = nodes.find(handle);
     if (found == nodes.end() || found->second.pass == published.pass ||
-        found->second.elided || static_cast<jlong>(found->second.record[kParentField]) != parent) return;
+        found->second.parent != parent) return;
     const auto children = std::move(found->second.children);
-    const auto elidedOwned = std::move(found->second.elidedOwned);
+    if (!found->second.elided) gone.push_back(handle);
     nodes.erase(found);
-    gone.push_back(handle);
-    for (const jlong e : elidedOwned) {
-      const auto ef = nodes.find(e);
-      if (ef != nodes.end() && ef->second.elided && ef->second.host == handle) nodes.erase(ef);
-    }
     for (const jlong child : children) self(self, child, handle);
   };
   for (const jlong handle : published.visited) {
     auto& entry = nodes[handle];
-    std::vector<jlong> beforeElided;
-    beforeElided.swap(entry.elidedOwned);
-    entry.elidedOwned.swap(entry.elidedPlaced);
-    for (const jlong e : beforeElided) {
-      const auto ef = nodes.find(e);
-      if (ef != nodes.end() && ef->second.elided && ef->second.pass != published.pass) nodes.erase(ef);
-    }
     std::vector<jlong> before;
     before.swap(entry.children);
     entry.children.swap(entry.placed);
-    entry.last = -1;
-    entry.reordered = false;
     if (before == entry.children) continue;
     const std::unordered_set<jlong> kept(entry.children.begin(), entry.children.end());
     for (const jlong child : before) if (!kept.contains(child)) drop(drop, child, handle);
@@ -480,8 +572,45 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
     env->DeleteLocalRef(handles);
     if (env->ExceptionCheck()) return PEACH_E_HOST;
   }
+  if (published.waiting && instance->services.request_frame)
+    instance->services.request_frame(instance->services.user, surfaceId);
   env->SetLongArrayRegion(publishedState, 0, state.size(), state.data());
   return partial ? kMountPartial : PEACH_OK;
+}
+
+static jobject skImageToBitmap(JNIEnv* env, const sk_sp<SkImage>& image) {
+  if (!image || image->width() <= 0 || image->height() <= 0) return nullptr;
+  const int width = image->width(), height = image->height();
+  jclass bitmapClass = env->FindClass("android/graphics/Bitmap");
+  jclass configClass = env->FindClass("android/graphics/Bitmap$Config");
+  if (!bitmapClass || !configClass) return nullptr;
+  jfieldID argbField = env->GetStaticFieldID(configClass, "ARGB_8888", "Landroid/graphics/Bitmap$Config;");
+  jmethodID createMethod = env->GetStaticMethodID(bitmapClass, "createBitmap",
+      "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;");
+  if (!argbField || !createMethod) return nullptr;
+  jobject config = env->GetStaticObjectField(configClass, argbField);
+  jobject bitmap = env->CallStaticObjectMethod(bitmapClass, createMethod, width, height, config);
+  env->DeleteLocalRef(config);
+  env->DeleteLocalRef(configClass);
+  env->DeleteLocalRef(bitmapClass);
+  if (!bitmap || env->ExceptionCheck()) return nullptr;
+  AndroidBitmapInfo bitmapInfo{};
+  void* pixels = nullptr;
+  if (AndroidBitmap_getInfo(env, bitmap, &bitmapInfo) != ANDROID_BITMAP_RESULT_SUCCESS ||
+      bitmapInfo.format != ANDROID_BITMAP_FORMAT_RGBA_8888 ||
+      AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) {
+    env->DeleteLocalRef(bitmap);
+    return nullptr;
+  }
+  const auto info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
+      kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
+  const bool copied = image->readPixels(nullptr, info, pixels, bitmapInfo.stride, 0, 0);
+  AndroidBitmap_unlockPixels(env, bitmap);
+  if (!copied) {
+    env->DeleteLocalRef(bitmap);
+    return nullptr;
+  }
+  return bitmap;
 }
 
 extern "C" JNIEXPORT jdoubleArray JNICALL Java_dev_peach_core_PeachBackground_read(
@@ -491,37 +620,92 @@ extern "C" JNIEXPORT jdoubleArray JNICALL Java_dev_peach_core_PeachBackground_re
   const int slot = peach_core_impl::slotOf(core, node);
   if (slot < 0 || !scope) return nullptr;
   std::vector<double> words;
-  peach_core_impl::painterGradientPaint(core, slot, words);
-  const auto* d = core->table->doubles(slot);
-  if ((core->table->integers(slot)[peach_scene::kPaintBits] & peach_scene::kPaintBorder) &&
-      std::any_of(d + peach_scene::kBorderWidths, d + peach_scene::kBorderWidths + 4, [](double width) { return width > 0; })) {
-    const auto* colors = core->table->floats(slot) + peach_scene::kBorderColors;
-    words.insert(words.end(), {double(peach_composite::kPaintBorderItem), 21});
-    words.insert(words.end(), d + peach_scene::kBorderWidths, d + peach_scene::kBorderWidths + 4);
-    words.insert(words.end(), colors, colors + 16);
-    words.push_back((core->table->integers(slot)[peach_scene::kPaintBits] >> peach_scene::kPaintBorderStyleShift) &
-        peach_scene::kPaintBorderStyleMask);
+  const bool ownVisible = peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_visible;
+  const int paintBits = ownVisible ? core->table->integers(slot)[peach_scene::kPaintBits] : 0;
+  if (paintBits & peach_scene::kPaintGradient) {
+    peach_core_impl::painterBackgroundTextPaint(core, slot, words);
+    if (peach_style_store::backgroundHasBorderAreaClip(slot))
+      words.insert(words.end(), {double(peach_composite::kPaintBorderAreaMaskItem), 0});
   }
-  const auto& boxes = peach_core_impl::shadowStyleBoxes(core->shadowStyles, core, slot);
-  for (auto box = boxes.rbegin(); box != boxes.rend(); ++box) {
-    const auto* color = core->active->device.dark ? box->dark : box->light;
-    words.insert(words.end(), {double(peach_composite::kPaintBoxShadowItem), 9, box->offsetX, box->offsetY,
-        box->blur / 2, box->spread, color[0], color[1], color[2], color[3], double(box->inset)});
+  if (paintBits & peach_scene::kPaintFill) {
+    const auto clip = peach_style_store::backgroundClip(slot);
+    const int fillFlags =
+        (peach_style_store::backgroundClipsText(clip) ? peach_composite::kPaintGlyphClipped : 0) |
+        (peach_style_store::backgroundClipsBorderArea(clip) ? peach_composite::kPaintBorderAreaClipped : 0);
+    if (fillFlags) words.insert(words.end(), {double(peach_composite::kPaintFillItem | fillFlags), 0});
   }
+  if (ownVisible) {
+    peach_core_impl::painterGradientPaint(core, slot, words);
+    const auto* d = core->table->doubles(slot);
+    const bool hasBorderImage =
+        (paintBits & peach_scene::kPaintBorder) && peach_core_impl::painterBorderImagePaint(core, slot, words);
+    if (!hasBorderImage && (paintBits & peach_scene::kPaintBorder) &&
+        std::any_of(d + peach_scene::kBorderWidths, d + peach_scene::kBorderWidths + 4, [](double width) { return width > 0; })) {
+      const auto* colors = core->table->floats(slot) + peach_scene::kBorderColors;
+      words.insert(words.end(), {double(peach_composite::kPaintBorderItem), 21});
+      words.insert(words.end(), d + peach_scene::kBorderWidths, d + peach_scene::kBorderWidths + 4);
+      words.insert(words.end(), colors, colors + 16);
+      words.push_back((paintBits >> peach_scene::kPaintBorderStyleShift) & peach_scene::kPaintBorderStyleMask);
+    }
+    const auto& boxes = peach_core_impl::shadowStyleBoxes(core->shadowStyles, core, slot);
+    for (auto box = boxes.rbegin(); box != boxes.rend(); ++box) {
+      const auto* color = core->active->device.dark ? box->dark : box->light;
+      words.insert(words.end(), {double(peach_composite::kPaintBoxShadowItem), 9, box->offsetX, box->offsetY,
+          box->blur / 2, box->spread, color[0], color[1], color[2], color[3], double(box->inset)});
+    }
+  }
+  const double blur = peach_paint::cssFilterBlur(slot);
+  if (blur > 0) words.insert(words.end(), {100.0, 1.0, blur});
+  peach_core_impl::painterLayerMasks(core, slot, words);
   if (words.empty()) return nullptr;
   const auto result = env->NewDoubleArray(words.size());
   if (result) env->SetDoubleArrayRegion(result, 0, words.size(), words.data());
   return result;
 }
 
-// the standard deviation of the filter's first blur, 0 without one
-extern "C" JNIEXPORT jdouble JNICALL Java_dev_peach_core_PeachBackground_blur(
-    JNIEnv*, jclass, jlong handle, jlong node) {
+namespace {
+struct MaskCacheKey {
+  jlong handle;
+  jlong node;
+  bool operator==(const MaskCacheKey&) const = default;
+};
+struct MaskCacheKeyHash {
+  size_t operator()(const MaskCacheKey& key) const noexcept {
+    return std::hash<jlong>{}(key.handle) ^ (std::hash<jlong>{}(key.node) * 1099511628211ull);
+  }
+};
+std::unordered_map<MaskCacheKey, peach_paint::CssMaskRaster, MaskCacheKeyHash> maskRasterCache;
+}
+
+extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachBackground_raster(
+    JNIEnv* env, jclass, jlong handle, jlong node, jint kind, jfloat density, jintArray outBounds, jobject previous) {
   auto* core = reinterpret_cast<peach_core*>(handle);
   const peach_core_impl::SurfaceScope scope(core, static_cast<peach_node>(node));
   const int slot = peach_core_impl::slotOf(core, node);
-  if (slot < 0 || !scope) return 0;
-  return peach_paint::cssFilterBlur(slot);
+  if (slot < 0 || !scope) return nullptr;
+  if (kind == 0) {
+    const auto image = peach_paint::cssBorderImagePosition(slot);
+    if (image == peach_paint::cssBorderImages.end() || image->slot != slot) return nullptr;
+    return skImageToBitmap(env, image->image);
+  }
+  if (kind == 1) {
+    if (maskRasterCache.size() > 32) maskRasterCache.clear();
+    auto& raster = maskRasterCache[{handle, node}];
+    if (!previous) raster = {};
+    const bool changed = peach_paint::rasterCssMask(slot, density, raster);
+    if (outBounds && env->GetArrayLength(outBounds) >= 4) {
+      jint rect[4] = {raster.pixels.left(), raster.pixels.top(), raster.pixels.width(), raster.pixels.height()};
+      env->SetIntArrayRegion(outBounds, 0, 4, rect);
+    }
+    if (!changed && previous) return previous;
+    jobject bitmap = skImageToBitmap(env, raster.image);
+    raster.image.reset();
+    return bitmap;
+  }
+  if (kind == 2 || kind == 3) {
+    return skImageToBitmap(env, peach_paint::rasterCssBorderArea(slot, density, kind == 3));
+  }
+  return nullptr;
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachVector_revision(JNIEnv*, jclass, jlong handle, jlong node) {
@@ -591,6 +775,12 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachVector_decodeSvg(
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachVector_releaseSvg(JNIEnv*, jclass, jlong handle) {
   delete reinterpret_cast<std::shared_ptr<peach_paint::SvgImage>*>(handle);
+}
+
+extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachVector_retainSvg(JNIEnv*, jclass, jlong handle) {
+  if (!handle) return 0;
+  return reinterpret_cast<jlong>(
+      new std::shared_ptr<peach_paint::SvgImage>(*reinterpret_cast<std::shared_ptr<peach_paint::SvgImage>*>(handle)));
 }
 
 extern "C" JNIEXPORT jintArray JNICALL Java_dev_peach_core_PeachVector_svgSize(JNIEnv* env, jclass, jlong handle) {

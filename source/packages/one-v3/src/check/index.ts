@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { bunExecutable, bunEnvironment } from '@one/bundler/bun-process'
 import { scanStylesheet } from '@one/bundler/css-syntax'
 import { join, relative, resolve } from '@one/bundler/host-paths'
@@ -31,6 +32,15 @@ type Options = {
 }
 
 const nameAt = (root: string, path: string) => relative(root, resolve(root, path))
+
+function canResolvePackage(root: string, specifier: string) {
+  try {
+    createRequire(resolve(root, 'package.json')).resolve(specifier)
+    return true
+  } catch {
+    return false
+  }
+}
 
 function filesAt(root: string) {
   const files: string[] = []
@@ -199,6 +209,7 @@ async function checkProjectSources(
     files: filesAt(root),
     target,
     document,
+    hasTypegpu: canResolvePackage(root, 'typegpu'),
     parsers: { parseSync, visitorKeys, scanStylesheet },
     read: (file) => readFileSync(join(root, file), 'utf8'),
     write: options.fix

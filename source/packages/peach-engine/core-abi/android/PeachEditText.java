@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
+import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.text.Editable;
@@ -72,9 +73,16 @@ final class PeachEditText extends EditText {
   private int editDepth, connectionDepth;
   private long domEditGeneration;
   private JSONObject deferredProps;
-  // the dom editor asks the core before each edit, as a browser fires beforeinput
-  private final InputFilter domEdits;
+  private InputFilter.LengthFilter lengthFilter;
 
+  private CharSequence filterLength(CharSequence source, int start, int end, Spanned dest, int dstart,
+      int dend) {
+    // html maxlength limits user edits, including paste, but not values written by the page.
+    if (lengthFilter == null || (applying && isDOMInput())) return null;
+    return lengthFilter.filter(source, start, end, dest, dstart, dend);
+  }
+
+  // the dom editor asks the core before each edit, as a browser fires beforeinput
   private CharSequence filterDOMEdit(CharSequence source, int start, int end, Spanned dest, int dstart,
       int dend) {
     if (applying || !isDOMInput()) return null;
@@ -127,7 +135,7 @@ final class PeachEditText extends EditText {
     this.canStartTouch = canStartTouch;
     this.takeTouch = takeTouch;
     touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
-    domEdits = this::filterDOMEdit;
+    setFilters(new InputFilter[] {this::filterLength, this::filterDOMEdit});
     addTextChangedListener(new TextWatcher() {
       @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
       @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
@@ -547,8 +555,9 @@ final class PeachEditText extends EditText {
     setMaxLines(multiline ? props.optInt("numberOfLines", Integer.MAX_VALUE) : 1);
     setImeOptions(imeOptions(props, multiline));
     int maxLength = props.optInt("maxLength", -1);
-    setFilters(maxLength < 0 ? new InputFilter[] {domEdits}
-        : new InputFilter[] {new InputFilter.LengthFilter(maxLength), domEdits});
+    if (maxLength < 0) lengthFilter = null;
+    else if (lengthFilter == null || lengthFilter.getMax() != maxLength)
+      lengthFilter = new InputFilter.LengthFilter(maxLength);
     configureAutofill(props);
     if (marked == null && props.optInt("mostRecentEventCount") == eventCount
         && !props.isNull("text")) {
@@ -684,5 +693,11 @@ final class PeachEditText extends EditText {
       case "noExcludeDescendants": mode = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS; break;
     }
     setImportantForAutofill(mode);
+  }
+
+  @Override public void draw(Canvas canvas) {
+    int saved = PeachBackground.beginDraw(this, canvas);
+    super.draw(canvas);
+    PeachBackground.endDraw(this, canvas, saved);
   }
 }

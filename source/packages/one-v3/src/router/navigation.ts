@@ -8,6 +8,7 @@ import {
   applySearchParams,
   external,
   getLocation,
+  layoutInstanceId,
   queryParams,
   resolveHref,
   visiblePath,
@@ -56,13 +57,6 @@ export interface Entry {
   intercept?: { background: Entry; owner: string; slot: string }
   zoom?: string
   splitRoot?: string
-}
-
-function layoutInstanceId(layout: RouteModule, params: RouteParams): string {
-  const values = layout.segments.flatMap((segment) =>
-    'name' in segment ? [params[segment.name]] : [],
-  )
-  return JSON.stringify([layout.file, layout.pattern, ...values])
 }
 
 function inheritLayoutKeys(

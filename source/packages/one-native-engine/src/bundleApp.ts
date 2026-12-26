@@ -1,5 +1,6 @@
 import { realpathSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
+import { discoverAndroidModules } from '@one/bundler/android-modules'
 import { createDOMBundle } from '@one/bundler/dom-bundle'
 import { frameworkFile } from '@one/bundler/framework-files'
 import { dirname, join, modulePath, resolve } from '@one/bundler/host-paths'
@@ -26,7 +27,6 @@ import {
 } from './sdkFacadeGlobals'
 import { discoverOneSdkSelectionWithDiagnostics } from './sdkSelection'
 import {
-  discoverAndroidModulePackages,
   discoverNitroPackages,
   discoverReactNativeLibraries,
   isNitroPackageFile,
@@ -437,10 +437,8 @@ export async function bundleCoreApp({
     oneSdkFrameworks,
     oneSdkSelection,
     oneLinkSet,
-    androidModulePackages:
-      nativeOptions && !nativeOptions.reactNative && platform === 'android'
-        ? discoverAndroidModulePackages(inputs)
-        : [],
+    androidModules:
+      platform === 'android' ? discoverAndroidModules(root, inputs) : undefined,
     nitroPackages:
       nativeOptions &&
       nativeOptions.reactNative === false &&

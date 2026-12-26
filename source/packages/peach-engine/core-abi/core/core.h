@@ -493,6 +493,11 @@ void cssSnapWheel(peach_core* core, CssScroll& scroll, double x, double y, doubl
 void cssSettleWheels(peach_core* core, double time);
 void cssPositionRetire(peach_core* core, int slot);
 bool isScrollContainer(peach_core* core, int slot);
+struct UserScroll {
+  int axes;
+  CssScroll* css;
+};
+UserScroll userScroll(peach_core* core, int slot, bool includeHostViews = false);
 // a scroll key's default: the first container from slot outward that can move
 // along axis (0 x, 1 y) takes the whole step
 bool keyScroll(peach_core* core, int slot, int axis, ScrollStep step, double sign);
@@ -591,7 +596,7 @@ void painterGradientPaint(peach_core* core, int slot, std::vector<double>& paint
 void painterBackgroundTextPaint(peach_core* core, int slot, std::vector<double>& paint);
 bool painterInlineFillClip(peach_core* core, int slot, std::vector<double>& paint);
 bool painterBorderImagePaint(peach_core* core, int slot, std::vector<double>& paint);
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
 void painterLayerMasks(peach_core* core, int slot, std::vector<double>& paint);
 #endif
 void painterFilterFill(peach_core* core, int slot, std::vector<double>& paint);

@@ -3,8 +3,8 @@
 #include <delayimp.h>
 #include <node_api.h>
 #include <roapi.h>
-#include <shellapi.h>
 #include <winrt/base.h>
+#include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.Numerics.h>
@@ -31,14 +31,16 @@
 
 #include "../peach_core_gpu.h"
 #include "../core/bridge-commit.h"
+#include "../input/host_scroll.h"
+#include "../keyboard/pc_key.h"
 #include "../native/NapiCoreCalls.h"
 #include "../native/NapiCoreValue.h"
 #include "../native/NapiDomSvg.h"
 #include "../../native/core/containers/desktop_record.h"
 #include "../peach_core_css.h"
-#include "../peach_core_gesture.h"
 #include "../peach_core_image.h"
 #include "../peach_core_leaf.h"
+#include "../peach_core_mount.h"
 #include "Accessibility.h"
 #include "Controls.h"
 
@@ -47,6 +49,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -117,6 +120,15 @@ class RuntimeContext {
   ULONG_PTR cookie_ = 0;
 };
 
+bool writeClipboard(std::string_view value) {
+  using namespace winrt::Windows::ApplicationModel::DataTransfer;
+  DataPackage data;
+  data.SetText(to_hstring(value));
+  if (!Clipboard::SetContentWithOptions(data, nullptr)) return false;
+  Clipboard::Flush();
+  return true;
+}
+
 class Host {
  public:
   explicit Host(napi_env env) : env_(env) {}
@@ -165,6 +177,7 @@ class Host {
     placement_ = compositor_.CreateContainerVisual();
     root_.Children().InsertAtBottom(placement_);
     panel_ = xaml::Controls::SwapChainPanel();
+    panel_.ActualThemeChanged([this](const auto&, const auto&) { themeChanged_ = true; });
     pointerGrid_ = xaml::Controls::Grid();
     pointerGrid_.Background(xaml::Media::SolidColorBrush(winrt::Windows::UI::Color{}));
     panel_.Children().Append(pointerGrid_);
@@ -186,10 +199,11 @@ class Host {
       static_cast<Host*>(user)->emit(resource, "resource", {url, length});
     };
     check(peach_core_create(&services, &core_), "create core");
+    check(peach::napi::attachGestures(core_, env_), "install gesture pointers");
     peach::core_calls::attach(core_, {this, [](void* user, const peach::core_calls::Value& function,
         std::span<const peach::core_calls::Value> args, peach::core_calls::Value& result) {
       return peach::napi::invokeHeld(static_cast<Host*>(user)->env_, function, args, result);
-    }});
+    }, [](void*, std::string_view selection) { writeClipboard(selection); }});
     peach_css_set_dom_capabilities(core_, PEACH_DOM_OPENS_LINKS | PEACH_DOM_NATIVE_CHECKBOX);
     // a leaf (a web view) takes its css size; without a measurer it lays out as empty text
     const peach_leaf_measurer leaves{nullptr, [](void*, peach_node, double width, peach_measure_mode widthMode,
@@ -224,6 +238,8 @@ class Host {
       DispatchMessageW(&message);
     }
     if (closing_ || closed_) return false;
+    const auto state = appState();
+    if (std::exchange(lastState_, state) != state) emit(0, "appState", state);
     instance_.ProcessEvents();
     if (presentation_->failed) throw std::runtime_error("Windows presentation queue failed");
     if (presentation_->waiting) return true;
@@ -232,7 +248,7 @@ class Host {
     const auto width = static_cast<uint32_t>(rect.right - rect.left);
     const auto height = static_cast<uint32_t>(rect.bottom - rect.top);
     const auto scale = std::max(1.0f, island_.RasterizationScale());
-    if (!width || !height || IsIconic(winrt::Microsoft::UI::GetWindowFromWindowId(window_.Id()))) return true;
+    if (!width || !height || state == "background") return true;
     const bool resized = width_ != width || height_ != height || scale_ != scale;
     if (resized) {
       width_ = width;
@@ -247,6 +263,10 @@ class Host {
       metrics_.width = logicalWidth;
       metrics_.height = logicalHeight;
       metrics_.scale = scale;
+    }
+    if (resized || themeChanged_) {
+      themeChanged_ = false;
+      metrics_.dark = panel_.ActualTheme() == xaml::ElementTheme::Dark;
       if (!surface_) {
         check(peach_surface_create(core_, &metrics_, &surface_), "create surface");
         check(peach_gpu_attach(core_, surface_, device_.Get(), WGPUTextureFormat_BGRA8Unorm), "attach Graphite");
@@ -257,8 +277,11 @@ class Host {
         check(peach_surface_set_root(core_, surface_, node), "set root");
         check(peach_txn_commit(txn), "commit root");
       } else {
-        check(peach_surface_set_device(core_, surface_, &metrics_), "resize surface");
+        check(peach_surface_set_device(core_, surface_, &metrics_), "update surface");
+        emit(0, "deviceMetrics", "");
       }
+    }
+    if (resized) {
       wgpu::SurfaceConfiguration configuration;
       configuration.device = device_;
       configuration.format = wgpu::TextureFormat::BGRA8Unorm;
@@ -307,9 +330,10 @@ class Host {
 
   const peach_device& metrics() const { return metrics_; }
   void colorScheme(std::string_view scheme) {
-    metrics_.dark = scheme == "dark";
-    // the next frame hands the changed device to the surface
-    width_ = 0;
+    const auto theme = scheme == "dark" ? xaml::ElementTheme::Dark :
+        scheme == "light" ? xaml::ElementTheme::Light : xaml::ElementTheme::Default;
+    panel_.RequestedTheme(theme);
+    controls_.theme(theme);
   }
   peach_core* core() const { return core_; }
   peach_surface surface() const { return surface_; }
@@ -339,23 +363,70 @@ class Host {
   void key(peach_key_phase phase, const input::KeyEventArgs& args) {
     if (!surface_) return;
     const auto virtualKey = unsigned(args.VirtualKey());
+    const auto status = args.KeyStatus();
+    BYTE state[256];
+    if (!GetKeyboardState(state)) return;
+    const auto down = [&](int key) { return (state[key] & 0x80) != 0; };
+    const uint32_t modifiers = (down(VK_SHIFT) ? PEACH_KEY_SHIFT : 0) |
+        (down(VK_CONTROL) ? PEACH_KEY_CONTROL : 0) |
+        (down(VK_MENU) ? PEACH_KEY_ALT : 0) |
+        (down(VK_LWIN) || down(VK_RWIN) ? PEACH_KEY_META : 0) |
+        (state[VK_CAPITAL] & 1 ? PEACH_KEY_CAPS_LOCK : 0);
+    std::string translated;
     std::string_view key;
-    std::string_view code;
+    std::string_view code = status.IsExtendedKey ? "" : peach::input::pcKeyCode(status.ScanCode);
     switch (virtualKey) {
-      case VK_TAB: key = code = "Tab"; break;
-      case VK_ESCAPE: key = code = "Escape"; break;
-      case VK_RETURN: key = code = "Enter"; break;
+      case VK_TAB: key = "Tab"; break;
+      case VK_ESCAPE: key = "Escape"; break;
+      case VK_RETURN: key = "Enter"; code = status.IsExtendedKey ? "NumpadEnter" : "Enter"; break;
       case VK_SPACE: key = " "; code = "Space"; break;
-      case VK_LEFT: key = code = "ArrowLeft"; break;
-      case VK_RIGHT: key = code = "ArrowRight"; break;
-      case VK_UP: key = code = "ArrowUp"; break;
-      case VK_DOWN: key = code = "ArrowDown"; break;
-      default: return;
+      case VK_LEFT: key = "ArrowLeft"; break;
+      case VK_RIGHT: key = "ArrowRight"; break;
+      case VK_UP: key = "ArrowUp"; break;
+      case VK_DOWN: key = "ArrowDown"; break;
+      case VK_HOME: key = "Home"; break;
+      case VK_END: key = "End"; break;
+      case VK_PRIOR: key = "PageUp"; break;
+      case VK_NEXT: key = "PageDown"; break;
+      case VK_INSERT: key = "Insert"; break;
+      case VK_DELETE: key = "Delete"; break;
+      case VK_BACK: key = "Backspace"; break;
+      case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT: key = "Shift"; break;
+      case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
+        key = "Control"; code = status.IsExtendedKey ? "ControlRight" : "ControlLeft"; break;
+      case VK_MENU: case VK_LMENU: case VK_RMENU:
+        key = "Alt"; code = status.IsExtendedKey ? "AltRight" : "AltLeft"; break;
+      case VK_LWIN: key = "Meta"; code = "MetaLeft"; break;
+      case VK_RWIN: key = "Meta"; code = "MetaRight"; break;
+      case VK_APPS: key = "ContextMenu"; break;
+      case VK_CAPITAL: key = "CapsLock"; break;
+      case VK_NUMLOCK: key = "NumLock"; break;
+      case VK_SCROLL: key = "ScrollLock"; break;
+      case VK_PAUSE: key = code = "Pause"; break;
+      case VK_SNAPSHOT: key = code = "PrintScreen"; break;
+      case VK_DIVIDE: key = "/"; code = "NumpadDivide"; break;
+      default: {
+        if (virtualKey >= VK_F1 && virtualKey <= VK_F24) {
+          translated = "F" + std::to_string(virtualKey - VK_F1 + 1);
+          key = code = translated;
+          break;
+        }
+        // keep AltGr but don't turn shortcuts into control characters. bit 2
+        // leaves dead-key state for the system's text input dispatch.
+        if (!down(VK_RMENU)) state[VK_CONTROL] = state[VK_LCONTROL] = state[VK_RCONTROL] = 0;
+        wchar_t characters[16];
+        const int count = ToUnicodeEx(virtualKey, status.ScanCode, state, characters,
+            int(std::size(characters)), 4, GetKeyboardLayout(0));
+        if (!count) return;
+        translated = count < 0 ? "Dead" : winrt::to_string(std::wstring_view(characters, count));
+        key = translated;
+        break;
+      }
     }
-    const uint32_t modifiers = (GetKeyState(VK_SHIFT) < 0 ? PEACH_KEY_SHIFT : 0) |
-        (GetKeyState(VK_CONTROL) < 0 ? PEACH_KEY_CONTROL : 0) |
-        (GetKeyState(VK_MENU) < 0 ? PEACH_KEY_ALT : 0);
-    peach_key_event event{phase, modifiers, 0, 0, key.data(), key.size(), code.data(), code.size(), time_};
+    if (code.empty() && translated.empty()) code = key;
+    const bool repeat = phase == PEACH_KEY_DOWN && status.WasKeyDown;
+    peach_key_event event{phase, modifiers, repeat, 0, key.data(), key.size(), code.data(), code.size(), time_};
+    controls_.editorKey(peach_focus_current(core_, surface_, nullptr), event);
     uint32_t handled = 0;
     peach_input_key(core_, surface_, &event, &handled);
     args.Handled(handled != 0);
@@ -371,8 +442,10 @@ class Host {
       pointers_.insert(id);
       pointerGrid_.CapturePointer(args.Pointer());
     } else if (!pointers_.contains(id)) {
-      if (phase == PEACH_POINTER_MOVE)
+      if (phase == PEACH_POINTER_MOVE) {
+        hoverPointer_ = id;
         peach_input_hover(core_, surface_, PEACH_HOVER_MOVE, id, p.X, p.Y, time_);
+      }
       return;
     } else if (phase == PEACH_POINTER_UP || phase == PEACH_POINTER_CANCEL) {
       pointers_.erase(id);
@@ -384,6 +457,14 @@ class Host {
   void installPointer() {
     pointerGrid_.PointerPressed([this](auto const&, auto const& args) { pointer(PEACH_POINTER_DOWN, args); });
     pointerGrid_.PointerMoved([this](auto const&, auto const& args) { pointer(PEACH_POINTER_MOVE, args); });
+    pointerGrid_.PointerExited([this](auto const&, const xaml::Input::PointerRoutedEventArgs& args) {
+      if (!surface_ || !hoverPointer_) return;
+      const auto point = args.GetCurrentPoint(pointerGrid_);
+      if (point.PointerId() != *hoverPointer_) return;
+      hoverPointer_.reset();
+      const auto p = point.Position();
+      peach_input_hover(core_, surface_, PEACH_HOVER_EXIT, point.PointerId(), p.X, p.Y, time_);
+    });
     pointerGrid_.PointerReleased([this](auto const&, auto const& args) { pointer(PEACH_POINTER_UP, args); });
     pointerGrid_.PointerCanceled([this](auto const&, auto const& args) { pointer(PEACH_POINTER_CANCEL, args); });
     pointerGrid_.PointerCaptureLost([this](auto const&, auto const& args) { pointer(PEACH_POINTER_CANCEL, args); });
@@ -391,9 +472,26 @@ class Host {
       if (!surface_) return;
       const auto point = args.GetCurrentPoint(pointerGrid_);
       const auto p = point.Position();
-      const double delta = -point.Properties().MouseWheelDelta();
-      const bool horizontal = point.Properties().IsHorizontalMouseWheel();
-      uint32_t held = 0;
+      const auto properties = point.Properties();
+      using Windows::System::VirtualKeyModifiers;
+      const auto modifiers = args.KeyModifiers();
+      // WinUI reports positive deltas for rightward tilt and upward rotation.
+      const bool tilt = properties.IsHorizontalMouseWheel();
+      const bool zoom = !tilt && (modifiers & VirtualKeyModifiers::Control) != VirtualKeyModifiers::None;
+      const bool shift = (modifiers & VirtualKeyModifiers::Shift) != VirtualKeyModifiers::None;
+      const bool horizontal = tilt || (!zoom && shift);
+      double delta = properties.MouseWheelDelta() * (tilt ? 1.0 : -1.0);
+      if (!zoom) {
+        UINT units = 3;
+        SystemParametersInfoW(tilt ? SPI_GETWHEELSCROLLCHARS : SPI_GETWHEELSCROLLLINES, 0, &units, 0);
+        if (!units) return;
+        double offset, page, extent;
+        if (!peach_mount_scroll_at(core_, surface_, p.X, p.Y, horizontal, &offset, &page, &extent))
+          page = horizontal ? metrics_.width : metrics_.height;
+        const double distance = units * peach_core_impl::scrollLine;
+        delta *= (distance > page ? peach_core_impl::scrollPage(page) : distance) / WHEEL_DELTA;
+      }
+      uint32_t held = zoom ? PEACH_WHEEL_PINCH_DELTA_FLAG : 0u;
       args.Handled(peach_input_wheel(core_, surface_, p.X, p.Y,
           horizontal ? delta : 0, horizontal ? 0 : delta, time_, &held) != PEACH_WHEEL_PASSED);
     });
@@ -472,35 +570,23 @@ class Host {
   peach_surface surface_ = 0;
   peach_device metrics_{};
   std::unordered_set<uint32_t> pointers_;
+  std::optional<uint32_t> hoverPointer_;
   peach::windows_host::Controls controls_;
   peach::windows_host::Accessibility accessibility_;
   peach_vector::PathCommands paths_;
   double time_ = 0;
   uint32_t width_ = 0, height_ = 0;
   float scale_ = 0;
-  bool closing_ = false, closed_ = false, presented_ = false;
+  std::string_view lastState_;
+  bool closing_ = false, closed_ = false, presented_ = false, themeChanged_ = false;
 };
 
 thread_local std::unique_ptr<Host> host;
 thread_local napi_env embeddedEnv = nullptr;
 
-napi_value number(napi_env env, double input) {
-  napi_value value;
-  napi_create_double(env, input, &value);
-  return value;
-}
-
-napi_value boolean(napi_env env, bool input) {
-  napi_value value;
-  napi_get_boolean(env, input, &value);
-  return value;
-}
-
-napi_value text(napi_env env, std::string_view input) {
-  napi_value value;
-  napi_create_string_utf8(env, input.data(), input.size(), &value);
-  return value;
-}
+using peach::napi::boolean;
+using peach::napi::number;
+using peach::napi::text;
 
 napi_value array(napi_env env, std::initializer_list<napi_value> values) {
   napi_value result;
@@ -517,7 +603,7 @@ void Host::emit(peach_node node, std::string_view name, std::string_view data) {
   napi_value callback, receiver;
   napi_get_reference_value(env_, events_, &callback);
   napi_get_undefined(env_, &receiver);
-  const napi_value args[] = {text(env_, std::to_string(node)), text(env_, name), text(env_, data)};
+  const napi_value args[] = {peach::napi::handle(env_, node), text(env_, name), text(env_, data)};
   napi_call_function(env_, receiver, callback, std::size(args), args, nullptr);
 }
 
@@ -547,6 +633,36 @@ napi_value apply(napi_env env, napi_callback_info info) {
   return value;
 }
 
+struct HostPromise {
+  napi_env env;
+  napi_deferred pending = nullptr;
+
+  void settle(std::optional<std::string_view> value = {}, bool failed = false) const {
+    if (!host || !pending) return;
+    napi_handle_scope scope;
+    if (napi_open_handle_scope(env, &scope) != napi_ok) return;
+    napi_value result;
+    if (value) result = text(env, *value);
+    else napi_get_undefined(env, &result);
+    if (failed) {
+      napi_value error;
+      napi_create_error(env, nullptr, result, &error);
+      napi_reject_deferred(env, pending, error);
+    } else napi_resolve_deferred(env, pending, result);
+    napi_close_handle_scope(env, scope);
+  }
+};
+
+fire_and_forget openLink(HostPromise promise, std::string url) {
+  try {
+    const winrt::Windows::Foundation::Uri uri{to_hstring(url)};
+    if (co_await winrt::Windows::System::Launcher::LaunchUriAsync(uri)) promise.settle();
+    else promise.settle("Unable to open URL: " + url, true);
+  } catch (const hresult_error& error) {
+    promise.settle(to_string(error.message()), true);
+  }
+}
+
 napi_value operate(napi_env env, napi_callback_info info) {
   if (!host || !host->surface()) {
     napi_throw_error(env, nullptr, "the One core surface is not ready");
@@ -565,7 +681,7 @@ napi_value operate(napi_env env, napi_callback_info info) {
     case PeachCoreOp::destroy: return result;
     case PeachCoreOp::uiMeasure: return peach::napi::measure(env, host->core(), call.node(1));
     case PeachCoreOp::openDOMLink:
-      ShellExecuteW(nullptr, L"open", to_hstring(call.string(1)).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+      openLink({env}, call.string(1));
       return result;
     case PeachCoreOp::wheelResolve:
       peach_input_wheel_resolve(host->core(), host->surface(), call.num(1), call.num(2));
@@ -589,6 +705,19 @@ napi_value value(napi_env env, napi_callback_info info) {
   return peach::napiCoreValue(env, host->core(), op, {call.args.data(), call.size});
 }
 
+fire_and_forget readClipboard(HostPromise promise) {
+  using namespace winrt::Windows::ApplicationModel::DataTransfer;
+  try {
+    const auto content = Clipboard::GetContent();
+    hstring value;
+    if (content && content.Contains(StandardDataFormats::Text()))
+      value = co_await content.GetTextAsync();
+    promise.settle(to_string(value));
+  } catch (const hresult_error& error) {
+    promise.settle(to_string(error.message()), true);
+  }
+}
+
 napi_value hostCall(napi_env env, napi_callback_info info) {
   Call call(env, info);
   const auto op = call.string(0);
@@ -605,6 +734,14 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
   if (op == "uiMeasure") return peach::napi::measure(env, host->core(), node);
   using namespace winrt::Windows::Data::Json;
   try {
+    if (op == "readClipboard" || op == "openURL") {
+      HostPromise promise{env};
+      if (napi_create_promise(env, &promise.pending, &result) != napi_ok) return nullptr;
+      if (op == "openURL") openLink(promise, call.string(1));
+      else readClipboard(promise);
+      return result;
+    }
+    if (op == "writeClipboard") return boolean(env, writeClipboard(call.string(1)));
     if (op == "textInput") {
       const auto props = JsonObject::Parse(to_hstring(call.string(2)));
       host->controls().configure(node, props.GetNamedBoolean(L"secureTextEntry", false) ? L"password" : L"text", props);
@@ -636,14 +773,12 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
     } else if (op == "resourceData") {
       const auto bytes = call.array<uint8_t>(2, napi_uint8_array);
       auto* core = host->core();
-      auto status = peach_core_resource_ready(core, node, bytes.data(), bytes.size());
-      if (status == PEACH_E_INVALID) status = peach_core_resource_size(core, node, 0, 0, 0);
+      const auto resource = call.resource(1);
+      auto status = peach_core_resource_ready(core, resource, bytes.data(), bytes.size());
+      if (status == PEACH_E_INVALID) status = peach_core_resource_size(core, resource, 0, 0, 0);
       if (status != PEACH_E_STALE_HANDLE) check(status, "load image resource");
     } else if (op == "colorScheme") {
       host->colorScheme(call.string(1));
-    } else if (op == "openURL") {
-      const auto url = to_hstring(call.string(1));
-      ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     } else {
       throw std::invalid_argument("unsupported Windows host operation " + op);
     }

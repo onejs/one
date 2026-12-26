@@ -91,20 +91,6 @@ function installedPackageRoots(inputs: readonly string[]) {
   return new Set(inputs.flatMap((input) => installedPackageRoot(input) ?? []))
 }
 
-// installed packages that declare one.androidModules and whose JavaScript the app reaches
-export function discoverAndroidModulePackages(inputs: readonly string[]) {
-  const roots = installedPackageRoots(inputs)
-  return [...roots]
-    .filter(
-      (root) =>
-        existsSync(join(root, 'package.json')) &&
-        JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).one
-          ?.androidModules !== undefined,
-    )
-    .map((root) => modulePath(realpathSync(root)))
-    .sort()
-}
-
 // installed packages with a nitro.json whose JavaScript the app reaches and that
 // autolink a hybrid object on the platform; each compiles from its published source
 export function discoverNitroPackages(

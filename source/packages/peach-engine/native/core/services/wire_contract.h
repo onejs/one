@@ -6,6 +6,9 @@
 
 namespace peach::services {
 inline constexpr double kMaxMetalLibraryBytes = 16.0 * 1024.0 * 1024.0;
+// ios accepts texture bindings through slot 95. writable texel buffers follow the 31 buffer slots.
+inline constexpr unsigned kMetalTextureSlots = 96;
+inline constexpr unsigned kMetalBufferBindings = 31 + kMetalTextureSlots;
 enum class WireContract { KotlinInput, KotlinFrame, KotlinSemantics, MetalMetadata, SecureItemOperation, SecureItemReply, ClipboardText, ClipboardPresence, ClipboardImageReply, ClipboardImage, MetalDirectOperation, MetalDirectResponse, MetalDimensions, MetalCompiledLibrary, AudioInputProcessing, AudioInputRequest, AudioInputResponse, AudioOutputRequest, AudioOutputResponse, AudioNativeOperation, AudioNativeResponse, MetalShaderLibrary, MetalShaderCompileRequest, MetalShaderEffectFilter, DarwinCreate, DarwinRequest, DarwinClose, DarwinRegistered, BarcodeFormats, BarcodeMask, BarcodePacket, MetalCompilerSource, MetalCompilerWorkgroup, KotlinDeviceInfo, MetalSourceMetadata, MetalSourceResponse, MetalSourceChunk, MetalSourceDigest, MetalTextureFormat, MetalEntrySelection, CoreTextAssetUrl };
 struct WireResult {
   Value value;

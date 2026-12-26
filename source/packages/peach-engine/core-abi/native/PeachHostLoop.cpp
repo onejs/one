@@ -838,6 +838,8 @@ void loopFrame(Loop* loop, double displayTimeMs, double refreshIntervalMs, doubl
   // the framework's frame turn and the runtime turn
   const uint32_t idleThrough = loop->nextIdleCallback;
   const bool delivered = !loop->host.turn || loop->host.turn(loop->host.user, displayTimeMs);
+  // a scroll the host's turn stepped is shown by this frame too
+  if (loop->reasons.load() & kFrameScroll) loop->scrolled = true;
   if (loop->context)
     appTurn(loop, displayTimeMs, delivered || (reasons & (kFrameInput | kFrameExternal)) != 0);
   // 4. the frame body; it serves every native reason raised so far, so only
@@ -866,7 +868,13 @@ void loopFrame(Loop* loop, double displayTimeMs, double refreshIntervalMs, doubl
   double delay = NAN;
   if (result.status >= 0) {
     if (result.nextDueMs == INFINITY || result.appEvents || !loop->callbacks.empty()) delay = 0;
-    else if (std::isfinite(result.nextDueMs)) delay = std::max(0., result.nextDueMs - displayTimeMs);
+    else if (std::isfinite(result.nextDueMs)) {
+      // the platform timer starts after the frame's work, on the live display clock.
+      const double now = loop->fixed || !loop->host.displayNowMs
+                             ? displayTimeMs
+                             : std::max(displayTimeMs, loop->host.displayNowMs());
+      delay = std::max(0., result.nextDueMs - now);
+    }
   }
   loop->arm(loop->reasons.load() ? 0 : delay);
   // a request racing the idle or deadline decision keeps its immediate frame

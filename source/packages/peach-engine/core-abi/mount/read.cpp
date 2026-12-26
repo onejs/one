@@ -1,6 +1,7 @@
 #include "../peach_core_mount.h"
 #include "peach_core_closure_fields.h"
 #include "../peach_core_layers.h"
+#include "PeachMeasurement.h"
 #include "stream.h"
 #include "../core/core.h"
 #include "../value/values.h"
@@ -15,8 +16,13 @@
 #include "../../native/layout/layout.h"
 #include "../../native/core/style/style_store.h"
 #include "../../native/core/style/visual_style.h"
+#if defined(__ANDROID__)
+#include "../../native/paint/border_image.h"
+#endif
+#include "../../native/paint/damage.h"
 #include "../../native/paint/walk_order.h"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <vector>
 
@@ -62,9 +68,16 @@ peach_mount_node readNode(peach_core* core, int slot, int parent, bool hit) {
   node.text_len = cold.text.size();
   return node;
 }
-void visitNode(peach_core* core, int slot, int parent, peach_mount_visit visit,
-               void* user, bool drawnScopes, bool hit, MountSame same) {
-  auto node = readNode(core, slot, parent, hit);
+struct MountWalk {
+  peach_mount_visit visit;
+  void* user;
+  bool drawnScopes, hit;
+  MountSame same;
+  MountSkip skip;
+};
+
+void visitNode(peach_core* core, int slot, int parent, const MountWalk& walk, const peach_damage::Damage& around) {
+  auto node = readNode(core, slot, parent, walk.hit);
   const auto* i = core->table->integers(slot);
   const auto* d = core->table->doubles(slot);
   if (i[kFlags] & kTransform) {
@@ -81,19 +94,50 @@ void visitNode(peach_core* core, int slot, int parent, peach_mount_visit visit,
     node.scroll_anchor_threshold = anchor == core->active->scrollAnchors.end()
         ? -1 : anchor->second.autoscrollToTopThreshold;
   }
-  if (peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_visible &&
-      (((i[kPaintBits] & kPaintGradient) && peach_style_store::gradientLayerCount(slot)) ||
-       (i[kPaintBits] & kPaintBorder) || !shadowStyleBoxes(core->shadowStyles, core, slot).empty() ||
-       peach_paint::cssFilterBlur(slot) > 0))
-    node.background_revision = 1 + 2 * static_cast<uint64_t>(core->cold[slot].localPaintRevision)
-        + core->active->device.dark;
-  visit(user, &node);
-  if (drawnScopes && layersDrawsContent(core, node.node)) return;
+  const bool hasGradient = (i[kPaintBits] & kPaintGradient) && peach_style_store::gradientLayerCount(slot);
+  const bool hasBorder = (i[kPaintBits] & kPaintBorder) != 0;
+  const bool hasShadows = !shadowStyleBoxes(core->shadowStyles, core, slot).empty();
+  const double blur = peach_paint::cssFilterBlur(slot);
+  const bool hasClipOrMask = peach_paint::nodeFacts(slot).cssClip || peach_paint::nodeFacts(slot).gradientMask;
+#if defined(__ANDROID__)
+  const auto borderImagePos = peach_paint::cssBorderImagePosition(slot);
+  const bool hasBorderImage =
+      borderImagePos != peach_paint::cssBorderImages.end() && borderImagePos->slot == slot;
+#else
+  constexpr bool hasBorderImage = false;
+#endif
+  const bool hasBackgroundClip =
+      peach_style_store::backgroundHasTextClip(slot) || peach_style_store::backgroundHasBorderAreaClip(slot);
+  const bool ownVisible = peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_visible;
+  if (hasClipOrMask ||
+      (ownVisible && (hasGradient || hasBorder || hasShadows || blur > 0 || hasBorderImage || hasBackgroundClip))) {
+    if (hasBorder && !hasGradient && !hasShadows && blur <= 0 && !hasClipOrMask && !hasBorderImage &&
+        !hasBackgroundClip) {
+      // hash border values alone so background-color transitions never bump background_revision
+      uint64_t hash = 14695981039346656037ull;
+      const auto mix = [&](uint64_t word) { hash = (hash ^ word) * 1099511628211ull; };
+      for (int side = 0; side < 4; ++side) mix(std::bit_cast<uint64_t>(d[kBorderWidths + side] + 0.0));
+      const auto* colors = core->table->floats(slot) + kBorderColors;
+      for (int c = 0; c < 16; ++c) mix(std::bit_cast<uint32_t>(colors[c] + 0.0f));
+      mix((i[kPaintBits] >> kPaintBorderStyleShift) & kPaintBorderStyleMask);
+      node.background_revision = hash | (uint64_t{1} << 63);
+    } else {
+      node.background_revision = 1 + 2 * static_cast<uint64_t>(core->cold[slot].localPaintRevision)
+          + core->active->device.dark;
+    }
+  }
+  walk.visit(walk.user, &node);
+  const int first = i[kFirstChild];
+  if (first < 0 || (walk.drawnScopes && layersDrawsContent(core, node.node))) return;
+  const auto sight = walk.skip ? layersSight(core, slot, around) : around;
+  const auto visitChild = [&](int child) {
+    if (walk.skip && walk.skip(walk.user, child, sight)) return;
+    if (!walk.same || !walk.same(walk.user, child, slot)) visitNode(core, child, slot, walk, sight);
+  };
   const auto nextSibling = [core](int child) {
     return core->table->integers(child)[kNextSibling];
   };
   const auto zIndex = [core](int child) { return core->table->doubles(child)[kZIndex]; };
-  const int first = i[kFirstChild];
   for (int child = first; child >= 0; child = nextSibling(child)) {
     const int next = nextSibling(child);
     if (next < 0 || zIndex(child) <= zIndex(next)) continue;
@@ -102,12 +146,10 @@ void visitNode(peach_core* core, int slot, int parent, peach_mount_visit visit,
       siblings.push_back(sibling);
     std::stable_sort(siblings.begin(), siblings.end(),
         [&](int a, int b) { return zIndex(a) < zIndex(b); });
-    for (const int sibling : siblings)
-      if (!same || !same(user, sibling, slot)) visitNode(core, sibling, slot, visit, user, drawnScopes, hit, same);
+    for (const int sibling : siblings) visitChild(sibling);
     return;
   }
-  for (int child = first; child >= 0; child = nextSibling(child))
-    if (!same || !same(user, child, slot)) visitNode(core, child, slot, visit, user, drawnScopes, hit, same);
+  for (int child = first; child >= 0; child = nextSibling(child)) visitChild(child);
 }
 }
 
@@ -140,19 +182,28 @@ extern "C" peach_status peach_mount_next_frame(peach_core* core, peach_surface s
 }
 
 peach_status peach_core_impl::readMount(peach_core* core, peach_surface surface,
-    peach_mount_visit visit, void* user, bool drawnScopes, bool hit, MountSame same) {
+    peach_mount_visit visit, void* user, bool drawnScopes, bool hit, MountSame same, MountSkip skip) {
   const SurfaceScope scope(core, surface);
   if (!scope || !visit) return PEACH_E_INVALID;
   if (core->active->transaction) return PEACH_E_STATE;
   settleLayout(core);
   if (core->active->root)
-    visitNode(core, slotOf(core, core->active->root), -1, visit, user, drawnScopes, hit, same);
+    visitNode(core, slotOf(core, core->active->root), -1, {visit, user, drawnScopes, hit, same, skip},
+        peach_damage::kFullDamage);
   return PEACH_OK;
 }
 
 extern "C" peach_status peach_mount_read(peach_core* core, peach_surface surface,
                                          peach_mount_visit visit, void* user) {
   return readMount(core, surface, visit, user, false, true);
+}
+
+std::optional<peach_core_scene::ControlPlacement> peach::measureControl(
+    peach_core* core, peach_surface surface, peach_node node, peach_node dialog) {
+  const SurfaceScope scope(core, surface);
+  if (!scope || !live(core, surfaceSlot(core, node))) return std::nullopt;
+  settleLayout(core);
+  return peach_core_scene::controlPlacement(node, core->active->root, dialog);
 }
 
 extern "C" peach_node peach_mount_scroll_at(peach_core* core, peach_surface surface, double x, double y,
@@ -162,13 +213,7 @@ extern "C" peach_node peach_mount_scroll_at(peach_core* core, peach_surface surf
   if (!scope) return PEACH_NODE_NONE;
   const auto hit = peach_mount_hit_test(core, surface, x, y);
   for (int slot = slotOf(core, hit); slot >= 0; slot = core->table->integers(slot)[kParent]) {
-    if (core->table->slot(slot).kind == PEACH_NODE_SCROLL) {
-      const auto& props = core->active->input->props(slot);
-      if (!props.scroll_enabled || props.horizontal != bool(horizontal)) continue;
-    } else {
-      const auto* css = cssScrollFor(core, slot);
-      if (!css || !(css->userAxes & (horizontal ? 1 : 2))) continue;
-    }
+    if (!(userScroll(core, slot, true).axes & (horizontal ? 1 : 2))) continue;
     const auto* geometry = core->table->doubles(slot);
     *viewport = geometry[horizontal ? kWidth : kHeight];
     *extent = scrollContentExtent(core, slot, horizontal);

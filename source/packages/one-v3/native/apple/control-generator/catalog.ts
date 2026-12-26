@@ -7,24 +7,6 @@ import { SF_SYMBOL_PUBLIC_TYPE } from './sfSymbolNames'
 // control declares `imports`.
 export const frameworks = ['PhotosUI', 'WebKit', 'PassKit'] as const
 
-// native hosts with handwritten Fabric specs live outside SDK view generation.
-export const handwrittenComponents = [
-  'OneNativePager',
-  'OneSwiftHost',
-  'OneNativeArrangementView',
-  'OneNativeArrangementSlot',
-  'OneNativeCamera',
-  'OneNativeUIKitHost',
-  'OneNativeContent',
-  'OneKeyboardControllerView',
-  'OneKeyboardGestureArea',
-  'OneOverKeyboardView',
-  'OneKeyboardBackgroundView',
-  'OneKeyboardExtender',
-  'OneClippingScrollViewDecoratorView',
-  'OneKeyboardToolbarGroupView',
-] as const
-
 export const modifiers = [
   { name: 'menuOrder', type: 'MenuOrder' },
   { name: 'presentationCompactAdaptation', type: 'PresentationAdaptation' },
@@ -1002,18 +984,6 @@ export const tabConstructor = {
   ],
 } as const
 
-export const modifierFamilies = [
-  'menu',
-  'tabBar',
-  'tabView',
-  'controlGroup',
-  'palette',
-  'picker',
-  'datePicker',
-  'toggle',
-  'slider',
-  'stepper',
-]
 const controlledProps = { acknowledgedEvent: 'Int32', revision: 'Int32' } as const
 const controlledEvent = { eventCount: 'Int32', revision: 'Int32' } as const
 export const components = [

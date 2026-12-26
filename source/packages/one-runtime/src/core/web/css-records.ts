@@ -278,14 +278,6 @@ export class CssRecords {
     return start
   }
 
-  inline(style: object) {
-    this.align()
-    const start = this.offset
-    this.word(INLINE)
-    this.declarations(style)
-    return start
-  }
-
   inlineSuffix(
     style: Readonly<Record<string, string>>,
     keys: readonly string[],

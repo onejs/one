@@ -1,4 +1,5 @@
 #include "Controls.h"
+#include "../mount/PeachMeasurement.h"
 #include "../peach_core_css.h"
 #include "../../native/core/style/cascade/value_tokens.h"
 
@@ -9,7 +10,6 @@
 #include <webkit/webkit.h>
 #include <cstdio>
 #include <dlfcn.h>
-#include <unordered_map>
 #include <utility>
 
 namespace peach::linux_host {
@@ -96,6 +96,14 @@ int utf16Offset(const std::string& text, int characters) {
   return units;
 }
 
+std::string_view utf16Prefix(std::string_view text, int units) {
+  for (auto* ch = text.data(); ch < text.data() + text.size(); ch = g_utf8_next_char(ch)) {
+    units -= g_utf8_get_char(ch) > 0xffff ? 2 : 1;
+    if (units < 0) return text.substr(0, ch - text.data());
+  }
+  return text;
+}
+
 int characterOffset(const std::string& text, int units) {
   int characters = 0;
   for (const char* ch = text.c_str(); *ch && units > 0; ch = g_utf8_next_char(ch), ++characters)
@@ -103,12 +111,50 @@ int characterOffset(const std::string& text, int units) {
   return characters;
 }
 
-peach_rect intersection(const peach_rect& a, const peach_rect& b) {
-  const double x = std::max(a.x, b.x);
-  const double y = std::max(a.y, b.y);
-  return {x, y, std::min(a.x + a.width, b.x + b.width) - x,
-      std::min(a.y + a.height, b.y + b.height) - y};
-}
+struct Slot {
+  void mount(GtkFixed* layer, GtkWidget* widget) {
+    clip = GTK_OVERLAY(gtk_overlay_new());
+    gtk_widget_set_overflow(GTK_WIDGET(clip), GTK_OVERFLOW_HIDDEN);
+    gtk_widget_set_can_target(GTK_WIDGET(clip), gtk_widget_get_can_target(widget));
+    gtk_fixed_put(layer, GTK_WIDGET(clip), 0, 0);
+    gtk_widget_set_child_visible(GTK_WIDGET(clip), FALSE);
+    gtk_overlay_add_overlay(clip, widget);
+    g_signal_connect(clip, "get-child-position", G_CALLBACK(+[](GtkOverlay*, GtkWidget*,
+        GdkRectangle* rectangle, Slot* self) -> gboolean {
+      *rectangle = self->viewport;
+      return TRUE;
+    }), this);
+  }
+
+  ~Slot() {
+    g_signal_handlers_disconnect_by_data(clip, this);
+    gtk_fixed_remove(GTK_FIXED(gtk_widget_get_parent(GTK_WIDGET(clip))), GTK_WIDGET(clip));
+  }
+
+  void place(const peach_core_scene::ControlPlacement& next) {
+    if (placement == next) return;
+    placement = next;
+    auto* widget = GTK_WIDGET(clip);
+    gtk_widget_set_child_visible(widget, next.opacity > 0);
+    if (!next.opacity) return;
+    const auto& frame = next.frame;
+    const auto& visible = next.clip;
+    const GdkRectangle rect{int(std::lround(frame.x - visible.x)),
+        int(std::lround(frame.y - visible.y)), int(std::lround(frame.width)),
+        int(std::lround(frame.height))};
+    if (!gdk_rectangle_equal(&viewport, &rect)) {
+      viewport = rect;
+      gtk_widget_queue_allocate(widget);
+    }
+    gtk_widget_set_opacity(widget, next.opacity);
+    gtk_widget_set_size_request(widget, std::lround(visible.width), std::lround(visible.height));
+    gtk_fixed_move(GTK_FIXED(gtk_widget_get_parent(widget)), widget, visible.x, visible.y);
+  }
+
+  GtkOverlay* clip;
+  GdkRectangle viewport{};
+  peach_core_scene::ControlPlacement placement;
+};
 
 struct TerminalWidget {
   VteTerminal parent;
@@ -131,7 +177,7 @@ void terminal_widget_class_init(TerminalWidgetClass* klass) {
 
 }  // namespace
 
-struct Controls::Field {
+struct Controls::Field : Slot {
   Field(Controls& owner, peach_node node, bool multiline) : owner(owner), node(node) {
     if (multiline) {
       control = gtk_text_view_new();
@@ -164,11 +210,9 @@ struct Controls::Field {
           self->submit();
           return;
         }
-        if (!self->maxLength) return;
-        const int room = std::max(0, self->maxLength - gtk_text_buffer_get_char_count(buffer));
-        if (g_utf8_strlen(value, length) <= room) return;
-        g_signal_stop_emission_by_name(buffer, "insert-text");
-        if (room) gtk_text_buffer_insert(buffer, at, value, g_utf8_offset_to_pointer(value, room) - value);
+        self->limitInsertion(buffer, value, length, [&](int bytes) {
+          gtk_text_buffer_insert(buffer, at, value, bytes);
+        });
       }), this);
     } else {
       widget = control = gtk_entry_new();
@@ -185,6 +229,14 @@ struct Controls::Field {
     }
 
     preeditOwner = multiline ? G_OBJECT(control) : G_OBJECT(gtk_editable_get_delegate(GTK_EDITABLE(control)));
+    if (!multiline) {
+      g_signal_connect(preeditOwner, "insert-text", G_CALLBACK(+[](GtkEditable* entry,
+          const char* value, int length, int* position, Field* self) {
+        self->limitInsertion(entry, value, length, [&](int bytes) {
+          gtk_editable_insert_text(entry, value, bytes, position);
+        });
+      }), this);
+    }
     textStyle = gtk_css_provider_new();
     for (auto* styled : {control, multiline ? placeholder : GTK_WIDGET(preeditOwner)})
       gtk_style_context_add_provider(gtk_widget_get_style_context(styled),
@@ -210,8 +262,7 @@ struct Controls::Field {
     }), this);
     gtk_widget_add_controller(control, keys);
 
-    gtk_widget_set_child_visible(widget, FALSE);
-    gtk_fixed_put(owner.layer_, widget, 0, 0);
+    mount(owner.layer_, widget);
   }
 
   ~Field() {
@@ -225,8 +276,12 @@ struct Controls::Field {
     auto* focused = root ? gtk_root_get_focus(root) : nullptr;
     if (focused && (focused == control || gtk_widget_is_ancestor(focused, control)))
       gtk_widget_grab_focus(owner.canvas_);
-    gtk_fixed_remove(owner.layer_, widget);
     g_object_unref(textStyle);
+  }
+
+  void place(const peach_core_scene::ControlPlacement& next) {
+    Slot::place(next);
+    if (next.opacity && pendingFocus) pendingFocus = !gtk_widget_grab_focus(control);
   }
 
   void updateStyle(peach_core* core, uint64_t generation) {
@@ -345,6 +400,16 @@ struct Controls::Field {
     updatePlaceholder();
   }
 
+  // gtk counts characters and also truncates programmatic writes. dom limits only user edits.
+  void limitInsertion(void* sender, const char* value, int length, const auto& insert) {
+    if (updating || maxLength < 0) return;
+    const std::string_view incoming = length < 0 ? std::string_view(value) : std::string_view(value, length);
+    const auto prefix = utf16Prefix(incoming, maxLength - utf16Offset(text(), maxLength));
+    if (prefix.size() == incoming.size()) return;
+    g_signal_stop_emission_by_name(sender, "insert-text");
+    if (!prefix.empty()) insert(static_cast<int>(prefix.size()));
+  }
+
   void updatePlaceholder() const {
     if (placeholder) gtk_widget_set_visible(placeholder, gtk_text_buffer_get_char_count(buffer) == 0);
   }
@@ -357,7 +422,6 @@ struct Controls::Field {
   }
 
   void selectionChanged() {
-    if (updating) return;
     const auto next = selection();
     if (next == lastSelection) return;
     lastSelection = next;
@@ -399,60 +463,50 @@ struct Controls::Field {
   TextStyle authoredStyle;
   std::optional<uint64_t> styleGeneration;
   std::string appliedStyle;
-  int eventCount = 0, maxLength = 0;
-  bool updating = false, placed = false, pendingFocus = false, composing = false;
+  int eventCount = 0, maxLength = -1;
+  bool updating = false, pendingFocus = false, composing = false;
   std::string submitBehavior;
   std::pair<int, int> lastSelection = {-1, -1};
 };
 
-struct Controls::Toggle {
+struct Controls::Toggle : Slot {
   Toggle(Controls& owner, peach_node node) : owner(owner), node(node), widget(gtk_switch_new()) {
-    gtk_widget_set_child_visible(widget, FALSE);
-    gtk_fixed_put(owner.layer_, widget, 0, 0);
+    mount(owner.layer_, widget);
     g_signal_connect(widget, "notify::active", G_CALLBACK(+[](GObject*, GParamSpec*, Toggle* self) {
       if (!self->updating && self->owner.toggleChanged)
         self->owner.toggleChanged(self->node, gtk_switch_get_active(GTK_SWITCH(self->widget)));
     }), this);
   }
 
-  ~Toggle() { gtk_fixed_remove(owner.layer_, widget); }
-
   Controls& owner;
   peach_node node;
   GtkWidget* widget;
-  bool updating = false, placed = false;
+  bool updating = false;
 };
 
-struct Controls::Spinner {
-  explicit Spinner(GtkFixed* owner) : layer(owner), widget(gtk_spinner_new()),
+struct Controls::Spinner : Slot {
+  explicit Spinner(GtkFixed* owner) : widget(gtk_spinner_new()),
       style(gtk_css_provider_new()) {
     gtk_widget_set_can_target(widget, FALSE);
-    gtk_widget_set_child_visible(widget, FALSE);
     gtk_style_context_add_provider(gtk_widget_get_style_context(widget), GTK_STYLE_PROVIDER(style),
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-    gtk_fixed_put(layer, widget, 0, 0);
+    mount(owner, widget);
   }
 
-  ~Spinner() {
-    gtk_fixed_remove(layer, widget);
-    g_object_unref(style);
-  }
+  ~Spinner() { g_object_unref(style); }
 
-  GtkFixed* layer;
   GtkWidget* widget;
   GtkCssProvider* style;
   int size = 16;
-  bool placed = false;
 };
 
-struct Controls::Terminal {
+struct Controls::Terminal : Slot {
   Terminal(Controls& owner, peach_node node)
       : owner(owner), node(node),
         native(static_cast<TerminalWidget*>(g_object_new(terminal_widget_get_type(), nullptr))) {
     auto* widget = GTK_WIDGET(native);
-    gtk_widget_set_child_visible(widget, FALSE);
     gtk_accessible_update_property(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_PROPERTY_LABEL, "Terminal output", -1);
-    gtk_fixed_put(owner.layer_, widget, 0, 0);
+    mount(owner.layer_, widget);
     native->user = this;
     native->resized = [](TerminalWidget* native) {
       auto& entry = *static_cast<Terminal*>(native->user);
@@ -473,21 +527,17 @@ struct Controls::Terminal {
     }), this);
   }
 
-  ~Terminal() { gtk_fixed_remove(owner.layer_, GTK_WIDGET(native)); }
-
   Controls& owner;
   peach_node node;
   TerminalWidget* native;
   int cols = 0, rows = 0;
-  bool placed = false;
 };
 
-struct Controls::Menu {
+struct Controls::Menu : Slot {
   Menu(Controls& owner, peach_node node) : owner(owner), node(node), widget(gtk_menu_button_new()) {
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(widget), "list-add-symbolic");
     gtk_menu_button_set_has_frame(GTK_MENU_BUTTON(widget), FALSE);
-    gtk_widget_set_child_visible(widget, FALSE);
-    gtk_fixed_put(owner.layer_, widget, 0, 0);
+    mount(owner.layer_, widget);
     auto* actions = g_simple_action_group_new();
     auto* action = g_simple_action_new("select", G_VARIANT_TYPE_INT32);
     g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* value, Menu* self) {
@@ -500,12 +550,9 @@ struct Controls::Menu {
     g_object_unref(actions);
   }
 
-  ~Menu() { gtk_fixed_remove(owner.layer_, widget); }
-
   Controls& owner;
   peach_node node;
   GtkWidget* widget;
-  bool placed = false;
 };
 
 void Controls::menu(peach_node node, const std::string& label, bool enabled,
@@ -554,23 +601,15 @@ void Controls::setDropEnabled(peach_node node, bool enabled) {
   }
 }
 
-struct Controls::IFrame {
+struct Controls::IFrame : Slot {
   IFrame(Controls& owner, const WebKit& api, peach_node node, bool software, bool page)
-      : owner(owner), api(api), node(node), clip(GTK_OVERLAY(gtk_overlay_new())),
+      : owner(owner), api(api), node(node),
         view(reinterpret_cast<WebKitWebView*>(api.webkit_web_view_new())),
         manager(api.webkit_web_view_get_user_content_manager(view)) {
     if (software)
       api.webkit_settings_set_hardware_acceleration_policy(
           api.webkit_web_view_get_settings(view), WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
-    gtk_widget_set_overflow(GTK_WIDGET(clip), GTK_OVERFLOW_HIDDEN);
-    gtk_widget_set_child_visible(GTK_WIDGET(clip), FALSE);
-    gtk_fixed_put(owner.layer_, GTK_WIDGET(clip), 0, 0);
-    gtk_overlay_add_overlay(clip, GTK_WIDGET(view));
-    g_signal_connect(clip, "get-child-position", G_CALLBACK(+[](GtkOverlay*, GtkWidget*,
-        GdkRectangle* rectangle, IFrame* self) -> gboolean {
-      *rectangle = self->viewport;
-      return TRUE;
-    }), this);
+    mount(owner.layer_, GTK_WIDGET(view));
     const GdkRGBA clear{0, 0, 0, 0};
     api.webkit_web_view_set_background_color(view, &clear);
     if (page) {
@@ -659,38 +698,16 @@ struct Controls::IFrame {
   ~IFrame() {
     g_signal_handlers_disconnect_by_data(view, this);
     g_signal_handlers_disconnect_by_data(manager, this);
-    g_signal_handlers_disconnect_by_data(clip, this);
-    gtk_fixed_remove(owner.layer_, GTK_WIDGET(clip));
-  }
-
-  void place(const peach_rect& frame, const peach_rect& visible, double opacity) {
-    const bool show = opacity > 0 && visible.width > 0 && visible.height > 0;
-    gtk_widget_set_child_visible(GTK_WIDGET(clip), show);
-    if (!show) return;
-    const GdkRectangle next{int(std::lround(frame.x - visible.x)),
-        int(std::lround(frame.y - visible.y)), int(std::lround(frame.width)),
-        int(std::lround(frame.height))};
-    if (next.x != viewport.x || next.y != viewport.y || next.width != viewport.width ||
-        next.height != viewport.height) {
-      viewport = next;
-      gtk_widget_queue_allocate(GTK_WIDGET(clip));
-    }
-    gtk_widget_set_opacity(GTK_WIDGET(clip), opacity);
-    gtk_widget_set_size_request(GTK_WIDGET(clip), std::lround(visible.width), std::lround(visible.height));
-    gtk_fixed_move(owner.layer_, GTK_WIDGET(clip), visible.x, visible.y);
   }
 
   Controls& owner;
   const WebKit& api;
   peach_node node;
-  GtkOverlay* clip;
   WebKitWebView* view;
   WebKitUserContentManager* manager;
-  GdkRectangle viewport{};
   std::string document;
   Controls::WebPage page;
   bool scripted = false;
-  bool placed = false;
 };
 
 Controls::Controls() = default;
@@ -738,6 +755,28 @@ void Controls::configure(peach_node node, const Props& props) {
   field->authoredStyle = props.style;
   field->styleGeneration.reset();
   field->maxLength = props.maxLength;
+  gtk_widget_set_sensitive(field->control, !props.disabled);
+  GtkInputPurpose purpose = GTK_INPUT_PURPOSE_FREE_FORM;
+  const auto& keyboard = props.keyboardType;
+  const bool digits = keyboard == "number-pad";
+  int hints = props.showSoftInput ? GTK_INPUT_HINT_NONE : GTK_INPUT_HINT_INHIBIT_OSK;
+  if (props.secure) {
+    purpose = digits ? GTK_INPUT_PURPOSE_PIN : GTK_INPUT_PURPOSE_PASSWORD;
+    hints |= GTK_INPUT_HINT_PRIVATE | GTK_INPUT_HINT_NO_SPELLCHECK;
+  } else {
+    if (digits) purpose = GTK_INPUT_PURPOSE_DIGITS;
+    else if (keyboard == "numeric" || keyboard == "decimal-pad") purpose = GTK_INPUT_PURPOSE_NUMBER;
+    else if (keyboard == "email-address") purpose = GTK_INPUT_PURPOSE_EMAIL;
+    else if (keyboard == "url") purpose = GTK_INPUT_PURPOSE_URL;
+    else if (keyboard == "phone-pad") purpose = GTK_INPUT_PURPOSE_PHONE;
+    if (props.spellCheck)
+      hints |= *props.spellCheck ? GTK_INPUT_HINT_SPELLCHECK : GTK_INPUT_HINT_NO_SPELLCHECK;
+    if (props.autoCapitalize == "characters") hints |= GTK_INPUT_HINT_UPPERCASE_CHARS;
+    else if (props.autoCapitalize == "words") hints |= GTK_INPUT_HINT_UPPERCASE_WORDS;
+    else if (props.autoCapitalize == "sentences" || props.autoCapitalize == "on")
+      hints |= GTK_INPUT_HINT_UPPERCASE_SENTENCES;
+  }
+  g_object_set(field->control, "input-purpose", purpose, "input-hints", hints, nullptr);
   field->submitBehavior = props.submitBehavior.empty()
       ? props.multiline ? "newline" : "blurAndSubmit"
       : props.submitBehavior;
@@ -753,7 +792,6 @@ void Controls::configure(peach_node node, const Props& props) {
   } else {
     gtk_entry_set_placeholder_text(GTK_ENTRY(field->control), props.placeholder.c_str());
     gtk_entry_set_visibility(GTK_ENTRY(field->control), !props.secure);
-    gtk_entry_set_max_length(GTK_ENTRY(field->control), props.maxLength);
     gtk_editable_set_editable(GTK_EDITABLE(field->control), props.editable);
   }
   if (props.eventCount == field->eventCount && props.text && *props.text != field->text())
@@ -785,12 +823,9 @@ bool Controls::fill(peach_node node, const std::string& value) {
   const bool editable = field.buffer ? gtk_text_view_get_editable(GTK_TEXT_VIEW(field.control))
       : gtk_editable_get_editable(GTK_EDITABLE(field.control));
   if (!editable || !gtk_widget_grab_focus(field.control)) return false;
-  const auto count = g_utf8_strlen(value.c_str(), value.size());
-  const auto next = field.maxLength && count > field.maxLength
-      ? value.substr(0, g_utf8_offset_to_pointer(value.c_str(), field.maxLength) - value.c_str())
-      : value;
+  const auto next = field.maxLength < 0 ? std::string_view(value) : utf16Prefix(value, field.maxLength);
   if (next != field.text()) {
-    field.setText(next);
+    field.setText(std::string(next));
     field.changed();
   }
   return true;
@@ -901,83 +936,21 @@ void Controls::layout(peach_core* core, peach_surface surface, peach_node dialog
   }
   if (fields_.empty() && toggles_.empty() && spinners_.empty() && terminals_.empty() &&
       menus_.empty() && iframes_.empty()) return;
-  struct Placement {
-    peach_rect clip;
-    double x, y, opacity;
-    bool inDialog;
-  };
-  struct Layout {
-    Controls& owner;
-    peach_node dialog;
-    std::unordered_map<peach_node, Placement> parents;
-  } layout{*this, dialog, {{PEACH_NODE_NONE, {{0, 0, double(gtk_widget_get_width(canvas_)),
-      double(gtk_widget_get_height(canvas_))}, 0, 0, 1, false}}}};
   const auto generation = peach_css_generation(core);
-  for (auto& [node, field] : fields_) {
-    field->updateStyle(core, generation);
-    field->placed = false;
-  }
-  for (auto& [node, control] : toggles_) control->placed = false;
-  for (auto& [node, spinner] : spinners_) spinner->placed = false;
-  for (auto& [node, terminal] : terminals_) terminal->placed = false;
-  for (auto& [node, menu] : menus_) menu->placed = false;
-  for (auto& [node, frame] : iframes_) frame->placed = false;
-  peach_mount_read(core, surface, [](void* user, const peach_mount_node* record) {
-    auto& layout = *static_cast<Layout*>(user);
-    const auto parent = layout.parents.at(record->parent);
-    auto frame = record->frame;
-    frame.x += parent.x;
-    frame.y += parent.y;
-    const auto opacity = parent.opacity * record->opacity;
-    const auto visible = intersection(parent.clip, frame);
-    const bool inDialog = parent.inDialog || record->node == layout.dialog;
-    const double controlOpacity = layout.dialog && !inDialog ? 0 : opacity;
-    layout.parents.emplace(record->node, Placement{record->clips ? visible : parent.clip,
-        frame.x - record->scroll_x, frame.y - record->scroll_y, opacity, inDialog});
-    const auto place = [&](GtkWidget* widget) {
-      const bool show = controlOpacity > 0 && visible.width > 0 && visible.height > 0;
-      gtk_widget_set_child_visible(widget, show);
-      if (!show) return false;
-      gtk_widget_set_opacity(widget, controlOpacity);
-      gtk_widget_set_size_request(widget, std::lround(frame.width), std::lround(frame.height));
-      gtk_fixed_move(layout.owner.layer_, widget, frame.x, frame.y);
-      return true;
-    };
-    if (const auto entry = layout.owner.fields_.find(record->node); entry != layout.owner.fields_.end()) {
-      auto& field = *entry->second;
-      field.placed = true;
-      if (place(field.widget) && field.pendingFocus)
-        field.pendingFocus = !gtk_widget_grab_focus(field.control);
-    } else if (const auto entry = layout.owner.toggles_.find(record->node); entry != layout.owner.toggles_.end()) {
-      auto& control = *entry->second;
-      control.placed = true;
-      place(control.widget);
-    } else if (const auto entry = layout.owner.spinners_.find(record->node); entry != layout.owner.spinners_.end()) {
-      auto& spinner = *entry->second;
-      spinner.placed = true;
-      place(spinner.widget);
-    } else if (const auto entry = layout.owner.terminals_.find(record->node); entry != layout.owner.terminals_.end()) {
-      auto& terminal = *entry->second;
-      terminal.placed = true;
-      place(GTK_WIDGET(terminal.native));
-    } else if (const auto entry = layout.owner.menus_.find(record->node); entry != layout.owner.menus_.end()) {
-      auto& menu = *entry->second;
-      menu.placed = true;
-      place(menu.widget);
-    } else if (const auto entry = layout.owner.iframes_.find(record->node); entry != layout.owner.iframes_.end()) {
-      auto& iframe = *entry->second;
-      iframe.placed = true;
-      iframe.place(frame, visible, controlOpacity);
-    }
-  }, &layout);
-  std::erase_if(fields_, [](const auto& entry) { return !entry.second->placed; });
-  std::erase_if(toggles_, [](const auto& entry) { return !entry.second->placed; });
-  std::erase_if(spinners_, [](const auto& entry) { return !entry.second->placed; });
-  std::erase_if(terminals_, [](const auto& entry) { return !entry.second->placed; });
-  std::erase_if(menus_, [](const auto& entry) { return !entry.second->placed; });
-  for (auto& [node, frame] : iframes_) {
-    if (!frame->placed) gtk_widget_set_child_visible(GTK_WIDGET(frame->clip), FALSE);
-  }
+  for (auto& [node, field] : fields_) field->updateStyle(core, generation);
+  const auto place = [&](const auto& entry) {
+    const auto position = measureControl(core, surface, entry.first, dialog);
+    if (!position) return true;
+    entry.second->place(*position);
+    return false;
+  };
+  std::erase_if(fields_, place);
+  std::erase_if(toggles_, place);
+  std::erase_if(spinners_, place);
+  std::erase_if(terminals_, place);
+  std::erase_if(menus_, place);
+  for (auto& [node, frame] : iframes_)
+    frame->place(measureControl(core, surface, node, dialog).value_or(peach_core_scene::ControlPlacement{}));
 }
 
 }  // namespace peach::linux_host

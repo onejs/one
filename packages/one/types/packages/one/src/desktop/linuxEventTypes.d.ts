@@ -1,4 +1,3 @@
-
 export type DesktopEvents = {
     linuxMenuSelected: number;
     linuxFilesDropped: string[];

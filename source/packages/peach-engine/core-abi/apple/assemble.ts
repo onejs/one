@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
+import { availableParallelism } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { resolveAppleApp } from '@one/bundler/project-options'
 import { bundleCoreApp } from '@one/native-engine/bundle-app'
@@ -39,6 +40,7 @@ import {
 } from './deferred-framework'
 import { appleTarget, linkAppleProgram, type AppleSDK } from './link'
 import { linkInstalledSdkSelection } from './sdk-selection-link'
+import { buildAppleSwiftPMDependencies } from './swiftpm-deps'
 import type { readAppleRuntime } from './runtime'
 
 // only retire the last bundle we produced, even in a shared --outdir
@@ -277,6 +279,20 @@ export async function assembleInstalledAppleApp({
     },
   }
   const appPackages = appPackageInputs(process.env.PEACH_HOST_PACKAGES)
+  const swiftPackages = iosAppSwiftPackages(graph.swiftPackages, intentPackages)
+  const swiftPM = await buildAppleSwiftPMDependencies({
+    appRoot: root,
+    swiftPackages,
+    platform: 'ios',
+    sdkPath: runtime.sdkPath,
+    target: toolchain.target,
+    jobs: availableParallelism(),
+  })
+  if (swiftPM) {
+    appPackages.swiftFlags.push(...swiftPM.swiftFlags)
+    appPackages.inputs.push(...swiftPM.headers)
+    appPackages.resources.push(...swiftPM.resources)
+  }
   const appNative = await compileInstalledAppNative({
     root,
     output,
@@ -285,7 +301,7 @@ export async function assembleInstalledAppleApp({
     nitroModules,
     headless,
     intentPackages,
-    swiftPackages: iosAppSwiftPackages(graph.swiftPackages, intentPackages),
+    swiftPackages,
     appPackages,
     reactNative,
     reactNativeLibraries: graph.reactNativeLibraries,
@@ -297,7 +313,10 @@ export async function assembleInstalledAppleApp({
     ),
     ...appNative.deferred,
   ])
-  const deferredFrameworks = deferred.map(({ framework }) => framework)
+  const deferredFrameworks = [
+    ...deferred.map(({ framework }) => framework),
+    ...(swiftPM?.frameworks ?? []),
+  ]
   const sdkLink = await linkInstalledSdkSelection({
     runtime,
     frameworks: graph.oneSdkFrameworks,
@@ -329,6 +348,8 @@ export async function assembleInstalledAppleApp({
     ...sdkLink.generated,
     ...appNative.objects,
     ...appNative.linkFlags,
+    ...(swiftPM?.objects ?? []),
+    ...(swiftPM?.linkFlags ?? []),
     ...appPackages.linkFlags.filter(
       (flag) => ![...appPackages.deferredSwiftPackages.values()].flat().includes(flag),
     ),
@@ -350,6 +371,7 @@ export async function assembleInstalledAppleApp({
     !appNative.objects.length &&
     !appNative.linkFlags.length &&
     !appPackages.linkFlags.length &&
+    !swiftPM &&
     !process.env.LIBRARY_PATH
   ) {
     const hash = createHash('sha256').update(

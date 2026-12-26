@@ -103,6 +103,7 @@ struct EllipsizedLine {
   std::string text;
   double edge;
   bool rtl;
+  uint32_t sourceEnd;  // where the text the ellipsis hides starts
 };
 
 // glyphs of one font in a text node's fragments, at positions in its rect

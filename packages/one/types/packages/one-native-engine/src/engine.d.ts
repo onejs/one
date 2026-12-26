@@ -20,7 +20,7 @@ export interface NativeEngineOptions {
     bunPlugins?: readonly BunPlugin[];
     assetUrl?: (file: string) => string;
     onUpdate?: (update: NativeUpdate) => void;
-    rebuildSwiftHost?: () => Promise<void>;
+    rebuildNativeHost?: () => Promise<void>;
 }
 export type WebEngineOptions = Omit<NativeEngineOptions, 'platform'> & {
     platform: 'web';

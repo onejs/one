@@ -14,6 +14,9 @@ NS_ASSUME_NONNULL_BEGIN
 @interface PeachTextSelection : NSObject
 - (instancetype)initWithRuntime:(PeachJSC*)runtime;
 - (void)press:(UILongPressGestureRecognizer*)press paragraph:(peach_node)paragraph;
+// selects within the text of `content` while a context menu shows `lifted`, a copy of it at any scale, from a
+// window of its own above the menu. `dismiss` closes the menu
+- (void)liftText:(peach_node)paragraph content:(UIView*)content lifted:(UIView*)lifted dismiss:(void (^)(void))dismiss;
 // after a mount: ends the selection when its text changed, else follows the new geometry
 - (void)mounted;
 - (void)end;

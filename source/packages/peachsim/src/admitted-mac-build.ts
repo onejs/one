@@ -3,7 +3,14 @@ import { runTeamMachine } from './team-machine'
 
 export type WindowAdmission =
   // own: the window was taken for this process alone, not for a script around it
-  | { kind: 'heavy' | 'quiet'; cores: number | null; scopes: string[]; own?: boolean }
+  | {
+      kind: 'heavy' | 'quiet'
+      cores: number | null
+      priority?: number
+      memoryMiB?: number
+      scopes: string[]
+      own?: boolean
+    }
   | { kind: 'external'; name: string; cores: null }
 let cachedTeamMachineInstalled: boolean | undefined
 
@@ -50,6 +57,8 @@ export function nativeWindowAdmission(): WindowAdmission | null {
     kind: string
     name?: string
     cores?: number
+    priority?: number
+    memory_mib?: number
     scopes?: string[]
     pgid?: number
   }
@@ -60,6 +69,8 @@ export function nativeWindowAdmission(): WindowAdmission | null {
   return {
     kind: entry.kind,
     cores: entry.cores && entry.cores > 0 ? entry.cores : null,
+    priority: Number.isSafeInteger(entry.priority) ? entry.priority : undefined,
+    memoryMiB: Number.isSafeInteger(entry.memory_mib) ? entry.memory_mib : undefined,
     scopes: entry.scopes ?? [],
     own: entry.pgid === process.pid,
   }

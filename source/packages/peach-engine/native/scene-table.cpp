@@ -6,8 +6,10 @@
 #include <cstdint>
 #include <unordered_map>
 
+#include "core/control_placement.h"
 #include "core/node_record.h"
 #include "core/scene_slots.h"
+#include "core/style/visual_style.h"
 #include "layout/layout.h"
 #include "scene_bounds.h"
 #include "scene_table.h"
@@ -320,13 +322,6 @@ void publish(const Damage& damage) {
 
 }  // namespace
 
-// the next ancestor whose overflow clip applies to a slot's ink: a portal paints
-// in a fresh pass, so it keeps its own clip but nothing above it
-static int clipParent(int slot) {
-  if (scene_integers[slot * kI32Stride + kFlags] & kPortalView) return -1;
-  return scene_integers[slot * kI32Stride + kParent];
-}
-
 double resolveOrigin(double mode, double value, double offset, double size) {
   switch (static_cast<int>(mode)) {
     case kOriginAbsolute:
@@ -418,21 +413,15 @@ Damage localDamage(int slot, double left, double top, double right, double botto
   return out;
 }
 
-static Damage overflowClipBounds(int slot, const int32_t* i, const double* d) {
-  const bool presented = i[kFlags] & kPresentedBox;
-  const auto edges = overflowClipInsets(slot, d + kBorderWidths, i[kPaintBits] & kPaintClipBorderBox);
-  return visualDamage(slot, edges[3], edges[0], d[presented ? kPresentedWidth : kWidth] - edges[1],
-                      d[presented ? kPresentedHeight : kHeight] - edges[2], false);
-}
-
+template <bool projected = false>
 static Damage visualBox(int slot, double left, double top, double right, double bottom,
-                        bool clip, int isolatedRoot, bool backing = false,
+                        int isolatedRoot, bool backing = false,
                         bool skipSelfTransform = false) {
   bool reachedRoot = false;
   bool transformed = false;
   double l = left, t = top, r = right, b = bottom;
   double px[4], py[4];
-  for (int current = slot; current >= 0; current = scene_integers[current * kI32Stride + kParent]) {
+  for (int current = slot, parent; current >= 0; current = parent) {
     const int* i = scene_integers + current * kI32Stride;
     const double* d = scene_doubles + current * kF64Stride;
     // an unbounded list paints through its resolved matrix like any other, so
@@ -441,6 +430,16 @@ static Damage visualBox(int slot, double left, double top, double right, double 
     const bool presented = (i[kFlags] & kPresentedBox) != 0;
     double x = d[presented ? kPresentedX : kX];
     double y = d[presented ? kPresentedY : kY];
+    parent = i[kParent];
+    if constexpr (projected) {
+      const auto projection = peach_paint::cssPaintProjection(current);
+      if (projection.host >= 0) {
+        parent = projection.host;
+        const auto place = peach_paint::projectedPlacement(current, projection);
+        x += place.x;
+        y += place.y;
+      }
+    }
     if (current == isolatedRoot) {
       reachedRoot = true;
       if (backing) x = y = 0;
@@ -504,30 +503,61 @@ static Damage visualBox(int slot, double left, double top, double right, double 
       out.right = std::max(out.right, px[corner]); out.bottom = std::max(out.bottom, py[corner]);
     }
   }
-  if (clip) {
-    for (int current = clipParent(slot); current >= 0; current = clipParent(current)) {
-      const auto* i = scene_integers + current * kI32Stride;
-      if (!(i[kFlags] & kOverflowClip) || i[kOverflowClipAxis] != ClipBoth) continue;
-      const Damage bounds = overflowClipBounds(current, i, scene_doubles + current * kF64Stride);
-      if (bounds.none) return kNoDamage;
-      if (bounds.full) continue;
-      out.left = std::max(out.left, bounds.left); out.top = std::max(out.top, bounds.top);
-      out.right = std::min(out.right, bounds.right); out.bottom = std::min(out.bottom, bounds.bottom);
-      if (out.right <= out.left || out.bottom <= out.top) return kNoDamage;
-    }
-  }
   return out;
+}
+
+enum class ClipUse { Visual, Damage, Control };
+
+static Damage clippedBox(int slot, Damage box, ClipUse use) {
+  if (box.none || box.full) return box;
+  const auto parent = [use](int at) {
+    if (scene_integers[at * kI32Stride + kFlags] & kPortalView) return -1;
+    const int ancestor = peach_paint::parentSlot(at);
+    return use == ClipUse::Control ? peach_paint::scrollParent(at, ancestor) : ancestor;
+  };
+  for (int current = parent(slot); current >= 0; current = parent(current)) {
+    const auto* i = scene_integers + current * kI32Stride;
+    if (!(i[kFlags] & kOverflowClip)) continue;
+    const int axis = i[kOverflowClipAxis];
+    // damage stays conservative for single-axis clips. a native control must also restrict hits.
+    if (axis != ClipBoth && use != ClipUse::Control) continue;
+    const auto* d = scene_doubles + current * kF64Stride;
+    const bool presented = i[kFlags] & kPresentedBox;
+    const auto edges = overflowClipInsets(current, d + kBorderWidths, i[kPaintBits] & kPaintClipBorderBox);
+    const double right = d[presented ? kPresentedWidth : kWidth] - edges[1];
+    const double bottom = d[presented ? kPresentedHeight : kHeight] - edges[2];
+    if ((axis != ClipY && right <= edges[3]) || (axis != ClipX && bottom <= edges[0])) {
+      if (use == ClipUse::Damage) continue;
+      return kNoDamage;
+    }
+    const auto bounds = use == ClipUse::Control
+        ? visualBox<true>(current, edges[3], edges[0], right, bottom, -1)
+        : visualBox(current, edges[3], edges[0], right, bottom, -1);
+    if (bounds.none) return kNoDamage;
+    if (bounds.full) continue;
+    if (axis != ClipY) {
+      box.left = std::fmax(box.left, bounds.left);
+      box.right = std::fmin(box.right, bounds.right);
+    }
+    if (axis != ClipX) {
+      box.top = std::fmax(box.top, bounds.top);
+      box.bottom = std::fmin(box.bottom, bounds.bottom);
+    }
+    if (box.right <= box.left || box.bottom <= box.top) return kNoDamage;
+  }
+  return box;
 }
 
 Damage backingDamage(int slot, const Damage& box, int root) {
   if (box.full || box.none) return box;
-  return visualBox(slot, box.left, box.top, box.right, box.bottom, false, root, true);
+  return visualBox(slot, box.left, box.top, box.right, box.bottom, root, true);
 }
 
 Damage visualDamage(int slot, double left, double top, double right, double bottom, bool clip,
                     int isolatedRoot) {
   if (!(right > left && bottom > top)) return kNoDamage;
-  return visualBox(slot, left, top, right, bottom, clip, isolatedRoot);
+  const auto box = visualBox(slot, left, top, right, bottom, isolatedRoot);
+  return clip ? clippedBox(slot, box, ClipUse::Visual) : box;
 }
 
 static Damage presentedBox(peach_node node, bool empty, bool skipSelfTransform = false) {
@@ -537,28 +567,11 @@ static Damage presentedBox(peach_node node, bool empty, bool skipSelfTransform =
   const double* layout = scene.doubles(slot);
   const double width = layout[kWidth], height = layout[kHeight];
   if (!empty && !(width > 0 && height > 0)) return kNoDamage;
-  return visualBox(slot, 0, 0, width, height, false, -1, false, skipSelfTransform);
+  return visualBox(slot, 0, 0, width, height, -1, false, skipSelfTransform);
 }
 
-Damage clipToOverflowAncestors(int slot, Damage damage, bool clipEmpty) {
-  if (damage.none || damage.full) return damage;
-  for (int current = clipParent(slot); current >= 0; current = clipParent(current)) {
-    const auto* i = scene_integers + current * kI32Stride;
-    if (!(i[kFlags] & kOverflowClip) || i[kOverflowClipAxis] != ClipBoth) continue;
-    const auto* d = scene_doubles + current * kF64Stride;
-    const Damage bounds = overflowClipBounds(current, i, d);
-    if (bounds.none) {
-      if (clipEmpty && (d[kWidth] <= 0 || d[kHeight] <= 0)) return kNoDamage;
-      continue;
-    }
-    if (bounds.full) continue;
-    damage.left = std::fmax(damage.left, bounds.left);
-    damage.top = std::fmax(damage.top, bounds.top);
-    damage.right = std::fmin(damage.right, bounds.right);
-    damage.bottom = std::fmin(damage.bottom, bounds.bottom);
-    if (damage.right <= damage.left || damage.bottom <= damage.top) return kNoDamage;
-  }
-  return damage;
+Damage clipToOverflowAncestors(int slot, Damage damage) {
+  return clippedBox(slot, damage, ClipUse::Damage);
 }
 
 }  // namespace peach_scene
@@ -609,6 +622,39 @@ bool peach_core_scene::readPresentedBounds(peach_node node, double* rect) {
   rect[2] = bounds.right - bounds.left;
   rect[3] = bounds.bottom - bounds.top;
   return true;
+}
+
+std::optional<peach_core_scene::ControlPlacement> peach_core_scene::controlPlacement(
+    peach_node node, peach_node anchor, peach_node dialog) {
+  using namespace peach_scene;
+  auto& scene = sceneSlots();
+  const int slot = scene.resolve(node), root = scene.resolve(anchor);
+  if (root < 0 || slot < 0) return std::nullopt;
+  bool shown = peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_visible;
+  bool inDialog = !dialog;
+  double opacity = 1;
+  for (int at = slot;; at = scene.integers(at)[kParent]) {
+    if (at < 0) return std::nullopt;
+    if (scene.integers(at)[kPaintKind] == kKindSkip ||
+        peach_style_store::visualDisplay(at) == PEACH_ENUM_display_none) shown = false;
+    opacity *= scene.doubles(at)[kOpacity];
+    if (!inDialog && scene.handle(at) == dialog) inDialog = true;
+    if (at == root) break;
+  }
+  if (!shown || !inDialog || !(opacity > 0)) return ControlPlacement{};
+  const auto* d = scene.doubles(slot);
+  if (!(d[kWidth] > 0 && d[kHeight] > 0)) return ControlPlacement{};
+  const auto frame = visualBox<true>(slot, 0, 0, d[kWidth], d[kHeight], -1);
+  if (frame.none || frame.full) return ControlPlacement{};
+  const auto& device = sceneDevice();
+  auto clip = clippedBox(slot, frame, ClipUse::Control);
+  clip.left = std::max(0., clip.left);
+  clip.top = std::max(0., clip.top);
+  clip.right = std::min(device.width, clip.right);
+  clip.bottom = std::min(device.height, clip.bottom);
+  if (clip.none || clip.right <= clip.left || clip.bottom <= clip.top) return ControlPlacement{};
+  return ControlPlacement{{frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top},
+                          {clip.left, clip.top, clip.right - clip.left, clip.bottom - clip.top}, opacity};
 }
 
 bool peach_core_scene::readRestingBounds(peach_node node, double* rect) {
@@ -941,7 +987,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_scene_geometry_write(
   int32_t& flags = const_cast<int32_t*>(scene_integers)[slot * kI32Stride + kFlags];
   if (kind == 4) {
     const bool presented = flags & kPresentedBox;
-    if (!animated && width == d[kWidth] && height == d[kHeight]) {
+    if (!animated && x == d[kX] && y == d[kY] && width == d[kWidth] && height == d[kHeight]) {
       if (!presented) return 0;
       flags &= ~kPresentedBox;
       d[kPresentedX] = d[kPresentedY] = d[kPresentedWidth] = d[kPresentedHeight] = 0;
@@ -1063,7 +1109,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE const double* peach_scene_bounds_query(
   if (operation == clipped) {
     const bool full = peach_damage::isFull(peach_damage::box(x, y, u, v));
     if (slot < 0 && !full) return nullptr;
-    peach_scene::publish(peach_scene::clipToOverflowAncestors(slot, {x, y, u, v, full, false}, false));
+    peach_scene::publish(peach_scene::clipToOverflowAncestors(slot, {x, y, u, v, full, false}));
     return peach_scene::boundsOut;
   }
   if (slot < 0) return nullptr;

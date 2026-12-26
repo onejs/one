@@ -3,6 +3,7 @@
 #import "PeachJSC.h"
 #import "PeachMount.h"
 #import "PeachReactViewController.h"
+#include "../peach_core_layers.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -100,14 +101,6 @@ CGFloat distanceTo(CGRect box, CGPoint point) {
   return dx * dx + dy * dy;
 }
 
-UITextRange* wordAt(id<UITextInput> input, UITextPosition* position) {
-  if (!position) return nil;
-  id<UITextInputTokenizer> tokenizer = input.tokenizer;
-  return [tokenizer rangeEnclosingPosition:position withGranularity:UITextGranularityWord
-                               inDirection:UITextStorageDirectionForward] ?:
-    [tokenizer rangeEnclosingPosition:position withGranularity:UITextGranularityWord
-                          inDirection:UITextStorageDirectionBackward];
-}
 }  // namespace
 
 @interface PeachTextSelectionDismissTap : UITapGestureRecognizer <UIGestureRecognizerDelegate>
@@ -130,7 +123,34 @@ UITextRange* wordAt(id<UITextInput> input, UITextPosition* position) {
 @class PeachTextSelectionView;
 @interface PeachTextSelection ()
 @property(nonatomic, weak) PeachJSC* runtime;
+@property(nonatomic, copy) void (^dismissMenu)(void);
 - (void)selectionCollapsed;
+- (void)closeMenu;
+@end
+
+// an open menu shows what it lifted through a view of its own, above the app and of the same size
+static UIView* menuCopyOf(UIView* lifted) {
+  const CGSize size = lifted.bounds.size;
+  for (UIView* root in lifted.window.subviews.reverseObjectEnumerator) {
+    if ([lifted isDescendantOfView:root]) break;
+    NSMutableArray<UIView*>* views = [NSMutableArray arrayWithObject:root];
+    for (NSUInteger index = 0; index < views.count; ++index) {
+      const CGSize other = views[index].bounds.size;
+      if (std::abs(other.width - size.width) < 1 && std::abs(other.height - size.height) < 1) return views[index];
+      [views addObjectsFromArray:views[index].subviews];
+    }
+  }
+  return nil;
+}
+
+// passes every touch the selection does not take to the menu below
+@interface PeachLiftedTextWindow : UIWindow
+@end
+@implementation PeachLiftedTextWindow
+- (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
+  UIView* hit = [super hitTest:point withEvent:event];
+  return hit == self || hit == self.rootViewController.view ? nil : hit;
+}
 @end
 
 @interface PeachTextSelectionView : UIView <UITextInput, UIEditMenuInteractionDelegate,
@@ -139,6 +159,9 @@ UITextRange* wordAt(id<UITextInput> input, UITextPosition* position) {
 @property(nonatomic, weak) PeachMount* mount;
 @property(nonatomic) peach_core* core;
 @property(nonatomic) BOOL pressing;
+// a context menu's copy of `content`; the text is touched and marked where the copy shows it
+@property(nonatomic, weak) UIView* content;
+@property(nonatomic, weak) UIView* lifted;
 @property(nonatomic, weak) UITextSelectionDisplayInteraction* display;
 @property(nonatomic, weak) UIEditMenuInteraction* menu;
 @end
@@ -199,6 +222,10 @@ UITextRange* wordAt(id<UITextInput> input, UITextPosition* position) {
   CALayer* layer = [self.mount renderLayerForNode:unit.node];
   if (!layer) return {};
   CGRect bounds = layer.bounds;
+  if (UIView* content = self.content) {
+    bounds = [content.layer convertRect:bounds fromLayer:layer];
+    return {layer, bounds, bounds.origin.x - layer.bounds.origin.x, bounds.origin.y - layer.bounds.origin.y};
+  }
   CALayer* shown = PeachDrawnRowShowing(layer, &bounds);
   if (!shown) {
     shown = layer;
@@ -209,6 +236,24 @@ UITextRange* wordAt(id<UITextInput> input, UITextPosition* position) {
     if (at == window)
       return {shown, bounds, bounds.origin.x - layer.bounds.origin.x, bounds.origin.y - layer.bounds.origin.y};
   return {};
+}
+
+- (CGRect)rect:(CGRect)rect from:(const Shown&)shown {
+  if (UIView* lifted = self.lifted) return [self convertRect:[lifted convertRect:rect toView:nil] fromView:nil];
+  return [self.layer convertRect:rect fromLayer:shown.layer];
+}
+
+- (CGPoint)point:(CGPoint)point to:(const Shown&)shown {
+  if (UIView* lifted = self.lifted) return [lifted convertPoint:[self convertPoint:point toView:nil] fromView:nil];
+  return [self.layer convertPoint:point toLayer:shown.layer];
+}
+
+- (BOOL)textContains:(CGPoint)point {
+  for (const Unit& unit : _units) {
+    const Shown shown = [self shownOf:unit];
+    if (shown.layer && CGRectContainsPoint([self rect:shown.bounds from:shown], point)) return YES;
+  }
+  return NO;
 }
 
 // rects of a unit's utf-16 range in this view
@@ -229,8 +274,7 @@ UITextRange* wordAt(id<UITextInput> input, UITextPosition* position) {
   }
   for (size_t index = 0; index < std::min(count, boxes.size()); ++index) {
     const auto& box = boxes[index];
-    const CGRect rect = [self.layer convertRect:CGRectMake(box.x + shown.dx, box.y + shown.dy, box.width, box.height)
-                                      fromLayer:shown.layer];
+    const CGRect rect = [self rect:CGRectMake(box.x + shown.dx, box.y + shown.dy, box.width, box.height) from:shown];
     // a line's glyph boxes join into one rect, as UITextView reports a line
     if (!result.empty() && std::abs(CGRectGetMidY(result.back()) - CGRectGetMidY(rect)) < 0.5 &&
         CGRectGetMinX(rect) >= CGRectGetMinX(result.back()) - 0.5)
@@ -245,24 +289,34 @@ UITextRange* wordAt(id<UITextInput> input, UITextPosition* position) {
   const Unit& unit = _units[[self unitAt:offset]];
   const NSInteger local = std::clamp<NSInteger>(offset - unit.start, 0, unit.text.length);
   if (!unit.text.length) return CGRectNull;
-  const bool trailing = local == NSInteger(unit.text.length);
-  const NSRange glyph = [unit.text rangeOfComposedCharacterSequenceAtIndex:trailing ? local - 1 : local];
-  const auto boxes = [self rectsIn:unit from:glyph.location to:NSMaxRange(glyph)];
+  bool trailing = local == NSInteger(unit.text.length);
+  const auto boxesAt = [&](NSInteger index) {
+    const NSRange glyph = [unit.text rangeOfComposedCharacterSequenceAtIndex:index];
+    return [self rectsIn:unit from:glyph.location to:NSMaxRange(glyph)];
+  };
+  auto boxes = boxesAt(trailing ? local - 1 : local);
+  // text an ellipsis hides has no rects, so its start is the end of what shows
+  if (boxes.empty() && !trailing && local) {
+    trailing = true;
+    boxes = boxesAt(local - 1);
+  }
   if (boxes.empty()) return CGRectNull;
   const CGRect box = trailing ? boxes.back() : boxes.front();
   return CGRectMake(trailing ? CGRectGetMaxX(box) : CGRectGetMinX(box), CGRectGetMinY(box), 2, CGRectGetHeight(box));
 }
 
 - (NSInteger)offsetNear:(CGPoint)point from:(NSInteger)low to:(NSInteger)high {
-  CGFloat best = std::numeric_limits<CGFloat>::infinity();
+  // the nearest paragraph up or down comes first, so a point beside a short one is not a longer neighbor's
+  std::pair<CGFloat, CGFloat> best{CGFLOAT_MAX, CGFLOAT_MAX};
   NSInteger offset = NSNotFound;
   for (const Unit& unit : _units) {
     if (unit.end() < low || unit.start > high) continue;
     const Shown shown = [self shownOf:unit];
     if (!shown.layer) continue;
-    const CGFloat distance = distanceTo([self.layer convertRect:shown.bounds fromLayer:shown.layer], point);
+    const CGRect box = [self rect:shown.bounds from:shown];
+    const std::pair distance{distanceTo(box, CGPointMake(CGRectGetMinX(box), point.y)), distanceTo(box, point)};
     if (distance >= best) continue;
-    const CGPoint local = [self.layer convertPoint:point toLayer:shown.layer];
+    const CGPoint local = [self point:point to:shown];
     size_t byte = SIZE_MAX;
     const auto status = peach_text_paragraph_caret(_core, unit.node, local.x - shown.dx, local.y - shown.dy, &byte);
     if (status != PEACH_OK || byte == SIZE_MAX)
@@ -320,8 +374,8 @@ static constexpr CGFloat kHandleReach = 22;
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer*)recognizer {
-  if (_from == _to) return NO;
-  if (recognizer == _tap) return YES;
+  if (recognizer == _tap) return _from != _to || self.lifted;
+  if (_from == _to) return recognizer != _handlePan && self.lifted;
   if (recognizer != _handlePan) return YES;
   const CGPoint point = _touchStart;
   const CGRect start = [self caretAt:_from], end = [self caretAt:_to];
@@ -347,7 +401,7 @@ static constexpr CGFloat kHandleReach = 22;
     case UIGestureRecognizerStateChanged:
       _handle = point;
       [self extendTo:point];
-      if (!_autoscroll) {
+      if (!_autoscroll && !self.lifted) {
         _autoscroll = [CADisplayLink displayLinkWithTarget:self selector:@selector(autoscrolled:)];
         [_autoscroll addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
       }
@@ -401,23 +455,41 @@ static constexpr CGFloat kHandleReach = 22;
 }
 
 - (void)tapped:(UITapGestureRecognizer*)tap {
-  [self presentMenuAt:[tap locationInView:self]];
+  const CGPoint point = [tap locationInView:self];
+  if (self.lifted && ![self selectionContains:point]) {
+    if (_from == _to) [self.owner closeMenu];
+    else [self updateSelectionFrom:_from to:_from];
+    return;
+  }
+  [self presentMenuAt:point];
 }
 
 - (void)presentMenuAt:(CGPoint)point {
-  [self.menu presentEditMenuWithConfiguration:[UIEditMenuConfiguration configurationWithIdentifier:nil
-                                                                                       sourcePoint:point]];
+  UIEditMenuConfiguration* configuration = [UIEditMenuConfiguration configurationWithIdentifier:nil sourcePoint:point];
+  // the context menu is above or below its lifted text, so this one takes the other side
+  UIView* lifted = self.lifted;
+  for (UIView* beside in lifted.superview.subviews) {
+    if (CGRectGetMaxY(beside.frame) <= CGRectGetMinY(lifted.frame))
+      configuration.preferredArrowDirection = UIEditMenuArrowDirectionUp;
+    else if (CGRectGetMinY(beside.frame) >= CGRectGetMaxY(lifted.frame))
+      configuration.preferredArrowDirection = UIEditMenuArrowDirectionDown;
+  }
+  [self.menu presentEditMenuWithConfiguration:configuration];
 }
 
-- (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
-  if (_from == _to) return nil;
-  // the selection and its handles take touches; everything else stays with the app
+- (BOOL)selectionContains:(CGPoint)point {
+  if (_from == _to) return NO;
   const CGFloat reach = 22;
   for (const CGRect caret : {[self caretAt:_from], [self caretAt:_to]})
-    if (!CGRectIsNull(caret) && CGRectContainsPoint(CGRectInset(caret, -reach, -reach), point)) return self;
+    if (!CGRectIsNull(caret) && CGRectContainsPoint(CGRectInset(caret, -reach, -reach), point)) return YES;
   for (UITextSelectionRect* rect in [self selectionRectsForRange:self.selectedTextRange])
-    if (CGRectContainsPoint(rect.rect, point)) return self;
-  return nil;
+    if (CGRectContainsPoint(rect.rect, point)) return YES;
+  return NO;
+}
+
+// the selection and its handles take touches, and so does lifted text; everything else stays with the app
+- (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
+  return [self selectionContains:point] || (self.lifted && [self textContains:point]) ? self : nil;
 }
 
 #pragma mark responder
@@ -437,6 +509,7 @@ static constexpr CGFloat kHandleReach = 22;
 - (void)copy:(id)sender {
   NSString* text = [self textFrom:_from to:_to];
   if (text.length) UIPasteboard.generalPasteboard.string = text;
+  if (self.lifted) [self.owner closeMenu];
 }
 - (BOOL)isEditable { return NO; }
 
@@ -444,6 +517,7 @@ static constexpr CGFloat kHandleReach = 22;
 
 - (CGRect)editMenuInteraction:(UIEditMenuInteraction*)interaction
     targetRectForConfiguration:(UIEditMenuConfiguration*)configuration {
+  if (UIView* lifted = self.lifted) return [self convertRect:[lifted convertRect:lifted.bounds toView:nil] fromView:nil];
   CGRect selected = CGRectNull;
   for (UITextSelectionRect* rect in [self selectionRectsForRange:self.selectedTextRange])
     selected = CGRectUnion(selected, rect.rect);
@@ -571,6 +645,23 @@ static constexpr CGFloat kHandleReach = 22;
 - (UIView*)textInputView { return self; }
 @end
 
+static UITextRange* wordAt(PeachTextSelectionView* view, UITextPosition* position) {
+  if (!position) return nil;
+  id<UITextInputTokenizer> tokenizer = view.tokenizer;
+  const auto enclosing = [&](UITextPosition* at) {
+    return [tokenizer rangeEnclosingPosition:at withGranularity:UITextGranularityWord
+                                 inDirection:UITextStorageDirectionForward] ?:
+      [tokenizer rangeEnclosingPosition:at withGranularity:UITextGranularityWord
+                            inDirection:UITextStorageDirectionBackward];
+  };
+  UITextRange* word = enclosing(position);
+  if (!word || [view selectionRectsForRange:word].count) return word;
+  // an ellipsis hides this word, so the one before it is the one held
+  UITextPosition* before = [tokenizer positionFromPosition:position toBoundary:UITextGranularityWord
+                                               inDirection:UITextStorageDirectionBackward];
+  return before ? enclosing(before) : nil;
+}
+
 @implementation PeachTextSelection {
   PeachTextSelectionView* _view;
   UITextInteraction* _interaction;
@@ -579,6 +670,7 @@ static constexpr CGFloat kHandleReach = 22;
   PeachTextSelectionDismissTap* _dismissTap;
   UITextLoupeSession* _loupe;
   UITextRange* _anchorWord;
+  PeachLiftedTextWindow* _window;
 }
 
 - (instancetype)initWithRuntime:(PeachJSC*)runtime {
@@ -653,10 +745,53 @@ static constexpr CGFloat kHandleReach = 22;
     }
   }
   if (!pressed) return NO;
-  UIView* container = [self containerFor:pressed];
+  [self mountUnits:std::move(units) in:[self containerFor:pressed]];
+  _dismissTap = [[PeachTextSelectionDismissTap alloc] initWithTarget:self action:@selector(selectionCollapsed)];
+  _dismissTap.delegate = _dismissTap;
+  _dismissTap.selection = _view;
+  _dismissTap.cancelsTouchesInView = NO;
+  _dismissTap.delaysTouchesBegan = NO;
+  _dismissTap.delaysTouchesEnded = NO;
+  [window addGestureRecognizer:_dismissTap];
+  return YES;
+}
+
+- (void)liftText:(peach_node)paragraph content:(UIView*)content lifted:(UIView*)lifted dismiss:(void (^)(void))dismiss {
+  [self end];
+  PeachMount* mount = self.runtime.mount;
+  auto units = [self scopeOf:paragraph];
+  std::erase_if(units, [&](const Unit& unit) {
+    for (CALayer* at = [mount renderLayerForNode:unit.node]; at; at = at.superlayer)
+      if (at == content.layer) return false;
+    return true;
+  });
+  UIView* shown = menuCopyOf(lifted);
+  UIWindow* menu = shown.window;
+  if (units.empty() || !menu) return;
+  _window = [[PeachLiftedTextWindow alloc] initWithWindowScene:menu.windowScene];
+  _window.frame = menu.frame;
+  _window.windowLevel = menu.windowLevel + 1;
+  _window.rootViewController = [UIViewController new];
+  _window.hidden = NO;
+  self.dismissMenu = dismiss;
+  [self mountUnits:std::move(units) in:_window.rootViewController.view];
+  _view.content = content;
+  _view.lifted = shown;
+  // a bubble can have the tint's own color, so the selection takes the color of its text
+  peach_mount_node node;
+  if (peach_layers_node(self.runtime.core, peach_layers_id(paragraph), &node) == PEACH_OK && node.node == paragraph)
+    _view.tintColor = [UIColor colorWithRed:node.color[0] green:node.color[1] blue:node.color[2] alpha:node.color[3]];
+  [_view addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(extendPress:)]];
+}
+
+- (void)closeMenu {
+  if (self.dismissMenu) self.dismissMenu();
+}
+
+- (void)mountUnits:(std::vector<Unit>)units in:(UIView*)container {
   PeachTextSelectionView* view = [[PeachTextSelectionView alloc] initWithFrame:container.bounds];
   view.owner = self;
-  view.mount = mount;
+  view.mount = self.runtime.mount;
   view.core = self.runtime.core;
   [view setUnits:std::move(units)];
   [container addSubview:view];
@@ -673,25 +808,21 @@ static constexpr CGFloat kHandleReach = 22;
   _menu = [[UIEditMenuInteraction alloc] initWithDelegate:view];
   [view addInteraction:_menu];
   view.menu = _menu;
-  _dismissTap = [[PeachTextSelectionDismissTap alloc] initWithTarget:self action:@selector(selectionCollapsed)];
-  _dismissTap.delegate = _dismissTap;
-  _dismissTap.selection = view;
-  _dismissTap.cancelsTouchesInView = NO;
-  _dismissTap.delaysTouchesBegan = NO;
-  _dismissTap.delaysTouchesEnded = NO;
-  [window addGestureRecognizer:_dismissTap];
-  return YES;
 }
 
 - (void)press:(UILongPressGestureRecognizer*)press paragraph:(peach_node)paragraph {
+  if (press.state == UIGestureRecognizerStateBegan && ![self mountFor:paragraph at:press]) return;
+  [self extendPress:press];
+}
+
+- (void)extendPress:(UILongPressGestureRecognizer*)press {
   switch (press.state) {
     case UIGestureRecognizerStateBegan: {
-      if (![self mountFor:paragraph at:press]) return;
       PeachTextSelectionView* view = _view;
       const CGPoint point = [press locationInView:view];
       _anchorWord = wordAt(view, [view closestPositionToPoint:point]);
       if (!_anchorWord) {
-        [self end];
+        [self clear];
         return;
       }
       view.pressing = YES;
@@ -721,14 +852,26 @@ static constexpr CGFloat kHandleReach = 22;
       view.pressing = NO;
       [_loupe invalidate];
       _loupe = nil;
-      [_menu presentEditMenuWithConfiguration:[UIEditMenuConfiguration configurationWithIdentifier:nil
-        sourcePoint:[press locationInView:view]]];
+      [view presentMenuAt:[press locationInView:view]];
       return;
     }
     default:
-      [self end];
+      [self clear];
       return;
   }
+}
+
+// lifted text stays ready for another press until its menu closes
+- (void)clear {
+  if (!_window) {
+    [self end];
+    return;
+  }
+  [_loupe invalidate];
+  _loupe = nil;
+  [_menu dismissMenu];
+  _view.pressing = NO;
+  [_view updateSelectionFrom:0 to:0];
 }
 
 - (void)mounted {
@@ -757,7 +900,7 @@ static constexpr CGFloat kHandleReach = 22;
   __weak PeachTextSelection* weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
     PeachTextSelection* selection = weakSelf;
-    if (selection && selection->_view == view) [selection end];
+    if (selection && selection->_view == view) [selection clear];
   });
 }
 
@@ -776,5 +919,8 @@ static constexpr CGFloat kHandleReach = 22;
   view.owner = nil;
   [view resignFirstResponder];
   [view removeFromSuperview];
+  _window.hidden = YES;
+  _window = nil;
+  self.dismissMenu = nil;
 }
 @end

@@ -9,6 +9,7 @@
 #include "include/core/SkSurface.h"
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 
 namespace peach_paint {
 
@@ -31,6 +32,7 @@ struct SvgImage {
         scale = std::min(scale, maxPixels / std::max(viewport.width(), viewport.height()));
         const auto pixels = SkISize::Make(std::max(1.0, std::ceil(viewport.width() * scale)),
                                          std::max(1.0, std::ceil(viewport.height() * scale)));
+        std::lock_guard<std::mutex> guard(rasterLock_);
         if (raster_ && viewport == rasterViewport_ && pixels == rasterPixels_) return raster_;
         const auto commands = picture(viewport);
         if (!commands) return {};
@@ -47,6 +49,7 @@ struct SvgImage {
     }
 
  private:
+    std::mutex rasterLock_;
     SkSize rasterViewport_{};
     SkISize rasterPixels_{};
     sk_sp<SkImage> raster_;

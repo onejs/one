@@ -542,8 +542,16 @@ static NSRect OneMacosCenteredLine(NSRect rect, NSFont *font)
     @"zoomScale": @1};
 }
 - (void)emit:(NSString*)name { if (_onEvent) _onEvent(name, [self metrics]); }
+- (void)applySpelling:(NSTextView*)editor {
+  if (!editor) return;
+  const BOOL secure = [_props[@"secureTextEntry"] boolValue];
+  editor.continuousSpellCheckingEnabled = !secure && [_props[@"spellCheck"] boolValue];
+  editor.automaticSpellingCorrectionEnabled = !secure && (_props[@"autoCorrect"]
+      ? [_props[@"autoCorrect"] boolValue] : !_textView && NSSpellChecker.automaticSpellingCorrectionEnabled);
+}
 - (void)textEditorDidFocus {
   NSTextView* editor = [self activeEditor];
+  [self applySpelling:editor];
   if (editor && !_selectionObserver) {
     __weak OneMacosTextInputHostView* weak = self;
     _selectionObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSTextViewDidChangeSelectionNotification object:editor queue:nil usingBlock:^(NSNotification*) { [weak selectionDidChange]; }];
@@ -680,14 +688,18 @@ static NSRect OneMacosCenteredLine(NSRect rect, NSFont *font)
 - (void)configure:(NSDictionary*)props attributes:(NSDictionary*)attributes {
   _props = props; _attributes = attributes;
   [self installEditorForMultiline:[props[@"multiline"] boolValue] secure:[props[@"secureTextEntry"] boolValue]];
-  const BOOL editable = (!props[@"editable"] || [props[@"editable"] boolValue]) && ![props[@"readOnly"] boolValue];
+  const BOOL enabled = ![props[@"disabled"] boolValue];
+  const BOOL editable = enabled && (!props[@"editable"] || [props[@"editable"] boolValue]) && ![props[@"readOnly"] boolValue];
   if (_textView) {
-    _textView.editable = editable; _textView.selectable = YES;
-    _textView.continuousSpellCheckingEnabled = [props[@"spellCheck"] boolValue];
-    _textView.automaticSpellingCorrectionEnabled = [props[@"autoCorrect"] boolValue];
+    _textView.editable = editable; _textView.selectable = enabled;
     if (props[@"cursorColor"]) _textView.insertionPointColor = props[@"cursorColor"];
     if (props[@"selectionColor"]) _textView.selectedTextAttributes = @{NSBackgroundColorAttributeName: props[@"selectionColor"]};
-  } else { _field.editable = editable; _field.selectable = YES; }
+  } else {
+    _field.enabled = enabled;
+    _field.editable = editable;
+    _field.selectable = enabled;
+  }
+  [self applySpelling:[self activeEditor]];
   [self applyTextAttributes];
   const NSInteger count = [props[@"mostRecentEventCount"] integerValue];
   if (props[@"text"]) [self applyText:props[@"text"] eventCount:count];

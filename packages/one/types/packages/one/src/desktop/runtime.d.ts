@@ -16,6 +16,7 @@ export type OpenRequest = {
 export declare const DesktopWindow: import("react").Context<string>;
 export declare function configureDesktop(declaration: DesktopDeclaration, platform?: 'macos' | 'linux'): void;
 export declare function openWindow<K extends WindowKind>(kind: K, params?: WindowParams<K>, options?: OpenWindowOptions): Promise<WindowRef>;
+export declare function windowOpened(id: string): Promise<void>;
 export declare function useWindows(): readonly WindowRef[];
 export declare function useDesktopWindowState(id: string): WindowState | undefined;
 export declare function useDesktopWindowWidthAtLeast(id: string, breakpoint: number, enabled?: boolean): boolean | undefined;

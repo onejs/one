@@ -188,7 +188,8 @@ void cssSettleWheels(peach_core* core, double time) {
       x = cssSnapOffset(core, scroll.slot, 0, x, y, NAN);
     if (y != scroll.wheelStart[1] && (scroll.userAxes & 2))
       y = cssSnapOffset(core, scroll.slot, 1, y, x, NAN);
-    if (x != d[kScrollX] || y != d[kScrollY]) core->active->input->scroll_to(scroll.slot, x, y, false, time);
+    if (x != d[kScrollX] || y != d[kScrollY])
+      core->active->input->scroll_to(scroll.slot, x, y, false, time, PEACH_SCROLL_USER);
   }
 }
 
@@ -232,6 +233,17 @@ bool isScrollContainer(peach_core* core, int slot) {
   if (core->table->slot(slot).kind == PEACH_NODE_SCROLL) return true;
   const auto* css = cssScrollFor(core, slot);
   return css && css->programAxes;
+}
+
+UserScroll userScroll(peach_core* core, int slot, bool includeHostViews) {
+  if (core->table->slot(slot).kind == PEACH_NODE_SCROLL) {
+    if (core->active->hostScroll && !includeHostViews) return {};
+    const auto& props = core->active->input->props(slot);
+    if (!props.scroll_enabled) return {};
+    return {props.horizontal ? 1 : 2, nullptr};
+  }
+  auto* css = cssScrollFor(core, slot);
+  return {css ? css->userAxes : 0, css};
 }
 
 static int cssPosition(const peach_core* core, int slot) {

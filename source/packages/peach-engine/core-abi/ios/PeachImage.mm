@@ -60,11 +60,12 @@ struct PeachImageInfo {
 @property(nonatomic, readonly) UIImage* asset;
 @property(nonatomic, readonly) CGFloat density;
 @property(nonatomic, readonly) PeachImageInfo imageInfo;
-- (instancetype)initWithData:(NSData*)data asset:(UIImage*)asset density:(CGFloat)density;
+@property(nonatomic, readonly) std::shared_ptr<peach_paint::SvgImage> svg;
+- (instancetype)initWithData:(NSData*)data asset:(UIImage*)asset density:(CGFloat)density url:(NSString*)url;
 @end
 
 @implementation PeachImageSource
-- (instancetype)initWithData:(NSData*)data asset:(UIImage*)asset density:(CGFloat)density {
+- (instancetype)initWithData:(NSData*)data asset:(UIImage*)asset density:(CGFloat)density url:(NSString*)url {
   if ((self = [super init])) {
     _data = data;
     _asset = asset;
@@ -80,6 +81,9 @@ struct PeachImageInfo {
       const double height = [properties[(id)kCGImagePropertyPixelHeight] doubleValue];
       const int orientation = [properties[(id)kCGImagePropertyOrientation] intValue];
       _imageInfo.size = orientation >= 5 && orientation <= 8 ? CGSizeMake(height, width) : CGSizeMake(width, height);
+    }
+    if (!asset && data.length && (_imageInfo.size.width <= 0 || _imageInfo.size.height <= 0) && url.length) {
+      _svg = peach_core_impl::decodeSvg(static_cast<const uint8_t*>(data.bytes), data.length, url.UTF8String);
     }
   }
   return self;
@@ -606,6 +610,8 @@ using PeachImageSourceCallback = void (^)(PeachImageSource*);
 - (UIImage*)cached:(NSString*)key;
 - (void)decode:(NSString*)url pixels:(double)pixels scale:(CGFloat)scale luminance:(BOOL)luminance key:(NSString*)key
         waiter:(NSString*)waiter done:(void (^)(UIImage*))done;
+- (void)rasterSvg:(std::shared_ptr<peach_paint::SvgImage>)svg viewport:(CGSize)viewport scale:(CGFloat)scale
+              key:(NSString*)key waiter:(NSString*)waiter done:(void (^)(UIImage*))done;
 - (void)prefetch:(NSString*)url pixels:(double)pixels scale:(CGFloat)scale luminance:(BOOL)luminance
             done:(void (^)(BOOL))done;
 - (void)cancel:(NSString*)key waiter:(NSString*)waiter;
@@ -682,7 +688,7 @@ static PeachImageStore* sharedImageStore;
   UIImage* asset = data ? nil : imageAsset(location);
   if (!data && !asset) return nil;
   PeachImageSource* source = [[PeachImageSource alloc] initWithData:data asset:asset
-                                                            density:sourceDensity(asset, location)];
+                                                            density:sourceDensity(asset, location) url:url];
   if (source) {
     const CGSize size = asset ? source.imageInfo.size : CGSizeZero;
     _sources.put(url, source, data.length + size.width * size.height * 4);
@@ -778,7 +784,7 @@ static PeachImageStore* sharedImageStore;
   NSURL* location = resolve(fetchUrl);
   void (^finish)(NSData*, UIImage*, NSUInteger) = ^(NSData* data, UIImage* asset, NSUInteger bytes) {
     PeachImageSource* source = data || asset
-      ? [[PeachImageSource alloc] initWithData:data asset:asset density:sourceDensity(asset, location)] : nil;
+      ? [[PeachImageSource alloc] initWithData:data asset:asset density:sourceDensity(asset, location) url:url] : nil;
     dispatch_async(dispatch_get_main_queue(), ^{
       if (self->_fetching[requestKey] != job) return;
       if (source && usesImageCache && self->_cacheGeneration == cacheGeneration) {
@@ -834,6 +840,43 @@ static PeachImageStore* sharedImageStore;
 - (void)decode:(NSString*)url pixels:(double)pixels scale:(CGFloat)scale luminance:(BOOL)luminance key:(NSString*)key
         waiter:(NSString*)waiter done:(void (^)(UIImage*))done {
   [self decode:url pixels:pixels scale:scale luminance:luminance key:key waiter:waiter queue:_queue done:done];
+}
+
+- (void)rasterSvg:(std::shared_ptr<peach_paint::SvgImage>)svg viewport:(CGSize)viewport scale:(CGFloat)scale
+              key:(NSString*)key waiter:(NSString*)waiter done:(void (^)(UIImage*))done {
+  if (!svg) return;
+  PeachDecode* running = _decoding[key];
+  if (running) {
+    running.waiting[waiter] = [done copy];
+    return;
+  }
+  PeachDecode* job = [PeachDecode new];
+  job.waiting = [NSMutableDictionary dictionaryWithObject:[done copy] forKey:waiter];
+  _decoding[key] = job;
+  const auto decodeGeneration = _decodeGeneration;
+  _pendingDecodes.emplace_back(job, ^{
+    dispatch_async(self->_queue, ^{
+      UIImage* image = nil;
+      if (!job->cancelled) {
+        const SkSize size = viewport.width > 0 && viewport.height > 0
+            ? SkSize::Make(viewport.width, viewport.height) : svg->size();
+        if (CGImageRef pixels = PeachRasterCGImage(svg->raster(size, scale))) {
+          image = [UIImage imageWithCGImage:pixels scale:scale orientation:UIImageOrientationUp];
+          CGImageRelease(pixels);
+        }
+      }
+      dispatch_async(dispatch_get_main_queue(), ^{
+        --self->_runningDecodes;
+        [self startDecodes];
+        if (job->cancelled) return;
+        [self->_decoding removeObjectForKey:key];
+        if (image && self->_decodeGeneration == decodeGeneration)
+          [self cacheDecoded:image forKey:key sourceBytes:0];
+        for (void (^callback)(UIImage*) in job.waiting.allValues) callback(image);
+      });
+    });
+  });
+  [self startDecodes];
 }
 
 - (void)decode:(NSString*)url pixels:(double)pixels scale:(CGFloat)scale luminance:(BOOL)luminance key:(NSString*)key
@@ -1164,6 +1207,7 @@ RCT_EXPORT_METHOD(queryCache:(NSArray<NSString*>*)uris resolve:(RCTPromiseResolv
   if (!image) return;
   const PeachImageInfo info = source ? source.imageInfo : PeachImageInfo{};
   image->animated = info.animated;
+  if (source.svg && !image->svg) image->svg = source.svg;
   NSData* bytes = source.data;
   if (bytes.length && peach_core_resource_ready(_core, resource,
       static_cast<const uint8_t*>(bytes.bytes), bytes.length) == PEACH_OK) return;
@@ -1266,11 +1310,23 @@ static void setPaintImage(CALayer* layer, CGImageRef image, CGRect crop) {
   const auto* image = _core ? peach_core_impl::resourceOf(_core, resource) : nullptr;
   if (!image || image->state != peach_core_impl::Resource::loaded) return;
   if (image->svg && !luminance) {
-    const CGSize viewport = CGRectIsNull(crop) ? layer.bounds.size : CGSizeZero;
-    if (CGImageRef pixels = PeachSvgCGImage(_core, resource, viewport, _scale)) {
-      setPaintImage(layer, pixels, crop);
-      CGImageRelease(pixels);
+    const CGSize viewport = CGRectIsNull(crop) && layer.bounds.size.width > 0 && layer.bounds.size.height > 0
+        ? layer.bounds.size : CGSizeMake(image->width, image->height);
+    NSString* url = [[NSString alloc] initWithBytes:image->url.data() length:image->url.size()
+                                           encoding:NSUTF8StringEncoding];
+    NSString* svgKey = [NSString stringWithFormat:@"svg:%.0fx%.0f@%g:%@",
+        std::ceil(viewport.width * _scale), std::ceil(viewport.height * _scale), _scale, url];
+    PeachImageStore* store = PeachImageStore.shared;
+    if (UIImage* cached = [store cached:svgKey]) {
+      setPaintImage(layer, cached.CGImage, crop);
+      return;
     }
+    __weak CALayer* target = layer;
+    [store rasterSvg:image->svg viewport:viewport scale:_scale key:svgKey
+              waiter:NSUUID.UUID.UUIDString done:^(UIImage* decoded) {
+      PeachDisableActionsScope noActions;
+      setPaintImage(target, decoded.CGImage, crop);
+    }];
     return;
   }
   NSString* url = [[NSString alloc] initWithBytes:image->url.data() length:image->url.size()
@@ -1402,14 +1458,36 @@ static void setPaintImage(CALayer* layer, CGImageRef image, CGRect crop) {
   }
   if (shown.layer.superlayer != parent) [parent addSublayer:shown.layer];
   if (const auto* resource = peach_core_impl::resourceOf(_core, draw.resource); resource && resource->svg) {
-    [PeachImageStore.shared cancel:shown.key waiter:shown.waiter];
-    shown.key = nil;
+    const CGSize viewport = draw.repeat || draw.place.width <= 0 || draw.place.height <= 0
+        ? CGSizeMake(resource->width, resource->height)
+        : CGSizeMake(draw.place.width, draw.place.height);
+    NSString* url = [[NSString alloc] initWithBytes:draw.url length:draw.url_len encoding:NSUTF8StringEncoding];
+    NSString* svgKey = [NSString stringWithFormat:@"svg:%.0fx%.0f@%g:%@",
+        std::ceil(viewport.width * _scale), std::ceil(viewport.height * _scale), _scale, url];
+    const bool resourceChanged = shown.draw.resource != draw.resource;
+    const bool recycled = peach_core_impl::takeImageReset(_core, node);
+    const bool tintChanged = memcmp(shown.draw.tint, draw.tint, sizeof draw.tint) != 0;
     shown.draw = draw;
-    const CGSize viewport = draw.repeat ? CGSizeZero : CGSizeMake(draw.place.width, draw.place.height);
-    if (CGImageRef pixels = PeachSvgCGImage(_core, draw.resource, viewport, _scale)) {
-      UIImage* image = [UIImage imageWithCGImage:pixels scale:_scale orientation:UIImageOrientationUp];
-      [self apply:image to:shown host:host];
-      CGImageRelease(pixels);
+    if (![svgKey isEqualToString:shown.key]) {
+      PeachImageStore* store = PeachImageStore.shared;
+      [store cancel:shown.key waiter:shown.waiter];
+      shown.key = svgKey;
+      shown.drawn = NO;
+      UIImage* cached = [store cached:svgKey];
+      if (!cached && resourceChanged && recycled) [self apply:nil to:shown host:host];
+      __weak PeachImage* weakSelf = self;
+      void (^present)(UIImage*) = ^(UIImage* image) {
+        PeachImage* owner = weakSelf;
+        CALayer* target = shown.host;
+        if (!owner || !target || owner->_nodes[key] != shown || ![shown.key isEqualToString:svgKey]) return;
+        PeachDisableActionsScope noActions;
+        [owner apply:image to:shown host:target];
+      };
+      if (cached) present(cached);
+      else [store rasterSvg:resource->svg viewport:viewport scale:_scale key:svgKey waiter:shown.waiter done:present];
+    } else if (shown.drawn && (samplingChanged || tintChanged ||
+        !CGRectEqualToRect(shown.layer.frame, [self frame:draw host:host]))) {
+      [self apply:shown.image to:shown host:host];
     }
     [self refreshAtlasPixels:shown];
     return;

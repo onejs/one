@@ -5,6 +5,7 @@ import {
   updateQueue,
   type Lane,
   type QueueState,
+  type Update,
 } from './lanes'
 import type { Owner } from './hooks'
 import type { HostProps } from './hostContract'
@@ -73,7 +74,7 @@ export function renderClass(
   lane: Lane,
   owner: Owner,
   priority: () => Lane,
-  schedule: (owner: Owner, lane: Lane) => void,
+  schedule: (owner: Owner, lane: Lane, hook: null, update: Update<unknown>) => void,
 ) {
   const instance: unknown =
     previous?.instance ?? Reflect.construct(type, [props, context])
@@ -84,7 +85,7 @@ export function renderClass(
     function enqueue(_instance: unknown, value: unknown, callback: unknown) {
       if (!owner.mounted) return
       const lane = owner.hidden ? Transition : priority()
-      committedQueue.queue.pending.push({
+      const update = {
         lane,
         value: {
           value,
@@ -95,8 +96,9 @@ export function renderClass(
                 }
               : null,
         },
-      })
-      schedule(owner, lane)
+      }
+      committedQueue.queue.pending.push(update)
+      schedule(owner, lane, null, update)
     }
     instance.updater = {
       enqueueSetState: enqueue,

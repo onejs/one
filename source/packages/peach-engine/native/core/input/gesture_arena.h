@@ -79,6 +79,8 @@ struct Config {
   bool disallow_interruption = false, yields_to_continuous = false;
   // a tap failing once its touch leaves the platform touch slop
   bool fails_past_touch_slop = false;
+  // a DOM tap waits for a delayed native view touch to deliver pointerdown/pointerup first
+  bool after_content_touch = false;
   // trackpad wheel/magnify input (pan opts in; pinch defaults true unless disabled)
   bool wheel = false;
   // linear output smoothing window in ms (0 = immediate, 22 = canvas desktop wheel ease)

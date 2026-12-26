@@ -17,21 +17,18 @@ import {
   type RenderHooks,
 } from './hooks'
 import {
-  anyDefault,
   commitQueue,
   createQueue,
   Default,
-  isDefault,
+  Held,
   laneRecord,
-  otherDefault,
-  OtherDefault,
   Store,
   Transition,
   updateQueue,
   Urgent,
-  type DefaultLane,
   type Lane,
   type QueueState,
+  type Update,
 } from './lanes'
 import {
   ActivityType,
@@ -75,7 +72,7 @@ import type {
 import type { RefreshRuntime, RefreshUpdate } from '@one/native-engine/types'
 
 let preparingListRows = false
-let commitDepth = 0
+export let commitDepth = 0
 const listRenderBudgetMs = 0.75
 const renderCommitBudgetMs = 0.6
 const initialHostBudgetMs = 2
@@ -84,8 +81,8 @@ const frameMarginMs = 3
 // resumes closer than this share a frame; resumes further apart are not consecutive frames.
 const minFrameIntervalMs = 4
 const maxFrameIntervalMs = 34
-// a turn this often doubled holds any render
-const maxDrops = 10
+// a lane with nothing to render for this long forgets what dropped its renders
+const laneRestMs = 1000
 
 export function startListPreparation(work: () => void) {
   startTransition(() => {
@@ -212,6 +209,8 @@ type Pass<I, C, H> = {
   id: number
   timing: { renderMs: number; yields: number; component: string } | null
   lane: Lane
+  // whether it renders only what nobody sees yet: hidden trees, and list rows ahead of a scroll
+  unseen: boolean
   framePending: boolean
   initialHosts?: HostPreparation | null
   detachedTrees?: DetachedHostTree[]
@@ -682,6 +681,7 @@ class RuntimeRoot<I, C, H> {
   #cancel: (() => void) | null = null
   #performing = false
   #listPreparationOnly = false
+  #unseenOnly = false
   // the measured display interval and where host preparation stops in the current frame
   #lastFrameTime = -Infinity
   #frameInterval = 0
@@ -693,12 +693,9 @@ class RuntimeRoot<I, C, H> {
   #waiting = new WeakMap<PromiseLike<unknown>, Map<Owner, number>>()
   #refreshTypes?: WeakMap<Owner, unknown>
   #refreshing?: WeakSet<Owner>
-  #causes?: WeakMap<Owner, Partial<Record<Lane, RenderCause>>>
+  #causes?: WeakMap<Owner, Partial<Record<Lane | typeof Held, RenderCause>>>
   #inLayoutEffect = false
-  // the default lane that takes updates
-  #defaultLane: DefaultLane = Default
-  // the default lanes whose updates wait for a frame
-  #frameLanes = 0
+  #defaultFramePending = false
   #journalCauses = laneRecord()
   #journalScheduledAt = laneRecord()
   readonly #changedStores?: Set<Owner>
@@ -706,9 +703,23 @@ class RuntimeRoot<I, C, H> {
   readonly #storeRetries = new WeakSet<Owner>()
   // the lane whose last render went stale before it could commit
   #staleLane: Lane | 0 = 0
-  // how many renders newer work dropped before they finished. each doubles the turns of the
-  // next, or work that comes at every frame would keep it from ever finishing
+  // what came in the lane of the render under way
+  #held: {
+    owner: Owner
+    lane: Lane
+    update: Update<unknown> | null
+    listPreparation: boolean
+    unseen: boolean
+  }[] = []
+  // whether a transition waited for the last default or store render, so the next waits for it
+  #transitionNext = false
+  // how many renders of a lane newer work dropped, less those that finished since, and when the
+  // last of either ended. renders nobody sees count for neither
   readonly #drops = laneRecord()
+  readonly #endedAt = laneRecord()
+  // what the turn under way has worked on, and how much more of it a render dropped before may
+  #worked = 0
+  #overtime = -1
   // whether changed stores wait for a frame to render with, or for react's turn now that it came
   #storeFrame: 'waiting' | 'due' | null = null
   #hasSnapshotClasses = false
@@ -763,7 +774,7 @@ class RuntimeRoot<I, C, H> {
       commitDepth === 0 &&
       !isInputActive() &&
       !this.options.hasEventPriority?.()
-      ? this.#defaultLane
+      ? Default
       : Urgent
   }
 
@@ -787,7 +798,7 @@ class RuntimeRoot<I, C, H> {
     }
   }
 
-  #scheduleStores(lane: typeof Store | DefaultLane) {
+  #scheduleStores(lane: typeof Store | typeof Default) {
     const changed = this.#changedStores
     if (!changed) return
     for (const owner of changed) {
@@ -819,7 +830,7 @@ class RuntimeRoot<I, C, H> {
         for (const snapshot of snapshots) readers.add(snapshot.owner)
       }
       if (readers.has(owner)) continue
-      this.#schedule(owner, pass.lane, 'useSyncExternalStore', 'store consistency')
+      this.#schedule(owner, pass.lane, 'useSyncExternalStore', null, 'store consistency')
       repeat = true
     }
     return repeat
@@ -860,8 +871,9 @@ class RuntimeRoot<I, C, H> {
 
   render(children: ReactNode): void {
     const lane = getInternals().T ? Transition : Urgent
-    this.#update.queue.pending.push({ lane, value: children })
-    this.#schedule(this.#current.owner, lane, null, 'root.render')
+    const update: Update<ReactNode> = { lane, value: children }
+    this.#update.queue.pending.push(update)
+    this.#schedule(this.#current.owner, lane, null, update, 'root.render')
   }
 
   refresh(update: RefreshUpdate): boolean {
@@ -950,12 +962,18 @@ class RuntimeRoot<I, C, H> {
     owner: Owner,
     lane: Lane,
     hook: RenderHook | null = null,
+    update: Update<unknown> | null = null,
     trigger?: RenderTrigger,
+    unseen = owner.hidden || preparingListRows,
   ): void => {
     if (lane === Urgent && this.#nested > 50) {
       this.#nested = 0
       throw new Error('Maximum update depth exceeded')
     }
+    const pass = this.#work
+    const joins = pass !== null && pass.lane === lane
+    const held = joins && this.#holds(pass, owner, unseen)
+    const causeLane = held ? Held : lane
     const journal = globalThis.__oneJournalReactPass
     if (
       journal ||
@@ -963,8 +981,8 @@ class RuntimeRoot<I, C, H> {
         lane === Urgent &&
         globalThis.__oneDevJournalSyncPass)
     ) {
-      const causes = this.#journalCauses[lane]
-      if (journal && !causes) this.#journalScheduledAt[lane] = performance.now()
+      const causes = this.#journalCauses[causeLane]
+      if (journal && !causes) this.#journalScheduledAt[causeLane] = performance.now()
       let source =
         hook === 'useSyncExternalStore'
           ? 1
@@ -979,7 +997,7 @@ class RuntimeRoot<I, C, H> {
       if (isInputActive()) source |= 64
       if (this.inFlushSync()) source |= 128
       if (this.#inLayoutEffect) source |= 256
-      this.#journalCauses[lane] = causes | source
+      this.#journalCauses[causeLane] = causes | source
     }
     const diagnostics = this.options.diagnostics
     if (diagnostics?.active()) {
@@ -988,7 +1006,7 @@ class RuntimeRoot<I, C, H> {
       if (!pending) causes.set(owner, (pending = {}))
       const sync = lane === Urgent && this.inFlushSync()
       const layout = lane === Urgent && this.#inLayoutEffect
-      pending[lane] = {
+      pending[causeLane] = {
         hook,
         trigger:
           trigger ??
@@ -1002,6 +1020,34 @@ class RuntimeRoot<I, C, H> {
         interaction: diagnostics.interactionActive(this.#current.container),
       }
     }
+    if (held) {
+      if (update) update.lane = Held
+      this.#held.push({ owner, lane, update, listPreparation: preparingListRows, unseen })
+      return
+    }
+    this.#mark(owner, lane)
+    if (
+      lane === Default &&
+      !(this.#lanes & Default) &&
+      typeof this.defaultUpdateSchedule === 'function'
+    ) {
+      if (!this.#defaultFramePending) {
+        this.#defaultFramePending = true
+        this.defaultUpdateSchedule(() => {
+          this.#defaultFramePending = false
+          this.#addLane(Default, false, false)
+          this.#scheduleConcurrent()
+        })
+      }
+      return
+    }
+    this.#addLane(lane, preparingListRows, unseen)
+    if (joins) this.#invalidated = true
+    if (lane === Urgent) this.enqueueUrgent(this)
+    else this.#scheduleConcurrent()
+  }
+
+  #mark(owner: Owner, lane: Lane) {
     owner.lane |= lane
     for (
       let parent = owner.parent;
@@ -1009,34 +1055,70 @@ class RuntimeRoot<I, C, H> {
       parent = parent.parent
     )
       parent.childLanes |= lane
-    if (lane === Transition)
-      this.#listPreparationOnly =
-        preparingListRows && (!(this.#lanes & Transition) || this.#listPreparationOnly)
+  }
+
+  #addLane(lane: Lane, listPreparation: boolean, unseen: boolean) {
+    const begins = !(this.#lanes & lane)
+    // a lane that holds only what nobody sees is at rest too
+    const rests = begins || (lane === Transition && this.#unseenOnly)
     if (
-      isDefault(lane) &&
-      !(this.#lanes & lane) &&
-      typeof this.defaultUpdateSchedule === 'function'
-    ) {
-      const waiting = this.#frameLanes !== 0
-      this.#frameLanes |= lane
-      if (!waiting)
-        this.defaultUpdateSchedule(() => {
-          this.#lanes |= this.#frameLanes
-          this.#frameLanes = 0
-          this.#scheduleConcurrent()
-        })
-      return
+      rests &&
+      this.#drops[lane] &&
+      performance.now() - this.#endedAt[lane] > laneRestMs
+    )
+      this.#drops[lane] = 0
+    if (lane === Transition && rests) {
+      this.#listPreparationOnly = listPreparation && (begins || this.#listPreparationOnly)
+      this.#unseenOnly = unseen
     }
     this.#lanes |= lane
-    if (this.#work?.lane === lane) this.#invalidated = true
-    if (lane === Urgent) this.enqueueUrgent(this)
-    else this.#scheduleConcurrent()
+  }
+
+  // as in react, an update waits for the render of its lane under way, but for a promise that
+  // render gave up on. a render nobody sees holds back only what nobody sees
+  #holds({ lane, unseen, captures }: Pass<I, C, H>, owner: Owner, joinsUnseen: boolean) {
+    return (
+      !this.#invalidated &&
+      (lane === Default || (lane === Transition && (joinsUnseen || !unseen))) &&
+      captures?.get(owner)?.kind !== 'suspend'
+    )
+  }
+
+  // hands what waited for a render to the next one of its lane
+  #release() {
+    const held = this.#held
+    const lane = held[0]?.lane
+    if (!lane) return
+    this.#held = []
+    const journalCauses = this.#journalCauses
+    if (journalCauses[Held]) {
+      if (!journalCauses[lane])
+        this.#journalScheduledAt[lane] = this.#journalScheduledAt[Held]
+      journalCauses[lane] |= journalCauses[Held]
+      journalCauses[Held] = 0
+    }
+    for (const { owner, update, listPreparation, unseen } of held) {
+      if (update) update.lane = lane
+      const causes = this.#causes?.get(owner)
+      if (causes?.[Held]) {
+        causes[lane] = causes[Held]
+        delete causes[Held]
+      }
+      this.#mark(owner, lane)
+      this.#addLane(lane, listPreparation, unseen)
+    }
+    this.#scheduleConcurrent()
   }
 
   #drop(pass: Pass<I, C, H>) {
+    const { lane, unseen } = pass
     this.#discardDetachedTrees(pass)
-    if (pass.lane & (Store | anyDefault) && this.#drops[pass.lane] < maxDrops)
-      this.#drops[pass.lane]++
+    this.#work = null
+    if (!unseen) {
+      this.#drops[lane]++
+      this.#endedAt[lane] = performance.now()
+    }
+    this.#release()
   }
 
   #scheduleConcurrent() {
@@ -1052,49 +1134,93 @@ class RuntimeRoot<I, C, H> {
         continue
       }
       if (owner.hidden && lane !== Transition) {
-        this.#schedule(owner, Transition, 'useContext', 'context')
+        this.#schedule(owner, Transition, 'useContext', null, 'context')
         continue
       }
       if (pass.trace) (pass.trace.contextReaders ??= new WeakSet()).add(owner)
-      owner.lane |= lane
-      for (
-        let parent = owner.parent;
-        parent && !(parent.childLanes & lane);
-        parent = parent.parent
-      )
-        parent.childLanes |= lane
+      this.#mark(owner, lane)
     }
   }
 
   flushUrgent(): void {
     if (!(this.#lanes & Urgent) || this.#performing || this.#drainingPassive) return
-    this.#run(Urgent, true)
+    try {
+      this.#run(Urgent, true)
+    } catch (error) {
+      if (this.#lanes & Urgent) this.enqueueUrgent(this)
+      throw error
+    }
+  }
+
+  // as in react, a default update does not interrupt a transition, but for one nobody sees
+  #nextLane(): Lane | 0 {
+    const lanes = this.#lanes
+    if (lanes & Store) return Store
+    const pass = this.#work
+    const transitionFirst =
+      this.#transitionNext ||
+      (pass?.lane === Transition && !pass.unseen && !this.#invalidated)
+    if (lanes & Default && !(lanes & Transition && transitionFirst)) return Default
+    return lanes & Transition ? Transition : 0
+  }
+
+  // changed stores wait for a store render under way, which checks them at its end, for a default
+  // render that begins now, which takes them along, and for a transition whose turn it is
+  #storesWait(): boolean {
+    const underWay = this.#work?.lane
+    const next = this.#nextLane()
+    return (
+      underWay === Store ||
+      (next === Default && underWay !== Default) ||
+      (next === Transition && this.#transitionNext)
+    )
+  }
+
+  // whether the root needs another turn, but for one that the frame it waits for brings
+  #goesOn(): boolean {
+    if (this.#storeFrame === 'due') return true
+    const next = this.#nextLane()
+    const pass = this.#work
+    return next !== 0 && !(pass?.framePending && pass.lane === next && !this.#invalidated)
+  }
+
+  // a render that begins behind another, or behind an error, gets the scheduler's time anew
+  #endTask() {
+    this.#cancel = null
+    if (this.#goesOn()) this.#scheduleConcurrent()
   }
 
   #runConcurrent: Work = (timedOut) => {
-    if (this.#lanes & Urgent) this.flushUrgent()
-    // changed stores wait for a store render under way, which checks them at its end, and go with
-    // a default render that begins now
-    const underWay = this.#work?.lane
-    const beginsDefault =
-      !!(this.#lanes & anyDefault) && !(underWay && isDefault(underWay))
-    if (this.#storeFrame === 'due' && underWay !== Store && !beginsDefault) {
-      this.#storeFrame = null
-      this.#scheduleStores(Store)
+    let committed: Fiber<I, C, H>
+    try {
+      if (this.#lanes & Urgent) this.flushUrgent()
+      if (this.#storeFrame === 'due' && !this.#storesWait()) {
+        this.#storeFrame = null
+        this.#scheduleStores(Store)
+      }
+      committed = this.#current
+      const lane = this.#nextLane()
+      if (lane) this.#run(lane, timedOut)
+    } catch (error) {
+      this.#endTask()
+      throw error
     }
-    if (this.#lanes & Store) this.#run(Store, timedOut)
-    else if (this.#lanes & anyDefault) {
-      // the lane that takes no more updates began first
-      const earlier = otherDefault(this.#defaultLane)
-      this.#run(this.#lanes & earlier ? earlier : this.#defaultLane, timedOut)
-    } else if (this.#lanes & Transition) this.#run(Transition, timedOut)
-    const waitingForFrame =
-      this.#work?.framePending &&
-      !this.#invalidated &&
-      !(this.#lanes & (Store | anyDefault))
-    if (this.#lanes & (Store | anyDefault | Transition) && !waitingForFrame)
-      return this.#runConcurrent
-    this.#cancel = null
+    if (this.#current === committed && this.#goesOn()) return this.#runConcurrent
+    this.#endTask()
+  }
+
+  // each time newer work dropped a render the next does twice as much in a turn, so one finishes
+  #turnEnds(drops: number, ranAppCode: boolean): boolean {
+    const { scheduler } = this.options
+    if (drops === 0) return scheduler.shouldYield(ranAppCode)
+    this.#worked++
+    if (this.#overtime > 0) {
+      this.#overtime--
+      return false
+    }
+    if (!scheduler.shouldYield(ranAppCode)) return false
+    if (this.#overtime < 0) this.#overtime = this.#worked * (2 ** drops - 1)
+    return this.#overtime === 0
   }
 
   // every budget cutoff resumes on a display frame (specs/one/react-frame-budget.md)
@@ -1116,21 +1242,32 @@ class RuntimeRoot<I, C, H> {
         this.#sliceEnd = 0
       }
       pass.framePending = false
-      if (this.#lanes & (Store | anyDefault | Transition)) this.#scheduleConcurrent()
+      if (this.#lanes & (Store | Default | Transition)) this.#scheduleConcurrent()
     })
   }
 
   #run(lane: Lane, timedOut: boolean) {
     if (this.#performing) return
     this.#performing = true
+    try {
+      this.#drainPassive(lane !== Urgent)
+      if (!this.#passive.length) this.#renderLane(lane, timedOut)
+    } finally {
+      this.#performing = false
+    }
+  }
+
+  #renderLane(lane: Lane, timedOut: boolean) {
     // a store can change on every gap between slices, so a render that went stale reruns
     // whole and commits, as react's sync rerender does
     const settle = lane !== Urgent && this.#staleLane === lane
     if (settle) timedOut = true
     let pass = this.#work
     try {
-      this.#drainPassive(lane !== Urgent)
-      if (this.#passive.length) return
+      if (pass && (pass.lane !== lane || this.#invalidated)) {
+        this.#drop(pass)
+        pass = null
+      }
       const journal = globalThis.__oneJournalReactPass
       const listPreparation =
         lane === Transition && this.#listPreparationOnly && !timedOut
@@ -1146,16 +1283,13 @@ class RuntimeRoot<I, C, H> {
         (!this.#listPreparationOnly || this.host.prepareDetachedTree)
       const sliceStart =
         recordPass || listPreparation || prepareInitialHosts ? performance.now() : 0
-      if (!pass || pass.lane !== lane || this.#invalidated) {
-        if (pass) this.#drop(pass)
-        if (isDefault(lane)) {
-          this.#defaultLane = otherDefault(lane)
-          // include pending store readers before new children read their snapshots,
-          // so consistency checks don't have to restart the whole default render.
-          if (this.#storeFrame) {
-            if (this.#storeFrame === 'due') this.#storeFrame = null
-            this.#scheduleStores(lane)
-          }
+      if (!pass) {
+        if (lane === Transition) this.#transitionNext = false
+        // include pending store readers before new children read their snapshots,
+        // so consistency checks don't have to restart the whole default render.
+        if (lane === Default && this.#storeFrame) {
+          if (this.#storeFrame === 'due') this.#storeFrame = null
+          this.#scheduleStores(Default)
         }
         const current = this.#current
         const root = alternate(current)
@@ -1169,6 +1303,7 @@ class RuntimeRoot<I, C, H> {
         pass = {
           id: ++this.#passId,
           lane,
+          unseen: lane === Transition && this.#unseenOnly,
           framePending: false,
           root,
           update,
@@ -1197,34 +1332,31 @@ class RuntimeRoot<I, C, H> {
       }
 
       if (pass.framePending && (listPreparation || prepareInitialHosts)) return
+      const drops = pass.unseen ? 0 : this.#drops[lane]
+      this.#worked = 0
+      this.#overtime = -1
       // a frame's first turn fixes where host preparation stops for that frame.
       if (prepareInitialHosts && !listPreparation && this.#sliceEnd <= sliceStart)
-        this.#sliceEnd = Math.max(this.#frameEnd, sliceStart + initialHostBudgetMs)
+        this.#sliceEnd =
+          sliceStart +
+          Math.max(this.#frameEnd - sliceStart, initialHostBudgetMs) * 2 ** drops
       const hostSliceEnd = listPreparation
         ? sliceStart + initialHostBudgetMs
         : this.#sliceEnd
       const renderedThisTurn = pass.cursor !== null
       let visits = 0
       let ranAppCode = false
-      // what the turn has worked on, and how much more of it a render dropped before may do
-      let worked = 0
-      let overtime = -1
       while (pass.cursor) {
-        worked++
-        if (lane !== Urgent && !timedOut) {
-          let over = !!(this.#lanes & Urgent)
-          if (!over && overtime > 0) overtime--
-          else if (!over && this.options.scheduler.shouldYield(ranAppCode)) {
-            if (overtime < 0) overtime = worked * (2 ** this.#drops[lane] - 1)
-            over = overtime === 0
+        if (
+          lane !== Urgent &&
+          !timedOut &&
+          (this.#lanes & Urgent || this.#turnEnds(drops, ranAppCode))
+        ) {
+          if (pass.timing) {
+            pass.timing.renderMs += performance.now() - sliceStart
+            pass.timing.yields++
           }
-          if (over) {
-            if (pass.timing) {
-              pass.timing.renderMs += performance.now() - sliceStart
-              pass.timing.yields++
-            }
-            return
-          }
+          return
         }
         if ((listPreparation || prepareInitialHosts) && (++visits & 7) === 0) {
           const now = performance.now()
@@ -1313,7 +1445,7 @@ class RuntimeRoot<I, C, H> {
         let preparedNative = false
         while (
           !(this.#lanes & Urgent) &&
-          (timedOut || !this.options.scheduler.shouldYield(false)) &&
+          (timedOut || !this.#turnEnds(drops, false)) &&
           performance.now() < hostSliceEnd
         ) {
           const step = prepare.next()
@@ -1328,18 +1460,18 @@ class RuntimeRoot<I, C, H> {
           }
         }
         const elapsed = performance.now() - sliceStart
-        if (
-          pass.initialHosts ||
-          preparedNative ||
-          (pass.detachedTrees?.length && elapsed > renderCommitBudgetMs)
-        ) {
+        // the commit gets a frame of its own, unless newer work keeps coming before it
+        const commitsApart =
+          drops < 2 &&
+          (preparedNative ||
+            (pass.detachedTrees?.length && elapsed > renderCommitBudgetMs))
+        if (pass.initialHosts || commitsApart) {
           this.#yieldFrame(pass, elapsed)
           return
         }
       }
       if (this.#invalidated) {
         this.#drop(pass)
-        this.#work = null
         return
       }
       this.#work = null
@@ -1373,17 +1505,18 @@ class RuntimeRoot<I, C, H> {
               snapshot.owner,
               retry ? lane : Urgent,
               'useSyncExternalStore',
+              null,
               'store consistency',
             )
           }
         }
       }
       if (stale && (lane !== Urgent || retryInLane)) {
-        this.#drop(pass)
         if (lane !== Urgent) {
           this.#lanes |= lane
           this.#staleLane = lane
         }
+        this.#drop(pass)
         return
       }
       if (pass.hydration) {
@@ -1399,13 +1532,14 @@ class RuntimeRoot<I, C, H> {
         ) {
           host.recover(pass.root.container)
           this.#lanes |= lane
+          this.#drop(pass)
           if (lane === Urgent) this.enqueueUrgent(this)
           return
         }
       }
       if (pass.detachedTrees?.some((tree) => tree.isCurrent?.() === false)) {
-        this.#discardDetachedTrees(pass)
         this.#lanes |= lane
+        this.#drop(pass)
         return
       }
       if (pass.snapshots)
@@ -1419,7 +1553,12 @@ class RuntimeRoot<I, C, H> {
         for (const { owner, getSnapshot, value } of pass.snapshots)
           if (!matchesExternalSnapshot(getSnapshot, value)) this.#refreshStore(owner)
       if (this.#staleLane === lane) this.#staleLane = 0
-      if (this.#drops[lane]) this.#drops[lane]--
+      if (this.#drops[lane] && !pass.unseen) {
+        this.#drops[lane]--
+        this.#endedAt[lane] = performance.now()
+      }
+      if (lane & (Store | Default))
+        this.#transitionNext = (this.#lanes & Transition) !== 0 && !this.#unseenOnly
       let journaled = false
       let causes = 0
       const timing = pass.timing
@@ -1429,7 +1568,7 @@ class RuntimeRoot<I, C, H> {
         causes = this.#journalCauses[lane]
         journaled =
           journal?.(
-            lane === Store ? Transition : isDefault(lane) ? 3 : lane,
+            lane === Store ? Transition : lane === Default ? 3 : lane,
             causes,
             timing.renderMs,
             timing.yields,
@@ -1459,14 +1598,15 @@ class RuntimeRoot<I, C, H> {
       this.#nested = this.#lanes & Urgent ? this.#nested + 1 : 0
     } catch (error) {
       if (pass && this.#current !== pass.root) this.#discardDetachedTrees(pass)
+      // a commit has consumed the lane already, and may have handed it to what waited
+      if (this.#work) this.#lanes &= ~lane
       this.#work = null
-      this.#lanes &= ~lane
+      this.#release()
       if (this.#staleLane === lane) this.#staleLane = 0
+      this.#nested = this.#lanes & Urgent ? this.#nested + 1 : 0
       if (isThenable(error)) this.#retry(this.#current.owner, error, lane)
       else if (this.options.onUncaughtError) this.options.onUncaughtError(error)
       else throw error
-    } finally {
-      this.#performing = false
     }
   }
 
@@ -1483,13 +1623,7 @@ class RuntimeRoot<I, C, H> {
       for (const [target, lanes] of waiting) {
         // a new boundary can resolve while the pass that captured it is still rendering.
         if (!target.mounted && !this.#work?.captures?.has(target)) continue
-        for (const retryLane of [
-          Urgent,
-          Store,
-          Default,
-          OtherDefault,
-          Transition,
-        ] as const)
+        for (const retryLane of [Urgent, Store, Default, Transition] as const)
           if (lanes & retryLane) this.#schedule(target, retryLane)
       }
     }
@@ -1571,7 +1705,7 @@ class RuntimeRoot<I, C, H> {
     const context = source !== fiber && pass.trace!.contextReaders?.has(fiber.owner)
     pass.trace!.renders.set(fiber, {
       name: componentName(fiber.type) ?? componentName(type) ?? 'Anonymous',
-      lane: isDefault(pass.lane) ? Default : pass.lane,
+      lane: pass.lane,
       hook: context ? 'useContext' : (cause?.hook ?? null),
       trigger: context ? 'context' : (cause?.trigger ?? 'render'),
       interaction: cause?.interaction ?? false,
@@ -1695,7 +1829,8 @@ class RuntimeRoot<I, C, H> {
             fiber.type === SuspensePrimary ||
             (pass.lane === Urgent && !(fiber.owner.childLanes & Urgent))
           ) {
-            if (fiber.type !== SuspensePrimary) this.#schedule(fiber.owner, Transition)
+            if (fiber.type !== SuspensePrimary)
+              this.#schedule(fiber.owner, Transition, null, null, undefined, true)
             if (current) (pass.frozen ??= new Set()).add(fiber)
             return false
           }
@@ -2182,7 +2317,10 @@ class RuntimeRoot<I, C, H> {
       // a fallback leaves the primary's child updates pending until reveal.
       if (!pass.frozen?.has(fiber) || fiber.type !== SuspensePrimary)
         fiber.owner.childLanes &= ~pass.lane
+      const causes = this.#causes?.get(fiber.owner)
+      if (causes) delete causes[pass.lane]
     }
+    this.#release()
     for (const container of containers) host.prepareForCommit(container)
 
     let classSnapshots: Map<Fiber<I, C, H>, unknown> | undefined
@@ -2363,10 +2501,12 @@ class RuntimeRoot<I, C, H> {
     for (let index = 0; index < completed.length; index++) {
       const fiber = completed[index]!
       if (fiber.owner === leafOwner) continue
-      const causes = this.#causes?.get(fiber.owner)
-      if (causes) delete causes[pass.lane]
       fiber.owner.mounted = true
-      fiber.owner.hidden = (fiber.flags & Hidden) !== 0
+      const hidden = (fiber.flags & Hidden) !== 0
+      // what a hidden tree was left with is seen once the tree is, but for rows ahead of a scroll
+      if (fiber.owner.hidden && !hidden && fiber.owner.lane & Transition)
+        this.#unseenOnly = this.#listPreparationOnly
+      fiber.owner.hidden = hidden
       if (fiber.flags & Unchanged) continue
       if (process.env.NODE_ENV === 'development') this.#refreshing?.delete(fiber.owner)
       if (fiber.classState) {

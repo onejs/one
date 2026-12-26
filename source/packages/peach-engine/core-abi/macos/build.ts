@@ -1,15 +1,17 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { availableParallelism, homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { bundleCoreApp } from '@one/native-engine/bundle-app'
@@ -19,6 +21,10 @@ import { oneNativeSources } from '../../../one-native-engine/src/serviceGraph'
 import { compileIOSAppImageTool } from '../../../one-v3/src/build/ios/iosAppShell'
 import { generateMacOSApp } from '../../../one-v3/src/build/iosApp'
 import { readCoreABI, writeAppleRuntime } from '../apple/runtime'
+import {
+  buildAppleSwiftPMDependencies,
+  buildMacSwiftPMDepsDylib,
+} from '../apple/swiftpm-deps'
 import {
   cppChecks,
   parseSanitize,
@@ -269,6 +275,28 @@ const oneServices = [
 const deferredDeviceSwiftSources = [join(abi, 'apple/PeachLanguageModel.swift')]
 const swiftPackages = macSwiftPackageSources(nativeGraph?.swiftPackages ?? [], output)
 const hasSwiftPackages = swiftPackages.packages.size > 0
+const swiftPM = hasSwiftPackages
+  ? await buildAppleSwiftPMDependencies({
+      appRoot: config.projectRoot,
+      swiftPackages: nativeGraph?.swiftPackages ?? [],
+      platform: 'macos',
+      sdkPath: sdk,
+      target: 'arm64-apple-macos' + deploymentTarget,
+      jobs: availableParallelism(),
+    })
+  : undefined
+const swiftPMDylib = swiftPM
+  ? buildMacSwiftPMDepsDylib({
+      output,
+      sdk,
+      deploymentTarget,
+      deps: swiftPM,
+    })
+  : undefined
+const swiftPMLinkFlags = [
+  ...(swiftPMDylib ? [swiftPMDylib] : []),
+  ...(swiftPM?.linkFlags ?? []),
+]
 // a runtime slice carries the package host so installed apps build their packages
 const swiftPackageHost = hasSwiftPackages || runtimeOut !== undefined
 const swiftInputs = hasSwiftPackages ? config.macOSSwift : undefined
@@ -318,7 +346,15 @@ const lazySwiftDylib = buildMacSwiftPackageDylib({
   ],
   hasAppPackages: swiftPackageHost,
   emitModule: splitSwiftPackages ? swiftPackageKit : undefined,
-  ...(splitSwiftPackages ? {} : macOSSwiftFlags(swiftInputs)),
+  ...(splitSwiftPackages
+    ? {}
+    : {
+        swiftFlags: [
+          ...macOSSwiftFlags(swiftInputs).swiftFlags,
+          ...(swiftPM?.swiftFlags ?? []),
+        ],
+        linkFlags: [...macOSSwiftFlags(swiftInputs).linkFlags, ...swiftPMLinkFlags],
+      }),
   debug: Boolean(devURL),
 })
 const packageInputs = macOSSwiftFlags(swiftInputs)
@@ -332,8 +368,12 @@ const appSwiftDylibs = splitSwiftPackages
         sources,
         support: { library: lazySwiftDylib, modules: swiftPackageKit },
         hasAppPackages: false,
-        linkFlags: packageInputs.linkFlags,
-        swiftFlags: [...packageInputs.swiftFlags, ...swiftPackages.flags.get(packageId)!],
+        linkFlags: [...packageInputs.linkFlags, ...swiftPMLinkFlags],
+        swiftFlags: [
+          ...packageInputs.swiftFlags,
+          ...(swiftPM?.swiftFlags ?? []),
+          ...swiftPackages.flags.get(packageId)!,
+        ],
         debug: Boolean(devURL),
       }),
     )
@@ -604,6 +644,8 @@ const pathObjects = readdirSync(pathops)
 const swiftDylibs = [
   ...(swiftInputs?.dynamicLibraries ?? []),
   lazySwiftDylib,
+  ...(swiftPMDylib ? [swiftPMDylib] : []),
+  ...(swiftPM?.frameworks ?? []),
   ...appSwiftDylibs,
 ]
 const inputs = [
@@ -693,6 +735,16 @@ if (artifact.runtime !== undefined) {
     store,
     output,
   })
+  let extraResources = values.resources
+  if (swiftPM?.resources.length) {
+    const staged = join(output, 'app-resources')
+    rmSync(staged, { recursive: true, force: true })
+    mkdirSync(staged, { recursive: true })
+    if (values.resources) cpSync(resolve(values.resources), staged, { recursive: true })
+    for (const resource of swiftPM.resources)
+      cpSync(resolve(resource), join(staged, basename(resource)), { recursive: true })
+    extraResources = staged
+  }
   const bundle = assembleMacOSApp({
     deploymentTarget,
     output,
@@ -729,7 +781,7 @@ if (artifact.runtime !== undefined) {
     signingIdentity,
     provisioningProfile: signing.profile,
     entitlements: signing.entitlements,
-    extraResources: values.resources,
+    extraResources,
     nativeAssets: nativeGraph?.nativeAssets,
     devURL,
     link: artifact.link,

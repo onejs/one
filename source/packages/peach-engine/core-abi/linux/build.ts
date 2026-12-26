@@ -6,8 +6,8 @@ import { readCoreABI } from '../apple/runtime'
 import { parseSanitize } from '../build/cpp-checks'
 import { nativeSkiaLibraries, nativeSkiaTree } from '../closure/nativeSkia'
 import { bunEngineRoot } from '../desktop/bun-engine'
+import { bundleDesktopApp } from '../desktop/bundle'
 import { nativeBundleOptions } from '../native/bundle-options'
-import { bundleLinuxApp } from './bundle'
 import { linkLinuxHost } from './link'
 import { linuxArch, writeLinuxRuntime } from './runtime'
 
@@ -54,7 +54,8 @@ mkdirSync(output, { recursive: true })
 const bundle = join(output, 'app.js')
 if (values.routes) {
   const config = await nativeBundleOptions(values.config, resolve(here, '../../../..'))
-  const { code } = await bundleLinuxApp({
+  const { code } = await bundleDesktopApp({
+    platform: 'linux',
     root: config.projectRoot,
     plugins: config.plugins,
     routes: values.routes,

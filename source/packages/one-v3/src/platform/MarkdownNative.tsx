@@ -23,17 +23,8 @@ import type { MarkdownProps } from './markdownTypes'
 import type { MediaViewerItem } from './ui/mediaViewerTypes'
 import type { PeachInstance } from '@one/runtime/web/react-client'
 
+export { prefetchMarkdown } from './nativePrefetch'
 export type { MarkdownProps } from './markdownTypes'
-
-declare global {
-  function __peachCall(op: 'markdownPrefetch', source: string, streaming: number): void
-}
-
-export function prefetchMarkdown(source: string, streaming = false): void {
-  if (!source) return
-  const normalized = source.includes('\r') ? source.replace(/\r\n?/g, '\n') : source
-  __peachCall('markdownPrefetch', normalized.toWellFormed(), Number(streaming))
-}
 
 type GalleryValue = NonNullable<ContextType<typeof GalleryImages>>
 const noImages: readonly MediaViewerItem[] = []

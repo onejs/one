@@ -73,24 +73,12 @@ To build TypeGPU shaders written in TypeScript, install `typegpu` and set
 `buildNativeBundle` emits production code without the refresh client.
 It also retains an `aot` source graph before JavaScript lowering. Release resolution
 selects packages' shipped TypeScript sources from their declared source roots.
-`compileNativeRelease` writes that graph with resolved module edges and passes its
-TypeScript entry directly to `bun compile`, including JSX runtime identity and
-the production defines. Its output includes a source inventory and compiler
-report. The compiler process needs `NODE_ENV=production`; its `--production`
-flag alone does not select the production JSX runtime in the pinned engine.
+`bundleApp` writes that graph with resolved module edges, and the release build passes
+its TypeScript entry directly to `bun compile`, including JSX runtime identity and
+the production defines. The output includes a source inventory and compiler report.
 The generated tsconfig uses `noCheck` to skip implementation diagnostics while
 preserving annotations for AoT. Source selection requires published physical
 TypeScript files; embedded source-map bodies alone do not supply a module graph.
-`compileNativeRelease` from `@one/native-engine/release` accepts that bundle,
-`engineDir`, `platform` (`iphoneos` or `iphonesimulator`), `outDir`, and
-`deploymentTarget`. The compiler and runtime come from the same published engine
-directory. It returns `frameworksDir` with signed Bun and BunCompat frameworks,
-and `marker` for the bundle resource. The host calls `bun_embed_create`,
-`bun_embed_run_entry` and `bun_embed_tick`; development source uses
-`JSEvaluateScript` in that same Bun context.
-The release assembler keeps the compiled program in BunCompat's
-`__TEXT,__bun`, preserving the published engine's App Store segment and ICU
-handling. Its Mach-O template and extraction code is TypeScript.
 
 ## Hosted preview readiness
 

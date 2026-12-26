@@ -81,6 +81,7 @@ std::optional<ExtraFace> pictureCompanion(std::string_view family, bool italic);
 // requests the bundled face a picture names, as viewerLoadsFace admits it; others are ignored
 void requestPictureFace(std::string_view family, bool italic);
 #ifdef PEACH_GUEST
+std::vector<uint8_t> guestEmojiStrike(std::u16string_view text, int strike);
 const char* guestEmojiFamily(std::u16string_view text, bool& regional);
 void requestGuestMarkerImage(const std::string& source);
 void requestGuestTextSymbol(uint32_t point, int slot);

@@ -16,6 +16,13 @@
 
 namespace peach::recognizers {
 
+inline input::gesture::WheelPhase wheelPhase(uint32_t mode) {
+  using input::gesture::WheelPhase;
+  constexpr WheelPhase phases[] = {WheelPhase::kPinchStart, WheelPhase::kPinchChange,
+                                   WheelPhase::kPinchEnd, WheelPhase::kDelta};
+  return mode & PEACH_WHEEL_MAGNIFY_FLAG ? phases[mode & 3u] : WheelPhase::kDelta;
+}
+
 struct Recognizer {
   enum class State : uint8_t { free, speculative, live };
   uint32_t generation = 1;

@@ -134,11 +134,6 @@ export interface OneAppOptions {
   meta?: { readonly [key: string]: AppMetaValue }
 }
 
-export interface OneAndroidModulesOptions {
-  sources: readonly string[]
-  dependencies?: readonly string[]
-}
-
 export interface OneProjectOptions {
   app?: OneAppOptions
   routesDirectory?: string
@@ -181,7 +176,6 @@ export interface OneProjectOptions {
         app?: OneNativeAppOptions
         css?: boolean
         reactNative?: boolean
-        androidModules?: OneAndroidModulesOptions
         rootWrapper?: string
         // public/ files copied into native apps: all by default, none, or those matching these globs
         public?: boolean | string[]

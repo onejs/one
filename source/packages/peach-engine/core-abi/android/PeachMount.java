@@ -97,6 +97,10 @@ public final class PeachMount {
     default void stopCoast() {}
   }
 
+  private interface PlainScroll extends ScrollIndicators {
+    PlainScrollDrag motion();
+  }
+
   interface NativeScrollView extends ScrollIndicators {
     void setScrollEnabled(boolean enabled);
     void setPagingEnabled(boolean enabled);
@@ -181,6 +185,15 @@ public final class PeachMount {
       super.setImageDrawable(drawable);
     }
 
+    @Override public void draw(Canvas canvas) {
+      int saved = PeachBackground.beginDraw(this, canvas);
+      try {
+        super.draw(canvas);
+      } finally {
+        PeachBackground.endDraw(this, canvas, saved);
+      }
+    }
+
     @Override protected void onDraw(Canvas canvas) {
       Drawable drawable = getDrawable();
       if (!repeat || !(drawable instanceof BitmapDrawable)) {
@@ -208,6 +221,15 @@ public final class PeachMount {
     final PeachContentClip clip = new PeachContentClip(this);
 
     Box(Context context) { super(context); }
+
+    @Override public void draw(Canvas canvas) {
+      int saved = PeachBackground.beginDraw(this, canvas);
+      try {
+        super.draw(canvas);
+      } finally {
+        PeachBackground.endDraw(this, canvas, saved);
+      }
+    }
 
     @Override protected void dispatchDraw(Canvas canvas) {
       int saved = clip.apply(canvas);
@@ -499,6 +521,7 @@ public final class PeachMount {
     boolean hidden;
     long backgroundRevision;
     double backgroundWidth, backgroundHeight;
+    float blurSigma;
     PeachBackground background;
     ViewFeedback systemButton;
     int systemButtonRevision;
@@ -535,6 +558,11 @@ public final class PeachMount {
     PeachContentClip clip;
     // the offset the core last took from this view
     int reportedX, reportedY;
+
+    boolean coasting() {
+      return view instanceof PlainScroll && (((PlainScroll) view).motion().coasting
+          || (sideways != null && ((PlainScroll) sideways).motion().coasting));
+    }
 
     Node(View view, FrameLayout children) {
       this(view, children, null);
@@ -594,11 +622,9 @@ public final class PeachMount {
     final long handle;
     final boolean horizontal;
     final boolean css;
-    int start;
-    int seen;
-    boolean flinging, held, dragging, gliding;
-    // a glide to a snap point, or a copy of the view's own coast, whose end android does not report
-    OverScroller coast;
+    int start, seen, releaseVelocity;
+    boolean joined, held, dragging, coasting, drawing;
+    OverScroller glide;
     final PeachScrollSteps.Once once = new PeachScrollSteps.Once();
 
     PlainScrollDrag(long handle, boolean horizontal, boolean css) {
@@ -610,54 +636,67 @@ public final class PeachMount {
     void begin(int position) {
       stopScrollSeek(handle);
       start = position;
-      flinging = false;
+      releaseVelocity = 0;
+      joined = false;
     }
 
     void end(int position) {
-      if (!css && !flinging) joinScrollEnd(handle, position, position - start, 0);
+      if (!css && !coasting && !joined) joined = joinScrollEnd(handle, position, position - start, 0);
     }
 
     void touching(int action) {
-      if (!css || action != MotionEvent.ACTION_DOWN) return;
+      if (action != MotionEvent.ACTION_DOWN) return;
       endCoast();
       held = true;
     }
 
     void touched(FrameLayout view, int action) {
-      if (!css || (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL)) return;
+      if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL) return;
       held = false;
       if (!dragging) return;
       dragging = false;
-      if (coast == null) {
+      if (css && !coasting) {
         int position = horizontal ? view.getScrollX() : view.getScrollY();
         int rest = snap(position);
         if (rest != position) glide(view, position, rest, 0);
       }
-      // the page runs between two reports, and would take a drag that ended for the end of the scroll
-      report(coast == null ? PeachActivity.SCROLL_DRAG_ENDED : PeachActivity.SCROLL_MOMENTUM_BEGAN);
+      // CSS takes a drag end for the end of scrolling, even when momentum follows.
+      if (!css || !coasting) report(PeachActivity.SCROLL_DRAG_ENDED);
+      if (joined || coasting) report(PeachActivity.SCROLL_MOMENTUM_BEGAN);
     }
 
     void moved() {
-      if (!css || !held || dragging) return;
+      if (!held || dragging) return;
       dragging = true;
+      ((PeachActivity) root.getContext()).takeNativeScrollTouch(handle);
       report(PeachActivity.SCROLL_DRAG_BEGAN);
     }
 
+    void animate(View view) {
+      glide = null;
+      coasting = true;
+      seen = horizontal ? view.getScrollX() : view.getScrollY();
+      // a second smoothScrollTo can jump directly without scheduling a frame
+      scrollSteps.goesOn(view);
+    }
+
     void step(View view) {
-      if (coast == null) return;
-      boolean running = coast.computeScrollOffset();
-      if (gliding) view.scrollTo(horizontal ? coast.getCurrX() : 0, horizontal ? 0 : coast.getCurrX());
+      if (!coasting) return;
+      boolean snapping = glide != null && glide.computeScrollOffset();
+      if (snapping) view.scrollTo(horizontal ? glide.getCurrX() : 0, horizontal ? 0 : glide.getCurrX());
       int position = horizontal ? view.getScrollX() : view.getScrollY();
-      // the view's own fling started a moment later than its copy, so it can still have a frame to go
-      if (running || position != seen) view.postInvalidateOnAnimation();
-      else endCoast();
+      // ScrollView can request another animation step without moving a whole pixel.
+      if (!scrollSteps.scheduled(view)) {
+        if (snapping || position != seen) view.postInvalidateOnAnimation();
+        else endCoast();
+      }
       seen = position;
     }
 
     void endCoast() {
-      if (coast == null) return;
-      coast = null;
-      gliding = false;
+      if (!coasting) return;
+      coasting = false;
+      glide = null;
       report(PeachActivity.SCROLL_MOMENTUM_ENDED);
     }
 
@@ -669,37 +708,44 @@ public final class PeachMount {
     private void glide(View view, int from, int to, int velocity) {
       // decelerating over this long starts at the finger's own speed
       long time = velocity == 0 ? 250 : Math.max(150, Math.min(1000, 2000L * Math.abs(to - from) / Math.abs(velocity)));
-      coast = new OverScroller(view.getContext(), new DecelerateInterpolator());
-      coast.startScroll(from, 0, to - from, 0, (int) time);
-      gliding = true;
+      glide = new OverScroller(view.getContext(), new DecelerateInterpolator());
+      glide.startScroll(from, 0, to - from, 0, (int) time);
+      coasting = true;
       view.postInvalidateOnAnimation();
     }
 
     private void report(int phase) {
       Node node = nodes.get(handle);
+      if (node == null) return;
+      if (phase == PeachActivity.SCROLL_MOMENTUM_ENDED && node.coasting()) return;
+      int speed = phase == PeachActivity.SCROLL_DRAG_ENDED ? releaseVelocity : 0;
       // a phase at a new offset would reach the page after that movement
-      if (node != null) ((PeachActivity) root.getContext()).publishNativeScroll(
-          handle, phase, node.reportedX, node.reportedY, 0, 0);
+      ((PeachActivity) root.getContext()).publishNativeScroll(
+          handle, phase, node.reportedX, node.reportedY, horizontal ? speed : 0, horizontal ? 0 : speed);
     }
 
     boolean fling(FrameLayout view, int position, int velocity) {
-      flinging = true;
-      if (css) {
-        int end = horizontal ? view.getChildAt(0).getWidth() - view.getWidth()
-            : view.getChildAt(0).getHeight() - view.getHeight();
-        coast = new OverScroller(view.getContext());
-        coast.fling(position, 0, velocity, 0, 0, Math.max(0, end), 0, 0);
-        int rest = snap(coast.getFinalX());
-        if (rest == coast.getFinalX()) return false;
-        glide(view, position, rest, velocity);
-        return true;
+      releaseVelocity = velocity;
+      if (css || velocity > 0) {
+        int end = css ? (horizontal ? view.getChildAt(0).getWidth() - view.getWidth()
+            : view.getChildAt(0).getHeight() - view.getHeight()) : scrollEnd(handle);
+        OverScroller projection = new OverScroller(view.getContext());
+        projection.fling(position, 0, velocity, 0, 0, Math.max(0, end), 0, 0);
+        int rest = projection.getFinalX();
+        if (!css) {
+          joined = joinScrollEnd(handle, rest, velocity, velocity);
+          if (joined) return true;
+        } else {
+          int snapped = snap(rest);
+          if (snapped != rest) {
+            glide(view, position, snapped, velocity);
+            return true;
+          }
+        }
       }
-      if (velocity <= 0) return false;
-      OverScroller coast = new OverScroller(view.getContext());
-      coast.fling(horizontal ? position : 0, horizontal ? 0 : position,
-          horizontal ? velocity : 0, horizontal ? 0 : velocity,
-          0, horizontal ? scrollEnd(handle) : 0, 0, horizontal ? 0 : scrollEnd(handle));
-      return joinScrollEnd(handle, horizontal ? coast.getFinalX() : coast.getFinalY(), velocity, velocity);
+      seen = position;
+      coasting = true;
+      return false;
     }
   }
 
@@ -788,6 +834,7 @@ public final class PeachMount {
   private final ArrayList<ScrollSeek> scrollSeeks = new ArrayList<>();
   final PeachScrollSteps scrollSteps;
   private final ViewTreeObserver.OnPreDrawListener applyScrollCommands = this::applyScrollCommands;
+  private boolean heldDraw;
   private boolean viewTypesChanged = true;
   private boolean pinnedDirty = true;
   private boolean checkViewTypes;
@@ -811,11 +858,13 @@ public final class PeachMount {
 
   private static final int MOUNT_UNCHANGED = -1;
   private static final int MOUNT_PARTIAL = -2;
+  // where the published state counts the elements that went too far to keep a view, or came back
+  private static final int FAR_REVISION = 3;
   // the native side keeps what each node last published and sends only changed nodes
   private long published = createPublished();
   private final MutableLongList touched = new MutableLongList();
   private boolean partialPublish, needsFullPublish;
-  private final long[] publishedState = new long[8];
+  private final long[] publishedState = new long[9];
   private Context darkContext, lightContext;
   private boolean publishedStateValid;
   private int publishedSurface;
@@ -975,21 +1024,32 @@ public final class PeachMount {
       observer.removeOnPreDrawListener(applyScrollCommands);
       observer.addOnPreDrawListener(applyScrollCommands);
       root.requestLayout();
-    }
+    } else heldDraw = false;
     publishedDensity = density;
     publishedFontScale = fontScale;
     publishedStateValid = true;
     return 0;
   }
 
-  // nodes the native side no longer visits
+  // nodes the native side no longer visits, each after the one that held it
   private void removed(long[] handles) {
     for (long handle : handles) {
       staleHandles.add(handle);
-      // the ones placed after a view that was still there went one place too far
       Node node = nodes.get(handle);
-      if (node != null && !node.retired) needsFullPublish = true;
+      if (node == null || node.retired) continue;
+      Node parent = nodes.get(node.parentHandle);
+      if (parent != null && parent.retired) node.retired = true;
+      // the ones placed after a view that was still there went one place too far
+      else needsFullPublish = true;
     }
+  }
+
+  // an element the native side goes on without a view for. its siblings are placed as if it were gone
+  private void leave(long handle) {
+    Node node = nodes.get(handle);
+    if (node == null) return;
+    node.retired = true;
+    detach(node);
   }
 
   // java also reads these nodes from the core or places their children by call order
@@ -1108,6 +1168,7 @@ public final class PeachMount {
                              long[] pinned, long[] directParents,
                              boolean drawnScopes, long published);
   private static native long elidedBox(long published, long handle, double[] rect);
+  private static native boolean scrollNeedsRefill(long core, long handle);
   private static native long createPublished();
   private static native void releasePublished(long published);
 
@@ -1202,8 +1263,9 @@ public final class PeachMount {
           return new Node(nativeScroll, touchContent);
         }
         FrameLayout content = cssScroll != 0 ? new PeachScrollContent(context) : new FrameLayout(context);
-        class Horizontal extends HorizontalScrollView implements ScrollIndicators {
+        class Horizontal extends HorizontalScrollView implements PlainScroll {
           final PlainScrollDrag drag = new PlainScrollDrag(handle, true, cssScroll != 0);
+          @Override public PlainScrollDrag motion() { return drag; }
           final PeachContentClip clip = new PeachContentClip(this);
 
           float downX;
@@ -1291,9 +1353,21 @@ public final class PeachMount {
             drag.step(this);
           }
 
+          // a stretched edge asks to be drawn again for as long as it is held, and goes nowhere
+          @Override public void draw(Canvas canvas) {
+            drag.drawing = true;
+            int saved = PeachBackground.beginDraw(this, canvas);
+            try {
+              super.draw(canvas);
+            } finally {
+              PeachBackground.endDraw(this, canvas, saved);
+              drag.drawing = false;
+            }
+          }
+
           @Override public void postInvalidateOnAnimation() {
             super.postInvalidateOnAnimation();
-            scrollSteps.goesOn(this);
+            if (!drag.drawing) scrollSteps.goesOn(this);
           }
 
           // a scroll by nothing ends the view's own fling
@@ -1316,8 +1390,9 @@ public final class PeachMount {
           node.clip = scroll.clip;
           return node;
         }
-        class Vertical extends ScrollView implements ScrollIndicators {
+        class Vertical extends ScrollView implements PlainScroll {
           final PlainScrollDrag drag = new PlainScrollDrag(handle, false, cssScroll != 0);
+          @Override public PlainScrollDrag motion() { return drag; }
           final PeachContentClip clip = new PeachContentClip(this);
 
           Vertical(Context context) { super(context); }
@@ -1400,9 +1475,21 @@ public final class PeachMount {
             drag.step(this);
           }
 
+          // a stretched edge asks to be drawn again for as long as it is held, and goes nowhere
+          @Override public void draw(Canvas canvas) {
+            drag.drawing = true;
+            int saved = PeachBackground.beginDraw(this, canvas);
+            try {
+              super.draw(canvas);
+            } finally {
+              PeachBackground.endDraw(this, canvas, saved);
+              drag.drawing = false;
+            }
+          }
+
           @Override public void postInvalidateOnAnimation() {
             super.postInvalidateOnAnimation();
-            scrollSteps.goesOn(this);
+            if (!drag.drawing) scrollSteps.goesOn(this);
           }
 
           // a scroll by nothing ends the view's own fling
@@ -1736,20 +1823,20 @@ public final class PeachMount {
   private void scrollChanged(long node, int x, int y) {
     if (followedScroll != null && followedScroll.handle == node) return;
     Node mounted = nodes.get(node);
-    if (mounted != null && mounted.sideways != null) {
+    if (mounted == null) return;
+    if (mounted.sideways != null) {
       x = mounted.sideways.getScrollX();
       y = mounted.view.getScrollY();
     }
+    // Android can call onScrollChanged twice for the same step of a fling.
+    if (mounted.reportedX == x && mounted.reportedY == y) return;
+    mounted.reportedX = x;
+    mounted.reportedY = y;
     if (activeSwipeRow != null) {
       activeSwipeRow.close();
       activeSwipeRow = null;
     }
-    ((PeachActivity) root.getContext()).takeNativeScrollTouch(node);
     scrollListener.moved(node, x, y);
-    if (mounted != null) {
-      mounted.reportedX = x;
-      mounted.reportedY = y;
-    }
   }
 
   void configureScroll(long handle, int flags, double decelerationRate,
@@ -1783,7 +1870,30 @@ public final class PeachMount {
   }
 
   void commandScroll(long handle, int command, double x, double y, boolean animated) {
+    // the origin is independent of the new content size. let a replacement list lay out there,
+    // then check the destination again after any anchors have moved the scroll view.
+    if (command == 0 && !animated && x == 0 && y == 0 && scrollCommands.isEmpty()) {
+      Node node = nodes.get(handle);
+      if (node != null && node.view instanceof PlainScroll && node.cssScroll == 0) {
+        beginScrollCommand(node);
+        jump(node.view, 0, 0);
+      }
+    }
     scrollCommands.add(new ScrollCommand(handle, command, x, y, animated));
+  }
+
+  private void beginScrollCommand(Node node) {
+    stopScrollSeek(node.handle);
+    node.scrollUserActive = false;
+    node.scrollSampleTime = 0;
+    node.scrollMountTravelX = 0;
+    node.scrollMountTravelY = 0;
+  }
+
+  private static void jump(View view, int x, int y) {
+    view.scrollTo(x, y);
+    if (view instanceof PlainScroll && ((PlainScroll) view).motion().coasting)
+      ((PlainScroll) view).stopCoast();
   }
 
   int recordScrollPhase(long handle, int phase, int x, int y, long time, float[] outVelocity) {
@@ -1802,6 +1912,7 @@ public final class PeachMount {
       node.scrollMountTravelY = 0;
       source = PeachActivity.SCROLL_SOURCE_USER;
     } else if (phase == PeachActivity.SCROLL_DRAG_ENDED || phase == PeachActivity.SCROLL_MOMENTUM_ENDED) {
+      if (node.scrollUserActive) source = PeachActivity.SCROLL_SOURCE_USER;
       node.scrollUserActive = false;
       node.scrollSampleTime = 0;
       node.scrollMountTravelX = 0;
@@ -1821,6 +1932,9 @@ public final class PeachMount {
       node.scrollSampleTime = time;
       node.scrollSampleX = x;
       node.scrollSampleY = y;
+      source = PeachActivity.SCROLL_SOURCE_USER;
+    } else if (phase == PeachActivity.SCROLL_MOVED && node.cssScroll != 0 && !node.coasting()) {
+      // keyboard and accessibility scrolls have no touch phase
       source = PeachActivity.SCROLL_SOURCE_USER;
     }
     if (phase == PeachActivity.SCROLL_MOMENTUM_BEGAN) {
@@ -1901,6 +2015,7 @@ public final class PeachMount {
       if (nodes.get(scrollAnchors.keyAt(i)) == node) applyScrollAnchor(node);
     }
     scrollAnchors.clear();
+    boolean jumps = false, missingRows = false;
     for (ScrollCommand command : scrollCommands) {
       Node node = nodes.get(command.handle);
       if (node == null || !(node.view instanceof ScrollIndicators)) continue;
@@ -1913,25 +2028,33 @@ public final class PeachMount {
         continue;
       }
       boolean end = command.command == SCROLL_TO_END;
-      stopScrollSeek(command.handle);
-      node.scrollUserActive = false;
-      node.scrollSampleTime = 0;
-      node.scrollMountTravelX = 0;
-      node.scrollMountTravelY = 0;
-      if (node.view instanceof HorizontalScrollView) {
-        HorizontalScrollView scroll = (HorizontalScrollView) node.view;
+      beginScrollCommand(node);
+      if (command.animated && node.view instanceof PlainScroll) {
+        ((PlainScroll) node.view).motion().animate(node.view);
+        if (node.sideways != null) ((PlainScroll) node.sideways).motion().animate(node.sideways);
+      }
+      HorizontalScrollView horizontal = node.view instanceof HorizontalScrollView
+          ? (HorizontalScrollView) node.view : node.sideways;
+      if (horizontal != null) {
         int x = end ? node.children.getWidth() : pixels(command.x);
-        if (command.animated) scroll.smoothScrollTo(x, 0);
-        else scroll.scrollTo(x, 0);
-      } else {
+        jumps |= !command.animated && Math.abs(x - horizontal.getScrollX()) > horizontal.getWidth() / 2;
+        if (command.animated) horizontal.smoothScrollTo(x, 0);
+        else jump(horizontal, x, 0);
+      }
+      if (node.view instanceof ScrollView) {
         ScrollView scroll = (ScrollView) node.view;
         int y = end ? node.children.getHeight() : pixels(command.y);
+        jumps |= !command.animated && Math.abs(y - scroll.getScrollY()) > scroll.getHeight() / 2;
         if (command.animated) scroll.smoothScrollTo(0, y);
-        else scroll.scrollTo(0, y);
+        else jump(scroll, 0, y);
       }
+      if (!command.animated) missingRows |= scrollNeedsRefill(core, command.handle);
     }
     scrollCommands.clear();
-    return true;
+    // what a jump lands on may have no views yet, so the next frame makes them and is drawn in place of
+    // this one. the second of two jumps is drawn, or a page that jumps at every frame would stand still
+    heldDraw = !heldDraw && (missingRows || (jumps && publishedState[FAR_REVISION] != 0));
+    return !heldDraw;
   }
 
   private void applyScrollAnchor(Node node) {
@@ -2673,7 +2796,7 @@ public final class PeachMount {
 
     View view = node.view;
     // stacks and tabs hide their own screens, so only a change of display touches it
-    if (node.hidden != hidden) view.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
+    if (node.hidden != hidden) view.setVisibility(hidden ? View.GONE : View.VISIBLE);
     node.hidden = hidden;
     if (kind != SCROLL && node.children != null)
       node.children.scrollTo(pixels(scrollX), pixels(scrollY));
@@ -2742,21 +2865,34 @@ public final class PeachMount {
     view.setAlpha(opacity);
     boolean styledBackground = radii != null || backgroundRevision != 0
         || (outlineWidth > 0 && Color.alpha(outlineColor) > 0);
-    if (styledBackground != (node.background != null) || backgroundRevision != node.backgroundRevision
-        || (backgroundRevision != 0 && (width != node.backgroundWidth || height != node.backgroundHeight))) {
-      node.background = styledBackground
-          ? PeachBackground.create(core, handle, backgroundRevision != 0, metrics.density, images) : null;
+    boolean revChanged = backgroundRevision != node.backgroundRevision;
+    boolean sizeChanged = backgroundRevision != 0
+        && (width != node.backgroundWidth || height != node.backgroundHeight);
+    if (!styledBackground) {
+      node.background = null;
+      if (node.blurSigma != 0) {
+        node.blurSigma = 0;
+        view.setRenderEffect(null);
+      }
+      node.backgroundRevision = 0;
+    } else if (node.background == null || revChanged || (sizeChanged && node.background.hasTileLayers())) {
+      node.background = PeachBackground.updateOrCreate(
+          node.background, core, handle, backgroundRevision != 0, metrics.density, images);
       // hwui turns a blur effect's radius into the sigma 0.57735 * radius + 0.5
-      float sigma = backgroundRevision != 0 ? (float) PeachBackground.blur(core, handle) * metrics.density : 0;
-      view.setRenderEffect(sigma > 0.5f ? RenderEffect.createBlurEffect((sigma - 0.5f) / 0.57735f,
-          (sigma - 0.5f) / 0.57735f, Shader.TileMode.DECAL) : null);
+      float sigma = node.background.blurSigma;
+      if (sigma != node.blurSigma) {
+        node.blurSigma = sigma;
+        view.setRenderEffect(sigma > 0.5f ? RenderEffect.createBlurEffect((sigma - 0.5f) / 0.57735f,
+            (sigma - 0.5f) / 0.57735f, Shader.TileMode.DECAL) : null);
+      }
       node.backgroundRevision = backgroundRevision;
       node.backgroundWidth = width;
       node.backgroundHeight = height;
     }
     if (node.background != null) {
       node.background.setColor(background);
-      node.background.setRadii(radii, metrics.density);
+      if (node.background.setRadii(radii, metrics.density) && (clips || view instanceof PictureView))
+        view.invalidateOutline();
       node.background.setOutline(outlineWidth * metrics.density, outlineOffset * metrics.density,
           outlineColor, outlineStyle);
     }

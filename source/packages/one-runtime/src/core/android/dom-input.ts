@@ -4,27 +4,21 @@ import {
   isCheckable,
   isDateInput,
   isTextInput,
-  type DOMTextInputSpec,
   type InputType,
 } from '../../web/dom-input'
-import { clearTextInputListener, setTextInputListener } from '../native/text-input-events'
+import {
+  clearNativeTextInput,
+  configureNativeTextInput,
+  hasNativeTextInput,
+} from '../native/dom-text-input'
 import type { PeachCore, PeachNode } from '../../web/coreContract'
 
-const fields = new Map<PeachNode, DOMTextInputSpec>()
 // the native control an input with no text mounts
 const controls = new Map<
   PeachNode,
   'androidDateInput' | 'androidRangeInput' | 'androidCheckable'
 >()
 const selects = new Set<PeachNode>()
-const keyboardTypes: Record<string, string> = {
-  numeric: 'number-pad',
-  number: 'numeric',
-  decimal: 'decimal-pad',
-  tel: 'phone-pad',
-  email: 'email-address',
-  url: 'url',
-}
 
 export function supportsAndroidInput(type: InputType) {
   return isTextInput(type) || isDateInput(type) || isCheckable(type) || type === 'range'
@@ -65,7 +59,8 @@ export const configureAndroidInput: NonNullable<PeachCore['configureInput']> = (
 ) => {
   if (spec.kind === 'checkbox' || spec.kind === 'radio') {
     const kind = 'androidCheckable'
-    if (fields.has(node) || (controls.get(node) ?? kind) !== kind) clearAndroidInput(node)
+    if (hasNativeTextInput(node) || (controls.get(node) ?? kind) !== kind)
+      clearAndroidInput(node)
     controls.set(node, kind)
     const record = new ContainerRecord(ContainerKind[kind])
       .flag(true)
@@ -78,7 +73,8 @@ export const configureAndroidInput: NonNullable<PeachCore['configureInput']> = (
   }
   if (spec.kind === 'date' || spec.kind === 'range') {
     const kind = spec.kind === 'date' ? 'androidDateInput' : 'androidRangeInput'
-    if (fields.has(node) || (controls.get(node) ?? kind) !== kind) clearAndroidInput(node)
+    if (hasNativeTextInput(node) || (controls.get(node) ?? kind) !== kind)
+      clearAndroidInput(node)
     controls.set(node, kind)
     containerListeners.set(node, ({ event, payload }) => {
       const { value, eventCount, revision } = payload
@@ -114,59 +110,7 @@ export const configureAndroidInput: NonNullable<PeachCore['configureInput']> = (
   }
   if (!('focus' in spec)) return
   if (controls.has(node)) clearAndroidInput(node)
-  const previous = fields.get(node)
-  fields.set(node, spec)
-  const command = (name: string, args: unknown[] = []) =>
-    __peachCall('textInputCommand', node, name, JSON.stringify(args))
-  setTextInputListener(node, (name, payload) => {
-    if (name === 'paste' && Array.isArray(payload.items)) return paste?.(payload.items)
-    if (name === 'focus' || name === 'blur') {
-      focus(name === 'focus', spec.focus.acknowledged + 1, spec.focus.revision)
-    } else if (name === 'selectionChange') {
-      const range = payload.selection
-      if (
-        range &&
-        typeof range === 'object' &&
-        'start' in range &&
-        'end' in range &&
-        typeof range.start === 'number' &&
-        typeof range.end === 'number'
-      )
-        selection(range.start, range.end, spec.selection.revision)
-    } else if (name === 'submitEditing') submit()
-  })
-
-  const multiline = spec.kind === 'textarea'
-  __peachCall(
-    'textInput',
-    node,
-    JSON.stringify({
-      domRevision: spec.revision,
-      text: spec.value,
-      mostRecentEventCount: spec.acknowledged,
-      placeholder: spec.placeholder,
-      accessibilityLabel: spec.label,
-      multiline,
-      editable: !spec.disabled,
-      readOnly: spec.readOnly,
-      maxLength: spec.maxLength,
-      keyboardType: keyboardTypes[spec.inputMode || spec.type],
-      showSoftInputOnFocus: spec.inputMode !== 'none',
-      secureTextEntry: spec.kind === 'password',
-      autoCapitalize: spec.autoCapitalize,
-      autoCorrect: spec.autoCorrect ?? spec.spellCheck,
-      autoComplete: spec.autoComplete,
-      returnKeyType: spec.enterKeyHint || (spec.type === 'search' ? 'search' : undefined),
-      submitBehavior: multiline && !spec.enterKeyHint ? 'newline' : 'submit',
-      cursorColor: spec.tint,
-    }),
-  )
-  if (previous?.selection.revision !== spec.selection.revision) {
-    const { start, end } = spec.selection
-    command('setTextAndSelection', [spec.acknowledged, null, start, end])
-  }
-  if (spec.focus.value !== (previous?.focus.value ?? false))
-    command(spec.focus.value ? 'focus' : 'blur')
+  configureNativeTextInput(node, spec, 'android', change, focus, selection, submit, paste)
 }
 
 export function clearAndroidInput(node: PeachNode) {
@@ -188,7 +132,5 @@ export function clearAndroidInput(node: PeachNode) {
       new ContainerRecord(ContainerKind[control]).flag(false).bytes(),
     )
   }
-  if (!fields.delete(node)) return
-  clearTextInputListener(node)
-  __peachCall('textInputRelease', node)
+  if (clearNativeTextInput(node)) __peachCall('textInputRelease', node)
 }

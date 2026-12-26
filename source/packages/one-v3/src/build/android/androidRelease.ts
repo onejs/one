@@ -25,9 +25,9 @@ import { hostBunCompiler } from 'peach-engine/core-abi/closure/bun-compiler'
 import { compileBunProgram } from 'peach-engine/core-abi/closure/bun-program'
 import { ktx2, physics } from 'peach-engine/core-abi/world/libraries'
 import { withKernelLock } from '../../../../../scripts/lib/kernel-lock'
+import { writeAndroidModulesPlan } from '../../../../one-native-engine/src/androidModuleInputs'
 import { writeNativeAssets } from '../../../../one-native-engine/src/nativeAssets'
 import { generateAndroidApp } from '../iosApp'
-import { androidKotlinSourceFiles } from './androidKotlinRoutes'
 import type { AndroidRuntimeTarget } from 'peach-engine/core-abi/android/runtime'
 
 const repo = resolve(import.meta.dirname, '../../../../..')
@@ -101,17 +101,19 @@ export async function buildAndroidNativeApp({
     const manifest = native && native.app
     if (!manifest || !manifest.android)
       throw new Error('configure native.app.android in one.config.ts')
-    const { aot, drawing, nativeAssets, oneLinkSet } = await bundleCoreApp({
-      root: project,
-      entry: app.entry,
-      routerRoot: app.routerRoot,
-      oneOptions: app.options,
-      platform: 'android',
-      compiled: true,
-      output: out,
-      bun: bunExecutable,
-    })
+    const { aot, drawing, nativeAssets, oneLinkSet, androidModules } =
+      await bundleCoreApp({
+        root: project,
+        entry: app.entry,
+        routerRoot: app.routerRoot,
+        oneOptions: app.options,
+        platform: 'android',
+        compiled: true,
+        output: out,
+        bun: bunExecutable,
+      })
     writeNativeAssets(join(inputs, 'assets'), nativeAssets)
+    writeAndroidModulesPlan(inputs, androidModules)
     if (!aot) throw new Error('Android app bundle did not produce a compile entry')
     const program = join(out, 'libbun.so')
     console.log('[phase] compiling_app')
@@ -140,9 +142,15 @@ export async function buildAndroidNativeApp({
         })
     }
     const reactNative = native && native.reactNative
-    const appModules =
-      Boolean(native && native.androidModules) ||
-      (!reactNative && (await androidKotlinSourceFiles(project, app.options)).length > 0)
+    if (
+      reactNative &&
+      androidModules &&
+      (androidModules.maven.length || androidModules.archives.length)
+    )
+      throw new Error(
+        'Android modules with one.android.json dependencies require native.reactNative: false',
+      )
+    const appModules = !reactNative && Boolean(androidModules)
     await linkAndroidHost({
       target,
       corePath: join(core, target),
@@ -154,6 +162,7 @@ export async function buildAndroidNativeApp({
       oneServices: reactNative,
       sqlite: reactNative,
       appModules,
+      androidModules: appModules ? androidModules : undefined,
       drawing,
       omittedServices: oneLinkSet?.omittedServices,
     })

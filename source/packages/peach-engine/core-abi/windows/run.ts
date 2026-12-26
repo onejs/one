@@ -7,12 +7,13 @@ import { handleHigh, handleLow } from '@one/runtime/core/web/handle'
 import { opCode } from '@one/runtime/core/web/op-code'
 import {
   desktopDevice,
-  desktopHostCall,
+  createDesktopHost,
   desktopMetrics,
+  emitDesktopEvent,
   openDesktopStorage,
+  updateDesktopMetrics,
 } from '../desktop/host'
 import type { NativeCoreOperate, NativeResult } from '@one/runtime/core/ios/native-core'
-import type { WindowsAppState } from '@one/runtime/windows/app-state'
 import type {} from '@one/runtime/windows/native-controls'
 import type {} from '@one/runtime/windows/root'
 
@@ -24,7 +25,7 @@ type WindowsHost = {
   call(op: string, ...args: unknown[]): unknown
   onEvent(callback: (node: string, name: string, payload: string) => void): void
   metrics(): [width: number, height: number, scale: number, dark: boolean]
-  appState(): WindowsAppState
+  appState(): string
   close(): void
 }
 
@@ -61,17 +62,20 @@ function commit(op: number | Uint32Array, ...args: CoreArgument[]) {
   return host.apply(op, payload)
 }
 
+const desktop = createDesktopHost({
+  systemName: 'Windows',
+  bundleURL,
+  call: host.call,
+  resourceReady: (id, bytes) => host.call('resourceData', id, bytes),
+  appState: host.appState,
+  deviceMetrics: () => desktopMetrics(...host.metrics()),
+})
 globalThis.__peachCommit = commit
 Object.assign(globalThis, {
+  nativeModuleProxy: { AppState: desktop.AppState },
   __peachValue: host.value,
   __peachDesktop: (op: string, ...args: unknown[]) => host.call(op, ...args),
-  __peachCall: desktopHostCall({
-    systemName: 'Windows',
-    bundleURL,
-    call: host.call,
-    appState: host.appState,
-    deviceMetrics: () => desktopMetrics(...host.metrics()),
-  }),
+  __peachCall: desktop.call,
 })
 let startupError: unknown
 let startupFailed = false
@@ -90,24 +94,19 @@ globalThis.cancelAnimationFrame = (id) => {
 }
 
 const abi = host.open(title, values.software === true)
-let appState = host.appState()
-const appStateListeners = new Set<(state: WindowsAppState) => void>()
-globalThis.peachWindowsAppState = {
-  current: () => appState,
-  subscribe(listener) {
-    appStateListeners.add(listener)
-    return () => void appStateListeners.delete(listener)
-  },
-}
-const resources = new AbortController()
+let pendingState: string | undefined
+let metricsChanged = false
 host.onEvent((node, name, payload) => {
+  if (name === 'appState') {
+    pendingState = payload
+    return
+  }
+  if (name === 'deviceMetrics') {
+    metricsChanged = true
+    return
+  }
   if (name === 'resource') {
-    void fetch(payload, { signal: resources.signal })
-      .then((response) => (response.ok ? response.bytes() : new Uint8Array()))
-      .catch(() => new Uint8Array())
-      .then((bytes) => {
-        if (!resources.signal.aborted) host.call('resourceData', Number(node), bytes)
-      })
+    desktop.loadResource(Number(node), payload)
     return
   }
   queueMicrotask(() => {
@@ -144,32 +143,31 @@ try {
 
 function afterFrame(time: number) {
   if (startupFailed) throw startupError
-  const nextState = host.appState()
-  if (nextState !== appState) {
-    appState = nextState
-    for (const change of appStateListeners) change(nextState)
+  if (pendingState) {
+    const state = pendingState
+    pendingState = undefined
+    emitDesktopEvent('appStateDidChange', { app_state: state })
   }
-  const [width, height, scale, dark] = host.metrics()
-  if (
-    width !== peachDevice.width ||
-    height !== peachDevice.height ||
-    scale !== peachDevice.scale ||
-    dark !== peachDevice.dark
-  ) {
-    if (globalThis.peachDeviceMetricsChanged)
-      globalThis.peachDeviceMetricsChanged(desktopMetrics(width, height, scale, dark))
-    else Object.assign(peachDevice, { width, height, scale, dark })
+  if (metricsChanged) {
+    metricsChanged = false
+    updateDesktopMetrics(...host.metrics())
   }
   if (host.value('takeChanged')) globalThis.peachSampleValues?.()
+  if (frameCallbacks.size) {
+    // like PeachHostLoop, allow cancellation during a frame and defer new requests.
+    const readyThrough = frameId
+    for (const [id, callback] of frameCallbacks) {
+      if (id > readyThrough) break
+      frameCallbacks.delete(id)
+      callback(time)
+    }
+  }
   globalThis.peachTick?.(time)
   if (host.value('takeChanged')) globalThis.peachSampleValues?.()
-  const callbacks = [...frameCallbacks.values()]
-  frameCallbacks.clear()
-  for (const callback of callbacks) callback(time)
 }
 
 function finish() {
-  resources.abort()
+  desktop.close()
   globalThis.peachDisposeWindowsRoot?.()
   storage?.close()
   host.close()

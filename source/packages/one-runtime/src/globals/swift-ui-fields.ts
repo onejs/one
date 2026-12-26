@@ -96,6 +96,7 @@ const swiftUIHostedProps: Readonly<Record<string, readonly SwiftUIProp[]>> = {
     ['disabled', 'boolean'],
     ['hint', 'string'],
     ['tint', 'color'],
+    ['checkbox', 'boolean'],
   ],
   OneNativeSystemRadio: [
     ['value', 'boolean'],

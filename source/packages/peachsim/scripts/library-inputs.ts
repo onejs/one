@@ -689,6 +689,7 @@ export function libraryLookupDirectories(
 export const CONFORMANCE_FIXTURE_RECORD = 'peach-build-inputs-conformance-fixtures.json'
 export const CONFORMANCE_FIXTURE_RECORDS = {
   core: 'peach-build-inputs-core-fixtures.json',
+  expokotlin: 'peach-build-inputs-expokotlin-fixtures.json',
   library: CONFORMANCE_FIXTURE_RECORD,
   navigation: 'peach-build-inputs-navigation-fixtures.json',
   skia: 'peach-build-inputs-skia-fixtures.json',

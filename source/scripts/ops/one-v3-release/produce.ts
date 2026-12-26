@@ -611,19 +611,12 @@ if (import.meta.main) {
         })),
       )
       const missing = results.filter((r) => !r.stored).map((r) => r.name)
-      // each group takes one Mac runner; most slices finish faster than a runner frees.
-      const half = Math.ceil(missing.length / 2)
-      const groups = [missing.slice(0, half), missing.slice(half)]
-        .filter((group) => group.length)
-        .map((group) => group.join(' '))
-      const encoded = JSON.stringify(groups)
-      if (outputFile) {
-        appendFileSync(
-          outputFile,
-          `missing=${encoded}\nhas-missing=${missing.length > 0 ? 'true' : 'false'}\n`,
-        )
-      }
-      console.log(encoded)
+      // one Mac job has room for three independent release-lane waits.
+      const first = missing.slice(0, 3).join(' ')
+      const remaining = missing.slice(3).join(' ')
+      if (outputFile)
+        appendFileSync(outputFile, `missing=${first}\nremaining=${remaining}\n`)
+      console.log(JSON.stringify([first, remaining].filter(Boolean)))
       process.exit(0)
     }
     const present = await Promise.all(

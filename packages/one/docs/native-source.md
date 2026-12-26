@@ -15,7 +15,7 @@ A route file can also be `.swift` or `.kt`. See [Native screens](native-screens.
 
 ## Swift functions
 
-Swift sources live in a Swift package: a directory with a `Package.swift`. The directory name is the package's name, so keep it unique and different from your app's name. The package cannot depend on other packages (`.package(...)`).
+Swift sources live in a Swift package: a directory with a `Package.swift`. Each Swift package is compiled only when JavaScript imports one of its `.swift` files (or when listed under `native.app.ios.swiftPackages` for App Intents). Keep app package folder names unique and different from your app's name. A Swift package can declare `.package(...)` SwiftPM dependencies; One resolves all imported Swift packages together in one SwiftPM graph (honoring a root `Package.resolved` when present), links static libraries once, and copies any resource bundles and dynamic frameworks into the app.
 
 ```swift fileName=native/Showcase/Package.swift
 // swift-tools-version: 6.2
@@ -87,21 +87,22 @@ On iOS, a package's `@main` type is its default export, a component that takes u
 
 ## Kotlin functions and Compose views
 
-The installed CLI and a source build both compile app-authored Kotlin. A source build with React Native finds Kotlin files anywhere in the app outside `android/`, `ios/`, `node_modules/`, `dist/`, `build/` and `types/`. In One's own Android host, an app lists the Kotlin files it imports under `native.androidModules.sources` in `one.config.ts`, along with any Maven coordinates or local `.aar` and `.jar` files under `native.androidModules.dependencies`; `.kt` route screens need no listing.
+The installed CLI and a source build both compile imported Kotlin modules. Importing a `.kt` file from JavaScript (in your app or an installed npm package) compiles it automatically, along with any sibling `.kt` and `.java` files in the same folder. Unused modules in an npm package add no Gradle work or dependencies. Reachability is per imported file, so multi-feature packages should expose separate entry points rather than one barrel that imports every native file.
 
-A package can ship Kotlin modules for the apps that use it. List them in the package's `package.json`, with paths relative to the package. An app builds them like its own `native.androidModules` once its code imports the package, so installing a package for its JavaScript alone links none of its native code:
+To declare third-party Maven libraries, local `.aar` or `.jar` archives, or a multi-directory module, place a `one.android.json` file in the module's folder:
 
-```json fileName=package.json
+```json fileName=native/qr/one.android.json
 {
-  "name": "@vendor/one-qr",
-  "one": {
-    "androidModules": {
-      "sources": ["android/Qr.kt"],
-      "dependencies": ["com.google.zxing:core:3.5.3"]
-    }
-  }
+  "dependencies": [
+    "com.google.zxing:core:3.5.3",
+    "./libs/vendor.aar"
+  ]
 }
 ```
+
+When an imported `.kt` file sits inside a folder with `one.android.json` (walking up to the app or npm package root), One compiles every `.kt` and `.java` file in that folder tree, skipping tests, build outputs and nested folders with their own `one.android.json`. Empty `{}` is valid when a module spans subfolders without external dependencies. Only `dependencies` is accepted, with exact `group:artifact:version` Maven coordinates (from Google Maven and Maven Central) or paths relative to `one.android.json`. Declare a Kotlin `package` statement in package-shipped modules so modules from different npm packages do not collide in the same build.
+
+App permissions such as `RECORD_AUDIO` remain app-level in `native.app.android.permissions`, and adding a new `.kt` import requires bumping `native.app.runtimeVersion` before sending an over-the-air update so older binaries do not load JavaScript targeting unlinked native code.
 
 An `object` implementing `OneModule` becomes a named export whose methods are async functions; a `suspend` function is awaited. A `@Composable` function that is not `private` or `internal`, has a capitalized name and returns `Unit` becomes a React component. Its `Modifier` parameter must default to `Modifier`, and other parameters may only default to `null`:
 
@@ -202,6 +203,6 @@ Calls into a hybrid object run synchronously into the package's C++, Swift or Ko
 
 ## Rebuilding
 
-With `one dev --target ios-simulator` or `one dev --target ios`, editing an imported Swift file rebuilds and reinstalls the development app automatically. For other targets, rebuild the app after adding or editing Swift or Kotlin files.
+With `one dev --target ios-simulator`, `one dev --target ios`, or `one dev --target android`, editing an imported Swift or Kotlin module rebuilds and reinstalls the development app automatically. For other targets, rebuild the app after adding or editing Swift or Kotlin files.
 
 Each generated call carries a hash of its native contract. When reloaded JavaScript no longer matches the binary, the call rejects with `E_NATIVE_SOURCE_REBUILD`.

@@ -41,6 +41,18 @@ inline constexpr auto SF_PRO_NAMED_WGHT = std::to_array<FontCurvePoint>({
   {800, 860},
   {900, 1000},
 });
+// the rounded face names its instances at slightly different weights.
+inline constexpr auto SF_ROUNDED_NAMED_WGHT = std::to_array<FontCurvePoint>({
+  {100, 28.9299},
+  {200, 112.72},
+  {300, 276.3099},
+  {400, 400},
+  {500, 508},
+  {600, 590.8},
+  {700, 700},
+  {800, 858.4},
+  {900, 1000},
+});
 
 inline double namedAxis(double raw, FontCurveView curve) {
   if (raw <= curve.front()[0]) return curve.front()[1];
@@ -64,10 +76,6 @@ inline double opticalSize(double size) {
   return std::isfinite(size) ? std::clamp(size, 17.0, 28.0) : 28;
 }
 
-inline double systemTracking(double size, double weight) {
-  return trackingFor(SF_PRO_TRAK, size) + (weight > 700 ? (weight - 700) * 0.0002 : 0);
-}
-
 enum class Metric { WeightAxis, OpticalSize, Tracking, TrackingUnits, CurveTracking, Weight };
 inline double metric(Metric op, double input, double weight, const std::string* name,
                      const FontCurve* curve) {
@@ -81,7 +89,7 @@ inline double metric(Metric op, double input, double weight, const std::string* 
     case Metric::Weight: return weight;
     case Metric::WeightAxis: return namedAxis(weight, curve ? FontCurveView(*curve) : SF_PRO_NAMED_WGHT);
     case Metric::OpticalSize: return opticalSize(input);
-    case Metric::Tracking: return systemTracking(input, weight);
+    case Metric::Tracking: return trackingFor(SF_PRO_TRAK, input);
     case Metric::TrackingUnits: return trackingUnitsFor(*curve, input);
     case Metric::CurveTracking: return trackingFor(*curve, input);
   }

@@ -1641,8 +1641,10 @@ std::vector<InlineSelectionBox> inlineSelectionBoxes(peach_core* core, int slot)
   if (!fragments) return boxes;
   const auto& glyphs = core->painter->engine->glyphs(slot);
   std::vector<size_t> offsets{core->cold[slot].text.size()};
-  for (const auto& run : glyphs)
+  for (const auto& run : glyphs) {
     offsets.insert(offsets.end(), run.sourceOffsets.begin(), run.sourceOffsets.end());
+    if (run.ellipsizedLine) offsets.push_back(run.ellipsizedLine->sourceEnd);
+  }
   std::ranges::sort(offsets);
   for (const auto& run : glyphs) {
     const auto& starts = run.sourceOffsets;
@@ -1963,7 +1965,9 @@ static void updateBackgroundTextClip(peach_core* core, int slot) {
   auto path = builder.detach();
   if (background->textClip == path) return;
   background->textClip = std::move(path);
+  ++core->cold[slot].localPaintRevision;
   peach_paint::retainedChanged(slot);
+  mountChanged(core, slot, kMountSelf);
   layersChanged(core, slot);
 }
 
@@ -2186,7 +2190,7 @@ void painterGradientPaint(peach_core* core, int slot, std::vector<double>& paint
   }
 }
 bool painterBorderImagePaint(peach_core* core, int slot, std::vector<double>& paint) {
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
   const auto image = peach_paint::cssBorderImagePosition(slot);
   if (image == peach_paint::cssBorderImages.end() || image->slot != slot) return false;
   const auto* d = core->table->doubles(slot);
@@ -2221,7 +2225,7 @@ bool painterBorderImagePaint(peach_core* core, int slot, std::vector<double>& pa
   return false;
 #endif
 }
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
 static void appendLayerPaintPath(std::vector<double>& paint, peach_composite::PaintKind kind,
                                  const SkPath& path, double scale) {
   using namespace peach_composite;
@@ -2275,7 +2279,7 @@ bool painterInlineFillClip(peach_core* core, int slot, std::vector<double>& pain
   return true;
 }
 void painterLayerMasks(peach_core* core, int slot, std::vector<double>& paint) {
-#if defined(SK_BUILD_FOR_IOS)
+#if defined(SK_BUILD_FOR_IOS) || defined(__ANDROID__)
   namespace clip = peach_paint::css_clip;
   using namespace peach_composite;
   const auto* lanes = core->table->doubles(slot);
@@ -2292,6 +2296,10 @@ void painterLayerMasks(peach_core* core, int slot, std::vector<double>& paint) {
   }
   namespace style = peach_style_store;
   if (!peach_paint::nodeFacts(slot).gradientMask || width <= 0 || height <= 0) return;
+#if defined(__ANDROID__)
+  paint.insert(paint.end(), {kPaintRasterMaskItem, 2, double(slot), lanes[peach_scene::kSelfGen]});
+  return;
+#endif
   const size_t count = style::gradientMaskCount(slot);
   const size_t first = paint.size();
   const auto raster = [&] {
@@ -2427,19 +2435,19 @@ size_t painterTextRects(peach_core* core, int slot, size_t start, size_t end, pe
 }
 
 bool painterInlineCaret(peach_core* core, int slot, double x, double y, size_t* offset) {
-  double nearest = INFINITY;
+  // the nearest line first, then the nearest edge on it
+  std::pair<double, double> nearest{INFINITY, INFINITY};
   for (const auto& box : inlineSelectionBoxes(core, slot)) {
     const auto& rect = box.rect;
-    const double dy = y - std::clamp<double>(y, rect.top(), rect.bottom());
+    const double dy = std::abs(y - std::clamp<double>(y, rect.top(), rect.bottom()));
     for (const bool right : {false, true}) {
-      const double dx = x - (right ? rect.right() : rect.left());
-      const double distance = dy * dy + dx * dx;
+      const std::pair distance{dy, std::abs(x - (right ? rect.right() : rect.left()))};
       if (distance >= nearest) continue;
       nearest = distance;
       *offset = right != box.rtl ? box.end : box.start;
     }
   }
-  return std::isfinite(nearest);
+  return std::isfinite(nearest.first);
 }
 
 static void installPaintImage(peach_core* core, peach_resource id, sk_sp<SkImage> image);
@@ -2625,7 +2633,7 @@ std::shared_ptr<peach_paint::SvgImage> decodeSvg(const uint8_t* bytes, size_t le
 peach_status painterEncoded(peach_core* core, Resource& resource, const uint8_t* bytes, size_t length) {
   if (!resource.svg) resource.svg = decodeSvg(bytes, length, resource.url);
   if (!resource.svg) {
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(_WIN32)
     auto image = SkImages::DeferredFromEncodedData(SkData::MakeWithCopy(bytes, length));
     if (image) {
       resource.width = image->width();

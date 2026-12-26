@@ -17,6 +17,7 @@ struct CssMaskRaster {
     double scale = 0;
 };
 
+bool cssForegroundExtent(int slot, double scale, SkIRect& localPixels);
 bool rasterCssMask(int slot, double scale, CssMaskRaster& raster);
 sk_sp<SkImage> rasterCssBorderArea(int slot, double scale, bool text);
 sk_sp<SkImage> rasterCssBackground(int slot, double scale, bool dark);

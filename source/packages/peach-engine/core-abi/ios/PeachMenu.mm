@@ -5,6 +5,8 @@
 #if !defined(__wasm__)
 #import "PeachDrawnRow.h"
 #import "PeachImage.h"
+#import "PeachReactViewController.h"
+#import "PeachTextSelection.h"
 #endif
 #if TARGET_OS_SIMULATOR && !defined(__wasm__)
 #import "PeachSimulatorTestSession.h"
@@ -190,6 +192,27 @@ static uint32_t gSettlingContextMenuCount = 0;
   BOOL _settling;
   NSArray<NSValue*>* _pressLayout;
   UIView* _tablePreviewBacking;
+#if !defined(__wasm__)
+  // selectable text in the trigger, and the picture the menu lifts for a trigger kept off screen
+  peach_node _text;
+  __weak UIView* _lifted;
+  __weak PeachJSC* _runtime;
+  PeachTextSelection* _textSelection;
+#endif
+}
++ (BOOL)opensFrom:(UIView*)hit in:(UIView*)view at:(CGPoint)point {
+#if !defined(__wasm__)
+  for (UIView* at = PeachDrawnRowHitTarget(hit, view, point); at; at = at.superview) {
+    if (PeachDrawnRowView* row = PeachDrawnRowForShelf(at)) at = row;
+    PeachContextMenu* menu = objc_getAssociatedObject(at, &kTableContextMenu);
+    for (id<UIInteraction> interaction in menu ? @[] : at.interactions)
+      if ([interaction isKindOfClass:UIContextMenuInteraction.class] &&
+          [static_cast<UIContextMenuInteraction*>(interaction).delegate isKindOfClass:PeachContextMenu.class])
+        menu = static_cast<PeachContextMenu*>(static_cast<UIContextMenuInteraction*>(interaction).delegate);
+    if (menu) return !menu->_disabled;
+  }
+#endif
+  return NO;
 }
 + (PeachContextMenu*)menuForView:(UIView*)view inTable:(UITableView*)table {
   PeachContextMenu* menu = objc_getAssociatedObject(view, &kTableContextMenu);
@@ -280,10 +303,13 @@ static uint32_t gSettlingContextMenuCount = 0;
     [view addInteraction:_interaction];
   }
 }
-- (UIContextMenuConfiguration*)tableConfiguration {
+- (UIContextMenuConfiguration*)tableConfigurationFrom:(UIView*)hit at:(CGPoint)point {
   // a drawn table row keeps its trigger off screen until the menu starts
   UIContextMenuConfiguration* configuration = [self configurationInScene:(_trigger.window ?: _table.window).windowScene];
   if (configuration) {
+#if !defined(__wasm__)
+    [self findText:hit in:_table at:point];
+#endif
     [self removeTablePreviewBacking];
     objc_setAssociatedObject(configuration, &kTableContextMenu, self, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
@@ -293,6 +319,19 @@ static uint32_t gSettlingContextMenuCount = 0;
   [_tablePreviewBacking removeFromSuperview];
   _tablePreviewBacking = nil;
 }
+#if !defined(__wasm__)
+// the text under the hold, or in the middle of the trigger when the hold missed it
+- (void)findText:(UIView*)hit in:(UIView*)view at:(CGPoint)point {
+  _runtime = PeachInputRootOf(hit).runtime;
+  _text = PeachRangeTextAtPoint(hit, view, point);
+  if (_text) return;
+  CGRect rect = _trigger.bounds;
+  UIView* shown = _trigger.window ? _trigger : (UIView*)PeachDrawnRowShowing(_trigger.layer, &rect).delegate;
+  if (!shown) return;
+  const CGPoint middle = CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect));
+  _text = PeachRangeTextAtPoint([shown hitTest:middle withEvent:nil] ?: shown, shown, middle);
+}
+#endif
 - (UITargetedPreview*)preview {
   UIView* trigger = _trigger;
   if (!trigger.window) {
@@ -318,6 +357,7 @@ static uint32_t gSettlingContextMenuCount = 0;
     UIImageView* content = [[UIImageView alloc] initWithImage:image];
     content.frame = lifted.bounds;
     [lifted addSubview:content];
+    _lifted = lifted;
     UIPreviewTarget* target = [[UIPreviewTarget alloc] initWithContainer:drawn center:CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect))];
     return [[UITargetedPreview alloc] initWithView:lifted parameters:[UIPreviewParameters new] target:target];
 #endif
@@ -349,6 +389,10 @@ static uint32_t gSettlingContextMenuCount = 0;
   if (!_displayedMenu) return;
   [NSNotificationCenter.defaultCenter removeObserver:self name:UISceneWillDeactivateNotification object:nil];
   _displayedMenu = nil;
+#if !defined(__wasm__)
+  [_textSelection end];
+  _textSelection = nil;
+#endif
 }
 + (BOOL)hasSettlingPress { return gSettlingContextMenuCount > 0; }
 - (void)setSettling:(BOOL)settling {
@@ -381,7 +425,7 @@ static uint32_t gSettlingContextMenuCount = 0;
 - (UIContextMenuConfiguration*)contextMenuInteraction:(UIContextMenuInteraction*)interaction configurationForMenuAtLocation:(CGPoint)location {
 #if !defined(__wasm__)
   UIView* view = interaction.view;
-  if (PeachRangeTextAtPoint([view hitTest:location withEvent:nil], view, location)) return nil;
+  [self findText:[view hitTest:location withEvent:nil] ?: view in:view at:location];
 #endif
   _pressLayout = PeachLayoutOf(interaction.view);
   return [self configurationInScene:interaction.view.window.windowScene];
@@ -416,7 +460,18 @@ static uint32_t gSettlingContextMenuCount = 0;
   _selected = NO;
   PeachCancelAllTouchesContainingView(_trigger ?: _button);
   if (_emit) _emit(@"willShow", @{});
-  [animator addCompletion:^{ PeachContextMenu* owner = weakSelf; if (owner && owner->_emit) owner->_emit(@"didShow", @{}); }];
+  [animator addCompletion:^{
+    PeachContextMenu* owner = weakSelf;
+    if (!owner) return;
+#if !defined(__wasm__)
+    if (owner->_text && owner->_displayedMenu == interaction) {
+      owner->_textSelection = [[PeachTextSelection alloc] initWithRuntime:owner->_runtime];
+      [owner->_textSelection liftText:owner->_text content:owner->_trigger lifted:owner->_lifted ?: owner->_trigger
+                              dismiss:^{ [interaction dismissMenu]; }];
+    }
+#endif
+    if (owner->_emit) owner->_emit(@"didShow", @{});
+  }];
 }
 - (void)contextMenuInteraction:(UIContextMenuInteraction*)interaction willEndForConfiguration:(UIContextMenuConfiguration*)configuration animator:(id<UIContextMenuInteractionAnimating>)animator {
   // uikit also ends the interaction when a tap lifts before any menu shows; that touch is still a tap.

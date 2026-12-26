@@ -150,6 +150,7 @@ export async function checkSources(options: {
   parsers: SourceParsers
   target?: Target | 'all'
   document?: string
+  hasTypegpu?: boolean
   write?: (file: string, source: string) => void
   compile?: (file: string, source: string, report: Report) => Promise<void>
 }) {
@@ -240,7 +241,18 @@ export async function checkSources(options: {
   }
   for (const [file, report] of reports) {
     const origin = modules.get(file)!
-    for (const edge of origin.imports)
+    for (const edge of origin.imports) {
+      if (
+        options.hasTypegpu === false &&
+        (edge.name === 'one/game' || edge.name.startsWith('one/game/'))
+      ) {
+        report(
+          'missing-peer',
+          edge.start,
+          'one/game requires the optional peer dependency "typegpu".',
+          'Install it with: bun add typegpu',
+        )
+      }
       checkImport(
         file,
         origin,
@@ -249,6 +261,7 @@ export async function checkSources(options: {
         target,
         report,
       )
+    }
   }
 
   return { fixed, diagnostics }

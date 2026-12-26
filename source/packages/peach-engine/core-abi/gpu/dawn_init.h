@@ -20,6 +20,7 @@ namespace peach::gpu {
 // the adapter features skia graphite uses when the adapter has them
 inline constexpr wgpu::FeatureName kGraphiteFeatures[] = {
     wgpu::FeatureName::DepthClipControl,
+    wgpu::FeatureName::IndirectFirstInstance,
     wgpu::FeatureName::Depth32FloatStencil8,
     wgpu::FeatureName::TextureCompressionBC,
     wgpu::FeatureName::ShaderF16,

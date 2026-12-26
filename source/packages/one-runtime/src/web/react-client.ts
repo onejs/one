@@ -1976,41 +1976,27 @@ function nativeFieldFocus(instance: PeachInstance, focused: boolean) {
 function dispatchKey(container: Container, target: PeachNode, input: PeachHostKey) {
   const instance = container.nodes.get(target)
   // with nothing focused the root listens for window and document
+  if (!instance && target !== container.root.node) return false
+  const side = /^(?:Shift|Control|Alt|Meta)(Left|Right)$/.exec(input.code)?.[1]
+  const event = new WebKeyboardEvent(input.type, {
+    ...input,
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    location: input.code.startsWith('Numpad')
+      ? 3
+      : side === 'Left'
+        ? 1
+        : side === 'Right'
+          ? 2
+          : 0,
+  })
+  event.isTrusted = true
   if (!instance) {
-    if (target !== container.root.node) return false
-    const event = new WebKeyboardEvent(input.type, {
-      bubbles: true,
-      cancelable: true,
-      composed: true,
-      key: input.key,
-      code: input.code,
-      shiftKey: input.shiftKey,
-      ctrlKey: input.ctrlKey,
-      altKey: input.altKey,
-      metaKey: input.metaKey,
-      repeat: input.repeat,
-      isComposing: input.isComposing,
-    })
-    event.isTrusted = true
     dispatchOuter(event, domDocument)
     return event.defaultPrevented
   }
-  const event: DOMKeyboardEvent = Object.assign(domEvent(input.type, instance), {
-    key: input.key,
-    code: input.code,
-    shiftKey: input.shiftKey,
-    ctrlKey: input.ctrlKey,
-    altKey: input.altKey,
-    metaKey: input.metaKey,
-    repeat: input.repeat,
-    isComposing: input.isComposing,
-    getModifierState: (key: string) =>
-      (key === 'Shift' && input.shiftKey) ||
-      (key === 'Control' && input.ctrlKey) ||
-      (key === 'Alt' && input.altKey) ||
-      (key === 'Meta' && input.metaKey),
-  })
-  dispatchDOMEvent(event, (props, capture) =>
+  dispatchDOMEvent(asDOMEvent(event, input.type, instance), (props, capture) =>
     input.type === 'keydown'
       ? capture
         ? props.onKeyDownCapture
