@@ -342,6 +342,8 @@ struct RowPosition {
 struct ListMotion {
   Drivers config;
   std::array<bool, PEACH_LIST_CHANGES> report{};
+  std::unordered_map<uint64_t, Driver> resizeDrivers;
+  std::unordered_set<uint64_t> reportResizes;
   std::unordered_map<uint64_t, RowPosition> before;
   struct Insertion {
     uint32_t index;
@@ -353,6 +355,11 @@ struct ListMotion {
   std::vector<uint64_t> removed;
   double offset = 0, viewport = 0, frameViewport = 0, leading = 0;
   bool ready = false, scrolling = false;
+
+  const Driver& resizeDriver(uint64_t key) const {
+    const auto found = resizeDrivers.find(key);
+    return found == resizeDrivers.end() ? config[PEACH_LIST_RESIZE] : found->second;
+  }
 };
 
 struct LinkedProgress {
@@ -470,12 +477,10 @@ struct List {
   uint32_t followMode = 0;
   double followThreshold = 0, followedEdge = NAN;
   double placedOrigin = NAN;
-  bool firstFrame = true, pending = false, lastBack = false;
+  bool firstFrame = true, pending = false, lastBack = false, contract = false;
   double budgetTime = -1;
   uint32_t budget = 0;
   std::unique_ptr<ListMotion> motion;
-  std::unordered_map<uint64_t, Driver> resizeDrivers;
-  std::unordered_set<uint64_t> reportResizes;
   uint32_t anchorIndex = 0;
   uint32_t viewportRows = 0;
 #ifndef PEACH_STANDALONE_WASM_LISTS
@@ -617,6 +622,16 @@ bool atEnd(const List& list, Host& host, int scroll, bool horizontal) {
   return distance <= threshold;
 }
 
+uint32_t frameBudgetFor(Host& host, const List& list) {
+  const uint32_t base = host.frameBudget();
+  const uint32_t cap = host.maxFrameBudget();
+  const double speed = std::fabs(list.rangeVelocity);
+  if (cap <= base || !(speed > 0)) return base;
+  const double row = list.estimate > 0 ? list.estimate : 64.0;
+  const double needed = std::min(double(cap), std::ceil(speed / 60.0 / row) + 1.0);
+  return std::max(base, static_cast<uint32_t>(needed));
+}
+
 bool disjointWindow(const List& list, uint32_t first, uint32_t end) {
   return list.requested && (end <= list.first || first >= list.end);
 }
@@ -635,15 +650,14 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
   if (viewport <= 0) return;
   const double now = host.nowMs();
   const double lead = list.lead * viewport;
-  const double ahead = host.expandOverscan()
-      ? std::max(lead, std::min(std::fabs(list.rangeVelocity) * 0.25, lead * 2)) : lead;
+  const double ahead = std::max(lead, std::min(std::fabs(list.rangeVelocity) * 0.25, lead * 2));
   const double behind = list.firstFrame ? lead * 0.5 : lead;
   if (list.rangeVelocity != 0) list.lastBack = list.rangeVelocity < 0;
   const bool back = list.lastBack;
   const double before = back ? ahead : behind, after = back ? behind : ahead;
-  // the scroll moves once more before requested rows present, so the visible rows
-  // span the viewport this frame shows and the one the next display frame shows.
-  const double travel = list.rangeVelocity / 60;
+  // the scroll moves before requested rows present, so the visible rows span
+  // the viewport this frame shows and the one the display presents next.
+  const double travel = std::clamp(list.rangeVelocity * host.travelLeadSeconds(), -viewport, viewport);
   const double from = offset + std::min(0.0, travel), to = offset + viewport + std::max(0.0, travel);
   uint32_t first = 0, end = 0, visibleFirst = 0, visibleEnd = 0, viewportRows = 0;
   bool trim = false;
@@ -653,7 +667,10 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
 #else
   constexpr bool needsPlan = false;
 #endif
-  if (list.count) {
+  const bool contract = !fromScroll && list.contract && !list.userScroll && !host.scrolling(scroll);
+  if (!list.count) {
+    if (contract) list.contract = false;
+  } else {
     const auto at = [&](double edge) { return static_cast<uint32_t>(list.find(std::max(0.0, edge))); };
     const auto endAt = [&](double edge) {
       uint32_t end = at(edge) + 1;
@@ -670,9 +687,10 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
     bool covered = true;
     for (uint32_t i = wantedFirst; covered && i < wantedEnd; ++i)
       covered = list.rowOf.get(i) >= 0;
+    if (contract && covered) list.contract = false;
     // a seed or a larger viewport can leave surplus rows outside the covered window.
     const bool contracted = list.requested &&
-        (viewport < list.requestedViewport || list.lead < list.requestedLead) &&
+        (contract || viewport < list.requestedViewport || list.lead < list.requestedLead) &&
         (wantedFirst > list.first || wantedEnd < list.end);
     trim = covered && (list.sequence == 0 || contracted) &&
         ((wantedFirst > 0 && list.rowOf.get(wantedFirst - 1) >= 0) ||
@@ -695,7 +713,7 @@ void window(Host& host, int slot, List& list, bool fromScroll = false) {
       list.budget = 0;
     } else if (!fromScroll && list.requested && list.budget) {
       uint32_t outstanding = 0;
-      const uint32_t limit = host.frameBudget();
+      const uint32_t limit = frameBudgetFor(host, list);
       for (uint32_t i = list.first; i < list.end && outstanding < limit; ++i) {
         if ((i >= visibleFirst && i < visibleEnd) ||
             (i >= list.visibleFirst && i < list.visibleEnd)) continue;
@@ -1035,11 +1053,30 @@ void apply(Lists& lists, Host& host, int slot, const ListRecord& record) {
       anchor = list.keys[kept];
       oldStart = grid.start(list, kept);
     }
+    // a seed can cover the viewport without a range request. only its contiguous
+    // run around the reader counts, since pinned rows can be far outside it.
+    RowRange prior{list.first, list.end};
+    if (!list.requested && list.rowOf.matches(list.count)) {
+      const uint32_t edge = list.following ? list.count - 1 : oldAnchor;
+      RowRange run;
+      for (const auto& [index, row] : list.rowOf.entries) {
+        if (index != run.end) run.first = index;
+        run.end = index + 1;
+        if (run.contains(edge)) prior = run;
+      }
+    }
+    uint32_t first = props.count, end = 0;
+    const auto clampWindow = [&] {
+      const uint32_t capacity = prior.end - prior.first;
+      if (list.following && prior.end == list.count) {
+        end = props.count;
+        first = std::max(first, end - std::min(end, capacity));
+      } else end = std::min(end, first + capacity);
+    };
     if (!list.extents.dense) {
-      uint32_t first = props.count, end = 0;
       std::unordered_set<uint32_t> survivingWindow;
-      const uint32_t winEnd = std::min(list.end, list.count);
-      for (uint32_t i = list.first; i < winEnd; ++i) {
+      const uint32_t winEnd = std::min(prior.end, list.count);
+      for (uint32_t i = prior.first; i < winEnd; ++i) {
         const auto next = positions->find(list.keys[i]);
         if (next == PEACH_LIST_UNBOUND) continue;
         first = std::min(first, next);
@@ -1047,11 +1084,7 @@ void apply(Lists& lists, Host& host, int slot, const ListRecord& record) {
         survivingWindow.insert(next);
       }
       if (end) {
-        const uint32_t capacity = list.end - list.first;
-        if (list.following && list.end == list.count) {
-          end = props.count;
-          first = std::max(first, end - std::min(end, capacity));
-        } else end = std::min(end, first + capacity);
+        clampWindow();
         std::erase_if(survivingWindow, [&](uint32_t j) { return j < first || j >= end; });
       }
       std::vector<std::pair<uint32_t, double>> nextSparse;
@@ -1081,23 +1114,16 @@ void apply(Lists& lists, Host& host, int slot, const ListRecord& record) {
       list.extents.resetSparse(props.count, std::move(nextSparse));
     } else {
       std::vector<double> extents(props.count, kAwaitingRow);
-      uint32_t first = props.count, end = 0;
       for (uint32_t i = 0; i < list.count; ++i) {
         const auto next = positions->find(list.keys[i]);
         if (next == PEACH_LIST_UNBOUND) continue;
         extents[next] = list.extents.values[i];
-        if (i >= list.first && i < list.end) {
+        if (prior.contains(i)) {
           first = std::min(first, next);
           end = std::max(end, next + 1);
         }
       }
-      if (end) {
-        const uint32_t capacity = list.end - list.first;
-        if (list.following && list.end == list.count) {
-          end = props.count;
-          first = std::max(first, end - std::min(end, capacity));
-        } else end = std::min(end, first + capacity);
-      }
+      if (end) clampWindow();
       for (uint32_t i = 0; i < props.count; ++i)
         if (extents[i] == kAwaitingRow && (i < first || i >= end)) extents[i] = NAN;
       for (int row = table.integers(slot)[kFirstChild]; row >= 0; row = table.integers(row)[kNextSibling]) {
@@ -1342,8 +1368,10 @@ bool measured(Lists& lists, Host& host) {
         if (previous >= 0 && extent != previous &&
             (!binding.ownResize || ownsResize)) {
           const auto& transition = binding.transition;
-          if (transition->driver) list.resizeDrivers[binding.key] = *transition->driver;
-          if (transition->report) list.reportResizes.insert(binding.key);
+          if (list.motion) {
+            if (transition->driver) list.motion->resizeDrivers[binding.key] = *transition->driver;
+            if (transition->report) list.motion->reportResizes.insert(binding.key);
+          }
           const double start = grid.start(list, index);
           if (transition->anchor && canAnchor && start < position + viewport - trailing &&
               start + previous > position + leading && (!request || index < request->index))
@@ -1357,7 +1385,7 @@ bool measured(Lists& lists, Host& host) {
       }
       if (extent == previous) continue;
       if (index < anchor && !(previous >= 0)) measuredUnmeasuredAbove = true;
-      if (binding.ownResize && !ownsResize && list.motion) list.resizeDrivers[binding.key] = {};
+      if (binding.ownResize && !ownsResize && list.motion) list.motion->resizeDrivers[binding.key] = {};
       list.extents.set(index, extent);
       measuredChange |= extent != (previous == kAwaitingRow ? 0 : std::isnan(previous) ? oldEstimate : previous);
     }
@@ -1456,11 +1484,6 @@ bool measured(Lists& lists, Host& host) {
   return false;
 }
 
-static const Driver& resizeDriver(const List& list, uint64_t key, const Driver& fallback) {
-  const auto found = list.resizeDrivers.find(key);
-  return found == list.resizeDrivers.end() ? fallback : found->second;
-}
-
 void present(Lists& lists, Host& host) {
   auto& table = host.table();
   if (!lists.motionCount) return;
@@ -1536,7 +1559,7 @@ void present(Lists& lists, Host& host) {
         }
       } else if (old != motion.before.end() && old->second.slot == row && old->second.extent != position.extent) {
         changes.emplace(key, PEACH_LIST_RESIZE);
-        const auto& driver = resizeDriver(list, key, config[PEACH_LIST_RESIZE]);
+        const auto& driver = motion.resizeDriver(key);
         if (visible && driver) {
           if (!displacement) {
             displacement = driver;
@@ -1597,11 +1620,11 @@ void present(Lists& lists, Host& host) {
       const auto change = changes.find(key);
       if (change == changes.end() && !same) continue;
       const auto kind = change == changes.end() ? PEACH_LIST_MOVE : change->second;
-      const bool observed = change != changes.end() && (motion.report[kind] || list.reportResizes.contains(key));
+      const bool observed = change != changes.end() && (motion.report[kind] || motion.reportResizes.contains(key));
       const Driver placement = displacement && displacement->front() == 6 && !displacementLink
           ? config[PEACH_LIST_MOVE] : displacement;
       const Driver ownDriver = change == changes.end() ? Driver{}
-          : kind == PEACH_LIST_RESIZE ? resizeDriver(list, key, config[kind]) : config[kind];
+          : kind == PEACH_LIST_RESIZE ? motion.resizeDriver(key) : config[kind];
       const Driver driver = same && !ownDriver ? placement : ownDriver;
       const auto linked = !driver || driver->front() != 6 ? nullptr
           : (!ownDriver || row.slot == displacementRow) && displacementLink
@@ -1642,8 +1665,8 @@ void present(Lists& lists, Host& host) {
     motion.before = std::move(next);
     motion.removed.clear();
     motion.moved.clear();
-    list.resizeDrivers.clear();
-    list.reportResizes.clear();
+    motion.resizeDrivers.clear();
+    motion.reportResizes.clear();
     for (auto it = motion.inserted.begin(); it != motion.inserted.end();) {
       const auto index = it->second.index;
       const RowPosition estimated{-1, index, start + list.prefix(index), list.value(index)};
@@ -1660,16 +1683,31 @@ void present(Lists& lists, Host& host) {
   }
 }
 
-void scrollPhase(Lists& lists, Host& host, int scroll, peach_scroll_phase phase) {
+void scrollPhase(Lists& lists, Host& host, int scroll, peach_scroll_phase phase, double vx, double vy) {
   if (phase == PEACH_SCROLL_DRAG_BEGAN) lists.seeking.erase(scroll);
+  const bool started = phase == PEACH_SCROLL_DRAG_BEGAN || phase == PEACH_SCROLL_MOMENTUM_BEGAN;
   const bool ended = phase == PEACH_SCROLL_DRAG_ENDED || phase == PEACH_SCROLL_MOMENTUM_ENDED;
-  if (!lists.motionCount && !ended) return;
+  if (!lists.motionCount && !started && !ended) return;
   for (auto& [slot, list] : lists.lists) {
-    if ((!ended && !list.motion) || scrollOf(host, slot) != scroll) continue;
+    if ((!started && !ended && !list.motion) || scrollOf(host, slot) != scroll) continue;
     if (ended) {
       list.rangeVelocity = 0;
       list.userScroll = false;
+      if (!host.expandOverscan()) {
+        list.contract = true;
+        list.pending = true;
+      }
       if (list.base != 0) host.requestLayout(slot);
+    } else if (started) {
+      list.contract = false;
+      if (phase == PEACH_SCROLL_MOMENTUM_BEGAN) {
+        const double vel = host.horizontal(scroll) ? vx : vy;
+        if (vel != 0) {
+          list.velocity = list.rangeVelocity = vel;
+          list.userScroll = true;
+          list.pending = true;
+        }
+      }
     }
     if (!list.motion) continue;
     if (phase == PEACH_SCROLL_DRAG_BEGAN || phase == PEACH_SCROLL_MOMENTUM_BEGAN) {
@@ -1692,6 +1730,7 @@ bool scrolled(Lists& lists, Host& host, int scroll, double vx, double vy, bool n
       if (source != PEACH_SCROLL_LAYOUT) {
         list.rangeVelocity = list.velocity;
         list.userScroll = source == PEACH_SCROLL_USER;
+        if (list.userScroll) list.contract = false;
         list.prependAnchor = PEACH_LIST_UNBOUND;
       }
       // the list's own layout shifts keep the baseline rows animate from; an inset or
@@ -1783,7 +1822,7 @@ void frame(Lists& lists, Host& host, double frameTime) {
     if (list.pending) {
       if (list.budgetTime != frameTime) {
         list.budgetTime = frameTime;
-        list.budget = host.frameBudget();
+        list.budget = frameBudgetFor(host, list);
       }
       window(host, slot, list);
     }

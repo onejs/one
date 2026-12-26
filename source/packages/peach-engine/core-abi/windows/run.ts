@@ -62,10 +62,14 @@ function commit(op: number | Uint32Array, ...args: CoreArgument[]) {
   return host.apply(op, payload)
 }
 
+let frameRequested = false
 const desktop = createDesktopHost({
   systemName: 'Windows',
   bundleURL,
-  call: host.call,
+  call(op, ...args) {
+    if (op !== 'requestFrame') return host.call(op, ...args)
+    frameRequested = true
+  },
   resourceReady: (id, bytes) => host.call('resourceData', id, bytes),
   appState: host.appState,
   deviceMetrics: () => desktopMetrics(...host.metrics()),
@@ -97,6 +101,10 @@ const abi = host.open(title, values.software === true)
 let pendingState: string | undefined
 let metricsChanged = false
 host.onEvent((node, name, payload) => {
+  if (name === 'frame') {
+    frameRequested = true
+    return
+  }
   if (name === 'appState') {
     pendingState = payload
     return
@@ -143,6 +151,8 @@ try {
 
 function afterFrame(time: number) {
   if (startupFailed) throw startupError
+  if (!frameRequested && !pendingState && !metricsChanged && !frameCallbacks.size) return
+  frameRequested = false
   if (pendingState) {
     const state = pendingState
     pendingState = undefined

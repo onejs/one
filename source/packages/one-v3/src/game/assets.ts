@@ -77,6 +77,7 @@ type AssetRecord = {
   cpu: number
   gpu: number
   lastUsedFrame: number
+  releasing?: boolean
   load?: () => Promise<void>
   clearData: () => void
   retainCpu: boolean
@@ -248,7 +249,7 @@ export class AssetStore<T> {
       let latest = 0
       record.load = async () => {
         const attempt = ++latest
-        const current = () => attempt === latest && record.state === 'loading'
+        const current = () => settledRecord(id)?.state === 'loading' && attempt === latest
         record.state = 'loading'
         record.error = undefined
         try {
@@ -313,8 +314,15 @@ function isLoaderFn<T>(value: T | (() => Promise<T>)): value is () => Promise<T>
 
 const customStore = new AssetStore<unknown>('custom', () => 64, true)
 
-export function hold(id: number) {
+// a retry or completion can arrive before the queued sweep checks for live users.
+function settledRecord(id: number) {
   const rec = lookup(id)
+  if (sweepPending && rec?.releasing) syncAssetLifetimes()
+  return rec
+}
+
+export function hold(id: number) {
+  const rec = settledRecord(id)
   if (!rec || rec.state === 'released') {
     if (isDev()) throw new Error(`Assets.hold: stale or released asset id ${id}`)
     return
@@ -327,10 +335,10 @@ export function release(id: number) {
   const rec = lookup(id)
   if (!rec || rec.state === 'released') return
   if (rec.holds > 0) rec.holds--
-  if (rec.holds || rec.pool) return
-  if (!attachedWorlds.size) evictRecord(rec)
-  else if (!rec.load) scheduleSweep()
-  else if (!rec.uses) evictRecord(rec)
+  if (rec.holds || rec.pool || rec.state === 'evicted') return
+  if (!attachedWorlds.size) return evictRecord(rec)
+  if (rec.load) rec.releasing = true
+  scheduleSweep()
 }
 
 export function info(id: number): AssetInfo {
@@ -353,7 +361,7 @@ export function custom<T>(
 }
 
 export function read(id: number): unknown {
-  const rec = lookup(id)
+  const rec = settledRecord(id)
   if (!rec || rec.kind !== 'custom') return undefined
   if (rec.state === 'evicted') void rec.load?.()
   return customStore.get(id)
@@ -444,9 +452,9 @@ export function syncAssetLifetimes(): AssetMemoryStats {
 
   for (const rec of records) {
     if (!rec || rec.pool !== 0) continue
-    if (rec.state === 'ready' && rec.holds === 0 && rec.uses === 0) {
-      evictRecord(rec)
-    }
+    if (rec.state !== 'ready' && !rec.releasing) continue
+    if (rec.releasing) rec.releasing = false
+    if (!rec.holds && !rec.uses) evictRecord(rec)
   }
 
   const poolStats: PoolStats[] = []

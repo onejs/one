@@ -22,6 +22,7 @@ import {
   renderKotlinSourceGlue,
 } from '@one/bundler/native-source-contract'
 import { oneNativeSources } from '../../../one-native-engine/src/serviceGraph'
+import { hashFileBytes } from '../build/file-hash'
 import { hashTree, storedModule } from '../build/store'
 import { readZipEntry, readZipFile } from '../build/zip'
 import { androidControlSources, stageAndroidControlSources } from './control-sources'
@@ -291,10 +292,10 @@ export async function buildAndroidKotlinSources({
     ...(appModules?.archives ?? []),
     ...(installed?.compileOnly ?? (appModules ? androidControlSources : [])),
   ]) {
-    hash.update(path).update('\0').update(readFileSync(path))
+    hashFileBytes(hash.update(path).update('\0'), path)
   }
   for (const file of authored)
-    hash.update(stagedPath(file)).update('\0').update(readFileSync(file))
+    hashFileBytes(hash.update(stagedPath(file)).update('\0'), file)
   for (const [file, source] of generated) hash.update(file).update('\0').update(source)
   const buildInto = async (cache: string) => {
     const [java, ...gradle] = await androidServicesGradle()

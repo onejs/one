@@ -540,7 +540,7 @@ bool listsMeasured(peach_core* core);
 bool listsScrolled(peach_core* core, int scroll, double vx, double vy, bool nativeViewport,
                    peach_scroll_source source);
 void listsPresent(peach_core* core);
-void listsScrollPhase(peach_core* core, int scroll, peach_scroll_phase phase);
+void listsScrollPhase(peach_core* core, int scroll, peach_scroll_phase phase, double vx = 0, double vy = 0);
 peach::list::Presentation listPresentation(peach_core* core, int slot);
 bool listsPending(peach_core* core);
 double listNextTrim(peach_core* core);

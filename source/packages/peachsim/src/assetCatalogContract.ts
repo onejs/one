@@ -201,13 +201,12 @@ export interface SfSymbolVector {
   viewBox: '0 0 24 24'
   advance: number
   // swiftui's Image(systemName:) box, x, y, width, height in viewBox units.
-  // a custom catalog symbol keeps the ink here. its layout box is the ink
-  // plus customLayout.
+  // a custom symbol keeps the path bounds including control points here.
   box?: readonly [number, number, number, number]
-  // a custom catalog symbol's layout around that ink. side bearings are in
+  // a custom catalog symbol's layout around that box. side bearings are in
   // viewBox units and scale with the font. verticalOutset is top, bottom in
-  // points, added after the ink snaps outward to pixels. descent is how far
-  // the ink reaches below the template's baseline, in viewBox units.
+  // points, added after the box snaps outward to pixels. descent is how far
+  // the box reaches below the template's baseline, in viewBox units.
   customLayout?: {
     bearings: readonly [number, number]
     verticalOutset: readonly [number, number]

@@ -15,7 +15,10 @@ import { resolveAppleApp, type OneNativeApp } from '@one/bundler/project-options
 import { bundleCoreApp } from '@one/native-engine/bundle-app'
 import { resolveReactNativeManifest } from '../../../one-native-engine/src/hostPackages'
 import { writeNativeAssets } from '../../../one-native-engine/src/nativeAssets'
-import { requireNitroGenerator } from '../../../one-native-engine/src/serviceGraph'
+import {
+  androidHostOmissions,
+  requireNitroGenerator,
+} from '../../../one-native-engine/src/serviceGraph'
 import { generateAndroidApp } from '../../../one-v3/src/build/iosApp'
 import { embeddedUpdate } from '../../../one-v3/src/updates/embeddedUpdate'
 import { readZipEntry, readZipFile } from '../build/zip'
@@ -25,6 +28,7 @@ import { packageExpoHost } from './expo-host'
 import {
   androidAppNativeSources,
   androidConfiguredServices,
+  androidHostBindings,
   androidLinkedArchives,
   androidLinkedServices,
   androidNoNativeSources,
@@ -281,10 +285,7 @@ export async function assembleInstalledAndroidApp({
   // development and React Native apps carry no link set and keep every optional feature
   const linkSet = reactNative ? undefined : graph.oneLinkSet
   const linked = {
-    billing: !reactNative && !linkSet?.omittedServices.has('OnePurchases'),
-    review: !reactNative && !linkSet?.omittedServices.has('OneStoreReview'),
-    camera: !linkSet || linkSet.groups.includes('media'),
-    video: !linkSet || linkSet.groups.includes('video'),
+    ...androidHostBindings(reactNative, androidHostOmissions(linkSet)),
     ...services,
   }
   // an app or package keeps its own copy of a library the runtime ships but this app leaves out
@@ -368,6 +369,7 @@ export async function assembleInstalledAndroidApp({
         ? 'dev.peach.core.PeachReactActivity'
         : 'dev.peach.core.PeachActivity',
     reactActivity: reactNative,
+    linked,
     nativeSources,
     output: appPath,
     unsigned,

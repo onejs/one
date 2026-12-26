@@ -1,3 +1,5 @@
+import { resolveImageURL } from '../../../one-v3/src/platform/nativeImageSource'
+
 type ImageSize = { width: number; height: number }
 type ImageHeaders = Record<string, string>
 
@@ -44,13 +46,13 @@ globalThis.peachImageRequestFinished = (id, width, height, error) => {
   else entry.resolve({ width, height })
 }
 
-export function getImageSize(source: string) {
-  return request(++nextRequest, source, {})
+export async function getImageSize(source: string) {
+  return androidImageLoader.getSize(resolveImageURL(source))
 }
 
 export const androidImageLoader = {
   getConstants: () => ({}),
-  getSize: getImageSize,
+  getSize: (source: string) => request(++nextRequest, source, {}),
   getSizeWithHeaders: (source: string, headers: ImageHeaders) =>
     request(++nextRequest, source, headers),
   async prefetchImage(source: string, requestId: number) {

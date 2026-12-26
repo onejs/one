@@ -17,6 +17,7 @@ import {
   renameRetryingSync,
 } from '../../../one-bundler/src/hostFiles'
 import { posixSeparators } from '../../../one-bundler/src/hostPaths'
+import { hashFileBytes } from './file-hash'
 import { iosFleetObjects } from './ios-fleet-objects'
 import { storeLockOwner, storeLockOwnerLives, takeStoreLock } from './store-lock'
 import type { Hash } from 'node:crypto'
@@ -30,7 +31,7 @@ export function hashTree(hash: Hash, root: string, include?: (file: string) => b
   for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' }).sort()) {
     if (include && !include(file)) continue
     const path = join(root, file)
-    if (statSync(path).isFile()) hash.update(file).update('\0').update(readFileSync(path))
+    if (statSync(path).isFile()) hashFileBytes(hash.update(file).update('\0'), path)
   }
 }
 

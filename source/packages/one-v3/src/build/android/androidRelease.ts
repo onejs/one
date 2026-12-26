@@ -27,6 +27,7 @@ import { ktx2, physics } from 'peach-engine/core-abi/world/libraries'
 import { withKernelLock } from '../../../../../scripts/lib/kernel-lock'
 import { writeAndroidModulesPlan } from '../../../../one-native-engine/src/androidModuleInputs'
 import { writeNativeAssets } from '../../../../one-native-engine/src/nativeAssets'
+import { androidHostOmissions } from '../../../../one-native-engine/src/serviceGraph'
 import { generateAndroidApp } from '../iosApp'
 import type { AndroidRuntimeTarget } from 'peach-engine/core-abi/android/runtime'
 
@@ -174,11 +175,7 @@ export async function buildAndroidNativeApp({
       inputs,
       reactNative ? 'dev.peach.core.PeachOneActivity' : 'dev.peach.core.PeachActivity',
       appPath,
-      ...Array.from(oneLinkSet?.omittedServices ?? [], (name) => '--omit=' + name),
-      // the camera and the video player follow their link groups
-      ...['media', 'video']
-        .filter((group) => oneLinkSet && !oneLinkSet.groups.includes(group))
-        .map((group) => '--omit=' + group),
+      ...Array.from(androidHostOmissions(oneLinkSet), (name) => '--omit=' + name),
       ...(unsigned ? ['--unsigned'] : []),
     )
     return { appPath, manifest }

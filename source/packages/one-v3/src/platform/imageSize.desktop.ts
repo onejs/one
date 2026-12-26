@@ -1,3 +1,5 @@
+import { resolveImageURL } from './nativeImageSource'
+
 declare global {
   function __peachCall(
     op: 'getImageSize',
@@ -8,6 +10,6 @@ declare global {
   }>
 }
 
-export function getImageSize(source: string) {
-  return __peachCall('getImageSize', source)
+export async function getImageSize(source: string) {
+  return __peachCall('getImageSize', resolveImageURL(source))
 }

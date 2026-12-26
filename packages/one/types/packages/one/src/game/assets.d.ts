@@ -52,6 +52,7 @@ type AssetRecord = {
     cpu: number;
     gpu: number;
     lastUsedFrame: number;
+    releasing?: boolean;
     load?: () => Promise<void>;
     clearData: () => void;
     retainCpu: boolean;

@@ -6,10 +6,10 @@ import { linkFile } from '@one/bundler/host-files'
 // prebuilt runtime instead of staging the controls
 const controls = join(import.meta.dirname, 'controls')
 const hasControls = existsSync(controls)
-const fonts = [
-  'font/material_symbols_outlined.ttf',
-  'font/material_symbols_filled.ttf',
-  'raw/material_symbols_license.txt',
+export const androidControlFonts = [
+  'res/font/material_symbols_outlined.ttf',
+  'res/font/material_symbols_filled.ttf',
+  'res/raw/material_symbols_license.txt',
 ]
 
 export const androidControlSources = hasControls
@@ -18,7 +18,7 @@ export const androidControlSources = hasControls
         .filter((file) => file.endsWith('.kt'))
         .sort()
         .map((file) => join(controls, file)),
-      ...fonts.map((file) => join(controls, 'res', file)),
+      ...androidControlFonts.map((file) => join(controls, file)),
       join(controls, 'ONE-LICENSE.txt'),
     ]
   : []

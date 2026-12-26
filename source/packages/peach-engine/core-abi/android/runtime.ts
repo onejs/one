@@ -1,15 +1,5 @@
-import { createHash } from 'node:crypto'
-import {
-  chmodSync,
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { chmodSync, copyFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { removeRetryingSync } from '@one/bundler/host-files'
 import {
   jsonArray,
@@ -21,6 +11,14 @@ import {
   jsonString,
 } from '@one/native-engine/json'
 import { requireAndroidCompilerHost } from '@one/native-engine/native-hosts'
+import {
+  indexedRuntimeFiles,
+  isRuntimeFile,
+  isSha256,
+  verifyRuntimeFiles,
+  writeRuntime,
+  type RuntimeFile,
+} from '../build/runtime-files'
 import { androidCompiler } from './compiler'
 
 const runtimeFormat = 5
@@ -56,12 +54,10 @@ type AndroidRuntimeManifest = {
   archives: FileReference[]
   // the Nitro add-on and the Nitro and react-android versions it links
   nitro: FileReference & { version: string; reactNative: string }
-  files: { name: string; sha256: string }[]
+  files: RuntimeFile[]
   features: string[]
 }
 const isSysrootPath = jsonPattern(/^system\/[\w./-]+$/)
-const isRuntimeFileName = jsonPattern(/^\d+-[a-zA-Z0-9_.-]+$/)
-const isSha256 = jsonPattern(/^[0-9a-f]{64}$/)
 
 function isFileReference(value: unknown): value is FileReference {
   return jsonObject(value) && jsonCount(value.file)
@@ -109,10 +105,6 @@ export function isAndroidServiceLock(value: unknown): value is AndroidServiceLoc
   )
 }
 
-function isRuntimeFile(value: unknown): value is { name: string; sha256: string } {
-  return jsonObject(value) && isRuntimeFileName(value.name) && isSha256(value.sha256)
-}
-
 function isManifest(value: unknown): value is AndroidRuntimeManifest {
   return (
     jsonObject(value) &&
@@ -148,10 +140,6 @@ export const androidABI = (target: AndroidRuntimeTarget) =>
 export const androidHostKey = (features: readonly string[]) =>
   features.length ? [...features].sort().join('+') : 'plain'
 
-function sha256(path: string) {
-  return createHash('sha256').update(readFileSync(path)).digest('hex')
-}
-
 export function writeAndroidRuntime(
   destination: string,
   runtime: Pick<
@@ -172,18 +160,8 @@ export function writeAndroidRuntime(
     nitro: { library: string; version: string; reactNative: string }
   },
 ) {
-  const output = resolve(destination)
-  mkdirSync(dirname(output), { recursive: true })
-  const staging = mkdtempSync(output + '-')
-  const files: AndroidRuntimeManifest['files'] = []
-  const saveFile = (path: string, name = basename(path)) => {
-    const index = files.length
-    const stored = index + '-' + name.replace(/[^a-zA-Z0-9_.-]/g, '_')
-    copyFileSync(path, join(staging, stored))
-    files.push({ name: stored, sha256: sha256(join(staging, stored)) })
-    return { file: index }
-  }
-  try {
+  return writeRuntime(destination, (staging) => {
+    const { files, saveFile } = indexedRuntimeFiles(staging)
     const manifest: AndroidRuntimeManifest = {
       format: runtimeFormat,
       target: runtime.target,
@@ -220,12 +198,8 @@ export function writeAndroidRuntime(
       features: runtime.features,
       files,
     }
-    writeFileSync(join(staging, 'runtime.json'), JSON.stringify(manifest))
-    renameSync(staging, output)
-  } finally {
-    rmSync(staging, { recursive: true, force: true })
-  }
-  return output
+    return manifest
+  })
 }
 
 export function androidRuntimeManifest(directory: string) {
@@ -250,16 +224,7 @@ export function readAndroidRuntime(
   const manifest = androidRuntimeManifest(root)
   if (manifest.target !== target || manifest.abi !== abi)
     throw new Error(`Incompatible One runtime at ${root} for ${target}, ABI ${abi}`)
-  const files = manifest.files.map(({ name, sha256: expected }) => {
-    const path = join(root, name)
-    if (sha256(path) !== expected) throw new Error('One runtime file changed: ' + name)
-    return path
-  })
-  function path({ file }: FileReference) {
-    const found = files[file]
-    if (!found) throw new Error('Invalid One runtime file reference')
-    return found
-  }
+  const path = verifyRuntimeFiles(root, manifest.files)
   // the compiler loads its bionic libraries from a system tree: on Linux and in WSL through
   // androidCompilerCommand, in the macOS VM through the kernel, which executes its linker
   const sysroot = join(work, 'android-sysroot')

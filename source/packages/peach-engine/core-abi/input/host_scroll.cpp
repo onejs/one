@@ -1275,7 +1275,7 @@ peach_status peach_core_impl::reportHostScroll(peach_core* core, peach_surface s
   const int slot = surfaceSlot(core, node);
   if (slot < 0 || !mountsScrollView(core, slot)) return PEACH_E_INVALID;
   if (core->active->transaction) return PEACH_E_STATE;
-  if (phase != PEACH_SCROLL_MOVED) listsScrollPhase(core, slot, phase);
+  if (phase != PEACH_SCROLL_MOVED) listsScrollPhase(core, slot, phase, velocity_x, velocity_y);
   if (phase != PEACH_SCROLL_MOVED && phase != PEACH_SCROLL_TO_TOP)
     if (auto* css = cssScrollFor(core, slot))
       css->hostMoving = phase == PEACH_SCROLL_DRAG_BEGAN || phase == PEACH_SCROLL_MOMENTUM_BEGAN;

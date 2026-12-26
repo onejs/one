@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { posixSeparators } from '@one/bundler/host-paths'
+import { hashFileBytes } from '../build/file-hash'
 import { storedModule } from '../build/store'
 import { androidABI, type AndroidRuntimeTarget } from './runtime'
 import { androidClang } from './sdk'
@@ -33,7 +34,7 @@ export async function androidGameLibrary(
   const hash = createHash('sha256')
     .update(JSON.stringify(configure))
     .update(execFileSync(clang.cxx, [clang.target, '--version'], { windowsHide: true }))
-  for (const path of [import.meta.filename, ...inputs]) hash.update(readFileSync(path))
+  for (const path of [import.meta.filename, ...inputs]) hashFileBytes(hash, path)
   const { shared } = await storedModule(
     `one-${name}-${target}`,
     hash.digest('hex').slice(0, 16),

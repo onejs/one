@@ -31,8 +31,11 @@ extern "C" double peach_host_invoke(const char* name, const double*, int) {
 #if !defined(__EMSCRIPTEN__) && !TARGET_OS_IPHONE && !defined(__ANDROID__)
 #include "../core/core.h"
 #include "../core/css.h"
+#include "../mount/stream.h"
+#include "../peach_core_layers.h"
 #include "../peach_core_mount.h"
 #include "../../native/core/style/cascade/document.h"
+#include <unordered_set>
 #include "../../native/core/style/cascade/rule_set.h"
 #include "../../native/core/style/style_entries.h"
 #include "../peach_core_css.h"
@@ -158,16 +161,17 @@ static void contract() {
   check(peach_surface_create(core, &device, &surface) == PEACH_OK);
   check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
   using Styles = std::vector<std::pair<std::string_view, std::string_view>>;
+  std::vector<uint8_t> cssRecord;
   const auto cssStyle = [&](peach_node node, const Styles& declarations,
       std::string_view tag = "div", std::string_view placeholder = {}) {
-    std::vector<uint8_t> record;
+    cssRecord.clear();
     const auto word = [&](uint32_t value) {
       const auto* bytes = reinterpret_cast<const uint8_t*>(&value);
-      record.insert(record.end(), bytes, bytes + sizeof(value));
+      cssRecord.insert(cssRecord.end(), bytes, bytes + sizeof(value));
     };
     const auto text = [&](std::string_view value) {
       word(value.size());
-      record.insert(record.end(), value.begin(), value.end());
+      cssRecord.insert(cssRecord.end(), value.begin(), value.end());
     };
     // tag, attributes and inline declarations in the css element record
     word(placeholder.empty() ? 1 | 16 : 1 | 8 | 16);
@@ -175,15 +179,14 @@ static void contract() {
     if (!placeholder.empty()) { word(1); text("placeholder"); text(placeholder); }
     word(declarations.size());
     for (const auto& [name, value] : declarations) { text(name); word(0); text(value); }
-    check(peach_txn_css_element(txn, node, record.data(), record.size()) == PEACH_OK);
+    check(peach_txn_css_element(txn, node, cssRecord.data(), cssRecord.size()) == PEACH_OK);
   };
   const auto cssNode = [&](peach_node_kind kind, peach_node parent, const Styles& declarations,
-      std::string_view placeholder = {}) {
+      std::string_view tag = "div", std::string_view placeholder = {}) {
     peach_node node;
     check(peach_txn_create(txn, kind, &node) == PEACH_OK);
     if (parent) check(peach_txn_insert(txn, parent, node, PEACH_NODE_NONE) == PEACH_OK);
-    cssStyle(node, declarations,
-        placeholder.empty() ? "div" : kind == PEACH_NODE_LEAF ? "textarea" : "input", placeholder);
+    cssStyle(node, declarations, tag, placeholder);
     return node;
   };
   root = cssNode(PEACH_NODE_BOX, PEACH_NODE_NONE, {{"width", "320px"}, {"height", "240px"}});
@@ -332,9 +335,9 @@ static void contract() {
   check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
   root = cssNode(PEACH_NODE_BOX, PEACH_NODE_NONE, {{"width", "320px"}, {"height", "240px"}});
   check(peach_surface_set_root(core, surface, root) == PEACH_OK);
-  const auto field = cssNode(PEACH_NODE_LEAF, root, {{"width", "320px"}, {"height", "40px"}}, "Name");
+  const auto field = cssNode(PEACH_NODE_LEAF, root, {{"width", "320px"}, {"height", "40px"}}, "textarea", "Name");
   // an input is a box whose placeholder the core draws, except where the platform draws the field
-  const auto input = cssNode(PEACH_NODE_BOX, root, {{"width", "320px"}, {"height", "40px"}}, "Name");
+  const auto input = cssNode(PEACH_NODE_BOX, root, {{"width", "320px"}, {"height", "40px"}}, "input", "Name");
   check(peach_txn_commit(txn) == PEACH_OK);
   double now = 0;
   const auto framed = [&] { return peach_mount_frame(core, surface, now += 16) == PEACH_OK; };
@@ -479,6 +482,216 @@ static void contract() {
   check(peach_css_generation(core) != generation);
   check(!selected().color && !selected().background && !ruled());
   peach_core_destroy(core);
+
+  // css overflow-wrap and word-break on inline text (core text on apple, skparagraph elsewhere)
+  {
+    peach_core* wrapCore = nullptr;
+    check(peach_core_create(nullptr, &wrapCore) == PEACH_OK);
+    peach_surface wrapSurface;
+    peach_device wrapDevice{};
+    wrapDevice.personality = PEACH_PERSONALITY_IOS;
+    wrapDevice.width = 320; wrapDevice.height = 480; wrapDevice.scale = 2;
+    check(peach_surface_create(wrapCore, &wrapDevice, &wrapSurface) == PEACH_OK);
+    const auto textNode = [&](peach_node parent, std::string_view value) {
+      const auto leaf = cssNode(PEACH_NODE_TEXT, parent, {}, "#text");
+      check(peach_txn_set_text(txn, leaf, value.data(), value.size()) == PEACH_OK);
+    };
+    const auto measureInline = [&](const Styles& containerStyle, const Styles& boxStyle, auto contents) {
+      check(peach_txn_begin(wrapCore, wrapSurface, &txn) == PEACH_OK);
+      const auto wrapRoot = cssNode(PEACH_NODE_BOX, PEACH_NODE_NONE, containerStyle);
+      check(peach_surface_set_root(wrapCore, wrapSurface, wrapRoot) == PEACH_OK);
+      const auto box = cssNode(PEACH_NODE_BOX, wrapRoot, boxStyle);
+      contents(box);
+      check(peach_txn_observe(txn, box, PEACH_CLOSURE_FRAME) == PEACH_OK);
+      check(peach_txn_commit(txn) == PEACH_OK);
+      check(peach_core_frame(wrapCore, wrapSurface, 0) == PEACH_OK);
+      peach_rect rect{};
+      check(peach_node_frame(wrapCore, box, &rect) == PEACH_OK);
+      return rect;
+    };
+    const auto measureText = [&](const Styles& containerStyle, const Styles& boxStyle, std::string_view value) {
+      return measureInline(containerStyle, boxStyle, [&](peach_node box) { textNode(box, value); });
+    };
+    const std::string_view invite =
+        "team-machine://join#http%3A%2F%2F127.0.0.1%3A17993%2Fpair%2F0123456789abcdef0123456789abcdef";
+    const Styles flexCol = {{"display", "flex"}, {"flex-direction", "column"}, {"width", "240px"}};
+    const auto anywhere = measureText(flexCol, {{"display", "block"}, {"font-size", "14px"}, {"line-height", "20px"},
+        {"padding", "9px 12px"}, {"overflow-wrap", "anywhere"}}, invite);
+    const auto breakWord = measureText(flexCol, {{"display", "block"}, {"font-size", "14px"}, {"line-height", "20px"},
+        {"padding", "9px 12px"}, {"overflow-wrap", "break-word"}}, invite);
+    const auto normal = measureText(flexCol, {{"display", "block"}, {"font-size", "14px"}, {"line-height", "20px"},
+        {"padding", "9px 12px"}, {"overflow-wrap", "normal"}}, invite);
+    check(anywhere.width == 240 && anywhere.height >= 78);
+    check(breakWord.width == 240 && breakWord.height >= 78);
+    check(normal.height < anywhere.height);
+    // overflow-wrap: anywhere lowers min-content width to a single cluster; break-word keeps the word width
+    const Styles wide = {{"display", "block"}, {"width", "400px"}};
+    const auto minAnywhere = measureText(wide, {{"width", "min-content"}, {"font-size", "14px"},
+        {"line-height", "20px"}, {"overflow-wrap", "anywhere"}}, invite);
+    const auto minBreakWord = measureText(wide, {{"width", "min-content"}, {"font-size", "14px"},
+        {"line-height", "20px"}, {"overflow-wrap", "break-word"}}, invite);
+    check(minAnywhere.width > 0 && minAnywhere.width < 40);
+    check(minBreakWord.width > 200);
+    // pure-ascii simple path: single long token wraps, ordinary words stay single-line
+    const std::string_view token = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz";
+    const auto asciiWrapped = measureText({{"display", "block"}, {"width", "100px"}},
+        {{"font-size", "14px"}, {"line-height", "20px"}, {"overflow-wrap", "anywhere"}}, token);
+    const auto asciiNormal = measureText({{"display", "block"}, {"width", "100px"}},
+        {{"font-size", "14px"}, {"line-height", "20px"}, {"overflow-wrap", "normal"}}, token);
+    const auto asciiShort = measureText({{"display", "block"}, {"width", "200px"}},
+        {{"font-size", "14px"}, {"line-height", "20px"}, {"overflow-wrap", "anywhere"}}, "hello world");
+    const auto asciiMin = measureText(wide, {{"width", "min-content"}, {"font-size", "14px"},
+        {"line-height", "20px"}, {"overflow-wrap", "anywhere"}}, token);
+    check(asciiWrapped.height >= 60 && asciiNormal.height == 20 && asciiShort.height == 20);
+    check(asciiMin.width > 0 && asciiMin.width < 40);
+    // word-break: break-all breaks inside words without deferring, keep-all keeps cjk unbroken
+    const auto breakAll = measureText({{"display", "block"}, {"width", "100px"}},
+        {{"font-size", "14px"}, {"line-height", "20px"}, {"word-break", "break-all"}}, "hi abcdefghijklmnop");
+    const auto breakAllMin = measureText(wide, {{"width", "min-content"}, {"font-size", "14px"},
+        {"line-height", "20px"}, {"word-break", "break-all"}}, "XXXXXXXX");
+    const auto breakAllDeferred = measureText({{"display", "block"}, {"width", "100px"}},
+        {{"font-size", "14px"}, {"line-height", "20px"}, {"overflow-wrap", "anywhere"}}, "hi abcdefghijklmnop");
+    check(breakAll.height == 40 && breakAllDeferred.height == 60);
+    check(breakAllMin.width > 0 && breakAllMin.width < 25);
+    // mixed nowrap + anywhere min-content keeps nowrap interior spaces unbroken
+    const auto mixedMin = measureInline(wide, {{"width", "min-content"}, {"font-size", "14px"},
+        {"line-height", "20px"}}, [&](peach_node box) {
+      const auto left = cssNode(PEACH_NODE_BOX, box, {{"display", "inline"}, {"white-space", "nowrap"}}, "span");
+      const auto right = cssNode(PEACH_NODE_BOX, box, {{"display", "inline"}, {"overflow-wrap", "anywhere"}}, "span");
+      textNode(left, "AAAA BBBB");
+      textNode(right, "xy");
+    });
+    const auto singleWord = measureText(wide, {{"width", "min-content"}, {"font-size", "14px"},
+        {"line-height", "20px"}}, "AAAA");
+    check(mixedMin.width > singleWord.width * 1.8);
+    const auto cjkNormal = measureText(wide, {{"width", "min-content"}, {"font-size", "14px"},
+        {"line-height", "20px"}}, "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\xe3\x83\x86\xe3\x82\xb9\xe3\x83\x88");
+    const auto cjkKeepAll = measureText(wide, {{"width", "min-content"}, {"font-size", "14px"},
+        {"line-height", "20px"}, {"word-break", "keep-all"}},
+        "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\xe3\x83\x86\xe3\x82\xb9\xe3\x83\x88");
+    check(cjkNormal.width > 0 && cjkKeepAll.width > cjkNormal.width * 3);
+    // tiny width never loops and keeps multi-codepoint emoji clusters intact
+    const auto tiny = measureText({{"display", "block"}, {"width", "1px"}},
+        {{"font-size", "14px"}, {"line-height", "20px"}, {"overflow-wrap", "anywhere"}},
+        "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7\xe2\x80\x8d\xf0\x9f\x91\xa6"
+        "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7\xe2\x80\x8d\xf0\x9f\x91\xa6");
+    check(tiny.height == 40);
+    // pre-wrap + word-break: break-all keeps hard line breaks attached to the preceding line
+    const auto preBreakAll = measureText({{"display", "block"}, {"width", "1px"}},
+        {{"font-size", "14px"}, {"line-height", "20px"}, {"white-space", "pre-wrap"},
+         {"word-break", "break-all"}}, "A\nB");
+    check(preBreakAll.height == 40);
+    // white-space: nowrap suppresses overflow-wrap and word-break
+    const auto noWrap = measureText({{"display", "block"}, {"width", "100px"}},
+        {{"font-size", "14px"}, {"line-height", "20px"}, {"white-space", "nowrap"},
+         {"overflow-wrap", "anywhere"}, {"word-break", "break-all"}}, token);
+    check(noWrap.height == 20);
+    peach_core_destroy(wrapCore);
+  }
+
+  // android view culling keeps positioned children inside display: contents / zero-height boxes
+  // and position: fixed bars inside far-down footers, while still culling far positioned boxes (#1659)
+  {
+    peach_core* cullCore = nullptr;
+    check(peach_core_create(nullptr, &cullCore) == PEACH_OK);
+    peach_surface cullSurface;
+    peach_device cullDevice{};
+    cullDevice.personality = PEACH_PERSONALITY_ANDROID;
+    cullDevice.width = 360; cullDevice.height = 640; cullDevice.scale = 2;
+    check(peach_surface_create(cullCore, &cullDevice, &cullSurface) == PEACH_OK);
+    peach_txn* cullTxn = nullptr;
+    check(peach_txn_begin(cullCore, cullSurface, &cullTxn) == PEACH_OK);
+    const auto writeCss = [&](peach_node node, const Styles& declarations, std::string_view tag) {
+      std::vector<uint8_t> record;
+      const auto word = [&](uint32_t v) {
+        const auto* bytes = reinterpret_cast<const uint8_t*>(&v);
+        record.insert(record.end(), bytes, bytes + sizeof(v));
+      };
+      const auto str = [&](std::string_view v) {
+        word(v.size());
+        record.insert(record.end(), v.begin(), v.end());
+      };
+      word(1 | 16);
+      str(tag);
+      word(declarations.size());
+      for (const auto& [name, val] : declarations) { str(name); word(0); str(val); }
+      check(peach_txn_css_element(cullTxn, node, record.data(), record.size()) == PEACH_OK);
+    };
+    peach_node root, main, teal, contentsDiv, purple, zeroDiv, zeroCard, spacer,
+        footer, farInner, fixedBar, fixedText, farWrap, farCard;
+    for (auto* n : {&root, &main, &teal, &contentsDiv, &purple, &zeroDiv, &zeroCard, &spacer,
+                    &footer, &farInner, &fixedBar, &farWrap, &farCard})
+      check(peach_txn_create(cullTxn, PEACH_NODE_BOX, n) == PEACH_OK);
+    check(peach_txn_create(cullTxn, PEACH_NODE_TEXT, &fixedText) == PEACH_OK);
+    check(peach_surface_set_root(cullCore, cullSurface, root) == PEACH_OK);
+    check(peach_txn_insert(cullTxn, root, main, PEACH_NODE_NONE) == PEACH_OK);
+    for (auto child : {teal, contentsDiv, zeroDiv, spacer, footer, farWrap})
+      check(peach_txn_insert(cullTxn, main, child, PEACH_NODE_NONE) == PEACH_OK);
+    check(peach_txn_insert(cullTxn, contentsDiv, purple, PEACH_NODE_NONE) == PEACH_OK);
+    check(peach_txn_insert(cullTxn, zeroDiv, zeroCard, PEACH_NODE_NONE) == PEACH_OK);
+    check(peach_txn_insert(cullTxn, footer, farInner, PEACH_NODE_NONE) == PEACH_OK);
+    check(peach_txn_insert(cullTxn, footer, fixedBar, PEACH_NODE_NONE) == PEACH_OK);
+    check(peach_txn_insert(cullTxn, fixedBar, fixedText, PEACH_NODE_NONE) == PEACH_OK);
+    check(peach_txn_insert(cullTxn, farWrap, farCard, PEACH_NODE_NONE) == PEACH_OK);
+    writeCss(root, {{"display", "block"}, {"width", "360px"}, {"height", "640px"}}, "div");
+    writeCss(main, {{"display", "block"}, {"width", "360px"}, {"height", "400px"},
+        {"overflow-y", "auto"}, {"padding", "48px 24px"}}, "main");
+    writeCss(teal, {{"display", "block"}, {"height", "48px"}, {"position", "relative"}}, "div");
+    writeCss(contentsDiv, {{"display", "contents"}}, "div");
+    writeCss(purple, {{"display", "block"}, {"height", "48px"}, {"position", "relative"}}, "div");
+    writeCss(zeroDiv, {{"display", "block"}, {"height", "0px"}}, "div");
+    writeCss(zeroCard, {{"display", "block"}, {"height", "48px"}, {"position", "relative"}}, "div");
+    writeCss(spacer, {{"display", "block"}, {"height", "3000px"}}, "p");
+    writeCss(footer, {{"display", "block"}, {"height", "40px"}}, "footer");
+    writeCss(farInner, {{"display", "block"}, {"height", "20px"}}, "div");
+    // fixed below main's 400px scroll box to verify hoisted sight escapes the scroll clip too
+    writeCss(fixedBar, {{"display", "block"}, {"position", "fixed"}, {"bottom", "24px"},
+        {"left", "24px"}, {"right", "24px"}, {"height", "48px"}}, "div");
+    writeCss(fixedText, {}, "#text");
+    check(peach_txn_set_text(cullTxn, fixedText, "Fixed bar", 9) == PEACH_OK);
+    writeCss(farWrap, {{"display", "block"}, {"height", "0px"}}, "div");
+    writeCss(farCard, {{"display", "block"}, {"height", "48px"}, {"position", "relative"}}, "div");
+    check(peach_txn_commit(cullTxn) == PEACH_OK);
+    check(peach_core_frame(cullCore, cullSurface, 0) == PEACH_OK);
+    const auto noopPeers = [](void*, const peach_layer_peer*, size_t) {};
+    check(peach_layers_read(cullCore, cullSurface, nullptr, nullptr, noopPeers) == PEACH_OK);
+    std::unordered_set<peach_node> visited;
+    struct WalkState { peach_core* core; std::unordered_set<peach_node>* visited; } walkState{cullCore, &visited};
+    const auto visitNode = [](void* user, const peach_mount_node* node) {
+      static_cast<WalkState*>(user)->visited->insert(node->node);
+    };
+    const auto skipNode = [](void* user, int slot, const peach_damage::Damage& sight) {
+      auto* c = static_cast<WalkState*>(user)->core;
+      return peach_core_impl::layersNodeFar(c, slot) || !peach_core_impl::layersInSight(c, slot, sight);
+    };
+    check(peach_core_impl::readMount(cullCore, cullSurface, visitNode, &walkState, false, false, nullptr, skipNode) == PEACH_OK);
+    check(visited.contains(teal));
+    check(visited.contains(purple));
+    check(visited.contains(zeroCard));
+    check(visited.contains(fixedBar));
+    check(visited.contains(fixedText));
+    check(!visited.contains(farInner));
+    check(!visited.contains(farWrap));
+    check(!visited.contains(farCard));
+    {
+      const peach_core_impl::SurfaceScope scope(cullCore, cullSurface);
+      check(!peach_core_impl::layersOutOfSight(cullCore, peach_core_impl::slotOf(cullCore, purple)));
+      check(!peach_core_impl::layersOutOfSight(cullCore, peach_core_impl::slotOf(cullCore, fixedBar)));
+      check(!peach_core_impl::layersOutOfSight(cullCore, peach_core_impl::slotOf(cullCore, fixedText)));
+      check(peach_core_impl::layersOutOfSight(cullCore, peach_core_impl::slotOf(cullCore, farCard)));
+    }
+    // removing the fixed bar lets the far footer return to culled state
+    check(peach_txn_begin(cullCore, cullSurface, &cullTxn) == PEACH_OK);
+    check(peach_txn_remove(cullTxn, fixedBar) == PEACH_OK);
+    check(peach_txn_commit(cullTxn) == PEACH_OK);
+    check(peach_core_frame(cullCore, cullSurface, 16) == PEACH_OK);
+    check(peach_layers_read(cullCore, cullSurface, nullptr, nullptr, noopPeers) == PEACH_OK);
+    visited.clear();
+    check(peach_core_impl::readMount(cullCore, cullSurface, visitNode, &walkState, false, false, nullptr, skipNode) == PEACH_OK);
+    check(!visited.contains(footer));
+    check(visited.contains(purple));
+    peach_core_destroy(cullCore);
+  }
 }
 
 int main(int argc, char** argv) {

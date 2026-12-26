@@ -154,6 +154,17 @@ void TextWrapper::lookAhead(SkScalar& maxWidth, Cluster* endOfClusters, bool app
             // extending fWords clears fClusters, so the next word can start here.
             const auto wordStart = fClusters.empty() ? cluster : fClusters.startCluster();
             auto wordEnd = cluster;
+            const bool forcedSingleCluster = fWords.empty() && fClusters.empty() &&
+                cluster->width() > maxWidth &&
+                cluster->width() - this->edgeLetterSpacing(cluster, cluster + 1) > maxWidth;
+            if (forcedSingleCluster &&
+                (fParagraph->hasCssMinContentBreaks() ||
+                 (fOverlongWordEnd != nullptr && cluster <= fOverlongWordEnd))) {
+                fClusters.extend(cluster);
+                fTooLongCluster = true;
+                fTooLongWord = true;
+                break;
+            }
             for (auto further = cluster; further != endOfClusters; ++further) {
                 if (further->isSoftBreak() || further->isHardBreak() || further->isWhitespaceBreak()) {
                     break;
@@ -199,6 +210,7 @@ void TextWrapper::lookAhead(SkScalar& maxWidth, Cluster* endOfClusters, bool app
                 // If the word is too long we can break it right now and hope it's enough
                 fMinIntrinsicWidth = std::max(fMinIntrinsicWidth, nextWordLength -
                     this->edgeLetterSpacing(wordStart, wordEnd + 1));
+                if (forcedSingleCluster) fOverlongWordEnd = wordEnd;
                 if ((fClusters.endPos() - fClusters.startPos() > 1 &&
                      !fParagraph->paragraphStyle().deferOverlongWords()) ||
                     fWords.empty()) {
@@ -346,6 +358,7 @@ void TextWrapper::breakTextIntoLines(ParagraphImpl* parent,
                                      SkScalar maxWidth,
                                      const AddLineToParagraph& addLine) {
     fParagraph = parent;
+    fOverlongWordEnd = nullptr;
     fHeight = 0;
     fMinIntrinsicWidth = std::numeric_limits<SkScalar>::min();
     fMaxIntrinsicWidth = std::numeric_limits<SkScalar>::min();

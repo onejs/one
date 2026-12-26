@@ -719,7 +719,8 @@ public final class PeachMount {
       Node node = nodes.get(handle);
       if (node == null) return;
       if (phase == PeachActivity.SCROLL_MOMENTUM_ENDED && node.coasting()) return;
-      int speed = phase == PeachActivity.SCROLL_DRAG_ENDED ? releaseVelocity : 0;
+      int speed = (phase == PeachActivity.SCROLL_DRAG_ENDED || phase == PeachActivity.SCROLL_MOMENTUM_BEGAN)
+          ? releaseVelocity : 0;
       // a phase at a new offset would reach the page after that movement
       ((PeachActivity) root.getContext()).publishNativeScroll(
           handle, phase, node.reportedX, node.reportedY, horizontal ? speed : 0, horizontal ? 0 : speed);
@@ -1552,7 +1553,7 @@ public final class PeachMount {
         }
         Map<String, Object> compose = composeProps.get(handle);
         if (compose != null) {
-          ComposeView view = new PeachComposeView(context, takeNativeTouch, imageLoader,
+          ComposeView view = PeachAppNativeSources.compose(context, takeNativeTouch, imageLoader,
               (event, payload) -> containerEvents.send(handle, event, payload));
           view.configure(compose);
           return new Node(view, null);

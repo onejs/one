@@ -58,7 +58,7 @@ final class PeachVector extends View {
   static native long retainSvg(long svg);
   static native void releaseSvg(long svg);
   static native int[] svgSize(long svg);
-  static native boolean rasterSvg(long svg, Bitmap bitmap);
+  static native long rasterSvg(long svg, Bitmap bitmap);
 
   void update(long core, long node, int width, int height, float scale) {
     if (width <= 0 || height <= 0 || (long) width * height > 16 * 1024 * 1024) {

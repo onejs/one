@@ -108,7 +108,8 @@ class Loop {
 
   void arm(double delayMs = 0) {
     const std::lock_guard lock(frameScheduleMutex);
-    if (frameDelay == delayMs || (std::isnan(frameDelay) && std::isnan(delayMs))) return;
+    // a positive delay arms a new one-shot timer even when the interval repeats.
+    if ((delayMs == 0 && frameDelay == 0) || (std::isnan(frameDelay) && std::isnan(delayMs))) return;
     frameDelay = delayMs;
     if (host.armFrame) host.armFrame(host.user, delayMs);
   }

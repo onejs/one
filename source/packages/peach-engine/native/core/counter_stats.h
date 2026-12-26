@@ -65,8 +65,9 @@ void appendLayerCounters(std::string& out);
 }
 
 namespace peach::frame {
+class Presenter;
 void appendSurfaceCounters(std::string& out);
-void appendScrollPresentCounters(std::string& out, uint32_t key);
+void appendScrollPresentCounters(std::string& out, Presenter* presenter, int index);
 }
 
 namespace peach::scroll {

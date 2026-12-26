@@ -123,10 +123,13 @@ struct StyledText {
   double letter;
   double word;
   bool noWrap;
+  uint8_t wordBreak = 0;
+  uint8_t overflowWrap = 0;
   OpenTypeFont openType;
   bool operator==(const StyledText& other) const {
     return text == other.text && font.get() == other.font.get() && letter == other.letter &&
-        word == other.word && noWrap == other.noWrap;
+        word == other.word && noWrap == other.noWrap && wordBreak == other.wordBreak &&
+        overflowWrap == other.overflowWrap;
   }
 };
 using InlineToken = std::variant<StyledText, PlaceholderStyle>;
@@ -409,6 +412,9 @@ struct PreparedText {
   std::vector<Attachment> attachments;
   skia_private::TArray<SkUnicode::CodeUnitFlags, true> flags;
   std::vector<size_t> breaks, hardBreaks;
+  bool hasEmergencyBreak = false;
+  bool hasMinContentBreak = false;
+  bool hasIntraWordBreak = false;
   std::optional<AsciiShape> ascii;
 };
 
@@ -442,9 +448,21 @@ class CoreTextInlineParagraph final : public InlineParagraph {
         });
     const sk_cfp<CFMutableAttributedStringRef> attributed(CFAttributedStringCreateMutable(nullptr, 0));
     std::vector<bool> noWrap{false};
+    struct WrapRange {
+      size_t start, end;
+      uint8_t wordBreak, overflowWrap;
+    };
+    std::vector<WrapRange> wrapRanges;
     size_t bytes = 0;
     for (const auto& token : tokens)
-      std::visit([&](const auto& item) { append(*prepared, attributed.get(), item, bytes, noWrap); }, token);
+      std::visit([&](const auto& item) {
+        const size_t start = prepared->text.size();
+        append(*prepared, attributed.get(), item, bytes, noWrap);
+        if constexpr (std::is_same_v<std::decay_t<decltype(item)>, StyledText>) {
+          if (!item.noWrap && (item.wordBreak || item.overflowWrap) && prepared->text.size() > start)
+            wrapRanges.push_back({start, prepared->text.size(), item.wordBreak, item.overflowWrap});
+        }
+      }, token);
     prepared->bytes.push_back(bytes);
     CFAttributedStringSetAttribute(attributed.get(), CFRangeMake(0, prepared->text.size()),
                                   kCTParagraphStyleAttributeName, direction_.get());
@@ -468,13 +486,36 @@ class CoreTextInlineParagraph final : public InlineParagraph {
           (c >= u'0' && c <= u'9') || c == u' ';
     });
     if (simpleAscii) {
+      const auto& run = std::get<StyledText>(tokens.front());
+      const uint8_t wordBreak = run.noWrap ? 0 : run.wordBreak;
+      const uint8_t overflowWrap = run.noWrap ? 0 : run.overflowWrap;
+      if (wordBreak == 1 || overflowWrap) {
+        for (size_t i = 0; i <= text.size(); ++i) flags[i] |= SkUnicode::kGraphemeStart;
+        if (wordBreak == 1) prepared->hasIntraWordBreak = true;
+        if (overflowWrap) {
+          prepared->hasEmergencyBreak = true;
+          for (size_t i = 0; i < text.size(); ++i) flags[i] |= SkUnicode::kCssEmergencyBreak;
+        }
+        if (overflowWrap == 2 && text.size() > 1) {
+          prepared->hasMinContentBreak = true;
+          for (size_t i = 1; i < text.size(); ++i)
+            if (text[i] != u' ') flags[i] |= SkUnicode::kCssMinContentBreak;
+        }
+      }
       for (size_t i = 0; i < text.size(); ++i) {
-        if (text[i] != u' ') continue;
-        flags[i] = SkUnicode::kPartOfWhiteSpaceBreak;
-        if (text[i + 1] != u' ' && !noWrap[i + 1]) breaks.push_back(i + 1);
+        if (text[i] == u' ') {
+          flags[i] |= SkUnicode::kPartOfWhiteSpaceBreak;
+          if (i + 1 < text.size() && text[i + 1] != u' ' && !noWrap[i + 1]) {
+            flags[i + 1] |= SkUnicode::kSoftLineBreakBefore;
+            breaks.push_back(i + 1);
+          }
+        } else if (wordBreak == 1 && i > 0 && text[i - 1] != u' ' && !noWrap[i]) {
+          flags[i] |= SkUnicode::kSoftLineBreakBefore;
+          breaks.push_back(i);
+        }
       }
       breaks.push_back(text.size());
-      prepareAscii(true);
+      prepareAscii(wordBreak != 1);
       std::vector<InlineToken>().swap(tokens_);
       prepared_ = std::move(prepared);
       unicode_.reset();
@@ -494,6 +535,63 @@ class CoreTextInlineParagraph final : public InlineParagraph {
       }
       // icu borrows the text buffer.
       iterator->setText(u"", 0);
+    }
+    if (!wrapRanges.empty()) {
+      if (shapeAsciiRuns && prepared->attachments.empty()) {
+        for (size_t i = 0; i <= text.size(); ++i) flags[i] |= SkUnicode::kGraphemeStart;
+      } else if (auto grapheme = unicode.makeBreakIterator(SkUnicode::BreakType::kGraphemes);
+                 grapheme && grapheme->setText(text.data(), text.size())) {
+        for (auto pos = grapheme->first(); !grapheme->isDone(); pos = grapheme->next()) {
+          if (pos >= 0 && static_cast<size_t>(pos) <= text.size())
+            flags[pos] |= SkUnicode::kGraphemeStart;
+        }
+        grapheme->setText(u"", 0);
+      }
+      const auto nextCodepoint = [&](size_t& pos) -> SkUnichar {
+        const char16_t lead = text[pos++];
+        if (lead >= 0xD800 && lead <= 0xDBFF && pos < text.size()) {
+          const char16_t trail = text[pos];
+          if (trail >= 0xDC00 && trail <= 0xDFFF) {
+            ++pos;
+            return 0x10000 + ((static_cast<SkUnichar>(lead - 0xD800) << 10) |
+                              static_cast<SkUnichar>(trail - 0xDC00));
+          }
+        }
+        return lead;
+      };
+      const auto eastAsian = [&](SkUnichar c) {
+        return unicode.isIdeographic(c) || (c >= 0x3041 && c <= 0x30fa) ||
+            (c >= 0x1100 && c <= 0x11ff) || (c >= 0xac00 && c <= 0xd7a3) ||
+            (c >= 0xff66 && c <= 0xff9f);
+      };
+      for (const auto& range : wrapRanges) {
+        size_t current = range.start;
+        while (current < range.end) {
+          if (range.overflowWrap) {
+            flags[current] |= SkUnicode::kCssEmergencyBreak;
+            prepared->hasEmergencyBreak = true;
+          }
+          const SkUnichar previous = nextCodepoint(current);
+          if (current >= text.size()) break;
+          if (!SkUnicode::hasGraphemeStartFlag(flags[current])) continue;
+          const bool skipBreak = SkUnicode::hasPartOfWhiteSpaceBreakFlag(flags[current]) ||
+              SkUnicode::hasHardLineBreakFlag(flags[current]);
+          if (range.wordBreak == 1 && !skipBreak) {
+            flags[current] |= SkUnicode::kSoftLineBreakBefore;
+            prepared->hasIntraWordBreak = true;
+          }
+          if (range.wordBreak == 2) {
+            size_t peek = current;
+            if (eastAsian(previous) && eastAsian(nextCodepoint(peek)))
+              flags[current] = static_cast<SkUnicode::CodeUnitFlags>(
+                  flags[current] & ~SkUnicode::kSoftLineBreakBefore);
+          }
+          if (range.overflowWrap == 2 && !skipBreak) {
+            flags[current] |= SkUnicode::kCssMinContentBreak;
+            prepared->hasMinContentBreak = true;
+          }
+        }
+      }
     }
     for (size_t i = 1; i <= text.size(); ++i) {
       if (SkUnicode::hasHardLineBreakFlag(flags[i - 1])) hardBreaks.push_back(i);
@@ -550,6 +648,8 @@ class CoreTextInlineParagraph final : public InlineParagraph {
         mix(std::hash<double>{}(run->letter));
         mix(std::hash<double>{}(run->word));
         mix(run->noWrap);
+        mix(run->wordBreak);
+        mix(run->overflowWrap);
       } else {
         std::apply([&](auto... part) { (mix(std::hash<decltype(part)>{}(part)), ...); },
                    placeholderKey(std::get<PlaceholderStyle>(token)));
@@ -587,6 +687,7 @@ class CoreTextInlineParagraph final : public InlineParagraph {
     unwrapped_ = other.unwrapped_;
     preparedWidth_ = other.preparedWidth_;
     widths_ = other.widths_;
+    emergencySegmentEnd_ = 0;
     std::vector<InlineToken>().swap(tokens_);
     unicode_.reset();
   }
@@ -620,7 +721,7 @@ class CoreTextInlineParagraph final : public InlineParagraph {
     }
     if (!constraints && unwrapped_) {
       // an unbreakable paragraph keeps its line even when it overflows.
-      const bool unbreakable = prepared_->breaks.size() == 1;
+      const bool unbreakable = prepared_->breaks.size() == 1 && !prepared_->hasEmergencyBreak;
       if (unbreakable || (width >= *maximum_ &&
           (width >= 1e9 || (prepared_->ascii && comfortablyFits(*maximum_, width)) ||
           std::ranges::all_of(*lines_, [&](const Line& line) {
@@ -705,9 +806,67 @@ class CoreTextInlineParagraph final : public InlineParagraph {
   SkScalar getLongestLine() override { return longest_; }
   SkScalar getMinIntrinsicWidth() override {
     prepareLayout();
-    if (prepared_->breaks.size() == 1) return getMaxIntrinsicWidth();
+    if (prepared_->breaks.size() == 1 && !prepared_->hasMinContentBreak) return getMaxIntrinsicWidth();
     if (!minimum_) {
       minimum_ = 0;
+      if (prepared_->hasMinContentBreak) {
+        if (const auto& ascii = prepared_->ascii) {
+          size_t start = 0;
+          for (size_t i = 0; i < prepared_->breaks.size(); ++i) {
+            const size_t trimmed = ascii->trimmedBreaks[i];
+            size_t segStart = start;
+            for (size_t pos = start; pos < trimmed; ++pos) {
+              const size_t next = pos + 1;
+              if (next == trimmed || (prepared_->flags[next] & SkUnicode::kCssMinContentBreak)) {
+                *minimum_ = std::max(*minimum_, ascii->edges[pos] - ascii->origins[segStart]);
+                segStart = next;
+              }
+            }
+            start = prepared_->breaks[i];
+          }
+          return *minimum_;
+        }
+        size_t start = 0;
+        const auto& flags = prepared_->flags;
+        for (const size_t end : prepared_->breaks) {
+          if (end > start) {
+            auto word = makeLine(start, end);
+            const size_t trimmed = word.metrics.fEndExcludingWhitespaces;
+            bool splitInside = false;
+            for (size_t i = start + 1; i < trimmed; ++i) {
+              if (flags[i] & SkUnicode::kCssMinContentBreak) {
+                splitInside = true;
+                break;
+              }
+            }
+            if (!splitInside) {
+              *minimum_ = std::max(*minimum_, word.metrics.fWidth);
+            } else {
+              const auto& wordRuns = runs(word);
+              std::vector<Cluster> clusters;
+              bool needsSort = wordRuns.size() > 1;
+              for (const auto& run : wordRuns) {
+                if (!run.ordered) needsSort = true;
+                clusters.insert(clusters.end(), run.clusters.begin(), run.clusters.end());
+              }
+              if (needsSort)
+                std::ranges::sort(clusters, [](const Cluster& a, const Cluster& b) { return a.start < b.start; });
+              double width = 0;
+              for (const auto& cluster : clusters) {
+                if (cluster.start >= trimmed) break;
+                width += cluster.right - cluster.left;
+                if (cluster.end >= trimmed || (flags[cluster.end] & SkUnicode::kCssMinContentBreak)) {
+                  *minimum_ = std::max(*minimum_, width);
+                  width = 0;
+                }
+              }
+              *minimum_ = std::max(*minimum_, width);
+            }
+          }
+          start = end;
+        }
+        return *minimum_;
+      }
       if (const auto& ascii = prepared_->ascii) {
         size_t start = 0;
         for (size_t i = 0; i < prepared_->breaks.size(); ++i) {
@@ -1122,6 +1281,8 @@ class CoreTextInlineParagraph final : public InlineParagraph {
   }
 
   Line fitAscii(size_t start, double width, const AsciiShape& shape) {
+    if (start > 0 && prepared_->text[start - 1] != u' ')
+      return fit(start, prepared_->text.size(), width);
     const auto& breaks = prepared_->breaks;
     const auto first = std::upper_bound(breaks.begin(), breaks.end(), start);
     const auto advance = [&](size_t end) { return shape.origins[end] - shape.origins[start]; };
@@ -1136,6 +1297,8 @@ class CoreTextInlineParagraph final : public InlineParagraph {
       };
       if ((after != shape.trimmedBreaks.end() && atBoundary(*after)) ||
           (after != trimmedFirst && atBoundary(*(after - 1))))
+        return fit(start, prepared_->text.size(), width);
+      if (after == trimmedFirst && prepared_->hasEmergencyBreak && advance(*trimmedFirst) > width)
         return fit(start, prepared_->text.size(), width);
     }
     const auto best = after == trimmedFirst ? after : after - 1;
@@ -1181,17 +1344,117 @@ class CoreTextInlineParagraph final : public InlineParagraph {
     return line;
   }
 
+  size_t nextGrapheme(size_t index, size_t limit) const {
+    if (index >= limit) return limit;
+    ++index;
+    while (index < limit && !SkUnicode::hasGraphemeStartFlag(prepared_->flags[index])) ++index;
+    return index;
+  }
+
+  size_t prevGrapheme(size_t index, size_t start) const {
+    if (index <= start) return start;
+    --index;
+    while (index > start && !SkUnicode::hasGraphemeStartFlag(prepared_->flags[index])) --index;
+    return index;
+  }
+
+  Line fitEmergency(size_t start, size_t segmentEnd, double width, std::optional<Line> full = std::nullopt) {
+    const auto fullLine = [&]() -> Line {
+      if (full) return std::move(*full);
+      return makeLine(start, segmentEnd);
+    };
+    size_t contentEnd;
+    if (emergencySegmentEnd_ == segmentEnd) {
+      contentEnd = std::max(start, emergencyContentEnd_);
+    } else {
+      const bool hard = SkUnicode::hasHardLineBreakFlag(prepared_->flags[segmentEnd - 1]);
+      contentEnd = segmentEnd;
+      if (hard) {
+        --contentEnd;
+        if (contentEnd > 0 && prepared_->text[contentEnd] == u'\n' &&
+            prepared_->text[contentEnd - 1] == u'\r')
+          --contentEnd;
+      }
+      contentEnd = trim(0, contentEnd);
+      emergencySegmentEnd_ = segmentEnd;
+      emergencyContentEnd_ = contentEnd;
+      contentEnd = std::max(start, contentEnd);
+    }
+    const size_t firstEnd = nextGrapheme(start, contentEnd);
+    if (firstEnd >= contentEnd) return fullLine();
+
+    const size_t raw = width > 0
+        ? static_cast<size_t>(std::max<CFIndex>(0, CTTypesetterSuggestClusterBreak(typesetter(), start, width)))
+        : 0;
+    if (start + raw >= contentEnd) {
+      if (!full) full = makeLine(start, segmentEnd);
+      if (full->metrics.fWidth <= width) return std::move(*full);
+    }
+    size_t cut = std::min(contentEnd, start + raw);
+    if (cut < contentEnd && !SkUnicode::hasGraphemeStartFlag(prepared_->flags[cut]))
+      cut = prevGrapheme(cut, start);
+    if (cut <= start) cut = firstEnd;
+    if (cut >= contentEnd) cut = prevGrapheme(contentEnd, start);
+
+    auto line = makeLine(start, cut);
+    if (line.metrics.fWidth > width) {
+      while (cut > firstEnd && line.metrics.fWidth > width) {
+        cut = prevGrapheme(cut, start);
+        line = makeLine(start, cut);
+      }
+      if (line.metrics.fWidth > width) {
+        return (prepared_->flags[start] & SkUnicode::kCssEmergencyBreak) ? std::move(line) : fullLine();
+      }
+    } else {
+      for (;;) {
+        const size_t next = nextGrapheme(cut, contentEnd);
+        if (next >= contentEnd) {
+          if (!full) full = makeLine(start, segmentEnd);
+          if (full->metrics.fWidth <= width) return std::move(*full);
+          break;
+        }
+        auto wider = makeLine(start, next);
+        if (wider.metrics.fWidth > width) break;
+        cut = next;
+        line = std::move(wider);
+      }
+    }
+    if (!(prepared_->flags[cut] & SkUnicode::kCssEmergencyBreak)) return fullLine();
+    return line;
+  }
+
   Line fit(size_t start, size_t limit, double width) {
     if (width >= 1e9) return makeLine(start, limit);
     const auto first = std::upper_bound(prepared_->breaks.begin(), prepared_->breaks.end(), start);
-    if (*first == limit) return makeLine(start, limit);
-    const size_t suggestion = start + CTTypesetterSuggestLineBreak(typesetter(), start, width);
+    if (*first == limit) {
+      if (prepared_->hasEmergencyBreak) return fitEmergency(start, limit, width);
+      return makeLine(start, limit);
+    }
+    const size_t lineCount = static_cast<size_t>(
+        std::max<CFIndex>(0, CTTypesetterSuggestLineBreak(typesetter(), start, width)));
+    const size_t count = prepared_->hasIntraWordBreak
+        ? std::max(lineCount, static_cast<size_t>(
+              std::max<CFIndex>(0, CTTypesetterSuggestClusterBreak(typesetter(), start, width))))
+        : lineCount;
+    const size_t suggestion = start + count;
     const auto after = std::upper_bound(first, prepared_->breaks.end(), std::min(limit, suggestion));
     // core text may split an overlong word at a glyph cluster. css keeps that word intact.
     auto candidate = first == after ? first : after - 1;
+    if (first == after && prepared_->hasEmergencyBreak)
+      return fitEmergency(start, *first, width);
     auto line = makeLine(start, *candidate);
     while (candidate != first && line.metrics.fWidth > width)
       line = makeLine(start, *--candidate);
+    if (prepared_->hasIntraWordBreak && line.metrics.fWidth <= width) {
+      while (candidate + 1 != prepared_->breaks.end() && *(candidate + 1) <= limit) {
+        auto wider = makeLine(start, *(candidate + 1));
+        if (wider.metrics.fWidth > width) break;
+        ++candidate;
+        line = std::move(wider);
+      }
+    }
+    if (candidate == first && line.metrics.fWidth > width && prepared_->hasEmergencyBreak)
+      return fitEmergency(start, *first, width, std::move(line));
     return line;
   }
 
@@ -1244,6 +1507,7 @@ class CoreTextInlineParagraph final : public InlineParagraph {
   bool unwrapped_ = false;
   std::optional<WidthLayout> preparedWidth_;
   std::shared_ptr<RecentWidths> widths_;
+  size_t emergencySegmentEnd_ = 0, emergencyContentEnd_ = 0;
 };
 
 class CoreTextInlineBuilder final : public InlineParagraphBuilder {
@@ -1263,7 +1527,8 @@ class CoreTextInlineBuilder final : public InlineParagraphBuilder {
     const bool usesMarkerFont = sameFont(style, markerStyle_);
     auto font = usesMarkerFont ? markerFont_ : resolve(style);
     tokens_.emplace_back(StyledText{std::move(utf8), std::move(font.text), style.getLetterSpacing(),
-        style.getWordSpacing(), style.noSoftWrap(), std::move(font.openType)});
+        style.getWordSpacing(), style.noSoftWrap(), style.cssWordBreak(), style.cssOverflowWrap(),
+        std::move(font.openType)});
   }
 
   void addPlaceholder(const PlaceholderStyle& style) override { tokens_.emplace_back(style); }

@@ -1,5 +1,5 @@
 // Derived from One Android Compose, BSD-3-Clause.
-package dev.peach.core
+package dev.onejs.one.compose
 
 import android.content.Context
 import android.content.res.Configuration
@@ -215,6 +215,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import dev.onejs.one.R as OneR
+import dev.peach.core.composeBitmap
 import java.util.function.BiConsumer
 import java.util.function.BiFunction
 import java.util.function.Consumer

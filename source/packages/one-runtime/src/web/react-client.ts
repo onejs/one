@@ -12,6 +12,7 @@ import {
   renderDiagnosticsActive,
   renderHighlightsEnabled,
 } from '../../../one-v3/src/devMenu/inspect'
+import { resolveImageURL } from '../../../one-v3/src/platform/nativeImageSource'
 import {
   summarizeComponentRenders,
   type ProfilerCommitEntry,
@@ -4427,47 +4428,9 @@ function nativeDOMProps(instance: PeachInstance, dom: DOMInstance): Props {
   }
 }
 
-declare global {
-  var __oneServerURL: string | undefined
-  function __peachCall(op: 'assetURL', name: string): string
-}
-
-function isHttpURL(value: string | undefined): value is string {
-  return !!value && (value.startsWith('http://') || value.startsWith('https://'))
-}
-
-function resolveDocumentBaseURI(): string | undefined {
-  if (isHttpURL(globalThis.__oneServerURL)) return globalThis.__oneServerURL
-  // literal `process.env.ONE_SERVER_URL` (no optional chaining) so Bun's define inlines it
-  const envUrl =
-    typeof process !== 'undefined' && process.env ? process.env.ONE_SERVER_URL : undefined
-  // a simulated app's document is the simulator's page, so its bundle names its server
-  const bundleURL =
-    typeof __peachCall === 'function' ? __peachCall('bundleURL') : undefined
-  if (isHttpURL(bundleURL)) return isHttpURL(envUrl) ? envUrl : bundleURL
-  if (typeof document !== 'undefined' && isHttpURL(document.baseURI))
-    return document.baseURI
-  return isHttpURL(envUrl) ? envUrl : undefined
-}
-
-// root paths a native release build copied from public/, keyed to their bundled asset names;
-// literal `process.env.ONE_PUBLIC_ASSETS` so Bun's define inlines it
-const publicAssets: Record<string, string> | undefined = JSON.parse(
-  (typeof process !== 'undefined' && process.env
-    ? process.env.ONE_PUBLIC_ASSETS
-    : undefined) ?? 'null',
-)
-
-const imageSource = (value: unknown) => {
+function imageSource(value: unknown) {
   if (value === undefined || value === null || value === '') return undefined
-  const raw = String(value)
-  if (raw.startsWith('/') && !raw.startsWith('//')) {
-    const asset = publicAssets?.[raw.replace(/[?#].*/, '')]
-    if (asset) return __peachCall('assetURL', asset)
-    const base = resolveDocumentBaseURI()
-    if (base) return URL.parse(raw, base)?.href ?? raw
-  }
-  return raw
+  return resolveImageURL(String(value))
 }
 
 const svgRootSourceKeys = ['viewBox', 'preserveAspectRatio', 'width', 'height']

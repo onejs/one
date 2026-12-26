@@ -1,5 +1,5 @@
 // Derived from One Android Compose, BSD-3-Clause.
-package dev.peach.core
+package dev.onejs.one.compose
 
 import android.content.Context
 import androidx.compose.foundation.layout.wrapContentHeight

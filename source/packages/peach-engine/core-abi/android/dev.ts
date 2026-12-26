@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { loadOneOptions } from '@one/bundler/project-options'
 import { command } from '../../../one-native-engine/src/testNative/transport'
+import { sha256 } from '../build/file-hash'
 import { androidApp, assembleInstalledAndroidApp } from './assemble'
 import { startEmulator } from './emulator'
 import { androidABI, type AndroidRuntimeTarget } from './runtime'
@@ -117,7 +117,7 @@ export async function openAndroidDevHost({
     const dump = await shell('dumpsys', 'package', applicationId).catch(() => '')
     return /lastUpdateTime=([^\r\n]+)/.exec(dump)?.[1]?.trim() ?? ''
   }
-  const apkDigest = createHash('sha256').update(readFileSync(apk)).digest('hex')
+  const apkDigest = sha256(apk)
   const receiptFile = join(
     root,
     '.one/native',
