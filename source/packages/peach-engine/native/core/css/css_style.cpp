@@ -1131,14 +1131,14 @@ std::vector<std::pair<int, std::string_view>> peach_core_impl::cssStyleViewTrans
   return names;
 }
 
-CssSelectionPaint peach_core_impl::cssStyleSelection(CssHost& host, int slot) {
+// the nearest element whose ::selection names a color gives it, from the element at `slot` up
+static CssSelectionPaint declaredSelection(CssHost& host, int slot) {
   CssSelectionPaint paint;
   auto* style = host.style;
-  if (!host.hasSelection(slot)) return paint;
+  if (!style || !style->document.hasPseudoRules(GeneratedPseudo::Selection)) return paint;
   std::vector<Node> ancestors;
-  for (int at = host.parent(slot); at >= 0;
-       at = host.parent(at)) {
-    if (const auto* element = style ? style->document.elementAt(at) : nullptr; element && element->computed)
+  for (int at = slot; at >= 0; at = host.parent(at)) {
+    if (const auto* element = style->document.elementAt(at); element && element->computed)
       ancestors.push_back(element->node);
   }
   const auto rgba = [](const peach_style_entry& entry) {
@@ -1157,11 +1157,49 @@ CssSelectionPaint peach_core_impl::cssStyleSelection(CssHost& host, int slot) {
       if (const auto* color = highlight->entry(StyleGroup::Paint, PEACH_FIELD_backgroundColor)) paint.background = rgba(*color);
     if (paint.color && paint.background) break;
   }
+  return paint;
+}
+
+CssSelectionPaint peach_core_impl::cssStyleSelection(CssHost& host, int slot) {
+  if (!host.hasSelection(slot)) return {};
+  auto paint = declaredSelection(host, host.parent(slot));
   if (!paint.background && !paint.color) {
     paint.color = std::array{1.0f, 1.0f, 1.0f, 1.0f};
     paint.background = std::array{0.1f, 0.28f, 0.5f, 1.0f};
   }
   return paint;
+}
+
+CssSelectionPaint peach_core_impl::cssStyleFieldSelection(CssHost& host, int slot) {
+  PlatformColorScope palette(host.state.platformColor, host.state.colorTraits);
+  return declaredSelection(host, slot);
+}
+
+std::optional<Color> peach_core_impl::cssStyleFieldPlaceholder(CssHost& host, int slot) {
+  if (!host.style || slot < 0 || !host.live(slot)) return {};
+  const auto node = styleNode(host, slot);
+  const auto* element = host.style->document.element(node);
+  if (!element || !element->computed) return {};
+  PlatformColorScope palette(host.state.platformColor, host.state.colorTraits);
+  return host.style->queries.placeholderColor(node, host.style->values);
+}
+
+uint64_t peach_core_impl::cssStylePseudoRevision(const CssStyle* style) {
+  return style ? style->queries.pseudoRevision() : 0;
+}
+
+bool peach_core_impl::cssStyleHasPlaceholderRules(const CssStyle* style) {
+  return style && style->document.hasPseudoRules(GeneratedPseudo::Placeholder);
+}
+
+bool peach_core_impl::cssStyleWatchPlaceholder(CssStyle* style, int slot) {
+  if (!style || slot < 0) return false;
+  style->queries.watchPlaceholder(uint32_t(slot));
+  return true;
+}
+
+std::optional<std::vector<int>> peach_core_impl::cssStyleTakeRestyledPlaceholders(CssStyle* style) {
+  return style ? style->queries.takeRestyledPlaceholders() : std::nullopt;
 }
 
 void peach_core_impl::cssStylePositionBackground(CssHost& host) {
@@ -2238,25 +2276,6 @@ uint32_t peach_core_impl::cssTextStyle(CssHost& host, int slot,
     if (const auto color = css.queries.placeholderColor(node, css.values)) {
       std::copy(color->begin(), color->end(), output->placeholder);
       output->has_placeholder = 1;
-    }
-  }
-  output->has_selection_background = 0;
-  {
-    PlatformColorScope palette(host.state.platformColor, host.state.colorTraits);
-    StyleInputs inputs;
-    inputs.dark = host.device().dark != 0;
-    for (int at = slot; at >= 0; at = host.parent(at)) {
-      const auto* ancestor = css.document.elementAt(at);
-      if (!ancestor || !ancestor->computed) continue;
-      const auto highlight = css.queries.computePseudo(
-          ancestor->node, GeneratedPseudo::Selection, StyleHints{.tag = "#selection"},
-          css.values, inputs);
-      if (!highlight) continue;
-      if (const auto* bg = highlight->entry(StyleGroup::Paint, PEACH_FIELD_backgroundColor)) {
-        std::copy_n(bg->value, 4, output->selection_background);
-        output->has_selection_background = 1;
-        break;
-      }
     }
   }
   return 1;

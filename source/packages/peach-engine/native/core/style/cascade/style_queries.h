@@ -49,6 +49,12 @@ class StyleQueries {
   std::shared_ptr<const ComputedStyle> computePseudo(
       Node, GeneratedPseudo, StyleHints, ValueResolver&, StyleInputs, bool* cacheable = nullptr);
   std::optional<Color> placeholderColor(Node, ValueResolver&);
+  // names a slot whose platform field shows its ::placeholder color, and which is still to be read
+  void watchPlaceholder(uint32_t slot);
+  // the watched slots a restyle reached since the last call, or nothing where any color can have changed
+  std::optional<std::vector<int>> takeRestyledPlaceholders();
+  // moves with each restyle, those that change what a pseudo-element takes and no element's own style included
+  uint64_t pseudoRevision() const { return restyles_ + placeholderRevision_ + queries_.containerRevision(); }
   std::shared_ptr<const ComputedStyle> resolveVirtualChildStyle(
       Node parent, std::string_view tag, std::string_view classes, ValueResolver&);
 
@@ -144,6 +150,7 @@ class StyleQueries {
   SharedValue customValue(QueryElement, std::string_view) const;
   QueryElement parent(QueryElement) const;
   bool hasOverride(QueryElement, std::string_view) const;
+  void dropPlaceholderColors();
 
   StyleDocument& document_;
   ReactiveQueries queries_;
@@ -164,6 +171,13 @@ class StyleQueries {
     std::optional<Color> color;
   };
   std::unordered_map<QueryElement, PlaceholderColor> placeholderColors_;
+  std::unordered_set<uint32_t> watchedPlaceholders_, restyledPlaceholders_;
+  uint64_t restyles_ = 0, placeholderRevision_ = 0;
+  struct PlaceholderInputs { uint64_t colors, variables, containers; };
+  // the revisions of the last take
+  std::optional<PlaceholderInputs> takenPlaceholders_;
+  // whether a color read since the colors were dropped asked a variable or a container
+  bool placeholderReadsVariable_ = false, placeholderReadsContainer_ = false;
   uint32_t initialUse_ = 0;
   uint64_t simplePlansRevision_ = 0;
   // slots fill on first use; constructing all of them up front dirtied about 1 MB per app

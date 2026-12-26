@@ -80,6 +80,8 @@ class ReactiveQueries {
   bool readsContainerSize(QueryElement) const;
   void sizeReaders(std::vector<QueryElement>&) const;
   bool setContentBoxes(std::span<const QueryContentBox>);
+  // moves whenever a container's size, axes, names or writing mode change
+  uint64_t containerRevision() const { return containerRevision_; }
   void customPropertiesChanged(QueryElement, std::span<const uint32_t> names);
   void propertyRegistrationsChanged(std::span<const uint32_t> names);
   void setReads(QueryElement, QueryReads);
@@ -159,7 +161,7 @@ class ReactiveQueries {
     uint64_t revision = 0;
     bool visible = false;
   };
-  uint64_t propertyRevision_ = 0;
+  uint64_t propertyRevision_ = 0, containerRevision_ = 0;
   std::vector<PropertyReach> propertyReach_;
   std::vector<QueryElement> propertyPath_;
   std::vector<QueryElement> pending_;

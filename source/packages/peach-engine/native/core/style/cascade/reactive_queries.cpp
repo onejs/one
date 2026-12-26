@@ -244,6 +244,7 @@ void ReactiveQueries::setContainer(QueryElement element, std::span<const uint32_
   const bool namesChanged = !std::ranges::equal(container.names, names);
   std::vector<uint32_t> affected;
   if (eligibility || namesChanged) {
+    ++containerRevision_;
     affected = container.names;
     affected.insert(affected.end(), names.begin(), names.end());
     if (eligibility) affected.push_back(0);
@@ -288,6 +289,7 @@ bool ReactiveQueries::setContentBoxes(std::span<const QueryContentBox> boxes) {
 
 void ReactiveQueries::updateContainerInputs(QueryElement element, QueryInputs changed) {
   if (!changed) return;
+  ++containerRevision_;
   const auto found = containerWatches_.find(element);
   if (found == containerWatches_.end()) return;
   const bool vertical = containers_.at(element).value.vertical;

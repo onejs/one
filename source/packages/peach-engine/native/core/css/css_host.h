@@ -227,6 +227,14 @@ bool cssStyleMeasureAnchors(CssHost&);
 bool cssStyleHasAnchors(const CssStyle*);
 std::vector<std::pair<int, std::string_view>> cssStyleViewTransitionNames(const CssStyle*);
 CssSelectionPaint cssStyleSelection(CssHost&, int slot);
+// what the page's ::selection gives a field, whose text and band the platform draws
+CssSelectionPaint cssStyleFieldSelection(CssHost&, int slot);
+// the color the page's ::placeholder gives it, whether its placeholder shows or not
+std::optional<peach::css::Color> cssStyleFieldPlaceholder(CssHost&, int slot);
+uint64_t cssStylePseudoRevision(const CssStyle*);
+bool cssStyleHasPlaceholderRules(const CssStyle*);
+bool cssStyleWatchPlaceholder(CssStyle*, int slot);
+std::optional<std::vector<int>> cssStyleTakeRestyledPlaceholders(CssStyle*);
 bool cssStyleAnchorLayout(CssHost&, int slot, peach_core_style::Authored&);
 int cssStyleDocumentViewport(CssHost&);
 CssScrollPresentation cssStyleScrollPresentation(CssHost&, int slot);

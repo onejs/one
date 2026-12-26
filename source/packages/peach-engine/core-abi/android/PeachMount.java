@@ -784,9 +784,12 @@ public final class PeachMount {
   private final LongSparseArray<Boolean> gpuCanvases = new LongSparseArray<>();
   private final LongSparseArray<Boolean> drawings = new LongSparseArray<>();
   private final LongSparseArray<JSONObject> inputProps = new LongSparseArray<>();
+  private final LongSparseArray<Integer> placeholderColors = new LongSparseArray<>();
   private final LongSparseArray<ArrayList<InputCommand>> inputCommands = new LongSparseArray<>();
   private PeachEditText domFocusTarget;
   private PeachEditText domBlurTarget;
+  // the field with selected text, which a restyle can give another ::selection
+  private PeachEditText selectedField;
   private boolean applyingDOMFocus;
   private final Runnable applyDOMFocus = this::applyDOMFocus;
   private final LongSparseArray<KeyboardGesture> keyboardGestures = new LongSparseArray<>();
@@ -1019,6 +1022,10 @@ public final class PeachMount {
         ((PeachDOMPresentation) view).apply(domPresentationProps.get(handle));
     }
     dirtyDOMPresentations.clear();
+    if (selectedField != null) {
+      if (selectedField.isAttachedToWindow() && selectedField.hasSelection()) selectedField.styleSelection();
+      else selectedField = null;
+    }
     if (!scrollCommands.isEmpty() || scrollAnchors.size() != 0) {
       ViewTreeObserver observer = root.getViewTreeObserver();
       observer.removeOnPreDrawListener(applyScrollCommands);
@@ -1233,7 +1240,7 @@ public final class PeachMount {
     if (drawings.get(handle) != null) return new Node(new PeachDrawing(context, handle), null);
     if (inputProps.get(handle) != null)
       return new Node(new PeachEditText(context, handle, inputEvents,
-          canStartNativeInput, takeNativeTouch), null);
+          canStartNativeInput, takeNativeTouch, field -> selectedField = field), null);
     switch (kind) {
       case TEXT:
         if (inline) return new Node(new PeachText.InlineLabel(context), null);
@@ -2117,11 +2124,8 @@ public final class PeachMount {
       JSONObject props = new JSONObject(json);
       putViewProperties(inputProps, handle, props);
       Node node = nodes.get(handle);
-      if (node != null && node.view instanceof PeachEditText) {
-        PeachEditText field = (PeachEditText) node.view;
-        field.configure(props);
-        if (core != 0) field.applyDOMColors(core);
-      }
+      if (node != null && node.view instanceof PeachEditText)
+        ((PeachEditText) node.view).configure(props);
     } catch (JSONException exception) {
       throw new IllegalArgumentException("Invalid Android text input props", exception);
     }
@@ -2226,8 +2230,17 @@ public final class PeachMount {
     }
   }
 
+  // the page's ::placeholder color, null while no rule of it applies
+  void showPlaceholderColor(long handle, Integer color) {
+    if (color == null) placeholderColors.remove(handle);
+    else placeholderColors.put(handle, color);
+    View view = view(handle);
+    if (view instanceof PeachEditText) ((PeachEditText) view).setPlaceholderColor(color);
+  }
+
   void releaseInput(long handle) {
     removeViewProperties(inputProps, handle);
+    placeholderColors.remove(handle);
     inputCommands.remove(handle);
   }
 
@@ -2982,6 +2995,7 @@ public final class PeachMount {
       if (replace && input != null) {
         PeachEditText field = (PeachEditText) label;
         field.configure(input);
+        field.setPlaceholderColor(placeholderColors.get(handle));
         if (previousInput != null) field.restoreEditor(previousInput, restoreFocus);
         else if (input.optBoolean("autoFocus")) field.focusInput();
         ArrayList<InputCommand> pending = inputCommands.get(handle);
@@ -2999,7 +3013,6 @@ public final class PeachMount {
         label.setTypeface(fieldTypeface(paragraph, fontWeight));
         if (node.paragraph != null) field.applyParagraph(node.paragraph, metrics.density);
         field.applyDOMPadding(core, metrics.density);
-        field.applyDOMColors(core);
       } else if (label instanceof PeachDOMPicker) {
         label.setTextColor(foreground);
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSize);

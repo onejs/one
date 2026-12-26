@@ -554,6 +554,9 @@ void peachAndroidVectorText(const peach_vector::VectorText& text, peach_vector::
   }
 }
 
+jint peachAndroidColor(const float* rgba) { return color(rgba); }
+jint peachAndroidColor(const double* rgba) { return color(rgba); }
+
 extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachText_read(
     JNIEnv* env, jclass, jlong handle, jlong node, jlong revision, jlong paintRevision) {
   auto* core = reinterpret_cast<peach_core*>(handle);
@@ -601,21 +604,6 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachEditText_readDOMP
       pixels(geometry.offset_rect.width - box.x - box.width),
       pixels(geometry.offset_rect.height - box.y - box.height)};
   env->SetIntArrayRegion(target, 0, 4, padding);
-  return JNI_TRUE;
-}
-
-extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachEditText_readDOMColors(
-    JNIEnv* env, jclass, jlong handle, jlong node, jintArray target) {
-  peach_css_text_style style{};
-  if (!peach_node_css_text_style(reinterpret_cast<peach_core*>(handle), node, &style))
-    return JNI_FALSE;
-  const jint colors[] = {
-      style.has_placeholder ? 1 : 0,
-      style.has_placeholder ? color(style.placeholder) : 0,
-      style.has_selection_background ? 1 : 0,
-      style.has_selection_background ? color(style.selection_background) : 0,
-  };
-  env->SetIntArrayRegion(target, 0, 4, colors);
   return JNI_TRUE;
 }
 

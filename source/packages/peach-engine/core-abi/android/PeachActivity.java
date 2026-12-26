@@ -2348,6 +2348,10 @@ public class PeachActivity extends PeachActivityBase {
 
   private void showSystemButton(long node, int state) { mount.showSystemButton(node, state, pressX, pressY); }
 
+  private void showPlaceholderColor(long node, boolean styled, int color) {
+    mount.showPlaceholderColor(node, styled ? color : null);
+  }
+
   private void configureViewFeedback(long node, String props) {
     mount.configureViewFeedback(node, props);
   }

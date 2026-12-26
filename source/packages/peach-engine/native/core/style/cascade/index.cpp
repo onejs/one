@@ -548,6 +548,7 @@ void StyleDocument::indexChunk(Sheet& sheet, uint32_t chunkOrder,
   for (size_t i = 0; i < ruleCount; ++i) {
     const auto& rule = chunk.rules[ordered ? i : static_cast<size_t>(perm[i] & 0xffffffffu)];
     const auto& selector = chunk.selectors[rule.selector];
+    if (selector.generated != GeneratedPseudo::None) pseudoMask_ |= 1u << uint8_t(selector.generated);
     const bool generatesContent = selector.generated != GeneratedPseudo::None &&
       std::ranges::any_of(chunk.blocks[rule.block].in(chunk.declarations), [&](const Declaration& declaration) {
         return atoms_.text(declaration.name) == "content";
@@ -663,7 +664,7 @@ void StyleDocument::rebuildIndex() {
   rules_.clear();
   ruleStates_ = 0;
   ancestorFeatureMask_.fill(0);
-  generatedMask_ = 0;
+  generatedMask_ = pseudoMask_ = 0;
   generatedBloom_ = {};
   generatedUniversal_ = {};
   invalidations_.clear();

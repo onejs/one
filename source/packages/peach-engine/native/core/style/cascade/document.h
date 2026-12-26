@@ -199,6 +199,11 @@ public:
     ensureIndex();
     return generatedMask_ & (1u << uint8_t(pseudo));
   }
+  // whether a sheet has any rule for this pseudo-element, of any element
+  bool hasPseudoRules(GeneratedPseudo pseudo) const {
+    ensureIndex();
+    return pseudoMask_ & (1u << uint8_t(pseudo));
+  }
   std::string_view placeholder(Node origin) const;
   // an input button's label, which html draws from its value; empty elsewhere
   std::string_view buttonLabel(const Element&) const;
@@ -487,7 +492,7 @@ private:
     h ^= h >> 32;
     return {(h >> 6) & 3, uint64_t(1) << (h & 63)};
   }
-  uint8_t generatedMask_ = 0;
+  uint8_t generatedMask_ = 0, pseudoMask_ = 0;
   std::array<std::array<uint64_t, 4>, size_t(GeneratedPseudo::Count)> generatedBloom_{};
   std::array<bool, size_t(GeneratedPseudo::Count)> generatedUniversal_{};
   bool indexDirty_ = false;

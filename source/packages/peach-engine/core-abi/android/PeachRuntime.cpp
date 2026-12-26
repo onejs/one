@@ -1,5 +1,6 @@
 #include "../core/bridge-commit.h"
 #include "../core/core.h"
+#include "../core/css.h"
 #include "../input/host_scroll.h"
 #include "../markdown/markdown-jsc.h"
 #include "../mount/PeachMeasurement.h"
@@ -247,6 +248,7 @@ struct Runtime {
   jmethodID androidKeyboardFocus = nullptr;
   jmethodID virtualKeyboardVisibility = nullptr;
   jmethodID configureInput = nullptr, commandInput = nullptr, releaseInput = nullptr;
+  jmethodID showPlaceholderColor = nullptr;
   jmethodID configureDateInput = nullptr;
   jmethodID configureRangeInput = nullptr;
   jmethodID configureCheckable = nullptr;
@@ -343,6 +345,11 @@ struct Runtime {
   // each button element and the peach_system_button its view last showed
   std::unordered_map<peach_node, uint32_t> systemButtons;
   uint64_t systemButtonGeneration = 0;
+  // each text field and the ::placeholder color its view last showed
+  std::unordered_map<peach_node, std::optional<jint>> textFields;
+  // those of them the page's style does not name yet as restyles reach them
+  std::vector<peach_node> unwatchedTextFields;
+  bool placeholdersStyled = false;
   // each one/game world's frame, drawn on the page's device and copied into its canvas
   std::unordered_map<peach_node, wgpu::Texture> worldTargets;
 
@@ -492,6 +499,7 @@ struct Runtime {
   }
 
   host::FrameResult mountFrame(double time);
+  void showPlaceholderColors();
 
   bool registerRuntimeTasks() {
     if (taskPollFd >= 0) return true;
@@ -581,6 +589,7 @@ struct Runtime {
   void publishCommitChanges(CommitChanges& changes) {
     for (auto node : changes.released) {
       if (scrollOptions.erase(node)) publishScrollOptions(node, nullptr);
+      textFields.erase(node);
       for (auto entry = configurations.lower_bound({node, ""});
            entry != configurations.end() && entry->first.first == node;) {
         for (const auto value : entry->second) JSValueUnprotect(context, value);
@@ -1524,7 +1533,10 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
   if (viewMethod && activity) {
     const auto spec = op == "gestureRemoveSwitch" ? nullptr : javaString(env, context, arg(2), error);
     const auto target = static_cast<jlong>(node(1));
-    if (!*error) env->CallVoidMethod(activity, viewMethod, target, spec);
+    if (!*error) {
+      env->CallVoidMethod(activity, viewMethod, target, spec);
+      if (op == "textInput" && textFields.try_emplace(node(1)).second) unwatchedTextFields.push_back(node(1));
+    }
     if (spec) env->DeleteLocalRef(spec);
     return result;
   }
@@ -1603,6 +1615,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     return result;
   }
   if (op == "textInputRelease") {
+    textFields.erase(node(1));
     if (activity) env->CallVoidMethod(activity, releaseInput, static_cast<jlong>(node(1)));
     return result;
   }
@@ -2313,6 +2326,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     retiredMounts.clear();
     cameraZooms.clear();
     systemButtons.clear();
+    textFields.clear();
+    unwatchedTextFields.clear();
     markdownHost.reset();
 
 #ifdef PEACH_ANDROID_DRAWING
@@ -2477,6 +2492,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.openFile = env->GetMethodID(type, "openFile",
         "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.showSystemButton = env->GetMethodID(type, "showSystemButton", "(JI)V");
+    runtime.showPlaceholderColor = env->GetMethodID(type, "showPlaceholderColor", "(JZI)V");
     runtime.materialColor = env->GetMethodID(type, "materialColor", "(Ljava/lang/String;ZZ)Ljava/lang/String;");
     runtime.speechCapability = env->GetMethodID(type, "speechCapability", "(Z)I");
     runtime.motionAvailability = env->GetMethodID(type, "motionAvailability", "()I");
@@ -2570,8 +2586,10 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
             "One could not restore an Android view configuration");
       return;
     }
-    // the new activity's views show no button yet, and a wallpaper change brings new colors
+    // the new activity's views show no button or color yet, and a wallpaper change brings new colors
     for (auto& [node, shown] : runtime.systemButtons) shown = 0;
+    for (auto& [node, shown] : runtime.textFields) shown.reset();
+    runtime.placeholdersStyled = false;
     runtime.systemButtonGeneration = 0;
     if (runtime.plainSurface) runtime.readMaterialText();
     runtime.applyStatusBar();
@@ -2811,6 +2829,37 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachCameraView_closeProce
   peach::frames::close(uint32_t(channel));
 }
 
+void Runtime::showPlaceholderColors() {
+  if (textFields.empty()) return;
+  const peach_core_impl::SurfaceScope scope(core, surface);
+  if (!scope) return;
+  std::erase_if(unwatchedTextFields, [&](peach_node node) {
+    return !textFields.contains(node) ||
+        peach_core_impl::cssStyleWatchPlaceholder(core, peach_core_impl::slotOf(core, node));
+  });
+  // a page without a rule keeps the theme's color, but for the one frame that takes the last rule away
+  const bool styled = peach_core_impl::cssStyleHasPlaceholderRules(core);
+  const bool wasStyled = std::exchange(placeholdersStyled, styled);
+  if (!styled && !wasStyled) return;
+  const auto show = [&](peach_node node, std::optional<jint>& shown) {
+    std::optional<jint> color;
+    if (const auto named = peach_core_impl::cssStyleFieldPlaceholder(core, peach_core_impl::slotOf(core, node)))
+      color = peachAndroidColor(named->data());
+    if (color == shown) return;
+    shown = color;
+    env->CallVoidMethod(activity, showPlaceholderColor, jlong(node), jboolean(color.has_value()),
+        color.value_or(0));
+  };
+  const auto restyled = peach_core_impl::cssStyleTakeRestyledPlaceholders(core);
+  if (!restyled || !wasStyled) {
+    for (auto& [node, shown] : textFields) show(node, shown);
+    return;
+  }
+  for (const int slot : *restyled)
+    if (const auto field = textFields.find(core->table->handle(slot)); field != textFields.end())
+      show(field->first, field->second);
+}
+
 host::FrameResult Runtime::mountFrame(double time) {
   sampleValues();
   if (!surface) return {};
@@ -2832,6 +2881,7 @@ host::FrameResult Runtime::mountFrame(double time) {
       env->CallVoidMethod(activity, showSystemButton, jlong(node), jint(state));
     }
   }
+  showPlaceholderColors();
   jlongArray retired = nullptr;
   if (!retiredMounts.empty()) {
     const auto count = static_cast<jsize>(retiredMounts.size());
@@ -3075,6 +3125,28 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachEditText_domCompo
       static_cast<peach_dom_edit_kind>(phase), text.data(), text.size());
   wakeAfterText(env);
   return allowed != 0;
+}
+
+extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachEditText_pseudoRevision(JNIEnv*, jclass, jlong node) {
+  if (!runtime.core) return 0;
+  const peach_core_impl::SurfaceScope scope(runtime.core, static_cast<peach_node>(node));
+  return scope ? static_cast<jlong>(peach_core_impl::cssStylePseudoRevision(runtime.core)) : 0;
+}
+
+extern "C" JNIEXPORT jintArray JNICALL Java_dev_peach_core_PeachEditText_readSelectionColors(
+    JNIEnv* env, jclass, jlong node) {
+  if (!runtime.core) return nullptr;
+  const peach_core_impl::SurfaceScope scope(runtime.core, static_cast<peach_node>(node));
+  if (!scope) return nullptr;
+  const auto paint = peach_core_impl::cssStyleFieldSelection(runtime.core,
+      peach_core_impl::slotOf(runtime.core, static_cast<peach_node>(node)));
+  if (!paint.color && !paint.background) return nullptr;
+  const jint colors[] = {paint.background ? peachAndroidColor(paint.background->data()) : 0,
+      paint.color ? peachAndroidColor(paint.color->data()) : 0};
+  const jsize count = paint.color ? 2 : 1;
+  const auto result = env->NewIntArray(count);
+  if (result) env->SetIntArrayRegion(result, 0, count, colors);
+  return result;
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_dev_peach_core_PeachActivity_commandShortcuts(
