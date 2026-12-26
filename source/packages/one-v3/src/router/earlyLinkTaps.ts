@@ -3,13 +3,16 @@ import { recoverSkew, skewRecoveryQuery } from './skewRecovery'
 
 export type HydrateMode = 'load' | 'paint' | 'intent'
 
-// hold a Link tap until the router connects, and release it if boot fails. with
-// deferred hydration, also hold the latest other click until hydration settles
-// (webMount sends it then) and load the client once the page has painted or on
-// the first sign of input.
+type DeferredBoot = {
+  mode: Exclude<HydrateMode, 'load'>
+  preloads: string[]
+  entry: string
+}
+
+// even an eager client can still be fetching its route when a server button is tapped.
 export function earlyLinkTaps(
   reloadOnMissingAssets: boolean,
-  deferred?: { mode: Exclude<HydrateMode, 'load'>; preloads: string[]; entry: string },
+  hydration?: 'load' | DeferredBoot,
 ) {
   const reload = reloadOnMissingAssets
     ? `if(missing&&(${recoverSkew.toString()})(q,a&&a.href))return;`
@@ -17,7 +20,7 @@ export function earlyLinkTaps(
   const stylesheet = reloadOnMissingAssets ? "||t.rel==='stylesheet'" : ''
   // move capture from the window to just after react on its root. from then
   // on only a click stopped there can need holding, even after the first idle.
-  const hold = deferred
+  const hold = hydration
     ? 'function click(e){var c=e.target,r=globalThis.__oneRootReady;' +
       "if(r&&this===window){removeEventListener('click',click,true);r.addEventListener('click',click,true);return}" +
       'if(failed||(!e.isTrusted&&e!==globalThis.__onePendingClick))return;delete globalThis.__onePendingClick;' +
@@ -46,17 +49,13 @@ export function earlyLinkTaps(
     'if(location.search.includes(q)){var u=new URL(location.href);' +
     "u.search=u.search.slice(1).split('&').filter(function(p){return !p.startsWith(q)}).join('&');" +
     "history.replaceState(history.state,'',u)}" +
-    (deferred ? deferredBoot(deferred) : '') +
+    (hydration && hydration !== 'load' ? deferredBoot(hydration) : '') +
     // leave the head as the app rendered it: react hydrates head scripts in order
     ';document.currentScript.remove()})()'
   )
 }
 
-function deferredBoot({
-  mode,
-  preloads,
-  entry,
-}: NonNullable<Parameters<typeof earlyLinkTaps>[1]>) {
+function deferredBoot({ mode, preloads, entry }: DeferredBoot) {
   const boot =
     'var booted;function boot(){if(booted)return;booted=1;var d=document;' +
     `${jsonExpression(preloads, true)}.forEach(function(u){var l=d.createElement('link');l.rel='modulepreload';l.href=u;d.head.append(l)});` +

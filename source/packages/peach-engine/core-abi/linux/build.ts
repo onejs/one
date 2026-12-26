@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { readCoreABI } from '../apple/runtime'
@@ -51,10 +51,9 @@ function run(command: string, args: string[], env = process.env) {
 }
 
 mkdirSync(output, { recursive: true })
-const bundle = join(output, 'app.js')
 if (values.routes) {
   const config = await nativeBundleOptions(values.config, resolve(here, '../../../..'))
-  const { code } = await bundleDesktopApp({
+  await bundleDesktopApp({
     platform: 'linux',
     root: config.projectRoot,
     plugins: config.plugins,
@@ -62,14 +61,13 @@ if (values.routes) {
     reactNative: config.reactNative,
     output,
   })
-  writeFileSync(bundle, code)
 } else if (values.entry) {
   run(process.execPath, [
     'build',
     resolve(values.entry),
     '--target=bun',
     '--define=__DEV__=false',
-    '--outfile=' + bundle,
+    '--outfile=' + join(output, 'app.js'),
   ])
 }
 if (values['bundle-only']) process.exit(0)

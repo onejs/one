@@ -2479,6 +2479,10 @@ void placeMatchedChildren(YogaSwiftTree& tree, YGNodeRef root, int32_t rootSlot)
     const double y = match.position ? source.y - own.y - size.height * match.y : 0;
     const auto child = tree.child(slot, 0);
     const peach_swift::Proposal proposal{size.width, size.height};
+    // the match borrows the source's frame but stays in its own list and container.
+    const auto& context = tree.cache(slot);
+    tree.container = context.container;
+    tree.listMargins = context.listMargins;
     tree.place(child, x, y, size, proposal, {});
     if (!peach_swift::hostLaysOutChildren(tree.kind(child)))
       peach_swift::placeChildren(tree, child, size, proposal);
@@ -7401,9 +7405,12 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
           double commitY = origin ? old[1] : roundFrame(y, scale);
           if (!origin && scale == 0 && binding.point > 0 &&
               peach_style_store::layoutStyleFlag(slot, peach_style_store::field("_pixelSnapped"))) {
-            commitX = std::floor(x * binding.point + 1e-6) / binding.point;
+            const auto floorPixel = [point = binding.point](double value) {
+              return std::floor(peach_layout::snapHalfPixel(value, point) * point + 1e-6) / point;
+            };
+            commitX = floorPixel(x);
             commitY = peach_style_store::layoutStyleFlag(slot, peach_style_store::field("_uikitLabel"))
-                ? roundFrame(y, binding.point) : std::floor(y * binding.point + 1e-6) / binding.point;
+                ? roundFrame(y, binding.point) : floorPixel(y);
           }
           Commit commit{slot, binding.tag, {
               commitX, commitY,

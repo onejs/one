@@ -20,15 +20,15 @@ type PrefabNode = {
   }[]
 }
 
-const prefabs = /* @__PURE__ */ new AssetStore<readonly PrefabNode[]>(
+const prefabs = /* @__PURE__ */ new AssetStore<ReturnType<typeof parse>>(
   'prefab',
-  (nodes) => nodes.length * 64,
+  ({ nodes }) => nodes.length * 64,
   true,
 )
 
 type Opened = ReturnType<typeof open>
 type ReadSkin = ReturnType<typeof glbSkins>
-function parse({ gltf, part, roots }: Opened, readSkin?: ReadSkin) {
+function parse({ gltf, part, roots, held }: Opened, readSkin?: ReadSkin) {
   const nodes: PrefabNode[] = []
   const skins = new Map<number, ReturnType<ReadSkin>>()
   const visit = (index: number, parent: number) => {
@@ -39,6 +39,7 @@ function parse({ gltf, part, roots }: Opened, readSkin?: ReadSkin) {
       skin = skins.get(node.skin)
       if (!skin) {
         skin = readSkin(node.skin)
+        held.push(skin.id)
         skins.set(node.skin, skin)
       }
     }
@@ -64,9 +65,9 @@ function parse({ gltf, part, roots }: Opened, readSkin?: ReadSkin) {
   }
   try {
     for (const root of roots) visit(root, -1)
-    return nodes
+    return { nodes, held }
   } catch (error) {
-    for (const skin of skins.values()) release(skin.id)
+    held.forEach(release)
     throw error
   }
 }
@@ -79,25 +80,26 @@ export function prefab(
   options: AssetOptions & { attribute?: string } = {},
 ): number {
   sceneHooks.first.add(spawnInstances)
-  const prepare = (data: ArrayBuffer) => {
-    const opened = open(data, options)
+  // the material cache belongs to a single load, including when a skinned buffer reloads.
+  let first = typeof source === 'function' ? undefined : open(source, options)
+  if (first && !first.gltf.skins?.length) return register(parse(first), options)
+  const id = register(async () => {
+    const opened =
+      first ?? open(typeof source === 'function' ? await source() : source, options)
+    first = undefined
     if (!opened.gltf.skins?.length) return parse(opened)
-    return async () => {
-      const { glbSkins } = await import('./glbAnimation')
-      return parse(opened, glbSkins(opened, options.pool))
-    }
-  }
-  const data =
-    typeof source === 'function'
-      ? async () => {
-          const prepared = prepare(await source())
-          return typeof prepared === 'function' ? prepared() : prepared
-        }
-      : prepare(source)
+    const { glbSkins } = await import('./glbAnimation')
+    return parse(opened, glbSkins(opened, options.pool))
+  }, options)
+  if (typeof source !== 'function') hold(id)
+  return id
+}
+
+function register(data: Parameters<typeof prefabs.register>[0], options: AssetOptions) {
   const id = prefabs.register(data, {
     ...options,
     forEachDependency(visit) {
-      const nodes = prefabs.get(id)
+      const nodes = prefabs.get(id)?.nodes
       if (!nodes) return
       for (const { parts, rig } of nodes) {
         for (const part of parts) {
@@ -107,12 +109,8 @@ export function prefab(
         if (rig) visit(rig.skeleton)
       }
     },
-    onDrop: (nodes) => {
-      const rigs = new Set(nodes.flatMap((node) => (node.rig ? [node.rig.skeleton] : [])))
-      for (const skeleton of rigs) release(skeleton)
-    },
+    onDrop: ({ held }) => held.forEach(release),
   })
-  if (typeof source !== 'function' && typeof data === 'function') hold(id)
   return id
 }
 
@@ -122,7 +120,7 @@ const Spawned = /* @__PURE__ */ tag('PrefabSpawned')
 
 function spawnInstances(world: World) {
   for (const owner of Array.from(world.query(Instance, Not(Spawned)), (row) => row.id)) {
-    const nodes = prefabs.resolve(world.entity(owner).get(Instance).prefab)?.value
+    const nodes = prefabs.resolve(world.entity(owner).get(Instance).prefab)?.value.nodes
     if (!nodes) continue
     const ids: number[] = []
     for (const node of nodes) {

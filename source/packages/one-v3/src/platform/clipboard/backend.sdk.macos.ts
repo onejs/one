@@ -59,8 +59,7 @@ const backend: ClipboardDriver = {
     }
   },
   async setImage(base64Image) {
-    const payload = base64Image.replace(/^data:[^,]*,/, '')
-    const bytes = new TextEncoder().encode(payload)
+    const bytes = new TextEncoder().encode(base64Image)
     const data = Data.initBase64EncodedOptions(bytes.buffer, ['ignoreUnknownCharacters'])
     const bitmap = data && NSBitmapImageRep.initData(data)
     const image = bitmap && bitmap.representation('png', new Map())

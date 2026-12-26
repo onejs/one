@@ -133,6 +133,10 @@ void StyleDocument::indexSelector(const SheetChunk& chunk, const Selector& selec
     }
     if (std::ranges::find(rules, rule) == rules.end()) rules.push_back(rule);
   };
+  // transitive steps repeat the same walk when duplicated
+  const auto walk = [&](Relation relation) {
+    if (route.empty() || route.back() != relation) route.push_back(relation);
+  };
   for (const auto& instruction : code) {
     const auto op = instruction.op;
     switch (op) {
@@ -177,12 +181,13 @@ void StyleDocument::indexSelector(const SheetChunk& chunk, const Selector& selec
         route.push_back(Relation::Parent);
         break;
       case SelectorOp::Ancestor:
-        route.push_back(Relation::Ancestor);
+        walk(Relation::Ancestor);
         break;
       case SelectorOp::Previous:
       case SelectorOp::Preceding:
         add({SelectorOp::Previous}, true);
-        route.push_back(op == SelectorOp::Previous ? Relation::Previous : Relation::Preceding);
+        if (op == SelectorOp::Previous) route.push_back(Relation::Previous);
+        else walk(Relation::Preceding);
         break;
       case SelectorOp::Child:
         add({SelectorOp::Has});
@@ -190,14 +195,16 @@ void StyleDocument::indexSelector(const SheetChunk& chunk, const Selector& selec
         break;
       case SelectorOp::Descendant:
         add({SelectorOp::Has});
-        route.push_back(Relation::Descendant);
+        walk(Relation::Descendant);
         add({SelectorOp::Has});
         break;
       case SelectorOp::Next:
       case SelectorOp::Following:
         route.push_back(Relation::Parent);
         add({SelectorOp::Has});
-        route.back() = op == SelectorOp::Next ? Relation::Next : Relation::Following;
+        route.pop_back();
+        if (op == SelectorOp::Next) route.push_back(Relation::Next);
+        else walk(Relation::Following);
         break;
       case SelectorOp::Tag:
       case SelectorOp::PseudoElement:
@@ -219,49 +226,78 @@ bool StyleDocument::holds(Slot slot, Feature feature) const {
   }
 }
 
-bool StyleDocument::reached(Slot candidate, Slot changed, std::span<const Relation> route) const {
-  if (route.empty()) return candidate == changed;
+// stamps every element that can follow `route` to `changed`. each step visits an element
+// once, however many ways lead to it, so a step is at most one pass over the document
+bool StyleDocument::traceBack(Slot changed, std::span<const Relation> route) {
+  if (traceStamps_.size() < elements_.size()) traceStamps_.resize(elements_.size());
+  traced_.assign(1, changed);
+  traceStamps_[changed] = ++traceStamp_;
+  for (; !route.empty() && !traced_.empty(); route = route.first(route.size() - 1)) {
+    ++traceStamp_;
+    tracedNext_.clear();
+    // false where an earlier walk of this step went on from, so a walk can stop there
+    const auto visit = [&](Slot slot) {
+      if (slot == noSlot || traceStamps_[slot] == traceStamp_) return false;
+      traceStamps_[slot] = traceStamp_;
+      tracedNext_.push_back(slot);
+      return true;
+    };
+    const auto visitChildren = [&](Slot parent) {
+      for (Slot slot = elements_[parent].first; slot != noSlot; slot = elements_[slot].next) visit(slot);
+      for (const Node child : generatedChildren(elements_[parent].node))
+        if (child) visit(child.slot);
+    };
+    for (const Slot slot : traced_) {
+      const auto& element = elements_[slot];
+      switch (route.back()) {
+        case Relation::Parent:
+          visitChildren(slot);
+          break;
+        case Relation::Ancestor: {
+          size_t next = tracedNext_.size();
+          visitChildren(slot);
+          while (next < tracedNext_.size()) visitChildren(tracedNext_[next++]);
+          break;
+        }
+        case Relation::Previous:
+          visit(element.next);
+          break;
+        case Relation::Preceding:
+          for (Slot at = element.next; visit(at);) at = elements_[at].next;
+          break;
+        case Relation::Peer:
+          if (element.parent == noSlot) visit(slot);
+          else if (elements_[element.parent].first == noSlot ||
+              traceStamps_[elements_[element.parent].first] != traceStamp_)
+            visitChildren(element.parent);
+          break;
+        case Relation::Child:
+          visit(element.parent);
+          break;
+        case Relation::Descendant:
+          for (Slot at = element.parent; visit(at);) at = elements_[at].parent;
+          break;
+        case Relation::Next:
+          visit(element.previous);
+          break;
+        case Relation::Following:
+          for (Slot at = element.previous; visit(at);) at = elements_[at].previous;
+          break;
+      }
+    }
+    traced_.swap(tracedNext_);
+  }
+  return !traced_.empty();
+}
+
+bool StyleDocument::reachesTraced(Slot candidate, std::span<const Relation> route) const {
+  if (route.empty()) return traceStamps_[candidate] == traceStamp_;
   const auto& subject = elements_[candidate];
   const auto remaining = route.subspan(1);
-  switch (route.front()) {
-    case Relation::Parent:
-      return subject.parent != noSlot && reached(subject.parent, changed, remaining);
-    case Relation::Previous:
-      return subject.previous != noSlot && reached(subject.previous, changed, remaining);
-    case Relation::Ancestor:
-      for (Slot slot = subject.parent; slot != noSlot; slot = elements_[slot].parent)
-        if (reached(slot, changed, remaining)) return true;
-      return false;
-    case Relation::Preceding:
-      for (Slot slot = subject.previous; slot != noSlot; slot = elements_[slot].previous)
-        if (reached(slot, changed, remaining)) return true;
-      return false;
-    case Relation::Child:
-      if (remaining.empty()) return elements_[changed].parent == candidate;
-      for (Slot slot = subject.first; slot != noSlot; slot = elements_[slot].next)
-        if (reached(slot, changed, remaining)) return true;
-      return false;
-    case Relation::Descendant:
-      if (remaining.empty()) {
-        for (Slot slot = elements_[changed].parent; slot != noSlot; slot = elements_[slot].parent)
-          if (slot == candidate) return true;
-        return false;
-      }
-      for (Slot slot = subject.first; slot != noSlot; slot = nextDescendant(subject, elements_[slot]))
-        if (reached(slot, changed, remaining)) return true;
-      return false;
-    case Relation::Next:
-      return subject.next != noSlot && reached(subject.next, changed, remaining);
-    case Relation::Following:
-      for (Slot slot = subject.next; slot != noSlot; slot = elements_[slot].next)
-        if (reached(slot, changed, remaining)) return true;
-      return false;
-    case Relation::Peer:
-      if (subject.parent == noSlot) return reached(candidate, changed, remaining);
-      for (Slot slot = elements_[subject.parent].first; slot != noSlot; slot = elements_[slot].next)
-        if (reached(slot, changed, remaining)) return true;
-      return false;
-  }
+  if (route.front() == Relation::Parent)
+    return subject.parent != noSlot && reachesTraced(subject.parent, remaining);
+  for (Slot slot = subject.parent; slot != noSlot; slot = elements_[slot].parent)
+    if (reachesTraced(slot, remaining)) return true;
   return false;
 }
 
@@ -347,12 +383,34 @@ void StyleDocument::changeFeature(Slot slot, Feature feature) {
         }
       }
     }
+    // walking up from each candidate is bounded by tree depth only along a single ancestor
+    // chain; sibling chains, :has() steps, and nested ancestors trace back once from the change
+    const std::span<const Relation> route = set.route;
+    size_t upCount = 0;
     if (set.subject) {
-      for (const Slot candidate : candidates->second)
-        if (reached(candidate, slot, set.route)) mark(candidate);
+      bool seenAncestor = false;
+      for (; upCount < route.size(); ++upCount) {
+        const Relation step = route[upCount];
+        if (step == Relation::Parent) continue;
+        if (step == Relation::Ancestor && !seenAncestor) { seenAncestor = true; continue; }
+        break;
+      }
+    }
+    const auto up = route.first(upCount);
+    if (!traceBack(slot, route.subspan(upCount))) continue;
+    if (up.empty()) {
+      if (!set.subject) {
+        for (const Slot candidate : traced_) mark(candidate);
+      } else if (traced_.size() <= candidates->second.size()) {
+        for (const Slot candidate : traced_)
+          if (candidates->second.contains(candidate)) mark(candidate);
+      } else {
+        for (const Slot candidate : candidates->second)
+          if (traceStamps_[candidate] == traceStamp_) mark(candidate);
+      }
     } else {
-      for (const auto& element : elements_)
-        if (element.node && reached(element.node.slot, slot, set.route)) mark(element.node.slot);
+      for (const Slot candidate : candidates->second)
+        if (reachesTraced(candidate, up)) mark(candidate);
     }
   }
 }
@@ -548,6 +606,7 @@ void StyleDocument::indexChunk(Sheet& sheet, uint32_t chunkOrder,
   for (size_t i = 0; i < ruleCount; ++i) {
     const auto& rule = chunk.rules[ordered ? i : static_cast<size_t>(perm[i] & 0xffffffffu)];
     const auto& selector = chunk.selectors[rule.selector];
+    if (selector.generated != GeneratedPseudo::None) pseudoMask_ |= 1u << uint8_t(selector.generated);
     const bool generatesContent = selector.generated != GeneratedPseudo::None &&
       std::ranges::any_of(chunk.blocks[rule.block].in(chunk.declarations), [&](const Declaration& declaration) {
         return atoms_.text(declaration.name) == "content";
@@ -663,7 +722,7 @@ void StyleDocument::rebuildIndex() {
   rules_.clear();
   ruleStates_ = 0;
   ancestorFeatureMask_.fill(0);
-  generatedMask_ = 0;
+  generatedMask_ = pseudoMask_ = 0;
   generatedBloom_ = {};
   generatedUniversal_ = {};
   invalidations_.clear();

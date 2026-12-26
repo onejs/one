@@ -12,13 +12,18 @@ struct Record {
   uint64_t revision = 0;
   std::vector<uint8_t> bytes;
   std::shared_ptr<peach_pixel_surface::Pin> pixels;
+  std::shared_ptr<peach_walk::DecodedLeafPicture> picture;
   bool live = true;
+
+  void replace(uint16_t next, size_t length) {
+    if (type != next || !length) picture.reset();
+    type = next;
+  }
 };
 
 std::vector<std::unique_ptr<Record>> records;
 size_t storedCount = 0;
 uint64_t clock = 0;
-uint64_t generation = 1;
 
 inline Record* findRecord(int slot) {
   return slot >= 0 && static_cast<size_t>(slot) < records.size()
@@ -61,7 +66,7 @@ void store(int slot, uint16_t type, std::vector<uint8_t> bytes,
                     sameBytes(record.bytes, bytes.data(), bytes.size());
   record.live = true;
   if (same) return;
-  record.type = type;
+  record.replace(type, bytes.size());
   record.bytes = std::move(bytes);
   record.revision = ++clock;
 }
@@ -75,7 +80,7 @@ bool store(int slot, uint16_t type, const uint8_t* bytes, size_t length) {
     return false;
   }
   record.live = true;
-  record.type = type;
+  record.replace(type, length);
   if (length) record.bytes.assign(bytes, bytes + length);
   else record.bytes.clear();
   record.revision = ++clock;
@@ -91,7 +96,9 @@ bool clear(int slot, uint16_t type) {
   return false;
 }
 
-uint64_t epoch() { return generation; }
+std::shared_ptr<peach_walk::DecodedLeafPicture>& decodedPicture(int slot) {
+  return ensureRecord(slot).picture;
+}
 
 View read(int slot) {
   const auto* record = findRecord(slot);
@@ -123,7 +130,6 @@ void reset() {
   records.clear();
   storedCount = 0;
   clock = 0;
-  ++generation;
 }
 
 void snapshot(peach_core_scene::SnapshotWriter& out) {
@@ -145,7 +151,6 @@ void snapshot(peach_core_scene::SnapshotWriter& out) {
 void restore(peach_core_scene::SnapshotReader& in) {
   records.clear();
   storedCount = 0;
-  ++generation;
   clock = in.value<uint64_t>();
   const auto count = in.value<uint32_t>();
   for (uint32_t index = 0; index < count; ++index) {

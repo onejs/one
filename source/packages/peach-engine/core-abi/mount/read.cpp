@@ -13,6 +13,7 @@
 #include "../../native/scene_table.h"
 #include "../../native/core/style/border_style.h"
 #include "../../native/core/style/gradient_style.h"
+#include "../../native/layout/inline_layout.h"
 #include "../../native/layout/layout.h"
 #include "../../native/core/style/style_store.h"
 #include "../../native/core/style/visual_style.h"
@@ -108,10 +109,29 @@ void visitNode(peach_core* core, int slot, int parent, const MountWalk& walk, co
 #endif
   const bool hasBackgroundClip =
       peach_style_store::backgroundHasTextClip(slot) || peach_style_store::backgroundHasBorderAreaClip(slot);
+  const auto* inlinePieces =
+      (i[kPaintBits] & kPaintFill) && peach_layout::inlineBoxPainted(slot)
+          ? peach_layout::inlineFragments(slot) : nullptr;
+  const bool hasInlineFragments = inlinePieces && inlinePieces->size() >= 2;
   const bool ownVisible = peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_visible;
   if (hasClipOrMask || blur > 0 ||
-      (ownVisible && (hasGradient || hasBorder || hasShadows || hasBorderImage || hasBackgroundClip))) {
-    if (hasBorder && !hasGradient && !hasShadows && blur <= 0 && !hasClipOrMask && !hasBorderImage &&
+      (ownVisible && (hasGradient || hasBorder || hasShadows || hasBorderImage || hasBackgroundClip ||
+                      hasInlineFragments))) {
+    if (hasInlineFragments) {
+      // wrapped inline fragments depend on layout geometry, not just localPaintRevision
+      uint64_t hash = 14695981039346656037ull;
+      const auto mix = [&](uint64_t word) { hash = (hash ^ word) * 1099511628211ull; };
+      mix(static_cast<uint64_t>(core->cold[slot].localPaintRevision));
+      mix(static_cast<uint64_t>(core->active->device.dark));
+      for (int corner = 0; corner < 4; ++corner) mix(std::bit_cast<uint64_t>(d[kRadii + corner] + 0.0));
+      for (const auto& piece : *inlinePieces) {
+        mix(std::bit_cast<uint64_t>(piece.x + 0.0));
+        mix(std::bit_cast<uint64_t>(piece.y + 0.0));
+        mix(std::bit_cast<uint64_t>(piece.width + 0.0));
+        mix(std::bit_cast<uint64_t>(piece.height + 0.0));
+      }
+      node.background_revision = (hash & ~(uint64_t{1} << 63)) | (uint64_t{1} << 62);
+    } else if (hasBorder && !hasGradient && !hasShadows && blur <= 0 && !hasClipOrMask && !hasBorderImage &&
         !hasBackgroundClip) {
       // hash border values alone so background-color transitions never bump background_revision
       uint64_t hash = 14695981039346656037ull;

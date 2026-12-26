@@ -23,15 +23,11 @@
 #include "../../native/paint/damage.h"
 #include "../../native/paint/walk_order.h"
 #include "../../native/scene_table.h"
-#include "include/core/SkCanvas.h"
-#include "include/core/SkColorSpace.h"
-#include "include/core/SkImageInfo.h"
-#include "include/core/SkSurface.h"
+#include "PeachBitmap.h"
 #include "peach_core_closure_fields.h"
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <android/bitmap.h>
 #include <cmath>
 #include <cstring>
 #include <jni.h>
@@ -596,18 +592,9 @@ static jobject skImageToBitmap(JNIEnv* env, const sk_sp<SkImage>& image) {
   env->DeleteLocalRef(configClass);
   env->DeleteLocalRef(bitmapClass);
   if (!bitmap || env->ExceptionCheck()) return nullptr;
-  AndroidBitmapInfo bitmapInfo{};
-  void* pixels = nullptr;
-  if (AndroidBitmap_getInfo(env, bitmap, &bitmapInfo) != ANDROID_BITMAP_RESULT_SUCCESS ||
-      bitmapInfo.format != ANDROID_BITMAP_FORMAT_RGBA_8888 ||
-      AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) {
-    env->DeleteLocalRef(bitmap);
-    return nullptr;
-  }
-  const auto info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
-      kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
-  const bool copied = image->readPixels(nullptr, info, pixels, bitmapInfo.stride, 0, 0);
-  AndroidBitmap_unlockPixels(env, bitmap);
+  const bool copied = peach::android::withBitmapPixels(env, bitmap, [&](const SkPixmap& pixels) {
+    return image->readPixels(nullptr, pixels, 0, 0);
+  });
   if (!copied) {
     env->DeleteLocalRef(bitmap);
     return nullptr;
@@ -631,8 +618,11 @@ extern "C" JNIEXPORT jdoubleArray JNICALL Java_dev_peach_core_PeachBackground_re
   }
   if (paintBits & peach_scene::kPaintFill) {
     const auto clip = peach_style_store::backgroundClip(slot);
+    const bool lines = !peach_style_store::backgroundHasTextClip(slot) &&
+        !peach_style_store::backgroundClipsText(clip) &&
+        peach_core_impl::painterInlineFillClip(core, slot, words);
     const int fillFlags =
-        (peach_style_store::backgroundClipsText(clip) ? peach_composite::kPaintGlyphClipped : 0) |
+        (peach_style_store::backgroundClipsText(clip) || lines ? peach_composite::kPaintGlyphClipped : 0) |
         (peach_style_store::backgroundClipsBorderArea(clip) ? peach_composite::kPaintBorderAreaClipped : 0);
     if (fillFlags) words.insert(words.end(), {double(peach_composite::kPaintFillItem | fillFlags), 0});
   }
@@ -738,27 +728,14 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachVector_raster(
   if (peach_vector_read(reinterpret_cast<peach_core*>(handle), node, &bytes, &length, &revision) != PEACH_OK
       || revision == static_cast<uint64_t>(previous)) return previous;
 
-  AndroidBitmapInfo bitmapInfo{};
-  void* pixels = nullptr;
-  if (AndroidBitmap_getInfo(env, bitmap, &bitmapInfo) != ANDROID_BITMAP_RESULT_SUCCESS ||
-      bitmapInfo.format != ANDROID_BITMAP_FORMAT_RGBA_8888 ||
-      AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) return previous;
-  const auto info = SkImageInfo::Make(bitmapInfo.width, bitmapInfo.height, kRGBA_8888_SkColorType,
-      kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
-  auto surface = SkSurfaces::WrapPixels(info, pixels, bitmapInfo.stride);
-  if (surface) {
-    auto* canvas = surface->getCanvas();
-    canvas->clear(SK_ColorTRANSPARENT);
+  const bool rendered = peach::android::drawBitmap(env, bitmap, [&](SkCanvas* canvas, SkISize size) {
     canvas->scale(density, density);
     if (length) {
       std::vector<double> words(length / sizeof(double));
       std::memcpy(words.data(), bytes, length);
-      peachDrawVector(canvas, words.data(), words.size(), bitmapInfo.width / density, bitmapInfo.height / density);
+      peachDrawVector(canvas, words.data(), words.size(), size.width() / density, size.height() / density);
     }
-  }
-  const bool rendered = bool(surface);
-  surface.reset();
-  AndroidBitmap_unlockPixels(env, bitmap);
+  });
   return rendered ? static_cast<jlong>(revision) : previous;
 }
 
@@ -796,18 +773,14 @@ extern "C" JNIEXPORT jintArray JNICALL Java_dev_peach_core_PeachVector_svgSize(J
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachVector_rasterSvg(
     JNIEnv* env, jclass, jlong handle, jobject bitmap) {
   auto& svg = **reinterpret_cast<std::shared_ptr<peach_paint::SvgImage>*>(handle);
-  AndroidBitmapInfo bitmapInfo{};
-  void* pixels = nullptr;
-  if (AndroidBitmap_getInfo(env, bitmap, &bitmapInfo) != ANDROID_BITMAP_RESULT_SUCCESS ||
-      bitmapInfo.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return JNI_FALSE;
-  const auto raster = svg.raster(svg.size(), bitmapInfo.width / svg.size().width());
-  if (!raster || AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS)
-    return JNI_FALSE;
-  const auto info = SkImageInfo::Make(bitmapInfo.width, bitmapInfo.height, kRGBA_8888_SkColorType,
-      kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
-  const bool read = raster->readPixels(nullptr, info, pixels, bitmapInfo.stride, 0, 0);
-  AndroidBitmap_unlockPixels(env, bitmap);
-  return read;
+  const auto viewport = svg.size();
+  const auto picture = svg.picture(viewport);
+  if (!picture) return JNI_FALSE;
+  return peach::android::drawBitmap(env, bitmap, [&](SkCanvas* canvas, SkISize size) {
+    // android rounds the two pixel dimensions independently at fractional densities.
+    canvas->scale(size.width() / viewport.width(), size.height() / viewport.height());
+    canvas->drawPicture(picture);
+  });
 }
 
 namespace {

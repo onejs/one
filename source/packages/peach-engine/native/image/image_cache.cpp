@@ -40,6 +40,9 @@ void ImageCache::maybe_free(int id) {
   Key& k = keys_[id];
   if (k.in_cache || k.in_pending || k.indexed || !k.holders.empty() || k.picture_refs > 0)
     return;
+  // an unfinished picture owns its key ids until it commits or is discarded.
+  for (const auto& recording : picture_recordings_)
+    if (recording.contains(id)) return;
   ids_.erase(k.text);
   k = Key{};
   free_keys_.push_back(id);
@@ -71,27 +74,24 @@ void ImageCache::index(int id, bool add) {
     file(header_sources_, text.substr(0, source));
 }
 
-void ImageCache::unhold(int id, int node_id) {
-  auto& holders = keys_[id].holders;
-  holders.erase(std::remove(holders.begin(), holders.end(), node_id), holders.end());
-}
-
 void ImageCache::track(int node_id, Node& node, int key, int request) {
   const int old_key = node.key;
   const int old_request = node.request;
   if (old_key == key && old_request == request) return;
-  for (const int old : {old_key, old_request})
-    if (old && old != key && old != request) unhold(old, node_id);
-  for (const int add : {key, request}) {
-    if (!add || add == old_key || add == old_request) continue;
-    auto& holders = keys_[add].holders;
-    if (std::find(holders.begin(), holders.end(), node_id) == holders.end())
-      holders.push_back(node_id);
-  }
+  const auto unhold = [&](int id) {
+    if (!id || id == key || id == request) return;
+    std::erase(keys_[id].holders, node_id);
+    maybe_free(id);
+  };
+  unhold(old_key);
+  if (old_request != old_key) unhold(old_request);
+  const auto hold = [&](int id) {
+    if (id && id != old_key && id != old_request) keys_[id].holders.push_back(node_id);
+  };
+  hold(key);
+  if (request != key) hold(request);
   node.key = key;
   node.request = request;
-  maybe_free(old_key);
-  maybe_free(old_request);
 }
 
 int ImageCache::node_hold(int node_id, const std::string& key, bool cached, bool has_image) {
@@ -101,7 +101,6 @@ int ImageCache::node_hold(int node_id, const std::string& key, bool cached, bool
   node.token = cached && id && keys_[id].in_cache ? keys_[id].cache.token : 0;
   node.has_image = has_image;
   node.held_uri = has_image ? node.load.uri : std::nullopt;
-  maybe_free(id);
   return node.has_image || node.key || node.request || node.queued || node.failed || node.deferred_token;
 }
 
@@ -144,68 +143,16 @@ const ImageLoadState& ImageCache::load_state(int id) const {
   const auto node = nodes_.find(id);
   return node == nodes_.end() ? empty : node->second.load;
 }
-ImageLoadCheckpoint ImageCache::load_checkpoint() const {
-  ImageLoadCheckpoint out;
-  out.serial = load_token_serial_;
-  out.queue_serial = queue_serial_;
-  out.queued.assign(queued_.begin(), queued_.end());
-  out.deferred_serial = deferred_serial_;
-  out.deferred.assign(deferred_.begin(), deferred_.end());
-  out.failed.assign(failed_nodes_.begin(), failed_nodes_.end());
-  for (const auto& [id, node] : nodes_) out.loads.emplace_back(id, node.load);
-  out.painted.assign(painted_order_.begin(), painted_order_.end());
-  return out;
-}
-void ImageCache::load_restore(const ImageLoadCheckpoint& checkpoint) {
-  for (const int id : failed_nodes_) nodes_[id].failed = false;
-  failed_nodes_.clear();
-  for (const auto& [token, id] : queued_) { nodes_[id].queued = false; nodes_[id].queue_token = 0; }
-  queued_.clear();
-  queued_count_ = 0;
-  take_deferred();
-  load_token_serial_ = std::max(load_token_serial_, checkpoint.serial);
-  for (const auto& [id, load] : checkpoint.loads) {
-    auto& node = nodes_[id];
-    node.load = load;
-    track(id, node, node.key, load.request_key ? intern(*load.request_key) : 0);
-  }
-  painted_order_.assign(checkpoint.painted.begin(), checkpoint.painted.end());
-  painted_.clear();
-  painted_.insert(checkpoint.painted.begin(), checkpoint.painted.end());
-  ++painted_generation_;
-  queue_serial_ = std::max(queue_serial_, checkpoint.queue_serial);
-  for (const auto& [token, id] : checkpoint.queued) {
-    auto& node = nodes_[id];
-    node.queued = true;
-    node.queue_token = token;
-    queued_.emplace(token, id);
-  }
-  queued_count_ = queued_.size();
-  deferred_serial_ = std::max(deferred_serial_, checkpoint.deferred_serial);
-  for (const auto& [token, id] : checkpoint.deferred) {
-    nodes_[id].deferred_token = token;
-    deferred_.emplace(token, id);
-  }
-  for (const int id : checkpoint.failed) {
-    auto& node = nodes_[id];
-    node.failed = true;
-    node.failure = failed_nodes_.insert(failed_nodes_.end(), id);
-  }
-}
 bool ImageCache::load_source_current(int id, const std::string& source) const {
   return load_state(id).source_key == source;
 }
 void ImageCache::load_source(int id, std::string uri, std::string source, std::optional<std::string> file) {
-  auto& node = nodes_[id];
-  node.painted_generation = 0;
-  auto& load = node.load;
+  auto& load = nodes_[id].load;
   load.uri = std::move(uri); load.source_key = std::move(source); load.file_source_key = std::move(file);
   load.started = load.ended = false;
 }
 void ImageCache::load_clear_source(int id) {
-  auto& node = nodes_[id];
-  node.painted_generation = 0;
-  auto& load = node.load;
+  auto& load = nodes_[id].load;
   load.uri.reset(); load.source_key.reset(); load.started = load.ended = false;
 }
 bool ImageCache::load_invalidate(int id) {
@@ -220,7 +167,7 @@ ImageRequestToken ImageCache::load_ensure(int id, const std::string& key) {
   if (changed) { load_invalidate(id); nodes_[id].load.request_key = key; }
   auto& node = nodes_[id];
   const int request = intern(key);
-  track(id, node, node.key, request); maybe_free(request);
+  track(id, node, node.key, request);
   return {node.load.token.value_or(0), changed, bool(node.key || node.request || node.queued || node.failed)};
 }
 ImageAcquisition ImageCache::load_acquire(int id, const ImageAcquireInput& input) {
@@ -513,18 +460,6 @@ int ImageCache::node_draw(int node_id, bool recording, bool touch) {
     if (!node.has_image || k.cache.token != node.token) return 0;
   }
   if (node.detached) return 1;
-  if (node.painted_generation != painted_generation_) {
-    if (const auto& source = node.load.source_key; source && !painted_.count(*source)) {
-      painted_.insert(*source);
-      painted_order_.push_back(*source);
-      if (painted_order_.size() > 20000) {
-        painted_.erase(painted_order_.front());
-        painted_order_.pop_front();
-        ++painted_generation_;
-      }
-    }
-    node.painted_generation = painted_generation_;
-  }
   if (recording && recording_picture()) picture_recordings_.back().insert(node.key);
   if (!in_paint_ || recording) return 2;
   mark(node, paint_owner_);
@@ -581,7 +516,10 @@ void ImageCache::picture_begin() { picture_recordings_.emplace_back(); }
 void ImageCache::picture_end(int host) {
   auto keys = std::move(picture_recordings_.back());
   picture_recordings_.pop_back();
-  if (!host) return;
+  if (!host) {
+    for (const int key : keys) maybe_free(key);
+    return;
+  }
   if (keys.empty()) {
     picture_release(host);
     return;

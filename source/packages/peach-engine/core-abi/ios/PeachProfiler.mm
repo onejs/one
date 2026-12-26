@@ -101,6 +101,7 @@ struct BridgeRecord {
   char route[128];
   uint64_t bytes;
   double seconds;
+  double wallMs;
   bool idle;
   uint32_t depth;
   uintptr_t pcs[peach_native_sampler::kMaxFrames];
@@ -507,7 +508,7 @@ NSArray* describeStack(const uintptr_t* pcs, uint32_t depth, bool leafIsPc) {
 }
 
 // a stall with its backtrace named leaf first, or null when no turn reached the threshold.
-id describeStall(const StallRecord& stall, NSString* phase = nil) {
+id describeStall(const StallRecord& stall) {
   if (stall.durationSec <= 0) return NSNull.null;
   NSArray* stack = describeStack(stall.pcs, stall.depth, true);
   NSMutableDictionary* phases = [NSMutableDictionary dictionary];
@@ -528,7 +529,7 @@ id describeStall(const StallRecord& stall, NSString* phase = nil) {
   NSMutableDictionary* described = [@{
     @"startWallMs": @(stall.startWallMs),
     @"durationMs": @(roundMs(stall.durationSec)),
-    @"phase": phase ?: dominant,
+    @"phase": dominant,
     @"phases": phases,
     @"route": utf8(stall.route),
     @"idle": @(stall.idle),
@@ -625,6 +626,7 @@ NSArray* describeSlowBridgeCalls(const std::vector<BridgeRecord>& calls) {
       @"op": utf8(call.op),
       @"bytes": @(call.bytes),
       @"durationMs": @(roundMs(call.seconds)),
+      @"wallMs": @(call.wallMs),
       @"route": utf8(call.route),
       @"idle": @(call.idle),
       @"nativeStack": describeStack(call.pcs, call.depth, false),
@@ -663,6 +665,7 @@ void recordSlowBridgeCall(const char* op, size_t opLength, const char* detail, s
   strlcpy(slot.route, PeachDiagnosticsCurrentRouteName(), sizeof(slot.route));
   slot.bytes = bytes;
   slot.seconds = seconds;
+  slot.wallMs = double(gSession.startWallMs) + roundMs(now - gSession.startMono);
   slot.idle = PeachDiagnosticsInteraction(now).idle;
   // the frames above the sink are the crossing and the javascript that made it.
   void* frames[peach_native_sampler::kMaxFrames + 1];
@@ -1604,16 +1607,19 @@ struct InteractionStats {
   }
   bool turn(double turnSec, const double* phases, size_t count, double caCommitSec) {
     busySec += turnSec;
+    double attributed = caCommitSec;
     double worst = caCommitSec;
     int phase = caCommitSec > 0 ? int(PeachStallPhase::CACommit) : -1;
     for (size_t i = 0; i < count; ++i) {
       phaseSec[i] += phases[i];
+      attributed += phases[i];
       if (phases[i] > worst) {
         worst = phases[i];
         phase = int(i);
       }
     }
     phaseSec[size_t(PeachStallPhase::CACommit)] += caCommitSec;
+    if (std::max(0.0, turnSec - attributed) > worst) phase = -1;
     if (turnSec > worstTurnSec) {
       worstTurnSec = turnSec;
       worstPhase = phase;
@@ -1705,10 +1711,10 @@ NSDictionary* describeSpan(const CompletedSpan& span, double wallOriginMs, bool 
     dict[@"target"] = utf8(span.target);
     dict[@"targetSource"] = interactionSourceString(span.source);
   }
-  NSString* worstPhase = stats.worstPhase < 0 ? @"Other" : phaseNameString(static_cast<PeachStallPhase>(stats.worstPhase));
   if (includeStallStack && span.hasStall) {
-    dict[@"worstStall"] = describeStall(span.worstStall, worstPhase);
+    dict[@"worstStall"] = describeStall(span.worstStall);
   } else if (stats.worstTurnSec > 0) {
+    NSString* worstPhase = stats.worstPhase < 0 ? @"Other" : phaseNameString(static_cast<PeachStallPhase>(stats.worstPhase));
     dict[@"worstStall"] = @{
       @"durationMs": @(std::round(stats.worstTurnSec * 100000.0) / 100.0),
       @"phase": worstPhase,
@@ -2867,11 +2873,31 @@ void PeachProfilerScroll(peach_core* core, peach_node node, peach_scroll_phase p
   }
 }
 
+bool nodeInSubtree(peach_core* core, peach_node node, peach_node ancestor) {
+  if (!ancestor) return true;
+  if (!node) return false;
+  if (node == ancestor) return true;
+  if (!core) return false;
+  const peach_core_impl::SurfaceScope scope(core, node);
+  if (peach_core_impl::nodeSurface(core, node) != peach_core_impl::nodeSurface(core, ancestor)) return false;
+  const int ancestorSlot = peach_core_impl::slotOf(core, ancestor);
+  int slot = peach_core_impl::slotOf(core, node);
+  if (ancestorSlot < 0 || slot < 0) return false;
+  auto& table = *core->table;
+  while (slot >= 0) {
+    if (slot == ancestorSlot) return true;
+    slot = table.integers(slot)[peach_scene::kParent];
+  }
+  return false;
+}
+
 void PeachProfilerInput(PeachInteractionKind kind, peach_core* core, peach_node node) {
   if (!trackingInteractions()) return;
   if (kind == PeachInteractionKind::Tap)
     for (const auto& open : gInteractions)
-      if (open.kind == PeachInteractionKind::Scroll && open.end == InteractionEnd::Open) return;
+      if (open.kind == PeachInteractionKind::Scroll && open.end == InteractionEnd::Open &&
+          nodeInSubtree(core, node, open.node))
+        return;
   Interaction* open = openInteraction(kind, node);
   Interaction& input = open ? *open : beginInteraction(kind, core, node, nullptr, kind == PeachInteractionKind::Tap ? "tap" : "input");
   input.end = InteractionEnd::AfterTurn;

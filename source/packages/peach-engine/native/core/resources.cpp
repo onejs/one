@@ -197,6 +197,12 @@ bool startLoad(Host& host, Resource& resource) {
   return true;
 }
 
+void resumeLoads(const Store& store, const peach_host_services& services) {
+  for (const auto& [id, resource] : store.byId)
+    if (resource.state == Resource::loading)
+      services.load_resource(services.user, id, resource.url.data(), resource.url.size());
+}
+
 peach_status createResource(Store& store, Host& host, const char* url, size_t len,
                             peach_resource* out) {
   if (!url || !len || !out || !validUtf8String(url, len)) return PEACH_E_INVALID;

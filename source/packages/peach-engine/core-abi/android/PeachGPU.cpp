@@ -433,7 +433,13 @@ void GPU::setWindow(peach_node node, ANativeWindow* window) {
   else view.window.reset();
   if (view.shader) {
     view.shader->dirty = true;
-    if (!window) layerRenderer_->remove(node);
+    if (!window) {
+      if (view.shader->cameraFrame) {
+        view.shader->cameraFrame.reset();
+        view.shader->presented.reset();
+      }
+      layerRenderer_->remove(node);
+    }
   }
 }
 
@@ -730,7 +736,7 @@ bool GPU::draw(peach_core* core, double time, const std::function<bool(peach_nod
           break;
         }
       }
-      if (source != shader.source || (!presented && shader.cameraFrame)) {
+      if (!shader.presented || source != shader.source || (!presented && shader.cameraFrame)) {
         shader.source = source;
         shader.presented = std::make_shared<std::atomic_bool>(false);
         if (shader.veiled) showEffect(node, std::exchange(shader.veiled, PEACH_NODE_NONE), false);

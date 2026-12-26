@@ -92,6 +92,8 @@ bool tracksGeometrySafeArea();
 void geometryLayoutChanged(int32_t slot, peach_swift::Size size, peach_swift::Insets);
 void geometrySourceChanged(peach_node, bool topologyChanged = false);
 std::span<const peach_node> updateGeometryRoots();
+void finishLayoutPass();
+uint64_t layoutPassCount();
 
 enum class Operation : uint32_t { size, place };
 
@@ -105,7 +107,7 @@ struct LayoutPacket {
 
 enum class Query : uint32_t {
   measure, place, raster, rasterPixels, rasterSymbol, measureParagraph, layerPresentation, rasterNode, windowFrames, windowOrigin,
-  geometryReads, canvasSymbol, toolbarItemFrame, hyphenation, dimensions, sheetFrames
+  geometryReads, canvasSymbol, toolbarItemFrame, hyphenation, dimensions, sheetFrames, layoutPass
 };
 
 struct WindowFrame {

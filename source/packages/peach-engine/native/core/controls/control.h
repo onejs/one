@@ -73,7 +73,9 @@ double displayTime();
 double transactionTime(double frameTime);
 bool stepping();
 void requestFrame();
-bool tintDimmed(peach_node node);
+enum class TintDimming { none, vibrant, plain };
+TintDimming tintDimming(peach_node node);
+inline bool tintDimmed(peach_node node) { return tintDimming(node) != TintDimming::none; }
 void invalidateDimming();
 void setFrameRequestCallback(void (*fn)(void*), void* user);
 void markLayoutPending();

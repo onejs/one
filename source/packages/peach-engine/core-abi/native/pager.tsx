@@ -3,7 +3,10 @@ import { NativeContainerHost } from '@one/runtime/ios/native-container'
 import { registerCommands } from '@one/runtime/native/commands'
 import { nativeRef } from '@one/runtime/native/ref'
 import { NativeView } from '@one/runtime/native/view'
-import { dispatchAnimatedEvent } from '@one/runtime/react-native/reanimated-events'
+import {
+  dispatchAnimatedEvent,
+  observeAnimatedEvents,
+} from '@one/runtime/react-native/reanimated-events'
 import { Personality } from '@one/runtime/web/coreContract'
 import {
   Children,
@@ -50,6 +53,8 @@ export const NativePager = forwardRef<PeachInstance, PagerProps>(function Native
   const instance = useRef<PeachInstance>(null)
   const controller = useRef<Controller>(null)
   const [selected, setSelected] = useState(initialPage)
+  const [animatedEvents, setAnimatedEvents] = useState(false)
+  useLayoutEffect(() => observeAnimatedEvents(instance.current!, setAnimatedEvents), [])
   const nativePageHitGeometry = globalThis.peachDevice.personality === Personality.android
   useImperativeHandle(ref, () => nativeRef(instance.current!))
   useLayoutEffect(() => {
@@ -76,7 +81,8 @@ export const NativePager = forwardRef<PeachInstance, PagerProps>(function Native
         .flag(overdrag ?? false)
         .optionalNumber(offscreenPageLimit)
         .choice(OVER_SCROLL_MODES, overScrollMode)
-        .flag(keyboardDismissMode === 'on-drag'),
+        .flag(keyboardDismissMode === 'on-drag')
+        .flag(animatedEvents || onPageScroll !== undefined),
     ),
   )
   useLayoutEffect(() => {

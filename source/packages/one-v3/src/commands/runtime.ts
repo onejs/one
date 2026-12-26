@@ -10,6 +10,7 @@ import {
   type MenuItem,
   type Shortcut,
 } from './definitions'
+import { listenForCommandKeys } from './keyboard'
 
 type FocusTarget = { readonly parentElement: FocusTarget | null }
 type Scope = 'window' | 'app' | { readonly current: object | null }
@@ -83,6 +84,7 @@ const handlers = new Map<string, Map<object, { window: string; handler: Handler 
 const windows = new Map<string, () => FocusTarget | null>()
 let webRoles: RoleHandler | undefined
 let notifyHost: ((structure: boolean) => void) | undefined
+let attachKeys: (() => () => void) | undefined
 let focusScheduled = false
 
 function commandFocusChanged() {
@@ -125,7 +127,9 @@ export function attachCommandFocus(
 ) {
   const detach = addCommandWindow(id, () => root.activeElement)
   const stop = root.subscribeFocus(commandFocusChanged)
+  const stopKeys = attachKeys?.()
   return () => {
+    stopKeys?.()
     stop()
     detach()
   }
@@ -308,6 +312,8 @@ export function installNativeCommands(
     menu: config.windowMenus.get(kind) ?? config.menu,
   })
   globalThis.peachRunCommand = (id, window = 'main') => runCommand(id, window)
+  if (process.env.ONE_PLATFORM === 'windows')
+    attachKeys = () => listenForCommandKeys(runShortcut)
   if (platform === 'android') {
     __peachCall('setCommandKeyHandler', runShortcut)
     globalThis.peachCommandShortcuts = () =>

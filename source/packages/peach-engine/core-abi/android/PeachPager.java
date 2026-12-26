@@ -64,6 +64,7 @@ final class PeachPager extends FrameLayout {
   private boolean userInputEnabled = true;
   private boolean gestureBlocked;
   private boolean dismissKeyboard;
+  private boolean followed;
   private float margin;
   private float initialX;
   private float initialY;
@@ -104,6 +105,8 @@ final class PeachPager extends FrameLayout {
           name = "dragging";
         } else if (state == ViewPager2.SCROLL_STATE_SETTLING) {
           name = "settling";
+          // its draw puts one's frame behind android's step
+          if (followed) invalidate();
         } else {
           if (!pages.isEmpty()) scroll(pager.getCurrentItem(), 0);
           name = "idle";
@@ -116,7 +119,7 @@ final class PeachPager extends FrameLayout {
   // pager_record.h
   static final class Props {
     final int initialPage, offscreenPageLimit, overScrollMode;
-    final boolean scrollEnabled, vertical, rtl, overdrag, dismissKeyboardOnDrag;
+    final boolean scrollEnabled, vertical, rtl, overdrag, dismissKeyboardOnDrag, followed;
     final double pageMargin;
 
     Props(byte[] bytes) {
@@ -131,6 +134,7 @@ final class PeachPager extends FrameLayout {
       offscreenPageLimit = Double.isNaN(limit) ? ViewPager2.OFFSCREEN_PAGE_LIMIT_DEFAULT : (int) limit;
       overScrollMode = (int) record.number();
       dismissKeyboardOnDrag = record.flag();
+      followed = record.flag();
     }
   }
 
@@ -153,6 +157,11 @@ final class PeachPager extends FrameLayout {
     margin = (float) props.pageMargin * getResources().getDisplayMetrics().density;
     pager.requestTransform();
     dismissKeyboard = props.dismissKeyboardOnDrag;
+    if (props.followed != followed) {
+      followed = props.followed;
+      // one may settle just now
+      invalidate();
+    }
   }
 
   void placePage(View page) { nextPages.add(page); }
@@ -241,6 +250,11 @@ final class PeachPager extends FrameLayout {
 
   private void scroll(int position, float offset) {
     events.accept("onPageScroll", "{\"position\":" + position + ",\"offset\":" + offset + "}");
+    if (followed) activity.containerMoved();
+  }
+
+  @Override public void computeScroll() {
+    if (followed && pager.getScrollState() == ViewPager2.SCROLL_STATE_SETTLING) activity.glideGoesOn(this);
   }
 
   @Override public boolean onInterceptTouchEvent(MotionEvent event) {

@@ -386,7 +386,7 @@ public class PeachActivity extends PeachActivityBase {
   private PeachDisplay display;
   private PeachShare share;
   private PeachHost host;
-  private final PeachFonts fonts = new PeachFonts(this);
+  private PeachFonts fonts;
   private PeachMotion motion;
   private PeachLocation location;
   private PeachImageManipulator imageManipulator;
@@ -420,6 +420,9 @@ public class PeachActivity extends PeachActivityBase {
   private AccessibilityManager accessibility;
   private ArrayList<Runnable> accessibilityEvents;
   private boolean attached;
+  // true when this activity was freshly launched or received a new intent before attach,
+  // false when Android restored it across a configuration change
+  private boolean freshLink;
   private boolean resumed;
   private PeachWindowRate windowRate;
   private final Runnable idleTrim = () -> { if (attached) trimMemory(false); };
@@ -434,6 +437,11 @@ public class PeachActivity extends PeachActivityBase {
   private boolean nativeOwnsTouch;
   // reports from native fields the page has not heard yet
   private int inputReports;
+  private final PeachContainerEvents containerEvents = new PeachContainerEvents(
+      () -> Looper.myLooper() == Looper.getMainLooper(),
+      event -> root.post(event),
+      (node, name, payload, inFrame) -> { if (attached) deliverContainer(node, name, payload, inFrame); },
+      this::requestFrame);
   private boolean scrollClaimedCoreTouch;
   private float panX;
   private float panY;
@@ -493,6 +501,19 @@ public class PeachActivity extends PeachActivityBase {
     }
 
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+  };
+  // alternate-icon launches arrive via OneIconLauncherActivity instead of the home launcher, so
+  // android finishes the root activity on Back unless we move the task to back explicitly
+  private final OnBackPressedCallback rootBack = new OnBackPressedCallback(false) {
+    @Override public void handleOnBackPressed() {
+      if (isTaskRoot()) {
+        moveTaskToBack(false);
+        return;
+      }
+      setEnabled(false);
+      getOnBackPressedDispatcher().onBackPressed();
+      setEnabled(true);
+    }
   };
   // on while the page decides a back press; otherwise the stacks' fragment managers take it
   private final OnBackPressedCallback pageBack = new OnBackPressedCallback(false) {
@@ -762,9 +783,14 @@ public class PeachActivity extends PeachActivityBase {
 
   @Override protected void onCreate(Bundle state) {
     super.onCreate(state);
+    freshLink = state == null;
     host = PeachHost.get(this);
+    fonts = new PeachFonts(this, host.fonts());
     browser = new PeachBrowser(this);
     Intent launchIntent = getIntent();
+    rootBack.setEnabled(launchIntent != null
+        && launchIntent.getBooleanExtra("dev.peach.core.LAUNCHER_HANDOFF", false));
+    getOnBackPressedDispatcher().addCallback(this, rootBack);
     if (launchIntent != null && launchIntent.getExtras() != null)
       readNotificationResponse(launchIntent);
     accessibility = getSystemService(AccessibilityManager.class);
@@ -806,12 +832,7 @@ public class PeachActivity extends PeachActivityBase {
             }
           });
         },
-        (node, name, payload) -> root.post(() -> {
-          if (attached) {
-            deliverContainer(node, name, payload);
-            requestFrame();
-          }
-        }));
+        containerEvents);
     root.addOnLayoutChangeListener((view, left, top, right, bottom,
                                     oldLeft, oldTop, oldRight, oldBottom) -> attachDevice());
     new PeachKeyboard(root, (phase, height, progress, duration, target) ->
@@ -1015,6 +1036,10 @@ public class PeachActivity extends PeachActivityBase {
     scrollGoesOn(scroll);
     if (attached) frames.schedule(0);
   }
+
+  final void containerMoved() { if (attached) requestContainerFrame(); }
+
+  private boolean deliverContainerEvents() { return containerEvents.deliver(true); }
 
   private boolean stepFrameScroll() {
     boolean seeking = mount.stepScrollSeeks();
@@ -1946,6 +1971,12 @@ public class PeachActivity extends PeachActivityBase {
     return Intent.ACTION_VIEW.equals(intent.getAction()) ? intent.getDataString() : null;
   }
 
+  private String pendingLink() {
+    if (!freshLink) return null;
+    freshLink = false;
+    return initialURL();
+  }
+
   private boolean handleIntent(int operation, String target) {
     Intent intent = operation == 2
         ? new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null))
@@ -2045,9 +2076,14 @@ public class PeachActivity extends PeachActivityBase {
         || shareTarget().receive(intent))
       return;
     setIntent(intent);
+    if (intent != null && intent.getBooleanExtra("dev.peach.core.LAUNCHER_HANDOFF", false))
+      rootBack.setEnabled(true);
     readNotificationResponse(intent);
     String url = initialURL();
-    if (attached && url != null) deliverLink(url);
+    if (url != null) {
+      if (attached) deliverLink(url);
+      else freshLink = true;
+    }
   }
 
   private void setBackEnabled(boolean enabled) {
@@ -2335,11 +2371,11 @@ public class PeachActivity extends PeachActivityBase {
   }
 
   protected PeachText.TypefaceResolver typefaceResolver() {
-    return fonts::resolve;
+    return host.fonts()::resolve;
   }
 
   private boolean isFontLoaded(String family) {
-    return fonts.isLoaded(family);
+    return host.fonts().isLoaded(family);
   }
 
   protected Drawable createViewDrawable(JSONObject props) {
@@ -2347,6 +2383,10 @@ public class PeachActivity extends PeachActivityBase {
   }
 
   private void showSystemButton(long node, int state) { mount.showSystemButton(node, state, pressX, pressY); }
+
+  private void showPlaceholderColor(long node, boolean styled, int color) {
+    mount.showPlaceholderColor(node, styled ? color : null);
+  }
 
   private void configureViewFeedback(long node, String props) {
     mount.configureViewFeedback(node, props);
@@ -2445,17 +2485,20 @@ public class PeachActivity extends PeachActivityBase {
   }
 
   @Override protected void onDestroy() {
+    if (attached) beginDetach();
+    host.detach(this);
     if (skinRipple != null) skinRipple.close();
     setCommandKeysEnabled(false);
     mount.cancelContextPress();
     mount.closePresentations();
     mount.closeWebViews();
     mount.closeVideoViews();
+    mount.closeCameraViews();
     mount.closeMapViews();
     mount.closeComposeViews();
     mount.closeKotlinSourceViews();
     imageLoader.close();
-    fonts.close();
+    if (fonts != null) fonts.close();
     if (clipboard != null) clipboard.close();
     if (device != null) device.close();
     if (network != null) network.close();
@@ -2468,7 +2511,6 @@ public class PeachActivity extends PeachActivityBase {
     if (motion != null) motion.close();
     if (location != null) location.close();
     if (calendar != null) calendar.close();
-    host.detach(this);
     PeachWidgets.detach();
     if (screenCapture != null) screenCapture.close();
     if (secureStore != null) secureStore.close();
@@ -2489,7 +2531,10 @@ public class PeachActivity extends PeachActivityBase {
     if (passkeys != null) passkeys.close();
     if (menu != null) menu.close();
     finishAllHeldScrolls();
-    if (attached) detach();
+    if (attached) {
+      containerEvents.deliver(false);
+      detach();
+    }
     attached = false;
     frames.close();
     runtimeHandler.removeCallbacksAndMessages(null);
@@ -2515,6 +2560,7 @@ public class PeachActivity extends PeachActivityBase {
   private native void releaseSkinRipple();
   private native void deliverElementCapture(int request, Bitmap image,
       double x, double y, double width, double height);
+  private native void beginDetach();
   private native void detach();
   private native void deliverLink(String url);
   private native void deliverBack();
@@ -2550,7 +2596,8 @@ public class PeachActivity extends PeachActivityBase {
   private native void reportReactKeyboard(boolean visible, float x, float y, float width, float height);
   private native void deliverMeasurements();
   private native void deliverInput(long node, String name, String payload);
-  private native void deliverContainer(long node, String event, String payload);
+  private native void deliverContainer(long node, String event, String payload, boolean inFrame);
+  private native void requestContainerFrame();
   private native void deliverImageRequest(int request, int width, int height, String error);
   native boolean registerInlineFont(String family, byte[] bytes);
   // the core keeps the picture for as long as an element shows the resource

@@ -3,6 +3,10 @@
 #include "../peach_core_paint.h"
 #include "../../paint/css_clip.h"
 #include "../../paint/filter_ops.h"
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST) && !defined(PEACH_STANDALONE_CORE)
+#include "../../gif/abi.h"
+#include "../../paint/image_paint.h"
+#endif
 #include "include/core/SkBBHFactory.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorFilter.h"
@@ -150,7 +154,15 @@ void drawCommands(SkCanvas* canvas, const double* words, size_t count, SkRect* b
         auto bytes = SkData::MakeUninitialized(size_t(a[6]));
         if (!bytes) break;
         peach_vector::unpackBytes(a + 7, {static_cast<uint8_t*>(bytes->writable_data()), bytes->size()});
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST) && !defined(PEACH_STANDALONE_CORE)
+        // defer decode until compositor paint so PEACH_VECTOR_IMAGE never invokes
+        // SkCodec before the demand-loaded codec module installs.
+        auto image = peach_image_paint::encodedCanvasImage(
+            bytes->data(), bytes->size(), SkISize{1 << 16, 1 << 16});
+        if (!image && peach_gif_ready()) image = SkImages::DeferredFromEncodedData(std::move(bytes));
+#else
         auto image = SkImages::DeferredFromEncodedData(std::move(bytes));
+#endif
         if (!image) break;
         const auto box = peach_vector::imageBox(a, image->width(), image->height());
         include(SkRect::MakeXYWH(a[0], a[1], a[2], a[3]));

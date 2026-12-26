@@ -15,7 +15,7 @@ sk_sp<SkPicture> picture(const uint8_t* bytes, size_t length,
 // as shared scene rasters at the size it shows them at `pixelsPerPoint`; the
 // leaf itself when it shares none. `provisional` says a draw names a coarser
 // variant while the one it shows is made
-std::span<const uint8_t> remotePicture(std::span<const uint8_t> leaf, std::vector<double>& offers,
+std::span<const uint8_t> remotePicture(int slot, std::span<const uint8_t> leaf, std::vector<double>* offers,
                                        double pixelsPerPoint, bool* provisional);
 std::vector<uint8_t> decorations(peach_text::AttributedParagraph* paragraph);
 bool decorations(peach_text::AttributedParagraph* paragraph, const uint8_t* bytes, size_t length);

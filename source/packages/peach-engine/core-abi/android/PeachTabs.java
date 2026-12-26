@@ -7,6 +7,7 @@ import android.graphics.Canvas;
 import android.graphics.Rect;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
+import android.os.CancellationSignal;
 import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -229,17 +230,33 @@ final class PeachTabs extends FrameLayout {
     }
   }
 
+  private static final class TabItem {
+    final int id = View.generateViewId();
+    String iconKey;
+    Drawable icon;
+    CancellationSignal request;
+
+    boolean changeIcon(String key) {
+      if (key != null && key.equals(iconKey)) return false;
+      if (request != null) request.cancel();
+      request = null;
+      icon = null;
+      iconKey = key;
+      return true;
+    }
+  }
+
   private static final class Screen {
     final long node;
     final String key;
-    final int id;
+    final TabItem item;
     final View view;
     final ScreenSpec props;
 
-    Screen(int id, View view, ScreenSpec props) {
+    Screen(TabItem item, View view, ScreenSpec props) {
       this.node = props.node;
       this.key = props.key;
-      this.id = id;
+      this.item = item;
       this.view = view;
       this.props = props;
     }
@@ -249,11 +266,9 @@ final class PeachTabs extends FrameLayout {
   private final PeachImageLoader images;
   private final BiConsumer<String, String> emit;
   private final LongFunction<View> mountedView;
-  private final HashMap<Long, Integer> ids = new HashMap<>();
-  private final HashMap<Integer, String> appliedIcons = new HashMap<>();
-  private final HashMap<Integer, Drawable> icons = new HashMap<>();
+  private final HashMap<Long, TabItem> itemsByNode = new HashMap<>();
   // each item's icon view, which the item draws again when its content changes
-  private final HashMap<View, Integer> iconViews = new HashMap<>();
+  private final HashMap<View, TabItem> iconViews = new HashMap<>();
   private boolean iconRedrawPosted;
   private final ArrayList<Screen> screens = new ArrayList<>();
   private Props props;
@@ -331,17 +346,19 @@ final class PeachTabs extends FrameLayout {
     for (ScreenSpec screen : next.screens) {
       View view = mountedView.apply(screen.node);
       if (view != null && view.getParent() == content) {
-        int id = ids.computeIfAbsent(screen.node, ignored -> View.generateViewId());
-        screens.add(new Screen(id, view, screen));
+        TabItem item = itemsByNode.computeIfAbsent(screen.node, ignored -> new TabItem());
+        screens.add(new Screen(item, view, screen));
       }
     }
     screens.sort(Comparator.comparingInt(screen -> content.indexOfChild(screen.view)));
-    ids.keySet().removeIf(node -> screens.stream().noneMatch(screen -> screen.node == node));
+    itemsByNode.values().removeIf(item -> {
+      for (Screen screen : screens) if (screen.item == item) return false;
+      item.changeIcon(null);
+      return true;
+    });
     selected = previous == null ? null : screen(previous.key);
     if (screens.isEmpty()) {
-      appliedIcons.clear();
-      icons.clear();
-      bar.setItems(new ArrayList<>(), View.NO_ID);
+      updateItems();
       return;
     }
     String selection = next.selection;
@@ -373,7 +390,7 @@ final class PeachTabs extends FrameLayout {
 
   private void pressed(int id) {
     for (Screen screen : screens) {
-      if (screen.id != id) continue;
+      if (screen.item.id != id) continue;
       if (screen != selected && screen.props.prevent) {
         emit("tabSelectionPrevented", "preventedScreenKey", screen.key);
         return;
@@ -450,28 +467,26 @@ final class PeachTabs extends FrameLayout {
       setIcon(screen);
       String tint = screen == selected ? itemProps.selectedIconTinting : itemProps.iconTinting;
       Appearance appearance = itemProps.appearance;
-      items.add(new PeachNavigationBar.Item(screen.id, itemProps.title, itemProps.label, itemProps.testID,
-          itemProps.badge, appearance.badgeBackground, appearance.badgeText, icons.get(screen.id),
+      items.add(new PeachNavigationBar.Item(screen.item.id, itemProps.title, itemProps.label, itemProps.testID,
+          itemProps.badge, appearance.badgeBackground, appearance.badgeText, screen.item.icon,
           !tint.equals("original")));
     }
-    bar.setItems(items, selected == null ? View.NO_ID : selected.id);
+    bar.setItems(items, selected == null ? View.NO_ID : selected.item.id);
   }
 
   private void setIcon(Screen screen) {
+    TabItem item = screen.item;
     ScreenSpec props = screen.props;
     long node = screen == selected && props.selectedIconNode != 0 ? props.selectedIconNode : props.iconNode;
     if (node != 0) {
       View view = mountedView.apply(node);
-      if (view != null) iconViews.put(view, screen.id);
-      if (("node:" + node).equals(appliedIcons.put(screen.id, "node:" + node))) return;
-      if (view == null || view.getWidth() == 0 || view.getHeight() == 0) {
-        icons.remove(screen.id);
-        return;
-      }
+      if (view != null) iconViews.put(view, item);
+      if (!item.changeIcon("node:" + node)) return;
+      if (view == null || view.getWidth() == 0 || view.getHeight() == 0) return;
       // the icon view's pixels, which the bar tints like any item icon
       Bitmap bitmap = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
       view.draw(new Canvas(bitmap));
-      icons.put(screen.id, new BitmapDrawable(getResources(), bitmap));
+      item.icon = new BitmapDrawable(getResources(), bitmap);
       return;
     }
     String name = props.icon;
@@ -480,21 +495,17 @@ final class PeachTabs extends FrameLayout {
       name = props.selectedIcon == null ? "" : props.selectedIcon;
       uri = props.selectedImage == null ? "" : props.selectedImage;
     }
-    String key = name + "\n" + uri;
-    if (key.equals(appliedIcons.put(screen.id, key))) return;
-    icons.remove(screen.id);
+    if (!item.changeIcon(name + "\n" + uri)) return;
     if (!name.isEmpty()) {
       int resource = getResources().getIdentifier(name, "drawable", getContext().getPackageName());
       if (resource == 0) resource = getResources().getIdentifier(name, "drawable", "android");
-      if (resource != 0) icons.put(screen.id, getContext().getDrawable(resource));
+      if (resource != 0) item.icon = getContext().getDrawable(resource);
     } else if (!uri.isEmpty()) {
-      images.load(uri, load -> {
-        if (load != null && load.svg != 0) PeachVector.releaseSvg(load.svg);
-        if (load != null && load.picture != null) images.draw(load.picture, drawable -> {
-          if (!key.equals(appliedIcons.get(screen.id))) return;
-          icons.put(screen.id, drawable);
-          updateItems();
-        });
+      item.request = images.loadDrawable(uri, drawable -> {
+        item.request = null;
+        if (drawable == null) return;
+        item.icon = drawable;
+        updateItems();
       });
     }
   }
@@ -505,9 +516,9 @@ final class PeachTabs extends FrameLayout {
     if (iconViews.isEmpty()) return;
     for (View view = target; view != null && view != this;
         view = view.getParent() instanceof View ? (View) view.getParent() : null) {
-      Integer id = iconViews.get(view);
-      if (id == null) continue;
-      appliedIcons.remove(id);
+      TabItem item = iconViews.get(view);
+      if (item == null) continue;
+      item.iconKey = null;
       if (!iconRedrawPosted) {
         iconRedrawPosted = true;
         post(() -> {

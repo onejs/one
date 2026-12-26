@@ -763,12 +763,30 @@ export function readR2ObjectWithMetadata(key: string, timeoutMs = 5000, bucket?:
   return requestR2Object('GET', key, timeoutMs, bucket)
 }
 
-async function requestR2Object(
-  method: 'GET' | 'HEAD',
-  key: string,
-  timeoutMs: number,
-  bucket?: string,
-): Promise<{
+function waitForR2Retry(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(signal.reason)
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal!.reason)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+async function requestR2(options: {
+  method: 'GET' | 'HEAD'
+  path: string
+  query?: string
+  label: string
+  timeoutMs: number
+  allowNotFound?: boolean
+  signal?: AbortSignal
+}): Promise<{
   bytes: Buffer
   lastModified: string | null
   contentEncoding: string | null
@@ -776,14 +794,25 @@ async function requestR2Object(
   acceptRanges?: string | null
   etag: string | null
 } | null> {
+  const {
+    method,
+    path,
+    query = '',
+    label,
+    timeoutMs,
+    allowNotFound = false,
+    signal,
+  } = options
   const config = requireR2Config()
-  const path = `/${bucket ?? config.bucket}/${encodeKeyPath(key)}`
-  const url = `${config.endpoint}${path}`
+  const url = `${config.endpoint}${path}${query ? `?${query}` : ''}`
 
   for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted()
     const last = attempt === r2Attempts - 1
-    const headers = signR2Request(method, path, '', '')
+    const headers = signR2Request(method, path, query, '')
     const controller = new AbortController()
+    const onCallerAbort = () => controller.abort(signal!.reason)
+    signal?.addEventListener('abort', onCallerAbort, { once: true })
     // cap header and per-chunk stall wait so callers passing a large budget
     // (e.g. 180s in binary-archive.ts) retry a half-open R2 socket in 25s instead of hanging 3m.
     const stallMs = Math.min(timeoutMs, 25_000)
@@ -791,7 +820,7 @@ async function requestR2Object(
     const stalled = () =>
       controller.abort(
         new DOMException(
-          `R2 download for ${key} made no progress for ${stallMs}ms (${received} bytes received)`,
+          `R2 request for ${label} made no progress for ${stallMs}ms (${received} bytes received)`,
           'TimeoutError',
         ),
       )
@@ -801,7 +830,7 @@ async function requestR2Object(
     try {
       const response = await fetch(url, { method, headers, signal: controller.signal })
       retryable = response.ok || response.status === 429 || response.status >= 500
-      if (response.status === 404) {
+      if (allowNotFound && response.status === 404) {
         await response.body?.cancel()
         return null
       }
@@ -809,7 +838,7 @@ async function requestR2Object(
         if (retryable && !last) await response.body?.cancel()
         else {
           const text = await response.text()
-          throw new Error(`R2 download failed for ${key} (${response.status}): ${text}`)
+          throw new Error(`R2 request failed for ${label} (${response.status}): ${text}`)
         }
       } else {
         const chunks: Buffer[] = []
@@ -834,14 +863,32 @@ async function requestR2Object(
         }
       }
     } catch (error) {
+      if (signal?.aborted) throw signal.reason
       controller.abort(error)
       if (last || !retryable) throw controller.signal.reason
     } finally {
       clearTimeout(timer)
+      signal?.removeEventListener('abort', onCallerAbort)
       reader?.releaseLock()
     }
-    await new Promise((resolve) => setTimeout(resolve, r2BackoffMs(attempt)))
+    await waitForR2Retry(r2BackoffMs(attempt), signal)
   }
+}
+
+async function requestR2Object(
+  method: 'GET' | 'HEAD',
+  key: string,
+  timeoutMs: number,
+  bucket?: string,
+) {
+  const config = requireR2Config()
+  return requestR2({
+    method,
+    path: `/${bucket ?? config.bucket}/${encodeKeyPath(key)}`,
+    label: key,
+    timeoutMs,
+    allowNotFound: true,
+  })
 }
 
 export async function downloadFromR2Required(
@@ -873,8 +920,10 @@ export type R2Object = {
 export async function listR2Objects(
   prefix: string,
   bucket?: string,
+  options?: { timeoutMs?: number; signal?: AbortSignal },
 ): Promise<R2Object[]> {
   const config = requireR2Config()
+  const path = `/${bucket ?? config.bucket}`
   const objects: R2Object[] = []
   let continuationToken = ''
 
@@ -887,16 +936,15 @@ export async function listR2Objects(
     if (continuationToken) {
       params.set('continuation-token', continuationToken)
     }
-    const query = params.toString()
-    const path = `/${bucket ?? config.bucket}`
-    const headers = signR2Request('GET', path, query, '')
-    const response = await fetch(`${config.endpoint}${path}?${query}`, { headers })
-    if (!response.ok) {
-      const text = await response.text()
-      throw new Error(`R2 list failed (${response.status}): ${text}`)
-    }
-
-    const xml = await response.text()
+    const page = await requestR2({
+      method: 'GET',
+      path,
+      query: params.toString(),
+      label: `list ${prefix}`,
+      timeoutMs: options?.timeoutMs ?? 25_000,
+      signal: options?.signal,
+    })
+    const xml = page?.bytes.toString('utf8') ?? ''
     for (const match of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
       const block = match[1]
       const key = block.match(/<Key>([^<]+)<\/Key>/)?.[1]
@@ -923,8 +971,13 @@ export async function listR2(prefix: string): Promise<string[]> {
   return (await listR2Objects(prefix)).map((object) => object.key)
 }
 
-export async function listR2Prefixes(prefix: string, bucket?: string): Promise<string[]> {
+export async function listR2Prefixes(
+  prefix: string,
+  bucket?: string,
+  options?: { timeoutMs?: number; signal?: AbortSignal },
+): Promise<string[]> {
   const config = requireR2Config()
+  const path = `/${bucket ?? config.bucket}`
   const prefixes: string[] = []
   let continuationToken = ''
 
@@ -938,16 +991,15 @@ export async function listR2Prefixes(prefix: string, bucket?: string): Promise<s
     if (continuationToken) {
       params.set('continuation-token', continuationToken)
     }
-    const query = params.toString()
-    const path = `/${bucket ?? config.bucket}`
-    const headers = signR2Request('GET', path, query, '')
-    const response = await fetch(`${config.endpoint}${path}?${query}`, { headers })
-    if (!response.ok) {
-      const text = await response.text()
-      throw new Error(`R2 list prefixes failed (${response.status}): ${text}`)
-    }
-
-    const xml = await response.text()
+    const page = await requestR2({
+      method: 'GET',
+      path,
+      query: params.toString(),
+      label: `list prefixes ${prefix}`,
+      timeoutMs: options?.timeoutMs ?? 25_000,
+      signal: options?.signal,
+    })
+    const xml = page?.bytes.toString('utf8') ?? ''
     for (const match of xml.matchAll(/<CommonPrefixes>([\s\S]*?)<\/CommonPrefixes>/g)) {
       const found = match[1]?.match(/<Prefix>([^<]+)<\/Prefix>/)?.[1]
       if (found) prefixes.push(decodeXmlText(found))

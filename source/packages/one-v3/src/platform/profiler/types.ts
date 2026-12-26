@@ -134,6 +134,7 @@ export type OneProfilerStall = {
 
 // one javascript to native crossing on the main thread that carried over 256 KB or took over 4 ms, with the backtrace of its caller leaf first
 export type OneProfilerBridgeCall = {
+  wallMs?: number
   op: string
   bytes: number
   durationMs: number

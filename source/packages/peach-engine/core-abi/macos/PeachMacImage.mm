@@ -110,11 +110,51 @@ NSString* decodeCacheKey(NSString* address, double maxPixels) {
 }
 }
 
+// a download can serve several decode sizes, each shared by several views.
+@interface PeachMacImageLoad : NSObject
+@property(nonatomic, copy) dispatch_block_t cancel;
+@end
+
+@implementation PeachMacImageLoad {
+  __weak NSMutableDictionary* _pending;
+  id<NSCopying> _key;
+  NSMutableArray* _callbacks;
+}
+- (instancetype)initWithKey:(id<NSCopying>)key pending:(NSMutableDictionary*)pending {
+  if ((self = [super init])) {
+    _pending = pending;
+    _key = key;
+    _callbacks = [NSMutableArray array];
+    pending[key] = self;
+  }
+  return self;
+}
+- (NSArray*)finish {
+  if (!_pending) return nil;
+  [_pending removeObjectForKey:_key];
+  _pending = nil;
+  _cancel = nil;
+  return _callbacks;
+}
+- (dispatch_block_t)subscribe:(id)callback {
+  id waiter = [callback copy];
+  [_callbacks addObject:waiter];
+  return ^{
+    if (!self->_pending) return;
+    [self->_callbacks removeObjectIdenticalTo:waiter];
+    if (self->_callbacks.count) return;
+    dispatch_block_t cancel = self.cancel;
+    [self finish];
+    if (cancel) cancel();
+  };
+}
+@end
+
 @implementation PeachMacImageStore {
   NSCache<NSURLRequest*, NSData*>* _encoded;
   NSCache<NSString*, PeachMacDecodedImage*>* _decoded;
-  NSMutableDictionary<NSURLRequest*, NSMutableArray<void (^)(NSData*, NSError*)>*>* _fetching;
-  NSMutableDictionary<NSString*, NSMutableArray<void (^)(NSData*, PeachMacDecodedImage*, NSError*)>*>* _decoding;
+  NSMutableDictionary<NSURLRequest*, PeachMacImageLoad*>* _fetching;
+  NSMutableDictionary<NSString*, PeachMacImageLoad*>* _decoding;
   dispatch_queue_t _decodeQueue;
   dispatch_queue_t _prefetchQueue;
 }
@@ -138,6 +178,11 @@ NSString* decodeCacheKey(NSString* address, double maxPixels) {
   return self;
 }
 - (NSMutableURLRequest*)request:(NSString*)address headers:(NSDictionary*)headers {
+  // foundation treats a data url's fragment as part of the encoded bytes.
+  if ([address rangeOfString:@"data:" options:NSAnchoredSearch | NSCaseInsensitiveSearch].location == 0) {
+    const NSRange fragment = [address rangeOfString:@"#"];
+    if (fragment.location != NSNotFound) address = [address substringToIndex:fragment.location];
+  }
   NSURL* url = [address hasPrefix:@"/"] ? [NSURL fileURLWithPath:address] : [NSURL URLWithString:address relativeToURL:NSBundle.mainBundle.resourceURL];
   if (!url) return nil;
   NSMutableURLRequest* request = [NSMutableURLRequest requestWithURL:url];
@@ -159,104 +204,74 @@ NSString* decodeCacheKey(NSString* address, double maxPixels) {
   const NSInteger orientation = [properties[(id)kCGImagePropertyOrientation] integerValue];
   return orientation >= 5 && orientation <= 8 ? CGSizeMake(height, width) : CGSizeMake(width, height);
 }
-- (void)fetch:(NSString*)address headers:(NSDictionary*)headers done:(void (^)(NSData*, NSError*))done {
+- (dispatch_block_t)fetch:(NSString*)address headers:(NSDictionary*)headers done:(void (^)(NSData*, NSError*))done {
   NSURLRequest* request = [self request:address headers:headers];
   if (!request) {
     done(nil, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadURL userInfo:@{NSLocalizedDescriptionKey: @"invalid image URL"}]);
-    return;
+    return nil;
   }
   NSData* cached = [_encoded objectForKey:request];
-  if (cached) { done(cached, nil); return; }
-  if (_fetching[request]) { [_fetching[request] addObject:[done copy]]; return; }
-  _fetching[request] = [NSMutableArray arrayWithObject:[done copy]];
+  if (cached) { done(cached, nil); return nil; }
+  if (PeachMacImageLoad* pending = _fetching[request]) return [pending subscribe:done];
+  auto* load = [[PeachMacImageLoad alloc] initWithKey:request pending:_fetching];
   void (^finish)(NSData*, NSError*) = ^(NSData* bytes, NSError* error) {
     dispatch_async(dispatch_get_main_queue(), ^{
+      NSArray* callbacks = [load finish];
+      if (!callbacks) return;
       if (bytes && !error) [self->_encoded setObject:bytes forKey:request cost:bytes.length];
-      NSArray* callbacks = self->_fetching[request];
-      [self->_fetching removeObjectForKey:request];
       for (void (^callback)(NSData*, NSError*) in callbacks) callback(error ? nil : bytes, error);
     });
   };
-  if ([request.URL.scheme isEqualToString:@"data"]) {
-    NSString* copy = [address copy];
-    dispatch_async(_decodeQueue, ^{
-      NSRange comma = [copy rangeOfString:@","];
-      NSData* bytes = nil;
-      if (comma.location != NSNotFound) {
-        NSString* header = [copy substringToIndex:comma.location];
-        NSString* content = [copy substringFromIndex:comma.location + 1];
-        bytes = [header hasSuffix:@";base64"] ? [[NSData alloc] initWithBase64EncodedString:content options:0]
-          : [content.stringByRemovingPercentEncoding dataUsingEncoding:NSUTF8StringEncoding];
-      }
-      finish(bytes, bytes ? nil : [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCannotDecodeContentData userInfo:@{NSLocalizedDescriptionKey: @"invalid image data URL"}]);
-    });
-  } else if (request.URL.isFileURL) {
+  if (request.URL.isFileURL) {
     dispatch_async(_prefetchQueue, ^{
       NSError* error;
       NSData* data = [NSData dataWithContentsOfURL:request.URL options:NSDataReadingMappedIfSafe error:&error];
       finish(data, error);
     });
   } else {
-    [[NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:^(NSData* data, NSURLResponse* response, NSError* error) {
+    NSURLSessionDataTask* task = [NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:^(NSData* data, NSURLResponse* response, NSError* error) {
       if (!error && [response isKindOfClass:NSHTTPURLResponse.class] && static_cast<NSHTTPURLResponse*>(response).statusCode >= 400)
         error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadServerResponse userInfo:@{NSLocalizedDescriptionKey: @"image request failed"}];
       finish(data, error);
-    }] resume];
+    }];
+    load.cancel = ^{ [task cancel]; };
+    [task resume];
   }
+  return [load subscribe:done];
 }
-- (void)fetchAndDecode:(NSString*)address headers:(NSDictionary*)headers maxPixels:(double)maxPixels
-                  data:(NSData*)data queue:(dispatch_queue_t)queue done:(void (^)(NSData*, PeachMacDecodedImage*, NSError*))done {
-  const BOOL cacheable = headers.count == 0;
-  NSString* key = cacheable ? decodeCacheKey(address, maxPixels) : nil;
-  if (cacheable) {
+- (dispatch_block_t)decode:(NSString*)address data:(NSData*)data maxPixels:(double)maxPixels
+                     queue:(dispatch_queue_t)queue done:(void (^)(NSData*, PeachMacDecodedImage*))done {
+  NSString* key = decodeCacheKey(address, maxPixels);
+  if (PeachMacDecodedImage* decoded = [_decoded objectForKey:key]) {
     NSURLRequest* request = [self request:address headers:nil];
-    PeachMacDecodedImage* decoded = [_decoded objectForKey:key];
-    NSData* encoded = request ? [_encoded objectForKey:request] : nil;
-    if (decoded) {
-      if (done) done(data ?: encoded, decoded, nil);
-      return;
-    }
-    if (_decoding[key]) {
-      if (done) [_decoding[key] addObject:[done copy]];
-      return;
-    }
-    _decoding[key] = done ? [NSMutableArray arrayWithObject:[done copy]] : [NSMutableArray array];
+    done(data ?: (request ? [_encoded objectForKey:request] : nil), decoded);
+    return nil;
   }
-  void (^decode)(NSData*, NSError*) = ^(NSData* bytes, NSError* error) {
-    if (error || !bytes.length) {
-      if (cacheable) {
-        NSArray* callbacks = self->_decoding[key];
-        [self->_decoding removeObjectForKey:key];
-        for (void (^cb)(NSData*, PeachMacDecodedImage*, NSError*) in callbacks) cb(bytes, nil, error);
-      } else if (done) {
-        done(bytes, nil, error);
-      }
-      return;
-    }
-    dispatch_async(queue, ^{
+  if (PeachMacImageLoad* pending = _decoding[key]) return [pending subscribe:done];
+  auto* load = [[PeachMacImageLoad alloc] initWithKey:key pending:_decoding];
+  dispatch_block_t cancel = [load subscribe:done];
+  auto finish = ^(NSData* bytes, PeachMacDecodedImage* decoded) {
+    NSArray* callbacks = [load finish];
+    if (!callbacks) return;
+    if (decoded) [self->_decoded setObject:decoded forKey:key cost:decoded.byteCount];
+    for (void (^callback)(NSData*, PeachMacDecodedImage*) in callbacks) callback(bytes, decoded);
+  };
+  auto decode = ^(NSData* bytes, NSError*) {
+    if (!bytes.length) return finish(bytes, nil);
+    dispatch_block_t work = dispatch_block_create(dispatch_block_flags_t{}, ^{
       PeachMacDecodedImage* decoded = decodeMacImage(bytes, maxPixels, data != nil);
-      dispatch_async(dispatch_get_main_queue(), ^{
-        if (cacheable) {
-          if (decoded) [self->_decoded setObject:decoded forKey:key cost:decoded.byteCount];
-          NSArray* callbacks = self->_decoding[key];
-          [self->_decoding removeObjectForKey:key];
-          for (void (^cb)(NSData*, PeachMacDecodedImage*, NSError*) in callbacks) cb(bytes, decoded, nil);
-        } else if (done) {
-          done(bytes, decoded, nil);
-        }
-      });
+      dispatch_async(dispatch_get_main_queue(), ^{ finish(bytes, decoded); });
     });
+    load.cancel = ^{ dispatch_block_cancel(work); };
+    dispatch_async(queue, work);
   };
   if (data) decode(data, nil);
-  else [self fetch:address headers:headers done:decode];
+  else if (dispatch_block_t fetch = [self fetch:address headers:nil done:decode]) load.cancel = fetch;
+  if (!load.cancel) return nil;
+  return cancel;
 }
-- (void)fetchAndDecode:(NSString*)address headers:(NSDictionary*)headers maxPixels:(double)maxPixels
-                  done:(void (^)(NSData*, PeachMacDecodedImage*, NSError*))done {
-  [self fetchAndDecode:address headers:headers maxPixels:maxPixels data:nil queue:_decodeQueue done:done];
-}
-- (void)decodeData:(NSData*)data address:(NSString*)address done:(void (^)(PeachMacDecodedImage*))done {
-  [self fetchAndDecode:address headers:nil maxPixels:0 data:data queue:_decodeQueue
-      done:^(NSData*, PeachMacDecodedImage* decoded, NSError*) { done(decoded); }];
+- (dispatch_block_t)load:(NSString*)address data:(NSData*)data done:(void (^)(NSData*, PeachMacDecodedImage*))done {
+  return [self decode:address data:data maxPixels:0 queue:_decodeQueue done:done];
 }
 - (void)sizeForAddress:(NSString*)address headers:(NSDictionary*)headers done:(void (^)(CGSize, NSError*))done {
   [self fetch:address headers:headers done:^(NSData* bytes, NSError* error) {
@@ -275,9 +290,9 @@ NSString* decodeCacheKey(NSString* address, double maxPixels) {
     if (done) done(NO);
     return;
   }
-  [self fetchAndDecode:address headers:nil maxPixels:maxPixels data:nil queue:_prefetchQueue
-                  done:^(NSData* bytes, PeachMacDecodedImage* decoded, NSError* error) {
-    if (done) done(!error && (decoded != nil || bytes.length > 0));
+  [self decode:address data:nil maxPixels:maxPixels queue:_prefetchQueue
+          done:^(NSData* bytes, PeachMacDecodedImage* decoded) {
+    if (done) done(decoded != nil || bytes.length > 0);
   }];
 }
 @end

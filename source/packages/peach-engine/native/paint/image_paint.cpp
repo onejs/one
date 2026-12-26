@@ -1361,12 +1361,7 @@ bool sizedPictureImage(const uint8_t* bytes, size_t length) {
 
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
 // a source image and the variants its draws have named. variant step k shows the
-// source at 2^(-k/2) of its edge; step 0 is the source's own encoded bytes
-struct PictureVariant {
-    std::string uri;
-    sk_sp<const SkData> bytes;
-    sk_sp<SkImage> reference;
-};
+// source at 2^(-k/2) of its edge. step 0 can share the source or hold a lossless WebP.
 struct SharedPictureImage {
     sk_sp<const SkData> source;
     SkISize size;
@@ -1430,7 +1425,6 @@ const PictureVariant* makeVariant(SharedPictureImage& image, int step) {
         options.fQuality = kVariantQuality;
         bytes = SkWebpEncoder::Encode(nullptr, scaled.asImage().get(), options);
         if (!bytes) return nullptr;
-        sharedPictureImageBytes += bytes->size();
     } else if (image.lossless && image.source->size() >= kSharedPackedRasterMinimum && peach_gif_ready()) {
         // packed picture bitmaps stay bit-exact while compressing as lossless WebP
         // so they travel smaller and decode off the compositor onto GPU textures
@@ -1439,31 +1433,39 @@ const PictureVariant* makeVariant(SharedPictureImage& image, int step) {
             options.fCompression = SkWebpEncoder::Compression::kLossless;
             options.fQuality = 10;
             if (auto webp = SkWebpEncoder::Encode(nullptr, decoded.get(), options);
-                webp && webp->size() > 0 && webp->size() < image.source->size()) {
+                webp && webp->size() > 0 && webp->size() < image.source->size())
                 bytes = std::move(webp);
-                sharedPictureImageBytes += bytes->size();
-            }
         }
     }
+    if (bytes != image.source) sharedPictureImageBytes += bytes->size();
     auto& variant = image.variants[step];
-    const auto digest = peach_hash::sha256(bytes->bytes(), bytes->size());
-    constexpr char hex[] = "0123456789abcdef";
-    variant.uri = peach_image_record::kSharedRasterPrefix;
-    for (const auto byte : digest) {
-        variant.uri += hex[byte >> 4];
-        variant.uri += hex[byte & 15];
-    }
-    auto reference = SkData::MakeUninitialized(4 + variant.uri.size());
-    auto* out = static_cast<uint8_t*>(reference->writable_data());
-    std::memcpy(out, kReferenceMagic, 4);
-    std::memcpy(out + 4, variant.uri.data(), variant.uri.size());
-    variant.reference = SkImages::DeferredFromGenerator(
-        std::make_unique<EncodedOnlyGenerator>(SkImageInfo::MakeN32Premul(size), std::move(reference)));
-    variant.bytes = std::move(bytes);
+    variant.init(std::move(bytes), size);
     ++pictureVariantsMade;
     return &variant;
 }
 }  // namespace
+
+void PictureVariant::init(sk_sp<const SkData> encoded, SkISize size) {
+    bytes = std::move(encoded);
+    const auto digest = peach_hash::sha256(bytes->bytes(), bytes->size());
+    constexpr char hex[] = "0123456789abcdef";
+    uri = peach_image_record::kSharedRasterPrefix;
+    for (const auto byte : digest) {
+        uri += hex[byte >> 4];
+        uri += hex[byte & 15];
+    }
+    auto data = SkData::MakeUninitialized(4 + uri.size());
+    auto* out = static_cast<uint8_t*>(data->writable_data());
+    std::memcpy(out, kReferenceMagic, 4);
+    std::memcpy(out + 4, uri.data(), uri.size());
+    reference = SkImages::DeferredFromGenerator(
+        std::make_unique<EncodedOnlyGenerator>(SkImageInfo::MakeN32Premul(size), std::move(data)));
+}
+
+void PictureVariant::offer(std::vector<double>& offers) const {
+    offers.insert(offers.end(), {double(reinterpret_cast<uintptr_t>(uri.data())), double(uri.size()),
+                                 double(reinterpret_cast<uintptr_t>(bytes->data())), double(bytes->size())});
+}
 
 SkISize packedRasterSize(const uint8_t* bytes, size_t length) {
     if (length < 12) return {0, 0};
@@ -1553,10 +1555,7 @@ sk_sp<SkImage> RemotePictureImages::draw(const SkImage* proxy, float scale) {
     if (!variant) return nullptr;
     if (std::find(offered_.begin(), offered_.end(), variant) == offered_.end()) {
         offered_.push_back(variant);
-        offers_.insert(offers_.end(), {double(reinterpret_cast<uintptr_t>(variant->uri.data())),
-                                       double(variant->uri.size()),
-                                       double(reinterpret_cast<uintptr_t>(variant->bytes->data())),
-                                       double(variant->bytes->size())});
+        variant->offer(offers_);
     }
     return variant->reference;
 }
@@ -1586,8 +1585,8 @@ void retireRemotePictureImages() {
     std::erase_if(sharedPictureImages, [](const auto& held) {
         if (held.second.publish + 1 >= sharedPicturePublish) return false;
         sharedPictureImageBytes -= held.second.source->size();
-        for (const auto& [step, variant] : held.second.variants)
-            if (step) sharedPictureImageBytes -= variant.bytes->size();
+        for (const auto& [_, variant] : held.second.variants)
+            if (variant.bytes != held.second.source) sharedPictureImageBytes -= variant.bytes->size();
         return true;
     });
 }

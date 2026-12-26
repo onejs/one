@@ -71,6 +71,7 @@ struct SurfaceRender {
   const std::vector<int32_t>* portals = nullptr;
   int top = 0;
   const std::vector<int32_t>* windows = nullptr;
+  int shellOverlay = -1;
   const std::vector<int32_t>* excluded = nullptr;
   std::shared_ptr<const std::vector<int32_t>> excludedSlots;
 };

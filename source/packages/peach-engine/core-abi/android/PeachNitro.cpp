@@ -20,8 +20,10 @@
 #include "AndroidCallInvoker.h"
 #include <ReactCommon/CallInvokerHolder.h>
 #include <ReactCommon/NativeMethodCallInvokerHolder.h>
+#include <ReactCommon/TurboModuleBinding.h>
 #include <react/jni/JMessageQueueThread.h>
 #include <react/jni/JRuntimeExecutor.h>
+#include <react/nativemodule/defaults/DefaultTurboModules.h>
 #include <react/runtime/BridgelessNativeMethodCallInvoker.h>
 namespace {
 facebook::jni::global_ref<jobject> moduleInstaller;
@@ -169,15 +171,15 @@ void* install(JSGlobalContextRef context, void* host, void (*wake)(void*),
     peach::registerAndroidAdaptive(context, width, height, hasHingeSensor, hingeAngle);
     installed = std::move(runtime);
 #ifdef PEACH_ANDROID_REACT_MODULES
+    using namespace facebook::react;
+    auto invoker = std::make_shared<peach::AndroidCallInvoker>(*installed);
     if (moduleInstaller) {
-      using namespace facebook::react;
       auto installer = std::move(moduleInstaller);
       auto type = installer->getClass();
       auto getQueue = type->getMethod<JavaMessageQueueThread::javaobject()>("nativeQueue");
       auto queue = std::make_shared<JMessageQueueThread>(getQueue(installer));
       auto nativeCalls = NativeMethodCallInvokerHolder::newObjectCxxArgs(
           std::make_shared<BridgelessNativeMethodCallInvoker>(queue));
-      auto invoker = std::make_shared<peach::AndroidCallInvoker>(*installed);
       auto jsCalls = CallInvokerHolder::newObjectCxxArgs(invoker);
       auto executor = JRuntimeExecutor::newObjectCxxArgs(
           [invoker, looper = ALooper_forThread()](CallFunc&& action) {
@@ -189,6 +191,15 @@ void* install(JSGlobalContextRef context, void* host, void (*wake)(void*),
           CallInvokerHolder::javaobject, NativeMethodCallInvokerHolder::javaobject)>("install");
       bind(installer, reinterpret_cast<jlong>(installed.get()), executor.get(),
           jsCalls.get(), nativeCalls.get());
+    } else {
+      // expo's manager already provides flags. avoid loading modules that need fabric.
+      TurboModuleBinding::install(*installed,
+          [invoker, flags = std::shared_ptr<TurboModule>{}](facebook::jsi::Runtime&,
+              const std::string& name) mutable -> std::shared_ptr<TurboModule> {
+            if (name != "NativeReactNativeFeatureFlagsCxx") return nullptr;
+            if (!flags) flags = DefaultTurboModules::getTurboModule(name, invoker);
+            return flags;
+          });
     }
 #endif
     return installed.get();

@@ -96,6 +96,7 @@ export type OneProfilerStall = {
     topJsFunctions?: OneProfilerTelemetryFunctionEntry[];
 };
 export type OneProfilerBridgeCall = {
+    wallMs?: number;
     op: string;
     bytes: number;
     durationMs: number;

@@ -76,6 +76,7 @@ void destroy(Store* store);
 Resource* find(Store& store, peach_resource id);
 bool isNativeImageUrl(std::string_view url);
 bool startLoad(Host& host, Resource& resource);
+void resumeLoads(const Store& store, const peach_host_services& services);
 
 peach_status createResource(Store& store, Host& host, const char* url, size_t len,
                             peach_resource* out);

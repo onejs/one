@@ -15,11 +15,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -44,7 +45,24 @@ struct Channel {
 struct Registry {
   std::mutex lock;
   std::unordered_map<uint32_t, Channel> channels;
-  std::unordered_set<uint32_t> closed;
+  // the app numbers channels consecutively. remember inclusive ranges for late worker requests.
+  std::map<uint32_t, uint32_t> closed;
+
+  bool isClosed(uint32_t id) const {
+    const auto next = closed.upper_bound(id);
+    return next != closed.begin() && std::prev(next)->second >= id;
+  }
+
+  void markClosed(uint32_t id) {
+    const auto next = closed.upper_bound(id);
+    auto range = next != closed.begin() && std::prev(next)->second >= id - 1
+        ? std::prev(next) : closed.emplace_hint(next, id, id);
+    range->second = std::max(range->second, id);
+    if (next != closed.end() && next->first == id + 1) {
+      range->second = next->second;
+      closed.erase(next);
+    }
+  }
 };
 
 inline Registry& registry() {
@@ -132,7 +150,7 @@ inline JSValueRef nextFrame(JSContextRef context, JSObjectRef function, JSObject
   auto& shared = registry();
   std::lock_guard guard(shared.lock);
   const auto id = uint32_t(channel);
-  if (shared.closed.contains(id)) {
+  if (shared.isClosed(id)) {
     JSValueRef none = JSValueMakeUndefined(context);
     JSObjectCallAsFunction(context, resolve, nullptr, 1, &none, nullptr);
     return promise;
@@ -217,7 +235,7 @@ inline void close(uint32_t channel) {
   {
     auto& shared = registry();
     std::lock_guard guard(shared.lock);
-    shared.closed.insert(channel);
+    shared.markClosed(channel);
     auto found = shared.channels.find(channel);
     if (found == shared.channels.end()) return;
     if (found->second.waiter.resolve)

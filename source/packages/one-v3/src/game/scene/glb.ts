@@ -1,3 +1,4 @@
+import { release } from '../assets'
 import {
   aim,
   cross3,
@@ -237,7 +238,7 @@ export function glb(
   data: ArrayBuffer,
   options?: GlbOptions,
 ): ModelViewerPart[] | GlbPart[] {
-  const { gltf, part, roots } = open(data, options)
+  const { gltf, part, roots, held } = open(data, options)
   const parts: GlbPart[] = []
   const visit = (index: number, parent: number[], ancestry: GlbNode[]) => {
     const node = gltf.nodes[index]
@@ -251,8 +252,13 @@ export function glb(
         parts.push(part(primitive, world, nextAncestry))
     for (const child of node.children ?? []) visit(child, world, nextAncestry)
   }
-  for (const root of roots) visit(root, identity, [])
-  return parts
+  try {
+    for (const root of roots) visit(root, identity, [])
+    return parts
+  } catch (error) {
+    held.forEach(release)
+    throw error
+  }
 }
 
 const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
@@ -289,6 +295,7 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
     throw new Error(`glTF extensions are not supported: ${unsupported.join(', ')}`)
   const { accessors, bufferViews } = gltf
   const asset = options?.pool === undefined ? undefined : { pool: options.pool }
+  const held: number[] = []
   const textures = new Map<number, number>()
   const materials = new Map<number | undefined, { id: number; uvSets: number[] }>()
   const textureOf = (info?: TextureInfo): number | undefined => {
@@ -382,6 +389,7 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
         uvSets,
       },
     )
+    held.push(id)
     const result = { id, uvSets }
     materials.set(index, result)
     return result
@@ -400,7 +408,7 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
       length: number,
     ) => {
       if (!bin) throw new Error('glTF binary has no BIN chunk')
-      return new type.array(bin.buffer, bin.byteOffset + byteOffset, length)
+      return new type.array(data, bin.byteOffset + byteOffset, length)
     }
     const readAt = (source: ArrayLike<number>, first: number, row: number) => {
       for (let c = 0; c < width; c++) {
@@ -459,7 +467,7 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
     m: number[],
     nodes: readonly GlbNode[],
     skin?: Geometry['skin'],
-  ): GlbPart => {
+  ) => {
     if ((primitive.mode ?? 4) !== 4)
       throw new Error('only triangle glTF primitives are supported')
     const positions = read(primitive.attributes.POSITION).values
@@ -589,21 +597,23 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
       for (let i = 0; i < indices.length; i += 3)
         [indices[i + 1], indices[i + 2]] = [indices[i + 2], indices[i + 1]]
 
+    const mesh = meshStore.register(
+      { vertices, indices, radius, uv: uvs, custom, uv1, alpha, skin },
+      asset,
+    )
+    held.push(mesh)
     return {
-      mesh: meshStore.register(
-        { vertices, indices, radius, uv: uvs, custom, uv1, alpha, skin },
-        asset,
-      ),
+      mesh,
       position: [center[0], center[1], center[2]],
       material: material.id,
       nodes,
       materialName: source?.name,
-    }
+    } satisfies GlbPart
   }
 
   const children = new Set(gltf.nodes.flatMap((node) => node.children ?? []))
   const roots =
     gltf.scenes?.[gltf.scene ?? 0]?.nodes ??
     gltf.nodes.flatMap((_, i) => (children.has(i) ? [] : [i]))
-  return { gltf, part, roots, read }
+  return { gltf, part, roots, read, held }
 }

@@ -133,7 +133,7 @@ export function renameRetrying(from: string, to: string) {
 
 export async function stageBuild(
   destination: string,
-  mode: 'merge' | 'replace',
+  mode: 'merge' | 'merge-root' | 'replace',
   build: (staged: string, work: string) => Promise<unknown>,
 ) {
   const parent = dirname(destination)
@@ -144,11 +144,11 @@ export async function stageBuild(
 
   async function publish(source: string, to: string, backup: string) {
     const existing = lstatSync(to, { throwIfNoEntry: false })
-    if (existing && mode === 'merge') {
+    if (existing && mode !== 'replace') {
       const directory = lstatSync(source).isDirectory()
       if (directory !== existing.isDirectory())
         throw new Error(`build output conflicts with existing path: ${to}`)
-      if (directory) {
+      if (directory && (source === staged || mode === 'merge')) {
         const entries = await readdir(source)
         // publish the version marker after its assets
         entries.sort(

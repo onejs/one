@@ -1,5 +1,6 @@
 #include "../core/bridge-commit.h"
 #include "../core/core.h"
+#include "../core/css.h"
 #include "../input/host_scroll.h"
 #include "../markdown/markdown-jsc.h"
 #include "../mount/PeachMeasurement.h"
@@ -204,14 +205,22 @@ struct Runtime {
   JSObjectRef gpuAPI = nullptr;
   JNIEnv* env = nullptr;
   jobject activity = nullptr;
+  // an activity tearing down in onDestroy: outbound JS calls treat it as detached while
+  // its terminal cancellation callbacks still settle pending promises until detach()
+  jobject closingActivity = nullptr;
   jobject assets = nullptr;
+
+  bool isCurrentOrClosing(JNIEnv* jni, jobject target) const {
+    return (activity && jni->IsSameObject(activity, target)) ||
+        (closingActivity && jni->IsSameObject(closingActivity, target));
+  }
   // the process's PeachHost: services, storage and the runtime timer answer there,
   // with or without an activity
   jobject host = nullptr;
   // started by a background job, before any activity attached a window
   bool headless = false;
   jmethodID scheduleDisplay = nullptr, publish = nullptr, loadImage = nullptr, cancelImage = nullptr;
-  jmethodID stepFrameScroll = nullptr, finishDisplayFrame = nullptr;
+  jmethodID stepFrameScroll = nullptr, finishDisplayFrame = nullptr, deliverContainerEvents = nullptr;
   jmethodID platformAttachments = nullptr;
   jmethodID pagerPageOffset = nullptr;
   jmethodID configureGPU = nullptr;
@@ -231,11 +240,11 @@ struct Runtime {
   std::unique_ptr<peach::android::Drawing> drawing;
   jmethodID configureDrawing = nullptr, invalidateDrawing = nullptr;
 #endif
-  jmethodID initialURL = nullptr, handleIntent = nullptr, setBackEnabled = nullptr, defaultBack = nullptr, commandRole = nullptr;
+  jmethodID initialURL = nullptr, pendingLink = nullptr, handleIntent = nullptr, setBackEnabled = nullptr, defaultBack = nullptr, commandRole = nullptr;
   jmethodID setCommandKeysEnabled = nullptr;
   jmethodID copySelection = nullptr;
   jmethodID materialColor = nullptr, showSystemButton = nullptr;
-  jmethodID appInfo = nullptr, androidStorage = nullptr;
+  jmethodID appInfo = nullptr, platformConstants = nullptr, androidStorage = nullptr;
   jmethodID speechCapability = nullptr, motionAvailability = nullptr, serviceSync = nullptr;
   jmethodID localAuthenticationStatus = nullptr, authenticateLocally = nullptr;
   jmethodID passkeysAvailable = nullptr, performPasskey = nullptr;
@@ -247,6 +256,7 @@ struct Runtime {
   jmethodID androidKeyboardFocus = nullptr;
   jmethodID virtualKeyboardVisibility = nullptr;
   jmethodID configureInput = nullptr, commandInput = nullptr, releaseInput = nullptr;
+  jmethodID showPlaceholderColor = nullptr;
   jmethodID configureDateInput = nullptr;
   jmethodID configureRangeInput = nullptr;
   jmethodID configureCheckable = nullptr;
@@ -279,7 +289,7 @@ struct Runtime {
   jmethodID sqlitePaths = nullptr;
 #endif
   std::unique_ptr<host::Loop, decltype(&host::loopDestroy)> loop{nullptr, host::loopDestroy};
-  bool scrolling = false;
+  bool scrolling = false, containerMoved = false;
   JSObjectRef backCallback = nullptr, linkCallback = nullptr;
   JSObjectRef commandKeyCallback = nullptr;
   bool clientRan = false;
@@ -343,6 +353,11 @@ struct Runtime {
   // each button element and the peach_system_button its view last showed
   std::unordered_map<peach_node, uint32_t> systemButtons;
   uint64_t systemButtonGeneration = 0;
+  // each text field and the ::placeholder color its view last showed
+  std::unordered_map<peach_node, std::optional<jint>> textFields;
+  // live fields awaiting a placeholder rule or a committed slot
+  std::set<peach_node> unwatchedTextFields;
+  bool placeholdersStyled = false;
   // each one/game world's frame, drawn on the page's device and copied into its canvas
   std::unordered_map<peach_node, wgpu::Texture> worldTargets;
 
@@ -492,6 +507,7 @@ struct Runtime {
   }
 
   host::FrameResult mountFrame(double time);
+  void showPlaceholderColors();
 
   bool registerRuntimeTasks() {
     if (taskPollFd >= 0) return true;
@@ -571,6 +587,10 @@ struct Runtime {
     peach::JscApiLock lock(context);
     const auto retained = configurations;
     for (const auto& [key, configuration] : retained) {
+      if (core && surface) {
+        const peach_core_impl::SurfaceScope scope(core, key.first);
+        if (!scope || peach_core_impl::slotOf(core, key.first) < 0) continue;
+      }
       JSValueRef error = nullptr;
       call(configuration.size(), configuration.data(), &error);
       if (error || env->ExceptionCheck()) return false;
@@ -578,9 +598,14 @@ struct Runtime {
     return true;
   }
 
+  void releaseTextField(peach_node node) {
+    if (textFields.erase(node)) unwatchedTextFields.erase(node);
+  }
+
   void publishCommitChanges(CommitChanges& changes) {
     for (auto node : changes.released) {
       if (scrollOptions.erase(node)) publishScrollOptions(node, nullptr);
+      releaseTextField(node);
       for (auto entry = configurations.lower_bound({node, ""});
            entry != configurations.end() && entry->first.first == node;) {
         for (const auto value : entry->second) JSValueUnprotect(context, value);
@@ -1059,10 +1084,12 @@ struct Runtime {
       auto& runtime = *static_cast<Runtime*>(user);
       runtime.scrolling = runtime.activity &&
           runtime.env->CallBooleanMethod(runtime.activity, runtime.stepFrameScroll) == JNI_TRUE;
+      const bool reported = std::exchange(runtime.containerMoved, false) && runtime.activity &&
+          runtime.env->CallBooleanMethod(runtime.activity, runtime.deliverContainerEvents) == JNI_TRUE;
       runtime.runHostTasks();
       if (runtime.core && runtime.surface) runtime.attachDrawn();
       runtime.sampleValues();
-      if (peach_core_pending_events(runtime.core)) return true;
+      if (reported || peach_core_pending_events(runtime.core)) return true;
       if (!runtime.core || !runtime.surface) return false;
       const peach_core_impl::SurfaceScope scope(runtime.core, runtime.surface);
       return scope && runtime.core->active->commitLayoutPending;
@@ -1414,7 +1441,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
   if (op == "swiftUIControl") return JSValueMakeNull(context);
   if (op == "deviceMetrics") return metrics();
   if (op == "appState") return text(context, appActive ? "active" : "background");
-  if (op == "materialColor" && activity) {
+  if (op == "materialColor") {
+    if (!activity) return JSValueMakeNull(context);
     const auto role = javaString(env, context, arg(1), error);
     if (!role) return JSValueMakeNull(context);
     const auto color = static_cast<jstring>(env->CallObjectMethod(activity, materialColor, role,
@@ -1425,7 +1453,12 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     env->DeleteLocalRef(color);
     return value;
   }
-  if (op == "imageRequest" && activity) {
+  if (op == "imageRequest") {
+    if (!activity) {
+      const auto message = text(context, "Android image requests need an active app window");
+      *error = JSObjectMakeError(context, 1, &message, nullptr);
+      return result;
+    }
     const auto url = javaString(env, context, arg(2), error);
     const auto headers = url ? javaString(env, context, arg(3), error) : nullptr;
     if (headers)
@@ -1443,18 +1476,20 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     env->DeleteLocalRef(payload);
     return JSValueMakeBoolean(context, accepted);
   }
-  if (op == "abortImageRequest" && activity) {
-    env->CallVoidMethod(activity, abortImageRequest, static_cast<jint>(value(1)));
+  if (op == "abortImageRequest") {
+    if (activity) env->CallVoidMethod(activity, abortImageRequest, static_cast<jint>(value(1)));
     return result;
   }
-  if (op == "isImageCached" && activity) {
+  if (op == "isImageCached") {
+    if (!activity) return JSValueMakeBoolean(context, false);
     const auto url = javaString(env, context, arg(1), error);
     if (!url) return result;
     const bool cached = env->CallBooleanMethod(activity, isImageCached, url);
     env->DeleteLocalRef(url);
     return JSValueMakeBoolean(context, cached);
   }
-  if (op == "imagePrefetch" && activity && count >= 2) {
+  if (op == "imagePrefetch" && count >= 2) {
+    if (!activity) return result;
     if (JSValueIsString(context, arg(1))) {
       const auto url = javaString(env, context, arg(1), error);
       if (url) {
@@ -1494,7 +1529,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     applyStatusBar();
     return result;
   }
-  if (op == "androidAccessibilityInfo" && activity) {
+  if (op == "androidAccessibilityInfo") {
+    if (!activity) return number(0);
     const auto query = javaString(env, context, arg(1), error);
     if (!query) return result;
     const auto argument = arg(2);
@@ -1506,7 +1542,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     env->DeleteLocalRef(query);
     return number(response);
   }
-  if (op == "gestureSwitchSize" && activity) {
+  if (op == "gestureSwitchSize") {
+    if (!activity) return result;
     const auto measured = static_cast<jdoubleArray>(env->CallObjectMethod(activity, switchSize));
     if (!measured) return result;
     double size[2];
@@ -1521,17 +1558,21 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       : op == "androidViewFeedback" ? configureViewFeedback
       : op == "gestureSwitch" || op == "gestureRemoveSwitch" ? configureSwitch
       : op == "accessibilityEvent" ? accessibilityEvent : nullptr;
-  if (viewMethod && activity) {
-    const auto spec = op == "gestureRemoveSwitch" ? nullptr : javaString(env, context, arg(2), error);
+  if (viewMethod) {
     const auto target = static_cast<jlong>(node(1));
+    if (!*error && op == "textInput" && textFields.try_emplace(static_cast<peach_node>(target)).second)
+      unwatchedTextFields.insert(static_cast<peach_node>(target));
+    if (!activity) return result;
+    const auto spec = op == "gestureRemoveSwitch" ? nullptr : javaString(env, context, arg(2), error);
     if (!*error) env->CallVoidMethod(activity, viewMethod, target, spec);
     if (spec) env->DeleteLocalRef(spec);
     return result;
   }
   if (op == "platformConstants") {
-    const auto constants = JSObjectMake(context, nullptr, nullptr);
-    set(context, constants, "Version", number(android_get_device_api_level()));
-    return constants;
+    const auto reply = static_cast<jstring>(env->CallObjectMethod(host, platformConstants));
+    const auto constants = jsJson(env, context, reply);
+    env->DeleteLocalRef(reply);
+    return constants ? constants : result;
   }
   if (op == "bundleURL") return text(context, "app://one");
   if (op == "nodeEventListener")
@@ -1547,7 +1588,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
           return value;
         });
   if (op == "uiMeasure") return geometry(node(1));
-  if (op == "measure" && activity) {
+  if (op == "measure") {
+    if (!activity) return result;
     const auto callback = JSValueToObject(context, arg(2), error);
     if (!callback) return result;
     JSValueProtect(context, callback);
@@ -1587,7 +1629,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     }
     return values;
   }
-  if (op == "textInputCommand" && activity) {
+  if (op == "textInputCommand") {
+    if (!activity) return result;
     const auto name = javaString(env, context, arg(2), error);
     const auto inputs = name ? javaString(env, context, arg(3), error) : nullptr;
     if (inputs) {
@@ -1603,16 +1646,24 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     return result;
   }
   if (op == "textInputRelease") {
-    if (activity) env->CallVoidMethod(activity, releaseInput, static_cast<jlong>(node(1)));
+    const auto target = node(1);
+    releaseTextField(target);
+    if (const auto found = configurations.find({target, "textInput"}); found != configurations.end()) {
+      for (const auto value : found->second) JSValueUnprotect(context, value);
+      configurations.erase(found);
+    }
+    if (activity) env->CallVoidMethod(activity, releaseInput, static_cast<jlong>(target));
     return result;
   }
-  if ((op == "holdLaunchScreen" || op == "hideLaunchScreen") && activity) {
+  if (op == "holdLaunchScreen" || op == "hideLaunchScreen") {
+    if (!activity) return result;
     const bool hold = op == "holdLaunchScreen";
     env->CallVoidMethod(activity, launchScreen, static_cast<jboolean>(hold),
         static_cast<jboolean>(!hold && value(1) != 0));
     return result;
   }
-  if (op == "animateScroll" && activity) {
+  if (op == "animateScroll") {
+    if (!activity) return result;
     const auto handle = static_cast<peach_node>(node(1));
     double x = value(2), y = value(3);
     const peach_core_impl::SurfaceScope scope(core, handle);
@@ -1629,7 +1680,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     env->CallVoidMethod(activity, commandScroll, static_cast<jlong>(handle), 0, x, y, JNI_TRUE);
     return result;
   }
-  if ((op == "scrollTo" || op == "scrollToEnd" || op == "flashScrollIndicators") && activity) {
+  if (op == "scrollTo" || op == "scrollToEnd" || op == "flashScrollIndicators") {
+    if (!activity) return result;
     const jint command = op == "scrollTo" ? 0 : op == "scrollToEnd" ? (value(2) == 2 ? 3 : 1) : 2;
     const jdouble x = command == 0 ? value(2) : 0;
     const jdouble y = command == 0 ? value(3) : 0;
@@ -1641,21 +1693,22 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     const auto target = static_cast<jlong>(node(1));
     const auto payload = bytes(3);
     auto reader = peach_container::Reader::open(payload);
-    if (!reader || !activity) {
+    if (!reader) {
       *error = text(context, "Invalid Android container record");
       return result;
     }
     // the scroll marker and reserved regions take no configuration on Android
     if (reader->kind() == peach_container::kScrollScope) {
-      env->CallVoidMethod(activity, configureScrollMarker, target);
+      if (activity) env->CallVoidMethod(activity, configureScrollMarker, target);
       return result;
     }
     if (reader->kind() == peach_container::kReservedRegions) {
-      env->CallVoidMethod(activity, configureReservedRegions, target);
+      if (activity) env->CallVoidMethod(activity, configureReservedRegions, target);
       return result;
     }
     if (reader->kind() == peach_container::kMask || reader->kind() == peach_container::kBlur ||
         reader->kind() == peach_container::kEdgeFade) {
+      if (!activity) return result;
       const auto type = javaString(env, context, arg(2), error);
       const auto props = type ? javaBytes(env, payload) : nullptr;
       if (props) {
@@ -1682,7 +1735,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
         const double trigger = reader->number(), activation = reader->number();
         if (reader->ok() && trigger >= 0 && trigger <= 0x1fffffffffffff &&
             activation >= 0 && activation <= 3) {
-          env->CallVoidMethod(activity, configureMenuTrigger, target,
+          if (activity) env->CallVoidMethod(activity, configureMenuTrigger, target,
               static_cast<jlong>(trigger), static_cast<jint>(activation));
           return result;
         }
@@ -1693,7 +1746,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
         const jboolean followsFinger = reader->flag(), boxNone = reader->flag();
         const double offset = reader->number();
         if (reader->ok()) {
-          env->CallVoidMethod(activity, configureKeyboardGesture, target,
+          if (activity) env->CallVoidMethod(activity, configureKeyboardGesture, target,
               show, dismiss, followsFinger, boxNone, offset);
           return result;
         }
@@ -1729,6 +1782,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
           core->active->inputPageHost = this;
           core->active->readInputPage = [](void* host, peach_node page, double& x, double& y) {
             auto& runtime = *static_cast<Runtime*>(host);
+            if (!runtime.activity) return false;
             const auto offset = static_cast<jdoubleArray>(runtime.env->CallObjectMethod(
                 runtime.activity, runtime.pagerPageOffset, static_cast<jlong>(page)));
             if (!offset) return false;
@@ -1754,24 +1808,44 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       case peach_container::kAndroidCompose: method = configureCompose; break;
     }
     if (method) {
-      const auto props = javaBytes(env, payload);
-      if (props) {
-        env->CallVoidMethod(activity, method, target, props);
-        env->DeleteLocalRef(props);
+      if (activity) {
+        const auto props = javaBytes(env, payload);
+        if (props) {
+          env->CallVoidMethod(activity, method, target, props);
+          env->DeleteLocalRef(props);
+        }
       }
     } else {
       *error = text(context, "Invalid Android container record");
     }
     return result;
   }
-  if (op == "containerCommand" && activity) {
+  if (op == "containerCommand") {
     const auto command = string(context, arg(2));
-    const auto method = command == "takePicture" || command == "startRecording" || command == "stopRecording"
-        ? cameraCommand
+    const bool camera = command == "takePicture" || command == "startRecording" || command == "stopRecording";
+    const auto method = camera ? cameraCommand
         : command == "setPage" || command == "setPageWithoutAnimation" || command == "setScrollEnabledImperatively"
         ? commandPager : nullptr;
     if (!method) {
       *error = text(context, "Android container command unavailable: " + command);
+      return result;
+    }
+    if (!activity) {
+      if (camera) {
+        const auto raw = JSValueToStringCopy(context, arg(3), nullptr);
+        const auto parsed = raw ? JSValueMakeFromJSONString(context, raw) : nullptr;
+        if (raw) JSStringRelease(raw);
+        if (parsed && JSValueIsObject(context, parsed)) {
+          const double requestId = JSValueToNumber(context,
+              get(context, JSValueToObject(context, parsed, nullptr), "requestId"), nullptr);
+          if (std::isfinite(requestId)) {
+            containerEvent(node(1),
+                text(context, command == "takePicture" ? "onNativeCameraPicture" : "onNativeCameraRecording"),
+                text(context, "{\"requestId\":" + std::to_string(static_cast<int64_t>(requestId)) +
+                    ",\"error\":\"E_CAMERA_NOT_READY: Camera is not mounted\"}"));
+          }
+        }
+      }
       return result;
     }
     const auto name = javaString(env, context, arg(2), error);
@@ -1783,16 +1857,17 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     if (name) env->DeleteLocalRef(name);
     return result;
   }
-  if (op == "androidViewHotspot" && activity) {
-    env->CallVoidMethod(activity, updateViewHotspot, static_cast<jlong>(node(1)), value(2), value(3));
+  if (op == "androidViewHotspot") {
+    if (activity) env->CallVoidMethod(activity, updateViewHotspot, static_cast<jlong>(node(1)), value(2), value(3));
     return result;
   }
-  if (op == "androidViewPressed" && activity) {
-    env->CallVoidMethod(activity, setViewPressed, static_cast<jlong>(node(1)),
+  if (op == "androidViewPressed") {
+    if (activity) env->CallVoidMethod(activity, setViewPressed, static_cast<jlong>(node(1)),
         static_cast<jboolean>(JSValueToBoolean(context, arg(2))));
     return result;
   }
-  if (op == "androidWebViewCommand" && activity) {
+  if (op == "androidWebViewCommand") {
+    if (!activity) return result;
     const auto name = javaString(env, context, arg(2), error);
     const auto inputs = name ? javaString(env, context, arg(3), error) : nullptr;
     if (inputs) {
@@ -1802,7 +1877,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     if (name) env->DeleteLocalRef(name);
     return result;
   }
-  if (op == "showAndroidMenu" && activity) {
+  if (op == "showAndroidMenu") {
+    if (!activity) return text(context, "Android menu requires an active window");
     const auto target = static_cast<jlong>(node(1));
     const auto request = static_cast<jint>(value(2)), gravity = static_cast<jint>(value(4));
     const auto payload = bytes(3);
@@ -1821,14 +1897,14 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     env->DeleteLocalRef(failure);
     return result;
   }
-  if (op == "gestureScrollFind" && activity) {
-    if (count < 3) return number(0);
+  if (op == "gestureScrollFind") {
+    if (!activity || count < 3) return number(0);
     const auto hostNode = recognizerNode(node(1));
     return number(env->CallIntMethod(activity, gestureScrollFind,
         static_cast<jlong>(hostNode), static_cast<jint>(value(2))));
   }
-  if (op == "gestureScrollOffset" && activity) {
-    if (count < 2) return JSValueMakeNull(context);
+  if (op == "gestureScrollOffset") {
+    if (!activity || count < 2) return JSValueMakeNull(context);
     const auto offset = static_cast<jdoubleArray>(env->CallObjectMethod(
         activity, gestureScrollOffset, static_cast<jint>(value(1))));
     if (!offset) return JSValueMakeNull(context);
@@ -1838,8 +1914,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     const JSValueRef values[2] = {number(pair[0]), number(pair[1])};
     return JSObjectMakeArray(context, 2, values, error);
   }
-  if (op == "gestureScrollHold" && activity) {
-    if (count >= 6) {
+  if (op == "gestureScrollHold") {
+    if (activity && count >= 6) {
       env->CallVoidMethod(activity, gestureScrollHold,
           static_cast<jint>(value(1)),
           static_cast<jboolean>(value(2) != 0), value(3),
@@ -1847,8 +1923,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     }
     return result;
   }
-  if (op == "gestureScrollRelease" && activity) {
-    if (count >= 2)
+  if (op == "gestureScrollRelease") {
+    if (activity && count >= 2)
       env->CallVoidMethod(activity, gestureScrollRelease, static_cast<jint>(value(1)));
     return result;
   }
@@ -1872,8 +1948,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
   if (op == "setLinkHandler" && replaceCallback(linkCallback, arg(1), error)) return result;
   if (op == "setAndroidKeyboardListener" && replaceCallback(keyboardListener, arg(1), error))
     return result;
-  if (op == "androidKeyboardFocus" && activity) {
-    env->CallVoidMethod(activity, androidKeyboardFocus,
+  if (op == "androidKeyboardFocus") {
+    if (activity) env->CallVoidMethod(activity, androidKeyboardFocus,
         static_cast<jboolean>(JSValueToBoolean(context, arg(1))));
     return result;
   }
@@ -1929,13 +2005,15 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
         static_cast<jboolean>(backCallback != nullptr));
     return result;
   }
-  if (op == "initialURL" && activity) {
+  if (op == "initialURL") {
+    if (!activity) return JSValueMakeNull(context);
     const auto url = static_cast<jstring>(env->CallObjectMethod(activity, initialURL));
     const auto value = jsString(env, context, url);
     if (url) env->DeleteLocalRef(url);
     return value;
   }
-  if ((op == "canOpenURL" || op == "openURL" || op == "openSettings") && activity) {
+  if (op == "canOpenURL" || op == "openURL" || op == "openSettings") {
+    if (!activity) return JSValueMakeBoolean(context, false);
     const jint operation = op == "canOpenURL" ? 0 : op == "openURL" ? 1 : 2;
     const auto url = operation == 2 ? nullptr : javaString(env, context, arg(1), error);
     const bool handled = env->CallBooleanMethod(activity, handleIntent, operation, url);
@@ -1954,7 +2032,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     env->DeleteLocalRef(fields);
     return info;
   }
-  if (op == "androidFontLoaded" && activity) {
+  if (op == "androidFontLoaded") {
+    if (!activity) return JSValueMakeBoolean(context, false);
     const auto family = javaString(env, context, arg(1), error);
     if (!family) return result;
     const bool loaded = env->CallBooleanMethod(activity, isFontLoaded, family);
@@ -2061,7 +2140,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     env->DeleteLocalRef(json);
     return promise ? promise : result;
   }
-  if (op == "notificationsCommand" && activity) {
+  if (op == "notificationsCommand") {
+    if (!activity) return JSValueMakeNull(context);
     const auto method = javaString(env, context, arg(1), error);
     if (!method) return result;
     const auto input = javaString(env, context, arg(2), error);
@@ -2090,7 +2170,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     return JSValueMakeBoolean(context, activity && env->CallBooleanMethod(activity, requestNotificationPermission));
   if (op == "notificationsPushEnabled")
     return JSValueMakeBoolean(context, activity && env->CallBooleanMethod(activity, notificationsPushEnabled));
-  if (op == "androidHapticFeedback" && activity) {
+  if (op == "androidHapticFeedback") {
+    if (!activity) return result;
     const auto feedback = javaString(env, context, arg(1), error);
     if (feedback) {
       env->CallVoidMethod(activity, androidHapticFeedback, feedback);
@@ -2112,11 +2193,12 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     if (reason) env->DeleteLocalRef(reason);
     return value;
   }
-  if (op == "defaultBack" && activity) {
-    env->CallVoidMethod(activity, defaultBack);
+  if (op == "defaultBack") {
+    if (activity) env->CallVoidMethod(activity, defaultBack);
     return result;
   }
-  if (op == "showShare" && activity) {
+  if (op == "showShare") {
+    if (!activity) return JSValueMakeBoolean(context, false);
     jstring labels[3]{};
     for (size_t index = 0; index < 3; index++) {
       const auto label = arg(index + 1);
@@ -2126,7 +2208,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     for (const auto label : labels) if (label) env->DeleteLocalRef(label);
     return JSValueMakeBoolean(context, shown);
   }
-  if (op == "showAlert" && activity && count == 9 && JSValueIsObject(context, arg(8))) {
+  if (op == "showAlert" && count == 9 && JSValueIsObject(context, arg(8))) {
+    if (!activity) return JSValueMakeBoolean(context, false);
     const auto callback = JSValueToObject(context, arg(8), error);
     if (!JSObjectIsFunction(context, callback)) return JSValueMakeBoolean(context, false);
     jstring labels[5]{};
@@ -2309,10 +2392,16 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     keyboardControllers.clear();
     for (const auto& entry : scrollOptions) publishScrollOptions(entry.first, nullptr);
     scrollOptions.clear();
+    for (const auto& [_, entry] : configurations)
+      for (const auto value : entry) JSValueUnprotect(context, value);
+    configurations.clear();
     pendingCommitChanges.clear();
     retiredMounts.clear();
     cameraZooms.clear();
     systemButtons.clear();
+    textFields.clear();
+    unwatchedTextFields.clear();
+    placeholdersStyled = false;
     markdownHost.reset();
 
 #ifdef PEACH_ANDROID_DRAWING
@@ -2448,6 +2537,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     }
     runtime.scheduleDisplay = env->GetMethodID(type, "scheduleDisplay", "(D)V");
     runtime.stepFrameScroll = env->GetMethodID(type, "stepFrameScroll", "()Z");
+    runtime.deliverContainerEvents = env->GetMethodID(type, "deliverContainerEvents", "()Z");
     runtime.finishDisplayFrame = env->GetMethodID(type, "finishDisplayFrame", "(D)Z");
     runtime.configureGPU = env->GetMethodID(type, "configureGPU", "(J)V");
     runtime.isShaderVisible = env->GetMethodID(type, "isShaderVisible", "(J)Z");
@@ -2473,10 +2563,12 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.isImageCached = env->GetMethodID(type, "isImageCached", "(Ljava/lang/String;)Z");
     runtime.prefetchImage = env->GetMethodID(type, "prefetchImage", "(Ljava/lang/String;)V");
     runtime.initialURL = env->GetMethodID(type, "initialURL", "()Ljava/lang/String;");
+    runtime.pendingLink = env->GetMethodID(type, "pendingLink", "()Ljava/lang/String;");
     runtime.handleIntent = env->GetMethodID(type, "handleIntent", "(ILjava/lang/String;)Z");
     runtime.openFile = env->GetMethodID(type, "openFile",
         "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.showSystemButton = env->GetMethodID(type, "showSystemButton", "(JI)V");
+    runtime.showPlaceholderColor = env->GetMethodID(type, "showPlaceholderColor", "(JZI)V");
     runtime.materialColor = env->GetMethodID(type, "materialColor", "(Ljava/lang/String;ZZ)Ljava/lang/String;");
     runtime.speechCapability = env->GetMethodID(type, "speechCapability", "(Z)I");
     runtime.motionAvailability = env->GetMethodID(type, "motionAvailability", "()I");
@@ -2564,14 +2656,10 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
 #endif
     if (runtime.backCallback) env->CallVoidMethod(activity, runtime.setBackEnabled, JNI_TRUE);
     if (runtime.commandKeyCallback) env->CallVoidMethod(activity, runtime.setCommandKeysEnabled, JNI_TRUE);
-    if (!runtime.replayConfigurations()) {
-      if (!env->ExceptionCheck())
-        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"),
-            "One could not restore an Android view configuration");
-      return;
-    }
-    // the new activity's views show no button yet, and a wallpaper change brings new colors
+    // the new activity's views show no button or color yet, and a wallpaper change brings new colors
     for (auto& [node, shown] : runtime.systemButtons) shown = 0;
+    for (auto& [node, shown] : runtime.textFields) shown.reset();
+    runtime.placeholdersStyled = false;
     runtime.systemButtonGeneration = 0;
     if (runtime.plainSurface) runtime.readMaterialText();
     runtime.applyStatusBar();
@@ -2596,6 +2684,58 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
   runtime.fontScale = fontScale;
   runtime.reducedMotion = reducedMotion;
   runtime.highContrast = highContrast;
+  if (activityChanged && runtime.context) {
+    if (!runtime.headless && runtime.core &&
+        peachAndroidTextInstall(runtime.core, env, activity) != PEACH_OK) {
+      if (!env->ExceptionCheck())
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "One could not install Android text");
+      return;
+    }
+    // the old activity closed its image loader while the core kept the pending resources.
+    if (runtime.core) peach::resources::resumeLoads(*runtime.core->resources, runtime.core->services);
+    if (!runtime.replayConfigurations()) {
+      if (!env->ExceptionCheck())
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"),
+            "One could not restore an Android view configuration");
+      return;
+    }
+    if (runtime.core && runtime.surface) {
+      peach::JscApiLock lock(runtime.context);
+      const auto sendCommand = [&](peach_node target, const char* command, JSValueRef argsValue) {
+        const auto json = JSValueCreateJSONString(runtime.context, argsValue, 0, nullptr);
+        if (!json) return;
+        const auto name = env->NewStringUTF(command);
+        const auto payload = env->NewString(JSStringGetCharactersPtr(json), JSStringGetLength(json));
+        JSStringRelease(json);
+        if (name && payload)
+          env->CallVoidMethod(activity, runtime.commandInput, static_cast<jlong>(target), name, payload);
+        if (payload) env->DeleteLocalRef(payload);
+        if (name) env->DeleteLocalRef(name);
+      };
+      for (const auto& [node, _] : runtime.textFields) {
+        const size_t size = peach_dom_text(runtime.core, node, PEACH_DOM_TEXT_READ, nullptr, 0, nullptr, 0);
+        if (size < 16) continue;
+        std::vector<uint8_t> reply(size);
+        if (peach_dom_text(runtime.core, node, PEACH_DOM_TEXT_READ, nullptr, 0, reply.data(), reply.size()) < 16)
+          continue;
+        uint32_t header[4];
+        std::memcpy(header, reply.data(), sizeof header);
+        const auto chars = JSStringCreateWithCharacters(
+            reinterpret_cast<const JSChar*>(reply.data() + 16), (reply.size() - 16) / sizeof(uint16_t));
+        const JSValueRef items[] = {
+          runtime.number(0), JSValueMakeString(runtime.context, chars),
+          runtime.number(header[1]), runtime.number(header[2]),
+        };
+        JSStringRelease(chars);
+        sendCommand(node, "setTextAndSelection", JSObjectMakeArray(runtime.context, 4, items, nullptr));
+      }
+      if (const auto focused = peach_focus_current(runtime.core, runtime.surface, nullptr);
+          focused && runtime.textFields.contains(focused) &&
+          peach_dom_text(runtime.core, focused, PEACH_DOM_TEXT_READ, nullptr, 0, nullptr, 0) >= 16) {
+        sendCommand(focused, "focus", JSObjectMakeArray(runtime.context, 0, nullptr, nullptr));
+      }
+    }
+  }
   runtime.appState(resumed);
   runtime.appFocus(focused);
   if (!runtime.context) {
@@ -2635,9 +2775,9 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
       }
     }
     if (runtime.nitro) nitroHooks->window(width, height);
-    // the app outlived its last activity, so the link that opened this one arrives as onNewIntent's do
+    // the app outlived its last activity, so a fresh launch or pre-attach intent arrives as onNewIntent's do
     if (activityChanged && !rootDeferred) {
-      if (const auto url = static_cast<jstring>(env->CallObjectMethod(activity, runtime.initialURL))) {
+      if (const auto url = static_cast<jstring>(env->CallObjectMethod(activity, runtime.pendingLink))) {
         const JSValueRef value = jsString(env, runtime.context, url);
         env->DeleteLocalRef(url);
         runtime.invoke(runtime.linkCallback, 1, &value);
@@ -2811,6 +2951,36 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachCameraView_closeProce
   peach::frames::close(uint32_t(channel));
 }
 
+void Runtime::showPlaceholderColors() {
+  if (!activity || textFields.empty()) return;
+  const peach_core_impl::SurfaceScope scope(core, surface);
+  if (!scope) return;
+  // a page without a rule keeps the theme's color, but for the one frame that takes the last rule away
+  const bool styled = peach_core_impl::cssStyleHasPlaceholderRules(core);
+  const bool wasStyled = std::exchange(placeholdersStyled, styled);
+  if (!styled && !wasStyled) return;
+  std::erase_if(unwatchedTextFields, [&](peach_node node) {
+    return peach_core_impl::cssStyleWatchPlaceholder(core, peach_core_impl::slotOf(core, node));
+  });
+  const auto show = [&](peach_node node, std::optional<jint>& shown) {
+    std::optional<jint> color;
+    if (const auto named = peach_core_impl::cssStyleFieldPlaceholder(core, peach_core_impl::slotOf(core, node)))
+      color = peachAndroidColor(named->data());
+    if (color == shown) return;
+    shown = color;
+    env->CallVoidMethod(activity, showPlaceholderColor, jlong(node), jboolean(color.has_value()),
+        color.value_or(0));
+  };
+  const auto restyled = peach_core_impl::cssStyleTakeRestyledPlaceholders(core);
+  if (!restyled || !wasStyled) {
+    for (auto& [node, shown] : textFields) show(node, shown);
+    return;
+  }
+  for (const int slot : *restyled)
+    if (const auto field = textFields.find(core->table->handle(slot)); field != textFields.end())
+      show(field->first, field->second);
+}
+
 host::FrameResult Runtime::mountFrame(double time) {
   sampleValues();
   if (!surface) return {};
@@ -2832,6 +3002,7 @@ host::FrameResult Runtime::mountFrame(double time) {
       env->CallVoidMethod(activity, showSystemButton, jlong(node), jint(state));
     }
   }
+  showPlaceholderColors();
   jlongArray retired = nullptr;
   if (!retiredMounts.empty()) {
     const auto count = static_cast<jsize>(retiredMounts.size());
@@ -2946,6 +3117,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachHost_bind(JNIEnv* env
   runtime.serviceSync = env->GetMethodID(type, "serviceSync",
       "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   runtime.appInfo = env->GetMethodID(type, "appInfo", "()[Ljava/lang/String;");
+  runtime.platformConstants = env->GetMethodID(type, "platformConstants", "()Ljava/lang/String;");
   runtime.androidStorage = env->GetMethodID(type, "androidStorage",
       "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
 #ifdef PEACH_ANDROID_SQLITE
@@ -3077,6 +3249,28 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachEditText_domCompo
   return allowed != 0;
 }
 
+extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachEditText_pseudoRevision(JNIEnv*, jclass, jlong node) {
+  if (!runtime.core) return 0;
+  const peach_core_impl::SurfaceScope scope(runtime.core, static_cast<peach_node>(node));
+  return scope ? static_cast<jlong>(peach_core_impl::cssStylePseudoRevision(runtime.core)) : 0;
+}
+
+extern "C" JNIEXPORT jintArray JNICALL Java_dev_peach_core_PeachEditText_readSelectionColors(
+    JNIEnv* env, jclass, jlong node) {
+  if (!runtime.core) return nullptr;
+  const peach_core_impl::SurfaceScope scope(runtime.core, static_cast<peach_node>(node));
+  if (!scope) return nullptr;
+  const auto paint = peach_core_impl::cssStyleFieldSelection(runtime.core,
+      peach_core_impl::slotOf(runtime.core, static_cast<peach_node>(node)));
+  if (!paint.color && !paint.background) return nullptr;
+  const jint colors[] = {paint.background ? peachAndroidColor(paint.background->data()) : 0,
+      paint.color ? peachAndroidColor(paint.color->data()) : 0};
+  const jsize count = paint.color ? 2 : 1;
+  const auto result = env->NewIntArray(count);
+  if (result) env->SetIntArrayRegion(result, 0, count, colors);
+  return result;
+}
+
 extern "C" JNIEXPORT jstring JNICALL Java_dev_peach_core_PeachActivity_commandShortcuts(
     JNIEnv* env, jobject) {
   auto context = runtime.context;
@@ -3115,7 +3309,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverAlert
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverLocalAuthentication(
     JNIEnv* env, jobject activity, jboolean success, jstring code, jstring message) {
-  if (!env->IsSameObject(runtime.activity, activity)) return;
+  if (!runtime.isCurrentOrClosing(env, activity)) return;
   peach::JscApiLock lock(runtime.context);
   runtime.finishLocalAuthentication(success, jsString(env, runtime.context, code),
       jsString(env, runtime.context, message));
@@ -3123,7 +3317,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverLocal
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverPasskey(
     JNIEnv* env, jobject activity, jstring credential, jstring failure) {
-  if (!env->IsSameObject(runtime.activity, activity)) return;
+  if (!runtime.isCurrentOrClosing(env, activity)) return;
   const auto context = runtime.context;
   peach::JscApiLock lock(context);
   runtime.finishPasskey(jsString(env, context, credential), jsString(env, context, failure));
@@ -3309,7 +3503,7 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachActivity_scrollSeekFr
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_scrollSeekStop(
     JNIEnv* env, jobject activity, jlong node) {
-  if (runtime.surface && env->IsSameObject(runtime.activity, activity))
+  if (runtime.surface && runtime.isCurrentOrClosing(env, activity))
     peach_list_scroll_seek_stop(runtime.core, static_cast<peach_node>(node));
 }
 
@@ -3449,16 +3643,47 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverMeasu
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverContainer(
-    JNIEnv* env, jobject activity, jlong node, jstring name, jstring payload) {
-  if (!env->IsSameObject(runtime.activity, activity)) return;
+    JNIEnv* env, jobject activity, jlong node, jstring name, jstring payload, jboolean inFrame) {
+  if (!runtime.isCurrentOrClosing(env, activity)) return;
   runtime.containerEvent(static_cast<peach_node>(node), jsString(env, runtime.context, name),
       jsString(env, runtime.context, payload));
-  host::loopRuntimeTurn(runtime.loop.get());
+  // a frame gives the runtime its turn itself
+  if (!inFrame) host::loopRuntimeTurn(runtime.loop.get());
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_requestContainerFrame(
+    JNIEnv* env, jobject activity) {
+  if (!env->IsSameObject(runtime.activity, activity)) return;
+  runtime.containerMoved = true;
+  runtime.requestFrame(host::kFrameScroll);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_beginDetach(
+    JNIEnv* env, jobject activity) {
+  if (!runtime.activity || !env->IsSameObject(runtime.activity, activity)) return;
+  const std::lock_guard lock(runtime.hostTaskMutex);
+  if (runtime.closingActivity) env->DeleteGlobalRef(runtime.closingActivity);
+  runtime.closingActivity = std::exchange(runtime.activity, nullptr);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_detach(
     JNIEnv* env, jobject activity) {
-  if (!env->IsSameObject(runtime.activity, activity)) return;
+  const bool wasClosing = runtime.closingActivity && env->IsSameObject(runtime.closingActivity, activity);
+  const bool wasCurrent = runtime.activity && env->IsSameObject(runtime.activity, activity);
+  if (!wasClosing && !wasCurrent) return;
+  {
+    const std::lock_guard lock(runtime.hostTaskMutex);
+    if (wasClosing) {
+      env->DeleteGlobalRef(runtime.closingActivity);
+      runtime.closingActivity = nullptr;
+    }
+    if (wasCurrent) {
+      env->DeleteGlobalRef(runtime.activity);
+      runtime.activity = nullptr;
+    }
+  }
+  if (runtime.activity) return;
+  runtime.containerMoved = false;
   const peach_rect hidden{};
   peach_keyboard_update(runtime.core, &hidden, 0);
   runtime.layoutKeyboardHeight = runtime.settledKeyboardHeight = runtime.keyboardProgress = 0;
@@ -3478,11 +3703,6 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_detach(
       JSObjectCallAsFunction(runtime.context, resolve, nullptr, 1, &nullVal, nullptr);
       JSValueUnprotect(runtime.context, resolve);
     }
-  }
-  {
-    const std::lock_guard lock(runtime.hostTaskMutex);
-    env->DeleteGlobalRef(runtime.activity);
-    runtime.activity = nullptr;
   }
   if (runtime.localAuthenticationCallback) {
     peach::JscApiLock lock(runtime.context);
@@ -3569,13 +3789,13 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_drawSkin
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_releaseSkinRipple(
     JNIEnv* env, jobject activity) {
-  if (env->IsSameObject(runtime.activity, activity)) runtime.gpu.clearRipple();
+  if (runtime.isCurrentOrClosing(env, activity)) runtime.gpu.clearRipple();
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverElementCapture(
     JNIEnv* env, jobject activity, jint request, jobject image,
     jdouble x, jdouble y, jdouble width, jdouble height) {
-  if (!env->IsSameObject(runtime.activity, activity) || !runtime.context) return;
+  if (!runtime.isCurrentOrClosing(env, activity) || !runtime.context) return;
   const auto found = runtime.elementCaptures.find(request);
   if (found == runtime.elementCaptures.end()) return;
   JSObjectRef resolve = found->second;
@@ -3630,7 +3850,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachDrawing_raster(
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverImageRequest(
     JNIEnv* env, jobject activity, jint request, jint width, jint height, jstring error) {
-  if (!env->IsSameObject(runtime.activity, activity)) return;
+  if (!runtime.isCurrentOrClosing(env, activity)) return;
   const JSValueRef args[] = {
     runtime.number(request),
     runtime.number(width),

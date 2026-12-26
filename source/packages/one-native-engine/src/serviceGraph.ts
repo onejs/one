@@ -276,8 +276,12 @@ export function discoverOneServices(
     ['platform/barometer/index.native.ts', 'OneBarometer'],
     ['platform/browser/index.native.ts', 'OneBrowser'],
     ['platform/contacts/backend.ts', 'OneContacts'],
+    ['platform/contact-ui/index.native.ts', 'NativeCNContact'],
+    ['platform/contact-ui/index.native.ts', 'NativeCNContactStore'],
+    ['platform/contact-ui/index.native.ts', 'OneContactUI'],
     ['platform/crypto/index.native.ts', 'OneCrypto'],
     ['platform/crypto/index.plain.ios.ts', 'OneCrypto'],
+    ['platform/data-scanner/index.native.ts', 'OneDataScanner'],
     ['platform/native-source/index.native.ts', 'OneNativeModules'],
     ['platform/storage/index.native.ts', 'OneStorage'],
     ['platform/storage/index.plain.ios.ts', 'OneStorage'],
@@ -312,6 +316,7 @@ export function discoverOneServices(
     ['platform/store-review/index.native.ts', 'OneStoreReview'],
     ['platform/updates/index.native.ts', 'OneUpdates'],
     ['platform/updates/index.plain.ios.ts', 'OneUpdates'],
+    ['platform/vision-kit/index.native.ts', 'OneDocumentCamera'],
   ].flatMap(([file, service]) =>
     inputs.includes(resolve(oneV3SourceRoot, file)) ? [service] : [],
   )

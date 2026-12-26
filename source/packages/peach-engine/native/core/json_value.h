@@ -3,6 +3,7 @@
 #include "utf.h"
 #include "../animation/value.h"
 #include <cstdlib>
+#include <cstring>
 
 namespace peach::json {
 using services::Value;
@@ -186,28 +187,69 @@ class Reader {
   }
   bool atom(Value& out) {
     if (at == input.size()) return false;
-    if (input[at] == '"') {
-      std::string text;
-      if (!string(text)) return false;
-      out = std::move(text);
-      return true;
-    }
-    for (const char* literal : {"true", "false", "null"}) {
-      const std::string_view s(literal);
-      if (!input.substr(at).starts_with(s)) continue;
-      at += s.size();
-      out = s == "null" ? Value::null() : Value(s == "true");
-      return true;
+    switch (input[at]) {
+      case '"': {
+        std::string text;
+        if (!string(text)) return false;
+        out = std::move(text);
+        return true;
+      }
+      case 't':
+        if (!input.substr(at).starts_with("true")) return false;
+        at += 4;
+        out = Value(true);
+        return true;
+      case 'f':
+        if (!input.substr(at).starts_with("false")) return false;
+        at += 5;
+        out = Value(false);
+        return true;
+      case 'n':
+        if (!input.substr(at).starts_with("null")) return false;
+        at += 4;
+        out = Value::null();
+        return true;
+      default:
+        break;
     }
     const auto start = at;
-    take('-');
-    if (!take('0') && !digits()) return false;
-    if (take('.') && !digits()) return false;
+    const bool neg = take('-');
+    uint64_t intVal = 0;
+    size_t intDigits = 0;
+    if (take('0')) {
+      intDigits = 1;
+    } else {
+      const auto dStart = at;
+      while (at < input.size() && input[at] >= '0' && input[at] <= '9') {
+        if (intDigits < 15) intVal = intVal * 10 + static_cast<uint64_t>(input[at] - '0');
+        ++intDigits;
+        ++at;
+      }
+      if (at == dStart) return false;
+    }
+    bool isFloat = false;
+    if (take('.')) {
+      isFloat = true;
+      if (!digits()) return false;
+    }
     if (take('e') || take('E')) {
+      isFloat = true;
       if (!take('+')) take('-');
       if (!digits()) return false;
     }
-    const std::string token(input.substr(start, at - start));
+    if (!isFloat && intDigits <= 15) {
+      out = neg ? (intVal == 0 ? -0.0 : -static_cast<double>(intVal)) : static_cast<double>(intVal);
+      return true;
+    }
+    const size_t len = at - start;
+    if (len < 64) {
+      char buf[64];
+      std::memcpy(buf, input.data() + start, len);
+      buf[len] = '\0';
+      out = std::strtod(buf, nullptr);
+      return true;
+    }
+    const std::string token(input.substr(start, len));
     out = std::strtod(token.c_str(), nullptr);
     return true;
   }
@@ -220,6 +262,7 @@ class Reader {
       std::string key;
     };
     std::vector<Frame> stack;
+    stack.reserve(16);
     Value parsed;
     bool more = true;
     while (true) {

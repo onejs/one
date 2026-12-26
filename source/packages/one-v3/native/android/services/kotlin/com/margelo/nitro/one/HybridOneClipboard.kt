@@ -119,15 +119,9 @@ class HybridOneClipboard : HybridOneClipboardSpec() {
 
     override fun setImage(base64Image: String): Promise<Unit> =
         guarded("E_CLIPBOARD_SET", "setImage") {
-            val payload =
-                if (base64Image.startsWith("data:")) {
-                    base64Image.substringAfter(",", base64Image)
-                } else {
-                    base64Image
-                }
             val bytes =
                 try {
-                    Base64.decode(payload, Base64.DEFAULT)
+                    Base64.decode(base64Image, Base64.DEFAULT)
                 } catch (e: IllegalArgumentException) {
                     throw IllegalArgumentException("not decodable image data")
                 }

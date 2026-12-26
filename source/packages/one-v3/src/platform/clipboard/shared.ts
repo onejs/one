@@ -2,10 +2,10 @@ import {
   assertGetImageOptions,
   assertGetStringOptions,
   assertListener,
-  assertSetImage,
   assertSetStringOptions,
   assertSetStringText,
   assertSetUrl,
+  clipboardImageBase64,
 } from './validate'
 import type {
   ClipboardEvent,
@@ -102,69 +102,50 @@ async function hasString(): Promise<boolean> {
   return (await getString()).length > 0
 }
 
-function stripDataUriPrefix(base64Image: string): string {
-  const comma = base64Image.indexOf(',')
-  if (base64Image.startsWith('data:') && comma !== -1) {
-    return base64Image.slice(comma + 1)
-  }
-  return base64Image
-}
-
-function sniffMimeType(bytes: Uint8Array): 'image/png' | 'image/jpeg' {
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return 'image/jpeg'
-  }
-  return 'image/png'
-}
-
-function decodeBase64(base64Image: string): Uint8Array | null {
+function drawBitmap(bitmap: ImageBitmap) {
   try {
-    const binary = atob(stripDataUriPrefix(base64Image))
-    const bytes = new Uint8Array(binary.length)
-    for (let index = 0; index < binary.length; index++) {
-      bytes[index] = binary.charCodeAt(index)
-    }
-    return bytes
-  } catch {
-    return null
+    const canvas = document.createElement('canvas')
+    canvas.width = bitmap.width
+    canvas.height = bitmap.height
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('Clipboard: canvas is unavailable')
+    context.drawImage(bitmap, 0, 0)
+    return canvas
+  } finally {
+    bitmap.close()
   }
+}
+
+async function encodePng(image: Blob) {
+  const canvas = drawBitmap(await createImageBitmap(image))
+  const png = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, 'image/png'),
+  )
+  if (!png) throw new Error('Clipboard: PNG encoding failed')
+  return png
 }
 
 async function convertImage(
   blob: Blob,
   format: 'png' | 'jpeg',
   jpegQuality: number,
-): Promise<{ dataUrl: string; width: number; height: number } | null> {
+): Promise<ClipboardImage | null> {
   try {
     const bitmap = await createImageBitmap(blob)
-    const width = bitmap.width
-    const height = bitmap.height
+    const size = { width: bitmap.width, height: bitmap.height }
     const mime = format === 'jpeg' ? 'image/jpeg' : 'image/png'
-    if (
-      (format === 'png' && blob.type === 'image/png') ||
-      (format === 'jpeg' && blob.type === 'image/jpeg')
-    ) {
+    if (blob.type === mime) {
       bitmap.close()
-      const buffer = await blob.arrayBuffer()
-      let binary = ''
-      const bytes = new Uint8Array(buffer)
-      for (let index = 0; index < bytes.length; index++) {
-        binary += String.fromCharCode(bytes[index])
-      }
-      return { dataUrl: `data:${mime};base64,${btoa(binary)}`, width, height }
+      return new Promise((resolve) => {
+        const reader = new FileReader()
+        reader.onloadend = () => {
+          const data = reader.result
+          resolve(typeof data === 'string' ? { data, size } : null)
+        }
+        reader.readAsDataURL(blob)
+      })
     }
-    const canvas = document.createElement('canvas')
-    canvas.width = width
-    canvas.height = height
-    const context = canvas.getContext('2d')
-    if (!context) {
-      bitmap.close()
-      return null
-    }
-    context.drawImage(bitmap, 0, 0)
-    bitmap.close()
-    const dataUrl = canvas.toDataURL(mime, jpegQuality)
-    return { dataUrl, width, height }
+    return { data: drawBitmap(bitmap).toDataURL(mime, jpegQuality), size }
   } catch {
     return null
   }
@@ -186,12 +167,7 @@ async function readImage(
       if (!type) continue
       const blob = await item.getType(type)
       const converted = await convertImage(blob, options.format, options.jpegQuality ?? 1)
-      if (converted) {
-        return {
-          data: converted.dataUrl,
-          size: { width: converted.width, height: converted.height },
-        }
-      }
+      if (converted) return converted
     }
   } catch {
     return null
@@ -200,8 +176,7 @@ async function readImage(
 }
 
 function setImage(base64Image: string): Promise<void> {
-  assertSetImage(base64Image)
-  return writeImage(base64Image)
+  return writeImage(clipboardImageBase64(base64Image))
 }
 
 async function writeImage(base64Image: string): Promise<void> {
@@ -213,15 +188,17 @@ async function writeImage(base64Image: string): Promise<void> {
   ) {
     return
   }
-  const bytes = decodeBase64(base64Image)
-  if (!bytes) return
-  const mime = sniffMimeType(bytes)
-  const copy = new Uint8Array(bytes.length)
-  copy.set(bytes)
   try {
-    await clipboard.write([
-      new ClipboardItem({ [mime]: new Blob([copy.buffer], { type: mime }) }),
-    ])
+    const binary = atob(base64Image)
+    if (!binary.length) return
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i)
+    const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+    const image = new Blob([bytes], { type: jpeg ? 'image/jpeg' : 'image/png' })
+    // write during the gesture. a refusal can leave the conversion promise unread.
+    const png = jpeg ? encodePng(image) : image
+    if (png instanceof Promise) void png.catch(() => {})
+    await clipboard.write([new ClipboardItem({ 'image/png': png })])
   } catch {
     return
   }

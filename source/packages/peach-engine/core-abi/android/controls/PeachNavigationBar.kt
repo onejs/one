@@ -2,8 +2,6 @@ package dev.peach.core
 
 import android.content.Context
 import android.content.res.Configuration
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
@@ -47,6 +45,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
 
 // material 3 expressive's short navigation bar for the tab host: the host keeps the
 // screens and selection, and hands this view its items, the selected id and the colors.
@@ -183,7 +182,7 @@ internal class PeachNavigationBar(
                 // an icon that has not rastered yet keeps its place
                 Spacer(size)
             } else {
-                val painter = remember(drawable) { BitmapPainter(bitmap(drawable).asImageBitmap()) }
+                val painter = remember(drawable) { BitmapPainter(drawable.composeBitmap()) }
                 Icon(
                     painter = painter,
                     contentDescription = null,
@@ -199,15 +198,9 @@ internal class PeachNavigationBar(
             configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
         fun Int?.color() = this?.let { Color(it) } ?: Color.Unspecified
-
-        fun bitmap(drawable: Drawable): Bitmap {
-            if (drawable is BitmapDrawable && drawable.bitmap != null) return drawable.bitmap
-            val bitmap = Bitmap.createBitmap(
-                drawable.intrinsicWidth.coerceAtLeast(1), drawable.intrinsicHeight.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            drawable.setBounds(0, 0, canvas.width, canvas.height)
-            drawable.draw(canvas)
-            return bitmap
-        }
     }
 }
+
+internal fun Drawable.composeBitmap() =
+    ((this as? BitmapDrawable)?.bitmap
+        ?: toBitmap(intrinsicWidth.coerceAtLeast(1), intrinsicHeight.coerceAtLeast(1))).asImageBitmap()
