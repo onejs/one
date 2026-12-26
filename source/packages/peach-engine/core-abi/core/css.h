@@ -50,6 +50,8 @@ bool cssInert(peach_core*, int slot);
 void cssStyleFocus(peach_core*, int slot, bool visible);
 // whether the node matches :disabled, its own attribute or a disabled fieldset around it
 bool cssStyleDisabled(peach_core*, int slot);
+// goes up as a node comes to match it or no longer does
+uint64_t cssStyleDisabledRevision(peach_core*);
 int cssPointerTarget(peach_core*, int slot);
 // the node's own touch-action bits, auto for a node without a css element
 uint8_t cssStyleTouchAction(peach_core*, int slot);

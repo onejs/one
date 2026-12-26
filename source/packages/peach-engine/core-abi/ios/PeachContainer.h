@@ -28,6 +28,9 @@ typedef void (^PeachContainerEmit)(NSString* event, NSDictionary* payload);
 @optional
 // drop the mounted views while the live core node still owns the configuration
 - (void)unmount;
+// whether the system draws the control in its node's frame alone. one that does leaves the screen with
+// its row, and its view waits for the row with the value, the text and the undo a person left in it
+@property(nonatomic, readonly) BOOL staysInFrame;
 - (BOOL)applyTextStyleWithFontSize:(CGFloat)fontSize color:(UIColor*)color
                            caret:(UIColor*)caret placeholder:(UIColor*)placeholder;
 - (void)command:(NSString*)name payload:(NSDictionary*)payload;

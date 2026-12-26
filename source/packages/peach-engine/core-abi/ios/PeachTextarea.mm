@@ -275,6 +275,24 @@ static CGSize PeachMeasureTextareaContent(PeachTextareaView* view, CGFloat width
   return CGSizeMake(ceil(used.size.width), ceil(used.size.height));
 }
 
+// the system fills in a field it knows, and can offer to save a password once its field leaves the view hierarchy
+static BOOL PeachSystemFillsIn(const peach_container::TextControl& spec) {
+  return spec.kind == "password" || peachTextContent(PeachRecordString(spec.autoComplete)).length;
+}
+
+// one field that is never shown says how large each is that is not made yet
+static CGSize PeachMeasureField(const peach_container::TextControl& spec, CGFloat fontSize, CGSize proposal,
+                                BOOL widthExact) {
+  static PeachTextareaField* const ruler = [PeachTextareaField new];
+  UIFont* font = [UIFont systemFontOfSize:fontSize];
+  if (![ruler.font isEqual:font]) ruler.font = font;
+  if (!widthExact) {
+    ruler.text = PeachRecordString(spec.value);
+    ruler.placeholder = spec.cssPlaceholder ? @"" : PeachRecordString(spec.placeholder);
+  }
+  return [ruler sizeThatFits:proposal];
+}
+
 static PeachTextareaView* PeachAcquireTextareaView() {
   NSMutableArray<PeachTextareaView*>* pool = PeachTextareaViewPool();
   PeachTextareaView* view = pool.lastObject;
@@ -328,6 +346,8 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
   if (pool.count < 2) [pool addObject:view];
 }
 
+struct PeachWaitingStyle { CGFloat fontSize; UIColor* color; UIColor* caret; UIColor* placeholder; };
+
 @implementation PeachTextarea {
   __weak PeachKeyboard* _keyboard;
   peach_core* _core;
@@ -369,6 +389,10 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
   peach_dom_edit_kind _editKind;
   NSString* _replacement;
   std::optional<peach_container::TextControl> _spec;
+  BOOL _multiline;
+  // what a field takes once its row comes near the screen and its editor is made
+  std::optional<peach_container::TextControl> _waiting;
+  std::optional<PeachWaitingStyle> _waitingStyle;
 #if TARGET_OS_SIMULATOR
   NSArray<UIMenuElement*>* _testEditActions;
 #endif
@@ -386,41 +410,51 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
     _node = node;
     _requestMount = [requestMount copy];
     _catchUp = [catchUp copy];
-    __weak PeachTextarea* weak = self;
-    PeachComposition composition = ^BOOL(NSString* text, BOOL before) {
-      return [weak markedText:text before:before];
-    };
-    dispatch_block_t attached = ^{ [weak applyFocusAfterAttachment]; };
-    if (multiline) {
-      PeachTextareaView* view = PeachAcquireTextareaView();
-      view.core = core;
-      view.node = node;
-      view.attached = attached;
-      view.composition = composition;
-      _view = view;
-      _editor = _view;
-      _view.delegate = self;
-      _placeholder = [UILabel new];
-      _placeholder.textColor = UIColor.placeholderTextColor;
-      _placeholder.numberOfLines = 0;
-      _placeholder.isAccessibilityElement = NO;
-      _placeholder.userInteractionEnabled = NO;
-      [_view addSubview:_placeholder];
-    } else {
-      PeachTextareaField* field = [PeachTextareaField new];
-      field.core = core;
-      field.node = node;
-      field.attached = attached;
-      field.composition = composition;
-      _field = field;
-      _editor = _field;
-      _field.delegate = self;
-      [_field addTarget:self action:@selector(fieldChanged:) forControlEvents:UIControlEventEditingChanged];
-    }
+    _multiline = multiline;
     _focusRevision = _selectionRevision = -1;
     _editKind = PEACH_DOM_EDIT_INSERT;
   }
   return self;
+}
+
+- (void)makeEditor {
+  if (_editor) return;
+  __weak PeachTextarea* weak = self;
+  PeachComposition composition = ^BOOL(NSString* text, BOOL before) {
+    return [weak markedText:text before:before];
+  };
+  dispatch_block_t attached = ^{ [weak applyFocusAfterAttachment]; };
+  if (_multiline) {
+    PeachTextareaView* view = PeachAcquireTextareaView();
+    view.core = _core;
+    view.node = _node;
+    view.attached = attached;
+    view.composition = composition;
+    _view = view;
+    _editor = _view;
+    _view.delegate = self;
+    _placeholder = [UILabel new];
+    _placeholder.textColor = UIColor.placeholderTextColor;
+    _placeholder.numberOfLines = 0;
+    _placeholder.isAccessibilityElement = NO;
+    _placeholder.userInteractionEnabled = NO;
+    [_view addSubview:_placeholder];
+  } else {
+    PeachTextareaField* field = [PeachTextareaField new];
+    field.core = _core;
+    field.node = _node;
+    field.attached = attached;
+    field.composition = composition;
+    _field = field;
+    _editor = _field;
+    _field.delegate = self;
+    [_field addTarget:self action:@selector(fieldChanged:) forControlEvents:UIControlEventEditingChanged];
+  }
+  if (!_waiting) return;
+  const auto spec = *std::exchange(_waiting, std::nullopt);
+  [self configureControl:spec emit:_emit];
+  if (const auto style = std::exchange(_waitingStyle, std::nullopt))
+    [self applyTextStyleWithFontSize:style->fontSize color:style->color caret:style->caret placeholder:style->placeholder];
 }
 
 - (NSString*)text { return _view ? _view.textStorage.string : _field.text; }
@@ -435,13 +469,17 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
   _requestMount();
 }
 
+// what the page last said of the field, whether its editor is made or not
+- (const peach_container::TextControl*)lastSpec { return _waiting ? &*_waiting : _spec ? &*_spec : nullptr; }
+
 - (BOOL)canWaitFor:(NSString*)kind record:(NSData*)record {
-  if (!_spec || _sizedByText || _editor.isFirstResponder || ![kind isEqualToString:@"domText"]) return NO;
+  const auto* last = [self lastSpec];
+  if (!last || _sizedByText || _editor.isFirstResponder || ![kind isEqualToString:@"domText"]) return NO;
   // in sight or not, the system fills in a field it knows and the keyboard moves focus past a disabled one
-  if (_field.textContentType.length || _field.secureTextEntry) return NO;
+  if (PeachSystemFillsIn(*last)) return NO;
   const auto next = peach_container::readTextControl({static_cast<const uint8_t*>(record.bytes), record.length});
-  return next && !next->focused && NSInteger(next->focusRevision) == _focusRevision &&
-    next->disabled == _spec->disabled && next->fontSize == _spec->fontSize;
+  return next && !PeachSystemFillsIn(*next) && !next->focused && next->focusRevision == last->focusRevision &&
+    next->disabled == last->disabled && next->fontSize == last->fontSize;
 }
 - (void)configureRecord:(NSData*)record emit:(PeachContainerEmit)emit {
   const auto control = peach_container::readTextControl({static_cast<const uint8_t*>(record.bytes), record.length});
@@ -450,6 +488,15 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
 }
 - (void)configureControl:(const peach_container::TextControl&)spec emit:(PeachContainerEmit)emit {
   _emit = emit;
+  if (_multiline || PeachSystemFillsIn(spec)) [self makeEditor];
+  if (!_editor) {
+    const BOOL fontChanged = !_waiting || _waiting->fontSize != spec.fontSize;
+    _measurementChanged = fontChanged || (_sizedByText && (_waiting->value != spec.value ||
+      _waiting->placeholder != spec.placeholder || _waiting->cssPlaceholder != spec.cssPlaceholder));
+    if (_waitingStyle && fontChanged) _waitingStyle->fontSize = spec.fontSize;
+    _waiting = spec;
+    return;
+  }
   _configuring = YES;
   const auto changed = [&](auto field) { return !_spec || (*_spec).*field != spec.*field; };
   using Spec = peach_container::TextControl;
@@ -662,6 +709,11 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
 
 - (BOOL)applyTextStyleWithFontSize:(CGFloat)fontSize color:(UIColor*)color
                            caret:(UIColor*)caret placeholder:(UIColor*)placeholder {
+  if (!_editor) {
+    const BOOL resized = fontSize != [self waitingFontSize];
+    _waitingStyle = {fontSize, color, caret, placeholder};
+    return resized;
+  }
   const BOOL resized = fontSize != (_view ? _view.font : _field.font).pointSize;
   if (resized) {
     _field.font = _view.font = [UIFont systemFontOfSize:fontSize];
@@ -679,6 +731,8 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
   }
   return resized;
 }
+
+- (CGFloat)waitingFontSize { return _waitingStyle ? _waitingStyle->fontSize : _waiting->fontSize; }
 
 - (CGSize)placeholderFitForWidth:(CGFloat)width {
   if (!_placeholderFitValid || _placeholderFitWidth != width) {
@@ -699,6 +753,7 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
     _sizedByText = YES;
     [_field wake];
   }
+  if (!_editor) return PeachMeasureField(*_waiting, [self waitingFontSize], proposal, widthExact);
   if (_field) return [_field sizeThatFits:proposal];
   _fitWidthExact = widthExact;
   const UIEdgeInsets inset = _view.textContainerInset;
@@ -780,6 +835,7 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
 - (void)child:(peach_node)node { NSAssert(NO, @"a native text control is a leaf"); }
 
 - (void)mountIn:(UIView*)container views:(id<PeachViewLookup>)views {
+  [self makeEditor];
   if (_editor.superview != container) [container addSubview:_editor];
   const CGRect bounds = container.bounds;
   if (!CGRectEqualToRect(_editor.frame, bounds)) _editor.frame = bounds;
@@ -808,13 +864,14 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
 }
 
 - (BOOL)ownsView:(UIView*)view { return NO; }
+- (BOOL)staysInFrame { return !PeachSystemFillsIn(*[self lastSpec]); }
 - (UIView*)accessibilityView { return _editor; }
 
 - (void)detach {
   _focusOnAttach = NO;
   _fitValid = NO;
   ++_keyboardSyncGeneration;
-  [_keyboard blur:_editor];
+  if (_editor) [_keyboard blur:_editor];
   _emit = nil;
   _field.delegate = nil;
   [_placeholder removeFromSuperview];

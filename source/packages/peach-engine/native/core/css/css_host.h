@@ -247,6 +247,7 @@ bool cssInert(CssHost&, int slot);
 void cssStyleFocus(CssHost&, int slot, bool visible);
 int cssPointerTarget(CssHost&, int slot);
 bool cssStyleDisabled(CssHost&, int slot);
+uint64_t cssStyleDisabledRevision(CssHost&);
 void cssStyleTextValueEmpty(CssHost&, int slot, std::optional<bool>);
 std::string_view cssStyleAttribute(CssHost&, int slot, std::string_view name);
 std::optional<std::string_view> cssStyleLinkHref(CssHost&, int slot);

@@ -204,6 +204,8 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
   ]];
   return _type != nil && [leafControls containsObject:_type];
 }
+// a control of the page's own takes no style of swiftui's, which could draw it anywhere
+- (BOOL)staysInFrame { return _header && _header->domControl && self.safeAreaFree; }
 - (void)updateCSSColors:(peach_node)node core:(peach_core*)core {
 #ifndef PEACH_NO_CSS_CASCADE
   NSMutableDictionary<NSString*, UIColor*>* colors = [NSMutableDictionary dictionaryWithCapacity:_cssColors.count];
@@ -847,8 +849,32 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
   }
 }
 - (PeachInputView*)inputView { return _presentedInput; }
+// a page's control of these kinds is as large as its record says, so one that is never shown measures each
+// whose row is still far from the screen. its own is made as the row comes near
+- (UIView*)ruler {
+  static NSSet<NSString*>* const kinds = [NSSet setWithArray:@[
+    @"OneNativeSystemSwitch", @"OneNativeSystemRadio", @"OneNativeSystemSlider", @"OneNativeSystemDatePicker",
+    @"OneNativeSystemColorPicker",
+  ]];
+  if (!_header || !_header->domControl || ![kinds containsObject:_type]) return nil;
+  static NSMutableDictionary<NSString*, UIView*>* const rulers = [] {
+    NSMutableDictionary* made = [NSMutableDictionary dictionary];
+    // a view in no window keeps the text size it was made with
+    [NSNotificationCenter.defaultCenter addObserverForName:UIContentSizeCategoryDidChangeNotification
+                                                    object:nil
+                                                     queue:NSOperationQueue.mainQueue
+                                                usingBlock:^(NSNotification*) { [made removeAllObjects]; }];
+    return made;
+  }();
+  UIView* ruler = rulers[_type];
+  if (!ruler) rulers[_type] = ruler = [_kind new];
+  [self configureView:ruler previous:nullptr changed:YES];
+  return ruler;
+}
 // on a leaf node the control is measured as SwiftUI sizes it for the proposal
 - (CGSize)sizeThatFits:(CGSize)proposal {
+  if (UIView* ruler = [self existingView] ? nil : [self ruler])
+    return [[[PeachLeafMeasure alloc] initWithView:ruler] sizeWithWidth:proposal.width height:proposal.height];
   UIView* view = [self realize];
   if (!view) return CGSizeZero;
   if (std::exchange(_intrinsicDirty, NO)) _intrinsic = nil;

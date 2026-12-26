@@ -286,6 +286,13 @@ struct peach_core_impl::LayerStream {
   std::array<uint32_t, 8> platformFactCounts{};
   std::vector<peach_node> platformAttachmentSnapshot;
   peach_node focused = 0;
+  // all that the controls next to the focus were read from, a move of the focus counted with the stops
+  struct TabOrder {
+    uint64_t tree = 0, disabled = 0, stops = 0;
+    bool operator==(const TabOrder&) const = default;
+  } tabOrder;
+  std::array<peach_node, 4> nextToFocus{};
+  uint64_t tabStopRevision = 0;
   std::vector<PeerState> peerStates;
   std::vector<peach_layer_peer> peerChanges;
   std::vector<int> dirtyPeerCounts;
@@ -383,6 +390,7 @@ struct peach_core_impl::LayerStream {
         std::isfinite(box.right) && std::isfinite(box.bottom) ? box : peach_damage::kFullDamage;
   }
   bool culls() const { return !accessibilityClientAttached; }
+  static constexpr uint8_t kTabStop = uint8_t(LayerPlatformFact::field) | uint8_t(LayerPlatformFact::control);
   uint8_t facts(peach_node node) const {
     if (platformFacts.empty()) return 0;
     const auto found = platformFacts.find(node);
@@ -393,12 +401,19 @@ struct peach_core_impl::LayerStream {
     if (!mask || !platformFactCounts[__builtin_ctz(mask)]) return false;
     return (facts(node) & mask) != 0;
   }
+  // a platform part can draw anywhere, as a menu or a presented screen does, unless the host says it is framed.
+  // a framed one is a leaf, so that it would place its children means nothing
+  static bool drawsPastFrame(uint8_t own) {
+    if (!(own & uint8_t(LayerPlatformFact::framed))) return own != 0;
+    return own & (uint8_t(LayerPlatformFact::input) | uint8_t(LayerPlatformFact::capture));
+  }
   void setFactBits(peach_node node, uint8_t previous, uint8_t next) {
     for (uint8_t diff = previous ^ next; diff; diff &= uint8_t(diff - 1)) {
       const int bit = __builtin_ctz(diff);
       if (next & (1u << bit)) ++platformFactCounts[bit];
       else --platformFactCounts[bit];
     }
+    if ((previous ^ next) & kTabStop) ++tabStopRevision;
     if (next) platformFacts.insert_or_assign(node, next);
     else platformFacts.erase(node);
   }
@@ -424,7 +439,86 @@ struct peach_core_impl::LayerStream {
   bool focusedInput(peach_core* core, int slot) const {
     return core->active->focus.slot == slot &&
         ((core->cold[slot].focusFlags & PEACH_FOCUS_TYPED) ||
-            (facts(core->table->handle(slot)) & uint8_t(LayerPlatformFact::input)));
+            (facts(core->table->handle(slot)) &
+                (uint8_t(LayerPlatformFact::input) | uint8_t(LayerPlatformFact::framed))));
+  }
+  static constexpr std::array kTabStopKinds{LayerPlatformFact::field, LayerPlatformFact::control};
+  uint32_t countOf(LayerPlatformFact fact) const { return platformFactCounts[__builtin_ctz(uint8_t(fact))]; }
+  bool holdsTabStops() const { return countOf(LayerPlatformFact::field) || countOf(LayerPlatformFact::control); }
+  // the field and the other control that tab reaches next from the focus on either side, round the ends of the page. the
+  // system finds a control only while it is mounted. each way ends at the nearest of both, or once all were passed
+  std::array<peach_node, 4> controlsNextToFocus(peach_core* core) const {
+    const int focus = core->active->focus.slot, container = slotOf(core, core->active->container);
+    if (focus < 0 || container < 0) return {};
+    struct Side {
+      std::array<peach_node, kTabStopKinds.size()> nearest{};
+      std::array<uint32_t, kTabStopKinds.size()> left{};
+      bool ends() const { return !left[0] && !left[1]; }
+    } after, before;
+    const uint8_t own = facts(core->table->handle(focus));
+    for (size_t kind = 0; kind < kTabStopKinds.size(); ++kind)
+      after.left[kind] = countOf(kTabStopKinds[kind]) - bool(own & uint8_t(kTabStopKinds[kind]));
+    const auto pass = [&](Side& side, int slot) {
+      const peach_node node = core->table->handle(slot);
+      const uint8_t passed = facts(node);
+      for (size_t kind = 0; kind < kTabStopKinds.size(); ++kind) {
+        if (!side.left[kind] || !(passed & uint8_t(kTabStopKinds[kind]))) continue;
+        --side.left[kind];
+        if (!peach_focus_tabbable(core, node)) continue;
+        side.nearest[kind] = node;
+        side.left[kind] = 0;
+      }
+      return side.ends();
+    };
+    const auto childOf = [&](int slot) { return core->table->integers(slot)[kFirstChild]; };
+    const auto siblingOf = [&](int slot) { return core->table->integers(slot)[kNextSibling]; };
+    const auto parentOf = [&](int slot) { return core->table->integers(slot)[kParent]; };
+    const auto following = [&](int slot) {
+      if (const int child = childOf(slot); child >= 0) return child;
+      for (; slot >= 0 && slot != container; slot = parentOf(slot))
+        if (const int sibling = siblingOf(slot); sibling >= 0) return sibling;
+      return -1;
+    };
+    if (!after.ends()) {
+      int slot = following(focus);
+      while (slot >= 0 && !pass(after, slot)) slot = following(slot);
+      if (slot < 0)
+        for (slot = container; slot >= 0 && slot != focus && !pass(after, slot);) slot = following(slot);
+    }
+    // the tree has no way back, so the boxes of a level that come before are listed on the way
+    struct Step { int slot; bool opened; };
+    std::vector<Step> steps;
+    const auto passBack = [&] {
+      while (!steps.empty()) {
+        const auto [slot, opened] = steps.back();
+        steps.pop_back();
+        if (opened || childOf(slot) < 0) {
+          if (slot == focus || pass(before, slot)) return true;
+          continue;
+        }
+        steps.push_back({slot, true});
+        for (int child = childOf(slot); child >= 0; child = siblingOf(child)) steps.push_back({child, false});
+      }
+      return false;
+    };
+    for (size_t kind = 0; kind < kTabStopKinds.size(); ++kind)
+      if (after.nearest[kind]) before.left[kind] = countOf(kTabStopKinds[kind]) - bool(own & uint8_t(kTabStopKinds[kind]));
+    if (!before.ends()) {
+      bool ended = false;
+      for (int at = focus; !ended && at >= 0 && at != container; at = parentOf(at)) {
+        const int parent = parentOf(at);
+        if (parent < 0) break;
+        steps.push_back({parent, true});
+        for (int child = childOf(parent); child >= 0 && child != at; child = siblingOf(child))
+          steps.push_back({child, false});
+        ended = passBack();
+      }
+      if (!ended) {
+        steps.push_back({container, false});
+        passBack();
+      }
+    }
+    return {before.nearest[0], after.nearest[0], before.nearest[1], after.nearest[1]};
   }
   const peach_damage::Damage& extent(peach_core* core, int slot) {
     auto& entry = entries[slot];
@@ -437,8 +531,10 @@ struct peach_core_impl::LayerStream {
     if (node.textAttachmentClipped || i[kPaintKind] == kKindSkip)
       return entry.extent = projectPeersOnly && holdsPlatformView(core, slot)
           ? peach_damage::kFullDamage : peach_damage::kNoDamage;
+    const uint8_t own = facts(core->table->handle(slot));
     if (node.hasMotions() || (node.listRow && listPinned(core, slot)) ||
-        (!platformFacts.empty() && facts(core->table->handle(slot))) || focusedInput(core, slot) ||
+        drawsPastFrame(own) || focusedInput(core, slot) ||
+        ((own & kTabStop) && std::ranges::find(nextToFocus, core->table->handle(slot)) != nextToFocus.end()) ||
         i[kTextRole] == kTextAttachment || mountScrollViewport(core, slot, projectPeers) ||
         (!contactSlots.empty() && std::binary_search(contactSlots.begin(), contactSlots.end(), slot)))
       return entry.extent = peach_damage::kFullDamage;
@@ -2120,6 +2216,20 @@ void peach_core_impl::layersSetPlatformAttachments(peach_core* core, std::span<c
   previous.assign(nodes.begin(), nodes.end());
 }
 
+bool peach_core_impl::layersWatchTabStops(peach_core* core) {
+  const auto* stream = core->active->layerStream;
+  return stream && core->active->focus.handle && stream->holdsTabStops();
+}
+void peach_core_impl::layersFocusMoved(peach_core* core) {
+  auto* stream = core->active->layerStream;
+  if (!stream || stream->focused == core->active->focus.handle || !stream->holdsTabStops()) return;
+  ++stream->tabStopRevision;
+  if (core->services.request_frame) core->services.request_frame(core->services.user, core->active->surface);
+}
+void peach_core_impl::layersTabStopsChanged(peach_core* core) {
+  if (auto* stream = core->active->layerStream) ++stream->tabStopRevision;
+}
+
 bool peach_core_impl::layersHavePlatformAttachments(peach_core* core) {
   const auto* stream = core->active->layerStream;
   return stream && !stream->platformFacts.empty();
@@ -2158,13 +2268,31 @@ extern "C" peach_status peach_layers_read(peach_core* core, peach_surface surfac
   stream.projectPeersOnly = !visit;
   settleLayout(core);
   if (core->active->cssPositionProjectionDirty) refreshCssPositionProjection(core);
+  const auto remount = [&](peach_node node) {
+    const int slot = surfaceSlot(core, node);
+    if (slot < 0) return;
+    if (stream.projectPeers) stream.markPeerSubtree(core, slot);
+    else stream.mark(slot);
+  };
   const auto focused = core->active->focus.handle;
   if (const auto previous = std::exchange(stream.focused, focused); previous != focused) {
-    for (peach_node node : {previous, focused}) {
-      const int slot = surfaceSlot(core, node);
-      if (slot < 0) continue;
-      if (stream.projectPeers) stream.markPeerSubtree(core, slot);
-      else stream.mark(slot);
+    remount(previous);
+    remount(focused);
+  }
+  if (stream.holdsTabStops()) {
+    const LayerStream::TabOrder order{core->topologyRevision,
+#ifndef PEACH_NO_CSS_CASCADE
+        cssStyleDisabledRevision(core),
+#else
+        0,
+#endif
+        stream.tabStopRevision};
+    if (std::exchange(stream.tabOrder, order) != order) {
+      const auto nextToFocus = stream.controlsNextToFocus(core);
+      if (const auto previous = std::exchange(stream.nextToFocus, nextToFocus); previous != nextToFocus) {
+        std::ranges::for_each(previous, remount);
+        std::ranges::for_each(nextToFocus, remount);
+      }
     }
   }
   auto& ops = stream.operations;

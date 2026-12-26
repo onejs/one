@@ -217,6 +217,8 @@ public:
   void attributes(Node node, std::span<const AttributeChange> changes);
   void inlineStyle(Node node, std::span<const InlineDeclaration>, uint32_t retained = 0);
   void state(Node node, uint32_t set, uint32_t clear);
+  // goes up as an element comes to match :disabled or no longer does
+  uint64_t disabledRevision() const { return disabledRevision_; }
   bool textValueEmpty(Node node, std::optional<bool> empty);
   void hover(Node target);
   void active(Node target);
@@ -477,6 +479,7 @@ private:
   std::deque<ChildScratch> childScratch_;
   size_t childScratchDepth_ = 0;
   bool hasInheritedState_ = false;
+  uint64_t disabledRevision_ = 0;
   const Atom typeAttribute_ = atoms_.intern("type");
   const Atom editableAttribute_ = atoms_.intern("contenteditable");
   // the elements below hold entries of all three, so these outlive them

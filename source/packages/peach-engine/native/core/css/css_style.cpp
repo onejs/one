@@ -2415,6 +2415,10 @@ bool peach_core_impl::cssStyleDisabled(CssHost& host, int slot) {
   return element && (element->state & peach::css::Disabled);
 }
 
+uint64_t peach_core_impl::cssStyleDisabledRevision(CssHost& host) {
+  return host.style ? host.style->document.disabledRevision() : 0;
+}
+
 void peach_core_impl::cssStyleTextValueEmpty(CssHost& host, int slot, std::optional<bool> empty) {
   if (host.style && host.style->document.textValueEmpty(styleNode(host, slot), empty))
     host.refresh();
