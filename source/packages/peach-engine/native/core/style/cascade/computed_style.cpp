@@ -929,7 +929,8 @@ const std::vector<AuthoredValue>& browserSheet(std::string_view tag) {
     {"button", "padding-block", "1px"},
     {"button", "padding-inline", "6px"},
     {"button", "border", "2px outset rgb(118, 118, 118)"},
-    {"button", "background-color", "rgb(239, 239, 239)"},
+    {"button", "background-color", "ButtonFace"},
+    {"button", "color", "ButtonText"},
     {"button", "text-align", "center"},
     {"button", "font", "13.333333px system-ui"},
     // UIButton.Configuration.bordered()
@@ -1944,12 +1945,19 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
   if (tag == "html") lengths_.rootFontSize = text_.fontSize;
   result.rootFontSize = lengths_.rootFontSize;
   result.rootFontUsesPlatform = tag == "html" ? text_.fontUsesPlatform : inputs_.query.rootFontUsesPlatform;
+  const auto initialColor = [&] {
+    static const ValueToken canvasText{Kind::Ident, "CanvasText"};
+    return *resolveColor(std::span(&canvasText, 1), black, dark_, result.dependencies.bits);
+  };
   const auto inherited = fieldRecord(parent_, Group::Inherited, PEACH_FIELD_color);
-  const Color inheritedColor = inherited.empty() ? black :
+  const Color inheritedColor = inherited.empty() ? (!parent_ && dark_ ? initialColor() : black) :
     Color{inherited.front().value[0], inherited.front().value[1], inherited.front().value[2], inherited.front().value[3]};
   current_ = inheritedColor;
   if (const auto* color = records.get(Group::Inherited, PEACH_FIELD_color))
     current_ = {color->value[0], color->value[1], color->value[2], color->value[3]};
+  else if (!parent_ && dark_)
+    records.set(Group::Inherited, PEACH_FIELD_color, PEACH_STYLE_NUMBER,
+                current_[0], current_[1], current_[2], current_[3]);
   measureFontUnits(units, text_.fontSize);
   if (text_.lineHeightRatio)
     lengths_.lineHeight = *text_.lineHeightRatio * text_.fontSize;
@@ -2145,7 +2153,7 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
       // the system draws its button in its own scheme until the page names one
       const bool system = result.systemButton && !decl.position && !text_.schemes;
       if (system) result.dependencies.bits |= ColorScheme;
-      const auto color = initial ? std::optional(black)
+      const auto color = initial ? std::optional(initialColor())
           : resolveColor(value, inheritedColor, system ? inputs_.dark : dark_, result.dependencies.bits);
       if (color) {
         accepted_ = true;

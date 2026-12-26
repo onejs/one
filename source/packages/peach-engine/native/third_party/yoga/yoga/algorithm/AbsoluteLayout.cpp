@@ -249,6 +249,61 @@ static void positionAbsoluteChild(
   }
 }
 
+// whether a flex container in a block or a grid holds absolute boxes whose containing block is further out,
+// where its width is not known
+static bool standsForContainingBlock(const yoga::Node* const containingNode) {
+  return containingNode->style().positionType() == PositionType::Static &&
+      !containingNode->alwaysFormsContainingBlock() && containingNode->getOwner() != nullptr;
+}
+
+// css position §4: the width there is for an absolute box between its insets. one without any is held where it
+// stands in its container, up to the edge of the containing block it grows toward. where that block is out of
+// reach, a row leaves the room open and a column gives its own width, if it has any
+static float absoluteRoom(
+    const yoga::Node* const containingNode,
+    const yoga::Node* const node,
+    const yoga::Node* const child,
+    const Direction direction,
+    const FlexDirection mainAxis,
+    const float containingBlockWidth,
+    const float parentLeftInContainingBlock,
+    const SizingMode widthMode) {
+  const auto& style = child->style();
+  constexpr auto row = FlexDirection::Row;
+  const bool holdsStart = style.isFlexStartPositionDefined(row, direction) &&
+      !style.isFlexStartPositionAuto(row, direction);
+  const bool holdsEnd = style.isFlexEndPositionDefined(row, direction) &&
+      !style.isFlexEndPositionAuto(row, direction);
+  const auto justify = node->style().justifyContent();
+  const auto align = resolveChildAlignment(node, child);
+  const bool isCentered = !style.horizontalInsetsDefined() &&
+      (isRow(mainAxis) ? justify == Justify::Center : align == Align::Center);
+  if (!isCentered && !(holdsStart && holdsEnd) && standsForContainingBlock(containingNode)) {
+    const bool hasOwnWidth = widthMode != SizingMode::MaxContent && containingBlockWidth > 0;
+    return isRow(mainAxis) || !hasOwnWidth ? YGUndefined : containingBlockWidth;
+  }
+  if (style.horizontalInsetsDefined()) {
+    return std::max(
+        0.0f,
+        containingBlockWidth -
+            (holdsStart ? style.computeFlexStartPosition(row, direction, containingBlockWidth) : 0.0f) -
+            (holdsEnd ? style.computeFlexEndPosition(row, direction, containingBlockWidth) : 0.0f));
+  }
+  const auto& parent = node->getLayout();
+  const float origin = parentLeftInContainingBlock -
+      containingNode->getLayout().border(PhysicalEdge::Left);
+  const float left = origin + parent.border(PhysicalEdge::Left) + parent.padding(PhysicalEdge::Left);
+  const float right = origin + parent.measuredDimension(Dimension::Width) -
+      parent.border(PhysicalEdge::Right) - parent.padding(PhysicalEdge::Right);
+  if (isCentered) {
+    const float center = (left + right) / 2;
+    return 2 * std::max(0.0f, std::min(center, containingBlockWidth - center));
+  }
+  const bool atEnd = isRow(mainAxis) ? justify == Justify::FlexEnd : align == Align::FlexEnd;
+  const auto rowAxis = isRow(mainAxis) ? mainAxis : resolveCrossDirection(mainAxis, direction);
+  return std::max(0.0f, atEnd == (rowAxis == row) ? right : containingBlockWidth - left);
+}
+
 void layoutAbsoluteChild(
     const yoga::Node* const containingNode,
     const yoga::Node* const node,
@@ -282,6 +337,35 @@ void layoutAbsoluteChild(
   auto marginColumn = child->style().computeMarginForAxis(
       FlexDirection::Column, containingBlockWidth);
 
+  const bool css = !node->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto);
+  const float room = css
+      ? absoluteRoom(
+            containingNode, node, child, direction, mainAxis, containingBlockWidth,
+            parentLeftInContainingBlock, widthMode)
+      : containingBlockWidth;
+  if (css) {
+    resolveContentWidthLimits(
+        child, direction, containingBlockWidth,
+        standsForContainingBlock(containingNode) ? YGUndefined : room);
+  }
+  const auto contentWidth = [&](const Style::SizeLength& size) {
+    return boundAxis(
+        child,
+        FlexDirection::Row,
+        direction,
+        computeContentWidth(child, size, direction, room - marginRow, containingBlockWidth),
+        containingBlockWidth,
+        containingBlockWidth);
+  };
+  const auto insetSize = [&](FlexDirection axis, float space, float margin) {
+    // react native includes margins when applying min and max constraints.
+    const float outside = css ? margin : 0.0f;
+    const float owner = isRow(axis) ? containingBlockWidth : containingBlockHeight;
+    return outside + boundAxis(child, axis, direction, space - outside, owner, containingBlockWidth);
+  };
+  // whether a change of the content alone can give the child another width than the one it is offered
+  bool takesContentWidth = child->style().hasContentLimits();
+
   if (child->hasDefiniteLength(Dimension::Width, containingBlockWidth)) {
     childWidth = child
                      ->getResolvedDimension(
@@ -311,14 +395,21 @@ void layoutAbsoluteChild(
                FlexDirection::Row, direction, containingBlockWidth) +
            child->style().computeFlexEndPosition(
                FlexDirection::Row, direction, containingBlockWidth));
-      childWidth = boundAxis(
-          child,
-          FlexDirection::Row,
-          direction,
-          childWidth,
-          containingBlockWidth,
-          containingBlockWidth);
+      childWidth = insetSize(FlexDirection::Row, css ? room : childWidth, marginRow);
     }
+    // the insets stretch a width that is auto, and are the room of one its content gives
+    const auto width = child->getProcessedDimension(Dimension::Width);
+    if (css && width.isSizedByContent() &&
+        (!width.isFitContent() || yoga::isDefined(childWidth))) {
+      childWidth = marginRow + contentWidth(width);
+      takesContentWidth = true;
+    }
+  }
+  if (css && child->style().hasContentLimits(Dimension::Height)) {
+    const float width = yoga::isDefined(childWidth)
+        ? childWidth - marginRow
+        : contentWidth(Style::SizeLength::ofFitContent());
+    resolveContentHeightLimits(child, direction, width, containingBlockWidth);
   }
 
   if (child->hasDefiniteLength(Dimension::Height, containingBlockHeight)) {
@@ -351,13 +442,7 @@ void layoutAbsoluteChild(
                FlexDirection::Column, direction, containingBlockHeight) +
            child->style().computeFlexEndPosition(
                FlexDirection::Column, direction, containingBlockHeight));
-      childHeight = boundAxis(
-          child,
-          FlexDirection::Column,
-          direction,
-          childHeight,
-          containingBlockHeight,
-          containingBlockWidth);
+      childHeight = insetSize(FlexDirection::Column, childHeight, marginColumn);
     }
   }
 
@@ -369,10 +454,14 @@ void layoutAbsoluteChild(
     if (childStyle.aspectRatio().isDefined()) {
       if (yoga::isUndefined(childWidth)) {
         childWidth = marginRow +
-            (childHeight - marginColumn) * childStyle.aspectRatio().unwrap();
+            sizeFromAspectRatio(
+                child, FlexDirection::Row, direction, childHeight - marginColumn,
+                containingBlockWidth, containingBlockHeight);
       } else if (yoga::isUndefined(childHeight)) {
         childHeight = marginColumn +
-            (childWidth - marginRow) / childStyle.aspectRatio().unwrap();
+            sizeFromAspectRatio(
+                child, FlexDirection::Column, direction, childWidth - marginRow,
+                containingBlockWidth, containingBlockHeight);
       }
     }
   }
@@ -380,7 +469,7 @@ void layoutAbsoluteChild(
   LayoutResults::AbsoluteProposal proposal;
   proposal.ownerWidth = containingBlockWidth;
   proposal.ownerHeight = containingBlockHeight;
-  proposal.valid = true;
+  proposal.valid = !takesContentWidth;
   // If we're still missing one or the other dimension, measure the content.
   if (yoga::isUndefined(childWidth) || yoga::isUndefined(childHeight)) {
     childWidthSizingMode = yoga::isUndefined(childWidth)
@@ -394,18 +483,10 @@ void layoutAbsoluteChild(
     // child to that size as well. This allows text within the absolute child
     // to wrap to the size of its owner. This is the same behavior as many
     // browsers implement.
-    if (!node->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto) &&
-        yoga::isUndefined(childWidth) && !childStyle.horizontalInsetsDefined() &&
-        (isMainAxisRow ? node->style().justifyContent() == Justify::Center
-                       : resolveChildAlignment(node, child) == Align::Center)) {
-      const auto& parentLayout = node->getLayout();
-      const float left = parentLayout.border(PhysicalEdge::Left) + parentLayout.padding(PhysicalEdge::Left);
-      const float right = parentLayout.measuredDimension(Dimension::Width) -
-          parentLayout.border(PhysicalEdge::Right) - parentLayout.padding(PhysicalEdge::Right);
-      const float center = parentLeftInContainingBlock + (left + right) / 2 -
-          containingNode->getLayout().border(PhysicalEdge::Left);
-      childWidth = 2 * std::max(0.0f, std::min(center, containingBlockWidth - center));
-      childWidthSizingMode = SizingMode::FitContent;
+    if (css && yoga::isUndefined(childWidth)) {
+      childWidth = room;
+      childWidthSizingMode =
+          yoga::isDefined(room) ? SizingMode::FitContent : SizingMode::MaxContent;
     } else if (!isMainAxisRow && yoga::isUndefined(childWidth) &&
         widthMode != SizingMode::MaxContent &&
         yoga::isDefined(containingBlockWidth) && containingBlockWidth > 0) {

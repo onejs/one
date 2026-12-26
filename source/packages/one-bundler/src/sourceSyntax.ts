@@ -40,31 +40,43 @@ export function forEachBinding(
   node: Node | null,
   visit: (node: Node & { name: string }) => void,
 ) {
+  forEachTarget(node, (target) => {
+    if (target.type === 'Identifier') visit(target)
+  })
+}
+
+function forEachTarget(
+  node: Node | null,
+  visit: (node: Extract<Node, { type: 'Identifier' | 'MemberExpression' }>) => void,
+) {
   switch (node?.type) {
     case 'Identifier':
+    case 'MemberExpression':
       visit(node)
       break
     case 'ArrayPattern':
-      for (const item of node.elements) forEachBinding(item, visit)
+      for (const item of node.elements) forEachTarget(item, visit)
       break
     case 'ObjectPattern':
       for (const property of node.properties)
-        forEachBinding(property.type === 'Property' ? property.value : property, visit)
+        forEachTarget(property.type === 'Property' ? property.value : property, visit)
       break
     case 'AssignmentPattern':
-      forEachBinding(node.left, visit)
+      forEachTarget(node.left, visit)
       break
     case 'RestElement':
-      forEachBinding(node.argument, visit)
+      forEachTarget(node.argument, visit)
       break
     case 'TSParameterProperty':
-      forEachBinding(node.parameter, visit)
+      forEachTarget(node.parameter, visit)
       break
+    case 'ParenthesizedExpression':
+    case 'ChainExpression':
     case 'TSAsExpression':
     case 'TSSatisfiesExpression':
     case 'TSNonNullExpression':
     case 'TSTypeAssertion':
-      forEachBinding(node.expression, visit)
+      forEachTarget(node.expression, visit)
       break
   }
 }
@@ -159,6 +171,7 @@ function syntaxFor(file: string, source: string, loader?: LoadedModule['loader']
   const names = new Set<string>()
   const references: (Node & { name: string })[] = []
   const writes = new Set<Node>()
+  const markWrite = (target: Node) => writes.add(target)
   const calls: CallExpression[] = []
   const objects: ObjectExpression[] = []
   const imports: ImportDeclaration[] = []
@@ -243,15 +256,15 @@ function syntaxFor(file: string, source: string, loader?: LoadedModule['loader']
         objects.push(node)
         break
       case 'AssignmentExpression':
-        forEachBinding(node.left, (identifier) => writes.add(identifier))
-        break
-      case 'UpdateExpression':
-        forEachBinding(node.argument, (identifier) => writes.add(identifier))
-        break
       case 'ForOfStatement':
       case 'ForInStatement':
-        if (node.left.type !== 'VariableDeclaration')
-          forEachBinding(node.left, (identifier) => writes.add(identifier))
+        forEachTarget(node.left, markWrite)
+        break
+      case 'UpdateExpression':
+        forEachTarget(node.argument, markWrite)
+        break
+      case 'UnaryExpression':
+        if (node.operator === 'delete') forEachTarget(node.argument, markWrite)
         break
     }
 

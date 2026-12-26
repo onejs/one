@@ -109,8 +109,8 @@ void visitNode(peach_core* core, int slot, int parent, const MountWalk& walk, co
   const bool hasBackgroundClip =
       peach_style_store::backgroundHasTextClip(slot) || peach_style_store::backgroundHasBorderAreaClip(slot);
   const bool ownVisible = peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_visible;
-  if (hasClipOrMask ||
-      (ownVisible && (hasGradient || hasBorder || hasShadows || blur > 0 || hasBorderImage || hasBackgroundClip))) {
+  if (hasClipOrMask || blur > 0 ||
+      (ownVisible && (hasGradient || hasBorder || hasShadows || hasBorderImage || hasBackgroundClip))) {
     if (hasBorder && !hasGradient && !hasShadows && blur <= 0 && !hasClipOrMask && !hasBorderImage &&
         !hasBackgroundClip) {
       // hash border values alone so background-color transitions never bump background_revision

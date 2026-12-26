@@ -39,6 +39,10 @@ FlexLine calculateFlexLine(
   const float gap =
       node->style().computeGapForAxis(mainAxis, availableInnerMainDim);
 
+  const bool css = !node->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto);
+  // css: the room can be the sum of these same items
+  const float roundingSlack = css ? 0.01f : 0.0f;
+
   const auto childrenEnd = node->getLayoutChildren().end();
   // Add items to the current line until it's full or we run out of items.
   for (; iterator != childrenEnd; iterator++) {
@@ -57,15 +61,8 @@ FlexLine calculateFlexLine(
         child->style().computeMarginForAxis(mainAxis, availableInnerWidth);
     const float childLeadingGapMainAxis =
         child == firstElementInLine ? 0.0f : gap;
-    const float flexBasisWithMinAndMaxConstraints =
-        boundAxisWithinMinAndMax(
-            child,
-            direction,
-            mainAxis,
-            child->getLayout().computedFlexBasis,
-            mainAxisOwnerSize,
-            ownerWidth)
-            .unwrap();
+    const float flexBasisWithMinAndMaxConstraints = hypotheticalMainSize(
+        child, direction, mainAxis, mainAxisOwnerSize, ownerWidth);
 
     // If this is a multi-line flow and this item pushes us over the available
     // size, we've hit the end of the current line. Break out of the loop and
@@ -73,7 +70,7 @@ FlexLine calculateFlexLine(
     const bool nextLine = isNodeFlexWrap && !itemsInFlow.empty() &&
         sizeConsumedIncludingMinConstraint + flexBasisWithMinAndMaxConstraints +
                 childMarginMainAxis + childLeadingGapMainAxis >
-            availableInnerMainDim;
+            availableInnerMainDim + roundingSlack;
     if (!nextLine || node->getConfig()->getErrata() == Errata::All) {
       numberOfAutoMargins += child->style().flexStartMarginIsAuto(mainAxis, ownerDirection);
       numberOfAutoMargins += child->style().flexEndMarginIsAuto(mainAxis, ownerDirection);

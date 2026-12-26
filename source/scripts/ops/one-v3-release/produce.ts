@@ -68,9 +68,9 @@ const appleSlices = targets.flatMap((target) =>
 )
 function appleIndexKey(
   { name, target, reactNative }: (typeof appleSlices)[number],
-  commit?: string,
+  sources = runtimeSources('apple'),
 ) {
-  return `runtimes/${name}/${appleRuntimeFingerprint(target.sdk, commit, reactNative)}.json`
+  return `runtimes/${name}/${appleFingerprint(sources, target.sdk, reactNative)}.json`
 }
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
 const artifactIndex = z.object({
@@ -114,19 +114,29 @@ const toolchains = new Map<AppleSDK, ReturnType<typeof appleToolchain>>()
 const appleSourceKeys = new Map<string, string>()
 const androidSourceKeys = new Map<string, string>()
 
-// a runtime is identified by the native inputs it compiles and the Apple toolchain,
-// never by the commit, so a JS-only revision reuses it. without a commit it keys the checkout
+// share the checkout scan across variants in one lookup. only commits can be
+// cached across lookups since the post-build check must see any working edits.
+function runtimeSources(platform: 'apple' | 'android', commit?: string) {
+  const keys = platform === 'apple' ? appleSourceKeys : androidSourceKeys
+  const cached = commit && keys.get(commit)
+  if (cached) return cached
+  const scan = platform === 'apple' ? oneRuntimeSourceKey : oneAndroidRuntimeSourceKey
+  const sources = scan(releaseRepo, commit)
+  if (!sources)
+    throw new Error(`Unable to fingerprint the One ${platform} runtime native inputs`)
+  if (commit) keys.set(commit, sources)
+  return sources
+}
+
 export function appleRuntimeFingerprint(
   sdk: AppleSDK,
   commit?: string,
   reactNative = false,
 ) {
-  let sources = commit ? appleSourceKeys.get(commit) : undefined
-  if (!sources) {
-    sources = oneRuntimeSourceKey(releaseRepo, commit)
-    if (!sources) throw new Error('Unable to fingerprint the One runtime native inputs')
-    if (commit) appleSourceKeys.set(commit, sources)
-  }
+  return appleFingerprint(runtimeSources('apple', commit), sdk, reactNative)
+}
+
+function appleFingerprint(sources: string, sdk: AppleSDK, reactNative: boolean) {
   const toolchain = toolchains.get(sdk) ?? appleToolchain(sdk)
   toolchains.set(sdk, toolchain)
   const inputs = [sources, sdk, toolchain]
@@ -143,28 +153,46 @@ export function appleRuntimeFingerprint(
 
 // the Android runtimes build on Linux from the pinned Bun engines and NDK
 const androidTargets = ['android', 'android-x86_64'] as const
+
 export function androidRuntimeFingerprint(
   target: AndroidRuntimeTarget,
   commit?: string,
   reactNative = false,
 ) {
-  let sources = commit ? androidSourceKeys.get(commit) : undefined
-  if (!sources) {
-    sources = oneAndroidRuntimeSourceKey(releaseRepo, commit)
-    if (!sources)
-      throw new Error('Unable to fingerprint the One Android runtime native inputs')
-    if (commit) androidSourceKeys.set(commit, sources)
-  }
-  return sha256(
-    Buffer.from(
-      JSON.stringify([
-        sources,
+  return androidFingerprint(runtimeSources('android', commit), target, reactNative)
+}
+
+function androidFingerprint(
+  sources: string,
+  target: AndroidRuntimeTarget,
+  reactNative: boolean,
+) {
+  const inputs = [sources, target, androidBunNdk]
+  if (reactNative) inputs.push('react-native')
+  return sha256(Buffer.from(JSON.stringify(inputs)))
+}
+
+function androidIndexes(commit?: string) {
+  const sources = runtimeSources('android', commit)
+  return androidTargets.flatMap((target) =>
+    [false, true].map((reactNative) => {
+      const variant = reactNative ? '-react-native' : ''
+      const fingerprint = androidFingerprint(sources, target, reactNative)
+      return {
         target,
-        androidBunNdk,
-        ...(reactNative ? ['react-native'] : []),
-      ]),
-    ),
+        reactNative,
+        key: `runtimes/${target}${variant}/${fingerprint}.json`,
+      }
+    }),
   )
+}
+
+async function missingIndexes<T extends { key: string }>(
+  store: Store | undefined,
+  indexes: T[],
+) {
+  const present = await Promise.all(indexes.map(({ key }) => store?.read(key)))
+  return indexes.filter((_, index) => !present[index])
 }
 
 // one archive per fingerprint: the builder cache, then the private store, then a build
@@ -420,17 +448,11 @@ export async function runtimesStored(
   commit?: string,
   reads = new Map<string, Promise<boolean>>(),
 ) {
+  const sources = runtimeSources('apple', commit)
   const present = await Promise.all(
     [
-      ...appleSlices.map((slice) => appleIndexKey(slice, commit)),
-      ...androidTargets.map(
-        (target) =>
-          `runtimes/${target}/${androidRuntimeFingerprint(target, commit)}.json`,
-      ),
-      ...androidTargets.map(
-        (target) =>
-          `runtimes/${target}-react-native/${androidRuntimeFingerprint(target, commit, true)}.json`,
-      ),
+      ...appleSlices.map((slice) => appleIndexKey(slice, sources)),
+      ...androidIndexes(commit).map(({ key }) => key),
     ].map((key) => {
       const read = reads.get(key) ?? store.read(key).then(Boolean)
       reads.set(key, read)
@@ -600,17 +622,15 @@ if (import.meta.main) {
     const store = openReleaseStore(releaseStorePrefix)
     const outputFile = process.env.GITHUB_OUTPUT
     if (values.apple) {
-      const checks: Array<{ name: string; key: string }> = [
-        ...appleSlices.map((slice) => ({ name: slice.name, key: appleIndexKey(slice) })),
+      const sources = runtimeSources('apple')
+      const checks = [
+        ...appleSlices.map((slice) => ({
+          name: slice.name,
+          key: appleIndexKey(slice, sources),
+        })),
         { name: 'stage', key: `stage/${stageRuntimeKey()}.json` },
       ]
-      const results = await Promise.all(
-        checks.map(async ({ name, key }) => ({
-          name,
-          stored: Boolean(await store.read(key)),
-        })),
-      )
-      const missing = results.filter((r) => !r.stored).map((r) => r.name)
+      const missing = (await missingIndexes(store, checks)).map(({ name }) => name)
       // one Mac job has room for three independent release-lane waits.
       const first = missing.slice(0, 3).join(' ')
       const remaining = missing.slice(3).join(' ')
@@ -619,16 +639,7 @@ if (import.meta.main) {
       console.log(JSON.stringify([first, remaining].filter(Boolean)))
       process.exit(0)
     }
-    const present = await Promise.all(
-      androidTargets.flatMap((target) =>
-        [false, true].map(async (reactNative) => {
-          const variant = reactNative ? '-react-native' : ''
-          const key = `runtimes/${target}${variant}/${androidRuntimeFingerprint(target, undefined, reactNative)}.json`
-          return Boolean(await store.read(key))
-        }),
-      ),
-    )
-    const needed = !present.every(Boolean)
+    const needed = (await missingIndexes(store, androidIndexes())).length > 0
     if (outputFile) appendFileSync(outputFile, `needed=${needed ? 'true' : 'false'}\n`)
     console.log(JSON.stringify({ needed }))
     process.exit(0)
@@ -636,16 +647,7 @@ if (import.meta.main) {
   if (values['check-stored']) {
     const store = openReleaseStore(releaseStorePrefix)
     if (values.android) {
-      const present = await Promise.all(
-        androidTargets.flatMap((target) =>
-          [false, true].map(async (reactNative) => {
-            const variant = reactNative ? '-react-native' : ''
-            const key = `runtimes/${target}${variant}/${androidRuntimeFingerprint(target, undefined, reactNative)}.json`
-            return Boolean(await store.read(key))
-          }),
-        ),
-      )
-      process.exit(present.every(Boolean) ? 0 : 1)
+      process.exit((await missingIndexes(store, androidIndexes())).length ? 1 : 0)
     }
     if (values['warm-apple'] === 'stage') {
       process.exit((await store.read(`stage/${stageRuntimeKey()}.json`)) ? 0 : 1)
@@ -683,17 +685,7 @@ if (import.meta.main) {
   }
   // the Linux half: build and store the Android runtimes the Mac release packs
   if (values.android) {
-    const missing = (
-      await Promise.all(
-        androidTargets.flatMap((target) =>
-          [false, true].map(async (reactNative) => {
-            const variant = reactNative ? '-react-native' : ''
-            const key = `runtimes/${target}${variant}/${androidRuntimeFingerprint(target, undefined, reactNative)}.json`
-            return { target, reactNative, key, stored: Boolean(await store?.read(key)) }
-          }),
-        ),
-      )
-    ).filter(({ stored }) => !stored)
+    const missing = await missingIndexes(store, androidIndexes())
     if (!missing.length) {
       console.log('The One Android runtimes for this source are already stored')
       process.exit(0)

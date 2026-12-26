@@ -1681,10 +1681,6 @@ export class Renderer {
         this.outputs?.evict(rec.id)
       } else if (rec.kind === 'compute') {
         this.computes?.evict(rec.id)
-      } else if (rec.kind === 'buffer') {
-        void import('./bufferGpu').then(({ dropGpuBuffer }) =>
-          dropGpuBuffer(this.device, rec.id),
-        )
       } else if (rec.kind === 'effect') {
         this.effects?.evict(rec.id)
         this.effectIds.delete(rec.id)

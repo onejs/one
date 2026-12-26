@@ -1021,17 +1021,8 @@ class Layout {
     const double available = cbWidth - m.left - m.right - extra;
     double width = widthLength(node, s, s.width, extra, cbWidth, cbHeight, available);
     if (std::isnan(width)) width = autoWidthFromRatio(node, s, p, b, cbWidth, cbHeight);
-    if (std::isnan(width)) {
-      double min, max;
-      if (atomic) {
-        tree_.atomicWidths(node, {cbWidth, cbHeight}, min, max);
-        min -= extra;
-        max -= extra;
-      } else {
-        contentWidths(node, min, max, cbWidth, cbHeight);
-      }
-      width = std::min(std::max(min, available), max);
-    }
+    if (std::isnan(width))
+      width = keywordWidth(node, s, kShrinkToFit, extra, cbWidth, cbHeight, available);
     width = clampWidth(s, extra, cbWidth, width, node, cbHeight, available);
     if (atomic) {
       double baseline = NAN;
@@ -1330,26 +1321,36 @@ class Layout {
     return contentBox ? value : std::max(0.0, value - extra);
   }
 
-  static double intrinsicWidth(Length length, double available, double min, double max) {
-    if (length.unit == kMinContent) return min;
-    if (length.unit == kMaxContent || std::isnan(available)) return max;
-    return std::clamp(available, min, std::max(min, max));
+  // css 2 §10.3.5
+  static constexpr Length kShrinkToFit{NAN, kFitContent};
+
+  double atomicWidth(int32_t node, Unit keyword, double extra, double cbWidth, double cbHeight) {
+    return std::max(0.0, tree_.contentWidth(node, {cbWidth, cbHeight}, keyword) - extra);
+  }
+
+  // the content width that a keyword gives a box in the room available. a border box height can decide the whole
+  // width of an atomic box
+  double keywordWidth(int32_t node, const Style& s, Length length, double extra, double cbWidth,
+                      double cbHeight, double available, double borderHeight = NAN) {
+    double min, max;
+    if (s.replaced) {
+      min = max = tree_.intrinsicSize(node).size.width;
+    } else if (s.display == kAtomic || s.inlineAtomic) {
+      if (length.unit == kMinContent) return atomicWidth(node, kMinContent, extra, cbWidth, cbHeight);
+      max = std::isnan(borderHeight) ? atomicWidth(node, kMaxContent, extra, cbWidth, cbHeight)
+          : tree_.layoutAtomic(node, NAN, cbWidth, cbHeight, borderHeight).width - extra;
+      if (length.unit == kMaxContent || std::isnan(available) || max <= available) return max;
+      min = atomicWidth(node, kMinContent, extra, cbWidth, cbHeight);
+    } else {
+      contentWidths(node, min, max, cbWidth, cbHeight);
+    }
+    return intrinsicWidth(length, available, min, max);
   }
 
   double widthLength(int32_t node, const Style& s, Length length, double extra, double cbWidth,
                      double cbHeight, double available) {
     if (!length.intrinsic() || node < 0) return contentLength(length, s.contentBox, extra, cbWidth);
-    double min, max;
-    if (s.replaced) {
-      min = max = tree_.intrinsicSize(node).size.width;
-    } else if (s.display == kAtomic || s.inlineAtomic) {
-      tree_.atomicWidths(node, {cbWidth, cbHeight}, min, max);
-      min = std::max(0.0, min - extra);
-      max = std::max(0.0, max - extra);
-    } else {
-      contentWidths(node, min, max, cbWidth, cbHeight);
-    }
-    return intrinsicWidth(length, available, min, max);
+    return keywordWidth(node, s, length, extra, cbWidth, cbHeight, available);
   }
 
   double clampWidth(const Style& s, double extra, double cbWidth, double width,
@@ -1550,24 +1551,10 @@ class Layout {
       if (ratioWidth) width = widthFromRatio(s, p, b, clampHeight(s, p, b, cbHeight, height));
       const bool atomic = s.display == kAtomic || s.inlineAtomic;
       if (std::isnan(width)) {
-        if (horizontalInsets) {
-          width = std::max(0.0, availableWidth);
-        } else {
-          double min, max;
-          if (atomic) {
-            if (std::isnan(height)) {
-              tree_.atomicWidths(node, {cbWidth, cbHeight}, min, max);
-            } else {
-              const double borderHeight = clampHeight(s, p, b, cbHeight, height) + extraY;
-              min = max = tree_.layoutAtomic(node, NAN, cbWidth, cbHeight, borderHeight).width;
-            }
-            min -= extraX;
-            max -= extraX;
-          } else {
-            contentWidths(node, min, max, cbWidth, cbHeight);
-          }
-          width = std::min(std::max(min, availableWidth), max);
-        }
+        const double borderHeightGiven =
+            std::isnan(height) ? NAN : clampHeight(s, p, b, cbHeight, height) + extraY;
+        width = horizontalInsets ? std::max(0.0, availableWidth)
+            : keywordWidth(node, s, kShrinkToFit, extraX, cbWidth, cbHeight, availableWidth, borderHeightGiven);
       }
       width = clampWidth(s, extraX, cbWidth, width, node, cbHeight, availableWidth);
       if (ratioHeight) height = heightFromRatio(s, p, b, cbHeight, width);
@@ -1757,26 +1744,25 @@ class Layout {
       }
       return;
     }
-    if (s.display == kAtomic || s.inlineAtomic) {
-      tree_.atomicWidths(node, {NAN, cbHeight}, min, max);
-      min += outer;
-      max += outer;
-      return;
-    }
     const Edges p = padding(s, NAN);
     const Edges b{s.border[kTop], s.border[kRight], s.border[kBottom], s.border[kLeft]};
     const double extra = p.left + p.right + b.left + b.right;
     double width = contentLength(s.width, s.contentBox, extra, NAN);
     if (std::isnan(width)) width = autoWidthFromRatio(node, s, p, b, NAN, cbHeight);
-    if (std::isnan(width)) {
-      contentWidths(node, min, max, NAN, cbHeight);
-    } else {
+    if (!std::isnan(width)) {
       min = max = width;
+    } else if (s.display == kAtomic || s.inlineAtomic) {
+      min = atomicWidth(node, s.width.unit == kMaxContent ? kMaxContent : kMinContent, extra, NAN, cbHeight);
+      max = s.width.unit == kMinContent || s.width.unit == kMaxContent ? min
+          : atomicWidth(node, kMaxContent, extra, NAN, cbHeight);
+    } else {
+      contentWidths(node, min, max, NAN, cbHeight);
+      if (s.width.unit == kMinContent) max = min;
+      else if (s.width.unit == kMaxContent) min = max;
     }
-    if (s.width.unit == kMinContent) max = min;
-    else if (s.width.unit == kMaxContent) min = max;
-    min = clampWidth(s, extra, NAN, min, node, cbHeight) + extra + outer;
-    max = clampWidth(s, extra, NAN, max, node, cbHeight) + extra + outer;
+    // no room is known yet, so what fits into it is the least there can be
+    min = clampWidth(s, extra, NAN, min, node, cbHeight, 0) + extra + outer;
+    max = clampWidth(s, extra, NAN, max, node, cbHeight, s.maxWidth.unit == kFitContent ? NAN : 0) + extra + outer;
   }
 
  private:

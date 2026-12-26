@@ -34,14 +34,15 @@ import { build, transform, type Loader } from 'esbuild'
 import { z } from 'zod'
 import { createModuleResolver } from '../../../packages/one-bundler/src/moduleResolver'
 import { parseSync, Visitor, type Argument } from '../../../packages/one-bundler/src/oxc'
-import { compileLinuxVMLauncher } from '../../../packages/peach-engine/core-abi/android/linux-vm/kernel'
 import {
-  androidRuntimeManifest,
-  androidRuntimePackageName,
-} from '../../../packages/peach-engine/core-abi/android/runtime'
+  nativeArchiveStem,
+  nativeTargetSlices,
+  oneRuntimePackageName,
+} from '../../../packages/one-native-engine/src/nativeRelease'
+import { compileLinuxVMLauncher } from '../../../packages/peach-engine/core-abi/android/linux-vm/kernel'
+import { androidRuntimeManifest } from '../../../packages/peach-engine/core-abi/android/runtime'
 import {
   appleRuntimeManifest,
-  appleRuntimePackageName,
   readCoreABI,
 } from '../../../packages/peach-engine/core-abi/apple/runtime'
 import {
@@ -255,10 +256,7 @@ async function packRuntime(
         files,
       }),
     )
-    const archive = join(
-      output,
-      `${platform.name.replace(/^@/, '').replace('/', '-')}-${version}.tgz`,
-    )
+    const archive = join(output, `${nativeArchiveStem(platform.name)}-${version}.tgz`)
     const pigz = Bun.which('pigz')
     if (pigz) {
       const pigzArgs = ['-6']
@@ -1124,6 +1122,18 @@ if (import.meta.main) console.log(await buildWindowsApp(process.argv.slice(2)))
   return packPackage(stage, output)
 }
 
+function runtimePackageName(
+  manifest:
+    | ReturnType<typeof androidRuntimeManifest>
+    | ReturnType<typeof appleRuntimeManifest>,
+) {
+  const slice =
+    'sdk' in manifest
+      ? manifest.sdk + '-' + manifest.arch
+      : nativeTargetSlices[manifest.target]
+  return oneRuntimePackageName(slice, manifest.features.includes('reactNative'))
+}
+
 export async function packAndroidRuntime(output: string, path: string) {
   const manifest = androidRuntimeManifest(path)
   const files = ['runtime.json', ...manifest.files.map(({ name }) => name)]
@@ -1135,17 +1145,7 @@ export async function packAndroidRuntime(output: string, path: string) {
         maxBuffer: 64 * 1024 * 1024,
       }).split('\n'),
     )
-  return packRuntime(
-    output,
-    path,
-    {
-      name: androidRuntimePackageName(
-        manifest.target,
-        manifest.features.includes('reactNative'),
-      ),
-    },
-    files,
-  )
+  return packRuntime(output, path, { name: runtimePackageName(manifest) }, files)
 }
 
 export async function packNative(
@@ -1160,13 +1160,8 @@ export async function packNative(
     manifest: appleRuntimeManifest(path),
   }))
   if (
-    new Set(
-      slices.map(
-        ({ manifest }) =>
-          manifest.sdk +
-          (manifest.features.includes('reactNative') ? '-react-native' : ''),
-      ),
-    ).size !== slices.length
+    new Set(slices.map(({ manifest }) => runtimePackageName(manifest))).size !==
+    slices.length
   )
     throw new Error('Provide one Apple runtime slice per SDK')
   const androidSlices = androidSlicePaths.map((path) => ({
@@ -1174,13 +1169,8 @@ export async function packNative(
     manifest: androidRuntimeManifest(path),
   }))
   if (
-    new Set(
-      androidSlices.map(
-        ({ manifest }) =>
-          manifest.target +
-          (manifest.features.includes('reactNative') ? '-react-native' : ''),
-      ),
-    ).size !== androidSlices.length
+    new Set(androidSlices.map(({ manifest }) => runtimePackageName(manifest))).size !==
+    androidSlices.length
   )
     throw new Error('Provide one Android runtime slice per target')
   const linuxSlices = linuxSlicePaths.map((path) => ({
@@ -1289,10 +1279,7 @@ export async function packAppleRuntime(output: string, path: string) {
     output,
     path,
     {
-      name: appleRuntimePackageName(
-        runtime.sdk,
-        runtime.features.includes('reactNative'),
-      ),
+      name: runtimePackageName(runtime),
       os: ['darwin'],
       cpu: [runtime.arch],
     },

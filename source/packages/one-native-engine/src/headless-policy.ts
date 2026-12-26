@@ -1,4 +1,4 @@
-import { readdirSync, statSync } from 'node:fs'
+import { accessSync, constants, readdirSync, statSync } from 'node:fs'
 
 export type HeadlessHost = {
   platform: NodeJS.Platform
@@ -56,11 +56,16 @@ function hostHasDisplay(
 
 function hostHasGpu(platform: NodeJS.Platform): boolean {
   if (platform !== 'linux') return true
+  // a render node can be visible even when this user can't open it.
+  const usable = (device: string) =>
+    safe(() => {
+      accessSync(device, constants.R_OK | constants.W_OK)
+      return statSync(device).isCharacterDevice()
+    }, false)
   return (
-    safe(
-      () => readdirSync('/dev/dri').some((name) => name.startsWith('renderD')),
-      false,
-    ) || safe(() => statSync('/dev/nvidiactl').isCharacterDevice(), false)
+    safe(() => readdirSync('/dev/dri'), []).some(
+      (name) => name.startsWith('renderD') && usable(`/dev/dri/${name}`),
+    ) || usable('/dev/nvidiactl')
   )
 }
 

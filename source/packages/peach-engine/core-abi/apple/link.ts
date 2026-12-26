@@ -1,8 +1,13 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import type { AppleDevTarget } from '../../../one-native-engine/src/devTarget'
 
 export type AppleSDK = 'iphoneos' | 'iphonesimulator' | 'macosx'
+
+export function appleSDK(target: AppleDevTarget): AppleSDK {
+  return target === 'ios' ? 'iphoneos' : target === 'macos' ? 'macosx' : 'iphonesimulator'
+}
 
 export function appleTarget(sdk: AppleSDK, deploymentTarget: string) {
   if (!/^\d+\.\d+(?:\.\d+)?$/.test(deploymentTarget))

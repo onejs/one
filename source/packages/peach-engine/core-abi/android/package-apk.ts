@@ -26,7 +26,7 @@ import {
   unpackAndroidArchives,
 } from './archive-inputs'
 import { runJava } from './java'
-import { androidBuildTools, androidBuildToolsVersion, androidSdk, jdkTool } from './sdk'
+import { jdkTool, sdkTools } from './sdk'
 
 const PACKAGER_FILE = fileURLToPath(import.meta.url)
 const HOST_RULES = fileURLToPath(new URL('peach-host.pro', import.meta.url))
@@ -73,45 +73,6 @@ function run(tool: string, args: string[]) {
 function linkResources(aapt2: string, output: string, options: string[]) {
   run(aapt2, ['link', '-o', output, ...options])
   if (process.platform === 'win32') writeForwardSlashEntryNames(output)
-}
-
-// the SDK pieces a build reads, checked together so one message names everything missing
-export function sdkTools(compileSdk: number, ndk?: string, extra: string[] = []) {
-  const sdk = androidSdk()
-  const platform = `android-${compileSdk === 37 ? '37.0' : compileSdk}`
-  const commandLineTools = join(sdk, 'cmdline-tools')
-  const installed = existsSync(commandLineTools)
-    ? readdirSync(commandLineTools)
-        .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
-        .map((name) => join(commandLineTools, name, 'lib'))
-        .find((path) =>
-          existsSync(
-            join(path, 'build-system/manifest-merger/tools.manifest-merger.jar'),
-          ),
-        )
-    : undefined
-  const missing = [
-    ...(installed ? [] : ['cmdline-tools;latest']),
-    ...[
-      `build-tools;${androidBuildToolsVersion}`,
-      `platforms;${platform}`,
-      ...(ndk ? [`ndk;${ndk}`] : []),
-      ...extra,
-    ].filter((name) => !existsSync(join(sdk, ...name.split(';')))),
-  ]
-  if (!installed || missing.length)
-    throw new Error(
-      `Install these Android SDK packages from Android Studio's SDK Manager, or run:\n  sdkmanager ${missing.map((name) => `"${name}"`).join(' ')}`,
-    )
-  return {
-    sdk,
-    manifestTools: [
-      join(installed, 'apkanalyzer-classpath.jar'),
-      join(installed, 'build-system/manifest-merger/tools.manifest-merger.jar'),
-    ],
-    tools: androidBuildTools(sdk),
-    api: join(sdk, 'platforms', platform, 'android.jar'),
-  }
 }
 
 function hashFile(hash: ReturnType<typeof createHash>, path: string) {

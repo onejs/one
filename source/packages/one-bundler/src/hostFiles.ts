@@ -1,12 +1,14 @@
 import {
   copyFileSync,
+  lstatSync,
   readdirSync,
   renameSync,
   rmSync,
   statSync,
   symlinkSync,
 } from 'node:fs'
-import { rename, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 
 // a watched folder can disappear or become a file before the event is delivered
 function watchRead<T>(read: () => T) {
@@ -127,6 +129,64 @@ export function renameRetryingSync(from: string, to: string) {
 
 export function renameRetrying(from: string, to: string) {
   return retrying(() => rename(from, to), sleep, heldRenameCodes)
+}
+
+export async function stageBuild(
+  destination: string,
+  mode: 'merge' | 'replace',
+  build: (staged: string, work: string) => Promise<unknown>,
+) {
+  const parent = dirname(destination)
+  await mkdir(parent, { recursive: true })
+  const work = await mkdtemp(join(parent, '.one-build-'))
+  const staged = join(work, 'new')
+  const undo: (() => Promise<void>)[] = []
+
+  async function publish(source: string, to: string, backup: string) {
+    const existing = lstatSync(to, { throwIfNoEntry: false })
+    if (existing && mode === 'merge') {
+      const directory = lstatSync(source).isDirectory()
+      if (directory !== existing.isDirectory())
+        throw new Error(`build output conflicts with existing path: ${to}`)
+      if (directory) {
+        const entries = await readdir(source)
+        // publish the version marker after its assets
+        entries.sort(
+          (a, b) => Number(a === 'version.json') - Number(b === 'version.json'),
+        )
+        for (const name of entries)
+          await publish(join(source, name), join(to, name), join(backup, name))
+        return
+      }
+    }
+    if (existing) {
+      await mkdir(dirname(backup), { recursive: true })
+      await renameRetrying(to, backup)
+      undo.push(() => renameRetrying(backup, to))
+    }
+    await renameRetrying(source, to)
+    undo.push(() => renameRetrying(to, source))
+  }
+
+  let recovered = true
+  try {
+    await build(staged, work)
+    await publish(staged, destination, join(work, 'previous'))
+  } catch (error) {
+    try {
+      for (const restore of undo.reverse()) await restore()
+    } catch (rollbackError) {
+      recovered = false
+      throw new AggregateError(
+        [error, rollbackError],
+        `build recovery files are in ${work}`,
+      )
+    }
+    throw error
+  } finally {
+    if (recovered) await removeRetrying(work, { recursive: true, force: true })
+  }
+  return destination
 }
 
 // a symlink needs Developer Mode or an elevated process on Windows, so a file is copied there

@@ -33,7 +33,7 @@ type ComputeAsset = ComputeOptions | {
 };
 export declare const computeStore: AssetStore<ComputeAsset>;
 export declare function compute<S extends d.AnyWgslStruct>(options: ComputeOptions<S>, asset?: AssetOptions): number;
-export declare const firstCompute: () => number;
+export declare const firstCompute: () => number | undefined;
 export declare const Compute: import("../world.js").DataComponent<{
     compute: import("../world.js").AssetField;
     count: d.Vec3f;

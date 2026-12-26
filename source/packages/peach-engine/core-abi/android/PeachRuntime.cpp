@@ -268,7 +268,8 @@ struct Runtime {
   jmethodID configureVideo = nullptr, configureMap = nullptr;
   jmethodID configureViewFeedback = nullptr, updateViewHotspot = nullptr, setViewPressed = nullptr;
   jmethodID configureWebView = nullptr, commandWebView = nullptr;
-  jmethodID statusBar = nullptr, embeddedAssetURL = nullptr, accessibilityInfo = nullptr;
+  jmethodID statusBar = nullptr, embeddedAssetURL = nullptr;
+  jmethodID accessibilityInfo = nullptr, accessibilityEvent = nullptr;
   jmethodID isFontLoaded = nullptr;
   jmethodID launchScreen = nullptr;
   jmethodID scheduleIdleTrim = nullptr;
@@ -1516,10 +1517,14 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     set(context, bounds, "height", number(size[1]));
     return bounds;
   }
-  if ((op == "gestureSwitch" || op == "gestureRemoveSwitch") && activity) {
-    const auto spec = op == "gestureSwitch" ? javaString(env, context, arg(2), error) : nullptr;
-    if (!*error)
-      env->CallVoidMethod(activity, configureSwitch, static_cast<jlong>(node(1)), spec);
+  const auto viewMethod = op == "textInput" ? configureInput
+      : op == "androidViewFeedback" ? configureViewFeedback
+      : op == "gestureSwitch" || op == "gestureRemoveSwitch" ? configureSwitch
+      : op == "accessibilityEvent" ? accessibilityEvent : nullptr;
+  if (viewMethod && activity) {
+    const auto spec = op == "gestureRemoveSwitch" ? nullptr : javaString(env, context, arg(2), error);
+    const auto target = static_cast<jlong>(node(1));
+    if (!*error) env->CallVoidMethod(activity, viewMethod, target, spec);
     if (spec) env->DeleteLocalRef(spec);
     return result;
   }
@@ -1581,14 +1586,6 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       set(context, values, safeAreaFields[i], text(context, std::to_string(area.values[i])));
     }
     return values;
-  }
-  if (op == "textInput" && activity) {
-    const auto props = javaString(env, context, arg(2), error);
-    if (props) {
-      env->CallVoidMethod(activity, configureInput, static_cast<jlong>(node(1)), props);
-      env->DeleteLocalRef(props);
-    }
-    return result;
   }
   if (op == "textInputCommand" && activity) {
     const auto name = javaString(env, context, arg(2), error);
@@ -1784,14 +1781,6 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       env->DeleteLocalRef(payload);
     }
     if (name) env->DeleteLocalRef(name);
-    return result;
-  }
-  if (op == "androidViewFeedback" && activity) {
-    const auto props = javaString(env, context, arg(2), error);
-    if (props) {
-      env->CallVoidMethod(activity, configureViewFeedback, static_cast<jlong>(node(1)), props);
-      env->DeleteLocalRef(props);
-    }
     return result;
   }
   if (op == "androidViewHotspot" && activity) {
@@ -2558,6 +2547,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.configureWebView = env->GetMethodID(type, "configureWebView", "(J[B)V");
     runtime.commandWebView = env->GetMethodID(type, "commandWebView", "(JLjava/lang/String;Ljava/lang/String;)V");
     runtime.statusBar = env->GetMethodID(type, "statusBar", "(ZZ)V");
+    runtime.accessibilityEvent = env->GetMethodID(type, "accessibilityEvent", "(JLjava/lang/String;)V");
     runtime.accessibilityInfo = env->GetMethodID(type, "androidAccessibilityInfo",
         "(Ljava/lang/String;DLjava/lang/String;)D");
     runtime.launchScreen = env->GetMethodID(type, "launchScreen", "(ZZ)V");

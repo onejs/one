@@ -579,14 +579,6 @@ function memberReads(syntax: SourceSyntax, edit: () => SourceEdits) {
       read = parent
     return read
   }
-  const written = (node: Node) => {
-    const parent = syntax.parent(node)
-    return (
-      (parent?.type === 'AssignmentExpression' && parent.left === node) ||
-      parent?.type === 'UpdateExpression' ||
-      (parent?.type === 'UnaryExpression' && parent.operator === 'delete')
-    )
-  }
   const collectMemberReads = (
     read: Node,
     members: Members | undefined,
@@ -632,7 +624,7 @@ function memberReads(syntax: SourceSyntax, edit: () => SourceEdits) {
       changes.push(() => edit().remove(declaration.start, declaration.end))
       return true
     }
-    if (written(read)) return false
+    if (syntax.writes.has(read)) return false
     changes.push(() =>
       edit().overwrite(read.start, read.end, ensureMemberImport(name, part)),
     )

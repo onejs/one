@@ -473,7 +473,7 @@ class Host {
       const auto point = args.GetCurrentPoint(pointerGrid_);
       const auto p = point.Position();
       const auto properties = point.Properties();
-      using Windows::System::VirtualKeyModifiers;
+      using winrt::Windows::System::VirtualKeyModifiers;
       const auto modifiers = args.KeyModifiers();
       // WinUI reports positive deltas for rightward tilt and upward rotation.
       const bool tilt = properties.IsHorizontalMouseWheel();

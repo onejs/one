@@ -72,8 +72,7 @@ struct Published {
     jint stood = 0, stands = 0;
     // next view in the old order, or -1 once the order changed
     jint next = 0;
-    void read(uint32_t in, Reads below, jint before = 0, jint now = 0) {
-      pass = in;
+    void read(Reads below, jint before = 0, jint now = 0) {
       reads = below;
       stood = before;
       stands = now;
@@ -85,6 +84,7 @@ struct Published {
   std::unordered_map<jlong, Entry> nodes;
   // puts a node next under its parent, and its views next in the host they stand in
   void add(jlong handle, Entry& entry, Entry& parent, const Entry& host, jint views) {
+    entry.pass = pass;
     entry.index = host.views - parent.stands;
     parent.placed.push_back(handle);
     for (auto* holder = &parent;; holder = &nodes.at(holder->parent)) {
@@ -243,8 +243,10 @@ void visit(void* user, const peach_mount_node* node) {
   const int slot = peach_core_impl::slotOf(mount.core, node->node);
   if (displaysContents(mount.core, slot)) return;
   const int parent = mount.viewParent(node->parent ? peach_core_impl::slotOf(mount.core, node->parent) : -1);
+  const bool ownVisible = peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_visible;
   bool hidden = mount.core->cold[slot].hiddenByParent ||
-      displays(mount.core, slot, PEACH_ENUM_display_none);
+      displays(mount.core, slot, PEACH_ENUM_display_none) ||
+      (!ownVisible && (node->kind == PEACH_NODE_IMAGE || node->kind == PEACH_NODE_VECTOR));
   const int cssAxis = node->kind == PEACH_NODE_SCROLL ? -1 : peach_core_impl::hostedCssScrollAxis(mount.core, slot);
   const auto kind = cssAxis >= 0 ? PEACH_NODE_SCROLL : node->kind;
   const bool horizontal = cssAxis >= 0 ? cssAxis == 0
@@ -278,7 +280,7 @@ void visit(void* user, const peach_mount_node* node) {
   const jlong inlineRevision = node->kind == PEACH_NODE_TEXT
       ? peach_core_impl::painterAndroidTextRevision(mount.core, node->node) : 0;
   const auto& outline = peach_core_impl::outlineStyleRecord(mount.core->outlineStyles, mount.core, slot);
-  const auto outlineColor = outline.width > 0 ? color(outline.color) : 0;
+  const auto outlineColor = ownVisible && outline.width > 0 ? color(outline.color) : 0;
   // a scroller's own children may be left out, and its views cannot tell how far it scrolls then
   const bool extends = drawn || kind == PEACH_NODE_SCROLL;
   const double contentWidth = extends ? peach_core_impl::scrollContentExtent(mount.core, slot, true) : 0.;
@@ -326,7 +328,7 @@ void visit(void* user, const peach_mount_node* node) {
     entry.offsetY = effY;
     entry.width = frame.width;
     entry.height = frame.height;
-    entry.read(published.pass, above.reads == Entry::All || (changes & peach_core_impl::kMountSubtree) ? Entry::All
+    entry.read(above.reads == Entry::All || (changes & peach_core_impl::kMountSubtree) ? Entry::All
         : moved || mount.forced.contains(parentKey) ? Entry::Children : Entry::Told, stood, holder.views);
     published.add(handle, entry, above, holder, 0);
     published.visited.push_back(handle);
@@ -369,7 +371,7 @@ void visit(void* user, const peach_mount_node* node) {
   const bool inPlace = stood >= 0 && !wasElided && entry.record[kParentField] == record[kParentField] &&
       mount.keeps(holder, stood, 1);
   if (changed) entry.record = record;
-  entry.read(published.pass, wasElided || above.reads == Entry::All || (changes & peach_core_impl::kMountSubtree)
+  entry.read(wasElided || above.reads == Entry::All || (changes & peach_core_impl::kMountSubtree)
       ? Entry::All : changed || mount.forced.contains(handle) ? Entry::Children : Entry::Told);
   const jint index = holder.views;
   published.add(handle, entry, above, holder, 1);
@@ -528,7 +530,9 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
   Mount mount{env, view, node, leave, instance, accessibility != JNI_FALSE, drawnScopes != JNI_FALSE,
       published, partial, forced};
   auto& nodes = published.nodes;
-  nodes[0].read(published.pass, Published::Entry::Told);
+  auto& root = nodes[0];
+  root.pass = published.pass;
+  root.read(Published::Entry::Told);
   published.visited.assign(1, 0);
   for (const jlong handle : forced)
     if (const int slot = peach_core_impl::slotOf(instance, handle); slot >= 0)
@@ -556,12 +560,10 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
   };
   for (const jlong handle : published.visited) {
     auto& entry = nodes[handle];
-    std::vector<jlong> before;
-    before.swap(entry.children);
     entry.children.swap(entry.placed);
-    if (before == entry.children) continue;
-    const std::unordered_set<jlong> kept(entry.children.begin(), entry.children.end());
-    for (const jlong child : before) if (!kept.contains(child)) drop(drop, child, handle);
+    if (entry.children != entry.placed)
+      for (const jlong child : entry.placed) drop(drop, child, handle);
+    entry.placed.clear();
   }
   if (!partial) gone.clear();
   if (!gone.empty()) {

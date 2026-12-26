@@ -1,4 +1,5 @@
-import { copyFile, cp, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import { copyFile, cp, mkdir, writeFile } from 'node:fs/promises'
+import { stageBuild } from './hostFiles'
 import { dirname, join, relative } from './hostPaths'
 
 const nodeListener = String.raw`import { createServer } from 'node:http'
@@ -109,15 +110,8 @@ export async function writeVercelOutput(options: {
   staticPaths: ReadonlySet<string>
   loaderPaths: ReadonlySet<string>
 }) {
-  const root = join(options.root, '.vercel')
-  const output = join(root, 'output')
-  await mkdir(root, { recursive: true })
-  const scratch = await mkdtemp(join(root, 'one-build-'))
-  const next = join(scratch, 'next')
-  const previous = join(scratch, 'previous')
-  let published = false
-  let restore = false
-  try {
+  const output = join(options.root, '.vercel', 'output')
+  return stageBuild(output, 'replace', async (next) => {
     const fn = join(next, 'functions', '__one', 'server.func')
     await mkdir(fn, { recursive: true })
     await cp(options.assets, join(next, 'static'), {
@@ -153,18 +147,5 @@ export async function writeVercelOutput(options: {
         ],
       }),
     )
-    try {
-      await rename(output, previous)
-      restore = true
-    } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
-        throw error
-    }
-    await rename(next, output)
-    published = true
-  } finally {
-    if (!published && restore) await rename(previous, output)
-    await rm(scratch, { recursive: true, force: true })
-  }
-  return output
+  })
 }

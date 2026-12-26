@@ -1052,6 +1052,7 @@ void apply(Lists& lists, Host& host, int slot, const ListRecord& record) {
           end = props.count;
           first = std::max(first, end - std::min(end, capacity));
         } else end = std::min(end, first + capacity);
+        std::erase_if(survivingWindow, [&](uint32_t j) { return j < first || j >= end; });
       }
       std::vector<std::pair<uint32_t, double>> nextSparse;
       nextSparse.reserve(list.extents.sparse.size() + (end > first ? end - first : 0));

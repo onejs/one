@@ -4,11 +4,12 @@
 #include <string_view>
 
 #include "../core/peach_core.h"
+#include "image_frames.h"
 #include "include/core/SkImage.h"
 
 namespace peach_image {
 int cache_node_id(int slot, int tag);
-std::string imageRequestUri(int slot);
+std::string imageRequestUri(int slot, RemoteImageHeaders* headers = nullptr);
 void queue_node(int slot);
 bool hasIndependentImageLifetime(const std::string& key);
 void* bind_imported_live_frame(int cacheId, std::string_view uri);

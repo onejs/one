@@ -1,5 +1,5 @@
 import { attachCommandFocus } from '../../../one-v3/src/commands/runtime'
-import { createNativeCore } from '../core/ios/native-core'
+import { createAndroidCore } from '../core/ios/native-core'
 import { withNativeStylesheets } from '../one/native-stylesheets'
 import { Personality } from '../web/coreContract'
 import { dispatchUncaught, dispatchUnhandledRejection } from '../web/dom-events'
@@ -84,9 +84,8 @@ process.on('unhandledRejection', (reason, promise) => {
 })
 
 export function startAndroidRoot(app: ReactNode, plain = false) {
-  const core = Object.assign(createNativeCore('android', plain), {
-    registerPresentationBack: addAndroidBackHandler,
-  })
+  const core = createAndroidCore(plain)
+  core.registerPresentationBack = addAndroidBackHandler
   installDOMGlobals(core)
   const surface = core.createSurface({
     ...globalThis.peachDevice,

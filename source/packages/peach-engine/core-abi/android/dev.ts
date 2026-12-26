@@ -5,9 +5,8 @@ import { loadOneOptions } from '@one/bundler/project-options'
 import { command } from '../../../one-native-engine/src/testNative/transport'
 import { androidApp, assembleInstalledAndroidApp } from './assemble'
 import { startEmulator } from './emulator'
-import { sdkTools } from './package-apk'
 import { androidABI, type AndroidRuntimeTarget } from './runtime'
-import { androidBunNdk, androidEmulator, requireJdk } from './sdk'
+import { androidBunNdk, requireJdk, sdkTools } from './sdk'
 
 export function installedAndroidDevHost(
   root: string,
@@ -97,11 +96,8 @@ export async function openAndroidDevHost({
 }) {
   // name every missing piece before booting an emulator or downloading the runtime
   requireJdk()
-  const { sdk } = sdkTools(37, process.env.ANDROID_NDK_ROOT ? undefined : androidBunNdk, [
-    'platform-tools',
-  ])
-  const adb = join(sdk, 'platform-tools/adb')
-  const serial = await androidDevice(adb, androidEmulator(sdk), device)
+  const { adb, emulator } = sdkTools(37, { ndk: androidBunNdk, device: true })
+  const serial = await androidDevice(adb, emulator, device)
   const shell = (...args: string[]) => command(adb, ['-s', serial, 'shell', ...args])
   const abi = await shell('getprop', 'ro.product.cpu.abi')
   const targets: AndroidRuntimeTarget[] = ['android', 'android-x86_64']

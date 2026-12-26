@@ -12,7 +12,8 @@ type BufferAsset = {
     reads: {
         offset: number;
         size: number;
-        done: (data: ArrayBuffer) => void;
+        resolve: (data: ArrayBuffer) => void;
+        reject: (error: unknown) => void;
     }[];
 };
 export type BufferSlot<S extends d.AnyWgslData = d.AnyWgslData> = {

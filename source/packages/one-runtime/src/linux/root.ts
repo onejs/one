@@ -1,10 +1,8 @@
-import { attachCommandFocus } from '../../../one-v3/src/commands/runtime'
-import { createNativeCore, type NativeSurfaceBridge } from '../core/ios/native-core'
-import { withNativeStylesheets } from '../one/native-stylesheets'
+import { createDesktopCore, type NativeSurfaceBridge } from '../core/ios/native-core'
+import { mountWindowRoot } from '../one/window-root'
 import { installDOMVirtualKeyboard } from '../web/dom-virtual-keyboard'
-import { installDOMGlobals } from '../web/dom-window'
-import { createRoot } from '../web/react-client'
 import type { PeachDevice, PeachNode } from '../web/coreContract'
+import type { PeachRoot } from '../web/react-client'
 import type { ReactNode } from 'react'
 
 installDOMVirtualKeyboard({
@@ -35,49 +33,48 @@ declare global {
   ) => LinuxWindow
 }
 
-let activeRoot: ReturnType<typeof createRoot> | undefined
+let activeRoot: PeachRoot | undefined
 
-function mountLinuxRoot(id: string, device: PeachDevice, bridge?: NativeSurfaceBridge) {
-  const core = createNativeCore('linux', false, bridge)
+function mountLinuxWindow(id: string, device: PeachDevice, bridge?: NativeSurfaceBridge) {
+  const core = createDesktopCore('linux', bridge)
   core.gpuCanvas = (node, canvas) =>
     canvas instanceof HTMLCanvasElement
       ? globalThis.peachLinuxGPUCanvas(node, canvas)
       : null
   core.resetGPUCanvas = globalThis.peachLinuxResetGPUCanvas
   core.releaseGPUCanvas = (context) => context.unconfigure()
-  if (id === 'main') installDOMGlobals(core, () => activeRoot?.activeElement ?? null)
-  const surface = core.createSurface(device)
-  const root = createRoot(core, surface)
-  const detachCommands = globalThis.peachReadCommands && attachCommandFocus(id, root)
-  globalThis.peachLinuxAttachRoot(id, () => root.dispatch(core.drainEvents()))
+  const window = mountWindowRoot(
+    core,
+    device,
+    id,
+    () => activeRoot?.activeElement ?? null,
+  )
+  globalThis.peachLinuxAttachRoot(id, window.dispatch)
   return {
-    render(app: ReactNode) {
-      root.render(withNativeStylesheets(app))
-    },
+    render: window.render,
     close() {
       globalThis.peachLinuxAttachRoot(id, undefined)
-      if (activeRoot === root) activeRoot = undefined
-      root.unmount()
-      detachCommands?.()
+      if (activeRoot === window.root) activeRoot = undefined
+      window.close()
     },
     focus(active: boolean) {
-      if (active) activeRoot = root
+      if (active) activeRoot = window.root
     },
   }
 }
 
-export function startLinuxRoot(app: ReactNode) {
-  const root = mountLinuxRoot('main', globalThis.peachDevice)
+export function mountLinuxRoot() {
+  const root = mountLinuxWindow('main', globalThis.peachDevice)
   globalThis.peachDisposeLinuxRoot = root.close
   root.focus(true)
-  root.render(app)
+  return root
 }
 
 export function installLinuxWindowRenderer(
   render: (id: string, route: string) => Promise<ReactNode>,
 ) {
   globalThis.peachMountLinuxWindow = (id, route, device, bridge) => {
-    const root = mountLinuxRoot(id, device, bridge)
+    const root = mountLinuxWindow(id, device, bridge)
     let closed = false
     void render(id, route).then((app) => {
       if (!closed) root.render(app)

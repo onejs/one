@@ -1,3 +1,4 @@
+import './desktopAppearance.css'
 import { openLink } from '../platform/linking.desktop'
 import { prepareNativeInitialRoute } from './initialRoute'
 import { nativeLoaderTransport } from './nativeLoader'

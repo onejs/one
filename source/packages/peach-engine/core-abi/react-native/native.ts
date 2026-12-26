@@ -16,22 +16,24 @@ if (typeof globalThis.AbortController !== 'function') {
     AbortSignal: s.AbortSignal_public,
   })
 }
+// keep lazy and direct exports on the same object when Bun bundles this CommonJS module
+const reactNative = module.exports
 const def = (m: Record<string, unknown>) => (Object.hasOwn(m, 'default') ? m.default : m)
 const lazy = (name: string, load: () => unknown) =>
-  Object.defineProperty(module.exports, name, {
+  Object.defineProperty(reactNative, name, {
     enumerable: true,
     configurable: true,
     get() {
       const value = load()
       return (
-        Object.defineProperty(module.exports, name, { enumerable: true, value }), value
+        Object.defineProperty(reactNative, name, { enumerable: true, value }), value
       )
     },
   })
 const lazyFrom = (names: string, load: () => Record<string, unknown>) =>
   names.split(' ').forEach((name) => lazy(name, () => load()[name]))
-module.exports.TurboModuleRegistry = TurboModuleRegistry
-module.exports.unstable_batchedUpdates = <T>(fn: (value: T) => void, value: T) => {
+reactNative.TurboModuleRegistry = TurboModuleRegistry
+reactNative.unstable_batchedUpdates = <T>(fn: (value: T) => void, value: T) => {
   fn(value)
 }
 lazyFrom(

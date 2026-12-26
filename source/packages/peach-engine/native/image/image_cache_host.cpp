@@ -423,6 +423,15 @@ const std::string* image_source_uri(const peach_paint::PaintValue& source) {
   return fallback.kind == kString ? &fallback.text : nullptr;
 }
 
+peach_image::RemoteImageHeaders image_source_headers(const peach_paint::PaintValue& source) {
+  const auto& entries = source.get("headers").elements;
+  peach_image::RemoteImageHeaders headers;
+  headers.reserve(entries.size() / 2);
+  for (size_t i = 1; i < entries.size(); i += 2)
+    headers.emplace_back(entries[i - 1].text, entries[i].text);
+  return headers;
+}
+
 std::string scoped_device_frame_key(int slot, std::string_view uri) {
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
   if (const auto* scope = peach_core_scene::remoteImageScope(slot))
@@ -918,10 +927,7 @@ bool peach_image::bindRemoteSceneImage(int slot, int id) {
   const auto* uri = image_source_uri(source);
   const auto imageUri = uri ? std::string_view(*uri) : rawKey;
   if (!isRemoteImageUri(imageUri)) return false;
-  const auto& entries = source.get("headers").elements;
-  RemoteImageHeaders headers;
-  for (size_t i = 1; i < entries.size(); i += 2)
-    headers.emplace_back(entries[i - 1].text, entries[i].text);
+  auto headers = image_source_headers(source);
   clear_current(id, slot);
   invalidate_request(id);
   bindCachedRemoteImage(id, remoteImageKey(*scope, imageUri, std::move(headers)));
@@ -1048,6 +1054,14 @@ void* peach_image::bind_imported_live_frame(int cacheId, std::string_view uri) {
   const auto found = device_frames.find(key);
   if (found == device_frames.end() || !found->second || !found->second->held ||
       found->second->held->version != image_kit_version) {
+    // retiring live drawables (metal- / one-world-) leave device_frames before their view
+    // unmounts; keep returning the node's held drawable across re-imports until detach.
+    if (cacheId != 0 && cache().node_key(cacheId) == key) {
+      if (const auto* held = held_image(cacheId);
+          held && held->image && held->version == image_kit_version) {
+        return held->image;
+      }
+    }
     return nullptr;
   }
   if (cacheId != 0) {
@@ -1063,8 +1077,9 @@ uint64_t peach_image::live_frame_revision(const std::string& key) {
   return found != device_frames.end() && found->second ? found->second->revision : 0;
 }
 
-std::string peach_image::imageRequestUri(int slot) {
+std::string peach_image::imageRequestUri(int slot, RemoteImageHeaders* headers) {
   const auto& source = select_authored_image(slot, peach_core_scene::sceneDevice().scale);
+  if (headers) *headers = image_source_headers(source);
   if (const auto* uri = image_source_uri(source); uri && !uri->empty()) return *uri;
   const auto key = peach_image_record::read(slot).loadUri();
   return key.starts_with("live:") ? std::string{} : std::string(key);
@@ -1538,10 +1553,9 @@ EMSCRIPTEN_KEEPALIVE const uint8_t* peach_image_load_plan(int id, int slot, int 
     }
   }
   const auto& source = select_authored_image(slot, render_scale, rtl);
-  const auto& header_values = source.get("headers").elements;
-  if (!header_values.empty()) {
+  if (const auto entries = image_source_headers(source); !entries.empty()) {
     auto headers = Value::object();
-    for (size_t i = 0; i < header_values.size(); i += 2) headers.set(header_values[i].text, header_values[i + 1].text);
+    for (const auto& [name, value] : entries) headers.set(name, value);
     out.set("headers", headers);
   }
   if (const auto* uri = image_source_uri(source)) out.set("uri", *uri);
@@ -1562,95 +1576,6 @@ EMSCRIPTEN_KEEPALIVE const uint8_t* peach_image_prepare_svg(const uint8_t* bytes
       input["height"].number, input["intrinsic"].truthy());
   return peach::value::result(peach::services::record({{"source", optional_value(prepared.source)},
       {"width", prepared.width}, {"height", prepared.height}}));
-}
-
-// live frame presentation (image_request.h LiveFrames) and device-frame slots:
-// ops 11..14 bind [channel, wrapper, image] + Present, read wrapper by source, clear all
-// slots, and bind or unbind a bitmap channel's uploaded image with no Present: its
-// frame already presented when its bitmap arrived. an unbind answers whether a reader
-// drew the image it held
-EMSCRIPTEN_KEEPALIVE double peach_image_live_frame(int op, const uint8_t* channel, double value) {
-  if (op == 11 || op == 14) {
-    const auto input = peach::value::decode(channel);
-    const auto& key = input[0].text;
-    if (op == 11) peach_image::live_frames().apply(peach_image::LiveFrames::kPresent, key, 0);
-    peach::HostHandle adopted(static_cast<peach_handle>(input[1].number));
-    const auto image = static_cast<uintptr_t>(input[2].number);
-    const auto uri = std::string("live:") + key;
-    if (image) {
-      auto& slot = device_frames[uri];
-      if (!slot) slot = std::make_shared<peach_image::DeviceFrameSlot>();
-      slot->held = std::make_shared<HostHeldImage>(
-          adopted.take(), reinterpret_cast<SkImage*>(image), static_cast<int>(value), false);
-      slot->drawn = false;
-      ++slot->revision;
-      bool damaged = false;
-      for (const int id : cache().holders(uri)) {
-        if (cache().node_key(id) != uri) continue;
-        const int holderSlot = cache_node_slot(id);
-        if (holderSlot < 0) continue;
-        cache().set_held_image(id, slot->held);
-        if (!peach_scene_image_is_live(holderSlot)) {
-          peach_scene_drop_leaf(holderSlot);
-        }
-#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
-        peach_image_invalidate_retained(holderSlot);
-        if (peach_compositor_mark_surface_dirty) {
-          peach_compositor_mark_surface_dirty(0, holderSlot);
-          damaged = true;
-        }
-#else
-        peach_scene_dirty(holderSlot, 1, 0);
-#endif
-      }
-      return damaged ? 1 : 0;
-    }
-    const auto found = device_frames.find(uri);
-    if (found == device_frames.end()) return 0;
-    const bool drawn = found->second->held && found->second->drawn;
-    found->second->held.reset();
-    ++found->second->revision;
-    device_frames.erase(found);
-    for (const int id : cache().holders(uri)) {
-      const int holderSlot = cache_node_slot(id);
-      if (cache().node_key(id) == uri) clear_held_image(id, holderSlot, uri);
-      if (holderSlot >= 0) {
-#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
-        peach_image_invalidate_retained(holderSlot);
-        if (peach_compositor_mark_surface_dirty)
-          peach_compositor_mark_surface_dirty(0, holderSlot);
-#else
-        peach_scene_dirty(holderSlot, 1, 0);
-#endif
-      }
-    }
-    return drawn ? 1 : 0;
-  }
-  if (op == 12) {
-    const auto frame = device_frames.find(text(channel));
-    if (frame == device_frames.end() || !frame->second || !frame->second->held) return 0;
-    return static_cast<double>(
-        static_cast<const HostHeldImage*>(frame->second->held.get())->wrapper.id());
-  }
-  if (op == 13) {
-    for (auto& [uri, slot] : device_frames) {
-      if (!slot) continue;
-      slot->held.reset();
-      ++slot->revision;
-    }
-    device_frames.clear();
-    return 0;
-  }
-  const auto key = channel ? text(channel) : std::string{};
-  if (op == peach_image::LiveFrames::kClear) {
-    const auto found = device_frames.find(std::string("live:") + key);
-    if (found != device_frames.end()) {
-      found->second->held.reset();
-      ++found->second->revision;
-      device_frames.erase(found);
-    }
-  }
-  return peach_image::live_frames().apply(op, key, value);
 }
 }  // extern "C"
 

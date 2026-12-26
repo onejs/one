@@ -1,8 +1,15 @@
-export function maskSwiftCode(source: string): string {
+export function maskSwiftCode(source: string, markLiterals = false): string {
   const chars = source.split('')
   const blank = (from: number, to: number): void => {
     for (let i = Math.max(0, from); i < Math.min(to, chars.length); i++)
       if (chars[i] !== '\n') chars[i] = ' '
+  }
+  // a literal is one expression, even when empty or interpolating a comma.
+  const markLiteral = (open: number, close: number) => {
+    if (markLiterals) {
+      chars[open] = '('
+      chars[close] = ')'
+    }
   }
   const hashesAt = (at: number): number => {
     let end = at
@@ -42,6 +49,7 @@ export function maskSwiftCode(source: string): string {
             blank(cursor, from)
             cursor = to
           } else cursor = Math.max(cursor, to)
+        markLiteral(quote, i)
         return close
       }
       i++
@@ -91,7 +99,8 @@ export function maskSwiftCode(source: string): string {
             !(source[j] === '/' && source.startsWith(mark, j + 1))
           )
             j++
-          blank(i, Math.min(chars.length, j + 1 + hashes))
+          blank(i, j + 1 + hashes)
+          if (j < chars.length) markLiteral(at, j)
           i = Math.min(chars.length, j + 1 + hashes)
           continue
         }

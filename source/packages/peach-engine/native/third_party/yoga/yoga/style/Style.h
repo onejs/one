@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <type_traits>
@@ -348,6 +349,32 @@ class YG_EXPORT Style {
     return value +
         (dimensionPaddingAndBorder.isDefined() ? dimensionPaddingAndBorder
                                                : FloatOptional{0.0});
+  }
+
+  bool hasRelativePadding() const {
+    return std::any_of(padding_.begin(), padding_.end(), [](const StyleValueHandle& length) {
+      return length.isPercent() || length.isCalculated();
+    });
+  }
+
+  bool hasMinDimension(Dimension axis) const {
+    return minDimensions_[yoga::to_underlying(axis)].isDefined();
+  }
+  bool hasMaxDimension(Dimension axis) const {
+    return maxDimensions_[yoga::to_underlying(axis)].isDefined();
+  }
+
+  bool minIsSizedByContent(Dimension axis) const {
+    return minDimensions_[yoga::to_underlying(axis)].isSizedByContent();
+  }
+  bool maxIsSizedByContent(Dimension axis) const {
+    return maxDimensions_[yoga::to_underlying(axis)].isSizedByContent();
+  }
+  bool hasContentLimits(Dimension axis) const {
+    return minIsSizedByContent(axis) || maxIsSizedByContent(axis);
+  }
+  bool hasContentLimits() const {
+    return hasContentLimits(Dimension::Width) || hasContentLimits(Dimension::Height);
   }
 
   FloatOptional aspectRatio() const {

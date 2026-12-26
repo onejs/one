@@ -11,7 +11,8 @@ import type {
   CompiledStyleEntry,
   StyleDeclaration,
 } from '../../one-v3/src/style/types'
-import type { CompilerPlugin } from './types'
+import type { Node } from './oxc'
+import type { BuildEnvironment, CompilerPlugin } from './types'
 
 const styleModule = frameworkModule('packages/one-v3/src/style/index')
 const styleImports = new Set(['one', platformSpecifier, 'one/style'])
@@ -33,8 +34,12 @@ type NativeStyleSheets = {
   compile(source: string): Promise<Uint8Array>
 }
 
+function isObject(value: Literal) {
+  return value !== null && typeof value === 'object'
+}
+
 export function oneStyleCompiler(
-  platform: 'web' | 'ios' | 'macos',
+  platform: BuildEnvironment['platform'],
   media: Record<string, string> | undefined,
   styleName?: (name: string) => string | undefined,
   native?: NativeStyleSheets,
@@ -67,29 +72,26 @@ export function oneStyleCompiler(
         const staticPieces = new Map<string, Map<string, string>>()
         const resolvedBindings = new Map<string, Literal | undefined>()
         const resolvingBindings = new Set<string>()
-        const isUnmutatedObjectBinding = (
-          references: readonly Parameters<typeof syntax.parent>[0][],
-          exported: boolean,
-        ) => {
-          if (exported) return false
+        const onlyReads = (references: readonly Node[], value: Literal) => {
           for (const reference of references) {
+            if (syntax.typeOnly.has(reference)) continue
             let current = reference
             let parent = syntax.parent(current)
             while (parent?.type === 'MemberExpression' && parent.object === current) {
               current = parent
               parent = syntax.parent(current)
             }
-            if (parent?.type === 'AssignmentExpression' && parent.left === current)
-              return false
-            if (parent?.type === 'UpdateExpression' && parent.argument === current)
-              return false
+            if (syntax.writes.has(current)) return false
+            const read = styleLiteral(current, (node) =>
+              node === reference ? value : resolveLiteral(node),
+            )
+            // a method can mutate its receiver, and a shallow copy still shares nested objects
             if (
-              parent?.type === 'UnaryExpression' &&
-              parent.operator === 'delete' &&
-              parent.argument === current
+              read === undefined ||
+              (isObject(read) &&
+                (parent?.type !== 'SpreadElement' || Object.values(read).some(isObject)))
             )
               return false
-            if (current === reference && parent?.type !== 'SpreadElement') return false
           }
           return true
         }
@@ -115,14 +117,12 @@ export function oneStyleCompiler(
           if (owner?.type !== 'Program') return
           resolvingBindings.add(identifier.name)
           const value = styleLiteral(declarator.init, resolveLiteral)
-          resolvingBindings.delete(identifier.name)
           const safe =
             value !== undefined &&
-            (value === null ||
-              typeof value !== 'object' ||
-              isUnmutatedObjectBinding(binding.references, exported))
+            (!isObject(value) || (!exported && onlyReads(binding.references, value)))
               ? value
               : undefined
+          resolvingBindings.delete(identifier.name)
           resolvedBindings.set(identifier.name, safe)
           return safe
         }

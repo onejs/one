@@ -84,6 +84,9 @@ bool canUseCachedMeasurement(
   const bool hasSameHeightSpec = lastHeightMode == heightMode &&
       yoga::inexactEquals(effectiveLastHeight, effectiveHeight);
 
+  const bool css =
+      config != nullptr && !config->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto);
+
   const bool widthIsCompatible =
       hasSameWidthSpec ||
       sizeIsExactAndMatchesOldMeasuredSize(
@@ -97,7 +100,7 @@ bool canUseCachedMeasurement(
           widthMode,
           availableWidth - marginRow,
           lastWidthMode,
-          lastAvailableWidth,
+          css ? lastAvailableWidth - marginRow : lastAvailableWidth,
           lastComputedWidth);
 
   const bool heightIsCompatible = hasSameHeightSpec ||
@@ -112,7 +115,7 @@ bool canUseCachedMeasurement(
       newSizeIsStricterAndStillValid(heightMode,
                                      availableHeight - marginColumn,
                                      lastHeightMode,
-                                     lastAvailableHeight,
+                                     css ? lastAvailableHeight - marginColumn : lastAvailableHeight,
                                      lastComputedHeight);
 
   return widthIsCompatible && heightIsCompatible;

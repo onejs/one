@@ -1,6 +1,6 @@
 import { setFrameEventDispatch } from '@one/runtime/core/ios/frame-event-registration'
+import { createDesktopCore } from '@one/runtime/core/ios/native-core'
 import { NativeToggle } from '@one/runtime/ios/native-toggle'
-import { createMacNativeCore } from '@one/runtime/macos/native-core'
 import { installDOMGlobals } from '@one/runtime/web/dom-window'
 import { createElement } from 'react'
 import { ShaderEffect } from '../../../one-v3/src/platform/Shader.native'
@@ -17,7 +17,7 @@ fn shade(uv: vec2f) -> vec4f {
   })
 }
 
-const core = createMacNativeCore()
+const core = createDesktopCore('macos')
 installDOMGlobals(core)
 setFrameEventDispatch(
   createBasicApp(core, globalThis.peachDevice, NativeToggle, Backdrop),

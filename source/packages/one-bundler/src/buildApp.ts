@@ -1,19 +1,10 @@
 import { existsSync, lstatSync, realpathSync } from 'node:fs'
-import {
-  copyFile,
-  cp,
-  mkdir,
-  mkdtemp,
-  readdir,
-  unlink,
-  writeFile,
-} from 'node:fs/promises'
+import { copyFile, cp, mkdir, readdir, unlink, writeFile } from 'node:fs/promises'
 import { buildClient } from './buildClient'
 import { buildServer } from './buildServer'
 import { writeNodeListener, writeVercelOutput } from './deployment'
-import { removeRetrying, renameRetrying } from './hostFiles'
-import { leavesFolder } from './hostPaths'
-import { dirname, join, modulePath, relative, resolve } from './hostPaths'
+import { removeRetrying, stageBuild } from './hostFiles'
+import { dirname, join, leavesFolder, modulePath, relative, resolve } from './hostPaths'
 import {
   loadOneOptions,
   webRendering,
@@ -242,54 +233,8 @@ export async function buildApp(options: BuildAppOptions) {
 export async function exportStaticApp(options: Omit<BuildAppOptions, 'target'>) {
   const destination = resolve(options.outdir)
   checkAssetsDirectory(resolve(options.root, options.publicDir ?? 'public'), destination)
-  const parent = dirname(destination)
-  await mkdir(parent, { recursive: true })
-  const work = await mkdtemp(join(parent, '.one-export-'))
-  const staged = join(work, 'new')
-  const previous = join(work, 'previous')
-  const merged = destination !== resolve(options.root, 'dist/static')
-  const undo: (() => Promise<void>)[] = []
-
-  async function publish(source: string, to: string, backup: string) {
-    const existing = lstatSync(to, { throwIfNoEntry: false })
-    if (merged && existing?.isDirectory() && lstatSync(source).isDirectory()) {
-      const entries = await readdir(source)
-      // publish the version marker after its assets
-      for (const name of entries.sort(
-        (a, b) => Number(a === 'version.json') - Number(b === 'version.json'),
-      )) {
-        await publish(join(source, name), join(to, name), join(backup, name))
-      }
-      return
-    }
-    if (merged && existing && existing.isDirectory() !== lstatSync(source).isDirectory())
-      throw new Error(`export output conflicts with existing path: ${to}`)
-    if (existing) {
-      await mkdir(dirname(backup), { recursive: true })
-      await renameRetrying(to, backup)
-      undo.push(() => renameRetrying(backup, to))
-    }
-    await renameRetrying(source, to)
-    undo.push(() => renameRetrying(to, source))
-  }
-
-  let recovered = true
-  try {
-    await buildApp({ ...options, outdir: staged, target: 'static' })
-    await publish(staged, destination, previous)
-  } catch (error) {
-    try {
-      for (const restore of undo.reverse()) await restore()
-    } catch (rollbackError) {
-      recovered = false
-      throw new AggregateError(
-        [error, rollbackError],
-        `export recovery files are in ${work}`,
-      )
-    }
-    throw error
-  } finally {
-    if (recovered) await removeRetrying(work, { recursive: true, force: true })
-  }
-  return destination
+  const mode = destination === resolve(options.root, 'dist/static') ? 'replace' : 'merge'
+  return stageBuild(destination, mode, (outdir) =>
+    buildApp({ ...options, outdir, target: 'static' }),
+  )
 }

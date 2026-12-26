@@ -38,10 +38,9 @@ import {
 import { androidNitroInputs } from './nitro-inputs'
 import { buildAndroidNitroPackages, linkAndroidNitroAddon } from './nitro-packages'
 import { androidKeyboardPackage } from './one-services'
-import { sdkTools } from './package-apk'
 import { androidBunCompilerFiles, restoreAndroidBunEngine } from './prepare-bun-engine'
 import { androidABI, androidHostKey, writeAndroidRuntime } from './runtime'
-import { androidBunNdk, androidClang, androidSdk } from './sdk'
+import { androidBunNdk, androidClang, sdkTools } from './sdk'
 import { resolveAndroidServices } from './service-inputs'
 
 const repo = resolve(import.meta.dirname, '../../../..')
@@ -60,10 +59,9 @@ if ((target !== 'android' && target !== 'android-x86_64') || !values.out)
     'usage: produce-runtime.ts <android|android-x86_64> --out <slice> [--work <dir>] [--engine <dir>] [--react-native]',
   )
 const reactNative = values['react-native']
-const sdk = androidSdk()
+const { api, tools, ndk } = sdkTools(37, { ndk: androidBunNdk })
 const work = resolve(values.work ?? values.out + '.work')
 const abi = androidABI(target)
-const ndk = process.env.ANDROID_NDK_ROOT ?? join(sdk, 'ndk', androidBunNdk)
 const core = join(work, 'core')
 const env = { ...process.env, ANDROID_NDK_ROOT: ndk, PEACH_CLOSURE_OUT: core }
 const runAsync = (...args: string[]) =>
@@ -210,7 +208,6 @@ const [
 const runtimeArchives = reactNative
   ? reactNativeArchives(archives, nitroArchives)
   : archives
-const { api, tools } = sdkTools(37)
 const unlinked: AndroidLinked = {
   billing: false,
   review: false,

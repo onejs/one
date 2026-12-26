@@ -758,7 +758,81 @@ export interface StorageHost {
   clear(): void
 }
 
-export interface PeachCore extends Partial<PeachHtmlGeometry> {
+export interface NativeControlHost {
+  iframeContainer?(
+    attributes: ReadonlyMap<string, string>,
+    onLoad: () => void,
+  ): NativeContainerSpec
+  configureSelect?(
+    node: PeachNode,
+    spec: DOMSelectSpec,
+    change: (key: string, eventCount: number) => void,
+  ): void
+  supportsInput?(type: InputType): boolean
+  configureInput?(
+    node: PeachNode,
+    spec: DOMInputSpec,
+    serialized: string,
+    ...events: DOMInputEvents
+  ): void
+  configureTextarea?(
+    node: PeachNode,
+    spec: DOMTextInputSpec,
+    ...events: DOMInputEvents
+  ): void
+  clearDOMControl?(node: PeachNode): void
+  // a button element, whose host draws the system's button when the core asks for it
+  configureButton?(node: PeachNode): void
+  queueNativeContainer?(
+    txn: Pick<Commit, 'setNativeContainer'>,
+    node: PeachNode,
+    spec: NativeContainerSpec,
+    previous?: NativeContainerSpec,
+  ): void
+  observeNativeContainer?(
+    node: PeachNode,
+    spec: NativeContainerSpec,
+    previous?: NativeContainerSpec,
+    // the nearest ancestor that is itself a native container
+    parent?: PeachNode | null,
+  ): void
+  releaseNativeContainer?(node: PeachNode): void
+  flushNativeContainerUpdates?(): void
+  configureProgress?(node: PeachNode, spec: DOMProgressSpec): void
+  registerPresentationBack?(dismiss: () => void): () => void
+  presentationContentSlot?: false
+  configurePresentation?(
+    anchor: PeachNode,
+    content: { node: PeachNode; slot: PeachNode },
+    spec: {
+      kind: 'dialog' | 'popover'
+      open: boolean
+      revision: number
+      acknowledged: number
+      manual?: boolean
+      source?: PeachNode
+      contentSize?: { width: number; height: number }
+      contentRect?: PeachRect
+    },
+    onDismiss: (eventCount: number, revision: number) => void,
+    shouldDismiss: (revision: number) => boolean,
+  ): void
+  clearPresentation?(anchor: PeachNode): void
+  configureDisclosure?(
+    node: PeachNode,
+    spec: {
+      label: string
+      id: string
+      accessibilityLabel?: string
+      open: boolean
+      acknowledged: number
+      revision: number
+    },
+    change: (open: boolean, eventCount: number, revision: number) => void,
+  ): void
+}
+
+export interface PeachCore extends Partial<PeachHtmlGeometry>, NativeControlHost {
   readonly localStorage?: StorageHost
   pointerType?(surface: PeachSurface): 'mouse' | undefined
   // the node's accessibility record, which the core derives for an HTML element
@@ -769,10 +843,6 @@ export interface PeachCore extends Partial<PeachHtmlGeometry> {
   activateAccessibility?(node: PeachNode): void
   videoState?(node: PeachNode): VideoSnapshot | null
   videoCommand?(node: PeachNode, command: 'play' | 'pause' | 'seek', time?: number): void
-  iframeContainer?(
-    attributes: ReadonlyMap<string, string>,
-    onLoad: () => void,
-  ): NativeContainerSpec
   readonly abiVersion: number
   prepareMarkdown?(): Promise<void>
   extension(name: string): number
@@ -897,73 +967,6 @@ export interface PeachCore extends Partial<PeachHtmlGeometry> {
     data: string | null,
   ): void
   domTextComposition?(node: PeachNode, phase: number, data: string): void
-  configureSelect?(
-    node: PeachNode,
-    spec: DOMSelectSpec,
-    change: (key: string, eventCount: number) => void,
-  ): void
-  supportsInput?(type: InputType): boolean
-  configureInput?(
-    node: PeachNode,
-    spec: DOMInputSpec,
-    serialized: string,
-    ...events: DOMInputEvents
-  ): void
-  configureTextarea?(
-    node: PeachNode,
-    spec: DOMTextInputSpec,
-    ...events: DOMInputEvents
-  ): void
-  clearDOMControl?(node: PeachNode): void
-  // a button element, whose host draws the system's button when the core asks for it
-  configureButton?(node: PeachNode): void
-  queueNativeContainer?(
-    txn: Pick<Commit, 'setNativeContainer'>,
-    node: PeachNode,
-    spec: NativeContainerSpec,
-    previous?: NativeContainerSpec,
-  ): void
-  observeNativeContainer?(
-    node: PeachNode,
-    spec: NativeContainerSpec,
-    previous?: NativeContainerSpec,
-    // the nearest ancestor that is itself a native container
-    parent?: PeachNode | null,
-  ): void
-  releaseNativeContainer?(node: PeachNode): void
-  flushNativeContainerUpdates?(): void
-  configureProgress?(node: PeachNode, spec: DOMProgressSpec): void
-  registerPresentationBack?(dismiss: () => void): () => void
-  presentationContentSlot?: false
-  configurePresentation?(
-    anchor: PeachNode,
-    content: { node: PeachNode; slot: PeachNode },
-    spec: {
-      kind: 'dialog' | 'popover'
-      open: boolean
-      revision: number
-      acknowledged: number
-      manual?: boolean
-      source?: PeachNode
-      contentSize?: { width: number; height: number }
-      contentRect?: PeachRect
-    },
-    onDismiss: (eventCount: number, revision: number) => void,
-    shouldDismiss: (revision: number) => boolean,
-  ): void
-  clearPresentation?(anchor: PeachNode): void
-  configureDisclosure?(
-    node: PeachNode,
-    spec: {
-      label: string
-      id: string
-      accessibilityLabel?: string
-      open: boolean
-      acknowledged: number
-      revision: number
-    },
-    change: (open: boolean, eventCount: number, revision: number) => void,
-  ): void
   observeScrollReport?(node: PeachNode, report: ScrollReportHandler | null): void
   scrollReportInteraction?(): boolean
   scrollTo(node: PeachNode, x: number, y: number, allowOverflow?: boolean): void

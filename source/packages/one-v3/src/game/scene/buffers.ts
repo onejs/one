@@ -8,7 +8,12 @@ type BufferAsset = {
   bytes: number
   /** writes the GPU has not taken yet, in order; byte offsets */
   writes: { offset: number; data: Uint8Array<ArrayBuffer> }[]
-  reads: { offset: number; size: number; done: (data: ArrayBuffer) => void }[]
+  reads: {
+    offset: number
+    size: number
+    resolve: (data: ArrayBuffer) => void
+    reject: (error: unknown) => void
+  }[]
 }
 
 export type BufferSlot<S extends d.AnyWgslData = d.AnyWgslData> = {
@@ -44,7 +49,7 @@ export function buffer(
   const bytes = d.sizeOf(d.arrayOf(schema, count))
   if (data && data.byteLength > bytes)
     throw new RangeError('Scene.buffer data is larger than count elements')
-  return bufferStore.register(
+  const id = bufferStore.register(
     {
       schema,
       count,
@@ -52,8 +57,16 @@ export function buffer(
       writes: data ? [{ offset: 0, data: bytesOf(data).slice() }] : [],
       reads: [],
     },
-    asset,
+    {
+      ...asset,
+      onDrop({ reads }) {
+        countBuffers.delete(id)
+        for (const read of reads)
+          read.reject(new Error('Scene.buffer released before read'))
+      },
+    },
   )
+  return id
 }
 
 function entry(id: number, offset: number, name: string) {
@@ -78,8 +91,8 @@ export function readBuffer(id: number, offset = 0, count?: number) {
   const size = (count ?? value.count - offset) * stride
   if (!Number.isSafeInteger(size) || size < 0 || offset * stride + size > value.bytes)
     throw new RangeError('Scene.readBuffer range runs past the end of the buffer')
-  return new Promise<ArrayBuffer>((done) => {
-    value.reads.push({ offset: offset * stride, size, done })
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    value.reads.push({ offset: offset * stride, size, resolve, reject })
     bufferGpu.flush?.(id)
   })
 }

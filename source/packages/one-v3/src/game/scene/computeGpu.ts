@@ -96,9 +96,9 @@ export class ComputeGpu {
 
   /** compute assets that sample or write textures need the texture tools first */
   needsTextures() {
-    return computeStore
-      .entries()
-      .some(({ value }) => value && 'kernel' in value && value.textures?.length)
+    for (const [, value] of computeStore.entries())
+      if ('kernel' in value && value.textures?.length) return true
+    return false
   }
 
   assets(
@@ -116,14 +116,11 @@ export class ComputeGpu {
     for (const id of countBuffers) {
       const buffer = gpuBuffer(this.device, id)
       if (buffer) list.push({ id, buffer })
-      else countBuffers.delete(id)
     }
-    for (const { id } of computeStore.entries()) {
-      const item = computeStore.resolve(id)
-      if (!item) continue
-      const gpu = this.compiled.get(item.id)
+    for (const [id, value] of computeStore.entries()) {
+      const gpu = this.compiled.get(id)
       if (!gpu) {
-        if (!this.pending.has(item.id)) load(this.compile(item.id, item.value, id), id)
+        if (!this.pending.has(id)) load(this.compile(id, value), id)
         continue
       }
       const resources: Compiled['resources'] = []
@@ -152,7 +149,7 @@ export class ComputeGpu {
         gpu.resources = resources
         gpu.group = this.device.createBindGroup({ layout: gpu.layout, entries })
       }
-      const [x, y, z] = ('kernel' in item.value && item.value.workgroup) || [64, 1, 1]
+      const [x, y, z] = ('kernel' in value && value.workgroup) || [64, 1, 1]
       list.push({
         id,
         pipeline: gpu.pipeline,
@@ -170,7 +167,7 @@ export class ComputeGpu {
   }
 
   // async so a kernel the checks below refuse reaches the scene's onError
-  private async compile(id: number, descriptor: Descriptor, asset: number) {
+  private async compile(id: number, descriptor: Descriptor) {
     const app = 'kernel' in descriptor ? descriptor : undefined
     const source = 'source' in descriptor ? descriptor.source : undefined
     const maps = [
@@ -227,7 +224,7 @@ fn run(@builtin(global_invocation_id) id: vec3u) {
     if (camera)
       for (const row of this.world.query(Compute)) {
         const use = row.get(Compute)
-        if (use.compute === asset && use.stage === 'frame')
+        if (use.compute === id && use.stage === 'frame')
           throw new Error(
             "a kernel that reads its camera needs Scene.Compute stage: 'opaque'",
           )

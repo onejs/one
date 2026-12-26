@@ -95,7 +95,6 @@
     "./linux/desktop-events": "./src/linux/desktop-events.ts",
     "./linux/root": "./src/linux/root.ts",
     "./macos/controls": "./src/macos/controls.tsx",
-    "./macos/native-core": "./src/macos/native-core.ts",
     "./macos/simulators": "./src/macos/simulators.ts",
     "./macos/split-container": "./src/macos/split-container.tsx",
     "./macos/system-image": "./src/macos/system-image.tsx",

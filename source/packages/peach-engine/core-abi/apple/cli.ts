@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { findProjectModule } from '@one/bundler/module-resolver'
+import { installedRuntimeDirectory } from '@one/native-engine/native-release'
 import { runUpdatesPublish } from '../../../one-v3/src/updates/updatesCli'
 import { assembleInstalledAppleApp } from './assemble'
-import { appleRuntimePackageName, readAppleRuntime } from './runtime'
-import type { AppleSDK } from './link'
+import { appleSDK } from './link'
+import { readAppleRuntime } from './runtime'
 
 export async function publishInstalledAppleUpdate(args = process.argv.slice(2)) {
   return runUpdatesPublish(args, resolve(import.meta.dirname, '../../../..'))
@@ -32,18 +32,14 @@ export async function buildInstalledAppleApp(
     },
   })
   const [target] = positionals
-  const sdk: AppleSDK | undefined =
-    target === 'ios-simulator'
-      ? 'iphonesimulator'
-      : target === 'ios'
-        ? 'iphoneos'
-        : target === 'macos'
-          ? 'macosx'
-          : undefined
-  if (!sdk || positionals.length !== 1)
+  if (
+    (target !== 'ios' && target !== 'ios-simulator' && target !== 'macos') ||
+    positionals.length !== 1
+  )
     throw new Error(
       'usage: one-native <ios-simulator|ios|macos> [--runtime <directory>] [--out <directory>] [--signing-identity <name>] [--provisioning-profile <file>] [--entitlements <plist>] [--version <x.y.z> --build-number <n> --update-feed <appcast url> [--package-only]]',
     )
+  const sdk = appleSDK(target)
   const mac = {
     signingIdentity: values['signing-identity'],
     provisioningProfile: values['provisioning-profile'],
@@ -59,16 +55,12 @@ export async function buildInstalledAppleApp(
     throw new Error('One Apple builds require an Apple Silicon Mac with Xcode')
   const abi = readFileSync(resolve(toolDirectory, 'core-abi-version'), 'utf8').trim()
   const root = resolve(values.project)
-  const manifest = values.runtime
-    ? resolve(values.runtime, 'runtime.json')
-    : (findProjectModule(root, appleRuntimePackageName(sdk) + '/runtime.json') ??
-      findProjectModule(root, appleRuntimePackageName(sdk, true) + '/runtime.json'))
-  if (!manifest) throw new Error(`This One release is missing the runtime for ${target}`)
+  const directory = await installedRuntimeDirectory(root, target, values.runtime)
   console.log(
     await assembleInstalledAppleApp({
       root,
       output: resolve(values.out, target),
-      runtime: readAppleRuntime(dirname(manifest), sdk, abi),
+      runtime: readAppleRuntime(directory, sdk, abi),
       toolDirectory,
       sdk,
       mac,
