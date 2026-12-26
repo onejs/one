@@ -2504,7 +2504,7 @@ static void installPaintImage(peach_core* core, peach_resource id, sk_sp<SkImage
     mask.valid = false;
     peach_paint::retainedChanged(slot);
     paintChanged(core, slot);
-#if defined(SK_BUILD_FOR_IOS)
+#if defined(SK_BUILD_FOR_IOS) || defined(__ANDROID__)
     layersChanged(core, slot);
 #endif
   }
@@ -2669,7 +2669,7 @@ void painterResourceSettled(peach_core* core, peach_resource id) {
       peach_paint::retainedChanged(slot);
     }
     paintChanged(core, slot);
-#if defined(SK_BUILD_FOR_IOS)
+#if defined(SK_BUILD_FOR_IOS) || defined(__ANDROID__)
     layersChanged(core, slot);
 #endif
   }
