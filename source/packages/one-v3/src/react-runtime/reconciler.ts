@@ -17,7 +17,6 @@ import {
   type RenderHooks,
 } from './hooks'
 import {
-  anyDefault,
   commitQueue,
   createQueue,
   Default,
@@ -27,7 +26,6 @@ import {
   Transition,
   updateQueue,
   Urgent,
-  type DefaultLane,
   type Lane,
   type QueueState,
   type Update,
@@ -776,7 +774,7 @@ class RuntimeRoot<I, C, H> {
       commitDepth === 0 &&
       !isInputActive() &&
       !this.options.hasEventPriority?.()
-      ? this.#defaultLane
+      ? Default
       : Urgent
   }
 
@@ -800,7 +798,7 @@ class RuntimeRoot<I, C, H> {
     }
   }
 
-  #scheduleStores(lane: typeof Store | DefaultLane) {
+  #scheduleStores(lane: typeof Store | typeof Default) {
     const changed = this.#changedStores
     if (!changed) return
     for (const owner of changed) {
@@ -1029,18 +1027,18 @@ class RuntimeRoot<I, C, H> {
     }
     this.#mark(owner, lane)
     if (
-      isDefault(lane) &&
-      !(this.#lanes & lane) &&
+      lane === Default &&
+      !(this.#lanes & Default) &&
       typeof this.defaultUpdateSchedule === 'function'
     ) {
-      const waiting = this.#frameLanes !== 0
-      this.#frameLanes |= lane
-      if (!waiting)
+      if (!this.#defaultFramePending) {
+        this.#defaultFramePending = true
         this.defaultUpdateSchedule(() => {
           this.#defaultFramePending = false
           this.#addLane(Default, false, false)
           this.#scheduleConcurrent()
         })
+      }
       return
     }
     this.#addLane(lane, preparingListRows, unseen)
@@ -1244,7 +1242,7 @@ class RuntimeRoot<I, C, H> {
         this.#sliceEnd = 0
       }
       pass.framePending = false
-      if (this.#lanes & (Store | anyDefault | Transition)) this.#scheduleConcurrent()
+      if (this.#lanes & (Store | Default | Transition)) this.#scheduleConcurrent()
     })
   }
 
@@ -1358,6 +1356,7 @@ class RuntimeRoot<I, C, H> {
             pass.timing.renderMs += performance.now() - sliceStart
             pass.timing.yields++
           }
+          return
         }
         if ((listPreparation || prepareInitialHosts) && (++visits & 7) === 0) {
           const now = performance.now()
@@ -1569,7 +1568,7 @@ class RuntimeRoot<I, C, H> {
         causes = this.#journalCauses[lane]
         journaled =
           journal?.(
-            lane === Store ? Transition : isDefault(lane) ? 3 : lane,
+            lane === Store ? Transition : lane === Default ? 3 : lane,
             causes,
             timing.renderMs,
             timing.yields,
@@ -1624,13 +1623,7 @@ class RuntimeRoot<I, C, H> {
       for (const [target, lanes] of waiting) {
         // a new boundary can resolve while the pass that captured it is still rendering.
         if (!target.mounted && !this.#work?.captures?.has(target)) continue
-        for (const retryLane of [
-          Urgent,
-          Store,
-          Default,
-          OtherDefault,
-          Transition,
-        ] as const)
+        for (const retryLane of [Urgent, Store, Default, Transition] as const)
           if (lanes & retryLane) this.#schedule(target, retryLane)
       }
     }
@@ -1712,7 +1705,7 @@ class RuntimeRoot<I, C, H> {
     const context = source !== fiber && pass.trace!.contextReaders?.has(fiber.owner)
     pass.trace!.renders.set(fiber, {
       name: componentName(fiber.type) ?? componentName(type) ?? 'Anonymous',
-      lane: isDefault(pass.lane) ? Default : pass.lane,
+      lane: pass.lane,
       hook: context ? 'useContext' : (cause?.hook ?? null),
       trigger: context ? 'context' : (cause?.trigger ?? 'render'),
       interaction: cause?.interaction ?? false,

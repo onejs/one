@@ -126,13 +126,6 @@ export function releaseOwnHeavyWindow(): void {
   if (admission?.kind === 'heavy' && admission.own) releaseHeavyWindow()
 }
 
-// for a command whose remaining work runs elsewhere. a window that a wider script holds
-// still covers what that script runs next.
-export function releaseOwnHeavyWindow(): void {
-  const admission = nativeWindowAdmission()
-  if (admission?.kind === 'heavy' && admission.own) releaseHeavyWindow()
-}
-
 export function releaseOwnedHeavyCoreGrant(scriptFile: string): boolean {
   if (process.env.PEACH_HEAVY_GRANT_REEXEC !== scriptFile) return false
   delete process.env.PEACH_HEAVY_GRANT_REEXEC

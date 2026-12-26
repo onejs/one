@@ -257,11 +257,6 @@ void visit(void* user, const peach_mount_node* node) {
         (~presentation.bounceAxes & 3) << 3 | (~presentation.chainAxes & 3) << 5;
   }
   const bool drawn = mount.drawnScopes && peach_core_impl::layersDrawsContent(mount.core, node->node);
-  if (!mount.core->active->drawnEffects && parent >= 0 && peach_core_impl::layersPaintEffect(mount.core, slot)) {
-    for (int at = parent; at >= 0; at = mount.core->table->integers(at)[peach_scene::kParent])
-      if (mount.core->table->slot(at).kind == PEACH_NODE_SCROLL ||
-          peach_core_impl::hostedCssScrollAxis(mount.core, at) >= 0) mount.core->active->drawnEffects = true;
-  }
   peach_image_draw image{};
   if (node->kind == PEACH_NODE_IMAGE) peach_image_read(mount.core, node->node, &image);
   peach_accessibility_record semantic{};
@@ -711,26 +706,6 @@ extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachBackground_raster(
     return skImageToBitmap(env, peach_paint::rasterCssBorderArea(slot, density, kind == 3));
   }
   return nullptr;
-}
-
-extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachVector_revision(JNIEnv*, jclass, jlong handle, jlong node) {
-  const uint8_t* bytes = nullptr;
-  size_t length = 0;
-  uint64_t revision = 0;
-  const auto status = peach_vector_read(reinterpret_cast<peach_core*>(handle), node, &bytes, &length, &revision);
-  return status == PEACH_OK ? static_cast<jlong>(revision) : -1;
-}
-
-extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_peach_core_PeachVector_record(
-    JNIEnv* env, jclass, jlong handle, jlong node) {
-  const uint8_t* bytes = nullptr;
-  size_t length = 0;
-  uint64_t revision = 0;
-  peach_vector_read(reinterpret_cast<peach_core*>(handle), node, &bytes, &length, &revision);
-  const auto record = env->NewByteArray(static_cast<jsize>(length));
-  if (record && length)
-    env->SetByteArrayRegion(record, 0, static_cast<jsize>(length), reinterpret_cast<const jbyte*>(bytes));
-  return record;
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachVector_revision(JNIEnv*, jclass, jlong handle, jlong node) {
