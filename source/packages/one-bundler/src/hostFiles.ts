@@ -1,5 +1,48 @@
-import { copyFileSync, renameSync, rmSync, symlinkSync } from 'node:fs'
+import {
+  copyFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+} from 'node:fs'
 import { rename, rm } from 'node:fs/promises'
+
+// a watched folder can disappear or become a file before the event is delivered
+function watchRead<T>(read: () => T) {
+  try {
+    return read()
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      'code' in error &&
+      (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+    )
+      return
+    throw error
+  }
+}
+
+export function watchStat(path: string) {
+  return watchRead(() => statSync(path, { throwIfNoEntry: false, bigint: true }))
+}
+
+export function directoryEntries(path: string) {
+  return watchRead(() => readdirSync(path, { withFileTypes: true }))
+}
+
+export function watchRevision(path: string) {
+  const stat = watchStat(path)
+  if (!stat) return ''
+  if (!stat.isDirectory()) return `${stat.ino}:${stat.mtimeNs}:${stat.size}`
+  const entries = directoryEntries(path)
+  if (!entries) return ''
+  // an empty directory differs from a missing one, and a folder can replace a namesake file
+  const names = entries.map((entry) =>
+    entry.isDirectory() ? entry.name + '/' : entry.name,
+  )
+  return '/' + names.sort().join('\0')
+}
 
 // Windows refuses to delete a file another process still holds open, an antivirus scan
 // included, until it closes it: the codes Node's `maxRetries` retries, an option Bun ignores

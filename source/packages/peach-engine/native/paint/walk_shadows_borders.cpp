@@ -1625,7 +1625,7 @@ SkRect peach_paint::clipCssMask(SkCanvas& canvas, int slot, double x, double y, 
     return bounds;
 }
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
 bool peach_paint::rasterCssMask(int slot, double scale, CssMaskRaster& raster) {
     namespace style = peach_style_store;
     const auto* geometry = doubles(slot);

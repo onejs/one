@@ -84,11 +84,10 @@ constexpr uint32_t kGestureBeginsOnTouchDown = 1u << 5;
 constexpr uint32_t kGestureDelaysContentTouches = 1u << 6;
 constexpr uint32_t kGestureControl = 1u << 7;
 constexpr uint32_t kGestureHorizontal = 1u << 8;
-// _panYieldsToScroll 'at-rest', _deferredPanAxis 'x' and 'y', and a switch
+// _panYieldsToScroll 'at-rest', and _deferredPanAxis 'x' and 'y'
 constexpr uint32_t kGestureYieldsAtRest = 1u << 9;
 constexpr uint32_t kGestureDeferredX = 1u << 10;
 constexpr uint32_t kGestureDeferredY = 1u << 11;
-constexpr uint32_t kGestureSwitch = 1u << 12;
 constexpr uint32_t kGestureControlTrack = 1u << 13;
 constexpr uint32_t kGestureControlProxy = 1u << 14;
 constexpr uint32_t kGestureControlShield = 1u << 15;

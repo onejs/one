@@ -1134,6 +1134,9 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   if (_swiftEvents) [NSNotificationCenter.defaultCenter removeObserver:_swiftEvents];
   _swiftEvents = nil;
 #endif
+  if (!_secondary) peach::core_calls::detach(_core);
+  else if (const peach_core_impl::SurfaceScope scope(_core, _surface); scope)
+    peach::core_calls::detachSurface(_core, _surface);
   if (_context) {
     _frameEvents.clear(_context);
     _observerDelivery.clear(_context);
@@ -1143,10 +1146,6 @@ id foundationValue(JSContextRef context, JSValueRef value) {
     if (_localAuthenticationCallback) {
       JSValueUnprotect(_context, _localAuthenticationCallback);
       _localAuthenticationCallback = nullptr;
-    }
-    if (const peach_core_impl::SurfaceScope scope(_core, _surface); scope) {
-      peach::core_calls::Value none;
-      peach::core_calls::call(_core, _surface, uint32_t(PeachCoreOp::setFocusClient), {}, none);
     }
     for (const auto& [id, measurement] : _measurements) JSValueUnprotect(_context, measurement.callback);
     _measurements.clear();
@@ -1173,17 +1172,13 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   }
   [[maybe_unused]] __attribute__((objc_precise_lifetime)) PeachMacText* text = _mount.text;
   _mount = nil;
-  if (_core && _surface) abandon(_core, _surface);
 #if PEACH_NATIVE_MARKDOWN
   _markdown = nil;
 #endif
   if (_surface) { peach_surface_destroy(_core, _surface); _surface = 0; }
   PeachMacRuntime* shared = _shared;
   if (shared) [shared->_windows removeObject:self];
-  if (!_secondary && _core) {
-    peach::core_calls::detach(_core);
-    peach_core_destroy(_core);
-  }
+  if (!_secondary && _core) peach_core_destroy(_core);
   _core = nullptr;
 }
 - (void)dealloc { [self stop]; }
@@ -1497,7 +1492,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
     result = @(_surface);
   } else if ([op isEqualToString:@"setDevice"]) { [self resize]; }
   else if ([op isEqualToString:@"resourceData"]) {
-    const peach_resource resource = peach_resource(number(1));
+    const auto resource = peach::jsc::resourceId(context, count > 1 ? args[1] : nullptr);
     const auto* entry = peach_core_impl::resourceOf(_core, resource);
     NSData* data = entry ? bytes(2) : nil;
     if (entry && data.length) {
@@ -1762,8 +1757,11 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   } else if ([op isEqualToString:@"skinRipple"] && count == 4) {
     [_mount skinRipple:_root.window source:string(2) duration:number(3)];
     if (_wake) _wake();
-  } else if ([op isEqualToString:@"destroySurface"]) { peach_surface_destroy(_core, _surface); _surface = 0; }
-  else *exception = text(context, [@"unsupported Mac core operation: " stringByAppendingString:op]);
+  } else if ([op isEqualToString:@"destroySurface"]) {
+    peach::core_calls::detachSurface(_core, _surface);
+    peach_surface_destroy(_core, _surface);
+    _surface = 0;
+  } else *exception = text(context, [@"unsupported Mac core operation: " stringByAppendingString:op]);
   if (status != PEACH_OK) *exception = text(context, [NSString stringWithFormat:@"%@ refused (%u)", op, status]);
   return result;
 }

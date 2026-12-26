@@ -8,7 +8,7 @@ import { record } from './transport'
 import type { TouchSample } from '../../../one-v3/src/testing/types'
 
 // One's AXe archive from scripts/build-one-axe.ts, the only AXe with one-test-input
-const oneAxe = 'e47d6d9e5fb8902ebfdf3a4f1f18e77000af0ce9fdeacc0974a6c6f5affe86cc'
+const oneAxe = 'c63e1eabd6bcb435981556635173707d6adb4a2c0da173b1c52926984948623b'
 
 export async function iosTestInput(device: string) {
   const directory = join(process.env.ONE_HOME ?? join(homedir(), '.one'), 'axe', oneAxe)

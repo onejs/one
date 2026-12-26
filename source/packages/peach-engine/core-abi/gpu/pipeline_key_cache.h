@@ -102,26 +102,22 @@ class PipelineKeyCache {
     writeScheduled_ = true;
     std::thread([this] {
       std::this_thread::sleep_for(std::chrono::seconds(1));
-      write();
+      write(true);
     }).detach();
   }
 
-  void flush() {
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      if (!dirty_) return;
-    }
-    write();
-  }
+  void flush() { write(false); }
 
  private:
   static constexpr char kMagic[4] = {'P', 'P', 'K', '2'};
 
-  void write() {
+  void write(bool scheduled) {
+    // serialize snapshots through rename without blocking pipeline callbacks on disk.
+    std::lock_guard writer(writeMutex_);
     std::vector<std::vector<uint8_t>> keys;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      writeScheduled_ = false;
+      if (scheduled) writeScheduled_ = false;
       if (!dirty_) return;
       dirty_ = false;
       keys = keys_;
@@ -150,6 +146,7 @@ class PipelineKeyCache {
   const size_t maxKeyBytes_;
   const uint64_t effectSignature_;
   mutable std::mutex mutex_;
+  std::mutex writeMutex_;
   std::vector<std::vector<uint8_t>> keys_;
   bool dirty_ = false;
   bool writeScheduled_ = false;

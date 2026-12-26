@@ -288,6 +288,15 @@ final class PeachText {
       if (inline.ink != null) info.setText(inline.ink.label);
     }
 
+    @Override public void draw(Canvas canvas) {
+      int saved = PeachBackground.beginDraw(this, canvas);
+      try {
+        super.draw(canvas);
+      } finally {
+        PeachBackground.endDraw(this, canvas, saved);
+      }
+    }
+
     @Override protected void onDraw(Canvas canvas) {
       inline.draw(canvas, getResources().getDisplayMetrics().density);
     }
@@ -367,6 +376,15 @@ final class PeachText {
       invalidate();
     }
 
+    @Override public void draw(Canvas canvas) {
+      int saved = PeachBackground.beginDraw(this, canvas);
+      try {
+        super.draw(canvas);
+      } finally {
+        PeachBackground.endDraw(this, canvas, saved);
+      }
+    }
+
     @Override protected void onDraw(Canvas canvas) {
       if (paragraph == null) return;
       if (selectionRects == null && fades == null
@@ -397,6 +415,15 @@ final class PeachText {
     Label(Context context) {
       super(context);
       setGravity(Gravity.TOP | Gravity.START);
+    }
+
+    @Override public void draw(Canvas canvas) {
+      int saved = PeachBackground.beginDraw(this, canvas);
+      try {
+        super.draw(canvas);
+      } finally {
+        PeachBackground.endDraw(this, canvas, saved);
+      }
     }
 
     @Override protected void onMeasure(int width, int height) {

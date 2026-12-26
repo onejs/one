@@ -609,6 +609,7 @@ static void profileTap(UITouch* touch) {
 @implementation PeachReactViewController {
   PeachJSC* _runtime;
   PeachMount* _mount;
+  peach_rect _titlebarArea;
   CADisplayLink* _link;
   // this frame's work record and what its first step found
   FrameWork* _frameWork;
@@ -881,9 +882,16 @@ static void profileTap(UITouch* touch) {
     const BOOL changed = colorChanged || _device.width != device.width || _device.height != device.height || _device.scale != device.scale ||
       _device.safe_top != device.safe_top || _device.safe_right != device.safe_right ||
       _device.safe_bottom != device.safe_bottom || _device.safe_left != device.safe_left || _device.dark != device.dark;
+    const peach_rect titlebar = [self titlebarAreaForView:window safeArea:safe];
+    const BOOL titlebarChanged = _titlebarArea.x != titlebar.x || _titlebarArea.y != titlebar.y ||
+      _titlebarArea.width != titlebar.width || _titlebarArea.height != titlebar.height;
+    _titlebarArea = titlebar;
     _device = device;
     if (!_started) [self start];
-    else if (changed) [_runtime setDevice:_device];
+    else {
+      if (changed) [_runtime setDevice:_device];
+      if (titlebarChanged) [_runtime setTitlebarArea:_titlebarArea];
+    }
   }
   [_runtime portalFramesChanged:_portalFrames];
 }
@@ -1024,6 +1032,21 @@ static void profileTap(UITouch* touch) {
   _devicePending = NO;
   [self layoutChanged];
 }
+- (peach_rect)titlebarAreaForView:(UIView*)viewport safeArea:(UIEdgeInsets)safe {
+  if (@available(iOS 26.0, *)) {
+    const UIEdgeInsets adapted = [viewport edgeInsetsForLayoutRegion:
+      [UIViewLayoutRegion safeAreaLayoutRegionWithCornerAdaptation:UIViewLayoutRegionAdaptivityAxisHorizontal]];
+    if (adapted.left > safe.left || adapted.right > safe.right) {
+      const CGFloat left = MAX(safe.left, adapted.left);
+      const CGFloat right = MAX(safe.right, adapted.right);
+      const CGFloat height = MAX(safe.top, adapted.top);
+      const CGSize size = viewport.bounds.size;
+      if (size.width > left + right && height > 0)
+        return {left, 0, size.width - left - right, height};
+    }
+  }
+  return {};
+}
 - (void)updateDeviceFromView:(UIView*)viewport {
   UIWindow* window = [viewport isKindOfClass:UIWindow.class] ? static_cast<UIWindow*>(viewport) : viewport.window;
   if (!window) return;
@@ -1035,7 +1058,16 @@ static void profileTap(UITouch* touch) {
   }
   const auto size = viewport.bounds.size;
   auto safe = viewport.safeAreaInsets;
-  if (viewport != window && UIEdgeInsetsEqualToEdgeInsets(safe, UIEdgeInsetsZero)) safe = window.safeAreaInsets;
+  UIView* regionView = viewport;
+  if (viewport != window && UIEdgeInsetsEqualToEdgeInsets(safe, UIEdgeInsetsZero)) {
+    safe = window.safeAreaInsets;
+    regionView = window;
+  }
+  const peach_rect titlebar = [self titlebarAreaForView:regionView safeArea:safe];
+  const BOOL titlebarChanged = _titlebarArea.x != titlebar.x || _titlebarArea.y != titlebar.y ||
+    _titlebarArea.width != titlebar.width || _titlebarArea.height != titlebar.height;
+  _titlebarArea = titlebar;
+  if (titlebarChanged) [_runtime setTitlebarArea:_titlebarArea];
   const auto scale = window.screen.scale;
   const bool dark = viewport.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
   const BOOL colorChanged = [self updatePlatformTraits:viewport.traitCollection];
@@ -1396,6 +1428,7 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
     },
   };
   _runtime.headless = _headless;
+  [_runtime setTitlebarArea:_titlebarArea];
   _runtime.systemBars = [[PeachSystemBars alloc] initWithController:self];
   __weak PeachReactViewController* weakSelf = self;
   _runtime.onReload = ^{ [weakSelf reload]; };

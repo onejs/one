@@ -90,7 +90,8 @@ export type DOMTextInputSpec = DOMInputIdentity & {
 }
 
 type DOMNonTextInput =
-  | { kind: 'checkbox' | 'radio'; value: boolean }
+  | { kind: 'checkbox'; value: boolean; isSwitch?: boolean }
+  | { kind: 'radio'; value: boolean }
   | { kind: 'color'; value: string }
   | {
       kind: 'date'
@@ -440,9 +441,14 @@ export function commitDOMInput(
   }
   let spec: DOMInputSpec
   if (isCheckable(type)) {
+    const role =
+      typeof props.role === 'string'
+        ? props.role.trim().toLowerCase().split(/\s+/)[0]
+        : undefined
     spec = {
       ...common,
       kind: type,
+      ...(type === 'checkbox' && role === 'switch' ? { isSwitch: true } : undefined),
       // checkedness, which commitDOMChecked reconciles with a controlled `checked`
       // only once a click's listeners have run
       value:

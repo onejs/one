@@ -372,7 +372,7 @@ void prepare(const double* input, const std::vector<Member>& before,
 namespace {
 struct ContainerState {
     double tag = 0, transaction = 0, end = 0;
-    bool initialized = false, nullTransaction = true, active = false;
+    bool initialized = false, nullTransaction = true, active = false, finalPending = false;
     std::vector<Member> members;
     std::vector<double> sample, mappings, keys;
     std::unordered_map<double, Pose> rendered;
@@ -382,6 +382,26 @@ std::unordered_map<int, ContainerState> containers;
 
 void retire(int slot) { if (!containers.empty()) containers.erase(slot); }
 bool hasAny() { return !containers.empty(); }
+bool hasContainer(int slot) { return !containers.empty() && containers.count(slot) != 0; }
+bool hasAnyActive(double now) {
+    for (const auto& [slot, state] : containers) {
+        (void)slot;
+        if (!state.active) continue;
+        if (now < state.end || state.finalPending) return true;
+    }
+    return false;
+}
+void activeSlots(double now, std::vector<int>& out) {
+    for (auto& [slot, state] : containers) {
+        if (!state.active) continue;
+        if (now < state.end) {
+            out.push_back(slot);
+        } else if (state.finalPending) {
+            state.finalPending = false;
+            out.push_back(slot);
+        }
+    }
+}
 
 void update(const double* input, std::vector<double>& output) {
     const int slot = input[0], count = input[5];
@@ -408,6 +428,7 @@ void update(const double* input, std::vector<double>& output) {
     const double now = input[7];
     if (state.active && now >= state.end) {
         state.active = false;
+        state.finalPending = false;
         state.rendered.clear();
     }
     const bool sameTransaction = (state.nullTransaction && input[3]) ||
@@ -427,9 +448,11 @@ void update(const double* input, std::vector<double>& output) {
     const bool changed = prepared[0] != 0;
     if (changed) {
         state.active = false;
+        state.finalPending = false;
         if (animated) {
             const int roles = prepared[9];
             state.active = true;
+            state.finalPending = true;
             state.end = prepared[2];
             state.sample.assign(9, 0);
             state.sample[2] = prepared[1];

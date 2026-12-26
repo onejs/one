@@ -124,7 +124,7 @@ int peach_image_kit_version();
 void peach_paint_visibility(int root, double width, double height, int flags, double* counts);
 void peach_portal_refresh_host(peach_node handle);
 peach_node peach_scene_node_handle(int slot);
-bool peach_paint_has_client_animations();
+double peach_paint_animation_command(int operation, double now);
 #ifdef __EMSCRIPTEN__
 const double* peach_ck_surface_flush(SkSurface* surface, bool presentPixels);
 #endif
@@ -684,7 +684,7 @@ double surfaceRenderPass(int pass) {
         (r.excluded ? 256 : 0) | (debug ? 512 : 0) |
         (peach_node_author::descriptor[2] ? 1 << 19 : 0) |
         (peach_scene_ownership::classicLayoutActive(-1) ? 1 << 22 : 0) |
-        (peach_paint_has_client_animations() ? 1 << 24 : 0);
+        (peach_paint_animation_command(1, frame.epoch) ? 1 << 24 : 0);
     const int reason = peach_paint_frame_eligibility(frame.root, eligible, classificationContext.ckVersion, frame.dpr);
     if (reason) return reason;
     peach_portal_plan_current(2, frame.root);

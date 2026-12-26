@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { brotliCompressSync } from 'node:zlib'
 import { androidClang } from '../android/sdk'
@@ -31,10 +31,7 @@ function run(command: string, args: string[]): string {
 const wasm = mode === 'wasm'
 const android =
   mode === 'android' || mode === 'android-x86_64'
-    ? androidClang(
-        process.env.ANDROID_NDK_HOME ?? '',
-        mode === 'android' ? 'aarch64' : 'x86_64',
-      )
+    ? androidClang(process.env.ANDROID_NDK_HOME ?? '', mode)
     : undefined
 const compiler =
   suppliedCompiler ??
@@ -166,7 +163,8 @@ if (wasm) {
     readFileSync(archive + '.inputs', 'utf8') !== receipt
   ) {
     rmSync(archive, { force: true })
-    run(android ? join(dirname(compiler), 'llvm-ar') : 'ar', ['rcs', archive, ...objects])
+    const archiver = android ? join(dirname(compiler), basename(android.ar)) : 'ar'
+    run(archiver, ['rcs', archive, ...objects])
     writeFileSync(archive + '.inputs', receipt)
   }
   console.log(archive)

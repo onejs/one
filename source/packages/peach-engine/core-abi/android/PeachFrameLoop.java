@@ -1,21 +1,50 @@
 package dev.peach.core;
 
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.view.AttachedSurfaceControl;
+import android.view.SurfaceControl;
+import android.view.View;
+import android.view.ViewTreeObserver;
+import java.util.function.DoubleSupplier;
+import java.util.function.Supplier;
 
 // the app's one display callback. it runs when the core asks for a frame, and only while the window
 // shows: Choreographer answers a stopped activity too, whose window draws nothing a frame makes
 final class PeachFrameLoop {
+  // refresh is ms between two vsyncs
+  interface Frame { void render(double vsync, double refresh, double shown); }
+
+  // pictures more than one that a window's buffers let wait
+  private static final int LONGEST_LINE = 3;
+
   private final Handler main = new Handler(Looper.getMainLooper());
   private final PeachDisplayLink display = new PeachDisplayLink(this::run);
-  private final PeachDisplayLink.Frame frame;
+  private final Supplier<View> window;
+  private final DoubleSupplier refresh;
+  private final Frame frame;
   private final Runnable onMoved;
   // ms until the core needs a frame, NaN while it needs none
   private volatile double delay = Double.NaN;
   private boolean visible, held, running;
+  // ms of the vsync's clock the display's next frame was asked for at, NaN while none is
+  private double due = Double.NaN;
+  private double lastVsync = Double.NaN;
+  // frames on time since the last late one or the last rest, each a refresh after the one before
+  private int steady;
+  // a late frame came, and nobody told since how long the display's line is
+  private boolean behind;
+  // which answer to measure still counts
+  private int measure;
+  // refreshes to begin no frame at
+  private int surplus;
 
   // onMoved fires when a frame wants the next at the next vsync
-  PeachFrameLoop(PeachDisplayLink.Frame frame, Runnable onMoved) {
+  PeachFrameLoop(Supplier<View> window, DoubleSupplier refresh, Frame frame, Runnable onMoved) {
+    this.window = window;
+    this.refresh = refresh;
     this.frame = frame;
     this.onMoved = onMoved;
   }
@@ -29,6 +58,7 @@ final class PeachFrameLoop {
 
   void setVisible(boolean next) {
     visible = next;
+    forgetLine();
     arm();
   }
 
@@ -44,7 +74,7 @@ final class PeachFrameLoop {
   }
 
   // a frame between two vsyncs, whose picture's time nobody tells. time is in ns
-  void runNow(long time) { run(time / 1_000_000.0, Double.NaN); }
+  void runNow(long time) { run(time / 1_000_000.0, Double.NaN, Double.NaN); }
 
   void close() {
     visible = false;
@@ -56,17 +86,81 @@ final class PeachFrameLoop {
   private void arm() {
     if (running) return;
     display.cancel();
-    if (visible && !held && !Double.isNaN(delay)) display.schedule(delay);
+    due = Double.NaN;
+    // the display's line drains while the app rests
+    if (delay != 0) surplus = 0;
+    if (!visible || held || Double.isNaN(delay)) return;
+    due = SystemClock.uptimeMillis() + delay;
+    display.schedule(delay);
   }
 
-  private void run(double vsync, double shown) {
+  private void run(double vsync, double deadline, double shown) {
+    if (surplus > 0) {
+      surplus--;
+      arm();
+      return;
+    }
+    double interval = refresh.getAsDouble();
     running = true;
     try {
-      frame.render(vsync, shown);
+      frame.render(vsync, interval, shown);
     } finally {
       running = false;
+      if (visible) followLine(vsync, deadline, interval);
       if (visible && delay == 0 && onMoved != null) onMoved.run();
       arm();
     }
+  }
+
+  // android shows each picture for a refresh, in their order. one begun before a late one is shown waits behind it,
+  // and each after that waits as long, until the app rests. the waiting ones fill the refreshes the loop passes over
+  private void followLine(double vsync, double deadline, double interval) {
+    boolean late = late(vsync, interval);
+    behind |= late;
+    steady = late || vsync - lastVsync > 1.5 * interval ? 0 : steady + 1;
+    lastVsync = vsync;
+    if (steady == 0) measure++;
+    // two in a row, as an app slower than the display has no line to shorten
+    if (behind && steady == 2) measureLine(Double.isNaN(deadline) ? vsync + 2 * interval : deadline, interval);
+  }
+
+  // the display takes no picture later than two refreshes past the vsync its frame was due at, but for a late one
+  private boolean late(double vsync, double interval) {
+    double first = vsync - Math.floor(Math.max(0, vsync - due) / interval) * interval;
+    return SystemClock.uptimeMillis() - first > 2 * interval;
+  }
+
+  // before the frame's own draw. the display takes a picture at its deadline or whole refreshes past it
+  private void measureLine(double deadline, double interval) {
+    View view = window.get();
+    // SurfaceControl.Transaction.addTransactionCommittedListener was added in API 33 (Android 13)
+    AttachedSurfaceControl surface = Build.VERSION.SDK_INT < 33 ? null : view.getRootSurfaceControl();
+    if (surface == null) return;
+    int asked = measure;
+    surface.applyTransactionOnDraw(new SurfaceControl.Transaction().addTransactionCommittedListener(Runnable::run, () -> {
+      double refreshes = (SystemClock.uptimeMillis() - deadline) / interval;
+      main.post(() -> shortenLine(asked, refreshes));
+    }));
+    ViewTreeObserver draws = view.getViewTreeObserver();
+    Runnable drawn = () -> {};
+    draws.registerFrameCommitCallback(drawn);
+    main.post(() -> {
+      // a frame that drew nothing left the display a refresh to catch up in
+      if (asked == measure && (!draws.isAlive() || draws.unregisterFrameCommitCallback(drawn))) forgetLine();
+    });
+  }
+
+  private void shortenLine(int asked, double refreshes) {
+    if (asked != measure) return;
+    forgetLine();
+    // a quarter of a refresh, as whole ms round down
+    if (delay == 0) surplus = (int) Math.max(0, Math.min(LONGEST_LINE, Math.floor(refreshes + 0.25)));
+  }
+
+  private void forgetLine() {
+    behind = false;
+    steady = 0;
+    surplus = 0;
+    measure++;
   }
 }

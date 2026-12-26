@@ -1,8 +1,12 @@
 #pragma once
 
 #include "../peach_core_layers.h"
+#include "../../native/core/control_placement.h"
 
 namespace peach {
+
+std::optional<peach_core_scene::ControlPlacement> measureControl(
+    peach_core* core, peach_surface surface, peach_node node, peach_node dialog = PEACH_NODE_NONE);
 
 inline bool measureLayer(peach_core* core, peach_node target, peach_rect& frame, double& pageX, double& pageY) {
   peach_mount_node item{};

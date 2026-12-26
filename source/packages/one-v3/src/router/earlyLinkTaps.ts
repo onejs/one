@@ -15,17 +15,16 @@ export function earlyLinkTaps(
     ? `if(missing&&(${recoverSkew.toString()})(q,a&&a.href))return;`
     : ''
   const stylesheet = reloadOnMissingAssets ? "||t.rel==='stylesheet'" : ''
-  // a click before react exists is held whole. after, react stops one on content
-  // it has not hydrated, which the root container (webMount's __oneRootReady) shows
-  // to a listener added after react's; holding cancels what the click would do
-  // natively, such as toggling a popover, so it acts only when sent again
+  // move capture from the window to just after react on its root. from then
+  // on only a click stopped there can need holding, even after the first idle.
   const hold = deferred
-    ? "addEventListener('click',function(e){var c=e.target,r=globalThis.__oneRootReady;" +
-      'if(!e.isTrusted||failed||globalThis.__oneHydrated)return;delete globalThis.__onePendingClick;' +
-      "if(!c||!c.closest||c.closest('a[href],input,textarea,select,label,[contenteditable]'))return;" +
-      'function hold(){e.preventDefault();globalThis.__onePendingClick=e}' +
-      'if(!r){hold();e.stopPropagation();return}' +
-      "r.addEventListener('click',function(x){if(x===e&&e.cancelBubble)hold()},{capture:true,once:true})},true);"
+    ? 'function click(e){var c=e.target,r=globalThis.__oneRootReady;' +
+      "if(r&&this===window){removeEventListener('click',click,true);r.addEventListener('click',click,true);return}" +
+      'if(failed||(!e.isTrusted&&e!==globalThis.__onePendingClick))return;delete globalThis.__onePendingClick;' +
+      "if((r&&!e.cancelBubble)||e.defaultPrevented||!c||!c.closest||c.closest('a[href],input,textarea,select,label,[contenteditable]'))return;" +
+      'if(r&&globalThis.__oneHoldClick)return globalThis.__oneHoldClick(e);' +
+      'e.preventDefault();globalThis.__onePendingClick=e;if(!r)e.stopPropagation()}' +
+      "addEventListener('click',click,true);"
     : ''
   return (
     `(function(){var failed,q=${JSON.stringify(skewRecoveryQuery)};` +

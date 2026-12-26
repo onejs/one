@@ -66,6 +66,7 @@ struct PeachTableWindowReport;
 - (double)nextFrame:(double)time;
 - (double)nextTask;
 - (void)setDevice:(peach_device)device;
+- (void)setTitlebarArea:(peach_rect)area;
 - (void)contentSizeChanged;
 - (NSDictionary*)commands;
 - (BOOL)runCommand:(NSString*)identifier;

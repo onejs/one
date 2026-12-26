@@ -5,11 +5,3 @@ export const swiftColorProps = new Set([
   'tint',
   'presentationBackground',
 ])
-
-// controls whose single line of content sizes the host's width, as their Fabric shadow nodes do
-export const intrinsicWidthControls = new Set([
-  'OneNativeButton',
-  'OneNativeText',
-  'OneNativeLabel',
-  'OneNativeImage',
-])

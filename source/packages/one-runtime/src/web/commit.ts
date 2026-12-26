@@ -292,9 +292,6 @@ export class Commit {
     const offset = this.payload.element(tag, next, prior, virtual, svgReference, node < 0)
     if (offset !== undefined) this.appendCss(node, offset)
   }
-  setCssInline(node: PeachNode, style: object) {
-    this.appendCss(node, this.payload.inline(style))
-  }
   setCssInlineSuffix(
     node: PeachNode,
     style: Readonly<Record<string, string>>,

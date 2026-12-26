@@ -530,7 +530,9 @@ async function runCommand(
   }
   const targetPackages = devTarget ? await loadNative() : undefined
   const platform = devTarget === 'macos' ? 'macos' : androidDev ? 'android' : 'ios'
-  let rebuildSwiftHost: (() => Promise<void>) | undefined
+  let rebuildNativeHost: (() => Promise<void>) | undefined
+  const canRebuildNativeHost =
+    devTarget === 'android' || devTarget === 'ios' || devTarget === 'ios-simulator'
   const server = await createWebDevServer({
     root,
     cacheDir: join(root, '.one/cache/web'),
@@ -547,7 +549,11 @@ async function runCommand(
           platform,
           dependencyRoot,
           macFacades: host?.macFacades,
-          rebuildSwiftHost,
+          rebuildNativeHost: canRebuildNativeHost
+            ? async () => {
+                await rebuildNativeHost?.()
+              }
+            : undefined,
           bun: releaseRoot ? bunExecutable : undefined,
           cacheDir: join(root, '.one/cache', platform === 'ios' ? 'native' : platform),
           serverUrl,
@@ -573,12 +579,18 @@ async function runCommand(
         const buildTarget = targetPackages.host?.buildTarget
         if (!buildTarget)
           throw new Error('Android development requires the installed framework')
-        appName = await targetPackages.openAndroidDevHost({
-          build: buildTarget,
-          root,
-          serverUrl: server.url,
-          device: values.device,
-        })
+        const open = () =>
+          targetPackages.openAndroidDevHost({
+            build: buildTarget,
+            root,
+            serverUrl: server.url,
+            device: values.device,
+          })
+        rebuildNativeHost = async () => {
+          console.log('Kotlin source changed. Rebuilding the Android app…')
+          await open()
+        }
+        appName = await open()
       } else {
         const open = () =>
           targetPackages.openAppleDevHost({
@@ -590,7 +602,7 @@ async function runCommand(
             device: values.device,
           })
         if (devTarget !== 'macos')
-          rebuildSwiftHost = async () => {
+          rebuildNativeHost = async () => {
             console.log('Swift source changed. Rebuilding the iOS app…')
             await open()
           }

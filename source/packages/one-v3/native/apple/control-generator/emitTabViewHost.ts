@@ -138,19 +138,6 @@ function selectSectionConstructor(
   throw new Error(`ambiguous SDK constructor: ${shown}`)
 }
 
-// UIKit ships no scanned inventory, so the tab bar controller interception
-// stays explicit semantic mapping: the two delegate methods the interceptor
-// implements and the scroll view naming it performs. the tests pin each
-// fragment to the emitted Swift.
-export const tabBarInterception = [
-  'func tabBarController(_ controller: UITabBarController, shouldSelectTab tab: UITab) -> Bool',
-  'func tabBarController(_ controller: UITabBarController, shouldSelect viewController: UIViewController) -> Bool',
-  'current.setContentScrollView(scrollView, for: .bottom)',
-  'current.contentScrollView(for: .bottom)',
-  'current.setContentScrollView(scrollView, for: .top)',
-  'current.contentScrollView(for: .top)',
-] as const
-
 const sdkEvent = { name: 'string', value: 'string' }
 
 // the SDK facts the tab view hosts emit against: the modern and legacy

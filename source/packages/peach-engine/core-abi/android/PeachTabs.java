@@ -489,7 +489,8 @@ final class PeachTabs extends FrameLayout {
       if (resource != 0) icons.put(screen.id, getContext().getDrawable(resource));
     } else if (!uri.isEmpty()) {
       images.load(uri, load -> {
-        if (load != null) images.draw(load.picture, drawable -> {
+        if (load != null && load.svg != 0) PeachVector.releaseSvg(load.svg);
+        if (load != null && load.picture != null) images.draw(load.picture, drawable -> {
           if (!key.equals(appliedIcons.get(screen.id))) return;
           icons.put(screen.id, drawable);
           updateItems();

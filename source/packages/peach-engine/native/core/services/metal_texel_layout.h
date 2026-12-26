@@ -10,11 +10,23 @@
 namespace peach::services {
 
 inline uint32_t texelSize(std::string_view fmt) {
-  if (fmt == "r8unorm" || fmt == "a8unorm") return 1;
-  if (fmt == "abgr4unorm" || fmt == "r16float" || fmt == "rg8unorm" || fmt == "r16uint" || fmt == "depth16unorm") return 2;
-  if (fmt == "rgba16float" || fmt == "rgba16unorm" || fmt == "rg32float") return 8;
+  if (fmt == "r8unorm" || fmt == "r8snorm" || fmt == "r8uint" || fmt == "r8sint" ||
+      fmt == "a8unorm" || fmt == "stencil8") return 1;
+  if (fmt == "abgr4unorm" || fmt == "r16float" || fmt == "r16unorm" || fmt == "r16snorm" ||
+      fmt == "r16uint" || fmt == "r16sint" ||
+      fmt == "rg8unorm" || fmt == "rg8snorm" || fmt == "rg8uint" || fmt == "rg8sint" ||
+      fmt == "depth16unorm") return 2;
+  if (fmt == "rgba16float" || fmt == "rgba16unorm" || fmt == "rgba16snorm" ||
+      fmt == "rgba16uint" || fmt == "rgba16sint" ||
+      fmt == "rg32float" || fmt == "rg32uint" || fmt == "rg32sint") return 8;
   if (fmt == "rgba32float" || fmt == "rgba32uint" || fmt == "rgba32sint") return 16;
   return 4;
+}
+
+inline uint32_t aspectTexelSize(std::string_view fmt, std::string_view aspect) {
+  if (aspect == "stencil-only") return 1;
+  if (aspect == "depth-only") return fmt == "depth16unorm" ? 2 : 4;
+  return texelSize(fmt);
 }
 
 struct MetalTexelLayout {

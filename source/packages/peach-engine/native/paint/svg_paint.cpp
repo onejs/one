@@ -36,6 +36,7 @@
 #include "include/core/SkRRect.h"
 #include "include/core/SkRSXform.h"
 #include "include/core/SkShader.h"
+#include "include/core/SkStrokeRec.h"
 #include "include/core/SkTextBlob.h"
 #include "include/effects/SkDashPathEffect.h"
 #include "include/effects/SkGradient.h"
@@ -74,23 +75,252 @@ peach_status peach_uikit::stagePath(peach_txn* txn, peach_node node,
   using peach_core_scene::stageControllerVector;
   if (payload.empty()) return stageControllerVector(txn, node, {});
   struct Request {
-    uint32_t rgba, evenOdd;
+    uint32_t rgba, mode;
   } request;
   if (payload.size() <= sizeof(request)) return PEACH_E_SCHEMA;
   std::memcpy(&request, payload.data(), sizeof(request));
-  if (request.evenOdd > 1) return PEACH_E_SCHEMA;
-  const std::string svg(payload.begin() + sizeof(request), payload.end());
-  if (svg.find('\0') != std::string::npos) return PEACH_E_SCHEMA;
-  auto path = SkParsePath::FromSVGString(svg.c_str());
-  if (!path || !path->isFinite()) return PEACH_E_SCHEMA;
-  if (path->isEmpty() || path->getBounds().isEmpty()) return stageControllerVector(txn, node, {});
-  path->setFillType(request.evenOdd ? SkPathFillType::kEvenOdd : SkPathFillType::kWinding);
+  if (request.mode > 4) return PEACH_E_SCHEMA;
+
+  SkPath path;
   SkPaint paint;
   paint.setAntiAlias(true);
   const auto rgba = request.rgba;
   paint.setColor(SkColorSetARGB(rgba & 255, rgba >> 24, (rgba >> 16) & 255, (rgba >> 8) & 255));
+  SkRect recordBounds = SkRect::MakeEmpty();
+
+  if (request.mode <= 1) {
+    const std::string svg(payload.begin() + sizeof(request), payload.end());
+    if (svg.find('\0') != std::string::npos) return PEACH_E_SCHEMA;
+    auto parsed = SkParsePath::FromSVGString(svg.c_str());
+    if (!parsed || !parsed->isFinite()) return PEACH_E_SCHEMA;
+    path = std::move(*parsed);
+    if (path.isEmpty() || path.getBounds().isEmpty()) return stageControllerVector(txn, node, {});
+    path.setFillType(request.mode ? SkPathFillType::kEvenOdd : SkPathFillType::kWinding);
+    recordBounds = path.getBounds();
+  } else {
+    size_t offset = sizeof(request);
+    struct StrokeHeader {
+      float lineWidth, miterLimit, strokeStart, strokeEnd, dashPhase;
+      uint32_t cap, join, dashCount;
+    } sh{};
+    std::vector<float> dashes;
+    if (request.mode == 4) {
+      if (offset + sizeof(sh) > payload.size()) return PEACH_E_SCHEMA;
+      std::memcpy(&sh, payload.data() + offset, sizeof(sh));
+      offset += sizeof(sh);
+      if (sh.cap > 2 || sh.join > 2) return PEACH_E_SCHEMA;
+      if (size_t(sh.dashCount) > (payload.size() - offset) / sizeof(float)) return PEACH_E_SCHEMA;
+      if (sh.dashCount > 0) {
+        dashes.resize(sh.dashCount);
+        std::memcpy(dashes.data(), payload.data() + offset, size_t(sh.dashCount) * sizeof(float));
+        offset += size_t(sh.dashCount) * sizeof(float);
+      }
+    }
+    if (offset + sizeof(uint32_t) > payload.size()) return PEACH_E_SCHEMA;
+    uint32_t verbCount = 0;
+    std::memcpy(&verbCount, payload.data() + offset, sizeof(verbCount));
+    offset += sizeof(verbCount);
+    const size_t paddedVerbs = (size_t(verbCount) + 3u) & ~size_t(3u);
+    if (offset + paddedVerbs > payload.size()) return PEACH_E_SCHEMA;
+    const uint8_t* verbs = payload.data() + offset;
+    offset += paddedVerbs;
+    size_t coordCount = 0;
+    for (uint32_t i = 0; i < verbCount; ++i) {
+      switch (verbs[i]) {
+        case 0: case 1: coordCount += 2; break;
+        case 2: coordCount += 4; break;
+        case 3: coordCount += 6; break;
+        case 4: break;
+        default: return PEACH_E_SCHEMA;
+      }
+    }
+    if (offset + coordCount * sizeof(float) != payload.size()) return PEACH_E_SCHEMA;
+    const uint8_t* coordBytes = payload.data() + offset;
+    auto readFloat = [&](size_t index) {
+      float v = 0;
+      std::memcpy(&v, coordBytes + index * sizeof(float), sizeof(float));
+      return v;
+    };
+    SkPathBuilder builder;
+    size_t c = 0;
+    for (uint32_t i = 0; i < verbCount; ++i) {
+      switch (verbs[i]) {
+        case 0: {
+          const float x = readFloat(c), y = readFloat(c + 1);
+          c += 2;
+          if (!std::isfinite(x) || !std::isfinite(y)) return PEACH_E_SCHEMA;
+          builder.moveTo(x, y);
+          break;
+        }
+        case 1: {
+          const float x = readFloat(c), y = readFloat(c + 1);
+          c += 2;
+          if (!std::isfinite(x) || !std::isfinite(y)) return PEACH_E_SCHEMA;
+          builder.lineTo(x, y);
+          break;
+        }
+        case 2: {
+          const float cx = readFloat(c), cy = readFloat(c + 1);
+          const float x = readFloat(c + 2), y = readFloat(c + 3);
+          c += 4;
+          if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(x) || !std::isfinite(y))
+            return PEACH_E_SCHEMA;
+          builder.quadTo(cx, cy, x, y);
+          break;
+        }
+        case 3: {
+          const float c1x = readFloat(c), c1y = readFloat(c + 1);
+          const float c2x = readFloat(c + 2), c2y = readFloat(c + 3);
+          const float x = readFloat(c + 4), y = readFloat(c + 5);
+          c += 6;
+          if (!std::isfinite(c1x) || !std::isfinite(c1y) || !std::isfinite(c2x) ||
+              !std::isfinite(c2y) || !std::isfinite(x) || !std::isfinite(y))
+            return PEACH_E_SCHEMA;
+          builder.cubicTo(c1x, c1y, c2x, c2y, x, y);
+          break;
+        }
+        case 4: builder.close(); break;
+      }
+    }
+    path = builder.detach();
+    if (!path.isFinite()) return PEACH_E_SCHEMA;
+    if (path.isEmpty()) return stageControllerVector(txn, node, {});
+
+    if (request.mode == 4) {
+      if (!std::isfinite(sh.lineWidth) || sh.lineWidth <= 0.f || !std::isfinite(sh.strokeStart) ||
+          !std::isfinite(sh.strokeEnd))
+        return stageControllerVector(txn, node, {});
+      const float trimStart = std::clamp(sh.strokeStart, 0.f, 1.f);
+      const float trimEnd = std::clamp(sh.strokeEnd, 0.f, 1.f);
+      if (trimStart >= trimEnd) return stageControllerVector(txn, node, {});
+      if (trimStart > 0.f || trimEnd < 1.f) {
+        SkContourMeasureIter iter(path, false);
+        std::vector<sk_sp<SkContourMeasure>> contours;
+        float totalLen = 0.f;
+        while (auto contour = iter.next()) {
+          totalLen += contour->length();
+          contours.push_back(std::move(contour));
+        }
+        if (totalLen <= 0.f) return stageControllerVector(txn, node, {});
+        const float first = trimStart * totalLen;
+        const float last = trimEnd * totalLen;
+        SkPathBuilder trimmed;
+        float cursor = 0.f;
+        for (const auto& contour : contours) {
+          const float len = contour->length();
+          const float next = cursor + len;
+          if (len > 0.f && next > first && cursor < last) {
+            const float s = std::max(0.f, first - cursor);
+            const float e = std::min(len, last - cursor);
+            if (s < e && contour->getSegment(s, e, &trimmed, true) &&
+                s <= 0.f && e >= len && contour->isClosed()) {
+              trimmed.close();
+            }
+          }
+          cursor = next;
+        }
+        path = trimmed.detach();
+      }
+      if (!dashes.empty()) {
+        float sum = 0.f;
+        bool valid = true;
+        for (float d : dashes) {
+          if (!std::isfinite(d) || d < 0.f) { valid = false; break; }
+          sum += d;
+        }
+        if (valid && sum > 0.f) {
+          if (dashes.size() & 1u) {
+            const size_t n = dashes.size();
+            dashes.resize(n * 2);
+            std::copy_n(dashes.begin(), n, dashes.begin() + n);
+          }
+          const float phase = std::isfinite(sh.dashPhase) ? sh.dashPhase : 0.f;
+          if (auto dash = SkDashPathEffect::Make(dashes, phase)) {
+            SkPathBuilder dashed;
+            SkStrokeRec rec(SkStrokeRec::kHairline_InitStyle);
+            if (dash->filterPath(&dashed, path, &rec)) path = dashed.detach();
+          }
+        }
+      }
+      if (path.isEmpty()) return stageControllerVector(txn, node, {});
+      paint.setStyle(SkPaint::kStroke_Style);
+      paint.setStrokeWidth(sh.lineWidth);
+      paint.setStrokeCap(sh.cap == 1 ? SkPaint::kRound_Cap
+                         : sh.cap == 2 ? SkPaint::kSquare_Cap : SkPaint::kButt_Cap);
+      paint.setStrokeJoin(sh.join == 1 ? SkPaint::kRound_Join
+                          : sh.join == 2 ? SkPaint::kBevel_Join : SkPaint::kMiter_Join);
+      const float miter = std::isfinite(sh.miterLimit) && sh.miterLimit > 0.f ? sh.miterLimit : 10.f;
+      paint.setStrokeMiter(miter);
+      float padScale = sh.cap == 2 ? 1.4142136f : 1.f;
+      if (sh.join == 0 && miter > padScale) {
+        auto unitVec = [](SkPoint a, SkPoint b, SkPoint& out) -> bool {
+          const float dx = b.fX - a.fX, dy = b.fY - a.fY;
+          const float len = std::hypot(dx, dy);
+          if (len <= 1e-6f) return false;
+          out = {dx / len, dy / len};
+          return true;
+        };
+        auto joinScale = [&](SkPoint u, SkPoint v) {
+          const float dot = std::clamp(u.fX * v.fX + u.fY * v.fY, -1.f, 1.f);
+          if (dot >= 0.9999f) return;
+          const float denom = 1.f + dot;
+          const float s = denom <= 1e-6f ? miter : std::min(miter, std::sqrt(2.f / denom));
+          if (s > padScale) padScale = s;
+        };
+        bool hasFirst = false, hasPrev = false;
+        SkPoint firstIn{}, prevOut{}, subStart{}, cur{};
+        for (auto [verb, pts, w] : SkPathPriv::Iterate(path)) {
+          (void)w;
+          if (verb == SkPathVerb::kMove) {
+            hasFirst = hasPrev = false;
+            subStart = cur = pts[0];
+            continue;
+          }
+          SkPoint in{}, out{};
+          bool okIn = false, okOut = false;
+          if (verb == SkPathVerb::kLine) {
+            okIn = okOut = unitVec(pts[0], pts[1], in);
+            out = in;
+            cur = pts[1];
+          } else if (verb == SkPathVerb::kQuad || verb == SkPathVerb::kConic) {
+            okIn = unitVec(pts[0], pts[1], in) || unitVec(pts[0], pts[2], in);
+            okOut = unitVec(pts[1], pts[2], out) || unitVec(pts[0], pts[2], out);
+            cur = pts[2];
+          } else if (verb == SkPathVerb::kCubic) {
+            okIn = unitVec(pts[0], pts[1], in) || unitVec(pts[0], pts[2], in) || unitVec(pts[0], pts[3], in);
+            okOut = unitVec(pts[2], pts[3], out) || unitVec(pts[1], pts[3], out) || unitVec(pts[0], pts[3], out);
+            cur = pts[3];
+          } else if (verb == SkPathVerb::kClose) {
+            SkPoint closeDir{};
+            if (unitVec(cur, subStart, closeDir)) {
+              if (hasPrev) joinScale(prevOut, closeDir);
+              if (hasFirst) joinScale(closeDir, firstIn);
+            } else if (hasPrev && hasFirst) {
+              joinScale(prevOut, firstIn);
+            }
+            hasFirst = hasPrev = false;
+            cur = subStart;
+            continue;
+          }
+          if (okIn) {
+            if (hasPrev) joinScale(prevOut, in);
+            if (!hasFirst) { firstIn = in; hasFirst = true; }
+          }
+          if (okOut) { prevOut = out; hasPrev = true; }
+        }
+      }
+      const float pad = 0.5f * sh.lineWidth * padScale + 1.f;
+      recordBounds = path.getBounds();
+      recordBounds.outset(pad, pad);
+    } else {
+      if (path.getBounds().isEmpty()) return stageControllerVector(txn, node, {});
+      path.setFillType(request.mode == 3 ? SkPathFillType::kEvenOdd : SkPathFillType::kWinding);
+      recordBounds = path.getBounds();
+    }
+  }
+
   SkPictureRecorder recording;
-  recording.beginRecording(path->getBounds())->drawPath(*path, paint);
+  recording.beginRecording(recordBounds)->drawPath(path, paint);
   const auto picture = peach_text_transport::picture(recording.finishRecordingAsPicture());
   if (picture.empty()) return PEACH_E_SCHEMA;
   const peach_scene_svg_picture_record header{1, uint32_t(picture.size()), 1, 0, 0};

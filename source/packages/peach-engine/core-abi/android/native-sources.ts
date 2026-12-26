@@ -27,7 +27,7 @@ import { readZipEntry, readZipFile } from '../build/zip'
 import { androidControlSources, stageAndroidControlSources } from './control-sources'
 import { androidServicesGradle, servicesGradleVersion } from './gradle'
 import { androidBuildTools, androidSdk } from './sdk'
-import type { AndroidModuleInputs } from '../../../one-native-engine/src/androidModuleInputs'
+import type { AndroidModuleInputs } from '@one/bundler/android-modules'
 
 const archiveName = 'native-sources-release.aar'
 export const androidModuleArchiveDirectory = 'android-app-modules'
@@ -168,6 +168,7 @@ function registrySource(sources: KotlinSource[], standalone: boolean) {
 export async function buildAndroidKotlinSources({
   app,
   sources,
+  imported,
   inputs,
   ndk,
   appModules,
@@ -176,6 +177,8 @@ export async function buildAndroidKotlinSources({
 }: {
   app: string
   sources: string[]
+  // only imported .kt files get One bridge glue; sibling/helper .kt/.java files compile without contracts
+  imported?: readonly string[]
   inputs: string
   ndk: string
   appModules?: AndroidModuleInputs
@@ -222,6 +225,13 @@ export async function buildAndroidKotlinSources({
     )
   }
   const authored = sources.map((file) => resolve(file)).sort()
+  const importedSet = new Set(
+    (
+      imported ??
+      appModules?.imported ??
+      authored.filter((file) => extname(file) === '.kt')
+    ).map((file) => resolve(file)),
+  )
   const stagedPath = (file: string) => {
     const path = relative(root, file)
     if (!leavesFolder(path)) return path
@@ -234,7 +244,7 @@ export async function buildAndroidKotlinSources({
   const generated = new Map<string, string>()
   const compiled: KotlinSource[] = []
   for (const file of authored) {
-    if (extname(file) !== '.kt') continue
+    if (extname(file) !== '.kt' || !importedSet.has(file)) continue
     const contract = nativeSourceContract(file, readFileSync(file, 'utf8'))
     const sourceId = kotlinSourceId(root, file)
     if (contract.modules.length === 0 && contract.views.length === 0) continue

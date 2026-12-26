@@ -1743,6 +1743,7 @@ class Paragraphs final : public Engine {
           units += SkUTF::NextUTF8(&last, limit) >= 0x10000 ? 2 : 1;
         const size_t lineEndByte = last - built.text.data();
         std::string shown;
+        size_t shownEnd = start;
         for (auto at = trail.paintedClusters.lower_bound(start);
              at != trail.paintedClusters.end() && at->first < lineEndByte; ++at) {
           if (!at->second) continue;
@@ -1750,10 +1751,16 @@ class Paragraphs final : public Engine {
           const size_t clusterEnd = next == trail.paintedClusters.end()
               ? lineEndByte : std::min<size_t>(lineEndByte, next->first);
           shown.append(built.text, at->first, clusterEnd - at->first);
+          shownEnd = clusterEnd;
         }
+        const auto& offsets = built.sourceOffsets[trail.owner];
+        const size_t relative = shownEnd - start;
+        const int32_t owner = items[trail.owner].node;
+        const uint32_t sourceEnd = offsets.empty() ? relative + source_.textStart(owner)
+            : relative < offsets.size() ? offsets[relative] : source_.utf8(owner).size();
         shown += "…";
         return std::make_shared<const EllipsizedLine>(
-            EllipsizedLine{std::move(shown), rtl ? markerLeft : markerLeft + width, rtl});
+            EllipsizedLine{std::move(shown), rtl ? markerLeft : markerLeft + width, rtl, sourceEnd});
       };
       if (trail.native) {
         const double markerLeft = trail.edge - (rtl ? width : 0) - rect.x;

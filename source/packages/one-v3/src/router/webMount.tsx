@@ -290,12 +290,10 @@ export async function mount<P extends CreateAppProps>(
       console.error,
     )
   if (headless) return
-  // the document holds clicks until the route has hydrated, then the latest is
-  // sent once (earlyLinkTaps.ts)
+  // the first idle lets react try the latest click held by earlyLinkTaps.
   const settle = () => {
     Reflect.set(globalThis, '__oneHydrated', true)
     const held: unknown = Reflect.get(globalThis, '__onePendingClick')
-    Reflect.deleteProperty(globalThis, '__onePendingClick')
     if (held instanceof MouseEvent) replayClick(held)
   }
   if ('requestIdleCallback' in window) requestIdleCallback(settle)
@@ -304,9 +302,39 @@ export async function mount<P extends CreateAppProps>(
 
 let root: ReactRoot | undefined
 
+// the browser can go idle before a server suspense boundary hydrates. react
+// stops a click there in root capture, before it has attached the target's
+// props. a stop from an app's own capture handler must never replay.
+function holdClick(event: MouseEvent) {
+  const target = event.target
+  if (!(target instanceof Element)) return
+  const ready = () => Object.keys(target).some((key) => key.startsWith('__reactProps$'))
+  if (ready()) return
+  event.preventDefault()
+  Reflect.set(globalThis, '__onePendingClick', event)
+  if (!Reflect.get(globalThis, '__oneHydrated')) return
+  // check only the blocked target. sending clicks to check would also
+  // trigger document listeners and native actions like toggling a popover.
+  const page = location.href
+  const expires = performance.now() + 10_000
+  let delay = 16
+  const check = () => {
+    if (Reflect.get(globalThis, '__onePendingClick') !== event) return
+    if (location.href !== page || performance.now() >= expires) {
+      Reflect.deleteProperty(globalThis, '__onePendingClick')
+      return
+    }
+    if (!target.isConnected || ready()) return replayClick(event)
+    delay = Math.min(delay * 2, 1000)
+    setTimeout(check, delay)
+  }
+  setTimeout(check, delay)
+}
+
 // a held click goes to its element, or, when hydration replaced that element, to
 // whatever a tap at the same point reaches now
 function replayClick(held: MouseEvent) {
+  Reflect.deleteProperty(globalThis, '__onePendingClick')
   const { target } = held
   const element =
     target instanceof Element && target.isConnected
@@ -314,7 +342,10 @@ function replayClick(held: MouseEvent) {
       : held.detail
         ? document.elementFromPoint(held.clientX, held.clientY)
         : null
-  element?.dispatchEvent(new MouseEvent('click', held))
+  if (!element) return
+  const click = new MouseEvent('click', held)
+  Reflect.set(globalThis, '__onePendingClick', click)
+  element.dispatchEvent(click)
 }
 
 function hasServerSuspense(container: Element) {
@@ -340,6 +371,7 @@ function webRender(
         root = hydrate.render(element)
       })
       // from here react hears clicks on its container (earlyLinkTaps.ts holds earlier ones)
+      Reflect.set(globalThis, '__oneHoldClick', holdClick)
       Reflect.set(globalThis, '__oneRootReady', hydrate.container)
       return
     }

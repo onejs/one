@@ -208,7 +208,7 @@ class FrameScope {
 };
 bool inScrollFrame();
 bool takeSceneScrollRepaint();
-double zoomElapsedMs();
+std::optional<double> zoomElapsedMs();
 int stepScrollFrame(double input, double animation, double epoch, uint32_t layoutRevision);
 int publishPointerScroll(uint32_t layoutRevision);
 void flushDeferredSceneScroll();

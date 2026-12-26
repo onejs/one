@@ -95,7 +95,7 @@ export function compileAndroidHostClasses({
           outputs.findIndex((candidate) => candidate.classes.test(file)) === index,
       )
       const pending = join(staging, `classes-${index}.jar`)
-      run('jar', [
+      runJava('jar', [
         '--create',
         '--no-manifest',
         '--file',

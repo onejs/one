@@ -778,7 +778,7 @@ double Desktop::advance(double time) {
   nextDue_ = NAN;
   if (running_) {
     peach_mount_next_frame(core_, surface_, time, &nextDue_);
-    if (target_.rippling()) nextDue_ = INFINITY;
+    if (target_.rippling()) nextDue_ = time;
   }
   return nextDue_;
 }
@@ -1105,9 +1105,11 @@ bool Desktop::wheel(GdkEvent* event, double x, double y, peach_node popover) {
   }
   // chromium's ui::MouseWheelEvent::kWheelDelta on linux
   const double unit = gdk_scroll_event_get_unit(event) == GDK_SCROLL_UNIT_SURFACE ? 1 : 53;
-  if (gdk_event_get_modifier_state(event) & GDK_SHIFT_MASK) std::swap(dx, dy);
+  const auto modifiers = gdk_event_get_modifier_state(event);
+  const bool zoom = dy && (modifiers & GDK_CONTROL_MASK);
+  if (!zoom && (modifiers & GDK_SHIFT_MASK)) std::swap(dx, dy);
   const HeldWheel input{x, y, dx * unit, dy * unit, popover};
-  uint32_t held = 0;
+  uint32_t held = zoom ? PEACH_WHEEL_PINCH_DELTA_FLAG : 0u;
   const auto result = peach_input_wheel(core_, surface_, x, y, input.dx, input.dy, now(), &held);
   if (result == PEACH_WHEEL_HELD) heldWheels_[held] = input;
   else if (popover && result == PEACH_WHEEL_PASSED) applyWheel(input);

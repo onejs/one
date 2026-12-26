@@ -75,7 +75,9 @@ final class PeachAccessibility extends View.AccessibilityDelegate {
     int importance = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO;
     if ((flags & HIDDEN) != 0) importance = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS;
     else if ((flags & EXCLUDED) != 0) importance = View.IMPORTANT_FOR_ACCESSIBILITY_NO;
-    else if ((flags & ELEMENT) != 0) importance = View.IMPORTANT_FOR_ACCESSIBILITY_YES;
+    // before android 15 automatic hides plain text that neither acts nor listens, so TextView opts in
+    else if ((flags & ELEMENT) != 0 || view instanceof TextView)
+      importance = View.IMPORTANT_FOR_ACCESSIBILITY_YES;
     if (view.getImportantForAccessibility() != importance)
       view.setImportantForAccessibility(importance);
     boolean group = (flags & (ELEMENT | GROUP)) != 0 && (flags & (HIDDEN | EXCLUDED)) == 0;

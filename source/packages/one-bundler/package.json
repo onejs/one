@@ -49,6 +49,7 @@
     "./web-css": "./src/webCss.ts",
     "./native-source": "./src/nativeSource.ts",
     "./native-source-contract": "./src/nativeSourceContract.ts",
+    "./android-modules": "./src/androidModules.ts",
     "./swift-package-id": "./src/swiftPackageId.ts",
     "./module-graph": "./src/moduleGraph.ts",
     "./module-path-builder": "./src/modulePathBuilder.ts",

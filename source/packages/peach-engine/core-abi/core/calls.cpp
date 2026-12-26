@@ -96,11 +96,10 @@ struct Args {
     const auto& item = at(index);
     return item.kind == PEACH_SERVICE_NUMBER || item.kind == PEACH_SERVICE_BOOLEAN ? item.number : 0;
   }
-  // node, recognizer and resource handles cross as integers below 2^53 (peach_core.h)
-  uint64_t handle(size_t index) const {
-    const double value = number(index);
-    return value > 0 && value <= 9007199254740991.0 && value == std::floor(value)
-        ? static_cast<uint64_t>(value) : 0;
+  template<class Handle = peach_node>
+  Handle handle(size_t index) const {
+    const auto& item = at(index);
+    return item.kind == PEACH_SERVICE_NUMBER ? handleFromNumber<Handle>(item.number) : 0;
   }
   std::string_view text(size_t index) const {
     const auto& item = at(index);
@@ -397,10 +396,10 @@ peach_status answer(peach_core* core, peach_surface surface, State& state, Peach
       result = double(resource);
       return status;
     }
-    case Op::resourceRelease: peach_resource_release(core, args.handle(0)); return PEACH_OK;
+    case Op::resourceRelease: peach_resource_release(core, args.handle<peach_resource>(0)); return PEACH_OK;
     case Op::resourceRead: {
       peach_resource_info info{};
-      result = peach_resource_read(core, args.handle(0), &info) == PEACH_OK
+      result = peach_resource_read(core, args.handle<peach_resource>(0), &info) == PEACH_OK
           ? numbers(std::vector<double>{double(info.state), double(info.width), double(info.height)})
           : Value::null();
       return PEACH_OK;
@@ -572,15 +571,16 @@ peach_status answer(peach_core* core, peach_surface surface, State& state, Peach
       return PEACH_OK;
     }
     case Op::gestureResponder: {
-      const double target = args.number(0), phase = args.number(1);
-      if (!args.function(2) || !args.handle(0) || (phase != 0 && phase != 1)) return PEACH_E_INVALID;
+      const auto target = args.handle(0);
+      const double phase = args.number(1);
+      if (!args.function(2) || !target || (phase != 0 && phase != 1)) return PEACH_E_INVALID;
       struct Negotiation {
         State& state;
         const Value& function;
       } negotiation{state, args.at(2)};
       peach_node responder = PEACH_NODE_NONE;
       const auto status = peach_core_negotiate_responder(
-          core, static_cast<peach_node>(target), static_cast<uint32_t>(phase),
+          core, target, static_cast<uint32_t>(phase),
           [](void* user, peach_node node, uint32_t action, uint32_t phase) -> int {
             auto& call = *static_cast<Negotiation*>(user);
             const Value values[]{double(node), double(action), double(phase)};
@@ -657,7 +657,12 @@ peach_status answer(peach_core* core, peach_surface surface, State& state, Peach
       const auto text = args.text(1);
       return peach_txn_set_text(txn, args.handle(0), text.data(), text.size());
     }
-    case Op::setImage: return peach_txn_set_image(txn, args.handle(0), args.handle(1));
+    case Op::setImage: {
+      const auto& image = args.at(1);
+      const auto resource = handleFromNumber<peach_resource>(image.number);
+      if (image.kind != PEACH_SERVICE_NUMBER || image.number != resource) return PEACH_E_INVALID;
+      return peach_txn_set_image(txn, args.handle(0), resource);
+    }
     case Op::observe: return peach_txn_observe(txn, args.handle(0), args.number(1));
     case Op::setFocus: {
       const peach_focus_record focus{static_cast<uint32_t>(args.number(1)), static_cast<int32_t>(args.number(2))};
@@ -703,6 +708,14 @@ peach_status answer(peach_core* core, peach_surface surface, State& state, Peach
 }  // namespace
 
 void attach(peach_core* core, const Host& host) { states[core].host = host; }
+
+void detachSurface(peach_core* core, peach_surface surface) {
+  const auto found = states.find(core);
+  if (found == states.end()) return;
+  auto& state = found->second;
+  if (auto txn = state.transactions.extract(surface); txn && txn.mapped()) peach_txn_abandon(txn.mapped());
+  if (auto client = state.focusClients.extract(surface)) peach_focus_set_client(core, nullptr);
+}
 
 void detach(peach_core* core) {
   const auto found = states.find(core);

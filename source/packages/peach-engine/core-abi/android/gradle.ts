@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { renameRetrying } from '@one/bundler/host-files'
 import { extractZip, openZip } from '../build/zip'
+import { jdkTool, type AndroidHost } from './sdk'
 
 // the Gradle, Android Gradle plugin and Kotlin that React Native 0.88 builds with; its
 // Gradle plugin's Kotlin cannot read later Gradle APIs. Gradle is fetched once per machine
@@ -11,11 +12,6 @@ const gradleVersion = '9.4.1'
 const gradleSha256 = '2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb'
 
 export type GradleCommand = readonly [string, ...string[]]
-
-export type GradleHost = {
-  readonly platform: NodeJS.Platform
-  readonly environment: Readonly<Record<string, string | undefined>>
-}
 
 const pendingGradle = new Map<string, Promise<GradleCommand>>()
 
@@ -104,7 +100,7 @@ function javaLauncherWords(text: string): string[] {
 }
 
 // both launchers set JAVA_OPTS and GRADLE_OPTS on one line, a blank between them
-const launcherOptions = ({ platform, environment }: GradleHost) =>
+const launcherOptions = ({ platform, environment }: AndroidHost) =>
   (platform === 'win32' ? javaLauncherWords : xargsWords)(
     `${environment.JAVA_OPTS ?? ''} ${environment.GRADLE_OPTS ?? ''}`,
   )
@@ -114,11 +110,10 @@ const launcherOptions = ({ platform, environment }: GradleHost) =>
 export function gradleCommand(
   home: string,
   version: string,
-  host: GradleHost,
+  host: AndroidHost,
 ): GradleCommand {
-  const { JAVA_HOME } = host.environment
   return [
-    JAVA_HOME ? join(JAVA_HOME, 'bin', 'java') : 'java',
+    jdkTool('java', host),
     '-Xmx64m',
     '-Xms64m',
     '-javaagent:' +

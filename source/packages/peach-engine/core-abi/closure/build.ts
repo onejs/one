@@ -36,6 +36,7 @@ import {
   upstreamManifests,
   upstreamUnits,
 } from '../../scripts/canvaskit-upstream'
+import { androidClang } from '../android/sdk'
 import {
   checkDeferredFrameworkBindings,
   linkDeferredAppleFramework,
@@ -48,6 +49,7 @@ import {
   type AppleCompileKit,
   type AppleRuntimeGroupInputs,
 } from '../apple/runtime'
+import { buildAppleSwiftPMDependencies } from '../apple/swiftpm-deps'
 import { appPackageInputs, appSwiftCompileFlags } from '../build/app-inputs'
 import { coreModule } from '../build/core'
 import {
@@ -163,8 +165,6 @@ const sdkPath = ios
       encoding: 'utf8',
     }).stdout.trim()
   : ''
-const androidArch = mode === 'android-x86_64' ? 'x86_64' : 'aarch64'
-const androidTriple = `${androidArch}-linux-android`
 const wasm = mode === 'wasm' || mode === 'webgpu'
 const webgpu = mode === 'webgpu'
 const port = process.env.PEACH_CLOSURE_WEBGPU_PORT ?? ''
@@ -275,16 +275,15 @@ const light = app === 'light'
 const stage = app === 'stage'
 if (stage && mode !== 'wasm') throw new Error('stage builds standalone wasm only')
 const rasterAbi = mode === 'wasm' && (app === 'abi' || stage)
+const nativeAbi = mode === 'native' && app === 'abi'
 const standaloneAndroid = android && !simulatorEngine
 const standaloneMac =
   typedHostLibrary && mode === 'native' && process.platform === 'darwin'
 const directHostDispatch =
-  !wasm &&
-  (process.env.PEACH_HOST_DIRECT_DISPATCH === '1' ||
-    standaloneMac ||
-    (mode === 'native' && app === 'abi'))
+  !wasm && (process.env.PEACH_HOST_DIRECT_DISPATCH === '1' || standaloneMac || nativeAbi)
 const standalonePaint =
   rasterAbi ||
+  nativeAbi ||
   webgpu ||
   react ||
   standaloneAndroid ||
@@ -642,12 +641,7 @@ if (!wasm) {
       `incomplete native Skia inputs in ${libraries}:\n  ${missing.join('\n  ')}`,
     )
 }
-const ndk = android ? nativeSkiaAndroidNdk(libraries) : ''
-const ndkSysroot = join(
-  ndk,
-  'toolchains/llvm/prebuilt',
-  process.platform === 'darwin' ? 'darwin-x86_64' : 'linux-x86_64',
-)
+const ndk = android ? androidClang(nativeSkiaAndroidNdk(libraries), mode) : undefined
 copyFileSync(
   join(native, 'core/style/peach_core_closure_fields.h'),
   join(output, 'peach_core_closure_fields.h'),
@@ -930,8 +924,8 @@ const [compiler, ...compilerArgs] =
           '-target',
           `arm64-apple-ios${iosDeploymentTarget}${mode === 'ios' ? '' : '-simulator'}`,
         ]
-      : android
-        ? [join(ndkSysroot, 'bin/clang++'), `--target=${androidTriple}29`, '-fPIC']
+      : ndk
+        ? [ndk.cxx, ndk.target, '-fPIC']
         : [join(skia, 'third_party/externals/emsdk/upstream/emscripten/em++')]
 const version = spawnSync(compiler, [...compilerArgs, '--version'], {
   encoding: 'utf8',
@@ -1061,6 +1055,7 @@ let runtimeServiceInputs: Readonly<Record<string, readonly string[]>> = {}
 let runtimeGroupInputs: AppleRuntimeGroupInputs[] = []
 let runtimeCompileKit: AppleCompileKit | undefined
 const deferredNative: Array<() => ReturnType<typeof linkDeferredAppleFramework>> = []
+const swiftPMFrameworks: string[] = []
 // a heavy window grants TM_EXEC_CPU_CORES; outside one the build takes the machine
 const slots = Math.max(
   1,
@@ -1468,7 +1463,7 @@ const engineLabels = new Set<string>()
 const riveLabels = new Set<string>()
 const pdfObjects: string[] = []
 const linksEngineSources =
-  !wasm && !react && !standaloneAndroid && !typedHostLibrary && !windows && app !== 'abi'
+  !wasm && !react && !standaloneAndroid && !typedHostLibrary && !windows && !nativeAbi
 if (linksEngineSources) {
   const allEngineSources = simulatorEngine
     ? [...engineSources(native), ...peachSimulatorSources(native)]
@@ -1562,11 +1557,7 @@ if (core) {
   else objects.push(...stored.objects)
   reportIOSPhase('prepare native core', started)
 }
-const nativeArchiver = android
-  ? join(ndkSysroot, 'bin/llvm-ar')
-  : process.platform === 'darwin'
-    ? 'libtool'
-    : 'ar'
+const nativeArchiver = ndk?.ar ?? (process.platform === 'darwin' ? 'libtool' : 'ar')
 const drawingStarted = performance.now()
 const markdownLibraries: string[] = []
 if (linksEngineSources || nativeImports.markdown || runtimeOut) {
@@ -1934,6 +1925,25 @@ if (react) {
   }
   const generatedSwift = join(output, 'swift-packages')
   if (swiftPackages.length) mkdirSync(generatedSwift, { recursive: true })
+  const swiftPM =
+    swiftPackages.length > 0
+      ? await buildAppleSwiftPMDependencies({
+          appRoot: hostProjectRoot,
+          swiftPackages: swiftPackages.map(({ directory }) => directory),
+          platform: 'ios',
+          sdkPath: toolchain.sdkPath,
+          target: toolchain.target,
+          jobs: slots,
+        })
+      : undefined
+  if (swiftPM) {
+    appPackages.swiftFlags.push(...swiftPM.swiftFlags)
+    appPackages.inputs.push(...swiftPM.headers)
+    appPackages.resources.push(...swiftPM.resources)
+    objects.push(...swiftPM.objects)
+    nativeServiceLibraries.push(...swiftPM.linkFlags)
+    swiftPMFrameworks.push(...swiftPM.frameworks)
+  }
   const appSwiftFlags = appSwiftCompileFlags(
     services,
     appPackages,
@@ -2821,7 +2831,10 @@ mkdirSync(dirname(target), { recursive: true })
 await drainCompileQueue()
 const deferredLibraries = await Promise.all(deferredNative.map((link) => link()))
 const deferredExports = new Set(deferredLibraries.flatMap(({ exports }) => exports))
-const deferredFrameworks = deferredLibraries.map(({ framework }) => framework)
+const deferredFrameworks = [
+  ...deferredLibraries.map(({ framework }) => framework),
+  ...swiftPMFrameworks,
+]
 reportIOSPhase('prepare native host', nativeHostStarted)
 reportIOSPhase('prepare native components')
 if (directHostDispatch) {

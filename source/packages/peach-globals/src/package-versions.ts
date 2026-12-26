@@ -229,18 +229,3 @@ export function resolveWorkletsStaticFlags(
   }
   return JSON.stringify(flags)
 }
-
-export function readWorkletsStaticFlags(
-  versions: PackageVersions | null,
-): WorkletsStaticFlags | null {
-  const wire = versions?.[WORKLETS_STATIC_FLAGS_KEY]
-  if (wire === undefined) return null
-  const flags: unknown = JSON.parse(wire)
-  if (!isFlagRecord(flags)) throw new Error('invalid Worklets static flags')
-  const table: Record<string, boolean> = {}
-  for (const [name, value] of Object.entries(flags)) {
-    if (typeof value !== 'boolean') throw new Error('invalid Worklets static flags')
-    table[name] = value
-  }
-  return table
-}

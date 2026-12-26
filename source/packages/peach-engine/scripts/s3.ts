@@ -74,15 +74,13 @@ async function prepareR2Payload(
     return { payload: body, encoding: undefined, decode: () => body }
   }
   if (contentEncoding !== undefined) {
+    if (contentEncoding !== 'br' && contentEncoding !== 'gzip')
+      throw new TypeError('R2 content encoding must be br, gzip or identity')
     return {
       payload: body,
       encoding: contentEncoding,
       decode: () =>
-        contentEncoding === 'br'
-          ? brotliDecompressSync(body)
-          : contentEncoding === 'gzip'
-            ? gunzipSync(body)
-            : body,
+        contentEncoding === 'br' ? brotliDecompressSync(body) : gunzipSync(body),
     }
   }
   if (!isAutoCompressible(key, contentType, body.length, bucket)) {
@@ -489,11 +487,7 @@ export async function uploadToR2Immutable(
   body: Buffer,
   contentType: string,
   contentEncoding?: string,
-  {
-    bucket,
-    cacheControl = 'public, max-age=31536000',
-    unpublished = false,
-  }: {
+  options: {
     bucket?: string
     cacheControl?: string
     // the key belongs to an entry whose completion marker is absent, so differing
@@ -501,6 +495,10 @@ export async function uploadToR2Immutable(
     unpublished?: boolean
   } = {},
 ): Promise<string> {
+  // destructuring a bare bucket name would silently select the public bucket.
+  if (!options || typeof options !== 'object' || Array.isArray(options))
+    throw new TypeError('Pass R2 upload options as { bucket, cacheControl }')
+  const { bucket, cacheControl = 'public, max-age=31536000', unpublished } = options
   const { payload, encoding, decode } = await prepareR2Payload(
     key,
     body,

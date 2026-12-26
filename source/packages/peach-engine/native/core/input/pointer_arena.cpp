@@ -240,6 +240,7 @@ void PointerArena::remove_recognizer(int tag) {
     std::erase(stream.content_recognizers, tag);
     std::erase(stream.undecided, tag);
     std::erase(stream.recognized, tag);
+    std::erase_if(stream.after_touch, [tag](const HeldGesture& item) { return item.event.recognizer == tag; });
   }
   graphs_.remove(tag);
   settle(time_);
@@ -382,6 +383,7 @@ void PointerArena::retire(int slot) {
   }
   for (Stream& stream : streams_) {
     if (stream.observer != slot) continue;
+    stream.after_touch.clear();
     if (stream.began && !stream.done) cancel_touch(stream, time_);
     stream.observer = -1;
   }
@@ -426,8 +428,7 @@ PointerArena::Hit PointerArena::hit_path(int root, int hit, double x, double y) 
       if (host_.scrolls(host_.user, slot) && props(slot).scroll_enabled && frame_of(slot, frame) &&
           x >= frame.left && y >= frame.top && x < frame.left + frame.width && y < frame.top + frame.height)
         out.scrolls.push_back(slot);
-      const auto p = peach_paint::cssPaintProjection(slot);
-      if (p.host >= 0 && p.containing >= 0) projected = p.containing;
+      projected = peach_paint::scrollParent(slot, -1);
     }
     // a native container mounts its content element as this view, so the element gets the touch too
     if (const int owner = host_.content_owner ? host_.content_owner(host_.user, slot) : -1; owner >= 0)
@@ -621,7 +622,8 @@ void PointerArena::animate_scroll(int slot, double x, double y) {
                   std::clamp(y, vertical.min, vertical.max), NAN};
 }
 
-void PointerArena::scroll_to(int slot, double x, double y, bool allow_overflow, double time) {
+void PointerArena::scroll_to(int slot, double x, double y, bool allow_overflow, double time,
+                             peach_scroll_source source) {
   const bool own_timed_step = advancing_timed_step_ && slot == advancing_timed_slot_;
   advancing_timed_step_ = false;
   if (!own_timed_step && slot == advancing_timed_slot_) advancing_timed_interrupted_ = true;
@@ -640,7 +642,7 @@ void PointerArena::scroll_to(int slot, double x, double y, bool allow_overflow, 
   x = horizontal ? g.offset() : cross;
   y = horizontal ? cross : g.offset();
   if (doubles(slot)[kScrollX] != x || doubles(slot)[kScrollY] != y)
-    host_.scrolled(host_.user, slot, x, y, 0, 0, time, PEACH_SCROLL_PROGRAMMATIC);
+    host_.scrolled(host_.user, slot, x, y, 0, 0, time, source);
   bool stop = false;
   for (auto& nested : nested_) {
     const auto found = std::find(nested->slots.begin(), nested->slots.end(), slot);
@@ -984,7 +986,24 @@ void PointerArena::emitted(const gesture::Event& event) {
     }
   }
   const int slot = owner(event.recognizer);
-  if (slot >= 0) host_.gesture(host_.user, slot, event);
+  if (slot < 0) return;
+  const auto* config = recognizers_.config(event.recognizer);
+  if (config && config->after_content_touch && event.state == gesture::kEnded) {
+    for (Stream& stream : streams_) {
+      if (stream.done || !stream.native_view_touches || !stream.delays_content_touches ||
+          stream.observer < 0)
+        continue;
+      const bool down = std::ranges::any_of(contacts_, [&](const Contact& contact) {
+        return contact.id == stream.pointer;
+      });
+      if (down) continue;
+      if (std::ranges::find(stream.recognizers, event.recognizer) != stream.recognizers.end()) {
+        stream.after_touch.push_back({slot, event});
+        return;
+      }
+    }
+  }
+  host_.gesture(host_.user, slot, event);
 }
 
 // uikit's touch delivery defaults under ios; android always cancels the
@@ -1017,6 +1036,14 @@ void PointerArena::deliver(Stream& stream, peach_touch_phase phase, double x, do
     host_.touched(host_.user, stream.observer, phase, stream.pointer, x, y, x - frame.left, y - frame.top, time);
   }
   feed_content_touch(stream, phase, x, y, time);
+  if (phase == PEACH_TOUCH_ENDED && !stream.after_touch.empty()) {
+    auto held = std::move(stream.after_touch);
+    stream.after_touch.clear();
+    for (const auto& item : held)
+      if (owner(item.event.recognizer) == item.slot) host_.gesture(host_.user, item.slot, item.event);
+  } else if (phase == PEACH_TOUCH_CANCELLED) {
+    stream.after_touch.clear();
+  }
 }
 
 void PointerArena::touch(Stream& stream, peach_touch_phase phase, double x, double y, double time) {
@@ -1028,6 +1055,7 @@ void PointerArena::touch(Stream& stream, peach_touch_phase phase, double x, doub
 // a touch the observer began gets a cancel; one it never saw just ends
 void PointerArena::cancel_touch(Stream& stream, double time) {
   stream.held.clear();
+  stream.after_touch.clear();
   if (stream.began && !stream.done) deliver(stream, PEACH_TOUCH_CANCELLED, stream.x, stream.y, time);
   else stream.done = true;
 }
@@ -1169,7 +1197,8 @@ peach_status PointerArena::pointers(int root, peach_pointer_phase phase, const p
       stream.start_x = point.x;
       stream.start_y = point.y;
       stream.recognizers = recognizers_on(hit.path);
-      const bool delays = delays_content_touches && delays_content_touches[i];
+      const bool delays = delays_content_touches && (delays_content_touches[i] & 1);
+      stream.delays_content_touches = delays;
       if (delays)
         for (const int tag : stream.recognizers)
           if (follows_content_touch(tag)) stream.content_recognizers.push_back(tag);

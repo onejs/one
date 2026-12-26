@@ -87,9 +87,10 @@ const archivesPromise = Promise.all([
   buildAndroidKotlinSources({
     app: repo,
     sources: [],
+    imported: [],
     inputs: modules,
     ndk,
-    appModules: { sources: [], archives: [], maven: [] },
+    appModules: { sources: [], imported: [], archives: [], maven: [] },
     omitRegistry: true,
   }),
   androidEffectArchives(),
@@ -133,8 +134,7 @@ const nativePromise = (async () => {
     const engine = await enginePromise
     const libraries = process.env.PEACH_CLOSURE_LIBS ?? nativeSkiaLibraries(target)
     const linkNdk = nativeSkiaAndroidNdk(libraries)
-    const arch = target === 'android' ? 'aarch64' : 'x86_64'
-    const clang = androidClang(linkNdk, arch)
+    const clang = androidClang(linkNdk, target)
     await runAsync(
       join(import.meta.dirname, '../markdown/build.ts'),
       target,

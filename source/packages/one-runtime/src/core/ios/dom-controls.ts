@@ -191,7 +191,12 @@ export function configureInput(
   let fields: Record<string, unknown>
   switch (spec.kind) {
     case 'checkbox':
-      fields = { acknowledged: spec.acknowledged, hidesLabel: true, tint: spec.tint }
+      fields = {
+        acknowledged: spec.acknowledged,
+        hidesLabel: true,
+        tint: spec.tint,
+        checkbox: !spec.isSwitch,
+      }
       break
     case 'radio':
       fields = { tint: spec.tint }

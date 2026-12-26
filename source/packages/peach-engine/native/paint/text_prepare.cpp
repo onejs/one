@@ -160,13 +160,103 @@ sk_sp<SkImage> rasterizeIosEmoji(sk_sp<SkTypeface> face, std::u16string_view tex
     return surface->makeImageSnapshot();
 }
 
+#if defined(__EMSCRIPTEN__) || defined(PEACH_GUEST)
+sk_sp<SkImage> rasterizeHostIosEmoji(std::u16string_view text, double size, double dpr,
+                                     bool system, double* rasterOut) {
+    if (!(size > 0) || !std::isfinite(size) || !(dpr > 0) || !std::isfinite(dpr) || text.empty())
+        return nullptr;
+    const double cellSize = iosEmojiMetrics(size, false).ascent;
+    const double scaledCell = std::round(cellSize * dpr);
+    if (!std::isfinite(scaledCell) || scaledCell < 1 || scaledCell > 4096) return nullptr;
+    const int cellPixels = static_cast<int>(scaledCell);
+    // ios color emoji ships 40, 64, 96 and 160 ppem sbix strikes.
+    const int strike = cellPixels <= 40 ? 40 : cellPixels <= 64 ? 64 : cellPixels <= 96 ? 96 : 160;
+    const size_t byteCount = size_t(strike) * size_t(strike) * 4;
+#ifdef PEACH_GUEST
+    auto bytes = guestEmojiStrike(text, strike);
+    if (bytes.size() != byteCount) return nullptr;
+    auto pixels = SkData::MakeWithCopy(bytes.data(), bytes.size());
+#else
+    auto pixels = SkData::MakeUninitialized(byteCount);
+    if (!pixels) return nullptr;
+    if (!peach_host_rasterize_emoji(text.data(), int(text.size()), strike,
+                                    static_cast<uint8_t*>(pixels->writable_data()), int(byteCount))) {
+        return nullptr;
+    }
+#endif
+    const auto info = SkImageInfo::Make(strike, strike, kRGBA_8888_SkColorType,
+                                        kUnpremul_SkAlphaType, SkColorSpace::MakeSRGB());
+    auto img = SkImages::RasterFromData(info, std::move(pixels), size_t(strike) * 4);
+    if (!img) return nullptr;
+    const double rasterScale = (dpr * double(strike)) / double(cellPixels);
+    const double originX = -iosEmojiGlyphBearing(size, system);
+    const double baseline = std::round((cellSize / 2 + size * 0.35) * dpr) / dpr;
+    const double r[] = {peach::pointerLane(img.get()), 0, 0, double(strike),
+                        double(strike), originX, baseline, rasterScale};
+    std::copy(std::begin(r), std::end(r), rasterOut);
+    return img;
+}
+#endif
+
 #ifdef PEACH_GUEST
 struct EmojiRaster {
     std::u16string text;
-    double size, dpr, origin, baseline;
+    double size, dpr, origin, baseline, rasterScale;
     bool system, bitmap;
     sk_sp<SkImage> image;
 };
+
+sk_sp<SkImage> rasterizeGuestFace(std::u16string_view text, double size, double dpr,
+                                  bool system, bool bitmap, double& origin, double& baseline) {
+    bool flag;
+    const auto* family = guestEmojiFamily(text, flag);
+    if (!family) return nullptr;
+    const double cellSize = iosEmojiMetrics(size, false).ascent;
+    const double cell = std::round(cellSize * dpr) / dpr;
+    if (!(cell >= 1 / dpr) || cell * dpr > 4096) return nullptr;
+    const auto fonts = guestFontCollection();
+    if (!fonts) return nullptr;
+    sk_sp<SkImage> image;
+    if (!flag) {
+        auto faces = fonts->findTypefaces({SkString(family)}, SkFontStyle());
+        if (faces.empty()) return nullptr;
+        image = rasterizeIosEmoji(std::move(faces.front()), text, size, dpr, system, bitmap, origin, baseline);
+    } else {
+        peach_paragraph_program::ParagraphStyle style;
+        style.textStyle.fontSize = bitmap ? size : cell;
+        style.textStyle.families = {family};
+        peach_paragraph_program::Writer builder(style);
+        builder.addText(peach::utf8(text));
+        const auto& program = builder.finish();
+        auto paragraph = buildProgram(fonts, program.data(), program.size());
+        if (!paragraph) return nullptr;
+        paragraph->layout(kNoLineBreakLayoutWidth);
+        const double advance = paragraph->getMaxIntrinsicWidth();
+        const int padding = bitmap ? 2 : 0;
+        const double width = std::ceil(advance * dpr) + padding;
+        const double height = std::ceil(paragraph->getHeight() * dpr) + padding;
+        if (!(width >= 1 && width <= 4096 && height >= 1 && height <= 4096)) return nullptr;
+        const auto info = bitmap
+            ? SkImageInfo::Make(width, height, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType, SkColorSpace::MakeSRGB())
+            : SkImageInfo::MakeN32Premul(width, height);
+        auto surface = SkSurfaces::Raster(info);
+        if (!surface) return nullptr;
+        auto* canvas = surface->getCanvas();
+        canvas->clear(SK_ColorTRANSPARENT);
+        canvas->scale(dpr, dpr);
+        if (bitmap) {
+            origin = 1 / dpr;
+            baseline = paragraph->getAlphabeticBaseline() + origin;
+            paragraph->paint(canvas, origin, origin);
+        } else {
+            origin = (width / dpr - cell) / 2 - iosEmojiGlyphBearing(size, system);
+            baseline = (height / dpr - cell) / 2 + std::round((cellSize / 2 + size * 0.35) * dpr) / dpr;
+            paragraph->paint(canvas, (width / dpr - advance) / 2, 0);
+        }
+        image = surface->makeImageSnapshot();
+    }
+    return image;
+}
 
 sk_sp<SkImage> resolveGuestEmoji(std::u16string_view text, double size, double dpr,
                                  bool system, bool bitmap, double* raster) {
@@ -178,57 +268,14 @@ sk_sp<SkImage> resolveGuestEmoji(std::u16string_view text, double size, double d
             entry.bitmap == bitmap && entry.text == text;
     });
     if (held == cache.end()) {
-        bool flag;
-        const auto* family = guestEmojiFamily(text, flag);
-        if (!family) return nullptr;
-        const double cellSize = iosEmojiMetrics(size, false).ascent;
-        const double cell = std::round(cellSize * dpr) / dpr;
-        if (!(cell >= 1 / dpr) || cell * dpr > 4096) return nullptr;
-        const auto fonts = guestFontCollection();
-        if (!fonts) return nullptr;
-        double origin, baseline;
-        sk_sp<SkImage> image;
-        if (!flag) {
-            auto faces = fonts->findTypefaces({SkString(family)}, SkFontStyle());
-            if (faces.empty()) return nullptr;
-            image = rasterizeIosEmoji(std::move(faces.front()), text, size, dpr, system, bitmap, origin, baseline);
-        } else {
-            peach_paragraph_program::ParagraphStyle style;
-            style.textStyle.fontSize = bitmap ? size : cell;
-            style.textStyle.families = {family};
-            peach_paragraph_program::Writer builder(style);
-            builder.addText(peach::utf8(text));
-            const auto& program = builder.finish();
-            auto paragraph = buildProgram(fonts, program.data(), program.size());
-            if (!paragraph) return nullptr;
-            paragraph->layout(kNoLineBreakLayoutWidth);
-            const double advance = paragraph->getMaxIntrinsicWidth();
-            const int padding = bitmap ? 2 : 0;
-            const double width = std::ceil(advance * dpr) + padding;
-            const double height = std::ceil(paragraph->getHeight() * dpr) + padding;
-            if (!(width >= 1 && width <= 4096 && height >= 1 && height <= 4096)) return nullptr;
-            const auto info = bitmap
-                ? SkImageInfo::Make(width, height, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType, SkColorSpace::MakeSRGB())
-                : SkImageInfo::MakeN32Premul(width, height);
-            auto surface = SkSurfaces::Raster(info);
-            if (!surface) return nullptr;
-            auto* canvas = surface->getCanvas();
-            canvas->clear(SK_ColorTRANSPARENT);
-            canvas->scale(dpr, dpr);
-            if (bitmap) {
-                origin = 1 / dpr;
-                baseline = paragraph->getAlphabeticBaseline() + origin;
-                paragraph->paint(canvas, origin, origin);
-            } else {
-                origin = (width / dpr - cell) / 2 - iosEmojiGlyphBearing(size, system);
-                baseline = (height / dpr - cell) / 2 + std::round((cellSize / 2 + size * 0.35) * dpr) / dpr;
-                paragraph->paint(canvas, (width / dpr - advance) / 2, 0);
-            }
-            image = surface->makeImageSnapshot();
+        auto image = rasterizeHostIosEmoji(text, size, dpr, system, raster);
+        if (!image) {
+            image = rasterizeGuestFace(text, size, dpr, system, bitmap, raster[5], raster[6]);
+            raster[7] = dpr;
         }
         if (!image) return nullptr;
         pixels += size_t(image->width()) * image->height();
-        cache.push_front({std::u16string(text), size, dpr, origin, baseline, system, bitmap, std::move(image)});
+        cache.push_front({std::u16string(text), size, dpr, raster[5], raster[6], raster[7], system, bitmap, std::move(image)});
         constexpr size_t pixelBudget = 8 * 1024 * 1024;
         while (cache.size() > 512 || (pixels > pixelBudget && cache.size() > 1)) {
             const auto& oldest = cache.back().image;
@@ -240,7 +287,7 @@ sk_sp<SkImage> resolveGuestEmoji(std::u16string_view text, double size, double d
     }
     const auto& entry = cache.front();
     const double result[] = {peach::pointerLane(entry.image.get()), 0, 0, double(entry.image->width()),
-            double(entry.image->height()), entry.origin, entry.baseline, dpr};
+            double(entry.image->height()), entry.origin, entry.baseline, entry.rasterScale};
     std::copy(std::begin(result), std::end(result), raster);
     return entry.image;
 }
@@ -351,38 +398,6 @@ sk_sp<SkImage> rasterizeBundledEmoji(const BrowserEmojiCache& cache, std::u16str
     std::copy(std::begin(r), std::end(r), rasterOut);
     return img;
 }
-
-#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
-sk_sp<SkImage> rasterizeHostIosEmoji(std::u16string_view text, double size, double dpr,
-                                     bool system, double* rasterOut) {
-    if (!(size > 0) || !std::isfinite(size) || !(dpr > 0) || !std::isfinite(dpr) || text.empty())
-        return nullptr;
-    const double cellSize = iosEmojiMetrics(size, false).ascent;
-    const double scaledCell = std::round(cellSize * dpr);
-    if (!std::isfinite(scaledCell) || scaledCell < 1 || scaledCell > 4096) return nullptr;
-    const int cellPixels = static_cast<int>(scaledCell);
-    // ios color emoji ships 40, 64, 96 and 160 ppem sbix strikes.
-    const int strike = cellPixels <= 40 ? 40 : cellPixels <= 64 ? 64 : cellPixels <= 96 ? 96 : 160;
-    const size_t byteCount = size_t(strike) * size_t(strike) * 4;
-    auto pixels = SkData::MakeUninitialized(byteCount);
-    if (!pixels) return nullptr;
-    if (!peach_host_rasterize_emoji(text.data(), int(text.size()), strike,
-                                    static_cast<uint8_t*>(pixels->writable_data()), int(byteCount))) {
-        return nullptr;
-    }
-    const auto info = SkImageInfo::Make(strike, strike, kRGBA_8888_SkColorType,
-                                        kUnpremul_SkAlphaType, SkColorSpace::MakeSRGB());
-    auto img = SkImages::RasterFromData(info, std::move(pixels), size_t(strike) * 4);
-    if (!img) return nullptr;
-    const double rasterScale = (dpr * double(strike)) / double(cellPixels);
-    const double originX = -iosEmojiGlyphBearing(size, system);
-    const double baseline = std::round((cellSize / 2 + size * 0.35) * dpr) / dpr;
-    const double r[] = {peach::pointerLane(img.get()), 0, 0, double(strike),
-                        double(strike), originX, baseline, rasterScale};
-    std::copy(std::begin(r), std::end(r), rasterOut);
-    return img;
-}
-#endif
 
 bool resolveBrowserEmoji(int slot, const double* emojiReq, double dpr, double* rasterOut,
                          sk_sp<SkImage>& imageOut) {

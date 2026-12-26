@@ -1,4 +1,5 @@
 import { copyFileSync, cpSync, mkdirSync, rmSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { resolveAppleApp } from '@one/bundler/project-options'
 import { bundleCoreApp } from '@one/native-engine/bundle-app'
@@ -13,6 +14,7 @@ import {
   macSwiftPackageSources,
 } from '../macos/swift-packages'
 import { appleNitroModules } from '../native/nitro-build'
+import { buildAppleSwiftPMDependencies, buildMacSwiftPMDepsDylib } from './swiftpm-deps'
 import type { readAppleRuntime } from './runtime'
 
 export type InstalledMacOptions = {
@@ -117,6 +119,27 @@ export async function assembleInstalledMacApp({
   const support = join(packageOutput, 'OneSwiftPackages.dylib')
   copyFileSync(runtime.swiftPackageLibrary, support)
   const swiftPackages = macSwiftPackageSources(graph.swiftPackages, output)
+  const swiftPM = await buildAppleSwiftPMDependencies({
+    appRoot: root,
+    swiftPackages: graph.swiftPackages,
+    platform: 'macos',
+    sdkPath: runtime.sdkPath,
+    target: 'arm64-apple-macos' + runtime.deploymentTarget,
+    jobs: availableParallelism(),
+  })
+  const swiftPMDylib = swiftPM
+    ? buildMacSwiftPMDepsDylib({
+        output,
+        sdk: runtime.sdkPath,
+        deploymentTarget: runtime.deploymentTarget,
+        deps: swiftPM,
+      })
+    : undefined
+  if (swiftPM) appPackages.resources.push(...swiftPM.resources)
+  const swiftPMLinkFlags = [
+    ...(swiftPMDylib ? [swiftPMDylib] : []),
+    ...(swiftPM?.linkFlags ?? []),
+  ]
   const packageDylibs = [...swiftPackages.packages].map(([packageId, sources]) =>
     buildMacSwiftPackageDylib({
       output: packageOutput,
@@ -126,8 +149,15 @@ export async function assembleInstalledMacApp({
       sources,
       support: { library: support, modules: kit.directory },
       hasAppPackages: false,
-      swiftFlags: [...appPackages.swiftFlags, ...swiftPackages.flags.get(packageId)!],
-      linkFlags: appPackages.deferredSwiftPackages.get(packageId) ?? sharedLinkFlags,
+      swiftFlags: [
+        ...appPackages.swiftFlags,
+        ...(swiftPM?.swiftFlags ?? []),
+        ...swiftPackages.flags.get(packageId)!,
+      ],
+      linkFlags: [
+        ...(appPackages.deferredSwiftPackages.get(packageId) ?? sharedLinkFlags),
+        ...swiftPMLinkFlags,
+      ],
     }),
   )
   const resources = join(output, 'app-resources')
@@ -176,6 +206,8 @@ export async function assembleInstalledMacApp({
     ],
     dylibs: [
       support,
+      ...(swiftPMDylib ? [swiftPMDylib] : []),
+      ...(swiftPM?.frameworks ?? []),
       ...packageDylibs,
       ...appPackages.linkFlags.filter(
         (flag) => isAbsolute(flag) && flag.endsWith('.dylib'),

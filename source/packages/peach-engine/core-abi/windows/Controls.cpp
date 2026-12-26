@@ -12,6 +12,7 @@
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
 #include <winrt/Microsoft.Web.WebView2.Core.h>
 #include <winrt/Microsoft.UI.Xaml.Input.h>
+#include <winrt/Microsoft.UI.Xaml.Media.h>
 
 #include "Controls.h"
 #include "../peach_core_mount.h"
@@ -37,6 +38,29 @@ static hstring textOf(const TextBox& field) {
   return hstring(text);
 }
 
+static void configureKeyboard(const auto& field, const Windows::Data::Json::JsonObject& props, bool secure) {
+  using Name = xamlInput::InputScopeNameValue;
+  field.PreventKeyboardDisplayOnProgrammaticFocus(!props.GetNamedBoolean(L"showSoftInputOnFocus", true));
+  const auto keyboard = props.GetNamedString(L"keyboardType", L"");
+  Name name = Name::Default;
+  if (secure) name = keyboard == L"number-pad" ? Name::NumericPin : Name::Password;
+  else if (keyboard == L"number-pad") name = Name::Digits;
+  else if (keyboard == L"decimal-pad" || keyboard == L"numeric") name = Name::Number;
+  else if (keyboard == L"phone-pad") name = Name::TelephoneNumber;
+  else if (keyboard == L"email-address") name = Name::EmailSmtpAddress;
+  else if (keyboard == L"url") name = Name::Url;
+  else if (keyboard == L"web-search") name = Name::Search;
+  const auto current = field.InputScope();
+  if (current && current.Names().Size() && current.Names().GetAt(0).NameValue() == name) return;
+  if (name == Name::Default) {
+    if (current) field.InputScope(nullptr);
+    return;
+  }
+  xamlInput::InputScope scope;
+  scope.Names().Append(xamlInput::InputScopeName(name));
+  field.InputScope(scope);
+}
+
 void Controls::attach(const Composition& compositor, const ContentIsland& island,
     const Microsoft::UI::Composition::ContainerVisual& root, const Canvas& menuLayer,
     const ChildSiteLink& menuLink, Emit emit) {
@@ -58,6 +82,15 @@ void Controls::installFocusNavigation(const ChildSiteLink& link) {
 }
 
 Controls::Element Controls::create(peach_node node, Control& control) {
+  const auto submit = [this, node](const Windows::Foundation::IInspectable& sender,
+                                    const xamlInput::KeyRoutedEventArgs& args) {
+    if (args.Key() != Windows::System::VirtualKey::Enter) return;
+    const auto found = controls_.find(node);
+    if (found == controls_.end() || found->second.composing) return;
+    if (const auto text = sender.try_as<TextBox>(); text && text.AcceptsReturn()) return;
+    send(node, "submitEditing", {});
+    args.Handled(true);
+  };
   if (control.kind == L"text") {
     TextBox text;
     text.TextChanging([this, node](const TextBox& sender, const auto&) { textChanged(node, textOf(sender)); });
@@ -81,25 +114,22 @@ Controls::Element Controls::create(peach_node node, Control& control) {
     text.SelectionChanged([this, node](const auto& sender, const auto&) {
       const auto found = controls_.find(node);
       if (found == controls_.end() || found->second.updating) return;
-      const auto text = sender.as<TextBox>();
+      const auto text = sender.template as<TextBox>();
       JsonObject selection, event;
       selection.SetNamedValue(L"start", JsonValue::CreateNumberValue(text.SelectionStart()));
       selection.SetNamedValue(L"end", JsonValue::CreateNumberValue(text.SelectionStart() + text.SelectionLength()));
       event.SetNamedValue(L"selection", selection);
       send(node, "selectionChange", event);
     });
-    text.KeyDown([this, node](const auto& sender, const xamlInput::KeyRoutedEventArgs& args) {
-      const auto found = controls_.find(node);
-      if (found == controls_.end() || found->second.composing || sender.as<TextBox>().AcceptsReturn() ||
-          args.Key() != Windows::System::VirtualKey::Enter) return;
-      send(node, "submitEditing", {});
-      args.Handled(true);
-    });
+    text.KeyDown(submit);
     return text;
   }
   if (control.kind == L"password") {
     PasswordBox password;
-    password.PasswordChanged([this, node](const auto& sender, const auto&) { textChanged(node, sender.as<PasswordBox>().Password()); });
+    password.PasswordChanged([this, node](const auto& sender, const auto&) {
+      textChanged(node, sender.template as<PasswordBox>().Password());
+    });
+    password.KeyDown(submit);
     return password;
   }
   if (control.kind == L"button") {
@@ -115,7 +145,7 @@ Controls::Element Controls::create(peach_node node, Control& control) {
       const auto found = controls_.find(node);
       if (found == controls_.end() || found->second.updating) return;
       JsonObject event;
-      event.SetNamedValue(L"value", JsonValue::CreateBooleanValue(sender.as<ToggleSwitch>().IsOn()));
+      event.SetNamedValue(L"value", JsonValue::CreateBooleanValue(sender.template as<ToggleSwitch>().IsOn()));
       send(node, "toggle", event);
     });
     return toggle;
@@ -125,7 +155,7 @@ Controls::Element Controls::create(peach_node node, Control& control) {
     scroll.VerticalScrollBarVisibility(ScrollBarVisibility::Auto);
     scroll.Content(TextBlock());
     scroll.ViewChanged([this, node](const auto& sender, const auto&) {
-      const auto scroll = sender.as<ScrollViewer>();
+      const auto scroll = sender.template as<ScrollViewer>();
       JsonObject event;
       event.SetNamedValue(L"offset", JsonValue::CreateNumberValue(scroll.VerticalOffset()));
       send(node, "scroll", event);
@@ -236,6 +266,12 @@ void Controls::showWebView(peach_node node, Control& control) {
   else web.Navigate(uri);
 }
 
+void Controls::theme(ElementTheme theme) {
+  // a child island does not inherit the render panel's requested theme.
+  theme_ = theme;
+  for (auto& [_, control] : controls_) control.slot.RequestedTheme(theme);
+}
+
 void Controls::configure(peach_node node, const hstring& kind, const JsonObject& props) {
   if (const auto found = controls_.find(node); found != controls_.end() && found->second.kind != kind)
     remove(node);
@@ -245,6 +281,7 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
     control.kind = kind;
     control.element = create(node, control);
     control.slot = Grid();
+    control.slot.RequestedTheme(theme_);
     control.slot.Children().Append(control.element);
     if (kind == L"button" || kind == L"menu") {
       control.element.Loaded([this, node](const auto&, const auto&) {
@@ -291,7 +328,10 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
   const auto enabled = !props.GetNamedBoolean(L"disabled", false);
   if (kind == L"text") {
     const auto text = control.element.as<TextBox>();
+    text.IsEnabled(enabled);
     text.IsReadOnly(!props.GetNamedBoolean(L"editable", true));
+    configureKeyboard(text, props, false);
+    text.IsSpellCheckEnabled(props.GetNamedBoolean(L"spellCheck", props.GetNamedBoolean(L"autoCorrect", true)));
     text.AcceptsReturn(props.GetNamedBoolean(L"multiline", false) && props.GetNamedString(L"submitBehavior", L"") == L"newline");
     text.TextWrapping(props.GetNamedBoolean(L"multiline", false) ? TextWrapping::Wrap : TextWrapping::NoWrap);
     text.PlaceholderText(props.GetNamedString(L"placeholder", L""));
@@ -301,7 +341,9 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
       text.Text(value);
   } else if (kind == L"password") {
     const auto password = control.element.as<PasswordBox>();
-    password.IsEnabled(props.GetNamedBoolean(L"editable", true));
+    password.IsEnabled(enabled && props.GetNamedBoolean(L"editable", true));
+    configureKeyboard(password, props, true);
+    password.MaxLength(static_cast<int>(props.GetNamedNumber(L"maxLength", 0)));
     password.PlaceholderText(props.GetNamedString(L"placeholder", L""));
     const auto value = props.GetNamedString(L"text", L"");
     if (props.GetNamedNumber(L"mostRecentEventCount", 0) >= control.eventCount && password.Password() != value)
@@ -365,7 +407,8 @@ void Controls::composition(peach_node node, peach_dom_edit_kind phase, const hst
 Windows::Foundation::Size Controls::measure(peach_node node) {
   const auto& control = controls_.at(node);
   control.element.as<Microsoft::UI::Xaml::Controls::Control>().ApplyTemplate();
-  const auto measured = control.link ? control.slot.as<FrameworkElement>() : control.element;
+  const auto measured = control.link && (!control.geometry || control.visible())
+      ? control.slot.as<FrameworkElement>() : control.element;
   const float infinity = std::numeric_limits<float>::infinity();
   measured.Measure({infinity, infinity});
   const auto size = measured.DesiredSize();
@@ -391,7 +434,7 @@ void Controls::remove(peach_node node) {
 
 winrt::com_ptr<IRawElementProviderFragmentRoot> Controls::automationProvider(peach_node node) const {
   const auto found = controls_.find(node);
-  if (found == controls_.end()) return nullptr;
+  if (found == controls_.end() || !found->second.visible()) return nullptr;
   const auto link = found->second.link ? found->second.link : menuLink_;
   return link.AutomationProvider().try_as<IRawElementProviderFragmentRoot>();
 }
@@ -400,7 +443,7 @@ std::vector<winrt::com_ptr<IRawElementProviderFragmentRoot>> Controls::automatio
   std::vector<winrt::com_ptr<IRawElementProviderFragmentRoot>> providers;
   bool hasMenu = false;
   for (const auto& [node, control] : controls_) {
-    if (!control.frame || control.frame->width <= 0 || control.frame->height <= 0) continue;
+    if (!control.visible()) continue;
     if (!control.link) {
       hasMenu = true;
       continue;
@@ -422,14 +465,28 @@ void Controls::layout(peach_core* core, peach_surface surface, float scale) {
   scale_ = scale;
   std::vector<peach_node> removed;
   for (auto& [node, control] : controls_) {
-    peach_rect frame{};
-    if (peach_node_bounding_client_rect(core, node, &frame) != PEACH_OK) {
+    const auto next = measureControl(core, surface, node);
+    if (!next) {
       removed.push_back(node);
       continue;
     }
-    if (!scaleChanged && control.frame && control.frame->x == frame.x && control.frame->y == frame.y &&
-        control.frame->width == frame.width && control.frame->height == frame.height) continue;
-    control.frame = frame;
+    if (!scaleChanged && control.geometry == next) continue;
+    control.geometry = next;
+    control.slot.Visibility(control.visible() ? Visibility::Visible : Visibility::Collapsed);
+    if (!control.visible()) continue;
+    const auto& frame = next->frame;
+    const auto& clip = next->clip;
+    control.slot.Opacity(next->opacity);
+    if (clip.width < frame.width || clip.height < frame.height) {
+      auto bounds = control.slot.Clip();
+      if (!bounds) {
+        bounds = Microsoft::UI::Xaml::Media::RectangleGeometry();
+        control.slot.Clip(bounds);
+      }
+      bounds.Rect({float(clip.x - frame.x), float(clip.y - frame.y), float(clip.width), float(clip.height)});
+    } else {
+      control.slot.Clip(nullptr);
+    }
     if (!control.link) {
       Canvas::SetLeft(control.slot, frame.x);
       Canvas::SetTop(control.slot, frame.y);

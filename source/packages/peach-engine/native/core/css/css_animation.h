@@ -149,13 +149,12 @@ private:
     bool hasBackgroundPosition = false, backgroundChanged = false;
     peach::css::Records sampled;
     // channels the platform animates on the layer until presentedUntil; a presented opacity
-    // keeps its last frame-sampled entry as the model.
+    // keeps the un-animated base opacity as the layer model so Core Animation fill modes
+    // reveal the CSS base value without flashing when the animation ends.
     std::vector<peach_motion_property> presented;
     double presentedUntil = 0;
     // the style the layer is asked with, held until the start of every run is settled
     std::shared_ptr<const peach::css::ComputedStyle> unsettled;
-    peach_style_entry heldOpacity{};
-    bool heldOpacityVisible = false;
     bool presentsOpacity() const { return std::ranges::find(presented, PEACH_MOTION_OPACITY) != presented.end(); }
     bool presentsTransform() const { return presented.size() > size_t(presentsOpacity()); }
   };

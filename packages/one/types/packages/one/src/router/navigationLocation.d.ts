@@ -1,4 +1,4 @@
-import { type PageRoute } from "../../../one-route-manifest/src/manifest.js";
+import { type PageRoute, type RouteModule } from "../../../one-route-manifest/src/manifest.js";
 import { type RouteParams } from "../../../one-route-manifest/src/match.js";
 type Param = string | number | boolean | null | undefined;
 export type SearchUpdate = Record<string, Param | readonly Param[]>;
@@ -6,6 +6,7 @@ export type NavigationTarget = string | {
     pathname: string;
     params?: SearchUpdate;
 };
+export declare function layoutInstanceId(layout: RouteModule, params: RouteParams): string;
 export declare function resolveHref(href: NavigationTarget): string;
 export declare function displayHref(href: string): string;
 export declare function applySearchParams(href: string, changes?: Record<string, unknown>): string;

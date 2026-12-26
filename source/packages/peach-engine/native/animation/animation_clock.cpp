@@ -190,7 +190,7 @@ struct ClockRuntimeState {
       cur = prev;
     }
   }
-  void frMergeNextDue(double candidate_ms) {
+  void frMergeNextDue(uint64_t frame_number, double candidate_ms) {
     if (!std::isfinite(candidate_ms)) return;
     if (!table_relay.bound()) {
       record().mergeNextDueMs(candidate_ms);
@@ -203,7 +203,13 @@ struct ClockRuntimeState {
       const double cur = FrameRecord::bitsToDouble(static_cast<uint64_t>(cur_bits));
       if (std::isfinite(cur) && cur <= candidate_ms) return;
       const int64_t prev = table_relay.cmpxchg_i64(off, cur_bits, next_bits);
-      if (prev == cur_bits) return;
+      if (prev == cur_bits) {
+        // after present the display can be asleep on demand_wake instead of ack_wake.
+        auto& rec = record();
+        if (frLoadU64(offsetof(FrameRecord, present_number), rec.present_number) >= frame_number)
+          frSignal(offsetof(FrameRecord, demand_wake), rec.demand_wake);
+        return;
+      }
       cur_bits = prev;
     }
   }
@@ -708,7 +714,7 @@ EMSCRIPTEN_KEEPALIVE void peach_frame_answer(uint32_t producer_id, uint64_t fram
   if (next_due_ms == std::numeric_limits<double>::infinity())
     peach_frame_request(peach::animation::kDemandAnimation);
   else
-    state.frMergeNextDue(next_due_ms);
+    state.frMergeNextDue(frame_number, next_due_ms);
   state.frStoreU64(offsetof(FrameRecord, answered) + producer_id * sizeof(uint64_t),
                    rec.answered[producer_id], frame_number);
   peach::animation::signalProducerProgress();

@@ -8,6 +8,7 @@ import {
   useState,
   type ComponentType,
 } from 'react'
+import { layoutInstanceId } from './navigationLocation'
 import {
   NavigatorScreensContext,
   SplitControlsContext,
@@ -25,12 +26,7 @@ import {
   type ScreenEntry,
   type StackScreenOptions,
 } from './Stack'
-import {
-  layoutInstanceId,
-  layoutScreenAtLocation,
-  layoutScreens,
-  routeChain,
-} from './stackState'
+import { layoutScreenAtLocation, layoutScreens, routeChain } from './stackState'
 import { WebSplitHost } from './webSplitHost'
 import { compactWindowWidth, useCompactWebWindow } from './windowCompact'
 import type { Entry, Navigation, NavigationOptions, NavigationTarget } from './navigation'

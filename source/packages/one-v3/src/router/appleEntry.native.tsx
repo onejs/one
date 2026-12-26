@@ -9,7 +9,7 @@ import { startAppleRoot } from '@one/runtime/one/start-apple-root'
 import { onReactRenderError } from '@one/runtime/web/react-client'
 import { CommandWindow } from '../commands/react'
 import { attachCommandFocus } from '../commands/runtime'
-import { configureDesktop, DesktopWindow } from '../desktop/runtime'
+import { configureDesktop, DesktopWindow, windowOpened } from '../desktop/runtime'
 import { prepareNativeInitialRoute } from './initialRoute'
 import { nativeRouteHref, type OneLinkingConfig } from './nativeLinks'
 import { nativeLoaderTransport } from './nativeLoader'
@@ -210,7 +210,10 @@ export function createAppleApp(
     )
   }
   if (platform === 'macos' && desktop) {
-    installMacWindowRenderer((id, path) => prepare({}, { id, path }), attachCommandFocus)
+    installMacWindowRenderer(async (id, path) => {
+      const [app] = await Promise.all([prepare({}, { id, path }), windowOpened(id)])
+      return app
+    }, attachCommandFocus)
     configureDesktop(desktop)
   } else {
     startAppleRoot(platform, prepare)

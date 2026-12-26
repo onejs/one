@@ -127,6 +127,8 @@ enum Param : uint8_t {
 };
 
 constexpr double kFirstLine = -1;
+// an app's AlignmentIDs count down from here
+constexpr double kAppGuide = -100;
 constexpr double kFirstBaseline = -2;
 constexpr double kLastBaseline = -3;
 struct Baselines { double first = NAN; double last = NAN; };
@@ -169,6 +171,7 @@ struct Cache {
     Proposal proposal{};
     Insets inherited{};
     Insets bleed{};
+    Insets band{};
     ListMargins listMargins{};
     double x = 0;
     double y = 0;
@@ -222,6 +225,8 @@ class Tree {
   // inside its content insets, else the window's safe region; NaN on an axis nothing has sized
   Size container{NAN, NAN};
   bool containerRead = false;
+  // where the view an overlay or background is being placed on holds the layer's guides; NaN without
+  double hostGuideX = NAN, hostGuideY = NAN;
   // the safe area beyond the window's content, or a hosting view's: how far a view whose edge lies
   // in it may grow to the window edge
   Insets band;
@@ -310,11 +315,14 @@ struct ContentBounds {
 ContentBounds contentBounds(Tree& tree, int32_t node, Size size, Proposal proposal);
 
 // lays out node's children inside node at size, as proposed; inherited is the
-// safe area at node's own edges and bleed the safe area beyond them, out to the window edge
+// safe area at node's own edges and bleed the distance from them to the window edge
 void placeChildren(Tree& tree, int32_t node, Size size, Proposal proposal, Insets inherited = {},
                    Insets bleed = {});
+void placeChildren(Tree& tree, int32_t node, Size size, Proposal proposal, Insets inherited,
+                   Insets bleed, Insets band);
 void placeWindowRoot(Tree& tree, int32_t node, Size size, Insets insets);
 Baselines explicitBaselines(Tree& tree, int32_t node, Size size, Proposal proposal);
 double explicitAlignment(Tree& tree, int32_t node, Size size, Proposal proposal, double guide, bool horizontal);
+double heldGuide(Tree& tree, int32_t node, Size size, Proposal proposal, double guide, bool horizontal);
 
 }  // namespace peach_swift

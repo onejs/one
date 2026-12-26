@@ -1,4 +1,4 @@
-import { existsSync, statSync } from 'node:fs'
+import { watchStat } from './hostFiles'
 import { dirname, modulePath, relative, resolve } from './hostPaths'
 import { oxcErrorText, parseSync, Visitor } from './oxc'
 import { SourceEdits } from './sourceEdits'
@@ -91,7 +91,7 @@ function insensitivePattern(pattern: string) {
 function globBase(pattern: string) {
   let directory = dirname(pattern)
   while (dynamicPattern.test(directory)) directory = dirname(directory)
-  while (!existsSync(directory)) {
+  while (!watchStat(directory)?.isDirectory()) {
     const parent = dirname(directory)
     if (parent === directory) break
     directory = parent
@@ -291,10 +291,7 @@ export function importMetaGlob(root: string, tsConfigPaths = true): CompilerPlug
                   onlyFiles: false,
                 })) {
                   const child = modulePath(entry)
-                  if (
-                    isVisible(child) &&
-                    statSync(child, { throwIfNoEntry: false })?.isDirectory()
-                  )
+                  if (isVisible(child) && watchStat(child)?.isDirectory())
                     watchDirectories.add(child)
                 }
             }

@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util'
 import { removeRetrying, renameRetrying } from '@one/bundler/host-files'
 import { findProjectModule } from '@one/bundler/module-resolver'
 import { requireWindowsReleaseHost } from '@one/native-engine/native-hosts'
-import { bundleWindowsApp } from './bundle'
+import { bundleDesktopApp } from '../desktop/bundle'
 import {
   verifyWindowsRuntime,
   windowsHostExecutable,
@@ -39,7 +39,8 @@ export async function buildInstalledWindowsApp(toolDirectory: string, args: stri
   const previous = join(work, 'previous')
   let published = false
   try {
-    const { code, nativeApp } = await bundleWindowsApp({
+    const { code, nativeApp } = await bundleDesktopApp({
+      platform: 'windows',
       root,
       output: work,
       dependencyRoot: await realpath(toolDirectory),

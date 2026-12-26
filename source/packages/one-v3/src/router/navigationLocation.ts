@@ -1,4 +1,4 @@
-import { parseRoutePattern, type PageRoute } from '@one/route-manifest'
+import { parseRoutePattern, type PageRoute, type RouteModule } from '@one/route-manifest'
 import { matchRoute, type RouteParams } from '@one/route-manifest/match'
 import type { Location } from './navigation'
 type Param = string | number | boolean | null | undefined
@@ -17,6 +17,13 @@ function encodeParam(value: NonNullable<Param> | readonly Param[]) {
   return Array.isArray(value)
     ? value.map(encodePathPart).join('/')
     : encodePathPart(value)
+}
+
+export function layoutInstanceId(layout: RouteModule, params: RouteParams): string {
+  const values = layout.segments.flatMap((segment) =>
+    'name' in segment ? [params[segment.name]] : [],
+  )
+  return JSON.stringify([layout.file, layout.pattern, ...values])
 }
 
 export function resolveHref(href: NavigationTarget): string {

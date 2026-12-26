@@ -36,11 +36,8 @@ peach_damage::Damage visualDamage(int slot, double left, double top, double righ
 
 peach_damage::Damage backingDamage(int slot, const peach_damage::Damage& local, int root);
 
-// `damage` cut by every overflow-clipping ancestor's bounds: none when a clip
-// swallows it or an ancestor clips to an empty box; an unmeasured clip passes
-// it through
-peach_damage::Damage clipToOverflowAncestors(int slot, peach_damage::Damage damage,
-                                             bool clipEmpty = true);
+// unmeasured clips leave damage intact
+peach_damage::Damage clipToOverflowAncestors(int slot, peach_damage::Damage damage);
 
 }  // namespace peach_scene
 

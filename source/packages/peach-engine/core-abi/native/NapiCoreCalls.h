@@ -2,6 +2,7 @@
 
 #include "../core/calls.h"
 #include "../mount/PeachMeasurement.h"
+#include "../peach_core_gesture.h"
 
 #include <node_api.h>
 
@@ -74,11 +75,8 @@ struct Call {
     }
   }
 
-  // handles arrive as exact javascript numbers (web/handle.ts)
-  uint64_t node(size_t index) const {
-    const auto result = num(index);
-    return result > 0 ? static_cast<uint64_t>(result) : 0;
-  }
+  peach_node node(size_t index) const { return core_calls::handleFromNumber(num(index)); }
+  peach_resource resource(size_t index) const { return core_calls::handleFromNumber<peach_resource>(num(index)); }
 
   template<class T> std::span<T> array(size_t index, napi_typedarray_type expected) const {
     size_t length = 0;
@@ -100,10 +98,59 @@ struct Call {
   }
 };
 
+inline napi_value number(napi_env env, double input) {
+  napi_value value;
+  napi_create_double(env, input, &value);
+  return value;
+}
+
+inline napi_value boolean(napi_env env, bool input) {
+  napi_value value;
+  napi_get_boolean(env, input, &value);
+  return value;
+}
+
+inline napi_value text(napi_env env, std::string_view input) {
+  napi_value value;
+  napi_create_string_utf8(env, input.data(), input.size(), &value);
+  return value;
+}
+
+inline napi_value handle(napi_env env, uint64_t id) {
+  return text(env, std::to_string(id));
+}
+
 inline void setNumber(napi_env env, napi_value object, const char* key, double value) {
-  napi_value field;
-  napi_create_double(env, value, &field);
-  napi_set_named_property(env, object, key, field);
+  napi_set_named_property(env, object, key, number(env, value));
+}
+
+template<void (*wakeRuntime)() = nullptr>
+inline peach_status attachGestures(peach_core* core, napi_env env) {
+  const peach_gesture_host gestures{env, nullptr,
+    [](void* user, peach_recognizer recognizer, peach_pointer_phase phase,
+       const peach_gesture_pointer* points, size_t count, double, uint32_t contentTouch) {
+      const auto env = static_cast<napi_env>(user);
+      napi_value global, callback, batch;
+      if (napi_get_global(env, &global) != napi_ok ||
+          napi_get_named_property(env, global, "peachGesturePointer", &callback) != napi_ok) return;
+      napi_create_array_with_length(env, count, &batch);
+      for (size_t index = 0; index < count; ++index) {
+        const auto& point = points[index];
+        napi_value entry;
+        napi_create_object(env, &entry);
+        setNumber(env, entry, "pointer", point.pointer);
+        napi_set_named_property(env, entry, "stationary", boolean(env, point.stationary));
+        setNumber(env, entry, "x", point.x);
+        setNumber(env, entry, "y", point.y);
+        setNumber(env, entry, "surfaceX", point.surface_x);
+        setNumber(env, entry, "surfaceY", point.surface_y);
+        napi_set_element(env, batch, index, entry);
+      }
+      const napi_value args[] = {handle(env, recognizer), number(env, phase), batch, boolean(env, contentTouch)};
+      napi_call_function(env, global, callback, std::size(args), args, nullptr);
+      if constexpr (wakeRuntime != nullptr) wakeRuntime();
+    }, nullptr};
+  return peach_core_set_gesture_host(core, &gestures);
 }
 
 inline napi_value rect(napi_env env, const peach_rect& box) {

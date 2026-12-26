@@ -9,22 +9,22 @@ import type { ClipboardGetStringOptions, ClipboardSetStringOptions } from './typ
 export type * from './types'
 
 declare global {
-  function __peachCall(op: 'readLinuxClipboard'): Promise<string>
-  function __peachCall(op: 'writeLinuxClipboard', value: string): boolean
+  function __peachCall(op: 'readClipboard'): Promise<string>
+  function __peachCall(op: 'writeClipboard', value: string): boolean
 }
 
 export const Clipboard = Object.freeze({
   ...shared,
   getString(options?: ClipboardGetStringOptions) {
     assertGetStringOptions(options, 'getString')
-    return __peachCall('readLinuxClipboard')
+    return __peachCall('readClipboard')
   },
   async setString(value: string, options?: ClipboardSetStringOptions) {
     assertSetStringText(value)
     assertSetStringOptions(options, 'setString')
-    return __peachCall('writeLinuxClipboard', value)
+    return __peachCall('writeClipboard', value)
   },
   async hasString() {
-    return Boolean(await __peachCall('readLinuxClipboard'))
+    return Boolean(await __peachCall('readClipboard'))
   },
 })

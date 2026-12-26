@@ -11,7 +11,7 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { findProjectModule } from '@one/bundler/module-resolver'
-import { bundleLinuxApp } from './bundle'
+import { bundleDesktopApp } from '../desktop/bundle'
 import {
   linuxArch,
   linuxRuntimeFiles,
@@ -56,7 +56,8 @@ export async function buildInstalledLinuxApp(
   await mkdir(dirname(output), { recursive: true })
   const work = await mkdtemp(join(dirname(output), '.linux-build-'))
   try {
-    const { code, nativeApp } = await bundleLinuxApp({
+    const { code, nativeApp } = await bundleDesktopApp({
+      platform: 'linux',
       root,
       output: work,
       dependencyRoot: await realpath(toolDirectory),

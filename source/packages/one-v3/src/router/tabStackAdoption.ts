@@ -1,9 +1,10 @@
 import { createContext, type ReactElement, type ReactNode } from 'react'
+import { layoutInstanceId } from './navigationLocation'
 import {
   layoutDepth,
-  layoutInstanceId,
   layoutScreenAtLocation,
   routeChain,
+  sameParameter,
   screenName,
   type StackFrame,
 } from './stackState'
@@ -54,14 +55,6 @@ export const ParentTabStackContext = /* @__PURE__ */ createContext<
 export const NestedTabStackContext = /* @__PURE__ */ createContext<
   NestedTabStack | undefined
 >(undefined)
-
-function sameParameter(a: RouteParams[string], b: RouteParams[string]) {
-  return Array.isArray(a)
-    ? Array.isArray(b) &&
-        a.length === b.length &&
-        a.every((value, index) => value === b[index])
-    : a === b
-}
 
 function sameRouteModule(a: RouteModule, b: RouteModule) {
   return a.file === b.file && a.pattern === b.pattern

@@ -1,18 +1,22 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { join } from 'node:path'
+import type { AndroidRuntimeTarget } from './runtime'
 
 export const androidBuildToolsVersion = '37.0.0'
 
-type AndroidHost = {
+export type AndroidHost = {
   readonly platform: NodeJS.Platform
   readonly environment: Readonly<Record<string, string | undefined>>
-  readonly home: string
 }
 
 // where Android Studio installs the SDK on each host, unless a variable names it
-export function androidSdkLocation({ platform, environment, home }: AndroidHost) {
+export function androidSdkLocation({
+  platform,
+  environment,
+  home,
+}: AndroidHost & { readonly home: string }) {
   if (environment.ANDROID_HOME) return environment.ANDROID_HOME
   if (environment.ANDROID_SDK_ROOT) return environment.ANDROID_SDK_ROOT
   if (platform === 'darwin') return join(home, 'Library/Android/sdk')
@@ -22,6 +26,7 @@ export function androidSdkLocation({ platform, environment, home }: AndroidHost)
 }
 
 export const androidBunNdk = '27.1.12297006'
+export const androidNdkApi = 29
 
 export function androidSdk() {
   const sdk = androidSdkLocation({
@@ -36,11 +41,15 @@ export function androidSdk() {
   return sdk
 }
 
+function executable(path: string, platform: NodeJS.Platform) {
+  return platform === 'win32' ? path + '.exe' : path
+}
+
 export function androidEmulator(
   sdk: string,
   platform: NodeJS.Platform = process.platform,
 ) {
-  return join(sdk, 'emulator', platform === 'win32' ? 'emulator.exe' : 'emulator')
+  return executable(join(sdk, 'emulator/emulator'), platform)
 }
 
 // the build tools a build runs, named as the host's SDK ships them: Windows ships the native
@@ -50,12 +59,10 @@ export function androidBuildTools(
   platform: NodeJS.Platform = process.platform,
 ) {
   const directory = join(sdk, 'build-tools', androidBuildToolsVersion)
-  const native = (name: string) =>
-    join(directory, platform === 'win32' ? name + '.exe' : name)
   return {
     directory,
-    aapt2: native('aapt2'),
-    zipalign: native('zipalign'),
+    aapt2: executable(join(directory, 'aapt2'), platform),
+    zipalign: executable(join(directory, 'zipalign'), platform),
     d8: join(directory, 'lib', 'd8.jar'),
     apksigner: join(directory, 'lib', 'apksigner.jar'),
   }
@@ -85,39 +92,43 @@ export function androidNdkTool(
   name: string,
   platform: NodeJS.Platform = process.platform,
 ) {
-  return join(
-    androidNdkToolchain(ndk, platform),
-    'bin',
-    platform === 'win32' ? name + '.exe' : name,
-  )
+  return executable(join(androidNdkToolchain(ndk, platform), 'bin', name), platform)
 }
-
-export type AndroidArch = 'aarch64' | 'x86_64'
 
 // the NDK's clang for one Android target. its per-target compilers are scripts, which Windows runs
 // only through a shell, so each compile and link starts clang itself and names the target
 export function androidClang(
   ndk: string,
-  arch: AndroidArch,
+  target: AndroidRuntimeTarget,
   platform: NodeJS.Platform = process.platform,
 ) {
+  const arch = target === 'android' ? 'aarch64' : 'x86_64'
   return {
     cc: androidNdkTool(ndk, 'clang', platform),
     cxx: androidNdkTool(ndk, 'clang++', platform),
-    target: `--target=${arch}-linux-android29`,
+    ar: androidNdkTool(ndk, 'llvm-ar', platform),
+    target: `--target=${arch}-linux-android${androidNdkApi}`,
   }
 }
 
 export type AndroidClang = ReturnType<typeof androidClang>
 
-// the packager runs java and javac from JAVA_HOME when it is set, as gradle does
+export function jdkTool(
+  name: 'java' | 'javac' | 'jar' | 'keytool' | 'jarsigner',
+  { platform, environment }: AndroidHost = {
+    platform: process.platform,
+    environment: process.env,
+  },
+) {
+  const home = environment.JAVA_HOME
+  return executable(home ? join(home, 'bin', name) : name, platform)
+}
+
 export function requireJdk() {
-  const home = process.env.JAVA_HOME
-  if (home) process.env.PATH = join(home, 'bin') + delimiter + process.env.PATH
-  if (
-    spawnSync('javac', ['-version'], { stdio: 'ignore', windowsHide: true }).status !== 0
-  )
+  const compiler = jdkTool('javac')
+  const result = spawnSync(compiler, ['-version'], { stdio: 'ignore', windowsHide: true })
+  if (result.status !== 0)
     throw new Error(
-      'No JDK found. Install JDK 17 or 21, then put it on your PATH or set JAVA_HOME to it.',
+      `Could not run ${compiler}. Install JDK 17 or 21, then set JAVA_HOME to it or unset JAVA_HOME to use PATH.`,
     )
 }

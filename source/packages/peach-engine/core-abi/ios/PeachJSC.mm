@@ -298,6 +298,7 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   std::array<std::unordered_map<peach_node, TableReportBinding>, 2> _tableReports;
   uint64_t _tableWindowGeneration;
   std::unordered_map<peach_node, UIEdgeInsets> _pendingScrollInsets;
+  peach_rect _titlebarArea;
   NSDictionary* _commands;
   PeachPasskeys* _passkeys;
   JSGlobalContextRef _context;
@@ -2082,8 +2083,12 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
       for (size_t i = 0; i < 4; ++i) device.corner_radii[i] = number(9 + i);
       status = op == PeachCoreOp::createSurface ? peach_surface_create(_core, &device, &_surface)
                                                : peach_surface_set_device(_core, _surface, &device);
-      if (status == PEACH_OK && op == PeachCoreOp::createSurface && self.mount)
-        status = peach_scroll_host(_core, _surface, PEACH_SCROLL_HOST_PLATFORM);
+      if (status == PEACH_OK && op == PeachCoreOp::createSurface) {
+        if (_titlebarArea.width > 0 && _titlebarArea.height > 0)
+          peach_css_titlebar_area(_core, _surface, &_titlebarArea);
+        if (self.mount)
+          status = peach_scroll_host(_core, _surface, PEACH_SCROLL_HOST_PLATFORM);
+      }
       result = JSValueMakeNumber(context, _surface);
       break;
     }
@@ -2091,6 +2096,7 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
 #if PEACH_NATIVE_MARKDOWN
       _markdown = nil;
 #endif
+      peach::core_calls::detachSurface(_core, _surface);
       peach_surface_destroy(_core, _surface);
       _surface = 0;
       break;
@@ -2455,6 +2461,11 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
     if (const auto status = peach_surface_set_device(_core, _surface, &device); status != PEACH_OK)
       [self report:@"the core could not update the app window" status:status];
   [self contentSizeChanged];
+}
+
+- (void)setTitlebarArea:(peach_rect)area {
+  _titlebarArea = area;
+  if (_core && _surface) peach_css_titlebar_area(_core, _surface, &_titlebarArea);
 }
 
 - (void)tick:(double)time {

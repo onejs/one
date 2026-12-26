@@ -88,7 +88,7 @@ if (import.meta.main) {
   const sdk = androidSdk()
   const ndk = join(sdk, 'ndk', androidBunNdk)
   const llvm = join(androidNdkToolchain(ndk), 'bin') + '/'
-  const clang = androidClang(ndk, 'aarch64')
+  const clang = androidClang(ndk, 'android')
   const make = (build: string, ...args: string[]) =>
     execFileSync(
       'make',

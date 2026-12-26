@@ -2,26 +2,15 @@ export const Urgent = 1
 export const Transition = 2
 export const Store = 4
 export const Default = 8
-// takes the default updates made while others render, and the other way round, so a render
-// finishes with the state it began with
-export const OtherDefault = 16
-export const anyDefault = Default | OtherDefault
-export type DefaultLane = typeof Default | typeof OtherDefault
-export type Lane = typeof Urgent | typeof Transition | typeof Store | DefaultLane
+export type Lane = typeof Urgent | typeof Transition | typeof Store | typeof Default
+// what came in the lane of a render under way, until that render ends. no render takes it
+export const Held = 16
 
-export function laneRecord(): Record<Lane, number> {
-  return { [Urgent]: 0, [Transition]: 0, [Store]: 0, [Default]: 0, [OtherDefault]: 0 }
+export function laneRecord(): Record<Lane | typeof Held, number> {
+  return { [Urgent]: 0, [Transition]: 0, [Store]: 0, [Default]: 0, [Held]: 0 }
 }
 
-export function isDefault(lane: Lane): lane is DefaultLane {
-  return lane === Default || lane === OtherDefault
-}
-
-export function otherDefault(lane: DefaultLane): DefaultLane {
-  return lane === Default ? OtherDefault : Default
-}
-
-type Update<T> = { lane: Lane | 0; value: T }
+export type Update<T> = { lane: Lane | typeof Held | 0; value: T }
 
 export type Queue<T> = {
   pending: Update<T>[]

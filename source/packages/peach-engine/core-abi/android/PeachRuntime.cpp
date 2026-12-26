@@ -210,7 +210,7 @@ struct Runtime {
   jobject host = nullptr;
   // started by a background job, before any activity attached a window
   bool headless = false;
-  jmethodID scheduleDisplay = nullptr, publish = nullptr, loadImage = nullptr;
+  jmethodID scheduleDisplay = nullptr, publish = nullptr, loadImage = nullptr, cancelImage = nullptr;
   jmethodID stepFrameScroll = nullptr, finishDisplayFrame = nullptr;
   jmethodID platformAttachments = nullptr;
   jmethodID pagerPageOffset = nullptr;
@@ -328,6 +328,8 @@ struct Runtime {
   uint32_t framesSinceIdleTrim = 0;
   uint32_t retiredSinceIdleTrim = 0;
   wgpu::Device readyDrawnDevice;
+  // the surface whose layers were read last
+  peach_surface layersSurface = 0;
   peach_surface drawnSurface = 0;
   uint64_t drawnRevision = 0;
   std::vector<peach_layer_peer> drawnChanges;
@@ -399,14 +401,20 @@ struct Runtime {
     }
   }
 
-  uint64_t projectDrawn() {
-    if (drawnSurface != surface) return 0;
+  // reads the layers of a page with a scroller: what is too far out of sight to need a view, and what
+  // the drawn surface shows. answers how often the latter changed, and 0 while there is no such surface
+  uint64_t projectLayers() {
     const peach_core_impl::SurfaceScope scope(core, surface);
     if (!scope) return 0;
+    const bool drawn = drawnSurface == surface, first = layersSurface != surface;
+    if (first && !drawn && !peach_core_impl::layersScroll(core)) return 0;
+    layersSurface = surface;
+    peach_core_impl::layersSetDrawn(core, drawn);
+    const uint64_t revision = drawn ? drawnRevision : 0;
     auto platform = static_cast<jlongArray>(
-        env->CallObjectMethod(activity, platformAttachments, static_cast<jboolean>(drawnRevision == 0)));
+        env->CallObjectMethod(activity, platformAttachments, static_cast<jboolean>(first)));
     if (env->ExceptionCheck()) return 0;
-    if (!platform && drawnRevision && !peach_core_impl::layersPending(core)) return drawnRevision;
+    if (!platform && !peach_core_impl::layersPending(core)) return revision;
     if (platform) {
       const auto length = env->GetArrayLength(platform);
       std::vector<jlong> values(length);
@@ -429,7 +437,7 @@ struct Runtime {
           auto& changes = *static_cast<std::vector<peach_layer_peer>*>(owner);
           changes.assign(peers, peers + count);
         });
-    if (status != PEACH_OK) return 0;
+    if (status != PEACH_OK || !drawn) return 0;
     for (const auto& peer : drawnChanges) gpu.bindDrawn(core, surface, peer.node, peer.draws_content);
     if (!drawnChanges.empty() || !drawnRevision) ++drawnRevision;
     return drawnRevision;
@@ -624,7 +632,10 @@ struct Runtime {
       env->GetDoubleArrayRegion(bounds, 0, 4, window);
       env->DeleteLocalRef(bounds);
     } else {
-      if (env->ExceptionCheck() || !peach_core_impl::layersDrawsNode(core, target))
+      if (env->ExceptionCheck()) return JSValueMakeNull(context);
+      const peach_core_impl::SurfaceScope scope(core, surface);
+      if (!scope || (!peach_core_impl::layersDrawsNode(core, target) &&
+          !peach_core_impl::layersOutOfSight(core, peach_core_impl::slotOf(core, target))))
         return JSValueMakeNull(context);
       peach_rect drawn{};
       if (peach_node_bounding_client_rect(core, target, &drawn) != PEACH_OK)
@@ -1091,6 +1102,11 @@ struct Runtime {
       runtime.env->DeleteLocalRef(description);
     };
     if (peach_core_create(&services, &core) != PEACH_OK) return false;
+    peach_core_resource_canceller(core, [](void* user, peach_resource resource) {
+      auto& runtime = *static_cast<Runtime*>(user);
+      if (!runtime.activity || !runtime.cancelImage) return;
+      runtime.env->CallVoidMethod(runtime.activity, runtime.cancelImage, static_cast<jint>(resource));
+    }, this);
     attachCoreCalls();
     peach_paint_set_constrained_memory(1);
     peach_core_impl::painterUseAndroidFonts(core);
@@ -1597,6 +1613,23 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     const bool hold = op == "holdLaunchScreen";
     env->CallVoidMethod(activity, launchScreen, static_cast<jboolean>(hold),
         static_cast<jboolean>(!hold && value(1) != 0));
+    return result;
+  }
+  if (op == "animateScroll" && activity) {
+    const auto handle = static_cast<peach_node>(node(1));
+    double x = value(2), y = value(3);
+    const peach_core_impl::SurfaceScope scope(core, handle);
+    if (!scope) return result;
+    peach_core_impl::settleLayout(core);
+    const int slot = peach_core_impl::slotOf(core, handle);
+    if (peach_core_impl::hostedCssScrollAxis(core, slot) < 0) {
+      // overflow:hidden has no Android scroll view.
+      peach_core_animate_scroll(core, handle, x, y);
+      return result;
+    }
+    peach_core_impl::cssScrollTarget(core, handle, 3, x, y, NAN, NAN);
+    x += peach_core_impl::hostedCssScrollOrigin(core, slot);
+    env->CallVoidMethod(activity, commandScroll, static_cast<jlong>(handle), 0, x, y, JNI_TRUE);
     return result;
   }
   if ((op == "scrollTo" || op == "scrollToEnd" || op == "flashScrollIndicators") && activity) {
@@ -2441,6 +2474,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.measureWindow = env->GetMethodID(type, "measureWindow", "(J)[D");
     runtime.scheduleMeasurements = env->GetMethodID(type, "scheduleMeasurements", "()V");
     runtime.loadImage = env->GetMethodID(type, "loadImage", "(ILjava/lang/String;)V");
+    runtime.cancelImage = env->GetMethodID(type, "cancelImage", "(I)V");
     runtime.requestImage = env->GetMethodID(type, "requestImage", "(ILjava/lang/String;Ljava/lang/String;Z)V");
 #ifdef PEACH_ANDROID_DRAWING
     runtime.configureDrawing = env->GetMethodID(type, "configureDrawing", "(JZ)V");
@@ -2817,7 +2851,7 @@ host::FrameResult Runtime::mountFrame(double time) {
     env->SetLongArrayRegion(retired, 0, count, retiredMounts.data());
     retiredMounts.clear();
   }
-  const auto revision = projectDrawn();
+  const auto revision = projectLayers();
   if (++framesSinceIdleTrim >= 40 || retiredSinceIdleTrim >= 32)
     env->CallVoidMethod(activity, scheduleIdleTrim);
   env->CallVoidMethod(activity, publish, reinterpret_cast<jlong>(core), surface, retired,
@@ -3248,15 +3282,12 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportScroll
     jdouble vx, jdouble vy, jdouble time, jint scrollSource) {
   if (!runtime.surface) return;
   const auto handle = static_cast<peach_node>(node);
-  auto source = scrollSource == 2 ? PEACH_SCROLL_LAYOUT
+  const auto source = scrollSource == 2 ? PEACH_SCROLL_LAYOUT
       : scrollSource == 1 ? PEACH_SCROLL_USER : PEACH_SCROLL_PROGRAMMATIC;
   {
     const peach_core_impl::SurfaceScope scope(runtime.core, runtime.surface);
     const int slot = scope ? peach_core_impl::slotOf(runtime.core, handle) : -1;
     x -= peach_core_impl::hostedCssScrollOrigin(runtime.core, slot);
-    // a css scroller's view reports only what the reader moved
-    if (source != PEACH_SCROLL_LAYOUT && peach_core_impl::hostedCssScrollAxis(runtime.core, slot) >= 0)
-      source = PEACH_SCROLL_USER;
   }
   peach_scroll_report(runtime.core, runtime.surface, handle,
       static_cast<peach_scroll_phase>(phase), x, y, vx, vy, time, source);
@@ -3667,6 +3698,11 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_imageRea
     if (parsed) loading->svg = *parsed;
     if (picture) loading->hostImage.reset(env->NewGlobalRef(picture),
         [](jobject reference) { runtime.env->DeleteGlobalRef(reference); });
+  }
+  if (parsed) {
+    const auto size = (*parsed)->size();
+    return peach_core_resource_size(runtime.core, resource,
+        static_cast<uint32_t>(size.width()), static_cast<uint32_t>(size.height()), 0) == PEACH_OK;
   }
   if (encoded) {
     const auto size = env->GetArrayLength(encoded);

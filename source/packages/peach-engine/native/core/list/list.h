@@ -39,6 +39,7 @@ struct Host {
   virtual std::pair<double, double> insets(int, bool) { return {}; }
   virtual double nowMs() = 0;
   virtual uint32_t frameBudget() = 0;
+  virtual bool expandOverscan() const { return true; }
   virtual double scrollPixelScale(int scroll) = 0;
   virtual void placeRowHidden(int row) = 0;
   virtual void placeRow(int row, bool horizontal, double start) = 0;

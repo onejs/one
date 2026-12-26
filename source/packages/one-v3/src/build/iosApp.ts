@@ -113,31 +113,6 @@ export async function generateMacOSApp(
   })
 }
 
-export async function generateLinuxApp(
-  projectRoot: string,
-  output: string,
-  routerRoot?: string,
-  reactNative?: boolean,
-) {
-  return generateNativeApp(projectRoot, output, {
-    platform: 'linux',
-    routerRoot,
-    reactNative,
-  })
-}
-
-export function generateWindowsApp(
-  projectRoot: string,
-  output: string,
-  routerRoot?: string,
-) {
-  return generateNativeApp(projectRoot, output, {
-    platform: 'windows',
-    routerRoot,
-    reactNative: false,
-  })
-}
-
 export async function generateAndroidApp(
   projectRoot: string,
   output: string,
@@ -146,7 +121,7 @@ export async function generateAndroidApp(
   return generateNativeApp(projectRoot, output, { ...options, platform: 'android' })
 }
 
-async function generateNativeApp(
+export async function generateNativeApp(
   projectRoot: string,
   output: string,
   {

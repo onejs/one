@@ -26,7 +26,7 @@ export const ANDROID_NATIVE_ORACLE_DEFAULT_GREP =
 
 // library host: same runtime, its own app identity and third-party acceptance flow.
 export const ANDROID_LIBRARY_NATIVE_ORACLE_CASE_NAMES = [
-  'AndroidThirdPartyAcceptanceCase',
+  'SafeAreaContextLibraryCase',
 ] as const
 export const ANDROID_LIBRARY_NATIVE_ORACLE_DEFAULT_GREP =
   ANDROID_LIBRARY_NATIVE_ORACLE_CASE_NAMES.join('|')

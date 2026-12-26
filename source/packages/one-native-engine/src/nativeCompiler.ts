@@ -34,7 +34,6 @@ import {
   iosAppIconPreviews,
   iosLaunchScreenConfig,
 } from '../../one-v3/src/build/ios/iosAppShell'
-import { androidModuleInputs } from './androidModuleInputs'
 import { nativeAssetPlugin } from './assets'
 import { desktopReactNativeFile } from './desktopReactNativeResolve'
 import { nativeFlowSource, nativeFlowTransform } from './hostFlow'
@@ -79,21 +78,6 @@ const desktopControls = {
 }
 const desktopControlsId = '@one/internal/desktop-controls'
 
-// the .kt files under the routes directory; the route scan in the Android
-// build picks the screens among them
-function androidRouteSources(root: string, routerRoot: string | undefined) {
-  if (!routerRoot) return []
-  const directory = resolve(root, routerRoot)
-  if (!existsSync(directory)) return []
-  const entries =
-    routerRoot === '.'
-      ? readdirSync(directory, { encoding: 'utf8' })
-      : readdirSync(directory, { recursive: true, encoding: 'utf8' })
-  return entries
-    .filter((file) => file.endsWith('.kt'))
-    .sort()
-    .map((file) => join(directory, file))
-}
 const oneAppleControls = new Map(
   Object.entries(onePackage.exports).filter(([name]) => name.startsWith('./ios/')),
 )
@@ -196,14 +180,6 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       'app.ui.windows.ts',
     ].some((entry) => join(oneSource, 'app', entry) === oneApp)
   const plainAndroid = plain && platform === 'android'
-  const standaloneAndroidSources =
-    plainAndroid && oneOptions
-      ? new Set([
-          ...(androidModuleInputs(root, oneOptions)?.sources ?? []),
-          // .kt route screens compile with the app modules in a standalone host
-          ...androidRouteSources(root, routerRoot),
-        ])
-      : undefined
   const nativeAppCSS = nativeOptions?.css
   const controlCSS = isFrameworkApp
   const manifest = nativeOptions?.app
@@ -584,6 +560,20 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
         )
         if (path) return { kind: 'file', path }
       }
+      if (
+        importer.startsWith(join(oneSource, 'game') + '/') &&
+        /^typegpu(?:\/|$)/.test(specifier)
+      ) {
+        const path =
+          resolveFramework(join(root, 'package.json'), specifier).path ??
+          (dependencyRoot !== root
+            ? resolveFramework(join(dependencyRoot, 'package.json'), specifier).path
+            : undefined)
+        if (path) return { kind: 'file', path }
+        throw new Error(
+          'one/game requires the optional peer dependency "typegpu". Install it with: bun add typegpu',
+        )
+      }
       return undefined
     },
   } satisfies CompilerPlugin
@@ -708,7 +698,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       nativeSource(
         root,
         nativeAppInput(join(abi, 'android/kotlin-source-view.tsx')),
-        standaloneAndroidSources,
+        plainAndroid,
         linkedSwiftRoutes,
       ),
       ...(routerRoot === undefined

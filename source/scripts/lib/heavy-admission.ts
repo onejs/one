@@ -112,8 +112,18 @@ export function releaseHeavyWindow(): void {
     throw new Error(`tm machine grant release exited ${released.status}`)
 }
 
-export function releaseHeavyWindowIfHeld(): void {
-  if (nativeWindowAdmission()?.kind === 'heavy') releaseHeavyWindow()
+export function releaseHeavyWindowIfHeld() {
+  const grant = nativeWindowAdmission()
+  if (grant?.kind !== 'heavy') return
+  releaseHeavyWindow()
+  return grant
+}
+
+// for a command whose remaining work runs elsewhere. a window that a wider script holds
+// still covers what that script runs next.
+export function releaseOwnHeavyWindow(): void {
+  const admission = nativeWindowAdmission()
+  if (admission?.kind === 'heavy' && admission.own) releaseHeavyWindow()
 }
 
 // for a command whose remaining work runs elsewhere. a window that a wider script holds
@@ -192,6 +202,7 @@ export function ensureHeavyCoreGrant(
   requestedCores: number,
   scriptFile: string,
   args: readonly string[],
+  options?: { memoryMib?: number; maxDuration?: string },
 ): number | null {
   const cores = boundedHeavyCores(requestedCores)
   const granted =
@@ -208,27 +219,26 @@ export function ensureHeavyCoreGrant(
     (arg, index, args) =>
       arg !== '--cwd' && !arg.startsWith('--cwd=') && args[index - 1] !== '--cwd',
   )
-  const admitted = spawnSync(
-    'tm',
-    [
-      'run',
-      '--window',
-      'heavy',
-      '--here',
-      '--wait',
-      '--cores',
-      String(cores),
-      '--',
-      process.execPath,
-      ...runtimeArgs,
-      scriptFile,
-      ...args,
-    ],
-    {
-      stdio: 'inherit',
-      env: { ...process.env, PEACH_HEAVY_GRANT_REEXEC: scriptFile },
-    },
-  )
+  const tmArgs = [
+    'run',
+    '--window',
+    'heavy',
+    '--here',
+    '--wait',
+    '--cores',
+    String(cores),
+  ]
+  if (options?.memoryMib && Number.isFinite(options.memoryMib) && options.memoryMib > 0) {
+    tmArgs.push('--param', `memory_mib=${Math.floor(options.memoryMib)}`)
+  }
+  if (options?.maxDuration) {
+    tmArgs.push('--max', options.maxDuration)
+  }
+  tmArgs.push('--', process.execPath, ...runtimeArgs, scriptFile, ...args)
+  const admitted = spawnSync('tm', tmArgs, {
+    stdio: 'inherit',
+    env: { ...process.env, PEACH_HEAVY_GRANT_REEXEC: scriptFile },
+  })
   if (admitted.error) throw admitted.error
   process.exit(admitted.status ?? 1)
 }

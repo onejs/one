@@ -55,6 +55,7 @@ final class PeachVector extends View {
   private static native byte[] record(long core, long node);
   private static native long raster(long core, long node, long previous, Bitmap bitmap, float density);
   static native long decodeSvg(byte[] encoded, String url);
+  static native long retainSvg(long svg);
   static native void releaseSvg(long svg);
   static native int[] svgSize(long svg);
   static native boolean rasterSvg(long svg, Bitmap bitmap);
@@ -110,6 +111,12 @@ final class PeachVector extends View {
     Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
     bitmap.setDensity(Bitmap.DENSITY_NONE);
     return bitmap;
+  }
+
+  @Override public void draw(Canvas canvas) {
+    int saved = PeachBackground.beginDraw(this, canvas);
+    super.draw(canvas);
+    PeachBackground.endDraw(this, canvas, saved);
   }
 
   @Override protected void onDraw(Canvas canvas) {

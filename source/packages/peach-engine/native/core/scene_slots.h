@@ -30,7 +30,7 @@ Table& sceneSlots();
 inline double coveredWire = 0;
 // resolves an imported node's style into its lanes as a style import does, with `opacity` in
 // place of the imported opacity when it is finite
-void resolveImportedStyle(int slot, double opacity);
+void resolveImportedStyle(int slot, double opacity, double shadowOpacity = NAN);
 // the opacity an imported node's last import sent, nan when it has none
 double importedOpacity(int slot);
 // what the last producer publish sent beside its packet; valid until the next publish
@@ -65,6 +65,9 @@ peach_status stageControllerAccessibility(peach_txn*, peach_node, std::span<cons
 peach_status stageInteractiveGlass(peach_txn*, peach_node, bool interactive,
                                    std::span<const double> fields, double littleGlowOpacity, bool unmasked = false);
 peach_status stageControllerGlass(peach_txn*, peach_node, std::span<const double>);
+// the program a glass node draws at its present size with this controller record, the node's own
+// record left as it is
+std::vector<double> controllerGlassProgram(int slot, std::span<const double> glass);
 peach_status stageControllerVector(peach_txn*, peach_node, std::span<const uint8_t>);
 peach_status stageControllerImage(peach_txn*, peach_node, std::span<const uint8_t>);
 bool setLiveImage(peach_node node, std::string_view uri);

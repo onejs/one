@@ -14,8 +14,9 @@ import {
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { posixSeparators } from '../../../one-bundler/src/hostPaths.ts'
 import { nativeSkiaSourcesSha256 } from '../../scripts/canvaskit-manifest.ts'
-import { androidSdk } from '../android/sdk.ts'
+import { androidBunNdk, androidNdkApi, androidSdk } from '../android/sdk.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const engine = resolve(here, '../..')
@@ -230,7 +231,7 @@ export function nativeSkiaLibraries(target: string) {
 
 // the ndk the android toolchain installer pins (scripts/ops/beast/android-toolchain.sh)
 function androidNdk(sdk = androidSdk()) {
-  return join(sdk, 'ndk/27.1.12297006')
+  return join(sdk, 'ndk', androidBunNdk)
 }
 
 export function nativeSkiaAndroidNdk(libraries: string) {
@@ -293,8 +294,8 @@ export function nativeSkiaArguments(target: string, includeDirs: string[], sdk?:
         ? {
             target_os: 'android',
             target_cpu: target === 'android-x86_64' ? 'x64' : 'arm64',
-            ndk: androidNdk(sdk),
-            ndk_api: 29,
+            ndk: posixSeparators(androidNdk(sdk)),
+            ndk_api: androidNdkApi,
           }
         : {}),
     ...(target === 'host' && process.platform === 'linux'

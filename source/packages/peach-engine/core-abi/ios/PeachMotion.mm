@@ -279,9 +279,19 @@ struct Expression {
   if (_finished) {
     // the display link can still have the pre-animation model when CA finishes.
     // commit the absolute destination before removing its presentation.
-    if (_layer == layer && !_animation.additive && [_animation isKindOfClass:CABasicAnimation.class]) {
-      CABasicAnimation* basic = (CABasicAnimation*)_animation;
-      [layer setValue:basic.toValue forKeyPath:basic.keyPath];
+    if (_layer == layer && !_animation.additive) {
+      if ([_animation isKindOfClass:CABasicAnimation.class]) {
+        CABasicAnimation* basic = (CABasicAnimation*)_animation;
+        [layer setValue:basic.toValue forKeyPath:basic.keyPath];
+      } else if ([_animation isKindOfClass:CAKeyframeAnimation.class] &&
+          ([_animation.fillMode isEqualToString:kCAFillModeForwards] ||
+           [_animation.fillMode isEqualToString:kCAFillModeBoth])) {
+        CAKeyframeAnimation* frames = (CAKeyframeAnimation*)_animation;
+        const BOOL returnsToStart = frames.autoreverses &&
+            std::isfinite(frames.repeatCount) && std::fmod(frames.repeatCount, 1.0) == 0.0;
+        if (id dest = returnsToStart ? frames.values.firstObject : frames.values.lastObject)
+          [layer setValue:dest forKeyPath:frames.keyPath];
+      }
     }
     [self cancel];
     return;

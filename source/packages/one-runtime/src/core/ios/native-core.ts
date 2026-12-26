@@ -48,7 +48,7 @@ import {
   supportsAndroidInput,
 } from '../android/dom-input'
 import { configureAndroidPresentation } from '../android/dom-presentation'
-import { clearDesktopInput, configureDesktopInput } from '../native/desktop-input'
+import { clearNativeTextInput, configureDesktopInput } from '../native/dom-text-input'
 import { androidIFrameContainer, iframeContainer } from '../native/iframe-container'
 import { packedListRecord, type PeachListPlan } from '../native/list-record'
 import { EVENT_BYTES, EVENT_CAP, readEvents } from '../web/event-record'
@@ -501,9 +501,7 @@ export function createNativeCore(
         scrollHeight: values[21]!,
       }
     },
-    ...(!desktop && {
-      resizeBox: (node: PeachNode) => call('resizeBox', node),
-    }),
+    resizeBox: (node) => call('resizeBox', node),
     ...(platform === 'ios' && {
       documentDirection: (dir: string) => __peachCall('documentDirection', dir),
     }),
@@ -537,11 +535,9 @@ export function createNativeCore(
     ...((desktop || platform === 'macos') && {
       configureInput: configureDesktopInput,
       clearDOMControl(node: PeachNode) {
-        clearDesktopInput(node)
+        clearNativeTextInput(node)
         if (platform === 'windows') __peachCall('removeWindowsControl', node)
       },
-      animateScroll: (node: PeachNode, x: number, y: number) =>
-        __peachCall('animateScroll', node, x, y),
     }),
     ...(platform === 'windows' && {
       iframeContainer,
@@ -594,8 +590,6 @@ export function createNativeCore(
           fontZeroAdvance: (family, size, weight, italic) =>
             call('fontZeroAdvance', family, size, weight, italic),
           ...(platform === 'ios' && {
-            animateScroll: (node: PeachNode, x: number, y: number) =>
-              __peachCall('scrollTo', node, x, y, 1),
             configureSelect,
             supportsInput: () => true,
             configureInput,
@@ -613,7 +607,6 @@ export function createNativeCore(
         } satisfies Pick<
           PeachCore,
           | 'fontZeroAdvance'
-          | 'animateScroll'
           | 'configureSelect'
           | 'supportsInput'
           | 'configureInput'
@@ -629,6 +622,10 @@ export function createNativeCore(
           | 'releaseNativeContainer'
         >)
       : {}),
+    animateScroll: (node, x, y) =>
+      platform === 'ios'
+        ? __peachCall('scrollTo', node, x, y, 1)
+        : __peachCall('animateScroll', node, x, y),
     scrollTo: (node, x, y, allowOverflow = false) =>
       call('setScrollOffset', node, x, y, Number(allowOverflow)),
     setNestedScrollHandler(handler) {

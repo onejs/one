@@ -34,7 +34,7 @@ double resolve_axis(const ScrollToAxis& axis, bool overflow, bool preserve_end) 
 }  // namespace
 
 void content_inset(const double* r, double* out) {
-  const int behavior = r[0] == kNever && r[1] == 0 && r[2] != 0 && r[3] != 0 && r[4] != 0
+  const int behavior = r[0] == double(kNever) && r[1] == 0 && r[2] != 0 && r[3] != 0 && r[4] != 0
       ? kAutomatic : static_cast<int>(r[0]);
   const bool adjusts = behavior == kAlways || (behavior == kScrollableAxes && r[5] != 0) ||
       (behavior == kAutomatic && (r[5] != 0 || r[6] != 0));

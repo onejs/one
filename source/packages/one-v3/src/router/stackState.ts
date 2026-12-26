@@ -1,5 +1,5 @@
 import { type Entry, type Location, type NavigationState } from './navigation'
-import { resolveHref } from './navigationLocation'
+import { layoutInstanceId, resolveHref } from './navigationLocation'
 import type { PageRoute, RouteModule } from '@one/route-manifest'
 import type { RouteParams } from '@one/route-manifest/match'
 
@@ -81,7 +81,7 @@ export function layoutIndexScreenAliases(
   return aliases
 }
 
-function sameParameter(a: RouteParams[string], b: RouteParams[string]) {
+export function sameParameter(a: RouteParams[string], b: RouteParams[string]) {
   return Array.isArray(a)
     ? Array.isArray(b) &&
         a.length === b.length &&
@@ -144,13 +144,6 @@ export function fallbackScreen(
   const screens = layoutScreens(routes, layout, params)
   for (const name of denied.keys()) screens.delete(name)
   return screens.get(initial ?? 'index') ?? screens.values().next().value
-}
-
-export function layoutInstanceId(layout: RouteModule, params: RouteParams): string {
-  const values = layout.segments.flatMap((segment) =>
-    'name' in segment ? [params[segment.name]] : [],
-  )
-  return JSON.stringify([layout.file, layout.pattern, ...values])
 }
 
 export function stackFrames(

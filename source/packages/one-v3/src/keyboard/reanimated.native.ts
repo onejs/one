@@ -10,8 +10,6 @@ import type {
   EventWithName,
   FocusedInputLayoutChangedEvent,
   FocusedInputLayoutHandlerHook,
-  KeyboardHandlerHook,
-  NativeEvent,
 } from './typings/index'
 
 type EventContext = Record<string, unknown>
@@ -33,51 +31,6 @@ export const useDerivedValue: typeof useReanimatedDerivedValue = (updater) =>
   useReanimatedDerivedValue(updater)
 export const useHandler: typeof useReanimatedHandler = (handlers) =>
   useReanimatedHandler(handlers)
-
-export const useAnimatedKeyboardHandler: KeyboardHandlerHook<
-  EventContext,
-  EventWithName<NativeEvent>
-> = (handlers, dependencies) => {
-  const { context, doDependenciesDiffer } = useHandler(handlers, dependencies)
-
-  return useEvent(
-    (event) => {
-      'worklet'
-      const {
-        onKeyboardMoveStart,
-        onKeyboardMove,
-        onKeyboardMoveEnd,
-        onKeyboardMoveInteractive,
-      } = handlers
-
-      if (onKeyboardMoveStart && event.eventName.endsWith('onKeyboardMoveStart')) {
-        onKeyboardMoveStart(event, context)
-      }
-
-      if (onKeyboardMove && event.eventName.endsWith('onKeyboardMove')) {
-        onKeyboardMove(event, context)
-      }
-
-      if (onKeyboardMoveEnd && event.eventName.endsWith('onKeyboardMoveEnd')) {
-        onKeyboardMoveEnd(event, context)
-      }
-
-      if (
-        onKeyboardMoveInteractive &&
-        event.eventName.endsWith('onKeyboardMoveInteractive')
-      ) {
-        onKeyboardMoveInteractive(event, context)
-      }
-    },
-    [
-      'onKeyboardMoveStart',
-      'onKeyboardMove',
-      'onKeyboardMoveEnd',
-      'onKeyboardMoveInteractive',
-    ],
-    doDependenciesDiffer,
-  )
-}
 
 export const useFocusedInputLayoutHandler: FocusedInputLayoutHandlerHook<
   EventContext,

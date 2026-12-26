@@ -23,6 +23,7 @@ import {
   requireR2Config,
   uploadToR2,
 } from '../../scripts/s3.ts'
+import { androidClang, type AndroidClang } from '../android/sdk.ts'
 import {
   builderHome,
   ensureNativeIncludeLink,
@@ -147,14 +148,13 @@ function build(output: string) {
     process.platform !== 'win32'
       ? `-ffile-prefix-map=${source.root}=/build/skia -ffile-prefix-map=${builderHome}=/build`
       : ''
-  if (android && process.platform === 'darwin') {
+  const clang = android ? androidClang(nativeSkiaAndroidNdk(output), target) : undefined
+  if (clang && process.platform === 'darwin') {
     const tools = join(output, 'build-tools')
-    const ndkAr = join(
-      nativeSkiaAndroidNdk(output),
-      'toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-ar',
-    )
     // apple ar discards elf object files when dawn combines its library
-    ensureNativeIncludeLink(join(tools, 'ar'), ndkAr, undefined, { replaceSymlink: true })
+    ensureNativeIncludeLink(join(tools, 'ar'), clang.ar, undefined, {
+      replaceSymlink: true,
+    })
     environment.PATH = `${tools}:${environment.PATH ?? ''}`
   }
   const cmakeEnv: NodeJS.ProcessEnv = {
@@ -183,20 +183,14 @@ function build(output: string) {
     ],
     { ...environment, PEACH_NESTED_NINJA_JOBS: '1' },
   )
-  if (android) takeSharedICUData(output)
+  if (clang) takeSharedICUData(output, clang)
 }
 
 // Skia's Android ICU carries the whole 9 MB data table. Peach text everywhere else reads the
 // pinned 0.86 MB set Skia ships for Flutter, whose line breaking keeps the Thai, Lao, Khmer
 // and Burmese dictionaries, so the Android archive takes that set in its place
-function takeSharedICUData(output: string) {
+function takeSharedICUData(output: string, clang: AndroidClang) {
   const data = join(skia, 'third_party/externals/icu/flutter/icudtl.dat')
-  const bin = join(
-    nativeSkiaAndroidNdk(output),
-    'toolchains/llvm/prebuilt',
-    process.platform === 'darwin' ? 'darwin-x86_64' : 'linux-x86_64',
-    'bin',
-  )
   const assembly = join(output, 'icudtl_dat.S')
   const member = join(output, 'libicu.icudtl_dat.o')
   writeFileSync(
@@ -212,20 +206,10 @@ function takeSharedICUData(output: string) {
       '',
     ].join('\n'),
   )
-  run(
-    join(bin, 'clang'),
-    [
-      `--target=${target === 'android' ? 'aarch64' : 'x86_64'}-linux-android29`,
-      '-c',
-      assembly,
-      '-o',
-      member,
-    ],
-    process.env,
-  )
+  run(clang.cc, [clang.target, '-c', assembly, '-o', member], process.env)
   const archive = join(output, 'libicu.a')
-  run(join(bin, 'llvm-ar'), ['d', archive, 'libicu.icudtl_dat.o'], process.env)
-  run(join(bin, 'llvm-ar'), ['r', archive, member], process.env)
+  run(clang.ar, ['d', archive, 'libicu.icudtl_dat.o'], process.env)
+  run(clang.ar, ['r', archive, member], process.env)
   rmSync(assembly)
   rmSync(member)
 }

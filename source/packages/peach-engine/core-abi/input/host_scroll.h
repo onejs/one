@@ -2,10 +2,16 @@
 
 #include "../../native/core/peach_core.h"
 #include "../../native/core/peach_core_scroll.h"
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <utility>
 
 namespace peach_core_impl {
+// chromium scroll keys advance 40 px per line and 87.5% of the viewport per page.
+inline constexpr double scrollLine = 40;
+inline double scrollPage(double length) { return std::max(std::floor(length * 0.875), 1.0); }
+
 struct HostScrollProjection {
   std::array<double, 2> appliedShift;
   bool rawMoved;

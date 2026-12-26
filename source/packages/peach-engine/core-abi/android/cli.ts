@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -6,44 +5,6 @@ import { findProjectModule } from '@one/bundler/module-resolver'
 import { requireAndroidCompilerHost } from '@one/native-engine/native-hosts'
 import { assembleInstalledAndroidApp } from './assemble'
 import { androidRuntimePackageName } from './runtime'
-import type { AndroidReleaseSigning } from './package-apk'
-
-// the keystore's passwords and, when it holds more than one key, the alias
-function releaseSigning(keystore: string): AndroidReleaseSigning {
-  const storePassword = 'ONE_ANDROID_KEYSTORE_PASSWORD'
-  if (!process.env[storePassword])
-    throw new Error(`Set ${storePassword} to sign with ${keystore}`)
-  const keyPassword = process.env.ONE_ANDROID_KEY_PASSWORD
-    ? 'ONE_ANDROID_KEY_PASSWORD'
-    : storePassword
-  let alias = process.env.ONE_ANDROID_KEY_ALIAS
-  if (!alias) {
-    const listing = execFileSync(
-      'keytool',
-      [
-        '-J-Duser.language=en',
-        '-list',
-        '-v',
-        '-keystore',
-        keystore,
-        '-storepass:env',
-        storePassword,
-      ],
-      { encoding: 'utf8', windowsHide: true },
-    )
-    const keys = [
-      ...listing.matchAll(
-        /^Alias name: (.+)\r?\n(?:.+\r?\n)*?Entry type: PrivateKeyEntry$/gm,
-      ),
-    ]
-    if (keys.length !== 1)
-      throw new Error(
-        `${keystore} holds ${keys.length} keys; set ONE_ANDROID_KEY_ALIAS to choose one`,
-      )
-    alias = keys[0][1]
-  }
-  return { keystore, alias, storePassword, keyPassword }
-}
 
 export async function buildInstalledAndroidApp(
   toolDirectory: string,
@@ -97,7 +58,7 @@ export async function buildInstalledAndroidApp(
     target,
     abi,
     unsigned: values.unsigned,
-    signing: keystore ? releaseSigning(resolve(keystore)) : undefined,
+    keystore: keystore ? resolve(keystore) : undefined,
     version,
     versionCode: buildNumber === undefined ? undefined : Number(buildNumber),
   })

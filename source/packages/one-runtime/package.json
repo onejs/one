@@ -206,7 +206,6 @@
     "./web/wasm-core": "./src/web/wasm-core.ts",
     "./web/wasm-html": "./src/web/wasm-html.ts",
     "./web/wasm-memory": "./src/web/wasm-memory.ts",
-    "./windows/app-state": "./src/windows/app-state.ts",
     "./windows/native-controls": "./src/windows/native-controls.tsx",
     "./windows/root": "./src/windows/root.ts"
   },

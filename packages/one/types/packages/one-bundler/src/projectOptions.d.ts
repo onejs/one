@@ -99,10 +99,6 @@ export interface OneAppOptions {
         readonly [key: string]: AppMetaValue;
     };
 }
-export interface OneAndroidModulesOptions {
-    sources: readonly string[];
-    dependencies?: readonly string[];
-}
 export interface OneProjectOptions {
     app?: OneAppOptions;
     routesDirectory?: string;
@@ -137,7 +133,6 @@ export interface OneProjectOptions {
         app?: OneNativeAppOptions;
         css?: boolean;
         reactNative?: boolean;
-        androidModules?: OneAndroidModulesOptions;
         rootWrapper?: string;
         public?: boolean | string[];
     };

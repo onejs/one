@@ -1,38 +1,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { buildCoreAppRelease } from '@one/native-engine/bundle-app'
-import { generateWindowsApp } from '../../../one-v3/src/build/iosApp'
+import { bundleDesktopApp } from '../desktop/bundle'
 import { nativeBundleOptions } from '../native/bundle-options'
-import type { CompilerPlugin } from '@one/bundler'
-
-export async function bundleWindowsApp({
-  root,
-  output,
-  routes,
-  plugins,
-  dependencyRoot,
-}: {
-  root: string
-  output: string
-  routes?: string
-  plugins?: CompilerPlugin[]
-  dependencyRoot?: string
-}) {
-  const app = await generateWindowsApp(root, output, routes)
-  const { code } = await buildCoreAppRelease({
-    root,
-    plugins,
-    entry: app.entry,
-    routerRoot: app.routerRoot,
-    oneOptions: app.options,
-    output,
-    bun: process.execPath,
-    platform: 'windows',
-    dependencyRoot,
-  })
-  return { code, nativeApp: app.options.native ? app.options.native.app : undefined }
-}
 
 if (import.meta.main) {
   const { values } = parseArgs({
@@ -50,7 +20,8 @@ if (import.meta.main) {
   const config = await nativeBundleOptions(values.config, resolve(values.project))
   const output = resolve(values.out)
   mkdirSync(output, { recursive: true })
-  const { code } = await bundleWindowsApp({
+  const { code } = await bundleDesktopApp({
+    platform: 'windows',
     root: config.projectRoot,
     output,
     routes: values.routes,

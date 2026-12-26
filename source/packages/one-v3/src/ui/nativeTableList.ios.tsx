@@ -20,6 +20,7 @@ import {
   type Ref,
 } from 'react'
 import { useNativeHandle } from '../platform/nativeHandle.ios'
+import { dispatchPrefetchHint } from '../platform/nativePrefetch'
 import { resolveScrollOffset } from '../platform/scrollOffset.native'
 import { readWindowSize } from '../platform/windowSize.native'
 import { startListPreparation } from '../react-runtime/reconciler'
@@ -27,11 +28,7 @@ import { edgeDistances, useListEdges } from './listEdges'
 import { nativeLayoutDriver } from './nativeListMotion'
 import { changeMotion } from './virtualListPolicy'
 import type { ScrollEvent } from '../platform/Scroll.ios'
-import type {
-  VirtualListPrefetchHint,
-  VirtualListProps,
-  VirtualListRowFrame,
-} from './virtualListTypes'
+import type { VirtualListProps, VirtualListRowFrame } from './virtualListTypes'
 import type {
   NativeContainerEvent,
   NativeContainerSpec,
@@ -66,13 +63,6 @@ declare global {
     op: 'observeTableScrollReport',
     node: PeachNode,
     report: ((event: ScrollEvent) => void) | null,
-  ): void
-  function __peachCall(op: 'markdownPrefetch', source: string, streaming: number): void
-  function __peachCall(
-    op: 'imagePrefetch',
-    urls: readonly string[],
-    width: number,
-    height: number,
   ): void
 }
 
@@ -188,30 +178,6 @@ function isInsetAdjustmentKey(value: unknown): value is keyof typeof INSET_ADJUS
     value === 'never' ||
     value === 'always'
   )
-}
-
-function dispatchPrefetchHint(hint: VirtualListPrefetchHint | void) {
-  if (!hint) return
-  if (typeof hint.markdown === 'string' && hint.markdown.length > 0) {
-    const text = hint.markdown.includes('\r')
-      ? hint.markdown.replace(/\r\n?/g, '\n')
-      : hint.markdown
-    __peachCall('markdownPrefetch', text.toWellFormed(), 0)
-  } else if (Array.isArray(hint.markdown)) {
-    for (const part of hint.markdown) {
-      if (!part) continue
-      const text = part.includes('\r') ? part.replace(/\r\n?/g, '\n') : part
-      __peachCall('markdownPrefetch', text.toWellFormed(), 0)
-    }
-  }
-  if (hint.images && hint.images.length > 0) {
-    __peachCall(
-      'imagePrefetch',
-      hint.images,
-      hint.imageSize?.width ?? 0,
-      hint.imageSize?.height ?? 0,
-    )
-  }
 }
 
 const TableRowSlot = memo(function TableRowSlot<T>({

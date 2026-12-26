@@ -4,11 +4,21 @@ import {
   existsSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, join, relative, resolve } from './hostPaths'
+import { owningAndroidPackage } from './androidModules'
+import {
+  basename,
+  dirname,
+  join,
+  modulePath,
+  posixSeparators,
+  relative,
+  resolve,
+} from './hostPaths'
 import {
   frameworkGeneratedHeader,
   linkedSwiftRouteBindings,
@@ -1757,9 +1767,18 @@ export function nativeSourceContract(file: string, source: string): NativeSource
 }
 
 export function kotlinSourceId(root: string, file: string): string {
-  const path = relative(root, file)
-  if (!path.endsWith('.kt')) throw new Error(`${file} is not a kotlin source`)
-  return `K_${createHash('sha256').update(path).digest('hex').slice(0, 16)}`
+  const realRoot = existsSync(root)
+    ? modulePath(realpathSync(root))
+    : modulePath(resolve(root))
+  const realFile = existsSync(file)
+    ? modulePath(realpathSync(file))
+    : modulePath(resolve(file))
+  if (!realFile.endsWith('.kt')) throw new Error(`${file} is not a kotlin source`)
+  const pkg = owningAndroidPackage(realRoot, realFile)
+  const key = pkg
+    ? `pkg:${pkg.name}/${relative(pkg.root, realFile)}`
+    : relative(realRoot, realFile)
+  return `K_${createHash('sha256').update(posixSeparators(key)).digest('hex').slice(0, 16)}`
 }
 
 export function swiftPodManifest(file: string, source: string) {
@@ -1891,29 +1910,6 @@ export function writeNativeSourceDeclaration(
   }
   writeGeneratedFile(declaration, contract.declaration)
   return contract
-}
-
-export function writeNativeSourceDeclarations(root: string): NativeSourceContract[] {
-  const contracts: NativeSourceContract[] = []
-  const visit = (dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name.startsWith('.') || NON_SOURCE_DIRS.has(entry.name)) continue
-      const file = join(dir, entry.name)
-      if (entry.isDirectory()) visit(file)
-      else if (
-        entry.isFile() &&
-        /\.(swift|kt)$/.test(entry.name) &&
-        entry.name !== 'Package.swift'
-      ) {
-        contracts.push(writeNativeSourceDeclaration(file))
-      }
-    }
-  }
-  visit(root)
-  for (const packageDir of swiftPackageDirectories(root).values()) {
-    writeSwiftPackageArtifacts(packageDir)
-  }
-  return contracts
 }
 
 export function writeSwiftPackageArtifacts(

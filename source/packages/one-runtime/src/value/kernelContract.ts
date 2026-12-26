@@ -52,8 +52,6 @@ export const CSS_KEYFRAME_HEADER = 9
 export const CSS_KEYFRAME_STRIDE = 6
 
 export const KERNEL_EXTRAPOLATION = { extend: 0, clamp: 1, identity: 2 } as const
-export const KERNEL_EXTEND_BOTH = 0
-export const KERNEL_CLAMP_BOTH = 1 * 4 + 1
 
 export type KernelInstruction = readonly [
   op: number,

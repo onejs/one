@@ -276,8 +276,6 @@ export const SOOTSIM_COMPAT_PUBLISHED_BROWSER_ENTRIES = {
   },
 } as const satisfies Record<string, CompatPublishedBrowserEntry>
 
-export type CompatReactNativeDeepStubKey = keyof typeof COMPAT_REACT_NATIVE_DEEP_STUBS
-
 function hasBuildResolver(
   entry: CompatPackageStubEntry,
   resolver: CompatStubBuildResolver,

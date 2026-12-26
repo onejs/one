@@ -22,8 +22,12 @@ void flushDeferredReleases();
 void onRetireNode(peach_node node);
 // the safe area outside the navigation body and the bar overlap within it
 void setBarInset(peach_node view, double overlap, std::array<double, 4> reserved = {}, double leading = 0);
-// top, bottom, left, right
-std::array<double, 4> reservedNavigationBodyInsets(peach_node view);
+// top, bottom, left, right outside the body and the full safe-area band including bar overlap
+struct NavigationBodyBand {
+  std::array<double, 4> reserved{};
+  std::array<double, 4> band{};
+};
+NavigationBodyBand navigationBodyBand(peach_node view);
 double navigationScrollTopInset(peach_node scroll);
 double navigationScrollBottomInset(peach_node scroll, bool adjusts = true);
 std::array<double, 4> scrollInsets(const peach_device& device, const peach_rect& frame,

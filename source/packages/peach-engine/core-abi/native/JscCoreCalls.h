@@ -16,6 +16,11 @@ namespace peach::jsc {
 
 using CoreValue = peach::services::Value;
 
+inline peach_resource resourceId(JSContextRef context, JSValueRef value) {
+  return value && JSValueIsNumber(context, value)
+      ? core_calls::handleFromNumber<peach_resource>(JSValueToNumber(context, value, nullptr)) : 0;
+}
+
 struct HeldFunction {
   JSContextRef context;
   JSObjectRef function;

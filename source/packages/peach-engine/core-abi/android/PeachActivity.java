@@ -62,6 +62,8 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityManager;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
 import android.view.inputmethod.BaseInputConnection;
 import android.webkit.ValueCallback;
 import android.webkit.WebView;
@@ -640,8 +642,8 @@ public class PeachActivity extends PeachActivityBase {
     return windowRate;
   }
   private boolean started;
-  private final PeachFrameLoop frames = new PeachFrameLoop(
-      (vsync, shown) -> { if (attached) frame(vsync, displayRefreshMs(), shown); },
+  private final PeachFrameLoop frames = new PeachFrameLoop(() -> root, this::displayRefreshMs,
+      (vsync, refresh, shown) -> { if (attached) frame(vsync, refresh, shown); },
       // an ask lays the window out, and the first frame is drawn in a layout
       () -> { if (!root.isInLayout()) windowRate().moved(); });
 
@@ -686,6 +688,13 @@ public class PeachActivity extends PeachActivityBase {
       this.activity = activity;
       setFocusableInTouchMode(true);
       if (Build.VERSION.SDK_INT >= 26) setDefaultFocusHighlightEnabled(false);
+    }
+
+    // focus is for hardware keys alone; an accessibility-focusable frame makes TalkBack merge plain text inside it
+    @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+      super.onInitializeAccessibilityNodeInfo(info);
+      info.setFocusable(false);
+      info.removeAction(AccessibilityAction.ACTION_FOCUS);
     }
 
     @Override protected void onAttachedToWindow() {
@@ -976,6 +985,14 @@ public class PeachActivity extends PeachActivityBase {
     requestFrame();
   }
 
+  final void scrollGoesOn(View scroll) { mount.scrollSteps.goesOn(scroll); }
+
+  // an animator moves the view and only then asks for its next frame; re-scheduling in draw puts one behind it
+  final void glideGoesOn(View scroll) {
+    scrollGoesOn(scroll);
+    if (attached) frames.schedule(0);
+  }
+
   private boolean stepFrameScroll() {
     boolean seeking = mount.stepScrollSeeks();
     return mount.scrollSteps.step() || seeking;
@@ -1066,13 +1083,17 @@ public class PeachActivity extends PeachActivityBase {
   }
 
   private void loadImage(int resource, String url) {
-    imageLoader.load(url, load -> {
+    imageLoader.load(resource, url, load -> {
       PeachImageLoader.Picture decoded = load == null ? null : load.picture;
       int width = decoded == null ? 0 : decoded.width;
       int height = decoded == null ? 0 : decoded.height;
       if (imageReady(resource, width, height, load == null ? null : load.encoded, load == null ? 0 : load.svg,
           decoded)) requestFrame();
     });
+  }
+
+  private void cancelImage(int resource) {
+    imageLoader.cancelLoad(resource);
   }
 
   boolean callNativeSource(int request, String payload) {

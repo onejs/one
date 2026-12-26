@@ -48,6 +48,7 @@ import { memoryContainer, memoryHost, textContent } from './memory'
 import { createOneRoot } from './one'
 import { createStockRoot } from './stock'
 import type { HostPreparation, Work } from '../../src/react-runtime/hostContract'
+import type { ComponentRender } from '../../src/react-runtime/renderDiagnostics'
 
 function compilerCache(length: number): unknown[] {
   const create: unknown = Reflect.get(compilerRuntime, 'c')
@@ -1684,177 +1685,963 @@ test('One redraws a subscribed reader whose store changes while a stale transiti
   }
 })
 
-// a page of cells on a host that gives react one turn a frame, which holds a third of them
-function pageInTurns(native = true) {
+type TurnHost = 'native' | 'browser' | 'preparing'
+
+// a page of cells on a host that gives react one turn a frame, which holds a third of
+// twelve. its scheduler has a task it kept for 100 frames run whole
+function pageInTurns(
+  host: TurnHost = 'native',
+  { traced = false, concurrentStoreUpdates = false } = {},
+) {
   const frames: FrameRequestCallback[] = []
-  const work: Work[] = []
+  const work: { run: Work; since: number }[] = []
   const oldRaf = globalThis.requestAnimationFrame
   globalThis.requestAnimationFrame = (callback) => frames.push(callback)
+  let time = 0
+  const clock = spyOn(performance, 'now').mockImplementation(() => time)
+  let frame = 0
   let left = 0
-  const renderer = createRenderer(memoryHost, {
-    scheduler: {
-      schedule(task) {
-        work.push(task)
-        return () => {
-          const index = work.indexOf(task)
-          if (index !== -1) work.splice(index, 1)
-        }
+  let rendered = 0
+  const commits: string[] = []
+  const renders: ComponentRender[] = []
+  const failure = new Error('the host failed')
+  const preparation = {
+    prepareInitialInstance: memoryHost.createInstance,
+    prepareDetachedTree: () => ({
+      *prepare(): HostPreparation {
+        yield 'native'
       },
-      shouldYield: () => left-- <= 0,
+      discard() {},
+    }),
+  }
+  const renderer = createRenderer(
+    { ...memoryHost, ...(host === 'preparing' ? preparation : {}) },
+    {
+      concurrentStoreUpdates,
+      scheduler: {
+        schedule(run) {
+          const task = { run, since: frame }
+          work.push(task)
+          return () => {
+            const index = work.indexOf(task)
+            if (index !== -1) work.splice(index, 1)
+          }
+        },
+        shouldYield: () => left-- <= 0,
+      },
+      diagnostics: {
+        active: () => traced,
+        interactionActive: () => false,
+        commit: (_container, components) => void renders.push(...components),
+      },
+      onUncaughtError(error) {
+        if (error !== failure) throw error
+      },
     },
-  })
+  )
   const container = memoryContainer()
+  const commit = () => void commits.push(textContent(container).trim())
   const root = renderer.createRoot(
     container,
     null,
-    native ? (render) => void requestAnimationFrame(render) : 'concurrent',
+    host === 'browser' ? 'concurrent' : (render) => void requestAnimationFrame(render),
   )
-  let rendered = 0
-  const Cell = memo(function Cell({ step }: { step: number }) {
+  const Cell = memo(function Cell({ step }: { step: number | string }) {
     rendered++
+    time += 3
     return <i>{`${step} `}</i>
   })
-  const commits: string[] = []
+  const idle = () => !frames.length && !work.length
+  // runs a frame with what changes in it, and tells how many cells react rendered
+  function run(change?: () => void) {
+    frame++
+    time = frame * 16
+    for (const callback of frames.splice(0)) callback(time)
+    change?.()
+    left = 25
+    rendered = 0
+    const task = work.shift()
+    const rest = task?.run(frame - task.since >= 100)
+    if (task && rest) work.unshift({ run: rest, since: task.since })
+    return rendered
+  }
   return {
     commits,
-    renderer,
-    cells: (step: number, count = 12) =>
+    renders,
+    flushSync: renderer.flushSync,
+    flushSyncWork: renderer.flushSyncWork,
+    render: (page: ReactNode) => root.render(page),
+    cells: (step: number | string, count = 12) =>
       Array.from({ length: count }, (_, key) => <Cell key={key} step={step} />),
-    show(page: ReactElement) {
+    show(page: ReactNode) {
       renderer.flushSync(() => root.render(page))
       root.flushEffects()
-      container.notify = () => commits.push(textContent(container).trim())
+      renders.length = 0
+      container.notify = commit
     },
-    // runs a frame, its input or its state set in it, and tells how many cells react rendered
-    frame(change?: () => void) {
-      for (const callback of frames.splice(0)) callback(0)
-      change?.()
-      left = 25
-      rendered = 0
-      const rest = work.shift()?.(false)
-      if (rest) work.unshift(rest)
-      return rendered
+    failNextCommit() {
+      container.notify = () => {
+        container.notify = commit
+        throw failure
+      }
     },
-    idle: () => !frames.length && !work.length,
+    frame: run,
+    // runs frames until nothing is left to do, and tells how many cells each rendered
+    settle() {
+      const turns: number[] = []
+      while (!idle() && turns.length < 200) turns.push(run())
+      expect(idle()).toBe(true)
+      return turns
+    },
     [Symbol.dispose]() {
+      clock.mockRestore()
       globalThis.requestAnimationFrame = oldRaf
     },
   }
 }
 
-for (const native of [false, true])
-  test(`One finishes a render that new state overtakes on a ${native ? 'native' : 'browser'} host`, () => {
-    using page = pageInTurns(native)
-    let show = (_step: number) => {}
-    const Echo = memo(function Echo() {
-      const [step, setStep] = useState(0)
-      const last = show
-      show = (next) => {
-        last(next)
-        setStep(next)
-      }
-      return page.cells(step, 1)
-    })
-    function Page() {
-      const [step, setStep] = useState(0)
-      show = setStep
-      return (
-        <section>
-          {page.cells(step)}
-          <Echo />
-        </section>
-      )
-    }
-    page.show(<Page />)
-    const setSteps = show
-    const turns: number[] = []
-    for (let step = 1; step <= 60; step++) turns.push(page.frame(() => setSteps(step)))
-    expect(page.commits.length).toBeGreaterThan(10)
-    // and no turn gets longer for it
-    expect(Math.max(...turns)).toBeLessThan(7)
-    while (!page.idle()) page.frame()
-    // the page and what follows it take each state together
-    const steps = page.commits.map((commit) => new Set(commit.split(' ')))
-    expect(steps.every((shown) => shown.size === 1)).toBe(true)
-    const shown = steps.map(([step]) => Number(step))
-    expect(shown).toEqual(shown.toSorted((a, b) => a - b))
-    expect(shown.at(-1)).toBe(60)
-  })
-
-for (const newer of ['input', 'a store'])
-  test(`One finishes a render that ${newer} overtakes at every frame`, () => {
-    using page = pageInTurns()
-    let count = 0
-    const listeners = new Set<() => void>()
-    const subscribe = (listener: () => void) => {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
-    }
-    const change = () => {
+// a store whose readers see how often it changed
+function countingStore() {
+  let count = 0
+  const listeners = new Set<() => void>()
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  }
+  return {
+    change() {
       count++
       for (const listener of listeners) listener()
-    }
-    const Counter = memo(function Counter() {
-      return <b>{`${useSyncExternalStore(subscribe, () => count)}: `}</b>
+    },
+    useCount: () => useSyncExternalStore(subscribe, () => count),
+  }
+}
+
+const sum = (cells: readonly number[]) => cells.reduce((total, count) => total + count, 0)
+
+// the step a commit shows in all of its cells
+function stepOf(commit: string) {
+  const [step, ...others] = new Set(commit.split(' '))
+  expect(others).toEqual([])
+  return Number(step)
+}
+
+const ways = {
+  state: (set: () => void) => set(),
+  'a transition': (set: () => void) => startTransition(set),
+}
+
+for (const [way, make] of Object.entries(ways)) {
+  for (const host of ['native', 'browser'] as const)
+    test(`One finishes a render that ${way} overtakes at every frame on a ${host} host`, () => {
+      using page = pageInTurns(host)
+      let show = (_step: number) => {}
+      const Echo = memo(function Echo() {
+        const [step, setStep] = useState(0)
+        const last = show
+        show = (next) => {
+          last(next)
+          setStep(next)
+        }
+        return page.cells(step, 1)
+      })
+      function Page() {
+        const [step, setStep] = useState(0)
+        show = setStep
+        return (
+          <section>
+            {page.cells(step)}
+            <Echo />
+          </section>
+        )
+      }
+      page.show(<Page />)
+      const setSteps = show
+      const turns: number[] = []
+      for (let step = 1; step <= 60; step++)
+        turns.push(page.frame(() => make(() => setSteps(step))))
+      expect(page.commits.length).toBeGreaterThan(10)
+      // and no turn gets longer for it
+      expect(Math.max(...turns)).toBeLessThan(7)
+      page.settle()
+      // the page and what follows it take each state together
+      const steps = page.commits.map(stepOf)
+      expect(steps).toEqual(steps.toSorted((a, b) => a - b))
+      expect(steps.at(-1)).toBe(60)
     })
+
+  const hosts: TurnHost[] = way === 'state' ? ['native'] : ['native', 'preparing']
+  for (const host of hosts)
+    for (const newer of ['input', 'a store', 'a concurrent store'])
+      test(`One finishes a render of ${way} that ${newer} overtakes at every frame on a ${host} host`, () => {
+        using page = pageInTurns(host, {
+          concurrentStoreUpdates: newer === 'a concurrent store',
+        })
+        const { change, useCount } = countingStore()
+        const Counter = memo(function Counter() {
+          return <b>{`${useCount()}: `}</b>
+        })
+        let load = (_loaded: boolean) => {}
+        function Page() {
+          const [loaded, setLoaded] = useState(false)
+          load = setLoaded
+          return (
+            <section>
+              <Counter />
+              {loaded ? page.cells('row') : null}
+            </section>
+          )
+        }
+        page.show(<Page />)
+        make(() => load(true))
+        for (let frame = 1; frame <= 18; frame++)
+          page.frame(() => {
+            if (newer === 'input') page.flushSync(change)
+            else {
+              change()
+              page.flushSyncWork()
+            }
+          })
+        const shown = page.commits.findIndex((commit) => commit.endsWith('row'))
+        expect(shown).toBeWithin(1, 8)
+        page.settle()
+        expect(page.commits.at(-1)).toStartWith('18: row')
+      })
+
+  test(`One gives a dropped render of ${way} no longer turns than it needs`, () => {
+    using page = pageInTurns()
+    let press = (_pressed: boolean) => {}
     let load = (_step: number) => {}
+    function Button() {
+      const [pressed, setPressed] = useState(false)
+      press = setPressed
+      return <b>{pressed ? 'down ' : 'up '}</b>
+    }
     function Page() {
       const [step, setStep] = useState(0)
       load = setStep
       return (
         <section>
-          <Counter />
+          <Button />
+          {page.cells(step, 60)}
+        </section>
+      )
+    }
+    page.show(<Page />)
+    const twoTurns = () => Math.max(page.frame(), page.frame())
+    make(() => load(1))
+    const turn = twoTurns()
+    // a touch drops the render under way, whose next one takes turns twice as long
+    const turns = [page.frame(() => page.flushSync(() => press(true))), ...page.settle()]
+    expect(Math.max(...turns)).toBeWithin(turn + 1, 2 * turn + 2)
+    expect(sum(turns)).toBe(60)
+    for (const step of [2, 3]) {
+      make(() => load(step))
+      expect(twoTurns()).toBe(turn)
+      page.settle()
+    }
+    // a render dropped twice leaves the next one longer turns, but not one a second later
+    for (const [step, rest] of [
+      [4, 20],
+      [6, 100],
+    ] as const) {
+      make(() => load(step))
+      twoTurns()
+      for (const pressed of [false, true])
+        page.frame(() => page.flushSync(() => press(pressed)))
+      page.settle()
+      for (let frame = 0; frame < rest; frame++) page.frame()
+      make(() => load(step + 1))
+      if (rest === 20) expect(twoTurns()).toBeGreaterThan(turn)
+      else expect(twoTurns()).toBe(turn)
+      page.settle()
+    }
+  })
+
+  test(`One renders what waited for a dropped render of ${way} with what it dropped`, () => {
+    using page = pageInTurns('browser')
+    let press = (_pressed: boolean) => {}
+    let load = (_step: number) => {}
+    const Button = memo(function Button() {
+      const [pressed, setPressed] = useState(false)
+      press = setPressed
+      return pressed ? <b>down </b> : null
+    })
+    function Page() {
+      const [step, setStep] = useState(0)
+      load = setStep
+      return (
+        <section>
+          <Button />
           {page.cells(step)}
         </section>
       )
     }
     page.show(<Page />)
-    load(1)
-    for (let frame = 1; frame <= 12; frame++)
-      page.frame(() => {
-        if (newer === 'input') page.renderer.flushSync(change)
-        else {
-          change()
-          page.renderer.flushSyncWork()
-        }
-      })
-    expect(page.commits.findIndex((commit) => commit.endsWith('1 1'))).toBeWithin(1, 6)
-    expect(page.commits.at(-1)).toStartWith('12: 1')
+    page.frame(() => make(() => load(1)))
+    page.frame(() => make(() => load(2)))
+    page.frame(() => page.flushSync(() => press(true)))
+    page.settle()
+    expect(page.commits.map((commit) => [...new Set(commit.split(' '))])).toEqual([
+      ['down', '0'],
+      ['down', '2'],
+    ])
   })
 
-test('One gives a dropped render no longer turns than it needs', () => {
+  test(`One renders what waited for a render of ${way} that a promise starts over`, async () => {
+    using page = pageInTurns('browser')
+    const card = Promise.withResolvers<string>()
+    let load = (_step: number) => {}
+    function Card() {
+      return <b>{`${use(card.promise)} `}</b>
+    }
+    function Page() {
+      const [step, setStep] = useState(0)
+      load = setStep
+      return (
+        <section>
+          {step ? (
+            <Suspense fallback={null}>
+              <Card />
+            </Suspense>
+          ) : null}
+          {page.cells(step)}
+        </section>
+      )
+    }
+    page.show(<Page />)
+    page.frame(() => make(() => load(1)))
+    page.frame(() => make(() => load(2)))
+    card.resolve('card')
+    await card.promise
+    await Promise.resolve()
+    page.settle()
+    expect(page.commits.map((commit) => [...new Set(commit.split(' '))])).toEqual([
+      ['card', '2'],
+    ])
+  })
+}
+
+test('One finishes a transition that a class and the root overtake at every frame', () => {
   using page = pageInTurns()
-  let press = (_pressed: boolean) => {}
+  let setStep = (_step: number) => {}
+  class Page extends Component<{ step: number }, { step: number }> {
+    override state = { step: 0 }
+    override render() {
+      setStep = (step) => this.setState({ step })
+      return (
+        <section>
+          {page.cells(this.state.step)}
+          {page.cells(this.props.step, 1)}
+        </section>
+      )
+    }
+  }
+  page.show(<Page step={0} />)
+  for (let step = 1; step <= 60; step++)
+    page.frame(() =>
+      startTransition(() => {
+        setStep(step)
+        page.render(<Page step={step} />)
+      }),
+    )
+  expect(page.commits.length).toBeGreaterThan(10)
+  page.settle()
+  expect(page.commits.map(stepOf).at(-1)).toBe(60)
+})
+
+for (const host of ['native', 'browser', 'preparing'] as const)
+  for (const [render, count] of [
+    ['a short render', 1],
+    ['a render that outlasts a frame', 12],
+  ] as const)
+    test(`One finishes a transition beside ${render} at every frame on a ${host} host`, () => {
+      using page = pageInTurns(host)
+      let tick = (_time: number) => {}
+      let load = (_loaded: boolean) => {}
+      const Clock = memo(function Clock() {
+        const [time, setTime] = useState(0)
+        tick = setTime
+        return page.cells(time, count)
+      })
+      const Rows = memo(function Rows() {
+        const [loaded, setLoaded] = useState(false)
+        load = setLoaded
+        return loaded ? <p>{page.cells('row')}</p> : null
+      })
+      page.show(
+        <section>
+          <Clock />
+          <Rows />
+        </section>,
+      )
+      const turns: number[] = []
+      for (let time = 1; time <= 60; time++) {
+        if (time === 7) startTransition(() => load(true))
+        turns.push(page.frame(() => tick(time)))
+      }
+      expect(page.commits.some((commit) => commit.endsWith('row'))).toBe(true)
+      // the clock goes on after it, and no turn gets longer
+      expect(Number.parseInt(page.commits.at(-1)!)).toBeGreaterThan(50)
+      expect(Math.max(...turns)).toBeLessThan(7)
+    })
+
+for (const host of ['native', 'browser', 'preparing'] as const)
+  test(`One finishes a transition beside a store whose renders outlast a frame on a ${host} host`, () => {
+    using page = pageInTurns(host, { concurrentStoreUpdates: true })
+    const { change, useCount } = countingStore()
+    let load = (_loaded: boolean) => {}
+    const Clock = memo(function Clock() {
+      return page.cells(useCount())
+    })
+    const Rows = memo(function Rows() {
+      const [loaded, setLoaded] = useState(false)
+      load = setLoaded
+      return loaded ? <p>{page.cells('row')}</p> : null
+    })
+    page.show(
+      <section>
+        <Clock />
+        <Rows />
+      </section>,
+    )
+    for (let time = 1; time <= 60; time++) {
+      if (time === 7) startTransition(() => load(true))
+      page.frame(change)
+    }
+    expect(page.commits.some((commit) => commit.endsWith('row'))).toBe(true)
+    page.settle()
+    expect(page.commits.at(-1)).toStartWith('60 ')
+  })
+
+test('One goes on drawing a store that changed before the render under way read it', () => {
+  using page = pageInTurns('native', { concurrentStoreUpdates: true })
+  const first = countingStore()
+  const last = countingStore()
+  function Last() {
+    return last.useCount()
+  }
+  const Page = memo(function Page() {
+    return (
+      <section>
+        {page.cells(first.useCount())}
+        <Last />
+      </section>
+    )
+  })
+  page.show(<Page />)
+  first.change()
+  page.frame()
+  page.frame(last.change)
+  page.settle()
+  expect(page.commits.at(-1)).toEndWith('1 1')
+  last.change()
+  page.settle()
+  expect(page.commits.at(-1)).toEndWith('1 2')
+})
+
+test('One keeps to its turns on a page that never rests', () => {
+  using page = pageInTurns()
+  let show = (_step: number) => {}
+  function Page() {
+    const [step, setStep] = useState(0)
+    show = setStep
+    return page.cells(step)
+  }
+  page.show(<Page />)
+  const turns = Array.from({ length: 300 }, (_, step) => page.frame(() => show(step + 1)))
+  expect(Math.max(...turns)).toBeLessThan(7)
+})
+
+for (const [work, before, after, prepare] of [
+  ['the list rows it prepares', 'visible', 'visible', startListPreparation],
+  ['the list rows of a screen it shows', 'hidden', 'visible', startListPreparation],
+  ['what a hidden screen renders', 'hidden', 'hidden', (set: () => void) => set()],
+] as const)
+  for (const [host, late] of [
+    ['browser', 0],
+    ['preparing', 1],
+  ] as const)
+    test(`One does not hold state back for ${work} on a ${host} host`, () => {
+      using page = pageInTurns(host)
+      let tick = (_time: number) => {}
+      let load = (_loaded: boolean) => {}
+      let change = () => {}
+      let open = (_opened: boolean) => {}
+      const Clock = memo(function Clock() {
+        const [time, setTime] = useState(0)
+        tick = setTime
+        return page.cells(time, 1)
+      })
+      const Rows = memo(function Rows() {
+        const [loaded, setLoaded] = useState(false)
+        load = setLoaded
+        return loaded ? <p>{page.cells('row')}</p> : null
+      })
+      const Screen = memo(function Screen() {
+        const [mode, setMode] = useState<'visible' | 'hidden'>(before)
+        change = () => setMode(after)
+        return (
+          <Activity mode={mode}>
+            <Rows />
+          </Activity>
+        )
+      })
+      const Route = memo(function Route() {
+        const [opened, setOpened] = useState(false)
+        open = setOpened
+        return opened ? <p>{page.cells('opened')}</p> : null
+      })
+      page.show(
+        <section>
+          <Clock />
+          <Screen />
+          <Route />
+        </section>,
+      )
+      page.settle()
+      prepare(() => load(true))
+      page.flushSync(change)
+      for (let time = 1; time <= 30; time++) {
+        page.frame(() => tick(time))
+        if (time === 1) continue
+        expect(Number.parseInt(page.commits.at(-1)!)).toBeGreaterThanOrEqual(time - late)
+      }
+      expect(sum(page.settle())).toBeGreaterThan(0)
+      // nor does what it dropped of them lengthen the turns of a transition somebody sees
+      startTransition(() => open(true))
+      expect(Math.max(...page.settle())).toBeLessThan(7)
+      expect(page.commits.at(-1)).toEndWith('opened')
+    })
+
+test('One keeps what a hidden screen renders to its turns after input', () => {
+  using page = pageInTurns()
+  let press = (_presses: number) => {}
+  let open = (_opened: boolean) => {}
+  let load = (_loaded: boolean) => {}
+  const Button = memo(function Button() {
+    const [presses, setPresses] = useState(0)
+    press = setPresses
+    return <b>{`${presses}: `}</b>
+  })
+  const Route = memo(function Route() {
+    const [opened, setOpened] = useState(false)
+    open = setOpened
+    return opened ? <p>{page.cells('opened')}</p> : null
+  })
+  const Rows = memo(function Rows() {
+    const [loaded, setLoaded] = useState(false)
+    load = setLoaded
+    return loaded ? <p>{page.cells('row')}</p> : null
+  })
+  page.show(
+    <section>
+      <Button />
+      <Route />
+      <Activity mode="hidden">
+        <Rows />
+      </Activity>
+    </section>,
+  )
+  page.settle()
+  startTransition(() => open(true))
+  for (let presses = 1; presses <= 12; presses++)
+    page.frame(() => page.flushSync(() => press(presses)))
+  expect(page.commits.at(-1)).toEndWith('opened')
+  load(true)
+  const turns = page.settle()
+  expect(sum(turns)).toBe(12)
+  expect(Math.max(...turns)).toBeLessThan(7)
+})
+
+test('One gives a transition its usual turns after a rest beside a hidden screen that changes', () => {
+  using page = pageInTurns()
+  let press = (_presses: number) => {}
   let load = (_step: number) => {}
-  function Button() {
-    const [pressed, setPressed] = useState(false)
-    press = setPressed
-    return <b>{pressed ? 'down ' : 'up '}</b>
+  let change = (_step: number) => {}
+  const Button = memo(function Button() {
+    const [presses, setPresses] = useState(0)
+    press = setPresses
+    return <b>{`${presses}: `}</b>
+  })
+  const Screen = memo(function Screen() {
+    const [step, setStep] = useState(0)
+    load = setStep
+    return <p>{page.cells(step, 60)}</p>
+  })
+  const Hidden = memo(function Hidden() {
+    const [step, setStep] = useState(0)
+    change = setStep
+    return <p>{page.cells(step, 60)}</p>
+  })
+  page.show(
+    <section>
+      <Button />
+      <Screen />
+      <Activity mode="hidden">
+        <Hidden />
+      </Activity>
+    </section>,
+  )
+  page.settle()
+  let step = 0
+  const twoTurns = () => {
+    startTransition(() => load(++step))
+    return Math.max(page.frame(), page.frame())
+  }
+  const turn = twoTurns()
+  page.settle()
+  // state beside it keeps a render of the hidden screen from its end, so the lane never empties
+  for (const [rest, beside] of [
+    [20, false],
+    [100, true],
+  ] as const) {
+    twoTurns()
+    for (let touch = 0; touch < 2; touch++)
+      page.frame(() => page.flushSync(() => press(++step)))
+    page.settle()
+    for (let frame = 0; frame < rest; frame++)
+      page.frame(() => {
+        change(++step)
+        if (beside) press(++step)
+      })
+    if (rest === 20) expect(twoTurns()).toBeGreaterThan(turn)
+    else expect(twoTurns()).toBe(turn)
+    page.settle()
+  }
+})
+
+test('One finishes what a hidden screen was left with once it is shown', () => {
+  using page = pageInTurns()
+  let tick = (_time: number) => {}
+  let load = (_loaded: boolean) => {}
+  let show = () => {}
+  const Clock = memo(function Clock() {
+    const [time, setTime] = useState(0)
+    tick = setTime
+    return page.cells(time, 1)
+  })
+  const Rows = memo(function Rows() {
+    const [loaded, setLoaded] = useState(false)
+    load = setLoaded
+    return loaded ? <p>{page.cells('row')}</p> : null
+  })
+  const Screen = memo(function Screen() {
+    const [shown, setShown] = useState(false)
+    show = () => setShown(true)
+    return (
+      <Activity mode={shown ? 'visible' : 'hidden'}>
+        <Rows />
+      </Activity>
+    )
+  })
+  page.show(
+    <section>
+      <Clock />
+      <Screen />
+    </section>,
+  )
+  page.settle()
+  load(true)
+  for (let time = 1; time <= 60; time++)
+    page.frame(() => {
+      if (time === 10) page.flushSync(show)
+      tick(time)
+    })
+  expect(page.commits.at(-1)).toEndWith('row')
+})
+
+test('One renders a transition with the list rows it was preparing', () => {
+  using page = pageInTurns('preparing')
+  let load = (_loaded: boolean) => {}
+  let open = (_opened: boolean) => {}
+  const Rows = memo(function Rows() {
+    const [loaded, setLoaded] = useState(false)
+    load = setLoaded
+    return loaded ? <p>{page.cells('row')}</p> : null
+  })
+  function Route() {
+    const [opened, setOpened] = useState(false)
+    open = setOpened
+    return opened ? 'opened' : null
+  }
+  page.show(
+    <section>
+      <Rows />
+      <Route />
+    </section>,
+  )
+  startListPreparation(() => load(true))
+  page.frame()
+  startTransition(() => open(true))
+  page.settle()
+  expect(page.commits).toHaveLength(1)
+  expect(page.commits[0]).toEndWith('row opened')
+})
+
+test('One finishes a transition while boundaries beside it resolve', async () => {
+  using page = pageInTurns()
+  const cards = Array.from({ length: 4 }, () => Promise.withResolvers<string>())
+  let open = (_opened: boolean) => {}
+  let load = (_loaded: boolean) => {}
+  function Card({ text }: { text: Promise<string> }) {
+    return <b>{`${use(text)} `}</b>
+  }
+  function Cards() {
+    const [opened, setOpened] = useState(false)
+    open = setOpened
+    if (!opened) return null
+    return cards.map(({ promise }, key) => (
+      <Suspense key={key} fallback={null}>
+        <Card text={promise} />
+      </Suspense>
+    ))
+  }
+  const Rows = memo(function Rows() {
+    const [loaded, setLoaded] = useState(false)
+    load = setLoaded
+    return loaded ? <p>{page.cells('row')}</p> : null
+  })
+  page.show(
+    <section>
+      <Cards />
+      <Rows />
+    </section>,
+  )
+  startTransition(() => open(true))
+  page.settle()
+  startTransition(() => load(true))
+  const turns: number[] = []
+  for (const [at, { promise, resolve }] of cards.entries()) {
+    turns.push(page.frame())
+    resolve(`card${at}`)
+    await promise
+    await Promise.resolve()
+  }
+  turns.push(...page.settle())
+  expect(sum(turns)).toBe(12)
+  expect(page.commits.at(-1)).toStartWith('card0 card1 card2 card3 row')
+})
+
+test('One renders what waited for a transition that suspends', () => {
+  using page = pageInTurns()
+  const never = new Promise<string>(() => {})
+  let load = (_step: number) => {}
+  function Last({ step }: { step: number }) {
+    return step === 1 ? use(never) : null
   }
   function Page() {
     const [step, setStep] = useState(0)
     load = setStep
     return (
-      <section>
-        <Button />
-        {page.cells(step, 60)}
-      </section>
+      <Suspense fallback="waiting">
+        {page.cells(step)}
+        <Last step={step} />
+      </Suspense>
     )
   }
   page.show(<Page />)
-  const twoTurns = () => Math.max(page.frame(), page.frame())
-  load(1)
-  const turn = twoTurns()
-  // a touch drops the render under way, whose next one takes turns twice as long
-  const turns = [page.frame(() => page.renderer.flushSync(() => press(true)))]
-  while (!page.idle()) turns.push(page.frame())
-  expect(Math.max(...turns)).toBeWithin(turn + 1, 2 * turn + 2)
-  expect(turns.reduce((sum, cells) => sum + cells)).toBe(60)
-  for (const step of [2, 3]) {
-    load(step)
-    expect(twoTurns()).toBe(turn)
-    while (!page.idle()) page.frame()
+  page.frame(() => startTransition(() => load(1)))
+  page.frame(() => startTransition(() => load(2)))
+  page.settle()
+  expect(page.commits.map(stepOf)).toEqual([2])
+})
+
+test('One renders what waited for a render whose commit fails', () => {
+  using page = pageInTurns()
+  let load = (_step: number) => {}
+  function Page() {
+    const [step, setStep] = useState(0)
+    load = setStep
+    return page.cells(step)
   }
+  page.show(<Page />)
+  page.frame(() => startTransition(() => load(1)))
+  page.frame(() => startTransition(() => load(2)))
+  page.failNextCommit()
+  page.settle()
+  expect(page.commits.map(stepOf)).toEqual([2])
+})
+
+test('One goes on rendering after an error nobody caught', () => {
+  using page = pageInTurns()
+  let fail = () => {}
+  let open = () => {}
+  function Broken() {
+    const [broken, setBroken] = useState(false)
+    fail = () => setBroken(true)
+    if (broken) throw new Error('broken')
+    return 'whole'
+  }
+  function Page() {
+    const [opened, setOpened] = useState(false)
+    open = () => setOpened(true)
+    return opened ? 'opened' : <Broken />
+  }
+  page.show(<Page />)
+  startTransition(fail)
+  expect(page.settle).toThrow('broken')
+  startTransition(open)
+  page.settle()
+  expect(page.commits).toEqual(['opened'])
+})
+
+test('One shows what a layout effect set before another threw', () => {
+  using page = pageInTurns()
+  let open = () => {}
+  function Sets({ run }: { run?: () => void }) {
+    useLayoutEffect(() => run?.(), [run])
+    return null
+  }
+  const fail = () => {
+    throw new Error('broken')
+  }
+  function Page() {
+    const [opened, setOpened] = useState(false)
+    const [measured, setMeasured] = useState(false)
+    const measure = useCallback(() => setMeasured(true), [])
+    open = () => setOpened(true)
+    return (
+      <>
+        {measured ? 'measured' : opened ? 'opened' : 'closed'}
+        <Sets run={opened ? measure : undefined} />
+        <Sets run={opened ? fail : undefined} />
+      </>
+    )
+  }
+  page.show(<Page />)
+  expect(() => page.flushSync(open)).toThrow('broken')
+  page.flushSyncWork()
+  expect(page.commits.at(-1)).toBe('measured')
+})
+
+test('One shows an urgent update that waited for an effect that threw', () => {
+  using page = pageInTurns()
+  let go = (_step: number) => {}
+  function Page() {
+    const [step, setStep] = useState(0)
+    go = setStep
+    useEffect(() => {
+      if (step === 1) throw new Error('broken')
+    }, [step])
+    return `step ${step}`
+  }
+  page.show(<Page />)
+  page.flushSync(() => go(1))
+  expect(() => page.flushSync(() => go(2))).toThrow('broken')
+  page.flushSyncWork()
+  expect(page.commits).toEqual(['step 1', 'step 2'])
+})
+
+test('One ends updates made in every layout effect of commits that throw', () => {
+  using page = pageInTurns()
+  let open = () => {}
+  function Page() {
+    const [step, setStep] = useState(0)
+    open = () => setStep(1)
+    useLayoutEffect(() => {
+      if (step) setStep(step + 1)
+    })
+    useLayoutEffect(() => {
+      if (step) throw new Error('broken')
+    })
+    return `step ${step}`
+  }
+  page.show(<Page />)
+  expect(() => page.flushSync(open)).toThrow('broken')
+  const errors = Array.from({ length: 60 }, () => {
+    try {
+      return page.flushSyncWork()
+    } catch (error) {
+      return String(error)
+    }
+  })
+  expect(errors).toContain('Error: Maximum update depth exceeded')
+  expect(errors.at(-1)).toBeUndefined()
+})
+
+test('One lets an update made as a render commits win over one that waited for it', () => {
+  using page = pageInTurns()
+  let load = (_loaded: boolean) => {}
+  let select = (_selected: number) => {}
+  const Rows = memo(function Rows() {
+    const [loaded, setLoaded] = useState(false)
+    load = setLoaded
+    return loaded ? page.cells('row') : null
+  })
+  const Selection = memo(function Selection() {
+    const [selected, setSelected] = useState(0)
+    select = setSelected
+    useLayoutEffect(() => {
+      if (selected === 1) setSelected(1)
+    }, [selected])
+    return selected
+  })
+  page.show(
+    <section>
+      <Rows />
+      <Selection />
+    </section>,
+  )
+  page.frame(() =>
+    startTransition(() => {
+      load(true)
+      select(1)
+    }),
+  )
+  page.frame(() => startTransition(() => select(2)))
+  page.settle()
+  expect(page.commits.at(-1)).toEndWith('row 1')
+})
+
+test('One attributes an update that waited to what made it, when it was made', () => {
+  using page = pageInTurns('native', { traced: true })
+  const passes: { causes?: number; updateAge?: number }[] = []
+  function journal(
+    lane: number,
+    causes: number,
+    renderMs: number,
+    yields: number,
+    component: string,
+    updateAge: number,
+  ): boolean
+  function journal(completed?: boolean): void
+  function journal(
+    _lane?: number | boolean,
+    causes?: number,
+    _renderMs?: number,
+    _yields?: number,
+    _component?: string,
+    updateAge?: number,
+  ) {
+    passes.push({ causes, updateAge })
+    return false
+  }
+  let load = (_step: number) => {}
+  function Page() {
+    const [step, setStep] = useState(0)
+    load = setStep
+    return page.cells(step)
+  }
+  page.show(<Page />)
+  globalThis.__oneJournalReactPass = journal
+  try {
+    page.frame(() => startTransition(() => load(1)))
+    page.frame(() => runWithInput(() => startTransition(() => load(2))))
+    page.settle()
+  } finally {
+    globalThis.__oneJournalReactPass = undefined
+  }
+  expect(page.commits.map(stepOf)).toEqual([1, 2])
+  const causes = page.renders.filter(({ name }) => name === 'Page')
+  expect(causes.map(({ hook, trigger }) => [hook, trigger])).toEqual([
+    ['useState', 'update'],
+    ['useState', 'input'],
+  ])
+  // 2 is state and 64 the input it was set in
+  expect(passes.map((pass) => pass.causes)).toEqual([2, 2 | 64])
+  // set in the second frame and shown in the sixth
+  expect(passes[1]?.updateAge).toBeWithin(4 * 16, 5 * 16)
 })
 
 test('One keeps an update that waits for the frame a retry waits for', async () => {

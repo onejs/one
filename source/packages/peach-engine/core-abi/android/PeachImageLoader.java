@@ -24,6 +24,7 @@ import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -77,7 +78,7 @@ final class PeachImageLoader {
     LoadedPicture(Picture picture, byte[] encoded, long svg) {
       this.picture = picture;
       this.svg = svg;
-      this.encoded = picture != null && picture.bitmap == null ? null : encoded;
+      this.encoded = (svg != 0 || (picture != null && picture.bitmap == null)) ? null : encoded;
     }
   }
 
@@ -87,11 +88,20 @@ final class PeachImageLoader {
   private final Handler main = new Handler(Looper.getMainLooper());
   private final ExecutorService executor = Executors.newFixedThreadPool(2);
   private final SparseArray<Future<?>> pending = new SparseArray<>();
+  private final SparseArray<Future<?>> resourceLoads = new SparseArray<>();
+  private final Object svgCacheLock = new Object();
   private boolean closed;
   private final LruCache<String, LoadedPicture> prefetched = new LruCache<String, LoadedPicture>(16 * 1024 * 1024) {
     @Override protected int sizeOf(String source, LoadedPicture image) {
-      return (int) Math.min(Integer.MAX_VALUE, (long) image.picture.bytes +
-          (image.encoded == null ? 0 : image.encoded.length));
+      long pictureBytes = image.picture == null ? 0L : image.picture.bytes;
+      long encodedBytes = image.encoded == null ? 0L : image.encoded.length;
+      return (int) Math.min(Integer.MAX_VALUE, Math.max(1L, pictureBytes + encodedBytes));
+    }
+    @Override protected void entryRemoved(boolean evicted, String key, LoadedPicture oldValue, LoadedPicture newValue) {
+      if (oldValue == null || oldValue.svg == 0) return;
+      synchronized (svgCacheLock) {
+        PeachVector.releaseSvg(oldValue.svg);
+      }
     }
   };
 
@@ -101,27 +111,86 @@ final class PeachImageLoader {
     this.listener = listener;
   }
 
-  boolean isCached(String source) { return prefetched.get(source) != null; }
+  boolean isCached(String source) {
+    synchronized (svgCacheLock) {
+      return prefetched.get(source) != null;
+    }
+  }
+
+  private LoadedPicture takeCached(String source) {
+    synchronized (svgCacheLock) {
+      LoadedPicture cached = prefetched.get(source);
+      if (cached == null) return null;
+      if (cached.svg == 0) return cached;
+      return new LoadedPicture(cached.picture, null, PeachVector.retainSvg(cached.svg));
+    }
+  }
 
   void load(String source, Consumer<LoadedPicture> loaded) {
-    LoadedPicture cached = prefetched.get(source);
+    load(0, source, loaded);
+  }
+
+  void load(int resource, String source, Consumer<LoadedPicture> loaded) {
+    if (closed) return;
+    if (resource != 0) {
+      Future<?> previous = resourceLoads.get(resource);
+      if (previous != null) previous.cancel(true);
+    }
+    LoadedPicture cached = takeCached(source);
     if (cached != null) {
-      loaded.accept(cached);
+      Future<?> token = resource != 0 ? new CompletableFuture<Void>() : null;
+      if (resource != 0) resourceLoads.put(resource, token);
+      main.post(() -> {
+        if (!closed && (resource == 0 || resourceLoads.get(resource) == token)) {
+          if (resource != 0) resourceLoads.remove(resource);
+          loaded.accept(cached);
+        } else if (cached.svg != 0) {
+          PeachVector.releaseSvg(cached.svg);
+        }
+      });
       return;
     }
-    executor.execute(() -> {
+    final Future<?>[] holder = new Future<?>[1];
+    Future<?> task = executor.submit(() -> {
+      if (closed || Thread.currentThread().isInterrupted()) return;
       LoadedPicture image;
       try {
         image = decode(source, new JSONObject(), input -> pictureOrSvg(readAll(input), source));
       } catch (IOException | IllegalArgumentException | SecurityException error) {
         image = null;
       }
+      if (closed || Thread.currentThread().isInterrupted()) {
+        if (image != null && image.svg != 0) PeachVector.releaseSvg(image.svg);
+        return;
+      }
+      if (image != null && image.picture != null) {
+        LoadedPicture cachedEntry = image.svg != 0
+            ? new LoadedPicture(image.picture, null, PeachVector.retainSvg(image.svg))
+            : image;
+        synchronized (svgCacheLock) {
+          if (!closed) prefetched.put(source, cachedEntry);
+          else if (cachedEntry.svg != 0) PeachVector.releaseSvg(cachedEntry.svg);
+        }
+      }
       LoadedPicture result = image;
       main.post(() -> {
-        if (!closed) loaded.accept(result);
-        else if (result != null && result.svg != 0) PeachVector.releaseSvg(result.svg);
+        if (!closed && (resource == 0 || resourceLoads.get(resource) == holder[0])) {
+          if (resource != 0) resourceLoads.remove(resource);
+          loaded.accept(result);
+        } else if (result != null && result.svg != 0) {
+          PeachVector.releaseSvg(result.svg);
+        }
       });
     });
+    holder[0] = task;
+    if (resource != 0) resourceLoads.put(resource, task);
+  }
+
+  void cancelLoad(int resource) {
+    Future<?> task = resourceLoads.get(resource);
+    if (task == null) return;
+    resourceLoads.remove(resource);
+    task.cancel(true);
   }
 
   void prefetch(String source) {
@@ -130,7 +199,11 @@ final class PeachImageLoader {
       if (closed || isCached(source)) return;
       try {
         LoadedPicture image = decode(source, new JSONObject(), PeachImageLoader::picture);
-        if (!closed && !Thread.currentThread().isInterrupted()) prefetched.put(source, image);
+        if (!closed && !Thread.currentThread().isInterrupted()) {
+          synchronized (svgCacheLock) {
+            if (!closed) prefetched.put(source, image);
+          }
+        }
       } catch (IOException | IllegalArgumentException | SecurityException ignored) {}
     });
   }
@@ -172,7 +245,11 @@ final class PeachImageLoader {
       try {
         if (prefetch) {
           LoadedPicture image = decode(source, headers, PeachImageLoader::picture);
-          if (!Thread.currentThread().isInterrupted()) prefetched.put(source, image);
+          if (!Thread.currentThread().isInterrupted()) {
+            synchronized (svgCacheLock) {
+              if (!closed) prefetched.put(source, image);
+            }
+          }
           complete(id, image.picture.width, image.picture.height, null);
         } else {
           BitmapFactory.Options options = new BitmapFactory.Options();
@@ -197,6 +274,8 @@ final class PeachImageLoader {
 
   void close() {
     closed = true;
+    for (int i = 0; i < resourceLoads.size(); i++) resourceLoads.valueAt(i).cancel(true);
+    resourceLoads.clear();
     int[] cancelled = new int[pending.size()];
     for (int i = 0; i < cancelled.length; i++) {
       cancelled[i] = pending.keyAt(i);
@@ -204,7 +283,9 @@ final class PeachImageLoader {
     }
     pending.clear();
     executor.shutdownNow();
-    prefetched.evictAll();
+    synchronized (svgCacheLock) {
+      prefetched.evictAll();
+    }
     for (int id : cancelled) listener.finish(id, 0, 0, "Android image request was cancelled");
   }
 
@@ -261,14 +342,26 @@ final class PeachImageLoader {
     try {
       return picture(encoded);
     } catch (ImageDecoder.DecodeException undecodable) {
+      if (Thread.currentThread().isInterrupted()) return null;
       long svg = PeachVector.decodeSvg(encoded, source);
       if (svg == 0) return new LoadedPicture(null, encoded, 0);
+      if (Thread.currentThread().isInterrupted()) {
+        PeachVector.releaseSvg(svg);
+        return null;
+      }
       int[] size = PeachVector.svgSize(svg);
-      float density = resources.getDisplayMetrics().density;
-      Bitmap bitmap = Bitmap.createBitmap(Math.max(1, Math.round(size[0] * density)),
-          Math.max(1, Math.round(size[1] * density)), Bitmap.Config.ARGB_8888);
+      double scale = resources.getDisplayMetrics().density;
+      int maxSide = Math.max(size[0], size[1]);
+      if (maxSide > 0 && maxSide * scale > 4096.0) scale = 4096.0 / maxSide;
+      Bitmap bitmap = Bitmap.createBitmap(Math.max(1, (int) Math.ceil(size[0] * scale)),
+          Math.max(1, (int) Math.ceil(size[1] * scale)), Bitmap.Config.ARGB_8888);
       boolean drawn = PeachVector.rasterSvg(svg, bitmap);
-      return new LoadedPicture(drawn ? new Picture(new BitmapDrawable(resources, bitmap), null, 0) : null,
+      if (!drawn) {
+        bitmap.recycle();
+        return new LoadedPicture(null, encoded, svg);
+      }
+      return new LoadedPicture(
+          new Picture(new BitmapDrawable(resources, bitmap), null, bitmap.getAllocationByteCount()),
           encoded, svg);
     }
   }

@@ -98,7 +98,8 @@ class PointerArena {
   bool stopped_scroll() const { return stopped_; }
   // content above a scroll node's offset changed extent by delta (scroll_gesture.h shift)
   void shift(int slot, double delta, double time);
-  void scroll_to(int slot, double x, double y, bool allow_overflow, double time);
+  void scroll_to(int slot, double x, double y, bool allow_overflow, double time,
+                 peach_scroll_source source = PEACH_SCROLL_PROGRAMMATIC);
   // a timed scroll to a clamped offset on UIKit's setContentOffset:animated:
   // curve; the offset first moves on the frame after the one that starts it
   void animate_scroll(int slot, double x, double y);
@@ -185,6 +186,10 @@ class PointerArena {
     peach_touch_phase phase;
     double x, y, time;
   };
+  struct HeldGesture {
+    int slot;
+    gesture::Event event;
+  };
   // one touch as its observing node receives it, under the recognizers on
   // its hit path
   struct Stream {
@@ -195,10 +200,12 @@ class PointerArena {
     std::vector<Held> held;
     // live while its pointer is down; a done stream delivers nothing more
     bool live = false, began = false, done = false, native_view_touches = false, scrolled = false;
+    bool delays_content_touches = false;
     // a slop-holding observer's touch, still inside the slop around start
     bool in_slop = false;
     double x = 0, y = 0, start_x = 0, start_y = 0;
     std::vector<int> content_recognizers;
+    std::vector<HeldGesture> after_touch;
   };
   struct NestedScroll {
     scroll::ScrollGesture motion{scroll::ScrollPersonality(PEACH_PERSONALITY_ANDROID)};

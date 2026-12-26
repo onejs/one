@@ -372,8 +372,7 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
   };
   auto props = *_props;
   if (header.domControl &&
-      ([nativeView isKindOfClass:OneNativeSwitchView.class] ||
-       [nativeView isKindOfClass:OneNativeSystemSliderView.class] ||
+      ([nativeView isKindOfClass:OneNativeSystemSliderView.class] ||
        [nativeView isKindOfClass:OneNativeSystemDatePickerView.class])) {
     UIView* control = nativeView.accessibilityElements.firstObject;
     control.accessibilityIdentifier = identifier;
@@ -382,9 +381,16 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
   if ([nativeView isKindOfClass:OneNativeSwitchView.class]) {
     OneNativeSwitchView* view = static_cast<OneNativeSwitchView*>(nativeView);
     const auto p = peach_swiftui::readOneNativeSystemSwitch(props);
+    [view setCheckbox:p.checkbox];
     [view configure:p.value acknowledgedEvent:PeachSwiftUIInteger(p.acknowledged)
       revision:PeachSwiftUIInteger(p.revision) label:p.label ?: @""
       hidesLabel:p.hidesLabel disabled:p.disabled hint:p.hint ?: @"" tint:p.tint];
+    if (header.domControl) {
+      UIView* target = view.isAccessibilityElement ? view : view.accessibilityElements.firstObject;
+      target.accessibilityIdentifier = identifier;
+      if (NSString* value = PeachRecordString(header.value); value.length)
+        target.accessibilityValue = value;
+    }
     view.onChange = ^(BOOL value, NSInteger count, NSInteger revision) {
       forward(@"toggleChanged", @{@"value": @(value), @"eventCount": @(count), @"revision": @(revision)});
     };

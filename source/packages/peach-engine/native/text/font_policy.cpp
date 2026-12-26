@@ -12,6 +12,7 @@ using sf::FontCurvePoint;
 using sf::FontCurveView;
 using sf::SF_PRO_TRAK;
 using sf::SF_PRO_NAMED_WGHT;
+using sf::SF_ROUNDED_NAMED_WGHT;
 using sf::namedAxis;
 using sf::trackingFor;
 using sf::trackingUnitsFor;
@@ -220,6 +221,7 @@ double FontTypography::weightAxis(double weight, std::string_view family) const 
   if (const auto* value = design(family))
     for (const auto& axis : value->weightAxes)
       if (axis.axis == "wght" && !axis.values.empty()) return namedAxis(weight, axis.values);
+  if (family == "SF Pro Rounded") return namedAxis(weight, SF_ROUNDED_NAMED_WGHT);
   return namedAxis(weight, family == "SF Compact" ? SF_COMPACT_NAMED_WGHT : SF_PRO_NAMED_WGHT);
 }
 double FontTypography::opticalSizeAxis(double size, std::string_view family) const {
@@ -243,7 +245,7 @@ double FontTypography::tracking(double size, double weight, std::string_view fam
   if (const auto* value = design(family)) return value->tracking.empty() ? 0 : trackingFor(value->tracking, size);
   if (family == "SF Pro Rounded") return trackingFor(SF_ROUNDED_TRAK, size);
   if (family == "SF Compact" || compactKeycap) return trackingFor(SF_COMPACT_TRAK, size);
-  return std::isnan(weight) ? weight : sf::systemTracking(size, weight);
+  return std::isnan(weight) ? weight : trackingFor(SF_PRO_TRAK, size);
 }
 double fontWeightFromText(const std::string& weight) {
   if (weight == "bold") return 700;
