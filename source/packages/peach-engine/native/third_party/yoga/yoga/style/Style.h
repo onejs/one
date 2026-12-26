@@ -170,6 +170,7 @@ class YG_EXPORT Style {
   }
   void setMargin(Edge edge, Style::Length value) {
     pool_.store(margin_[yoga::to_underlying(edge)], value);
+    if (value.isRelative()) mayBeSizedByContainer_ = true;
     pick(margin_, marginPick_);
   }
 
@@ -186,6 +187,7 @@ class YG_EXPORT Style {
   }
   void setPadding(Edge edge, Style::Length value) {
     pool_.store(padding_[yoga::to_underlying(edge)], value);
+    if (value.isRelative()) mayBeSizedByContainer_ = true;
     pick(padding_, paddingPick_);
   }
 
@@ -216,6 +218,7 @@ class YG_EXPORT Style {
   }
   void setMinDimension(Dimension axis, Style::SizeLength value) {
     pool_.store(minDimensions_[yoga::to_underlying(axis)], value);
+    if (value.isRelative()) mayBeSizedByContainer_ = true;
   }
 
   // Grid Container Properties
@@ -309,7 +312,7 @@ class YG_EXPORT Style {
     if (handle.isUndefined()) {
       return FloatOptional{};
     }
-    FloatOptional value = resolve(handle, handle.isCalculated() && yoga::isUndefined(referenceLength) ? 0 : referenceLength);
+    FloatOptional value = resolve(handle, referenceLength, true);
     if (boxSizing() == BoxSizing::BorderBox || !value.isDefined()) {
       return value;
     }
@@ -327,6 +330,7 @@ class YG_EXPORT Style {
   }
   void setMaxDimension(Dimension axis, Style::SizeLength value) {
     pool_.store(maxDimensions_[yoga::to_underlying(axis)], value);
+    if (value.isRelative()) mayBeSizedByContainer_ = true;
   }
 
   FloatOptional resolvedMaxDimension(
@@ -353,8 +357,29 @@ class YG_EXPORT Style {
 
   bool hasRelativePadding() const {
     return std::any_of(padding_.begin(), padding_.end(), [](const StyleValueHandle& length) {
-      return length.isPercent() || length.isCalculated();
+      return length.isRelative();
     });
+  }
+
+  bool hasRelativeMargin() const {
+    return std::any_of(margin_.begin(), margin_.end(), [](const StyleValueHandle& length) {
+      return length.isRelative();
+    });
+  }
+
+  bool hasRelativeLimits(Dimension axis) const {
+    return minDimensions_[yoga::to_underlying(axis)].isRelative() || maxDimensions_[yoga::to_underlying(axis)].isRelative();
+  }
+
+  bool hasLimits() const {
+    const auto isLimit = [](const StyleValueHandle& length) { return !length.isUndefined() && !length.isAuto(); };
+    return std::any_of(minDimensions_.begin(), minDimensions_.end(), isLimit) ||
+        std::any_of(maxDimensions_.begin(), maxDimensions_.end(), isLimit);
+  }
+
+  // whether a margin, a padding or a limit is a part of the container, or was one
+  bool mayBeSizedByContainer() const {
+    return mayBeSizedByContainer_;
   }
 
   bool hasMinDimension(Dimension axis) const {
@@ -490,7 +515,7 @@ class YG_EXPORT Style {
       FlexDirection axis,
       Direction direction,
       float widthSize) const {
-    return resolve(computeMargin(flexStartEdge(axis), direction), widthSize)
+    return resolve(computeMargin(flexStartEdge(axis), direction), widthSize, true)
         .unwrapOrDefault(0.0f);
   }
 
@@ -500,7 +525,7 @@ class YG_EXPORT Style {
       float widthSize) const {
     return resolve(
                computeMargin(inlineStartEdge(axis, direction), direction),
-               widthSize)
+               widthSize, true)
         .unwrapOrDefault(0.0f);
   }
 
@@ -508,7 +533,7 @@ class YG_EXPORT Style {
       FlexDirection axis,
       Direction direction,
       float widthSize) const {
-    return resolve(computeMargin(flexEndEdge(axis), direction), widthSize)
+    return resolve(computeMargin(flexEndEdge(axis), direction), widthSize, true)
         .unwrapOrDefault(0.0f);
   }
 
@@ -518,7 +543,7 @@ class YG_EXPORT Style {
       float widthSize) const {
     return resolve(
                computeMargin(inlineEndEdge(axis, direction), direction),
-               widthSize)
+               widthSize, true)
         .unwrapOrDefault(0.0f);
   }
 
@@ -555,7 +580,7 @@ class YG_EXPORT Style {
       Direction direction,
       float widthSize) const {
     return maxOrDefined(
-        resolve(computePadding(flexStartEdge(axis), direction), widthSize)
+        resolve(computePadding(flexStartEdge(axis), direction), widthSize, true)
             .unwrap(),
         0.0f);
   }
@@ -567,7 +592,7 @@ class YG_EXPORT Style {
     return maxOrDefined(
         resolve(
             computePadding(inlineStartEdge(axis, direction), direction),
-            widthSize)
+            widthSize, true)
             .unwrap(),
         0.0f);
   }
@@ -577,7 +602,7 @@ class YG_EXPORT Style {
       Direction direction,
       float widthSize) const {
     return maxOrDefined(
-        resolve(computePadding(flexEndEdge(axis), direction), widthSize)
+        resolve(computePadding(flexEndEdge(axis), direction), widthSize, true)
             .unwrap(),
         0.0f);
   }
@@ -589,7 +614,7 @@ class YG_EXPORT Style {
     return maxOrDefined(
         resolve(
             computePadding(inlineEndEdge(axis, direction), direction),
-            widthSize)
+            widthSize, true)
             .unwrap(),
         0.0f);
   }
@@ -919,8 +944,15 @@ class YG_EXPORT Style {
    * via handles. This avoids the overhead of materializing an intermediate
    * StyleLength/StyleSizeLength object on the stack during hot-path overhead
    * calculations.
+   *
+   * Where the container has no such length yet, a percentage in a least size, a
+   * margin or a padding is none, and the rest of its calculation stands
+   * (css sizing §5.2.1).
    */
-  FloatOptional resolve(StyleValueHandle handle, float referenceLength) const {
+  FloatOptional resolve(
+      StyleValueHandle handle,
+      float referenceLength,
+      bool isNoneWhileUndefined = false) const {
     if (handle.isPoint()) {
       return FloatOptional{pool_.getStoredValue(handle)};
     }
@@ -930,7 +962,7 @@ class YG_EXPORT Style {
     }
     if (handle.isCalculated()) {
       if (const auto* calculation = pool_.calculation(pool_.getStoredValue(handle)))
-        return FloatOptional{(*calculation)(referenceLength)};
+        return FloatOptional{(*calculation)(isNoneWhileUndefined && yoga::isUndefined(referenceLength) ? 0 : referenceLength)};
     }
     return FloatOptional{};
   }
@@ -950,6 +982,7 @@ class YG_EXPORT Style {
   Overflow overflow_ : bitCount<Overflow>() = Overflow::Visible;
   Display display_ : bitCount<Display>() = Display::Flex;
   BoxSizing boxSizing_ : bitCount<BoxSizing>() = BoxSizing::BorderBox;
+  bool mayBeSizedByContainer_ : 1 = false;
 
   StyleValueHandle flex_{};
   StyleValueHandle flexGrow_{};

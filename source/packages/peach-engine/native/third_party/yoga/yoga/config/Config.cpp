@@ -71,10 +71,6 @@ Errata Config::getErrata() const {
   return errata_;
 }
 
-bool Config::hasErrata(Errata errata) const {
-  return (errata_ & errata) != Errata::None;
-}
-
 void Config::setPointScaleFactor(float pointScaleFactor) {
   if (pointScaleFactor_ != pointScaleFactor) {
     pointScaleFactor_ = pointScaleFactor;

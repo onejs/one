@@ -467,7 +467,6 @@ void layoutAbsoluteChild(
   }
 
   LayoutResults::AbsoluteProposal proposal;
-  proposal.ownerWidth = containingBlockWidth;
   proposal.ownerHeight = containingBlockHeight;
   proposal.valid = !takesContentWidth;
   // If we're still missing one or the other dimension, measure the content.
@@ -536,6 +535,7 @@ void layoutAbsoluteChild(
       depth,
       generationCount);
   child->getLayout().absoluteProposal = proposal;
+  child->getLayout().layoutOwnerWidth = containingBlockWidth;
 
   positionAbsoluteChild(
       containingNode,

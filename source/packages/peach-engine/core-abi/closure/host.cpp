@@ -41,6 +41,7 @@ extern "C" double peach_host_invoke(const char* name, const double*, int) {
 #include "../peach_core_css.h"
 #include <string>
 #include <string_view>
+#include <yoga/Yoga.h>
 
 static void contract() {
   const auto check = [](bool value, std::source_location location = std::source_location::current()) {
@@ -277,6 +278,37 @@ static void contract() {
   lays({{0, {{"display", "flex"}, {"flex-wrap", "wrap"}, {"width", "100px"}, {"height", "40px"}}, {0, 0, 100, 40}},
         {1, {{"display", "block"}}, {0, 0, 0, 40}},
         {2, {{"height", "100%"}, {"aspect-ratio", "1"}}, {0, 0, 40, 40}}});
+  // an item's percentage is a part of the width that its column takes from the content
+  lays({{0, {{"display", "flex"}, {"width", "240px"}}, {0, 0, 240, 20}},
+        {1, {{"display", "flex"}, {"flex-direction", "column"}}, {0, 0, 100, 20}},
+        {2, {{"width", "100px"}, {"height", "10px"}}, {0, 0, 100, 10}},
+        {2, {{"align-self", "flex-start"}, {"min-width", "50%"}}, {0, 10, 50, 10}, {"20px"}}});
+  // its padding and its margin are none while the column finds that width, and so is the padding of an item with a base size
+  lays({{0, {{"display", "flex"}, {"width", "200px"}}, {0, 0, 200, 20}},
+        {1, {{"display", "flex"}, {"flex-direction", "column"}}, {0, 0, 40, 20}},
+        {2, {{"align-self", "flex-start"}, {"padding-inline", "10%"}}, {0, 0, 48, 10}, {"40px"}},
+        {2, {{"margin-left", "10%"}}, {4, 10, 36, 10}, {"30px"}}});
+  lays({{0, {{"display", "flex"}, {"width", "200px"}}, {0, 0, 200, 10}},
+        {1, {{"display", "flex"}, {"flex", "none"}}, {0, 0, 20, 10}},
+        {2, {{"flex-basis", "40px"}, {"padding-inline", "10%"}}, {0, 0, 24, 10}, {"20px"}}});
+  // and a block that was measured without it places its content with it
+  lays({{0, {{"display", "flex"}, {"width", "240px"}}, {0, 0, 240, 10}},
+        {1, {{"display", "flex"}}, {0, 0, 90, 10}},
+        {2, {{"display", "block"}, {"box-sizing", "border-box"}, {"min-width", "90px"}, {"padding-inline", "10%"}},
+         {0, 0, 90, 10}},
+        {3, {}, {9, 0, 72, 10}, {"20px"}}});
+  // while a column finds its width from its content the percentage in a calculation is none, and the rest of it stands
+  const std::string calculated = "calc(20px + 10%)";
+  lays({{0, {{"display", "flex"}, {"width", "200px"}}, {0, 0, 200, 10}},
+        {1, {{"display", "flex"}, {"flex-direction", "column"}}, {0, 0, 80, 10}},
+        {2, {{"padding-inline", calculated}}, {0, 0, 80, 10}, {"40px"}}});
+  lays({{0, {{"display", "flex"}, {"width", "200px"}}, {0, 0, 200, 10}},
+        {1, {{"display", "flex"}, {"flex-direction", "column"}}, {0, 0, 80, 10}},
+        {2, {{"margin-inline", calculated}}, {28, 0, 24, 10}, {"40px"}}});
+  // an item that its limit held back shrinks from the size of its content, whatever its margin leaves of a pixel
+  lays({{0, {{"display", "flex"}, {"width", "203px"}}, {0, 0, 203, 20}},
+        {1, {{"max-width", "120px"}, {"margin-right", "5%"}}, {0, 0, 120, 20}, {"50px", "50px", "50px"}},
+        {1, {{"width", "90px"}, {"height", "10px"}, {"margin-left", "-5%"}}, {120, 0, 83, 10}}});
   // a row that wraps is no narrower than its widest item, whatever the others take
   lays({{0, {{"display", "flex"}, {"width", "100px"}}, {0, 0, 100, 20}},
         {1, {{"display", "flex"}, {"flex-wrap", "wrap"}}, {0, 0, 100, 20}},
@@ -320,6 +352,142 @@ static void contract() {
   check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
   cssStyle(row.front(), {{"display", "flex"}, {"width", "104px"}});
   stand(row, {{0, {}, {0, 0, 104, 20}}, {1, {}, {0, 0, 94, 20}}});
+  // and its percentage is a part of the width that its column has now
+  const auto column = lays({{0, {{"display", "flex"}, {"flex-direction", "column"}, {"width", "200px"}}, {0, 0, 200, 10}},
+                            {1, {{"align-self", "flex-start"}, {"min-width", "50%"}}, {0, 0, 100, 10}, {"20px"}}});
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  cssStyle(column.front(), {{"display", "flex"}, {"flex-direction", "column"}, {"width", "100px"}});
+  stand(column, {{0, {}, {0, 0, 100, 10}}, {1, {}, {0, 0, 50, 10}}});
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  cssStyle(column.front(), {{"display", "flex"}, {"flex-direction", "column"}, {"width", "200px"}});
+  stand(column, {{0, {}, {0, 0, 200, 10}}, {1, {}, {0, 0, 100, 10}}});
+  // and a limit of its height is a part of its container's, where that has a height of its own
+  const auto high = lays({{0, {{"display", "flex"}, {"flex-direction", "column"}, {"width", "200px"}, {"height", "60px"}},
+                           {0, 0, 200, 60}},
+                          {1, {{"align-self", "flex-start"}, {"min-width", "50%"}, {"min-height", "50%"}},
+                           {0, 0, 100, 30}, {"20px"}}});
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  cssStyle(high.front(), {{"display", "flex"}, {"flex-direction", "column"}, {"width", "100px"}, {"height", "60px"}});
+  stand(high, {{0, {}, {0, 0, 100, 60}}, {1, {}, {0, 0, 50, 30}}});
+  // it is none while the height comes from the content, and a part of the one that the container has from then on
+  const auto lines = lays({{0, {{"display", "flex"}, {"width", "200px"}, {"align-items", "flex-start"}}, {0, 0, 200, 10}},
+                           {1, {{"min-height", "50%"}}, {0, 0, 20, 10}, {"20px"}}});
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  cssStyle(lines.front(), {{"display", "flex"}, {"width", "200px"}, {"align-items", "flex-start"}, {"height", "60px"}});
+  stand(lines, {{0, {}, {0, 0, 200, 60}}, {1, {}, {0, 0, 20, 30}}});
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  cssStyle(lines.front(), {{"display", "flex"}, {"width", "200px"}, {"align-items", "flex-start"}, {"height", "40px"}});
+  stand(lines, {{0, {}, {0, 0, 200, 40}}, {1, {}, {0, 0, 20, 20}}});
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  cssStyle(lines.front(), {{"display", "flex"}, {"width", "200px"}, {"align-items", "flex-start"}});
+  stand(lines, {{0, {}, {0, 0, 200, 10}}, {1, {}, {0, 0, 20, 10}}});
+  // so it is in a box placed absolutely, and while a column finds how high its item is
+  lays({{0, {{"display", "flex"}, {"position", "relative"}, {"width", "120px"}, {"height", "60px"}}, {0, 0, 120, 60}},
+        {1, {{"display", "flex"}, {"position", "absolute"}, {"width", "20px"}}, {0, 0, 20, 50}},
+        {2, {{"max-height", "30%"}}, {0, 0, 20, 50}, {"20px", "20px", "20px", "20px", "20px"}}});
+  lays({{0, {{"display", "flex"}, {"flex-direction", "column"}, {"width", "120px"}, {"height", "60px"}}, {0, 0, 120, 60}},
+        {1, {{"display", "flex"}, {"flex-direction", "column"}, {"flex", "none"}}, {0, 0, 120, 20}},
+        {2, {{"min-height", "25%"}}, {0, 0, 120, 10}, {"20px"}},
+        {2, {}, {0, 10, 120, 10}, {"20px"}}});
+  // and in a container that a block in a block holds, whose own limit is a part of the height of that block
+  lays({{0, {{"display", "block"}, {"width", "120px"}}, {0, 0, 120, 40}},
+        {1, {{"display", "block"}}, {0, 0, 120, 40}},
+        {2, {{"display", "flex"}, {"flex-direction", "column"}}, {0, 0, 120, 40}},
+        {3, {{"display", "flex"}, {"align-items", "flex-start"}}, {0, 0, 120, 40}},
+        {4, {{"width", "20px"}, {"height", "40px"}}, {0, 0, 20, 40}},
+        {4, {{"min-height", "50%"}}, {20, 0, 20, 10}, {"20px"}}});
+  lays({{0, {{"display", "block"}, {"width", "120px"}}, {0, 0, 120, 60}},
+        {1, {{"display", "block"}, {"height", "60px"}}, {0, 0, 120, 60}},
+        {2, {{"display", "flex"}, {"min-height", "50%"}}, {0, 0, 120, 30}}});
+  // and below thirty columns in one another, each of which asks the next one up once
+  std::vector<Box> columns{{0, {{"display", "block"}, {"width", "120px"}}, {0, 0, 120, 40}}};
+  while (columns.size() <= 30)
+    columns.push_back({columns.size(), {{"display", "flex"}, {"flex-direction", "column"}, {"height", "100%"}}, {0, 0, 120, 40}});
+  columns.push_back({31, {{"display", "flex"}, {"align-items", "flex-start"}}, {0, 0, 120, 40}});
+  columns.push_back({32, {{"width", "20px"}, {"height", "40px"}}, {0, 0, 20, 40}});
+  columns.push_back({32, {{"min-height", "50%"}}, {20, 0, 20, 10}, {"20px"}});
+  lays(columns);
+  // a stretched container has one as well
+  const Styles inner{{"display", "flex"}, {"align-items", "flex-start"}};
+  const auto stretched = lays({{0, {{"display", "flex"}, {"width", "200px"}, {"height", "60px"}}, {0, 0, 200, 60}},
+                               {1, {inner[0], inner[1], {"width", "100px"}}, {0, 0, 100, 60}},
+                               {2, {{"min-width", "50%"}, {"min-height", "50%"}}, {0, 0, 50, 30}, {"20px"}}});
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  cssStyle(stretched[1], {inner[0], inner[1], {"width", "80px"}});
+  stand(stretched, {{0, {}, {0, 0, 200, 60}}, {1, {}, {0, 0, 80, 60}}, {2, {}, {0, 0, 40, 30}}});
+  // so is the width of a box placed absolutely
+  const auto note = lays({{0, {{"display", "flex"}, {"position", "relative"}, {"width", "200px"}}, {0, 0, 200, 0}},
+                          {1, {{"position", "absolute"}, {"max-width", "75%"}},
+                           {0, 0, 150, 20}, {"50px", "50px", "50px", "50px"}}});
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  cssStyle(note.front(), {{"display", "flex"}, {"position", "relative"}, {"width", "160px"}});
+  stand(note, {{0, {}, {0, 0, 160, 0}}, {1, {}, {0, 0, 120, 20}}});
+  // as is its padding
+  const auto padded = lays({{0, {{"display", "flex"}, {"flex-direction", "column"}, {"width", "200px"}}, {0, 0, 200, 10}},
+                            {1, {{"align-self", "flex-start"}, {"padding-inline", "10%"}}, {0, 0, 60, 10}, {"20px"}}});
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  cssStyle(padded.front(), {{"display", "flex"}, {"flex-direction", "column"}, {"width", "100px"}});
+  stand(padded, {{0, {}, {0, 0, 100, 10}}, {1, {}, {0, 0, 40, 10}}});
+  // by which a block places its content, though it stays as wide itself
+  const auto pill = lays({{0, {{"display", "flex"}, {"width", "200px"}}, {0, 0, 200, 10}},
+                          {1, {{"display", "block"}, {"box-sizing", "border-box"}, {"width", "60px"}, {"padding-inline", "10%"}},
+                           {0, 0, 60, 10}},
+                          {2, {}, {20, 0, 20, 10}, {"20px"}}});
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  cssStyle(pill.front(), {{"display", "flex"}, {"width", "100px"}});
+  stand(pill, {{0, {}, {0, 0, 100, 10}}, {1, {}, {0, 0, 60, 10}}, {2, {}, {10, 0, 40, 10}}});
+  // which it keeps as the boxes around it change and change back
+  const Styles chips{{"display", "flex"}, {"flex-direction", "column"}, {"align-items", "flex-start"}};
+  const auto kept = lays({{0, {inner[0], inner[1], {"width", "200px"}}, {0, 0, 200, 10}},
+                          {1, inner, {0, 0, 100, 10}},
+                          {2, chips, {0, 0, 20, 10}},
+                          {3, {{"padding-inline", "10%"}}, {0, 0, 24, 10}, {"20px"}},
+                          {2, {}, {20, 0, 80, 10}, {"25px", "55px"}}});
+  const std::vector<Box> own{{0, {}, {0, 0, 200, 10}}, {1, {}, {0, 0, 100, 10}}, {2, {}, {0, 0, 20, 10}},
+                             {3, {}, {0, 0, 24, 10}}, {2, {}, {20, 0, 80, 10}}};
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  cssStyle(kept[2], {chips[0], chips[1], chips[2], {"width", "70px"}});
+  stand(kept, {{0, {}, {0, 0, 200, 10}}, {1, {}, {0, 0, 150, 10}}, {2, {}, {0, 0, 70, 10}}, {3, {}, {0, 0, 34, 10}},
+               {2, {}, {70, 0, 80, 10}}});
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  cssStyle(kept[2], chips);
+  stand(kept, own);
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  cssStyle(kept[1], {inner[0], inner[1], {"width", "80px"}});
+  stand(kept, {{0, {}, {0, 0, 200, 20}}, {1, {}, {0, 0, 80, 20}}, {2, {}, {0, 0, 20, 10}}, {3, {}, {0, 0, 24, 10}},
+               {2, {}, {20, 0, 60, 20}}});
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  cssStyle(kept[1], inner);
+  stand(kept, own);
+  // and its margin, which leaves more of the same room
+  const auto beside = lays({{0, {{"display", "flex"}, {"width", "200px"}}, {0, 0, 200, 10}},
+                            {1, {{"flex", "1"}, {"margin-left", "10%"}}, {20, 0, 80, 10}, {"20px"}},
+                            {1, {{"flex", "none"}, {"width", "100px"}}, {100, 0, 100, 10}}});
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  cssStyle(beside[0], {{"display", "flex"}, {"width", "100px"}});
+  cssStyle(beside[2], {{"flex", "none"}, {"width", "0px"}});
+  stand(beside, {{0, {}, {0, 0, 100, 10}}, {1, {}, {10, 0, 90, 10}}, {1, {}, {100, 0, 0, 10}}});
+  // a box that yoga is asked for alone has a height to take a part of only while it is given one
+  const YGConfigRef css = YGConfigNew();
+  YGConfigSetErrata(css, YGErrataNone);
+  const YGNodeRef alone = YGNodeNewWithConfig(css), part = YGNodeNewWithConfig(css), filled = YGNodeNewWithConfig(css);
+  YGNodeStyleSetFlexDirection(alone, YGFlexDirectionRow);
+  YGNodeStyleSetAlignItems(alone, YGAlignFlexStart);
+  YGNodeStyleSetMinHeightPercent(part, 50);
+  YGNodeStyleSetHeight(filled, 10);
+  YGNodeInsertChild(alone, part, 0);
+  YGNodeInsertChild(part, filled, 0);
+  YGNodeCalculateLayout(alone, 100, 60, YGDirectionLTR);
+  check(YGNodeLayoutGetHeight(part) == 30);
+  YGNodeStyleSetMaxHeight(alone, 40);
+  YGNodeCalculateLayout(alone, 100, 60, YGDirectionLTR);
+  check(YGNodeLayoutGetHeight(part) == 10);
+  YGNodeStyleSetMaxHeight(alone, YGUndefined);
+  YGNodeStyleSetHeightPercent(alone, 50);
+  YGNodeCalculateLayout(alone, 100, 60, YGDirectionLTR);
+  check(YGNodeLayoutGetHeight(part) == 15);
+  YGNodeFreeRecursive(alone);
+  YGConfigFree(css);
   // a least height that the content gives is that of the width the box has now
   const auto narrowed = lays({{0, {{"display", "flex"}, {"position", "relative"}, {"width", "200px"}}, {0, 0, 200, 0}},
                               {1, {{"position", "absolute"}, {"min-height", "min-content"}, {"width", "60px"}},

@@ -4805,11 +4805,12 @@ bool calculateDirtyBoundaries(YGNodeRef root, YGDirection direction) {
       const auto& layout = boundary->getLayout();
       const auto proposal = layout.cachedLayout;
       const auto absolute = layout.absoluteProposal;
+      const float ownerWidth = layout.layoutOwnerWidth;
       const bool overflow = layout.hadOverflow();
       boundary->setDirty(true);
       if (absolute.valid && absolute.measuresSize) {
         calculateLayoutInternal(boundary, absolute.width, absolute.height, layout.lastOwnerDirection,
-            absolute.widthMode, absolute.heightMode, absolute.ownerWidth, absolute.ownerHeight,
+            absolute.widthMode, absolute.heightMode, ownerWidth, absolute.ownerHeight,
             false, LayoutPassReason::kAbsMeasureChild, data, 1, generation);
         if (layout.measuredDimension(Dimension::Width) != proposal.computedWidth ||
             layout.measuredDimension(Dimension::Height) != proposal.computedHeight) {
@@ -4819,7 +4820,7 @@ bool calculateDirtyBoundaries(YGNodeRef root, YGDirection direction) {
       }
       calculateLayoutInternal(boundary, proposal.availableWidth, proposal.availableHeight,
           layout.lastOwnerDirection, proposal.widthSizingMode, proposal.heightSizingMode,
-          absolute.ownerWidth, absolute.ownerHeight, true,
+          ownerWidth, absolute.ownerHeight, true,
           absolute.valid ? LayoutPassReason::kAbsLayout : LayoutPassReason::kFlexLayout, data, 1, generation);
       boundary->getLayout().absoluteProposal = absolute;
       if (layout.hadOverflow() != overflow || layout.cachedLayout.computedWidth != proposal.computedWidth ||

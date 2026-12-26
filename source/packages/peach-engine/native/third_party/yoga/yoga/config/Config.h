@@ -49,7 +49,10 @@ class YG_EXPORT Config : public ::YGConfig {
   void addErrata(Errata errata);
   void removeErrata(Errata errata);
   Errata getErrata() const;
-  bool hasErrata(Errata errata) const;
+  // read in place, since each box asks it at each layout
+  bool hasErrata(Errata errata) const {
+    return (errata_ & errata) != Errata::None;
+  }
 
   void setPointScaleFactor(float pointScaleFactor);
   float getPointScaleFactor() const;
