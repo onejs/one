@@ -39,7 +39,9 @@ struct Host {
   virtual std::pair<double, double> insets(int, bool) { return {}; }
   virtual double nowMs() = 0;
   virtual uint32_t frameBudget() = 0;
+  virtual uint32_t maxFrameBudget() { return frameBudget(); }
   virtual bool expandOverscan() const { return true; }
+  virtual double travelLeadSeconds() const { return 1.0 / 60.0; }
   virtual double scrollPixelScale(int scroll) = 0;
   virtual void placeRowHidden(int row) = 0;
   virtual void placeRow(int row, bool horizontal, double start) = 0;
@@ -78,7 +80,7 @@ bool measured(Lists& lists, Host& host);
 bool scrolled(Lists& lists, Host& host, int scroll, double vx, double vy, bool nativeViewport,
               peach_scroll_source source);
 void present(Lists& lists, Host& host);
-void scrollPhase(Lists& lists, Host& host, int scroll, peach_scroll_phase phase);
+void scrollPhase(Lists& lists, Host& host, int scroll, peach_scroll_phase phase, double vx = 0, double vy = 0);
 bool followingEnd(const Lists& lists, Host& host, int scroll);
 struct Presentation {
   double offset = 0, opacity = 1, clip = 0;

@@ -197,6 +197,7 @@ private:
 
     SkScalar edgeLetterSpacing(const Cluster* first, const Cluster* end) const;
     size_t fLineNumber;
+    Cluster* fOverlongWordEnd = nullptr;
     bool fTooLongWord = false;
     bool fTooLongCluster = false;
 

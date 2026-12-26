@@ -85,6 +85,8 @@ export function createDesktopHost(host: {
   >()
   const pending = new Map<number, (() => void) | undefined>()
   const cacheLimit = 16 * 1024 * 1024
+  const cacheBytes = (url: string, bytes: Uint8Array) =>
+    128 + url.length * 2 + bytes.byteLength
   let size = 0
 
   async function read(
@@ -135,14 +137,15 @@ export function createDesktopHost(host: {
 
   async function prefetchImage(url: string) {
     const bytes = await loadImage(url).bytes
-    if (!cache.has(url) && bytes.length <= cacheLimit && !requests.signal.aborted) {
+    const cost = cacheBytes(url, bytes)
+    if (!cache.has(url) && cost <= cacheLimit && !requests.signal.aborted) {
       for (const [key, cached] of cache) {
-        if (size + bytes.length <= cacheLimit) break
+        if (size + cost <= cacheLimit) break
         cache.delete(key)
-        size -= cached.length
+        size -= cacheBytes(key, cached)
       }
       cache.set(url, bytes)
-      size += bytes.length
+      size += cost
     }
     return true
   }

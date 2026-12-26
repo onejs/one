@@ -98,8 +98,10 @@ class Reader {
   std::string_view input;
   size_t at = 0;
   void space() {
-    while (at < input.size() &&
-           (input[at] == ' ' || input[at] == '\r' || input[at] == '\t' || input[at] == '\n'))
+    const char* data = input.data();
+    const size_t size = input.size();
+    while (at < size && static_cast<unsigned char>(data[at]) <= ' ' &&
+           (data[at] == ' ' || data[at] == '\r' || data[at] == '\t' || data[at] == '\n'))
       ++at;
   }
   bool take(char c) {
@@ -126,12 +128,25 @@ class Reader {
   }
   bool string(std::string& out) {
     if (!take('"')) return false;
+    const char* data = input.data();
+    const size_t size = input.size();
+    const auto first = at;
+    while (at < size && static_cast<unsigned char>(data[at]) >= 32 &&
+           data[at] != '"' && data[at] != '\\') ++at;
+    if (at < size && data[at] == '"') {
+      out.assign(data + first, at - first);
+      ++at;
+      return true;
+    }
+    out.assign(data + first, at - first);
     while (at < input.size()) {
-      const auto start = at;
-      while (at < input.size() && static_cast<unsigned char>(input[at]) >= 32 &&
-             input[at] != '"' && input[at] != '\\') ++at;
-      out.append(input.substr(start, at - start));
-      if (take('"')) return true;
+      if (at != first) {
+        const auto start = at;
+        while (at < input.size() && static_cast<unsigned char>(input[at]) >= 32 &&
+               input[at] != '"' && input[at] != '\\') ++at;
+        out.append(input.data() + start, at - start);
+        if (take('"')) return true;
+      }
       if (!take('\\') || at == input.size()) return false;
       switch (input[at++]) {
         case '"':
@@ -188,26 +203,25 @@ class Reader {
   bool atom(Value& out) {
     if (at == input.size()) return false;
     switch (input[at]) {
-      case '"': {
-        std::string text;
-        if (!string(text)) return false;
-        out = std::move(text);
-        return true;
-      }
+      case '"':
+        out.kind = PEACH_SERVICE_TEXT;
+        return string(out.text);
       case 't':
-        if (!input.substr(at).starts_with("true")) return false;
+        if (input.size() - at < 4 || std::memcmp(input.data() + at, "true", 4) != 0) return false;
         at += 4;
-        out = Value(true);
+        out.kind = PEACH_SERVICE_BOOLEAN;
+        out.number = 1;
         return true;
       case 'f':
-        if (!input.substr(at).starts_with("false")) return false;
+        if (input.size() - at < 5 || std::memcmp(input.data() + at, "false", 5) != 0) return false;
         at += 5;
-        out = Value(false);
+        out.kind = PEACH_SERVICE_BOOLEAN;
+        out.number = 0;
         return true;
       case 'n':
-        if (!input.substr(at).starts_with("null")) return false;
+        if (input.size() - at < 4 || std::memcmp(input.data() + at, "null", 4) != 0) return false;
         at += 4;
-        out = Value::null();
+        out.kind = PEACH_SERVICE_NULL;
         return true;
       default:
         break;
@@ -237,8 +251,9 @@ class Reader {
       if (!take('+')) take('-');
       if (!digits()) return false;
     }
+    out.kind = PEACH_SERVICE_NUMBER;
     if (!isFloat && intDigits <= 15) {
-      out = neg ? (intVal == 0 ? -0.0 : -static_cast<double>(intVal)) : static_cast<double>(intVal);
+      out.number = neg ? (intVal == 0 ? -0.0 : -static_cast<double>(intVal)) : static_cast<double>(intVal);
       return true;
     }
     const size_t len = at - start;
@@ -246,11 +261,11 @@ class Reader {
       char buf[64];
       std::memcpy(buf, input.data() + start, len);
       buf[len] = '\0';
-      out = std::strtod(buf, nullptr);
+      out.number = std::strtod(buf, nullptr);
       return true;
     }
     const std::string token(input.substr(start, len));
-    out = std::strtod(token.c_str(), nullptr);
+    out.number = std::strtod(token.c_str(), nullptr);
     return true;
   }
 
@@ -277,17 +292,54 @@ class Reader {
       }
       if (more) {
         if (at == input.size()) return {};
-        const bool object = input[at] == '{';
-        if (object || input[at] == '[') {
+        const char ch = input[at];
+        const bool object = ch == '{';
+        if (object || ch == '[') {
           ++at;
-          parsed = object ? Value::object() : Value::array();
+          Value container(object ? PEACH_SERVICE_OBJECT : PEACH_SERVICE_ARRAY);
           space();
           if (!take(object ? '}' : ']')) {
-            stack.push_back({std::move(parsed), {}});
+            if (object) {
+              container.keys.reserve(4);
+              container.items.reserve(4);
+            } else {
+              container.items.reserve(4);
+            }
+            stack.push_back({std::move(container), {}});
             continue;
           }
-        } else if (!atom(parsed))
-          return {};
+          parsed = std::move(container);
+        } else if (!stack.empty()) {
+          auto& frame = stack.back();
+          const bool inObj = frame.value.kind == PEACH_SERVICE_OBJECT;
+          Value* target;
+          if (inObj) {
+            auto& keys = frame.value.keys;
+            auto found = std::find(keys.begin(), keys.end(), frame.key);
+            if (found == keys.end()) {
+              keys.push_back(std::move(frame.key));
+              target = &frame.value.items.emplace_back();
+            } else {
+              target = &frame.value.items[found - keys.begin()];
+              *target = Value();
+            }
+          } else {
+            target = &frame.value.items.emplace_back();
+          }
+          if (!atom(*target)) return {};
+          space();
+          more = take(',');
+          if (more) continue;
+          if (!take(inObj ? '}' : ']')) return {};
+          parsed = std::move(frame.value);
+          stack.pop_back();
+          continue;
+        } else {
+          Value root;
+          if (!atom(root)) return {};
+          space();
+          return at == input.size() ? std::move(root) : Value();
+        }
       }
       if (stack.empty()) {
         space();

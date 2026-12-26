@@ -218,7 +218,13 @@ NSString* decodeCacheKey(NSString* address, double maxPixels) {
     dispatch_async(dispatch_get_main_queue(), ^{
       NSArray* callbacks = [load finish];
       if (!callbacks) return;
-      if (bytes && !error) [self->_encoded setObject:bytes forKey:request cost:bytes.length];
+      if (bytes && !error) {
+        NSUInteger length = request.URL.absoluteString.length;
+        NSDictionary<NSString*, NSString*>* fields = request.allHTTPHeaderFields;
+        for (NSString* field in fields) length += field.length + fields[field].length;
+        const NSUInteger cost = 128 + bytes.length + length * sizeof(unichar);
+        if (cost <= self->_encoded.totalCostLimit) [self->_encoded setObject:bytes forKey:request cost:cost];
+      }
       for (void (^callback)(NSData*, NSError*) in callbacks) callback(error ? nil : bytes, error);
     });
   };
@@ -253,7 +259,8 @@ NSString* decodeCacheKey(NSString* address, double maxPixels) {
   auto finish = ^(NSData* bytes, PeachMacDecodedImage* decoded) {
     NSArray* callbacks = [load finish];
     if (!callbacks) return;
-    if (decoded) [self->_decoded setObject:decoded forKey:key cost:decoded.byteCount];
+    const NSUInteger cost = 128 + decoded.byteCount + key.length * sizeof(unichar);
+    if (decoded && cost <= self->_decoded.totalCostLimit) [self->_decoded setObject:decoded forKey:key cost:cost];
     for (void (^callback)(NSData*, PeachMacDecodedImage*) in callbacks) callback(bytes, decoded);
   };
   auto decode = ^(NSData* bytes, NSError*) {

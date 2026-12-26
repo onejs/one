@@ -48,21 +48,20 @@ final class PeachImageLoader {
   static final class Picture {
     final int width;
     final int height;
-    final int bytes;
+    private final long bytes;
     final Bitmap bitmap;
     private final Drawable.ConstantState still;
     private final ImageDecoder.Source source;
     private Drawable prepared;
 
-    Picture(Drawable drawable, ImageDecoder.Source source, int encodedBytes) {
+    Picture(Drawable drawable, ImageDecoder.Source source, long sourceBytes) {
       width = drawable.getIntrinsicWidth();
       height = drawable.getIntrinsicHeight();
       bitmap = drawable instanceof BitmapDrawable ? ((BitmapDrawable) drawable).getBitmap() : null;
       still = drawable instanceof Animatable ? null : drawable.getConstantState();
       this.source = still == null ? source : null;
       prepared = still == null ? drawable : null;
-      bytes = (int) Math.min(Integer.MAX_VALUE, 4L * width * height
-          + (still == null ? encodedBytes : 0));
+      bytes = sourceBytes + (bitmap == null ? 4L * width * height : bitmap.getAllocationByteCount());
     }
 
     Drawable take() {
@@ -87,8 +86,7 @@ final class PeachImageLoader {
 
     long cacheBytes(String source) {
       // like the ios cache, charge for the entry and its full key, which can be a data url
-      return 128L + (long) Character.BYTES * source.length() + picture.bytes
-          + (encoded == null ? 0 : encoded.length);
+      return 128L + (long) Character.BYTES * source.length() + picture.bytes;
     }
 
     LoadedPicture retain() {
@@ -395,14 +393,14 @@ final class PeachImageLoader {
       if (maxSide > 0 && maxSide * scale > 4096.0) scale = 4096.0 / maxSide;
       Bitmap bitmap = Bitmap.createBitmap(Math.max(1, (int) Math.ceil(size[0] * scale)),
           Math.max(1, (int) Math.ceil(size[1] * scale)), Bitmap.Config.ARGB_8888);
-      boolean drawn = PeachVector.rasterSvg(svg, bitmap);
-      if (!drawn) {
+      long recordingBytes = PeachVector.rasterSvg(svg, bitmap);
+      if (recordingBytes < 0) {
         bitmap.recycle();
         return new LoadedPicture(null, encoded, svg);
       }
-      return new LoadedPicture(
-          new Picture(new BitmapDrawable(resources, bitmap), null, bitmap.getAllocationByteCount()),
-          encoded, svg);
+      // estimate the parsed document by its source length and charge its retained recording separately.
+      return new LoadedPicture(new Picture(new BitmapDrawable(resources, bitmap), null,
+          encoded.length + recordingBytes), null, svg);
     }
   }
 

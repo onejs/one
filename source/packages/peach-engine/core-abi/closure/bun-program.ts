@@ -22,8 +22,9 @@ import {
   formatAotCoverage,
   readAotCoverage,
 } from '../../../one-native-engine/src/aotCoverage'
-import { compiledProgramRange } from '../../../one-native-engine/src/machO'
+import { readMachO } from '../../../one-native-engine/src/machO'
 import { appleTarget, type AppleSDK } from '../apple/link'
+import { hashFileBytes, sha256 } from '../build/file-hash'
 import { type BunCompiler, type BunEnvironment, hostBunCompiler } from './bun-compiler'
 
 const PAGE = 0x4000
@@ -42,60 +43,14 @@ function readProgramSymbols(value: unknown) {
   return value.entries
 }
 
-function macho(path: string) {
-  const bytes = readFileSync(path)
-  if (bytes.readUInt32LE(0) !== 0xfeedfacf || bytes.readUInt32LE(4) !== 0x100000c)
-    throw new Error('Bun program needs an arm64 Mach-O executable')
-  const commands: { type: number; at: number; size: number }[] = []
-  const end = 32 + bytes.readUInt32LE(20)
-  let at = 32
-  for (let count = bytes.readUInt32LE(16); count; count--) {
-    const type = bytes.readUInt32LE(at),
-      size = bytes.readUInt32LE(at + 4)
-    if (size < 8 || at + size > end || end > bytes.length)
-      throw new Error('invalid Mach-O command bounds')
-    commands.push({ type, at, size })
-    at += size
+function imageHeader(
+  image: ReturnType<typeof readMachO>,
+  { offset, size }: { offset: number; size: number },
+) {
+  for (let at = offset; at + 32 <= offset + size; at += PAGE) {
+    const bytes = image.read(at, 32)
+    if (bytes.subarray(0, MAGIC.length).equals(MAGIC)) return { at, bytes }
   }
-  if (at !== end) throw new Error('invalid Mach-O command table')
-  const uuid = commands.find((command) => command.type === 0x1b)
-  if (!uuid || uuid.size !== 24) throw new Error('Mach-O executable needs LC_UUID')
-  const text = commands.find(
-    (command) =>
-      command.type === 0x19 &&
-      bytes.toString('ascii', command.at + 8, command.at + 14) === '__TEXT',
-  )
-  if (!text) throw new Error('Mach-O executable needs __TEXT')
-  const baseAddress = Number(bytes.readBigUInt64LE(text.at + 24))
-  const section = (segment: string, name: string) => {
-    const string = (at: number) => {
-      const value = bytes.subarray(at, at + 16),
-        end = value.indexOf(0)
-      return value.toString('utf8', 0, end < 0 ? value.length : end)
-    }
-    for (const command of commands) {
-      if (command.type !== 0x19 || string(command.at + 8) !== segment) continue
-      const count = bytes.readUInt32LE(command.at + 64)
-      if (72 + count * 80 > command.size) throw new Error('invalid Mach-O section table')
-      for (let index = 0; index < count; index++) {
-        const at = command.at + 72 + index * 80
-        if (string(at) !== name) continue
-        const address = Number(bytes.readBigUInt64LE(at + 32)),
-          size = Number(bytes.readBigUInt64LE(at + 40)),
-          offset = bytes.readUInt32LE(at + 48)
-        if (!Number.isSafeInteger(size) || offset + size > bytes.length)
-          throw new Error('invalid Mach-O section bounds')
-        return { address, offset, size }
-      }
-    }
-    throw new Error(`Mach-O executable needs ${segment},${name}`)
-  }
-  return { bytes, commands, uuid: uuid.at + 8, baseAddress, section }
-}
-
-function imageHeader(bytes: Buffer, offset = 0, size = bytes.length) {
-  for (let at = offset; at + 32 <= offset + size; at += PAGE)
-    if (bytes.subarray(at, at + MAGIC.length).equals(MAGIC)) return at
   throw new Error('Bun program has no image header')
 }
 
@@ -110,9 +65,9 @@ function writeImageBytes(file: string, offset: number, bytes: Buffer) {
 }
 
 export function readEmbeddedBunProgram(executable: string) {
-  const image = macho(executable)
+  const image = readMachO(executable)
   const { offset, size } = image.section('__TEXT', '__bun')
-  return image.bytes.subarray(offset, offset + size)
+  return image.read(offset, size)
 }
 
 const compilerVariables = {
@@ -200,10 +155,6 @@ function bunProgramHostCacheRoot() {
   return join(buildersRoot, 'cache', 'bun-aot-programs')
 }
 
-function sha256File(path: string) {
-  return createHash('sha256').update(readFileSync(path)).digest('hex')
-}
-
 function publishDirectoryAtomically(
   parentDir: string,
   targetDir: string,
@@ -247,16 +198,13 @@ function createBunStamper({
 }) {
   return (binary: string) => {
     if (!aot) return
-    const app = macho(binary),
-      base = macho(template)
+    const app = readMachO(binary),
+      base = readMachO(template)
     const identityTemplate = join(work, 'identity-template', 'PeachCoreHost')
     mkdirSync(join(work, 'identity-template'), { recursive: true })
     copyFileSync(template, identityTemplate, constants.COPYFILE_FICLONE)
-    writeImageBytes(
-      identityTemplate,
-      base.uuid,
-      app.bytes.subarray(app.uuid, app.uuid + 16),
-    )
+    const uuid = app.header.subarray(app.uuid, app.uuid + 16)
+    writeImageBytes(identityTemplate, base.uuid, uuid)
     const identity = join(work, 'identity.js')
     writeFileSync(identity, '0\n')
     // runner-toolchain-platform: darwin
@@ -272,22 +220,13 @@ function createBunStamper({
       '--compile-executable-path=' + identityTemplate,
       '--outfile=' + compiled,
     ])
-    const image = macho(compiled),
-      refSection = compiledProgramRange(image.bytes),
-      reference = image.bytes.subarray(
-        refSection.offset,
-        refSection.offset + refSection.size,
-      ),
-      referenceAt = imageHeader(reference)
-    if (
-      !reference
-        .subarray(referenceAt + 16, referenceAt + 32)
-        .equals(app.bytes.subarray(app.uuid, app.uuid + 16))
-    )
+    const image = readMachO(compiled)
+    const reference = imageHeader(image, image.compiledProgramRange()).bytes
+    if (!reference.subarray(16).equals(uuid))
       throw new Error('Bun program identity differs from the app UUID')
-    const section = app.section('__TEXT', '__bun'),
-      at = imageHeader(app.bytes, section.offset, section.size)
-    writeImageBytes(binary, at + 8, reference.subarray(referenceAt + 8, referenceAt + 32))
+    const section = app.section('__TEXT', '__bun')
+    const { at } = imageHeader(app, section)
+    writeImageBytes(binary, at + 8, reference.subarray(8))
     if (symbols) {
       const offset = section.address - app.baseAddress
       return {
@@ -444,7 +383,7 @@ function ensureBunTemplate({
     .update(
       JSON.stringify([
         sdk,
-        sha256File(engineObject),
+        sha256(engineObject),
         stubSource,
         sdkPath && readFileSync(join(sdkPath, 'SDKSettings.json'), 'utf8'),
         'signed-template',
@@ -465,7 +404,7 @@ function ensureBunTemplate({
   const cachedSha = join(cachedDir, 'sha256')
   if (existsSync(cachedTemplate) && existsSync(cachedSha)) {
     const expected = readFileSync(cachedSha, 'utf8').trim()
-    if (expected && sha256File(cachedTemplate) === expected) {
+    if (expected && sha256(cachedTemplate) === expected) {
       copyFileSync(cachedTemplate, template, constants.COPYFILE_FICLONE)
       writeFileSync(templateReceipt, templateKey)
       return { template, templateKey }
@@ -488,20 +427,21 @@ function ensureBunTemplate({
     '-o',
     template,
   ])
-  const source = macho(template)
+  const source = readMachO(template)
   const encryption = source.commands.find((command) => command.type === 0x2c)
   if (encryption) {
-    const end = 32 + source.bytes.readUInt32LE(20)
-    source.bytes.copyWithin(encryption.at, encryption.at + encryption.size, end)
-    source.bytes.fill(0, end - encryption.size, end)
-    source.bytes.writeUInt32LE(source.commands.length - 1, 16)
-    source.bytes.writeUInt32LE(end - 32 - encryption.size, 20)
-    writeFileSync(template, source.bytes)
+    const { header } = source
+    const end = header.length
+    header.copyWithin(encryption.offset, encryption.offset + encryption.size, end)
+    header.fill(0, end - encryption.size)
+    header.writeUInt32LE(source.commands.length - 1, 16)
+    header.writeUInt32LE(end - 32 - encryption.size, 20)
+    writeImageBytes(template, 0, header)
   }
   // runner-toolchain-platform: darwin
   runBunCommand('codesign', ['--force', '--sign', '-', template])
   writeFileSync(templateReceipt, templateKey)
-  const templateHash = sha256File(template)
+  const templateHash = sha256(template)
   publishDirectoryAtomically(templatesRoot, cachedDir, (stage) => {
     copyFileSync(template, join(stage, 'PeachCoreHost'), constants.COPYFILE_FICLONE)
     writeFileSync(join(stage, 'sha256'), templateHash)
@@ -556,24 +496,23 @@ function computeProgramCacheKey({
   const sortedDefine = Object.entries(define).sort(([a], [b]) => a.localeCompare(b))
   const label = (file: string) =>
     shareable ? relativeInsideOrSame(aotRoot, file)! : file
-  const key = createHash('sha256')
-    .update(
-      JSON.stringify([
-        'bun-aot-program-v1',
-        sdk,
-        aot,
-        keepNames,
-        sortedDefine,
-        label(resolvedEntry),
-        resolvedWorkers.map(label),
-        resolvedTsconfig ? label(resolvedTsconfig) : null,
-        templateKey,
-        ...(shareable ? [] : [process.cwd()]),
-      ]),
-    )
-    .update(readFileSync(import.meta.path))
-    .update(readFileSync(compiler))
-    .update(JSON.stringify(files.map((file) => [label(file), sha256File(file)])))
+  const hash = createHash('sha256').update(
+    JSON.stringify([
+      'bun-aot-program-v1',
+      sdk,
+      aot,
+      keepNames,
+      sortedDefine,
+      label(resolvedEntry),
+      resolvedWorkers.map(label),
+      resolvedTsconfig ? label(resolvedTsconfig) : null,
+      templateKey,
+      ...(shareable ? [] : [process.cwd()]),
+    ]),
+  )
+  hashFileBytes(hash, import.meta.path)
+  const key = hashFileBytes(hash, compiler)
+    .update(JSON.stringify(files.map((file) => [label(file), sha256(file)])))
     .digest('hex')
   return { key, shareable }
 }
@@ -610,7 +549,7 @@ function restoreSharedProgram({
     return undefined
   }
   if (!jsonObject(manifest) || !jsonString(manifest.programSha256)) return undefined
-  if (sha256File(cachedProgram) !== manifest.programSha256) return undefined
+  if (sha256(cachedProgram) !== manifest.programSha256) return undefined
   const cachedSymbols = join(cachedDir, 'aot-symbols.json')
   let symbols: BunProgramSymbol[] | undefined
   if (aot) {
@@ -665,10 +604,10 @@ function finalizeCompiledBunProgram({
   symbolReceipt: string
   cache?: { key: string; shareable: boolean }
 }) {
-  const image = macho(compiled),
-    section = compiledProgramRange(image.bytes)
+  const image = readMachO(compiled),
+    section = image.compiledProgramRange()
   const programAddress = section.address,
-    bytes = image.bytes.subarray(section.offset, section.offset + section.size)
+    bytes = image.read(section.offset, section.size)
   const programSha256 = createHash('sha256').update(bytes).digest('hex')
   let symbols: BunProgramSymbol[] | undefined
   if (aot) {

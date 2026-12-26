@@ -32,9 +32,17 @@ import {
   jsonString,
 } from '@one/native-engine/json'
 import { generation } from '../../../one-v3/native/apple/sdk-generation.json'
+import { sha256 } from '../build/file-hash'
+import {
+  indexedRuntimeFiles,
+  isRuntimeFile,
+  isSha256,
+  verifyRuntimeFiles,
+  writeRuntime,
+  type RuntimeFile,
+} from '../build/runtime-files'
 import { appleTarget, type AppleSDK } from './link'
 
-const isSha256 = jsonPattern(/^[0-9a-f]{64}$/)
 const orderFileFlag = '-Wl,-order_file,'
 const relocatableArguments = new Set([
   '-Wl,-rpath,@executable_path/Frameworks',
@@ -44,7 +52,6 @@ const runtimeFormat = 5
 const isXcodeVersion = jsonPattern(/^\d+(?:\.\d+)+$/)
 const isRuntimeSDK = jsonOneOf(['iphoneos', 'iphonesimulator', 'macosx'])
 const isFrameworkName = jsonPattern(/^[A-Za-z_]\w*$/)
-const isRuntimeFileName = jsonPattern(/^\d+-[a-zA-Z0-9_.-]+$/)
 type FileReference = { file: number; prefix?: typeof orderFileFlag }
 type LinkInput = string | FileReference
 type SDKSelectionPart<T> = { framework: string; inputs: T[] } & (
@@ -71,7 +78,7 @@ type AppleRuntimeManifest = {
   engineObject: FileReference
   hostScript: FileReference
   imageTool?: FileReference
-  files: { name: string; sha256: string }[]
+  files: RuntimeFile[]
   inputs: LinkInput[]
   services: string[]
   sdkFrameworks: string[]
@@ -174,11 +181,7 @@ function isManifest(value: unknown): value is AppleRuntimeManifest {
     isFileReference(value.engineObject) &&
     isFileReference(value.hostScript) &&
     jsonOptional(value.imageTool, isFileReference) &&
-    jsonArray(
-      value.files,
-      (file): file is AppleRuntimeManifest['files'][number] =>
-        jsonObject(file) && isRuntimeFileName(file.name) && isSha256(file.sha256),
-    ) &&
+    jsonArray(value.files, isRuntimeFile) &&
     jsonArray(value.inputs, isLinkInput) &&
     isStrings(value.services) &&
     isStrings(value.sdkFrameworks) &&
@@ -251,10 +254,6 @@ export function appleToolchain(sdk: AppleSDK, xcode = xcodeVersion()) {
   }
 }
 
-function sha256(path: string) {
-  return createHash('sha256').update(readFileSync(path)).digest('hex')
-}
-
 export function writeAppleRuntime(
   destination: string,
   runtime: RuntimeFiles &
@@ -263,23 +262,8 @@ export function writeAppleRuntime(
       'sdk' | 'abi' | 'deploymentTarget' | 'services' | 'sdkFrameworks' | 'features'
     >,
 ) {
-  const output = resolve(destination)
-  mkdirSync(dirname(output), { recursive: true })
-  const staging = mkdtempSync(output + '-')
-  const files: AppleRuntimeManifest['files'] = []
-  const paths = new Map<string, number>()
-  const saveFile = (path: string) => {
-    const previous = paths.get(path)
-    if (previous !== undefined) return { file: previous }
-    const index = files.length
-    const name = index + '-' + basename(path).replace(/[^a-zA-Z0-9_.-]/g, '_')
-    const target = join(staging, name)
-    copyFileSync(path, target)
-    files.push({ name, sha256: sha256(target) })
-    paths.set(path, index)
-    return { file: index }
-  }
-  try {
+  return writeRuntime(destination, (staging) => {
+    const { files, saveFile } = indexedRuntimeFiles(staging)
     function input(arg: string): LinkInput {
       if (isAbsolute(arg)) return saveFile(arg)
       if (arg.startsWith(orderFileFlag))
@@ -314,7 +298,7 @@ export function writeAppleRuntime(
         ),
       sdkSelection: (runtime.sdkSelection ?? []).map(({ inputs, ...part }) => ({
         ...part,
-        inputs: inputs.map(saveFile),
+        inputs: inputs.map((path) => saveFile(path)),
       })),
       serviceInputs: Object.fromEntries(
         Object.entries(runtime.serviceInputs ?? {}).map(([name, files]) => [
@@ -337,12 +321,8 @@ export function writeAppleRuntime(
         ? saveFile(runtime.swiftPackageLibrary)
         : undefined,
     }
-    writeFileSync(join(staging, 'runtime.json'), JSON.stringify(manifest))
-    renameSync(staging, output)
-  } finally {
-    rmSync(staging, { recursive: true, force: true })
-  }
-  return output
+    return manifest
+  })
 }
 
 function writeCompileKit(kit: AppleCompileKit, output: string) {
@@ -515,15 +495,9 @@ export function readAppleRuntime(directory: string, sdk: AppleSDK, abi: string) 
   ) {
     throw new Error(`This One runtime requires Xcode ${producer.xcode} or newer`)
   }
-  const files = manifest.files.map(({ name, sha256: expected }) => {
-    const path = join(root, name)
-    if (sha256(path) !== expected) throw new Error('One runtime file changed: ' + name)
-    return path
-  })
+  const resolveFile = verifyRuntimeFiles(root, manifest.files)
   function path(reference: FileReference) {
-    const file = files[reference.file]
-    if (!file) throw new Error('Invalid One runtime file reference')
-    return (reference.prefix ?? '') + file
+    return (reference.prefix ?? '') + resolveFile(reference)
   }
   function input(reference: LinkInput) {
     return typeof reference === 'string' ? reference : path(reference)

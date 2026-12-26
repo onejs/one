@@ -346,6 +346,9 @@ class Host {
     if (IsIconic(hwnd)) return "background";
     return GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == hwnd ? "active" : "inactive";
   }
+  void notifyFrame() {
+    if (peach_core_pending_events(core_) || peach_value_take_changed(core_, 0)) emit(0, "frame", "");
+  }
   void eventListener(napi_value callback) {
     if (events_) napi_delete_reference(env_, std::exchange(events_, nullptr));
     napi_create_reference(env_, callback, 1, &events_);
@@ -726,7 +729,6 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
   const auto op = call.string(0);
   napi_value result;
   napi_get_undefined(env, &result);
-  if (op == "requestFrame") return result;
   if (!host) {
     napi_throw_error(env, nullptr, "the One window is not open");
     return nullptr;
@@ -901,6 +903,7 @@ extern "C" __declspec(dllexport) int peach_windows_frame(double time) {
   int result = -1;
   try {
     result = host->frame(time) ? 1 : 0;
+    if (result) host->notifyFrame();
   } catch (const hresult_error& error) {
     std::fprintf(stderr, "%s\n", to_string(error.message()).c_str());
   } catch (const std::exception& error) {

@@ -7,6 +7,7 @@ import { androidCredentialArchives, androidEffectArchives } from './archive-inpu
 import {
   androidAppNativeSources,
   androidConfiguredServices,
+  androidHostBindings,
   androidHostJavaSources,
   androidLinkedServices,
   androidNoNativeSources,
@@ -46,10 +47,7 @@ const reactActivity = oneActivity || activity === 'dev.peach.core.PeachReactActi
 const plain = activity === 'dev.peach.core.PeachActivity'
 const configured = androidConfiguredServices(manifest)
 const linked = {
-  billing: !reactActivity && !omitted.has('OnePurchases'),
-  review: !reactActivity && !omitted.has('OneStoreReview'),
-  camera: !omitted.has('media'),
-  video: !omitted.has('video'),
+  ...androidHostBindings(reactActivity, omitted),
   push: plain && configured.push,
   languageModel: plain && configured.languageModel,
   maps: plain && configured.maps,
@@ -139,6 +137,7 @@ console.log(
     inputs: resolve(inputs),
     activity,
     reactActivity,
+    linked,
     nativeSources: !peachActivity
       ? undefined
       : standaloneKotlin

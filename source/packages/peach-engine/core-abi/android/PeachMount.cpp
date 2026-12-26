@@ -770,17 +770,18 @@ extern "C" JNIEXPORT jintArray JNICALL Java_dev_peach_core_PeachVector_svgSize(J
   return result;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachVector_rasterSvg(
+extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachVector_rasterSvg(
     JNIEnv* env, jclass, jlong handle, jobject bitmap) {
   auto& svg = **reinterpret_cast<std::shared_ptr<peach_paint::SvgImage>*>(handle);
   const auto viewport = svg.size();
   const auto picture = svg.picture(viewport);
-  if (!picture) return JNI_FALSE;
-  return peach::android::drawBitmap(env, bitmap, [&](SkCanvas* canvas, SkISize size) {
+  if (!picture) return -1;
+  const bool drawn = peach::android::drawBitmap(env, bitmap, [&](SkCanvas* canvas, SkISize size) {
     // android rounds the two pixel dimensions independently at fractional densities.
     canvas->scale(size.width() / viewport.width(), size.height() / viewport.height());
     canvas->drawPicture(picture);
   });
+  return drawn ? static_cast<jlong>(picture->approximateBytesUsed()) : -1;
 }
 
 namespace {

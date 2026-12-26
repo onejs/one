@@ -1,3 +1,5 @@
+import { resolveImageURL } from '../../../one-v3/src/platform/nativeImageSource'
+
 type ImageSize = { width: number; height: number }
 
 declare global {
@@ -22,7 +24,7 @@ export function getImageSize(source: string): Promise<ImageSize> {
       else reject(new Error('Unable to read image dimensions'))
     })
     try {
-      __peachCall('getImageSize', request, source)
+      __peachCall('getImageSize', request, resolveImageURL(source))
     } catch (error) {
       pending.delete(request)
       reject(error)

@@ -20,6 +20,7 @@ import { linkFile, removeRetrying } from '@one/bundler/host-files'
 import { modulePath } from '@one/bundler/host-paths'
 import { oneSpecFiles } from '../../../one-native-engine/src/nitroInputs'
 import { oneNativeSources } from '../../../one-native-engine/src/serviceGraph'
+import { hashFileBytes } from '../build/file-hash'
 import { hashTree, storedModule } from '../build/store'
 import { applyPatchFile } from '../build/unified-patch'
 import { readZipEntry, readZipFile } from '../build/zip'
@@ -291,10 +292,10 @@ export async function stageOneAndroidServices(
     ...specFiles,
     ...packages.flatMap((item) => item.hashed),
   ]) {
-    hash.update(basename(path)).update('\0').update(readFileSync(path))
+    hashFileBytes(hash.update(basename(path)).update('\0'), path)
   }
   for (const { file, path } of [...resources, ...kotlinFiles, ...cppSources])
-    hash.update(file).update('\0').update(readFileSync(path))
+    hashFileBytes(hash.update(file).update('\0'), path)
   const built = await storedModule(
     'android-one-services',
     hash.digest('hex'),

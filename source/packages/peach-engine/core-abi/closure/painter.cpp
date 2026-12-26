@@ -1086,7 +1086,8 @@ static void releasePaintResources(peach_core* core, int slot, Painter::PaintReso
 
 static void bindPaintResources(peach_core* core, int slot, Painter::PaintResources& resources,
     size_t count, std::string_view (*imageUrl)(int, size_t), std::vector<sk_sp<SkImage>>& decoded,
-    std::vector<std::shared_ptr<peach_paint::SvgImage>>* vectors = nullptr) {
+    std::vector<std::shared_ptr<peach_paint::SvgImage>>* vectors = nullptr,
+    bool maskSourceOnly = false) {
   std::vector<peach_resource> handles;
   decoded.clear();
   if (vectors) vectors->clear();
@@ -1100,10 +1101,12 @@ static void bindPaintResources(peach_core* core, int slot, Painter::PaintResourc
     const auto existing = std::find_if(images.begin(), images.end(),
         [&](const auto& image) { return image.first == handles[i]; });
     const auto* resource = resourceOf(core, handles[i]);
-    if (vectors && resource && resource->svg) {
+    if (vectors && resource && resource->svg && (!maskSourceOnly || resource->svg->hasMaskSource)) {
       vectors->resize(count);
       (*vectors)[i] = resource->svg;
     } else if (existing != images.end()) decoded[i] = existing->second;
+    else if (maskSourceOnly && resource && resource->svg)
+      decoded[i] = resource->svg->raster(resource->svg->size(), 1);
   }
   releasePaintResources(core, slot, resources);
   if (!handles.empty()) {
@@ -2056,7 +2059,7 @@ void painterGradient(peach_core* core, int slot, const peach_style_entry& entry,
     auto& masks = core->painter->maskResources;
     if (const auto& mask = gradientMaskPainter(slot)) {
       bindPaintResources(core, slot, masks, gradientMaskCount(slot), gradientMaskImageUrl,
-                         mask->images, &mask->vectors);
+                         mask->images, &mask->vectors, true);
     } else {
       releasePaintResources(core, slot, masks);
     }
@@ -2504,7 +2507,7 @@ static void installPaintImage(peach_core* core, peach_resource id, sk_sp<SkImage
     mask.valid = false;
     peach_paint::retainedChanged(slot);
     paintChanged(core, slot);
-#if defined(SK_BUILD_FOR_IOS)
+#if defined(SK_BUILD_FOR_IOS) || defined(__ANDROID__)
     layersChanged(core, slot);
 #endif
   }
@@ -2660,16 +2663,22 @@ void painterResourceSettled(peach_core* core, peach_resource id) {
   for (const auto& [slot, handles] : core->painter->maskResources) {
     if (std::find(handles.begin(), handles.end(), id) == handles.end()) continue;
     const SurfaceScope scope(core, core->table->slot(slot).surface);
-    if (source && source->svg && source->svg->hasMaskSource) {
+    if (source && source->svg) {
       auto& mask = *peach_style_store::gradientMaskPainter(slot);
-      mask.vectors.resize(handles.size());
-      for (size_t i = 0; i < handles.size(); ++i)
-        if (handles[i] == id) mask.vectors[i] = source->svg;
+      if (source->svg->hasMaskSource) {
+        mask.vectors.resize(handles.size());
+        for (size_t i = 0; i < handles.size(); ++i)
+          if (handles[i] == id) mask.vectors[i] = source->svg;
+      } else if (auto raster = source->svg->raster(source->svg->size(), 1)) {
+        mask.images.resize(handles.size());
+        for (size_t i = 0; i < handles.size(); ++i)
+          if (handles[i] == id) mask.images[i] = raster;
+      }
       mask.valid = false;
       peach_paint::retainedChanged(slot);
     }
     paintChanged(core, slot);
-#if defined(SK_BUILD_FOR_IOS)
+#if defined(SK_BUILD_FOR_IOS) || defined(__ANDROID__)
     layersChanged(core, slot);
 #endif
   }

@@ -1,13 +1,18 @@
-import { createHash } from 'node:crypto'
-import { copyFile, lstat, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
-import { removeRetrying, renameRetrying } from '@one/bundler/host-files'
+import { lstatSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { modulePath } from '@one/bundler/host-paths'
 import { jsonObject, jsonPattern, jsonRecord } from '@one/native-engine/json'
 import {
   nativeTargetSlices,
   oneRuntimePackageName,
 } from '@one/native-engine/native-release'
+import {
+  copyRuntimeFile,
+  isSha256,
+  verifyRuntimeFiles,
+  writeRuntime,
+} from '../build/runtime-files'
 
 export const windowsHostExecutable = 'one-windows-host.exe'
 export const windowsRuntimePackage = oneRuntimePackageName(nativeTargetSlices.windows)
@@ -31,7 +36,6 @@ function isRuntimeFile(path: string) {
   )
 }
 
-const isSha256 = jsonPattern(/^[0-9a-f]{64}$/)
 const isGitTree = jsonPattern(/^[0-9a-f]{40}$/)
 // source is the git tree of the source the runtime was built from
 type WindowsRuntime = { abi: string; source: string; files: Record<string, string> }
@@ -50,13 +54,6 @@ function readRuntime(value: unknown): WindowsRuntime {
   return { abi: value.abi, source: value.source, files: value.files }
 }
 
-async function fileHash(path: string) {
-  if (!(await lstat(path)).isFile()) throw new Error('Expected a runtime file: ' + path)
-  const hash = createHash('sha256')
-  for await (const chunk of Bun.file(path).stream()) hash.update(chunk)
-  return hash.digest('hex')
-}
-
 function requireHostFiles(names: string[]) {
   const paths = new Set(names.map((name) => name.toLowerCase()))
   if (names.length !== paths.size) throw new Error('Duplicate One Windows runtime paths')
@@ -64,42 +61,23 @@ function requireHostFiles(names: string[]) {
     if (!paths.has(file)) throw new Error(`Missing One Windows runtime file: ${file}`)
 }
 
-export async function writeWindowsRuntime(
+export function writeWindowsRuntime(
   destination: string,
   host: string,
   abi: string,
   source: string,
 ) {
-  const output = resolve(destination)
   const names = Array.from(new Bun.Glob('**/*').scanSync({ cwd: host, onlyFiles: true }))
     .map(modulePath)
     .filter(isRuntimeFile)
     .sort()
   requireHostFiles(names)
-  await mkdir(dirname(output), { recursive: true })
-  const staging = await mkdtemp(output + '-')
-  try {
+  return writeRuntime(destination, (staging) => {
     const files: Record<string, string> = {}
-    for (const name of names) {
-      const file = join(staging, name)
-      await mkdir(dirname(file), { recursive: true })
-      await copyFile(join(host, name), file)
-      files[name] = await fileHash(file)
-    }
-    await writeFile(
-      join(staging, 'runtime.json'),
-      JSON.stringify({
-        format: 1,
-        slice: nativeTargetSlices.windows,
-        abi,
-        source,
-        files,
-      }),
-    )
-    await renameRetrying(staging, output)
-  } finally {
-    await removeRetrying(staging, { recursive: true, force: true })
-  }
+    for (const name of names)
+      files[name] = copyRuntimeFile(staging, name, join(host, name)).sha256
+    return { format: 1, slice: nativeTargetSlices.windows, abi, source, files }
+  })
 }
 
 export async function verifyWindowsRuntime(directory: string, abi: string) {
@@ -112,9 +90,13 @@ export async function verifyWindowsRuntime(directory: string, abi: string) {
     )
   const files = Object.keys(manifest.files)
   requireHostFiles(files)
-  for (const name of files) {
-    if ((await fileHash(join(directory, name))) !== manifest.files[name])
-      throw new Error('One runtime file changed: ' + name)
-  }
+  verifyRuntimeFiles(
+    directory,
+    files.map((name) => {
+      const path = join(directory, name)
+      if (!lstatSync(path).isFile()) throw new Error('Expected a runtime file: ' + path)
+      return { name, sha256: manifest.files[name] }
+    }),
+  )
   return { source: manifest.source, files }
 }

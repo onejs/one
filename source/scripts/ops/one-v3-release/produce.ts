@@ -111,20 +111,12 @@ function runAsync(args: string[], env = process.env): Promise<void> {
 if (process.platform === 'darwin')
   process.env.DEVELOPER_DIR = installedXcodeDeveloperDir('27B52')
 const toolchains = new Map<AppleSDK, ReturnType<typeof appleToolchain>>()
-const appleSourceKeys = new Map<string, string>()
-const androidSourceKeys = new Map<string, string>()
 
-// share the checkout scan across variants in one lookup. only commits can be
-// cached across lookups since the post-build check must see any working edits.
 function runtimeSources(platform: 'apple' | 'android', commit?: string) {
-  const keys = platform === 'apple' ? appleSourceKeys : androidSourceKeys
-  const cached = commit && keys.get(commit)
-  if (cached) return cached
   const scan = platform === 'apple' ? oneRuntimeSourceKey : oneAndroidRuntimeSourceKey
   const sources = scan(releaseRepo, commit)
   if (!sources)
     throw new Error(`Unable to fingerprint the One ${platform} runtime native inputs`)
-  if (commit) keys.set(commit, sources)
   return sources
 }
 
@@ -172,8 +164,7 @@ function androidFingerprint(
   return sha256(Buffer.from(JSON.stringify(inputs)))
 }
 
-function androidIndexes(commit?: string) {
-  const sources = runtimeSources('android', commit)
+function androidIndexes(sources = runtimeSources('android')) {
   return androidTargets.flatMap((target) =>
     [false, true].map((reactNative) => {
       const variant = reactNative ? '-react-native' : ''
@@ -442,32 +433,30 @@ async function stageRuntime(source: Source, store: Store | undefined) {
   )
 }
 
-// without a commit the checkout's runtimes, edits included
-export async function runtimesStored(
-  store: Store,
-  commit?: string,
-  reads = new Map<string, Promise<boolean>>(),
-) {
-  const sources = runtimeSources('apple', commit)
-  const present = await Promise.all(
-    [
-      ...appleSlices.map((slice) => appleIndexKey(slice, sources)),
-      ...androidIndexes(commit).map(({ key }) => key),
-    ].map((key) => {
-      const read = reads.get(key) ?? store.read(key).then(Boolean)
-      reads.set(key, read)
-      return read
-    }),
-  )
-  return present.every(Boolean)
+export function stageIndexKey() {
+  return `stage/${stageRuntimeKey()}.json`
 }
 
-export function primeRuntimeSourceKeys(commit: string) {
-  if (appleSourceKeys.has(commit) && androidSourceKeys.has(commit)) return
+function appleIndexes(sources = runtimeSources('apple')) {
+  return appleSlices.map((slice) => ({
+    name: slice.name,
+    key: appleIndexKey(slice, sources),
+  }))
+}
+
+export function platformIndexes(commit: string) {
   const keys = oneRuntimeSourceKeys(releaseRepo, commit)
-  if (!keys) return
-  appleSourceKeys.set(commit, keys.apple)
-  androidSourceKeys.set(commit, keys.android)
+  if (!keys) throw new Error(`Unable to fingerprint the One runtimes at ${commit}`)
+  return [...appleIndexes(keys.apple), ...androidIndexes(keys.android)]
+}
+
+function appleAndStageIndexes() {
+  return [...appleIndexes(), { name: 'stage', key: stageIndexKey() }]
+}
+
+async function runtimesStored(store: Store) {
+  const indexes = [...appleAndStageIndexes(), ...androidIndexes()]
+  return !(await missingIndexes(store, indexes)).length
 }
 
 // the packed native compiler and the requested Apple runtimes
@@ -622,15 +611,9 @@ if (import.meta.main) {
     const store = openReleaseStore(releaseStorePrefix)
     const outputFile = process.env.GITHUB_OUTPUT
     if (values.apple) {
-      const sources = runtimeSources('apple')
-      const checks = [
-        ...appleSlices.map((slice) => ({
-          name: slice.name,
-          key: appleIndexKey(slice, sources),
-        })),
-        { name: 'stage', key: `stage/${stageRuntimeKey()}.json` },
-      ]
-      const missing = (await missingIndexes(store, checks)).map(({ name }) => name)
+      const missing = (await missingIndexes(store, appleAndStageIndexes())).map(
+        ({ name }) => name,
+      )
       if (outputFile) {
         const [first = '', ...rest] = missing
         const remaining = rest.length ? JSON.stringify(rest) : ''
@@ -650,7 +633,7 @@ if (import.meta.main) {
       process.exit((await missingIndexes(store, androidIndexes())).length ? 1 : 0)
     }
     if (values['warm-apple'] === 'stage') {
-      process.exit((await store.read(`stage/${stageRuntimeKey()}.json`)) ? 0 : 1)
+      process.exit((await store.read(stageIndexKey())) ? 0 : 1)
     }
     if (values['warm-apple'] !== undefined) {
       const slice = appleSlices.find(({ name }) => name === values['warm-apple'])
@@ -713,7 +696,7 @@ if (import.meta.main) {
   if (process.platform !== 'darwin' || process.arch !== 'arm64')
     throw new Error('One release artifacts build on an Apple Silicon Mac with Xcode')
   if (values['warm-apple'] === 'stage') {
-    const key = `stage/${stageRuntimeKey()}.json`
+    const key = stageIndexKey()
     if (await store?.read(key)) {
       console.log('Already stored stage')
       process.exit(0)

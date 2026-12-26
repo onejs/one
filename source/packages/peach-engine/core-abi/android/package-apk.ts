@@ -18,6 +18,7 @@ import { basename, delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { removeRetrying, removeRetryingSync } from '@one/bundler/host-files'
 import { posixSeparators } from '@one/bundler/host-paths'
+import { hashFileBytes } from '../build/file-hash'
 import { hashTree, storedModule } from '../build/store'
 import { extractZip, readZipFile, writeForwardSlashEntryNames } from '../build/zip'
 import {
@@ -57,6 +58,7 @@ interface AndroidApk {
   jars?: string[]
   archives?: string[]
   excludeNativeLibraries?: string[]
+  excludeOneResources: readonly string[]
   // dexes without R8, so a development build reuses each library's dex across apps
   development?: boolean
   // the unstripped native libraries as <abi>/<name>.so, which a crash reporter needs to
@@ -76,7 +78,7 @@ function linkResources(aapt2: string, output: string, options: string[]) {
 }
 
 function hashFile(hash: ReturnType<typeof createHash>, path: string) {
-  return hash.update(readFileSync(path)).update('\0')
+  return hashFileBytes(hash, path).update('\0')
 }
 
 function apkIdentity(path: string) {
@@ -137,6 +139,7 @@ export async function packageAndroidApk(inputs: AndroidApk) {
     jars = [],
     archives = [],
     excludeNativeLibraries = [],
+    excludeOneResources,
     development = false,
     nativeSymbols,
   } = inputs
@@ -154,7 +157,14 @@ export async function packageAndroidApk(inputs: AndroidApk) {
     ...[api, aapt2, r8, zipalign, apksigner, ...manifestTools].map(apkIdentity),
   ])
   const fingerprint = createHash('sha256').update(
-    JSON.stringify([sdkIdentity, minSdk, targetSdk, excludeNativeLibraries, development]),
+    JSON.stringify([
+      sdkIdentity,
+      minSdk,
+      targetSdk,
+      excludeNativeLibraries,
+      excludeOneResources,
+      development,
+    ]),
   )
   hashFile(fingerprint, PACKAGER_FILE)
   hashFile(fingerprint, HOST_RULES)
@@ -188,7 +198,7 @@ export async function packageAndroidApk(inputs: AndroidApk) {
   try {
     const compiled = join(staging, 'resources.zip')
     if (resources) run(aapt2, ['compile', '--dir', resources, '-o', compiled])
-    const unpacked = unpackAndroidArchives(archives, staging)
+    const unpacked = unpackAndroidArchives(archives, staging, excludeOneResources)
     const mergedManifest = join(staging, 'AndroidManifest.xml')
     runJava('java', [
       '-cp',

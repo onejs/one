@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto'
 import {
   copyFileSync,
   mkdirSync,
-  readFileSync,
   readdirSync,
   rmSync,
   symlinkSync,
@@ -14,6 +13,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { oneSpecFiles } from '../../../one-native-engine/src/nitroInputs'
 import { oneNativeSources } from '../../../one-native-engine/src/serviceGraph'
+import { hashFileBytes } from '../build/file-hash'
 import { hashTree, storedModule } from '../build/store'
 import { compileAndroidObjects } from './compile-objects'
 import type { AndroidClang } from './sdk'
@@ -92,9 +92,9 @@ export async function androidNitroInputs(
     .update(execFileSync(clang.cxx, [clang.target, '--version'], { windowsHide: true }))
     .update(String(sharedRuntime))
     .update(JSON.stringify(argumentsForObjects))
-    .update(readFileSync(logger))
+  hashFileBytes(hash, logger)
   for (const source of [...androidNitrogenInputs, ...hostSpecs])
-    hash.update(basename(source)).update('\0').update(readFileSync(source))
+    hashFileBytes(hash.update(basename(source)).update('\0'), source)
   for (const directory of [cpp, jsi]) hashTree(hash, directory)
   const compiled = await storedModule(
     'android-nitro',

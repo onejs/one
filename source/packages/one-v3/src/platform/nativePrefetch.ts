@@ -1,3 +1,4 @@
+import { resolveImageURL } from './nativeImageSource'
 import type { VirtualListPrefetchHint } from '../ui/virtualListTypes'
 
 declare global {
@@ -19,13 +20,13 @@ export function prefetchMarkdown(source: string, streaming = false): void {
 
 export function dispatchPrefetchHint(hint: VirtualListPrefetchHint | void) {
   if (!hint) return
-  const { markdown } = hint
+  const { images, markdown } = hint
   if (typeof markdown === 'string') prefetchMarkdown(markdown)
   else if (markdown) for (const part of markdown) prefetchMarkdown(part)
-  if (hint.images && hint.images.length > 0) {
+  if (images?.length) {
     __peachCall(
       'imagePrefetch',
-      hint.images,
+      images.some((url) => url.startsWith('/')) ? images.map(resolveImageURL) : images,
       hint.imageSize?.width ?? 0,
       hint.imageSize?.height ?? 0,
     )

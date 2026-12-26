@@ -213,6 +213,7 @@ const unlinked: AndroidLinked = {
   review: false,
   camera: false,
   video: false,
+  compose: false,
   push: false,
   languageModel: false,
   maps: false,

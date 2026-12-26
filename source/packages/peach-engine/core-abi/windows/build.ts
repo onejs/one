@@ -134,12 +134,7 @@ if (stage === 'skia') {
     const changed = git('status', '--porcelain', '--untracked-files=no', '--', '.')
     if (changed)
       throw new Error('The Windows runtime needs committed source:\n' + changed)
-    await writeWindowsRuntime(
-      values['runtime-out'],
-      host,
-      abi,
-      git('rev-parse', 'HEAD:./'),
-    )
+    writeWindowsRuntime(values['runtime-out'], host, abi, git('rev-parse', 'HEAD:./'))
   }
 } else {
   throw new Error(

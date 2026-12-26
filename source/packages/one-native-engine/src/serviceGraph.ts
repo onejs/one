@@ -36,6 +36,7 @@ const onePlatformSourceRoot = modulePath(
   fileURLToPath(new URL('../../one-v3/src/platform/', import.meta.url)),
 )
 export const oneDrawingInput = oneRuntimeInput('drawing/canvas.tsx')
+const androidComposeInput = oneRuntimeInput('android/compose-node.tsx')
 // UI.Shader, ShaderEffect and skins all draw through this surface
 const oneShaderInput = nativeAppInput(resolve(onePlatformSourceRoot, 'ShaderSurface.tsx'))
 export const oneNativeSources = {
@@ -509,6 +510,8 @@ export function discoverOneLinkSet(
       )
     })
   if (videoUsed) groups.add('video')
+  if (catalog === androidLinkSet && modules.some(({ id }) => id === androidComposeInput))
+    groups.add('compose')
   const webgpuUsed =
     usage.all ||
     modules.some((module) => {
@@ -577,6 +580,14 @@ export function discoverOneLinkSet(
         ...(photos.values ?? []),
       ].some((name) => usage.keys.has(name)),
   }
+}
+
+export function androidHostOmissions(linkSet?: ReturnType<typeof discoverOneLinkSet>) {
+  const omitted = new Set(linkSet?.omittedServices)
+  if (!linkSet) return omitted
+  for (const group of ['media', 'video', 'compose'])
+    if (!linkSet.groups.includes(group)) omitted.add(group)
+  return omitted
 }
 
 export function iosAppLinkSet(

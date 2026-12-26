@@ -94,7 +94,8 @@ ParagraphImpl::ParagraphImpl(const SkString& text,
 {
     SkASSERT(fUnicode);
     fHasCssMinContentBreaks = std::any_of(fTextStyles.begin(), fTextStyles.end(), [](const auto& block) {
-        return !block.fStyle.noSoftWrap() && block.fStyle.cssOverflowWrap() == 2;
+        return !block.fStyle.noSoftWrap() &&
+               (block.fStyle.cssOverflowWrap() == 2 || block.fStyle.cssWordBreak() == 1);
     });
 }
 
@@ -233,7 +234,7 @@ void ParagraphImpl::layout(SkScalar rawWidth) {
         const size_t count = fClusters.size() - 1;
         for (size_t i = 0; i < count; ++i) {
             const auto& cluster = fClusters[i];
-            const bool separator = cluster.isWhitespaceBreak() || cluster.isHardBreak();
+            const bool separator = (cluster.isWhitespaceBreak() && cluster.isSoftBreak()) || cluster.isHardBreak();
             if (!separator) width += cluster.width();
             if (separator || cluster.isSoftBreak() ||
                 codeUnitHasProperty(cluster.textRange().end, SkUnicode::CodeUnitFlags::kCssMinContentBreak)) {

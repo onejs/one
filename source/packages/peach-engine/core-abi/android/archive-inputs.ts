@@ -1,15 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import {
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { removeRetrying } from '@one/bundler/host-files'
+import { hashFileBytes } from '../build/file-hash'
 import { storedModule } from '../build/store'
 import {
   extractZip,
@@ -38,7 +33,7 @@ export async function androidEffectArchives() {
   ].map((file) => join(import.meta.dirname, file))
   const key = createHash('sha256')
   for (const path of [...androidEffectSources, ...templates])
-    key.update(readFileSync(path)).update('\0')
+    hashFileBytes(key, path).update('\0')
   const built = await storedModule(
     'android-host-effects',
     key.digest('hex'),
@@ -156,7 +151,11 @@ export function androidArchiveClasses(file: string) {
   return classes(openZip(readZipEntry(archive, 'classes.jar'), `${file}!/classes.jar`))
 }
 
-export function unpackAndroidArchives(paths: string[], staging: string) {
+export function unpackAndroidArchives(
+  paths: string[],
+  staging: string,
+  excludeOneResources: readonly string[] = [],
+) {
   return paths.map((path, index) => {
     const directory = join(staging, `archive-${index}`)
     const archive = readZipFile(path)
@@ -167,8 +166,10 @@ export function unpackAndroidArchives(paths: string[], staging: string) {
     const jarFiles = files.filter((file) =>
       /^(?:classes\.jar|libs\/[\w.-]+\.jar)$/.test(file),
     )
-    const resourceFiles = files.filter((file) =>
-      /^res\/[\w+-]+\/[\w.-]+\.[\w]+$/.test(file),
+    const resourceFiles = files.filter(
+      (file) =>
+        /^res\/[\w+-]+\/[\w.-]+\.[\w]+$/.test(file) &&
+        (name !== 'dev.onejs.one' || !excludeOneResources.includes(file)),
     )
     const assetFiles = files.filter((file) =>
       /^assets(?:\/(?!\.{1,2}(?:\/|$))[\w.+ -]+)+$/.test(file),

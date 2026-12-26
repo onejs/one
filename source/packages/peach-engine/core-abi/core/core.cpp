@@ -3386,9 +3386,17 @@ struct CoreListHost final : peach::list::Host {
     // an Android fling can advance more than a row between display frames.
     return core->active->device.personality == PEACH_PERSONALITY_ANDROID ? 2 : 1;
   }
+  uint32_t maxFrameBudget() override {
+    return core->active->hostScroll && core->active->device.personality == PEACH_PERSONALITY_ANDROID
+        ? 8 : frameBudget();
+  }
   bool expandOverscan() const override {
     // on Android the extra rows keep their subtrees and nearby native views after the fling.
     return !core->active->hostScroll || core->active->device.personality != PEACH_PERSONALITY_ANDROID;
+  }
+  double travelLeadSeconds() const override {
+    return core->active->hostScroll && core->active->device.personality == PEACH_PERSONALITY_ANDROID
+        ? 0.035 : 1.0 / 60.0;
   }
   void placeRowHidden(int row) override {
     namespace style = peach_core_style;
@@ -3517,9 +3525,10 @@ void peach_core_impl::listsPresent(peach_core* core) {
   CoreListHost host(core);
   peach::list::present(*core->active->lists, host);
 }
-void peach_core_impl::listsScrollPhase(peach_core* core, int scroll, peach_scroll_phase phase) {
+void peach_core_impl::listsScrollPhase(peach_core* core, int scroll, peach_scroll_phase phase,
+                                       double vx, double vy) {
   CoreListHost host(core);
-  peach::list::scrollPhase(*core->active->lists, host, scroll, phase);
+  peach::list::scrollPhase(*core->active->lists, host, scroll, phase, vx, vy);
 }
 peach::list::Presentation peach_core_impl::listPresentation(peach_core* core, int slot) {
   return peach::list::presentation(*core->active->lists, slot, core->active->time);

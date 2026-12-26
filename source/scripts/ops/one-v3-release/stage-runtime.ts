@@ -10,7 +10,9 @@ import { executionOutputRoot } from '../../lib/execution-output-root.mjs'
 // the Stage runtime `one test` and the stage template run on: the standalone Wasm
 // core and the font its text measures with
 const root = resolve(import.meta.dirname, '../../..')
-const font = join(root, 'packages/peach-conformance/src/assets/fonts/Figtree-Regular.ttf')
+export const stageFontPath =
+  'packages/peach-conformance/src/assets/fonts/Figtree-Regular.ttf'
+const font = join(root, stageFontPath)
 export const stageRuntimeFiles = ['abi.wasm', 'font.ttf'] as const
 
 export function stageRuntimeKey() {

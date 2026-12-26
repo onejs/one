@@ -1,16 +1,14 @@
-import { createHash } from 'node:crypto'
-import {
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { jsonArray, jsonObject, jsonOneOf, jsonPattern } from '@one/native-engine/json'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { jsonArray, jsonObject, jsonOneOf } from '@one/native-engine/json'
 import { oneRuntimePackageName } from '@one/native-engine/native-release'
+import {
+  copyRuntimeFile,
+  isSha256,
+  verifyRuntimeFiles,
+  writeRuntime,
+  type RuntimeFile,
+} from '../build/runtime-files'
 
 const runtimeFormat = 1
 const isArch = jsonOneOf(['x64', 'arm64'])
@@ -18,8 +16,7 @@ const isArch = jsonOneOf(['x64', 'arm64'])
 // addon and the app bundle from its own directory
 export const linuxRuntimeFiles = ['one-linux-host', 'peach-linux.node'] as const
 const isRuntimeFileName = jsonOneOf(linuxRuntimeFiles)
-const isSha256 = jsonPattern(/^[0-9a-f]{64}$/)
-type LinuxRuntimeFile = { name: (typeof linuxRuntimeFiles)[number]; sha256: string }
+type LinuxRuntimeFile = RuntimeFile<(typeof linuxRuntimeFiles)[number]>
 type LinuxRuntimeManifest = {
   format: typeof runtimeFormat
   arch: LinuxArch
@@ -52,36 +49,22 @@ export function linuxRuntimePackageName(arch: LinuxArch) {
   return oneRuntimePackageName('linux-' + arch)
 }
 
-function sha256(path: string) {
-  return createHash('sha256').update(readFileSync(path)).digest('hex')
-}
-
 export function writeLinuxRuntime(
   destination: string,
   { arch, abi, build }: { arch: LinuxArch; abi: string; build: string },
 ) {
-  const output = resolve(destination)
-  mkdirSync(dirname(output), { recursive: true })
-  const staging = mkdtempSync(output + '-')
-  try {
-    const files = linuxRuntimeFiles.map((name) => {
-      copyFileSync(join(build, name), join(staging, name))
-      return { name, sha256: sha256(join(staging, name)) }
-    })
-    writeFileSync(
-      join(staging, 'runtime.json'),
-      JSON.stringify({
+  return writeRuntime(
+    destination,
+    (staging) =>
+      ({
         format: runtimeFormat,
         arch,
         abi,
-        files,
-      } satisfies LinuxRuntimeManifest),
-    )
-    renameSync(staging, output)
-  } finally {
-    rmSync(staging, { recursive: true, force: true })
-  }
-  return output
+        files: linuxRuntimeFiles.map((name) =>
+          copyRuntimeFile(staging, name, join(build, name)),
+        ),
+      }) satisfies LinuxRuntimeManifest,
+  )
 }
 
 export function linuxRuntimeManifest(directory: string) {
@@ -105,9 +88,6 @@ export function verifyLinuxRuntime(directory: string, abi: string) {
   const manifest = linuxRuntimeManifest(directory)
   if (manifest.abi !== abi)
     throw new Error(`Incompatible One Linux runtime at ${directory} for core ABI ${abi}`)
-  for (const { name, sha256: expected } of manifest.files) {
-    if (sha256(join(directory, name)) !== expected)
-      throw new Error('One runtime file changed: ' + name)
-  }
+  verifyRuntimeFiles(directory, manifest.files)
   return manifest
 }

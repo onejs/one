@@ -12,20 +12,21 @@ import {
   androidPushConfig,
   writeAndroidAppShell,
 } from '../../../one-v3/src/build/android/androidAppShell'
+import { androidControlFonts } from './control-sources'
 import { packageAndroidApk, type AndroidReleaseSigning } from './package-apk'
 import type { OneNativeApp } from '@one/bundler/project-options'
 
 // optional host features an app links only when its release reaches them
-export type AndroidLinked = {
-  billing: boolean
-  review: boolean
-  camera: boolean
-  video: boolean
-  push: boolean
-  languageModel: boolean
-  maps: boolean
-  integrity: boolean
-}
+export type AndroidLinked = ReturnType<typeof androidHostBindings> &
+  ReturnType<typeof androidConfiguredServices>
+
+export const androidHostBindings = (react: boolean, omitted: ReadonlySet<string>) => ({
+  billing: !react && !omitted.has('OnePurchases'),
+  review: !react && !omitted.has('OneStoreReview'),
+  camera: !omitted.has('media'),
+  video: !omitted.has('video'),
+  compose: !omitted.has('compose'),
+})
 
 // the Google services a plain host links for an app that configures them. the
 // runtime ships each one's host classes compiled linked and unlinked, and an
@@ -202,7 +203,7 @@ export function androidHostJavaSources({
   ].map((name) => realpathSync(join(import.meta.dirname, name)))
 }
 
-function linkedBindings({ billing, review, camera, video }: AndroidLinked) {
+function linkedBindings({ billing, review, camera, video, compose }: AndroidLinked) {
   return `  static PeachActivity.Purchases purchases(PeachActivity activity, java.util.function.BooleanSupplier active,
       java.util.function.BiConsumer<String, String> emit) {
     ${
@@ -269,6 +270,15 @@ function linkedBindings({ billing, review, camera, video }: AndroidLinked) {
     }
   }
 
+  static PeachMount.ComposeView compose(android.content.Context context, Runnable takeNativeTouch,
+      PeachImageLoader images, java.util.function.BiConsumer<String, String> events) {
+    ${
+      compose
+        ? 'return new PeachComposeView(context, takeNativeTouch, images, events);'
+        : 'throw new IllegalStateException("Compose controls are not linked");'
+    }
+  }
+
   static PeachMount.VideoView video(android.content.Context context, Runnable takeNativeTouch,
       java.util.function.BooleanSupplier canStartTouch, java.util.function.BiConsumer<String, String> events) {
     ${
@@ -332,6 +342,7 @@ export async function packageAndroidHost({
   inputs,
   activity,
   reactActivity,
+  linked,
   nativeSources,
   output,
   unsigned,
@@ -348,6 +359,7 @@ export async function packageAndroidHost({
   inputs: string
   activity: string
   reactActivity: boolean
+  linked: AndroidLinked
   // the PeachAppNativeSources source for a PeachActivity host
   nativeSources?: string
   output: string
@@ -389,6 +401,7 @@ export async function packageAndroidHost({
       jars,
       archives,
       excludeNativeLibraries,
+      excludeOneResources: linked.compose ? [] : androidControlFonts,
       development,
       nativeSymbols,
     })
