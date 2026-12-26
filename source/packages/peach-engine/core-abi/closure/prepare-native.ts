@@ -16,6 +16,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { withKernelLock } from '../../../../scripts/lib/kernel-lock.ts'
 import {
+  headR2Object,
   listR2Objects,
   loadBuilderR2Credentials,
   R2PreconditionFailed,
@@ -94,7 +95,7 @@ if (operation) {
 }
 
 async function archivePublished(key: string) {
-  return (await listR2Objects(key, cacheBucket)).some((object) => object.key === key)
+  return Boolean(await headR2Object(key, undefined, cacheBucket))
 }
 
 async function publishMissingArchive(key: string) {

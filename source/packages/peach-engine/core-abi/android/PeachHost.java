@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import java.util.function.BiConsumer;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 // the app process's One runtime. an activity attaches its window to it, and with no
@@ -27,6 +28,7 @@ final class PeachHost {
   private final Runnable runtimeTimer = PeachHost::runRuntimeTasks;
   private PeachActivity activity;
   private PeachFileSystem fileSystem;
+  private final PeachFonts.Registry fonts = new PeachFonts.Registry();
   private boolean started;
 
   private PeachHost(Context context) {
@@ -63,6 +65,10 @@ final class PeachHost {
   synchronized PeachFileSystem fileSystem() {
     if (fileSystem == null) fileSystem = new PeachFileSystem(context);
     return fileSystem;
+  }
+
+  PeachFonts.Registry fonts() {
+    return fonts;
   }
 
   private void emit(String channel, String payload) {
@@ -112,6 +118,12 @@ final class PeachHost {
         return "{\"error\":\"E_NATIVE_SOURCE: " + service
             + " needs the app's window, which a background run does not open\"}";
     }
+  }
+
+  @SuppressWarnings("unused") // called by the native runtime
+  private String platformConstants() throws JSONException {
+    Context owner = activity != null ? activity : context;
+    return PeachDevice.platformConstants(owner.getResources().getConfiguration());
   }
 
   @SuppressWarnings("unused") // called by the native runtime

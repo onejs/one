@@ -45,9 +45,20 @@ export function assertGetStringOptions(
   }
 }
 
-export function assertSetImage(base64Image: unknown): asserts base64Image is string {
+export function clipboardImageBase64(base64Image: unknown): string {
   if (typeof base64Image !== 'string' || base64Image.length === 0) {
     throw new Error('Clipboard.setImage: base64Image must be a non-empty string')
+  }
+  if (!/^data:/i.test(base64Image)) return base64Image
+  const comma = base64Image.indexOf(',')
+  const fragment = base64Image.indexOf('#')
+  if (comma === -1 || (fragment !== -1 && fragment < comma)) return ''
+  const payload = base64Image.slice(comma + 1, fragment === -1 ? undefined : fragment)
+  if (!payload.includes('%')) return payload
+  try {
+    return decodeURIComponent(payload)
+  } catch {
+    return ''
   }
 }
 

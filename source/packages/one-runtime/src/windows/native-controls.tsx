@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffectEvent, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import type {
   WindowsControls,
   WindowsControlLayout,
@@ -26,52 +26,48 @@ type ControlProps = WindowsControlLayout & {
 
 function Control({ spec, event, style, id }: ControlProps) {
   const anchor = useRef<HTMLDivElement>(null)
+  const node = useRef<number | null>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
+  const [toggles, toggled] = useReducer((count: number) => count + 1, 0)
   const encoded = JSON.stringify(spec)
-  useLayoutEffect(() => {
-    const element = anchor.current
-    if (!element || !('node' in element) || typeof element.node !== 'number') return
-    const node = element.node
-    return () => __peachCall('removeWindowsControl', node)
-  }, [])
-  useLayoutEffect(() => {
-    const element = anchor.current
-    if (!element || !('node' in element) || typeof element.node !== 'number') return
-    const [width, height] = __peachCall(
-      'windowsControl',
-      element.node,
-      spec.kind,
-      encoded,
-    )
+  function resize(width: number, height: number) {
     setSize((old) =>
       old.width === width && old.height === height ? old : { width, height },
     )
-  }, [spec.kind, encoded])
+  }
+  const receive = useEffectEvent((name: string, payload: unknown) => {
+    if (name === 'size') {
+      if (
+        payload &&
+        typeof payload === 'object' &&
+        'width' in payload &&
+        'height' in payload &&
+        typeof payload.width === 'number' &&
+        typeof payload.height === 'number'
+      )
+        resize(payload.width, payload.height)
+      return
+    }
+    // WinUI flips the switch before notifying us, even if the app keeps its value.
+    if (name === 'toggle') toggled()
+    event?.(name, payload)
+  })
   useLayoutEffect(() => {
     const element = anchor.current
     if (!element || !('node' in element) || typeof element.node !== 'number') return
-    const node = element.node
-    listeners.set(node, (name, payload) => {
-      if (name === 'size') {
-        if (
-          payload &&
-          typeof payload === 'object' &&
-          'width' in payload &&
-          'height' in payload &&
-          typeof payload.width === 'number' &&
-          typeof payload.height === 'number'
-        ) {
-          const { width, height } = payload
-          setSize((old) =>
-            old.width === width && old.height === height ? old : { width, height },
-          )
-        }
-        return
-      }
-      event?.(name, payload)
-    })
-    return () => void listeners.delete(node)
-  }, [event])
+    const handle = element.node
+    node.current = handle
+    listeners.set(handle, receive)
+    return () => {
+      listeners.delete(handle)
+      node.current = null
+      __peachCall('removeWindowsControl', handle)
+    }
+  }, [])
+  useLayoutEffect(() => {
+    if (node.current === null) return
+    resize(...__peachCall('windowsControl', node.current, spec.kind, encoded))
+  }, [spec.kind, encoded, toggles])
   return <div id={id} ref={anchor} style={{ ...size, ...style }} />
 }
 

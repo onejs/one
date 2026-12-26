@@ -459,12 +459,31 @@ function fontParts(
     else if (fontStretches.has(part)) out.fontStretch = part
     else if (part !== 'normal') break
   }
-  const rest = parts.slice(index).join(' ')
-  const match = /^(\S+?)\s*(?:\/\s*(\S+))?\s+(\S.*)$/.exec(rest)
-  if (!match || !(lengthLike.test(match[1]) || fontSize.test(match[1]))) return
-  out.fontSize = match[1]
-  out.lineHeight = match[2] ?? 'normal'
-  out.fontFamily = match[3]
+  const first = parts[index]
+  if (!first) return
+  const slash = splitTopLevel(first, '/')
+  if (slash.length > 2) return
+  const size = slash[0]
+  if (!size || !(lengthLike.test(size) || fontSize.test(size))) return
+  let line: string | undefined
+  let next = index + 1
+  if (slash.length === 2) {
+    if (slash[1]) line = slash[1]
+    else if (next < parts.length) line = parts[next++]
+    else return
+  } else if (next < parts.length && parts[next].startsWith('/')) {
+    const tail = parts[next++].slice(1)
+    if (tail) {
+      if (splitTopLevel(tail, '/').length > 1) return
+      line = tail
+    } else if (next < parts.length) line = parts[next++]
+    else return
+  }
+  const family = parts.slice(next).join(' ')
+  if (!family) return
+  out.fontSize = size
+  out.lineHeight = line ?? 'normal'
+  out.fontFamily = family
   return out
 }
 define('font', [

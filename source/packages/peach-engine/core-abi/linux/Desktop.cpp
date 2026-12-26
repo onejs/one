@@ -191,6 +191,10 @@ bool DesktopApplication::open(const char* id, const char* title) {
     if (app.resource) app.resource(id, {url, length});
   };
   if (peach_core_create(&services, &core_) != PEACH_OK) return false;
+  peach_core_resource_canceller(core_, [](void* self, peach_resource id) {
+    auto& app = *static_cast<DesktopApplication*>(self);
+    if (app.resource) app.resource(id, "");
+  }, this);
   peach_css_set_dom_capabilities(core_, PEACH_DOM_OPENS_LINKS | PEACH_DOM_NATIVE_CHECKBOX);
   imageLoads_ = g_cancellable_new();
   imageDecoders_ = g_thread_pool_new_full(decodeRasterImage, nullptr, g_object_unref, 2, FALSE, nullptr);

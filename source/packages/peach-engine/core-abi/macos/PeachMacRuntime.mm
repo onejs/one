@@ -227,6 +227,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   __weak PeachMacRuntime* _shared;
   BOOL _secondary;
   NSHashTable<PeachMacRuntime*>* _windows;
+  NSMutableDictionary<NSNumber*, dispatch_block_t>* _imageLoads;
   JSObjectRef _windowCallbacks;
   LAContext* _localAuthentication;
   PeachPasskeys* _passkeys;
@@ -370,10 +371,23 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   return self;
 }
 
+- (void)loadImage:(peach_resource)resource address:(NSString*)address data:(NSData*)data {
+  __weak PeachMacRuntime* weak = self;
+  dispatch_block_t cancel = [PeachMacImageStore.shared load:address data:data
+      done:^(NSData* bytes, PeachMacDecodedImage* decoded) {
+    PeachMacRuntime* host = weak;
+    if (!host || !host->_core) return;
+    [host->_imageLoads removeObjectForKey:@(resource)];
+    [host.mount image:resource data:bytes decoded:decoded.image pixelSize:decoded.pixelSize];
+  }];
+  if (cancel) _imageLoads[@(resource)] = cancel;
+}
+
 - (instancetype)initWithRoot:(NSView*)root {
   if ((self = [super init])) {
     _root = root;
     _windows = [NSHashTable weakObjectsHashTable];
+    _imageLoads = [NSMutableDictionary dictionary];
     peach_host_services services{}; services.user = (__bridge void*)self;
     services.now_ms = [](void*) { return CACurrentMediaTime() * 1000; };
     services.request_frame = [](void* user, peach_surface surface) {
@@ -386,25 +400,26 @@ id foundationValue(JSContextRef context, JSValueRef value) {
     services.load_resource = [](void* user, peach_resource resource, const char* url, size_t len) {
       PeachMacRuntime* owner = (__bridge PeachMacRuntime*)user;
       NSString* address = [[NSString alloc] initWithBytes:url length:len encoding:NSUTF8StringEncoding];
-      __weak PeachMacRuntime* weak = owner;
       // blob urls name bytes held by the javascript runtime, which reads them
       if ([address hasPrefix:@"blob:"]) {
+        __weak PeachMacRuntime* weak = owner;
         dispatch_async(dispatch_get_main_queue(), ^{
           PeachMacRuntime* host = weak;
-          if (!host || !host->_context) return;
+          if (!host || !host->_context || !peach_core_impl::resourceOf(host->_core, resource)) return;
           peach::JscApiLock lock(host->_context);
           [host callGlobal:"peachLoadBlob" arguments:@[@(resource), address]];
         });
         return;
       }
-      [PeachMacImageStore.shared fetchAndDecode:address headers:nil maxPixels:0
-          done:^(NSData* bytes, PeachMacDecodedImage* decoded, NSError*) {
-        PeachMacRuntime* host = weak;
-        if (!host || !host->_core) return;
-        [host.mount image:resource data:bytes decoded:decoded.image pixelSize:decoded.pixelSize];
-      }];
+      [owner loadImage:resource address:address data:nil];
     };
     if (peach_core_create(&services, &_core) != PEACH_OK) return nil;
+    peach_core_resource_canceller(_core, [](void* user, peach_resource resource) {
+      PeachMacRuntime* owner = (__bridge PeachMacRuntime*)user;
+      dispatch_block_t cancel = owner->_imageLoads[@(resource)];
+      [owner->_imageLoads removeObjectForKey:@(resource)];
+      if (cancel) cancel();
+    }, services.user);
     _core->hostPlacement = [core = _core](peach_node node, double& x, double& y) {
       if (!NSThread.isMainThread) return false;
       PeachMacRuntime* owner = (__bridge PeachMacRuntime*)core->services.user;
@@ -1178,7 +1193,12 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   if (_surface) { peach_surface_destroy(_core, _surface); _surface = 0; }
   PeachMacRuntime* shared = _shared;
   if (shared) [shared->_windows removeObject:self];
-  if (!_secondary && _core) peach_core_destroy(_core);
+  if (!_secondary && _core) {
+    peach_core_resource_canceller(_core, nullptr, nullptr);
+    for (dispatch_block_t cancel in _imageLoads.allValues) cancel();
+    [_imageLoads removeAllObjects];
+    peach_core_destroy(_core);
+  }
   _core = nullptr;
 }
 - (void)dealloc { [self stop]; }
@@ -1475,7 +1495,8 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   if ([op isEqualToString:@"reload"]) { PeachMacReloadDev(); return nil; }
   if ([op isEqualToString:@"deviceMetrics"]) return [self deviceMetrics];
   if ([op isEqualToString:@"platformConstants"]) return @{@"interfaceIdiom": @"mac", @"osVersion": NSProcessInfo.processInfo.operatingSystemVersionString,
-    @"systemName": @"macOS", @"isTesting": @NO, @"forceTouchAvailable": @NO, @"isMacCatalyst": @NO};
+    @"systemName": @"macOS", @"isTesting": @NO, @"forceTouchAvailable": @NO, @"isMacCatalyst": @NO,
+    @"isRTL": @(_root.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionRightToLeft)};
   if ([op isEqualToString:@"log"] || [op isEqualToString:@"error"]) { fprintf(stderr, "%s\n", string(1).UTF8String); return nil; }
   if ([op isEqualToString:@"createSurface"]) {
     status = _surface ? PEACH_E_STATE : peach_surface_create(_core, &_device, &_surface);
@@ -1496,10 +1517,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
     const auto* entry = peach_core_impl::resourceOf(_core, resource);
     NSData* data = entry ? bytes(2) : nil;
     if (entry && data.length) {
-      __weak PeachMacRuntime* weak = self;
-      [PeachMacImageStore.shared decodeData:data address:@(entry->url.c_str()) done:^(PeachMacDecodedImage* decoded) {
-        [weak.mount image:resource data:data decoded:decoded.image pixelSize:decoded.pixelSize];
-      }];
+      [(_shared ?: self) loadImage:resource address:@(entry->url.c_str()) data:data];
     } else if (entry) peach_core_resource_size(_core, resource, 0, 0, 0);
   }
   else if ([op isEqualToString:@"animateScroll"]) status = peach_core_animate_scroll(_core, node(1), number(2), number(3));

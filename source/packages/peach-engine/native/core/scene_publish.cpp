@@ -1088,9 +1088,9 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
           }
         }
         if (!emittedSharedInline) {
-          if (leaf.type == PEACH_SCENE_SVG_PICTURE && source.remotePicture && offers && density > 0) {
+          if (leaf.type == PEACH_SCENE_SVG_PICTURE && source.remotePicture) {
             bool provisional = false;
-            const auto shared = source.remotePicture(bytes, *offers, density, &provisional);
+            const auto shared = source.remotePicture(slot, bytes, offers, density, &provisional);
             if (shared.data() != bytes.data()) {
               auto& cold = coldAt(slot);
               cold.pictureDensity = density;

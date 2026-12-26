@@ -1,20 +1,15 @@
-import { attachCommandFocus } from '../../../one-v3/src/commands/runtime'
 import { createAndroidCore } from '../core/ios/native-core'
-import { withNativeStylesheets } from '../one/native-stylesheets'
+import { mountWindowRoot } from '../one/window-root'
 import { Personality } from '../web/coreContract'
 import { dispatchUncaught, dispatchUnhandledRejection } from '../web/dom-events'
 import { installDOMVirtualKeyboard } from '../web/dom-virtual-keyboard'
-import { installDOMGlobals } from '../web/dom-window'
-import { createRoot } from '../web/react-client'
-import { addAndroidBackHandler } from './navigation'
+import { addAndroidBackHandler, androidSceneReady as waitForActivity } from './navigation'
 import type { ReactNode } from 'react'
 
 declare global {
   var peachAndroidDispatchEvents: (() => void) | undefined
   var peachDisposeDevRoot: (() => void) | undefined
 }
-
-export { androidSceneReady } from './navigation'
 
 installDOMVirtualKeyboard({
   overlay: (overlays) => __peachCall('virtualKeyboardOverlaysContent', Number(overlays)),
@@ -83,27 +78,31 @@ process.on('unhandledRejection', (reason, promise) => {
   if (!dispatchUnhandledRejection(promise, reason)) console.error(reason)
 })
 
-export function startAndroidRoot(app: ReactNode, plain = false) {
+export async function androidSceneReady(plain: boolean) {
+  await waitForActivity()
   const core = createAndroidCore(plain)
   core.registerPresentationBack = addAndroidBackHandler
-  installDOMGlobals(core)
-  const surface = core.createSurface({
+  const window = mountWindowRoot(core, {
     ...globalThis.peachDevice,
     personality: Personality.android,
   })
-  const root = createRoot(core, surface)
-  const detachCommands = globalThis.peachReadCommands && attachCommandFocus('main', root)
   if (Reflect.get(globalThis, '__DEV__') === true) {
     globalThis.peachDisposeDevRoot = () => {
-      root.unmount()
-      detachCommands?.()
+      window.close()
       globalThis.peachTick = () => {}
       globalThis.peachAndroidDispatchEvents = undefined
-      core.destroySurface(surface)
+      core.destroySurface(window.surface)
     }
   }
-  const dispatchEvents = () => root.dispatch(core.drainEvents())
-  globalThis.peachTick = dispatchEvents
-  globalThis.peachAndroidDispatchEvents = dispatchEvents
-  root.render(withNativeStylesheets(app))
+  globalThis.peachTick = window.dispatch
+  globalThis.peachAndroidDispatchEvents = window.dispatch
+  return window
+}
+
+export function startAndroidRoot(
+  app: ReactNode,
+  scene: ReturnType<typeof mountWindowRoot>,
+) {
+  // a dev reload can replace the scene while the first route loads
+  if (globalThis.peachAndroidDispatchEvents === scene.dispatch) scene.render(app)
 }

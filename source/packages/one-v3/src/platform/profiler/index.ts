@@ -275,14 +275,18 @@ function parseStallFields(value: Record<string, unknown>): OneProfilerStallField
       : [],
     worstStall: parseStall(value.worstStall),
     slowBridgeCalls: Array.isArray(value.slowBridgeCalls)
-      ? value.slowBridgeCalls.filter(isRecord).map((row) => ({
-          op: str(row.op),
-          bytes: num(row.bytes),
-          durationMs: num(row.durationMs),
-          route: str(row.route),
-          idle: row.idle === true,
-          nativeStack: parseFrames(row.nativeStack),
-        }))
+      ? value.slowBridgeCalls.filter(isRecord).map((row) => {
+          const wallMs = num(row.wallMs)
+          return {
+            ...(wallMs > 0 ? { wallMs } : {}),
+            op: str(row.op),
+            bytes: num(row.bytes),
+            durationMs: num(row.durationMs),
+            route: str(row.route),
+            idle: row.idle === true,
+            nativeStack: parseFrames(row.nativeStack),
+          }
+        })
       : [],
     slowBridgeTotal: num(value.slowBridgeTotal),
     budget: parseBudget(value.budget),

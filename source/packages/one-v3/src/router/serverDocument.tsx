@@ -305,7 +305,7 @@ export function createServerApp(
       return {
         early:
           stylePreloadHtml +
-          `<script>${earlyLinkTaps(skewProtection)}</script>` +
+          `<script>${earlyLinkTaps(skewProtection, entry && mode !== 'spa' ? 'load' : undefined)}</script>` +
           [...bootstrap].map(preloadLink).join(''),
         // after the app head: an early <style> takes the place react expects
         // for the app's own first <style> and fails hydration.

@@ -18,17 +18,44 @@ import java.util.function.BiConsumer;
 import org.json.JSONObject;
 
 final class PeachFonts {
+  // survives activity recreation without holding an activity reference
+  static final class Registry {
+    private final Map<String, Typeface> families = new HashMap<>();
+    private final Map<String, Typeface> resolved = new HashMap<>();
+
+    synchronized boolean isLoaded(String family) {
+      return families.containsKey(family);
+    }
+
+    synchronized Typeface resolve(String family, int weight, boolean italic) {
+      String key = (family == null ? "" : family) + '\0' + weight + (italic ? 'I' : 'N');
+      Typeface cached = resolved.get(key);
+      if (cached != null) return cached;
+      Typeface registered = families.get(family);
+      Typeface face = registered == null
+          ? PeachText.systemTypeface(family, weight, italic)
+          : PeachText.styledTypeface(registered, weight, italic);
+      resolved.put(key, face);
+      return face;
+    }
+
+    synchronized void put(String family, Typeface typeface) {
+      families.put(family, typeface);
+      resolved.clear();
+    }
+  }
+
   private final PeachActivity activity;
-  private final Map<String, Typeface> families = new HashMap<>();
-  private final Map<String, Typeface> resolved = new HashMap<>();
+  private final Registry registry;
   private final ExecutorService downloads = Executors.newSingleThreadExecutor();
 
-  PeachFonts(PeachActivity activity) {
+  PeachFonts(PeachActivity activity, Registry registry) {
     this.activity = activity;
+    this.registry = registry;
   }
 
   boolean isLoaded(String family) {
-    return families.containsKey(family);
+    return registry.isLoaded(family);
   }
 
   void close() {
@@ -36,15 +63,7 @@ final class PeachFonts {
   }
 
   Typeface resolve(String family, int weight, boolean italic) {
-    String key = (family == null ? "" : family) + '\0' + weight + (italic ? 'I' : 'N');
-    Typeface cached = resolved.get(key);
-    if (cached != null) return cached;
-    Typeface registered = families.get(family);
-    Typeface face = registered == null
-        ? PeachText.systemTypeface(family, weight, italic)
-        : PeachText.styledTypeface(registered, weight, italic);
-    resolved.put(key, face);
-    return face;
+    return registry.resolve(family, weight, italic);
   }
 
   void call(String method, JSONObject options, BiConsumer<String, String> reply) {
@@ -131,8 +150,7 @@ final class PeachFonts {
 
   private void register(String family, Typeface typeface, byte[] bytes) throws IOException {
     if (!activity.registerInlineFont(family, bytes)) throw new IOException("could not register the font");
-    families.put(family, typeface);
-    resolved.clear();
+    registry.put(family, typeface);
   }
 
   private static byte[] readFont(InputStream input) throws IOException {

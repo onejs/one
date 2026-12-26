@@ -60,6 +60,7 @@ std::array<peach_render::PreparedFrameSurface, peach_render::kMaxFrameSurfaces>
 void peach_paint_sync_root_glass(int slot, bool refresh, double now, double imageVersion);
 
 extern "C" {
+void peach_tenant_blur_set_source(double imagePtr, double scale);
 int32_t* peach_paint_excluded_input(int count);
 void peach_paint_camera_motion(int on);
 int32_t* peach_layout_damage_slots(int count);
@@ -442,6 +443,15 @@ SurfaceRendered renderSurface(const SurfaceRender& frame) {
   }
   if (clientPasses && frame.windows && !frame.rasterHeld)
     for (const int32_t portal : *frame.windows) walk(portal, 1, 0, 0, portalFlags, 0);
+#if defined(__EMSCRIPTEN__) && !defined(CK_ENABLE_WEBGPU) && !defined(PEACH_GUEST)
+  if (frame.shellOverlay >= 0) {
+    // the shell samples the app before its own scrim, just as on separate surfaces.
+    auto app = frame.surface->makeImageSnapshot();
+    peach_tenant_blur_set_source(peach::pointerLane(app.get()), dpr);
+    walk(frame.shellOverlay, 1, 0, 0, portalFlags, 0);
+    peach_tenant_blur_set_source(0, 0);
+  }
+#endif
   if (zoom) peach_zoom::nativeFrame = false;
   peach_source_projection_end();
   if (zoom) {
@@ -577,7 +587,7 @@ std::vector<int32_t> paintSlots;
 Value paintTrace = Value::null();
 
 // the prewarm pass answers its receipt address as double(uintptr_t)
-double surfaceRenderPass(int pass) {
+double surfaceRenderPass(int pass, int shellOverlay = -1) {
   using namespace peach_paint;
   auto r = paintRecord;
   const auto bits = static_cast<uint32_t>(r.flags);
@@ -638,6 +648,7 @@ double surfaceRenderPass(int pass) {
   }
   peach_render::SurfaceRender frame;
   frame.root = r.root;
+  frame.shellOverlay = shellOverlay;
   frame.surface = surface;
   frame.canvas = surface->getCanvas();
   frame.damageId = r.damage;
@@ -1024,19 +1035,20 @@ static void layoutHeadlessRaster(
 }
 
 static bool drawHeadlessRaster(
-    SkSurface* surface, int root, double scale, double epoch, double fonts) {
+    SkSurface* surface, int root, double scale, double epoch, double fonts, bool dark, int overlay) {
   if (!surface || root < 0) return false;
   const auto previous = paintRecord;
   paintRecord = {};
   paintRecord.root = root;
   paintRecord.surface = peach::pointerLane(surface);
   paintRecord.dpr = scale;
+  paintRecord.time = epoch;
   paintRecord.epoch = epoch;
-  paintRecord.stamp = -1;
+  paintRecord.stamp = dark ? 1 | 4 | 8 : 4;
   paintRecord.fonts = fonts;
   paintRecord.opacity = 1;
-  paintRecord.flags = 16;
-  const bool painted = surfaceRenderPass(kRenderCombined) != 0;
+  paintRecord.flags = 16 | 131072;
+  const bool painted = surfaceRenderPass(kRenderCombined, overlay) != 0;
   paintRecord = previous;
   return painted;
 }
@@ -1081,7 +1093,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE double peach_surface_render_pass(int pass, doubl
     }
     if (pass == kRasterDraw) {
       return drawHeadlessRaster(peach::lanePointer<SkSurface>(input[0]),
-        int(input[1]), input[2], input[3], input[4]);
+        int(input[1]), input[2], input[3], input[4], bool(input[5]), int(input[6]));
     }
     copyHeadlessRegion(peach::lanePointer<SkSurface>(input[0]),
       peach::lanePointer<SkSurface>(input[1]), int(input[2]), int(input[3]),

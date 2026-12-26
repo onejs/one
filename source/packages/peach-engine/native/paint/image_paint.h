@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -168,7 +169,23 @@ sk_sp<SkImage> encodedCanvasImage(const void* bytes, size_t length, SkISize draw
 sk_sp<SkImage> compositorPictureImage(const void* bytes, size_t length, int waitingSlot,
                                       bool& pending);
 struct SharedPictureImage;
-struct PictureVariant;
+// a local producer can keep a picture and its shared assets together while its leaf travels
+struct PictureSource {
+    static inline PictureSource* (*lookup)(int slot) = nullptr;
+    static PictureSource* at(int slot) { return lookup ? lookup(slot) : nullptr; }
+    virtual ~PictureSource() = default;
+    virtual SkPicture* picture() const = 0;
+    virtual void archive(int slot, SkPicture* picture) = 0;
+    virtual std::span<const uint8_t> publish(std::span<const uint8_t> leaf,
+                                            std::vector<double>* offers) = 0;
+};
+struct PictureVariant {
+    std::string uri;
+    sk_sp<const SkData> bytes;
+    sk_sp<SkImage> reference;
+    void init(sk_sp<const SkData> encoded, SkISize size);
+    void offer(std::vector<double>& offers) const;
+};
 // a picture's large encoded images as a remote viewer receives them: each is a
 // source whose draws name a variant at the size the viewer shows it, a shared
 // scene raster appended to `offers` as uri and bytes, so it crosses the wire and

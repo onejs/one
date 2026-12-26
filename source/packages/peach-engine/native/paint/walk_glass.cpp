@@ -240,7 +240,9 @@ void drawGlassContainerContent(Walk& walk, int slot, double x, double y) {
 
 extern "C" void peach_paint_effect_outsets(int slot, int clips) {
     const auto* d = doubles(slot);
-    effectOutsets(slot, d[peach_scene::kWidth], d[peach_scene::kHeight],
+    const bool presented = (ints(slot)[peach_scene::kFlags] & peach_scene::kPresentedBox) != 0;
+    effectOutsets(slot, d[presented ? peach_scene::kPresentedWidth : peach_scene::kWidth],
+                  d[presented ? peach_scene::kPresentedHeight : peach_scene::kHeight],
                   clips != 0, true, paintExtentOutput);
 }
 
@@ -324,8 +326,11 @@ double* glassContainerMembers(int container) {
                 truthy(child, "_portalSourceHidden") || doubles(child)[kOpacity] == 0 ||
                 swiftAnimationExiting(child))
                 continue;
-            const double x = offsetX + doubles(child)[kX], y = offsetY + doubles(child)[kY];
-            const double width = doubles(child)[kWidth], height = doubles(child)[kHeight];
+            const bool posed = (ints(child)[kFlags] & kPresentedBox) != 0;
+            const double x = offsetX + doubles(child)[posed ? kPresentedX : kX];
+            const double y = offsetY + doubles(child)[posed ? kPresentedY : kY];
+            const double width = doubles(child)[posed ? kPresentedWidth : kWidth];
+            const double height = doubles(child)[posed ? kPresentedHeight : kHeight];
             peach_transform_translate(child, width, height);
             const double tx = translateX + peach_style_store::outputBuffer()[0];
             const double ty = translateY + peach_style_store::outputBuffer()[1];
@@ -642,7 +647,10 @@ extern "C" void peach_paint_glass_draw(int slot, int part) {
     const int id = peach_glass_author::frameInput.damage;
     if (!id) return;
     const auto* geometry = doubles(slot);
-    const auto extent = paintExtent(slot, 0, 0, geometry[kWidth], geometry[kHeight], true, false);
+    const bool presented = (ints(slot)[kFlags] & kPresentedBox) != 0;
+    const auto extent = paintExtent(slot, 0, 0,
+                                    geometry[presented ? kPresentedWidth : kWidth],
+                                    geometry[presented ? kPresentedHeight : kHeight], true, false);
     if (extent.known && extent.left > extent.right) return;
     if (extent.known) {
         peach_scene_bounds(slot, 1, extent.left, extent.top, extent.right, extent.bottom);
@@ -693,10 +701,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_glass_program_op(
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_glass_program_end() { glassPrograms.end(); }
 std::vector<double> peach_glass_program_pack(int slot) {
     using namespace peach_scene;
+    const bool presented = (peach_paint::policyInteger(slot, kFlags) & kPresentedBox) != 0;
+    const double width = peach_paint::policyNumber(slot, presented ? kPresentedWidth : kWidth);
+    const double height = peach_paint::policyNumber(slot, presented ? kPresentedHeight : kHeight);
     if (!peach_core_scene::controllerGlass(slot).empty() &&
-        !glassPrograms.hasProgram(slot, peach_paint::policyInteger(slot, kTag),
-                                  peach_paint::policyNumber(slot, kWidth),
-                                  peach_paint::policyNumber(slot, kHeight))) {
+        !glassPrograms.hasProgram(slot, peach_paint::policyInteger(slot, kTag), width, height)) {
         peach_glass_author::FrameInputScope scope;
         peach_glass_author::frameInput.dpr = peach_core_scene::sceneDevice().scale;
         peach_glass_author::frameInput.realize = 0;

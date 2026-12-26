@@ -50,16 +50,18 @@ export function gpuBuffer(device: GPUDevice, id: number) {
 }
 
 async function readback(device: GPUDevice, gpu: GPUBuffer, offset: number, size: number) {
+  // copy whole words even when the first element starts halfway through one.
+  const prefix = offset % 4
   const staging = device.createBuffer({
-    size: Math.ceil(size / 4) * 4,
+    size: Math.ceil((prefix + size) / 4) * 4,
     usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
   })
   try {
     const encoder = device.createCommandEncoder()
-    encoder.copyBufferToBuffer(gpu, offset, staging, 0, staging.size)
+    encoder.copyBufferToBuffer(gpu, offset - prefix, staging, 0, staging.size)
     device.queue.submit([encoder.finish()])
     await staging.mapAsync(GPUMapMode.READ)
-    return staging.getMappedRange().slice(0, size)
+    return staging.getMappedRange().slice(prefix, prefix + size)
   } finally {
     staging.destroy()
   }

@@ -92,20 +92,19 @@ type PoolRecord = {
   gpuBudget: number
 }
 
-const records: AssetRecord[] = []
-const freeSlots: number[] = []
+const records: (AssetRecord | undefined)[] = []
+const freeIds: number[] = []
 const pools: PoolRecord[] = [
   { id: 0, label: 'default', cpuBudget: Infinity, gpuBudget: Infinity },
 ]
 // a world created during server rendering or an abandoned render never mounts a view to detach it
 const attachedWorlds = new Set<WeakRef<World>>()
 const worldRefs = new WeakMap<World, WeakRef<World>>()
-const releasedWorlds = new FinalizationRegistry<WeakRef<World>>((ref) =>
-  attachedWorlds.delete(ref),
-)
+const releasedWorlds = new FinalizationRegistry<WeakRef<World>>(detachWorld)
 const changeListeners = new Set<() => void>()
 const evictListeners = new Set<(record: AssetRecord) => void>()
 let notifyPending = false
+let sweepPending = false
 let frameCounter = 0
 
 const AssetEvent: Message<AssetEventPayload> = message<AssetEventPayload>()
@@ -144,7 +143,20 @@ export function attachWorldAssets(world: World) {
     releasedWorlds.register(world, ref)
   }
   attachedWorlds.add(ref)
-  return () => void attachedWorlds.delete(ref)
+  return () => detachWorld(ref)
+}
+
+function detachWorld(ref: WeakRef<World>) {
+  if (attachedWorlds.delete(ref)) scheduleSweep()
+}
+
+// uses reflects the last sweep. count the current entities once for a batch of releases.
+function scheduleSweep() {
+  if (sweepPending) return
+  sweepPending = true
+  queueMicrotask(() => {
+    if (sweepPending) syncAssetLifetimes()
+  })
 }
 
 export function watchAssets(listener: () => void) {
@@ -197,14 +209,9 @@ export class AssetStore<T> {
   ): number {
     const poolId = options.pool ?? 0
     if (!pools[poolId]) throw new RangeError(`unknown asset pool ${poolId}`)
-    let slot = freeSlots.pop()
-    let generation = 1
-    if (slot !== undefined) {
-      const prev = records[slot]
-      generation = prev ? (prev.generation + 1) & maxGen || 1 : 1
-    } else {
-      slot = records.length
-    }
+    const previous = freeIds.pop()
+    const slot = previous === undefined ? records.length : previous & slotMask
+    const generation = previous === undefined ? 1 : ((previous >>> genShift) % maxGen) + 1
     const id = (slot | (generation << genShift)) >>> 0
     let loader: (() => Promise<T>) | undefined
     let cpu = 0
@@ -320,9 +327,10 @@ export function release(id: number) {
   const rec = lookup(id)
   if (!rec || rec.state === 'released') return
   if (rec.holds > 0) rec.holds--
-  if (rec.holds === 0 && rec.uses === 0 && rec.pool === 0) {
-    evictRecord(rec)
-  }
+  if (rec.holds || rec.pool) return
+  if (!attachedWorlds.size) evictRecord(rec)
+  else if (!rec.load) scheduleSweep()
+  else if (!rec.uses) evictRecord(rec)
 }
 
 export function info(id: number): AssetInfo {
@@ -384,15 +392,13 @@ function evictRecord(rec: AssetRecord) {
   for (const listener of evictListeners) listener(rec)
   emitAssetEvent({ id: rec.id, state: 'evicted' })
   if (!wasLoader) {
-    rec.generation = (rec.generation + 1) & maxGen || 1
-    freeSlots.push(rec.slot)
+    records[rec.slot] = undefined
+    freeIds.push(rec.id)
   }
   scheduleNotify()
 }
 
-/**
- * @internal whether every asset `world` reaches is loaded, and the first failure
- */
+/** @internal start all loaders the scene waits for, even without a draw request */
 export function worldAssetStatus(world: World): { loading: boolean; failed?: string } {
   let loading = false
   let failed: string | undefined
@@ -402,8 +408,9 @@ export function worldAssetStatus(world: World): { loading: boolean; failed?: str
     seen.add(id)
     const rec = lookup(id)
     if (!rec) return
+    if (rec.state === 'evicted') void rec.load?.()
     if (rec.state === 'failed') failed ??= `${rec.label}: ${rec.error}`
-    else if (rec.state === 'loading' || rec.state === 'evicted') loading = true
+    else if (rec.state === 'loading') loading = true
     rec.forEachDependency?.(visit)
   }
   world.forEachReferencedAsset(visit)
@@ -415,6 +422,7 @@ export function worldAssetStatus(world: World): { loading: boolean; failed?: str
  * pool budgets via LRU eviction.
  */
 export function syncAssetLifetimes(): AssetMemoryStats {
+  sweepPending = false
   frameCounter++
   for (const rec of records) if (rec) rec.uses = 0
 
@@ -428,7 +436,11 @@ export function syncAssetLifetimes(): AssetMemoryStats {
     rec.forEachDependency?.(markUse)
   }
 
-  for (const ref of attachedWorlds) ref.deref()?.forEachReferencedAsset(markUse)
+  for (const ref of attachedWorlds) {
+    const world = ref.deref()
+    if (world) world.forEachReferencedAsset(markUse)
+    else attachedWorlds.delete(ref)
+  }
 
   for (const rec of records) {
     if (!rec || rec.pool !== 0) continue

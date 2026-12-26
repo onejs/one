@@ -199,6 +199,11 @@ public:
     ensureIndex();
     return generatedMask_ & (1u << uint8_t(pseudo));
   }
+  // whether a sheet has any rule for this pseudo-element, of any element
+  bool hasPseudoRules(GeneratedPseudo pseudo) const {
+    ensureIndex();
+    return pseudoMask_ & (1u << uint8_t(pseudo));
+  }
   std::string_view placeholder(Node origin) const;
   // an input button's label, which html draws from its value; empty elsewhere
   std::string_view buttonLabel(const Element&) const;
@@ -321,6 +326,7 @@ private:
     };
 
     bool empty() const { return count_ == 0; }
+    size_t size() const { return count_; }
     Iterator begin() const {
       Iterator it{table_.data(), table_.data() + table_.size()};
       it.skip();
@@ -427,7 +433,8 @@ private:
   void invalidateChunk(const SheetChunk& chunk);
   void retireChunk(const SheetChunk& chunk);
   void invalidateBucket(Feature key);
-  bool reached(Slot candidate, Slot changed, std::span<const Relation> route) const;
+  bool traceBack(Slot changed, std::span<const Relation> route);
+  bool reachesTraced(Slot candidate, std::span<const Relation> route) const;
   bool holds(Slot slot, Feature feature) const;
   void mark(Slot slot, bool rematch = true);
   void collectMatches(Node, std::vector<MatchedBlock>&, ConditionTest, void*, const AncestorFilter*, bool,
@@ -487,7 +494,7 @@ private:
     h ^= h >> 32;
     return {(h >> 6) & 3, uint64_t(1) << (h & 63)};
   }
-  uint8_t generatedMask_ = 0;
+  uint8_t generatedMask_ = 0, pseudoMask_ = 0;
   std::array<std::array<uint64_t, 4>, size_t(GeneratedPseudo::Count)> generatedBloom_{};
   std::array<bool, size_t(GeneratedPseudo::Count)> generatedUniversal_{};
   bool indexDirty_ = false;
@@ -502,6 +509,10 @@ private:
   AncestorFeatureMask ancestorFeatureMask_{};
   ElementIndex elementsByFeature_;
   std::unordered_map<Feature, std::vector<Invalidation>, FeatureHash> invalidations_;
+  // the elements the last traceBack found hold its stamp
+  std::vector<uint64_t> traceStamps_;
+  uint64_t traceStamp_ = 0;
+  std::vector<Slot> traced_, tracedNext_;
   Node hover_, active_, focus_;
   std::vector<Node> hoverChain_, activeChain_, focusChain_;
 };

@@ -82,6 +82,15 @@ bool pictureCurrent(const Walk& walk, int slot) {
 // position javascript gives it in the known-effect list
 
 #ifndef PEACH_STANDALONE_CORE
+struct DecodedLeafPicture {
+    uint64_t revision = 0;
+    sk_sp<SkPicture> picture;
+    double rasterDpr = 0;
+    sk_sp<SkPicture> raster;
+    peach_node node = PEACH_NODE_NONE;
+    int kitVersion = -1;
+};
+
 static void noteLiveView(const Walk& walk, const std::string& view, uint64_t revision) {
     if (peach_rec_profile_note_live_view &&
         (walk.flags & (kWalkPrewarm | kWalkPrewarmContext)) == 0)
@@ -658,16 +667,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
 #endif
             if (hasLocalContent || ((contents || nativeVector || replay) &&
                 saved.type == PEACH_SCENE_SVG_PICTURE && saved.length)) {
-                struct DecodedLeafPicture {
-                    uint64_t revision = 0;
-                    sk_sp<SkPicture> picture;
-                    double rasterDpr = 0;
-                    sk_sp<SkPicture> raster;
-                    peach_node node = PEACH_NODE_NONE;
-                };
-                static std::vector<DecodedLeafPicture> decodedLeafPictures;
-                static uint64_t decodedLeafEpoch = 0;
-                static int decodedLeafKitVersion = -1;
+                std::shared_ptr<DecodedLeafPicture> decoded;
                 peach_scene_svg_picture_record header{};
                 sk_sp<SkPicture> picture;
                 uint64_t drawnRevision = saved.revision;
@@ -680,14 +680,14 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                 } else
 #endif
                 {
-                    const uint64_t leafEpoch = peach_leaf_record::epoch();
-                    const int kitVersion = peach_image_kit_version();
-                    if (decodedLeafEpoch != leafEpoch || decodedLeafKitVersion != kitVersion) {
-                        decodedLeafPictures.clear();
-                        decodedLeafEpoch = leafEpoch;
-                        decodedLeafKitVersion = kitVersion;
-                    }
                     std::memcpy(&header, saved.bytes, sizeof header);
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+                    // the source outlives the paint cache cleared when this leaf changes
+                    if (header.flags & PEACH_SCENE_PICTURE_SHARED_IMAGES) {
+                        if (auto* source = peach_image_paint::PictureSource::at(slot))
+                            picture = sk_ref_sp(source->picture());
+                    }
+#endif
 #ifdef __EMSCRIPTEN__
                     if ((header.flags & PEACH_SCENE_PICTURE_ENCODED_IMAGES) &&
 #ifndef PEACH_GUEST
@@ -695,29 +695,28 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
 #endif
                         !peach_gif_require_picture_decoder()) return deferRecording();
 #endif
-                    if (slot < static_cast<int>(decodedLeafPictures.size()) &&
-                        decodedLeafPictures[slot].revision == saved.revision) {
-                        picture = decodedLeafPictures[slot].picture;
-                    }
+                    auto& cached = peach_leaf_record::decodedPicture(slot);
+                    const int kitVersion = peach_image_kit_version();
+                    if (cached && cached->kitVersion != kitVersion) cached.reset();
+                    if (cached && cached->revision == saved.revision) picture = cached->picture;
                     if (!picture) {
                         if (header.flags & PEACH_SCENE_PICTURE_ENCODED_IMAGES)
                             peach_image::image_cache().leaf_begin(slot);
                         picture = peach_text_transport::picture(saved.bytes + sizeof header, header.bytes,
                                                                 peach_text_transport::pictureScope(slot), slot);
                         const peach_node node = peach_core_scene::sceneSlots().handle(slot);
-                        if (slot >= static_cast<int>(decodedLeafPictures.size()))
-                            decodedLeafPictures.resize(slot + 1);
-                        auto& decoded = decodedLeafPictures[slot];
                         if (picture) {
-                            decoded = {saved.revision, picture, 0, nullptr, node};
+                            if (!cached) cached = std::make_shared<DecodedLeafPicture>();
+                            *cached = {saved.revision, picture, 0, nullptr, node, kitVersion};
                         } else {
                             // a canvas keeps its last picture while the next one's images decode
                             deferRecording();
-                            if (!decoded.picture || decoded.node != node) return false;
-                            picture = decoded.picture;
-                            drawnRevision = decoded.revision;
+                            if (!cached || cached->node != node) return false;
+                            picture = cached->picture;
+                            drawnRevision = cached->revision;
                         }
                     }
+                    if (cached && cached->revision == saved.revision) decoded = cached;
                 }
                 if (contents) {
                     const bool iosInlineText = (header.flags & PEACH_SCENE_PICTURE_TEXT) != 0;
@@ -725,16 +724,8 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                     sk_sp<SkPicture> drawn = picture;
                     if (iosInlineText && walk.dpr > 0) {
                         // rasterize ios inline text at the viewer's draw dpr so zoomed tiles stay crisp.
-                        sk_sp<SkPicture> cachedRaster;
-                        if (!hasLocalContent && slot >= 0 &&
-                            slot < static_cast<int>(decodedLeafPictures.size()) &&
-                            decodedLeafPictures[slot].revision == saved.revision &&
-                            decodedLeafPictures[slot].raster &&
-                            decodedLeafPictures[slot].rasterDpr == walk.dpr) {
-                            cachedRaster = decodedLeafPictures[slot].raster;
-                        }
-                        if (cachedRaster) {
-                            drawn = cachedRaster;
+                        if (decoded && decoded->raster && decoded->rasterDpr == walk.dpr) {
+                            drawn = decoded->raster;
                         } else {
                             SkRect bounds = picture->cullRect();
                             bounds.fLeft = std::floor(bounds.left() * walk.dpr) / walk.dpr;
@@ -761,11 +752,9 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                                             backing->makeImageSnapshot(), rasterBounds,
                                             SkSamplingOptions(SkFilterMode::kLinear));
                                     drawn = recorder.finishRecordingAsPicture();
-                                    if (!hasLocalContent && slot >= 0 &&
-                                        slot < static_cast<int>(decodedLeafPictures.size()) &&
-                                        decodedLeafPictures[slot].revision == saved.revision) {
-                                        decodedLeafPictures[slot].rasterDpr = walk.dpr;
-                                        decodedLeafPictures[slot].raster = drawn;
+                                    if (decoded) {
+                                        decoded->rasterDpr = walk.dpr;
+                                        decoded->raster = drawn;
                                     }
                                 }
                             }
@@ -1092,13 +1081,16 @@ void peach_scene_archive_picture_contents(int slot, const sk_sp<SkPicture>& pict
         peach_leaf_record::clear(slot, PEACH_SCENE_SVG_PICTURE);
         return;
     }
-    const auto serialized = peach_text_transport::picture(picture, true);
+    bool encodedImages = false;
+    const auto serialized = peach_text_transport::picture(picture, true, &encodedImages);
     if (serialized.empty()) {
         peach_leaf_record::clear(slot, PEACH_SCENE_SVG_PICTURE);
         return;
     }
+    const uint32_t flags = (iosInlineText ? uint32_t(PEACH_SCENE_PICTURE_TEXT) : 0u) |
+        (encodedImages ? uint32_t(PEACH_SCENE_PICTURE_ENCODED_IMAGES) : 0u);
     const peach_scene_svg_picture_record header{0.0, static_cast<uint32_t>(serialized.size()),
-        0, iosInlineText ? uint32_t(PEACH_SCENE_PICTURE_TEXT) : 0u, true};
+        0, flags, true};
     std::vector<uint8_t> bytes(sizeof header + serialized.size());
     std::memcpy(bytes.data(), &header, sizeof header);
     std::copy(serialized.begin(), serialized.end(), bytes.begin() + sizeof header);

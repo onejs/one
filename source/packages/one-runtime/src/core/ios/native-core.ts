@@ -276,7 +276,7 @@ function nativeEventCode<T extends Record<string, number>>(
   return isNativeEventCode(table, code) ? code : undefined
 }
 
-type NativeCore = PeachCore &
+export type NativeCore = PeachCore &
   PeachHtmlGeometry &
   Required<Pick<PeachCore, 'styleViewport' | 'observeStyleViewport' | 'mediaMatch'>> & {}
 

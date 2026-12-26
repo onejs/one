@@ -36,17 +36,29 @@ final class PeachDevice {
     this.emit = emit;
   }
 
+  private static String idiom(Configuration config) {
+    switch (config.uiMode & Configuration.UI_MODE_TYPE_MASK) {
+      case Configuration.UI_MODE_TYPE_TELEVISION: return "tv";
+      case Configuration.UI_MODE_TYPE_WATCH: return "watch";
+      case Configuration.UI_MODE_TYPE_CAR: return "car";
+      default: return config.smallestScreenWidthDp >= 600 ? "pad" : "phone";
+    }
+  }
+
+  static String platformConstants(Configuration config) throws JSONException {
+    String type = idiom(config);
+    return new JSONObject().put("Version", Build.VERSION.SDK_INT)
+        .put("interfaceIdiom", type.equals("watch") || type.equals("car") ? "unknown" : type)
+        .put("systemName", "Android").put("osVersion", Build.VERSION.RELEASE)
+        .put("isRTL", config.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL)
+        .put("forceTouchAvailable", false).put("isMacCatalyst", false).put("isTesting", false)
+        .toString();
+  }
+
   private JSONObject info() throws JSONException {
     Configuration config = activity.getResources().getConfiguration();
-    String idiom;
-    switch (config.uiMode & Configuration.UI_MODE_TYPE_MASK) {
-      case Configuration.UI_MODE_TYPE_TELEVISION: idiom = "tv"; break;
-      case Configuration.UI_MODE_TYPE_WATCH: idiom = "watch"; break;
-      case Configuration.UI_MODE_TYPE_CAR: idiom = "car"; break;
-      default: idiom = config.smallestScreenWidthDp >= 600 ? "pad" : "phone";
-    }
     return new JSONObject().put("model", Build.MODEL).put("systemName", "Android")
-        .put("systemVersion", Build.VERSION.RELEASE).put("interfaceIdiom", idiom)
+        .put("systemVersion", Build.VERSION.RELEASE).put("interfaceIdiom", idiom(config))
         .put("isSimulator", Build.HARDWARE.equals("ranchu") || Build.HARDWARE.equals("goldfish")
             || Build.PRODUCT.startsWith("sdk_gphone") || Build.FINGERPRINT.startsWith("generic"))
         .put("vendorIdentifier", Settings.Secure.getString(activity.getContentResolver(), Settings.Secure.ANDROID_ID));

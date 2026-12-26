@@ -364,6 +364,7 @@ public final class OneIconLauncherActivity extends Activity {
   @Override protected void onCreate(Bundle state) {
     super.onCreate(state);
     startActivity(new Intent(getIntent()).setClassName(getPackageName(), "${activity}")
+        .putExtra("dev.peach.core.LAUNCHER_HANDOFF", true)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
             | Intent.FLAG_ACTIVITY_SINGLE_TOP));
     finish();
@@ -529,7 +530,7 @@ public final class OneIconLauncherActivity extends Activity {
   ${hostQueries}
   <application android:label="@string/one_app_name" android:theme="@style/OneAppTheme" android:supportsRtl="true" android:appComponentFactory="dev.peach.core.PeachApplicationFactory" tools:replace="android:appComponentFactory" android:extractNativeLibs="${reactActivity}"${icon ? ` android:icon="${icon}"` : ''}>
     <profileable android:shell="true" />
-    <activity android:name="${activity}" android:exported="true" android:launchMode="singleTask" android:screenOrientation="${orientation}" android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"${plain && app.pictureInPicture ? ' android:supportsPictureInPicture="true"' : ''} android:enableOnBackInvokedCallback="true">
+    <activity android:name="${activity}" android:exported="true" android:launchMode="singleTask" android:screenOrientation="${orientation}" android:configChanges="fontScale|keyboard|keyboardHidden|layoutDirection|locale|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"${plain && app.pictureInPicture ? ' android:supportsPictureInPicture="true"' : ''} android:enableOnBackInvokedCallback="true">
       ${launcherSource ? '' : launcherFilter}
       ${[...schemes, ...appLinks, ...shareFilters].join('\n')}
     </activity>

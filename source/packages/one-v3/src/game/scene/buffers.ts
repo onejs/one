@@ -36,8 +36,12 @@ export const countBuffers = /* @__PURE__ */ new Set<number>()
 /** set by the GPU side once a buffer is uploaded; sends queued writes and reads */
 export const bufferGpu: { flush?: (id: number) => void } = {}
 
-const bytesOf = (data: ArrayBufferView) =>
-  new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+function snapshot(data: ArrayBufferView) {
+  const size = data.byteLength
+  const copy = new Uint8Array(Math.ceil(size / 4) * 4)
+  copy.set(new Uint8Array(data.buffer, data.byteOffset, size))
+  return copy
+}
 
 export function buffer(
   schema: d.AnyWgslData,
@@ -54,7 +58,7 @@ export function buffer(
       schema,
       count,
       bytes,
-      writes: data ? [{ offset: 0, data: bytesOf(data).slice() }] : [],
+      writes: data?.byteLength ? [{ offset: 0, data: snapshot(data) }] : [],
       reads: [],
     },
     {
@@ -80,17 +84,27 @@ function entry(id: number, offset: number, name: string) {
 
 export function writeBuffer(id: number, data: ArrayBufferView, offset = 0) {
   const { value, stride } = entry(id, offset, 'Scene.writeBuffer')
-  if (offset * stride + data.byteLength > value.bytes)
+  const start = offset * stride
+  const end = start + data.byteLength
+  if (end > value.bytes)
     throw new RangeError('Scene.writeBuffer data runs past the end of the buffer')
-  value.writes.push({ offset: offset * stride, data: bytesOf(data).slice() })
+  if (!data.byteLength) return
+  // the GPU allocation is rounded up to a word. only pad past the last element.
+  if (start % 4 || (end % 4 && end !== value.bytes))
+    throw new RangeError(
+      'Scene.writeBuffer must start and end on four-byte boundaries or end at the buffer limit',
+    )
+  value.writes.push({ offset: start, data: snapshot(data) })
   bufferGpu.flush?.(id)
 }
 
 export function readBuffer(id: number, offset = 0, count?: number) {
   const { value, stride } = entry(id, offset, 'Scene.readBuffer')
-  const size = (count ?? value.count - offset) * stride
-  if (!Number.isSafeInteger(size) || size < 0 || offset * stride + size > value.bytes)
+  const length = count ?? value.count - offset
+  if (!Number.isSafeInteger(length) || length < 0 || offset + length > value.count)
     throw new RangeError('Scene.readBuffer range runs past the end of the buffer')
+  if (!length) return Promise.resolve(new ArrayBuffer(0))
+  const size = length * stride
   return new Promise<ArrayBuffer>((resolve, reject) => {
     value.reads.push({ offset: offset * stride, size, resolve, reject })
     bufferGpu.flush?.(id)

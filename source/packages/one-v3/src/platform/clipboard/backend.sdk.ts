@@ -85,12 +85,7 @@ const backend = {
     }
   },
   async setImage(base64Image) {
-    const comma = base64Image.indexOf(',')
-    const payload =
-      base64Image.startsWith('data:') && comma !== -1
-        ? base64Image.slice(comma + 1)
-        : base64Image
-    const encoded = NSString.initString(payload).dataUsing(NSUTF8StringEncoding)
+    const encoded = NSString.initString(base64Image).dataUsing(NSUTF8StringEncoding)
     const data = encoded
       ? Data.initBase64EncodedOptions(encoded, ['ignoreUnknownCharacters'])
       : null

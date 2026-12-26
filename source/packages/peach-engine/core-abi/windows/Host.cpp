@@ -199,6 +199,9 @@ class Host {
       static_cast<Host*>(user)->emit(resource, "resource", {url, length});
     };
     check(peach_core_create(&services, &core_), "create core");
+    peach_core_resource_canceller(core_, [](void* user, peach_resource resource) {
+      static_cast<Host*>(user)->emit(resource, "resource", "");
+    }, this);
     check(peach::napi::attachGestures(core_, env_), "install gesture pointers");
     peach::core_calls::attach(core_, {this, [](void* user, const peach::core_calls::Value& function,
         std::span<const peach::core_calls::Value> args, peach::core_calls::Value& result) {

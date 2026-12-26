@@ -9,12 +9,13 @@ import android.graphics.drawable.Animatable;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
 import android.util.LruCache;
 import android.util.SparseArray;
-import java.io.ByteArrayInputStream;
+import android.webkit.URLUtil;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -23,8 +24,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -36,6 +38,8 @@ final class PeachImageLoader {
   interface Listener {
     void finish(int request, int width, int height, String error);
   }
+
+  private interface Cancellation { void cancel(); }
 
   private interface Decode<T> {
     T run(InputStream input) throws IOException;
@@ -80,6 +84,20 @@ final class PeachImageLoader {
       this.svg = svg;
       this.encoded = (svg != 0 || (picture != null && picture.bitmap == null)) ? null : encoded;
     }
+
+    long cacheBytes(String source) {
+      // like the ios cache, charge for the entry and its full key, which can be a data url
+      return 128L + (long) Character.BYTES * source.length() + picture.bytes
+          + (encoded == null ? 0 : encoded.length);
+    }
+
+    LoadedPicture retain() {
+      return svg == 0 ? this : new LoadedPicture(picture, null, PeachVector.retainSvg(svg));
+    }
+
+    void release() {
+      if (svg != 0) PeachVector.releaseSvg(svg);
+    }
   }
 
   private final Context context;
@@ -87,21 +105,16 @@ final class PeachImageLoader {
   private final Listener listener;
   private final Handler main = new Handler(Looper.getMainLooper());
   private final ExecutorService executor = Executors.newFixedThreadPool(2);
-  private final SparseArray<Future<?>> pending = new SparseArray<>();
-  private final SparseArray<Future<?>> resourceLoads = new SparseArray<>();
-  private final Object svgCacheLock = new Object();
+  private final SparseArray<Cancellation> pending = new SparseArray<>();
+  private final SparseArray<Cancellation> resourceLoads = new SparseArray<>();
+  private final HashMap<String, Load> loading = new HashMap<>();
   private boolean closed;
   private final LruCache<String, LoadedPicture> prefetched = new LruCache<String, LoadedPicture>(16 * 1024 * 1024) {
     @Override protected int sizeOf(String source, LoadedPicture image) {
-      long pictureBytes = image.picture == null ? 0L : image.picture.bytes;
-      long encodedBytes = image.encoded == null ? 0L : image.encoded.length;
-      return (int) Math.min(Integer.MAX_VALUE, Math.max(1L, pictureBytes + encodedBytes));
+      return (int) image.cacheBytes(source);
     }
     @Override protected void entryRemoved(boolean evicted, String key, LoadedPicture oldValue, LoadedPicture newValue) {
-      if (oldValue == null || oldValue.svg == 0) return;
-      synchronized (svgCacheLock) {
-        PeachVector.releaseSvg(oldValue.svg);
-      }
+      oldValue.release();
     }
   };
 
@@ -112,100 +125,119 @@ final class PeachImageLoader {
   }
 
   boolean isCached(String source) {
-    synchronized (svgCacheLock) {
-      return prefetched.get(source) != null;
-    }
+    return prefetched.get(source) != null;
   }
 
-  private LoadedPicture takeCached(String source) {
-    synchronized (svgCacheLock) {
+  // one decode per source. only the worker reads bytes, the main looper owns
+  // the queue, cache and each handoff of a native svg reference.
+  private final class Load {
+    final String source;
+    final ArrayList<Consumer<LoadedPicture>> receivers = new ArrayList<>();
+    final Future<?> task;
+    boolean keep;
+
+    Load(String source) {
+      this.source = source;
       LoadedPicture cached = prefetched.get(source);
-      if (cached == null) return null;
-      if (cached.svg == 0) return cached;
-      return new LoadedPicture(cached.picture, null, PeachVector.retainSvg(cached.svg));
+      if (cached != null) {
+        task = null;
+        LoadedPicture hit = cached.retain();
+        main.post(() -> finish(hit));
+        return;
+      }
+      task = executor.submit(() -> {
+        LoadedPicture image;
+        try {
+          image = pictureOrSvg(imageBytes(source, new JSONObject()), source);
+        } catch (IOException | IllegalArgumentException | SecurityException error) {
+          image = null;
+        }
+        LoadedPicture result = image;
+        main.post(() -> finish(result));
+      });
+    }
+
+    void finish(LoadedPicture image) {
+      try {
+        if (!loading.remove(source, this)) return;
+        if (task != null && image != null && image.picture != null
+            && image.cacheBytes(source) <= prefetched.maxSize()) {
+          prefetched.put(source, image.retain());
+        }
+        for (Consumer<LoadedPicture> receiver : receivers) {
+          if (closed) break;
+          receiver.accept(image);
+        }
+      } finally {
+        if (image != null) image.release();
+      }
+    }
+
+    void remove(Consumer<LoadedPicture> receiver) {
+      if (loading.get(source) != this) return;
+      receivers.remove(receiver);
+      if (receivers.isEmpty() && !keep) {
+        loading.remove(source);
+        if (task != null) task.cancel(true);
+      }
+    }
+
+    void subscribe(SparseArray<Cancellation> index, int id, Consumer<LoadedPicture> receive) {
+      class Subscription implements Cancellation, Consumer<LoadedPicture> {
+        @Override public void accept(LoadedPicture image) {
+          if (index.get(id) != this) return;
+          index.remove(id);
+          receive.accept(image);
+        }
+
+        @Override public void cancel() { remove(this); }
+      }
+      Subscription subscription = new Subscription();
+      index.put(id, subscription);
+      receivers.add(subscription);
     }
   }
 
-  void load(String source, Consumer<LoadedPicture> loaded) {
-    load(0, source, loaded);
+  CancellationSignal loadDrawable(String source, Consumer<Drawable> display) {
+    CancellationSignal signal = new CancellationSignal();
+    if (closed) return signal;
+    Load load = loading.computeIfAbsent(source, Load::new);
+    Consumer<LoadedPicture> receiver = image -> {
+      signal.setOnCancelListener(null);
+      if (signal.isCanceled()) return;
+      if (image == null || image.picture == null) display.accept(null);
+      else draw(image.picture, drawable -> {
+        if (!signal.isCanceled()) display.accept(drawable);
+      });
+    };
+    load.receivers.add(receiver);
+    signal.setOnCancelListener(() -> load.remove(receiver));
+    return signal;
   }
 
   void load(int resource, String source, Consumer<LoadedPicture> loaded) {
     if (closed) return;
-    if (resource != 0) {
-      Future<?> previous = resourceLoads.get(resource);
-      if (previous != null) previous.cancel(true);
-    }
-    LoadedPicture cached = takeCached(source);
-    if (cached != null) {
-      Future<?> token = resource != 0 ? new CompletableFuture<Void>() : null;
-      if (resource != 0) resourceLoads.put(resource, token);
-      main.post(() -> {
-        if (!closed && (resource == 0 || resourceLoads.get(resource) == token)) {
-          if (resource != 0) resourceLoads.remove(resource);
-          loaded.accept(cached);
-        } else if (cached.svg != 0) {
-          PeachVector.releaseSvg(cached.svg);
-        }
-      });
-      return;
-    }
-    final Future<?>[] holder = new Future<?>[1];
-    Future<?> task = executor.submit(() -> {
-      if (closed || Thread.currentThread().isInterrupted()) return;
-      LoadedPicture image;
-      try {
-        image = decode(source, new JSONObject(), input -> pictureOrSvg(readAll(input), source));
-      } catch (IOException | IllegalArgumentException | SecurityException error) {
-        image = null;
-      }
-      if (closed || Thread.currentThread().isInterrupted()) {
-        if (image != null && image.svg != 0) PeachVector.releaseSvg(image.svg);
-        return;
-      }
-      if (image != null && image.picture != null) {
-        LoadedPicture cachedEntry = image.svg != 0
-            ? new LoadedPicture(image.picture, null, PeachVector.retainSvg(image.svg))
-            : image;
-        synchronized (svgCacheLock) {
-          if (!closed) prefetched.put(source, cachedEntry);
-          else if (cachedEntry.svg != 0) PeachVector.releaseSvg(cachedEntry.svg);
-        }
-      }
-      LoadedPicture result = image;
-      main.post(() -> {
-        if (!closed && (resource == 0 || resourceLoads.get(resource) == holder[0])) {
-          if (resource != 0) resourceLoads.remove(resource);
-          loaded.accept(result);
-        } else if (result != null && result.svg != 0) {
-          PeachVector.releaseSvg(result.svg);
-        }
-      });
-    });
-    holder[0] = task;
-    if (resource != 0) resourceLoads.put(resource, task);
+    cancelLoad(resource);
+    Load load = loading.computeIfAbsent(source, Load::new);
+    Consumer<LoadedPicture> deliver = image -> loaded.accept(image == null ? null : image.retain());
+    if (resource == 0) load.receivers.add(deliver);
+    else load.subscribe(resourceLoads, resource, deliver);
+  }
+
+  private static void cancel(SparseArray<Cancellation> index, int id) {
+    Cancellation cancel = index.get(id);
+    if (cancel == null) return;
+    index.remove(id);
+    cancel.cancel();
   }
 
   void cancelLoad(int resource) {
-    Future<?> task = resourceLoads.get(resource);
-    if (task == null) return;
-    resourceLoads.remove(resource);
-    task.cancel(true);
+    cancel(resourceLoads, resource);
   }
 
   void prefetch(String source) {
     if (closed || source == null || source.isEmpty() || isCached(source)) return;
-    executor.execute(() -> {
-      if (closed || isCached(source)) return;
-      try {
-        LoadedPicture image = decode(source, new JSONObject(), PeachImageLoader::picture);
-        if (!closed && !Thread.currentThread().isInterrupted()) {
-          synchronized (svgCacheLock) {
-            if (!closed) prefetched.put(source, image);
-          }
-        }
-      } catch (IOException | IllegalArgumentException | SecurityException ignored) {}
-    });
+    loading.computeIfAbsent(source, Load::new).keep = true;
   }
 
   void draw(Picture picture, Consumer<Drawable> display) {
@@ -236,75 +268,80 @@ final class PeachImageLoader {
     } catch (JSONException error) {
       throw new IllegalArgumentException("Invalid Android image request headers", error);
     }
-    pending.put(id, executor.submit(() -> {
-      LoadedPicture cached = headers.length() == 0 ? prefetched.get(source) : null;
-      if (cached != null) {
-        complete(id, cached.picture.width, cached.picture.height, null);
-        return;
-      }
-      try {
-        if (prefetch) {
-          LoadedPicture image = decode(source, headers, PeachImageLoader::picture);
-          if (!Thread.currentThread().isInterrupted()) {
-            synchronized (svgCacheLock) {
-              if (!closed) prefetched.put(source, image);
-            }
+    abort(id);
+    if (headers.length() == 0 && (prefetch || loading.containsKey(source) || isCached(source))) {
+      loading.computeIfAbsent(source, Load::new).subscribe(pending, id, image -> {
+        Picture picture = image == null ? null : image.picture;
+        finish(id, picture == null ? 0 : picture.width, picture == null ? 0 : picture.height);
+      });
+      return;
+    }
+    // standalone size requests can stop at the header. custom headers must
+    // neither read nor populate the URL-only cache.
+    class Bounds implements Cancellation {
+      final Future<?> task = executor.submit(() -> {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        try {
+          Uri uri = uri(source);
+          if ("data".equalsIgnoreCase(uri.getScheme())) {
+            byte[] bytes = dataBytes(uri);
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+          } else {
+            decode(uri, headers, input -> BitmapFactory.decodeStream(input, null, options));
           }
-          complete(id, image.picture.width, image.picture.height, null);
-        } else {
-          BitmapFactory.Options options = new BitmapFactory.Options();
-          options.inJustDecodeBounds = true;
-          decode(source, headers, input -> BitmapFactory.decodeStream(input, null, options));
-          if (options.outWidth <= 0 || options.outHeight <= 0)
-            throw new IOException("Android could not decode the image");
-          complete(id, options.outWidth, options.outHeight, null);
+        } catch (IOException | IllegalArgumentException | SecurityException error) {
+          options.outWidth = options.outHeight = 0;
         }
-      } catch (IOException | IllegalArgumentException | SecurityException error) {
-        complete(id, 0, 0, "Android could not load the image");
-      }
-    }));
+        main.post(() -> {
+          if (pending.get(id) != this) return;
+          pending.remove(id);
+          finish(id, options.outWidth, options.outHeight);
+        });
+      });
+
+      @Override public void cancel() { task.cancel(true); }
+    }
+    pending.put(id, new Bounds());
+  }
+
+  private void finish(int id, int width, int height) {
+    if (width > 0 && height > 0) listener.finish(id, width, height, null);
+    else listener.finish(id, 0, 0, "Android could not load the image");
   }
 
   void abort(int request) {
-    Future<?> task = pending.get(request);
-    if (task == null) return;
-    pending.remove(request);
-    task.cancel(true);
+    cancel(pending, request);
   }
 
   void close() {
     closed = true;
-    for (int i = 0; i < resourceLoads.size(); i++) resourceLoads.valueAt(i).cancel(true);
+    loading.clear();
     resourceLoads.clear();
-    int[] cancelled = new int[pending.size()];
-    for (int i = 0; i < cancelled.length; i++) {
-      cancelled[i] = pending.keyAt(i);
-      pending.valueAt(i).cancel(true);
-    }
-    pending.clear();
     executor.shutdownNow();
-    synchronized (svgCacheLock) {
-      prefetched.evictAll();
-    }
+    prefetched.evictAll();
+    int[] cancelled = new int[pending.size()];
+    for (int i = 0; i < cancelled.length; i++) cancelled[i] = pending.keyAt(i);
+    pending.clear();
     for (int id : cancelled) listener.finish(id, 0, 0, "Android image request was cancelled");
   }
 
-  private void complete(int request, int width, int height, String error) {
-    main.post(() -> {
-      if (pending.get(request) == null) return;
-      pending.remove(request);
-      listener.finish(request, width, height, error);
-    });
+  private Uri uri(String source) {
+    if (source.startsWith("/")) return Uri.fromFile(new File(source));
+    Uri uri = Uri.parse(source);
+    return "res".equals(uri.getScheme())
+        ? uri.buildUpon().scheme("android.resource").authority(context.getPackageName()).build() : uri;
   }
 
-  private <T> T decode(String source, JSONObject headers, Decode<T> decoder) throws IOException {
-    Uri uri = source.startsWith("/") ? Uri.fromFile(new File(source)) : Uri.parse(source);
+  private byte[] imageBytes(String source, JSONObject headers) throws IOException {
+    Uri uri = uri(source);
+    return "data".equalsIgnoreCase(uri.getScheme()) ? dataBytes(uri) : decode(uri, headers, PeachImageLoader::readAll);
+  }
+
+  private <T> T decode(Uri uri, JSONObject headers, Decode<T> decoder) throws IOException {
     String scheme = uri.getScheme();
-    if ("data".equals(scheme)) {
-      return decoder.run(new ByteArrayInputStream(dataBytes(source)));
-    }
     if ("http".equals(scheme) || "https".equals(scheme)) {
-      HttpURLConnection connection = (HttpURLConnection) new URL(source).openConnection();
+      HttpURLConnection connection = (HttpURLConnection) new URL(uri.toString()).openConnection();
       try {
         connection.setConnectTimeout(15000);
         connection.setReadTimeout(15000);
@@ -319,6 +356,13 @@ final class PeachImageLoader {
         connection.disconnect();
       }
     }
+    if ("asset".equals(scheme)) {
+      String path = uri.getPath();
+      if (path == null || !path.startsWith("/")) throw new IOException("Invalid Android asset URI");
+      try (InputStream input = context.getAssets().open(path.substring(1))) {
+        return decoder.run(input);
+      }
+    }
     if ("file".equals(scheme) || "content".equals(scheme) || "android.resource".equals(scheme)) {
       try (InputStream input = context.getContentResolver().openInputStream(uri)) {
         if (input == null) throw new IOException("Android could not open the image");
@@ -326,10 +370,6 @@ final class PeachImageLoader {
       }
     }
     throw new IOException("Unsupported Android image source");
-  }
-
-  private static LoadedPicture picture(InputStream input) throws IOException {
-    return picture(readAll(input));
   }
 
   private static LoadedPicture picture(byte[] encoded) throws IOException {
@@ -374,11 +414,15 @@ final class PeachImageLoader {
     return bytes.toByteArray();
   }
 
-  private static byte[] dataBytes(String source) {
-    int comma = source.indexOf(',');
+  private static byte[] dataBytes(Uri uri) {
+    String encoded = uri.getEncodedSchemeSpecificPart();
+    int comma = encoded.indexOf(',');
     if (comma < 0) throw new IllegalArgumentException("Invalid Android image data URL");
-    String data = source.substring(comma + 1);
-    return source.substring(0, comma).endsWith(";base64") ? Base64.decode(data, Base64.DEFAULT)
-        : Uri.decode(data).getBytes(StandardCharsets.UTF_8);
+    // percent escapes encode bytes, which need not be valid UTF-8.
+    byte[] data = encoded.substring(comma + 1).getBytes(StandardCharsets.UTF_8);
+    if (encoded.indexOf('%', comma + 1) >= 0) data = URLUtil.decode(data);
+    int parameter = encoded.lastIndexOf(';', comma);
+    boolean base64 = parameter >= 0 && encoded.substring(parameter + 1, comma).trim().equalsIgnoreCase("base64");
+    return base64 ? Base64.decode(data, Base64.DEFAULT) : data;
   }
 }

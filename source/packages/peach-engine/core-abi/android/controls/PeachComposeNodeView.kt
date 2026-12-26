@@ -4,15 +4,13 @@ package dev.peach.core
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
-import android.graphics.PointF
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffColorFilter
-import android.graphics.drawable.Animatable
-import android.net.Uri
+import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.CancellationSignal
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -160,6 +158,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -171,13 +170,15 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.ComposeView
@@ -213,14 +214,10 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.facebook.drawee.backends.pipeline.Fresco
-import com.facebook.drawee.controller.BaseControllerListener
-import com.facebook.drawee.drawable.ScalingUtils
-import com.facebook.drawee.generic.GenericDraweeHierarchy
-import com.facebook.drawee.view.SimpleDraweeView
-import com.facebook.imagepipeline.image.ImageInfo
 import dev.onejs.one.R as OneR
 import java.util.function.BiConsumer
+import java.util.function.BiFunction
+import java.util.function.Consumer
 import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -869,19 +866,6 @@ internal data class OneNativeLazyContentPadding(
     }
 }
 
-internal data class OneNativeImageSource(
-    val uri: String? = null,
-) {
-    companion object {
-        fun fromProperties(map: ComposeProperties?, context: Context): OneNativeImageSource {
-            if (map == null) return OneNativeImageSource()
-            return OneNativeImageSource(
-                uri = if (map.containsKey("uri") && map["uri"] != null) map.string("uri") else null,
-            )
-        }
-    }
-}
-
 internal data class OneNativeImageOptions(
     val contentScale: String? = null,
     val alignment: String? = null,
@@ -1141,7 +1125,7 @@ internal data class OneNativeComposeNodeProps(
     val progressOptions: OneNativeProgressOptions = OneNativeProgressOptions(),
     val pickerOptions: OneNativePickerOptions = OneNativePickerOptions(),
     val lazyContentPadding: OneNativeLazyContentPadding = OneNativeLazyContentPadding(),
-    val imageSource: OneNativeImageSource = OneNativeImageSource(),
+    val imageUri: String? = null,
     val imageOptions: OneNativeImageOptions = OneNativeImageOptions(),
     val snackbarColors: OneNativeSnackbarColors = OneNativeSnackbarColors(),
     val snackbarRequest: OneNativeSnackbarRequest = OneNativeSnackbarRequest(),
@@ -1240,7 +1224,7 @@ internal data class OneNativeComposeNodeProps(
                 progressOptions = OneNativeProgressOptions.fromProperties(props.objectValue("progressOptions"), context),
                 pickerOptions = OneNativePickerOptions.fromProperties(props.objectValue("pickerOptions"), context),
                 lazyContentPadding = OneNativeLazyContentPadding.fromProperties(props.objectValue("lazyContentPadding"), context),
-                imageSource = OneNativeImageSource.fromProperties(props.objectValue("imageSource"), context),
+                imageUri = props.objectValue("imageSource")?.string("uri"),
                 imageOptions = OneNativeImageOptions.fromProperties(props.objectValue("imageOptions"), context),
                 snackbarColors = OneNativeSnackbarColors.fromProperties(props.objectValue("snackbarColors"), context),
                 snackbarRequest = OneNativeSnackbarRequest.fromProperties(props.objectValue("snackbarRequest"), context),
@@ -1318,6 +1302,7 @@ internal data class ComposeSemantics(
 class PeachComposeNodeView(
     context: Context,
     private val events: BiConsumer<String, String>,
+    internal val loadImage: BiFunction<String, Consumer<Drawable?>, CancellationSignal>,
 ) : android.widget.FrameLayout(context) {
     private fun emit(event: String, vararg fields: Pair<String, Any?>) {
         events.accept("onNativeComposeNode" + event, JSONObject(mapOf(*fields)).toString())
@@ -2160,86 +2145,46 @@ private fun RenderComposeSurface(
     }
 }
 
-private fun frescoScaleType(value: String?): ScalingUtils.ScaleType =
-    when (value?.trim()?.lowercase()) {
-        "crop" -> ScalingUtils.ScaleType.CENTER_CROP
-        "fillbounds" -> ScalingUtils.ScaleType.FIT_XY
-        "inside" -> ScalingUtils.ScaleType.CENTER_INSIDE
-        "none" -> ScalingUtils.ScaleType.CENTER
-        else -> ScalingUtils.ScaleType.FIT_CENTER
-    }
-
-private fun frescoFocusPoint(value: String?): PointF? =
-    when (value?.trim()?.lowercase()) {
-        "topstart" -> PointF(0f, 0f)
-        "topcenter", "top" -> PointF(0.5f, 0f)
-        "topend" -> PointF(1f, 0f)
-        "centerstart", "start" -> PointF(0f, 0.5f)
-        "center" -> PointF(0.5f, 0.5f)
-        "centerend", "end" -> PointF(1f, 0.5f)
-        "bottomstart" -> PointF(0f, 1f)
-        "bottomcenter", "bottom" -> PointF(0.5f, 1f)
-        "bottomend" -> PointF(1f, 1f)
-        else -> null
-    }
-
 @Composable
 private fun RenderComposeImage(
     node: PeachComposeNodeView,
     props: OneNativeComposeNodeProps,
     modifier: Modifier,
 ) {
+    val uri = props.imageUri
+    var image by remember(node, uri) { mutableStateOf<ImageBitmap?>(null) }
+    DisposableEffect(node, uri) {
+        val request = if (uri.isNullOrEmpty()) null else node.loadImage.apply(uri) { drawable ->
+            if (drawable == null) {
+                node.handleImageError("Android could not load the image")
+            } else {
+                image = drawable.composeBitmap()
+                node.handleImageLoad()
+            }
+        }
+        onDispose { request?.cancel() }
+    }
     val options = props.imageOptions
-    val uri = props.imageSource.uri
-    val alpha = options.alpha.takeIf { it in 0.0..1.0 }?.toFloat() ?: 1f
-    Box(
-        modifier = modifier,
-        contentAlignment = boxAlignment(options.alignment),
-    ) {
-        AndroidView(
-            factory = { context ->
-                if (!Fresco.hasBeenInitialized()) Fresco.initialize(context.applicationContext)
-                SimpleDraweeView(context)
-            },
-            update = { view ->
-                if (options.tint != null) {
-                    view.colorFilter = PorterDuffColorFilter(options.tint, PorterDuff.Mode.SRC_IN)
-                } else {
-                    view.colorFilter = null
-                }
-                val hierarchy = view.hierarchy as? GenericDraweeHierarchy
-                hierarchy?.setActualImageScaleType(frescoScaleType(options.contentScale))
-                frescoFocusPoint(options.alignment)?.let { hierarchy?.setActualImageFocusPoint(it) }
-                if (view.tag != uri) {
-                    view.tag = uri
-                    if (uri.isNullOrEmpty()) {
-                        view.setImageURI(null as Uri?, null)
-                    } else {
-                        val listener =
-                            object : BaseControllerListener<ImageInfo>() {
-                                override fun onFinalImageSet(
-                                    id: String?,
-                                    imageInfo: ImageInfo?,
-                                    animatable: Animatable?,
-                                ) {
-                                    node.handleImageLoad()
-                                }
-
-                                override fun onFailure(id: String?, throwable: Throwable?) {
-                                    node.handleImageError(throwable?.message ?: "image load failed")
-                                }
-                            }
-                        view.controller =
-                            Fresco.newDraweeControllerBuilder()
-                                .setUri(uri)
-                                .setOldController(view.controller)
-                                .setControllerListener(listener)
-                                .build()
-                    }
-                }
-            },
-            modifier = Modifier.fillMaxSize().alpha(alpha),
-        )
+    Box(modifier) {
+        image?.let {
+            Image(
+                bitmap = it,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                alignment = boxAlignment(options.alignment),
+                contentScale = when (options.contentScale) {
+                    "crop" -> ContentScale.Crop
+                    "fillBounds" -> ContentScale.FillBounds
+                    "fillWidth" -> ContentScale.FillWidth
+                    "fillHeight" -> ContentScale.FillHeight
+                    "inside" -> ContentScale.Inside
+                    "none" -> ContentScale.None
+                    else -> ContentScale.Fit
+                },
+                alpha = options.alpha.takeIf { value -> value in 0.0..1.0 }?.toFloat() ?: 1f,
+                colorFilter = options.tint?.let { color -> ColorFilter.tint(Color(color)) },
+            )
+        }
     }
 }
 

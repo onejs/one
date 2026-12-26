@@ -34,7 +34,35 @@ import {
 import { asError, Renderer } from './renderer'
 import type { Message, Resource, World } from '../world'
 
-const mountedViews = new WeakMap<World, number>()
+class WorldViews {
+  count = 0
+  running = 0
+  started = false
+  lastTickAt = 0
+  private lastFrame = -1
+  private sim = 0
+  readonly players = new Set<NativeScene>()
+  readonly input = new AbortController()
+  readInput?: ReturnType<NonNullable<typeof sceneHooks.native>>
+
+  // views can draw at different rates. drain all inputs before the first view steps the world.
+  advance(world: World, time: number) {
+    if (this.lastFrame === time) return this.sim
+    this.lastFrame = time
+    for (const player of this.players) {
+      readNativePointers(world, player)
+      this.readInput?.(() => player(14))
+    }
+    const start = performance.now()
+    const delta = Math.min(0.1, (start - this.lastTickAt) / 1000)
+    this.lastTickAt = start
+    world.advanceFrame(delta)
+    this.sim = performance.now() - start
+    return this.sim
+  }
+}
+
+const mountedViews = new WeakMap<World, WorldViews>()
 
 export type PresentMode = 'continuous' | 'on-demand'
 
@@ -220,12 +248,14 @@ export function View({
 
   useEffect(() => {
     const detachAssets = attachWorldAssets(world)
-    mountedViews.set(world, (mountedViews.get(world) ?? 0) + 1)
+    let views = mountedViews.get(world)
+    if (!views) mountedViews.set(world, (views = new WorldViews()))
+    views.count++
     return () => {
-      const remaining = (mountedViews.get(world) ?? 1) - 1
-      if (remaining) mountedViews.set(world, remaining)
-      else {
+      views.count--
+      if (!views.count) {
         mountedViews.delete(world)
+        views.input.abort()
         detachAssets()
         sceneHooks.unmount?.(world)
       }
@@ -234,7 +264,8 @@ export function View({
 
   useEffect(() => {
     const element = canvas.current
-    if (!element) return
+    const views = mountedViews.get(world)
+    if (!element || !views) return
     setPresented(false)
     const unwatchAssets = watchAssets(() => {
       world.requestRender()
@@ -274,8 +305,11 @@ export function View({
     void Promise.all([prepareScene(element, world, frameDue), Renderer.requestDevice()])
       .then(async ([mount, device]) => {
         if (!live) return
-        world.advance(0)
-        world.consumeRenderDirty()
+        if (!views.started) {
+          world.advance(0)
+          world.consumeRenderDirty()
+          views.started = true
+        }
         const scene = await Renderer.create(world, device, qualityRef.current)
         if (!live) return scene.dispose()
         let player: NativeScene
@@ -289,7 +323,9 @@ export function View({
         scene.onError = fail
         nativeScene = nativeSceneRef.current = player
         unbindCameraReader = bindSceneCameraReader(world, player)
-        const readInput = sceneHooks.native?.(world, inputListeners.signal)
+        views.players.add(player)
+        if (!views.readInput)
+          views.readInput = sceneHooks.native?.(world, views.input.signal)
         player(10, latest.current.drawOnDemand)
         const settingsBuf = new Float32Array(6)
         let labels = new Map<number, string>()
@@ -310,7 +346,6 @@ export function View({
         if (backing.width > 0 && backing.height > 0) {
           player(0, backing.width, backing.height, scene.nativeTargets(...backing.scene))
         }
-        let lastTickAt = performance.now()
         const reportFrames = (sim: number) => {
           const report = latest.current.onFrame
           const drawn = drawnRef.current
@@ -366,16 +401,10 @@ export function View({
             frame = requestAnimationFrame(tick)
             return
           }
-          readNativePointers(world, player)
-          readInput?.(() => player(14))
-          const stepStart = performance.now()
-          const delta = Math.min(0.1, (stepStart - lastTickAt) / 1000)
-          lastTickAt = stepStart
           // assets that land mid-tick reach systems (prefab spawns, material swaps) next advance
           const loadedBefore = readiness !== 'fired' && !worldAssetStatus(world).loading
-          world.advanceFrame(delta)
+          const sim = views.advance(world, time)
           if (!live) return
-          const sim = performance.now() - stepStart
           const requested = player(13)
           if (requested && scene.requestNativeAssets(requested)) {
             syncAssetLifetimes()
@@ -402,6 +431,7 @@ export function View({
             (readiness !== 'waiting' || !requested?.length) &&
             armWake()
           ) {
+            views.running--
             frame = undefined
             return
           }
@@ -410,7 +440,8 @@ export function View({
         const wake = () => {
           if (!live || frame !== undefined) return
           player(11)
-          lastTickAt = performance.now()
+          if (!views.running) views.lastTickAt = performance.now()
+          views.running++
           frame = requestAnimationFrame(tick)
         }
         unwatchWorld = world.watchFrameRequests(wake)
@@ -422,10 +453,16 @@ export function View({
       live = false
       inputListeners.abort()
       unwatchWorld?.()
-      if (frame !== undefined) cancelAnimationFrame(frame)
+      if (frame !== undefined) {
+        views.running--
+        cancelAnimationFrame(frame)
+      }
       unwatchAssets()
       unbindCameraReader?.()
-      nativeScene?.(3)
+      if (nativeScene) {
+        views.players.delete(nativeScene)
+        nativeScene(3)
+      }
       nativeSceneRef.current = null
       rendererRef.current?.dispose()
       rendererRef.current = null

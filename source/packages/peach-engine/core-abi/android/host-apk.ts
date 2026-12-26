@@ -158,6 +158,7 @@ export function androidHostJavaSources({
     'PeachKotlinSourceView.java',
     ...(linked.video ? ['PeachVideoPlayer.java'] : []),
     'PeachTabs.java',
+    'PeachContainerEvents.java',
     'PeachPager.java',
     'PeachSwipeRow.java',
     'PeachBottomSheet.java',
@@ -261,6 +262,7 @@ function linkedBindings({ billing, review, camera, video }: AndroidLinked) {
       @Override void showPreview(boolean shown) { camera.showPreview(shown); }
       @Override void startRecording(int requestId, boolean audio) { camera.startRecording(requestId, audio); }
       @Override void stopRecording(int requestId) { camera.stopRecording(requestId); }
+      @Override void close() { camera.close(); }
       @Override void dispose() { camera.dispose(); }
     };`
         : 'throw new IllegalStateException("Camera is not linked");'

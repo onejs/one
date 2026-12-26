@@ -389,8 +389,14 @@ struct Values {
     PaintValue client;
     double id() const { return peach_paint::policyInteger(slot, peach_scene::kTag); }
     double revision() const { return peach_paint::nodeFacts(slot).wireSubtreeRevision; }
-    double width() const { return peach_paint::policyNumber(slot, peach_scene::kWidth); }
-    double height() const { return peach_paint::policyNumber(slot, peach_scene::kHeight); }
+    double width() const {
+        const bool presented = (peach_paint::policyInteger(slot, peach_scene::kFlags) & peach_scene::kPresentedBox) != 0;
+        return peach_paint::policyNumber(slot, presented ? peach_scene::kPresentedWidth : peach_scene::kWidth);
+    }
+    double height() const {
+        const bool presented = (peach_paint::policyInteger(slot, peach_scene::kFlags) & peach_scene::kPresentedBox) != 0;
+        return peach_paint::policyNumber(slot, presented ? peach_scene::kPresentedHeight : peach_scene::kHeight);
+    }
     const PaintValue& style(int field) const {
         const auto name = glassFields[field];
         return flags & (1 << field) ? client.get(name) : peach_paint::policyStyle(slot, name);

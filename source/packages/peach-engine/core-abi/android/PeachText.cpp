@@ -298,15 +298,26 @@ void peachAndroidTextInvalidate() {
 }
 
 peach_status peachAndroidTextInstall(peach_core* core, JNIEnv* env, jobject activity) {
+  const bool installed = shaper.core == core;
   shaper.clearCache();
   for (auto& [atom, str] : shaper.familyStrings) {
     if (str) shaper.env->DeleteGlobalRef(str);
   }
   shaper.familyStrings.clear();
-  if (shaper.scratchOut) {
-    shaper.env->DeleteGlobalRef(shaper.scratchOut);
-    shaper.scratchOut = nullptr;
+  if (shaper.env) {
+    if (shaper.peer) shaper.env->DeleteGlobalRef(shaper.peer);
+    if (shaper.paragraph) shaper.env->DeleteGlobalRef(shaper.paragraph);
+    if (shaper.type) shaper.env->DeleteGlobalRef(shaper.type);
+    if (shaper.font) shaper.env->DeleteGlobalRef(shaper.font);
+    if (shaper.ink) shaper.env->DeleteGlobalRef(shaper.ink);
+    if (shaper.scratchOut) shaper.env->DeleteGlobalRef(shaper.scratchOut);
   }
+  shaper.peer = nullptr;
+  shaper.paragraph = nullptr;
+  shaper.type = nullptr;
+  shaper.font = nullptr;
+  shaper.ink = nullptr;
+  shaper.scratchOut = nullptr;
   const auto type = env->FindClass("dev/peach/core/PeachText");
   const auto paragraph = env->FindClass("dev/peach/core/PeachText$Paragraph");
   const auto display = env->FindClass("android/util/DisplayMetrics");
@@ -353,7 +364,12 @@ peach_status peachAndroidTextInstall(peach_core* core, JNIEnv* env, jobject acti
   env->DeleteLocalRef(display);
   env->DeleteLocalRef(fontType);
   env->DeleteLocalRef(inkType);
-  if (env->ExceptionCheck()) return PEACH_E_HOST;
+  if (env->ExceptionCheck()) {
+    shaper.core = installed ? core : nullptr;
+    return PEACH_E_HOST;
+  }
+  // the core already points at static &shaper; re-registering fails once a root is set
+  if (installed) return PEACH_OK;
   const peach_text_shaper callbacks{
     &shaper,
     [](void* user, const peach_text_record* record, double width, peach_measure_mode widthMode,
@@ -471,6 +487,7 @@ peach_status peachAndroidTextInstall(peach_core* core, JNIEnv* env, jobject acti
   const auto status = peach_core_impl::textSetShaper(core, &callbacks,
       [](void* user, peach_node node) { static_cast<Shaper*>(user)->retire(node); },
       nullptr, false, nullptr, intrinsic);
+  if (status != PEACH_OK) shaper.core = nullptr;
   if (status == PEACH_OK) {
     peach_core_impl::textSetFadeMotionQuery(core, [](void* user) {
       const auto& host = *static_cast<const Shaper*>(user);
@@ -554,6 +571,9 @@ void peachAndroidVectorText(const peach_vector::VectorText& text, peach_vector::
   }
 }
 
+jint peachAndroidColor(const float* rgba) { return color(rgba); }
+jint peachAndroidColor(const double* rgba) { return color(rgba); }
+
 extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachText_read(
     JNIEnv* env, jclass, jlong handle, jlong node, jlong revision, jlong paintRevision) {
   auto* core = reinterpret_cast<peach_core*>(handle);
@@ -604,21 +624,6 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachEditText_readDOMP
   return JNI_TRUE;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachEditText_readDOMColors(
-    JNIEnv* env, jclass, jlong handle, jlong node, jintArray target) {
-  peach_css_text_style style{};
-  if (!peach_node_css_text_style(reinterpret_cast<peach_core*>(handle), node, &style))
-    return JNI_FALSE;
-  const jint colors[] = {
-      style.has_placeholder ? 1 : 0,
-      style.has_placeholder ? color(style.placeholder) : 0,
-      style.has_selection_background ? 1 : 0,
-      style.has_selection_background ? color(style.selection_background) : 0,
-  };
-  env->SetIntArrayRegion(target, 0, 4, colors);
-  return JNI_TRUE;
-}
-
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachDrawnSurface_hiddenContent(
     JNIEnv* env, jclass, jlong handle, jlong node, jfloat density, jfloatArray target) {
   peach_element_geometry geometry{};
@@ -634,21 +639,47 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachDrawnSurface_hidd
 }
 
 namespace {
-// the platform font for each typeface a glyph run uses, with the bytes it reads
+// android keeps a read-only view of the direct buffer while native draws need its bytes,
+// even if the Java Font has already gone away.
 struct InlineFont {
   sk_sp<const SkData> data;
-  jobject font;
+  jweak buffer = nullptr;
+  jweak font = nullptr;
 };
 std::unordered_map<SkTypefaceID, InlineFont> inlineFonts;
 
 jobject inlineFont(JNIEnv* env, SkTypeface* typeface) {
-  const auto found = inlineFonts.find(typeface->uniqueID());
-  if (found != inlineFonts.end()) return found->second.font;
+  const auto id = typeface->uniqueID();
+  if (const auto found = inlineFonts.find(id); found != inlineFonts.end()) {
+    if (const auto font = env->NewLocalRef(found->second.font)) return font;
+    if (env->ExceptionCheck()) return nullptr;
+  }
+  static unsigned misses = 0;
+  if (++misses % 32 == 0) {
+    std::erase_if(inlineFonts, [&](const auto& entry) {
+      const auto& held = entry.second;
+      if (!env->IsSameObject(held.buffer, nullptr)) return false;
+      env->DeleteWeakGlobalRef(held.buffer);
+      env->DeleteWeakGlobalRef(held.font);
+      return true;
+    });
+  }
   int index = 0;
   const auto stream = typeface->openStream(&index);
   if (!stream) return nullptr;
-  auto data = stream->getData();
-  if (!data) data = SkData::MakeFromStream(stream.get(), stream->getLength());
+  auto& held = inlineFonts[id];
+  auto buffer = env->NewLocalRef(held.buffer);
+  if (!buffer) {
+    if (env->ExceptionCheck()) return nullptr;
+    held.data = stream->getData();
+    if (!held.data) held.data = SkData::MakeFromStream(stream.get(), stream->getLength());
+    if (!held.data) return nullptr;
+    buffer = env->NewDirectByteBuffer(const_cast<void*>(held.data->data()), static_cast<jlong>(held.data->size()));
+    if (!buffer) return nullptr;
+    env->DeleteWeakGlobalRef(held.buffer);
+    held.buffer = env->NewWeakGlobalRef(buffer);
+    if (!held.buffer) return nullptr;
+  }
   std::string variations;
   const int axes = typeface->getVariationDesignPosition({});
   if (axes > 0) {
@@ -662,17 +693,15 @@ jobject inlineFont(JNIEnv* env, SkTypeface* typeface) {
       variations += "' " + std::to_string(axis.value);
     }
   }
-  const auto buffer = env->NewDirectByteBuffer(const_cast<void*>(data->data()),
-      static_cast<jlong>(data->size()));
   const auto settings = env->NewStringUTF(variations.c_str());
+  if (!settings) return nullptr;
   const auto font = env->CallStaticObjectMethod(shaper.type, shaper.makeFont, buffer, index, settings);
   env->DeleteLocalRef(buffer);
   env->DeleteLocalRef(settings);
-  if (!font) return nullptr;
-  const auto global = env->NewGlobalRef(font);
-  env->DeleteLocalRef(font);
-  inlineFonts.emplace(typeface->uniqueID(), InlineFont{std::move(data), global});
-  return global;
+  if (env->ExceptionCheck() || !font) return nullptr;
+  env->DeleteWeakGlobalRef(held.font);
+  held.font = env->NewWeakGlobalRef(font);
+  return held.font ? font : nullptr;
 }
 
 template <typename Array, typename Value>
@@ -694,14 +723,18 @@ extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachText_inlineInk(
   const auto* glyphs = peach_core_impl::painterInlineGlyphs(core, static_cast<peach_node>(node), ink,
       decorations, selection, selectionRects);
   if (!glyphs) return nullptr;
-  std::vector<jobject> fonts;
+  const auto count = std::count_if(glyphs->begin(), glyphs->end(), [](const auto& run) { return !run.ids.empty(); });
+  const auto fontArray = env->NewObjectArray(static_cast<jsize>(count), shaper.font, nullptr);
+  if (!fontArray) return nullptr;
+  jsize index = 0;
   std::vector<jfloat> runs, positions, strokes, selected, shadow;
   std::vector<jint> ids, strokeColors;
   for (const auto& run : *glyphs) {
     if (run.ids.empty()) continue;
     const auto font = inlineFont(env, run.font.getTypeface());
     if (!font) return nullptr;
-    fonts.push_back(font);
+    env->SetObjectArrayElement(fontArray, index++, font);
+    env->DeleteLocalRef(font);
     runs.insert(runs.end(), {run.font.getSize(), run.font.getScaleX(), run.font.getSkewX(),
         run.font.isEmbolden() ? 1.0f : 0.0f, static_cast<jfloat>(run.ids.size())});
     ids.insert(ids.end(), run.ids.begin(), run.ids.end());
@@ -721,8 +754,6 @@ extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachText_inlineInk(
   const bool filled = face.set & peach_core_impl::kSetFillColor;
   std::string label(peach_accessibility_label(core, node, nullptr, 0), '\0');
   peach_accessibility_label(core, node, label.data(), label.size());
-  const auto fontArray = env->NewObjectArray(static_cast<jsize>(fonts.size()), shaper.font, nullptr);
-  for (size_t i = 0; i < fonts.size(); ++i) env->SetObjectArrayElement(fontArray, static_cast<jsize>(i), fonts[i]);
   const auto runArray = array(env, &JNIEnv::NewFloatArray, &JNIEnv::SetFloatArrayRegion, runs);
   const auto idArray = array(env, &JNIEnv::NewIntArray, &JNIEnv::SetIntArrayRegion, ids);
   const auto positionArray = array(env, &JNIEnv::NewFloatArray, &JNIEnv::SetFloatArrayRegion, positions);

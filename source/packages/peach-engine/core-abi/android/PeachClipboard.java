@@ -130,8 +130,7 @@ final class PeachClipboard {
   private void writeImage(String data, BiConsumer<String, String> reply) {
     File file = null;
     try {
-      String payload = data.startsWith("data:") ? data.substring(data.indexOf(',') + 1) : data;
-      byte[] bytes = Base64.decode(payload, Base64.DEFAULT);
+      byte[] bytes = Base64.decode(data, Base64.DEFAULT);
       Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
       if (bitmap == null) throw new IllegalArgumentException("not decodable image data");
       try {

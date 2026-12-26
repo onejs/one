@@ -19,6 +19,8 @@ struct Pager {
   std::optional<double> offscreenPageLimit;
   OverScroll overScrollMode = OverScroll::automatic;
   bool dismissKeyboardOnDrag = false;
+  // whether the app hears of its moves
+  bool followed = false;
   bool operator==(const Pager&) const = default;
 };
 
@@ -36,6 +38,7 @@ inline std::optional<Pager> readPager(std::span<const uint8_t> bytes) {
   out.offscreenPageLimit = in.optionalNumber();
   out.overScrollMode = Pager::OverScroll(uint8_t(in.number()));
   out.dismissKeyboardOnDrag = in.flag();
+  out.followed = in.flag();
   if (!in.ok()) return std::nullopt;
   return out;
 }

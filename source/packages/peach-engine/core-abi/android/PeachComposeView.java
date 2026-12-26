@@ -9,10 +9,10 @@ final class PeachComposeView extends PeachMount.ComposeView {
   private final PeachComposeNodeView content;
   private final Runnable takeTouch;
 
-  PeachComposeView(Context context, Runnable takeTouch, BiConsumer<String, String> events) {
+  PeachComposeView(Context context, Runnable takeTouch, PeachImageLoader images, BiConsumer<String, String> events) {
     super(context);
     this.takeTouch = takeTouch;
-    content = new PeachComposeNodeView(context, events);
+    content = new PeachComposeNodeView(context, events, images::loadDrawable);
     setClipChildren(false);
     addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
   }

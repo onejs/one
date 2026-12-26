@@ -1,6 +1,8 @@
 export type HydrateMode = 'load' | 'paint' | 'intent';
-export declare function earlyLinkTaps(reloadOnMissingAssets: boolean, deferred?: {
+type DeferredBoot = {
     mode: Exclude<HydrateMode, 'load'>;
     preloads: string[];
     entry: string;
-}): string;
+};
+export declare function earlyLinkTaps(reloadOnMissingAssets: boolean, hydration?: 'load' | DeferredBoot): string;
+export {};

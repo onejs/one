@@ -118,7 +118,7 @@ class ScenePublisher {
     // a picture leaf as a remote viewer receives it, its images offered as shared
     // rasters at the size it shows them (paint/text_transport.h), and the count of
     // image variants made, which a picture that named a coarser one waits on
-    std::span<const uint8_t> (*remotePicture)(std::span<const uint8_t>, std::vector<double>&, double,
+    std::span<const uint8_t> (*remotePicture)(int, std::span<const uint8_t>, std::vector<double>*, double,
                                               bool*) = nullptr;
     uint64_t (*remotePictureVariantsMade)() = nullptr;
     uint32_t packetByteLimit = UINT32_MAX;

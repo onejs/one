@@ -1677,7 +1677,12 @@ export class Renderer {
       if (this.requestAsset(id)) scheduleNotify()
     })
     this.unsubEvict = onAssetEvict((rec) => {
-      if (rec.kind === 'renderTarget') {
+      // exporting a cached id would start its loader again after eviction.
+      this.nativeAssetIds.delete(rec.id)
+      if (rec.kind === 'texture') {
+        this.lutIds.delete(rec.id)
+        this.environment?.gpu.textureIds.delete(rec.id)
+      } else if (rec.kind === 'renderTarget') {
         this.outputs?.evict(rec.id)
       } else if (rec.kind === 'compute') {
         this.computes?.evict(rec.id)
@@ -2739,9 +2744,7 @@ export class Renderer {
       skin?: GPUBuffer
     }> = []
     for (const id of this.nativeAssetIds) {
-      const asset = recordOf(id)
-      if (!asset) this.nativeAssetIds.delete(id)
-      if (asset?.kind !== 'mesh') continue
+      if (recordOf(id)?.kind !== 'mesh') continue
       const gpu = this.ensureMeshGpu(id)
       if (!gpu) continue
       meshes.push({

@@ -4562,6 +4562,30 @@ CssSelectionPaint cssStyleSelection(peach_core* core, int slot) {
   return cssStyleSelection(host, slot);
 }
 
+CssSelectionPaint cssStyleFieldSelection(peach_core* core, int slot) {
+  ClosureCssHost host(core);
+  return cssStyleFieldSelection(host, slot);
+}
+
+std::optional<peach::css::Color> cssStyleFieldPlaceholder(peach_core* core, int slot) {
+  ClosureCssHost host(core);
+  return cssStyleFieldPlaceholder(host, slot);
+}
+
+uint64_t cssStylePseudoRevision(const peach_core* core) { return cssStylePseudoRevision(core->active->cssStyle); }
+
+bool cssStyleHasPlaceholderRules(const peach_core* core) {
+  return cssStyleHasPlaceholderRules(core->active->cssStyle);
+}
+
+bool cssStyleWatchPlaceholder(peach_core* core, int slot) {
+  return cssStyleWatchPlaceholder(core->active->cssStyle, slot);
+}
+
+std::optional<std::vector<int>> cssStyleTakeRestyledPlaceholders(peach_core* core) {
+  return cssStyleTakeRestyledPlaceholders(core->active->cssStyle);
+}
+
 bool cssStyleAnchorLayout(peach_core* core, int slot, peach_core_style::Authored& layout) {
   ClosureCssHost host(core);
   return cssStyleAnchorLayout(host, slot, layout);

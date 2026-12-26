@@ -3,10 +3,10 @@ import {
   assertGetImageOptions,
   assertGetStringOptions,
   assertListener,
-  assertSetImage,
   assertSetStringOptions,
   assertSetStringText,
   assertSetUrl,
+  clipboardImageBase64,
 } from './validate'
 import type {
   OneClipboard,
@@ -83,8 +83,8 @@ export function createNativeClipboard(native: () => ClipboardDriver) {
   }
 
   function setImage(base64Image: string): Promise<void> {
-    assertSetImage(base64Image)
-    return native().setImage(base64Image).catch(rethrowNativeError)
+    const payload = clipboardImageBase64(base64Image)
+    return native().setImage(payload).catch(rethrowNativeError)
   }
 
   function hasImage(): Promise<boolean> {

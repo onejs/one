@@ -631,12 +631,12 @@ if (import.meta.main) {
         { name: 'stage', key: `stage/${stageRuntimeKey()}.json` },
       ]
       const missing = (await missingIndexes(store, checks)).map(({ name }) => name)
-      // one Mac job has room for three independent release-lane waits.
-      const first = missing.slice(0, 3).join(' ')
-      const remaining = missing.slice(3).join(' ')
-      if (outputFile)
+      if (outputFile) {
+        const [first = '', ...rest] = missing
+        const remaining = rest.length ? JSON.stringify(rest) : ''
         appendFileSync(outputFile, `missing=${first}\nremaining=${remaining}\n`)
-      console.log(JSON.stringify([first, remaining].filter(Boolean)))
+      }
+      console.log(JSON.stringify(missing))
       process.exit(0)
     }
     const needed = (await missingIndexes(store, androidIndexes())).length > 0

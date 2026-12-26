@@ -130,7 +130,7 @@ bool StyleQueries::synchronizeSheets(std::span<const SheetChunk* const> activeCh
   matchPlans_.clear();
   simplePlans_.clear();
   initialStyles_.clear();
-  placeholderColors_.clear();
+  dropPlaceholderColors();
 
   const auto changed = registrations_.replace(registrations);
   if (!changed.empty()) {
@@ -234,7 +234,31 @@ std::optional<Color> StyleQueries::placeholderColor(Node node, ValueResolver& re
     result = Color{color->value[0], color->value[1], color->value[2], color->value[3]};
   if (!dirty && cacheable)
     placeholderColors_.insert_or_assign(elementKey, PlaceholderColor{variableRevision_, result});
+  placeholderReadsContainer_ |= !cacheable;
+  placeholderReadsVariable_ |= computed && !computed->dependencies.parentVariables.empty();
   return result;
+}
+
+void StyleQueries::dropPlaceholderColors() {
+  placeholderColors_.clear();
+  placeholderReadsVariable_ = false;
+  ++placeholderRevision_;
+}
+
+void StyleQueries::watchPlaceholder(uint32_t slot) {
+  watchedPlaceholders_.insert(slot);
+  restyledPlaceholders_.insert(slot);
+}
+
+std::optional<std::vector<int>> StyleQueries::takeRestyledPlaceholders() {
+  std::vector<int> slots(restyledPlaceholders_.begin(), restyledPlaceholders_.end());
+  restyledPlaceholders_.clear();
+  const auto taken = std::exchange(takenPlaceholders_, std::pair{placeholderRevision_, variableRevision_});
+  const bool any = !taken || taken->first != placeholderRevision_ ||
+      (placeholderReadsVariable_ && taken->second != variableRevision_);
+  // nothing names the fields a container's new size reaches
+  if (std::exchange(placeholderReadsContainer_, false) || any) return {};
+  return slots;
 }
 
 std::shared_ptr<const ComputedStyle> StyleQueries::resolveVirtualChildStyle(
@@ -340,6 +364,7 @@ void StyleQueries::publish(Node node, RestyleSlot& state, const Publication& pub
 
 void StyleQueries::retire(Node node) {
   if (!placeholderColors_.empty()) placeholderColors_.erase(key(node));
+  if (watchedPlaceholders_.erase(node.slot)) restyledPlaceholders_.erase(node.slot);
   if (const auto* element = document_.element(node);
       element && element->computed && !element->computed->variableOverrides.empty())
     ++variableRevision_;
@@ -360,7 +385,7 @@ void StyleQueries::setEnvironment(QueryEnvironment environment) {
     ++environmentRevision_;
     ++animationRevision_;
     initialStyles_.clear();
-    placeholderColors_.clear();
+    dropPlaceholderColors();
   }
   queries_.setEnvironment(std::move(environment));
 }
@@ -371,7 +396,7 @@ void StyleQueries::setRootFont(double font, double lineHeight, bool usesPlatform
       environment.rootFontUsesPlatform == usesPlatform) return;
   ++animationRevision_;
   initialStyles_.clear();
-  placeholderColors_.clear();
+  dropPlaceholderColors();
   environment.rootFont = font;
   environment.rootLineHeight = lineHeight;
   environment.rootFontUsesPlatform = usesPlatform;
@@ -684,7 +709,7 @@ size_t StyleQueries::restyle(ValueResolver& resolver, const StyleRestyleContext&
   if (initialFontMetricsRevision_ != inputs.fontMetricsRevision) {
     initialFontMetricsRevision_ = inputs.fontMetricsRevision;
     initialStyles_.clear();
-    placeholderColors_.clear();
+    dropPlaceholderColors();
   }
   size_t count = 0;
   auto dirty = std::exchange(restyleDirty_, {});
@@ -724,11 +749,13 @@ size_t StyleQueries::restyle(ValueResolver& resolver, const StyleRestyleContext&
       restyleLevels_ = std::move(levels);
       return count;
     }
+    ++restyles_;
     MatchAncestors ancestors;
     while (depth < lastDepth) {
       auto& nodes = levels[depth++];
       for (const Node node : nodes) {
         if (!placeholderColors_.empty()) placeholderColors_.erase(key(node));
+        if (watchedPlaceholders_.contains(node.slot)) restyledPlaceholders_.insert(node.slot);
         auto* element = document_.element(node);
         const auto* parent = document_.elementAt(element->parent);
         auto& state = restyleSlots_[node.slot];

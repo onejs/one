@@ -30,6 +30,15 @@ bool cssStyleMeasureAnchors(peach_core*);
 bool cssStyleHasAnchors(const peach_core*);
 std::vector<std::pair<int, std::string_view>> cssStyleViewTransitionNames(const peach_core*);
 CssSelectionPaint cssStyleSelection(peach_core*, int slot);
+CssSelectionPaint cssStyleFieldSelection(peach_core*, int slot);
+std::optional<peach::css::Color> cssStyleFieldPlaceholder(peach_core*, int slot);
+// moves whenever what a pseudo-element of the page takes can have changed
+uint64_t cssStylePseudoRevision(const peach_core*);
+bool cssStyleHasPlaceholderRules(const peach_core*);
+// names a field of the platform's that shows its ::placeholder color; false while the page has no such node or style
+bool cssStyleWatchPlaceholder(peach_core*, int slot);
+// the watched fields a restyle reached since the last call, or nothing where the color of any can have changed
+std::optional<std::vector<int>> cssStyleTakeRestyledPlaceholders(peach_core*);
 bool cssStyleAnchorLayout(peach_core*, int slot, peach_core_style::Authored&);
 int cssStyleDocumentViewport(peach_core*);
 CssScrollPresentation cssStyleScrollPresentation(peach_core*, int slot);

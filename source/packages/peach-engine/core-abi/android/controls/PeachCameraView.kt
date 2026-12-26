@@ -197,6 +197,7 @@ class PeachCameraView(
 
     private var hadActive = false
     private var disposed = false
+    private val pendingPictures = mutableSetOf<Int>()
 
     fun configure(
         active: Boolean?,
@@ -218,17 +219,25 @@ class PeachCameraView(
         if (lastState.isNotEmpty()) dispatchState(lastState)
     }
 
-    fun dispose() {
+    // activity teardown stops the camera and settles pending captures while keeping the frame worker channel open
+    fun close() {
+        generation += 1
+        releaseSession()
+        movie?.let { emitRecording(it.startId, error = "E_CAMERA_RECORD: Camera view stopped") }
+        movie = null
         disposed = true
-        updateFrameChannel(0L)
         active = false
         facing = "back"
         codeTypes = emptyList()
         flash = "off"
         torch = false
         zoom = 0.0
-        refresh()
         orientationListener.disable()
+    }
+
+    fun dispose() {
+        updateFrameChannel(0L)
+        close()
     }
 
     private fun updateFrameChannel(channel: Long) {
@@ -238,13 +247,13 @@ class PeachCameraView(
     }
 
     fun takePicture(requestId: Int, quality: Double, base64: Boolean) {
+        pendingPictures.add(requestId)
         val capture = imageCapture
         if (capture == null || lastState != "ready" && lastState != "unsupported") {
             val state = lastState.ifEmpty { "waiting" }
             emitPictureError(requestId, "E_CAMERA_NOT_READY", "CameraView is not ready to take a picture (state: $state)")
             return
         }
-        val current = generation
         capture.takePicture(
             sharedCaptureExecutor,
             object : ImageCapture.OnImageCapturedCallback() {
@@ -256,31 +265,23 @@ class PeachCameraView(
                     } finally {
                         image.close()
                     }
-                    post {
-                        when {
-                            generation != current ->
-                                emitPictureError(requestId, "E_CAMERA_INACTIVE", "CameraView stopped before the picture was taken")
-                            result == null ->
-                                emitPictureError(requestId, "E_CAMERA_CAPTURE", "The camera returned no image data")
-                            else -> dispatchPicture(requestId, result, "")
-                        }
+                    activity.runOnUiThread {
+                        if (result == null)
+                            emitPictureError(requestId, "E_CAMERA_CAPTURE", "The camera returned no image data")
+                        else dispatchPicture(requestId, result, "")
                     }
                 }
 
                 override fun onError(exception: ImageCaptureException) {
-                    post {
-                        if (generation != current) {
-                            emitPictureError(requestId, "E_CAMERA_INACTIVE", "CameraView stopped before the picture was taken")
-                        } else {
-                            emitPictureError(requestId, "E_CAMERA_CAPTURE", exception.message ?: "The capture failed")
-                        }
+                    activity.runOnUiThread {
+                        emitPictureError(requestId, "E_CAMERA_CAPTURE", exception.message ?: "The capture failed")
                     }
                 }
             },
         )
     }
 
-    private class SavedPicture(val uri: String, val width: Int, val height: Int, val base64: String)
+    private class SavedPicture(val file: File, val width: Int, val height: Int, val base64: String)
 
     private class Movie(
         val startId: Int,
@@ -317,13 +318,13 @@ class PeachCameraView(
             if (audio) pending.withAudioEnabled()
             entry.recording = pending.start(sharedCaptureExecutor) { event ->
                 when (event) {
-                    is VideoRecordEvent.Start -> post {
+                    is VideoRecordEvent.Start -> activity.runOnUiThread {
                         entry.started = true
                         emitRecording(requestId)
                     }
                     is VideoRecordEvent.Finalize -> {
                         val result = readRecording(entry.file, event)
-                        post { finishRecording(entry, result) }
+                        activity.runOnUiThread { finishRecording(entry, result) }
                     }
                     else -> Unit
                 }
@@ -343,10 +344,12 @@ class PeachCameraView(
 
     // a take answers its start request twice: once started, then with the finished movie or error
     private fun finishRecording(entry: Movie, result: JSONObject) {
-        if (movie === entry) {
-            movie = null
-            restorePreview(entry)
+        if (movie !== entry) {
+            entry.file.delete()
+            return
         }
+        movie = null
+        if (entry.recording != null) restorePreview(entry)
         if (!entry.started && !result.has("error")) emitRecording(entry.startId)
         emitRecording(entry.startId, result)
     }
@@ -414,7 +417,7 @@ class PeachCameraView(
         val file = File(directory, "${UUID.randomUUID()}.jpg")
         file.writeBytes(encoded)
         return SavedPicture(
-            uri = android.net.Uri.fromFile(file).toString(),
+            file = file,
             width = upright.width,
             height = upright.height,
             base64 = if (base64) Base64.encodeToString(encoded, Base64.NO_WRAP) else "",
@@ -426,10 +429,13 @@ class PeachCameraView(
     }
 
     private fun dispatchPicture(requestId: Int, picture: SavedPicture?, error: String) {
-        if (disposed) return
+        if (!pendingPictures.remove(requestId) || disposed) {
+            picture?.file?.delete()
+            return
+        }
         events.accept("onNativeCameraPicture", JSONObject()
             .put("requestId", requestId)
-            .put("uri", picture?.uri ?: "")
+            .put("uri", picture?.let { android.net.Uri.fromFile(it.file).toString() } ?: "")
             .put("width", picture?.width ?: 0)
             .put("height", picture?.height ?: 0)
             .put("base64", picture?.base64 ?: "")
@@ -478,9 +484,13 @@ class PeachCameraView(
     }
 
     private fun releaseSession() {
+        for (requestId in pendingPictures.toList()) {
+            emitPictureError(requestId, "E_CAMERA_INACTIVE", "CameraView stopped before the picture was taken")
+        }
+        // a reconfigured camera still owes the take its final file, but must not restore the old preview.
         movie?.let { entry ->
-            movie = null
             entry.recording?.stop()
+            entry.recording = null
         }
         frameTap?.stop()
         frameTap = null

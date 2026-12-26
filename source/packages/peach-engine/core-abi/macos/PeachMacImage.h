@@ -9,10 +9,8 @@
 
 @interface PeachMacImageStore : NSObject
 + (instancetype)shared;
-- (void)fetch:(NSString*)address headers:(NSDictionary<NSString*, NSString*>*)headers done:(void (^)(NSData*, NSError*))done;
-- (void)fetchAndDecode:(NSString*)address headers:(NSDictionary<NSString*, NSString*>*)headers
-             maxPixels:(double)maxPixels done:(void (^)(NSData*, PeachMacDecodedImage*, NSError*))done;
-- (void)decodeData:(NSData*)data address:(NSString*)address done:(void (^)(PeachMacDecodedImage*))done;
+- (dispatch_block_t)load:(NSString*)address data:(NSData*)data
+                    done:(void (^)(NSData*, PeachMacDecodedImage*))done;
 - (void)sizeForAddress:(NSString*)address headers:(NSDictionary<NSString*, NSString*>*)headers
                   done:(void (^)(CGSize, NSError*))done;
 - (void)prefetch:(NSString*)address maxPixels:(double)maxPixels done:(void (^)(BOOL))done;

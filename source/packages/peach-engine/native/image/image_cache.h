@@ -59,15 +59,6 @@ struct ImageAcquisition {
   double token = 0;
   int flags = 0;
 };
-struct ImageLoadCheckpoint {
-  double serial = 0;
-  std::vector<std::pair<int, ImageLoadState>> loads;
-  std::vector<std::string> painted;
-  std::vector<int> failed;
-  uint64_t queue_serial = 0, deferred_serial = 0;
-  std::vector<std::pair<uint64_t, int>> queued, deferred;
-};
-
 struct HeldImage {
   void* image = nullptr;
   int version = 0;
@@ -112,8 +103,6 @@ class ImageCache {
   std::vector<int> held_image_nodes() const;
   uint32_t active_load(int node) const;
   void set_active_load(int node, uint32_t load);
-  ImageLoadCheckpoint load_checkpoint() const;
-  void load_restore(const ImageLoadCheckpoint& checkpoint);
   bool load_source_current(int node, const std::string& source) const;
   void load_source(int node, std::string uri, std::string source, std::optional<std::string> file);
   void load_clear_source(int node);
@@ -132,7 +121,6 @@ class ImageCache {
   void load_clear_file(int node);
   int load_flags(int node) const;
   std::optional<double> load_held_token(int node) const;
-  bool was_painted(const std::string& source) const { return painted_.count(source) != 0; }
   void node_set_detached(int node, bool detached);
   bool node_detached(int node) const;
   void node_mark(int node, int owner);
@@ -174,6 +162,17 @@ class ImageCache {
   void leaf_use(int slot, const std::string& key);
   void leaf_draw(int slot);
   void leaf_release(int slot);
+  std::optional<bool> leaf_decode_failed(std::string_view key) const {
+    const int id = find(key);
+    if (!id || keys_[id].leaves.empty()) return std::nullopt;
+    return keys_[id].decode_failed;
+  }
+  bool mark_leaf_decode_failed(std::string_view key) {
+    const int id = find(key);
+    if (!id || keys_[id].leaves.empty()) return false;
+    keys_[id].decode_failed = true;
+    return true;
+  }
 
   // stores. nodes an op detaches from their image are read with take_detached
   // `image` is the entry's decoded image, which the cache holds a reference to
@@ -280,6 +279,7 @@ class ImageCache {
     bool in_cache = false;
     bool in_pending = false;
     bool indexed = false;
+    bool decode_failed = false;
     Entry cache;
     Entry pending;
     std::vector<int> holders;
@@ -305,7 +305,6 @@ class ImageCache {
     uint64_t serial = 0;
     bool has_step = false;
     uint64_t step = 0;
-    uint64_t painted_generation = 0;
   };
   enum class Job { kNone, kEvict, kTrim };
 
@@ -316,7 +315,6 @@ class ImageCache {
   void track(int node_id, Node& node, int key, int request);
   void mark(Node& node, int owner);
   void clear_failure(Node& node);
-  void unhold(int id, int node_id);
   void unhold_leaf(int id, int slot);
   bool over() const;
   bool reached(Node& node);
@@ -358,9 +356,6 @@ class ImageCache {
       header_sources_;
   std::unordered_map<int, Node> nodes_;
   void (*retire_listener_)(int id) = nullptr;
-  std::unordered_set<std::string, StringViewHash, StringViewEqual> painted_;
-  std::deque<std::string> painted_order_;
-  uint64_t painted_generation_ = 1;
   uint64_t held_image_epoch_ = 1;
   std::list<int> cache_order_;
   std::list<int> pending_order_;

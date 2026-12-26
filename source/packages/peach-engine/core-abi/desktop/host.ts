@@ -79,37 +79,62 @@ export function createDesktopHost(host: {
 }) {
   const requests = new AbortController()
   const cache = new Map<string, Uint8Array>()
-  const loading = new Map<string, Promise<Uint8Array>>()
+  const loading = new Map<
+    string,
+    { bytes: Promise<Uint8Array>; users: number; cancel(): void }
+  >()
+  const pending = new Map<number, (() => void) | undefined>()
   const cacheLimit = 16 * 1024 * 1024
   let size = 0
 
-  async function read(url: string, headers?: Record<string, string>) {
+  async function read(
+    url: string,
+    headers?: Record<string, string>,
+    signal = requests.signal,
+  ) {
     if (isAbsolute(url)) return Bun.file(url).bytes()
     const resolved = new URL(url, host.bundleURL || undefined)
     if (resolved.protocol === 'file:') return Bun.file(resolved).bytes()
-    const response = await fetch(resolved, { headers, signal: requests.signal })
+    const response = await fetch(resolved, { headers, signal })
     if (!response.ok) throw new Error('asset request failed (' + response.status + ')')
     return response.bytes()
   }
 
-  async function loadBytes(url: string, headers?: Record<string, string>) {
-    if (headers) return read(url, headers)
-    const bytes = cache.get(url) ?? loading.get(url)
-    if (bytes) return bytes
-    const request = read(url).finally(() => loading.delete(url))
+  function loadImage(url: string) {
+    const cached = cache.get(url)
+    if (cached) return { bytes: Promise.resolve(cached), cancel: undefined }
+    const current = loading.get(url)
+    if (current) {
+      current.users++
+      return current
+    }
+    const controller = new AbortController()
+    const signal = AbortSignal.any([requests.signal, controller.signal])
+    const request = {
+      users: 1,
+      bytes: read(url, undefined, signal).finally(() => {
+        if (loading.get(url) === request) loading.delete(url)
+      }),
+      cancel() {
+        if (--request.users === 0 && loading.get(url) === request) {
+          loading.delete(url)
+          controller.abort()
+        }
+      },
+    }
     loading.set(url, request)
     return request
   }
 
   async function getImageSize(url: string, headers?: Record<string, string>) {
     const { width, height } = await new Bun.Image(
-      await loadBytes(url, headers),
+      await (headers ? read(url, headers) : loadImage(url).bytes),
     ).metadata()
     return { width, height }
   }
 
   async function prefetchImage(url: string) {
-    const bytes = await loadBytes(url)
+    const bytes = await loadImage(url).bytes
     if (!cache.has(url) && bytes.length <= cacheLimit && !requests.signal.aborted) {
       for (const [key, cached] of cache) {
         if (size + bytes.length <= cacheLimit) break
@@ -141,7 +166,9 @@ export function createDesktopHost(host: {
       case 'now':
         return Number(process.hrtime.bigint()) / 1e6
       case 'assetURL':
-        return 'data:application/octet-stream;base64,' + args[1]
+        return args.length === 1
+          ? new URL('one-native-assets/' + args[0], host.bundleURL).href
+          : 'data:application/octet-stream;base64,' + args[1]
       case 'appState':
         return host.appState()
       case 'platformConstants': {
@@ -182,13 +209,22 @@ export function createDesktopHost(host: {
       )
     },
     loadResource(id: number, url: string) {
-      void loadBytes(url)
+      // core urls are nonempty. the hosts send an empty url on last release.
+      if (!url) {
+        pending.get(id)?.()
+        pending.delete(id)
+        return
+      }
+      const request = loadImage(url)
+      pending.set(id, request.cancel)
+      void request.bytes
         .catch(() => new Uint8Array())
         .then((bytes) => {
-          if (!requests.signal.aborted) host.resourceReady(id, bytes)
+          if (pending.delete(id)) host.resourceReady(id, bytes)
         })
     },
     close() {
+      pending.clear()
       requests.abort()
       cache.clear()
     },

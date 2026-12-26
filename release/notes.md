@@ -2,35 +2,45 @@
 
 ### Fixes
 
-- Set the native target before reading project configuration
-- Settle buffer reads on release and failed GPU copies
-- Mount the desktop DOM before loading Linux routes
-- Release shared GPU buffers after the last view closes
-- Select installed native runtimes by target and project configuration
-- Send React Native accessibility events after Android mounts
-- Resolve default page and button colors in the active scheme
-- Distinguish plain and React Native runtime archives during install
-- Roll back failed desktop builds with shared output staging
-- Keep boxes to the width of their content (onejs/one#1653) by @YevheniiKotyrlo
-- Share the desktop canvas color through compiled CSS
-- Install the native scheduler only when the host supplies its policy
-- Stop submitting released compute assets
-- Let abandoned and server-rendered worlds release assets
-- Discard stale asset loads after eviction
-- Keep shared world assets until the last view unmounts
-- Preserve style values read from mutable palettes
-- Validate the actual Android SDK tools before dev and build
+- Use Compose Image and the shared Android decoder for native images and tab icons
+- Reconcile controlled WinUI toggles after native changes
+- Align WebGPU uploads and subrange reads for half floats
+- Accept whitespace around the Android image data URL base64 marker
+- Release the meshes and materials owned by a GLB prefab
+- Link ContactsUI and VisionKit services from their source imports
+- Free asset records and their captured data on release
+- Advance a shared world once per display frame
+- Include launch metadata in Windows checkout bundles
+- Report native layout direction to Android and macOS apps
+- Copy JPEG images through the web clipboard as PNG
+- Decode Android image data URLs as bytes without a stream copy
+- Publish public and imported assets with checkout desktop bundles
+- Normalize base64 clipboard image URLs once across native and web
+- Cancel unused AppKit images and let URLSession decode data URLs
+- Keep Android's text fields in the page's ::placeholder and ::selection colors #1655 by @YevheniiKotyrlo
+- Ship public and imported assets in installed desktop builds
+- Keep spaces and slashes inside CSS functions in font shorthand (onejs/one#1656) by @huytdps13400
+- Replay early taps while an eager route loads
+- Cancel desktop image transfers after the last consumer leaves
+- Bind React Native feature flags in the Android host without Expo
+- Start every asset loader a scene awaits
+- Forget exported asset ids on eviction
+- Keep Android route preparation on the app side of the hosted boundary
+- Count live meshes before releasing their last hold
+- Deliver pager scroll events in the frame that shows the move (onejs/one#1654) by @YevheniiKotyrlo
+- Route Windows command shortcuts through the shared keyboard listener
+- Prepare Android routes inside the mounted native window
 
 ### Performance
 
-- Reuse Android mount child lists and track retained views by pass
-- Tree-shake Windows and Linux release bundles as ES modules
-- Read selection caret only when a moved node holds editable focus #1652 by @YevheniiKotyrlo
-- Share host controls and drop unused native encoders from AOT apps
-- Precompile static styles on all plain native hosts
+- Encode clipboard blobs without a per-byte JavaScript string
+- Reverse-trace :has() invalidation routes from the changed node #1657 by @benschac
+- Share pending Android image decodes across prefetch and display
 
 ### Contributors
 
+- @benschac
 - @YevheniiKotyrlo
+- @huytdps13400
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.26.0...v3.26.1
+**Full changelog**: https://github.com/onejs/one/compare/v3.26.1...v3.26.2

@@ -109,7 +109,8 @@ enum Op : int {
   kOneWorld = 147,
   kUiScene = 148,
   kOneCssClassTextStyle = 149,
-  kOpCount = kOneCssClassTextStyle + 1,
+  kHeadlessPicture = 150,
+  kOpCount = kHeadlessPicture + 1,
 };
 using Handler = double (*)(double a, double b, double c, double d);
 inline Handler* handlers() {

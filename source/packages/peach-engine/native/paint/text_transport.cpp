@@ -374,12 +374,18 @@ private:
 };
 }  // namespace
 
-std::span<const uint8_t> remotePicture(std::span<const uint8_t> leaf, std::vector<double>& offers,
+std::span<const uint8_t> remotePicture(int slot, std::span<const uint8_t> leaf, std::vector<double>* rasterOffers,
                                        double pixelsPerPoint, bool* provisional) {
-    if (!std::isfinite(pixelsPerPoint) || pixelsPerPoint <= 0) return leaf;
     peach_scene_svg_picture_record header;
     if (leaf.size() < sizeof header) return leaf;
     std::memcpy(&header, leaf.data(), sizeof header);
+    if (header.flags & PEACH_SCENE_PICTURE_SHARED_IMAGES) {
+        if (auto* source = peach_image_paint::PictureSource::at(slot))
+            return source->publish(leaf, rasterOffers);
+        return leaf;
+    }
+    if (!rasterOffers || !std::isfinite(pixelsPerPoint) || pixelsPerPoint <= 0) return leaf;
+    auto& offers = *rasterOffers;
     if ((!(header.flags & PEACH_SCENE_PICTURE_ENCODED_IMAGES) && header.bytes < (4 << 10)) ||
         header.bytes > leaf.size() - sizeof header)
         return leaf;

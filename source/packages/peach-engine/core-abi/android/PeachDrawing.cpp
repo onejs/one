@@ -4,7 +4,7 @@
 #include "../closure/android-text.h"
 #include "include/core/SkStream.h"
 #include "include/core/SkFontMgr.h"
-#include <android/bitmap.h>
+#include "PeachBitmap.h"
 #include <android/log.h>
 
 namespace peach::android {
@@ -118,22 +118,9 @@ void Drawing::picture(peach_node node, JSValueRef value) {
 bool Drawing::raster(JNIEnv* env, peach_node node, jobject bitmap, float density) const {
   const auto target = views.find(node);
   if (target == views.end() || !target->second) return false;
-  AndroidBitmapInfo bitmapInfo{};
-  void* pixels = nullptr;
-  if (AndroidBitmap_getInfo(env, bitmap, &bitmapInfo) != ANDROID_BITMAP_RESULT_SUCCESS ||
-      AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) return false;
-  const auto info = SkImageInfo::Make(bitmapInfo.width, bitmapInfo.height, kRGBA_8888_SkColorType,
-      kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
-  auto surface = SkSurfaces::WrapPixels(info, pixels, bitmapInfo.stride);
-  if (surface) {
-    auto* canvas = surface->getCanvas();
-    canvas->clear(SK_ColorTRANSPARENT);
+  return drawBitmap(env, bitmap, [&](SkCanvas* canvas, SkISize) {
     canvas->scale(density, density);
     canvas->drawPicture(target->second);
-  }
-  const bool rendered = bool(surface);
-  surface.reset();
-  AndroidBitmap_unlockPixels(env, bitmap);
-  return rendered;
+  });
 }
 }

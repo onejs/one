@@ -7,6 +7,7 @@ import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
 import android.graphics.Canvas;
+import android.graphics.Path;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.text.Editable;
@@ -15,6 +16,7 @@ import android.text.InputType;
 import android.text.Layout;
 import android.text.SpannableString;
 import android.text.Spanned;
+import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
@@ -32,7 +34,9 @@ import android.widget.EditText;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.LongPredicate;
 
 final class PeachEditText extends EditText {
@@ -45,6 +49,7 @@ final class PeachEditText extends EditText {
   private final EventListener events;
   private final LongPredicate canStartTouch;
   private final Runnable takeTouch;
+  private final Consumer<PeachEditText> selected;
   private final int touchSlop;
   private float pressX, pressY;
   private boolean dragged;
@@ -57,9 +62,10 @@ final class PeachEditText extends EditText {
   private String submitBehavior;
   private PeachText.LineHeight lineHeight;
   private final int[] domPadding = new int[4];
-  private final int[] domColors = new int[4];
-  private boolean propHint, propSelection;
   private boolean themeHighlight = true;
+  private long selectionRevision = -1;
+  // the color the page's ::selection gives the selected text, null for the field's own
+  private Integer selectedTextColor;
   // peach_dom_edit_kind, as the core and the iOS editor report edits
   private static final int EDIT_INSERT = 0, EDIT_NEWLINE = 1, EDIT_BACKSPACE = 2,
       EDIT_DELETE = 3, EDIT_PASTE = 4, EDIT_COMPOSITION = 5, COMPOSITION_START = 6,
@@ -109,6 +115,22 @@ final class PeachEditText extends EditText {
     return null;
   }
 
+  // the placeholder's color, null for the theme's
+  void setPlaceholderColor(Integer color) {
+    if (color != null) setHintTextColor(color);
+    else if (themeHint) return;
+    themeHint = color == null;
+    if (themeHint) applyThemeColors();
+  }
+
+  // the color of the band behind selected text, null for the theme's
+  private void setSelectionColor(Integer color) {
+    if (color != null) setHighlightColor(color);
+    else if (themeHighlight) return;
+    themeHighlight = color == null;
+    if (themeHighlight) applyThemeColors();
+  }
+
   // the activity handles uiMode in place, so the theme's hint and highlight colors resolve again
   private void applyThemeColors() {
     Resources.Theme theme = getResources().newTheme();
@@ -123,17 +145,19 @@ final class PeachEditText extends EditText {
 
   @Override protected void onConfigurationChanged(Configuration configuration) {
     super.onConfigurationChanged(configuration);
+    selectionRevision = -1;
     if (!themeHint && !themeHighlight) return;
     applyThemeColors();
   }
 
   PeachEditText(Context context, long node, EventListener events, LongPredicate canStartTouch,
-      Runnable takeTouch) {
+      Runnable takeTouch, Consumer<PeachEditText> selected) {
     super(context);
     this.node = node;
     this.events = events;
     this.canStartTouch = canStartTouch;
     this.takeTouch = takeTouch;
+    this.selected = selected;
     touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
     setFilters(new InputFilter[] {this::filterLength, this::filterDOMEdit});
     addTextChangedListener(new TextWatcher() {
@@ -417,27 +441,7 @@ final class PeachEditText extends EditText {
       setPadding(domPadding[0], domPadding[1], domPadding[2], domPadding[3]);
   }
 
-  void applyDOMColors(long core) {
-    if (domRevision < 0 || !readDOMColors(core, node, domColors)) return;
-    boolean wantThemeHint = !propHint && domColors[0] == 0;
-    boolean wantThemeHighlight = !propSelection && domColors[2] == 0;
-    if (!propHint && domColors[0] != 0) {
-      themeHint = false;
-      setHintTextColor(domColors[1]);
-    }
-    if (!propSelection && domColors[2] != 0) {
-      themeHighlight = false;
-      setHighlightColor(domColors[3]);
-    }
-    if ((wantThemeHint && !themeHint) || (wantThemeHighlight && !themeHighlight)) {
-      if (wantThemeHint) themeHint = true;
-      if (wantThemeHighlight) themeHighlight = true;
-      applyThemeColors();
-    }
-  }
-
   static native boolean readDOMPadding(long core, long node, float density, int[] padding);
-  static native boolean readDOMColors(long core, long node, int[] colors);
 
   private void applyLineHeight(Editable text) {
     if (lineHeight != null && text.getSpanStart(lineHeight) < 0)
@@ -456,6 +460,10 @@ final class PeachEditText extends EditText {
 
   @Override protected void onSelectionChanged(int start, int end) {
     super.onSelectionChanged(start, end);
+    if (events != null && start != end && isDOMInput()) {
+      selected.accept(this);
+      styleSelection();
+    }
     if (events == null || applying || marked != null) return;
     if (isDOMInput()) {
       ++domEditGeneration;
@@ -465,6 +473,56 @@ final class PeachEditText extends EditText {
       }
     }
     reportSelection();
+  }
+
+  void styleSelection() {
+    long revision = pseudoRevision(node);
+    if (revision == selectionRevision) return;
+    selectionRevision = revision;
+    int[] colors = readSelectionColors(node);
+    setSelectionColor(colors == null ? null : colors[0]);
+    Integer text = colors != null && colors.length > 1 ? colors[1] : null;
+    if (!Objects.equals(text, selectedTextColor)) invalidate();
+    selectedTextColor = text;
+  }
+
+  // moves with each restyle of the field's page
+  private static native long pseudoRevision(long node);
+  // the band's color and, where the page names one, the text's; null while no ::selection of the page applies
+  private static native int[] readSelectionColors(long node);
+
+  // android draws selected text in the field's own color, so the selection is drawn apart where the page names one
+  @Override protected void onDraw(Canvas canvas) {
+    Layout layout = getLayout();
+    if (selectedTextColor == null || layout == null || !hasSelection() || !(isFocused() || isPressed())) {
+      super.onDraw(canvas);
+      return;
+    }
+    int start = getSelectionStart(), end = getSelectionEnd();
+    Path band = new Path();
+    layout.getSelectionPath(Math.min(start, end), Math.max(start, end), band);
+    int left = getTotalPaddingLeft(), top = getTotalPaddingTop();
+    band.offset(left, top);
+    canvas.save();
+    canvas.clipOutPath(band);
+    super.onDraw(canvas);
+    canvas.restore();
+    canvas.save();
+    // the box a text view clips its own text to
+    int x = getScrollX(), y = getScrollY();
+    int room = getHeight() - getExtendedPaddingTop() - getExtendedPaddingBottom();
+    canvas.clipRect(x + getCompoundPaddingLeft(), y == 0 ? 0 : y + getExtendedPaddingTop(),
+        x + getWidth() - getCompoundPaddingRight(),
+        y + getHeight() - (y == layout.getHeight() - room ? 0 : getExtendedPaddingBottom()));
+    canvas.clipPath(band);
+    canvas.drawColor(getHighlightColor());
+    canvas.translate(left, top);
+    TextPaint paint = layout.getPaint();
+    int color = paint.getColor();
+    paint.setColor(selectedTextColor);
+    layout.draw(canvas);
+    paint.setColor(color);
+    canvas.restore();
   }
 
   private void reportSelection() {
@@ -530,19 +588,10 @@ final class PeachEditText extends EditText {
     setSelectAllOnFocus(props.optBoolean("selectTextOnFocus"));
     String hint = props.optString("placeholder", "");
     if (!TextUtils.equals(getHint(), hint)) setParagraphHint(hint);
-    propHint = props.has("placeholderTextColor");
-    if (propHint) {
-      themeHint = false;
-      setHintTextColor(props.optInt("placeholderTextColor"));
-    } else if (!isDOMInput()) {
-      themeHint = true;
-    }
-    propSelection = props.has("selectionColor");
-    if (propSelection) {
-      themeHighlight = false;
-      setHighlightColor(props.optInt("selectionColor"));
-    } else if (!isDOMInput()) {
-      themeHighlight = true;
+    // a dom field takes both colors from the page's style
+    if (!isDOMInput()) {
+      setPlaceholderColor(props.has("placeholderTextColor") ? props.optInt("placeholderTextColor") : null);
+      setSelectionColor(props.has("selectionColor") ? props.optInt("selectionColor") : null);
     }
     if (props.has("accessibilityLabel")) setContentDescription(props.optString("accessibilityLabel"));
     int type = inputType(props, multiline);

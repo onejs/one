@@ -166,7 +166,13 @@ export declare function open(data: ArrayBuffer, options?: {
     pool?: number;
 }): {
     gltf: Gltf;
-    part: (primitive: Primitive, m: number[], nodes: readonly GlbNode[], skin?: Geometry['skin']) => GlbPart;
+    part: (primitive: Primitive, m: number[], nodes: readonly GlbNode[], skin?: Geometry['skin']) => {
+        mesh: number;
+        position: [number, number, number];
+        material: number;
+        nodes: readonly GlbNode[];
+        materialName: string | undefined;
+    };
     roots: number[];
     read: (index: number) => {
         values: Float32Array<ArrayBuffer>;
@@ -174,5 +180,6 @@ export declare function open(data: ArrayBuffer, options?: {
         componentType: number;
         normalized: boolean;
     };
+    held: number[];
 };
 export {};
