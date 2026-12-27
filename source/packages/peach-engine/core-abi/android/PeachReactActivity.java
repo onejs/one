@@ -247,11 +247,11 @@ public class PeachReactActivity extends PeachActivity implements PermissionAware
       // a stretched edge asks to be drawn again for as long as it is held, and goes nowhere
       @Override public void draw(Canvas canvas) {
         drawing = true;
-        int saved = PeachBackground.beginDraw(this, canvas);
+        PeachBackground cut = PeachBackground.beginDraw(this, canvas);
         try {
-          super.draw(canvas);
+          super.draw(cut == null ? canvas : cut.content);
         } finally {
-          PeachBackground.endDraw(this, canvas, saved);
+          if (cut != null) cut.endDraw(this, canvas);
           drawing = false;
         }
       }
@@ -336,11 +336,11 @@ public class PeachReactActivity extends PeachActivity implements PermissionAware
       // a stretched edge asks to be drawn again for as long as it is held, and goes nowhere
       @Override public void draw(Canvas canvas) {
         drawing = true;
-        int saved = PeachBackground.beginDraw(this, canvas);
+        PeachBackground cut = PeachBackground.beginDraw(this, canvas);
         try {
-          super.draw(canvas);
+          super.draw(cut == null ? canvas : cut.content);
         } finally {
-          PeachBackground.endDraw(this, canvas, saved);
+          if (cut != null) cut.endDraw(this, canvas);
           drawing = false;
         }
       }

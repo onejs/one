@@ -2242,6 +2242,8 @@ void painterGradientPaint(peach_core* core, int slot, std::vector<double>& paint
   const auto viewport = peach_style_store::fixedBackgroundViewport(slot, core->active->device.width, core->active->device.height);
   const auto& backgrounds = core->painter->backgroundResources;
   const auto images = backgrounds.find(slot);
+  // empty where every layer covers the one below it
+  const auto blendModes = peach_style_store::backgroundBlendModes(slot);
   double content[4]{};
   if (peach_style_store::gradientHasBackgroundBoxes(slot)) peach_layout::contentInsets(slot, content, nullptr);
   for (int layer = count - 1; layer >= 0; --layer) {
@@ -2263,6 +2265,8 @@ void painterGradientPaint(peach_core* core, int slot, std::vector<double>& paint
     const auto clip = peach_style_store::backgroundClip(slot, layer);
     const int flags = (peach_style_store::backgroundClipsText(clip) ? peach_composite::kPaintGlyphClipped : 0)
         | (peach_style_store::backgroundClipsBorderArea(clip) ? peach_composite::kPaintBorderAreaClipped : 0);
+    if (!blendModes.empty())
+      paint.insert(paint.end(), {double(peach_composite::kPaintLayerBlendItem), 1, double(blendModes[layer % blendModes.size()])});
     if (image) {
       if (!tiled) tiles = {width, height, 0, 1, width, 0, 1, height};
       const int filter = !image->svg && peach_style_store::visualPixelatedImages(slot)

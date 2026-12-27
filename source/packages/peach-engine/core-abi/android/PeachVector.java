@@ -7,7 +7,7 @@ import android.util.LruCache;
 import android.view.View;
 import java.util.Arrays;
 
-final class PeachVector extends View {
+final class PeachVector extends View implements PeachBackground.Cut {
   // a list repeats its icons, so every view that shows the same small picture shares it, as PeachVector.mm's do
   private static final int SHARED_EDGE = 128;
   private static final LruCache<Drawing, Bitmap> pictures = new LruCache<Drawing, Bitmap>(8 * 1024 * 1024) {
@@ -114,9 +114,9 @@ final class PeachVector extends View {
   }
 
   @Override public void draw(Canvas canvas) {
-    int saved = PeachBackground.beginDraw(this, canvas);
-    super.draw(canvas);
-    PeachBackground.endDraw(this, canvas, saved);
+    PeachBackground cut = PeachBackground.beginDraw(this, canvas);
+    super.draw(cut == null ? canvas : cut.content);
+    if (cut != null) cut.endDraw(this, canvas);
   }
 
   @Override protected void onDraw(Canvas canvas) {

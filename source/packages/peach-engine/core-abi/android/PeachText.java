@@ -272,7 +272,7 @@ final class PeachText {
     }
   }
 
-  static final class InlineLabel extends View {
+  static final class InlineLabel extends View implements PeachBackground.Cut {
     private final InlineInk inline = new InlineInk();
 
     InlineLabel(Context context) { super(context); }
@@ -289,11 +289,11 @@ final class PeachText {
     }
 
     @Override public void draw(Canvas canvas) {
-      int saved = PeachBackground.beginDraw(this, canvas);
+      PeachBackground cut = PeachBackground.beginDraw(this, canvas);
       try {
-        super.draw(canvas);
+        super.draw(cut == null ? canvas : cut.content);
       } finally {
-        PeachBackground.endDraw(this, canvas, saved);
+        if (cut != null) cut.endDraw(this, canvas);
       }
     }
 
@@ -338,7 +338,7 @@ final class PeachText {
     }
   }
 
-  static final class ParagraphLabel extends View {
+  static final class ParagraphLabel extends View implements PeachBackground.Cut {
     private final ParagraphRenderer renderer;
     private Paragraph paragraph;
     private float[] selectionRects;
@@ -377,11 +377,11 @@ final class PeachText {
     }
 
     @Override public void draw(Canvas canvas) {
-      int saved = PeachBackground.beginDraw(this, canvas);
+      PeachBackground cut = PeachBackground.beginDraw(this, canvas);
       try {
-        super.draw(canvas);
+        super.draw(cut == null ? canvas : cut.content);
       } finally {
-        PeachBackground.endDraw(this, canvas, saved);
+        if (cut != null) cut.endDraw(this, canvas);
       }
     }
 
@@ -405,7 +405,7 @@ final class PeachText {
     }
   }
 
-  static final class Label extends TextView {
+  static final class Label extends TextView implements PeachBackground.Cut {
     private InlineInk inline;
     private boolean measureTextLayout = true;
     private float[] selectionRects;
@@ -418,11 +418,11 @@ final class PeachText {
     }
 
     @Override public void draw(Canvas canvas) {
-      int saved = PeachBackground.beginDraw(this, canvas);
+      PeachBackground cut = PeachBackground.beginDraw(this, canvas);
       try {
-        super.draw(canvas);
+        super.draw(cut == null ? canvas : cut.content);
       } finally {
-        PeachBackground.endDraw(this, canvas, saved);
+        if (cut != null) cut.endDraw(this, canvas);
       }
     }
 

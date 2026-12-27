@@ -684,7 +684,12 @@ extern "C" JNIEXPORT jdoubleArray JNICALL Java_dev_peach_core_PeachBackground_re
     const int fillFlags =
         (peach_style_store::backgroundClipsText(clip) || lines ? peach_composite::kPaintGlyphClipped : 0) |
         (peach_style_store::backgroundClipsBorderArea(clip) ? peach_composite::kPaintBorderAreaClipped : 0);
-    if (fillFlags) words.insert(words.end(), {double(peach_composite::kPaintFillItem | fillFlags), 0});
+    // the lines of a wrapped inline box clip its color by themselves
+    const bool ends = !lines && (clip == peach_style_store::BackgroundBox::Padding || clip == peach_style_store::BackgroundBox::Content);
+    const auto insets = ends ? peach_core_impl::layersFillInsets(core, slot) : std::nullopt;
+    if (fillFlags || insets)
+      words.insert(words.end(), {double(peach_composite::kPaintFillItem | fillFlags), insets ? 4. : 0.});
+    if (insets) words.insert(words.end(), insets->begin(), insets->end());
   }
   if (ownVisible) {
     peach_core_impl::painterGradientPaint(core, slot, words);

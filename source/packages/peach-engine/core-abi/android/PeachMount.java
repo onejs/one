@@ -9,7 +9,6 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
@@ -91,7 +90,7 @@ public final class PeachMount {
   private static final int INTERFACE_INHERIT = 0;
   private static final int INTERFACE_DARK = 2;
 
-  private interface ScrollIndicators {
+  private interface ScrollIndicators extends PeachBackground.Cut {
     void flash();
     default boolean contained() { return false; }
     default void stopCoast() {}
@@ -163,7 +162,7 @@ public final class PeachMount {
     }
   }
 
-  private static final class PictureView extends ImageView {
+  private static final class PictureView extends ImageView implements PeachBackground.Cut {
     private boolean repeat;
     private Paint tilePaint;
     private Matrix tileMatrix;
@@ -186,11 +185,11 @@ public final class PeachMount {
     }
 
     @Override public void draw(Canvas canvas) {
-      int saved = PeachBackground.beginDraw(this, canvas);
+      PeachBackground cut = PeachBackground.beginDraw(this, canvas);
       try {
-        super.draw(canvas);
+        super.draw(cut == null ? canvas : cut.content);
       } finally {
-        PeachBackground.endDraw(this, canvas, saved);
+        if (cut != null) cut.endDraw(this, canvas);
       }
     }
 
@@ -217,17 +216,17 @@ public final class PeachMount {
     }
   }
 
-  private static final class Box extends FrameLayout {
+  private static final class Box extends FrameLayout implements PeachBackground.Cut {
     final PeachContentClip clip = new PeachContentClip(this);
 
     Box(Context context) { super(context); }
 
     @Override public void draw(Canvas canvas) {
-      int saved = PeachBackground.beginDraw(this, canvas);
+      PeachBackground cut = PeachBackground.beginDraw(this, canvas);
       try {
-        super.draw(canvas);
+        super.draw(cut == null ? canvas : cut.content);
       } finally {
-        PeachBackground.endDraw(this, canvas, saved);
+        if (cut != null) cut.endDraw(this, canvas);
       }
     }
 
@@ -1378,11 +1377,11 @@ public final class PeachMount {
           // a stretched edge asks to be drawn again for as long as it is held, and goes nowhere
           @Override public void draw(Canvas canvas) {
             drag.drawing = true;
-            int saved = PeachBackground.beginDraw(this, canvas);
+            PeachBackground cut = PeachBackground.beginDraw(this, canvas);
             try {
-              super.draw(canvas);
+              super.draw(cut == null ? canvas : cut.content);
             } finally {
-              PeachBackground.endDraw(this, canvas, saved);
+              if (cut != null) cut.endDraw(this, canvas);
               drag.drawing = false;
             }
           }
@@ -1502,11 +1501,11 @@ public final class PeachMount {
           // a stretched edge asks to be drawn again for as long as it is held, and goes nowhere
           @Override public void draw(Canvas canvas) {
             drag.drawing = true;
-            int saved = PeachBackground.beginDraw(this, canvas);
+            PeachBackground cut = PeachBackground.beginDraw(this, canvas);
             try {
-              super.draw(canvas);
+              super.draw(cut == null ? canvas : cut.content);
             } finally {
-              PeachBackground.endDraw(this, canvas, saved);
+              if (cut != null) cut.endDraw(this, canvas);
               drag.drawing = false;
             }
           }
@@ -2917,12 +2916,11 @@ public final class PeachMount {
     } else if (node.background == null || revChanged || (sizeChanged && node.background.hasTileLayers())) {
       node.background = PeachBackground.updateOrCreate(
           node.background, core, handle, backgroundRevision != 0, metrics.density, images);
-      // hwui turns a blur effect's radius into the sigma 0.57735 * radius + 0.5
-      float sigma = node.background.blurSigma;
+      // a box whose blur is cut blurs what it draws by itself
+      float sigma = node.background.cutsBlur(view) ? 0 : node.background.blurSigma;
       if (sigma != node.blurSigma) {
         node.blurSigma = sigma;
-        view.setRenderEffect(sigma > 0.5f ? RenderEffect.createBlurEffect((sigma - 0.5f) / 0.57735f,
-            (sigma - 0.5f) / 0.57735f, Shader.TileMode.DECAL) : null);
+        view.setRenderEffect(PeachBackground.blurEffect(sigma));
       }
       node.backgroundRevision = backgroundRevision;
       node.backgroundWidth = width;

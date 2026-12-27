@@ -1,6 +1,8 @@
 #pragma once
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -33,6 +35,8 @@ void mountChanged(peach_core* core, int slot, uint8_t change);
 void layersChanged(peach_core* core, int slot);
 void layersAppearanceChanged(peach_core* core, int slot);
 void layersHitChanged(peach_core* core, int slot);
+// the edges background-clip takes off a background color, as parts of the box; none where it fills the box
+std::optional<std::array<double, 4>> layersFillInsets(peach_core* core, int slot);
 void layersPaintChanged(peach_core* core, int slot);
 void layersProjectedPlacementChanged(peach_core* core, int slot);
 void layersInlineTintChanged(peach_core* core, int slot);

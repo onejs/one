@@ -1364,15 +1364,7 @@ struct peach_core_impl::LayerStream {
     constexpr bool blendedBackground = false;
 #endif
     if (!blendedBackground && (paintBits & kPaintFill)) {
-      const double width = d[peach_scene::kWidth], height = d[peach_scene::kHeight];
-      double content[4]{}, adjusted[4];
-      const double* insets = nullptr;
-      if ((paintBits & kPaintGradient) && width > 0 && height > 0) {
-        if (peach_style_store::backgroundClip(slot) == peach_style_store::BackgroundBox::Content)
-          peach_layout::contentInsets(slot, content, nullptr);
-        insets = peach_style_store::backgroundLayerClip(slot, -1, width, height, d + kBorderWidths,
-            content, peach_style_store::backgroundScroll(slot, width, height, d + kScrollX), adjusted);
-      }
+      const auto insets = layersFillInsets(core, slot);
       const auto clip = peach_style_store::backgroundClip(slot);
 #if defined(__APPLE__)
       const bool lines = !peach_style_store::backgroundClipsText(clip) && painterInlineFillClip(core, slot, paint);
@@ -1383,10 +1375,7 @@ struct peach_core_impl::LayerStream {
           | (peach_style_store::backgroundClipsBorderArea(clip) ? kPaintBorderAreaClipped : 0);
       paint.insert(paint.end(), {double(kPaintFillItem | flags), insets ? 8.0 : 4.0,
           f[kFill], f[kFill + 1], f[kFill + 2], f[kFill + 3]});
-      if (insets) {
-        const auto relative = peach_style_store::relativeBackgroundInsets(insets, width, height);
-        paint.insert(paint.end(), relative.begin(), relative.end());
-      }
+      if (insets) paint.insert(paint.end(), insets->begin(), insets->end());
     }
     if (!blendedBackground && (paintBits & kPaintGradient)) painterGradientPaint(core, slot, paint);
     boxShadows(true);
@@ -1654,6 +1643,19 @@ void peach_core_impl::mountChanged(peach_core* core, int slot, uint8_t change) {
 #else
 void peach_core_impl::mountChanged(peach_core*, int, uint8_t) {}
 #endif
+
+std::optional<std::array<double, 4>> peach_core_impl::layersFillInsets(peach_core* core, int slot) {
+  namespace style = peach_style_store;
+  const auto* d = core->table->doubles(slot);
+  const double width = d[peach_scene::kWidth], height = d[peach_scene::kHeight];
+  if (!(core->table->integers(slot)[kPaintBits] & kPaintGradient) || !(width > 0 && height > 0)) return std::nullopt;
+  double content[4]{}, adjusted[4];
+  if (style::backgroundClip(slot) == style::BackgroundBox::Content) peach_layout::contentInsets(slot, content, nullptr);
+  const auto* insets = style::backgroundLayerClip(slot, -1, width, height, d + kBorderWidths, content,
+      style::backgroundScroll(slot, width, height, d + kScrollX), adjusted);
+  if (!insets) return std::nullopt;
+  return style::relativeBackgroundInsets(insets, width, height);
+}
 
 void peach_core_impl::layersChanged(peach_core* core, int slot) {
   mountChanged(core, slot, kMountSelf);

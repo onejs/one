@@ -1,6 +1,7 @@
 package dev.peach.core;
 
 import android.graphics.Bitmap;
+import android.graphics.BlendMode;
 import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -17,6 +18,9 @@ import android.graphics.PorterDuffXfermode;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.RecordingCanvas;
+import android.graphics.RenderEffect;
+import android.graphics.RenderNode;
 import android.graphics.Shader;
 import android.graphics.SweepGradient;
 import android.graphics.drawable.ColorDrawable;
@@ -42,6 +46,7 @@ final class PeachBackground extends LayerDrawable {
   private static final int RASTER_MASK = 20;
   private static final int BORDER_AREA_MASK = 23;
   private static final int GENERATED_BORDER_IMAGE = 24;
+  private static final int LAYER_BLEND = 26;
   private static final int BLUR = 100;
   private static final int TEXT_CLIP = 1 << 8;
   private static final int BORDER_AREA_CLIP = 1 << 9;
@@ -90,10 +95,22 @@ final class PeachBackground extends LayerDrawable {
   private final Bitmap borderAreaMask;
   private final Bitmap borderAreaTextMask;
   private final int fillClipFlags;
-  private final Drawable[] orderedLayers;
+  // where a color that ends inside its box ends, and where each layer does
+  private InnerBox fillBox;
+  private final InnerBox[] innerBoxes;
+  // the layers mix with each other and with the color, never with what stands behind the box
+  private final boolean blended;
+  // the color is drawn as the first of the layers, through its own clip
+  private final boolean ordered;
+  private final TileLayer[] orderedLayers;
   private final int[] layerClips;
   private int fillColor;
   private Paint clippedFillPaint;
+  private Paint blendPaint;
+  private RenderNode blurred;
+  private RenderEffect blur;
+  Canvas content;
+  private int saved;
 
   private static Path decodePath(double[] values, int offset, int length) {
     Path path = new Path();
@@ -132,7 +149,7 @@ final class PeachBackground extends LayerDrawable {
     double[] layers = painted ? read(core, node) : null;
     double[] border = null;
     ArrayList<double[]> shadows = null;
-    ArrayList<Drawable> parsedLayers = null;
+    ArrayList<TileLayer> parsedLayers = null;
     ArrayList<Integer> parsedClips = null;
     boolean hasClippedLayer = false;
     boolean hasBorderAreaMask = false;
@@ -144,6 +161,10 @@ final class PeachBackground extends LayerDrawable {
     BorderImageLayer borderImage = null;
     Path textClipPath = null;
     int fillClipFlags = 0;
+    InnerBox fillBox = null;
+    ArrayList<InnerBox> innerBoxes = null;
+    boolean blended = false;
+    BlendMode blend = null;
     float blurSigma = 0;
     for (int index = 0; layers != null && index < layers.length;) {
       int flags = (int) layers[index++];
@@ -152,8 +173,11 @@ final class PeachBackground extends LayerDrawable {
       index += length;
       int clipFlags = flags & (TEXT_CLIP | BORDER_AREA_CLIP);
       int kind = flags & ~(TEXT_CLIP | BORDER_AREA_CLIP | NEAREST);
-      if (kind == FILL && length == 0) {
+      if (kind == FILL) {
         fillClipFlags |= clipFlags;
+        if (length == 4) {
+          fillBox = new InnerBox(layers, offset);
+        }
         if ((clipFlags & BORDER_AREA_CLIP) != 0)
           usedBorderMasks |= (clipFlags & TEXT_CLIP) != 0 ? 2 : 1;
         continue;
@@ -207,11 +231,19 @@ final class PeachBackground extends LayerDrawable {
         }
         continue;
       }
-      Drawable layer = null;
+      if (kind == LAYER_BLEND) {
+        // skia and android keep the modes in one order
+        blend = BlendMode.values()[(int) layers[offset]];
+        blended |= blend != BlendMode.SRC_OVER;
+        continue;
+      }
+      TileLayer layer = null;
+      InnerBox inner = null;
       if (kind == IMAGE) {
         PeachImageLoader.Picture picture = images.apply((int) layers[offset]);
         if (picture != null && picture.bitmap != null) {
-          layer = new TileLayer(layers, offset + 1, length == 13 ? offset + 9 : -1,
+          if (length == 13) inner = new InnerBox(layers, offset + 9);
+          layer = new TileLayer(layers, offset + 1, inner,
               picture.bitmap, (flags & NEAREST) == 0, null, null, -1, 0);
         }
       } else if (kind == GRADIENT) {
@@ -226,16 +258,22 @@ final class PeachBackground extends LayerDrawable {
           colors[stop] = Color.argb((float) layers[stopOffset + 4], (float) layers[stopOffset + 1],
               (float) layers[stopOffset + 2], (float) layers[stopOffset + 3]);
         }
+        if ((extra & 4) != 0) inner = new InnerBox(layers, index - 4);
         layer = new TileLayer(layers, (extra & 8) != 0 ? stopOffset + (extra & 1) : -1,
-            (extra & 4) != 0 ? index - 4 : -1, null, false, colors, positions, offset, shape);
+            inner, null, false, colors, positions, offset, shape);
       }
       if (layer != null) {
+        layer.blend = blend;
         if (parsedLayers == null) {
           parsedLayers = new ArrayList<>();
           parsedClips = new ArrayList<>();
         }
         parsedLayers.add(layer);
         parsedClips.add(clipFlags);
+        if (inner != null) {
+          if (innerBoxes == null) innerBoxes = new ArrayList<>();
+          innerBoxes.add(inner);
+        }
         if (clipFlags != 0) {
           hasClippedLayer = true;
           if ((clipFlags & BORDER_AREA_CLIP) != 0)
@@ -248,20 +286,20 @@ final class PeachBackground extends LayerDrawable {
     Bitmap borderAreaTextMask = hasBorderAreaMask && (usedBorderMasks & 2) != 0
         ? raster(core, node, 3, density, null, null) : null;
     ArrayList<double[]> nextShadows = shadows != null ? shadows : NO_SHADOWS;
-    boolean useOrdered = fillClipFlags != 0 || hasClippedLayer;
+    boolean useOrdered = fillClipFlags != 0 || hasClippedLayer || blended;
     boolean hasExtras = clipPath != null || hasMask || borderImage != null
         || textClipPath != null || borderAreaMask != null || borderAreaTextMask != null || useOrdered;
     if (parsedLayers == null && !hasExtras && existing != null && !existing.hasTileLayers()) {
-      existing.update(border, nextShadows, blurSigma);
+      existing.update(border, nextShadows, blurSigma, fillBox);
       return existing;
     }
     Drawable[] drawables;
-    Drawable[] orderedLayers = null;
+    TileLayer[] orderedLayers = null;
     int[] layerClips = null;
     if (useOrdered) {
       drawables = new Drawable[] {new ColorDrawable()};
       if (parsedLayers != null) {
-        orderedLayers = parsedLayers.toArray(new Drawable[0]);
+        orderedLayers = parsedLayers.toArray(new TileLayer[0]);
         layerClips = new int[parsedClips.size()];
         for (int i = 0; i < layerClips.length; i++) layerClips[i] = parsedClips.get(i);
       }
@@ -274,7 +312,70 @@ final class PeachBackground extends LayerDrawable {
     }
     return new PeachBackground(drawables, border, nextShadows, blurSigma, density,
         clipPath, hasMask, maskBitmap, maskRect, borderImage, textClipPath, borderAreaMask,
-        borderAreaTextMask, fillClipFlags, orderedLayers, layerClips);
+        borderAreaTextMask, fillClipFlags, fillBox,
+        innerBoxes != null ? innerBoxes.toArray(new InnerBox[0]) : null, blended, useOrdered,
+        orderedLayers, layerClips);
+  }
+
+  // the corners a box keeps once its edges are taken off
+  private static void innerCorners(float[] corners, float top, float right, float bottom, float left, float[] inner) {
+    for (int corner = 0; corner < 4; corner++) {
+      inner[corner * 2] = Math.max(0, corners[corner * 2] - (corner == 0 || corner == 3 ? left : right));
+      inner[corner * 2 + 1] = Math.max(0, corners[corner * 2 + 1] - (corner < 2 ? top : bottom));
+    }
+  }
+
+  // the padding or the content box a layer is clipped to, by the edges the core gives as parts of the box
+  private static final class InnerBox {
+    private final double[] values;
+    private final int edges;
+    private final RectF box = new RectF();
+    private Path round;
+
+    InnerBox(double[] values, int edges) {
+      this.values = values;
+      this.edges = edges;
+    }
+
+    boolean sameEdges(InnerBox other) {
+      if (other == null) return false;
+      for (int edge = 0; edge < 4; edge++)
+        if (values[edges + edge] != other.values[other.edges + edge]) return false;
+      return true;
+    }
+
+    // `border` is one of solid lines around round corners, or null
+    void update(Rect bounds, float[] corners, boolean rounded, double[] border, float density) {
+      float top = edge(0, bounds.height(), border, density), right = edge(1, bounds.width(), border, density);
+      float bottom = edge(2, bounds.height(), border, density), left = edge(3, bounds.width(), border, density);
+      box.set(bounds.left + left, bounds.top + top,
+          Math.max(bounds.left + left, bounds.right - right), Math.max(bounds.top + top, bounds.bottom - bottom));
+      round = null;
+      if (!rounded) return;
+      float[] inner = new float[8];
+      innerCorners(corners, top, right, bottom, left, inner);
+      round = new Path();
+      round.addRoundRect(box, inner, Path.Direction.CW);
+    }
+
+    // an edge at an opaque border goes on for a pixel under it. two smooth curves that only met would let through what
+    // stands behind the box
+    private float edge(int side, int length, double[] border, float density) {
+      float edge = length * (float) values[edges + side];
+      boolean covered = border != null && edge >= 1 && border[7 + side * 4] >= 1
+          && Math.abs(edge - (float) border[side] * density) < 0.5f;
+      return covered ? edge - 1 : edge;
+    }
+
+    void clip(Canvas canvas) {
+      if (round != null) canvas.clipPath(round);
+      else canvas.clipRect(box);
+    }
+
+    void fill(Canvas canvas, Paint paint) {
+      if (round != null) canvas.drawPath(round, paint);
+      else canvas.drawRect(box, paint);
+    }
   }
 
   private static final class BorderImageLayer {
@@ -328,21 +429,22 @@ final class PeachBackground extends LayerDrawable {
 
   private static final class TileLayer extends Drawable {
     private final double[] values;
-    private final int tile, clip, gradient, shape;
+    private final int tile, gradient, shape;
+    private final InnerBox inner;
     private final Bitmap bitmap;
     private final int[] colors;
     private final float[] positions;
     private final Paint paint = new Paint();
-    private final RectF clipped = new RectF();
+    private BlendMode blend;
     private final RectF destination = new RectF();
     private float firstX, firstY, tileWidth, tileHeight, stepX, stepY;
     private int columns, rows;
 
-    TileLayer(double[] values, int tile, int clip, Bitmap bitmap, boolean filter,
+    TileLayer(double[] values, int tile, InnerBox inner, Bitmap bitmap, boolean filter,
               int[] colors, float[] positions, int gradient, int shape) {
       this.values = values;
       this.tile = tile;
-      this.clip = clip;
+      this.inner = inner;
       this.bitmap = bitmap;
       this.colors = colors;
       this.positions = positions;
@@ -354,13 +456,6 @@ final class PeachBackground extends LayerDrawable {
     @Override protected void onBoundsChange(Rect bounds) {
       float width = bounds.width();
       float height = bounds.height();
-      clipped.set(bounds);
-      if (clip >= 0) {
-        clipped.top += height * values[clip];
-        clipped.right -= width * values[clip + 1];
-        clipped.bottom -= height * values[clip + 2];
-        clipped.left += width * values[clip + 3];
-      }
       if (tile < 0) {
         firstX = bounds.left;
         firstY = bounds.top;
@@ -410,7 +505,8 @@ final class PeachBackground extends LayerDrawable {
 
     @Override public void draw(Canvas canvas) {
       int restore = canvas.save();
-      canvas.clipRect(clipped);
+      if (inner != null) inner.clip(canvas);
+      else canvas.clipRect(getBounds());
       for (int row = 0; row < rows; row++) {
         float y = firstY + row * stepY;
         for (int column = 0; column < columns; column++) {
@@ -438,7 +534,8 @@ final class PeachBackground extends LayerDrawable {
                           float blurSigma, float density, Path clipPath, boolean hasMask,
                           Bitmap maskBitmap, RectF maskRect, BorderImageLayer borderImage,
                           Path textClipPath, Bitmap borderAreaMask, Bitmap borderAreaTextMask,
-                          int fillClipFlags, Drawable[] orderedLayers, int[] layerClips) {
+                          int fillClipFlags, InnerBox fillBox, InnerBox[] innerBoxes, boolean blended,
+                          boolean ordered, TileLayer[] orderedLayers, int[] layerClips) {
     super(layers);
     this.border = border;
     this.shadows = shadows;
@@ -453,6 +550,10 @@ final class PeachBackground extends LayerDrawable {
     this.borderAreaMask = borderAreaMask;
     this.borderAreaTextMask = borderAreaTextMask;
     this.fillClipFlags = fillClipFlags;
+    this.fillBox = fillBox;
+    this.innerBoxes = innerBoxes;
+    this.blended = blended;
+    this.ordered = ordered;
     this.orderedLayers = orderedLayers;
     this.layerClips = layerClips;
   }
@@ -460,7 +561,7 @@ final class PeachBackground extends LayerDrawable {
   boolean hasTileLayers() {
     return getNumberOfLayers() > 1 || clipPath != null || hasMask || borderImage != null
         || textClipPath != null || borderAreaMask != null || borderAreaTextMask != null
-        || fillClipFlags != 0 || orderedLayers != null;
+        || ordered;
   }
 
   private static PeachBackground from(View view) {
@@ -473,20 +574,56 @@ final class PeachBackground extends LayerDrawable {
     return null;
   }
 
-  static int beginDraw(View view, Canvas canvas) {
-    PeachBackground bg = from(view);
-    return bg != null ? bg.beginViewDraw(view, canvas) : -1;
+  // css blurs a box and then clips and masks it, where a view's effect runs over what its canvas has cut
+  boolean cutsBlur(View view) { return blurSigma > 0.5f && (clipPath != null || hasMask) && view instanceof Cut; }
+
+  // a view whose draw goes through beginDraw and endDraw. any other is neither clipped nor masked
+  interface Cut {}
+
+  static RenderEffect blurEffect(float sigma) {
+    // hwui turns a blur effect's radius into the sigma 0.57735 * radius + 0.5
+    float radius = (sigma - 0.5f) / 0.57735f;
+    return sigma > 0.5f ? RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.DECAL) : null;
   }
 
-  static void endDraw(View view, Canvas canvas, int saved) {
-    if (saved < 0) return;
+  // what cuts the view, which draws on `content` until endDraw, or null where nothing does
+  static PeachBackground beginDraw(View view, Canvas canvas) {
     PeachBackground bg = from(view);
-    if (bg != null) bg.endViewDraw(view, canvas, saved);
-    else canvas.restoreToCount(saved);
+    if (bg == null || (bg.clipPath == null && !bg.hasMask)) return null;
+    if (bg.cutsBlur(view) && canvas.isHardwareAccelerated()) bg.content = bg.beginBlur(view);
+    else {
+      bg.saved = bg.cut(view, canvas);
+      bg.content = canvas;
+    }
+    return bg;
   }
 
-  private int beginViewDraw(View view, Canvas canvas) {
-    if (clipPath == null && !hasMask) return -1;
+  void endDraw(View view, Canvas canvas) {
+    if (content != canvas) {
+      blurred.endRecording();
+      saved = cut(view, canvas);
+      canvas.translate(view.getScrollX(), view.getScrollY());
+      canvas.drawRenderNode(blurred);
+      blurred = null;
+      canvas.translate(-view.getScrollX(), -view.getScrollY());
+    }
+    content = null;
+    endViewDraw(view, canvas, saved);
+  }
+
+  private RecordingCanvas beginBlur(View view) {
+    // a new one each time, since the stretch of a scroller pulled past its end stays on the node it was drawn on
+    blurred = new RenderNode("blurred box");
+    blurred.setClipToBounds(false);
+    if (blur == null) blur = blurEffect(blurSigma);
+    blurred.setRenderEffect(blur);
+    blurred.setPosition(0, 0, view.getWidth(), view.getHeight());
+    RecordingCanvas recorded = blurred.beginRecording();
+    recorded.translate(-view.getScrollX(), -view.getScrollY());
+    return recorded;
+  }
+
+  private int cut(View view, Canvas canvas) {
     int scrollX = view.getScrollX(), scrollY = view.getScrollY();
     if (hasMask) {
       if (maskBitmap == null || maskRect == null || maskRect.isEmpty()) {
@@ -535,11 +672,13 @@ final class PeachBackground extends LayerDrawable {
     return Color.argb((float) spec[at + 3], (float) spec[at], (float) spec[at + 1], (float) spec[at + 2]);
   }
 
-  private void update(double[] nextBorder, ArrayList<double[]> nextShadows, float nextBlur) {
+  private void update(double[] nextBorder, ArrayList<double[]> nextShadows, float nextBlur, InnerBox nextFill) {
+    if (blurSigma != nextBlur) blur = null;
     blurSigma = nextBlur;
-    boolean shadowsSame = sameShadows(shadows, nextShadows);
-    if (shadowsSame && Arrays.equals(border, nextBorder)) return;
-    if (shadowsSame && ringPaint != null && border != null && nextBorder != null
+    boolean restSame = sameShadows(shadows, nextShadows)
+        && (nextFill == null ? fillBox == null : nextFill.sameEdges(fillBox));
+    if (restSame && Arrays.equals(border, nextBorder)) return;
+    if (restSame && ringPaint != null && border != null && nextBorder != null
         && border[20] == 0 && nextBorder[20] == 0
         && border[0] == nextBorder[0] && border[1] == nextBorder[1]
         && border[2] == nextBorder[2] && border[3] == nextBorder[3]) {
@@ -551,21 +690,27 @@ final class PeachBackground extends LayerDrawable {
         sameColor &= nextBorder[side] <= 0 || borderSideColor(nextBorder, side) == nextColor;
       if (sameColor) {
         border = nextBorder;
+        boolean covers = Color.alpha(nextColor) == 255, covered = Color.alpha(ringPaint.getColor()) == 255;
         ringPaint.setColor(nextColor);
+        if (fillBox != null && covers != covered) updateInnerBoxes(getBounds());
         invalidateSelf();
         return;
       }
     }
     border = nextBorder;
     shadows = nextShadows;
+    fillBox = nextFill;
     updateBorder(getBounds());
+    updateInnerBoxes(getBounds());
     invalidateSelf();
   }
 
   void setColor(int color) {
+    boolean drawsColor = ordered || fillBox != null;
+    if (drawsColor && fillColor != color) invalidateSelf();
     fillColor = color;
     ColorDrawable fill = (ColorDrawable) getDrawable(0);
-    int base = (fillClipFlags != 0 || orderedLayers != null) ? Color.TRANSPARENT : color;
+    int base = drawsColor ? Color.TRANSPARENT : color;
     if (fill.getColor() != base) fill.setColor(base);
   }
 
@@ -613,6 +758,15 @@ final class PeachBackground extends LayerDrawable {
       shape.addRoundRect(borderBox, shapeRadii, Path.Direction.CW);
     }
     updateBorder(bounds);
+    updateInnerBoxes(bounds);
+  }
+
+  private void updateInnerBoxes(Rect bounds) {
+    if (bounds.isEmpty()) return;
+    double[] solid = radii != null && border != null && border[20] == 0 ? border : null;
+    if (fillBox != null) fillBox.update(bounds, borderCorners, radii != null, solid, density);
+    if (innerBoxes != null)
+      for (InnerBox box : innerBoxes) box.update(bounds, borderCorners, radii != null, solid, density);
   }
 
   private void updateBorder(Rect bounds) {
@@ -642,16 +796,12 @@ final class PeachBackground extends LayerDrawable {
     }
     RectF inner = paddingBox;
     inner.set(outer.left + widths[3], outer.top + widths[0], outer.right - widths[1], outer.bottom - widths[2]);
-    float[] innerCorners = paddingCorners;
-    for (int corner = 0; corner < 4; corner++) {
-      innerCorners[corner * 2] = Math.max(0, corners[corner * 2] - widths[corner == 0 || corner == 3 ? 3 : 1]);
-      innerCorners[corner * 2 + 1] = Math.max(0, corners[corner * 2 + 1] - widths[corner < 2 ? 0 : 2]);
-    }
+    innerCorners(corners, widths[0], widths[1], widths[2], widths[3], paddingCorners);
     updateShadows(bounds);
     if (border == null) return;
     contentClip = new Path();
     if (inner.width() > 0 && inner.height() > 0)
-      contentClip.addRoundRect(inner, innerCorners, Path.Direction.CW);
+      contentClip.addRoundRect(inner, paddingCorners, Path.Direction.CW);
     boolean sameWidths = widths[0] == widths[1] && widths[0] == widths[2] && widths[0] == widths[3];
     // a side without width shows no color
     int shown = 0;
@@ -821,7 +971,9 @@ final class PeachBackground extends LayerDrawable {
 
   @Override public void draw(Canvas canvas) {
     if (!shadows.isEmpty()) drawShadows(canvas);
-    if (fillClipFlags == 0 && orderedLayers == null) {
+    if (!ordered) {
+      // it lies within the shape, below the layers
+      if (fillBox != null && Color.alpha(fillColor) != 0) drawBackgroundEntry(canvas, null, getBounds());
       if (radii == null) {
         super.draw(canvas);
       } else {
@@ -831,11 +983,29 @@ final class PeachBackground extends LayerDrawable {
         canvas.restoreToCount(restore);
       }
     } else {
+      Rect bounds = getBounds();
+      int restore = canvas.getSaveCount();
+      if (blended) {
+        canvas.save();
+        // the corners cut the finished blend
+        if (radii != null) canvas.clipPath(shape);
+        canvas.saveLayer(bounds.left, bounds.top, bounds.right, bounds.bottom, null);
+      }
       if (Color.alpha(fillColor) != 0) drawClipped(canvas, fillClipFlags, null);
       if (orderedLayers != null) {
-        for (int index = 0; index < orderedLayers.length; index++)
-          drawClipped(canvas, layerClips[index], orderedLayers[index]);
+        for (int index = 0; index < orderedLayers.length; index++) {
+          TileLayer layer = orderedLayers[index];
+          int mixed = canvas.getSaveCount();
+          if (blended && layer.blend != BlendMode.SRC_OVER) {
+            if (blendPaint == null) blendPaint = new Paint();
+            blendPaint.setBlendMode(layer.blend);
+            canvas.saveLayer(bounds.left, bounds.top, bounds.right, bounds.bottom, blendPaint);
+          }
+          drawClipped(canvas, layerClips[index], layer);
+          canvas.restoreToCount(mixed);
+        }
       }
+      canvas.restoreToCount(restore);
     }
     if (!shadows.isEmpty()) drawInsetShadows(canvas);
     if (borderImage != null) borderImage.draw(canvas);
@@ -852,7 +1022,8 @@ final class PeachBackground extends LayerDrawable {
   private void drawClipped(Canvas canvas, int clip, Drawable layer) {
     Rect bounds = getBounds();
     if (clip == 0) {
-      if (radii == null) {
+      // the box a clipped color fills lies within the shape
+      if (radii == null || blended || (layer == null && fillBox != null)) {
         drawBackgroundEntry(canvas, layer, bounds);
       } else {
         int restore = canvas.save();
@@ -883,9 +1054,10 @@ final class PeachBackground extends LayerDrawable {
       layer.draw(canvas);
       return;
     }
-    if (clippedFillPaint == null) clippedFillPaint = new Paint();
+    if (clippedFillPaint == null) clippedFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     clippedFillPaint.setColor(fillColor);
-    canvas.drawRect(bounds, clippedFillPaint);
+    if (fillBox != null) fillBox.fill(canvas, clippedFillPaint);
+    else canvas.drawRect(bounds, clippedFillPaint);
   }
 
   private void drawRing(Canvas canvas) {

@@ -38,6 +38,7 @@ extern "C" double peach_host_invoke(const char* name, const double*, int) {
 #include <unordered_set>
 #include "../../native/core/style/cascade/rule_set.h"
 #include "../../native/core/style/style_entries.h"
+#include "../../native/composite/layer_types.h"
 #include "../peach_core_css.h"
 #include <string>
 #include <string_view>
@@ -666,6 +667,65 @@ static void contract() {
     check(peach_core_impl::readMount(cullCore, cullSurface, visitNode, &walkState, false, false, nullptr, skipNode) == PEACH_OK);
     check(!visited.contains(footer));
     check(visited.contains(purple));
+    // the host fills a background color by itself, up to the edges its background-clip leaves
+    check(peach_txn_begin(cullCore, cullSurface, &txn) == PEACH_OK);
+    const auto clipped = cssNode(PEACH_NODE_BOX, main, {});
+    check(peach_txn_commit(txn) == PEACH_OK);
+    double paintTime = 17;
+    struct Background { std::optional<std::array<double, 4>> edges; uint64_t revision = 0; };
+    const auto background = [&](std::string_view clip, std::string_view padding, std::string_view color = {},
+                                std::string_view border = "4px solid black") {
+      Styles style = {{"display", "block"}, {"width", "100px"}, {"height", "60px"}, {"padding", padding},
+          {"border", border}, {"background-clip", clip}};
+      if (!color.empty()) style.emplace_back("background-color", color);
+      check(peach_txn_begin(cullCore, cullSurface, &txn) == PEACH_OK);
+      cssStyle(clipped, style);
+      check(peach_txn_commit(txn) == PEACH_OK);
+      check(peach_core_frame(cullCore, cullSurface, paintTime++) == PEACH_OK);
+      Background result;
+      struct Reading { peach_node node; uint64_t revision; } reading{clipped, 0};
+      check(peach_core_impl::readMount(cullCore, cullSurface, [](void* user, const peach_mount_node* node) {
+        auto& reading = *static_cast<Reading*>(user);
+        if (node->node == reading.node) reading.revision = node->background_revision;
+      }, &reading, false, false, nullptr, nullptr) == PEACH_OK);
+      result.revision = reading.revision;
+      const peach_core_impl::SurfaceScope scope(cullCore, cullSurface);
+      result.edges = peach_core_impl::layersFillInsets(cullCore, peach_core_impl::slotOf(cullCore, clipped));
+      return result;
+    };
+    // as parts of a box 88 px high and 128 px wide
+    const auto leaves = [](const Background& of, double edge) {
+      return of.edges && std::abs((*of.edges)[0] - edge / 88) < 1e-9 && std::abs((*of.edges)[1] - edge / 128) < 1e-9 &&
+          std::abs((*of.edges)[2] - edge / 88) < 1e-9 && std::abs((*of.edges)[3] - edge / 128) < 1e-9;
+    };
+    check(!background("border-box", "10px", "red").edges);
+    const auto toPadding = background("padding-box", "10px", "red");
+    check(leaves(toPadding, 4));
+    const auto toContent = background("content-box", "10px", "red");
+    check(leaves(toContent, 14) && toContent.revision != toPadding.revision);
+    // a box that draws nothing needs no view, whatever its background-clip
+    check(!background("content-box", "10px", {}, "0").revision && background("content-box", "10px", "red", "0").revision);
+    // without a color the host is told no edges, so one that comes brings them
+    const auto bare = background("content-box", "10px");
+    check(background("content-box", "10px", "red").revision != bare.revision);
+    // another color keeps the background the host has, other edges do not
+    check(background("content-box", "10px", "blue").revision == toContent.revision);
+    check(background("content-box", "9px 11px", "blue").revision != toContent.revision);
+    // and it mixes the layers by the mode told ahead of each, the lowest layer first
+    check(peach_txn_begin(cullCore, cullSurface, &txn) == PEACH_OK);
+    cssStyle(clipped, {{"display", "block"}, {"width", "100px"}, {"height", "60px"},
+        {"background-image", "linear-gradient(red, blue), linear-gradient(blue, red)"},
+        {"background-blend-mode", "multiply, screen"}});
+    check(peach_txn_commit(txn) == PEACH_OK);
+    check(peach_core_frame(cullCore, cullSurface, paintTime++) == PEACH_OK);
+    std::vector<double> layers, modes;
+    {
+      const peach_core_impl::SurfaceScope scope(cullCore, cullSurface);
+      peach_core_impl::painterGradientPaint(cullCore, peach_core_impl::slotOf(cullCore, clipped), layers);
+    }
+    for (size_t at = 0; at < layers.size(); at += 2 + size_t(layers[at + 1]))
+      modes.push_back(layers[at] == peach_composite::kPaintLayerBlendItem ? layers[at + 2] : -1);
+    check(modes == std::vector<double>{14, -1, 24, -1}); // screen and multiply, as skia numbers them
     peach_core_destroy(cullCore);
   }
 }

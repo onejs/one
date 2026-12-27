@@ -43,7 +43,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongPredicate;
 
-final class PeachEditText extends EditText {
+final class PeachEditText extends EditText implements PeachBackground.Cut {
   private boolean themeHint = true;
   interface EventListener {
     void send(long node, String name, String payload);
@@ -886,8 +886,8 @@ final class PeachEditText extends EditText {
   }
 
   @Override public void draw(Canvas canvas) {
-    int saved = PeachBackground.beginDraw(this, canvas);
-    super.draw(canvas);
-    PeachBackground.endDraw(this, canvas, saved);
+    PeachBackground cut = PeachBackground.beginDraw(this, canvas);
+    super.draw(cut == null ? canvas : cut.content);
+    if (cut != null) cut.endDraw(this, canvas);
   }
 }
