@@ -424,7 +424,7 @@ async function runCommand(
       cacheKey: String(Date.now()),
     }
     if (command === 'export') {
-      const exported = await exportStaticApp(options)
+      const exported = await exportStaticApp({ ...options, sourcemap: values.sourcemap })
       console.log(`Exported web · ${relative(root, exported) || '.'}`)
     } else {
       const started = performance.now()

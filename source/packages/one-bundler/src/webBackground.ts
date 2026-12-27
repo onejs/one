@@ -8,7 +8,7 @@ import { createModuleResolver } from './moduleResolver'
 import { extractNativeBackground } from './nativeBackground'
 import { parseSync, Visitor } from './oxc'
 import { SourceEdits } from './sourceEdits'
-import { composeSourceMaps } from './sourceMap'
+import { composeSourceMaps, remapSourceMap, type FlatSourceMap } from './sourceMap'
 import { virtualNamespace, type CompilerPlugin, type LoadedModule } from './types'
 import type { BuildArtifact, BuildConfig } from 'bun'
 
@@ -35,6 +35,7 @@ type WorkerBuildOptions = {
   plugins: readonly CompilerPlugin[]
   define: Record<string, string>
   conditions?: string[]
+  sourcemap?: boolean
 }
 
 export function createWebBackground(options: {
@@ -109,10 +110,12 @@ export function createWebBackground(options: {
     if (!url) throw new Error(`[one background] no output for ${file}`)
     return url
   }
-  function link(contents: string) {
-    return contents.replace(workerReference, (_reference, file: string) =>
-      workerUrl(file),
-    )
+  function link(contents: string, edits?: SourceEdits) {
+    return contents.replace(workerReference, (reference, file: string, index: number) => {
+      const url = workerUrl(file)
+      edits?.overwrite(index, index + reference.length, url)
+      return url
+    })
   }
   async function assertLinked(outputs: readonly BuildArtifact[]) {
     for (const output of outputs) {
@@ -248,7 +251,9 @@ export function createWebBackground(options: {
           },
         }).visit(program)
         if (!code.hasChanged()) return transformed
-        const map = code.generateMap({ hires: true }).toString()
+        const map = code
+          .generateMap({ source: id, includeContent: true, hires: true })
+          .toString()
         return {
           ...module,
           contents: code.toString(),
@@ -257,7 +262,10 @@ export function createWebBackground(options: {
       },
     },
   }
-  async function bundle(options: WorkerBuildOptions & { files: readonly string[] }) {
+  async function bundle(
+    options: WorkerBuildOptions & { files: readonly string[] },
+    maps?: Map<string, FlatSourceMap>,
+  ) {
     const resolveWorkerImport = createModuleResolver()({
       conditionNames: ['browser', 'import', 'default', ...(options.conditions ?? [])],
       extensions: ['.tsx', '.ts', '.jsx', '.js', '.mjs', '.cjs', '.json'],
@@ -299,6 +307,7 @@ export function createWebBackground(options: {
       conditions: options.conditions,
       format: 'esm',
       entrypoints: options.files.map((file) => `virtual:${file}`),
+      sourcemap: maps ? 'external' : 'none',
       splitting: !development,
       modulePreload: false,
       naming: {
@@ -315,10 +324,19 @@ export function createWebBackground(options: {
     const result = await build(buildOptions)
     if (!result.success)
       throw new AggregateError(result.logs, 'background worker build failed')
+    if (maps) {
+      for (const output of result.outputs) {
+        if (output.path.endsWith('.js') && output.sourcemap) {
+          const map = host.mapOutput(await output.sourcemap.json())
+          maps.set(builtReferenceId(output.path), map)
+        }
+      }
+    }
     return result.outputs
   }
 
   async function emit(assets: Map<string, Blob>, options: WorkerBuildOptions) {
+    const maps = options.sourcemap ? new Map<string, FlatSourceMap>() : undefined
     const bundled = new Map<
       string,
       { code: string; type: string; references: string[] }
@@ -327,7 +345,8 @@ export function createWebBackground(options: {
     if (!files.length) return false
     while (files.length) {
       const entries = new Set(files)
-      for (const output of await bundle({ ...options, files })) {
+      for (const output of await bundle({ ...options, files }, maps)) {
+        if (output.kind === 'sourcemap') continue
         const filename = basename(output.path).replace(/^virtual:/, '')
         const entryId = builtReferenceId(output.path)
         const isEntry = output.kind === 'entry-point' && entries.delete(entryId)
@@ -353,16 +372,36 @@ export function createWebBackground(options: {
       )
     }
 
+    // Linking changes generated columns, and the final filename depends on the linked code.
+    function rewrite(id: string, code: string, resolveUrl: (url: string) => string) {
+      const map = maps?.get(id)
+      if (!map) return code.replace(builtReference, resolveUrl)
+      const edits = new SourceEdits(code)
+      for (const match of code.matchAll(builtReference)) {
+        edits.overwrite(match.index, match.index + match[0].length, resolveUrl(match[0]))
+      }
+      if (!edits.hasChanged()) return code
+      const linked = remapSourceMap(edits.generateMap({ hires: true }), () => ({ map }))
+      linked.debugId = map.debugId
+      maps?.set(id, linked)
+      return edits.toString()
+    }
     function publish(id: string, filename: string, code: string, type: string) {
       const path = prefix + filename
       assets.set(path, new Blob([code], { type }))
+      const map = maps?.get(id)
+      if (map) {
+        map.file = basename(filename)
+        const blob = new Blob([JSON.stringify(map)], { type: 'application/json' })
+        assets.set(path + '.map', blob)
+      }
       workerUrls.set(id, basePath + path)
     }
     while (bundled.size) {
       let progressed = false
       for (const [id, { code, type, references }] of bundled) {
         if (references.some((file) => bundled.has(file))) continue
-        const contents = code.replace(builtReference, (url) => {
+        const contents = rewrite(id, code, (url) => {
           const file = builtReferenceId(url)
           return file === id ? '' : workerUrl(file)
         })
@@ -388,7 +427,7 @@ export function createWebBackground(options: {
       const members = [...cycle]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([id, { code, type }]) => {
-          const contents = code.replace(builtReference, (url) => {
+          const contents = rewrite(id, code, (url) => {
             const file = builtReferenceId(url)
             return cycle.has(file) ? `./${file}` : workerUrl(file)
           })
