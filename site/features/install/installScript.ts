@@ -91,8 +91,8 @@ if [ "$PLATFORM" = "darwin" ] && [ "$ARCH" != "arm64" ]; then
 fi
 
 if [ "$ONE_VERSION" = "latest" ]; then
-  ONE_VERSION="$(curl -fsSL "$RELEASE_ORIGIN/channels/$ONE_CHANNEL" | tr -d '[:space:]')" ||
-    fail "could not resolve the current one version for channel $ONE_CHANNEL"
+  ONE_VERSION="$(curl -fsSL "$RELEASE_ORIGIN/channels/$ONE_CHANNEL")" ||
+    fail "could not download $RELEASE_ORIGIN/channels/$ONE_CHANNEL (your network may be blocking it)"
 fi
 
 printf '%s' "$ONE_VERSION" | grep -Eq '^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$' ||

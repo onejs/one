@@ -4,7 +4,7 @@ export const SITE_CONFIG = {
   mode: 'public' as 'preview' | 'public',
   defaultOrigin: 'https://onestack.dev',
   releaseChannel: 'latest' as 'preview' | 'latest',
-  cliOrigin: 'https://r2.rnxsim.com/one-cli',
+  cliOrigin: 'https://r2.peachsim.com/one-cli',
   npmPublished: true,
 }
 
