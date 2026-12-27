@@ -799,6 +799,18 @@ void peach_core_impl::flushPainterStyles(int slot, PainterStyleQueue& queue) {
 static void verifyStampedStyle(peach_core* core, int slot, std::span<const uint8_t> bytes);
 #endif
 
+// what a node's own style has to say on whether tab reaches it, or anything in it (native/core/dom/focus.cpp)
+struct ShownToFocus {
+  bool displayed, visible;
+  ShownToFocus(peach_core* core, int slot) {
+    const auto& layout = core->cold[slot].layout();
+    displayed = !layout.unit[peach_core_style::k_display] ||
+        layout.value[peach_core_style::k_display] != PEACH_ENUM_display_none;
+    visible = peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_visible;
+  }
+  bool operator==(const ShownToFocus&) const = default;
+};
+
 static void applyStyleRecords(peach_core* core, int slot, std::span<const uint8_t> bytes,
                               bool& layout, bool& transform, bool conservative,
                               std::vector<peach_style_entry>& painterEntries,
@@ -828,6 +840,7 @@ static void applyStyleRecords(peach_core* core, int slot, std::span<const uint8_
       }
     }
   }
+  const auto shown = layersWatchTabStops(core) ? std::optional(ShownToFocus(core, slot)) : std::nullopt;
   const bool tracksProjection = !conservative && peach_layout::usesCssLayout(slot);
   const bool stacked = tracksProjection && cssStackingContext(core, slot);
   std::span<const peach_style_entry> transforms;
@@ -1021,6 +1034,7 @@ static void applyStyleRecords(peach_core* core, int slot, std::span<const uint8_
   if (layoutEdit)
     core->cold[slot].layoutStyle = core->layoutStyles.replace(previousLayout, *layoutEdit);
   if (captureLayout) prepared->layout = core->layoutStyles.hold(node.layoutStyle);
+  if (shown && *shown != ShownToFocus(core, slot)) layersTabStopsChanged(core);
   if (transformChanged) {
     transform = true;
     transformStyleCommit(core, slot, placementOnly && (!opacity || retainImagePaint), !retainImagePaint);
@@ -3993,6 +4007,9 @@ class ClosureCssHost final : public ClosureDomHost<CssHost> {
   bool hasSelection(int slot) const override { return !textSelectedRanges(core_, slot).empty(); }
   uint32_t domOwnListen(int slot) const override { return peach_core_impl::domOwnListen(core_->domListen, slot); }
   bool hearsMotion(int slot) const override { return domHearsMotion(core_, slot); }
+  void controlStyleChanged(int slot) override {
+    event(core_, peach_event{PEACH_EVENT_CONTROL_STYLE, core_->active->surface, handle(slot), hostNow()});
+  }
   void motionEvent(int slot, peach_css_motion_kind kind, std::string_view name, double elapsed) override {
     peach_event motion{PEACH_EVENT_CSS_MOTION, core_->active->surface, handle(slot), hostNow()};
     motion.data.css_motion = cssMotionEvent(kind, name, elapsed);
@@ -4635,6 +4652,11 @@ int cssPointerTarget(peach_core* core, int slot) {
 bool cssStyleDisabled(peach_core* core, int slot) {
   ClosureCssHost host(core);
   return cssStyleDisabled(host, slot);
+}
+
+uint64_t cssStyleDisabledRevision(peach_core* core) {
+  ClosureCssHost host(core);
+  return cssStyleDisabledRevision(host);
 }
 
 uint8_t cssStyleTouchAction(peach_core* core, int slot) {

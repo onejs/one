@@ -4,6 +4,7 @@
 #import "OneMacosTextInputHosting.h"
 #include "../core/core.h"
 #include "../core/css.h"
+#include "../native/DesktopFieldStyle.h"
 #include <algorithm>
 #include <cmath>
 
@@ -145,8 +146,7 @@ static NSDictionary* fieldLineAttributes(peach_core* core, peach_node node, NSDi
       [_insets[key] getValue:&insets];
       input.contentInsets = insets;
     }
-    NSDictionary* attrs = _attributes[key] ?: @{NSFontAttributeName: [NSFont systemFontOfSize:14], NSForegroundColorAttributeName: NSColor.textColor};
-    [input configure:_props[key] attributes:attrs];
+    [input configure:_props[key] attributes:_attributes[key]];
     if (host) {
       if (input.superview != host) [host addSubview:input];
       input.frame = host.bounds;
@@ -211,14 +211,31 @@ static NSDictionary* fieldLineAttributes(peach_core* core, peach_node node, NSDi
   NSNumber* key = @(node);
   _hosts[key] = host;
   const peach_text_record* record = nullptr;
-  peach_text_record_read(_core, node, &record);
-  NSDictionary* attributes = @{NSFontAttributeName: [NSFont systemFontOfSize:14], NSForegroundColorAttributeName: NSColor.textColor};
-  if (record && record->run_count) {
+  NSDictionary* attributes;
+  NSDictionary* props = _props[key];
+  if (props[@"domRevision"]) {
+    const auto style = peach::desktop::resolveFieldStyle(_core, node, {});
+    const auto ink = style.color.value_or(peach::desktop::FieldColor{});
+    const int weight = peach::desktop::parseCssFontWeight(style.weight);
+    const bool italic = peach::desktop::computedCssValue(_core, node, "font-style") == "italic";
+    NSFont* font = macFont(@(style.family.c_str()), std::max(0.01, style.size.value_or(14)), weight ? weight : 400, italic);
+    NSMutableParagraphStyle* paragraph = [NSMutableParagraphStyle new];
+    if (style.align == "center") paragraph.alignment = NSTextAlignmentCenter;
+    else if (style.align == "justify") paragraph.alignment = NSTextAlignmentJustified;
+    else if (style.align == "right") paragraph.alignment = NSTextAlignmentRight;
+    else if (style.align == "left") paragraph.alignment = NSTextAlignmentLeft;
+    else {
+      const bool rtl = peach::desktop::computedCssValue(_core, node, "direction") == "rtl";
+      paragraph.alignment = (style.align == "end") != rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
+    }
+    attributes = @{NSFontAttributeName: font, NSParagraphStyleAttributeName: paragraph,
+        NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:ink.r green:ink.g blue:ink.b alpha:ink.a]};
+  } else if (peach_text_record_read(_core, node, &record) == PEACH_OK && record->run_count) {
     peach_text_record probe = *record;
     peach_text_run run = record->runs[0];
     probe.utf8 = " "; probe.len = 1; probe.runs = &run; probe.run_count = 1; run.start = 0; run.end = 1;
     attributes = [PeachMacAttributedText(_core, &probe) attributesAtIndex:0 effectiveRange:nil];
-  }
+  } else attributes = @{NSFontAttributeName: [NSFont systemFontOfSize:14], NSForegroundColorAttributeName: NSColor.textColor};
   attributes = fieldLineAttributes(_core, node, attributes);
   _attributes[key] = attributes;
   peach_element_geometry geometry{};
@@ -229,7 +246,6 @@ static NSDictionary* fieldLineAttributes(peach_core* core, peach_node node, NSDi
       std::max(0.0, bounds.height - content.y - content.height),
       std::max(0.0, bounds.width - content.x - content.width));
   _insets[key] = [NSValue valueWithBytes:&insets objCType:@encode(NSEdgeInsets)];
-  NSDictionary* props = _props[key];
   OneMacosTextInputHostView* input = _inputs[key];
   if (!input && [props[@"multiline"] boolValue] && ![props[@"autoFocus"] boolValue] && !_commands[key].count) {
     PeachMacDeferredTextView* deferred = _deferred[key];

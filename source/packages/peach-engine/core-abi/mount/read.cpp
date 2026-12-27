@@ -113,10 +113,13 @@ void visitNode(peach_core* core, int slot, int parent, const MountWalk& walk, co
       (i[kPaintBits] & kPaintFill) && peach_layout::inlineBoxPainted(slot)
           ? peach_layout::inlineFragments(slot) : nullptr;
   const bool hasInlineFragments = inlinePieces && inlinePieces->size() >= 2;
+  constexpr int clippedFill = kPaintFill | kPaintGradient;
+  const auto fillInsets = (i[kPaintBits] & clippedFill) == clippedFill && !hasInlineFragments
+      ? layersFillInsets(core, slot) : std::nullopt;
   const bool ownVisible = peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_visible;
   if (hasClipOrMask || blur > 0 ||
       (ownVisible && (hasGradient || hasBorder || hasShadows || hasBorderImage || hasBackgroundClip ||
-                      hasInlineFragments))) {
+                      fillInsets || hasInlineFragments))) {
     if (hasInlineFragments) {
       // wrapped inline fragments depend on layout geometry, not just localPaintRevision
       uint64_t hash = 14695981039346656037ull;
@@ -131,15 +134,18 @@ void visitNode(peach_core* core, int slot, int parent, const MountWalk& walk, co
         mix(std::bit_cast<uint64_t>(piece.height + 0.0));
       }
       node.background_revision = (hash & ~(uint64_t{1} << 63)) | (uint64_t{1} << 62);
-    } else if (hasBorder && !hasGradient && !hasShadows && blur <= 0 && !hasClipOrMask && !hasBorderImage &&
-        !hasBackgroundClip) {
-      // hash border values alone so background-color transitions never bump background_revision
+    } else if ((hasBorder || fillInsets) && !hasGradient && !hasShadows && blur <= 0 && !hasClipOrMask &&
+        !hasBorderImage && !hasBackgroundClip) {
+      // the color itself travels separately and can animate without rebuilding the drawable
       uint64_t hash = 14695981039346656037ull;
       const auto mix = [&](uint64_t word) { hash = (hash ^ word) * 1099511628211ull; };
-      for (int side = 0; side < 4; ++side) mix(std::bit_cast<uint64_t>(d[kBorderWidths + side] + 0.0));
-      const auto* colors = core->table->floats(slot) + kBorderColors;
-      for (int c = 0; c < 16; ++c) mix(std::bit_cast<uint32_t>(colors[c] + 0.0f));
-      mix((i[kPaintBits] >> kPaintBorderStyleShift) & kPaintBorderStyleMask);
+      if (hasBorder) {
+        for (int side = 0; side < 4; ++side) mix(std::bit_cast<uint64_t>(d[kBorderWidths + side] + 0.0));
+        const auto* colors = core->table->floats(slot) + kBorderColors;
+        for (int c = 0; c < 16; ++c) mix(std::bit_cast<uint32_t>(colors[c] + 0.0f));
+        mix((i[kPaintBits] >> kPaintBorderStyleShift) & kPaintBorderStyleMask);
+      }
+      if (fillInsets) for (const double inset : *fillInsets) mix(std::bit_cast<uint64_t>(inset + 0.0));
       node.background_revision = hash | (uint64_t{1} << 63);
     } else {
       node.background_revision = 1 + 2 * static_cast<uint64_t>(core->cold[slot].localPaintRevision)

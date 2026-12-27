@@ -69,6 +69,7 @@ export function readEvents(
     } else if (
       type === EventType.textSelect ||
       type === EventType.textLink ||
+      type === EventType.controlStyle ||
       type === resizeEventType
     ) {
       events.push({ ...base, type })

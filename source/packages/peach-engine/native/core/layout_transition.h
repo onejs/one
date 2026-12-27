@@ -14,6 +14,7 @@ namespace peach_layout_transition {
 // the node in `slot` received its first laid-out frame
 void framed(int slot);
 void retire(int slot);
+void reset();
 bool hasAny();
 void discard(peach_node root);
 uintptr_t capture(peach_node root, bool removals);

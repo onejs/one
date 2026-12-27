@@ -46,7 +46,7 @@ struct CachedMacShaderPipeline {
   if (shader) shader->disposed.store(true, std::memory_order_release);
   auto droppedShader = std::move(shader);
   auto droppedState = std::move(shaderDrawState);
-  auto droppedCanvas = (canvas.surface || canvas.device || canvas.held)
+  auto droppedCanvas = (canvas.surface || canvas.blit.device)
       ? std::make_shared<peach::apple::CanvasSurface>(std::move(canvas)) : nullptr;
   if (droppedShader || droppedState || droppedCanvas) {
     CALayer* layer = self.layer;
@@ -105,14 +105,6 @@ static const wgpu::Instance& macGPUInstance() {
   return instance;
 }
 
-static wgpu::Surface macGPUSurface(CALayer* layer) {
-  wgpu::SurfaceSourceMetalLayer metal;
-  metal.layer = (__bridge void*)layer;
-  wgpu::SurfaceDescriptor descriptor;
-  descriptor.nextInChain = &metal;
-  return macGPUInstance().CreateSurface(&descriptor);
-}
-
 @implementation PeachMacGPU {
   NSView* _root;
   wgpu::Device _device, _shaderDrawDevice;
@@ -146,6 +138,20 @@ static wgpu::Surface macGPUSurface(CALayer* layer) {
   return self;
 }
 
+- (void)dealloc {
+  [NSNotificationCenter.defaultCenter removeObserver:self];
+  for (PeachMacGPUView* view in _clockShaders) view->shaderClock.stop();
+  [_clockShaders removeAllObjects];
+  if (_shaderDrawQueue) {
+    __block auto plainPipelines = std::move(_plainPipelines);
+    __block auto shaderDrawDevice = std::move(_shaderDrawDevice);
+    dispatch_async(_shaderDrawQueue, ^{
+      plainPipelines.clear();
+      shaderDrawDevice = nullptr;
+    });
+  }
+}
+
 - (NSView*)view:(peach_node)node { return _views[@(node)]; }
 
 - (BOOL)shader:(peach_node)node source:(NSString*)source backdrop:(BOOL)backdrop size:(NSUInteger)size {
@@ -155,21 +161,6 @@ static wgpu::Surface macGPUSurface(CALayer* layer) {
     view = [PeachMacGPUView new];
     view.wantsLayer = YES;
     view.layer.opaque = NO;
-  }
-  const auto surface = macGPUSurface(view.layer);
-  if (backdrop && !_device) {
-    _device = peach_gpu_proof::makeDevice(macGPUInstance(), surface, peach::apple::layerShaderFeatures);
-    if (!_device) return NO;
-  }
-  if (!backdrop && !_shaderDrawDevice) {
-    const wgpu::FeatureName features[] = {wgpu::FeatureName::ImplicitDeviceSynchronization};
-    _shaderDrawDevice = peach_gpu_proof::makeDevice(macGPUInstance(), surface, features);
-    if (!_shaderDrawDevice) return NO;
-    wgpu::Limits limits;
-    _shaderDrawDevice.GetLimits(&limits);
-    _shaderMaxTextureDimension = limits.maxTextureDimension2D ?: 8192u;
-    _shaderDrawQueue = dispatch_queue_create("dev.peach.shader-draw",
-        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
   }
   auto configurePass = [&](peach::gpu::ShaderPass& pass, const wgpu::Device& device,
                            std::unordered_map<std::string, CachedMacShaderPipeline>& cache,
@@ -193,10 +184,25 @@ static wgpu::Surface macGPUSurface(CALayer* layer) {
       cache.emplace(std::move(key), CachedMacShaderPipeline{pass.pipeline, pass.layout});
     }
   };
-  if (backdrop && view->shader && view->shader->samplesBackdrop) {
+  if (backdrop && view->shader && view->shader->samplesBackdrop && _device) {
     view->hasUniforms = NO;
     configurePass(view->shader->pass, _device, _backdropPipelines, source.UTF8String, true, size);
     return YES;
+  }
+  const auto surface = peach::apple::CanvasSurface::makeSurface(macGPUInstance(), view.layer);
+  if (backdrop && !_device) {
+    _device = peach_gpu_proof::makeDevice(macGPUInstance(), surface, peach::apple::layerShaderFeatures);
+    if (!_device) return NO;
+  }
+  if (!backdrop && !_shaderDrawDevice) {
+    const wgpu::FeatureName features[] = {wgpu::FeatureName::ImplicitDeviceSynchronization};
+    _shaderDrawDevice = peach_gpu_proof::makeDevice(macGPUInstance(), surface, features);
+    if (!_shaderDrawDevice) return NO;
+    wgpu::Limits limits;
+    _shaderDrawDevice.GetLimits(&limits);
+    _shaderMaxTextureDimension = limits.maxTextureDimension2D ?: 8192u;
+    _shaderDrawQueue = dispatch_queue_create("dev.peach.shader-draw",
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
   }
   if ([_heldOwner isEqual:@(node)]) [self releaseHold];
   [self shaderAnimation:node active:NO];
@@ -243,7 +249,6 @@ static wgpu::Surface macGPUSurface(CALayer* layer) {
   view.wantsLayer = YES;
   view.hidden = YES;
   view->htmlCanvas = YES;
-  view->canvas.surface = macGPUSurface(view.layer);
   _views[@(node)] = view;
   __weak PeachMacGPUView* target = view;
   return PeachWebGPUMakeHTMLCanvasContext(context, ^bool(uint32_t* width, uint32_t* height) {
@@ -256,9 +261,10 @@ static wgpu::Surface macGPUSurface(CALayer* layer) {
     layer.contentsScale = live.window.backingScaleFactor;
     live->hasFrame = live->canvas.present(layer, wgpu::Device(rawDevice), wgpu::Texture(rawTexture), opaque);
     live.hidden = !live->hasFrame;
-  }, ^{
+  }, ^(WGPUDevice configured) {
     PeachMacGPUView* live = target;
     if (live) {
+      live->canvas.clear(configured);
       live->hasFrame = NO;
       live.hidden = YES;
     }
@@ -357,6 +363,7 @@ static wgpu::Surface macGPUSurface(CALayer* layer) {
   if ([_heldOwner isEqual:@(node)]) [self releaseHold];
   PeachMacGPUView* view = _views[@(node)];
   [self shaderAnimation:node active:NO];
+  if (view && view->htmlCanvas) view->canvas.clear();
   auto shader = view ? std::move(view->shader) : nullptr;
   if (view) view->shaderDrawState.reset();
   if (shader && !shader->samplesBackdrop) {
@@ -391,7 +398,7 @@ static wgpu::Surface macGPUSurface(CALayer* layer) {
     _heldDrawn.layer.opaque = NO;
     _heldDrawn.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [content addSubview:_heldDrawn];
-    _heldSurface = macGPUSurface(_heldDrawn.layer);
+    _heldSurface = peach::apple::CanvasSurface::makeSurface(macGPUInstance(), _heldDrawn.layer);
   }
   if (_heldOwner) _heldTicks = 30;
   return YES;

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { posixSeparators } from '@one/bundler/host-paths'
 import { hashFileBytes } from '../build/file-hash'
 import { storedModule } from '../build/store'
+import { nativeBuildJobs } from '../closure/objectCompiler'
 import { androidABI, type AndroidRuntimeTarget } from './runtime'
 import { androidClang } from './sdk'
 import type { GameLibrary } from '../world/libraries'
@@ -52,6 +53,7 @@ export async function androidGameLibrary(
           '-Oz',
           '-static-libstdc++',
           '-Wl,--no-undefined',
+          '-Wl,--threads=' + nativeBuildJobs(),
           '-Wl,--gc-sections',
           '-Wl,--build-id=sha1',
           '-Wl,--pack-dyn-relocs=android+relr',

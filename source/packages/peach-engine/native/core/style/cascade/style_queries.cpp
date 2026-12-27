@@ -202,20 +202,26 @@ std::shared_ptr<const ComputedStyle> StyleQueries::computeAnimationFrame(
 }
 
 std::shared_ptr<const ComputedStyle> StyleQueries::computePseudo(
-    Node node, GeneratedPseudo pseudo, StyleHints hints, ValueResolver& resolver, StyleInputs inputs, bool* cacheable) {
+    Node node, GeneratedPseudo pseudo, StyleHints hints, ValueResolver& resolver, StyleInputs inputs) {
   MatchPlan plan;
   document_.matchCandidates(node, plan.candidates, pseudo);
   plan.hasContainers = std::ranges::any_of(plan.candidates, [](const auto& rule) { return rule.container != 0; });
-  if (cacheable) *cacheable = !plan.hasContainers;
   if (plan.candidates.empty()) return {};
   QueryReads reads;
   const QueryContext query{node, false, reads};
   configure(query, inputs);
   inputs.functions.parentVariable = [this, node](std::string_view name) { return customValue(node, name); };
   const auto blocks = activeBlocks(node, plan, reads);
-  if (blocks.empty()) return {};
-  auto computed = resolver.computeMatched(blocks, document_.atoms(), hints, document_.element(node)->computed, inputs);
-  if (cacheable && !reads.containers.empty()) *cacheable = false;
+  std::shared_ptr<const ComputedStyle> computed;
+  if (!blocks.empty()) {
+    computed = resolver.computeMatched(blocks, document_.atoms(), hints, document_.element(node)->computed, inputs);
+    if (computed) reads.values = valueReads(*computed, true);
+  }
+  // an unmatched @container rule still needs to learn when it starts matching
+  if (reads != QueryReads{}) {
+    needsMeasurement_ |= queries_.addReads(key(node), reads);
+    restyleSlots_[node.slot].dynamicReads = true;
+  }
   return computed;
 }
 
@@ -223,25 +229,19 @@ std::optional<Color> StyleQueries::placeholderColor(Node node, ValueResolver& re
   const auto elementKey = key(node);
   const bool dirty = document_.element(node)->dirty;
   const auto cached = placeholderColors_.find(elementKey);
-  if (!dirty && cached != placeholderColors_.end() && cached->second.variableRevision == variableRevision_)
-    return cached->second.color;
-  bool cacheable;
+  if (!dirty && cached != placeholderColors_.end()) return cached->second;
   const auto computed = computePseudo(node, GeneratedPseudo::Placeholder,
       StyleHints{.tag = "#placeholder", .generated = true, .placeholder = true, .placeholderMultiline = true},
-      resolver, {}, &cacheable);
+      resolver, {});
   std::optional<Color> result;
   if (const auto* color = computed ? computed->entry(StyleGroup::Inherited, PEACH_FIELD_color) : nullptr)
     result = Color{color->value[0], color->value[1], color->value[2], color->value[3]};
-  if (!dirty && cacheable)
-    placeholderColors_.insert_or_assign(elementKey, PlaceholderColor{variableRevision_, result});
-  placeholderReadsContainer_ |= !cacheable;
-  placeholderReadsVariable_ |= computed && !computed->dependencies.parentVariables.empty();
+  if (!dirty && !needsMeasurement_) placeholderColors_.insert_or_assign(elementKey, result);
   return result;
 }
 
 void StyleQueries::dropPlaceholderColors() {
   placeholderColors_.clear();
-  placeholderReadsVariable_ = false;
   ++placeholderRevision_;
 }
 
@@ -253,11 +253,7 @@ void StyleQueries::watchPlaceholder(uint32_t slot) {
 std::optional<std::vector<int>> StyleQueries::takeRestyledPlaceholders() {
   std::vector<int> slots(restyledPlaceholders_.begin(), restyledPlaceholders_.end());
   restyledPlaceholders_.clear();
-  const auto taken = std::exchange(takenPlaceholders_, std::pair{placeholderRevision_, variableRevision_});
-  const bool any = !taken || taken->first != placeholderRevision_ ||
-      (placeholderReadsVariable_ && taken->second != variableRevision_);
-  // nothing names the fields a container's new size reaches
-  if (std::exchange(placeholderReadsContainer_, false) || any) return {};
+  if (std::exchange(takenPlaceholders_, placeholderRevision_) != placeholderRevision_) return {};
   return slots;
 }
 
@@ -277,7 +273,7 @@ std::shared_ptr<const ComputedStyle> StyleQueries::resolveVirtualChildStyle(
   return resolver.computeMatched(blocks, document_.atoms(), StyleHints{.tag = tag}, owner->computed, inputs);
 }
 
-std::shared_ptr<const QueryValueReads> StyleQueries::valueReads(const ComputedStyle& current) {
+std::shared_ptr<const QueryValueReads> StyleQueries::valueReads(const ComputedStyle& current, bool pseudo) {
   QueryValueReads reads;
   auto& atoms = document_.atoms();
   reads.inputs = current.dependencies.queryInputs;
@@ -299,7 +295,7 @@ std::shared_ptr<const QueryValueReads> StyleQueries::valueReads(const ComputedSt
     reads.custom.push_back({atom, parent, inherits});
   };
   for (const auto& name : current.dependencies.variables) add(name, false);
-  for (const auto& read : current.dependencies.parentVariables) add(read.first, true);
+  for (const auto& read : current.dependencies.parentVariables) add(read.first, !pseudo);
   reads.declarations.reserve(current.variableOverrides.size());
   for (const auto& name : current.variableOverrides) {
     const auto atom = atoms.intern(name);
@@ -402,8 +398,6 @@ void StyleQueries::setRootFont(double font, double lineHeight, bool usesPlatform
   environment.rootFontUsesPlatform = usesPlatform;
   queries_.setEnvironment(std::move(environment));
 }
-
-bool StyleQueries::readsContainerSize(Node node) const { return queries_.readsContainerSize(key(node)); }
 
 bool StyleQueries::contentBox(Node node, std::optional<QuerySize> size) {
   const QueryContentBox box{key(node), size};

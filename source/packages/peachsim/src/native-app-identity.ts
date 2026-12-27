@@ -10,7 +10,6 @@
 
 import { findBundleFooter } from '@peach/globals/bundle-global-footer'
 import { nativeAppIdentityFromAndroidManifest } from './android-app-identity'
-import { isAndroidManifestPermissions } from './androidGradleContract'
 export {
   applyNativeAppIdentity,
   applyNativeRootModuleName,
@@ -18,6 +17,7 @@ export {
   getNativeRootModuleName,
   NATIVE_APP_IDENTITY_HEADER,
 } from './applied-native-app-identity'
+import { readStatusBarInfoPlist } from './applied-native-app-identity'
 import { isRecord } from './is-record'
 import {
   includeAllAppIconNames,
@@ -48,6 +48,27 @@ export interface AndroidManifestPermission {
   name: string
   minSdkVersion: number
   maxSdkVersion?: number
+}
+
+export function isAndroidManifestPermissions(
+  value: unknown,
+): value is AndroidManifestPermission[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (permission: unknown) =>
+        isRecord(permission) &&
+        typeof permission.name === 'string' &&
+        permission.name.length > 0 &&
+        Number.isInteger(permission.minSdkVersion) &&
+        typeof permission.minSdkVersion === 'number' &&
+        permission.minSdkVersion > 0 &&
+        (permission.maxSdkVersion === undefined ||
+          (typeof permission.maxSdkVersion === 'number' &&
+            Number.isInteger(permission.maxSdkVersion) &&
+            permission.maxSdkVersion >= 0)),
+    )
+  )
 }
 
 export interface NativeAppIdentity {
@@ -618,15 +639,7 @@ export function readNativeAppIdentityFromInfoPlistDictionary(
     ...(dictionary.UIDesignRequiresCompatibility === true
       ? { designRequiresCompatibility: true as const }
       : {}),
-    ...(typeof dictionary.UIStatusBarHidden === 'boolean'
-      ? { statusBarHidden: dictionary.UIStatusBarHidden }
-      : {}),
-    ...(typeof dictionary.UIViewControllerBasedStatusBarAppearance === 'boolean'
-      ? {
-          viewControllerBasedStatusBarAppearance:
-            dictionary.UIViewControllerBasedStatusBarAppearance,
-        }
-      : {}),
+    ...readStatusBarInfoPlist(infoPlist),
     sceneManifest: isRecord(dictionary.UIApplicationSceneManifest)
       ? dictionary.UIApplicationSceneManifest
       : null,
@@ -1424,15 +1437,7 @@ function nativeAppIdentityFromIos(
     ...(rootModuleName === undefined ? {} : { rootModuleName }),
     ...(rootViewBackgroundColor === undefined ? {} : { rootViewBackgroundColor }),
     ...(designRequiresCompatibility ? { designRequiresCompatibility } : {}),
-    ...(typeof dictionary.UIStatusBarHidden === 'boolean'
-      ? { statusBarHidden: dictionary.UIStatusBarHidden }
-      : {}),
-    ...(typeof dictionary.UIViewControllerBasedStatusBarAppearance === 'boolean'
-      ? {
-          viewControllerBasedStatusBarAppearance:
-            dictionary.UIViewControllerBasedStatusBarAppearance,
-        }
-      : {}),
+    ...readStatusBarInfoPlist(infoPlist),
     sceneManifest: isRecord(dictionary.UIApplicationSceneManifest)
       ? resolvePlistStrings(dictionary.UIApplicationSceneManifest, settings)
       : null,

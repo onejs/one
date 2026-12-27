@@ -272,7 +272,7 @@ final class PeachText {
     }
   }
 
-  static final class InlineLabel extends View {
+  static final class InlineLabel extends View implements PeachBackground.Content {
     private final InlineInk inline = new InlineInk();
 
     InlineLabel(Context context) { super(context); }
@@ -289,13 +289,9 @@ final class PeachText {
     }
 
     @Override public void draw(Canvas canvas) {
-      int saved = PeachBackground.beginDraw(this, canvas);
-      try {
-        super.draw(canvas);
-      } finally {
-        PeachBackground.endDraw(this, canvas, saved);
-      }
+      PeachBackground.drawView(this, canvas);
     }
+    @Override public void drawContent(Canvas canvas) { super.draw(canvas); }
 
     @Override protected void onDraw(Canvas canvas) {
       inline.draw(canvas, getResources().getDisplayMetrics().density);
@@ -338,7 +334,7 @@ final class PeachText {
     }
   }
 
-  static final class ParagraphLabel extends View {
+  static final class ParagraphLabel extends View implements PeachBackground.Content {
     private final ParagraphRenderer renderer;
     private Paragraph paragraph;
     private float[] selectionRects;
@@ -377,13 +373,9 @@ final class PeachText {
     }
 
     @Override public void draw(Canvas canvas) {
-      int saved = PeachBackground.beginDraw(this, canvas);
-      try {
-        super.draw(canvas);
-      } finally {
-        PeachBackground.endDraw(this, canvas, saved);
-      }
+      PeachBackground.drawView(this, canvas);
     }
+    @Override public void drawContent(Canvas canvas) { super.draw(canvas); }
 
     @Override protected void onDraw(Canvas canvas) {
       if (paragraph == null) return;
@@ -405,7 +397,7 @@ final class PeachText {
     }
   }
 
-  static final class Label extends TextView {
+  static final class Label extends TextView implements PeachBackground.Content {
     private InlineInk inline;
     private boolean measureTextLayout = true;
     private float[] selectionRects;
@@ -418,13 +410,9 @@ final class PeachText {
     }
 
     @Override public void draw(Canvas canvas) {
-      int saved = PeachBackground.beginDraw(this, canvas);
-      try {
-        super.draw(canvas);
-      } finally {
-        PeachBackground.endDraw(this, canvas, saved);
-      }
+      PeachBackground.drawView(this, canvas);
     }
+    @Override public void drawContent(Canvas canvas) { super.draw(canvas); }
 
     @Override protected void onMeasure(int width, int height) {
       // inline ink has layout from the core. accessibility still uses Android text geometry.

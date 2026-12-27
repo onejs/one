@@ -467,8 +467,6 @@ void layoutAbsoluteChild(
   }
 
   LayoutResults::AbsoluteProposal proposal;
-  proposal.ownerWidth = containingBlockWidth;
-  proposal.ownerHeight = containingBlockHeight;
   proposal.valid = !takesContentWidth;
   // If we're still missing one or the other dimension, measure the content.
   if (yoga::isUndefined(childWidth) || yoga::isUndefined(childHeight)) {
@@ -536,6 +534,8 @@ void layoutAbsoluteChild(
       depth,
       generationCount);
   child->getLayout().absoluteProposal = proposal;
+  child->getLayout().layoutOwnerWidth = containingBlockWidth;
+  child->getLayout().layoutOwnerHeight = containingBlockHeight;
 
   positionAbsoluteChild(
       containingNode,

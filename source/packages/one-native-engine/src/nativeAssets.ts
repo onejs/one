@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
+import { removeRetryingSync } from '@one/bundler/host-files'
 import { basename, dirname, extname, join, relative } from '@one/bundler/host-paths'
 import { platformSuffixes } from '@one/route-manifest'
 import { isReactNativeImageAsset } from './assets'
@@ -127,7 +128,7 @@ export function writeNativeAssets(
   assets: ReadonlyMap<string, Uint8Array> | undefined,
 ) {
   const directory = join(resources, 'one-native-assets')
-  rmSync(directory, { recursive: true, force: true })
+  removeRetryingSync(directory, { recursive: true, force: true })
   if (!assets?.size) return
   mkdirSync(directory, { recursive: true })
   for (const [name, bytes] of assets) writeFileSync(join(directory, name), bytes)

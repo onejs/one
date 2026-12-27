@@ -252,14 +252,20 @@ static bool drawsDirectlyOnGpu(const Walk& walk, const RetainedPaint& record) {
         return record.kind == kKindBox && record.nodes == 1 &&
                !(bits & (kPaintShadow | kPaintBorder | kPaintOutline));
     }
-    // a transparent box around a rasterized label already draws one filtered image.
-    if (record.kind != kKindBox || record.nodes != 2 ||
-        child >= static_cast<int>(pictures.size()) || !pictures[child].inlineTextRaster)
-        return false;
+    // a transparent box around a rasterized label or GPU image already draws directly.
+    if (record.kind != kKindBox || record.nodes != 2) return false;
     const int32_t* leaf = ints(child);
-    constexpr int plain = kPaintCaRounded | kPaintSizeFree | kPaintLayer;
-    return leaf[kPaintKind] == kKindPicture && leaf[kNextSibling] < 0 && leaf[kFirstChild] < 0 &&
-           !((bits | leaf[kPaintBits]) & ~plain);
+    if (leaf[kNextSibling] >= 0 || leaf[kFirstChild] >= 0) return false;
+    constexpr int plain = kPaintCaRounded | kPaintSizeFree | kPaintLayer | kPaintSwiftUIFrame;
+    if (bits & ~plain) return false;
+    if (leaf[kPaintKind] == kKindImage) {
+        return !(leaf[kPaintBits] & (kPaintShadow | kPaintBorder | kPaintOutline | kPaintGradient)) &&
+               (embeddedPictures.empty() || embeddedPictures.find(child) == embeddedPictures.end());
+    }
+    return leaf[kPaintKind] == kKindPicture &&
+           child < static_cast<int>(pictures.size()) &&
+           pictures[child].inlineTextRaster &&
+           !(leaf[kPaintBits] & ~plain);
 }
 
 static void measureCullBounds(RetainedPaint& record) {

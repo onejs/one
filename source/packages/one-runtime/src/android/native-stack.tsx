@@ -212,7 +212,10 @@ export function AndroidStack({
                     <SafeAreaInsetsContext
                       value={insetSides ? { ...safeArea, left: 0, right: 0 } : safeArea}
                     >
-                      {screen.element}
+                      {/* the page is its own layer, so no z-index inside it covers a clear bar */}
+                      <NativeView style={{ flex: 1, isolation: 'isolate' }}>
+                        {screen.element}
+                      </NativeView>
                     </SafeAreaInsetsContext>
                   </HeaderHeightContext>
                 </HeaderShownContext>

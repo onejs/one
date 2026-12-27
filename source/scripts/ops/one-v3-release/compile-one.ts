@@ -10,6 +10,7 @@ import {
   type StandaloneTarget,
   windowsStandaloneTarget,
 } from './host-bun'
+import { admitRelease } from './release-cpu'
 
 export {
   hostStandaloneTarget,
@@ -176,6 +177,7 @@ if (import.meta.main) {
     throw new Error(
       `usage: bun compile-one.ts <output directory> [${targets.map((t) => t.slice('bun-'.length)).join('|')} ...] [--version <v>] [--channel <preview|latest>] [--tarball <tgz>]`,
     )
+  admitRelease(import.meta.path)
   const directory = resolve(output)
   await mkdir(directory, { recursive: true })
   let tarball = values.tarball ? resolve(values.tarball) : undefined

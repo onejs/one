@@ -314,7 +314,8 @@ export function Root({
       else if (backdrop && !sheetEnteringRef.current && !sheetExitingRef.current) {
         if (dropRef.current === 0)
           dimRef.current = Number(getComputedStyle(backdrop).opacity)
-        backdrop.style.opacity = `${dimRef.current * (1 - drop / lowest)}`
+        const factor = lowest > 0 ? Math.max(0, 1 - drop / lowest) : 0
+        backdrop.style.opacity = `${dimRef.current * factor}`
       }
       dropRef.current = drop
       scroller.style.setProperty('--one-sheet-drop', `${drop}px`)

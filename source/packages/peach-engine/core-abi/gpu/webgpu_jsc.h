@@ -8,6 +8,7 @@ inline PeachWebGPUPost PeachWebGPUBlockPost(void (^post)(void (^task)(void))) {
 // post runs a block on the realm's thread as a task of its own, from any thread: dawn's completions use it
 // to settle their promises, so they wake the realm themselves
 JSObjectRef PeachWebGPUInstall(JSGlobalContextRef ctx, void (^post)(void (^task)(void)));
+uint8_t* PeachWebGPUTypedArrayBytes(JSContextRef c, JSObjectRef view);
 JSObjectRef PeachWebGPUMakeCanvasContext(JSGlobalContextRef ctx, CAMetalLayer* layer, uint32_t width, uint32_t height);
 void PeachWebGPUResizeCanvasContext(JSObjectRef canvas, uint32_t width, uint32_t height);
 // readTexture(device, texture, bitmap, settle): copies an offscreen canvas's frame back before
@@ -32,7 +33,7 @@ JSObjectRef PeachWebGPUMakeSurfaceBitmap(JSContextRef c, IOSurfaceRef surface,
 // ends the task's IOSurface imports, submits what the task left pending and frees what finished gpu work held,
 // at the end of each task
 void PeachWebGPUProcessEvents();
-// frees what this thread's devices keep for reuse: upload staging rings, scratch buffers, allocator blocks
-void PeachWebGPUReduceMemory();
+// drop cached wrapper references before collection, then trim Dawn's reusable allocations
+void PeachWebGPUReduceMemory(JSGlobalContextRef ctx);
 // preloads Dawn's on-disk shader cache into memory on a background queue after first paint
 void PeachWebGPUPrewarmCache();

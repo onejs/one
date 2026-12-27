@@ -1,22 +1,42 @@
-import { flushSync as flushReactDOM } from 'react-dom'
+import * as ReactDOM from 'react-dom'
+import { joinReactDOM } from './reactDOM'
+import { workDepth } from './reconciler'
 
-type SyncRenderer = { flushSync<T>(work: () => T): T; flushSyncWork(): void }
+type SyncRenderer = { flushSyncWork(): true | undefined }
 
 const renderers = new Set<SyncRenderer>()
 
+let internalFlush = false
+
 export function flushDOMEventWork() {
-  for (const renderer of renderers) renderer.flushSyncWork()
+  // a layout effect can schedule urgent work on a root already visited
+  let didWork
+  do {
+    didWork = false
+    for (const renderer of renderers) if (renderer.flushSyncWork()) didWork = true
+  } while (didWork && renderers.size > 1)
 }
 
-// One's DOM roots render through One's renderer, which react-dom's flushSync never
-// reaches; this commits their updates from `work`, and any react-dom root's, before returning
+export const hasReactDOMPriority = joinReactDOM(ReactDOM, () => {
+  const warn = !internalFlush
+  internalFlush = false
+  if (workDepth > 0) return warn
+  flushDOMEventWork()
+  return false
+})
+
+// a popup closing during an effect waits for it to finish without warning the app
 export function flushDOMRoots<T>(work: () => T): T {
-  let run = work
-  for (const renderer of renderers) {
-    const inner = run
-    run = () => renderer.flushSync(inner)
+  try {
+    return ReactDOM.flushSync(() => {
+      const result = work()
+      // nested flushSync calls inside work still get React's warning
+      internalFlush = true
+      return result
+    })
+  } finally {
+    internalFlush = false
   }
-  return flushReactDOM(run)
 }
 
 export function registerDOMRenderer(renderer: SyncRenderer) {

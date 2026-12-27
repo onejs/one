@@ -169,6 +169,7 @@ class CssHost : public DomTree {
   virtual void setNativeColorScheme(int, std::optional<bool>, bool) {}
   virtual void hitSlopChanged(int slot, const std::array<double, 4>& slop) = 0;
   virtual void textFieldMetricsChanged(int slot) = 0;
+  virtual void controlStyleChanged(int slot) = 0;
   virtual void overflowClipChanged(int slot, const peach_scene::OverflowClipStyle&) = 0;
   virtual void positionProjectionChanged() = 0;
   virtual void setZeroStacking(int slot, bool active, uint8_t reason) = 0;
@@ -212,6 +213,7 @@ bool cssTextRequiresRestyle(CssHost&, int slot, std::string_view next);
 void cssStyleElement(CssHost&, int slot, std::span<const uint8_t>, CssElementBatch*);
 void cssStyleSheet(CssHost&, std::span<const uint8_t>, CssElementBatch* = nullptr);
 bool cssStyleVector(CssHost&, int slot, std::span<const uint8_t>);
+bool cssStyleVectorMotion(CssStyle*, int slot, uint32_t channel, uint32_t unit, std::optional<double> value);
 // the element's own listeners changed, so what it derives from them changes
 void cssDomListenChanged(CssHost&, int slot);
 bool cssStyleRestyle(CssHost&);
@@ -247,6 +249,7 @@ bool cssInert(CssHost&, int slot);
 void cssStyleFocus(CssHost&, int slot, bool visible);
 int cssPointerTarget(CssHost&, int slot);
 bool cssStyleDisabled(CssHost&, int slot);
+uint64_t cssStyleDisabledRevision(CssHost&);
 void cssStyleTextValueEmpty(CssHost&, int slot, std::optional<bool>);
 std::string_view cssStyleAttribute(CssHost&, int slot, std::string_view name);
 std::optional<std::string_view> cssStyleLinkHref(CssHost&, int slot);

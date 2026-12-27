@@ -437,6 +437,24 @@ void TextWrapper::breakTextIntoLines(ParagraphImpl* parent,
             lastLine = (hasEllipsis && unlimitedLines) || fLineNumber >= maxLines;
             needEllipsis = hasEllipsis && !endlessLine && lastLine;
             this->moveForward(needEllipsis);
+            // a missing ligature can leave several glyph clusters in one grapheme.
+            const auto continuesGrapheme = [&](Cluster* cluster) {
+                return cluster < end && !fParagraph->codeUnitHasProperty(
+                    cluster->textRange().start, SkUnicode::CodeUnitFlags::kGraphemeStart);
+            };
+            if (fTooLongWord && continuesGrapheme(fEndLine.endCluster() + 1) &&
+                fParagraph->codeUnitHasProperty(fEndLine.endCluster()->textRange().start,
+                                                SkUnicode::CodeUnitFlags::kCssEmergencyBreak)) {
+                auto first = fEndLine.endCluster();
+                while (first > fEndLine.startCluster() && continuesGrapheme(first)) --first;
+                if (first == fEndLine.startCluster()) {
+                    while (continuesGrapheme(fEndLine.endCluster() + 1)) {
+                        fEndLine.extend(fEndLine.endCluster() + 1);
+                    }
+                } else {
+                    while (fEndLine.endCluster() >= first) fEndLine.trim(fEndLine.endCluster());
+                }
+            }
             needEllipsis &= fEndLine.endCluster() < end - 1;
             this->trimEndSpaces(align);
             if (!constraints) break;

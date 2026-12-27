@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
 import { bunEngineRoot as resolveEngineRoot } from '../../../one-native-engine/src/bunEngine'
 
 const linuxVersion = '0.2.2-canary.desktop.20261128.1'
@@ -30,6 +32,30 @@ const relinkPins = {
 
 export function bunEngineRoot(platform: keyof typeof pins) {
   return resolveEngineRoot(platform, pins[platform])
+}
+
+export async function desktopHostCompiler(platform: keyof typeof pins) {
+  const engine = await bunEngineRoot(platform)
+  const windows = platform === 'windows/x64'
+  const suffix = windows ? '.exe' : ''
+  return (source: string, output: string, release: boolean) => {
+    execFileSync(
+      join(engine, 'bun' + suffix),
+      [
+        'build',
+        join(source, 'run.ts'),
+        '--compile',
+        ...(windows ? ['--windows-hide-console'] : []),
+        '--no-aot',
+        ...(release
+          ? ['--minify', '--no-compile-autoload-dotenv', '--no-compile-autoload-bunfig']
+          : []),
+        '--compile-executable-path=' + join(engine, platform, 'OneHost' + suffix),
+        '--outfile=' + output,
+      ],
+      { cwd: windows ? source : undefined, stdio: 'inherit' },
+    )
+  }
 }
 
 // the release's objects and response files, for a host that links Bun into itself

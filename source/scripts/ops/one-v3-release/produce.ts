@@ -28,11 +28,12 @@ import {
 } from '../../../packages/peach-engine/core-abi/closure/ios-native-link-cache'
 import {
   builderHome,
+  ensureNativeIncludeLink,
   nativeSkiaLibraries,
 } from '../../../packages/peach-engine/core-abi/closure/nativeSkia'
-import { mapLimit } from '../../../src/helpers/mapLimit'
+import { createLimiter, mapLimit } from '../../../src/helpers/mapLimit'
 import { installedXcodeDeveloperDir } from '../../lib/conformance-env'
-import { heavyCommand, nativeBuildHeavyCores } from '../../lib/heavy-admission'
+import { heavyCommand } from '../../lib/heavy-admission'
 import { withKernelLock } from '../../lib/kernel-lock'
 import { packRuntimeCompanion } from './headless-renderer'
 import { enterOneBun } from './host-bun'
@@ -44,6 +45,7 @@ import {
 } from './pack-native'
 import { beginRehearsal, fileSHA256, releaseRepo } from './rehearsal-receipt'
 import { packRehearsalWeb } from './rehearse-web'
+import { admitRelease, androidJavaEnv, releaseBuildEnv } from './release-cpu'
 import {
   availableReleaseStore,
   openReleaseStore,
@@ -84,13 +86,11 @@ type Source = Pick<Rehearsal, 'root' | 'verifySource'>
 type Store = ReturnType<typeof openReleaseStore>
 type AppleSDK = (typeof targets)[number]['sdk']
 
-function run(args: string[], env = process.env) {
-  const [command, commandArgs] = heavyCommand(args, nativeBuildHeavyCores())
-  execFileSync(command, commandArgs, { cwd: releaseRepo, env, stdio: 'inherit' })
-}
-
 function runAsync(args: string[], env = process.env): Promise<void> {
-  const [command, commandArgs] = heavyCommand(args, nativeBuildHeavyCores())
+  const [command, commandArgs] = heavyCommand(
+    args,
+    Number(releaseBuildEnv().TM_EXEC_CPU_CORES),
+  )
   return new Promise((resolve, reject) => {
     const child = spawn(command, commandArgs, {
       cwd: releaseRepo,
@@ -239,17 +239,7 @@ async function cachedArtifact(
   })
 }
 
-// serialize heavy Apple native builds within one process so concurrent R2
-// restores overlap while cache-miss builds never oversubscribe the Mac slot.
-let appleBuildTurn: Promise<void> = Promise.resolve()
-function withAppleBuildTurn<T>(fn: () => Promise<T>): Promise<T> {
-  const prev = appleBuildTurn
-  let release!: () => void
-  appleBuildTurn = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  return prev.then(fn).finally(release)
-}
+const withAppleBuildTurn = createLimiter(1)
 
 async function appleRuntime(
   source: Source,
@@ -344,17 +334,20 @@ export async function androidRuntime(
         target + variant,
       )
       await withKernelLock(work + '.lock', () =>
-        runAsync([
-          process.execPath,
-          '--no-env-file',
-          'packages/peach-engine/core-abi/android/produce-runtime.ts',
-          target,
-          '--out',
-          slice,
-          '--work',
-          work,
-          ...(reactNative ? ['--react-native'] : []),
-        ]),
+        runAsync(
+          [
+            process.execPath,
+            '--no-env-file',
+            'packages/peach-engine/core-abi/android/produce-runtime.ts',
+            target,
+            '--out',
+            slice,
+            '--work',
+            work,
+            ...(reactNative ? ['--react-native'] : []),
+          ],
+          { ...process.env, ...androidJavaEnv() },
+        ),
       )
       source.verifySource()
       if (androidRuntimeFingerprint(target, undefined, reactNative) !== fingerprint)
@@ -419,7 +412,14 @@ async function stageRuntime(source: Source, store: Store | undefined) {
   return cachedArtifact(source, 'stage', fingerprint, store, async (staging) =>
     withAppleBuildTurn(() =>
       withKernelLock(work + '.lock', async () => {
-        const runtime = buildStageRuntime(work, run)
+        // the same builder can reuse this output from a different checkout.
+        ensureNativeIncludeLink(
+          join(work, 'wasm/include/modules/canvaskit/peach'),
+          join(releaseRepo, 'packages/peach-engine/native'),
+          undefined,
+          { replaceSymlink: true },
+        )
+        const runtime = buildStageRuntime(work)
         source.verifySource()
         if (stageRuntimeKey() !== fingerprint)
           throw new Error('Stage runtime inputs changed while it built')
@@ -558,14 +558,12 @@ export async function storeRelease(
   const shipped = new Set(
     rehearsal.artifacts.map(({ path }) => join(rehearsal.root, path)),
   )
-  await Promise.all(
-    rehearsal.artifacts.map(async ({ path, sha256: expected }) => {
-      const file = join(rehearsal.root, path)
-      if (reused.has(file)) return
-      if ((await store.writeArchive(readFileSync(file))) !== expected)
-        throw new Error('Release archive changed before upload: ' + path)
-    }),
-  )
+  await mapLimit(rehearsal.artifacts, 2, async ({ path, sha256: expected }) => {
+    const file = join(rehearsal.root, path)
+    if (reused.has(file)) return
+    if ((await store.writeArchive(readFileSync(file))) !== expected)
+      throw new Error('Release archive changed before upload: ' + path)
+  })
   await Promise.all(
     cached.map(async ({ kind, index, artifact }) => {
       if (reused.has(artifact)) return
@@ -644,6 +642,7 @@ if (import.meta.main) {
     throw new Error(
       'usage: bun produce.ts <new directory outside Contrast> [--store] [--android | --linux | --warm-runtime <runtime>]',
     )
+  admitRelease(import.meta.path)
   const store = values.store ? openReleaseStore(releaseStorePrefix) : undefined
   // the Linux host's own runtime, stored for the Mac release to pack
   if (values.linux) {
@@ -673,9 +672,8 @@ if (import.meta.main) {
     }
     await enterOneBun()
     const rehearsal = await beginRehearsal(output)
-    // overlap all four Android runtime targets (distinct work/slice dirs) and
-    // their R2 uploads inside the 16-core heavy window.
-    await mapLimit(missing, 4, async ({ target, reactNative, key }) => {
+    // each target uses the full grant for its native compile
+    for (const { target, reactNative, key } of missing) {
       const { index, artifact, inStore } = await androidRuntime(
         rehearsal,
         store,
@@ -688,7 +686,7 @@ if (import.meta.main) {
         await store.write(key, Buffer.from(JSON.stringify(index)), 'application/json')
       }
       console.log(artifact)
-    })
+    }
     process.exit(0)
   }
   if (values['warm-runtime'] === 'stage') {

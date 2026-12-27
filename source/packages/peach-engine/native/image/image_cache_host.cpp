@@ -320,6 +320,13 @@ void finish_eviction() {
 #endif
 }
 
+void evict_images(const std::string& key) {
+  if (!cache().needs_evict()) return;
+  const auto& device = peach_core_scene::sceneDevice();
+  cache().job_evict(key, device.width * device.height * device.scale * device.scale);
+  finish_eviction();
+}
+
 void clear_current(int id, int slot) {
   clear_held_image(id, slot);
   const auto file = cache().load_state(id).file_source_key;
@@ -725,10 +732,7 @@ bool peach_image::installGuestMarkerImage(const std::string& source, const uint8
     cache().cache_insert(source, pixels * 4, pixels, false, 1,
         false, 0, image.get(), image->uniqueID(), false, image->width());
     flush_detached_images();
-    if (cache().needs_evict()) {
-        cache().job_evict(source);
-        finish_eviction();
-    }
+    evict_images(source);
     return true;
 }
 #endif
@@ -801,12 +805,6 @@ void cacheRemoteSceneImage(const std::string& key, SkImage& image) {
     auto& keys = sharedRasterKeys[std::string(uri)];
     if (std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
   }
-}
-
-void trimRemoteSceneImages(const std::string& key) {
-  if (!cache().needs_evict()) return;
-  cache().job_evict(key);
-  finish_eviction();
 }
 
 // a shared scene raster, compact until Skia draws it: packed pixels, or a remote
@@ -990,7 +988,7 @@ int peach_image::installRemoteSceneImage(const std::string& key, const uint8_t* 
   const auto nodes = cache().holders(key);
   cacheRemoteSceneImage(key, *image);
   if (rebindRemoteSceneHolders(key, nodes)) peach_frame_request(peach::animation::kDemandPaint);
-  if (cache().bytes() > 2 * cache().pixel_budget()) trimRemoteSceneImages(key);
+  if (cache().bytes() > 2 * cache().pixel_budget()) evict_images(key);
   return onTexture ? 2 : 1;
 }
 
@@ -1020,10 +1018,11 @@ void peach_image::dropRemoteSceneImages(const std::string& scope) {
 #endif
 
 bool peach_image::hasIndependentImageLifetime(const std::string& key) {
+  if (cache().has_independent_owner(key)) return true;
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
-  return cache().is_prewarmed(key) || peach_image::isScopedAssetUri(key);
+  return peach_image::isScopedAssetUri(key);
 #else
-  return cache().is_prewarmed(key);
+  return false;
 #endif
 }
 
@@ -1197,12 +1196,10 @@ void peach_image::set_subtree_attached(peach_node root, bool attached, bool rele
 }
 
 void peach_image::settle_paint_entry(int id) {
-  if (!id) return;
 #ifndef PEACH_GUEST
   if (!host_bound()) return;
 #endif
-  cache().job_evict(cache().key_text(id));
-  finish_eviction();
+  evict_images(cache().key_text(id));
 }
 
 extern "C" {
@@ -1392,14 +1389,7 @@ EMSCRIPTEN_KEEPALIVE int peach_image_paint_lifecycle(int op, int owner, bool ful
   const int finished_owner = cache().paint_owner();
   if (cache().paint_end()) peach_host_release_unpainted_images();
   flush_deferred_demotes(finished_owner);
-  if (cache().needs_evict()) {
-    cache().job_evict("");
-#ifndef PEACH_GUEST
-    if (host_bound()) finish_eviction();
-#else
-    finish_eviction();
-#endif
-  }
+  peach_image::settle_paint_entry();
   return 0;
 }
 
@@ -1882,12 +1872,27 @@ SkImage* findNativeLiveImage(std::string_view channel) {
   return static_cast<SkImage*>(found->second->held->image);
 }
 
+bool retireImagePort(uint32_t imagePort, void (*damage)(void*, int slot), void* context) {
+  if (!imagePort) return false;
+  bool changed = false;
+  for (auto it = device_frames.begin(); it != device_frames.end();) {
+    const auto& [uri, frame] = *it++;
+    if (frame->imagePort == imagePort)
+      changed |= publishNativeLiveImage(std::string_view(uri).substr(5), nullptr,
+                                        damage, context, imagePort);
+  }
+  return changed;
+}
+
 bool publishNativeLiveImage(std::string_view channel, SkImage* image,
-                            void (*damage)(void*, int slot), void* context) {
+                            void (*damage)(void*, int slot), void* context, uint32_t imagePort) {
   if (channel.empty()) return false;
   const std::string key(channel);
   const std::string uri = std::string("live:") + key;
   if (!image) {
+    // a late clear from a replaced producer must leave the new drawable alone.
+    const auto found = device_frames.find(uri);
+    if (imagePort && (found == device_frames.end() || found->second->imagePort != imagePort)) return false;
     peach_image::live_frames().apply(peach_image::LiveFrames::kClear, key, 0);
     // a retiring scene or Metal layer keeps its last drawable until its view leaves the tree.
     const auto tail = channel.substr(channel.rfind('\0') + 1);
@@ -1895,7 +1900,7 @@ bool publishNativeLiveImage(std::string_view channel, SkImage* image,
       device_frames.erase(uri);
       return true;
     }
-    if (const auto found = device_frames.find(uri); found != device_frames.end()) {
+    if (found != device_frames.end()) {
       found->second->held.reset();
       ++found->second->revision;
       device_frames.erase(found);
@@ -1913,7 +1918,8 @@ bool publishNativeLiveImage(std::string_view channel, SkImage* image,
   peach_image::live_frames().apply(peach_image::LiveFrames::kPresent, key, 0);
   auto& frameSlot = device_frames[uri];
   if (!frameSlot) frameSlot = std::make_shared<peach_image::DeviceFrameSlot>();
-  frameSlot->held = std::make_shared<HostHeldImage>(0, image, image_kit_version, false);
+  frameSlot->imagePort = imagePort;
+  frameSlot->held = std::make_shared<HostHeldImage>(0, image, image_kit_version, image->hasMipmaps());
   frameSlot->drawn = false;
   ++frameSlot->revision;
   for (const int id : cache().holders(uri)) {

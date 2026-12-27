@@ -3,7 +3,7 @@
 
 #include <winrt/Windows.Foundation.h>
 
-#include "../peach_core_accessibility.h"
+#include "../native/DesktopAccessibility.h"
 #include "../peach_core_focus.h"
 
 #include <algorithm>
@@ -33,9 +33,13 @@ std::optional<CONTROLTYPEID> semanticControlType(std::string_view semantic) {
       {"alert", UIA_GroupControlTypeId},
       {"alertdialog", UIA_PaneControlTypeId},
       {"button", UIA_ButtonControlTypeId},
+      {"cell", UIA_DataItemControlTypeId},
       {"checkbox", UIA_CheckBoxControlTypeId},
+      {"columnheader", UIA_HeaderItemControlTypeId},
       {"combobox", UIA_ComboBoxControlTypeId},
       {"dialog", UIA_PaneControlTypeId},
+      {"grid", UIA_DataGridControlTypeId},
+      {"gridcell", UIA_DataItemControlTypeId},
       {"group", UIA_GroupControlTypeId},
       {"heading", UIA_TextControlTypeId},
       {"image", UIA_ImageControlTypeId},
@@ -53,14 +57,25 @@ std::optional<CONTROLTYPEID> semanticControlType(std::string_view semantic) {
       {"progressbar", UIA_ProgressBarControlTypeId},
       {"radio", UIA_RadioButtonControlTypeId},
       {"radiogroup", UIA_GroupControlTypeId},
+      {"row", UIA_DataItemControlTypeId},
+      {"rowgroup", UIA_GroupControlTypeId},
+      {"rowheader", UIA_HeaderItemControlTypeId},
       {"searchbox", UIA_EditControlTypeId},
+      {"separator", UIA_SeparatorControlTypeId},
       {"slider", UIA_SliderControlTypeId},
+      {"spinbutton", UIA_SpinnerControlTypeId},
       {"status", UIA_StatusBarControlTypeId},
       {"switch", UIA_CheckBoxControlTypeId},
       {"tab", UIA_TabItemControlTypeId},
+      {"table", UIA_TableControlTypeId},
       {"tablist", UIA_TabControlTypeId},
       {"tabpanel", UIA_PaneControlTypeId},
+      {"textbox", UIA_EditControlTypeId},
       {"toolbar", UIA_ToolBarControlTypeId},
+      {"tooltip", UIA_ToolTipControlTypeId},
+      {"tree", UIA_TreeControlTypeId},
+      {"treegrid", UIA_DataGridControlTypeId},
+      {"treeitem", UIA_TreeItemControlTypeId},
   };
   for (const auto& [name, type] : map)
     if (name == semantic) return type;
@@ -102,7 +117,66 @@ bool isSelected(const peach_accessibility_record& record) {
 
 bool isSelectionContainer(CONTROLTYPEID type) {
   return type == UIA_TabControlTypeId || type == UIA_ListControlTypeId ||
-      type == UIA_ComboBoxControlTypeId || type == UIA_GroupControlTypeId;
+      type == UIA_ComboBoxControlTypeId || type == UIA_GroupControlTypeId ||
+      type == UIA_TreeControlTypeId || type == UIA_DataGridControlTypeId;
+}
+
+bool isInvalidRecord(const peach_accessibility_record& record) {
+  return record.invalid_state == PEACH_ACCESSIBILITY_STATE_TRUE ||
+      (!record.invalid_state && record.invalid);
+}
+
+std::string ariaProperties(const peach_accessibility_record& record) {
+  std::string properties;
+  const auto append = [&](std::string_view key, std::string_view value) {
+    if (!properties.empty()) properties.push_back(';');
+    properties.append(key);
+    properties.push_back('=');
+    properties.append(value);
+  };
+  const auto appendState = [&](std::string_view key, uint32_t token) {
+    if (token == PEACH_ACCESSIBILITY_STATE_TRUE) append(key, "true");
+    else if (token == PEACH_ACCESSIBILITY_STATE_FALSE) append(key, "false");
+  };
+  if (record.busy_state) appendState("busy", record.busy_state);
+  else if (record.flags & PEACH_ACCESSIBILITY_BUSY) append("busy", "true");
+  appendState("readonly", record.read_only_state);
+  appendState("multiselectable", record.multiselectable_state);
+  appendState("atomic", record.atomic_state);
+  if (record.relevant) {
+    std::string relevant;
+    const auto addRelevant = [&](uint32_t bit, std::string_view name) {
+      if (!(record.relevant & bit)) return;
+      if (!relevant.empty()) relevant.push_back(' ');
+      relevant.append(name);
+    };
+    addRelevant(PEACH_ACCESSIBILITY_RELEVANT_ADDITIONS, "additions");
+    addRelevant(PEACH_ACCESSIBILITY_RELEVANT_REMOVALS, "removals");
+    addRelevant(PEACH_ACCESSIBILITY_RELEVANT_TEXT, "text");
+    if (!relevant.empty()) append("relevant", relevant);
+  }
+  switch (record.current) {
+    case PEACH_ACCESSIBILITY_CURRENT_TRUE: append("current", "true"); break;
+    case PEACH_ACCESSIBILITY_CURRENT_PAGE: append("current", "page"); break;
+    case PEACH_ACCESSIBILITY_CURRENT_STEP: append("current", "step"); break;
+    case PEACH_ACCESSIBILITY_CURRENT_LOCATION: append("current", "location"); break;
+    case PEACH_ACCESSIBILITY_CURRENT_DATE: append("current", "date"); break;
+    case PEACH_ACCESSIBILITY_CURRENT_TIME: append("current", "time"); break;
+    case PEACH_ACCESSIBILITY_CURRENT_FALSE: append("current", "false"); break;
+  }
+  switch (record.has_popup) {
+    case PEACH_ACCESSIBILITY_POPUP_MENU: append("haspopup", "menu"); break;
+    case PEACH_ACCESSIBILITY_POPUP_LISTBOX: append("haspopup", "listbox"); break;
+    case PEACH_ACCESSIBILITY_POPUP_TREE: append("haspopup", "tree"); break;
+    case PEACH_ACCESSIBILITY_POPUP_GRID: append("haspopup", "grid"); break;
+    case PEACH_ACCESSIBILITY_POPUP_DIALOG: append("haspopup", "dialog"); break;
+    case PEACH_ACCESSIBILITY_POPUP_FALSE: append("haspopup", "false"); break;
+  }
+  if (record.row_count) append("rowcount", std::to_string(record.row_count));
+  if (record.column_count) append("colcount", std::to_string(record.column_count));
+  if (record.row_index) append("rowindex", std::to_string(record.row_index));
+  if (record.column_index) append("colindex", std::to_string(record.column_index));
+  return properties;
 }
 
 }  // namespace
@@ -123,14 +197,16 @@ struct AccessibilityTree {
   bool dirty = true;
   std::unordered_map<peach_node, Node> nodes;
   std::unordered_map<peach_node, peach_node> owners;
+  peach::desktop::AccessibilityRelations relations;
 
   void read() {
     if (!dirty || !core || !surface) return;
     dirty = false;
     nodes.clear();
     owners.clear();
+    relations.clear();
     nodes.try_emplace(0);
-    struct Placement { peach_node parent; bool hidden; };
+    struct Placement { peach_node parent; bool hidden; peach_node wrapper = 0; };
     struct Visit {
       AccessibilityTree& tree;
       std::unordered_map<peach_node, Placement> placement;
@@ -161,8 +237,12 @@ struct AccessibilityTree {
       else if (record.flags & PEACH_ACCESSIBILITY_ACTIVATE) type = UIA_ButtonControlTypeId;
       else if (mount->kind == PEACH_NODE_TEXT) type = UIA_TextControlTypeId;
       else if (!record.label.len &&
-          !(record.flags & (PEACH_ACCESSIBILITY_ELEMENT | PEACH_ACCESSIBILITY_GROUP))) return;
+          !(record.flags & (PEACH_ACCESSIBILITY_ELEMENT | PEACH_ACCESSIBILITY_GROUP))) {
+        placement.wrapper = tree.relations.flatten(parent.wrapper, mount->node, record);
+        return;
+      }
       if (type == UIA_TextControlTypeId && !peach_accessibility_label(tree.core, mount->node, nullptr, 0)) return;
+      if (type == UIA_TextControlTypeId) tree.relations.text(parent.wrapper, mount->node);
       tree.nodes.emplace(mount->node, Node{parent.parent, type, {}});
       tree.nodes.at(parent.parent).children.push_back(mount->node);
       tree.owners[mount->node] = mount->node;
@@ -186,6 +266,33 @@ BSTR copyBstr(std::string_view utf8) {
 void setText(VARIANT* out, std::string_view utf8) {
   out->bstrVal = copyBstr(utf8);
   out->vt = VT_BSTR;
+}
+
+winrt::com_ptr<IRawElementProviderSimple> relationProvider(
+    const std::shared_ptr<AccessibilityTree>& tree, peach_node target) {
+  if (!target) return nullptr;
+  if (tree->nodes.contains(target))
+    return fragment(tree, target).as<IRawElementProviderSimple>();
+  if (auto provider = tree->controls->automationProvider(target))
+    return provider.try_as<IRawElementProviderSimple>();
+  return nullptr;
+}
+
+template <class Provider>
+HRESULT providerArray(const std::vector<winrt::com_ptr<Provider>>& providers, SAFEARRAY** out) {
+  *out = nullptr;
+  if (providers.empty()) return S_OK;
+  auto* array = SafeArrayCreateVector(VT_UNKNOWN, 0, ULONG(providers.size()));
+  if (!array) return E_OUTOFMEMORY;
+  for (LONG i = 0; i < LONG(providers.size()); ++i) {
+    const auto result = SafeArrayPutElement(array, &i, providers[i].get());
+    if (FAILED(result)) {
+      SafeArrayDestroy(array);
+      return result;
+    }
+  }
+  *out = array;
+  return S_OK;
 }
 
 struct ValueProvider : winrt::implements<ValueProvider, IInspectable, IValueProvider, winrt::non_agile> {
@@ -281,6 +388,34 @@ class Provider : public winrt::implements<T, IInspectable, IRawElementProviderSi
         if (!semantic.empty() && semantic != "generic" && semantic != "none")
           setText(out, semantic == "image" ? "img" : semantic);
         break;
+      case UIA_AriaPropertiesPropertyId:
+        if (const auto properties = ariaProperties(record); !properties.empty())
+          setText(out, properties);
+        break;
+      case UIA_LabeledByPropertyId:
+        for (const auto target : tree_->relations.targets(tree_->core, node_, record, PEACH_ACCESSIBILITY_LABELLED_BY)) {
+          if (auto provider = relationProvider(tree_, target)) {
+            out->punkVal = provider.detach();
+            out->vt = VT_UNKNOWN;
+            break;
+          }
+        }
+        break;
+      case UIA_DescribedByPropertyId:
+      case UIA_ControllerForPropertyId: {
+        const bool description = id == UIA_DescribedByPropertyId;
+        auto targets = tree_->relations.targets(tree_->core, node_, record,
+            description ? PEACH_ACCESSIBILITY_DESCRIBED_BY : PEACH_ACCESSIBILITY_CONTROLS);
+        if (description && isInvalidRecord(record))
+          for (const auto target : tree_->relations.targets(tree_->core, node_, record, PEACH_ACCESSIBILITY_ERROR_MESSAGE))
+            if (std::find(targets.begin(), targets.end(), target) == targets.end()) targets.push_back(target);
+        std::vector<winrt::com_ptr<IRawElementProviderSimple>> providers;
+        for (const auto target : targets)
+          if (auto provider = relationProvider(tree_, target)) providers.push_back(std::move(provider));
+        const auto result = providerArray(providers, &out->parray);
+        if (out->parray) out->vt = VT_ARRAY | VT_UNKNOWN;
+        return result;
+      }
       case UIA_IsDialogPropertyId:
         if (semantic == "dialog" || semantic == "alertdialog" || (record.flags & PEACH_ACCESSIBILITY_MODAL)) {
           out->vt = VT_BOOL;
@@ -297,8 +432,7 @@ class Provider : public winrt::implements<T, IInspectable, IRawElementProviderSi
       case UIA_IsDataValidForFormPropertyId:
         if (record.invalid_state || record.invalid) {
           out->vt = VT_BOOL;
-          out->boolVal = (record.invalid_state == PEACH_ACCESSIBILITY_STATE_TRUE ||
-              (!record.invalid_state && record.invalid)) ? VARIANT_FALSE : VARIANT_TRUE;
+          out->boolVal = isInvalidRecord(record) ? VARIANT_FALSE : VARIANT_TRUE;
         }
         break;
       case UIA_OrientationPropertyId:
@@ -413,19 +547,7 @@ class Provider : public winrt::implements<T, IInspectable, IRawElementProviderSi
     *out = nullptr;
     if (!tree_->core) return UIA_E_ELEMENTNOTAVAILABLE;
     if (node_) return S_OK;
-    const auto providers = tree_->controls->automationProviders();
-    if (providers.empty()) return S_OK;
-    auto* array = SafeArrayCreateVector(VT_UNKNOWN, 0, providers.size());
-    if (!array) return E_OUTOFMEMORY;
-    for (LONG i = 0; i < LONG(providers.size()); ++i) {
-      const auto result = SafeArrayPutElement(array, &i, providers[i].get());
-      if (FAILED(result)) {
-        SafeArrayDestroy(array);
-        return result;
-      }
-    }
-    *out = array;
-    return S_OK;
+    return providerArray(tree_->controls->automationProviders(), out);
   } catch (...) { return winrt::to_hresult(); }
 
   HRESULT STDMETHODCALLTYPE SetFocus() noexcept override {

@@ -97,7 +97,7 @@ extern "C" uintptr_t peach_text_family_ptr(int);
 namespace {
 peach_text_input::CaretBlink blink;
 constexpr char iosCaretTint[] = "#426bf2";
-std::unordered_map<int, std::array<double, 7>> caretPaint;
+std::unordered_map<int, peach_text_input::CaretPaint> caretPaint;
 uint64_t cursorNode = 0, paintedNode = 0, scrollNode = 0;
 int cursorPosition = 0;
 bool cursorHasRenderer = false;
@@ -430,15 +430,23 @@ void paintUnderline(SkCanvas* canvas, int slot, double x, double y, double w, do
   paint.setAntiAlias(false);
   canvas->drawRect(SkRect::MakeLTRB(left, bottom - 2, right, lineBottom), paint);
 }
-static std::optional<std::array<double, 7>> localCaret(int slot, uint64_t node, int owner,
-                                                      const double* record) {
+static std::optional<CaretPaint> localCaret(int slot, uint64_t node, int owner, const double* record) {
   if (!isFocused(owner) || !peach_scene_node_valid(cursorNode) || (record && record[14]))
     return std::nullopt;
+#ifndef PEACH_STANDALONE_PAINT
+  // the field positions the empty caret. its placeholder paragraph can have different glyph bearings.
+  if (cursorPosition == 0 && (owner != slot || !record)) {
+    if (auto empty = fieldIsEmpty(cursorNode); empty && *empty != (owner == slot))
+      return std::nullopt;
+  }
+#endif
+  const auto paint = [](double x, double top, double height, const auto* tint) {
+    return CaretPaint{x, top, height, tint[0], tint[1], tint[2], tint[3], blink.opacity()};
+  };
   if (record) {
     const double* caret = peach_selection_query(node, 6, cursorPosition, 0, 0, 0);
     if (!caret[0]) return std::nullopt;
-    return std::array{caret[1], caret[2], caret[3], record[27], record[28], record[29],
-                      blink.opacity()};
+    return paint(caret[1], caret[2], caret[3], record + 27);
   }
 #ifndef PEACH_STANDALONE_PAINT
   if (isField(owner) && owner == slot && cursorPosition == 0) {
@@ -461,9 +469,8 @@ static std::optional<std::array<double, 7>> localCaret(int slot, uint64_t node, 
     if (placeholder >= 0 && !nativeTextView) {
       const double height = number(placeholder, peach_scene::kHeight);
       if (height > 0) {
-        return std::array{number(placeholder, peach_scene::kX) + 1,
-                          number(placeholder, peach_scene::kY), height,
-                          double(tint[0]), double(tint[1]), double(tint[2]), blink.opacity()};
+        return paint(number(placeholder, peach_scene::kX) + 1,
+                     number(placeholder, peach_scene::kY), height, tint);
       }
     }
     double inset[4] = {};
@@ -476,8 +483,7 @@ static std::optional<std::array<double, 7>> localCaret(int slot, uint64_t node, 
         ? t[peach_style_store::kTOutLineHeight] : peach_text::iosSystemLineHeight(fontSize);
     if (nativeTextView) {
       const double top = std::round(inset[0] * device.scale) / device.scale - 1;
-      return std::array{inset[3] + 1, top, peach_text::textViewCaretHeight(height, device.scale),
-                        double(tint[0]), double(tint[1]), double(tint[2]), blink.opacity()};
+      return paint(inset[3] + 1, top, peach_text::textViewCaretHeight(height, device.scale), tint);
     }
     const double boxH = number(slot, peach_scene::kHeight) - inset[0] - inset[2];
     if (boxH > 0) height = std::min(height, boxH);
@@ -490,8 +496,7 @@ static std::optional<std::array<double, 7>> localCaret(int slot, uint64_t node, 
           centered = std::round(centered * device.scale) / device.scale;
         top += centered;
       }
-      return std::array{inset[3] + 1, top, height,
-                        double(tint[0]), double(tint[1]), double(tint[2]), blink.opacity()};
+      return paint(inset[3] + 1, top, height, tint);
     }
   }
 #endif
@@ -512,12 +517,12 @@ void paintTextInput(PaintStage stage, int slot, SkCanvas* canvas, double x, doub
       if (caretPaint.empty()) return;
       const auto caret = caretPaint.find(slot);
       if (caret == caretPaint.end() || (flags & omitCaret)) return;
-      const auto& p = caret->second;
+      const auto& [cx, top, height, red, green, blue, alpha, phase] = caret->second;
       // a replayed geometry still blinks on the cursor that focuses its field here
       const bool owned = cursorHasRenderer && isFocused(owner);
-      const double opacity = owned ? blink.opacity() : p[6];
+      const double opacity = alpha * (owned ? blink.opacity() : phase);
       if (opacity == 0) return;
-      const double* rect = paintCaret(canvas, x, y, p[0], p[1], p[2], p[3], p[4], p[5], opacity, dpr);
+      const double* rect = paintCaret(canvas, x, y, cx, top, height, red, green, blue, opacity, dpr);
       if (owned) {
         paintedNode = cursorNode;
         std::copy_n(rect, 4, paintedRect);
@@ -528,7 +533,7 @@ void paintTextInput(PaintStage stage, int slot, SkCanvas* canvas, double x, doub
     if ((flags & omitCaret) || blink.opacity() == 0) return;
     const auto caret = localCaret(slot, node, owner, record);
     if (!caret) return;
-    const auto& [cx, top, height, red, green, blue, opacity] = *caret;
+    const auto& [cx, top, height, red, green, blue, alpha, phase] = *caret;
     if (record && input && owner != slot) {
       const int parent = owner;
       const double sx = number(parent, peach_scene::kScrollX), sy = number(parent, peach_scene::kScrollY);
@@ -542,7 +547,7 @@ void paintTextInput(PaintStage stage, int slot, SkCanvas* canvas, double x, doub
       }
     }
     caretPaint[slot] = *caret;
-    const double* rect = paintCaret(canvas, x, y, cx, top, height, red, green, blue, opacity, dpr);
+    const double* rect = paintCaret(canvas, x, y, cx, top, height, red, green, blue, alpha * phase, dpr);
     paintedNode = cursorNode;
     std::copy_n(rect, 4, paintedRect);
     return;

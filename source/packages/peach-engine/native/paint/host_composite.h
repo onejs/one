@@ -449,26 +449,34 @@ public:
     double totals[kCounterCount] = {};
     double realized[kCounterCount - kRealizeChunkReplays] = {};
 
-    int create() {
-        const int id = ++lastId_;
-        if (static_cast<size_t>(id) >= hosts_.size())
-            hosts_.resize(static_cast<size_t>(id) + 1);
-        hosts_[id] = std::make_unique<Host>();
-        hosts_[id]->id = id;
-        return id;
+    Host* create(int slot) {
+        for (;;) {
+            lastId_ = lastId_ == INT32_MAX ? 1 : lastId_ + 1;
+            auto [entry, inserted] = hosts_.try_emplace(lastId_);
+            if (!inserted) continue;
+            auto& host = entry->second;
+            host.id = lastId_;
+            host.slot = slot;
+            return &host;
+        }
     }
 
     void dispose(int id) {
         if (Host* host = find(id)) {
-            idle(*host);
+            if (host->compositing || host->recording) {
+                host->withdrawLayerHost();
+                host->disposePending = true;
+                return;
+            }
             release(*host);
-            hosts_[id].reset();
+            hosts_.erase(id);
         }
     }
 
     Host* find(int id) {
-        if (id <= 0 || static_cast<size_t>(id) >= hosts_.size()) return nullptr;
-        return hosts_[id].get();
+        if (id <= 0) return nullptr;
+        const auto found = hosts_.find(id);
+        return found == hosts_.end() ? nullptr : &found->second;
     }
 
     // the last composite into the previous lanes: whether there was one, its
@@ -739,14 +747,15 @@ private:
             table.profile_ = outerProfile;
             table.composite_ = outerComposite;
             host.compositing = false;
-            if (host.releasePending) {
+            if (host.releasePending && !host.disposePending) {
                 host.releasePending = false;
                 table.release(host, std::exchange(host.releaseReason, 0));
             }
         }
     };
 
-    std::vector<std::unique_ptr<Host>> hosts_;
+    // snapshots keep host ids across slot reuse. keep live addresses stable during nested draws.
+    std::unordered_map<int, Host> hosts_;
     int lastId_ = 0;
     // the points area this frame's texture promotions covered. a frame stops
     // promoting once it has baked the tier's largest area, so the pace is the
@@ -1163,9 +1172,11 @@ inline int HostTable::composite(Host& host, SkCanvas* canvas, SkSurface* surface
                             } else if (snapshot && chunk.kind == kLayer) {
                                 if (running.bake) running.bake(surface, chunk.slot);
                                 else bakeFailed = true;
+                                if (host.disposePending) break;
                             }
                         }
                         canvas->restore();
+                        if (host.disposePending) return 0;
                         // this promotion has already painted the destination, even if
                         // its snapshot is rejected. never draw the chunks twice.
                         drewTexture = true;
@@ -1289,6 +1300,7 @@ inline int HostTable::composite(Host& host, SkCanvas* canvas, SkSurface* surface
             }
             if (replayPure) ops.push_back(op(peach_layer::kChunkChild, &chunk, nullptr, 0, 0));
             running.child(static_cast<int>(index), flatAncestor);
+            if (host.disposePending) return 0;
             continue;
         }
         // a flat bake stays replay-safe: it embeds the picture itself and
@@ -1469,6 +1481,7 @@ inline int HostTable::prewarm(Host& host, SkCanvas* canvas, SkSurface* surface,
                 stableBackdrop = false;
             }
             running.child(static_cast<int>(index), false);
+            if (host.disposePending) return 0;
             continue;
         }
         if (!realize) continue;

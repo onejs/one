@@ -80,7 +80,7 @@ inline void place(const double* in, double* out, double displayScale = 0) {
 
 
 int blur_kernel(double radius, double scale);
-void box_blur(const uint8_t* source, int width, int height, int kernel, uint8_t* output);
+void box_blur(uint8_t* data, int width, int height, int kernel);
 }
 namespace peach_image {
 void svg_target(double width, double height, double requested_width, double requested_height, double* output);

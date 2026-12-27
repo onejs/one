@@ -46,7 +46,7 @@ constexpr jint kMountPartial = -2;
 // frame is late for them
 constexpr uint32_t kViewsAhead = 32;
 using MountState = std::array<jlong, 9>;
-using MountRecord = std::array<uint64_t, 54>;
+using MountRecord = std::array<uint64_t, 55>;
 
 // what java last received for each node, so an unchanged node costs no jni call
 struct Published {
@@ -385,6 +385,9 @@ void visit(void* user, const peach_mount_node* node) {
   for (int i = 0; i < 4; ++i) put(node->corner_radii[i]);
   put(outline.width); put(outline.offset); put(outlineColor); put(outline.style);
   put(drawn); put(hidden); put(contentWidth); put(contentHeight); put(textRevision); put(textPaintRevision); put(vectorRevision);
+  const auto revision = mount.accessibility ? mount.core->cold[slot].accessibilityRevision() : 0;
+  const bool accessibilityChanged = mount.accessibility && entry.pass && entry.record[field] != revision;
+  put(revision);
   const bool wasElided = entry.elided;
   entry.elided = false;
   const bool changed = entry.pass == 0 || wasElided || entry.record != record;
@@ -420,7 +423,8 @@ void visit(void* user, const peach_mount_node* node) {
   }
   env->CallVoidMethod(mount.view, mount.node, handle, parentKey, static_cast<jint>(kind),
       static_cast<jboolean>(horizontal), cssScroll,
-      static_cast<jint>(semantic.flags), static_cast<jint>(node->interface_style),
+      static_cast<jint>(semantic.flags), static_cast<jboolean>(accessibilityChanged),
+      static_cast<jint>(node->interface_style),
       effX, effY, frame.width, frame.height, node->opacity,
       bgColor, color(node->color), node->font_size, weight,
       static_cast<jboolean>(node->clips != 0), static_cast<jint>(image.resource),
@@ -528,7 +532,7 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
   static jmethodID leave = nullptr;
   if (!node) {
     const auto type = env->GetObjectClass(view);
-    node = env->GetMethodID(type, "node", "(JJIZIIIDDDDFIIFIZIZZDDDD[FJDDDDJ[FFFIIZZDDI)V");
+    node = env->GetMethodID(type, "node", "(JJIZIIZIDDDDFIIFIZIZZDDDD[FJDDDDJ[FFFIIZZDDI)V");
     removed = env->GetMethodID(type, "removed", "([J)V");
     leave = env->GetMethodID(type, "leave", "(J)V");
     env->DeleteLocalRef(type);
@@ -684,7 +688,11 @@ extern "C" JNIEXPORT jdoubleArray JNICALL Java_dev_peach_core_PeachBackground_re
     const int fillFlags =
         (peach_style_store::backgroundClipsText(clip) || lines ? peach_composite::kPaintGlyphClipped : 0) |
         (peach_style_store::backgroundClipsBorderArea(clip) ? peach_composite::kPaintBorderAreaClipped : 0);
-    if (fillFlags) words.insert(words.end(), {double(peach_composite::kPaintFillItem | fillFlags), 0});
+    const auto insets = !lines && (paintBits & peach_scene::kPaintGradient)
+        ? peach_core_impl::layersFillInsets(core, slot) : std::nullopt;
+    if (fillFlags || insets)
+      words.insert(words.end(), {double(peach_composite::kPaintFillItem | fillFlags), insets ? 4. : 0.});
+    if (insets) words.insert(words.end(), insets->begin(), insets->end());
   }
   if (ownVisible) {
     peach_core_impl::painterGradientPaint(core, slot, words);
@@ -919,11 +927,12 @@ extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachAccessibility_read
     const std::vector<jlong> labelsAsLongs(handles.begin(), handles.end());
     env->SetLongArrayRegion(labels, 0, labelsAsLongs.size(), labelsAsLongs.data());
   }
-  const auto grid = env->NewIntArray(4);
+  const auto grid = env->NewIntArray(8);
   if (grid) {
     const jint values[] = {record.row_count, record.column_count, static_cast<jint>(record.row_index),
-        static_cast<jint>(record.column_index)};
-    env->SetIntArrayRegion(grid, 0, 4, values);
+        static_cast<jint>(record.column_index), static_cast<jint>(record.pressed),
+        static_cast<jint>(record.level), static_cast<jint>(record.position_in_set), record.set_size};
+    env->SetIntArrayRegion(grid, 0, 8, values);
   }
   const peach_core_impl::SurfaceScope scope(core, static_cast<peach_node>(node));
   const jboolean focused = scope && core->active->focus.handle == static_cast<peach_node>(node);

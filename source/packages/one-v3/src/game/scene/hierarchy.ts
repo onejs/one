@@ -17,6 +17,8 @@ import {
 const scratchVec = [0, 0, 0]
 const scratchQuat = [0, 0, 0, 1]
 let visited = new Uint32Array(0)
+let hiddenVisited = new Uint32Array(0)
+let hiddenAt = new Uint32Array(0)
 let visitStamp = 0
 
 type WorldPose = {
@@ -32,104 +34,134 @@ type WorldPose = {
 export const propagateHierarchy = system(
   (world) => {
     const dense = world.dense(Transform)
-    if (!dense.length) return
-    const localCols = world.columns(Transform, 'read')
-    const localPos = localCols.position
-    const localRot = localCols.rotation
-    const localScale = localCols.scale
+    const checkHidden = world.count(Hidden) > 0 || world.count(InheritedHidden) > 0
+    if (!dense.length && !checkHidden) return
 
-    // ensure GlobalTransform exists on every Transform entity
-    const missing = world.dense(Transform, Not(GlobalTransform))
-    while (missing.length) world.add(world.idOf(missing[0]), GlobalTransform())
-
-    const globalCols = world.columns(GlobalTransform, 'read')
-    const gPos = globalCols.position
-    const gRot = globalCols.rotation
-    const gScale = globalCols.scale
-
-    if (visited.length < world.capacity) visited = new Uint32Array(world.capacity)
+    if (visited.length < world.capacity) {
+      visited = new Uint32Array(world.capacity)
+      hiddenVisited = new Uint32Array(world.capacity)
+      hiddenAt = new Uint32Array(world.capacity)
+    }
     visitStamp = (visitStamp + 1) >>> 0
     if (visitStamp === 0) {
       visited.fill(0)
+      hiddenVisited.fill(0)
+      hiddenAt.fill(0)
       visitStamp = 1
     }
     const stamp = visitStamp
-    const checkHidden = world.count(Hidden) > 0 || world.count(InheritedHidden) > 0
-    // use one row cursor for writes so only changed fields enter the render snapshot.
-    const row = world.row(0, 0)
-    const pose = row.get(GlobalTransform)
 
-    const resolve = (slot: number, id: number) => {
-      if (visited[slot] === stamp) return
-      visited[slot] = stamp
-      const p3 = slot * 3
-      const r4 = slot * 4
+    const syncHidden = (slot: number, id: number): boolean => {
+      if (hiddenVisited[slot] === stamp) return hiddenAt[slot] === stamp
+      hiddenVisited[slot] = stamp
       const parentId = world.parent(id)
-      let px = localPos[p3]
-      let py = localPos[p3 + 1]
-      let pz = localPos[p3 + 2]
-      let rx = localRot[r4]
-      let ry = localRot[r4 + 1]
-      let rz = localRot[r4 + 2]
-      let rw = localRot[r4 + 3]
-      let sx = localScale[p3]
-      let sy = localScale[p3 + 1]
-      let sz = localScale[p3 + 2]
-      if (parentId && world.has(parentId, Transform)) {
-        const pSlot = parentId & 0xfffff
-        if (visited[pSlot] !== stamp) resolve(pSlot, parentId)
-        const pp3 = pSlot * 3
-        const pr4 = pSlot * 4
-        const psx = gScale[pp3],
-          psy = gScale[pp3 + 1],
-          psz = gScale[pp3 + 2]
-        const prx = gRot[pr4],
-          pry = gRot[pr4 + 1],
-          prz = gRot[pr4 + 2],
-          prw = gRot[pr4 + 3]
-        quatRotateVec(prx, pry, prz, prw, px * psx, py * psy, pz * psz, scratchVec)
-        px = Math.fround(gPos[pp3] + scratchVec[0])
-        py = Math.fround(gPos[pp3 + 1] + scratchVec[1])
-        pz = Math.fround(gPos[pp3 + 2] + scratchVec[2])
-        quatMul(prx, pry, prz, prw, rx, ry, rz, rw, scratchQuat)
-        rx = Math.fround(scratchQuat[0])
-        ry = Math.fround(scratchQuat[1])
-        rz = Math.fround(scratchQuat[2])
-        rw = Math.fround(scratchQuat[3])
-        sx = Math.fround(psx * sx)
-        sy = Math.fround(psy * sy)
-        sz = Math.fround(psz * sz)
+      const parentHidden =
+        parentId !== 0 &&
+        world.alive(parentId) &&
+        syncHidden(parentId & 0xfffff, parentId)
+      const hidden = world.has(id, Hidden) || parentHidden
+      if (hidden) hiddenAt[slot] = stamp
+      const hadInherited = world.has(id, InheritedHidden)
+      if (hidden && !hadInherited) world.add(id, InheritedHidden())
+      else if (!hidden && hadInherited) world.remove(id, InheritedHidden)
+      return hidden
+    }
+
+    if (dense.length) {
+      const localCols = world.columns(Transform, 'read')
+      const localPos = localCols.position
+      const localRot = localCols.rotation
+      const localScale = localCols.scale
+
+      // ensure GlobalTransform exists on every Transform entity
+      const missing = world.dense(Transform, Not(GlobalTransform))
+      while (missing.length) world.add(world.idOf(missing[0]), GlobalTransform())
+
+      const globalCols = world.columns(GlobalTransform, 'read')
+      const gPos = globalCols.position
+      const gRot = globalCols.rotation
+      const gScale = globalCols.scale
+
+      // use one row cursor for writes so only changed fields enter the render snapshot.
+      const row = world.row(0, 0)
+      const pose = row.get(GlobalTransform)
+
+      const resolve = (slot: number, id: number) => {
+        if (visited[slot] === stamp) return
+        visited[slot] = stamp
+        const p3 = slot * 3
+        const r4 = slot * 4
+        const parentId = world.parent(id)
+        let px = localPos[p3]
+        let py = localPos[p3 + 1]
+        let pz = localPos[p3 + 2]
+        let rx = localRot[r4]
+        let ry = localRot[r4 + 1]
+        let rz = localRot[r4 + 2]
+        let rw = localRot[r4 + 3]
+        let sx = localScale[p3]
+        let sy = localScale[p3 + 1]
+        let sz = localScale[p3 + 2]
+        if (parentId && world.has(parentId, Transform)) {
+          const pSlot = parentId & 0xfffff
+          if (visited[pSlot] !== stamp) resolve(pSlot, parentId)
+          const pp3 = pSlot * 3
+          const pr4 = pSlot * 4
+          const psx = gScale[pp3],
+            psy = gScale[pp3 + 1],
+            psz = gScale[pp3 + 2]
+          const prx = gRot[pr4],
+            pry = gRot[pr4 + 1],
+            prz = gRot[pr4 + 2],
+            prw = gRot[pr4 + 3]
+          quatRotateVec(prx, pry, prz, prw, px * psx, py * psy, pz * psz, scratchVec)
+          px = Math.fround(gPos[pp3] + scratchVec[0])
+          py = Math.fround(gPos[pp3 + 1] + scratchVec[1])
+          pz = Math.fround(gPos[pp3 + 2] + scratchVec[2])
+          quatMul(prx, pry, prz, prw, rx, ry, rz, rw, scratchQuat)
+          rx = Math.fround(scratchQuat[0])
+          ry = Math.fround(scratchQuat[1])
+          rz = Math.fround(scratchQuat[2])
+          rw = Math.fround(scratchQuat[3])
+          sx = Math.fround(psx * sx)
+          sy = Math.fround(psy * sy)
+          sz = Math.fround(psz * sz)
+        }
+
+        row.index = slot
+        row.id = id
+        if (gPos[p3] !== px || gPos[p3 + 1] !== py || gPos[p3 + 2] !== pz)
+          pose.position.set(px, py, pz)
+        if (
+          gRot[r4] !== rx ||
+          gRot[r4 + 1] !== ry ||
+          gRot[r4 + 2] !== rz ||
+          gRot[r4 + 3] !== rw
+        )
+          pose.rotation.set(rx, ry, rz, rw)
+        if (gScale[p3] !== sx || gScale[p3 + 1] !== sy || gScale[p3 + 2] !== sz)
+          pose.scale.set(sx, sy, sz)
+
+        if (checkHidden) syncHidden(slot, id)
       }
 
-      row.index = slot
-      row.id = id
-      if (gPos[p3] !== px || gPos[p3 + 1] !== py || gPos[p3 + 2] !== pz)
-        pose.position.set(px, py, pz)
-      if (
-        gRot[r4] !== rx ||
-        gRot[r4 + 1] !== ry ||
-        gRot[r4 + 2] !== rz ||
-        gRot[r4 + 3] !== rw
-      )
-        pose.rotation.set(rx, ry, rz, rw)
-      if (gScale[p3] !== sx || gScale[p3 + 1] !== sy || gScale[p3 + 2] !== sz)
-        pose.scale.set(sx, sy, sz)
-
-      if (checkHidden) {
-        // cascade Hidden -> InheritedHidden
-        const hidden =
-          world.has(id, Hidden) ||
-          (parentId !== 0 &&
-            (world.has(parentId, Hidden) || world.has(parentId, InheritedHidden)))
-        const hadInherited = world.has(id, InheritedHidden)
-        if (hidden && !hadInherited) world.add(id, InheritedHidden())
-        else if (!hidden && hadInherited) world.remove(id, InheritedHidden)
+      for (let i = 0; i < dense.length; i++) {
+        const slot = dense[i]
+        resolve(slot, world.idOf(slot))
       }
     }
 
-    for (let i = 0; i < dense.length; i++) {
-      const slot = dense[i]
-      resolve(slot, world.idOf(slot))
+    if (checkHidden) {
+      const parented = world.dense(Parent, Not(Transform))
+      for (let i = 0; i < parented.length; i++) {
+        const slot = parented[i]
+        syncHidden(slot, world.idOf(slot))
+      }
+      const lingering = world.dense(InheritedHidden, Not(Transform))
+      for (let i = 0; i < lingering.length; i++) {
+        const slot = lingering[i]
+        syncHidden(slot, world.idOf(slot))
+      }
     }
   },
   { schedule: Schedule.PostUpdate },

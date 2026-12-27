@@ -1,6 +1,8 @@
 #pragma once
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -11,7 +13,11 @@ struct peach_rect;
 namespace peach_damage { struct Damage; }
 namespace peach_core_impl {
 struct LayerStream;
-enum class LayerPlatformFact : uint8_t { attachment = 1, input = 2, placement = 4, capture = 8 };
+// framed: the node's attachment draws in the node's frame alone. field and control: tab reaches it, and a person types
+// into it or not
+enum class LayerPlatformFact : uint8_t {
+  attachment = 1, input = 2, placement = 4, capture = 8, framed = 16, field = 32, control = 64,
+};
 void layersSetPlatformFact(peach_core*, peach_node, LayerPlatformFact, bool present);
 void layersSetPlatformAttachments(peach_core*, std::span<const peach_node>);
 bool layersHavePlatformAttachments(peach_core*);
@@ -31,6 +37,15 @@ bool layersNodeCulled(peach_core* core, int slot);
 constexpr uint8_t kMountSelf = 1, kMountInside = 2, kMountSubtree = 4;
 void mountChanged(peach_core* core, int slot, uint8_t change);
 void layersChanged(peach_core* core, int slot);
+std::optional<std::array<double, 4>> layersFillInsets(peach_core*, int slot);
+// whether something has the focus, from which tab reaches controls that the host holds
+bool layersWatchTabStops(peach_core* core);
+// asks for a frame where the host holds such controls
+void layersFocusMoved(peach_core* core);
+// tab reaches another control now, or passes one that it reached. what changes while nothing has the focus is read once
+// something gets it
+void layersTabStopsChanged(peach_core* core);
+std::array<peach_node, 4> layersTabNeighbors(peach_core*);
 void layersAppearanceChanged(peach_core* core, int slot);
 void layersHitChanged(peach_core* core, int slot);
 void layersPaintChanged(peach_core* core, int slot);

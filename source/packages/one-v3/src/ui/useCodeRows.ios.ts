@@ -44,7 +44,10 @@ export function useCodeRows(source: string, language: string | undefined) {
     () => settle(tokenizeFile(source, language), [source, language], setSettled),
     [source, language],
   )
-  return settledFor(settled, [source, language]) ?? emptyCode
+  if (!source) return emptyCode
+  return (
+    settledFor(settled, [source, language]) ?? (settled?.ok ? settled.value : emptyCode)
+  )
 }
 
 export function useDiffRows(

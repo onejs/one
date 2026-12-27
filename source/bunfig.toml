@@ -34,4 +34,4 @@ minimumReleaseAgeExcludes = ["@pierre/diffs", "@pierre/theme", "@pierre/trees"]
 # the third keeps git's hook environment from aiming a test's fixture
 # repositories at the repository being committed (test/bun-test-git-env.ts).
 # bun-url-query resolves vite `?url` asset imports (one-v3 gestures.wasm).
-preload = ["limesync/cloudflare/bun-wasm-loader", "./test/bun-test-child-process-guard.ts", "./test/bun-test-git-env.ts", "./test/bun-react-native-seam.ts", "./packages/peach-compat/test/entropy-host.ts", "./test/bun-native-style.ts", "./test/bun-url-query.ts"]
+preload = ["limesync/cloudflare/bun-wasm-loader", "./test/bun-test-child-process-guard.ts", "./test/bun-test-git-env.ts", "./test/bun-react-native-seam.ts", "./packages/peach-compat/test/entropy-host.ts", "./test/bun-url-query.ts"]

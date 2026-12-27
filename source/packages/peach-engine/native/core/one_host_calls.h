@@ -54,8 +54,10 @@ enum class NotificationKind : uint8_t {
   kAppleAlertResult = 5,
   // a container node's event, delivered to the guest as peachContainerEvent
   kContainerEvent = 6,
+  kReleaseImage = 7,
 };
 
+void releaseImage(peach_resource resource);
 // a container event the guest receives as peachContainerEvent
 void containerEvent(peach_surface surface, peach_node node, std::string event,
                     peach::services::Value payload);

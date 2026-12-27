@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { readCoreABI } from '../apple/runtime'
 import { nativeSkiaArguments } from '../closure/nativeSkia'
-import { bunEngineRoot } from '../desktop/bun-engine'
+import { desktopHostCompiler } from '../desktop/bun-engine'
 import { buildDawnWithDxc, installWindowsDxc, windowsDxcRoot } from './dxc'
 import { windowsHostExecutable, writeWindowsRuntime } from './runtime'
 
@@ -70,9 +70,7 @@ if (stage === 'skia') {
     ]),
   )
 } else if (stage === 'host' && values['node-api']) {
-  const engine = await bunEngineRoot('windows/x64')
-  const compiler = join(engine, 'bun.exe')
-  const template = join(engine, 'windows', 'x64', 'OneHost.exe')
+  const compileHost = await desktopHostCompiler('windows/x64')
 
   run(process.execPath, [join(here, '../closure/build.ts'), 'native', 'library'], here, {
     ...process.env,
@@ -115,15 +113,7 @@ if (stage === 'skia') {
     join(skia, 'third_party/externals/icu/common/icudtl.dat'),
     join(host, 'icudtl.dat'),
   )
-  run(compiler, [
-    'build',
-    join(here, 'run.ts'),
-    '--compile',
-    '--windows-hide-console',
-    '--no-aot',
-    '--compile-executable-path=' + template,
-    '--outfile=' + join(host, windowsHostExecutable),
-  ])
+  compileHost(here, join(host, windowsHostExecutable), Boolean(values['runtime-out']))
   if (values['runtime-out']) {
     const abi = readCoreABI(join(here, '../../native/core/peach_core.h'))
     const git = (...args: string[]) =>

@@ -264,6 +264,8 @@ export function usePopoverEngine<Reason extends string>({
       }
       const element = popup.current
       if (!element || element.matches(':popover-open')) return
+      reopening.current = false
+      undoing.current = false
       const token = ++showToken.current
       setPending(reason, event)
       showPopoverSafely(
@@ -280,6 +282,8 @@ export function usePopoverEngine<Reason extends string>({
         changeSheet(false, reason, event)
         return
       }
+      reopening.current = false
+      undoing.current = false
       showToken.current += 1
       if (!popup.current?.matches(':popover-open')) return
       setPending(reason, event)
@@ -291,6 +295,8 @@ export function usePopoverEngine<Reason extends string>({
   useLayoutEffect(() => {
     const element = popup.current
     if (!element || controlledOpen === undefined || sheet) return
+    reopening.current = false
+    undoing.current = false
     const token = ++showToken.current
     const frame = requestAnimationFrame(() => {
       if (!element.isConnected || element.matches(':popover-open') === controlledOpen)
@@ -312,6 +318,8 @@ export function usePopoverEngine<Reason extends string>({
       }
     })
     return () => {
+      reopening.current = false
+      undoing.current = false
       showToken.current += 1
       cancelAnimationFrame(frame)
     }
@@ -417,7 +425,17 @@ export function usePopoverEngine<Reason extends string>({
             undoing.current = true
             const token = ++showToken.current
             requestAnimationFrame(() => {
-              if (!element.isConnected) return
+              if (
+                !element.isConnected ||
+                popup.current !== element ||
+                showToken.current !== token
+              ) {
+                if (showToken.current === token) {
+                  reopening.current = false
+                  undoing.current = false
+                }
+                return
+              }
               showPopoverSafely(
                 element,
                 trigger.current ?? undefined,

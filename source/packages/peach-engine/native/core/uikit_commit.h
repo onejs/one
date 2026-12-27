@@ -178,8 +178,9 @@ bool ownsEditor(peach_node node);
 peach_node inputRoot(int hitSlot);
 uint32_t inputScope(peach_node node);
 bool receivesInput(peach_node node);
-// has apps read the labels they left unread while drawing. a client connects; an inspection only reads, from apps that drew since the last read
-void enableAccessibility(bool connect = true);
+// has apps read the labels they left unread while drawing. a client connects; an inspection only reads, from apps that drew since the last read.
+// true when an app had something unread
+bool enableAccessibility(bool connect = true);
 InputTargetKind inputTargetKind(peach_node node);
 bool ownsNode(peach_node node);
 bool hasAction(peach_node node);

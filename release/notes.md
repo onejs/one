@@ -2,75 +2,62 @@
 
 ### Features
 
-- Bring Windows one/ui and desktop nativeModuleProxy to parity
-- Add CSS cursor, right-click contextmenu, and skinRipple guard on Windows
-- Load multi-weight, italic, and generic FontConfig system fonts on Linux
-- Bring Windows UIA accessibility to parity and fix passive checkables
-- Use DirectWrite system fonts and fallback on Windows
-- Render desktop DOM checkboxes and radios with native controls
+- Share VirtualViewTracker across desktop hosts and wire Windows commandRole
+- Add Windows commandRole, native Switch/ProgressRing, and consolidate desktop WebView/Blur
+- Unify desktop text field CSS styling and close Windows editor parity gaps
 
 ### Fixes
 
-- Keep non-digit input on numeric/decimal/tel inputMode fields #1666
-- Expose Windows UIA RangeValue as read-only and reject nonfinite targets
-- Compute scroll-into-view and reveal in local scrollport coordinates with RTL bounds
-- Resolve DirectWrite text runs via platformFonts on Windows
-- Release pressed toast state when a toast closes or unmounts
-- Unify focus nodeReveal with nodeScrollIntoView using CenterIfNeeded and scroll-padding #1665
-- Bound browser history scroll position maps to 256 LRU entries
-- Load GPU features for assets referenced during Renderer.create
-- Apply Web Camera constraints cleanly and fall back to wx locks without hardlinks
-- Accept trailing commas in Kotlin and Swift native export parameter lists #1664
-- Avoid assigning nil to UISlider.trackConfiguration on iOS 26+ #1663
-- Reset native editor state when desktop input types change
-- Keep wide web Markdown tables scrollable without overlapping text
-- Resolve local SwiftPM package paths relative to Package.swift directory
-- End web camera recordings and release the microphone on shutdown
-- Keep Android test tool discovery in the web release sources
-- Publish complete install locks and recover empty owner files
-- Preserve root key-listening focus flag across outer listeners and body adoption #1662
-- Share CSS media preferences across native matchMedia and stylesheets
-- Retire instance and emitter assets with their source material
-- Find adb through the Android SDK in native tests
-- Release camera and light probe materials with their view
-- Preserve buffer read and write order before the first upload
-- Share desktop SVG property rendering with Windows
-- Validate native operation codes before dispatch
-- Reconcile controlled DOM inputs on compositionend
-- Measure retained-row anchorShift from the surviving old index
-- Fill the first VirtualList window when its starting row arrives
-- Validate native value fields before narrowing them
-- Preserve retained far rows across local VirtualList data edits
-- Update controlled text fields in place with atomic selection #1661
-- Share native value dispatch and reject invalid update buffers
-- Allow bitmap uploads into writable color textures
-- Match pending texture slots and wait for compute outputs
-- Share native scroll commands and reach the actual content end
-- Include Skia headers when building the Linux SVG bridge
-- Exempt text spans before far check and ignore culled hoisted nodes without platform views (onejs/one#1660) #1660 by @YevheniiKotyrlo
-- Report intrinsic SVG dimensions on cold and warm Android loads
-- Distinguish zero from unlimited input length on Windows
-- Deliver UI.Image events when the browser finishes before hydration
-- Decode public image URL paths before looking up bundled files
-- Register the WebView2 bridge before navigating on Windows
-- Use the renderer for intrinsic SVG sizes on desktop
+- Report what IntersectionObserver measured on each scroll #1700
+- Clip and blend mounted backgrounds in CSS paint order #1699 by @YevheniiKotyrlo
+- Stage the Android linker for Linux x86_64 builds
+- Finish caching native archives before releasing the install lock
+- Refresh controls when cascading styles change #1698 by @YevheniiKotyrlo
+- Resolve percentage limits and edges against the current container #1697 by @YevheniiKotyrlo
+- Cull distant rows with positioned labels #1695 by @YevheniiKotyrlo
+- Keep vertex attributes when placing and merging geometry
+- Draw SVG child motion and dash transitions from live values #1681 #1684
+- Veil active shader children while their first frame compiles #1683
+- Draw unstyled Android toggle groups with the system button #1693
+- Collect native alert actions through component wrappers #1689
+- Honor custom iOS controls and the native progress indicator size #1672 #1688 #1692
+- Draw keyboard followers in the same frame as the inset step #1670 by @YevheniiKotyrlo
+- Keep passive text accessibility frames relative to their drawing view #1682
+- Align DOM controls and placeholders with their computed text #1676
+- Preserve CSS transforms through AppKit layout #1673
+- Pass slider labels to unnamed thumbs #1694
+- Keep server request state out of packed browser imports #1687
+- Expose visible overflow to accessibility and touch exploration #1668
+- Refresh cached accessibility nodes after semantic changes #1667
+- Show and acknowledge HTML select values in the native picker #1675
+- Keep React internal imports on its own runtime
+- Type static generic getters before encoding their results
+- Apply motion on cloned elements and keep child bindings live #1680
+- Load gesture assets and report each test file independently #1678 #1679
+- Flush One roots with React DOM across layout effects and transitions #1669 by @YevheniiKotyrlo
+- Apply field typography and join rounded borders at their corners #1671 #1674 #1685
+- Finish nested navigation swipes in a single pop
+- Release static template registrations with each surface
+- Include the shared desktop font resolver in copied cores
+- Share CSS font resolution across desktop text and native editors
+- Use the SDK delay hook type and include motion dependencies directly
+- Isolate packaged Windows apps from launch directory settings
+- Remeasure Windows progress rings and share desktop size constraints
+- Retry held files and preserve Windows compiler diagnostics
+- Expose desktop control labels and accessibility relationships
+- Restore surface cleanup without bundling React listener setup
+- Keep previous iOS UI.Code rows during updates, share SkFontMgr across platforms, guard Linux gtk-font-name
+- Keep VirtualList string ids monotonic and shift dense native tables by minKey
+- Unwrap nested derived materials, cascade unhide in one tick, and fire onAdd on load
 
 ### Performance
 
-- Compact string-keyed VirtualList ids across data swaps
-- Stage only the Windows x64 shader compiler inputs
-- Stream verified Android tool downloads and share Gradle installs
-- Normalize Android asset paths on Windows without rewriting the APK
-- Read Android archives by range and skip unused prefab payloads
-- Extract Android libraries only for packaged architectures
-- Resolve Android button palette attributes by resource ID
-- Share native gesture pointer batches across Android and Apple
-- Share native commit buffers across Android and Apple
-- Dispatch Windows and Linux commits directly in the native host
-- Write Windows and Linux commit replies directly into typed arrays
+- Skip formatting discarded Swift binding warnings
+- Detach offscreen form controls while preserving focus and edits #1686 by @YevheniiKotyrlo
+- Defer mobile SVG image rasters and bound Android URL hashing #1677 by @YevheniiKotyrlo
 
 ### Contributors
 
 - @YevheniiKotyrlo
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.26.3...v3.26.4
+**Full changelog**: https://github.com/onejs/one/compare/v3.26.4...v3.26.5

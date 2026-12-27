@@ -13,14 +13,11 @@ type MotionBinding = {
 type AttachedBinding = {
   source: Value<unknown>
   release: () => void
-}
-type AttachedHost = {
-  token: number
-  bindings: Map<string, AttachedBinding>
+  owner: object
   shadowBox?: string
 }
 
-const attachedHosts = new WeakMap<Host, AttachedHost>()
+const attachedHosts = new WeakMap<Host, Map<string, AttachedBinding>>()
 
 const transforms = new Map([
   ['x', ['translateX', 'px']],
@@ -42,6 +39,7 @@ const colors = new Set(['backgroundColor', 'borderColor', 'shadowColor'])
 function attachBinding(
   node: Host,
   { key, variable, source, format }: MotionBinding,
+  owner: object,
 ): AttachedBinding {
   const shadow =
     key === 'shadowColor'
@@ -62,6 +60,7 @@ function attachBinding(
   const unsubscribe = source.subscribe(() => update(source.snapshot()))
   return {
     source,
+    owner,
     release() {
       unsubscribe()
       node.style.removeProperty(variable)
@@ -132,45 +131,38 @@ export function motionProps(type: unknown, props: unknown) {
         ref && typeof ref === 'object' && 'current' in ref ? ref : undefined
       if (objectRef) objectRef.current = node
 
-      let state = attachedHosts.get(node)
-      if (!state) {
-        state = {
-          token: 0,
-          bindings: new Map(),
-        }
-        attachedHosts.set(node, state)
-      }
-      state.token++
-
-      const nextKeys = new Set(bindings.map((binding) => binding.key))
-      for (const [key, entry] of state.bindings) {
-        if (!nextKeys.has(key)) {
-          entry.release()
-          state.bindings.delete(key)
-        }
-      }
-      for (const binding of bindings) {
-        const existing = state.bindings.get(binding.key)
-        const shadowChanged =
-          binding.key === 'shadowColor' && state.shadowBox !== String(boxShadow ?? '')
-        if (existing && existing.source === binding.source && !shadowChanged) continue
-        existing?.release()
-        state.bindings.set(binding.key, attachBinding(node, binding))
-        if (binding.key === 'shadowColor') state.shadowBox = String(boxShadow ?? '')
-      }
-
-      const token = state.token
+      // a clone can add motion to a child whose ref already owns other bindings
       const cleanup = typeof ref === 'function' ? ref(node) : undefined
+      let live = attachedHosts.get(node)
+      if (!live) attachedHosts.set(node, (live = new Map()))
+      const owner = {}
+      for (const binding of bindings) {
+        const existing = live.get(binding.key)
+        const shadow = binding.key === 'shadowColor' ? String(boxShadow ?? '') : undefined
+        if (
+          existing &&
+          existing.source === binding.source &&
+          existing.shadowBox === shadow
+        ) {
+          existing.owner = owner
+          continue
+        }
+        existing?.release()
+        const entry = attachBinding(node, binding, owner)
+        entry.shadowBox = shadow
+        live.set(binding.key, entry)
+      }
       return () => {
         if (typeof cleanup === 'function') cleanup()
         else if (typeof ref === 'function') ref(null)
         else if (objectRef) objectRef.current = null
         queueMicrotask(() => {
-          const live = attachedHosts.get(node)
-          if (!live || live.token !== token) return
-          for (const entry of live.bindings.values()) entry.release()
-          live.bindings.clear()
-          attachedHosts.delete(node)
+          for (const { key } of bindings) {
+            const entry = live.get(key)
+            if (entry?.owner !== owner) continue
+            entry.release()
+            live.delete(key)
+          }
         })
       }
     },

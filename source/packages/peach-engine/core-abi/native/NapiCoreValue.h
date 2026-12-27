@@ -54,7 +54,7 @@ napi_value callValue(peach_core* core, const Call& call, peach_vector::PathComma
   const auto op = call.string(0);
   if (const auto result = napiMotionValue(call.env, op, call)) return *result;
   if (const auto result = napiDomSvg(call.env, op, call, paths, shapeText)) return *result;
-  return value_bridge::call(core, op, call.size, ValueCall{call}, true);
+  return value_bridge::call<true>(core, op, call.size, ValueCall{call});
 }
 
 }  // namespace peach::napi

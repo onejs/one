@@ -67,6 +67,10 @@ struct Host {
   bool (*right_to_left)(void* user, int slot) = nullptr;
   // the element whose children the native view at slot holds, or -1
   int (*content_owner)(void* user, int slot) = nullptr;
+  // externally owned scroll containers along a contact's path: read down offset and check
+  // whether the container consumes drag (dx, dy) from that offset
+  bool (*scroll_offset)(void* user, int slot, double& x, double& y) = nullptr;
+  bool (*scroll_consumes)(void* user, int slot, double start_x, double start_y, double dx, double dy) = nullptr;
 };
 
 // a container's content is its children, the way react native's scroll view
@@ -173,11 +177,16 @@ class PointerArena {
     std::vector<int> scrolls;
   };
   enum class ScrollClaim { kNone, kNative, kCss };
+  struct ScrollStart {
+    int slot = -1;
+    double x = 0, y = 0;
+  };
   // a pointer that is down and the hit path captured at its down
   struct Contact {
     uint32_t id = 0;
     double x = 0, y = 0;
     std::vector<int> path;
+    std::vector<ScrollStart> scroll_starts;
     uint8_t touch_action = touch_action::kAuto;
     ScrollClaim scroll_claim = ScrollClaim::kNone;
     int scroll_claim_slot = -1;
@@ -220,6 +229,7 @@ class PointerArena {
   uint8_t effective_touch_action(const std::vector<int>& path) const;
   bool css_scroll_container(int slot) const;
   void scroll_axes(int slot, bool& vertical, bool& horizontal) const;
+  void pan_scroll_axes(int tag, double dx, double dy, bool& vertical, bool& horizontal) const;
   scroll::ScrollGesture& gesture(int slot);
   void settle_scroll(int slot, scroll::ScrollGesture& gesture);
   double extent(int slot, bool horizontal) const;

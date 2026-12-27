@@ -6,6 +6,7 @@ import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.FrameLayout;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentContainerView;
@@ -67,6 +68,7 @@ final class PeachStack extends FrameLayout {
       if (stack == null) return null;
       frame = new FrameLayout(stack.getContext());
       frame.setTransitionGroup(true);
+      frame.setTag(this);
       show();
       return frame;
     }
@@ -176,6 +178,8 @@ final class PeachStack extends FrameLayout {
 
   void sync() {
     if (order.isEmpty() || syncing || !isAttachedToWindow()) return;
+    // android refuses a host inside a screen it is taking away; attaching to the next screen syncs again
+    if (host == null && !hostable()) return;
     // a saved manager refuses pops; the host syncs again when it resumes
     if (host != null && fragments.isStateSaved()) return;
     readPop();
@@ -227,6 +231,14 @@ final class PeachStack extends FrameLayout {
     syncing = false;
     for (long node : new ArrayList<>(leaving))
       if (!entries.contains(node) && !screens.containsKey(node)) release(node);
+  }
+
+  private boolean hostable() {
+    for (ViewParent at = getParent(); at instanceof View; at = at.getParent()) {
+      Object tag = ((View) at).getTag();
+      if (tag instanceof Screen) return ((Screen) tag).isAdded();
+    }
+    return true;
   }
 
   private void arrange(int from) {

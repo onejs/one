@@ -189,8 +189,8 @@ class Arena {
   using Locate = std::function<bool(int recognizer, double x, double y, Located& out)>;
   using Emit = std::function<void(const Event&)>;
   // the axes of scroll containers under the recognizer's node that consume
-  // a drag along their own axis, which a pan yields to
-  using ScrollAxes = std::function<void(int recognizer, bool& vertical, bool& horizontal)>;
+  // a drag along (dx, dy), which a pan yields to
+  using ScrollAxes = std::function<void(int recognizer, double dx, double dy, bool& vertical, bool& horizontal)>;
 
   // arbitration is its owner's, which installs the relation graphs
   Arena(peach::arbitration::Arbitrator& arbitration, Locate locate, Emit emit, ScrollAxes scroll_axes = nullptr);

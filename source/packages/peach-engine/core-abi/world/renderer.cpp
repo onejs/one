@@ -1118,6 +1118,23 @@ void Renderer::updateBatchOffsets() {
   });
 }
 
+// a column can exist before the world has bound any compute assets or loaded the particles module.
+void Renderer::requestKernels(const Tick& now, uint32_t camera) {
+  const auto ids = column(now, schema_.compute, 0);
+  if (!ids) return;
+  const auto mask = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_MASK);
+  const auto stages = column(now, schema_.compute, 5);
+  const auto cameras = column(now, schema_.compute, 6);
+  for (uint32_t row = 0; row < now.extent; ++row) {
+    if (!present(mask, schema_.compute, row) || present(mask, schema_.hidden, row) ||
+        present(mask, schema_.inheritedHidden, row) || bool(word(stages, row)) != bool(camera)) continue;
+    const uint32_t id = word(ids, row), chosen = word(cameras, row);
+    if (!id || (camera && chosen && chosen != camera)) continue;
+    if (std::ranges::find(resources_.computes, id, &ComputeAsset::id) == resources_.computes.end())
+      requestAsset(id);
+  }
+}
+
 [[gnu::noinline]] void Renderer::runComputes(const Ticks& ticks, float alpha, float time) {
   const auto& now = *ticks.current;
   const bool advanced = time != computeTime_;
@@ -1132,33 +1149,18 @@ void Renderer::updateBatchOffsets() {
       encoder = resources_.device.CreateCommandEncoder();
       encodeKernels(ticks, alpha, time, encoder, nullptr);
     }
-  } else if (const auto ids = column(now, schema_.compute, 0)) {
-    const auto mask = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_MASK);
-    const auto stages = column(now, schema_.compute, 5);
-    for (uint32_t row = 0; row < now.extent; ++row) {
-      if (!present(mask, schema_.compute, row) || present(mask, schema_.hidden, row) ||
-          present(mask, schema_.inheritedHidden, row) || word(stages, row)) continue;
-      const uint32_t id = word(ids, row);
-      if (id && std::ranges::find(resources_.computes, id, &ComputeAsset::id) == resources_.computes.end())
-        requestAsset(id);
-    }
-  }
+  } else requestKernels(now, 0);
   // kernels first, so a count they wrote this frame is the one drawn
-  syncCounts(now, encoder);
+  bindCounts(now, &encoder);
   if (encoder) {
     const auto command = encoder.Finish();
     resources_.device.GetQueue().Submit(1, &command);
   }
 }
 
-[[gnu::noinline]] void Renderer::syncCounts(const Tick& now, wgpu::CommandEncoder& encoder) {
+void Renderer::bindCounts(const Tick& now, wgpu::CommandEncoder* encoder) {
   const auto buffers = column(now, schema_.instances, 3);
-  if (!buffers) {
-    counts_.clear();
-    hasCounts_ = false;
-    for (auto& batch : batches_.groups) batch.countState = Batch::kNoCount;
-    return;
-  }
+  if (!buffers && !hasCounts_) return;
   const auto mask = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_MASK);
   const auto ids = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_ID);
   const auto offsets = column(now, schema_.instances, 4);
@@ -1166,39 +1168,35 @@ void Renderer::updateBatchOffsets() {
   for (auto& batch : batches_.groups) {
     batch.countState = Batch::kNoCount;
     const uint32_t row = batch.offset & 0xfffff;
-    if (!batch.direct || !present(mask, schema_.instances, row)) continue;
+    if (!buffers || !batch.direct || !present(mask, schema_.instances, row)) continue;
     const uint32_t bufferId = word(buffers, row);
     if (!bufferId) continue;
     const auto source = std::ranges::find(resources_.computes, bufferId, &ComputeAsset::id);
-    if (source == resources_.computes.end()) {
-      requestAsset(bufferId);
-      batch.countState = Batch::kMissingCount;
-      hasCounts_ = true;
-      continue;
-    }
-    if (!source->buffer) {
-      batch.countState = Batch::kMissingCount;
-      hasCounts_ = true;
-      continue;
-    }
-    const uint32_t entity = word(ids, row);
-    const uint32_t indexCount = resources_.meshes[batch.mesh].bounds.indexCount;
-    auto found = std::ranges::find(counts_, entity, &CountState::entity);
-    if (found == counts_.end()) {
-      const wgpu::BufferDescriptor desc{.usage = wgpu::BufferUsage::Indirect | wgpu::BufferUsage::CopyDst,
-          .size = sizeof(IndirectDraw)};
-      found = counts_.insert(found, {entity, resources_.device.CreateBuffer(&desc), indexCount});
-      const IndirectDraw draw{indexCount, 0};
-      resources_.device.GetQueue().WriteBuffer(found->args, 0, &draw, sizeof(draw));
-    } else if (found->indexCount != indexCount) {
-      found->indexCount = indexCount;
-      resources_.device.GetQueue().WriteBuffer(found->args, 0, &indexCount, sizeof(indexCount));
-    }
-    batch.countState = uint32_t(found - counts_.begin());
     hasCounts_ = true;
-    if (!encoder) encoder = resources_.device.CreateCommandEncoder();
-    encoder.CopyBufferToBuffer(source->buffer, uint64_t(word(offsets, row)) * 4, found->args, 4, 4);
+    batch.countState = Batch::kMissingCount;
+    if (source == resources_.computes.end()) requestAsset(bufferId);
+    else if (source->buffer && encoder)
+      syncCounts(batch, word(ids, row), *source, word(offsets, row), *encoder);
   }
+}
+
+[[gnu::noinline]] void Renderer::syncCounts(Batch& batch, uint32_t entity, const ComputeAsset& source,
+    uint32_t offset, wgpu::CommandEncoder& encoder) {
+  const uint32_t indexCount = resources_.meshes[batch.mesh].bounds.indexCount;
+  auto found = std::ranges::find(counts_, entity, &CountState::entity);
+  if (found == counts_.end()) {
+    const wgpu::BufferDescriptor desc{.usage = wgpu::BufferUsage::Indirect | wgpu::BufferUsage::CopyDst,
+        .size = sizeof(IndirectDraw)};
+    found = counts_.insert(found, {entity, resources_.device.CreateBuffer(&desc), indexCount});
+    const IndirectDraw draw{indexCount, 0};
+    resources_.device.GetQueue().WriteBuffer(found->args, 0, &draw, sizeof(draw));
+  } else if (found->indexCount != indexCount) {
+    found->indexCount = indexCount;
+    resources_.device.GetQueue().WriteBuffer(found->args, 0, &indexCount, sizeof(indexCount));
+  }
+  batch.countState = uint32_t(found - counts_.begin());
+  if (!encoder) encoder = resources_.device.CreateCommandEncoder();
+  encoder.CopyBufferToBuffer(source.buffer, uint64_t(offset) * 4, found->args, 4, 4);
 }
 
 [[gnu::noinline]] void Renderer::syncLevels(const Tick& now) {
@@ -1989,9 +1987,11 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
   if (cameras_.empty()) return {};
   if (resources_.directDraws) culler_.prepareDirect(ticks, schema_, batches_.candidates, alpha);
   if (hasParticles_) simulateParticles(ticks, alpha, gameTime);
-  if (!resources_.computes.empty() || hasCounts_ ||
-      column(now, schema_.compute, 0) || column(now, schema_.instances, 3))
-    runComputes(ticks, alpha, gameTime);
+  if (!resources_.computes.empty()) runComputes(ticks, alpha, gameTime);
+  else {
+    requestKernels(now, 0);
+    bindCounts(now, nullptr);
+  }
 
   volumesScratch_.clear();
   for (uint32_t row = 0; row < now.extent; ++row) {
@@ -2866,8 +2866,11 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
         requestAsset(word(ids, row));
   }
   // kernels that run between this camera's opaque and blended surfaces
-  const uint32_t kernels = plain || (resources_.computes.empty() && !column(now, schema_.compute, 0)) ? 0 :
-      collectKernels(now, camera.entity, frameIndex_ - 1);
+  uint32_t kernels = 0;
+  if (!plain) {
+    if (resources_.computes.empty()) requestKernels(now, camera.entity);
+    else kernels = collectKernels(now, camera.entity, frameIndex_ - 1);
+  }
   const bool opaqueEffects = effects & EffectOpaque;
   bool effectDepth = (effects & EffectDepth) || (kernels & KernelDepth);
   core::Vec2 depthOfField{};

@@ -161,8 +161,8 @@ PointerArena::PointerArena(const Host& host)
         return true;
       },
       [this](const gesture::Event& event) { emitted(event); },
-      [this](int tag, bool& vertical, bool& horizontal) {
-        if (const int slot = owner(tag); slot >= 0) scroll_axes(slot, vertical, horizontal);
+      [this](int tag, double dx, double dy, bool& vertical, bool& horizontal) {
+        pan_scroll_axes(tag, dx, dy, vertical, horizontal);
       }) {}
 
 void PointerArena::set_device(peach_personality personality, double scale) {
@@ -389,7 +389,10 @@ void PointerArena::retire(int slot) {
   }
   if (!control_pans_.empty())
     std::erase_if(control_pans_, [slot](const auto& entry) { return entry.second.slot == slot; });
-  for (Contact& contact : contacts_) std::erase(contact.path, slot);
+  for (Contact& contact : contacts_) {
+    std::erase(contact.path, slot);
+    std::erase_if(contact.scroll_starts, [slot](const ScrollStart& s) { return s.slot == slot; });
+  }
 }
 
 void PointerArena::reset() {
@@ -562,6 +565,31 @@ void PointerArena::scroll_axes(int slot, bool& vertical, bool& horizontal) const
   }
   for (int child = ints(slot)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling])
     scroll_axes(child, vertical, horizontal);
+}
+
+void PointerArena::pan_scroll_axes(int tag, double dx, double dy, bool& vertical, bool& horizontal) const {
+  const int owner_slot = owner(tag);
+  if (owner_slot < 0) return;
+  if (!host_.scroll_consumes) {
+    scroll_axes(owner_slot, vertical, horizontal);
+    return;
+  }
+  if (dx == 0 && dy == 0) return;
+  const auto* pointers = arbitration_.tracked_pointers(tag);
+  const bool along_x = std::fabs(dx) > std::fabs(dy);
+  for (const Contact& contact : contacts_) {
+    if (pointers && std::ranges::find(*pointers, int(contact.id)) == pointers->end()) continue;
+    const auto owner_it = std::ranges::find(contact.path, owner_slot);
+    if (owner_it == contact.path.end()) continue;
+    for (const ScrollStart& start : contact.scroll_starts) {
+      if (std::find(contact.path.begin(), owner_it + 1, start.slot) == owner_it + 1) continue;
+      if (simultaneous_with_scroll(tag, start.slot)) continue;
+      if (host_.scroll_consumes(host_.user, start.slot, start.x, start.y, dx, dy)) {
+        (along_x ? horizontal : vertical) = true;
+        return;
+      }
+    }
+  }
 }
 
 double PointerArena::extent(int slot, bool horizontal) const {
@@ -1208,7 +1236,15 @@ peach_status PointerArena::pointers(int root, peach_pointer_phase phase, const p
         if (recognizers_.visible(tag) == gesture::kBegan) include(stream.undecided, tag);
       streams_.push_back(std::move(stream));
       const auto action = effective_touch_action(hit.path);
-      contacts_.push_back({point.pointer, point.x, point.y, std::move(hit.path), action, ScrollClaim::kNone, delays});
+      std::vector<ScrollStart> scroll_starts;
+      if (host_.scroll_offset) {
+        for (const int slot : hit.path) {
+          double sx = 0, sy = 0;
+          if (host_.scroll_offset(host_.user, slot, sx, sy)) scroll_starts.push_back({slot, sx, sy});
+        }
+      }
+      contacts_.push_back({point.pointer, point.x, point.y, std::move(hit.path), std::move(scroll_starts),
+                           action, ScrollClaim::kNone, -1, delays});
       changed.push_back(contacts_.back());
     }
   } else {

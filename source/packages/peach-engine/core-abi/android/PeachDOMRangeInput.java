@@ -1,7 +1,8 @@
 package dev.peach.core;
 
 import android.content.Context;
-import android.content.res.ColorStateList;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import android.os.Build;
 import android.widget.SeekBar;
 import java.util.function.BiConsumer;
@@ -56,10 +57,11 @@ final class PeachDOMRangeInput extends SeekBar implements SeekBar.OnSeekBarChang
     setProgress((int) Math.round((value - min) / unit));
     setContentDescription(next.label);
     if (Build.VERSION.SDK_INT >= 30) setStateDescription(next.valueText.isEmpty() ? null : next.valueText);
-    if (next.tint != null) {
-      setProgressTintList(ColorStateList.valueOf(next.tint));
-      setThumbTintList(ColorStateList.valueOf(next.tint));
-    }
+    Drawable progress = getProgressDrawable();
+    if (progress instanceof LayerDrawable)
+      progress = ((LayerDrawable) progress).findDrawableByLayerId(android.R.id.progress);
+    PeachMount.tint(progress, next.tint);
+    PeachMount.tint(getThumb(), next.tint);
     setEnabled(!next.disabled);
   }
 

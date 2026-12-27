@@ -678,18 +678,15 @@ export async function launchReaped<T>(
 export function gpuChromeArgs(platform: NodeJS.Platform = process.platform): string[] {
   const angle = expectedAngle(platform)
   return [
-    // sootsim's compositor renders through skia graphite on webgpu, so a launch
-    // without navigator.gpu cannot present a frame at all. chrome enables webgpu
-    // by default on gpu-backed macOS but not on every headless configuration,
-    // and every caller that renders a sim was passing this by hand. own it here
-    // so a launcher cannot silently come up without the only backend there is.
+    // graphite needs webgpu even in headless chrome.
     '--enable-unsafe-webgpu',
     `--use-angle=${angle}`,
     '--enable-gpu',
     '--enable-gpu-rasterization',
     '--enable-zero-copy',
     '--ignore-gpu-blocklist',
-    ...(platform === 'linux' ? [UNHINTED_TEXT] : []),
+    // angle selects vulkan for webgl. webgpu needs chrome's vulkan feature too.
+    ...(platform === 'linux' ? [UNHINTED_TEXT, '--enable-features=Vulkan'] : []),
   ]
 }
 

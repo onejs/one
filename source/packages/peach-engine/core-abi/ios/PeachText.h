@@ -8,6 +8,7 @@ namespace peach_text { struct WordFadeSpan; }
 // posted on main when a font family finishes loading, before its load settles
 extern NSNotificationName const PeachFontFamilyLoaded;
 namespace peach_vector { struct VectorText; class GlyphOutline; }
+NSTextAlignment PeachTextAlignment(uint32_t align);
 void PeachTextOutline(const peach_vector::VectorText&, peach_vector::GlyphOutline&);
 
 // one paragraph laid out by TextKit in a container of one size

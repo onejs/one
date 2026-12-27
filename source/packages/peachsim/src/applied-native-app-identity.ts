@@ -1,9 +1,31 @@
+import { isRecord } from './is-record'
 import type { NativeAppIdentity } from './native-app-identity'
 
 export type { NativeAppIdentity }
 
 const APPLIED_NATIVE_ROOT_MODULE_KEY = '__sootsim_native_root_module'
 export const NATIVE_APP_IDENTITY_HEADER = 'Peach-Native-App-Identity'
+
+export function readStatusBarInfoPlist(
+  plist: unknown,
+): Pick<NativeAppIdentity, 'statusBarHidden' | 'viewControllerBasedStatusBarAppearance'> {
+  if (!isRecord(plist)) return {}
+  const hidden = plist.UIStatusBarHidden
+  const owner = plist.UIViewControllerBasedStatusBarAppearance
+  // only the ownership flag accepts NSString.boolValue.
+  const controllers =
+    typeof owner === 'string'
+      ? /^\s*(?:[yt]|[+-]?0*[1-9])/i.test(owner)
+      : typeof owner === 'boolean' || typeof owner === 'number'
+        ? Boolean(owner)
+        : undefined
+  return {
+    ...(typeof hidden === 'boolean' ? { statusBarHidden: hidden } : {}),
+    ...(controllers === undefined
+      ? {}
+      : { viewControllerBasedStatusBarAppearance: controllers }),
+  }
+}
 
 declare global {
   var __sootsim_native_app_identity: NativeAppIdentity | null | undefined

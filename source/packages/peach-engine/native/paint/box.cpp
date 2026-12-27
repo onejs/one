@@ -2107,9 +2107,11 @@ void drawContinuousFill(SkCanvas* canvas, SkPaint paint, double x, double y,
             : hasInnerX ? (cx1 - cx0) * (ey1 - ey0)
                         : 0.0;
         if (interiorArea > w * h * 0.25) {
-            if (hasInnerX && hasInnerY) {
-                // uncut corners stay within this band of the circular arc. keep the
-                // exact shader on both sides of the edge, including its coverage ramp.
+            // short sides blend toward the circular arc, inside the same band.
+            // keep partial alpha and clip coverage on their original blending path.
+            if ((hasInnerX && hasInnerY) ||
+                (!split && !interiorPaint.getShader() && interiorPaint.getAlphaf() == 1 &&
+                 interiorPaint.isSrcOver() && canvas->isClipRect())) {
                 const double pad = edge + peach_box::kSquircleDeviation * radius;
                 const auto arc = [&](double inset) {
                     return SkRRect::MakeRectXY(ltrb(x + inset, y + inset, x + w - inset,
@@ -2689,5 +2691,9 @@ peach_android_switch::LayoutSize peach_android_switch::layoutSize(double density
 }
 
 SkPath peach_box::continuousRect(const SkRect& box, double radius) {
-    return squirclePath(box.x(), box.y(), box.width(), box.height(), {radius, radius, radius, radius}, 1);
+    return continuousRect(box, {radius, radius, radius, radius});
+}
+
+SkPath peach_box::continuousRect(const SkRect& box, const std::array<double, 4>& radii) {
+    return squirclePath(box.x(), box.y(), box.width(), box.height(), {radii[0], radii[1], radii[2], radii[3]}, 1);
 }

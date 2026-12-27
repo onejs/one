@@ -204,6 +204,8 @@ enum PolicyBit : uint32_t {
     kPolicyGlassMaterialTint = 1u << 30,
     kPolicyPreserveGlassFg = 1u << 31,
 };
+constexpr uint32_t kDecorationInk =
+    kPolicySkipFillEffect | kPolicyActivityIndicator | kPolicyGlassMaterialTint;
 
 struct PaintStyleFacts {
     struct PackedCache {

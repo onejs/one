@@ -27,9 +27,12 @@ class ClosureFocusHost final : public ClosureDomHost<FocusHost> {
   int32_t tabIndex(int slot) const override { return core_->cold[slot].tabIndex; }
   void storeFocus(int slot, uint32_t flags, int32_t tabIndex) override {
     auto& cold = core_->cold[slot];
+    if (cold.focusFlags != flags || cold.tabIndex != tabIndex) {
+      layersTabStopsChanged(core_);
 #if defined(__APPLE__)
-    if (cold.focusFlags != flags || cold.tabIndex != tabIndex) layersChanged(core_, slot);
+      layersChanged(core_, slot);
 #endif
+    }
     cold.focusFlags = flags;
     cold.tabIndex = tabIndex;
   }
@@ -51,6 +54,7 @@ class ClosureFocusHost final : public ClosureDomHost<FocusHost> {
     (void)slot;
     (void)visible;
 #endif
+    layersFocusMoved(core_);
   }
   void reveal(int slot) override { revealNode(core_, slot); }
   bool copySelection() override { return textSelectionCopy(core_); }
@@ -122,6 +126,17 @@ extern "C" peach_node peach_focus_current(peach_core* core, peach_surface surfac
   if (!scope) return 0;
   if (visible) *visible = core->active->focus.visible;
   return core->active->focus.handle;
+}
+
+// uikit can only move to a field or a control that is mounted.
+std::array<peach_node, 4> peach_core_impl::layersTabNeighbors(peach_core* core) {
+  ClosureFocusHost host(core);
+  const auto neighbors = [&](LayerPlatformFact kind) {
+    return focusTabNeighbors(host, [&](peach_node node) { return layersHasPlatformFact(core, node, kind); });
+  };
+  const auto fields = neighbors(LayerPlatformFact::field);
+  const auto controls = neighbors(LayerPlatformFact::control);
+  return {fields[0], fields[1], controls[0], controls[1]};
 }
 
 extern "C" uint32_t peach_focus_tabbable(peach_core* core, peach_node node) {

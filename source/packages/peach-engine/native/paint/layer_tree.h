@@ -33,6 +33,7 @@
 #include <memory>
 #include <vector>
 
+#include "../core/style/slot_records.h"
 #include "backdrop_cache.h"
 #include "backing_store.h"
 #include "recorded_program.h"
@@ -147,9 +148,9 @@ struct Layer {
     int armed = kArmedNone;
     // the host whose composite last ran for this slot, 0 for none
     int host = 0;
-    // bumped by every publish and drop, so a composite stops when javascript
-    // replaces or drops the chunks under it
-    uint32_t generation = 0;
+    // a scroll visit can outlive the layer that occupied this slot
+    inline static uint64_t nextGeneration = 0;
+    uint64_t generation = 0;
     // the inputs it was published with, its linear part and move inputs
     // following each composite
     double key[kKeySize];
@@ -235,7 +236,7 @@ struct Layer {
         settleAtMs = settleAt;
         armed = kArmedNone;
         live = true;
-        generation++;
+        generation = ++nextGeneration;
         return true;
     }
 
@@ -246,7 +247,7 @@ struct Layer {
             if (chunk.kind == kChunkPicture) backings.release(chunk.picture);
         chunks.clear();
         backdrop = {};
-        generation++;
+        generation = ++nextGeneration;
     }
 
     // the renderer's chunk composite on a canvas already under the host's
@@ -259,7 +260,7 @@ struct Layer {
     template <typename Skip, typename Child, typename MotionDraw>
     void composite(SkCanvas* canvas, double x, double y, Skip skip, Child child,
                    MotionDraw motionDraw) {
-        const uint32_t started = generation;
+        const auto started = generation;
         for (size_t index = 0; generation == started && index < chunks.size(); index++) {
             const Chunk& chunk = chunks[index];
             switch (chunk.kind) {
@@ -289,21 +290,27 @@ struct Layer {
     }
 };
 
-// the layers by scene slot. entries are never erased, so a reference
-// survives the callbacks that add others
 class LayerTree {
 public:
     Layer& at(int slot) {
         if (static_cast<size_t>(slot) >= layers_.size())
             layers_.resize(static_cast<size_t>(slot) + 1);
-        auto& entry = layers_[slot];
-        if (!entry) entry = std::make_unique<Layer>();
-        return *entry;
+        auto& layer = layers_.write(slot);
+        if (!layer) layer = std::make_shared<Layer>();
+        return *layer;
     }
 
-    Layer* find(int slot) {
-        if (slot < 0 || static_cast<size_t>(slot) >= layers_.size()) return nullptr;
-        return layers_[slot].get();
+    Layer* find(int slot) { return layers_.read(slot).get(); }
+
+    // a child visit can retire and replace its parent before the replay returns
+    std::shared_ptr<Layer> hold(int slot) { return layers_.read(slot); }
+
+    int retire(int slot) {
+        auto layer = hold(slot);
+        if (!layer) return 0;
+        layers_.reset(slot);
+        layer->drop();
+        return layer->host;
     }
 
     void drop(int slot) {
@@ -313,7 +320,7 @@ public:
     bool empty() const { return layers_.empty(); }
 
 private:
-    std::vector<std::unique_ptr<Layer>> layers_;
+    peach_style_store::SlotRecords<std::shared_ptr<Layer>> layers_;
 };
 
 }  // namespace peach_layer

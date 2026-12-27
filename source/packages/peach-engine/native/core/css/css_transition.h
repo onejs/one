@@ -21,7 +21,7 @@ public:
   peach::css::Records update(CssHost&, int slot, double time, const peach::css::ComputedStyle* before,
                              const peach::css::ComputedStyle& after, bool& transformChanged,
                              const peach::css::ComputedStyle* starting,
-                             bool ancestorHidden, bool ancestorWasHidden,
+                             bool ancestorHidden, bool ancestorWasHidden, bool vectorShape,
                              uint8_t animated, uint8_t& filtered, peach::css::Records& filterRecords);
   void retire(int slot) {
     if (!slots_.empty()) slots_.erase(slot);

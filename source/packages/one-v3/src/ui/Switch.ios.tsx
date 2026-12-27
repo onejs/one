@@ -5,6 +5,7 @@ import { SkinContext } from '../skin/context'
 import { FieldContext, useFieldControl } from './fieldContext'
 import {
   controlAttributes,
+  hasCustomParts,
   hasSkinRole,
   renderPart,
   stateAttributes,
@@ -35,7 +36,11 @@ export function Root(props: SwitchRootProps): ReactElement {
     props.onCheckedChange?.(next, details)
     if (!details.canceled) setInner(next)
   }
-  if (hasSkinRole(props.children, skin, props.skin ?? 'switch'))
+  if (
+    props.render ||
+    hasSkinRole(props.children, skin, props.skin ?? 'switch') ||
+    hasCustomParts(props.children, [Thumb])
+  )
     return <Parts.Root {...props} checked={checked} onCheckedChange={change} />
   return <SystemRoot {...props} checked={checked} onCheckedChange={change} />
 }

@@ -170,6 +170,7 @@ void release(AuthoredStyle& style) {
   style.derived = {};
   style.hasSlotEffects = false;
   std::vector<peach_style_entry>().swap(style.entries);
+  if (stylesBySlot.empty()) privateStyles.clear();
   if (hasNextGeneration(style.id)) available.push_back(style.id & kIndexMask);
 }
 
@@ -500,14 +501,7 @@ void snapshotAuthored(peach_core_scene::SnapshotWriter& out) {
   }
 }
 
-void restoreAuthored(peach_core_scene::SnapshotReader& in, void (*retirePaint)(int)) {
-  for (int slot = 0; size_t(slot) < stylesBySlot.size(); ++slot) {
-    if (authoredStyleId(slot)) {
-      retirePaint(slot);
-      resetAuthored(slot);
-    }
-  }
-  privateStyles.clear();
+void restoreAuthored(peach_core_scene::SnapshotReader& in) {
   const auto count = in.value<uint32_t>();
   std::vector<peach_style_entry> entries;
   std::vector<int> slots;

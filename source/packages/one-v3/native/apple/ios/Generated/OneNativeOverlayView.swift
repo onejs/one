@@ -5,12 +5,22 @@ import UIKit
 
 private final class OverlayModel: ObservableObject {
   @Published var alignment: String = "center"
-  @Published var slotName: String = ""
-  @Published var slotValues: String = "[]"
+  @Published var slotName: String = "" { didSet { pendingPresentation = nil } }
+  @Published var slotValues: String = "[]" { didSet { pendingPresentation = nil } }
   @Published var boundedHeight: Bool = false
   var onHeight: ((CGFloat) -> Void)?
   @Published var marker: AnyView?
   var onSDKEvent: ((String, String) -> Void)?
+  private var pendingPresentation: Bool?
+
+  // SwiftUI reads the binding again at finger lift, before React can answer.
+  func presentation(_ value: Bool) -> Binding<Bool> {
+    let name = slotName
+    return Binding(get: { self.pendingPresentation ?? value }, set: { [self] next in
+      pendingPresentation = next
+      emitSDKEvent(name, String(next))
+    })
+  }
 
   func emitSDKEvent(_ name: String, _ value: String) {
     onSDKEvent?(name, value)
@@ -37,7 +47,7 @@ private struct OverlayContent: View {
         Group {
           ForEach(children.items) { child in child.content }
         }
-        .oneNativeViewSlot(model.slotName, values: model.slotValues, emit: model.emitSDKEvent) {
+        .oneNativeViewSlot(model.slotName, values: model.slotValues, presentation: model.presentation, emit: model.emitSDKEvent) {
           model.marker ?? AnyView(EmptyView())
         }
       }

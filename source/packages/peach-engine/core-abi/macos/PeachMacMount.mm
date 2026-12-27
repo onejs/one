@@ -240,7 +240,7 @@ static void applyBorders(CALayer* layer, const double* values, double scale,
     CGPathRelease(hole);
   }
   const CGPoint outside[] = {{0,0}, {outer.size.width,0}, {outer.size.width,outer.size.height}, {0,outer.size.height}};
-  const CGPoint inside[] = {{inner.origin.x,inner.origin.y}, {CGRectGetMaxX(inner),inner.origin.y}, {CGRectGetMaxX(inner),CGRectGetMaxY(inner)}, {inner.origin.x,CGRectGetMaxY(inner)}};
+  const auto inside = PeachBorderJoins(outer.size, widths, corners);
   NSUInteger used = 0;
   for (int side = 0; side < 4; ++side) {
     if (widths[side] <= 0) continue;
@@ -570,8 +570,12 @@ void PeachMacPointerOverText(BOOL text) {
 @end
 @implementation PeachMacClipHost
 - (NSView*)hitTest:(NSPoint)point {
-  NSView* hit = [super hitTest:point];
-  return hit == self ? nil : hit;
+  NSView* child = self.subviews.firstObject;
+  if (self.hidden || !child) return nil;
+  const NSPoint local = [self convertPoint:point fromView:self.superview];
+  if (self.clipsToBounds && !NSPointInRect(local, self.bounds)) return nil;
+  const NSPoint mapped = [child.layer convertPoint:local fromLayer:self.layer];
+  return [child hitTest:[child convertPoint:mapped toView:self]];
 }
 @end
 
@@ -1340,7 +1344,7 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
       }
     }
   }
-  const CATransform3D t = layer.transform;
+  const CATransform3D t = CATransform3DConcat(layer.sublayerTransform, layer.transform);
   const CGFloat own =
       (std::abs(t.m13) > 1e-6 || std::abs(t.m23) > 1e-6)
           ? 0.5 * (layer.bounds.size.width * std::abs(t.m13) +
@@ -1862,6 +1866,43 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
   using namespace peach_container;
   NSNumber* key = @(node);
   switch (record.kind()) {
+    case kDomSelect: {
+      if (!record.flag()) {
+        if (!record.ok()) return NO;
+        [self nativeView:node view:nil];
+        return YES;
+      }
+      const auto selected = record.stringOr(""), label = record.stringOr("");
+      MacControl spec;
+      spec.kind = MacControl::Kind::picker;
+      spec.disabled = record.flag();
+      const double acknowledged = record.number();
+      if (!macHandle(acknowledged)) return NO;
+      spec.acknowledged = int64_t(acknowledged);
+      spec.value = -1;
+      NSMutableArray<NSString*>* keys = [NSMutableArray array];
+      NSMutableIndexSet* disabled = [NSMutableIndexSet indexSet];
+      const auto count = record.count();
+      for (uint32_t index = 0; index < count && record.ok(); ++index) {
+        const auto option = record.stringOr("");
+        if (option == selected) spec.value = index;
+        [keys addObject:MacRecordString(option)];
+        spec.labels.emplace_back(record.stringOr(""));
+        if (record.flag()) [disabled addIndex:index];
+      }
+      if (!record.ok()) return NO;
+      [self control:node spec:spec emit:^(NSString* event, NSDictionary* payload) {
+        const NSUInteger index = [payload[@"value"] unsignedIntegerValue];
+        if (index < keys.count)
+          emit(event, @{@"key": keys[index], @"eventCount": payload[@"count"]});
+      }];
+      NSPopUpButton* picker = (NSPopUpButton*)_controls[key].subviews.firstObject;
+      picker.accessibilityLabel = MacRecordString(label);
+      picker.menu.autoenablesItems = NO;
+      for (NSInteger i = 0; i < picker.numberOfItems; ++i)
+        [picker itemAtIndex:i].enabled = ![disabled containsIndex:i];
+      return YES;
+    }
     case kMacControl: {
       const auto spec = readMacControl(record);
       if (!spec) return NO;
@@ -2272,6 +2313,27 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
     reorderedParents.insert(layer);
   }
 
+  CATransform3D transform;
+  std::copy(f + kMatrix, f + kMatrix + 16, reinterpret_cast<double*>(&transform));
+  transform.m41 /= scale; transform.m42 /= scale; transform.m43 /= scale;
+  transform.m14 *= scale; transform.m24 *= scale; transform.m34 *= scale;
+  if (std::abs(transform.m13) > 1e-6 || std::abs(transform.m23) > 1e-6) _has3DDepth = true;
+
+  const auto clipBounds = [&](CALayer* parent) {
+    const BOOL finite = std::isfinite(projection.left) && std::isfinite(projection.top) &&
+        std::isfinite(projection.right) && std::isfinite(projection.bottom);
+    const NSRect viewport = finite ? NSZeroRect
+        : NSOffsetRect([parent convertRect:_root.layer.bounds fromLayer:_root.layer], -offset.x, -offset.y);
+    const CGFloat left = std::isfinite(projection.left) ? projection.left : NSMinX(viewport);
+    const CGFloat top = std::isfinite(projection.top) ? projection.top : NSMinY(viewport);
+    const CGFloat right = std::isfinite(projection.right) ? projection.right : NSMaxX(viewport);
+    const CGFloat bottom = std::isfinite(projection.bottom) ? projection.bottom : NSMaxY(viewport);
+    return NSMakeRect(left, top, std::max(0.0, right - left), std::max(0.0, bottom - top));
+  };
+
+  // appkit resets each backing layer's transform whenever it updates the view's frame.
+  // the enclosing clip host owns the coordinate system of its one child.
+  const bool transformedHost = needsView && !placed && (projection.clips || !CATransform3DIsIdentity(transform));
   NSView* view = nil;
   PeachMacScroll* scroll = nil;
   NSPoint preMountScrollOffset = NSZeroPoint;
@@ -2359,34 +2421,32 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
     scroll.mounting = YES;
     NSView* parent = [self container:host];
     NSView* clipHost = findObj(_clipHosts, node.node);
-    if (!placed && projection.clips) {
+    if (transformedHost) {
       if (!clipHost) {
         clipHost = [PeachMacClipHost new];
         _clipHosts[node.node] = clipHost;
         static_cast<PeachMacView*>(clipHost).accessibilityMount = self;
         clipHost.wantsLayer = YES;
-        clipHost.clipsToBounds = YES;
         if (view.superview == parent) [parent replaceSubview:view with:clipHost];
         [clipHost addSubview:view];
       }
       if (clipHost.superview != parent && !reorderedParents.contains(model.parent) && !reorderedParents.contains(host))
         [parent addSubview:clipHost];
-      const BOOL finite = std::isfinite(projection.left) && std::isfinite(projection.top) &&
-          std::isfinite(projection.right) && std::isfinite(projection.bottom);
-      const NSRect viewport = finite ? NSZeroRect
-          : NSOffsetRect([parent convertRect:_root.bounds fromView:_root], -offset.x, -offset.y);
-      const CGFloat left = std::isfinite(projection.left) ? projection.left : NSMinX(viewport);
-      const CGFloat top = std::isfinite(projection.top) ? projection.top : NSMinY(viewport);
-      const CGFloat right = std::isfinite(projection.right) ? projection.right : NSMaxX(viewport);
-      const CGFloat bottom = std::isfinite(projection.bottom) ? projection.bottom : NSMaxY(viewport);
-      const NSRect clipFrame = NSMakeRect(left, top, std::max(0.0, right - left), std::max(0.0, bottom - top));
+      const NSRect clipFrame = projection.clips ? clipBounds(parent.layer) : frame;
       const NSRect hostedClipFrame = NSOffsetRect(clipFrame, offset.x, offset.y);
       if (!NSEqualRects(clipHost.frame, hostedClipFrame)) clipHost.frame = hostedClipFrame;
-      CGPathRef clipShape = PeachCreateProjectedClipPath(int((layer - 2) / 2), clipFrame);
+      clipHost.clipsToBounds = projection.clips;
+      CGPathRef clipShape = projection.clips ? PeachCreateProjectedClipPath(slot, clipFrame) : nullptr;
       PeachMaskProjectedClip(clipHost.layer, clipShape, clipFrame);
-      CGPathRelease(clipShape);
-      frame.origin.x -= left;
-      frame.origin.y -= top;
+      if (clipShape) CGPathRelease(clipShape);
+      frame.origin.x -= clipFrame.origin.x;
+      frame.origin.y -= clipFrame.origin.y;
+      CATransform3D local = transform;
+      if (projection.clips && !CATransform3DIsIdentity(transform)) {
+        const auto [x, y] = frame.origin;
+        local = CATransform3DConcat(CATransform3DTranslate(transform, -x, -y, 0), CATransform3DMakeTranslation(x, y, 0));
+      }
+      if (!CATransform3DEqualToTransform(clipHost.layer.sublayerTransform, local)) clipHost.layer.sublayerTransform = local;
     } else {
       if (clipHost) {
         [view removeFromSuperview];
@@ -2398,7 +2458,7 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
         [parent addSubview:view];
     }
     if (!placed) {
-      const NSRect targetFrame = projection.clips ? frame : NSOffsetRect(frame, offset.x, offset.y);
+      const NSRect targetFrame = transformedHost ? frame : NSOffsetRect(frame, offset.x, offset.y);
       const NSRect previous = view.frame;
       const BOOL moved = !NSEqualPoints(previous.origin, targetFrame.origin);
       const BOOL resized = !NSEqualSizes(previous.size, targetFrame.size);
@@ -2444,21 +2504,13 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
       }
       if (clipLayer.superlayer != parentLayer && !reorderedParents.contains(model.parent) && !reorderedParents.contains(host))
         [parentLayer addSublayer:clipLayer];
-      const BOOL finite = std::isfinite(projection.left) && std::isfinite(projection.top) &&
-          std::isfinite(projection.right) && std::isfinite(projection.bottom);
-      const NSRect viewport = finite ? NSZeroRect
-          : NSOffsetRect([parentLayer convertRect:_root.layer.bounds fromLayer:_root.layer], -offset.x, -offset.y);
-      const CGFloat left = std::isfinite(projection.left) ? projection.left : NSMinX(viewport);
-      const CGFloat top = std::isfinite(projection.top) ? projection.top : NSMinY(viewport);
-      const CGFloat right = std::isfinite(projection.right) ? projection.right : NSMaxX(viewport);
-      const CGFloat bottom = std::isfinite(projection.bottom) ? projection.bottom : NSMaxY(viewport);
-      const NSRect clipFrame = NSMakeRect(left, top, std::max(0.0, right - left), std::max(0.0, bottom - top));
+      const NSRect clipFrame = clipBounds(parentLayer);
       applyLayerGeometry(clipLayer, NSOffsetRect(clipFrame, offset.x, offset.y));
       CGPathRef clipShape = PeachCreateProjectedClipPath(slot, clipFrame);
       PeachMaskProjectedClip(clipLayer, clipShape, clipFrame);
       CGPathRelease(clipShape);
-      frame.origin.x -= left;
-      frame.origin.y -= top;
+      frame.origin.x -= clipFrame.origin.x;
+      frame.origin.y -= clipFrame.origin.y;
     } else {
       if (clipLayer) {
         [backing removeFromSuperlayer];
@@ -2476,12 +2528,8 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
   if (wasElided) mountChildren();
 
   if (backing.opacity != float(f[kOpacity])) backing.opacity = f[kOpacity];
-  CATransform3D transform;
-  std::copy(f + kMatrix, f + kMatrix + 16, reinterpret_cast<double*>(&transform));
-  transform.m41 /= scale; transform.m42 /= scale; transform.m43 /= scale;
-  transform.m14 *= scale; transform.m24 *= scale; transform.m34 *= scale;
+  if (transformedHost) transform = CATransform3DIdentity;
   if (!CATransform3DEqualToTransform(backing.transform, transform)) backing.transform = transform;
-  if (std::abs(transform.m13) > 1e-6 || std::abs(transform.m23) > 1e-6) _has3DDepth = true;
   LayerModel paint;
   if (model.kind == kGroupLayer && _tree.model(layer + 1, paint)) model.paint = paint.paint;
   const auto [cssRadii, curves] = PeachLayerCssCorners(model, scale);
@@ -2636,7 +2684,10 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
       }
       if (generated && contents) CGImageRelease(contents);
     }
-    else if (kind == kPaintBorderItem) { applyBorders(fill, v, scale, cssRadii, curves); hasBorders = YES; }
+    else if (kind == kPaintBorderItem) {
+      applyBorders(fill, v, scale, uniform ? std::nullopt : cssRadii, curves);
+      hasBorders = YES;
+    }
     else if (kind == kPaintOutlineItem) {
       CAShapeLayer* outline = PeachOutline(v, scale, backing.bounds, corners, contour);
       if (outline) { [backing insertSublayer:outline atIndex:unsigned(boxShadows.count)]; [boxShadows addObject:outline]; }
@@ -3309,22 +3360,29 @@ static bool retainsOpaqueBackground(CALayer* root, CALayer* paint) {
     std::vector<NSRect> boundedViewRects;
     CGFloat minViewY = std::numeric_limits<CGFloat>::infinity();
     CGFloat maxViewY = -std::numeric_limits<CGFloat>::infinity();
+    auto recordView = [&](bool bounded, NSRect rect) {
+      if (bounded) {
+        boundedViewRects.push_back(rect);
+        minViewY = std::min(minViewY, NSMinY(rect));
+        maxViewY = std::max(maxViewY, NSMaxY(rect));
+      } else {
+        unboundedView = true;
+      }
+    };
     for (const auto& [child, childOffset] : hostedScan) {
       auto found = _nodes.find(child);
       const bool hasView = viewRequired.contains(child) ||
         (found != _nodes.end() && (_viewIndex.contains(found->second) || _clipHosts.contains(found->second)));
-      NSRect rowRect = NSZeroRect;
-      const bool bounded = isBoundedSibling(child, childOffset, rowRect);
       if (hasView) {
-        if (bounded) {
-          boundedViewRects.push_back(rowRect);
-          minViewY = std::min(minViewY, NSMinY(rowRect));
-          maxViewY = std::max(maxViewY, NSMaxY(rowRect));
-        } else unboundedView = true;
+        NSRect rowRect = NSZeroRect;
+        const bool bounded = isBoundedSibling(child, childOffset, rowRect);
+        recordView(bounded, rowRect);
       } else if (child > kFrameLayer) {
         if (unboundedView) {
           following.push_back(child);
         } else if (!boundedViewRects.empty()) {
+          NSRect rowRect = NSZeroRect;
+          const bool bounded = isBoundedSibling(child, childOffset, rowRect);
           bool overlaps = !bounded;
           if (!overlaps && NSMaxY(rowRect) > minViewY && NSMinY(rowRect) < maxViewY) {
             for (const NSRect& prev : boundedViewRects) {
@@ -3334,7 +3392,10 @@ static bool retainsOpaqueBackground(CALayer* root, CALayer* paint) {
               }
             }
           }
-          if (overlaps) following.push_back(child);
+          if (overlaps) {
+            following.push_back(child);
+            recordView(bounded, rowRect);
+          }
         }
       }
     }

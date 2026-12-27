@@ -6,7 +6,7 @@
 #include "../peach_core_css.h"
 #include "../peach_core_gesture.h"
 #include "../peach_core_image.h"
-#include "../peach_core_leaf.h"
+#include "../mount/PeachMeasurement.h"
 #include "../peach_core_mount.h"
 #include "../../native/core/peach_core_scroll.h"
 #include "../../native/core/peach_core_text.h"
@@ -119,7 +119,7 @@ void DesktopApplication::ensureSystemFonts(GtkWidget* widget) {
   auto* settings = gtk_widget_get_settings(widget);
   char* name = nullptr;
   g_object_get(settings, "gtk-font-name", &name, nullptr);
-  auto* description = pango_font_description_from_string(name);
+  auto* description = pango_font_description_from_string(name && *name ? name : "Sans");
   const char* uiFamily = pango_font_description_get_family(description);
   std::unordered_map<std::string, std::string> fileCache;
   static constexpr std::pair<int, int> styles[] = {
@@ -241,13 +241,8 @@ bool DesktopApplication::open(const char* id, const char* title) {
     const auto* desktop = app.find(app.core_->active->surface);
     if (!desktop) return PEACH_E_STALE_HANDLE;
     const double size = desktop->controls.intrinsicSize(node);
-    const auto constrain = [size](double limit, peach_measure_mode mode) {
-      if (mode == PEACH_MEASURE_EXACTLY) return limit;
-      if (mode == PEACH_MEASURE_AT_MOST) return std::min(size, limit);
-      return size;
-    };
-    *measuredWidth = constrain(width, widthMode);
-    *measuredHeight = constrain(height, heightMode);
+    *measuredWidth = peach::clampMeasure(size, width, widthMode);
+    *measuredHeight = peach::clampMeasure(size, height, heightMode);
     return PEACH_OK;
   }};
   return peach_core_set_leaf_measurer(core_, &leaves) == PEACH_OK;

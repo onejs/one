@@ -80,130 +80,105 @@ const runAsync = (...args: string[]) =>
 mkdirSync(work, { recursive: true })
 
 const modules = join(work, 'modules')
-const archivesPromise = Promise.all([
-  buildAndroidKotlinSources({
-    app: repo,
-    sources: [],
-    imported: [],
-    inputs: modules,
-    ndk,
-    appModules: { sources: [], imported: [], archives: [], maven: [] },
-    omitRegistry: true,
-  }),
-  androidEffectArchives(),
-]).then(([, effectArchives]) => {
-  const moduleArchives = join(modules, androidModuleArchiveDirectory)
-  return [
-    ...readdirSync(moduleArchives)
-      .sort()
-      .map((file) => join(moduleArchives, file)),
-    ...effectArchives,
-  ]
+// each native build and gradle invocation uses the whole grant.
+await buildAndroidKotlinSources({
+  app: repo,
+  sources: [],
+  imported: [],
+  inputs: modules,
+  ndk,
+  appModules: { sources: [], imported: [], archives: [], maven: [] },
+  omitRegistry: true,
 })
+const moduleArchives = join(modules, androidModuleArchiveDirectory)
+const archives = [
+  ...readdirSync(moduleArchives)
+    .sort()
+    .map((file) => join(moduleArchives, file)),
+  ...(await androidEffectArchives()),
+]
 
-const enginePromise = values.engine
-  ? Promise.resolve(resolve(values.engine))
-  : restoreAndroidBunEngine(target)
-
-const nativePromise = (async () => {
-  const repoRequire = createRequire(join(repo, 'package.json'))
-  const nitroRoot = dirname(
-    repoRequire.resolve('react-native-nitro-modules/package.json'),
-  )
-  const nitro = {
-    library: join(work, 'libpeachnitro.so'),
-    version: repoRequire('react-native-nitro-modules/package.json').version,
-    reactNative: repoRequire('react-native/package.json').version,
-  }
-  // Nitro's Gradle/CMake build is independent of core Skia and host linking; overlap it.
-  const nitroBuiltPromise = buildAndroidNitroPackages({
-    app: repo,
-    roots: reactNative ? [androidKeyboardPackage(work, nitroRoot)] : [],
-    nitro: nitroRoot,
-    reactNative: nitro.reactNative,
-    abi,
-    ndk,
-    work,
-  })
-  const coreAndHostsPromise = (async () => {
-    await runAsync(join(import.meta.dirname, '../closure/prepare-native.ts'), target)
-    await runAsync(join(import.meta.dirname, '../closure/build.ts'), target, 'library')
-    const engine = await enginePromise
-    const libraries = process.env.PEACH_CLOSURE_LIBS ?? nativeSkiaLibraries(target)
-    const linkNdk = nativeSkiaAndroidNdk(libraries)
-    const clang = androidClang(linkNdk, target)
-    await runAsync(
-      join(import.meta.dirname, '../markdown/build.ts'),
-      target,
-      join(core, target, 'markdown'),
-      clang.cxx,
-    )
-    const features = ['drawing']
-    const hosts: Record<string, string> = {}
-    await Promise.all(
-      [[], features].map(async (set) => {
-        const key = androidHostKey(set)
-        const inputs = join(work, 'host-' + key)
-        await linkAndroidHost({
-          target,
-          corePath: join(core, target),
-          bunLibrary: join(engine, 'libbun.so'),
-          jscHeaders: join(engine, 'jsc'),
-          embedHeaders: engine,
-          inputs,
-          drawing: set.includes('drawing'),
-          markdownReady: true,
-        })
-        hosts[key] = join(inputs, 'lib', abi, 'libpeach.so')
-      }),
-    )
-    const gameLibraries: Record<string, string> = {}
-    for (const library of [physics, ktx2])
-      gameLibraries[library.name] = await androidGameLibrary(library, {
-        target,
-        ndk,
-        engine,
-        output: join(work, 'game'),
-      })
-    return { engine, clang, features, hosts, gameLibraries }
-  })()
-  const [{ engine, clang, features, hosts, gameLibraries }, built] = await Promise.all([
-    coreAndHostsPromise,
-    nitroBuiltPromise,
-  ])
-  const link = join(work, 'nitro-link')
-  mkdirSync(link, { recursive: true })
-  for (const [library, archive] of [
-    ['libNitroModules.so', 'react-native-nitro-modules-release.aar'],
-    ['libjsi.so', `react-android-${nitro.reactNative}-release.aar`],
-  ] as const) {
-    const source = built.files.find((file) => basename(file) === archive)
-    if (!source) throw new Error('Nitro build produced no ' + archive)
-    using packed = readZipFile(source)
-    writeFileSync(join(link, library), readZipEntry(packed, `jni/${abi}/${library}`))
-  }
-  copyFileSync(hosts.plain!, join(link, 'libpeach.so'))
-  copyFileSync(join(engine, 'libbun.so'), join(link, 'libbun.so'))
-  await linkAndroidNitroAddon({
-    clang,
-    nitroFlags: await androidNitroInputs(repo, clang, true),
-    reactModules: reactNative ? { archives: built.files, abi } : undefined,
+const engine = values.engine
+  ? resolve(values.engine)
+  : await restoreAndroidBunEngine(target)
+const kernel = await restoreLinuxVMKernel()
+const repoRequire = createRequire(join(repo, 'package.json'))
+const nitroRoot = dirname(repoRequire.resolve('react-native-nitro-modules/package.json'))
+const nitro = {
+  library: join(work, 'libpeachnitro.so'),
+  version: repoRequire('react-native-nitro-modules/package.json').version,
+  reactNative: repoRequire('react-native/package.json').version,
+}
+const built = await buildAndroidNitroPackages({
+  app: repo,
+  roots: reactNative ? [androidKeyboardPackage(work, nitroRoot)] : [],
+  nitro: nitroRoot,
+  reactNative: nitro.reactNative,
+  abi,
+  ndk,
+  work,
+})
+await runAsync(join(import.meta.dirname, '../closure/prepare-native.ts'), target)
+await runAsync(join(import.meta.dirname, '../closure/build.ts'), target, 'library')
+const skiaLibraries = process.env.PEACH_CLOSURE_LIBS ?? nativeSkiaLibraries(target)
+const linkNdk = nativeSkiaAndroidNdk(skiaLibraries)
+const clang = androidClang(linkNdk, target)
+await runAsync(
+  join(import.meta.dirname, '../markdown/build.ts'),
+  target,
+  join(core, target, 'markdown'),
+  clang.cxx,
+)
+const features = ['drawing']
+const hosts: Record<string, string> = {}
+for (const set of [[], features]) {
+  const key = androidHostKey(set)
+  const inputs = join(work, 'host-' + key)
+  await linkAndroidHost({
+    target,
+    corePath: join(core, target),
+    bunLibrary: join(engine, 'libbun.so'),
     jscHeaders: join(engine, 'jsc'),
     embedHeaders: engine,
-    libraries: link,
-    output: nitro.library,
+    inputs,
+    drawing: set.includes('drawing'),
+    markdownReady: true,
   })
-  return { engine, features, hosts, gameLibraries, nitro, nitroArchives: built.files }
-})()
-
-const [
-  { engine, features, hosts, gameLibraries, nitro, nitroArchives },
-  archives,
-  kernel,
-] = await Promise.all([nativePromise, archivesPromise, restoreLinuxVMKernel()])
+  hosts[key] = join(inputs, 'lib', abi, 'libpeach.so')
+}
+const gameLibraries: Record<string, string> = {}
+for (const library of [physics, ktx2])
+  gameLibraries[library.name] = await androidGameLibrary(library, {
+    target,
+    ndk,
+    engine,
+    output: join(work, 'game'),
+  })
+const link = join(work, 'nitro-link')
+mkdirSync(link, { recursive: true })
+for (const [library, archive] of [
+  ['libNitroModules.so', 'react-native-nitro-modules-release.aar'],
+  ['libjsi.so', `react-android-${nitro.reactNative}-release.aar`],
+] as const) {
+  const source = built.files.find((file) => basename(file) === archive)
+  if (!source) throw new Error('Nitro build produced no ' + archive)
+  using packed = readZipFile(source)
+  writeFileSync(join(link, library), readZipEntry(packed, `jni/${abi}/${library}`))
+}
+copyFileSync(hosts.plain!, join(link, 'libpeach.so'))
+copyFileSync(join(engine, 'libbun.so'), join(link, 'libbun.so'))
+await linkAndroidNitroAddon({
+  clang,
+  nitroFlags: await androidNitroInputs(repo, clang, true),
+  reactModules: reactNative ? { archives: built.files, abi } : undefined,
+  jscHeaders: join(engine, 'jsc'),
+  embedHeaders: engine,
+  libraries: link,
+  output: nitro.library,
+})
 
 const runtimeArchives = reactNative
-  ? reactNativeArchives(archives, nitroArchives)
+  ? reactNativeArchives(archives, built.files)
   : archives
 const unlinked: AndroidLinked = {
   billing: false,

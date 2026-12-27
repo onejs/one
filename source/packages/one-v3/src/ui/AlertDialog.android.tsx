@@ -10,7 +10,8 @@ import {
   type ReactNode,
 } from 'react'
 import {
-  readAlertContent,
+  AlertParts,
+  useAlertContent,
   type AlertDialogChangeDetails,
   type AlertDialogOpenChangeReason,
   type AlertDialogState,
@@ -48,7 +49,7 @@ export function Root({
 }) {
   const controller = useRef<{ send(spec: object): void }>(null)
   const wasOpen = useRef(open)
-  const content = useMemo(() => readAlertContent(children), [children])
+  const content = useAlertContent()
   const request = useCallback(
     (next: boolean, reason: AlertDialogOpenChangeReason) =>
       onOpenChange?.(next, changeDetails(reason)),
@@ -74,8 +75,8 @@ export function Root({
   })
   return (
     <AlertContext value={context}>
-      {children}
-      {open && (
+      <AlertParts value={content.registry}>{children}</AlertParts>
+      {open && content.actions.length > 0 && (
         <NativeContainer
           kind="androidDOMPresentation"
           controller={controller}

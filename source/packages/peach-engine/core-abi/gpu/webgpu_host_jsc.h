@@ -14,7 +14,7 @@ JSObjectRef PeachWebGPUInstallHost(JSGlobalContextRef, WGPUInstance, PeachWebGPU
     std::function<void(WGPUDevice)> beforeDeviceDestroy = {}, WGPUDevice shared = nullptr);
 JSObjectRef PeachWebGPUMakeHTMLCanvasContext(JSGlobalContextRef,
     std::function<bool(uint32_t*, uint32_t*)> dimensions, PeachWebGPUTask requestFrame,
-    std::function<void(WGPUDevice, WGPUTexture, bool)> present, PeachWebGPUTask clear);
+    std::function<void(WGPUDevice, WGPUTexture, bool)> present, std::function<void(WGPUDevice)> clear);
 void PeachWebGPUResetHTMLCanvasContext(JSContextRef, JSObjectRef);
 JSObjectRef PeachWebGPUWrapHostDevice(JSGlobalContextRef, WGPUDevice, PeachWebGPUPost);
 // a null device draws on the shared host device

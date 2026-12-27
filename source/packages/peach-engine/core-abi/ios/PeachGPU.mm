@@ -494,12 +494,12 @@ static bool isScreenBackdropShader(PeachGPUView* view) {
       if (!content.window) continue;
       const BOOL showing = [self effectShowing:view];
       if (const auto state = view->shaderDrawState) {
-        if (state->failed.load(std::memory_order_acquire)) return YES;
+        if (state->failed.load(std::memory_order_acquire) || showing != view->effectVeiled) return YES;
         if (!view->shader->pass.pipeline || view->uniforms.empty()) continue;
         const BOOL listening = view->effectSource && view->effectContent.window && [self effectEnabled:view];
         const BOOL ready = state->hasSnapshot.load(std::memory_order_acquire);
         if (view->effectFramePending || listening != view->effectListening) return YES;
-        if (showing != view->effectVeiled && (!showing || ready || !view->effectCaptureQueued)) return YES;
+        if (showing && ready && view.hidden) return YES;
         if (!showing && view->effectPrepare && !view->effectCaptureQueued) return YES;
         if (view->effectCaptureQueued && (showing || view->effectPrepare) &&
             self.contentRevision(view->effectNode) != view->effectRevision) return YES;
@@ -695,11 +695,7 @@ static bool isScreenBackdropShader(PeachGPUView* view) {
   CAMetalLayer* layer = static_cast<CAMetalLayer*>(view.layer);
   layer.contentsScale = scale;
   [self ensureInstance];
-  wgpu::SurfaceSourceMetalLayer source;
-  source.layer = (__bridge void*)layer;
-  wgpu::SurfaceDescriptor descriptor;
-  descriptor.nextInChain = &source;
-  view->canvas.surface = _instance.CreateSurface(&descriptor);
+  view->canvas.surface = peach::apple::CanvasSurface::makeSurface(_instance, layer);
   return view;
 }
 
@@ -916,6 +912,7 @@ static std::string shaderPipelineKey(NSString* source, size_t size, bool backdro
     live->pendingShader.reset();
     if (!device || !compiled.pipeline) {
       if (live == gpu->_skinRippleView) [gpu clearSkinRipple];
+      if (live->effectVeiled) gpu->_requestFrame();
       return;
     }
     gpu->_shaderDrawDevice = device;
@@ -1056,7 +1053,8 @@ static std::string shaderPipelineKey(NSString* source, size_t size, bool backdro
 }
 
 - (BOOL)effectShowing:(PeachGPUView*)view {
-  return [self effectEnabled:view] && (!view->effectSource || [view->effectSource frame]);
+  return (view->pendingShader || view->shader->pass.pipeline) &&
+      [self effectEnabled:view] && (!view->effectSource || [view->effectSource frame]);
 }
 
 - (BOOL)effectEnabled:(PeachGPUView*)view {
@@ -1143,15 +1141,16 @@ static std::string shaderPipelineKey(NSString* source, size_t size, bool backdro
     }
   }
   const BOOL framePending = std::exchange(view->effectFramePending, NO);
-  const BOOL showing = [self effectShowing:view];
+  // LayerCopy reveals the hidden source for capture, including the first frame.
+  const BOOL showing = window && [self effectShowing:view];
+  const BOOL hidden = !showing || !state->hasSnapshot.load(std::memory_order_acquire);
+  if (view->effectVeiled != showing || view.hidden != hidden) {
+    PeachDisableActionsScope noActions;
+    content.layer.hidden = showing;
+    view->effectVeiled = showing;
+    view.hidden = hidden;
+  }
   if (!showing) {
-    if (view->effectVeiled) {
-      PeachDisableActionsScope noActions;
-      content.layer.hidden = NO;
-      view.hidden = YES;
-      view->effectVeiled = NO;
-    }
-    view.hidden = YES;
     if (!view->effectPrepare) {
       if (view->effectCaptureQueued || state->hasSnapshot.load(std::memory_order_acquire))
         [self releaseOffMainSnapshot:view];
@@ -1247,12 +1246,6 @@ static std::string shaderPipelineKey(NSString* source, size_t size, bool backdro
         if (gpu) gpu->_requestFrame();
       });
     }
-  }
-  if (showing && !view->effectVeiled && state->hasSnapshot.load(std::memory_order_acquire)) {
-    PeachDisableActionsScope noActions;
-    content.layer.hidden = YES;
-    view.hidden = NO;
-    view->effectVeiled = YES;
   }
   return PEACH_OK;
 }
@@ -1448,9 +1441,10 @@ static std::string shaderPipelineKey(NSString* source, size_t size, bool backdro
       live->opaque = opaque;
       live->hasFrame = [gpu present:live texture:wgpu::Texture(rawTexture) device:wgpu::Device(rawDevice)];
       live.hidden = !live->hasFrame;
-    }, ^{
+    }, ^(WGPUDevice configured) {
       PeachGPUView* live = target;
       if (live) {
+        live->canvas.clear(configured);
         live->hasFrame = NO;
         live.hidden = YES;
       }
@@ -1665,7 +1659,7 @@ static std::string shaderPipelineKey(NSString* source, size_t size, bool backdro
       view.hidden = !view->hasFrame || peach_node_canvas_size(core, node, &width, &height) != PEACH_OK ||
           !width || !height || width != view->canvas.width || height != view->canvas.height;
     }
-    if (view->clientDraws || !view.window || CGRectIsEmpty(view.bounds)) continue;
+    if (view->clientDraws || view->htmlCanvas || !view.window || CGRectIsEmpty(view.bounds)) continue;
     WGPUTexture raw;
     const auto acquired = peach_gpu_layer_acquire(core, node, PEACH_GPU_LAYER_OPAQUE, &raw);
     if (acquired != PEACH_OK) return acquired;
@@ -1759,9 +1753,7 @@ static std::string shaderPipelineKey(NSString* source, size_t size, bool backdro
       shaderKeep.reset();
       dispatch_async(dispatch_get_main_queue(), ^{ (void)layer; });
     });
-  } else if (view->canvas.width && view->canvas.height) {
-    view->canvas.surface.Unconfigure();
-  }
+  } else view->canvas.clear();
   [view removeFromSuperview];
   [_views removeObjectForKey:@(node)];
 }

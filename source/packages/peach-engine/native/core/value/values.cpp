@@ -92,7 +92,9 @@ void queue(ValuesHost& host, Slot& value) {
   host.values.dirty.push_back(index);
   if (first) host.wake(host.activeSurface());
 }
+constexpr uint32_t vectorField = 0xfffffe00u;
 constexpr uint32_t motionField = 0xffffff00u;
+bool isVectorField(uint32_t field) { return field >= vectorField && field < motionField; }
 constexpr uint32_t transformChannelField = 0xffffff80u;
 bool isMotionField(uint32_t field) { return field >= motionField && field < transformChannelField; }
 bool isTransformChannel(uint32_t field) { return field >= transformChannelField && field != UINT32_MAX; }
@@ -238,7 +240,7 @@ bool keyboardLayoutField(const Binding& binding) {
 peach_status apply(ValuesHost& host, peach_txn* txn, const Binding& binding, const Slot& value) {
   const auto& data = current(value);
   if (host.resolve(binding.node) < 0) return PEACH_OK;
-  if (isTransformChannel(binding.field)) return data.kind == PEACH_VALUE_NUMBER ? PEACH_OK : PEACH_E_SCHEMA;
+  if (isVectorField(binding.field) || isTransformChannel(binding.field)) return data.kind == PEACH_VALUE_NUMBER ? PEACH_OK : PEACH_E_SCHEMA;
   if (isMotionField(binding.field)) {
     const auto property = peach_motion_property(binding.field & 0xffu);
     if (property <= PEACH_MOTION_ROTATE_Z || isLayoutMotion(property)) return PEACH_OK;
@@ -313,6 +315,10 @@ void publishValues(ValuesHost& host) {
     for (const auto& reader : value.readers) {
       const int target = surfaceSlot(host, reader.node);
       if (target < 0) continue;
+      if (isVectorField(reader.field)) {
+        host.vectorMotion(target, reader.field - vectorField, reader.unit, value.data.number[0]);
+        continue;
+      }
       if (isTransformChannel(reader.field)) {
         if (host.transformChannel(target, reader.field - transformChannelField, value.data.number[0]))
           changedTransforms.push_back(target);
@@ -903,6 +909,10 @@ peach_status valueUnbind(ValuesHost& host, peach_node node, uint32_t field, bool
   if (found == targets.end()) return PEACH_OK;
   const auto valueId = found->id;
   bool owned = false;
+  if (isVectorField(field)) {
+    const int target = host.resolve(node);
+    if (target >= 0) host.vectorMotion(target, field - vectorField, 0, std::nullopt);
+  }
   if (isTransformChannel(field)) {
     const int target = host.resolve(node);
     if (target >= 0 && host.transformChannel(target, field - transformChannelField, std::nullopt))

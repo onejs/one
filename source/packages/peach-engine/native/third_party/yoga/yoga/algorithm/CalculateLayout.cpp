@@ -45,20 +45,24 @@ static thread_local Node* naturalHeightRoot = nullptr;
 static thread_local Node* layoutLeaseRoot = nullptr;
 void setLayoutLeaseRoot(Node* root) { layoutLeaseRoot = root; }
 static thread_local uint32_t contentEpoch = 1;
-static thread_local uint32_t runningPass = 0;
+// nested block and grid passes share a generation but each supplies its own height
+struct Pass {
+  uint32_t number = 0;
+  const Node* root = nullptr;
+};
+static thread_local Pass runningPass;
 
-// the pass this thread works for: what it measured of a dirty box holds in each pass that begins inside it
 class RunningPass {
  public:
-  explicit RunningPass(uint32_t pass) : outer_(std::exchange(runningPass, pass)) {}
+  explicit RunningPass(Pass pass) : outer_(std::exchange(runningPass, pass)) {}
   ~RunningPass() { runningPass = outer_; }
   RunningPass(const RunningPass&) = delete;
   RunningPass& operator=(const RunningPass&) = delete;
 
-  static uint32_t outermost(uint32_t pass) { return runningPass != 0 ? runningPass : pass; }
+  static uint32_t outermost(uint32_t pass) { return runningPass.number != 0 ? runningPass.number : pass; }
 
  private:
-  uint32_t outer_;
+  Pass outer_;
 };
 
 void invalidateContentMeasurements() {
@@ -117,13 +121,16 @@ static bool isColumnStretchEdge(
       resolveChildAlignment(owner, child) == Align::Stretch;
 }
 
+static yoga::Node* boxParent(const yoga::Node* node) {
+  auto* parent = node->getOwner();
+  while (parent && parent->style().display() == Display::Contents) parent = parent->getOwner();
+  return parent;
+}
+
 static bool isInColumnStretchScrollSubtree(const yoga::Node* const node) {
   auto current = node;
   while (current != nullptr) {
-    auto owner = current->getOwner();
-    while (owner != nullptr && owner->style().display() == Display::Contents) {
-      owner = owner->getOwner();
-    }
+    auto* owner = boxParent(current);
     if (owner == nullptr || !isColumnStretchEdge(owner, current)) {
       return false;
     }
@@ -258,7 +265,7 @@ static bool canSkipHeightFitContent(const yoga::Node* const root) {
 // is. react native's yoga stretches an item sized by its content as well
 static bool isStretched(
     const yoga::Node* const node,
-    yoga::Node* const child,
+    const yoga::Node* const child,
     const FlexDirection crossAxis,
     const Direction direction,
     const float crossAxisOwnerSize) {
@@ -271,6 +278,45 @@ static bool isStretched(
       !child->style().flexEndMarginIsAuto(crossAxis, direction);
 }
 
+// css2 §10.7 and flexbox §9.8: percentage height limits require a definite containing height
+static bool hasIndefiniteHeight(const yoga::Node* const node) {
+  const auto& style = node->style();
+  const auto height = node->getProcessedDimension(Dimension::Height);
+  if (height.isPoints() || style.aspectRatio().isDefined()) return false;
+  if (node == runningPass.root) return false;
+  auto* const container = boxParent(node);
+  if (!container) return true;
+  // the native viewport wraps each top-level css box
+  if (container->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto) &&
+      !height.isRelative() && !style.flexBasis().isPoints() && node->resolveFlexGrow() == 0) return true;
+  const auto direction = container->getLayout().direction();
+  if (style.positionType() == PositionType::Absolute) {
+    return !height.isRelative() &&
+        (!style.isFlexStartPositionDefined(FlexDirection::Column, direction) ||
+         style.isFlexStartPositionAuto(FlexDirection::Column, direction) ||
+         !style.isFlexEndPositionDefined(FlexDirection::Column, direction) ||
+         style.isFlexEndPositionAuto(FlexDirection::Column, direction));
+  }
+  if (container->style().display() == Display::Flex && isColumn(container->style().flexDirection())) {
+    return !style.flexBasis().isPoints() && !container->getLayout().definiteHeight;
+  }
+  if (height.isRelative() && container->getLayout().definiteHeight) return false;
+  return !isStretched(container, node, FlexDirection::Column, direction, YGUndefined);
+}
+
+static bool dependsOnOwner(const yoga::Node* const node) {
+  return node->style().mayHaveRelativeEdgesOrLimits() && !node->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto);
+}
+
+static bool ignoresPercentageHeightLimits(const yoga::Node* const node) {
+  if (!dependsOnOwner(node) || !node->style().hasRelativeLimits(Dimension::Height) ||
+      node->style().positionType() == PositionType::Absolute || node == runningPass.root) {
+    return false;
+  }
+  auto* const container = boxParent(node);
+  return container && !container->getLayout().definiteHeight;
+}
+
 void constrainToMaxSize(
     const yoga::Node* node,
     Direction direction,
@@ -281,6 +327,10 @@ void constrainToMaxSize(
     /*in_out*/ float* size) {
   FloatOptional maxSize = node->resolvedMaxDimension(
       direction, dimension(axis), ownerAxisSize, ownerWidth);
+  if (maxSize.isDefined() && isColumn(axis) && ignoresPercentageHeightLimits(node)) {
+    ownerAxisSize = YGUndefined;
+    maxSize = node->resolvedMaxDimension(direction, dimension(axis), ownerAxisSize, ownerWidth);
+  }
   if (maxSize.isDefined() && !node->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto)) {
     // css sizing §5: a min size wins over a smaller max size
     maxSize = yoga::maxOrDefined(
@@ -409,12 +459,15 @@ static void computeFlexBasisForChild(
   SizingMode childWidthSizingMode;
   SizingMode childHeightSizingMode;
 
+  // css flexbox §7.2.3: an indefinite percentage basis uses content, even with a specified height
+  const bool contentBasis = css && !isMainAxisRow && child->style().flexBasis().isRelative() &&
+      !node->getLayout().definiteHeight;
   const FloatOptional resolvedFlexBasis = child->resolveFlexBasis(
-      direction, mainAxis, mainAxisOwnerSize, ownerWidth);
+      direction, mainAxis, contentBasis ? YGUndefined : mainAxisOwnerSize, ownerWidth);
   const bool isRowStyleDimDefined =
       child->hasDefiniteLength(Dimension::Width, ownerWidth);
   const bool isColumnStyleDimDefined =
-      child->hasDefiniteLength(Dimension::Height, ownerHeight);
+      !contentBasis && child->hasDefiniteLength(Dimension::Height, ownerHeight);
 
   const bool fixFlexBasisFitContent =
       node->getConfig()->isExperimentalFeatureEnabled(
@@ -670,7 +723,6 @@ static RowContent measureRowContentWidth(
     const float height,
     const SizingMode heightMode,
     const Direction direction,
-    const float ownerWidth,
     LayoutData& layoutMarkerData,
     const uint32_t depth,
     const uint32_t generationCount) {
@@ -695,14 +747,14 @@ static RowContent measureRowContentWidth(
     FloatOptional width = child->getLayout().computedFlexBasis;
     child->setLayoutComputedFlexBasis(basis);
     child->setLayoutComputedFlexBasisGeneration(generation);
-    if (child->resolveFlexBasis(direction, axis, YGUndefined, ownerWidth).isUndefined()) {
+    if (child->resolveFlexBasis(direction, axis, YGUndefined, YGUndefined).isUndefined()) {
       return bound(child, width);
     }
     const bool grows = child->resolveFlexGrow() > 0;
     if (!grows && width > basis) width = basis;
     if (child->resolveFlexShrink() == 0 && width < basis) width = basis;
     const auto least = grows ? FloatOptional{} : computeAutoMinMainSize(
-        node, child, axis, direction, YGUndefined, ownerWidth, YGUndefined, YGUndefined);
+        node, child, axis, direction, YGUndefined, YGUndefined, YGUndefined, YGUndefined);
     return yoga::maxOrDefined(bound(child, width), least.unwrap());
   };
   bool canBreakEarly = yoga::isDefined(widthLimit);
@@ -733,10 +785,43 @@ static RowContent measureRowContentWidth(
       // css flexbox §9.9.1: no narrower than its widest item, whose own width counts where its base size does not
       widest = std::max(widest, child->style().computeMarginForAxis(axis, widthLimit) +
           computeContentContribution(
-              child, StyleSizeLength::ofMinContent(), axis, direction, ownerWidth, YGUndefined));
+              child, StyleSizeLength::ofMinContent(), axis, direction, YGUndefined, YGUndefined));
     }
   }
   return {std::max(width, widest), fitsItems};
+}
+
+static CachedMeasurement* findMeasurement(
+    yoga::Node* node,
+    SizingMode widthMode,
+    float width,
+    SizingMode heightMode,
+    float height,
+    float marginWidth,
+    float marginHeight,
+    bool includeLayout,
+    uint8_t axes) {
+  auto& layout = node->getLayout();
+  const auto matches = [&](const CachedMeasurement& entry) {
+    return canUseCachedMeasurement(
+        widthMode, width, heightMode, height,
+        entry.widthSizingMode, entry.availableWidth, entry.heightSizingMode, entry.availableHeight,
+        entry.computedWidth, entry.computedHeight, marginWidth, marginHeight, node->getConfig());
+  };
+  if (includeLayout && matches(layout.cachedLayout)) return &layout.cachedLayout;
+  for (size_t i = 0; i < layout.nextCachedMeasurementsIndex; ++i) {
+    auto& entry = layout.cachedMeasurements[i];
+    if (entry.basis == axes && matches(entry)) return &entry;
+  }
+  return nullptr;
+}
+
+static CachedMeasurement& nextMeasurement(LayoutResults& layout, LayoutData& stats) {
+  if (layout.nextCachedMeasurementsIndex == LayoutResults::MaxCachedMeasurements) {
+    layout.nextCachedMeasurementsIndex = 0;
+  }
+  stats.maxMeasureCache = std::max(stats.maxMeasureCache, layout.nextCachedMeasurementsIndex + 1u);
+  return layout.cachedMeasurements[layout.nextCachedMeasurementsIndex++];
 }
 
 static void measureNodeWithMeasureFunc(
@@ -762,7 +847,7 @@ static void measureNodeWithMeasureFunc(
     availableHeight = YGUndefined;
   }
 
-  const auto& layout = node->getLayout();
+  auto& layout = node->getLayout();
   const float paddingAndBorderAxisRow = layout.padding(PhysicalEdge::Left) +
       layout.padding(PhysicalEdge::Right) + layout.border(PhysicalEdge::Left) +
       layout.border(PhysicalEdge::Right);
@@ -807,40 +892,46 @@ static void measureNodeWithMeasureFunc(
             ownerWidth),
         Dimension::Height);
   } else {
-    Event::publish<Event::MeasureCallbackStart>(node);
+    // percentage padding or limits can change the outer box while the text still fits
+    const bool cacheContent = dependsOnOwner(node) && !layout.ignoresLimits;
+    const auto measure = [&](float width, SizingMode mode) -> YGSize {
+      if (cacheContent) {
+        if (const auto* cached = findMeasurement(
+                node, mode, width, heightSizingMode, innerHeight, 0, 0, false, CachedMeasurement::Content)) {
+          return {cached->computedWidth, cached->computedHeight};
+        }
+      }
+      Event::publish<Event::MeasureCallbackStart>(node);
+      const auto size = node->measure(width, measureMode(mode), innerHeight, measureMode(heightSizingMode));
+      layoutMarkerData.measureCallbacks++;
+      layoutMarkerData.measureCallbackReasonsCount[static_cast<size_t>(reason)]++;
+      Event::publish<Event::MeasureCallbackEnd>(
+          node,
+          {.width = width,
+           .widthMeasureMode = unscopedEnum(measureMode(mode)),
+           .height = innerHeight,
+           .heightMeasureMode = unscopedEnum(measureMode(heightSizingMode)),
+           .measuredWidth = size.width,
+           .measuredHeight = size.height,
+           .reason = reason});
+      if (cacheContent) {
+        nextMeasurement(layout, layoutMarkerData) = {
+            width, innerHeight, mode, heightSizingMode, CachedMeasurement::Content,
+            mode == SizingMode::StretchFit ? width : size.width,
+            heightSizingMode == SizingMode::StretchFit ? innerHeight : size.height};
+      }
+      return size;
+    };
 
-    // Measure the text under the current constraints.
-    YGSize measuredSize = node->measure(
-        innerWidth,
-        measureMode(widthSizingMode),
-        innerHeight,
-        measureMode(heightSizingMode));
+    auto measuredSize = measure(innerWidth, widthSizingMode);
     if (css && widthSizingMode == SizingMode::FitContent) {
-      const float width = boundAxis(
-          node, FlexDirection::Row, direction, measuredSize.width + paddingAndBorderAxisRow,
-          ownerWidth, ownerWidth);
-      if (width < measuredSize.width + paddingAndBorderAxisRow &&
-          !yoga::inexactEquals(width, measuredSize.width + paddingAndBorderAxisRow)) {
-        // the longest word needs more than the max width, and the lines are broken at that one
-        measuredSize = node->measure(
-            std::max(0.0f, width - paddingAndBorderAxisRow), MeasureMode::Exactly, innerHeight,
-            measureMode(heightSizingMode));
+      const float natural = measuredSize.width + paddingAndBorderAxisRow;
+      const float width = boundAxis(node, FlexDirection::Row, direction, natural, ownerWidth, ownerWidth);
+      if (width < natural && !yoga::inexactEquals(width, natural)) {
+        // an unbreakable word can exceed the final width
+        measuredSize = measure(std::max(0.0f, width - paddingAndBorderAxisRow), SizingMode::StretchFit);
       }
     }
-
-    layoutMarkerData.measureCallbacks += 1;
-    layoutMarkerData.measureCallbackReasonsCount[static_cast<size_t>(reason)] +=
-        1;
-
-    Event::publish<Event::MeasureCallbackEnd>(
-        node,
-        {.width = innerWidth,
-         .widthMeasureMode = unscopedEnum(measureMode(widthSizingMode)),
-         .height = innerHeight,
-         .heightMeasureMode = unscopedEnum(measureMode(heightSizingMode)),
-         .measuredWidth = measuredSize.width,
-         .measuredHeight = measuredSize.height,
-         .reason = reason});
 
     node->setLayoutMeasuredDimension(
         boundAxis(
@@ -1228,8 +1319,22 @@ static void calculateLayoutImpl(
     uint32_t generationCount,
     bool findsWidth = false);
 
-// a box that keeps the layout it has can be measured beside it, which leaves its children with the sizes they
-// were measured at. gives them back the ones they stand at
+static void setEdgesInContainer(yoga::Node* const node, const Direction direction, const float ownerWidth) {
+  auto& layout = node->getLayout();
+  const auto& style = node->style();
+  const auto set = [&](const FlexDirection axis, const PhysicalEdge start, const PhysicalEdge end) {
+    layout.setMargin(start, style.computeInlineStartMargin(axis, direction, ownerWidth));
+    layout.setMargin(end, style.computeInlineEndMargin(axis, direction, ownerWidth));
+    layout.setPadding(start, style.computeInlineStartPadding(axis, direction, ownerWidth));
+    layout.setPadding(end, style.computeInlineEndPadding(axis, direction, ownerWidth));
+  };
+  if (direction == Direction::RTL) set(FlexDirection::RowReverse, PhysicalEdge::Right, PhysicalEdge::Left);
+  else set(FlexDirection::Row, PhysicalEdge::Left, PhysicalEdge::Right);
+  set(FlexDirection::Column, PhysicalEdge::Top, PhysicalEdge::Bottom);
+  layout.edgesOwnerWidth = ownerWidth;
+}
+
+// intrinsic passes can leave a child's measured size and edges out of sync with its saved layout
 static void keepLaidOutChildren(yoga::Node* const node) {
   if (node->isDirty() || node->hasMeasureFunc()) return;
   for (auto* const child : node->getLayoutChildren()) {
@@ -1237,6 +1342,10 @@ static void keepLaidOutChildren(yoga::Node* const node) {
     if (yoga::isUndefined(layout.dimension(Dimension::Width))) continue;
     layout.setMeasuredDimension(Dimension::Width, layout.dimension(Dimension::Width));
     layout.setMeasuredDimension(Dimension::Height, layout.dimension(Dimension::Height));
+    if (dependsOnOwner(child) && yoga::isDefined(layout.layoutOwnerWidth) &&
+        !yoga::inexactEquals(layout.edgesOwnerWidth, layout.layoutOwnerWidth)) {
+      setEdgesInContainer(child, layout.direction(), layout.layoutOwnerWidth);
+    }
   }
 }
 
@@ -1428,8 +1537,8 @@ static bool hasItemOfItsWidth(const yoga::Node* const node) {
     return isInFlow(child) &&
         ((inRow && style.flexBasis().isRelative()) ||
          style.dimension(Dimension::Width).isRelative() ||
-         style.minDimension(Dimension::Width).isRelative() ||
-         style.maxDimension(Dimension::Width).isRelative() ||
+         (style.mayHaveRelativeEdgesOrLimits() &&
+          (style.hasRelativeLimits(Dimension::Width) || style.hasRelativePadding() || style.hasRelativeMargin())) ||
          style.minDimension(Dimension::Width).isFitContent() ||
          style.maxDimension(Dimension::Width).isFitContent());
   });
@@ -1539,7 +1648,7 @@ float measureContentWidth(
     const float ownerWidth,
     const float definiteHeight) {
   const uint32_t generation = gCurrentGenerationCount.fetch_add(1, std::memory_order_relaxed) + 1;
-  const RunningPass running(RunningPass::outermost(generation));
+  const RunningPass running({RunningPass::outermost(generation), node});
   return computeContentWidth(node, width, Direction::LTR, YGUndefined, ownerWidth, definiteHeight);
 }
 
@@ -1616,12 +1725,7 @@ static float computeContentContribution(
 
 static void forgetCachedResults(LayoutResults& layout) {
   layout.nextCachedMeasurementsIndex = 0;
-  layout.cachedLayout.availableWidth = -1;
-  layout.cachedLayout.availableHeight = -1;
-  layout.cachedLayout.widthSizingMode = SizingMode::MaxContent;
-  layout.cachedLayout.heightSizingMode = SizingMode::MaxContent;
-  layout.cachedLayout.computedWidth = -1;
-  layout.cachedLayout.computedHeight = -1;
+  layout.cachedLayout = {};
 }
 
 static void keepContentLimits(
@@ -2198,7 +2302,8 @@ static bool isHeldBaseSize(
   const FloatOptional limit = grow
       ? child->resolvedMinDimension(direction, axisDimension, innerMainSize, innerWidth)
       : child->resolvedMaxDimension(direction, axisDimension, innerMainSize, innerWidth);
-  return (grow ? base <= limit.unwrap() : base >= limit.unwrap()) &&
+  // fractional margins can introduce rounding error at the limit
+  return (yoga::inexactEquals(base, limit.unwrap()) || (grow ? base < limit.unwrap() : base > limit.unwrap())) &&
       !child->hasDefiniteLength(axisDimension, innerMainSize) &&
       !child->getProcessedDimension(axisDimension).isMinContent();
 }
@@ -2782,21 +2887,10 @@ static void calculateLayoutImpl(
   const auto endEdge =
       direction == Direction::LTR ? PhysicalEdge::Right : PhysicalEdge::Left;
 
-  const float marginRowLeading = node->style().computeInlineStartMargin(
-      flexRowDirection, direction, ownerWidth);
-  node->setLayoutMargin(marginRowLeading, startEdge);
-  const float marginRowTrailing = node->style().computeInlineEndMargin(
-      flexRowDirection, direction, ownerWidth);
-  node->setLayoutMargin(marginRowTrailing, endEdge);
-  const float marginColumnLeading = node->style().computeInlineStartMargin(
-      flexColumnDirection, direction, ownerWidth);
-  node->setLayoutMargin(marginColumnLeading, PhysicalEdge::Top);
-  const float marginColumnTrailing = node->style().computeInlineEndMargin(
-      flexColumnDirection, direction, ownerWidth);
-  node->setLayoutMargin(marginColumnTrailing, PhysicalEdge::Bottom);
-
-  const float marginAxisRow = marginRowLeading + marginRowTrailing;
-  const float marginAxisColumn = marginColumnLeading + marginColumnTrailing;
+  setEdgesInContainer(node, direction, ownerWidth);
+  const auto& edges = node->getLayout();
+  const float marginAxisRow = edges.margin(startEdge) + edges.margin(endEdge);
+  const float marginAxisColumn = edges.margin(PhysicalEdge::Top) + edges.margin(PhysicalEdge::Bottom);
 
   node->setLayoutBorder(
       node->style().computeInlineStartBorder(flexRowDirection, direction),
@@ -2809,23 +2903,6 @@ static void calculateLayoutImpl(
       PhysicalEdge::Top);
   node->setLayoutBorder(
       node->style().computeInlineEndBorder(flexColumnDirection, direction),
-      PhysicalEdge::Bottom);
-
-  node->setLayoutPadding(
-      node->style().computeInlineStartPadding(
-          flexRowDirection, direction, ownerWidth),
-      startEdge);
-  node->setLayoutPadding(
-      node->style().computeInlineEndPadding(
-          flexRowDirection, direction, ownerWidth),
-      endEdge);
-  node->setLayoutPadding(
-      node->style().computeInlineStartPadding(
-          flexColumnDirection, direction, ownerWidth),
-      PhysicalEdge::Top);
-  node->setLayoutPadding(
-      node->style().computeInlineEndPadding(
-          flexColumnDirection, direction, ownerWidth),
       PhysicalEdge::Bottom);
 
   const auto contain = [&](Dimension dimension, FlexDirection axis, float ownerSize,
@@ -2860,6 +2937,8 @@ static void calculateLayoutImpl(
   }
 
   const auto childCount = node->getLayoutChildCount();
+  node->getLayout().definiteHeight = childCount && heightSizingMode == SizingMode::StretchFit &&
+      (node->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto) || !hasIndefiniteHeight(node));
   if (childCount == 0) {
     measureNodeWithoutChildren(
         node,
@@ -3010,7 +3089,7 @@ static void calculateLayoutImpl(
     // than the least its content takes. a scroller keeps to the room and scrolls the rest
     const auto [content, fitsItems] = measureRowContentWidth(
         node, mainAxis, availableInnerWidth, availableInnerHeight, heightSizingMode, direction,
-        ownerWidth, layoutMarkerData, depth, generationCount);
+        layoutMarkerData, depth, generationCount);
     float width = content + paddingAndBorderAxisRow;
     const float room = availableWidth - marginAxisRow;
     if (width > room) {
@@ -3824,7 +3903,7 @@ bool calculateLayoutInternal(
     const SizingMode widthSizingMode,
     const SizingMode heightSizingMode,
     const float ownerWidth,
-    const float ownerHeight,
+    float ownerHeight,
     const bool performLayout,
     const LayoutPassReason reason,
     LayoutData& layoutMarkerData,
@@ -3848,62 +3927,46 @@ bool calculateLayoutInternal(
     forgetCachedResults(*layout);
   }
 
+  // an intrinsic measurement has no percentage basis. keep it when a later layout
+  // supplies one, and retire only measurements that used a different definite size.
+  const bool relative = dependsOnOwner(node);
+  uint8_t axes = 0;
+  bool sameLayoutOwner = true;
+  if (relative) {
+    if (ignoresPercentageHeightLimits(node)) ownerHeight = YGUndefined;
+    const bool relativeHeight = node->style().hasRelativeLimits(Dimension::Height);
+    const bool relativeWidth = !relativeHeight || node->style().hasRelativeLimits(Dimension::Width) ||
+        node->style().hasRelativePadding() || node->style().hasRelativeMargin();
+    sameLayoutOwner = (!relativeWidth || yoga::inexactEquals(layout->layoutOwnerWidth, ownerWidth)) &&
+        (!relativeHeight || yoga::inexactEquals(layout->layoutOwnerHeight, ownerHeight));
+    uint8_t changed = 0;
+    const auto basis = [&](uint8_t axis, float size, float& previous) {
+      if (yoga::isUndefined(size)) return;
+      axes |= axis;
+      if (!yoga::inexactEquals(size, previous)) {
+        previous = size;
+        changed |= axis;
+      }
+    };
+    if (relativeWidth) basis(CachedMeasurement::OwnerWidth, ownerWidth, layout->ownerWidth);
+    if (relativeHeight) basis(CachedMeasurement::OwnerHeight, ownerHeight, layout->ownerHeight);
+    if (changed) {
+      auto first = layout->cachedMeasurements.begin();
+      auto last = std::remove_if(first, first + layout->nextCachedMeasurementsIndex,
+          [&](const auto& entry) { return (entry.basis & changed) != 0; });
+      layout->nextCachedMeasurementsIndex = static_cast<uint8_t>(last - first);
+    }
+  }
+
   CachedMeasurement* cachedResults = nullptr;
 
-  // Determine whether the results are already cached. We maintain a separate
-  // cache for layouts and measurements. A layout operation modifies the
-  // positions and dimensions for nodes in the subtree. The algorithm assumes
-  // that each node gets laid out a maximum of one time per tree layout, but
-  // multiple measurements may be required to resolve all of the flex
-  // dimensions. We handle nodes with measure functions specially here because
-  // they are the most expensive to measure, so it's worth avoiding redundant
-  // measurements if at all possible.
   if (node->hasMeasureFunc()) {
-    const float marginAxisRow =
-        node->style().computeMarginForAxis(FlexDirection::Row, ownerWidth);
-    const float marginAxisColumn =
-        node->style().computeMarginForAxis(FlexDirection::Column, ownerWidth);
-
-    // First, try to use the layout cache.
-    if (canUseCachedMeasurement(
-            widthSizingMode,
-            availableWidth,
-            heightSizingMode,
-            availableHeight,
-            layout->cachedLayout.widthSizingMode,
-            layout->cachedLayout.availableWidth,
-            layout->cachedLayout.heightSizingMode,
-            layout->cachedLayout.availableHeight,
-            layout->cachedLayout.computedWidth,
-            layout->cachedLayout.computedHeight,
-            marginAxisRow,
-            marginAxisColumn,
-            node->getConfig())) {
-      cachedResults = &layout->cachedLayout;
-    } else {
-      // Try to use the measurement cache.
-      for (size_t i = 0; i < layout->nextCachedMeasurementsIndex; i++) {
-        if (canUseCachedMeasurement(
-                widthSizingMode,
-                availableWidth,
-                heightSizingMode,
-                availableHeight,
-                layout->cachedMeasurements[i].widthSizingMode,
-                layout->cachedMeasurements[i].availableWidth,
-                layout->cachedMeasurements[i].heightSizingMode,
-                layout->cachedMeasurements[i].availableHeight,
-                layout->cachedMeasurements[i].computedWidth,
-                layout->cachedMeasurements[i].computedHeight,
-                marginAxisRow,
-                marginAxisColumn,
-                node->getConfig())) {
-          cachedResults = &layout->cachedMeasurements[i];
-          break;
-        }
-      }
-    }
+    cachedResults = findMeasurement(
+        node, widthSizingMode, availableWidth, heightSizingMode, availableHeight,
+        node->style().computeMarginForAxis(FlexDirection::Row, ownerWidth),
+        node->style().computeMarginForAxis(FlexDirection::Column, ownerWidth), sameLayoutOwner, axes);
   } else if (performLayout) {
-    if (yoga::inexactEquals(
+    if (sameLayoutOwner && yoga::inexactEquals(
             layout->cachedLayout.availableWidth, availableWidth) &&
         yoga::inexactEquals(
             layout->cachedLayout.availableHeight, availableHeight) &&
@@ -3914,7 +3977,7 @@ bool calculateLayoutInternal(
   } else {
     for (uint32_t i = 0; i < layout->nextCachedMeasurementsIndex; i++) {
       auto& entry = layout->cachedMeasurements[i];
-      if (entry.widthSizingMode != widthSizingMode ||
+      if (entry.basis != axes || entry.widthSizingMode != widthSizingMode ||
           entry.heightSizingMode != heightSizingMode ||
           !yoga::inexactEquals(entry.availableWidth, availableWidth)) {
         continue;
@@ -3933,6 +3996,9 @@ bool calculateLayoutInternal(
   }
 
   if (!needToVisitNode && cachedResults != nullptr) {
+    if (relative && !yoga::inexactEquals(layout->edgesOwnerWidth, ownerWidth)) {
+      setEdgesInContainer(node, layout->direction(), ownerWidth);
+    }
     layout->setMeasuredDimension(
         Dimension::Width, cachedResults->computedWidth);
     layout->setMeasuredDimension(
@@ -3965,38 +4031,22 @@ bool calculateLayoutInternal(
     layout->configVersion = node->getConfig()->getVersion();
 
     if (cachedResults == nullptr) {
-      layoutMarkerData.maxMeasureCache = std::max(
-          layoutMarkerData.maxMeasureCache,
-          layout->nextCachedMeasurementsIndex + 1u);
-
-      if (layout->nextCachedMeasurementsIndex ==
-          LayoutResults::MaxCachedMeasurements) {
-        layout->nextCachedMeasurementsIndex = 0;
-      }
-
-      CachedMeasurement* newCacheEntry = nullptr;
-      if (performLayout) {
-        // Use the single layout cache entry.
-        newCacheEntry = &layout->cachedLayout;
-      } else {
-        // Allocate a new measurement cache entry.
-        newCacheEntry =
-            &layout->cachedMeasurements[layout->nextCachedMeasurementsIndex];
-        layout->nextCachedMeasurementsIndex++;
-      }
-
-      newCacheEntry->availableWidth = availableWidth;
-      newCacheEntry->availableHeight = availableHeight;
-      newCacheEntry->widthSizingMode = widthSizingMode;
-      newCacheEntry->heightSizingMode = heightSizingMode;
-      newCacheEntry->computedWidth =
-          layout->measuredDimension(Dimension::Width);
-      newCacheEntry->computedHeight =
-          layout->measuredDimension(Dimension::Height);
+      auto& entry = performLayout ? layout->cachedLayout : nextMeasurement(*layout, layoutMarkerData);
+      entry = {availableWidth, availableHeight, widthSizingMode, heightSizingMode, axes,
+               layout->measuredDimension(Dimension::Width), layout->measuredDimension(Dimension::Height)};
     }
   }
 
   if (performLayout) {
+    if (relative) {
+      if (cachedResults && cachedResults != &layout->cachedLayout) layout->cachedLayout = *cachedResults;
+      if (const auto* external = node->externalLayout(); external && node->style().hasRelativePadding() &&
+          !yoga::inexactEquals(layout->layoutOwnerWidth, ownerWidth)) {
+        external->invalidate(node);
+      }
+      layout->layoutOwnerWidth = ownerWidth;
+      layout->layoutOwnerHeight = ownerHeight;
+    }
     layout->absoluteProposal.valid = false;
     node->setLayoutDimension(
         node->getLayout().measuredDimension(Dimension::Width),
@@ -4057,7 +4107,7 @@ void calculateLayout(
   // the input parameters don't change.
   const uint32_t currentGenerationCount =
       gCurrentGenerationCount.fetch_add(1, std::memory_order_relaxed) + 1;
-  const RunningPass running(RunningPass::outermost(currentGenerationCount));
+  const RunningPass running({RunningPass::outermost(currentGenerationCount), node});
   node->processDimensions();
   const Direction direction = node->resolveDirection(ownerDirection);
   float width = YGUndefined;

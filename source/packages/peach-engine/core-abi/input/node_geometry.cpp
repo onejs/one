@@ -26,7 +26,7 @@ class ClosureGeometryHost final : public ClosureDomHost<GeometryHost> {
   }
   void intersectionChanged(uint32_t id, peach_node target, const peach_intersection& geometry) override {
     peach_event value{PEACH_EVENT_INTERSECTION, core_->active->surface, target, core_->active->time};
-    writeIntersectionEvent(value, id, geometry);
+    value.data.intersection = {id, geometry};
     event(core_, value);
   }
 };

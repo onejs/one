@@ -2,6 +2,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, readdirSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { mapLimit } from '../../../../src/helpers/mapLimit'
 import {
   cppChecks,
   parseSanitize,
@@ -10,7 +11,7 @@ import {
   type SanitizerMode,
 } from '../build/cpp-checks'
 import { builderHome } from '../closure/nativeSkia'
-import { createObjectCompiler } from '../closure/objectCompiler'
+import { createObjectCompiler, nativeBuildJobs } from '../closure/objectCompiler'
 
 type LinuxHostLink = {
   output: string
@@ -145,18 +146,16 @@ export async function linkLinuxHost({
     ],
     run: runAsync,
   })
-  await Promise.all([
-    runAsync(process.execPath, [
-      join(markdown, 'build.ts'),
-      'native',
-      markdownBuild,
-      compiler,
-    ]),
-    runAsync(compiler, ['-fPIC', '-x', 'c', '-c', protocolSource, '-o', protocolObject]),
-    ...hostSources.map((source, index) =>
-      compileObject(source, hostObjects[index]!, compileFlags, []),
-    ),
+  await runAsync(process.execPath, [
+    join(markdown, 'build.ts'),
+    'native',
+    markdownBuild,
+    compiler,
   ])
+  run(compiler, ['-fPIC', '-x', 'c', '-c', protocolSource, '-o', protocolObject])
+  await mapLimit(hostSources, nativeBuildJobs(), (source, index) =>
+    compileObject(source, hostObjects[index]!, compileFlags, []),
+  )
   run(compiler, [
     ...sanitizerLinkFlags(sanitize),
     '-shared',

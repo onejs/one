@@ -1,10 +1,9 @@
 #include "Controls.h"
 #include "../mount/PeachMeasurement.h"
+#include "../text/desktop_fonts.h"
 #include "../peach_core_css.h"
-#include "../../native/core/style/cascade/value_tokens.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <vte/vte.h>
 #include <webkit/webkit.h>
@@ -284,55 +283,48 @@ struct Controls::Field : Slot {
     if (next.opacity && pendingFocus) pendingFocus = !gtk_widget_grab_focus(control);
   }
 
+  static std::string cssColor(const peach::desktop::FieldColor& color) {
+    const GdkRGBA rgba{float(color.r), float(color.g), float(color.b), float(color.a)};
+    auto* text = gdk_rgba_to_string(&rgba);
+    std::string result(text);
+    g_free(text);
+    return result;
+  }
+
   void updateStyle(peach_core* core, uint64_t generation) {
     if (styleGeneration == generation) return;
     styleGeneration = generation;
-    auto style = authoredStyle;
-    peach_css_text_style resolved;
-    if (peach_node_css_text_style(core, node, &resolved)) {
-      const auto value = [&](std::string_view name) {
-        const auto size = peach_node_computed_value(core, node, name.data(), name.size(), nullptr, 0);
-        std::string result(size, '\0');
-        peach_node_computed_value(core, node, name.data(), name.size(), result.data(), size);
-        return result;
-      };
-      style.family = value("font-family");
-      style.weight = value("font-weight");
-      style.align = value("text-align");
-      style.size = resolved.font_size;
-      style.color = GdkRGBA{float(resolved.color[0]), float(resolved.color[1]),
-          float(resolved.color[2]), float(resolved.color[3])};
-    }
+    const auto style = peach::desktop::resolveFieldStyle(core, node, authoredStyle);
     std::string css;
     const auto families = peach::css::fontFamilyNames(style.family);
-    for (const auto& family : families) {
-      css += css.empty() ? "font-family:\"" : ",\"";
-      for (auto c : family.name) {
-        if (c == '"' || c == '\\') css += '\\';
-        css += c == '\n' || c == '\r' || c == '\f' ? ' ' : c;
+    if (!families.empty()) {
+      const auto* font = pango_context_get_font_description(gtk_widget_get_pango_context(owner.canvas_));
+      const auto fonts = peach::desktop::linuxFonts(pango_font_description_get_family(font));
+      for (const auto& family : families) {
+        css += css.empty() ? "font-family:\"" : ",\"";
+        for (auto c : fonts.resolve(family)) {
+          if (c == '"' || c == '\\') css += '\\';
+          css += c == '\n' || c == '\r' || c == '\f' ? ' ' : c;
+        }
+        css += '"';
       }
-      css += '"';
+      css += ';';
     }
-    if (!families.empty()) css += ';';
     if (style.size && std::isfinite(*style.size) && *style.size >= 0)
       css += "font-size:" + std::to_string(*style.size) + "px;";
-    if (!style.weight.empty()) {
-      int weight = 0;
-      const auto end = style.weight.data() + style.weight.size();
-      const auto parsed = std::from_chars(style.weight.data(), end, weight);
-      if (style.weight == "bold") weight = 700;
-      else if (style.weight == "normal") weight = 400;
-      else if (parsed.ptr != end || parsed.ec != std::errc{}) weight = 0;
-      if (weight >= 1 && weight <= 1000) css += "font-weight:" + std::to_string(weight) + ";";
+    if (const int weight = peach::desktop::parseCssFontWeight(style.weight))
+      css += "font-weight:" + std::to_string(weight) + ";";
+    if (style.color) css += "color:" + cssColor(*style.color) + ";";
+    if (style.caret) css += "caret-color:" + cssColor(*style.caret) + ";";
+    std::string sheet = "* {" + css + "}";
+    if (style.placeholder) {
+      sheet += buffer
+          ? " label { color:" + cssColor(*style.placeholder) + "; opacity:1; }"
+          : " placeholder { color:" + cssColor(*style.placeholder) + "; }";
     }
-    if (style.color) {
-      auto* color = gdk_rgba_to_string(&*style.color);
-      css += std::string("color:") + color + ";";
-      g_free(color);
-    }
-    if (appliedStyle != css) {
-      appliedStyle = css;
-      gtk_css_provider_load_from_string(textStyle, ("* {" + css + "}").c_str());
+    if (appliedStyle != sheet) {
+      appliedStyle = std::move(sheet);
+      gtk_css_provider_load_from_string(textStyle, appliedStyle.c_str());
     }
     const bool center = style.align == "center";
     const bool rtl = gtk_widget_get_direction(control) == GTK_TEXT_DIR_RTL;

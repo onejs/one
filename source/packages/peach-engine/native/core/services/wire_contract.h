@@ -6,6 +6,20 @@
 
 namespace peach::services {
 inline constexpr double kMaxMetalLibraryBytes = 16.0 * 1024.0 * 1024.0;
+inline constexpr size_t kMaxMetalMessageBytes = 64 * 1024 * 1024;
+struct MetalReadbackBudget {
+  bool binary;
+  double raw = 0;
+  double message = 4096;
+  void add(double bytes) {
+    raw += bytes;
+    // reserve space for each entry's index and either a byte range or a base64 string.
+    message += 64 + (binary ? bytes : std::ceil(bytes / 3) * 4);
+  }
+  bool fits(double limit = kMaxMetalMessageBytes) const {
+    return raw <= limit && message <= kMaxMetalMessageBytes;
+  }
+};
 // ios accepts texture bindings through slot 95. writable texel buffers follow the 31 buffer slots.
 inline constexpr unsigned kMetalTextureSlots = 96;
 inline constexpr unsigned kMetalBufferBindings = 31 + kMetalTextureSlots;

@@ -1585,13 +1585,10 @@ export function resolvedValueStyle(
         if (property <= MotionProperty.rotateZ) {
           if (typeof current !== 'number')
             throw new Error('transform motion must be scalar')
-          const units: readonly StyleEntry['unit'][] = [
-            0, 40, 41, 42, 43, 44, 45, 46, 47, 48,
-          ]
           return [
             {
               field: styleField('transform'),
-              unit: units[property]!,
+              unit: transformUnits[property]!,
               value: [current, 0, 0, 0],
             },
           ]
@@ -1670,15 +1667,51 @@ const numberValue = (source: Value<unknown>): source is Value<number> =>
 const colorValue = (source: Value<unknown>): source is Value<RGBA> =>
   source.valueKind() === 'color'
 
+const transformUnits: readonly StyleEntry['unit'][] = [
+  0, 40, 41, 42, 43, 44, 45, 46, 47, 48,
+]
+
+// svg children paint into one vector. the low half indexes transforms in
+// authored order, the high half names paint properties in css_vector.cpp.
+const vectorField = 0xfffffe00
+const vectorPaint: Record<string, number> = {
+  opacity: 128,
+  strokeDashoffset: 129,
+  strokeWidth: 130,
+  fillOpacity: 131,
+  strokeOpacity: 132,
+}
+
 // an element's motion prop: live values bound to its style. transforms, opacity
 // and colors move on the compositor; any other numeric style key binds the
 // field itself, so a length relays out each frame it changes.
-export function motionBindings(motion: unknown): StyleBinding[] | undefined {
+export function motionBindings(
+  motion: unknown,
+  vectorShape = false,
+): StyleBinding[] | undefined {
   if (!motion || typeof motion !== 'object') return undefined
   const bindings: StyleBinding[] = []
   for (const [key, source] of Object.entries(motion)) {
     if (source === undefined) continue
     if (!(source instanceof Value)) throw new Error(`motion.${key} must be a One value`)
+    if (vectorShape) {
+      if (!numberValue(source))
+        throw new Error(`motion.${key} must be a numeric One value`)
+      const paint = vectorPaint[key]
+      if (paint !== undefined) {
+        bindings.push({ field: vectorField + paint, live: source })
+      } else {
+        const properties = MOTION_PROPERTIES[key]
+        if (!properties) throw new Error(`motion does not bind ${key} on an SVG shape`)
+        for (const property of properties)
+          bindings.push({
+            field: vectorField + bindings.length,
+            live: source,
+            unit: transformUnits[property],
+          })
+      }
+      continue
+    }
     const color = MOTION_COLORS[key]
     if (color !== undefined) {
       if (!colorValue(source)) throw new Error(`motion.${key} must be an rgba One value`)

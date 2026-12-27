@@ -142,8 +142,7 @@ function build(output: string) {
   mkdirSync(output, { recursive: true })
   writeFileSync(join(output, 'args.gn'), nativeSkiaArguments(target, [includes, here]))
   run(join(skia, 'bin/gn'), ['gen', output, '--root=' + skia], environment)
-  // dawn and tint each build inside one outer action, so they take every reserved core alone first
-  // the ninja skia's fetch-ninja pinned, which a fresh host has and PATH may lack
+  // a fresh host only has skia's pinned ninja.
   const ninja = join(skia, 'third_party/ninja/ninja')
   const prefixFlags =
     process.platform !== 'win32'
@@ -169,7 +168,8 @@ function build(output: string) {
         }
       : {}),
   }
-  run(ninja, ['-C', output, '-j1', 'tint_cmake', 'dawn_cmake'], cmakeEnv)
+  // dawn builds its own tint. the standalone tint target is for the skslc host tool.
+  run(ninja, ['-C', output, '-j1', 'dawn_cmake'], cmakeEnv)
   run(
     ninja,
     [
@@ -302,7 +302,7 @@ async function publishArchive(key: string, output: string) {
     'gen',
     'obj/src/pathops',
     ...readdirSync(output).filter(
-      (name) => /^lib.*\.a$/.test(name) && (!android || name !== 'libtint_combined.a'),
+      (name) => /^lib.*\.a$/.test(name) && name !== 'libtint_combined.a',
     ),
   ]
   const links = files.flatMap((name) => {

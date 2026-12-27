@@ -14,7 +14,8 @@ void retireCachedBitmap(const std::string& key, const SkImage* image);
 SkImage* sharedPixelImage(const peach_pixel_surface::Pin& pixels);
 sk_sp<SkImage> sharedPixelRaster(const peach_pixel_surface::Pin& pixels);
 bool publishNativeLiveImage(std::string_view channel, SkImage* image,
-                            void (*damage)(void*, int slot), void* context);
+                            void (*damage)(void*, int slot), void* context, uint32_t imagePort = 0);
+bool retireImagePort(uint32_t imagePort, void (*damage)(void*, int slot), void* context);
 SkImage* findNativeLiveImage(std::string_view channel);
 // `slot` is the node showing the channel, or -1 when several do
 void visitNativeLiveFrames(int root, void* context,

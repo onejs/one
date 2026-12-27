@@ -431,6 +431,7 @@ peach_status style(uint32_t scope, peach_node node, std::span<peach_style_entry>
 peach_status endPacket();
 bool startsAnimations();
 void publishPacket(bool committed);
+void retire(peach_node node);
 
 // a removed view still drawing its exit at its last frame
 bool exiting(peach_node node);
@@ -444,6 +445,7 @@ bool frame(double now);
 // lays out once with every animated dimension at its model value first
 void requestModelLayout();
 bool presentsLayout();
+bool readsModelLayout();
 bool beginModelLayout();
 void endModelLayout();
 template <class Layout>

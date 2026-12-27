@@ -4,9 +4,15 @@
 #include "../../native/animation/spring.h"
 #include "../../native/core/scene_slots.h"
 #include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <optional>
+#include <span>
+#include <vector>
 
 namespace peach::motion_source {
 using peach_kernel_ir::Instruction;

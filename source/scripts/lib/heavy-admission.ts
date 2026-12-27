@@ -119,6 +119,39 @@ export function releaseHeavyWindowIfHeld() {
   return grant
 }
 
+// re-enter the same local window after yielding to a producer or release.
+export function resumeHeavyCommand(
+  cores: number,
+  priority: number,
+  memoryMiB?: number,
+  args = process.argv.slice(1),
+  cwd?: string,
+  env = process.env,
+) {
+  const next = spawnSync(
+    'tm',
+    [
+      'run',
+      '--window',
+      'heavy',
+      '--here',
+      '--cores',
+      String(cores),
+      '--wait',
+      '--param',
+      `priority=${priority}`,
+      ...(memoryMiB ? ['--param', `memory_mib=${memoryMiB}`] : []),
+      '--',
+      process.execPath,
+      ...process.execArgv,
+      ...args,
+    ],
+    { cwd, env, stdio: 'inherit' },
+  )
+  if (next.error) throw next.error
+  return next.status ?? 1
+}
+
 // for a command whose remaining work runs elsewhere. a window that a wider script holds
 // still covers what that script runs next.
 export function releaseOwnHeavyWindow(): void {

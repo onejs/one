@@ -4,16 +4,20 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
-  rmSync,
   statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { mkdtemp, rename, rm } from 'node:fs/promises'
+import { mkdtemp } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { bunExecutable, bunEnvironment } from '@one/bundler/bun-process'
+import {
+  removeRetrying,
+  removeRetryingSync,
+  renameRetrying,
+} from '@one/bundler/host-files'
 import { findProjectModule } from '@one/bundler/module-resolver'
 import { stageRuntimeFiles } from '@one/bundler/web-stage'
 import {
@@ -157,7 +161,7 @@ function removeUnusedReleases(cache: string) {
         !path.endsWith('.lock') &&
         Date.now() - statSync(path).mtimeMs > unusedReleaseMs
       )
-        rmSync(path, { recursive: true, force: true })
+        removeRetryingSync(path, { recursive: true, force: true })
 }
 
 async function downloadReleaseArchives(
@@ -185,7 +189,10 @@ async function downloadReleaseArchives(
     console.error(
       `Downloading ${label} (${(bytes / 1_000_000).toFixed(1)} MB) to ${cache}`,
     )
-    await Promise.all(pending.map(downloadVerifiedFile))
+    // keep the install lock until every archive has been cached or cleaned up
+    for (const result of await Promise.allSettled(pending.map(downloadVerifiedFile))) {
+      if (result.status === 'rejected') throw result.reason
+    }
   }
   for (const { destPath } of files) markUsed(destPath)
   if (pending.length) removeUnusedReleases(cache)
@@ -266,10 +273,10 @@ export async function installWebRuntime(releaseRoot: URL, kind: 'headless' | 'st
         kind === 'stage' ? stageRuntimeFiles : ['abi.wasm', 'font.ttf', 'headless.cjs']
       if (files.some((name) => !existsSync(join(staging, name))))
         throw new Error(`The One ${label} is incomplete`)
-      await rename(staging, runtime)
+      await renameRetrying(staging, runtime)
       return runtime
     } finally {
-      await rm(staging, { recursive: true, force: true })
+      await removeRetrying(staging, { recursive: true, force: true })
     }
   })
 }
@@ -399,13 +406,15 @@ export function runNativeProgram(root: string, args: string[], failure: string) 
   const output = result.stdout.toString().trimEnd()
   if (!result.success) {
     const stderr = result.stderr.toString()
-    const lines = [...stderr.split('\n'), ...output.split('\n')]
+    const lines = [...stderr.split(/\r?\n/), ...output.split(/\r?\n/)]
     // a failed command or a tool's exit code only wraps the output that explains it
     const wrapper = (line: string) =>
       /^(?:error|Error): (?:Command failed:|.* exited (?:\d+|null)$)/.test(line)
     const diagnostic =
       lines.find(
-        (line) => !wrapper(line) && /^(?:error: |[^ ]+:\d+(?::\d+)?: error: )/.test(line),
+        (line) =>
+          !wrapper(line) &&
+          /^(?:error: |.+:\d+: error: |.+: (?:fatal )?error [A-Z]+\d+: )/.test(line),
       ) ??
       lines.find(
         (line) =>

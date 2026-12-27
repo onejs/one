@@ -61,7 +61,7 @@ enum OneNativeViewSlotName {
 }
 
 extension View {
-  func oneNativeViewSlot(_ name: String, values: String = "[]", emit: @escaping (String, String) -> Void = { _, _ in }, content: @escaping () -> AnyView) -> AnyView {
+  func oneNativeViewSlot(_ name: String, values: String = "[]", presentation: (Bool) -> Binding<Bool> = Binding.constant, emit: @escaping (String, String) -> Void = { _, _ in }, content: @escaping () -> AnyView) -> AnyView {
     switch name {
     case OneNativeViewSlotName.accessibilityActions:      if #available(iOS 16, *) {
         return AnyView(self.accessibilityActions(content))
@@ -96,11 +96,11 @@ extension View {
     case OneNativeViewSlotName.alert:      if #available(iOS 15, *) {
         guard let data = values.data(using: .utf8),
           let decoded = try? JSONDecoder().decode([String?].self, from: data),
-          decoded.count == 2 else { preconditionFailure("invalid alert slot values") }
+          decoded.count == 3 else { preconditionFailure("invalid alert slot values") }
         guard let raw0 = decoded[0] else { preconditionFailure("invalid alert.title") }
         let argument0 = Text(raw0)
         guard decoded[1] == "true" || decoded[1] == "false" else { preconditionFailure("invalid alert.isPresented") }
-        let argument1 = Binding<Bool>(get: { decoded[1] == "true" }, set: { emit("alert", String($0)) })
+        let argument1 = presentation(decoded[1] == "true")
         return AnyView(self.alert(argument0, isPresented: argument1, actions: content))
       }
       return AnyView(self)
@@ -149,11 +149,11 @@ extension View {
     case OneNativeViewSlotName.confirmationDialog:      if #available(iOS 15, *) {
         guard let data = values.data(using: .utf8),
           let decoded = try? JSONDecoder().decode([String?].self, from: data),
-          decoded.count == 3 else { preconditionFailure("invalid confirmationDialog slot values") }
+          decoded.count == 4 else { preconditionFailure("invalid confirmationDialog slot values") }
         guard let raw0 = decoded[0] else { preconditionFailure("invalid confirmationDialog.title") }
         let argument0 = Text(raw0)
         guard decoded[1] == "true" || decoded[1] == "false" else { preconditionFailure("invalid confirmationDialog.isPresented") }
-        let argument1 = Binding<Bool>(get: { decoded[1] == "true" }, set: { emit("confirmationDialog", String($0)) })
+        let argument1 = presentation(decoded[1] == "true")
         let argument2: SwiftUI.Visibility? = {
           switch decoded[2] {
           case "automatic": return SwiftUI.Visibility.automatic
@@ -262,18 +262,18 @@ extension View {
     case OneNativeViewSlotName.fullScreenCover:      if #available(iOS 14, *) {
         guard let data = values.data(using: .utf8),
           let decoded = try? JSONDecoder().decode([String?].self, from: data),
-          decoded.count == 1 else { preconditionFailure("invalid fullScreenCover slot values") }
+          decoded.count == 2 else { preconditionFailure("invalid fullScreenCover slot values") }
         guard decoded[0] == "true" || decoded[0] == "false" else { preconditionFailure("invalid fullScreenCover.isPresented") }
-        let argument0 = Binding<Bool>(get: { decoded[0] == "true" }, set: { emit("fullScreenCover", String($0)) })
+        let argument0 = presentation(decoded[0] == "true")
         return AnyView(self.fullScreenCover(isPresented: argument0, content: content))
       }
       return AnyView(self)
     case OneNativeViewSlotName.inspector:      if #available(iOS 17, *) {
         guard let data = values.data(using: .utf8),
           let decoded = try? JSONDecoder().decode([String?].self, from: data),
-          decoded.count == 1 else { preconditionFailure("invalid inspector slot values") }
+          decoded.count == 2 else { preconditionFailure("invalid inspector slot values") }
         guard decoded[0] == "true" || decoded[0] == "false" else { preconditionFailure("invalid inspector.isPresented") }
-        let argument0 = Binding<Bool>(get: { decoded[0] == "true" }, set: { emit("inspector", String($0)) })
+        let argument0 = presentation(decoded[0] == "true")
         return AnyView(self.inspector(isPresented: argument0, content: content))
       }
       return AnyView(self)
@@ -332,9 +332,9 @@ extension View {
     case OneNativeViewSlotName.navigationDestination:      if #available(iOS 16, *) {
         guard let data = values.data(using: .utf8),
           let decoded = try? JSONDecoder().decode([String?].self, from: data),
-          decoded.count == 1 else { preconditionFailure("invalid navigationDestination slot values") }
+          decoded.count == 2 else { preconditionFailure("invalid navigationDestination slot values") }
         guard decoded[0] == "true" || decoded[0] == "false" else { preconditionFailure("invalid navigationDestination.isPresented") }
-        let argument0 = Binding<Bool>(get: { decoded[0] == "true" }, set: { emit("navigationDestination", String($0)) })
+        let argument0 = presentation(decoded[0] == "true")
         return AnyView(self.navigationDestination(isPresented: argument0, destination: content))
       }
       return AnyView(self)
@@ -383,9 +383,9 @@ extension View {
     case OneNativeViewSlotName.popover:      if #available(iOS 13, *) {
         guard let data = values.data(using: .utf8),
           let decoded = try? JSONDecoder().decode([String?].self, from: data),
-          decoded.count == 2 else { preconditionFailure("invalid popover slot values") }
+          decoded.count == 3 else { preconditionFailure("invalid popover slot values") }
         guard decoded[0] == "true" || decoded[0] == "false" else { preconditionFailure("invalid popover.isPresented") }
-        let argument0 = Binding<Bool>(get: { decoded[0] == "true" }, set: { emit("popover", String($0)) })
+        let argument0 = presentation(decoded[0] == "true")
         let argument1: SwiftUI.Edge? = {
           switch decoded[1] {
           case "top": return SwiftUI.Edge.top
@@ -614,9 +614,9 @@ extension View {
     case OneNativeViewSlotName.sheet:      if #available(iOS 13, *) {
         guard let data = values.data(using: .utf8),
           let decoded = try? JSONDecoder().decode([String?].self, from: data),
-          decoded.count == 1 else { preconditionFailure("invalid sheet slot values") }
+          decoded.count == 2 else { preconditionFailure("invalid sheet slot values") }
         guard decoded[0] == "true" || decoded[0] == "false" else { preconditionFailure("invalid sheet.isPresented") }
-        let argument0 = Binding<Bool>(get: { decoded[0] == "true" }, set: { emit("sheet", String($0)) })
+        let argument0 = presentation(decoded[0] == "true")
         return AnyView(self.sheet(isPresented: argument0, content: content))
       }
       return AnyView(self)

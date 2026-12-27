@@ -1,5 +1,5 @@
 export { Camera } from '../platform/camera/index.tsx'
-export { Blur } from '../platform/effects/Blur.linux.native'
+export { Blur } from '../platform/effects/Blur.desktop.native'
 export { Portal, PortalHost } from '../platform/ui/Portal.native'
 export { CommandButton } from '../ui/CommandButton'
 export * as ContextMenu from '../ui/ContextMenu'

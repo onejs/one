@@ -125,14 +125,6 @@ bool clipReference(std::string_view value) {
   return value.starts_with('#');
 }
 
-peach_style_entry modelEntry(const ComputedStyle& style, const Channel& channel) {
-  if (channel.field == PEACH_FIELD_strokeDashoffset) {
-    const auto offset = style.svgPaint ? style.svgPaint->dashOffset.value_or(LengthPair{}) : LengthPair{};
-    return {channel.field, PEACH_STYLE_POINT, {offset.points, offset.percent, 0, 0}};
-  }
-  return cssAnimatedValue(style, channel.field);
-}
-
 bool setsChannel(std::string_view property, const Channel& channel, bool rtl) {
   if (const auto* shorthand = shorthandFor(property)) {
     for (size_t i = 0; i < shorthand->count; ++i)
@@ -457,7 +449,7 @@ Records CssAnimations::update(CssHost& host, Node node, double time, const std::
           if (!frameStyle->svgPaint || !frameStyle->svgPaint->dashOffset) continue;
         } else if (!frameStyle->entry(property.group, property.field) &&
                    !(property.components == 4 && frameStyle->entry(property.group, PEACH_FIELD_borderRadius))) continue;
-        const auto entry = modelEntry(*frameStyle, property);
+        const auto entry = cssAnimatedValue(*frameStyle, property.field);
         if (entry.unit <= PEACH_STYLE_UNSET) stops[channel].push_back({offset, entry, easing});
       }
     }
@@ -483,7 +475,7 @@ Records CssAnimations::update(CssHost& host, Node node, double time, const std::
       auto& list = stops[channel];
       if (list.empty()) continue;
       const auto& property = channels[channel];
-      const auto base = modelEntry(*style, property);
+      const auto base = cssAnimatedValue(*style, property.field);
       if (base.unit > PEACH_STYLE_UNSET) continue;
       if (list.front().offset != 0) list.insert(list.begin(), Stop<peach_style_entry>{0, base, defaultEasing});
       if (list.back().offset != 1) list.push_back({1, base, defaultEasing});
@@ -674,7 +666,7 @@ Records CssAnimations::update(CssHost& host, Node node, double time, const std::
       if (base && base->unit == PEACH_STYLE_NUMBERS) {
         const auto model = cssModelRecords(*style, property.group, property.field);
         records.insert(records.end(), model.begin(), model.end());
-      } else records.push_back(modelEntry(*style, property));
+      } else records.push_back(cssAnimatedValue(*style, property.field));
     }
   }
   if (running) active_.insert(slot);

@@ -45,10 +45,18 @@ struct RowEdge {
     int64_t maxX;
 };
 
+struct RowDelta {
+    int32_t x;
+    int64_t delta;
+};
+
+constexpr size_t kMaxSparseDeltas = 256;
+
 struct RasterizerScratch {
     std::vector<peach_layer_curve::ArcPiece> arcs;
     std::vector<Edge> edges;
     std::vector<int64_t> pixels;
+    std::vector<RowDelta> deltas;
     std::vector<int> active;
     std::vector<RowEdge> rowEdges;
     std::vector<SliceEdge> slice;
@@ -103,6 +111,7 @@ private:
     // an axis-aligned image quad quantizes its edge to 255 levels, a bitmap path to 256
     bool imageQuad_;
     RasterizerScratch& scratch_;
+    bool dense_ = false;
     int low_ = 0, high_ = -1;
     std::vector<CoverageSpan> spans_;
 
@@ -239,11 +248,93 @@ private:
 
     static int64_t edgeX(const Edge& e, int64_t y) { return e.x0 + (((y - e.y0) * e.slope) >> 12); }
 
+    static void sortDeltas(std::vector<RowDelta>& deltas) {
+        const size_t n = deltas.size();
+        if (n <= 32) {
+            for (size_t i = 1; i < n; ++i) {
+                const RowDelta v = deltas[i];
+                size_t j = i;
+                while (j > 0 && deltas[j - 1].x > v.x) {
+                    deltas[j] = deltas[j - 1];
+                    --j;
+                }
+                deltas[j] = v;
+            }
+        } else {
+            std::sort(deltas.begin(), deltas.end(),
+                [](const RowDelta& a, const RowDelta& b) { return a.x < b.x; });
+        }
+    }
+
+    void pushDelta(int32_t x, int64_t delta) {
+        auto& deltas = scratch_.deltas;
+        if (!deltas.empty() && deltas.back().x == x) {
+            deltas.back().delta += delta;
+            if (deltas.back().delta == 0) deltas.pop_back();
+            return;
+        }
+        deltas.push_back({x, delta});
+    }
+
+    void spillToDense() {
+        const size_t pixNeeded = static_cast<size_t>(width_) + 2;
+        if (scratch_.pixels.size() < pixNeeded) scratch_.pixels.assign(pixNeeded, 0);
+        dense_ = true;
+        auto& deltas = scratch_.deltas;
+        if (deltas.empty()) return;
+        sortDeltas(deltas);
+        auto* pix = scratch_.pixels.data();
+        int64_t word = 0;
+        int firstNonZero = width_ + 1;
+        int lastNonZero = -1;
+        const size_t n = deltas.size();
+        size_t i = 0;
+        while (i < n) {
+            const int x = deltas[i].x;
+            if (x >= width_) break;
+            do {
+                word += deltas[i].delta;
+                ++i;
+            } while (i < n && deltas[i].x == x);
+            const int nextX = i < n ? std::min(deltas[i].x, width_) : width_;
+            if (word != 0) {
+                for (int p = x; p < nextX; ++p) pix[p] += word;
+                if (x < firstNonZero) firstNonZero = x;
+                if (nextX - 1 > lastNonZero) lastNonZero = nextX - 1;
+            }
+        }
+        if (firstNonZero <= lastNonZero) {
+            if (firstNonZero < low_) low_ = firstNonZero;
+            if (lastNonZero > high_) high_ = lastNonZero;
+        }
+        deltas.clear();
+    }
+
+    void addRange(int64_t x0, int64_t x1, int64_t amount) {
+        if (amount == 0) return;
+        x0 = std::max<int64_t>(x0, 0);
+        x1 = std::min<int64_t>(x1, width_);
+        if (x0 >= x1) return;
+        if (!dense_) {
+            if (scratch_.deltas.size() + 2 > coverage::kMaxSparseDeltas) {
+                spillToDense();
+            } else {
+                pushDelta(static_cast<int32_t>(x0), amount);
+                if (x1 < width_) pushDelta(static_cast<int32_t>(x1), -amount);
+                return;
+            }
+        }
+        auto* pix = scratch_.pixels.data();
+        const int start = static_cast<int>(x0);
+        const int end = static_cast<int>(x1);
+        for (int p = start; p < end; ++p) pix[p] += amount;
+        if (start < low_) low_ = start;
+        if (end - 1 > high_) high_ = end - 1;
+    }
+
     void touch(int64_t pixel, int64_t amount) {
-        if (pixel < 0 || pixel > width_) return;
-        scratch_.pixels[pixel] += amount;
-        if (pixel < low_) low_ = static_cast<int>(pixel);
-        if (pixel > high_) high_ = static_cast<int>(pixel);
+        if (pixel < 0 || pixel >= width_ || amount == 0) return;
+        addRange(pixel, pixel + 1, amount);
     }
 
     // one edge over one slice [ys, ye): the corner-triangle area terms for the pixels it passes
@@ -299,13 +390,8 @@ private:
         if (inner > 0) {
             const int64_t full = h << 16;
             const int64_t start = first + 1;
-            const int64_t end = std::min<int64_t>(start + inner, static_cast<int64_t>(width_) + 1);
-            if (start < end) {
-                auto* pix = scratch_.pixels.data();
-                for (int64_t p = start; p < end; ++p) pix[p] += full;
-                if (start < low_) low_ = static_cast<int>(start);
-                if (end - 1 > high_) high_ = static_cast<int>(end - 1);
-            }
+            const int64_t end = std::min<int64_t>(start + inner, static_cast<int64_t>(width_));
+            if (start < end) addRange(start, end, full);
         }
         touch(first + 1 + inner, (h << 4) * (xr - ((xr >> 12) << 12)));
     }
@@ -321,8 +407,11 @@ private:
     void scan(EmitSpan&& emitSpan) {
         auto& edges = scratch_.edges;
         if (edges.empty()) return;
-        const size_t pixNeeded = static_cast<size_t>(width_) + 2;
-        if (scratch_.pixels.size() < pixNeeded) scratch_.pixels.assign(pixNeeded, 0);
+        dense_ = false;
+        scratch_.deltas.clear();
+        if (scratch_.deltas.capacity() < coverage::kMaxSparseDeltas) {
+            scratch_.deltas.reserve(coverage::kMaxSparseDeltas);
+        }
         low_ = width_ + 1;
         high_ = -1;
         std::sort(edges.begin(), edges.end(), [](const Edge& a, const Edge& b) { return a.y0 < b.y0; });
@@ -461,34 +550,65 @@ private:
         emitRow(static_cast<int>(row), emitSpan);
     }
 
+    int alphaFromWord(int64_t word) const {
+        return shapeLayer_ ? static_cast<int>(std::min<int64_t>(255,
+                (std::abs(word) * 255 + (1 << 27)) >> 28))
+            : word <= 0 ? 0
+            : imageQuad_ ? static_cast<int>(std::min<int64_t>(255, (word * 255) >> 28))
+            : static_cast<int>(std::min<int64_t>(255, word >> 20));
+    }
+
     template<typename EmitSpan>
     void emitRow(int row, EmitSpan&& emitSpan) {
-        if (low_ > high_) return;
         const int y = height_ - 1 - row;
-        const int endX = std::min(high_ + 1, width_);
-        auto* pix = scratch_.pixels.data();
         int run = 0, runAlpha = 0, runStart = 0;
         const auto flush = [&](int end) {
             if (run && runAlpha) emitSpan(runStart, y, end - runStart, runAlpha);
             run = 0;
         };
-        for (int x = low_; x < endX; ++x) {
-            const int64_t word = pix[x];
-            const int alpha = shapeLayer_ ? static_cast<int>(std::min<int64_t>(255,
-                    (std::abs(word) * 255 + (1 << 27)) >> 28))
-                : word <= 0 ? 0
-                : imageQuad_ ? static_cast<int>(std::min<int64_t>(255, (word * 255) >> 28))
-                : static_cast<int>(std::min<int64_t>(255, word >> 20));
-            if (run && alpha == runAlpha) continue;
-            flush(x);
-            run = 1;
-            runAlpha = alpha;
-            runStart = x;
+        if (!dense_) {
+            auto& deltas = scratch_.deltas;
+            if (deltas.empty()) return;
+            sortDeltas(deltas);
+            int64_t word = 0;
+            const size_t n = deltas.size();
+            size_t i = 0;
+            while (i < n) {
+                const int x = deltas[i].x;
+                if (x >= width_) break;
+                do {
+                    word += deltas[i].delta;
+                    ++i;
+                } while (i < n && deltas[i].x == x);
+                const int alpha = alphaFromWord(word);
+                if (!run || alpha != runAlpha) {
+                    flush(x);
+                    run = 1;
+                    runAlpha = alpha;
+                    runStart = x;
+                }
+            }
+            flush(width_);
+            deltas.clear();
+            return;
         }
-        flush(endX);
-        std::memset(pix + low_, 0, static_cast<size_t>(high_ - low_ + 1) * sizeof(int64_t));
+        if (low_ <= high_) {
+            const int endX = std::min(high_ + 1, width_);
+            auto* pix = scratch_.pixels.data();
+            for (int x = low_; x < endX; ++x) {
+                const int alpha = alphaFromWord(pix[x]);
+                if (run && alpha == runAlpha) continue;
+                flush(x);
+                run = 1;
+                runAlpha = alpha;
+                runStart = x;
+            }
+            flush(endX);
+            std::memset(pix + low_, 0, static_cast<size_t>(high_ - low_ + 1) * sizeof(int64_t));
+        }
         low_ = width_ + 1;
         high_ = -1;
+        dense_ = false;
     }
 
     void emit(int x, int y, int spanWidth, int alpha) {

@@ -25,22 +25,11 @@ export function stageRuntimeKey() {
     .digest('hex')
 }
 
-// `run` lets a caller admit the build in its own window
-export function buildStageRuntime(
-  work: string,
-  run = (args: string[], env: NodeJS.ProcessEnv) => {
-    execFileSync(args[0]!, args.slice(1), { cwd: root, env, stdio: [0, 2, 2] })
-  },
-) {
-  run(
-    [
-      process.execPath,
-      '--no-env-file',
-      'packages/peach-engine/core-abi/closure/build.ts',
-      'wasm',
-      'abi',
-    ],
-    { ...process.env, PEACH_CLOSURE_OUT: work },
+export function buildStageRuntime(work: string) {
+  execFileSync(
+    process.execPath,
+    ['--no-env-file', 'packages/peach-engine/core-abi/closure/build.ts', 'wasm', 'abi'],
+    { cwd: root, env: { ...process.env, PEACH_CLOSURE_OUT: work }, stdio: [0, 2, 2] },
   )
   const runtime = join(work, 'wasm')
   copyFileSync(font, join(runtime, 'font.ttf'))

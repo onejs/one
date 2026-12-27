@@ -246,7 +246,7 @@ UserScroll userScroll(peach_core* core, int slot, bool includeHostViews) {
   return {css ? css->userAxes : 0, css};
 }
 
-static int cssPosition(const peach_core* core, int slot) {
+int cssPosition(const peach_core* core, int slot) {
   using namespace peach_core_style;
   const auto& style = core->cold[slot].layout();
   return style.unit[k_position] ? int(style.value[k_position]) : PEACH_ENUM_position_static;

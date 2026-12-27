@@ -33,14 +33,6 @@ struct Intersections {
   std::vector<IntersectionObservation> observations;
 };
 
-inline void writeIntersectionEvent(peach_event& event, uint32_t id,
-                                   [[maybe_unused]] const peach_intersection& geometry) {
-  event.data.intersection.id = id;
-#if defined(__APPLE__)
-  event.data.intersection.geometry = geometry;
-#endif
-}
-
 struct ResizeTarget {
   peach_node node;
   std::array<double, 6> size;

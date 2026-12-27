@@ -132,8 +132,10 @@ export async function withR2SingleFlight<T>({
   requestedAtMs?: number
 }): Promise<T> {
   signal?.throwIfAborted()
-  if (builderR2ReadOnly())
-    return (await checkReady()) ?? build(signal ?? new AbortController().signal)
+  if (builderR2ReadOnly()) {
+    const hit = await checkReady()
+    return hit !== undefined ? hit : build(signal ?? new AbortController().signal)
+  }
 
   const readLease = async () => {
     const object = await readR2ObjectWithMetadata(leaseKey, 10_000, bucket)

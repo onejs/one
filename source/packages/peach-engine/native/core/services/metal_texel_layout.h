@@ -7,14 +7,20 @@
   M(4, 4) M(5, 4) M(5, 5) M(6, 5) M(6, 6) M(8, 5) M(8, 6) M(8, 8) \
   M(10, 5) M(10, 6) M(10, 8) M(10, 10) M(12, 10) M(12, 12)
 
+#define PEACH_METAL_EAC_FORMATS(M) \
+  M("eac-r11unorm", EACR11Unorm, 8) \
+  M("eac-r11snorm", EACR11Snorm, 8) \
+  M("eac-rg11unorm", EACRG11Unorm, 16) \
+  M("eac-rg11snorm", EACRG11Snorm, 16)
+
 namespace peach::services {
 
 inline uint32_t texelSize(std::string_view fmt) {
-  if (fmt == "r8unorm" || fmt == "r8snorm" || fmt == "r8uint" || fmt == "r8sint" ||
+  if (fmt == "r8unorm" || fmt == "r8unorm-srgb" || fmt == "r8snorm" || fmt == "r8uint" || fmt == "r8sint" ||
       fmt == "a8unorm" || fmt == "stencil8") return 1;
   if (fmt == "abgr4unorm" || fmt == "r16float" || fmt == "r16unorm" || fmt == "r16snorm" ||
       fmt == "r16uint" || fmt == "r16sint" ||
-      fmt == "rg8unorm" || fmt == "rg8snorm" || fmt == "rg8uint" || fmt == "rg8sint" ||
+      fmt == "rg8unorm" || fmt == "rg8unorm-srgb" || fmt == "rg8snorm" || fmt == "rg8uint" || fmt == "rg8sint" ||
       fmt == "depth16unorm") return 2;
   if (fmt == "rgba16float" || fmt == "rgba16unorm" || fmt == "rgba16snorm" ||
       fmt == "rgba16uint" || fmt == "rgba16sint" ||
@@ -41,6 +47,10 @@ inline MetalTexelLayout metalTexelLayout(std::string_view fmt) {
 #define ASTC(w, h) if (fmt == "astc-" #w "x" #h "-unorm" || fmt == "astc-" #w "x" #h "-unorm-srgb") return {w, h, 16};
     PEACH_METAL_ASTC_BLOCKS(ASTC)
 #undef ASTC
+  } else if (fmt.substr(0, 4) == "eac-") {
+#define EAC(name, type, bytes) if (fmt == name) return {4, 4, bytes};
+    PEACH_METAL_EAC_FORMATS(EAC)
+#undef EAC
   }
   return {1, 1, texelSize(fmt)};
 }

@@ -116,7 +116,7 @@ ${slots.map((slot) => `  static let ${slot.name} = ${JSON.stringify(slot.name)}`
 }
 
 extension View {
-  func oneNativeViewSlot(_ name: String, values: String = "[]", emit: @escaping (String, String) -> Void = { _, _ in }, content: @escaping () -> AnyView) -> AnyView {
+  func oneNativeViewSlot(_ name: String, values: String = "[]", presentation: (Bool) -> Binding<Bool> = Binding.constant, emit: @escaping (String, String) -> Void = { _, _ in }, content: @escaping () -> AnyView) -> AnyView {
     switch name {
 ${slots
   .map((slot) => {
@@ -153,7 +153,7 @@ ${slots
         if (argument.kind === 'bindingBoolean')
           return (
             `        guard ${raw} == "true" || ${raw} == "false" else { ${invalid(argument.field)} }\n` +
-            `        let argument${index} = Binding<Bool>(get: { ${raw} == "true" }, set: { emit(${JSON.stringify(slot.name)}, String($0)) })`
+            `        let argument${index} = presentation(${raw} == "true")`
           )
         if (argument.kind === 'bindingString')
           return (
@@ -255,7 +255,7 @@ ${
   slot.arguments.length
     ? `        guard let data = values.data(using: .utf8),
           let decoded = try? JSONDecoder().decode([String?].self, from: data),
-          decoded.count == ${slot.arguments.length} else { preconditionFailure("invalid ${slot.name} slot values") }
+          decoded.count == ${slot.arguments.length + Number(slot.arguments.some((arg) => arg.kind === 'bindingBoolean'))} else { preconditionFailure("invalid ${slot.name} slot values") }
 ${decode}
 `
     : ''

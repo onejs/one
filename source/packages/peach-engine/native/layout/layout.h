@@ -209,6 +209,8 @@ void useFrameRules(double scale);
 void applyFrameRules(int32_t slot, double* frame);
 // the frame the running readback gives a node, or the one the scene holds
 const double* frameOf(int32_t slot);
+// the spacing swiftui's vertical stack leaves between the views these nodes host, a row and the one below
+double swiftStackGap(std::span<const int32_t> row, int32_t below);
 // a list section's unrounded top and a list cell's pitch, NaN when unset
 double* frameMemo(int32_t slot);
 // writes a frame for a node the readback's rules moved

@@ -93,7 +93,7 @@ void replay(Reader& r) {
       },
       // scroll views at or under the recognizer's view; every one bounces,
       // so each consumes a drag along its axis
-      [&](int recognizer, bool& vertical, bool& horizontal) {
+      [&](int recognizer, double, double, bool& vertical, bool& horizontal) {
         for (const auto& [id, view] : frames) {
           bool under = false;
           for (int at = id; at && !under; at = frames[at].parent) under = at == attached[recognizer];

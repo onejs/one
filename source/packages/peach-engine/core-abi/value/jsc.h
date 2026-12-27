@@ -380,8 +380,8 @@ inline JSValueRef call(JSContextRef context, JSObjectRef function, JSObjectRef,
         host.hold(args[3]), host.hold(args[4]), host.hold(args[5]));
     return leaf ? numbers(context, *leaf, exception) : JSValueMakeNull(context);
   }
-  return peach::value_bridge::call(core, op, count, ValueCall{context, args, exception},
-                                   std::is_same_v<Host, LegacyValueHost>);
+  return peach::value_bridge::call<std::is_same_v<Host, LegacyValueHost>>(
+      core, op, count, ValueCall{context, args, exception});
 }
 template<class Host>
 inline void install(JSContextRef context, Bridge* bridge) {

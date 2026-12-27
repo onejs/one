@@ -18,6 +18,7 @@
 #include "../peach_core_mount.h"
 #include "../native/NapiCoreCalls.h"
 #include "../native/NapiCoreValue.h"
+#include "../native/VirtualViewTracker.h"
 #include "../vector/path-commands.h"
 #include "../../native/core/containers/desktop_record.h"
 #include "../../native/core/scene_slots.h"
@@ -47,10 +48,16 @@
 namespace peach::linux_host {
 namespace {
 
+struct Host;
+Host* embeddedHost = nullptr;
 const Runtime* embeddedRuntime = nullptr;
 
+bool runtimeAlive() {
+  return embeddedHost && embeddedRuntime;
+}
+
 void wakeRuntime() {
-  embeddedRuntime->wakeRuntime(embeddedRuntime->user);
+  if (embeddedRuntime) embeddedRuntime->wakeRuntime(embeddedRuntime->user);
 }
 
 // gdk's wayland and x11 events use xkb keycodes, eight higher than evdev.
@@ -242,8 +249,7 @@ struct Host {
   std::unique_ptr<markdown::HostMarkdown> markdownHost;
   peach_vector::PathCommands paths;
   napi_ref onWindowChanged = nullptr, onResource = nullptr, onEvent = nullptr;
-  struct VirtualView { uint32_t mode; int renderState; };
-  std::map<peach_node, VirtualView> virtualViews;
+  peach::native::VirtualViewTracker virtualViews;
   struct AudioPlayer {
     static constexpr std::array bandFrequencies{60., 170., 310., 600., 1000., 3000., 6000., 12000., 14000., 16000.};
     GstElement* stream = nullptr;
@@ -346,19 +352,7 @@ struct Host {
 };
 
 void updateVirtualViews(Host& host) {
-  for (auto view = host.virtualViews.begin(); view != host.virtualViews.end();) {
-    auto& [node, state] = *view;
-    peach_virtual_view_record record{};
-    const auto status = peach_mount_virtual_view(host.desktop().core(), node, &record);
-    if (status == PEACH_E_STALE_HANDLE) {
-      view = host.virtualViews.erase(view);
-      continue;
-    }
-    ++view;
-    if (status != PEACH_OK || record.mode == state.mode) continue;
-    const auto previous = state.mode;
-    state.mode = record.mode;
-    if (state.mode == 0 && previous == 1 && state.renderState == 1) continue;
+  host.virtualViews.update(host.desktop().core(), [&](peach_node node, const peach_virtual_view_record& record) {
     const auto env = host.env;
     napi_value payload;
     napi_create_object(env, &payload);
@@ -366,7 +360,7 @@ void updateVirtualViews(Host& host) {
     napi_set_named_property(env, payload, "targetRect", rect(env, record.target));
     napi_set_named_property(env, payload, "thresholdRect", rect(env, record.threshold));
     host.emit(host.onEvent, {handle(env, node), text(env, "virtualView"), payload});
-  }
+  });
 }
 
 napi_value linuxAudio(Host& host, const Call& call) {
@@ -734,11 +728,8 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
     host.desktop().controls.webViewCommand(node, call.string(2),
         optionalText(env, script).value_or(""));
   } else if (op == "virtualView") {
-    const int renderState = call.num(3);
-    auto [entry, added] = host.virtualViews.try_emplace(node,
-        Host::VirtualView{call.num(2) != 0 ? 2u : 0u, renderState});
-    entry->second.renderState = renderState;
-    if (added) host.desktop().requestFrame();
+    if (host.virtualViews.configure(node, call.num(2) != 0, int(call.num(3))))
+      host.desktop().requestFrame();
   } else if (op == "gestureRemoveSwitch") {
     host.desktop().controls.removeToggle(node);
   } else if ((op == "gestureSwitch" || op == "activityIndicator") && call.size == 3) {
@@ -822,12 +813,22 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
         style.size = size;
       if (const auto color = attribute("color")) {
         GdkRGBA rgba{};
-        if (const auto text = optionalText(env, color); text && gdk_rgba_parse(&rgba, text->c_str()))
-          style.color = rgba;
-        else if (uint32_t argb; napi_get_value_uint32(env, color, &argb) == napi_ok)
-          style.color = GdkRGBA{float((argb >> 16) & 255) / 255, float((argb >> 8) & 255) / 255,
-              float(argb & 255) / 255, float(argb >> 24) / 255};
+        if (const auto text = optionalText(env, color)) {
+          if (gdk_rgba_parse(&rgba, text->c_str()))
+            style.color = peach::desktop::FieldColor{rgba.red, rgba.green, rgba.blue, rgba.alpha};
+          else style.colorText = *text;
+        } else if (uint32_t argb; napi_get_value_uint32(env, color, &argb) == napi_ok) {
+          style.color = peach::desktop::FieldColor::fromArgb(argb);
+        }
       }
+    }
+    if (const auto prop = field("placeholderTextColor")) {
+      if (uint32_t argb; napi_get_value_uint32(env, prop, &argb) == napi_ok)
+        style.placeholder = peach::desktop::FieldColor::fromArgb(argb);
+    }
+    if (const auto prop = field("cursorColor")) {
+      if (uint32_t argb; napi_get_value_uint32(env, prop, &argb) == napi_ok)
+        style.caret = peach::desktop::FieldColor::fromArgb(argb);
     }
     bool spelling;
     const bool hasSpelling = napi_get_value_bool(env, field("spellCheck"), &spelling) == napi_ok ||
@@ -889,7 +890,7 @@ napi_value launchUri(napi_env env, GtkWindow* parent, const char* uri, bool awai
         std::unique_ptr<Result> result(static_cast<Result*>(user));
         GError* error = nullptr;
         if (gtk_uri_launcher_launch_finish(GTK_URI_LAUNCHER(object), response, &error)) {
-          if (result) {
+          if (result && runtimeAlive()) {
             napi_value value;
             napi_get_undefined(result->env, &value);
             napi_resolve_deferred(result->env, result->promise, value);
@@ -897,12 +898,12 @@ napi_value launchUri(napi_env env, GtkWindow* parent, const char* uri, bool awai
           }
           return;
         }
-        if (result) {
+        if (result && runtimeAlive()) {
           napi_value failure;
           napi_create_error(result->env, nullptr, text(result->env, error->message), &failure);
           napi_reject_deferred(result->env, result->promise, failure);
           wakeRuntime();
-        } else if (!g_error_matches(error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED)) {
+        } else if (!result && !g_error_matches(error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED)) {
           g_warning("Open URI: %s", error->message);
         }
         g_error_free(error);
@@ -1312,7 +1313,6 @@ napi_value desktopWindow(napi_env env, napi_callback_info info) {
   return windowState(env, readWindowState(window));
 }
 
-Host* embeddedHost = nullptr;
 bool embeddedFrameArmed = false;
 
 napi_value attachRoot(napi_env env, napi_callback_info info) {
@@ -1438,12 +1438,14 @@ struct DesktopPromise {
   napi_value value;
 
   void fail(const char* message) const {
+    if (!runtimeAlive()) return;
     napi_value error;
     napi_create_error(env, nullptr, text(env, message), &error);
     napi_reject_deferred(env, deferred, error);
     wakeRuntime();
   }
   void resolve(napi_value result) const {
+    if (!runtimeAlive()) return;
     napi_resolve_deferred(env, deferred, result);
     wakeRuntime();
   }
@@ -1470,9 +1472,11 @@ napi_value notificationRequest(const Call& call, const char* method, GVariant* a
       pending->fail(error->message);
       g_error_free(error);
     } else {
-      napi_value value;
-      napi_get_undefined(pending->env, &value);
-      pending->resolve(value);
+      if (runtimeAlive()) {
+        napi_value value;
+        napi_get_undefined(pending->env, &value);
+        pending->resolve(value);
+      }
       g_variant_unref(result);
     }
   }, pending.release());
@@ -1509,7 +1513,7 @@ napi_value readClipboard(napi_env env, napi_callback_info info) {
     GError* error = nullptr;
     auto* value = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(object), response, &error);
     if (error && !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED)) pending->fail(error->message);
-    else pending->resolve(text(pending->env, value ? value : ""));
+    else if (runtimeAlive()) pending->resolve(text(pending->env, value ? value : ""));
     g_clear_error(&error);
     g_free(value);
   }, pending.release());
@@ -1551,6 +1555,7 @@ napi_value promptAttachmentPath(napi_env env, napi_callback_info info) {
   auto* request = new PathPrompt(env, entry);
   const auto promise = request->value;
   g_signal_connect_data(dialog, "response", G_CALLBACK(+[](AdwMessageDialog*, const char* response, PathPrompt* request) {
+    if (!runtimeAlive()) return;
     request->resolve(text(request->env, std::string_view(response) == "add"
         ? gtk_editable_get_text(GTK_EDITABLE(request->entry)) : ""));
   }), request, +[](void* user, GClosure*) { delete static_cast<PathPrompt*>(user); }, G_CONNECT_DEFAULT);
@@ -1584,7 +1589,7 @@ napi_value desktopPasswords(napi_env env, napi_callback_info info) {
       if (error) {
         pending->fail(error->message);
         g_error_free(error);
-      } else {
+      } else if (runtimeAlive()) {
         napi_value names;
         napi_create_array(pending->env, &names);
         uint32_t index = 0;
@@ -1610,7 +1615,7 @@ napi_value desktopPasswords(napi_env env, napi_callback_info info) {
         g_error_free(error);
       } else if (!saved) {
         pending->fail("Password was not saved");
-      } else {
+      } else if (runtimeAlive()) {
         pending->resolve(boolean(pending->env, true));
       }
     }, pending.release(), "application", appId, "name", name.c_str(), nullptr);
@@ -1623,7 +1628,7 @@ napi_value desktopPasswords(napi_env env, napi_callback_info info) {
       if (error) {
         pending->fail(error->message);
         g_error_free(error);
-      } else {
+      } else if (runtimeAlive()) {
         pending->resolve(boolean(pending->env, removed));
       }
     }, pending.release(), "application", appId, "name", name.c_str(), nullptr);
@@ -1667,13 +1672,20 @@ napi_value pickDocuments(napi_env env, napi_callback_info info) {
     auto* one = request->multiple ? nullptr : gtk_file_dialog_open_finish(dialog, response, &error);
     if (error) {
       if (g_error_matches(error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED)) {
-        napi_value result;
-        napi_get_null(env, &result);
-        request->resolve(result);
+        if (runtimeAlive()) {
+          napi_value result;
+          napi_get_null(env, &result);
+          request->resolve(result);
+        }
       } else {
         request->fail(error->message);
       }
       g_error_free(error);
+      return;
+    }
+    if (!runtimeAlive()) {
+      g_clear_object(&many);
+      g_clear_object(&one);
       return;
     }
     const uint32_t count = many ? g_list_model_get_n_items(many) : 1;

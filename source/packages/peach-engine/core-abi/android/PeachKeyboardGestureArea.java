@@ -33,9 +33,11 @@ final class PeachKeyboardGestureArea extends FrameLayout {
   private CancellationSignal request;
   private WindowInsetsAnimationController animation;
   private ValueAnimator settle;
+  private final Runnable settles;
 
-  PeachKeyboardGestureArea(Context context) {
+  PeachKeyboardGestureArea(Context context, Runnable settles) {
     super(context);
+    this.settles = settles;
     touch = ViewConfiguration.get(context);
   }
 
@@ -176,6 +178,7 @@ final class PeachKeyboardGestureArea extends FrameLayout {
         if (control.isReady()) control.finish(open);
       }
     });
+    settles.run();
     settle.start();
   }
 

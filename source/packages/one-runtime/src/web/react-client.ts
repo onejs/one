@@ -19,7 +19,7 @@ import {
   type ProfilerCommitTiming,
   type ProfilerComponentEntry,
 } from '../../../one-v3/src/platform/profiler/reactCommits'
-import { createRenderer } from '../../../one-v3/src/react-runtime/reconciler'
+import { createRenderer, workDepth } from '../../../one-v3/src/react-runtime/reconciler'
 import {
   isDiscreteInputEvent,
   runWithInput,
@@ -5776,6 +5776,16 @@ export function flushSyncWork() {
   oneRenderer?.flushSyncWork()
 }
 
+// only apps importing react-dom load its dispatcher
+let hasReactDOMPriority = () => false
+export function connectReactDOM(join: (flush: () => boolean) => () => boolean) {
+  hasReactDOMPriority = join(() => {
+    if (workDepth > 0 || stockReconciler?.flushSyncWork()) return true
+    oneRenderer?.flushSyncWork()
+    return false
+  })
+}
+
 export function flushDOMUpdates(callback: () => void) {
   const run = () =>
     stockReconciler ? stockReconciler.flushSyncFromReconciler(callback) : callback()
@@ -5788,6 +5798,10 @@ const TEXT_CONTEXT = {}
 const BOX_CONTEXT = {}
 const SVG_CONTEXT = {}
 const DOM_SVG_CONTEXT = {}
+
+function svgMotion(props?: RenderProps) {
+  return props && 'motion' in props ? props.motion : undefined
+}
 
 function coreProps(props: RenderProps): props is Props {
   return props.style === undefined || Array.isArray(props.style)
@@ -5872,6 +5886,9 @@ const reactHost = {
         container.nativeCSS ? NodeKind.box : NodeKind.vector,
         {
           svgShape: domSvgShape(type, props),
+          styleBindings: container.nativeCSS
+            ? motionBindings(svgMotion(props), true)
+            : undefined,
         },
         container,
       )
@@ -6153,6 +6170,15 @@ const reactHost = {
       const prior = instance.svgFacts
       if (container.nativeCSS && reference) {
         const txn = transaction(container)
+        const motion = svgMotion(next)
+        if (motion !== svgMotion(prior)) {
+          instance.props = {
+            ...instance.props,
+            styleBindings: motionBindings(motion, true),
+          }
+          detachChangedValueBindings(instance, instance.props)
+          container.pending.add(instance)
+        }
         txn.setCssElement(instance.node, type, next, prior, false, reference)
         instance.svgFacts = next
       }
@@ -6238,7 +6264,8 @@ const createStockReconciler = () => {
     },
     setCurrentUpdatePriority: (next) => void (priority = next),
     getCurrentUpdatePriority: () => priority,
-    resolveUpdatePriority: () => priority || DefaultEventPriority,
+    resolveUpdatePriority: () =>
+      hasReactDOMPriority() ? DiscreteEventPriority : priority || DefaultEventPriority,
     NotPendingTransition: null,
     HostTransitionContext: transitionContext,
     resetFormInstance: noop,
@@ -6489,6 +6516,7 @@ function createOneRenderer() {
     },
     {
       scheduler,
+      hasReactDOMPriority: () => hasReactDOMPriority(),
       hasEventPriority: () =>
         priority !== NoEventPriority && priority !== DefaultEventPriority,
       concurrentStoreUpdates:
@@ -6752,6 +6780,7 @@ function rootHandle(
     },
     flushSyncWork,
     selection,
+    domDocument,
     () => ownWindow.get(),
     select,
   )
@@ -6907,6 +6936,7 @@ function rootHandle(
     },
     dispatch(events, work, stage) {
       const track = events.length && oneRenderer && diagnosticsActive()
+      let controlsRestyled = false
       for (const event of events) {
         if (track || container.scrolling?.size || container.gesturing?.size)
           trackInteraction(container, event)
@@ -6972,7 +7002,11 @@ function rootHandle(
             )
           else if (event.type === EventType.touch) handle(event, props.onTouch)
           else if (event.type === resizeEventType) markResizeTarget(instance)
-          else if (event.type === EventType.frameChanged) {
+          else if (event.type === EventType.controlStyle) {
+            if (!instance.nativeControl) continue
+            container.domControls.add(instance)
+            controlsRestyled = true
+          } else if (event.type === EventType.frameChanged) {
             if (!container.core.resizeBox) markResizeTarget(instance)
             handle(event, props.onFrame)
             const parent = instance.parent
@@ -7008,6 +7042,7 @@ function rootHandle(
           else if (event.type === EventType.resourceFailed) handle(event, props.onError)
         }
       }
+      if (controlsRestyled) flushCoreCommit(container)
       if (stage === 'events') return
       const delivered = events.length || stage === 'finish'
       const resized =

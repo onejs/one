@@ -52,6 +52,7 @@ import type { NativeEngineOptions } from '@one/native-engine'
 const here = frameworkFile('packages/peach-engine/core-abi/ios')
 const abi = frameworkFile('packages/peach-engine/core-abi')
 const runtime = frameworkFile('packages/one-runtime/src')
+const reactDOM = join(runtime, 'web/react-dom.ts')
 const oneSource = frameworkFile('packages/one-v3/src')
 const onePlatform = join(oneSource, 'platform')
 const plainIOSFiles = new Map<string, string | undefined>()
@@ -221,6 +222,16 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
   const plugin = {
     name: 'core-native-host',
     resolve(specifier, importer) {
+      if (specifier === 'react-dom')
+        return {
+          kind: 'file',
+          path:
+            importer === reactDOM
+              ? modulePath(
+                  projectRequire.resolve(specifier, { paths: [root, dependencyRoot] }),
+                )
+              : reactDOM,
+        }
       if (specifier === 'one/jsx-runtime' || specifier === 'one/jsx-dev-runtime')
         return {
           kind: 'file',
@@ -290,11 +301,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
         const markdown = onePackage.exports['./markdown']
         return {
           kind: 'file',
-          path: resolve(
-            oneSource,
-            '..',
-            platform === 'windows' ? markdown.browser : markdown[platform],
-          ),
+          path: resolve(oneSource, '..', markdown[platform]),
         }
       }
       if (platform === 'android' && specifier === 'one/android/back')
@@ -420,11 +427,6 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
           return {
             kind: 'file',
             path: resolve(oneSource, '..', control),
-          }
-        if (specifier === 'one/style')
-          return {
-            kind: 'file',
-            path: join(oneSource, 'style/index.ts'),
           }
         if (specifier === 'one/ios-runtime') {
           return {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../peach_core_mount.h"
+#include "../native/DesktopFieldStyle.h"
 #include "../../native/core/containers/desktop_record.h"
 
 #include <gtk/gtk.h>
@@ -18,11 +19,7 @@ namespace peach::linux_host {
 
 class Controls {
  public:
-  struct TextStyle {
-    std::string family, weight, align;
-    std::optional<double> size;
-    std::optional<GdkRGBA> color;
-  };
+  using TextStyle = peach::desktop::FieldStyle;
   struct Props {
     std::optional<std::string> text;
     std::string placeholder, label, submitBehavior, keyboardType, autoCapitalize;

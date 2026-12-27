@@ -68,6 +68,7 @@ struct HeldImage {
 struct DeviceFrameSlot {
   std::shared_ptr<const HeldImage> held;
   uint64_t revision = 0;
+  uint32_t imagePort = 0;
   // a reader drew the held image since it was bound
   mutable bool drawn = false;
 };
@@ -100,7 +101,7 @@ class ImageCache {
   const HeldImage* held_image(int node) const;
   void set_held_image(int node, std::shared_ptr<const HeldImage>);
   uint64_t held_image_epoch() const { return held_image_epoch_; }
-  std::vector<int> held_image_nodes() const;
+  std::vector<int> node_ids() const;
   uint32_t active_load(int node) const;
   void set_active_load(int node, uint32_t load);
   bool load_source_current(int node, const std::string& source) const;
@@ -182,12 +183,13 @@ class ImageCache {
                     double version, bool scale_present, double intrinsic_width);
   // the key id of `key`'s cached entry, else 0; that entry's image; a key id's key
   int cached_entry(std::string_view key) const;
-  void mark_prewarmed(std::string_view key) {
-    if (const int id = cached_entry(key)) keys_[id].cache.prewarmed = true;
-  }
-  bool is_prewarmed(std::string_view key) const {
-    const int id = cached_entry(key);
-    return id && keys_[id].cache.prewarmed;
+  enum Delivery { kDemand, kPrewarm, kRegistration };
+  bool complete_delivery(std::string_view key, Delivery delivery);
+  void unregister_image(std::string_view key);
+  bool has_independent_owner(std::string_view key) const {
+    const int id = find(key);
+    return id && (keys_[id].registrations ||
+                  (keys_[id].in_cache && keys_[id].cache.delivery == kPrewarm));
   }
   int entry_paint_owner(std::string_view key) const {
     const int id = cached_entry(key);
@@ -218,8 +220,8 @@ class ImageCache {
 
   // eviction runs as a job, one op per step, so the side effects of a step
   // (boundary invalidations releasing pictures) reach the next decision
-  bool needs_evict() const { return over(); }
-  void job_evict(const std::string& protected_key);
+  bool needs_evict() const { return over(pixel_budget_); }
+  void job_evict(const std::string& protected_key, double screen_pixels);
   void job_trim(double fraction);
   int job_next(const std::function<bool(int)>& visible);
   const std::string& job_key() const { return job_key_; }
@@ -262,7 +264,7 @@ class ImageCache {
     double pixels = 0;
     double intrinsic_width = 0;
     bool has_scale = false;
-    bool prewarmed = false;
+    Delivery delivery = kDemand;
     double scale = 0;
     double version = 0;
     bool scale_present = false;
@@ -285,6 +287,7 @@ class ImageCache {
     std::vector<int> holders;
     std::vector<int> leaves;
     int picture_refs = 0;
+    int registrations = 0;
   };
   struct Node {
     ImageLoadState load;
@@ -316,9 +319,8 @@ class ImageCache {
   void mark(Node& node, int owner);
   void clear_failure(Node& node);
   void unhold_leaf(int id, int slot);
-  bool over() const;
+  bool over(double budget) const { return count() > kMaxEntries || bytes_ > budget; }
   bool reached(Node& node);
-  bool reached_holder(int id, bool with_image, uint32_t token);
   double distance(int id) const;
   bool shown_by_paint(int id);
   bool on_screen(int id);
@@ -382,6 +384,7 @@ class ImageCache {
   Job job_ = Job::kNone;
   int job_phase_ = 0;
   int job_protected_ = 0;
+  double job_budget_ = 0;
   size_t job_target_ = 0;
   size_t job_at_ = 0;
   std::vector<int> job_list_;
@@ -394,6 +397,6 @@ ImageCache& image_cache();
 #ifdef PEACH_GUEST
 bool installGuestMarkerImage(const std::string& source, const uint8_t* bytes, size_t length);
 #endif
-void settle_paint_entry(int id);
+void settle_paint_entry(int id = 0);
 
 }  // namespace peach_image

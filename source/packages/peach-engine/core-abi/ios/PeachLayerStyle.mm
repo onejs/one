@@ -865,18 +865,7 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
           [decorations addObject:border];
         } else {
           const CGPoint outside[] = {{0,0}, {bounds.size.width,0}, {bounds.size.width,bounds.size.height}, {0,bounds.size.height}};
-          // two sides meet on the line from the outer corner through the inner one, up to where it leaves the curve's box.
-          // a side with a bare neighbor paints the whole corner.
-          CGPoint inside[4];
-          for (int corner = 0; corner < 4; ++corner) {
-            const double x = widths[corner == 0 || corner == 3 ? 3 : 1], y = widths[corner < 2 ? 0 : 2];
-            const CGSize radius = corners[corner];
-            const double reach = x > 0 && y > 0 ? std::max(1.0, std::min(radius.width / x, radius.height / y)) : 0;
-            const double dx = reach ? x * reach : x > 0 ? std::max<double>(x, radius.width) : 0;
-            const double dy = reach ? y * reach : y > 0 ? std::max<double>(y, radius.height) : 0;
-            inside[corner] = CGPointMake(corner == 0 || corner == 3 ? dx : bounds.size.width - dx,
-                corner < 2 ? dy : bounds.size.height - dy);
-          }
+          const auto inside = PeachBorderJoins(bounds.size, widths, corners);
           NSUInteger offset = 0;
           for (int side = 0; side < 4; ++side) {
             if (widths[side] <= 0) continue;

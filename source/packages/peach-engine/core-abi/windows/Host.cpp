@@ -32,13 +32,13 @@
 
 #include "../peach_core_gpu.h"
 #include "../input/host_scroll.h"
-#include "../keyboard/pc_key.h"
 #include "../native/NapiCoreCalls.h"
 #include "../native/NapiCoreValue.h"
+#include "../native/VirtualViewTracker.h"
 #include "../../native/core/containers/desktop_record.h"
 #include "../peach_core_css.h"
 #include "../peach_core_image.h"
-#include "../peach_core_leaf.h"
+#include "../mount/PeachMeasurement.h"
 #include "../peach_core_mount.h"
 #include "Accessibility.h"
 #include "Controls.h"
@@ -132,6 +132,7 @@ class Host {
   explicit Host(napi_env env) : env_(env) {}
   ~Host() {
     if (events_) napi_delete_reference(env_, std::exchange(events_, nullptr));
+    virtualViews_.clear();
     accessibility_.close();
     controls_.close();
     if (swapchain_ && width_ && height_) swapchain_.Unconfigure();
@@ -208,11 +209,12 @@ class Host {
       return peach::napi::invokeHeld(static_cast<Host*>(user)->env_, function, args, result);
     }, [](void*, std::string_view selection) { writeClipboard(selection); }});
     peach_css_set_dom_capabilities(core_, PEACH_DOM_OPENS_LINKS);
-    // a leaf (a web view) takes its css size; without a measurer it lays out as empty text
-    const peach_leaf_measurer leaves{nullptr, [](void*, peach_node, double width, peach_measure_mode widthMode,
+    // a leaf takes its css size or a mounted spinner's intrinsic size; without a measurer it lays out as empty text
+    const peach_leaf_measurer leaves{this, [](void* user, peach_node node, double width, peach_measure_mode widthMode,
         double height, peach_measure_mode heightMode, double* measuredWidth, double* measuredHeight) {
-      *measuredWidth = widthMode == PEACH_MEASURE_EXACTLY ? width : 0;
-      *measuredHeight = heightMode == PEACH_MEASURE_EXACTLY ? height : 0;
+      const double intrinsic = static_cast<Host*>(user)->controls_.intrinsicSize(node);
+      *measuredWidth = peach::clampMeasure(intrinsic, width, widthMode);
+      *measuredHeight = peach::clampMeasure(intrinsic, height, heightMode);
       return PEACH_OK;
     }};
     check(peach_core_set_leaf_measurer(core_, &leaves), "install the leaf measurer");
@@ -242,7 +244,15 @@ class Host {
     }
     if (closing_ || closed_) return false;
     const auto state = appState();
-    if (std::exchange(lastState_, state) != state) emit(0, "appState", state);
+    if (std::exchange(lastState_, state) != state) {
+      peach_core_app_state(
+          core_,
+          state == "active"
+              ? PEACH_APP_ACTIVE
+              : state == "inactive" ? PEACH_APP_INACTIVE : PEACH_APP_BACKGROUND,
+          time);
+      emit(0, "appState", state);
+    }
     instance_.ProcessEvents();
     if (presentation_->failed) throw std::runtime_error("Windows presentation queue failed");
     if (presentation_->waiting) return true;
@@ -305,6 +315,7 @@ class Host {
     }
     check(peach_core_frame(core_, surface_, time), "frame");
     controls_.layout(core_, surface_, scale_);
+    updateVirtualViews();
     accessibility_.update(surface_, scale_);
     uint32_t due = 0;
     check(peach_gpu_compose_due(core_, surface_, &due), "check Graphite frame");
@@ -346,6 +357,45 @@ class Host {
     panel_.RequestedTheme(theme);
     controls_.theme(theme);
   }
+  bool commandRole(std::string_view role, bool perform) {
+    if (role == "close" || role == "quit") {
+      if (perform) closing_ = true;
+      return true;
+    }
+    if (role == "minimize") {
+      if (const auto presenter = window_.Presenter().try_as<windowing::OverlappedPresenter>()) {
+        if (perform) presenter.Minimize();
+        return true;
+      }
+      return false;
+    }
+    if (role == "zoom") {
+      if (const auto presenter = window_.Presenter().try_as<windowing::OverlappedPresenter>()) {
+        if (perform) {
+          if (presenter.State() == windowing::OverlappedPresenterState::Maximized) presenter.Restore();
+          else presenter.Maximize();
+        }
+        return true;
+      }
+      return false;
+    }
+    if (role == "toggleFullScreen") {
+      if (perform) {
+        const bool full = window_.Presenter().Kind() == windowing::AppWindowPresenterKind::FullScreen;
+        window_.SetPresenter(full ? windowing::AppWindowPresenterKind::Default
+                                  : windowing::AppWindowPresenterKind::FullScreen);
+      }
+      return true;
+    }
+    if (role == "bringAllToFront") {
+      if (perform) {
+        window_.MoveInZOrderAtTop();
+        SetForegroundWindow(hwnd_);
+      }
+      return true;
+    }
+    return controls_.commandRole(role, perform);
+  }
   peach_core* core() const { return core_; }
   peach_surface surface() const { return surface_; }
   double now() const { return time_; }
@@ -362,6 +412,9 @@ class Host {
   }
   peach::windows_host::Controls& controls() { return controls_; }
   peach_vector::PathCommands& paths() { return paths_; }
+  void virtualView(peach_node node, bool initialHidden, int renderState) {
+    virtualViews_.configure(node, initialHidden, renderState);
+  }
 
  private:
   struct Presentation {
@@ -373,72 +426,36 @@ class Host {
 
   void emit(peach_node node, std::string_view name, std::string_view data);
 
+  void updateVirtualViews() {
+    if (virtualViews_.empty()) return;
+    using namespace winrt::Windows::Data::Json;
+    const auto rectJson = [](const peach_rect& box) {
+      JsonObject obj;
+      obj.SetNamedValue(L"x", JsonValue::CreateNumberValue(box.x));
+      obj.SetNamedValue(L"y", JsonValue::CreateNumberValue(box.y));
+      obj.SetNamedValue(L"width", JsonValue::CreateNumberValue(box.width));
+      obj.SetNamedValue(L"height", JsonValue::CreateNumberValue(box.height));
+      return obj;
+    };
+    virtualViews_.update(core_, [&](peach_node node, const peach_virtual_view_record& record) {
+      JsonObject payload;
+      payload.SetNamedValue(L"mode", JsonValue::CreateNumberValue(record.mode));
+      payload.SetNamedValue(L"targetRect", rectJson(record.target));
+      payload.SetNamedValue(L"thresholdRect", rectJson(record.threshold));
+      emit(node, "virtualView", to_string(payload.Stringify()));
+    });
+  }
+
   void key(peach_key_phase phase, const input::KeyEventArgs& args) {
     if (!surface_) return;
-    const auto virtualKey = unsigned(args.VirtualKey());
     const auto status = args.KeyStatus();
-    BYTE state[256];
-    if (!GetKeyboardState(state)) return;
-    const auto down = [&](int key) { return (state[key] & 0x80) != 0; };
-    const uint32_t modifiers = (down(VK_SHIFT) ? PEACH_KEY_SHIFT : 0) |
-        (down(VK_CONTROL) ? PEACH_KEY_CONTROL : 0) |
-        (down(VK_MENU) ? PEACH_KEY_ALT : 0) |
-        (down(VK_LWIN) || down(VK_RWIN) ? PEACH_KEY_META : 0) |
-        (state[VK_CAPITAL] & 1 ? PEACH_KEY_CAPS_LOCK : 0);
-    std::string translated;
-    std::string_view key;
-    std::string_view code = status.IsExtendedKey ? "" : peach::input::pcKeyCode(status.ScanCode);
-    switch (virtualKey) {
-      case VK_TAB: key = "Tab"; break;
-      case VK_ESCAPE: key = "Escape"; break;
-      case VK_RETURN: key = "Enter"; code = status.IsExtendedKey ? "NumpadEnter" : "Enter"; break;
-      case VK_SPACE: key = " "; code = "Space"; break;
-      case VK_LEFT: key = "ArrowLeft"; break;
-      case VK_RIGHT: key = "ArrowRight"; break;
-      case VK_UP: key = "ArrowUp"; break;
-      case VK_DOWN: key = "ArrowDown"; break;
-      case VK_HOME: key = "Home"; break;
-      case VK_END: key = "End"; break;
-      case VK_PRIOR: key = "PageUp"; break;
-      case VK_NEXT: key = "PageDown"; break;
-      case VK_INSERT: key = "Insert"; break;
-      case VK_DELETE: key = "Delete"; break;
-      case VK_BACK: key = "Backspace"; break;
-      case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT: key = "Shift"; break;
-      case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
-        key = "Control"; code = status.IsExtendedKey ? "ControlRight" : "ControlLeft"; break;
-      case VK_MENU: case VK_LMENU: case VK_RMENU:
-        key = "Alt"; code = status.IsExtendedKey ? "AltRight" : "AltLeft"; break;
-      case VK_LWIN: key = "Meta"; code = "MetaLeft"; break;
-      case VK_RWIN: key = "Meta"; code = "MetaRight"; break;
-      case VK_APPS: key = "ContextMenu"; break;
-      case VK_CAPITAL: key = "CapsLock"; break;
-      case VK_NUMLOCK: key = "NumLock"; break;
-      case VK_SCROLL: key = "ScrollLock"; break;
-      case VK_PAUSE: key = code = "Pause"; break;
-      case VK_SNAPSHOT: key = code = "PrintScreen"; break;
-      case VK_DIVIDE: key = "/"; code = "NumpadDivide"; break;
-      default: {
-        if (virtualKey >= VK_F1 && virtualKey <= VK_F24) {
-          translated = "F" + std::to_string(virtualKey - VK_F1 + 1);
-          key = code = translated;
-          break;
-        }
-        // keep AltGr but don't turn shortcuts into control characters. bit 2
-        // leaves dead-key state for the system's text input dispatch.
-        if (!down(VK_RMENU)) state[VK_CONTROL] = state[VK_LCONTROL] = state[VK_RCONTROL] = 0;
-        wchar_t characters[16];
-        const int count = ToUnicodeEx(virtualKey, status.ScanCode, state, characters,
-            int(std::size(characters)), 4, GetKeyboardLayout(0));
-        if (!count) return;
-        translated = count < 0 ? "Dead" : winrt::to_string(std::wstring_view(characters, count));
-        key = translated;
-        break;
-      }
-    }
-    if (code.empty() && translated.empty()) code = key;
+    peach::windows_host::TranslatedKey translated;
+    if (!peach::windows_host::translateWin32Key(
+            unsigned(args.VirtualKey()), status.ScanCode, status.IsExtendedKey, translated))
+      return;
     const bool repeat = phase == PEACH_KEY_DOWN && status.WasKeyDown;
-    peach_key_event event{phase, modifiers, repeat, 0, key.data(), key.size(), code.data(), code.size(), time_};
+    peach_key_event event{phase, translated.modifiers, repeat, 0, translated.key.data(),
+        translated.key.size(), translated.code.data(), translated.code.size(), time_};
     controls_.editorKey(peach_focus_current(core_, surface_, nullptr), event);
     uint32_t handled = 0;
     peach_input_key(core_, surface_, &event, &handled);
@@ -510,6 +527,8 @@ class Host {
       pointers_.erase(id);
     }
     peach_input_pointer(core_, surface_, phase, id, p.X, p.Y, time_);
+    if ((phase == PEACH_POINTER_UP || phase == PEACH_POINTER_CANCEL) && pointers_.empty())
+      updateCursor(p.X, p.Y);
     args.Handled(true);
   }
 
@@ -644,6 +663,7 @@ class Host {
   std::optional<input::InputSystemCursorShape> cursorShape_;
   peach::windows_host::Controls controls_;
   peach::windows_host::Accessibility accessibility_;
+  peach::native::VirtualViewTracker virtualViews_;
   peach_vector::PathCommands paths_;
   double time_ = 0;
   uint32_t width_ = 0, height_ = 0;
@@ -785,7 +805,21 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
       return result;
     }
     if (op == "writeClipboard") return boolean(env, writeClipboard(call.string(1)));
-    if (op == "textInput") {
+    if (op == "commandRole") return boolean(env, host->commandRole(call.string(1), call.num(2) != 0));
+    if (op == "gestureSwitchSize") {
+      const auto size = host->controls().switchSize();
+      napi_value out;
+      napi_create_object(env, &out);
+      peach::napi::setNumber(env, out, "width", size.Width);
+      peach::napi::setNumber(env, out, "height", size.Height);
+      return out;
+    }
+    if (op == "gestureSwitch") {
+      host->controls().configure(node, L"switch", JsonObject::Parse(to_hstring(call.string(2))));
+    } else if (op == "activityIndicator") {
+      host->controls().configure(node, L"spinner", JsonObject::Parse(to_hstring(call.string(2))));
+      check(peach_leaf_invalidate(host->core(), node), "invalidate activity indicator");
+    } else if (op == "textInput") {
       const auto props = JsonObject::Parse(to_hstring(call.string(2)));
       host->controls().configure(node, props.GetNamedBoolean(L"secureTextEntry", false) ? L"password" : L"text", props);
     } else if (op == "textInputCommand") {
@@ -794,12 +828,14 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
       host->controls().configure(node, to_hstring(call.string(2)), JsonObject::Parse(to_hstring(call.string(3))));
       const auto size = host->controls().measure(node);
       return array(env, {number(env, size.Width), number(env, size.Height)});
-    } else if (op == "removeWindowsControl" || op == "textInputRelease" || op == "webViewRelease") {
+    } else if (op == "removeWindowsControl" || op == "gestureRemoveSwitch" || op == "textInputRelease" || op == "webViewRelease") {
       host->controls().remove(node);
     } else if (op == "webView") {
       host->controls().configure(node, L"webView", JsonObject::Parse(to_hstring(call.string(2))));
     } else if (op == "webViewCommand") {
       host->controls().command(node, call.string(2), JsonArray::Parse(to_hstring(call.string(3))));
+    } else if (op == "virtualView") {
+      host->virtualView(node, call.num(2) != 0, int(call.num(3)));
     } else if (op == "container") {
       const auto bytes = call.array<uint8_t>(3, napi_uint8_array);
       auto reader = peach_container::Reader::open({bytes.data(), bytes.size()});
@@ -927,7 +963,8 @@ napi_value install(napi_env env, napi_value exports) {
 }  // namespace
 
 // node.lib names node.exe; Bun exports the same Node-API symbols from its executable.
-extern "C" const PfnDliHook __pfnDliNotifyHook2 = [](unsigned notification, PDelayLoadInfo info) -> FARPROC {
+extern "C" decltype(__pfnDliNotifyHook2) __pfnDliNotifyHook2 =
+    [](unsigned notification, PDelayLoadInfo info) -> FARPROC {
   if (notification == dliNotePreLoadLibrary && _stricmp(info->szDll, "node.exe") == 0)
     return reinterpret_cast<FARPROC>(GetModuleHandleW(nullptr));
   return nullptr;

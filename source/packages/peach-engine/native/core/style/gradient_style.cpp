@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -227,6 +228,8 @@ struct GradientSlotRecord {
   std::optional<BackgroundCanvas> canvas;
   std::vector<BgPositionEntry> bgPositions;
   std::vector<BgRepeatEntry> bgRepeats;
+  std::unique_ptr<GradientLayer> presentedLayer;
+  bool hasPresentedLayer = false;
 };
 
 SlotRecords<GradientSlotRecord> g_records;
@@ -2393,7 +2396,7 @@ void writeGradientValue(std::vector<double>& words, const peach_paint::PaintValu
 
 bool gradientHasAuthor(int slot) {
   const auto& record = recordForRead(slot);
-  return record.authorTraits >= 0 || !record.layers.empty() || !record.bgSizes.empty() ||
+  return record.authorTraits >= 0 || record.hasPresentedLayer || !record.layers.empty() || !record.bgSizes.empty() ||
       !record.bgPositions.empty() || !record.bgRepeats.empty();
 }
 
@@ -2438,6 +2441,124 @@ void appendAuthoredGradient(std::vector<peach_style_entry>& entries,
   writeGradientValue(words, source);
   words.insert(words.end(), 4, StyleValue::kUndefined);
   appendStyleNumbers(entries, field("experimental_backgroundImage"), words, 1);
+}
+
+std::optional<LinearGradientModel> parseLinearGradientModel(const peach_style_entry* entry, size_t count) {
+  if (!entry || !count || entry->field != field("experimental_backgroundImage") ||
+      entry->unit != PEACH_STYLE_NUMBERS) return std::nullopt;
+  StyleValue value;
+  if (!readEntryValue(*entry, &value)) return std::nullopt;
+  GradientSlotRecord temp;
+  setImage(temp, value, entry->value[1] != 0);
+  if (temp.layers.size() != 1) return std::nullopt;
+  const auto& layer = temp.layers.front();
+  if (layer.type != kGradLinear || layer.hasCssAngle || layer.cssCorner || layer.repeating ||
+      layer.tileStops || layer.interpolation != kGradInterpUnpremultiplied ||
+      layer.rawStops.size() < 2 || layer.rawStops.size() > 16 ||
+      !std::isfinite(layer.startX) || !std::isfinite(layer.startY) ||
+      !std::isfinite(layer.endX) || !std::isfinite(layer.endY))
+    return std::nullopt;
+  LinearGradientModel model;
+  model.startX = layer.startX;
+  model.startY = layer.startY;
+  model.endX = layer.endX;
+  model.endY = layer.endY;
+  model.count = static_cast<uint32_t>(layer.rawStops.size());
+  for (uint32_t i = 0; i < model.count; ++i) {
+    const auto& stop = layer.rawStops[i];
+    const double pos = std::isfinite(stop.pos) ? stop.pos : double(i) / double(model.count - 1);
+    model.locations[i] = pos;
+    for (int c = 0; c < 4; ++c) model.rgba[i * 4 + c] = stop.light[c];
+  }
+  return model;
+}
+
+namespace {
+std::array<uint32_t, 16> sortedStopOrder(const double* locations, uint32_t count) {
+  std::array<uint32_t, 16> order{};
+  for (uint32_t i = 0; i < count; ++i) order[i] = i;
+  std::sort(order.begin(), order.begin() + count, [&](uint32_t a, uint32_t b) {
+    return locations[a] == locations[b] ? a < b : locations[a] < locations[b];
+  });
+  return order;
+}
+}  // namespace
+
+void appendLinearGradientStyle(std::vector<peach_style_entry>& entries,
+                               const LinearGradientModel& model, const double* locations) {
+  const uint32_t n = model.count;
+  if (n < 2 || n > 16) return;
+  const auto order = sortedStopOrder(locations, n);
+  std::vector<double> words;
+  const auto container = [&](StyleValue::Kind kind, double count) {
+    words.insert(words.end(), {double(kind), count});
+    words.resize(words.size() + 8);
+  };
+  container(StyleValue::kArray, 5);
+  container(StyleValue::kObject, 6);
+  words.push_back(field("type"));
+  appendStyleValueText(words, "linear");
+  words.push_back(field("start"));
+  container(StyleValue::kObject, 2);
+  words.insert(words.end(), {double(field("x")), StyleValue::kNumber, model.startX,
+                             double(field("y")), StyleValue::kNumber, model.startY});
+  words.push_back(field("end"));
+  container(StyleValue::kObject, 2);
+  words.insert(words.end(), {double(field("x")), StyleValue::kNumber, model.endX,
+                             double(field("y")), StyleValue::kNumber, model.endY});
+  words.push_back(field("interpolation"));
+  appendStyleValueText(words, "unpremultiplied");
+  words.push_back(field("colors"));
+  container(StyleValue::kArray, double(n));
+  for (uint32_t i = 0; i < n; ++i) {
+    const float* c = model.rgba.data() + order[i] * 4;
+    words.insert(words.end(), {StyleValue::kOpaque, c[0], c[1], c[2], c[3], c[0], c[1], c[2], c[3]});
+  }
+  words.push_back(field("locations"));
+  container(StyleValue::kArray, double(n));
+  for (uint32_t i = 0; i < n; ++i) {
+    words.insert(words.end(), {StyleValue::kNumber, locations[order[i]]});
+  }
+  words.insert(words.end(), 4, StyleValue::kUndefined);
+  appendStyleNumbers(entries, field("experimental_backgroundImage"), words, 0);
+}
+
+void presentLinearGradientLocations(int slot, const LinearGradientModel& model, const double* locations) {
+  if (slot < 0 || model.count < 2 || model.count > 16) return;
+  const auto order = sortedStopOrder(locations, model.count);
+  auto& rec = recordForWrite(slot);
+  if (!rec.presentedLayer) rec.presentedLayer = std::make_unique<GradientLayer>();
+  auto& layer = *rec.presentedLayer;
+  layer.type = kGradLinear;
+  layer.interpolation = kGradInterpUnpremultiplied;
+  layer.startX = model.startX;
+  layer.startY = model.startY;
+  layer.endX = model.endX;
+  layer.endY = model.endY;
+  layer.hasCssAngle = false;
+  layer.cssCorner = 0;
+  layer.hasCenter = false;
+  layer.repeating = false;
+  layer.tileStops = false;
+  layer.url.clear();
+  layer.rawStops.resize(model.count);
+  for (uint32_t i = 0; i < model.count; ++i) {
+    const uint32_t src = order[i];
+    auto& stop = layer.rawStops[i];
+    stop = GradientStop{};
+    stop.pos = locations[src];
+    for (int c = 0; c < 4; ++c) stop.light[c] = stop.dark[c] = model.rgba[src * 4 + c];
+  }
+  rec.hasPresentedLayer = true;
+  ++rec.revision;
+}
+
+void retireGradientPresentation(int slot) {
+  if (slot < 0) return;
+  auto* rec = g_records.find(slot);
+  if (!rec || !rec->hasPresentedLayer) return;
+  rec->hasPresentedLayer = false;
+  ++rec->revision;
 }
 
 int stageGradientStyle(int slot, const peach_paint::PaintStyleFacts& style, bool initial) {
@@ -2718,6 +2839,25 @@ static GradientPaint resolveGradientPaint(const GradientLayer& l, bool dark, dou
   } else if (tileStops && l.type == kGradLinear && !stops.empty()) {
     if (l.repeating) repeatStops(stops, 1);
     else if (stops.front().t < 0 || stops.back().t > 1) clipStops(stops, 1);
+  } else if (!tileStops && l.type == kGradLinear && !l.repeating && !l.hasCssAngle && !l.cssCorner &&
+             !stops.empty() && (stops.front().t < 0 || stops.back().t > 1)) {
+    const double a = stops.front().t, b = stops.back().t, span = b - a;
+    if (span > 1e-9) {
+      const double sx = paint.startX, sy = paint.startY;
+      const double dx = paint.endX - sx, dy = paint.endY - sy;
+      paint.startX = sx + a * dx;
+      paint.startY = sy + a * dy;
+      paint.endX = sx + b * dx;
+      paint.endY = sy + b * dy;
+      for (auto& stop : stops) stop.t = std::clamp((stop.t - a) / span, 0.0, 1.0);
+      stops.front().t = 0.0;
+      stops.back().t = 1.0;
+    } else {
+      const auto chosen = a <= 0 ? stops.back() : stops.front();
+      stops.assign(2, chosen);
+      stops[0].t = 0.0;
+      stops[1].t = 1.0;
+    }
   }
   for (const ResolvedStop& stop : stops) {
     for (int c = 0; c < 3; ++c) {
@@ -2733,6 +2873,8 @@ static GradientPaint resolveGradientPaint(const GradientLayer& l, bool dark, dou
 
 GradientPaint gradientPaintForTile(int slot, bool dark, size_t layer, double width, double height, bool mask) {
   const auto& rec = recordForRead(slot);
+  if (!mask && layer == 0 && rec.hasPresentedLayer && rec.presentedLayer)
+    return resolveGradientPaint(*rec.presentedLayer, dark, width, height);
   const auto& layers = mask ? rec.masks : rec.layers;
   return layer < layers.size() ? resolveGradientPaint(layers[layer], dark, width, height) : GradientPaint{};
 }
@@ -2809,13 +2951,19 @@ GradientPaint gradientPaint(int slot, bool dark, size_t layer) {
 }
 
 bool gradientUsesTileStops(int slot, size_t layer) {
-  const auto& layers = recordForRead(slot).layers;
-  return layer < layers.size() && layers[layer].tileStops;
+  const auto& rec = recordForRead(slot);
+  if (layer == 0 && rec.hasPresentedLayer) return false;
+  return layer < rec.layers.size() && rec.layers[layer].tileStops;
 }
 
-size_t gradientLayerCount(int slot) { return recordForRead(slot).layers.size(); }
+size_t gradientLayerCount(int slot) {
+  const auto& rec = recordForRead(slot);
+  return rec.hasPresentedLayer ? std::max<size_t>(1, rec.layers.size()) : rec.layers.size();
+}
 std::string_view backgroundImageUrl(int slot, size_t layer) {
-  return recordForRead(slot).layers[layer].url;
+  const auto& rec = recordForRead(slot);
+  if (layer == 0 && rec.hasPresentedLayer) return {};
+  return rec.layers[layer].url;
 }
 uint64_t gradientRevision(int slot) { return recordForRead(slot).revision; }
 std::shared_ptr<peach_gradient::Background>& gradientPainter(int slot) {
@@ -2929,9 +3077,11 @@ void adoptBackgroundImages(int slot, std::span<const uint8_t> bytes) {
 
 bool gradientUsesPositionedBackground(int slot) {
   const auto& rec = recordForRead(slot);
-  if (rec.layers.empty()) return false;
+  const size_t count = rec.hasPresentedLayer ? std::max<size_t>(1, rec.layers.size()) : rec.layers.size();
+  if (count == 0) return false;
   bool positioned = false;
-  for (const auto& layer : rec.layers) {
+  for (size_t i = 0; i < count; ++i) {
+    const auto& layer = (i == 0 && rec.hasPresentedLayer && rec.presentedLayer) ? *rec.presentedLayer : rec.layers[i];
     if (layer.type == kGradMesh) return false;
     positioned |= layer.repeating || !layer.url.empty();
   }
@@ -3169,7 +3319,7 @@ using namespace peach_style_store;
 extern "C" {
 
 EMSCRIPTEN_KEEPALIVE int peach_gradient_layer_count(int slot) {
-  return static_cast<int>(recordForRead(slot).layers.size());
+  return static_cast<int>(gradientLayerCount(slot));
 }
 
 // a layer's stops resolved for the scheme from `offset`, up to 25 after the
@@ -3178,9 +3328,13 @@ EMSCRIPTEN_KEEPALIVE int peach_gradient_layer_count(int slot) {
 // offsets page through that resolution
 int peach_gradient_read_stops(int slot, int layer, int dark, int offset) {
   const auto& rec = recordForRead(slot);
-  if (layer < 0 || layer >= static_cast<int>(rec.layers.size())) return -1;
+  const size_t totalLayers = gradientLayerCount(slot);
+  if (layer < 0 || static_cast<size_t>(layer) >= totalLayers) return -1;
   static std::vector<ResolvedStop> stops;
-  if (offset == 0) resolveLayerStops(rec.layers[layer], dark != 0, stops);
+  if (offset == 0) {
+    const auto& target = (layer == 0 && rec.hasPresentedLayer && rec.presentedLayer) ? *rec.presentedLayer : rec.layers[layer];
+    resolveLayerStops(target, dark != 0, stops);
+  }
   double* out = outputBuffer();
   const int total = static_cast<int>(stops.size());
   out[0] = total;

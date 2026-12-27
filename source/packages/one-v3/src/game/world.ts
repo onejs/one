@@ -2045,6 +2045,7 @@ export class World {
     const byName = new Map<string, Extract<ComponentInfo, { kind: 'data' }>>()
     for (const info of registry) if (info.kind === 'data') byName.set(info.name, info)
     const spawned: number[] = []
+    const added: Array<[number, number]> = []
     for (let i = 0; i < snap.entities.length; i++) spawned.push(this.spawn())
     for (let i = 0; i < snap.entities.length; i++) {
       const entId = spawned[i]
@@ -2066,9 +2067,11 @@ export class World {
           }
         }
         this.attach(slot, entId, { id: info.id, value: remapped })
+        added.push([info.id, entId])
       }
       this.refresh(slot)
     }
+    for (const [compId, entId] of added) this.fireAddHooks(compId, entId)
     this.touch()
     return spawned
   }

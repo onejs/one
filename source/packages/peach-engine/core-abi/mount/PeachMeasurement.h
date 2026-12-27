@@ -1,9 +1,17 @@
 #pragma once
 
 #include "../peach_core_layers.h"
+#include "../peach_core_leaf.h"
 #include "../../native/core/control_placement.h"
 
+#include <algorithm>
+
 namespace peach {
+
+inline double clampMeasure(double value, double bound, peach_measure_mode mode) {
+  if (mode == PEACH_MEASURE_EXACTLY) return bound;
+  return mode == PEACH_MEASURE_AT_MOST ? std::min(value, bound) : value;
+}
 
 std::optional<peach_core_scene::ControlPlacement> measureControl(
     peach_core* core, peach_surface surface, peach_node node, peach_node dialog = PEACH_NODE_NONE);

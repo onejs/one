@@ -19,6 +19,7 @@ import {
   nestedRequest,
   nestedResult,
 } from '../core/web/nested-scroll'
+import { clearSurfaceTables } from '../core/web/surface-tables'
 import {
   registerWasmRuntime,
   type WasmAbi,
@@ -539,6 +540,7 @@ export async function linkWasmCore<P extends Painter>(
       ok('peach_surface_set_root', core, surface, i64(root))
     },
     destroySurface(surface) {
+      clearSurfaceTables(host, surface)
       call('peach_surface_destroy', core, surface)
       mouse.delete(surface)
     },

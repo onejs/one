@@ -149,6 +149,17 @@ jbyteArray javaBytes(JNIEnv* env, std::span<const uint8_t> bytes) {
   return result;
 }
 
+// a string's letters in utf-8
+jbyteArray javaBytes(JNIEnv* env, JSContextRef context, JSValueRef value, JSValueRef* error) {
+  const auto source = JSValueToStringCopy(context, value, error);
+  if (!source) return nullptr;
+  const auto room = JSStringGetMaximumUTF8CStringSize(source);
+  const auto letters = std::make_unique_for_overwrite<char[]>(room);
+  const auto size = JSStringGetUTF8CString(source, letters.get(), room);
+  JSStringRelease(source);
+  return javaBytes(env, {reinterpret_cast<const uint8_t*>(letters.get()), size ? size - 1 : 0});
+}
+
 JSValueRef jsString(JNIEnv* env, JSContextRef context, jstring value) {
   if (!value) return JSValueMakeNull(context);
   const auto chars = env->GetStringChars(value, nullptr);
@@ -223,7 +234,7 @@ struct Runtime {
   // started by a background job, before any activity attached a window
   bool headless = false;
   jmethodID scheduleDisplay = nullptr, publish = nullptr, loadImage = nullptr, cancelImage = nullptr;
-  jmethodID stepFrameScroll = nullptr, finishDisplayFrame = nullptr, deliverContainerEvents = nullptr;
+  jmethodID stepFrameScroll = nullptr, finishDisplayFrame = nullptr, deliverReports = nullptr;
   jmethodID platformAttachments = nullptr;
   jmethodID pagerPageOffset = nullptr;
   jmethodID configureGPU = nullptr;
@@ -853,7 +864,8 @@ struct Runtime {
     invoke("peachContainerEvent", 4, args);
   }
 
-  void deviceEvent(const char* name, JSValueRef value) {
+  // a frame gives the runtime its turn itself
+  void deviceEvent(const char* name, JSValueRef value, bool inFrame = false) {
     const JSValueRef items[] = {text(context, name), value};
     const JSValueRef args[] = {
       text(context, "RCTDeviceEventEmitter"),
@@ -861,7 +873,7 @@ struct Runtime {
       JSObjectMakeArray(context, 2, items, nullptr),
     };
     invoke("__peachCallJSModule", 3, args);
-    host::loopRuntimeTurn(loop.get());
+    if (!inFrame) host::loopRuntimeTurn(loop.get());
   }
 
   void appState(bool active) {
@@ -1082,7 +1094,7 @@ struct Runtime {
       runtime.scrolling = runtime.activity &&
           runtime.env->CallBooleanMethod(runtime.activity, runtime.stepFrameScroll) == JNI_TRUE;
       const bool reported = std::exchange(runtime.containerMoved, false) && runtime.activity &&
-          runtime.env->CallBooleanMethod(runtime.activity, runtime.deliverContainerEvents) == JNI_TRUE;
+          runtime.env->CallBooleanMethod(runtime.activity, runtime.deliverReports) == JNI_TRUE;
       runtime.runHostTasks();
       if (runtime.core && runtime.surface) runtime.attachDrawn();
       runtime.sampleValues();
@@ -1122,9 +1134,10 @@ struct Runtime {
     services.load_resource = [](void* user, peach_resource resource, const char* url, size_t length) {
       auto& runtime = *static_cast<Runtime*>(user);
       if (!runtime.activity) return;
-      const auto description = runtime.env->NewStringUTF(std::string(url, length).c_str());
-      runtime.env->CallVoidMethod(runtime.activity, runtime.loadImage, resource, description);
-      runtime.env->DeleteLocalRef(description);
+      const auto address = javaBytes(runtime.env, {reinterpret_cast<const uint8_t*>(url), length});
+      if (!address) return;
+      runtime.env->CallVoidMethod(runtime.activity, runtime.loadImage, resource, address);
+      runtime.env->DeleteLocalRef(address);
     };
     if (peach_core_create(&services, &core) != PEACH_OK) return false;
     peach_core_resource_canceller(core, [](void* user, peach_resource resource) {
@@ -1442,7 +1455,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       *error = JSObjectMakeError(context, 1, &message, nullptr);
       return result;
     }
-    const auto url = javaString(env, context, arg(2), error);
+    const auto url = javaBytes(env, context, arg(2), error);
     const auto headers = url ? javaString(env, context, arg(3), error) : nullptr;
     if (headers)
       env->CallVoidMethod(activity, requestImage, static_cast<jint>(value(1)), url, headers,
@@ -1465,7 +1478,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
   }
   if (op == "isImageCached") {
     if (!activity) return JSValueMakeBoolean(context, false);
-    const auto url = javaString(env, context, arg(1), error);
+    const auto url = javaBytes(env, context, arg(1), error);
     if (!url) return result;
     const bool cached = env->CallBooleanMethod(activity, isImageCached, url);
     env->DeleteLocalRef(url);
@@ -1474,7 +1487,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
   if (op == "imagePrefetch" && count >= 2) {
     if (!activity) return result;
     if (JSValueIsString(context, arg(1))) {
-      const auto url = javaString(env, context, arg(1), error);
+      const auto url = javaBytes(env, context, arg(1), error);
       if (url) {
         env->CallVoidMethod(activity, prefetchImage, url);
         env->DeleteLocalRef(url);
@@ -1488,7 +1501,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       for (uint32_t i = 0; i < limit; ++i) {
         JSValueRef item = JSObjectGetPropertyAtIndex(context, arr, i, error);
         if (!JSValueIsString(context, item)) continue;
-        const auto url = javaString(env, context, item, error);
+        const auto url = javaBytes(env, context, item, error);
         if (url) {
           env->CallVoidMethod(activity, prefetchImage, url);
           env->DeleteLocalRef(url);
@@ -1779,7 +1792,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       case peach_container::kAndroidDateInput: method = configureDateInput; break;
       case peach_container::kAndroidRangeInput: method = configureRangeInput; break;
       case peach_container::kDomCheckable: method = configureCheckable; break;
-      case peach_container::kAndroidSelect: method = configureSelect; break;
+      case peach_container::kDomSelect: method = configureSelect; break;
       case peach_container::kAndroidToolbar: method = configureToolbar; break;
       case peach_container::kAndroidCompose: method = configureCompose; break;
     }
@@ -2243,7 +2256,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
         requestFrame(host::kFramePaint);
       }, [this, target](WGPUDevice device, WGPUTexture texture, bool opaque) {
         gpu.present(target, wgpu::Device(device), wgpu::Texture(texture), opaque);
-      }, [this, target] {
+      }, [this, target](WGPUDevice) {
         gpu.clear(target);
         requestFrame(host::kFramePaint);
       });
@@ -2513,7 +2526,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     }
     runtime.scheduleDisplay = env->GetMethodID(type, "scheduleDisplay", "(D)V");
     runtime.stepFrameScroll = env->GetMethodID(type, "stepFrameScroll", "()Z");
-    runtime.deliverContainerEvents = env->GetMethodID(type, "deliverContainerEvents", "()Z");
+    runtime.deliverReports = env->GetMethodID(type, "deliverReports", "()Z");
     runtime.finishDisplayFrame = env->GetMethodID(type, "finishDisplayFrame", "(D)Z");
     runtime.configureGPU = env->GetMethodID(type, "configureGPU", "(J)V");
     runtime.isShaderVisible = env->GetMethodID(type, "isShaderVisible", "(J)Z");
@@ -2528,16 +2541,16 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.pagerPageOffset = env->GetMethodID(type, "pagerPageOffset", "(J)[D");
     runtime.measureWindow = env->GetMethodID(type, "measureWindow", "(J)[D");
     runtime.scheduleMeasurements = env->GetMethodID(type, "scheduleMeasurements", "()V");
-    runtime.loadImage = env->GetMethodID(type, "loadImage", "(ILjava/lang/String;)V");
+    runtime.loadImage = env->GetMethodID(type, "loadImage", "(I[B)V");
     runtime.cancelImage = env->GetMethodID(type, "cancelImage", "(I)V");
-    runtime.requestImage = env->GetMethodID(type, "requestImage", "(ILjava/lang/String;Ljava/lang/String;Z)V");
+    runtime.requestImage = env->GetMethodID(type, "requestImage", "(I[BLjava/lang/String;Z)V");
 #ifdef PEACH_ANDROID_DRAWING
     runtime.configureDrawing = env->GetMethodID(type, "configureDrawing", "(JZ)V");
     runtime.invalidateDrawing = env->GetMethodID(type, "invalidateDrawing", "(J)V");
 #endif
     runtime.abortImageRequest = env->GetMethodID(type, "abortImageRequest", "(I)V");
-    runtime.isImageCached = env->GetMethodID(type, "isImageCached", "(Ljava/lang/String;)Z");
-    runtime.prefetchImage = env->GetMethodID(type, "prefetchImage", "(Ljava/lang/String;)V");
+    runtime.isImageCached = env->GetMethodID(type, "isImageCached", "([B)Z");
+    runtime.prefetchImage = env->GetMethodID(type, "prefetchImage", "([B)V");
     runtime.initialURL = env->GetMethodID(type, "initialURL", "()Ljava/lang/String;");
     runtime.pendingLink = env->GetMethodID(type, "pendingLink", "()Ljava/lang/String;");
     runtime.handleIntent = env->GetMethodID(type, "handleIntent", "(ILjava/lang/String;)Z");
@@ -3425,7 +3438,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachActivity_hitTestInpu
   return static_cast<jlong>(peach_mount_hit_test_in_root(runtime.core, runtime.surface, root, x, y));
 }
 
-extern "C" JNIEXPORT jlongArray JNICALL Java_dev_peach_core_PeachActivity_menuHitPath(
+extern "C" JNIEXPORT jlongArray JNICALL Java_dev_peach_core_PeachActivity_hitPath(
     JNIEnv* env, jobject, jlong root, jfloat x, jfloat y) {
   auto* core = runtime.core;
   const auto hit = peach_mount_hit_test_in_root(core, runtime.surface, root, x, y);
@@ -3553,7 +3566,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportAccess
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportKeyboard(
     JNIEnv* env, jobject activity, jint phase, jfloat height, jfloat progress, jlong duration,
-    jint target) {
+    jint target, jboolean inFrame) {
   if (!env->IsSameObject(runtime.activity, activity)) return;
   peach::JscApiLock lock(runtime.context);
   const bool geometryChanged = phase != 0 && runtime.updateKeyboardFrame(height, progress);
@@ -3563,7 +3576,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportKeyboa
   }
   const bool notified = runtime.notifyKeyboard(phase, height, duration);
   if (runtime.keyboardControllers.empty()) {
-    if (notified || geometryChanged) host::loopRuntimeTurn(runtime.loop.get());
+    if ((notified || geometryChanged) && !inFrame) host::loopRuntimeTurn(runtime.loop.get());
     return;
   }
   constexpr std::array names{"onKeyboardMoveStart", "onKeyboardMove", "onKeyboardMoveEnd"};
@@ -3584,11 +3597,12 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportKeyboa
     runtime.containerEvent(node, text(context, names[phase]), JSValueMakeString(context, json));
   }
   JSStringRelease(json);
-  host::loopRuntimeTurn(runtime.loop.get());
+  if (!inFrame) host::loopRuntimeTurn(runtime.loop.get());
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportReactKeyboard(
-    JNIEnv* env, jobject activity, jboolean visible, jfloat x, jfloat y, jfloat width, jfloat height) {
+    JNIEnv* env, jobject activity, jboolean visible, jfloat x, jfloat y, jfloat width, jfloat height,
+    jboolean inFrame) {
   if (!env->IsSameObject(runtime.activity, activity)) return;
   const auto context = runtime.context;
   peach::JscApiLock lock(context);
@@ -3601,7 +3615,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportReactK
   set(context, event, "endCoordinates", coordinates);
   set(context, event, "easing", text(context, "keyboard"));
   set(context, event, "duration", runtime.number(0));
-  runtime.deviceEvent(visible ? "keyboardDidShow" : "keyboardDidHide", event);
+  runtime.deviceEvent(visible ? "keyboardDidShow" : "keyboardDidHide", event, inFrame);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverInput(

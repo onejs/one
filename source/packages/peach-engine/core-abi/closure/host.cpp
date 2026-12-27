@@ -34,13 +34,21 @@ extern "C" double peach_host_invoke(const char* name, const double*, int) {
 #include "../mount/stream.h"
 #include "../peach_core_layers.h"
 #include "../peach_core_mount.h"
+#include "../../native/core/peach_core_scroll.h"
+#include "../../native/composite/layer_tree.h"
 #include "../../native/core/style/cascade/document.h"
 #include <unordered_set>
 #include "../../native/core/style/cascade/rule_set.h"
 #include "../../native/core/style/style_entries.h"
+#include "../../native/paint/border_image.h"
+#include "../../native/paint/gradient_paint.h"
 #include "../peach_core_css.h"
+#include <algorithm>
 #include <string>
 #include <string_view>
+#if defined(__linux__)
+#include <fstream>
+#endif
 
 static void contract() {
   const auto check = [](bool value, std::source_location location = std::source_location::current()) {
@@ -251,11 +259,18 @@ static void contract() {
     stand(nodes, boxes, location);
     return nodes;
   };
-  // a content width on a column's item
-  lays({{0, {{"display", "flex"}, {"flex-direction", "column"}, {"width", "200px"}}, {0, 0, 200, 40}},
-        {1, {{"width", "max-content"}}, {0, 0, 90, 10}, {"30px", "60px"}},
-        {1, {{"width", "min-content"}}, {0, 10, 60, 20}, {"30px", "60px"}},
-        {1, {{"width", "fit-content"}}, {0, 30, 90, 10}, {"30px", "60px"}}});
+  // a column gives its items a definite width but gets its own height from them
+  const auto intrinsic = lays({
+      {0, {{"display", "flex"}, {"flex-direction", "column"}, {"width", "200px"}}, {0, 0, 200, 50}},
+      {1, {{"width", "max-content"}}, {0, 0, 90, 10}, {"30px", "60px"}},
+      {1, {{"width", "min-content"}}, {0, 10, 60, 20}, {"30px", "60px"}},
+      {1, {{"width", "fit-content"}}, {0, 30, 90, 10}, {"30px", "60px"}},
+      {1, {{"align-self", "flex-start"}, {"min-width", "50%"}, {"box-sizing", "border-box"},
+           {"padding-inline", "10%"}, {"flex", "0 0 100%"}}, {0, 40, 100, 10}, {"20px"}}});
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  cssStyle(intrinsic.front(), {{"display", "flex"}, {"flex-direction", "column"}, {"width", "100px"}});
+  stand(intrinsic, {{0, {}, {0, 0, 100, 50}}, {1, {}, {0, 0, 90, 10}}, {1, {}, {0, 10, 60, 20}},
+                    {1, {}, {0, 30, 90, 10}}, {1, {}, {0, 40, 50, 10}}});
   // a row whose items do not shrink below their min-width
   lays({{0, {{"display", "flex"}, {"width", "100px"}}, {0, 0, 100, 10}},
         {1, {{"display", "flex"}}, {0, 0, 160, 10}},
@@ -327,6 +342,45 @@ static void contract() {
   check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
   cssStyle(narrowed.back(), {{"position", "absolute"}, {"min-height", "min-content"}});
   stand(narrowed, {{0, {}, {0, 0, 200, 0}}, {1, {}, {0, 0, 100, 10}}});
+  peach_core_destroy(core);
+
+  // an img must not replace the sized border or mask raster of the same svg
+  peach_resource drawing = 0;
+  peach_host_services services{};
+  services.user = &drawing;
+  services.load_resource = [](void* user, peach_resource resource, const char*, size_t) {
+    *static_cast<peach_resource*>(user) = resource;
+  };
+  check(peach_core_create(&services, &core) == PEACH_OK);
+  check(peach_surface_create(core, &device, &surface) == PEACH_OK);
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  root = cssNode(PEACH_NODE_BOX, PEACH_NODE_NONE, {{"width", "320px"}, {"height", "240px"}});
+  check(peach_surface_set_root(core, surface, root) == PEACH_OK);
+  const auto bordered = cssNode(PEACH_NODE_BOX, root, {{"width", "100px"}, {"height", "100px"},
+      {"border", "10px solid black"}, {"border-image", "url(drawing.svg) 10"}});
+  const auto masked = cssNode(PEACH_NODE_BOX, root, {{"width", "100px"}, {"height", "100px"},
+      {"mask-image", "url(drawing.svg)"}});
+  check(peach_txn_commit(txn) == PEACH_OK);
+  const std::string_view svg =
+      R"(<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20"/></svg>)";
+  check(drawing && peach_core_resource_ready(core, drawing, reinterpret_cast<const uint8_t*>(svg.data()),
+      svg.size()) == PEACH_OK);
+  const auto border = peach_paint::cssBorderImagePosition(peach_core_impl::slotOf(core, bordered));
+  check(border != peach_paint::cssBorderImages.end() && border->slot == peach_core_impl::slotOf(core, bordered));
+  const double widths[] = {10, 10, 10, 10};
+  peach_paint::resolveBorderImage(*border, 100, 100, widths, device.scale);
+  const auto raster = border->image;
+  check(raster && raster->width() == 20 * device.scale);
+  const auto& mask = peach_style_store::gradientMaskPainter(peach_core_impl::slotOf(core, masked));
+  check(mask && mask->images.size() == 1);
+  const auto cut = mask->images[0];
+  check(cut && cut->width() == 20);
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  const auto picture = cssNode(PEACH_NODE_IMAGE, root, {{"width", "100px"}, {"height", "100px"}});
+  check(peach_txn_set_image(txn, picture, drawing) == PEACH_OK);
+  check(peach_txn_commit(txn) == PEACH_OK);
+  peach_core_impl::settleLayout(core);
+  check(border->image == raster && mask->images[0] == cut);
   peach_core_destroy(core);
 
   // a field the platform draws takes the page's ::selection and ::placeholder, and nothing without a rule
@@ -470,9 +524,10 @@ static void contract() {
   check(peach_node_css_text_style(core, field, &textStyle) && textStyle.has_placeholder && textStyle.placeholder[1] > 0.8);
   check(placeholder(input) && (*placeholder(input))[1] > 0.8);
   written(field, "height", "40px");
-  check(restyled() == itself);
+  check(restyled() == itself && placeholder(field));
   written(root, "--tone", "red");
-  check(!restyled());
+  const auto tinted = restyled();
+  check(tinted && std::ranges::is_permutation(*tinted, std::array{itself[0], other[0]}));
   check(peach_node_css_text_style(core, field, &textStyle) && textStyle.has_placeholder && textStyle.placeholder[1] == 0);
   sheet(PEACH_CSS_SHEET_REPLACE, 1, {{GeneratedPseudo::Selection, "background-color", "transparent"}});
   check(selected().background == clear);
@@ -483,6 +538,17 @@ static void contract() {
   check(!selected().color && !selected().background && !ruled());
   peach_core_destroy(core);
 
+  // the linux host supplies the surface fonts before its first text frame
+  const auto textHost = [&](peach_core* host) {
+#if defined(__linux__)
+    static const auto font = [] {
+      std::ifstream file("packages/peach-conformance/src/assets/fonts/Figtree-Regular.ttf", std::ios::binary);
+      return std::vector<uint8_t>(std::istreambuf_iterator<char>(file), {});
+    }();
+    check(peach_closure_font(host, 0, font.data(), font.size()) == PEACH_OK);
+#endif
+  };
+
   // css overflow-wrap and word-break on inline text (core text on apple, skparagraph elsewhere)
   {
     peach_core* wrapCore = nullptr;
@@ -492,6 +558,7 @@ static void contract() {
     wrapDevice.personality = PEACH_PERSONALITY_IOS;
     wrapDevice.width = 320; wrapDevice.height = 480; wrapDevice.scale = 2;
     check(peach_surface_create(wrapCore, &wrapDevice, &wrapSurface) == PEACH_OK);
+    textHost(wrapCore);
     const auto textNode = [&](peach_node parent, std::string_view value) {
       const auto leaf = cssNode(PEACH_NODE_TEXT, parent, {}, "#text");
       check(peach_txn_set_text(txn, leaf, value.data(), value.size()) == PEACH_OK);
@@ -594,8 +661,23 @@ static void contract() {
     peach_core_destroy(wrapCore);
   }
 
-  // android view culling keeps positioned children inside display: contents / zero-height boxes
-  // and position: fixed bars inside far-down footers, while still culling far positioned boxes (#1659)
+  std::unordered_set<peach_node> visited;
+  const auto readViews = [&](peach_core* host, peach_surface surface) {
+    visited.clear();
+    const auto noopPeers = [](void*, const peach_layer_peer*, size_t) {};
+    check(peach_layers_read(host, surface, nullptr, nullptr, noopPeers) == PEACH_OK);
+    struct WalkState { peach_core* core; std::unordered_set<peach_node>* visited; } walkState{host, &visited};
+    const auto visitNode = [](void* user, const peach_mount_node* node) {
+      static_cast<WalkState*>(user)->visited->insert(node->node);
+    };
+    const auto skipNode = [](void* user, int slot, const peach_damage::Damage& sight) {
+      auto* c = static_cast<WalkState*>(user)->core;
+      return peach_core_impl::layersNodeFar(c, slot) || !peach_core_impl::layersInSight(c, slot, sight);
+    };
+    check(peach_core_impl::readMount(host, surface, visitNode, &walkState, false, false, nullptr, skipNode) == PEACH_OK);
+  };
+
+  // a fixed bar escapes its scroller. an absolute label can paint above it but stays clipped.
   {
     peach_core* cullCore = nullptr;
     check(peach_core_create(nullptr, &cullCore) == PEACH_OK);
@@ -604,43 +686,49 @@ static void contract() {
     cullDevice.personality = PEACH_PERSONALITY_ANDROID;
     cullDevice.width = 360; cullDevice.height = 640; cullDevice.scale = 2;
     check(peach_surface_create(cullCore, &cullDevice, &cullSurface) == PEACH_OK);
+    textHost(cullCore);
     check(peach_txn_begin(cullCore, cullSurface, &txn) == PEACH_OK);
     const Styles card = {{"display", "block"}, {"height", "48px"}, {"position", "relative"}};
     const Styles zero = {{"display", "block"}, {"height", "0px"}};
     const auto root = cssNode(PEACH_NODE_BOX, PEACH_NODE_NONE,
         {{"display", "block"}, {"width", "360px"}, {"height", "640px"}});
     check(peach_surface_set_root(cullCore, cullSurface, root) == PEACH_OK);
-    const auto main = cssNode(PEACH_NODE_BOX, root, {{"display", "block"}, {"width", "360px"},
-        {"height", "400px"}, {"overflow-y", "auto"}, {"padding", "48px 24px"}}, "main");
+    check(peach_scroll_host(cullCore, cullSurface, PEACH_SCROLL_HOST_PLATFORM) == PEACH_OK);
+    const Styles mainStyle = {{"display", "block"}, {"width", "360px"}, {"height", "400px"},
+        {"overflow-y", "auto"}, {"padding", "48px 24px"}};
+    const auto main = cssNode(PEACH_NODE_BOX, root, mainStyle, "main");
     const auto teal = cssNode(PEACH_NODE_BOX, main, card);
     const auto contentsDiv = cssNode(PEACH_NODE_BOX, main, {{"display", "contents"}});
     const auto purple = cssNode(PEACH_NODE_BOX, contentsDiv, card);
     const auto zeroDiv = cssNode(PEACH_NODE_BOX, main, zero);
     const auto zeroCard = cssNode(PEACH_NODE_BOX, zeroDiv, card);
+    const Styles row = {{"display", "block"}, {"height", "40px"}};
+    const Styles label = {{"display", "block"}, {"position", "absolute"}, {"width", "1px"}, {"height", "1px"}};
+    const auto nearRow = cssNode(PEACH_NODE_BOX, main, row);
+    const auto nearLabel = cssNode(PEACH_NODE_BOX, nearRow, label, "span");
+    // a label painted in a box that is itself painted past two scrollers
+    const auto nested = cssNode(PEACH_NODE_BOX, main, {{"display", "block"}, {"height", "100px"}, {"overflow-y", "auto"}});
+    cssNode(PEACH_NODE_BOX, nested, {{"display", "block"}, {"height", "600px"}});
+    const auto carrier = cssNode(PEACH_NODE_BOX, nested, {{"display", "block"}, {"position", "absolute"},
+        {"opacity", "0.9"}, {"width", "40px"}, {"height", "20px"}});
+    const auto carriedLabel = cssNode(PEACH_NODE_BOX,
+        cssNode(PEACH_NODE_BOX, carrier, {{"display", "block"}}), label, "span");
+    cssNode(PEACH_NODE_BOX, nested, {{"display", "block"}, {"height", "200px"}});
     cssNode(PEACH_NODE_BOX, main, {{"display", "block"}, {"height", "3000px"}}, "p");
     const auto footer = cssNode(PEACH_NODE_BOX, main, {{"display", "block"}, {"height", "40px"}}, "footer");
     const auto farInner = cssNode(PEACH_NODE_BOX, footer, {{"display", "block"}, {"height", "20px"}});
-    // fixed below main's 400px scroll box to verify hoisted sight escapes the scroll clip too
     const auto fixedBar = cssNode(PEACH_NODE_BOX, footer, {{"display", "block"}, {"position", "fixed"},
         {"bottom", "24px"}, {"left", "24px"}, {"right", "24px"}, {"height", "48px"}});
     const auto farWrap = cssNode(PEACH_NODE_BOX, main, zero);
     const auto farCard = cssNode(PEACH_NODE_BOX, farWrap, card);
+    const auto farRow = cssNode(PEACH_NODE_BOX, main, row);
+    const auto farLabel = cssNode(PEACH_NODE_BOX, farRow, label, "span");
     const auto fixedText = cssNode(PEACH_NODE_TEXT, fixedBar, {}, "#text");
     check(peach_txn_set_text(txn, fixedText, "Fixed bar", 9) == PEACH_OK);
     check(peach_txn_commit(txn) == PEACH_OK);
     check(peach_core_frame(cullCore, cullSurface, 0) == PEACH_OK);
-    const auto noopPeers = [](void*, const peach_layer_peer*, size_t) {};
-    check(peach_layers_read(cullCore, cullSurface, nullptr, nullptr, noopPeers) == PEACH_OK);
-    std::unordered_set<peach_node> visited;
-    struct WalkState { peach_core* core; std::unordered_set<peach_node>* visited; } walkState{cullCore, &visited};
-    const auto visitNode = [](void* user, const peach_mount_node* node) {
-      static_cast<WalkState*>(user)->visited->insert(node->node);
-    };
-    const auto skipNode = [](void* user, int slot, const peach_damage::Damage& sight) {
-      auto* c = static_cast<WalkState*>(user)->core;
-      return peach_core_impl::layersNodeFar(c, slot) || !peach_core_impl::layersInSight(c, slot, sight);
-    };
-    check(peach_core_impl::readMount(cullCore, cullSurface, visitNode, &walkState, false, false, nullptr, skipNode) == PEACH_OK);
+    const auto walk = [&] { readViews(cullCore, cullSurface); };
+    walk();
     check(visited.contains(teal));
     check(visited.contains(purple));
     check(visited.contains(zeroCard));
@@ -649,6 +737,8 @@ static void contract() {
     check(!visited.contains(farInner));
     check(!visited.contains(farWrap));
     check(!visited.contains(farCard));
+    check(visited.contains(nearRow) && visited.contains(nearLabel));
+    check(!visited.contains(farRow));
     {
       const peach_core_impl::SurfaceScope scope(cullCore, cullSurface);
       check(!peach_core_impl::layersOutOfSight(cullCore, peach_core_impl::slotOf(cullCore, purple)));
@@ -656,17 +746,166 @@ static void contract() {
       check(!peach_core_impl::layersOutOfSight(cullCore, peach_core_impl::slotOf(cullCore, fixedText)));
       check(peach_core_impl::layersOutOfSight(cullCore, peach_core_impl::slotOf(cullCore, farCard)));
     }
+    const auto scrollTo = [&](peach_node scroller, double y, double time) {
+      check(peach_scroll_report(cullCore, cullSurface, scroller, PEACH_SCROLL_MOVED, 0, y, 0, 0, time,
+          PEACH_SCROLL_USER) == PEACH_OK);
+      walk();
+    };
+    check(!visited.contains(carrier) && !visited.contains(carriedLabel));
+    scrollTo(nested, 600, 1);
+    check(visited.contains(carrier) && visited.contains(carriedLabel));
+    scrollTo(nested, 0, 2);
+    check(!visited.contains(carrier) && !visited.contains(carriedLabel));
+    double frameTime = 3;
+    for (const bool positioned : {true, false}) {
+      check(peach_txn_begin(cullCore, cullSurface, &txn) == PEACH_OK);
+      Styles style = mainStyle;
+      if (positioned) style.emplace_back("position", "relative");
+      cssStyle(main, style, "main");
+      check(peach_txn_commit(txn) == PEACH_OK);
+      check(peach_core_frame(cullCore, cullSurface, frameTime++) == PEACH_OK);
+      walk();
+      check(visited.contains(nearRow) && visited.contains(nearLabel) && visited.contains(purple));
+      check(!visited.contains(farRow) && !visited.contains(farInner));
+    }
+    // the labelled rows trade places without dropping the fixed bar
+    scrollTo(main, 3000, 5);
+    check(visited.contains(farRow) && visited.contains(farLabel) && visited.contains(farInner));
+    check(!visited.contains(nearRow) && visited.contains(fixedBar));
+    scrollTo(main, 0, 6);
+    check(visited.contains(fixedBar) && visited.contains(nearRow) && visited.contains(nearLabel));
+    check(!visited.contains(farInner) && !visited.contains(farRow));
+    // a row that moves is judged where it comes to
+    check(peach_txn_begin(cullCore, cullSurface, &txn) == PEACH_OK);
+    check(peach_txn_insert(txn, main, farRow, teal) == PEACH_OK);
+    check(peach_txn_commit(txn) == PEACH_OK);
+    check(peach_core_frame(cullCore, cullSurface, 7) == PEACH_OK);
+    walk();
+    check(visited.contains(farRow) && visited.contains(farLabel) && !visited.contains(farInner));
     // removing the fixed bar lets the far footer return to culled state
     check(peach_txn_begin(cullCore, cullSurface, &txn) == PEACH_OK);
     check(peach_txn_remove(txn, fixedBar) == PEACH_OK);
     check(peach_txn_commit(txn) == PEACH_OK);
     check(peach_core_frame(cullCore, cullSurface, 16) == PEACH_OK);
-    check(peach_layers_read(cullCore, cullSurface, nullptr, nullptr, noopPeers) == PEACH_OK);
-    visited.clear();
-    check(peach_core_impl::readMount(cullCore, cullSurface, visitNode, &walkState, false, false, nullptr, skipNode) == PEACH_OK);
+    walk();
     check(!visited.contains(footer));
     check(visited.contains(purple));
     peach_core_destroy(cullCore);
+  }
+
+  // mounted rows must include the focus and both tab neighbors of each kind
+  for (const bool readsLayers : {true, false}) {
+    using Fact = peach_core_impl::LayerPlatformFact;
+    size_t frames = 0;
+    peach_host_services services{};
+    services.user = &frames;
+    services.request_frame = [](void* user, peach_surface) { ++*static_cast<size_t*>(user); };
+    peach_core* listCore = nullptr;
+    check(peach_core_create(&services, &listCore) == PEACH_OK);
+    peach_surface listSurface;
+    peach_device listDevice{};
+    listDevice.personality = PEACH_PERSONALITY_IOS;
+    listDevice.width = 360; listDevice.height = 640; listDevice.scale = 2;
+    check(peach_surface_create(listCore, &listDevice, &listSurface) == PEACH_OK);
+    check(peach_txn_begin(listCore, listSurface, &txn) == PEACH_OK);
+    const auto page = cssNode(PEACH_NODE_BOX, PEACH_NODE_NONE, {{"display", "block"}, {"width", "360px"}, {"height", "640px"}});
+    check(peach_surface_set_root(listCore, listSurface, page) == PEACH_OK);
+    const auto list = cssNode(PEACH_NODE_BOX, page, {{"display", "block"}, {"height", "400px"}, {"overflow-y", "auto"}});
+    std::vector<peach_node> rows, controls;
+    for (int at = 0; at < 60; ++at) {
+      rows.push_back(cssNode(PEACH_NODE_BOX, list, {{"display", "block"}, {"height", "40px"}}));
+      controls.push_back(cssNode(PEACH_NODE_BOX, rows.back(), {{"display", "block"}, {"height", "20px"}}, "button"));
+      const peach_focus_record record{PEACH_FOCUS_FOCUSABLE, 0};
+      check(peach_txn_set_focus(txn, controls.back(), &record) == PEACH_OK);
+    }
+    check(peach_txn_commit(txn) == PEACH_OK);
+    double time = 0;
+    std::unordered_set<uint32_t> layers;
+    const auto readLayers = [&] {
+      check(peach_layers_read(listCore, listSurface, [](void* user, const double* values, size_t count) {
+        using Tree = peach_composite::LayerTree;
+        auto& found = *static_cast<std::unordered_set<uint32_t>*>(user);
+        for (size_t at = 0; at < count; at += 1 + Tree::operands(values, at)) {
+          if (values[at] == peach_composite::kOpCreate) found.insert(uint32_t(values[at + 1]));
+          if (values[at] == peach_composite::kOpDestroy) found.erase(uint32_t(values[at + 1]));
+        }
+      }, &layers) == PEACH_OK);
+    };
+    const auto present = [&](peach_node node) {
+      return readsLayers ? layers.contains(peach_layers_id(node)) : visited.contains(node);
+    };
+    const auto mounted = [&] {
+      check(peach_core_frame(listCore, listSurface, time += 16) == PEACH_OK);
+      if (readsLayers) readLayers();
+      else readViews(listCore, listSurface);
+      std::vector<int> far;
+      for (int at = 0; at < 60; ++at) {
+        const bool stands = present(controls[at]);
+        check(present(rows[at]) == stands);
+        if (at >= 25 && stands) far.push_back(at);
+      }
+      check(present(controls[0]));
+      return far;
+    };
+    const auto focus = [&](int at) {
+      const size_t before = frames;
+      check(peach_focus_set(listCore, listSurface, controls[at], PEACH_FOCUS_ORIGIN_NATIVE, nullptr) == PEACH_OK);
+      return frames - before;
+    };
+    check(mounted().empty());
+    // a page that holds no such control is asked for no frame
+    check(focus(0) == 0);
+    for (const auto node : controls) peach_core_impl::layersSetPlatformFact(listCore, node, Fact::attachment, true);
+    check(mounted().size() == 35);
+    for (int at = 0; at < 60; ++at) {
+      peach_core_impl::layersSetPlatformFact(listCore, controls[at], Fact::framed, true);
+      peach_core_impl::layersSetPlatformFact(listCore, controls[at], at % 10 ? Fact::control : Fact::field, true);
+    }
+    // from the first the last of each kind comes before
+    check(mounted() == std::vector{50, 59});
+    check(peach_txn_begin(listCore, listSurface, &txn) == PEACH_OK);
+    const peach_focus_record priority{PEACH_FOCUS_FOCUSABLE, 1};
+    check(peach_txn_set_focus(txn, controls[48], &priority) == PEACH_OK);
+    check(peach_txn_commit(txn) == PEACH_OK);
+    check(mounted() == std::vector{48, 50});
+    check(focus(35) == 1);
+    check(mounted() == std::vector{30, 34, 35, 36, 40});
+    // one that is gone or takes no focus is passed
+    check(peach_txn_begin(listCore, listSurface, &txn) == PEACH_OK);
+    const peach_focus_record passed{PEACH_FOCUS_FOCUSABLE, -1};
+    check(peach_txn_set_focus(txn, controls[36], &passed) == PEACH_OK);
+    cssStyle(controls[34], {{"display", "none"}}, "button");
+    check(peach_txn_commit(txn) == PEACH_OK);
+    check(mounted() == std::vector{30, 33, 35, 37, 40});
+    const auto restyle = [&](bool gone) {
+      check(peach_txn_begin(listCore, listSurface, &txn) == PEACH_OK);
+      cssStyle(rows[33], {{"display", gone ? "none" : "block"}, {"height", "40px"}});
+      cssStyle(controls[37], {{"display", "block"}, {"height", "20px"}, {"visibility", gone ? "hidden" : "visible"}}, "button");
+      peach_core_impl::CssInlineElementRecord record;
+      record.begin("button", {}, {{gone ? "disabled" : "type", ""}});
+      record.text("display", "block");
+      record.text("height", "20px");
+      const auto bytes = record.finish();
+      check(peach_txn_css_element(txn, controls[40], bytes.data(), bytes.size()) == PEACH_OK);
+      check(peach_txn_commit(txn) == PEACH_OK);
+    };
+    restyle(true);
+    check(mounted() == std::vector{30, 32, 35, 38, 50});
+    check(peach_txn_begin(listCore, listSurface, &txn) == PEACH_OK);
+    cssStyle(rows[36], {{"display", "block"}, {"height", "40px"}, {"opacity", "0.5"}});
+    check(peach_txn_commit(txn) == PEACH_OK);
+    check(mounted() == std::vector{30, 32, 35, 38, 50});
+    restyle(false);
+    check(mounted() == std::vector{30, 33, 35, 37, 40});
+    // blur and refocus within one frame
+    check(peach_focus_set(listCore, listSurface, PEACH_NODE_NONE, PEACH_FOCUS_ORIGIN_NATIVE, nullptr) == PEACH_OK);
+    restyle(true);
+    focus(35);
+    check(mounted() == std::vector{30, 32, 35, 38, 50});
+    for (const auto node : controls) for (const auto fact : {Fact::field, Fact::control, Fact::framed, Fact::attachment})
+      peach_core_impl::layersSetPlatformFact(listCore, node, fact, false);
+    check(mounted().empty());
+    peach_core_destroy(listCore);
   }
 }
 

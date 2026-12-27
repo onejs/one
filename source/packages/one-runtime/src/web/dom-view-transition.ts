@@ -1,5 +1,6 @@
 import { DOMList } from '../core/web/dom-list'
 import { PeachRange, type PeachSelection } from '../core/web/dom-selection'
+import type { EventTarget } from './dom-event-target'
 import type { PeachInstance } from './react-client'
 
 export const enum ViewTransitionStage {
@@ -20,7 +21,7 @@ export type ViewTransitionUpdate =
   | UpdateCallback
   | { update?: UpdateCallback; types?: string[] }
 
-export type PeachDocument = {
+export type PeachDocument = EventTarget & {
   readonly defaultView: object
   startViewTransition(update?: ViewTransitionUpdate): PeachViewTransition
   getSelection(): PeachSelection
@@ -123,12 +124,17 @@ export function createPeachDocument(
   runUpdate: (update: UpdateCallback) => unknown,
   flush: () => void,
   selection: PeachSelection,
+  events: EventTarget,
   defaultView: () => object,
   select: (selector: string) => PeachInstance[],
 ): { document: PeachDocument; skip: () => void } {
   const { startViewTransition, skip } = createViewTransitions(capture, runUpdate, flush)
   return {
     document: {
+      // events bubble through the shared document, even with a window per root
+      addEventListener: events.addEventListener.bind(events),
+      removeEventListener: events.removeEventListener.bind(events),
+      dispatchEvent: events.dispatchEvent.bind(events),
       get defaultView() {
         return defaultView()
       },

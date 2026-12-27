@@ -10,33 +10,9 @@ import {
 import type { PeachCore, PeachNode } from '../../web/coreContract'
 
 const controls = new Map<PeachNode, 'androidDateInput' | 'androidRangeInput'>()
-const selects = new Set<PeachNode>()
 
 export function supportsAndroidInput(type: InputType) {
   return supportsNativeInput(type) || isDateInput(type) || type === 'range'
-}
-
-export const configureAndroidSelect: NonNullable<PeachCore['configureSelect']> = (
-  node,
-  spec,
-  change,
-) => {
-  selects.add(node)
-  containerListeners.set(node, ({ event, payload }) => {
-    const { key, eventCount } = payload
-    if (event === 'change' && typeof key === 'string' && typeof eventCount === 'number')
-      change(key, eventCount)
-  })
-  const record = new ContainerRecord(ContainerKind.androidSelect)
-    .flag(true)
-    .string(spec.selection)
-    .string(spec.label)
-    .flag(spec.disabled)
-    .number(spec.acknowledged)
-    .count(spec.options.length)
-  for (const option of spec.options)
-    record.string(option.key).string(option.label).flag(option.disabled)
-  sendNativeContainer(node, 'androidSelect', record.bytes())
 }
 
 export const configureAndroidInput: NonNullable<PeachCore['configureInput']> = (
@@ -91,14 +67,6 @@ export const configureAndroidInput: NonNullable<PeachCore['configureInput']> = (
 }
 
 export function clearAndroidInput(node: PeachNode) {
-  if (selects.delete(node)) {
-    containerListeners.delete(node)
-    sendNativeContainer(
-      node,
-      'androidSelect',
-      new ContainerRecord(ContainerKind.androidSelect).flag(false).bytes(),
-    )
-  }
   const control = controls.get(node)
   if (control) {
     controls.delete(node)

@@ -70,7 +70,7 @@ enum Kind : uint32_t {
   kAndroidTabs = 0x260,
   kAndroidKotlinSource = 0x261,
   kAndroidDateInput = 0x262,
-  kAndroidSelect = 0x263,
+  kDomSelect = 0x263,
   kAndroidToolbar = 0x264,
   kAndroidMenu = 0x265,
   kAndroidCompose = 0x266,

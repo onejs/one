@@ -54,7 +54,8 @@ export function Toggle({
   const pressed = group ? group.state.value.includes(value) : (pressedProp ?? inner)
   // a disabled Toolbar or Toolbar.Group disables its toggles, which stay in its
   // tab order as its other items do
-  const barDisabled = use(ToolbarContext)?.disabled ?? false
+  const toolbar = use(ToolbarContext)
+  const barDisabled = toolbar?.disabled ?? false
   const disabled = disabledProp || barDisabled || (group?.state.disabled ?? false)
   const inert = barDisabled && !disabledProp && !(group?.state.disabled ?? false)
   const item = useRovingItem(roving, { focusable: !disabled || inert, preferred: false })
@@ -73,7 +74,7 @@ export function Toggle({
   if (
     NativeToggle &&
     text &&
-    !roving &&
+    (!roving || (group && !toolbar && !props.className && !props.style)) &&
     !props.render &&
     !props.onClick &&
     !hasSkinRole(children, skin, props.skin ?? 'toggle')
@@ -81,7 +82,7 @@ export function Toggle({
     return renderPart(
       'div',
       state,
-      stateAttributes({ pressed, disabled }),
+      { ...stateAttributes({ pressed, disabled }), ...(roving && item) },
       {
         ...props,
         children: (

@@ -307,6 +307,8 @@ export async function buildWorldWasm(
     '-o',
     wasm,
     '--all-features',
+    // a tail call from a split module into the base one kills the page on arm64e iOS WebKit.
+    '--disable-tail-call',
     '--no-inline=*peach_web_world_animat*',
     '--no-inline=*peach::world::animation::*',
     '--no-inline=*peach::world::Animator::*',

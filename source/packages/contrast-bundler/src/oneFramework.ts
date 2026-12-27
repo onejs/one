@@ -3,6 +3,7 @@ import type { Platform, ResolutionOverrides, ResolverOptions } from './types.ts'
 
 export const ONE_V3_FRAMEWORK = 'one'
 export const ONE_V3_FRAMEWORK_SOURCE = 'packages/one-v3'
+export const ONE_V3_REACT_DOM = 'packages/one-runtime/src/web/react-dom.ts'
 export const ONE_PEACH_TENANT_HOST_MODULE = 'peachsim/one-tenant'
 export const PEACH_CORE_ABI_HOST_PREFIX = 'peach-core-abi'
 // installed by the tenant and swift mount before the app bundle runs
@@ -68,6 +69,7 @@ export function oneV3NativeResolver(
 ): Partial<ResolverOptions> & Pick<ResolverOptions, 'unstable_conditionNames'> {
   const modules = `${projectRoot}/node_modules`
   const framework = `${modules}/${ONE_V3_FRAMEWORK}/${ONE_V3_FRAMEWORK_SOURCE}`
+  const reactDOM = `${modules}/${ONE_V3_FRAMEWORK}/${ONE_V3_REACT_DOM}`
   const appModule =
     platform === 'android'
       ? `${framework}/src/app/app.ui.android.ts`
@@ -88,6 +90,7 @@ export function oneV3NativeResolver(
         specifier: `${framework}/src/jsx-dev-runtime.ts`,
         esm: true,
       },
+      'react-dom': { specifier: reactDOM, esm: true, exceptImporter: reactDOM },
       ...Object.fromEntries(
         Object.entries(nativeSubpaths(platform)).map(([specifier, file]) => [
           specifier,
@@ -123,7 +126,7 @@ export function oneV3NativeResolver(
     },
     overrides: {
       absorbedPackages: {},
-      fromProjectRoot: ['react', 'scheduler'],
+      fromProjectRoot: ['react', 'react-dom', 'scheduler'],
       emptySpecifiers: [
         '^node:async_hooks$',
         '_middleware.tsx?$',

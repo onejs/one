@@ -99,6 +99,8 @@ export async function typecheck(
           [
             'swiftc',
             '-emit-sil',
+            // only errors prune bindings. formatting the discarded warnings dominates UIKit.
+            '-suppress-warnings',
             '-o',
             '/dev/null',
             ...target(sdk).args,

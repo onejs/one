@@ -1,6 +1,6 @@
 export * from '../ui/controls'
 export { Camera } from '../platform/camera/index.tsx'
-export { Blur } from '../platform/effects/Blur.tsx'
+export { Blur } from '../platform/effects/Blur.desktop.native'
 export { Portal, PortalHost } from '../platform/OverlayPortal.ios'
 export { Glass } from '../platform/ui/Glass'
 export { SafeArea } from '../router/safeAreaUI.desktop'

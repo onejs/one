@@ -425,9 +425,9 @@ namespace peach_backdrop {
 void beginWalk();
 std::optional<peach_scene::ScreenPoint> sourcePortalOffset(int portal, int source);
 void bumpSubtreeDataGen(int slot);
-void clearSubtreeMemos();
 void dropSubtreeMemo(int slot);
-bool hasAnySubtreeMemo();
+void retireDependencies(int slot);
+bool hasDependencies();
 bool dependencies(int slot, std::vector<double>& inputs);
 }  // namespace peach_backdrop
 
@@ -700,7 +700,7 @@ struct Walk {
 struct ScrollVisit {
     int slot;
     int tag;
-    uint32_t layerGeneration;
+    uint64_t layerGeneration;
     uint64_t revision;
     double boundsGen, selfGen, subGen, opacity, scrollX, scrollY;
     // what a strip check reads to tell the node's own changes from its subtree's
@@ -1383,6 +1383,8 @@ extern double batchOutputVersion;
 extern std::vector<double> extentOwnGenerations;
 extern std::vector<double> extentParameterGenerations;
 void invalidateExtentParameters(int slot);
+bool hasPaintExtents();
+void retirePaintExtents(int slot);
 
 constexpr int kPaintExtentDescendants = 512;
 constexpr int kPaintExtentAncestors = 1024;
@@ -1617,7 +1619,6 @@ inline const AndroidSwitchRecord* androidSwitch(int slot) {
 }
 extern std::vector<FadingEdgeRecord> fadingEdges;
 extern std::vector<int32_t> paintedImages;
-extern std::vector<uint64_t> demandedImages;
 extern std::vector<sk_sp<SkBlender>> slotBlenders;
 extern std::vector<bool> slotBackdropMatrix;
 extern double motionMaxBytes;
@@ -1650,7 +1651,6 @@ inline bool isBlenderMode(int blendMode) {
 
 double shadowMotionDivisor(int slot, int tag, double w, double h, const double* radii,
                            double sigma, double motionMs);
-void demandImportedImage(int slot);
 double recordingScale(const Walk& walk);
 double recordingPendingScale(SkCanvas* canvas);
 void addInk(Walk& walk, const SkRect& local);
@@ -1709,13 +1709,11 @@ struct LiveImageCache {
     double dpr = 0;
     double paintEpoch = -1;
     uint64_t frameRevision = 0;
-    double lastChangeMs = -INFINITY;
     std::string uri;
     std::shared_ptr<const peach_image::DeviceFrameSlot> frameSlot;
     ImageRecord record;
 };
 extern peach_style_store::SlotPool<LiveImageCache> liveImages;
-extern std::vector<double> imageLastChangeMs;
 #endif
 
 const ImageRecord* opaqueImageRecord(int slot);

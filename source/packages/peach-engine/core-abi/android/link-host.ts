@@ -8,9 +8,9 @@ import {
   rmSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
-import { availableParallelism } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { loadOneOptions } from '@one/bundler/project-options'
+import { mapLimit } from '../../../../src/helpers/mapLimit'
 import {
   readAndroidModulesPlan,
   type AndroidModuleInputs,
@@ -22,7 +22,7 @@ import {
   nativeSkiaLibraries,
   nativeSkiaTree,
 } from '../closure/nativeSkia'
-import { createObjectCompiler } from '../closure/objectCompiler'
+import { createObjectCompiler, nativeBuildJobs } from '../closure/objectCompiler'
 import { skiaDrawingModules } from '../closure/skiaDrawingModules'
 import { drawingBindingSources } from '../drawing/binding-sources'
 import { buildAndroidKotlinSources } from './native-sources'
@@ -166,12 +166,7 @@ export async function linkAndroidHost({
       [clang.target, '-fPIC', '--version'],
       { encoding: 'utf8', windowsHide: true },
     )
-    const slots = Math.max(
-      1,
-      Number(process.env.TM_EXEC_CPU_CORES) ||
-        Number(process.env.CONTRAST_HEAVY_CPU_CORES) ||
-        availableParallelism(),
-    )
+    const slots = nativeBuildJobs()
     drawingLibraries.push(
       ...(await skiaDrawingModules(
         realpathSync(skia),
@@ -296,74 +291,59 @@ export async function linkAndroidHost({
       ],
       run: runAsync,
     })
-    const slots = Math.max(
-      1,
-      Math.min(
-        Number(process.env.TM_EXEC_CPU_CORES) ||
-          Number(process.env.CONTRAST_HEAVY_CPU_CORES) ||
-          availableParallelism(),
-        16,
-      ),
-    )
+    const slots = Math.min(nativeBuildJobs(), 16)
     const objects = hostSources.map(({ source }, index) =>
       join(objDir, `${index}-${basename(source)}.o`),
     )
-    let next = 0
-    const worker = async () => {
-      while (next < hostSources.length) {
-        const index = next++
-        const { source, extra } = hostSources[index]!
-        await compileObject(source, objects[index]!, compileFlags, extra)
-      }
-    }
-    await Promise.all(Array.from({ length: Math.min(slots, hostSources.length) }, worker))
-    await Promise.all([
-      runAsync(clang.cxx, [
-        clang.target,
-        '-shared',
-        '-fPIC',
-        '-O2',
-        ...(sharedNitro ? [] : ['-static-libstdc++']),
-        '-Wl,--no-undefined',
-        '-Wl,-O2,--gc-sections',
-        // the functions a launch runs sit together, so it loads those and not the 64 KB around each.
-        // they keep the linker's own order: sorted by first use, a launch takes longer
-        '-Wl,--symbol-ordering-file=' + join(host, 'startup.order'),
-        '-Wl,--no-warn-symbol-ordering',
-        // the app strips it, keeping this copy to symbolicate the crashes of its build
-        '-Wl,--build-id=sha1',
-        '-Wl,--pack-dyn-relocs=android+relr',
-        '-Wl,-z,max-page-size=16384',
-        '-Wl,--version-script=' + join(host, 'exports.map'),
-        ...objects,
-        ...extraLinkInputs,
-        resolve(corePath, 'libpeach-core.a'),
-        join(markdownBuild, 'libpeachmarkdown.a'),
-        ...readdirSync(pathOps)
-          .sort()
-          .filter((name) => name.endsWith('.o'))
-          .map((name) => join(pathOps, name)),
-        '-Wl,--start-group',
-        ...archives,
-        ...drawingLibraries,
-        '-Wl,--end-group',
-        resolve(bunLibrary),
-        ...(sharedNitro
-          ? ['libNitroModules.so', 'libjsi.so'].map((name) => join(output, name))
-          : []),
-        '-ldl',
-        '-landroid',
-        '-ljnigraphics',
-        '-llog',
-        '-o',
-        pending,
-      ]),
-      runAsync(androidNdkTool(ndk, 'llvm-strip'), [
-        '--strip-all',
-        '-o',
-        pendingEngine,
-        resolve(bunLibrary),
-      ]),
+    await mapLimit(hostSources, slots, ({ source, extra }, index) =>
+      compileObject(source, objects[index]!, compileFlags, extra),
+    )
+    await runAsync(clang.cxx, [
+      clang.target,
+      '-shared',
+      '-fPIC',
+      '-O2',
+      ...(sharedNitro ? [] : ['-static-libstdc++']),
+      '-Wl,--no-undefined',
+      '-Wl,--threads=' + slots,
+      '-Wl,-O2,--gc-sections',
+      // the functions a launch runs sit together, so it loads those and not the 64 KB around each.
+      // they keep the linker's own order: sorted by first use, a launch takes longer
+      '-Wl,--symbol-ordering-file=' + join(host, 'startup.order'),
+      '-Wl,--no-warn-symbol-ordering',
+      // the app strips it, keeping this copy to symbolicate the crashes of its build
+      '-Wl,--build-id=sha1',
+      '-Wl,--pack-dyn-relocs=android+relr',
+      '-Wl,-z,max-page-size=16384',
+      '-Wl,--version-script=' + join(host, 'exports.map'),
+      ...objects,
+      ...extraLinkInputs,
+      resolve(corePath, 'libpeach-core.a'),
+      join(markdownBuild, 'libpeachmarkdown.a'),
+      ...readdirSync(pathOps)
+        .sort()
+        .filter((name) => name.endsWith('.o'))
+        .map((name) => join(pathOps, name)),
+      '-Wl,--start-group',
+      ...archives,
+      ...drawingLibraries,
+      '-Wl,--end-group',
+      resolve(bunLibrary),
+      ...(sharedNitro
+        ? ['libNitroModules.so', 'libjsi.so'].map((name) => join(output, name))
+        : []),
+      '-ldl',
+      '-landroid',
+      '-ljnigraphics',
+      '-llog',
+      '-o',
+      pending,
+    ])
+    await runAsync(androidNdkTool(ndk, 'llvm-strip'), [
+      '--strip-all',
+      '-o',
+      pendingEngine,
+      resolve(bunLibrary),
     ])
     renameSync(pendingEngine, join(output, 'libbun.so'))
     renameSync(pending, join(output, 'libpeach.so'))

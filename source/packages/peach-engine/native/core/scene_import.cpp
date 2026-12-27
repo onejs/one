@@ -1,3 +1,4 @@
+#include "../paint/text_input_visual.h"
 #include "../text/word_fade_ink.h"
 #include "peach_core_list.h"
 #include "scene_import.h"
@@ -272,10 +273,11 @@ bool validRecord(const peach_scene_record& head, const Record& record) {
     }
     case PEACH_SCENE_CARET: {
       if (!record.length) return true;
-      if (record.length != 7 * sizeof(double)) return false;
-      const auto caret = read<std::array<double, 7>>(record.bytes);
+      using peach_text_input::CaretPaint;
+      if (record.length != sizeof(CaretPaint)) return false;
+      const auto caret = read<CaretPaint>(record.bytes);
       return std::all_of(caret.begin(), caret.end(), [](double value) { return std::isfinite(value); }) &&
-          caret[2] >= 0 && caret[6] >= 0 && caret[6] <= 1;
+          caret[2] >= 0 && caret[6] >= 0 && caret[6] <= 1 && caret[7] >= 0 && caret[7] <= 1;
     }
     case PEACH_SCENE_EDIT_MENU: {
       if (!record.length) return true;
@@ -474,6 +476,7 @@ int32_t validateRecord(const peach_scene_record& head, Record& record,
     case PEACH_SCENE_GLASS_PROGRAM:
     case PEACH_SCENE_CONTROLLER_ACCESSIBILITY:
     case PEACH_SCENE_HOST_METADATA:
+    case PEACH_SCENE_ONE_ACCESSIBILITY:
     case PEACH_SCENE_SCROLL_POSITION: {
       if (record.length % sizeof(double) || !validate) return SceneImports::kValidateInvalid;
       const int32_t res = validate(user, head.type, record.bytes, record.length, canSkipFreshFull);
@@ -549,9 +552,10 @@ void applyRecord(void* user, int slot, const Payload& payload, const uint8_t* by
       const auto node = read<peach_scene_node_record>(bytes);
       auto& entry = *nodeRecord;
       entry.tag = node.tag;
-      entry.flags = (entry.flags & ~(kRotationUsesArrivingFrame | kImportedReactChild)) |
+      entry.flags = (entry.flags & ~(kRotationUsesArrivingFrame | kImportedReactChild | kImportedOneNode)) |
           (node.hostFlags & kNodeHostRotationUsesArrivingFrame ? kRotationUsesArrivingFrame : 0u) |
-          (node.hostFlags & kNodeHostReactAuthored ? kImportedReactChild : 0u);
+          (node.hostFlags & kNodeHostReactAuthored ? kImportedReactChild : 0u) |
+          (node.hostFlags & kNodeHostOne ? kImportedOneNode : 0u);
       const bool created = (payload.value & SceneImports::kNodeCreated) != 0;
       if (!created || (node.hostFlags & (kNodeHostPaper | kNodeHostAndroidLinearText |
                                          kNodeHostSvgColorUsesPaintOpacity)) ||
@@ -1121,7 +1125,8 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
     } else if (skipNonVisual &&
                (head.type == PEACH_SCENE_HIT || head.type == PEACH_SCENE_LAYOUT_PLACEMENT ||
                 head.type == PEACH_SCENE_CONTROLLER_ACCESSIBILITY ||
-                head.type == PEACH_SCENE_HOST_METADATA || head.type == PEACH_SCENE_GUEST_VIEW)) {
+                head.type == PEACH_SCENE_HOST_METADATA ||
+                head.type == PEACH_SCENE_ONE_ACCESSIBILITY || head.type == PEACH_SCENE_GUEST_VIEW)) {
       if (head.flags || !head.node || !(head.node >> 32))
         return fail(PEACH_E_SCHEMA, index, head.type, "invalid record payload");
       bool keepGuest = false;
@@ -1697,9 +1702,10 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
           const auto node = read<peach_scene_node_record>(edit.nodeBytes);
           auto& entry = *slotsBase[slot].record;
           entry.tag = node.tag;
-          entry.flags = (entry.flags & ~(kRotationUsesArrivingFrame | kImportedReactChild)) |
+          entry.flags = (entry.flags & ~(kRotationUsesArrivingFrame | kImportedReactChild | kImportedOneNode)) |
               (node.hostFlags & kNodeHostRotationUsesArrivingFrame ? kRotationUsesArrivingFrame : 0u) |
               (node.hostFlags & kNodeHostReactAuthored ? kImportedReactChild : 0u) |
+              (node.hostFlags & kNodeHostOne ? kImportedOneNode : 0u) |
               (node.kind == PEACH_NODE_TEXT ? kTextHostRecord : 0u);
           if (__builtin_expect((node.hostFlags & (kNodeHostPaper | kNodeHostAndroidLinearText |
                                  kNodeHostSvgColorUsesPaintOpacity)) ||

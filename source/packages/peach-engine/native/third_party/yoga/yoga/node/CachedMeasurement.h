@@ -22,12 +22,17 @@ struct CachedMeasurement {
   SizingMode widthSizingMode{SizingMode::MaxContent};
   SizingMode heightSizingMode{SizingMode::MaxContent};
 
+  static constexpr uint8_t OwnerWidth = 1;
+  static constexpr uint8_t OwnerHeight = 2;
+  static constexpr uint8_t Content = 4;
+  uint8_t basis = 0;
   float computedWidth{-1};
   float computedHeight{-1};
 
   bool operator==(CachedMeasurement measurement) const {
     bool isEqual = widthSizingMode == measurement.widthSizingMode &&
-        heightSizingMode == measurement.heightSizingMode;
+        heightSizingMode == measurement.heightSizingMode &&
+        basis == measurement.basis;
 
     if (!yoga::isUndefined(availableWidth) ||
         !yoga::isUndefined(measurement.availableWidth)) {

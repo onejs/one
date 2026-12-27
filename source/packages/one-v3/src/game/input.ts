@@ -206,6 +206,7 @@ function keyboard(world: World, signal: AbortSignal) {
       (event) => {
         const target = event.target
         if (
+          (type === 'keyup' && held.has(event.code)) ||
           !(
             target instanceof HTMLElement &&
             (target.isContentEditable || target.matches('input, textarea, select'))

@@ -120,9 +120,9 @@ bool encodeLayout(int slot, bool suppressMinHeight, float* values, uint8_t* unit
                   uint32_t flags);
 // a DOM element a system control draws holds that control's view in its own box
 void setNativeControl(int slot, bool native);
-// refreshes CSS generated children (e.g. ::placeholder) after TextHost attaches or detaches
-void syncPlaceholderHost(int slot);
-void onLayoutApplied(int slot, bool wasBlock, bool nowBlock);
+// a field a platform text view draws shows that view's placeholder, not a generated ::placeholder box
+void setPlatformField(int slot, bool attached);
+void onLayoutApplied(int slot, bool wasBlock, bool nowBlock, bool inlineBox);
 bool isPositionedOverlay(int slot);
 bool listOverflowAnchor(int slot);
 double listProgress(int slot, uint64_t value);

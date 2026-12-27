@@ -1,5 +1,5 @@
 import * as d from 'typegpu/data'
-import { ownAssets, touchAsset } from '../assets'
+import { ownAssets, recordOf, touchAsset } from '../assets'
 import { buffer } from './buffers'
 import {
   materialStore,
@@ -223,10 +223,12 @@ export const Particles = /* @__PURE__ */ Object.assign(
     )
     ownAssets(resolved.record, variant, kernel, slots)
     if (mesh === undefined) {
-      quad ??= meshAsset({
-        ...place(plane({}), { rotation: [Math.PI / 2, 0, 0] }),
-        uv: new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]),
-      })
+      if (!quad || !recordOf(quad)) {
+        quad = meshAsset({
+          ...place(plane({}), { rotation: [Math.PI / 2, 0, 0] }),
+          uv: new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]),
+        })
+      }
       mesh = quad
     }
     return [

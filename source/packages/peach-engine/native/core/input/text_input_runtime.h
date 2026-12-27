@@ -18,6 +18,7 @@ peach_node inputNodeAtSlot(int slot);
 uint32_t inputFacts(peach_node node);
 double keyboardOffsetFor(std::u16string_view id);
 int fieldTextChild(peach_node node);
+std::optional<bool> fieldIsEmpty(peach_node node);
 struct StaticTextGrab { peach_node host; double anchor; };
 std::optional<StaticTextGrab> grabStaticText(double x, double y);
 int selectStaticWord(int slot, double x, double y);

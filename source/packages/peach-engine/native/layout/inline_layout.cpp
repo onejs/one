@@ -347,6 +347,7 @@ struct Built {
     layout(size);
     const size_t lines = paragraph->lineNumber();
     if (lines < 2 || lines > 6 || nonAscii || text.size() > 1024 ||
+        (!end.empty() && text.size() != end.back()) ||
         text.find('\n') != std::string::npos) return;
     std::vector<LineMetrics> metrics;
     paragraph->getLineMetrics(metrics);

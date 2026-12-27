@@ -5,6 +5,7 @@ import {
 } from '../platform/generated/Controls.native'
 import { htmlTextInputTraits } from '../platform/htmlTextInput'
 import { FieldContext, FormContext, useFieldControl } from './fieldContext'
+import * as Parts from './Input.tsx'
 import { renderPart, stateAttributes, useMergedRefs } from './parts'
 import { changeDetails } from './primitives/changeDetails'
 import type { ControlProps, InputOwnProps, InputProps, TextAreaProps } from './inputTypes'
@@ -160,14 +161,13 @@ function TextControl({
 }
 
 export function Input(props: InputProps): ReactElement {
+  if (props.render) return <Parts.Input {...props} />
   return <TextControl {...props} />
 }
 
 // the native field grows with its text instead of holding rows
-export function TextArea({
-  rows: _rows,
-  type: _type,
-  ...props
-}: TextAreaProps): ReactElement {
-  return <TextControl {...props} multiline />
+export function TextArea(props: TextAreaProps): ReactElement {
+  if (props.render) return <Parts.TextArea {...props} />
+  const { rows: _rows, type: _type, ...field } = props
+  return <TextControl {...field} multiline />
 }

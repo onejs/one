@@ -802,6 +802,7 @@ async function assembleCompilerPackage(
     'packages/one-v3/src/platform/storage/index.native.ts',
     'packages/one-runtime/src/ios/stack-header-contexts.ts',
     'packages/one-runtime/src/one/native-stylesheets.tsx',
+    'packages/one-runtime/src/web/react-dom.ts',
     engine + '/native/desktop-keyboard.ts',
     engine + '/macos/layout.tsx',
   ])

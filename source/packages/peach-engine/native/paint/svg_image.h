@@ -4,6 +4,7 @@
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkImage.h"
+#include "include/core/SkMatrix.h"
 #include "include/core/SkPicture.h"
 #include "include/core/SkPictureRecorder.h"
 #include "include/core/SkSurface.h"
@@ -26,7 +27,7 @@ struct SvgImage {
         return SkSize::Make(width, height);
     }
 
-    sk_sp<SkImage> raster(SkSize viewport, double scale) {
+    sk_sp<SkImage> raster(SkSize viewport, double scale, bool defer = false) {
         constexpr double maxPixels = 4096;
         if (viewport.isEmpty() || !std::isfinite(viewport.width() + viewport.height())) return {};
         scale = std::min(scale, maxPixels / std::max(viewport.width(), viewport.height()));
@@ -36,12 +37,14 @@ struct SvgImage {
         if (raster_ && viewport == rasterViewport_ && pixels == rasterPixels_) return raster_;
         const auto commands = picture(viewport);
         if (!commands) return {};
+        const auto matrix = SkMatrix::Scale(pixels.width() / viewport.width(), pixels.height() / viewport.height());
+        if (defer)
+            return SkImages::DeferredFromPicture(commands, pixels, &matrix, nullptr, SkImages::BitDepth::kU8,
+                                                  SkColorSpace::MakeSRGB());
         auto surface = SkSurfaces::Raster(SkImageInfo::Make(pixels.width(), pixels.height(),
             kRGBA_8888_SkColorType, kPremul_SkAlphaType, SkColorSpace::MakeSRGB()));
         if (!surface) return {};
-        auto* canvas = surface->getCanvas();
-        canvas->scale(pixels.width() / viewport.width(), pixels.height() / viewport.height());
-        canvas->drawPicture(commands);
+        surface->getCanvas()->drawPicture(commands, &matrix, nullptr);
         rasterViewport_ = viewport;
         rasterPixels_ = pixels;
         raster_ = surface->makeImageSnapshot();

@@ -556,6 +556,7 @@ bool StyleDocument::textValueEmpty(Node node, std::optional<bool> empty) {
 void StyleDocument::setState(Element& element, uint32_t state) {
   const uint32_t changed = element.state ^ state;
   hasInheritedState_ |= (state & Disabled) != 0;
+  disabledRevision_ += (changed & Disabled) != 0;
   element.state = state;
   if ((changed & PlaceholderShown) || ((changed & (Active | Disabled)) && isButton(element)))
     mark(element.node.slot);

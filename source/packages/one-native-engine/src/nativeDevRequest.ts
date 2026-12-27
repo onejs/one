@@ -52,12 +52,12 @@ export type NativeSocketData = {
   peach: 'ios' | 'android' | false
 }
 
-export function nativeDevStatus(root: string) {
+export function nativeDevStatus(root: string, projectName?: string) {
   return Response.json(
     {
       status: 'packager-status:running',
       oneNativeBundlePath: '/native.bundle?host=peach',
-      projectName: basename(root),
+      projectName: projectName || basename(root),
     },
     {
       headers: {

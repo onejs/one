@@ -67,53 +67,89 @@ struct ShapedEmoji {
 };
 
 struct HarfBuzzFace {
-    sk_sp<SkData> bytes;
+    sk_sp<const SkData> bytes;
     hb_face_t* face = nullptr;
+    hb_font_t* font = nullptr;
+    unsigned upem = 0;
+    bool iosCellReady = false;
+    bool hasIosCell = false;
+    double cellWidthUnits = 0;
+    double cellCenterYUnits = 0;
+
+    HarfBuzzFace() = default;
+    HarfBuzzFace(const HarfBuzzFace&) = delete;
+    HarfBuzzFace& operator=(const HarfBuzzFace&) = delete;
+    ~HarfBuzzFace() {
+        if (font) hb_font_destroy(font);
+        if (face) hb_face_destroy(face);
+    }
 };
 
-hb_face_t* harfBuzzFace(const SkTypeface& typeface) {
+std::unordered_map<SkTypefaceID, HarfBuzzFace>& harfBuzzFaces() {
     static thread_local std::unordered_map<SkTypefaceID, HarfBuzzFace> faces;
-    auto& held = faces[typeface.uniqueID()];
-    if (held.face) return held.face;
+    return faces;
+}
+
+HarfBuzzFace* harfBuzzFace(const SkTypeface& typeface) {
+    auto& held = harfBuzzFaces()[typeface.uniqueID()];
+    if (held.font) return &held;
+    if (held.face) return nullptr;
     int index = 0;
     const auto stream = typeface.openStream(&index);
     if (!stream || !stream->hasLength()) return nullptr;
-    held.bytes = SkData::MakeFromStream(stream.get(), stream->getLength());
+    held.bytes = stream->getData();
+    if (!held.bytes) held.bytes = SkData::MakeFromStream(stream.get(), stream->getLength());
     if (!held.bytes) return nullptr;
     auto* blob = hb_blob_create(static_cast<const char*>(held.bytes->data()),
         static_cast<unsigned>(held.bytes->size()), HB_MEMORY_MODE_READONLY, nullptr, nullptr);
     held.face = hb_face_create(blob, static_cast<unsigned>(index));
     hb_blob_destroy(blob);
-    return held.face;
+    held.upem = held.face ? hb_face_get_upem(held.face) : 0;
+    if (!held.face || !held.upem) return nullptr;
+    held.font = hb_font_create(held.face);
+    if (!held.font) return nullptr;
+    hb_ot_font_set_funcs(held.font);
+    hb_font_set_scale(held.font, int(held.upem) * 64, int(held.upem) * 64);
+    return &held;
 }
 
 ShapedEmoji shapeEmoji(const SkTypeface& typeface, std::u16string_view text, double size, bool ios) {
     ShapedEmoji out;
     auto* face = harfBuzzFace(typeface);
     if (!face || text.empty() || !std::isfinite(size) || !(size > 0)) return out;
-    const unsigned upem = hb_face_get_upem(face);
-    if (!upem) return out;
-    auto* font = hb_font_create(face);
-    hb_ot_font_set_funcs(font);
-    const double unit = size / (double(upem) * 64);
-    hb_font_set_scale(font, int(upem) * 64, int(upem) * 64);
+    const double unit = size / (double(face->upem) * 64);
     if (ios) {
         // the full-cell face locates the artwork independently of typographic line spacing.
-        hb_codepoint_t reference;
-        hb_glyph_extents_t box;
-        if (hb_font_get_nominal_glyph(font, U'😀', &reference) && hb_font_get_glyph_extents(font, reference, &box)) {
-            out.cellWidth = hb_font_get_glyph_h_advance(font, reference) * unit;
-            out.cellCenterY = (box.y_bearing + box.height * 0.5) * unit;
+        if (!face->iosCellReady) {
+            face->iosCellReady = true;
+            hb_codepoint_t reference;
+            hb_glyph_extents_t box;
+            if (hb_font_get_nominal_glyph(face->font, U'😀', &reference) &&
+                hb_font_get_glyph_extents(face->font, reference, &box)) {
+                face->hasIosCell = true;
+                face->cellWidthUnits = hb_font_get_glyph_h_advance(face->font, reference);
+                face->cellCenterYUnits = box.y_bearing + box.height * 0.5;
+            }
+        }
+        if (face->hasIosCell) {
+            out.cellWidth = face->cellWidthUnits * unit;
+            out.cellCenterY = face->cellCenterYUnits * unit;
         }
     }
-    auto* buffer = hb_buffer_create();
-    hb_buffer_add_utf16(buffer, reinterpret_cast<const uint16_t*>(text.data()), int(text.size()), 0,
+    struct HarfBuzzBuffer {
+        hb_buffer_t* raw = hb_buffer_create();
+        ~HarfBuzzBuffer() { if (raw) hb_buffer_destroy(raw); }
+    };
+    static thread_local HarfBuzzBuffer buffer;
+    if (!buffer.raw) return out;
+    hb_buffer_reset(buffer.raw);
+    hb_buffer_add_utf16(buffer.raw, reinterpret_cast<const uint16_t*>(text.data()), int(text.size()), 0,
         int(text.size()));
-    hb_buffer_guess_segment_properties(buffer);
-    hb_shape(font, buffer, nullptr, 0);
+    hb_buffer_guess_segment_properties(buffer.raw);
+    hb_shape(face->font, buffer.raw, nullptr, 0);
     unsigned count = 0;
-    const auto* info = hb_buffer_get_glyph_infos(buffer, &count);
-    const auto* positions = hb_buffer_get_glyph_positions(buffer, nullptr);
+    const auto* info = hb_buffer_get_glyph_infos(buffer.raw, &count);
+    const auto* positions = hb_buffer_get_glyph_positions(buffer.raw, nullptr);
     double x = 0;
     for (unsigned at = 0; at < count; ++at) {
         out.glyphs.push_back(static_cast<SkGlyphID>(info[at].codepoint));
@@ -121,9 +157,13 @@ ShapedEmoji shapeEmoji(const SkTypeface& typeface, std::u16string_view text, dou
         x += positions[at].x_advance * unit;
     }
     out.advance = x;
-    hb_buffer_destroy(buffer);
-    hb_font_destroy(font);
     return out;
+}
+
+double emojiRasterBaseline(double size, double cell, double dpr, bool bitmap) {
+    // Core Text positions the bottom of the strike and rounds its height independently.
+    if (bitmap) return std::round(cell * dpr) / dpr + size * 0.35 - cell / 2;
+    return std::round((cell / 2 + size * 0.35) * dpr) / dpr;
 }
 
 sk_sp<SkImage> rasterizeIosEmoji(sk_sp<SkTypeface> face, std::u16string_view text, double size,
@@ -156,13 +196,13 @@ sk_sp<SkImage> rasterizeIosEmoji(sk_sp<SkTypeface> face, std::u16string_view tex
     canvas->drawGlyphs(run.glyphs, run.positions,
         {float((width / dpr - advance) / 2), float(cell / 2 + run.cellCenterY * fit)}, font, paint);
     origin = (width / dpr - cell) / 2 - iosEmojiGlyphBearing(size, system);
-    baseline = std::round((nativeCell / 2 + size * 0.35) * dpr) / dpr;
+    baseline = emojiRasterBaseline(size, nativeCell, dpr, bitmap);
     return surface->makeImageSnapshot();
 }
 
 #if defined(__EMSCRIPTEN__) || defined(PEACH_GUEST)
 sk_sp<SkImage> rasterizeHostIosEmoji(std::u16string_view text, double size, double dpr,
-                                     bool system, double* rasterOut) {
+                                     bool system, bool bitmap, double* rasterOut) {
     if (!(size > 0) || !std::isfinite(size) || !(dpr > 0) || !std::isfinite(dpr) || text.empty())
         return nullptr;
     const double cellSize = iosEmojiMetrics(size, false).ascent;
@@ -190,7 +230,7 @@ sk_sp<SkImage> rasterizeHostIosEmoji(std::u16string_view text, double size, doub
     if (!img) return nullptr;
     const double rasterScale = (dpr * double(strike)) / double(cellPixels);
     const double originX = -iosEmojiGlyphBearing(size, system);
-    const double baseline = std::round((cellSize / 2 + size * 0.35) * dpr) / dpr;
+    const double baseline = emojiRasterBaseline(size, cellSize, dpr, bitmap);
     const double r[] = {peach::pointerLane(img.get()), 0, 0, double(strike),
                         double(strike), originX, baseline, rasterScale};
     std::copy(std::begin(r), std::end(r), rasterOut);
@@ -250,7 +290,7 @@ sk_sp<SkImage> rasterizeGuestFace(std::u16string_view text, double size, double 
             paragraph->paint(canvas, origin, origin);
         } else {
             origin = (width / dpr - cell) / 2 - iosEmojiGlyphBearing(size, system);
-            baseline = (height / dpr - cell) / 2 + std::round((cellSize / 2 + size * 0.35) * dpr) / dpr;
+            baseline = (height / dpr - cell) / 2 + emojiRasterBaseline(size, cellSize, dpr, false);
             paragraph->paint(canvas, (width / dpr - advance) / 2, 0);
         }
         image = surface->makeImageSnapshot();
@@ -268,7 +308,7 @@ sk_sp<SkImage> resolveGuestEmoji(std::u16string_view text, double size, double d
             entry.bitmap == bitmap && entry.text == text;
     });
     if (held == cache.end()) {
-        auto image = rasterizeHostIosEmoji(text, size, dpr, system, raster);
+        auto image = rasterizeHostIosEmoji(text, size, dpr, system, bitmap, raster);
         if (!image) {
             image = rasterizeGuestFace(text, size, dpr, system, bitmap, raster[5], raster[6]);
             raster[7] = dpr;
@@ -421,7 +461,7 @@ bool resolveBrowserEmoji(int slot, const double* emojiReq, double dpr, double* r
         sk_sp<SkImage> image;
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
         if (!textPlatform().android) {
-            image = rasterizeHostIosEmoji(text, size, dpr, system, raster);
+            image = rasterizeHostIosEmoji(text, size, dpr, system, false, raster);
         }
 #endif
         if (!image) {
@@ -566,12 +606,14 @@ extern "C" void peach_text_clear_browser_emoji_cache() {
     auto& cache = browserEmojiCache();
     cache.entries.clear();
     cache.pixels = 0;
+    harfBuzzFaces().clear();
 }
 
 extern "C" void peach_text_set_browser_emoji_font(const uint8_t* bytes, size_t len, bool isFlags) {
     auto& cache = browserEmojiCache();
     cache.entries.clear();
     cache.pixels = 0;
+    if (!isFlags) harfBuzzFaces().clear();
     if (!bytes || !len) {
         if (isFlags) cache.flagsCollection.reset();
         else cache.rasterTypeface.reset();

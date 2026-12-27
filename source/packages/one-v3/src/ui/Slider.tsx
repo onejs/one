@@ -63,6 +63,7 @@ export type SliderRootProps<Value extends SliderValue = number> = Omit<
 type SliderContextValue = {
   native: boolean
   label: string | undefined
+  labelledBy: string | undefined
   state: SliderState
   step: number
   largeStep: number
@@ -124,6 +125,7 @@ export function Root({
   locale,
   children,
   'aria-label': ariaLabel,
+  'aria-labelledby': ariaLabelledBy,
   ...props
 }: SliderRootProps<SliderValue>) {
   const field = use(FieldContext)
@@ -145,6 +147,7 @@ export function Root({
     Number.isFinite(Math.fround(max)) &&
     Math.fround(min) < Math.fround(max)
   const label = ariaLabel ?? field?.labelText
+  const labelledBy = ariaLabelledBy ?? (ariaLabel == null ? field?.labelId : undefined)
   const fieldChange = field?.onChange
   const [dragging, setDragging] = useState(false)
   const control = useRef<HTMLElement>(null)
@@ -187,6 +190,7 @@ export function Root({
     return {
       native,
       label,
+      labelledBy,
       state,
       step,
       largeStep,
@@ -220,6 +224,7 @@ export function Root({
     orientation,
     native,
     label,
+    labelledBy,
     range,
     defaultValue,
     values,
@@ -260,6 +265,7 @@ export function Root({
           ...stateData(state),
           role: 'group',
           'aria-label': ariaLabel,
+          'aria-labelledby': ariaLabelledBy,
           'aria-disabled': disabled || undefined,
           children,
         },
@@ -477,7 +483,8 @@ export function Thumb({
       'aria-valuetext': slider.format.format(value),
       'aria-orientation': state.orientation,
       'aria-disabled': state.disabled || undefined,
-      'aria-labelledby': field?.labelId,
+      'aria-label': slider.label,
+      'aria-labelledby': props['aria-label'] == null ? slider.labelledBy : undefined,
       'aria-describedby': field?.messageIds,
       'aria-invalid': field?.state.valid === false || undefined,
       onFocus: () => field?.onFocus(),

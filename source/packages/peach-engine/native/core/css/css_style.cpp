@@ -9,6 +9,7 @@
 #include "css_vector.h"
 #include "css_viewport.h"
 #include "../peach_core_closure.h"
+#include "../peach_core_dom_route.h"
 #include "../dom/geometry.h"
 #include "../services/service_value.h"
 #include "../../text/utf8.h"
@@ -838,6 +839,14 @@ Records sampledProperties(const CssStyle& style, int slot, double time) {
 
 void CssHost::apply(int slot, std::span<const peach_style_entry> entries, bool& layout, bool& transform,
                     const std::shared_ptr<const ComputedStyle>& initial) {
+  if (entries.size() == 1 && entries.front().field == PEACH_FIELD_strokeDashoffset) {
+    const auto& entry = entries.front();
+    std::optional<LengthPair> offset;
+    if (entry.unit != PEACH_STYLE_UNSET)
+      offset = LengthPair{entry.value[0], entry.value[1], entry.value[1] != 0};
+    style->vectors.setAnimatedDashOffset(slot, offset, &VectorPresentation::transition);
+    return;
+  }
   peach_layout::applyCssLengthCalculations(slot, entries);
   applyEntries(slot, entries, layout, transform, initial);
 }
@@ -853,6 +862,7 @@ void peach_core_impl::cssStyleDestroy(CssHost& host) {
 
 void peach_core_impl::cssStyleRetire(CssHost& host, int slot) {
   peach_layout::retireCssLengthCalculations(slot);
+  if (!host.state.snapStyles.empty()) host.state.snapStyles.erase(slot);
   if (auto* style = host.style) {
     const auto node = styleNode(host, slot);
     if (!style->changedParents.empty()) style->changedParents.erase(slot);
@@ -862,7 +872,13 @@ void peach_core_impl::cssStyleRetire(CssHost& host, int slot) {
     if (!style->counterSources.empty()) style->counterSources.erase(slot);
     if (!style->inertNodes.empty()) style->inertNodes.erase(slot);
     if (!style->skipTransitions.empty()) style->skipTransitions.erase(slot);
-    if (!style->domFacts.empty()) style->domFacts.erase(slot);
+    if (const auto found = style->domFacts.find(slot); found != style->domFacts.end()) {
+      if (((found->second.listen.capture | found->second.listen.bubble) & (1u << PEACH_DOM_MOTION)) &&
+          style->motionEvents.listenersChanged()) {
+        host.requestFrame();
+      }
+      style->domFacts.erase(found);
+    }
     if (!style->viewTransitionNames.empty()) style->viewTransitionNames.erase(slot);
     if (!style->anchors.empty()) style->anchors.erase(slot);
     if (style->virtualBody == slot) style->virtualBody = -1;
@@ -997,6 +1013,7 @@ void peach_core_impl::cssStyleElement(CssHost& host, int slot, std::span<const u
     for (const auto* ancestor = document.element(node); ancestor && !ancestor->html;
          ancestor = document.elementAt(ancestor->parent))
       style.vectors.changed(ancestor->node.slot);
+  bool motionListenChanged = false;
   if (input.flags & (kListen | kState)) {
     const auto found = style.domFacts.find(slot);
     CssStyle::DomFacts facts = found == style.domFacts.end() ? CssStyle::DomFacts{} : found->second;
@@ -1004,11 +1021,14 @@ void peach_core_impl::cssStyleElement(CssHost& host, int slot, std::span<const u
     if (input.flags & kListen) facts.listen = input.listen;
     if (input.flags & kState) facts.hostFocus = input.hostFocus;
     if (facts.listen != before.listen || facts.hostFocus != before.hostFocus) {
+      motionListenChanged = (((before.listen.capture | before.listen.bubble) ^
+          (facts.listen.capture | facts.listen.bubble)) & (1u << PEACH_DOM_MOTION)) != 0;
       style.domFacts.insert_or_assign(slot, facts);
       derived = true;
     }
   }
   if (derived) deriveDomElement(host, style, slot);
+  if (motionListenChanged && style.motionEvents.listenersChanged()) host.requestFrame();
 }
 
 namespace {
@@ -1071,7 +1091,9 @@ void deriveDomElement(CssHost& host, CssStyle& style, int slot) {
 
 
 void peach_core_impl::cssDomListenChanged(CssHost& host, int slot) {
-  if (host.style) deriveDomElement(host, *host.style, slot);
+  if (!host.style) return;
+  deriveDomElement(host, *host.style, slot);
+  if (host.style->motionEvents.listenersChanged()) host.requestFrame();
 }
 
 void peach_core_impl::cssStyleSheet(CssHost& host, std::span<const uint8_t> bytes,
@@ -1119,6 +1141,11 @@ bool peach_core_impl::cssStyleVector(CssHost& host, int slot, std::span<const ui
   return source || bytes.empty();
 }
 
+bool peach_core_impl::cssStyleVectorMotion(CssStyle* style, int slot, uint32_t channel, uint32_t unit,
+                                           std::optional<double> value) {
+  return style && style->vectors.setMotion(slot, channel, unit, value);
+}
+
 int peach_core_impl::cssStyleDocumentViewport(CssHost& host) {
   return host.style ? host.style->viewport.documentSlot() : -1;
 }
@@ -1129,6 +1156,14 @@ std::vector<std::pair<int, std::string_view>> peach_core_impl::cssStyleViewTrans
   for (const auto& [slot, name] : style->viewTransitionNames)
     names.emplace_back(slot, *name);
   return names;
+}
+
+// the platform can be the first to ask a container after layout
+template<class Read>
+static auto measuredPseudo(CssHost& host, const Read& read) {
+  auto value = read();
+  if (host.style->queries.needsMeasurement() && cssStyleMeasureContainers(host)) value = read();
+  return value;
 }
 
 // the nearest element whose ::selection names a color gives it, from the element at `slot` up
@@ -1148,8 +1183,10 @@ static CssSelectionPaint declaredSelection(CssHost& host, int slot) {
   StyleInputs inputs;
   inputs.dark = host.device().dark != 0;
   for (const Node origin : ancestors) {
-    const auto highlight = style->queries.computePseudo(origin, GeneratedPseudo::Selection,
-        StyleHints{.tag = "#selection"}, style->values, inputs);
+    const auto highlight = measuredPseudo(host, [&] {
+      return style->queries.computePseudo(origin, GeneratedPseudo::Selection,
+          StyleHints{.tag = "#selection"}, style->values, inputs);
+    });
     if (!highlight) continue;
     if (!paint.color && highlight->declaresColor)
       if (const auto* color = highlight->entry(StyleGroup::Inherited, PEACH_FIELD_color)) paint.color = rgba(*color);
@@ -1181,7 +1218,7 @@ std::optional<Color> peach_core_impl::cssStyleFieldPlaceholder(CssHost& host, in
   const auto* element = host.style->document.element(node);
   if (!element || !element->computed) return {};
   PlatformColorScope palette(host.state.platformColor, host.state.colorTraits);
-  return host.style->queries.placeholderColor(node, host.style->values);
+  return measuredPseudo(host, [&] { return host.style->queries.placeholderColor(node, host.style->values); });
 }
 
 uint64_t peach_core_impl::cssStylePseudoRevision(const CssStyle* style) {
@@ -1392,16 +1429,36 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
     if (!element->html) {
       for (auto ancestor = element; ancestor && !ancestor->html; ancestor = style->document.elementAt(ancestor->parent))
         style->vectors.changed(ancestor->node.slot);
-      if (style->vectors.isShape(node.slot)) {
-        if (after.animations || (before && before->animations)) {
-          bool changed = false;
-          style->animations.update(host, node, context.now, element->computed,
-                                   style->values, style->queries, context.inputs, changed, true);
-        }
-        if (after.counters) style->counterSources.insert(node.slot);
-        else if (!style->counterSources.empty()) style->counterSources.erase(node.slot);
-        return;
-      }
+    }
+    const bool vectorShape = !element->html && style->vectors.isShape(node.slot);
+    bool transformAnimation = false;
+    const bool animates = after.animations || (before && before->animations);
+    const bool skipTransition =
+        !style->skipTransitions.empty() && style->skipTransitions.contains(node.slot);
+    const bool transitions = !skipTransition && (after.transitions || (before && before->transitions));
+    const auto animated = animates
+        ? style->animations.update(host, node, context.now, element->computed, style->values,
+                                   style->queries, context.inputs, transformAnimation, vectorShape)
+        : Records{};
+    style->filterPresentation.clear();
+    uint8_t filtered = 0;
+    bool transformMotion = false;
+    const auto presentation = transitions
+        ? style->transitions.update(host, node.slot, context.now, before, after, transformMotion, starting,
+            ancestorHidden, ancestorWasHidden, vectorShape, animates ? style->animations.filters(node.slot) : 0,
+            filtered, style->filterPresentation)
+        : Records{};
+    if (animates || transitions) {
+      style->motionScratch.clear();
+      style->motions(node.slot, style->motionScratch);
+      if (!style->motionScratch.empty() || style->motionEvents.watches(node.slot))
+        style->motionEvents.restyled(node.slot);
+    }
+    if (vectorShape) {
+      if (after.counters) style->counterSources.insert(node.slot);
+      else if (!style->counterSources.empty()) style->counterSources.erase(node.slot);
+      if (!presentation.empty()) host.apply(node.slot, presentation, context.layout, context.transform);
+      return;
     }
     if (drawsOwnControl(before) != drawsOwnControl(&after)) deriveDomElement(host, *style, node.slot);
     const int beforeDisplay = displayOf(before), afterDisplay = displayOf(&after);
@@ -1443,7 +1500,19 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
       }
     }
     if (node == context.root || (context.explicitDocument && node.slot == style->virtualBody)) return;
-    if (const auto tag = style->document.atoms().text(element->tag); element->html && (tag == "button" || tag == "input"))
+    const auto tag = style->document.atoms().text(element->tag);
+    if (before && element->html && (tag == "input" || tag == "textarea" || tag == "progress")) {
+      // the platform takes these fields when the control is configured
+      for (auto rest = entries; !rest.empty(); rest = rest.subspan(peach_style_store::styleSpan(rest.data(), rest.size()))) {
+        const auto field = rest.front().field;
+        if (field == PEACH_FIELD_tintColor || (tag == "input" && field == PEACH_FIELD_appearance) ||
+            (tag == "textarea" && field == PEACH_FIELD_lineHeight)) {
+          host.controlStyleChanged(node.slot);
+          break;
+        }
+      }
+    }
+    if (element->html && (tag == "button" || tag == "input"))
       context.layout |= host.setCentersContent(node.slot, tag == "button" || style->document.isInputButton(*element));
     const auto& text = after.text();
     if (text.nativeDark || (before && before->text().nativeDark))
@@ -1495,27 +1564,6 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
     if (after.willChangeOpacity != (before && before->willChangeOpacity))
       host.setZeroStacking(node.slot, after.willChangeOpacity,
                           static_cast<uint8_t>(peach_paint::ZeroStacking::WillChangeOpacity));
-    bool transformAnimation = false;
-    const bool animates = after.animations || (before && before->animations);
-    const bool skipTransition =
-        !style->skipTransitions.empty() && style->skipTransitions.contains(node.slot);
-    const bool transitions = !skipTransition && (after.transitions || (before && before->transitions));
-    const auto animated = animates ? style->animations.update(host, node, context.now, element->computed,
-                                                   style->values, style->queries, context.inputs, transformAnimation) : Records{};
-    style->filterPresentation.clear();
-    uint8_t filtered = 0;
-    bool transformMotion = false;
-    const auto presentation = transitions
-        ? style->transitions.update(host, node.slot, context.now, before, after, transformMotion, starting,
-            ancestorHidden, ancestorWasHidden, animates ? style->animations.filters(node.slot) : 0,
-            filtered, style->filterPresentation)
-        : Records{};
-    if (animates || transitions) {
-      style->motionScratch.clear();
-      style->motions(node.slot, style->motionScratch);
-      if (!style->motionScratch.empty() || style->motionEvents.watches(node.slot))
-        style->motionEvents.restyled(node.slot);
-    }
     if (filtered && !entries.empty()) {
       auto& model = style->filteredModel;
       model.clear();
@@ -2262,6 +2310,11 @@ uint32_t peach_core_impl::cssTextStyle(CssHost& host, int slot,
   const auto* color = style.entry(StyleGroup::Inherited, PEACH_FIELD_color);
   const auto* size = style.entry(StyleGroup::Inherited, PEACH_FIELD_fontSize);
   output->font_size = size ? size->value[0] : style.text().fontSize;
+  const auto* align = style.entry(StyleGroup::Inherited, PEACH_FIELD_textAlign);
+  output->text_align = align ? uint32_t(align->value[0]) : PEACH_ENUM_textAlign_start;
+  if (output->text_align == PEACH_ENUM_textAlign_start || output->text_align == PEACH_ENUM_textAlign_end)
+    output->text_align = (output->text_align == PEACH_ENUM_textAlign_end) != style.text().rtl
+        ? PEACH_ENUM_textAlign_right : PEACH_ENUM_textAlign_left;
   if (color) std::copy_n(color->value, 4, output->color);
   else {
     std::fill_n(output->color, 3, 0);
@@ -2273,8 +2326,7 @@ uint32_t peach_core_impl::cssTextStyle(CssHost& host, int slot,
   output->has_placeholder = 0;
   if ((host.kind(slot) == PEACH_NODE_LEAF || !host.generatesPlaceholder(slot, true)) &&
       !css.document.placeholder(node).empty()) {
-    PlatformColorScope palette(host.state.platformColor, host.state.colorTraits);
-    if (const auto color = css.queries.placeholderColor(node, css.values)) {
+    if (const auto color = cssStyleFieldPlaceholder(host, slot)) {
       std::copy(color->begin(), color->end(), output->placeholder);
       output->has_placeholder = 1;
     }
@@ -2413,6 +2465,10 @@ int peach_core_impl::cssPointerTarget(CssHost& host, int slot) {
 bool peach_core_impl::cssStyleDisabled(CssHost& host, int slot) {
   const auto* element = host.style ? host.style->document.element(styleNode(host, slot)) : nullptr;
   return element && (element->state & peach::css::Disabled);
+}
+
+uint64_t peach_core_impl::cssStyleDisabledRevision(CssHost& host) {
+  return host.style ? host.style->document.disabledRevision() : 0;
 }
 
 void peach_core_impl::cssStyleTextValueEmpty(CssHost& host, int slot, std::optional<bool> empty) {

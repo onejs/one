@@ -293,7 +293,7 @@ struct Core {
               enqueue_arbitrated_gesture(index, e.recognizer, gp, registered_tags);
 #endif
             },
-            [index](int tag, bool& vertical, bool& horizontal) {
+            [index](int tag, double, double, bool& vertical, bool& horizontal) {
 #if defined(PEACH_GESTURE_STANDALONE)
               const int axes = peach_gesture_scroll_axes(index, tag);
               vertical = (axes & 1) != 0;
