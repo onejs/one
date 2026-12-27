@@ -13,6 +13,7 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.SubMenu;
+import android.view.TouchDelegate;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -258,7 +259,18 @@ final class PeachMenu {
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
-      return activation == 2 ? super.onTouchEvent(event) : isLongClickable();
+      return activation == 2 ? super.onTouchEvent(event) : thumbTakes(event) || isLongClickable();
+    }
+
+    // super would time a long press of its own. a menu that opens takes the finger off a slider's thumb as off a child
+    private boolean thumbTakes(MotionEvent event) {
+      TouchDelegate thumb = getTouchDelegate();
+      if (thumb == null || activation == 3) return false;
+      int action = event.getAction();
+      if (ownsGesture) event.setAction(MotionEvent.ACTION_CANCEL);
+      boolean taken = thumb.onTouchEvent(event);
+      event.setAction(action);
+      return taken;
     }
   }
 }

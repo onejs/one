@@ -1,7 +1,6 @@
 package dev.peach.core;
 
 import android.content.Context;
-import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.view.View;
@@ -49,9 +48,17 @@ final class PeachDOMCheckable {
   }
 
   static void configure(CompoundButton view, Props props) {
+    if (props.tint == null && view.getTag() != null) view.setButtonDrawable(themed(view.getContext(), props.radio));
+    // a tint colors the drawable itself: one set on the view goes over every drawable it takes later
+    if (props.tint != null) view.getButtonDrawable().mutate().setTint(props.tint);
+    view.setTag(props.tint);
     view.setChecked(props.checked);
     view.setEnabled(!props.disabled);
-    if (props.tint != null) view.setButtonTintList(ColorStateList.valueOf(props.tint));
+  }
+
+  // a tint taken off leaves a drawable no colors, so the theme's own comes from a new control
+  private static Drawable themed(Context context, boolean radio) {
+    return (radio ? new RadioButton(context) : new CheckBox(context)).getButtonDrawable();
   }
 
   static boolean shows(View view, Props props) {

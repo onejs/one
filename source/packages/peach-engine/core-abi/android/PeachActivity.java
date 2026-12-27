@@ -794,7 +794,17 @@ public class PeachActivity extends PeachActivityBase {
   };
   private ContrastWatch contrast;
 
-  static class HardwareKeyFrame extends FrameLayout {
+  // keeps each touch that no view in it took, once the thumb of a slider in it was asked
+  static class TouchFrame extends FrameLayout {
+    TouchFrame(Context context) { super(context); }
+
+    @Override public boolean onTouchEvent(MotionEvent event) {
+      super.onTouchEvent(event);
+      return true;
+    }
+  }
+
+  static class HardwareKeyFrame extends TouchFrame {
     private final PeachActivity activity;
 
     HardwareKeyFrame(PeachActivity activity) {
@@ -843,8 +853,6 @@ public class PeachActivity extends PeachActivityBase {
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
       return dispatchCoreTouch(event, 0, () -> super.dispatchTouchEvent(event));
     }
-
-    @Override public boolean onTouchEvent(MotionEvent event) { return true; }
 
     @Override protected void dispatchDraw(Canvas canvas) {
       super.dispatchDraw(canvas);

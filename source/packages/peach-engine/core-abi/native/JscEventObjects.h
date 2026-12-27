@@ -247,6 +247,7 @@ inline JSObjectRef eventObject(JSContextRef context, const peach_event& event, d
       break;
     }
     case PEACH_EVENT_RESIZE:
+    case PEACH_EVENT_CONTROL_STYLE:
       break;
     case PEACH_EVENT_APP_STATE: {
       uint32_t state;

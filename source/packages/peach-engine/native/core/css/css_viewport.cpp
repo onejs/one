@@ -34,11 +34,6 @@ bool visible(const ComputedStyle& style, bool body) {
                      (!body || display->value[0] != PEACH_ENUM_display_contents));
 }
 
-bool paintsImage(const ComputedStyle& style) {
-  const auto* image = style.entry(StyleGroup::Paint, PEACH_FIELD_experimental_backgroundImage);
-  return image && image->value[0] > 0;
-}
-
 bool paintsBackground(const ComputedStyle& style) {
   const auto* color = style.entry(StyleGroup::Paint, PEACH_FIELD_backgroundColor);
   return paintsImage(style) || (color && color->value[3] > 0);
@@ -86,6 +81,11 @@ std::array<peach_style_entry, 3> overflowEntries(const ComputedStyle* style, boo
   return entries;
 }
 }  // namespace
+
+bool paintsImage(const ComputedStyle& style) {
+  const auto* image = style.entry(StyleGroup::Paint, PEACH_FIELD_experimental_backgroundImage);
+  return image && image->value[0] > 0;
+}
 
 void CssViewport::update(CssHost& host, const StyleDocument& document, int viewport,
                          const Element* html, bool& layout, bool& transform) {

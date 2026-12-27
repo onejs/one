@@ -4126,6 +4126,9 @@ class ClosureCssHost final : public ClosureDomHost<CssHost> {
     peach_layout_mark_dirty(slot);
     markLayoutPaint(core_, slot);
   }
+  void controlStyleChanged(int slot) override {
+    event(core_, peach_event{PEACH_EVENT_CONTROL_STYLE, core_->active->surface, handle(slot), core_->active->time});
+  }
   void overflowClipChanged(int slot, const OverflowClipStyle& clip) override {
     peach_scene::setOverflowClipStyle(slot, clip);
     layoutChanged(slot);
@@ -4408,6 +4411,14 @@ extern "C" size_t peach_node_computed_style(peach_core* core, peach_node handle,
   if (!core) return 0;
   ClosureCssHost host(core);
   return cssComputedStyle(host, slotOf(core, handle), bytes, size);
+}
+
+extern "C" uint32_t peach_node_slider_parts(peach_core* core, peach_node handle,
+    double values[PEACH_SLIDER_THUMB_VALUES]) {
+  const SurfaceScope scope(core, handle);
+  if (!scope) return 0;
+  ClosureCssHost host(core);
+  return cssSliderParts(host, slotOf(core, handle), values);
 }
 
 extern "C" uint32_t peach_node_css_text_style(peach_core* core, peach_node handle,

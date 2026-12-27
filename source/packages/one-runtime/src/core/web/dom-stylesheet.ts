@@ -53,7 +53,10 @@ const treePseudos = new Map([
   ['placeholder', GeneratedPseudo.Placeholder],
   ['selection', GeneratedPseudo.Selection],
   ['first-letter', GeneratedPseudo.FirstLetter],
+  ['-webkit-slider-thumb', GeneratedPseudo.SliderThumb],
 ])
+// not drawn, so not among the map's own, which `one check` and the docs name as supported
+treePseudos.set('-webkit-slider-runnable-track', GeneratedPseudo.SliderTrack)
 type Layer = { children: Map<string | symbol, Layer> }
 type Rule = {
   selector: StyleSelector

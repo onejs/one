@@ -95,7 +95,8 @@
   X(gestureResponder) \
   X(gestureCurrentResponder) \
   X(gestureClearResponder) \
-  X(listPlan)
+  X(listPlan) \
+  X(sliderParts)
 
 // of the ops above, each host answers these itself from its own surface, storage, url
 // launcher or mount view; the core answers every other one (core-abi/core/calls.h)

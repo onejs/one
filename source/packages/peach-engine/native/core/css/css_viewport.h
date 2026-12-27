@@ -6,6 +6,9 @@ namespace peach_core_impl {
 
 class CssHost;
 
+// whether a background image of the style paints anything
+bool paintsImage(const peach::css::ComputedStyle&);
+
 class CssViewport {
 public:
   void update(CssHost&, const peach::css::StyleDocument&, int viewport,

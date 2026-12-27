@@ -8,6 +8,7 @@ import android.content.res.Resources;
 import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.text.Editable;
@@ -653,11 +654,11 @@ final class PeachEditText extends EditText {
       setShowSoftInputOnFocus(!readOnly && props.optBoolean("showSoftInputOnFocus", true));
       boolean cursorVisible = !readOnly && !props.optBoolean("caretHidden");
       if (isCursorVisible() != cursorVisible) setCursorVisible(cursorVisible);
-      // caret-color; transparent tints the caret away. auto keeps the theme's accent
+      // caret-color; transparent colors the caret away. auto keeps the theme's accent, which is the drawable's own tint
       Drawable cursor = Build.VERSION.SDK_INT >= 29 ? getTextCursorDrawable() : null;
       if (cursor != null) {
-        if (props.has("cursorColor")) cursor.mutate().setTint(props.optInt("cursorColor"));
-        else cursor.setTintList(null);
+        if (props.has("cursorColor")) cursor.mutate().setColorFilter(props.optInt("cursorColor"), PorterDuff.Mode.SRC_IN);
+        else cursor.clearColorFilter();
       }
       setSelectAllOnFocus(props.optBoolean("selectTextOnFocus"));
       String hint = props.optString("placeholder", "");

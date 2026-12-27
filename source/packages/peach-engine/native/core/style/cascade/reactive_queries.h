@@ -83,6 +83,11 @@ class ReactiveQueries {
   void customPropertiesChanged(QueryElement, std::span<const uint32_t> names);
   void propertyRegistrationsChanged(std::span<const uint32_t> names);
   void setReads(QueryElement, QueryReads);
+  // joins reads to the element's own until its next setReads
+  void addReads(QueryElement, const QueryReads&);
+  // whether a container's size is asked that nobody asked before, so it can stand as it once was
+  bool unmeasured() const { return unmeasured_; }
+  void measured() { unmeasured_ = false; }
   void retire(QueryElement);
   bool hasPendingChanges() const { return !pending_.empty() || !flippedMedia_.empty(); }
   QueryChanges takeChanges();
@@ -132,6 +137,7 @@ class ReactiveQueries {
   void leaveValueWatch(QueryElement, Reader&);
   void joinValueWatch(QueryElement, Reader&, const QueryValueReads&);
   uint32_t containerName(const QueryContainerRead&) const;
+  bool asksSize(const QueryContainerRead&) const;
   void mark(std::span<const QueryElement> readers);
   void mark(const Elements& readers);
   void mark(const ValueWatches& watches);
@@ -152,6 +158,7 @@ class ReactiveQueries {
   std::unordered_map<QueryElement, Container> containers_;
   std::unordered_map<QueryElement, ContainerKeys> containerWatches_;
   std::unordered_map<QueryContainerRead, ContainerWatch, ContainerKeyHash> watches_;
+  bool unmeasured_ = false;
   std::unordered_map<uint32_t, ContainerKeys> styleWatches_;
   ContainerKeys rootFontWatches_;
   struct PropertyReach {

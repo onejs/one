@@ -85,8 +85,6 @@ abstract class PeachDOMPresentation extends FrameLayout {
         }
       }
 
-      @Override public boolean onTouchEvent(MotionEvent event) { return true; }
-
       @Override public boolean dispatchKeyEventPreIme(KeyEvent event) {
         if (event.getAction() == KeyEvent.ACTION_DOWN) hardwareKey(event);
         boolean handled = super.dispatchKeyEventPreIme(event);

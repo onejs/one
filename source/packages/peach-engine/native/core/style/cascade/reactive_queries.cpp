@@ -259,9 +259,12 @@ void ReactiveQueries::setContainer(QueryElement element, std::span<const uint32_
 
 bool ReactiveQueries::readsContainerSize(QueryElement element) const {
   const auto found = containerWatches_.find(element);
-  return found != containerWatches_.end() && std::ranges::any_of(found->second, [&](const auto& read) {
-    return read.axis || conditions_.at(read.query).query.program.axes;
-  });
+  return found != containerWatches_.end() &&
+      std::ranges::any_of(found->second, [&](const auto& read) { return asksSize(read); });
+}
+
+bool ReactiveQueries::asksSize(const QueryContainerRead& read) const {
+  return read.axis || conditions_.at(read.query).query.program.axes;
 }
 
 void ReactiveQueries::sizeReaders(std::vector<QueryElement>& out) const {
@@ -453,6 +456,9 @@ void ReactiveQueries::setReads(QueryElement element, QueryReads reads) {
     previous.values = std::move(reads.values);
   }
   if (previous.inputs == reads.inputs && previous.containers == reads.containers) return;
+  unmeasured_ = unmeasured_ || std::ranges::any_of(reads.containers, [&](const auto& read) {
+    return read.container && asksSize(read) && !readsContainerSize(read.container);
+  });
   removeReads(element, previous);
   if (reads.inputs) forInput(reads.inputs, [&](auto bit) { valueInputs_[bit].insert(element); });
   for (const auto& read : reads.containers) {
@@ -470,6 +476,26 @@ void ReactiveQueries::setReads(QueryElement element, QueryReads reads) {
   }
   previous.inputs = reads.inputs;
   previous.containers = std::move(reads.containers);
+}
+
+void ReactiveQueries::addReads(QueryElement element, const QueryReads& added) {
+  const auto* reader = findReader(element);
+  auto reads = reader ? reader->reads : QueryReads{};
+  const auto join = [](auto& into, const auto& from) {
+    for (const auto& read : from)
+      if (std::ranges::find(into, read) == into.end()) into.push_back(read);
+  };
+  reads.inputs |= added.inputs;
+  join(reads.containers, added.containers);
+  if (added.values) {
+    auto values = reads.values ? *reads.values : QueryValueReads{};
+    values.inputs |= added.values->inputs;
+    join(values.custom, added.values->custom);
+    join(values.declarations, added.values->declarations);
+    if (!reads.values || values != *reads.values)
+      reads.values = std::make_shared<const QueryValueReads>(std::move(values));
+  }
+  if (!reader || reads != reader->reads) setReads(element, std::move(reads));
 }
 
 void ReactiveQueries::removeReads(QueryElement element, const QueryReads& reads) {

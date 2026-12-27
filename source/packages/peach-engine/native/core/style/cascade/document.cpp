@@ -92,6 +92,7 @@ void StyleDocument::adopt(Node node, std::string_view tag, bool html) {
   const Atom tagAtom = atoms_.intern(tag);
   record.tagKey = atoms_.lower(tagAtom);
   record.tag = html ? record.tagKey : tagAtom;
+  record.control = html && (record.tag == inputTag_ || record.tag == textareaTag_ || record.tag == progressTag_);
   indexElement(elementsByFeature_, record, true);
   refreshState(record);
   mark(node.slot);

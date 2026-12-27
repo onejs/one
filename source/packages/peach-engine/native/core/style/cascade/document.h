@@ -126,6 +126,8 @@ struct Element {
   GeneratedPseudo generated = GeneratedPseudo::None;
   uint8_t edges = 0;
   bool contentEditable = false;
+  // an input, a textarea or a progress, which the platform can draw
+  bool control = false;
 #ifndef NDEBUG
   std::vector<std::pair<uint64_t, uint32_t>> debugMatches;
 #endif
@@ -471,6 +473,9 @@ private:
   const Atom langAttribute_ = atoms_.intern("lang");
   const Atom classAttribute_ = atoms_.intern("class");
   const Atom rnTag_ = atoms_.intern("#rn");
+  const Atom inputTag_ = atoms_.intern("input");
+  const Atom textareaTag_ = atoms_.intern("textarea");
+  const Atom progressTag_ = atoms_.intern("progress");
   struct ChildScratch {
     std::vector<Slot> seen, attached, edgeChanges;
   };
@@ -494,7 +499,7 @@ private:
     h ^= h >> 32;
     return {(h >> 6) & 3, uint64_t(1) << (h & 63)};
   }
-  uint8_t generatedMask_ = 0, pseudoMask_ = 0;
+  uint16_t generatedMask_ = 0, pseudoMask_ = 0;
   std::array<std::array<uint64_t, 4>, size_t(GeneratedPseudo::Count)> generatedBloom_{};
   std::array<bool, size_t(GeneratedPseudo::Count)> generatedUniversal_{};
   bool indexDirty_ = false;

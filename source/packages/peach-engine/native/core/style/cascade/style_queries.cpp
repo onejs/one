@@ -130,7 +130,7 @@ bool StyleQueries::synchronizeSheets(std::span<const SheetChunk* const> activeCh
   matchPlans_.clear();
   simplePlans_.clear();
   initialStyles_.clear();
-  dropPlaceholderColors();
+  pseudosChanged();
 
   const auto changed = registrations_.replace(registrations);
   if (!changed.empty()) {
@@ -202,62 +202,76 @@ std::shared_ptr<const ComputedStyle> StyleQueries::computeAnimationFrame(
 }
 
 std::shared_ptr<const ComputedStyle> StyleQueries::computePseudo(
-    Node node, GeneratedPseudo pseudo, StyleHints hints, ValueResolver& resolver, StyleInputs inputs, bool* cacheable) {
+    Node node, GeneratedPseudo pseudo, StyleHints hints, ValueResolver& resolver, StyleInputs inputs, QueryReads* asked) {
   MatchPlan plan;
   document_.matchCandidates(node, plan.candidates, pseudo);
   plan.hasContainers = std::ranges::any_of(plan.candidates, [](const auto& rule) { return rule.container != 0; });
-  if (cacheable) *cacheable = !plan.hasContainers;
   if (plan.candidates.empty()) return {};
-  QueryReads reads;
+  QueryReads own;
+  auto& reads = asked ? *asked : own;
   const QueryContext query{node, false, reads};
   configure(query, inputs);
   inputs.functions.parentVariable = [this, node](std::string_view name) { return customValue(node, name); };
   const auto blocks = activeBlocks(node, plan, reads);
   if (blocks.empty()) return {};
-  auto computed = resolver.computeMatched(blocks, document_.atoms(), hints, document_.element(node)->computed, inputs);
-  if (cacheable && !reads.containers.empty()) *cacheable = false;
+  return resolver.computeMatched(blocks, document_.atoms(), hints, document_.element(node)->computed, inputs);
+}
+
+std::shared_ptr<const ComputedStyle> StyleQueries::shownPseudo(
+    Node node, GeneratedPseudo pseudo, StyleHints hints, ValueResolver& resolver, StyleInputs inputs) {
+  QueryReads reads;
+  auto computed = computePseudo(node, pseudo, hints, resolver, inputs, &reads);
+  if (computed) {
+    QueryValueReads values;
+    const auto add = [&](std::string_view name) {
+      const auto atom = document_.atoms().intern(name);
+      values.custom.push_back({atom, false, registrations_.inherits(atom)});
+    };
+    for (const auto& name : computed->dependencies.variables) add(name);
+    for (const auto& read : computed->dependencies.parentVariables) add(read.first);
+    if (!values.custom.empty()) reads.values = std::make_shared<const QueryValueReads>(std::move(values));
+  }
+  if (reads != QueryReads{}) {
+    queries_.addReads(key(node), reads);
+    // the element's next publication takes them off again
+    restyleSlots_[node.slot].dynamicReads = true;
+  }
   return computed;
 }
 
 std::optional<Color> StyleQueries::placeholderColor(Node node, ValueResolver& resolver) {
   const auto elementKey = key(node);
   const bool dirty = document_.element(node)->dirty;
-  const auto cached = placeholderColors_.find(elementKey);
-  if (!dirty && cached != placeholderColors_.end() && cached->second.variableRevision == variableRevision_)
-    return cached->second.color;
-  bool cacheable;
-  const auto computed = computePseudo(node, GeneratedPseudo::Placeholder,
+  if (const auto cached = placeholderColors_.find(elementKey); !dirty && cached != placeholderColors_.end())
+    return cached->second;
+  const auto computed = shownPseudo(node, GeneratedPseudo::Placeholder,
       StyleHints{.tag = "#placeholder", .generated = true, .placeholder = true, .placeholderMultiline = true},
-      resolver, {}, &cacheable);
+      resolver, {});
   std::optional<Color> result;
   if (const auto* color = computed ? computed->entry(StyleGroup::Inherited, PEACH_FIELD_color) : nullptr)
     result = Color{color->value[0], color->value[1], color->value[2], color->value[3]};
-  if (!dirty && cacheable)
-    placeholderColors_.insert_or_assign(elementKey, PlaceholderColor{variableRevision_, result});
-  placeholderReadsContainer_ |= !cacheable;
-  placeholderReadsVariable_ |= computed && !computed->dependencies.parentVariables.empty();
+  if (!dirty && !unmeasured()) placeholderColors_.insert_or_assign(elementKey, result);
   return result;
 }
 
-void StyleQueries::dropPlaceholderColors() {
+// a sheet or the environment reaches a pseudo-element without its element's restyle
+void StyleQueries::pseudosChanged() {
   placeholderColors_.clear();
-  placeholderReadsVariable_ = false;
-  ++placeholderRevision_;
+  placeholders_.all = sliders_.all = true;
+  ++pseudoRevision_;
 }
 
-void StyleQueries::watchPlaceholder(uint32_t slot) {
-  watchedPlaceholders_.insert(slot);
-  restyledPlaceholders_.insert(slot);
+void StyleQueries::watchPseudo(GeneratedPseudo pseudo, uint32_t slot) {
+  auto& watches = watched(pseudo);
+  watches.slots.insert(slot);
+  watches.restyled.insert(slot);
 }
 
-std::optional<std::vector<int>> StyleQueries::takeRestyledPlaceholders() {
-  std::vector<int> slots(restyledPlaceholders_.begin(), restyledPlaceholders_.end());
-  restyledPlaceholders_.clear();
-  const auto taken = std::exchange(takenPlaceholders_, std::pair{placeholderRevision_, variableRevision_});
-  const bool any = !taken || taken->first != placeholderRevision_ ||
-      (placeholderReadsVariable_ && taken->second != variableRevision_);
-  // nothing names the fields a container's new size reaches
-  if (std::exchange(placeholderReadsContainer_, false) || any) return {};
+std::optional<std::vector<int>> StyleQueries::takeRestyledPseudos(GeneratedPseudo pseudo) {
+  auto& watches = watched(pseudo);
+  std::vector<int> slots(watches.restyled.begin(), watches.restyled.end());
+  watches.restyled.clear();
+  if (std::exchange(watches.all, false)) return {};
   return slots;
 }
 
@@ -364,7 +378,8 @@ void StyleQueries::publish(Node node, RestyleSlot& state, const Publication& pub
 
 void StyleQueries::retire(Node node) {
   if (!placeholderColors_.empty()) placeholderColors_.erase(key(node));
-  if (watchedPlaceholders_.erase(node.slot)) restyledPlaceholders_.erase(node.slot);
+  for (auto* watches : {&placeholders_, &sliders_})
+    if (watches->slots.erase(node.slot)) watches->restyled.erase(node.slot);
   if (const auto* element = document_.element(node);
       element && element->computed && !element->computed->variableOverrides.empty())
     ++variableRevision_;
@@ -385,7 +400,7 @@ void StyleQueries::setEnvironment(QueryEnvironment environment) {
     ++environmentRevision_;
     ++animationRevision_;
     initialStyles_.clear();
-    dropPlaceholderColors();
+    pseudosChanged();
   }
   queries_.setEnvironment(std::move(environment));
 }
@@ -396,7 +411,7 @@ void StyleQueries::setRootFont(double font, double lineHeight, bool usesPlatform
       environment.rootFontUsesPlatform == usesPlatform) return;
   ++animationRevision_;
   initialStyles_.clear();
-  dropPlaceholderColors();
+  pseudosChanged();
   environment.rootFont = font;
   environment.rootLineHeight = lineHeight;
   environment.rootFontUsesPlatform = usesPlatform;
@@ -709,7 +724,7 @@ size_t StyleQueries::restyle(ValueResolver& resolver, const StyleRestyleContext&
   if (initialFontMetricsRevision_ != inputs.fontMetricsRevision) {
     initialFontMetricsRevision_ = inputs.fontMetricsRevision;
     initialStyles_.clear();
-    dropPlaceholderColors();
+    pseudosChanged();
   }
   size_t count = 0;
   auto dirty = std::exchange(restyleDirty_, {});
@@ -751,11 +766,15 @@ size_t StyleQueries::restyle(ValueResolver& resolver, const StyleRestyleContext&
     }
     ++restyles_;
     MatchAncestors ancestors;
+    // a page without a rule for a slider's part pays nothing for its ranges; one that comes or goes has all of them compared
+    const bool sliders = !sliders_.slots.empty() && (document_.hasPseudoRules(GeneratedPseudo::SliderThumb) ||
+        document_.hasPseudoRules(GeneratedPseudo::SliderTrack));
     while (depth < lastDepth) {
       auto& nodes = levels[depth++];
       for (const Node node : nodes) {
         if (!placeholderColors_.empty()) placeholderColors_.erase(key(node));
-        if (watchedPlaceholders_.contains(node.slot)) restyledPlaceholders_.insert(node.slot);
+        if (placeholders_.slots.contains(node.slot)) placeholders_.restyled.insert(node.slot);
+        if (sliders && sliders_.slots.contains(node.slot)) sliders_.restyled.insert(node.slot);
         auto* element = document_.element(node);
         const auto* parent = document_.elementAt(element->parent);
         auto& state = restyleSlots_[node.slot];

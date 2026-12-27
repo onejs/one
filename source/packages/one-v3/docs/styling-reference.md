@@ -180,7 +180,9 @@ On the web, One writes CSS for Chrome and Edge 111, Firefox 114, Safari 16.4 and
 
 Pseudo-classes: `:active` `:any-link` `:checked` `:disabled` `:empty` `:enabled` `:first-child` `:first-of-type` `:focus` `:focus-visible` `:focus-within` `:has` `:hover` `:indeterminate` `:is` `:lang` `:last-child` `:last-of-type` `:link` `:modal` `:not` `:nth-child` `:nth-last-child` `:nth-last-of-type` `:nth-of-type` `:only-child` `:only-of-type` `:open` `:optional` `:placeholder-shown` `:popover-open` `:read-only` `:read-write` `:required` `:root` `:scope` `:where`
 
-Pseudo-elements: `::after` `::before` `::first-letter` `::marker` `::placeholder` `::selection`
+Pseudo-elements: `::-webkit-slider-thumb` `::after` `::before` `::first-letter` `::marker` `::placeholder` `::selection`
+
+On Android and iOS a range with `appearance: none` shows the input's own background as its track, and with it on `::-webkit-slider-thumb` too the thumb at that part's size, corners, border, background color and opacity. A thumb with a percentage in its width or height, with a border or corners that differ by side, with a border that is not solid, with a background image, with a background clipped inside its border or with nothing but a shadow to show it stays the platform's, as does the track of a range that `::-webkit-slider-runnable-track` styles, which `one check` reports. Firefox takes a thumb's style from `::-moz-range-thumb` alone.
 
 Combinators: descendant (space), `>`, `+`, `~`, and nesting with `&`.
 

@@ -88,6 +88,7 @@ export const EventType = {
   contextMenu: 22,
   valuesChanged: 23,
   cssMotion: 24,
+  controlStyle: 25,
 } as const
 export type EventType = (typeof EventType)[keyof typeof EventType]
 
@@ -391,6 +392,7 @@ export type PeachEvent =
   | PeachCssMotionEvent
   | (EventBase & { type: typeof EventType.textSelect })
   | (EventBase & { type: typeof EventType.textLink })
+  | (EventBase & { type: typeof EventType.controlStyle })
   | (EventBase & {
       type: typeof EventType.contextMenu
       surfaceX: number
@@ -699,6 +701,22 @@ export type PeachCssTextStyle = {
   placeholder: [number, number, number, number] | null
 }
 
+export type SliderThumb = readonly [
+  width: number,
+  height: number,
+  radiusX: number,
+  radiusY: number,
+  borderWidth: number,
+  // 0xAARRGGBB
+  color: number,
+  borderColor: number,
+  opacity: number,
+]
+
+export const SliderPart = { track: 1, thumb: 2 } as const
+// the parts the page draws, and the thumb where it is one of them
+export type SliderParts = readonly [drawn: number, ...thumb: SliderThumb]
+
 export type PeachResizeBox = readonly [
   x: number,
   y: number,
@@ -879,6 +897,8 @@ export interface PeachCore extends Partial<PeachHtmlGeometry>, NativeControlHost
    */
   animationTimes?(node: PeachNode): ArrayLike<number>
   computedStyle?(node: PeachNode): Uint8Array
+  /** What the page draws of a range, or null where both parts are the platform's. */
+  sliderParts?(node: PeachNode): SliderParts | null
   // compile turns the selector into a stylesheet record for a core that matches in its own
   // engine; the DOM client supplies it so light hosts never bundle the CSS compiler
   querySelector(

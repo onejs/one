@@ -407,6 +407,8 @@ typedef enum peach_event_type {
   PEACH_EVENT_CONTEXT_MENU = 22,
   PEACH_EVENT_VALUES_CHANGED = 23,
   PEACH_EVENT_CSS_MOTION = 24,
+  // the tint, the appearance or the line height the platform's control at the node takes from its style changed
+  PEACH_EVENT_CONTROL_STYLE = 25,
 } peach_event_type;
 
 // web/dom-route-record.ts lists the event types in this order

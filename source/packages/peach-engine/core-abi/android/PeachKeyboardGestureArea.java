@@ -84,7 +84,7 @@ final class PeachKeyboardGestureArea extends FrameLayout {
   }
 
   @Override public boolean onTouchEvent(MotionEvent event) {
-    return (velocity != null && !boxNone) || super.onTouchEvent(event);
+    return super.onTouchEvent(event) || (velocity != null && !boxNone);
   }
 
   @Override protected void onDetachedFromWindow() {

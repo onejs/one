@@ -68,6 +68,13 @@ typedef struct peach_css_text_style {
   uint32_t has_placeholder;
 } peach_css_text_style;
 uint32_t peach_node_css_text_style(peach_core*, peach_node, peach_css_text_style*);
+// which parts of its range input a page draws, 0 where both are the platform's: the track with appearance: none on the
+// input, the thumb with it on ::-webkit-slider-thumb too. the thumb's values are its width, height, horizontal and
+// vertical corner radius, border width, its color and border color as argb, and the opacity of the whole
+#define PEACH_SLIDER_TRACK 1u
+#define PEACH_SLIDER_THUMB 2u
+#define PEACH_SLIDER_THUMB_VALUES 8
+uint32_t peach_node_slider_parts(peach_core*, peach_node, double values[PEACH_SLIDER_THUMB_VALUES]);
 typedef struct peach_css_class_text_style {
   double font_size;
   double font_weight;

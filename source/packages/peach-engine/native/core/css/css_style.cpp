@@ -312,6 +312,13 @@ class PendingSlots {
 };
 }  // namespace
 
+// the answer of peach_node_slider_parts
+struct SliderParts {
+  uint32_t drawn = 0;
+  std::array<double, PEACH_SLIDER_THUMB_VALUES> thumb{};
+  bool operator==(const SliderParts&) const = default;
+};
+
 struct peach_core_impl::CssStyle {
   ValueResolver values;
   StyleDocument document{[](void* context, const SheetChunk& chunk, bool added) {
@@ -358,6 +365,8 @@ struct peach_core_impl::CssStyle {
   // the batch has linked every parent
   std::vector<int> ancestorRoles;
   std::map<int, std::shared_ptr<const std::string>> viewTransitionNames;
+  // the range inputs whose parts the platform asked for, each with what it was answered
+  std::unordered_map<int, SliderParts> sliders;
   struct AnchorPlacement {
     std::array<std::optional<double>, 4> insets;
     int parent;
@@ -864,6 +873,7 @@ void peach_core_impl::cssStyleRetire(CssHost& host, int slot) {
     if (!style->skipTransitions.empty()) style->skipTransitions.erase(slot);
     if (!style->domFacts.empty()) style->domFacts.erase(slot);
     if (!style->viewTransitionNames.empty()) style->viewTransitionNames.erase(slot);
+    if (!style->sliders.empty()) style->sliders.erase(slot);
     if (!style->anchors.empty()) style->anchors.erase(slot);
     if (style->virtualBody == slot) style->virtualBody = -1;
     if (!style->textParents.empty()) style->textParents.erase(slot);
@@ -1049,6 +1059,156 @@ bool drawsOwnControl(const ComputedStyle* computed) {
   return appearance && appearance->value[0] == PEACH_ENUM_appearance_none;
 }
 
+// a container that only a pseudo-element drawn by the platform asks is measured for it
+template<class Read>
+auto measuredPseudo(CssHost& host, const Read& read) {
+  auto value = read();
+  if (host.style->queries.unmeasured() && cssStyleMeasureContainers(host)) value = read();
+  return value;
+}
+
+// whether the four sides of a border, or its corners, have one value, a side without its own having that of all
+bool sidesAlike(const ComputedStyle& style, StyleGroup group, const std::array<uint32_t, 4>& sides, uint32_t all) {
+  static constexpr peach_style_entry unset{};
+  const auto value = [&](uint32_t side) -> const peach_style_entry& {
+    const auto* own = style.entry(group, side);
+    if (!own) own = style.entry(group, all);
+    return own ? *own : unset;
+  };
+  const auto& first = value(sides[0]);
+  return std::ranges::all_of(sides, [&](uint32_t side) {
+    const auto& own = value(side);
+    return own.unit == first.unit && std::ranges::equal(own.value, first.value);
+  });
+}
+
+// whether one stroke draws the border whole
+bool strokesAlike(const ComputedStyle& style, double width) {
+  const auto* stroke = style.entry(StyleGroup::Paint, PEACH_FIELD_borderStyle);
+  return std::ranges::count(style.borderStrokes, style.borderStrokes[0]) == std::ssize(style.borderStrokes) &&
+      sidesAlike(style, StyleGroup::Box, {PEACH_FIELD_borderTopWidth, PEACH_FIELD_borderRightWidth,
+          PEACH_FIELD_borderBottomWidth, PEACH_FIELD_borderLeftWidth}, PEACH_FIELD_borderWidth) &&
+      (width == 0 || (stroke && stroke->value[0] == PEACH_ENUM_borderStyle_solid &&
+          sidesAlike(style, StyleGroup::Paint, {PEACH_FIELD_borderTopColor, PEACH_FIELD_borderRightColor,
+              PEACH_FIELD_borderBottomColor, PEACH_FIELD_borderLeftColor}, PEACH_FIELD_borderColor)));
+}
+
+// whether a box clips its background color inside the outer edge of its border
+bool clipsColor(const ComputedStyle& style, double border) {
+  const auto* paint = style.paint.get();
+  if (!paint || paint->background[ComputedPaint::Clip].empty()) return false;
+  const auto& clips = paint->background[ComputedPaint::Clip];
+  const auto& clip = clips[(paint->backgroundLayers - 1) % clips.size()];
+  if (clip == "padding-box") return border > 0;
+  if (clip != "content-box") return clip != "border-box";
+  return border > 0 || std::ranges::any_of(std::array{PEACH_FIELD_padding, PEACH_FIELD_paddingTop, PEACH_FIELD_paddingRight,
+      PEACH_FIELD_paddingBottom, PEACH_FIELD_paddingLeft}, [&](uint32_t side) {
+    const auto* padding = style.entry(StyleGroup::Box, side);
+    return padding && padding->value[0] != 0;
+  });
+}
+
+SliderParts sliderParts(CssHost& host, CssStyle& style, int slot) {
+  const auto* element = style.document.elementAt(slot);
+  // as in browsers, an input that keeps its own appearance keeps its parts'
+  if (!element || !drawsOwnControl(element->computed.get())) return {};
+  StyleInputs inputs;
+  inputs.dark = host.device().dark != 0;
+  const auto shown = [&](GeneratedPseudo part, std::string_view tag) -> std::shared_ptr<const ComputedStyle> {
+    if (!style.document.hasPseudoRules(part)) return {};
+    return measuredPseudo(host, [&] {
+      return style.queries.shownPseudo(element->node, part, StyleHints{.tag = tag}, style.values, inputs);
+    });
+  };
+  SliderParts parts;
+  // ::-webkit-slider-runnable-track is not drawn, so a range it styles keeps the platform's track
+  if (!shown(GeneratedPseudo::SliderTrack, "#slider-track")) parts.drawn = PEACH_SLIDER_TRACK;
+  const auto thumb = shown(GeneratedPseudo::SliderThumb, "#slider-thumb");
+  if (!drawsOwnControl(thumb.get())) return parts;
+  // a hidden thumb is the page's, without a size
+  const auto* visibility = thumb->entry(StyleGroup::Inherited, PEACH_FIELD_visibility);
+  if (displayOf(thumb.get()) == PEACH_ENUM_display_none ||
+      (visibility && visibility->value[0] != PEACH_ENUM_visibility_visible)) {
+    parts.drawn |= PEACH_SLIDER_THUMB;
+    return parts;
+  }
+  // a side with a percentage in it is not resolved, so its thumb stays the platform's
+  for (const auto side : {PEACH_FIELD_width, PEACH_FIELD_height})
+    if (const auto* entry = thumb->entry(StyleGroup::Box, side);
+        entry && (entry->unit == PEACH_STYLE_PERCENT || entry->unit == PEACH_STYLE_NUMBERS)) return parts;
+  const auto length = [&](std::initializer_list<uint32_t> fields) {
+    for (const auto field : fields)
+      if (const auto* entry = thumb->entry(StyleGroup::Box, field))
+        return entry->unit == PEACH_STYLE_NUMBER || entry->unit == PEACH_STYLE_POINT ? std::max(0.0, entry->value[0]) : 0.0;
+    return 0.0;
+  };
+  const auto argb = [&](std::initializer_list<uint32_t> fields) {
+    for (const auto field : fields)
+      if (const auto* entry = thumb->entry(StyleGroup::Paint, field)) {
+        const auto channel = [&](int at) { return std::round(std::clamp(entry->value[at], 0.0, 1.0) * 255); };
+        return ((channel(3) * 256 + channel(0)) * 256 + channel(1)) * 256 + channel(2);
+      }
+    return 0.0;
+  };
+  const double width = length({PEACH_FIELD_width}), height = length({PEACH_FIELD_height});
+  const double border = length({PEACH_FIELD_borderTopWidth, PEACH_FIELD_borderWidth});
+  // nor is a border or a corner of its own on each side drawn
+  if (!strokesAlike(*thumb, border) || !sidesAlike(*thumb, StyleGroup::Paint, {PEACH_FIELD_borderTopLeftRadius,
+          PEACH_FIELD_borderTopRightRadius, PEACH_FIELD_borderBottomRightRadius, PEACH_FIELD_borderBottomLeftRadius},
+          PEACH_FIELD_borderRadius)) return parts;
+  // nor is an image, a color that ends inside the border, nor a thumb that nothing but its shadow shows
+  const double color = argb({PEACH_FIELD_backgroundColor});
+  const double stroke = argb({PEACH_FIELD_borderTopColor, PEACH_FIELD_borderColor});
+  const auto clear = [](double shade) { return shade < 0x1000000; };
+  const bool colorless = clear(color) && (border == 0 || clear(stroke));
+  if (paintsImage(*thumb) || clipsColor(*thumb, border) || (colorless && thumb->shadows && !thumb->shadows->empty()))
+    return parts;
+  double radiusX = 0, radiusY = 0;
+  const auto* corner = thumb->entry(StyleGroup::Paint, PEACH_FIELD_borderTopLeftRadius);
+  if (!corner) corner = thumb->entry(StyleGroup::Paint, PEACH_FIELD_borderRadius);
+  if (corner && corner->unit == PEACH_STYLE_POINT) {
+    radiusX = corner->value[0] + corner->value[1] * width;
+    radiusY = corner->value[2] + corner->value[3] * height;
+  } else if (corner) radiusX = radiusY = corner->value[0];
+  // css shrinks both radii alike until neighboring corners fit their side
+  const double fit = std::min({1.0, radiusX > 0 ? width / 2 / radiusX : 1.0, radiusY > 0 ? height / 2 / radiusY : 1.0});
+  const auto* opacity = thumb->entry(StyleGroup::Paint, PEACH_FIELD_opacity);
+  parts.drawn |= PEACH_SLIDER_THUMB;
+  // the product can round to above half a side, which a platform's path refuses
+  parts.thumb = {width, height, std::min(radiusX * fit, width / 2), std::min(radiusY * fit, height / 2), border, color, stroke,
+      opacity ? std::clamp(opacity->value[0], 0.0, 1.0) : 1.0};
+  return parts;
+}
+
+// a range whose parts changed is told so, its own style changed or not
+void restyleSliders(CssHost& host, CssStyle& style) {
+  if (style.sliders.empty()) return;
+  const auto restyled = style.queries.takeRestyledPseudos(GeneratedPseudo::SliderThumb);
+  const auto show = [&](int slot, SliderParts& shown) {
+    const auto next = sliderParts(host, style, slot);
+    if (next == shown) return;
+    shown = next;
+    host.controlStyleChanged(slot);
+  };
+  if (!restyled) for (auto& [slot, shown] : style.sliders) show(slot, shown);
+  else for (const int slot : *restyled)
+    if (const auto range = style.sliders.find(slot); range != style.sliders.end()) show(slot, range->second);
+}
+
+bool sameEntry(const ComputedStyle& before, const ComputedStyle& after, StyleGroup group, uint32_t field) {
+  if (before.groups[size_t(group)] == after.groups[size_t(group)]) return true;
+  const auto* was = before.entry(group, field);
+  const auto* is = after.entry(group, field);
+  return was && is ? std::ranges::equal(was->value, is->value) : was == is;
+}
+
+// whether the platform's control is configured otherwise now: its appearance, its tint, and a textarea's line height
+bool controlRestyled(const ComputedStyle& before, const ComputedStyle& after, std::string_view tag) {
+  return drawsOwnControl(&before) != drawsOwnControl(&after) ||
+      !sameEntry(before, after, StyleGroup::Paint, PEACH_FIELD_tintColor) ||
+      (tag == "textarea" && !sameEntry(before, after, StyleGroup::Inherited, PEACH_FIELD_lineHeight));
+}
+
 void deriveDomElement(CssHost& host, CssStyle& style, int slot) {
   const auto* element = style.document.element(styleNode(host, slot));
   if (!element || !element->html) return;
@@ -1148,8 +1308,10 @@ static CssSelectionPaint declaredSelection(CssHost& host, int slot) {
   StyleInputs inputs;
   inputs.dark = host.device().dark != 0;
   for (const Node origin : ancestors) {
-    const auto highlight = style->queries.computePseudo(origin, GeneratedPseudo::Selection,
-        StyleHints{.tag = "#selection"}, style->values, inputs);
+    const auto highlight = measuredPseudo(host, [&] {
+      return style->queries.shownPseudo(origin, GeneratedPseudo::Selection,
+          StyleHints{.tag = "#selection"}, style->values, inputs);
+    });
     if (!highlight) continue;
     if (!paint.color && highlight->declaresColor)
       if (const auto* color = highlight->entry(StyleGroup::Inherited, PEACH_FIELD_color)) paint.color = rgba(*color);
@@ -1181,7 +1343,7 @@ std::optional<Color> peach_core_impl::cssStyleFieldPlaceholder(CssHost& host, in
   const auto* element = host.style->document.element(node);
   if (!element || !element->computed) return {};
   PlatformColorScope palette(host.state.platformColor, host.state.colorTraits);
-  return host.style->queries.placeholderColor(node, host.style->values);
+  return measuredPseudo(host, [&] { return host.style->queries.placeholderColor(node, host.style->values); });
 }
 
 uint64_t peach_core_impl::cssStylePseudoRevision(const CssStyle* style) {
@@ -1194,12 +1356,12 @@ bool peach_core_impl::cssStyleHasPlaceholderRules(const CssStyle* style) {
 
 bool peach_core_impl::cssStyleWatchPlaceholder(CssStyle* style, int slot) {
   if (!style || slot < 0) return false;
-  style->queries.watchPlaceholder(uint32_t(slot));
+  style->queries.watchPseudo(GeneratedPseudo::Placeholder, uint32_t(slot));
   return true;
 }
 
 std::optional<std::vector<int>> peach_core_impl::cssStyleTakeRestyledPlaceholders(CssStyle* style) {
-  return style ? style->queries.takeRestyledPlaceholders() : std::nullopt;
+  return style ? style->queries.takeRestyledPseudos(GeneratedPseudo::Placeholder) : std::nullopt;
 }
 
 void peach_core_impl::cssStylePositionBackground(CssHost& host) {
@@ -1403,7 +1565,15 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
         return;
       }
     }
-    if (drawsOwnControl(before) != drawsOwnControl(&after)) deriveDomElement(host, *style, node.slot);
+    if (element->control) {
+      if (drawsOwnControl(before) != drawsOwnControl(&after)) {
+        deriveDomElement(host, *style, node.slot);
+        // named below, a range asks for its thumb again
+        style->sliders.erase(node.slot);
+      }
+      if (before && controlRestyled(*before, after, style->document.atoms().text(element->tag)))
+        host.controlStyleChanged(node.slot);
+    }
     const int beforeDisplay = displayOf(before), afterDisplay = displayOf(&after);
     const bool displayChanged = beforeDisplay != afterDisplay;
     const bool hasViewTransition = after.viewTransitionName && afterDisplay != PEACH_ENUM_display_none &&
@@ -1663,6 +1833,7 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
   }
   style->textParents.clear();
   style->skipTransitions.clear();
+  restyleSliders(host, *style);
   host.finishRestyle(applied.layout, applied.transform);
   if (cssStyleAnimating(style))
     host.requestFrame();
@@ -1730,7 +1901,6 @@ std::span<const peach_style_entry> peach_core_impl::cssStyleComputedEntry(CssHos
 bool peach_core_impl::cssStyleMeasureContainers(CssHost& host) {
   auto* style = host.style;
   if (!style) return false;
-  bool changed = false;
   style->queries.sizeReaders(style->sizeReaders);
   for (const auto& reader : style->sizeReaders) {
     const Node node{queryElementSlot(reader), uint32_t(reader >> 32)};
@@ -1738,9 +1908,11 @@ bool peach_core_impl::cssStyleMeasureContainers(CssHost& host) {
     double size[2];
     const auto box = host.containedContentSize(node.slot, size)
         ? std::optional{QuerySize{size[0], size[1]}} : std::nullopt;
-    changed |= style->queries.contentBox(node, box);
+    style->queries.contentBox(node, box);
   }
-  return changed;
+  style->queries.measured();
+  // a pseudo-element can have had them measured before, with a restyle that still waits
+  return style->queries.hasPendingChanges();
 }
 
 namespace {
@@ -2274,7 +2446,7 @@ uint32_t peach_core_impl::cssTextStyle(CssHost& host, int slot,
   if ((host.kind(slot) == PEACH_NODE_LEAF || !host.generatesPlaceholder(slot, true)) &&
       !css.document.placeholder(node).empty()) {
     PlatformColorScope palette(host.state.platformColor, host.state.colorTraits);
-    if (const auto color = css.queries.placeholderColor(node, css.values)) {
+    if (const auto color = measuredPseudo(host, [&] { return css.queries.placeholderColor(node, css.values); })) {
       std::copy(color->begin(), color->end(), output->placeholder);
       output->has_placeholder = 1;
     }
@@ -2286,6 +2458,16 @@ void peach_core_impl::cssStyleInvalidate(CssHost& host, int slot) {
   if (!host.style || slot < 0 || !host.live(slot)) return;
   const auto node = styleNode(host, slot);
   if (host.style->document.element(node)) host.style->document.invalidate(node);
+}
+
+uint32_t peach_core_impl::cssSliderParts(CssHost& host, int slot, double values[PEACH_SLIDER_THUMB_VALUES]) {
+  if (!host.style || slot < 0 || !host.live(slot)) return 0;
+  PlatformColorScope palette(host.state.platformColor, host.state.colorTraits);
+  const auto parts = sliderParts(host, *host.style, slot);
+  host.style->sliders.insert_or_assign(slot, parts);
+  host.style->queries.watchPseudo(GeneratedPseudo::SliderThumb, uint32_t(slot));
+  std::ranges::copy(parts.thumb, values);
+  return parts.drawn;
 }
 
 uint32_t peach_core_impl::cssClassTextStyle(CssHost& host, int slot, std::string_view tag,

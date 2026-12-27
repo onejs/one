@@ -47,14 +47,20 @@ class StyleQueries {
       Node, ValueResolver&, std::span<const MatchedBlock>,
       const std::shared_ptr<const ComputedStyle>& base, StyleInputs) const;
   std::shared_ptr<const ComputedStyle> computePseudo(
-      Node, GeneratedPseudo, StyleHints, ValueResolver&, StyleInputs, bool* cacheable = nullptr);
+      Node, GeneratedPseudo, StyleHints, ValueResolver&, StyleInputs, QueryReads* asked = nullptr);
+  // for a pseudo-element drawn outside the page's elements: what it asks counts as asked by its element,
+  // so a change of it restyles that element
+  std::shared_ptr<const ComputedStyle> shownPseudo(
+      Node, GeneratedPseudo, StyleHints, ValueResolver&, StyleInputs);
+  bool unmeasured() const { return queries_.unmeasured(); }
+  void measured() { queries_.measured(); }
   std::optional<Color> placeholderColor(Node, ValueResolver&);
-  // names a slot whose platform field shows its ::placeholder color, and which is still to be read
-  void watchPlaceholder(uint32_t slot);
-  // the watched slots a restyle reached since the last call, or nothing where any color can have changed
-  std::optional<std::vector<int>> takeRestyledPlaceholders();
+  // names a slot whose platform control shows its ::placeholder or its slider's thumb, and which is still to be read
+  void watchPseudo(GeneratedPseudo, uint32_t slot);
+  // the watched slots a restyle reached since the last call, or nothing where any can have changed
+  std::optional<std::vector<int>> takeRestyledPseudos(GeneratedPseudo);
   // moves with each restyle, those that change what a pseudo-element takes and no element's own style included
-  uint64_t pseudoRevision() const { return restyles_ + placeholderRevision_; }
+  uint64_t pseudoRevision() const { return restyles_ + pseudoRevision_; }
   std::shared_ptr<const ComputedStyle> resolveVirtualChildStyle(
       Node parent, std::string_view tag, std::string_view classes, ValueResolver&);
 
@@ -150,7 +156,7 @@ class StyleQueries {
   SharedValue customValue(QueryElement, std::string_view) const;
   QueryElement parent(QueryElement) const;
   bool hasOverride(QueryElement, std::string_view) const;
-  void dropPlaceholderColors();
+  void pseudosChanged();
 
   StyleDocument& document_;
   ReactiveQueries queries_;
@@ -166,17 +172,16 @@ class StyleQueries {
   uint64_t scopePass_ = 0;
   uint64_t variableRevision_ = 0;
   uint64_t initialFontMetricsRevision_ = 0;
-  struct PlaceholderColor {
-    uint64_t variableRevision;
-    std::optional<Color> color;
+  std::unordered_map<QueryElement, std::optional<Color>> placeholderColors_;
+  struct WatchedPseudos {
+    std::unordered_set<uint32_t> slots, restyled;
+    bool all = true;
   };
-  std::unordered_map<QueryElement, PlaceholderColor> placeholderColors_;
-  std::unordered_set<uint32_t> watchedPlaceholders_, restyledPlaceholders_;
-  uint64_t restyles_ = 0, placeholderRevision_ = 0;
-  // the placeholder and variable revisions of the last take
-  std::optional<std::pair<uint64_t, uint64_t>> takenPlaceholders_;
-  // whether a color read since then asked a container, and one read since the colors were dropped a variable
-  bool placeholderReadsContainer_ = false, placeholderReadsVariable_ = false;
+  WatchedPseudos placeholders_, sliders_;
+  WatchedPseudos& watched(GeneratedPseudo pseudo) {
+    return pseudo == GeneratedPseudo::SliderThumb ? sliders_ : placeholders_;
+  }
+  uint64_t restyles_ = 0, pseudoRevision_ = 0;
   uint32_t initialUse_ = 0;
   uint64_t simplePlansRevision_ = 0;
   // slots fill on first use; constructing all of them up front dirtied about 1 MB per app

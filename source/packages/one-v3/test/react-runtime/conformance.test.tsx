@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { renderWithFrame } from '@one/runtime/core/native/runtime-scheduler'
 import {
   Activity,
@@ -39,6 +40,30 @@ import {
   renderDiagnosticsActive,
   setDevRenderCapture,
 } from '../../src/devMenu/inspect'
+import { configureAndroidInput } from '../../../one-runtime/src/core/android/dom-input'
+import { configureInput } from '../../../one-runtime/src/core/ios/dom-controls'
+import { styleField } from '../../../one-runtime/src/core/style/schema'
+import { EVENT_BYTES, readEvents } from '../../../one-runtime/src/core/web/event-record'
+import { GeneratedPseudo } from '../../../one-runtime/src/core/web/pcssContract'
+import { swiftUISchemaLayouts } from '../../../one-runtime/src/globals/swift-ui-fields'
+import { style, styleRecord } from '../../../one-runtime/src/web/client'
+import { CommitOp } from '../../../one-runtime/src/web/commit'
+import {
+  COMMIT_WORDS,
+  EventType,
+  SliderPart,
+  StyleUnit,
+  type PeachEvent,
+  type PeachNode,
+  type SliderParts,
+  type SliderThumb,
+} from '../../../one-runtime/src/web/coreContract'
+import { commitDOMInput } from '../../../one-runtime/src/web/dom-input'
+import {
+  createRoot as createRuntimeRoot,
+  type PeachInstance,
+} from '../../../one-runtime/src/web/react-client'
+import { checkStylesheet } from '../../src/check/css'
 import { summarizeComponentRenders } from '../../src/platform/profiler/reactCommits'
 import { createRenderer, startListPreparation } from '../../src/react-runtime/reconciler'
 import { runWithInput } from '../../src/react-runtime/renderDiagnostics'
@@ -3805,5 +3830,263 @@ describe('same-frame native updates', () => {
     )
     expect(drawn.length).toBeGreaterThan(5)
     expect(drawn.every((values) => values.size === 1)).toBe(true)
+  })
+})
+
+describe('native controls', () => {
+  type Style = Parameters<typeof styleRecord>[0]
+
+  const runtime = process.env.ONE_REACT_RUNTIME
+  const { __peachCall } = globalThis
+  const layouts = swiftUISchemaLayouts({ components: [] })
+  let sent: number[][] = []
+
+  beforeAll(() => {
+    process.env.ONE_REACT_RUNTIME = 'one'
+    Object.assign(globalThis, {
+      __peachCall(name: string, ...args: unknown[]) {
+        if (name === 'swiftUIControl') return layouts[String(args[0])]
+        if (name === 'container' && args[2] instanceof Uint8Array)
+          sent.push(fieldsOf(args[2]))
+      },
+    })
+  })
+  afterAll(() => {
+    if (runtime === undefined) delete process.env.ONE_REACT_RUNTIME
+    else process.env.ONE_REACT_RUNTIME = runtime
+    Object.assign(globalThis, { __peachCall })
+  })
+
+  const SURFACE = 1
+  const TEAL = 0xff008080
+  const CRIMSON = 0xffdc143c
+
+  const channel = (color: number, shift: number) => ((color >>> shift) & 255) / 255
+  const tinted = (color: number): Style => [
+    {
+      field: styleField('tintColor'),
+      unit: StyleUnit.number,
+      value: [channel(color, 16), channel(color, 8), channel(color, 0), 1],
+    },
+  ]
+  const spaced = (points: number): Style => [
+    { field: styleField('lineHeight'), unit: StyleUnit.number, value: [points, 0, 0, 0] },
+  ]
+  const drawnByThePage: Style = [
+    { field: styleField('appearance'), unit: StyleUnit.number, value: [1, 0, 0, 0] },
+  ]
+
+  // a core that styles every node alike and keeps what each control is configured with
+  function createCore() {
+    const configured: { node: number; tint?: number }[] = []
+    const cleared: number[] = []
+    let nodes = 0
+    const configure = (node: number, { tint }: { tint?: number }) =>
+      void configured.push({ node, tint })
+    return {
+      configured,
+      cleared,
+      style: tinted(TEAL),
+      extension: (name: string) => Number(name === 'css-cascade-v1'),
+      begin: () => ({ commit() {}, abandon() {} }),
+      applyCommit(
+        _surface: number,
+        words: Uint32Array,
+        _payload: Uint8Array,
+        results: number,
+      ) {
+        const reply = new Uint32Array(results)
+        for (let at = 0; at < words.length; at += COMMIT_WORDS)
+          if (words[at] === CommitOp.create) reply[3 + 2 * reply[0]++] = ++nodes
+        return reply
+      },
+      computedStyle(_node: number) {
+        return styleRecord(this.style)
+      },
+      configureInput: configure,
+      configureProgress: configure,
+      clearDOMControl: (node: number) => void cleared.push(node),
+    }
+  }
+
+  function openForm() {
+    const core = createCore()
+    const root = createRuntimeRoot(
+      core as unknown as Parameters<typeof createRuntimeRoot>[0],
+      SURFACE as never,
+    )
+    root.render(
+      <form>
+        <input type="checkbox" defaultChecked />
+        <input type="range" defaultValue={40} />
+        <progress max={100} value={60} />
+      </form>,
+    )
+    const controls = core.configured.map(({ node }) => node)
+    expect(core.configured).toEqual(controls.map((node) => ({ node, tint: TEAL })))
+    expect(controls.length).toBe(3)
+    core.configured.length = 0
+    const restyled = (...nodes: number[]) =>
+      root.dispatch(
+        nodes.map((node) => ({
+          type: EventType.controlStyle,
+          surface: SURFACE,
+          node,
+          timeMs: 0,
+        })) as unknown as PeachEvent[],
+      )
+    return { core, controls, restyled }
+  }
+
+  test('a control whose tint changed is configured with the new one, and no other is', () => {
+    const { core, controls, restyled } = openForm()
+    const [checkbox, range, progress] = controls as [number, number, number]
+    core.style = tinted(CRIMSON)
+    restyled(checkbox, progress)
+    expect(core.configured).toEqual([
+      { node: checkbox, tint: CRIMSON },
+      { node: progress, tint: CRIMSON },
+    ])
+    core.configured.length = 0
+    restyled(checkbox, range)
+    expect(core.configured).toEqual([{ node: range, tint: CRIMSON }])
+  })
+
+  test('a textarea whose line height changed is configured with the new one', () => {
+    const core = createCore()
+    const configured: { node: number; lineHeight?: number }[] = []
+    core.style = spaced(20)
+    const root = createRuntimeRoot(
+      {
+        ...core,
+        configureInput: (node: number, { lineHeight }: { lineHeight?: number }) =>
+          void configured.push({ node, lineHeight }),
+        computedStyle: () => styleRecord(core.style),
+      } as unknown as Parameters<typeof createRuntimeRoot>[0],
+      SURFACE as never,
+    )
+    root.render(<textarea defaultValue="A note" />)
+    const node = configured[0]?.node
+    expect(configured).toEqual([{ node, lineHeight: 20 }])
+    core.style = spaced(30)
+    root.dispatch([
+      { type: EventType.controlStyle, surface: SURFACE, node, timeMs: 0 },
+    ] as unknown as PeachEvent[])
+    expect(configured).toEqual([
+      { node, lineHeight: 20 },
+      { node, lineHeight: 30 },
+    ])
+  })
+
+  test("a control the page draws from now on leaves the platform's behind", () => {
+    const { core, controls, restyled } = openForm()
+    const [checkbox] = controls as [number]
+    core.style = drawnByThePage
+    restyled(checkbox)
+    expect(core.cleared).toEqual([checkbox])
+    expect(core.configured).toEqual([])
+    core.style = tinted(CRIMSON)
+    restyled(checkbox)
+    expect(core.configured).toEqual([{ node: checkbox, tint: CRIMSON }])
+  })
+
+  test('the event reaches the runtime from a record too', () => {
+    const record = new DataView(new ArrayBuffer(EVENT_BYTES))
+    record.setUint32(0, EventType.controlStyle, true)
+    record.setUint32(4, SURFACE, true)
+    record.setUint32(8, 7, true)
+    const events: PeachEvent[] = []
+    readEvents(record, 0, 1, events)
+    expect(events.map(({ type, node }) => ({ type, node: Number(node) }))).toEqual([
+      { type: EventType.controlStyle, node: 7 },
+    ])
+  })
+
+  // the fields of a container record, which follow its kind and their count
+  function fieldsOf(record: Uint8Array) {
+    const view = new DataView(record.buffer, record.byteOffset, record.byteLength)
+    return Array.from({ length: view.getUint32(4, true) }, (_field, index) =>
+      view.getFloat64(8 + index * 8, true),
+    )
+  }
+
+  const PURPLE = 0xff663399
+  const thumb: SliderThumb = [48, 32, 24, 16, 2, PURPLE, 0xffffffff, 0.5]
+
+  for (const [platform, configure] of Object.entries({
+    Android: configureAndroidInput,
+    iOS: configureInput,
+  }))
+    test(`${platform}'s slider leaves its track and its thumb to the page, each on its own`, () => {
+      let shown: SliderParts | null
+      const range = {
+        node: 1,
+        container: {
+          core: {
+            computedStyle: () => styleRecord([]),
+            sliderParts: () => shown,
+            configureInput: configure,
+          },
+          surface: 1,
+        },
+        dom: { tag: 'input', props: { type: 'range', value: '40' } },
+      } as unknown as PeachInstance
+      const ignore = () => {}
+      const commit = (next: typeof shown) => {
+        shown = next
+        sent = []
+        commitDOMInput(range, ignore, ignore, ignore, ignore, () => false)
+        return sent
+      }
+
+      const changes = (from: number[], to: number[]) =>
+        to.flatMap((field, index) =>
+          Object.is(field, from[index]) ? [] : [[from[index], field]],
+        )
+      const [slider] = commit(null)
+      expect(slider).toContain(40)
+      expect(commit(null)).toEqual([])
+
+      const [trackless] = commit([SliderPart.track, 0, 0, 0, 0, 0, 0, 0, 0])
+      expect(changes(slider!, trackless!)).toEqual([[0, 1]])
+
+      const both: SliderParts = [SliderPart.track | SliderPart.thumb, ...thumb]
+      const [drawn] = commit(both)
+      expect(drawn!.join()).toContain(thumb.join())
+      expect(commit(both)).toEqual([])
+      const [tracked] = commit([SliderPart.thumb, ...thumb])
+      expect(changes(drawn!, tracked!)).toEqual([[1, 0]])
+      expect(commit(null)).toEqual([slider!])
+    })
+
+  test("a slider's parts have the numbers the core's cascade knows them by", () => {
+    const names = readFileSync(
+      new URL('../../../peach-engine/native/core/style/cascade/rule_set.h', import.meta.url),
+      'utf8',
+    )
+      .match(/enum class GeneratedPseudo[^{]*{([^}]*)}/)![1]!
+      .split(',')
+      .map((name) => name.trim())
+    expect(names.indexOf('SliderThumb')).toBe(GeneratedPseudo.SliderThumb)
+    expect(names.indexOf('SliderTrack')).toBe(GeneratedPseudo.SliderTrack)
+  })
+
+  test('`one check` takes a rule for the thumb, and names one for the track, which is not drawn', () => {
+    const found: string[] = []
+    const source = 'input::-webkit-slider-thumb, input::-webkit-slider-runnable-track {}'
+    const selectors = Array.from(
+      source.matchAll(/::([a-z-]+)/g),
+      ({ index, 1: name }) => [index, 2, name] as const,
+    )
+    checkStylesheet(
+      source,
+      0,
+      (_code, _position, message) => void found.push(message),
+      true,
+      () => [[], [], true, selectors, []],
+    )
+    expect(found).toEqual([
+      `"::-webkit-slider-runnable-track" is unavailable in One's native CSS engine.`,
+    ])
   })
 })

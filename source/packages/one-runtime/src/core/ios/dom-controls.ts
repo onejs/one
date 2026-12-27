@@ -201,15 +201,36 @@ export function configureInput(
     case 'radio':
       fields = { tint: spec.tint }
       break
-    case 'range':
+    case 'range': {
+      const [
+        thumbWidth,
+        thumbHeight,
+        thumbRadiusX,
+        thumbRadiusY,
+        thumbBorderWidth,
+        thumbColor,
+        thumbBorderColor,
+        thumbOpacity,
+      ] = spec.thumb ?? []
       fields = {
         minimum: spec.min,
         maximum: spec.max,
         step: spec.step,
         ticks: false,
         tint: spec.tint,
+        hidesTrack: spec.hidesTrack,
+        drawsThumb: !!spec.thumb,
+        thumbWidth,
+        thumbHeight,
+        thumbRadiusX,
+        thumbRadiusY,
+        thumbBorderWidth,
+        thumbColor,
+        thumbBorderColor,
+        thumbOpacity,
       }
       break
+    }
     case 'date':
       fields = {
         minimum: spec.min ?? -62135769600000,

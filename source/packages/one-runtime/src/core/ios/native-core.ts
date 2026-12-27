@@ -40,6 +40,7 @@ import {
   type NestedScrollHandler,
   type PeachHostKey,
   type ScrollReportHandler,
+  type SliderParts,
   type VideoSnapshot,
 } from '../../web/coreContract'
 import { installDesktopVirtualKeyboard } from '../../web/dom-virtual-keyboard'
@@ -154,6 +155,7 @@ type Results = {
   nodeFrame: PeachRect
   nodeVector: Uint8Array
   computedStyle: Uint8Array
+  sliderParts: SliderParts | null
   nodeContentSize: { width: number; height: number } | undefined
   nodeGeometry: number[] | null
   resizeBox: PeachResizeBox
@@ -557,6 +559,7 @@ function createCore(
     listPlan: (node, sequence) => call('listPlan', node, sequence),
     nodeVector: (node) => call('nodeVector', node),
     computedStyle: (node) => call('computedStyle', node),
+    sliderParts: (node) => call('sliderParts', node),
     querySelector: (node, query, selector, compile) =>
       call('querySelector', node, query, compile(selector, call('styleSchema'))),
     nodeContentSize: (node) => call('nodeContentSize', node) ?? undefined,

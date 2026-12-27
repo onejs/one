@@ -6907,6 +6907,7 @@ function rootHandle(
     },
     dispatch(events, work, stage) {
       const track = events.length && oneRenderer && diagnosticsActive()
+      let controlsRestyled = false
       for (const event of events) {
         if (track || container.scrolling?.size || container.gesturing?.size)
           trackInteraction(container, event)
@@ -6972,7 +6973,11 @@ function rootHandle(
             )
           else if (event.type === EventType.touch) handle(event, props.onTouch)
           else if (event.type === resizeEventType) markResizeTarget(instance)
-          else if (event.type === EventType.frameChanged) {
+          else if (event.type === EventType.controlStyle) {
+            if (!isDOMInput(instance.dom?.tag) && instance.dom?.tag !== 'progress') continue
+            container.domControls.add(instance)
+            controlsRestyled = true
+          } else if (event.type === EventType.frameChanged) {
             if (!container.core.resizeBox) markResizeTarget(instance)
             handle(event, props.onFrame)
             const parent = instance.parent
@@ -7008,6 +7013,8 @@ function rootHandle(
           else if (event.type === EventType.resourceFailed) handle(event, props.onError)
         }
       }
+      // a control takes its tint, its appearance and its line height as it is configured
+      if (controlsRestyled) flushCoreCommit(container)
       if (stage === 'events') return
       const delivered = events.length || stage === 'finish'
       const resized =

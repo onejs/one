@@ -1264,9 +1264,7 @@ public final class PeachMount {
         ViewGroup nativeScroll = cssScroll != 0 ? null : activity.createNativeScrollView(context, handle, horizontal);
         if (nativeScroll != null) {
           // peach dispatches js touches at the root while the native scroll view intercepts.
-          FrameLayout touchContent = new FrameLayout(context) {
-            @Override public boolean onTouchEvent(MotionEvent event) { return true; }
-          };
+          FrameLayout touchContent = new PeachActivity.TouchFrame(context);
           nativeScroll.addView(touchContent, new FrameLayout.LayoutParams(
               horizontal ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT,
               horizontal ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT));

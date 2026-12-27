@@ -39,13 +39,272 @@ extern "C" double peach_host_invoke(const char* name, const double*, int) {
 #include "../../native/core/style/cascade/rule_set.h"
 #include "../../native/core/style/style_entries.h"
 #include "../peach_core_css.h"
+#include <algorithm>
+#include <bit>
+#include <span>
 #include <string>
 #include <string_view>
+#include <variant>
+#include <vector>
+
+static void check(bool value, std::source_location location = std::source_location::current()) {
+  if (!value) { std::fprintf(stderr, "abi contract failed at line %u\n", location.line()); std::exit(1); }
+}
+
+struct SheetLength {
+  SheetLength(double number, std::string_view unit = "px") : number(number), unit(unit) {}
+  double number;
+  std::string_view unit;
+};
+using SheetValue = std::variant<std::string_view, SheetLength>;
+// `<pseudo> { <property>: <value> }`, a rule of any element; the value is a word, `--<name>` for var()'s, or a length
+struct PseudoRule { peach::css::GeneratedPseudo pseudo; std::string_view property; SheetValue value; };
+
+static std::vector<uint32_t> compiledSheet(std::span<const PseudoRule> rules) {
+  using namespace peach::css;
+  using Words = std::vector<uint32_t>;
+  Words atoms, tokens, declarations, blocks, code, selectors, order;
+  uint32_t atomCount = 0;
+  const auto atom = [&](std::string_view value) {
+    atoms.push_back(value.size());
+    const size_t at = atoms.size();
+    atoms.resize(at + (value.size() + 3) / 4);
+    std::memcpy(atoms.data() + at, value.data(), value.size());
+    return ++atomCount;
+  };
+  const auto token = [&](TokenKind kind, uint32_t text, double number = 0) {
+    const auto bits = std::bit_cast<uint64_t>(number);
+    tokens.insert(tokens.end(), {uint32_t(kind), text, uint32_t(bits), uint32_t(bits >> 32), 0});
+  };
+  uint32_t index = 0;
+  for (const auto& rule : rules) {
+    const auto name = atom(rule.property);
+    const uint32_t first = tokens.size() / 5;
+    const auto* text = std::get_if<std::string_view>(&rule.value);
+    const bool variable = text && text->starts_with("--");
+    if (variable) token(TokenKind::Function, atom("var"));
+    if (text) token(TokenKind::Ident, atom(*text));
+    else {
+      const auto& length = std::get<SheetLength>(rule.value);
+      if (length.unit == "%") token(TokenKind::Percentage, 0, length.number);
+      else if (length.unit.empty()) token(TokenKind::Number, 0, length.number);
+      else token(TokenKind::Dimension, atom(length.unit), length.number);
+    }
+    if (variable) token(TokenKind::CloseRound, 0);
+    declarations.insert(declarations.end(), {variable ? uint32_t(Substitution) : 0u, name, first, variable ? 3u : 1u});
+    blocks.insert(blocks.end(), {index, 1});
+    code.insert(code.end(), {uint32_t(SelectorOp::PseudoElement), uint32_t(rule.pseudo), 0, 0, 0});
+    const size_t selector = selectors.size();
+    selectors.resize(selector + 16);
+    selectors[selector] = index;
+    selectors[selector + 1] = selectors[selector + 6] = 1;
+    order.insert(order.end(), {index, index, 0, 0, 0, index, 0});
+    ++index;
+  }
+  const std::pair<uint32_t, const Words&> sections[] = {{1, atoms}, {2, tokens}, {3, declarations},
+      {4, blocks}, {5, code}, {6, selectors}, {9, order}};
+  Words words{0x53534350, 1, 0, uint32_t(std::size(sections))};
+  uint32_t offset = (words.size() + std::size(sections) * 3) * 4;
+  for (const auto& [kind, content] : sections) {
+    words.insert(words.end(), {kind, offset, uint32_t(content.size() * 4)});
+    offset += content.size() * 4;
+  }
+  for (const auto& [kind, content] : sections) words.insert(words.end(), content.begin(), content.end());
+  return words;
+}
+
+static peach_status writeSheet(peach_txn* txn, peach_css_sheet_op op, uint32_t id, std::span<const PseudoRule> rules) {
+  if (op == PEACH_CSS_SHEET_REMOVE) return peach_txn_css_sheet(txn, op, id, 0, nullptr, 0);
+  const auto words = compiledSheet(rules);
+  return peach_txn_css_sheet(txn, op, id, 0, reinterpret_cast<const uint8_t*>(words.data()), words.size() * 4);
+}
+
+// a restyle names each control whose tint, appearance, line height or slider part it changed, and no other node
+static void controlStyles() {
+  using Texts = std::initializer_list<std::pair<std::string_view, std::string_view>>;
+  peach_core* core = nullptr;
+  check(peach_core_create(nullptr, &core) == PEACH_OK);
+  peach_device device{};
+  device.width = 320; device.height = 240; device.scale = 2;
+  peach_surface surface;
+  check(peach_surface_create(core, &device, &surface) == PEACH_OK);
+  peach_txn* txn;
+  std::string record;
+  const auto word = [&](uint32_t value) { record.append(reinterpret_cast<const char*>(&value), sizeof value); };
+  const auto text = [&](std::string_view value) { word(value.size()); record += value; };
+  const auto written = [&](peach_node node) {
+    check(peach_txn_css_element(txn, node, reinterpret_cast<const uint8_t*>(record.data()), record.size()) == PEACH_OK);
+    record.clear();
+  };
+  const auto styled = [&](Texts style) {
+    word(style.size());
+    for (const auto& [name, value] : style) { text(name); word(0); text(value); }
+  };
+  const auto element = [&](peach_node parent, std::string_view type, Texts style, std::string_view tag = "input") {
+    peach_node node;
+    check(peach_txn_create(txn, PEACH_NODE_BOX, &node) == PEACH_OK);
+    if (parent) check(peach_txn_insert(txn, parent, node, PEACH_NODE_NONE) == PEACH_OK);
+    word(1 | 8 | 16);  // tag, attributes and inline declarations in the css element record
+    text(type.empty() ? "div" : tag);
+    word(type.empty() ? 0 : 1);
+    if (!type.empty()) { text("type"); text(type); }
+    styled(style);
+    written(node);
+    return node;
+  };
+  const auto named = [&](const auto& change) {
+    check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+    change();
+    check(peach_txn_commit(txn) == PEACH_OK);
+    std::vector<peach_node> nodes;
+    peach_event events[32];
+    for (size_t count; (count = peach_core_drain_events(core, events, 32));)
+      for (size_t index = 0; index < count; ++index)
+        if (events[index].type == PEACH_EVENT_CONTROL_STYLE) nodes.push_back(events[index].node);
+    std::ranges::sort(nodes);
+    return nodes;
+  };
+  const auto restyled = [&](peach_node node, Texts style) {
+    return named([&] {
+      word(16);
+      styled(style);
+      written(node);
+    });
+  };
+  struct PartValue { std::string_view property; SheetValue value; };
+  const auto sheet = [&](peach_css_sheet_op op, std::initializer_list<PartValue> thumb = {},
+      std::initializer_list<PartValue> track = {}) {
+    std::vector<PseudoRule> rules;
+    for (const auto& [property, value] : thumb) rules.push_back({peach::css::GeneratedPseudo::SliderThumb, property, value});
+    for (const auto& [property, value] : track) rules.push_back({peach::css::GeneratedPseudo::SliderTrack, property, value});
+    return named([&] { check(writeSheet(txn, op, 1, rules) == PEACH_OK); });
+  };
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  const auto form = element(PEACH_NODE_NONE, {}, {{"accent-color", "teal"}});
+  check(peach_surface_set_root(core, surface, form) == PEACH_OK);
+  const auto box = element(form, "checkbox", {}), holder = element(form, {}, {}), range = element(holder, "range", {});
+  element(form, "checkbox", {{"accent-color", "gold"}});
+  element(form, {}, {});
+  check(peach_txn_commit(txn) == PEACH_OK);
+  std::vector<peach_node> both{box, range};
+  std::ranges::sort(both);
+  check(restyled(form, {{"accent-color", "teal"}, {"color", "gold"}}).empty());
+  check(restyled(form, {{"accent-color", "crimson"}}) == both);
+  check(restyled(box, {{"appearance", "none"}}) == std::vector<peach_node>{box});
+  check(restyled(form, {}) == both);
+
+  const std::vector<peach_node> slider{range};
+  std::array<double, PEACH_SLIDER_THUMB_VALUES> thumb;
+  const auto parts = [&] { return peach_node_slider_parts(core, range, thumb.data()); };
+  constexpr auto trackAlone = PEACH_SLIDER_TRACK, whole = PEACH_SLIDER_TRACK | PEACH_SLIDER_THUMB;
+  // a range that keeps its own appearance keeps the platform's thumb
+  check(!parts());
+  check(sheet(PEACH_CSS_SHEET_ADD, {{"appearance", "none"}, {"width", 48.0}}).empty());
+  check(!parts());
+  check(sheet(PEACH_CSS_SHEET_REMOVE).empty());
+  check(restyled(range, {{"appearance", "none"}}) == slider);
+  check(parts() == trackAlone);
+  check(sheet(PEACH_CSS_SHEET_ADD, {{"appearance", "none"}, {"width", 48.0}, {"height", 24.0},
+      {"border-radius", 40.0}, {"background-color", "red"}}) == slider);
+  check(parts() == whole && thumb == std::array{48.0, 24.0, 12.0, 12.0, 0.0, double(0xffff0000), 0.0, 1.0});
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"border-style", "solid"}, {"border-width", 2.0},
+      {"border-color", "blue"}}) == slider);
+  check(parts() == whole && thumb == std::array{0.0, 0.0, 0.0, 0.0, 2.0, 0.0, double(0xff0000ff), 1.0});
+  check(restyled(form, {{"color", "gold"}}).empty());
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"border-style", "solid"}, {"border-width", 2.0},
+      {"border-color", "blue"}, {"background-color", "red"}, {"opacity", SheetLength{0.5, ""}}}) == slider);
+  // the thumb fades as a whole, so its colors stay as they are
+  check(parts() == whole && thumb[5] == double(0xffff0000) && thumb[6] == double(0xff0000ff) && thumb[7] == 0.5);
+  // without appearance: none on the thumb itself it stays the platform's
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"width", 48.0}}) == slider);
+  check(parts() == trackAlone);
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"width", 48.0}}) == slider);
+  check(parts() == whole);
+  // a thumb with a percentage in a side, one whose border or corners differ by side or whose border is not solid, one that
+  // an image or a shadow alone paints, one whose color ends inside its border, and a track with rules of its own are not
+  // drawn, so each stays the platform's
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"width", 48.0}, {"height", SheetLength{100, "%"}}}) == slider);
+  check(parts() == trackAlone);
+  check(restyled(form, {{"--side", "calc(100% - 4px)"}}).empty());
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"width", 48.0}, {"height", "--side"}}).empty());
+  check(parts() == trackAlone);
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"border-radius", 24.0}, {"border-top-right-radius", 0.0}}).empty());
+  check(parts() == trackAlone);
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"border-style", "solid"}, {"border-width", 2.0},
+      {"border-bottom-width", 4.0}}).empty());
+  check(parts() == trackAlone);
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"border-style", "solid"}, {"border-left-color", "blue"}}).empty());
+  check(parts() == trackAlone);
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"border-style", "dashed"}}).empty());
+  check(parts() == trackAlone);
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"border-top-style", "solid"}}).empty());
+  check(parts() == trackAlone);
+  check(restyled(form, {{"--knob", "linear-gradient(red, blue)"}, {"--lift", "0 1px 3px black"}}).empty());
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"width", 48.0}, {"height", 24.0},
+      {"background-image", "--knob"}}).empty());
+  check(parts() == trackAlone);
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"width", 48.0}, {"height", 24.0},
+      {"box-shadow", "--lift"}}).empty());
+  check(parts() == trackAlone);
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"width", 48.0}, {"height", 24.0},
+      {"box-shadow", "--lift"}, {"border-style", "solid"}, {"border-width", 2.0}, {"border-color", "transparent"}}).empty());
+  check(parts() == trackAlone);
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"width", 48.0}, {"height", 24.0},
+      {"border-style", "solid"}, {"border-width", 2.0}, {"border-color", "transparent"}, {"background-color", "red"},
+      {"background-clip", "padding-box"}}).empty());
+  check(parts() == trackAlone);
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"width", 48.0}, {"height", 24.0},
+      {"box-shadow", "--lift"}, {"background-image", "none"}, {"background-color", "red"}}) == slider);
+  check(parts() == whole && thumb[0] == 48 && thumb[5] == double(0xffff0000));
+  // without a border the color ends where the thumb does, and with one the color goes on below it
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"width", 48.0}, {"height", 24.0},
+      {"background", "red"}, {"background-clip", "padding-box"}}).empty());
+  check(parts() == whole);
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"width", 48.0}, {"height", 24.0},
+      {"border-style", "solid"}, {"border-width", 2.0}, {"border-color", "blue"}, {"background", "red"}}) == slider);
+  check(parts() == whole && thumb[4] == 2 && thumb[5] == double(0xffff0000));
+  // a corner is at most half its side to the last bit
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"width", 24.0}, {"height", 24.0},
+      {"border-radius", 9999.0}, {"background-color", "red"}}) == slider);
+  check(parts() == whole && thumb[2] == 12 && thumb[3] == 12);
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"width", 48.0}, {"height", 48.0},
+      {"border-radius", 9999.0}, {"background-color", "red"}}) == slider);
+  check(parts() == whole && thumb[2] == 24 && thumb[3] == 24);
+  // a hidden thumb is the page's too, and shows nothing
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"width", 48.0}, {"background-color", "red"},
+      {"display", "none"}}) == slider);
+  check(parts() == whole && thumb == std::array<double, PEACH_SLIDER_THUMB_VALUES>{});
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"width", 48.0}, {"background-color", "red"},
+      {"visibility", "hidden"}}).empty());
+  check(parts() == whole && thumb == std::array<double, PEACH_SLIDER_THUMB_VALUES>{});
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"width", 48.0}}, {{"height", 8.0}}) == slider);
+  check(parts() == PEACH_SLIDER_THUMB && thumb[0] == 48);
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {}, {{"height", 8.0}}) == slider);
+  check(!parts());
+  // a thumb in a container that nothing else asks has its size, at first and at each new one
+  restyled(form, {{"width", "300px"}});
+  check(restyled(holder, {{"container-type", "inline-size"}}).empty());
+  check(sheet(PEACH_CSS_SHEET_REPLACE, {{"appearance", "none"}, {"width", SheetLength{10, "cqw"}}}) == slider);
+  check(parts() == whole && thumb[0] == 30);
+  check(restyled(form, {{"width", "200px"}}) == slider);
+  check(parts() == whole && thumb[0] == 20);
+  check(restyled(form, {{"width", "200px"}, {"color", "gold"}}).empty());
+  check(restyled(form, {{"width", "240px"}}) == slider);
+  restyled(form, {});
+  check(restyled(range, {}) == slider);
+  check(!parts());
+  check(sheet(PEACH_CSS_SHEET_REMOVE).empty());
+
+  // a textarea is told its line height too, and no other control has one
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  const auto note = element(form, "textarea", {}, "textarea");
+  check(peach_txn_commit(txn) == PEACH_OK);
+  check(restyled(form, {{"line-height", "30px"}}) == std::vector<peach_node>{note});
+  check(restyled(form, {{"line-height", "30px"}, {"color", "gold"}}).empty());
+  peach_core_destroy(core);
+}
 
 static void contract() {
-  const auto check = [](bool value, std::source_location location = std::source_location::current()) {
-    if (!value) { std::fprintf(stderr, "abi contract failed at line %u\n", location.line()); std::exit(1); }
-  };
   peach_core* core = nullptr;
   check(peach_core_create(nullptr, &core) == PEACH_OK);
   check(peach_core_extension("closure-v1") == 1);
@@ -338,6 +597,9 @@ static void contract() {
   const auto field = cssNode(PEACH_NODE_LEAF, root, {{"width", "320px"}, {"height", "40px"}}, "textarea", "Name");
   // an input is a box whose placeholder the core draws, except where the platform draws the field
   const auto input = cssNode(PEACH_NODE_BOX, root, {{"width", "320px"}, {"height", "40px"}}, "input", "Name");
+  const auto around = cssNode(PEACH_NODE_BOX, root, {{"width", "300px"}});
+  const auto within = cssNode(PEACH_NODE_BOX, around, {{"container-type", "inline-size"}});
+  const auto area = cssNode(PEACH_NODE_LEAF, within, {{"width", "100px"}, {"height", "20px"}}, "textarea", "Note");
   check(peach_txn_commit(txn) == PEACH_OK);
   double now = 0;
   const auto framed = [&] { return peach_mount_frame(core, surface, now += 16) == PEACH_OK; };
@@ -362,6 +624,11 @@ static void contract() {
     const peach_core_impl::SurfaceScope scope(core, field);
     return peach_core_impl::cssStyleTakeRestyledPlaceholders(core);
   };
+  const auto restyledSorted = [&] {
+    auto slots = restyled();
+    if (slots) std::ranges::sort(*slots);
+    return slots;
+  };
   const auto written = [&](peach_node node, std::string_view name, std::string_view value) {
     std::string record;
     const auto word = [&](uint32_t value) { record.append(reinterpret_cast<const char*>(&value), sizeof value); };
@@ -373,53 +640,9 @@ static void contract() {
     check(peach_txn_css_element(txn, node, reinterpret_cast<const uint8_t*>(record.data()), record.size()) == PEACH_OK);
     check(peach_txn_commit(txn) == PEACH_OK && framed());
   };
-  // the compiled sheet of `<pseudo> { <property>: <color> }`, a rule of any element, for each entry; `--<name>` is var()'s
-  struct PseudoRule { peach::css::GeneratedPseudo pseudo; std::string_view property, color; };
   const auto sheet = [&](peach_css_sheet_op op, uint32_t id, std::initializer_list<PseudoRule> rules) {
-    using Words = std::vector<uint32_t>;
-    Words atoms, tokens, declarations, blocks, code, selectors, order;
-    uint32_t atomCount = 0;
-    const auto atom = [&](std::string_view value) {
-      atoms.push_back(value.size());
-      const size_t at = atoms.size();
-      atoms.resize(at + (value.size() + 3) / 4);
-      std::memcpy(atoms.data() + at, value.data(), value.size());
-      return ++atomCount;
-    };
-    uint32_t index = 0;
-    for (const auto& rule : rules) {
-      const auto name = atom(rule.property), color = atom(rule.color);
-      const uint32_t first = tokens.size() / 5;
-      const auto token = [&](peach::css::TokenKind kind, uint32_t text) {
-        tokens.insert(tokens.end(), {uint32_t(kind), text, 0, 0, 0});
-      };
-      const bool variable = rule.color.starts_with("--");
-      if (variable) token(peach::css::TokenKind::Function, atom("var"));
-      token(peach::css::TokenKind::Ident, color);
-      if (variable) token(peach::css::TokenKind::CloseRound, 0);
-      declarations.insert(declarations.end(), {variable ? uint32_t(peach::css::Substitution) : 0u, name, first, variable ? 3u : 1u});
-      blocks.insert(blocks.end(), {index, 1});
-      code.insert(code.end(), {uint32_t(peach::css::SelectorOp::PseudoElement), uint32_t(rule.pseudo), 0, 0, 0});
-      const size_t selector = selectors.size();
-      selectors.resize(selector + 16);
-      selectors[selector] = index;
-      selectors[selector + 1] = selectors[selector + 6] = 1;
-      order.insert(order.end(), {index, index, 0, 0, 0, index, 0});
-      ++index;
-    }
-    const std::pair<uint32_t, const Words&> sections[] = {{1, atoms}, {2, tokens}, {3, declarations},
-        {4, blocks}, {5, code}, {6, selectors}, {9, order}};
-    Words words{0x53534350, 1, 0, uint32_t(std::size(sections))};
-    uint32_t offset = (words.size() + std::size(sections) * 3) * 4;
-    for (const auto& [kind, content] : sections) {
-      words.insert(words.end(), {kind, offset, uint32_t(content.size() * 4)});
-      offset += content.size() * 4;
-    }
-    for (const auto& [kind, content] : sections) words.insert(words.end(), content.begin(), content.end());
     check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
-    const bool removes = op == PEACH_CSS_SHEET_REMOVE;
-    check(peach_txn_css_sheet(txn, op, id, 0, removes ? nullptr : reinterpret_cast<const uint8_t*>(words.data()),
-        removes ? 0 : words.size() * 4) == PEACH_OK);
+    check(writeSheet(txn, op, id, {rules.begin(), rules.size()}) == PEACH_OK);
     check(peach_txn_commit(txn) == PEACH_OK && framed());
   };
   const std::array red{1.0f, 0.0f, 0.0f, 1.0f}, clear{0.0f, 0.0f, 0.0f, 0.0f};
@@ -441,10 +664,13 @@ static void contract() {
   const peach::css::Color ink{1, 0, 0, 1};
   check(placeholder(field) == ink && placeholder(input) == ink);
   const std::vector<int> none, itself{peach_core_impl::slotOf(core, field)}, other{peach_core_impl::slotOf(core, input)};
+  std::vector<int> both{itself[0], other[0]};
+  std::ranges::sort(both);
   {
     const peach_core_impl::SurfaceScope scope(core, field);
     check(peach_core_impl::cssStyleWatchPlaceholder(core, itself[0]) &&
-        peach_core_impl::cssStyleWatchPlaceholder(core, other[0]));
+        peach_core_impl::cssStyleWatchPlaceholder(core, other[0]) &&
+        peach_core_impl::cssStyleWatchPlaceholder(core, peach_core_impl::slotOf(core, area)));
   }
   // the new sheet reaches each field, a restyle its own alone
   check(!restyled() && restyled() == none);
@@ -470,10 +696,21 @@ static void contract() {
   check(peach_node_css_text_style(core, field, &textStyle) && textStyle.has_placeholder && textStyle.placeholder[1] > 0.8);
   check(placeholder(input) && (*placeholder(input))[1] > 0.8);
   written(field, "height", "40px");
-  check(restyled() == itself);
+  check(restyled() == itself && placeholder(field));
   written(root, "--tone", "red");
-  check(!restyled());
+  check(restyledSorted() == both);
   check(peach_node_css_text_style(core, field, &textStyle) && textStyle.has_placeholder && textStyle.placeholder[1] == 0);
+  // a container's new size names the field in it, though nothing but the rule asks that container
+  sheet(PEACH_CSS_SHEET_REPLACE, 2, {{GeneratedPseudo::Placeholder, "color", "red"},
+      {GeneratedPseudo::Placeholder, "font-size", SheetLength{10, "cqw"}}});
+  check(placeholder(area) == ink && framed());
+  restyled();
+  check(placeholder(area) == ink && framed() && restyled() == none && framed() && restyled() == none);
+  written(around, "width", "200px");
+  check(restyled() == std::vector<int>{peach_core_impl::slotOf(core, area)});
+  check(placeholder(area) == ink && framed());
+  restyled();
+  check(placeholder(area) == ink && framed() && restyled() == none);
   sheet(PEACH_CSS_SHEET_REPLACE, 1, {{GeneratedPseudo::Selection, "background-color", "transparent"}});
   check(selected().background == clear);
   generation = peach_css_generation(core);
@@ -675,6 +912,7 @@ int main(int argc, char** argv) {
   if (argc == 2 && !std::strcmp(argv[1], "--gestures")) return peach_input_gesture_replay();
   if (argc != 1) return 2;
   contract();
+  controlStyles();
   std::printf("{\"native\":\"passed\"}\n");
 }
 #endif

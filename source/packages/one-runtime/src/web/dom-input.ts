@@ -17,7 +17,8 @@ import {
   writeDOMSelection,
   writeDOMText,
 } from './dom-text'
-import type { DOMInputEvents, PeachCore } from './coreContract'
+import { SliderPart } from './coreContract'
+import type { DOMInputEvents, PeachCore, SliderParts, SliderThumb } from './coreContract'
 import type { PeachInstance } from './react-client'
 
 const PLACEHOLDER_SHOWN = 1 << pseudoStates.indexOf('placeholder-shown')
@@ -107,6 +108,9 @@ type DOMNonTextInput =
       max: number
       step: number
       valueText?: string
+      // with appearance: none the input's own background is the track
+      hidesTrack: boolean
+      thumb: SliderThumb | null
     }
 
 export type DOMInputSpec = DOMTextInputSpec | (DOMInputIdentity & DOMNonTextInput)
@@ -142,6 +146,7 @@ export function isHiddenFormProxyInput(props: Record<string, unknown>): boolean 
 }
 
 const inputs = new WeakMap<PeachInstance, InputState>()
+const platformSlider: SliderParts = [0, 0, 0, 0, 0, 0, 0, 0, 0]
 
 export function inputType(type: string | undefined): InputType {
   const name = type?.toLowerCase()
@@ -420,13 +425,10 @@ export function commitDOMInput(
     ((multiline && !!core.configureTextarea) || hasNativeDOMInput(core, type))
   const computed = hasControl && core.computedStyle?.(instance.node)
   const entries = computed ? readStyleFields(computed, INPUT_STYLES) : undefined
+  const drawnByPage =
+    entries?.find(({ field }) => field === APPEARANCE)?.value[0] === APPEARANCE_NONE
   // the page draws its own checkbox or radio
-  const nativeInput =
-    hasControl &&
-    !(
-      isCheckable(type) &&
-      entries?.find(({ field }) => field === APPEARANCE)?.value[0] === APPEARANCE_NONE
-    )
+  const nativeInput = hasControl && !(isCheckable(type) && drawnByPage)
   const common = {
     id: props['data-testid'] ?? props.id ?? '',
     ...domControlName(instance, nativeInput),
@@ -457,6 +459,8 @@ export function commitDOMInput(
     const max = Math.max(finite(props.max, 100), min)
     const value = finite(props.value ?? state.value, min / 2 + max / 2)
     const step = finite(props.step, 1)
+    const [drawn, ...thumb] =
+      (hasControl && core.sliderParts?.(instance.node)) || platformSlider
     spec = {
       ...common,
       disabled: common.disabled || max === min,
@@ -466,6 +470,8 @@ export function commitDOMInput(
       step: props.step === 'any' ? 0 : step > 0 ? step : 1,
       value: Math.max(min, Math.min(value, max)),
       valueText: props['aria-valuetext'],
+      hidesTrack: !!(drawn & SliderPart.track),
+      thumb: drawn & SliderPart.thumb ? thumb : null,
     }
   } else if (isDateInput(type)) {
     const min = parseDateInput(type, props.min)

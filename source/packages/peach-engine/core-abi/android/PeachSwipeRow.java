@@ -44,9 +44,7 @@ final class PeachSwipeRow extends FrameLayout {
     materialContext = PeachTabs.materialContext(context);
     leading = new LinearLayout(context);
     trailing = new LinearLayout(context);
-    content = new FrameLayout(context) {
-      @Override public boolean onTouchEvent(MotionEvent event) { return true; }
-    };
+    content = new PeachActivity.TouchFrame(context);
     addView(leading, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT,
         LayoutParams.MATCH_PARENT, Gravity.START));
     addView(trailing, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT,

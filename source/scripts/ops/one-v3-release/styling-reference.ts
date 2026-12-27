@@ -264,6 +264,8 @@ export function stylingSections(manifest: Manifest, conditions: ReadonlySet<stri
       '',
       `Pseudo-elements: ${manifest.pseudoElements.map((name) => code('::' + name)).join(' ')}`,
       '',
+      "On Android and iOS a range with `appearance: none` shows the input's own background as its track, and with it on `::-webkit-slider-thumb` too the thumb at that part's size, corners, border, background color and opacity. A thumb with a percentage in its width or height, with a border or corners that differ by side, with a border that is not solid, with a background image, with a background clipped inside its border or with nothing but a shadow to show it stays the platform's, as does the track of a range that `::-webkit-slider-runnable-track` styles, which `one check` reports. Firefox takes a thumb's style from `::-moz-range-thumb` alone.",
+      '',
       'Combinators: descendant (space), `>`, `+`, `~`, and nesting with `&`.',
     ].join('\n'),
     'Conditions in style()': [...conditions].map(code).join(' '),
