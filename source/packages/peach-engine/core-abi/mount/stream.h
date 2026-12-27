@@ -41,6 +41,7 @@ void layersNativeScrolled(peach_core* core, int slot, double x, double y);
 void layersObserveNativeScroll(peach_core* core, bool paint, bool virtualViews);
 void layersDetachForRetirement(peach_core* core, uint64_t root);
 bool layersAwaitRetirement(peach_core* core, uint64_t node);
+void layersReparented(peach_core* core, int slot);
 void layersRetire(peach_core* core, int slot);
 // a scroll container's layer_tree.h kOpScrollNode values for the layer node, ScrollValue then its
 // snap offsets with the live slots unset; empty when the slot does not scroll

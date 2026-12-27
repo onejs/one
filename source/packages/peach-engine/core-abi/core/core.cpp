@@ -201,6 +201,7 @@ void hookChildren(void* user, int parent, const int32_t* children, size_t count)
       if (peach_layout_owner(child) != parent) {
         core->active->transformReparented.push_back(child);
         cssProjectionSubtreeChanged(core, child);
+        layersReparented(core, child);
       }
     }
   }
@@ -215,6 +216,7 @@ void hookChildren(void* user, int parent, const int32_t* children, size_t count)
   for (uint32_t index = 0; index < removed; ++index) {
     core->active->transformReparented.push_back(detached[index]);
     cssProjectionSubtreeChanged(core, detached[index]);
+    layersReparented(core, detached[index]);
   }
   peach_scene_child_order_changed(parent);
   paintStyleChildren(core, parent, count);

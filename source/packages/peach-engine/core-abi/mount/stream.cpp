@@ -111,6 +111,9 @@ struct VisibilityState {
   // culled for where it is, not for being hidden
   bool far = false;
   bool nearHoisted = false;
+  // hoisted past a scroller, whose window decides for it in place of its paint parent's
+  bool shownByScroller = false;
+  bool hidden = false, pinned = false, scrolls = false;
   bool paintVisible = false;
   bool skippedChildren = false;
   // compact fast-path for fixed full/none clips so culled leaf subtrees allocate no VisibilityWindow
@@ -264,8 +267,14 @@ struct peach_core_impl::LayerStream {
   std::vector<double> operations;
   std::vector<double> paintScratch, scrollScratch;
   std::unordered_set<int> placements;
-  std::unordered_set<int> hoistedSlots;
+  // each hoisted box with the scroller that shows it, -1 where its paint parent does and kUnplaced while it is new
+  std::unordered_map<int, int> hoistedSlots;
+  std::vector<int> newHoisted;
   std::vector<int> prevNearHoisted, nextNearHoisted;
+  // those a scroller shows, an outer one before what is painted in it
+  std::vector<int> shownHoisted;
+  // by slot, every dom ancestor of a hoisted box: a change of one moves it, or what it stands in
+  std::vector<bool> aroundHoisted;
   std::unordered_map<int, std::pair<double, double>> scrollCullOffsets;
   PlacedChildren placedRoot;
   uint64_t read = 0;
@@ -273,6 +282,10 @@ struct peach_core_impl::LayerStream {
   uint64_t unclippedPass = 1;
   uint64_t farRevision = 0;
   uint64_t nearHoistedPass = 0;
+  // what a hoisted box stands in is another; something around one changed; what is far, culled or hoisted did
+  bool hoistedStale = false, hoistedMoved = false, farStale = false;
+  // shownHoisted still names some that are not
+  bool hoistedLeft = false;
   double scale = 0;
   double width = 0, height = 0;
   bool initialized = false;
@@ -496,9 +509,18 @@ struct peach_core_impl::LayerStream {
   }
   void syncHoisted(peach_core* core, int slot) {
     if (!projectPeersOnly) return;
-    if (isHoisted(core, slot)) hoistedSlots.insert(slot);
-    else hoistedSlots.erase(slot);
+    if (!isHoisted(core, slot)) return dropHoisted(slot);
+    if (!hoistedSlots.try_emplace(slot, kUnplaced).second) return;
+    newHoisted.push_back(slot);
+    // those in it are judged after it
+    hoistedStale |= isAroundHoisted(slot);
   }
+  void dropHoisted(int slot) {
+    if (!hoistedSlots.erase(slot)) return;
+    hoistedLeft |= std::exchange(visibilityStates[slot].shownByScroller, false);
+    farStale = true;
+  }
+  bool isAroundHoisted(int slot) const { return size_t(slot) < aroundHoisted.size() && aroundHoisted[slot]; }
   bool isPaintFar(int slot) const {
     for (int at = slot; at >= 0 && size_t(at) < visibilityStates.size();
          at = visibilityStates[at].parent)
@@ -515,19 +537,45 @@ struct peach_core_impl::LayerStream {
   // scrolled footer) must stay unskipped until that descendant goes far or leaves
   void refreshNearHoisted(peach_core* core) {
     if (!projectPeersOnly) return;
+    bool near = std::exchange(farStale, false);
+    if (std::exchange(hoistedLeft, false))
+      std::erase_if(shownHoisted, [&](int slot) { return !visibilityStates[slot].shownByScroller; });
+    // judging one can turn it into a scroller, which places those in it anew
+    while (hoistedStale || hoistedMoved || !newHoisted.empty()) {
+      size_t judged = std::exchange(hoistedMoved, false) ? 0 : shownHoisted.size();
+      if (std::exchange(hoistedStale, false)) {
+        near = true;
+        windowsRead = 0;
+        judged = 0;
+        shownHoisted.clear();
+        newHoisted.clear();
+        aroundHoisted.clear();
+        std::erase_if(hoistedSlots, [&](const auto& entry) {
+          const bool left = !isHoisted(core, entry.first);
+          if (left) visibilityStates[entry.first].shownByScroller = false;
+          return left;
+        });
+        for (auto& [slot, scroller] : hoistedSlots) {
+          scroller = kUnplaced;
+          newHoisted.push_back(slot);
+        }
+      }
+      if (!newHoisted.empty()) {
+        near = true;
+        aroundHoisted.resize(capacity(core));
+        for (int slot : newHoisted) placeHoisted(core, slot);
+        newHoisted.clear();
+      }
+      for (; judged < shownHoisted.size(); ++judged) hoistedVisibility(core, shownHoisted[judged]);
+    }
+    near |= std::exchange(farStale, false);
+    if (!near || (hoistedSlots.empty() && prevNearHoisted.empty())) return;
     ++nearHoistedPass;
     nextNearHoisted.clear();
-    for (auto it = hoistedSlots.begin(); it != hoistedSlots.end();) {
-      const int slot = *it;
-      const int paintParent = size_t(slot) < visibilityStates.size() ? visibilityStates[slot].parent : -1;
-      if (paintParent < 0 || !live(core, slot) || paintParent == core->table->integers(slot)[kParent]) {
-        it = hoistedSlots.erase(it);
-        continue;
-      }
-      ++it;
+    for (const auto& [slot, scroller] : hoistedSlots) {
       if (isPaintFar(slot) || (isCulled(slot) && !holdsPlatformView(core, slot))) continue;
       for (int at = core->table->integers(slot)[kParent];
-           at >= 0 && at != paintParent && size_t(at) < visibilityStates.size();
+           at >= 0 && at != visibilityStates[slot].parent && size_t(at) < visibilityStates.size();
            at = core->table->integers(at)[kParent]) {
         if (std::exchange(visibilityStates[at].nearHoistedPass, nearHoistedPass) != nearHoistedPass)
           nextNearHoisted.push_back(at);
@@ -551,6 +599,39 @@ struct peach_core_impl::LayerStream {
     }
     prevNearHoisted.swap(nextNearHoisted);
   }
+  void placeHoisted(peach_core* core, int slot) {
+    const auto placed = hoistedSlots.find(slot);
+    if (placed == hoistedSlots.end() || placed->second != kUnplaced) return;
+    placed->second = -1;
+    auto& state = visibilityStates[slot];
+    for (int at = state.parent; at >= 0; at = visibilityStates[at].parent) placeHoisted(core, at);
+    for (int at = core->table->integers(slot)[kParent]; at >= 0 && !aroundHoisted[at]; at = core->table->integers(at)[kParent])
+      aroundHoisted[at] = true;
+    int scroller = core->table->integers(slot)[kParent];
+    bool below = true;
+    while (scroller >= 0) {
+      below &= scroller != state.parent;
+      if (mountScrollViewport(core, scroller, projectPeers)) break;
+      scroller = facts(core->table->handle(scroller)) ? -1 : core->table->integers(scroller)[kParent];
+    }
+    // its paint parent has not counted one that a scroller showed before
+    if (scroller >= 0 && (below || state.shownByScroller)) {
+      state.shownByScroller = true;
+      placed->second = scroller;
+      shownHoisted.push_back(slot);
+    } else if (std::exchange(state.shownByScroller, false)) {
+      visibility(core, slot, peach_damage::kFullDamage, peach_damage::kFullDamage, !visibilityStates[state.parent].hidden,
+        visibilityStates[state.parent].pinned, false);
+    }
+  }
+  // android shows a view through every scroller above it in the dom, those its paint parent escapes too
+  void hoistedVisibility(peach_core* core, int slot, bool forceMark = false) {
+    const auto& state = visibilityStates[slot];
+    const auto& paintParent = visibilityStates[state.parent];
+    // a copy, since one painted in it asks for the windows of another scroller
+    const auto clips = scrollerWindows(core, hoistedSlots.at(slot));
+    visibility(core, slot, clips.create, clips.reclaim, !paintParent.hidden, paintParent.pinned, forceMark);
+  }
   bool isCulled(int slot) const {
     if (!hasCullState) return false;
     for (int at = slot; at >= 0 && size_t(at) < visibilityStates.size(); at = visibilityStates[at].parent)
@@ -560,6 +641,7 @@ struct peach_core_impl::LayerStream {
   void setFar(peach_core* core, int slot, bool far) {
     if (std::exchange(visibilityStates[slot].far, far) == far) return;
     ++farRevision;
+    farStale = true;
     // android's mount makes the view of one that came near, and lets go of one that went, below its parent
     if (live(core, slot)) {
       mountChanged(core, core->table->integers(slot)[kParent], kMountSelf);
@@ -578,6 +660,43 @@ struct peach_core_impl::LayerStream {
     if (std::exchange(entries[slot].emitted, emitted) == emitted) return;
     if (size_t(slot) < visibilityStates.size())
       adjustEmittedDescendants(visibilityStates[slot].parent, emitted ? 1 : -1);
+  }
+  // where scrollers decide for a child, its paint parent has it asked again only as itself changed
+  bool shownVisibility(peach_core* core, int slot, bool forceMark = false) {
+    const auto& state = visibilityStates[slot];
+    if (!state.shownByScroller || !live(core, slot)) return false;
+    if (forceMark || !reuseVisibility || state.dirtyRead == read) hoistedVisibility(core, slot, forceMark);
+    return true;
+  }
+  struct Windows { peach_damage::Damage create, reclaim; };
+  // what a scroller and those around it show. the boxes of one scroller ask in a row
+  const Windows& scrollerWindows(peach_core* core, int scroller) {
+    if (scroller == windowsOf && windowsRead == read) return windowsAbove;
+    windowsAbove = {peach_damage::kFullDamage, peach_damage::kFullDamage};
+    for (int at = scroller; at >= 0; at = core->table->integers(at)[kParent]) {
+      if (mountScrollViewport(core, at, projectPeers)) {
+        const auto window = windows(core, at);
+        windowsAbove = {intersect(windowsAbove.create, window.create), intersect(windowsAbove.reclaim, window.reclaim)};
+      }
+      if (facts(core->table->handle(at))) break;
+    }
+    windowsOf = scroller;
+    windowsRead = read;
+    return windowsAbove;
+  }
+  Windows windowsAbove;
+  int windowsOf = -1;
+  uint64_t windowsRead = 0;
+  // where a scroller mounts what it scrolls, and where it keeps what is mounted
+  Windows windows(peach_core* core, int slot) {
+    const auto& position = origin(core, slot);
+    const auto* d = core->table->doubles(slot);
+    const double w = d[peach_scene::kWidth], h = d[peach_scene::kHeight];
+    // uikit keeps half a viewport of hysteresis beyond the creation window.
+    constexpr double kUIKitOutset = 1.5;
+    const double outset = core->active->device.personality == PEACH_PERSONALITY_IOS ? kUIKitOutset : 3;
+    return {project(slot, position, -w, -h, w * 2, h * 2),
+      project(slot, position, -w * outset, -h * outset, w * (1 + outset), h * (1 + outset))};
   }
   double visibility(peach_core* core, int slot, const peach_damage::Damage& createClip,
                     const peach_damage::Damage& reclaimClip,
@@ -634,7 +753,7 @@ struct peach_core_impl::LayerStream {
     static constexpr ExtentOrigin fixed;
     const auto& position = fixedClips && !scroll && !clipsChildren ? fixed : origin(core, slot);
     const bool stable = (fixedClips || position.axisAligned) &&
-      liftedWithinMountParent(core, slot, state.parent) && !(i[kFlags] & kPortalView);
+      (state.shownByScroller || liftedWithinMountParent(core, slot, state.parent)) && !(i[kFlags] & kPortalView);
     const auto& clip = entry.emitted ? reclaimClip : createClip;
     bool culled = !pinned && !clip.full && !hasPaintBounds;
     bool boundsFull = pinned || !hasPaintBounds;
@@ -661,7 +780,11 @@ struct peach_core_impl::LayerStream {
     }
     const bool wasCulled = state.culled;
     state.culled = culled;
+    farStale |= wasCulled != culled;
     setFar(core, slot, culled && hasPaintBounds);
+    state.hidden = !hasPaintBounds;
+    state.pinned = pinned;
+    hoistedStale |= std::exchange(state.scrolls, scroll) != scroll;
     if ((wasCulled != culled && (entry.emitted || !culled)) || (forceMark && !culled && !entry.emitted))
       mark(slot);
     // a culled, non-emitted subtree whose extent is bounded contains no pinned/full-damage
@@ -714,16 +837,12 @@ struct peach_core_impl::LayerStream {
               matrix[6] == 0 && matrix[7] == 0 && matrix[8] == 1;
         }
       }
-      const auto createWindow = project(slot, position, -w, -h, w * 2, h * 2);
-      // uikit keeps half a viewport of hysteresis beyond the creation window.
-      constexpr double kUIKitOutset = 1.5;
-      const double outset = core->active->device.personality == PEACH_PERSONALITY_IOS ? kUIKitOutset : 3;
-      const auto reclaimWindow = project(slot, position, -w * outset, -h * outset, w * (1 + outset), h * (1 + outset));
+      const auto window = windows(core, slot);
       // children culled under a window that misses the clip keep no edge margin of their own.
-      margin = std::min({margin, windowGap(childrenCreateClip, createWindow),
-        windowGap(childrenReclaimClip, reclaimWindow)});
-      childrenCreateClip = intersect(childrenCreateClip, createWindow);
-      childrenReclaimClip = intersect(childrenReclaimClip, reclaimWindow);
+      margin = std::min({margin, windowGap(childrenCreateClip, window.create),
+        windowGap(childrenReclaimClip, window.reclaim)});
+      childrenCreateClip = intersect(childrenCreateClip, window.create);
+      childrenReclaimClip = intersect(childrenReclaimClip, window.reclaim);
     } else if (clipsChildren && position.axisAligned) {
       const auto* d = core->table->doubles(slot);
       const auto bounds = project(slot, position, 0, 0, d[peach_scene::kWidth], d[peach_scene::kHeight]);
@@ -733,6 +852,7 @@ struct peach_core_impl::LayerStream {
     }
     bool cleanUnclipped = unclipped && !scroll && !clipsChildren;
     for (int child : entry.children) {
+      if (shownVisibility(core, child, childForceMark)) continue;
       margin = std::min(margin, visibility(core, child, childrenCreateClip, childrenReclaimClip,
         hasPaintBounds, pinned, childForceMark));
       if (cleanUnclipped && visibilityStates[child].unclippedPass != unclippedPass) cleanUnclipped = false;
@@ -786,6 +906,7 @@ struct peach_core_impl::LayerStream {
   int setParent(peach_core* core, int slot, int parent) {
     const int previous = std::exchange(visibilityStates[slot].parent, parent);
     if (previous != parent) {
+      hoistedStale |= isAroundHoisted(slot) || hoistedSlots.contains(slot);
       const int32_t subtree = (entries[slot].emitted ? 1 : 0) +
           static_cast<int32_t>(visibilityStates[slot].emittedDescendants);
       if (subtree) {
@@ -1756,9 +1877,9 @@ uint64_t peach_core_impl::layersFarRevision(peach_core* core) {
   const auto* stream = core->active->layerStream;
   return stream ? stream->farRevision : 0;
 }
-namespace {
-peach_damage::Damage scrollSight(peach_core* core, peach_core_impl::LayerStream* stream,
-                                 int slot, const peach_damage::Damage& sight) {
+peach_damage::Damage peach_core_impl::layersSight(peach_core* core, int slot, const peach_damage::Damage& sight) {
+  auto* stream = core->active->layerStream;
+  if (!stream || !stream->hasCullState || size_t(slot) >= stream->origins.size()) return peach_damage::kFullDamage;
   // a platform view may show its children elsewhere than the core lays them out
   const auto& around = stream->facts(core->table->handle(slot)) ? peach_damage::kFullDamage : sight;
   if (!mountScrollViewport(core, slot, stream->projectPeers)) return around;
@@ -1769,42 +1890,21 @@ peach_damage::Damage scrollSight(peach_core* core, peach_core_impl::LayerStream*
   return LayerStream::intersect(around, LayerStream::project(slot, stream->origin(core, slot),
       -w * kAhead, -h * kAhead, w * (1 + kAhead), h * (1 + kAhead)));
 }
-peach_damage::Damage paintSight(peach_core* core, peach_core_impl::LayerStream* stream, int slot) {
-  std::vector<int> chain;
-  for (int at = stream->visibilityStates[slot].parent;
-       at >= 0 && size_t(at) < stream->visibilityStates.size();
-       at = stream->visibilityStates[at].parent)
-    chain.push_back(at);
-  auto sight = peach_damage::kFullDamage;
-  for (auto at = chain.rbegin(); at != chain.rend(); ++at)
-    sight = scrollSight(core, stream, *at, sight);
-  return sight;
-}
-}
-peach_damage::Damage peach_core_impl::layersSight(peach_core* core, int slot, const peach_damage::Damage& sight) {
-  auto* stream = core->active->layerStream;
-  if (!stream || !stream->hasCullState || size_t(slot) >= stream->origins.size()) return peach_damage::kFullDamage;
-  const auto& base = stream->isHoisted(core, slot) ? paintSight(core, stream, slot) : sight;
-  return scrollSight(core, stream, slot, base);
-}
 bool peach_core_impl::layersInSight(peach_core* core, int slot, const peach_damage::Damage& sight) {
   auto* stream = core->active->layerStream;
-  if (!stream || size_t(slot) >= std::min(stream->entries.size(), stream->origins.size())) return true;
-  if (size_t(slot) < stream->visibilityStates.size() && stream->visibilityStates[slot].nearHoisted)
-    return true;
-  const auto& active = stream->hasCullState && stream->isHoisted(core, slot)
-      ? paintSight(core, stream, slot) : sight;
-  return active.full || LayerStream::intersects(stream->extent(core, slot), active);
+  if (sight.full || !stream || size_t(slot) >= std::min(stream->entries.size(), stream->origins.size()) ||
+      LayerStream::intersects(stream->extent(core, slot), sight)) return true;
+  if (!stream->visibilityStates[slot].nearHoisted) return false;
+  // its extent leaves out what is hoisted past it
+  for (int child = core->table->integers(slot)[kFirstChild]; child >= 0; child = core->table->integers(child)[kNextSibling])
+    if (size_t(child) >= stream->visibilityStates.size() || stream->visibilityStates[child].nearHoisted ||
+        stream->isHoisted(core, child))
+      if (layersInSight(core, child, sight)) return true;
+  return false;
 }
 bool peach_core_impl::layersOutOfSight(peach_core* core, int slot) {
-  auto* stream = core->active->layerStream;
-  const bool usePaint = stream && stream->hasCullState && size_t(slot) < stream->visibilityStates.size() &&
-      stream->visibilityStates[slot].parent >= 0;
   std::vector<int> path;
-  for (int at = slot; at >= 0;
-       at = usePaint && size_t(at) < stream->visibilityStates.size()
-           ? stream->visibilityStates[at].parent : core->table->integers(at)[kParent])
-    path.push_back(at);
+  for (int at = slot; at >= 0; at = core->table->integers(at)[kParent]) path.push_back(at);
   auto sight = peach_damage::kFullDamage;
   for (auto at = path.rbegin(); at != path.rend(); ++at) {
     if (!layersInSight(core, *at, sight)) return true;
@@ -1918,10 +2018,16 @@ bool peach_core_impl::layersAwaitRetirement(peach_core* core, peach_node node) {
   return slot >= 0 && stream->awaitingRetirement(core, slot);
 }
 
+void peach_core_impl::layersReparented(peach_core* core, int slot) {
+  auto* stream = core->active->layerStream;
+  if (stream) stream->hoistedStale |= stream->isAroundHoisted(slot) || stream->hoistedSlots.contains(slot);
+}
 void peach_core_impl::layersRetire(peach_core* core, int slot) {
   mountChanged(core, slot, kMountSelf);
   if (!core->active->layerStream) return;
   auto& stream = *core->active->layerStream;
+  stream.dropHoisted(slot);
+  if (stream.isAroundHoisted(slot)) stream.aroundHoisted[slot] = false;
   stream.eraseFacts(core->table->handle(slot));
   if (size_t(slot) < stream.entries.size())
     stream.remove(core, slot, stream.operations, stream.awaitingRetirement(core, slot));
@@ -2098,6 +2204,7 @@ void peach_core_impl::layersSetPlatformFact(peach_core* core, peach_node node,
   const uint8_t next = present ? previous | mask : previous & ~mask;
   if (previous == next) return;
   stream.setFactBits(node, previous, next);
+  stream.hoistedStale = true;
   if (!live(core, slot)) return;
   if (fact == LayerPlatformFact::capture) {
     core->active->cssPositionProjectionDirty = true;
@@ -2215,10 +2322,14 @@ extern "C" peach_status peach_layers_read(peach_core* core, peach_surface surfac
           stream.origins.resize(capacity(core));
           const bool changedDark = std::exchange(stream.visibilityDark, core->active->device.dark) != core->active->device.dark;
           const bool reset = std::exchange(stream.visibilityReset, false);
-          if (reset) ++stream.unclippedPass;
+          if (reset) {
+            ++stream.unclippedPass;
+            stream.hoistedStale = true;
+          }
           stream.reuseVisibility = !changedDark && !reset;
           if (!reset) {
             const auto revisit = [&](int slot) {
+              stream.hoistedMoved |= stream.isAroundHoisted(slot);
               for (int current = slot; current >= 0 && size_t(current) < stream.visibilityStates.size();
                    current = stream.visibilityStates[current].parent) {
                 auto& state = stream.visibilityStates[current];
@@ -2240,7 +2351,8 @@ extern "C" peach_status peach_layers_read(peach_core* core, peach_surface surfac
           }
           contacts.swap(nextContacts);
           for (int child : stream.entries[container].children)
-            stream.visibility(core, child, peach_damage::kFullDamage, peach_damage::kFullDamage);
+            if (!stream.shownVisibility(core, child))
+              stream.visibility(core, child, peach_damage::kFullDamage, peach_damage::kFullDamage);
           stream.hasCullState = true;
           stream.refreshNearHoisted(core);
         }
