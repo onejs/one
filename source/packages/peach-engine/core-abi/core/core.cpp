@@ -2736,7 +2736,8 @@ extern "C" peach_status peach_core_animate_scroll(peach_core* core, peach_node h
 }
 namespace {
 // each scroller under the point takes what it can, innermost first
-peach_wheel_result wheelScroll(peach_core* core, int hit, double dx, double dy, double time) {
+peach_wheel_result wheelScroll(peach_core* core, int hit, double dx, double dy, double time,
+    std::optional<peach::input::ScrollSample> sample) {
   if (core->active->hostCssScroll) return PEACH_WHEEL_PASSED;
   bool moved = false;
   for (int at = hit; at >= 0 && (dx || dy);) {
@@ -2744,11 +2745,14 @@ peach_wheel_result wheelScroll(peach_core* core, int hit, double dx, double dy, 
     if ((dx && (axes & 1)) || (dy && (axes & 2))) {
       const auto* bounds = lanes(core, at);
       const double beforeX = bounds[kScrollX], beforeY = bounds[kScrollY];
-      core->active->input->scroll_to(at, beforeX + (axes & 1 ? dx : 0),
-          beforeY + (axes & 2 ? dy : 0), false, time, PEACH_SCROLL_USER);
+      // Keep wheel observers and the remainder handed to ancestors in input units.
+      const double gain = sample && css ? sample->gain(cssStyleScrollPresentation(core, at).tuning) : 1;
+      if (!gain) return PEACH_WHEEL_SCROLLED;
+      core->active->input->scroll_to(at, beforeX + (axes & 1 ? dx * gain : 0),
+          beforeY + (axes & 2 ? dy * gain : 0), false, time, PEACH_SCROLL_USER);
       const double consumedX = bounds[kScrollX] - beforeX, consumedY = bounds[kScrollY] - beforeY;
-      dx -= consumedX;
-      dy -= consumedY;
+      dx -= consumedX / gain;
+      dy -= consumedY / gain;
       moved |= consumedX != 0 || consumedY != 0;
       if (css && (consumedX || consumedY)) cssSnapWheel(core, *css, beforeX, beforeY, time);
     }
@@ -2760,6 +2764,11 @@ peach_wheel_result wheelScroll(peach_core* core, int hit, double dx, double dy, 
 
 extern "C" peach_wheel_result peach_input_wheel(peach_core* core, peach_surface surface, double x, double y,
     double dx, double dy, double time, uint32_t* held) {
+  return inputWheel(core, surface, x, y, dx, dy, time, held, {});
+}
+
+peach_wheel_result peach_core_impl::inputWheel(peach_core* core, peach_surface surface, double x, double y,
+    double dx, double dy, double time, uint32_t* held, std::optional<peach::input::ScrollSample> sample) {
   if (!held) return PEACH_WHEEL_PASSED;
   const uint32_t inputMode = *held;
   *held = 0;
@@ -2799,7 +2808,7 @@ extern "C" peach_wheel_result peach_input_wheel(peach_core* core, peach_surface 
     if (target >= 0) {
       if (blocking) {
         *held = ++core->active->nextHeldWheel;
-        core->active->heldWheels.push_back({*held, x, y, dx, dy, time});
+        core->active->heldWheels.push_back({*held, x, y, dx, dy, time, sample});
       }
       const peach_node node = handleOf(core, target);
       peach_rect bounds{};
@@ -2812,7 +2821,7 @@ extern "C" peach_wheel_result peach_input_wheel(peach_core* core, peach_surface 
   }
   if (!zoom && wantsGestureWheel && gesture()) return PEACH_WHEEL_PREVENTED;
   if (core->active->hostCssScroll) return PEACH_WHEEL_PASSED;
-  return wheelScroll(core, hit, dx, dy, time);
+  return wheelScroll(core, hit, dx, dy, time, sample);
 }
 extern "C" peach_wheel_result peach_input_wheel_resolve(peach_core* core, peach_surface surface, uint32_t held,
     int prevented) {
@@ -2827,7 +2836,7 @@ extern "C" peach_wheel_result peach_input_wheel_resolve(peach_core* core, peach_
   settleLayout(core);
   const int root = slotOf(core, core->active->container);
   if (root < 0) return PEACH_WHEEL_PASSED;
-  return wheelScroll(core, hitWalk(core, root, wheel.x, wheel.y).slot, wheel.dx, wheel.dy, wheel.time);
+  return wheelScroll(core, hitWalk(core, root, wheel.x, wheel.y).slot, wheel.dx, wheel.dy, wheel.time, wheel.sample);
 }
 extern "C" peach_status peach_input_pointer(peach_core* core, peach_surface surface, peach_pointer_phase phase,
     uint32_t pointer, double x, double y, double time) {

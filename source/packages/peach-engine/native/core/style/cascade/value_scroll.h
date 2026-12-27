@@ -2,6 +2,7 @@
 #define PEACH_CORE_STYLE_CASCADE_VALUE_SCROLL_H_
 
 #include "value_properties.h"
+#include "../../input/scroll_motion.h"
 
 namespace peach::css {
 
@@ -11,6 +12,7 @@ struct ScrollPresentation {
   std::array<Overscroll, 2> overscroll{};
   ScrollbarWidth scrollbarWidth = ScrollbarWidth::Auto;
   bool overflowAnchor = true;
+  input::ScrollTuning tuning;
 
   bool operator==(const ScrollPresentation&) const = default;
 };

@@ -615,6 +615,8 @@ void PeachMacPointerOverText(BOOL text) {
 @end
 
 @implementation PeachMacScroll {
+  peach::input::ScrollMotion _motion;
+  NSPoint _wheelRemainder;
   NSPoint _reportedContentOffset;
   CFTimeInterval _reportTime;
   BOOL _seeking;
@@ -663,6 +665,8 @@ void PeachMacPointerOverText(BOOL text) {
   _forwardWheel = NO;
   _scrollerReflectionPending = NO;
   _suppressScrollerFlash = NO;
+  _motion = {};
+  _wheelRemainder = NSZeroPoint;
   _reportedContentOffset = NSZeroPoint;
   _appliedContentShift = NSZeroPoint;
   _mountedOffset = NSZeroPoint;
@@ -844,6 +848,32 @@ void PeachMacPointerOverText(BOOL text) {
   const double before = [self position];
   const double input = _horizontal ? event.scrollingDeltaX : event.scrollingDeltaY;
   if (input && _liveScroll && momentum == NSEventPhaseNone) _dragTravel = -input;
+  // Give AppKit the original phases and timestamps so it still owns bounds,
+  // rubber banding and interruption. Carry fractional points across samples.
+  if (_css && !discrete && event.hasPreciseScrollingDeltas && _core) {
+    if (phase == NSEventPhaseBegan) {
+      _motion = {};
+      _wheelRemainder = NSZeroPoint;
+    }
+    const auto tuning = peach_core_impl::scrollTuning(_core, _surface, _node);
+    if (tuning != peach::input::ScrollTuning{} && (event.scrollingDeltaX || event.scrollingDeltaY)) {
+      const double gain = _motion.sample(event.timestamp, momentum != NSEventPhaseNone).gain(tuning);
+      if (gain != 1 && event.CGEvent) {
+        if (CGEventRef copy = CGEventCreateCopy(event.CGEvent)) {
+          const auto scale = [&](CGEventField field, double delta, CGFloat& remainder) {
+            const double points = delta * gain + remainder;
+            const auto rounded = std::llround(points);
+            remainder = points - rounded;
+            CGEventSetIntegerValueField(copy, field, rounded);
+          };
+          scale(kCGScrollWheelEventPointDeltaAxis1, event.scrollingDeltaY, _wheelRemainder.y);
+          scale(kCGScrollWheelEventPointDeltaAxis2, event.scrollingDeltaX, _wheelRemainder.x);
+          event = [NSEvent eventWithCGEvent:copy] ?: event;
+          CFRelease(copy);
+        }
+      }
+    }
+  }
   [super scrollWheel:event];
   const double travel = [self position] - before;
   if (travel && momentum == NSEventPhaseNone) _dragTravel = travel;
@@ -2706,6 +2736,13 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
       if (scroll.horizontalScrollElasticity != horizontalElasticity) scroll.horizontalScrollElasticity = horizontalElasticity;
       scroll.horizontal = css ? bool((flags & kScrollCssUserX) && !(flags & kScrollCssUserY)) : bool(flags & kScrollHorizontal);
       scroll.css = css;
+      NSScrollerKnobStyle knob = NSScrollerKnobStyleDefault;
+      if (css && background.alphaComponent >= 0.9) {
+        const double brightness = 0.2126 * background.redComponent + 0.7152 * background.greenComponent +
+            0.0722 * background.blueComponent;
+        knob = brightness > 0.5 ? NSScrollerKnobStyleDark : NSScrollerKnobStyleLight;
+      }
+      if (scroll.scrollerKnobStyle != knob) scroll.scrollerKnobStyle = knob;
       scroll.cssAxes = flags & (kScrollCssUserX | kScrollCssUserY);
       const NSPoint shift = NSMakePoint(values[kScrollContentShiftX], values[kScrollContentShiftY]);
       const NSPoint previousShift = scroll.appliedContentShift;

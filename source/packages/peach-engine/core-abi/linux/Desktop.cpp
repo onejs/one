@@ -1,6 +1,7 @@
 #include "Desktop.h"
 
 #include "../core/core.h"
+#include "../input/host_scroll.h"
 #include "../core/css.h"
 #include "../peach_core_closure.h"
 #include "../peach_core_css.h"
@@ -418,8 +419,21 @@ bool Desktop::open(const char* title, const WindowStyle& style) {
   gtk_scrolled_window_set_child(scroller_, viewport);
   auto* horizontal = gtk_scrolled_window_get_hadjustment(scroller_);
   auto* vertical = gtk_scrolled_window_get_vadjustment(scroller_);
-  const auto moved = +[](GtkAdjustment*, Desktop* self) {
+  const auto moved = +[](GtkAdjustment* axis, Desktop* self) {
     if (!self->scrollNode_) return;
+    if (self->trackpad_ && self->trackpad_->axis == axis) {
+      auto& pad = *self->trackpad_;
+      const double raw = gtk_adjustment_get_value(axis);
+      if (raw == pad.position) return;  // notification for our own adjustment
+      // GTK adds drag deltas to the adjustment, then produces absolute
+      // positions from its kinetic animation after the stop event.
+      const double delta = raw - (self->scrollGesture_ ? pad.position : pad.raw);
+      const double gain = pad.motion.sample(now() / 1000, !self->scrollGesture_).gain(pad.tuning);
+      pad.raw = raw;
+      pad.position = std::clamp(pad.position + delta * gain, gtk_adjustment_get_lower(axis),
+          gtk_adjustment_get_upper(axis) - gtk_adjustment_get_page_size(axis));
+      if (raw != pad.position) gtk_adjustment_set_value(axis, pad.position);
+    }
     const double x = gtk_adjustment_get_value(gtk_scrolled_window_get_hadjustment(self->scroller_));
     const double y = gtk_adjustment_get_value(gtk_scrolled_window_get_vadjustment(self->scroller_));
     if (peach_scroll_report(self->core_, self->surface_, self->scrollNode_, PEACH_SCROLL_MOVED,
@@ -747,6 +761,7 @@ void Desktop::close() {
     }
     g_clear_object(&commandActions_);
     commandCount_ = 0;
+    trackpad_.reset();
     scroller_ = nullptr;
     scrollNode_ = PEACH_NODE_NONE;
     scrollGesture_ = false;
@@ -957,6 +972,10 @@ void Desktop::installInput() {
   g_signal_connect(outside, "event", G_CALLBACK(+[](GtkEventControllerLegacy*, GdkEvent* event,
       Desktop* self) -> gboolean {
     const auto type = gdk_event_get_event_type(event);
+    if (type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN || type == GDK_KEY_PRESS) {
+      self->trackpad_.reset();
+      self->scrollGesture_ = false;
+    }
     if ((type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN) &&
         gdk_event_get_surface(event) == gtk_native_get_surface(GTK_NATIVE(self->window_)) &&
         self->dismissTopPresentation(true)) return GDK_EVENT_STOP;
@@ -1138,7 +1157,7 @@ bool Desktop::wheel(GdkEvent* event, double x, double y, peach_node popover) {
   const auto modifiers = gdk_event_get_modifier_state(event);
   const bool zoom = dy && (modifiers & GDK_CONTROL_MASK);
   if (!zoom && (modifiers & GDK_SHIFT_MASK)) std::swap(dx, dy);
-  const HeldWheel input{x, y, dx * unit, dy * unit, popover};
+  const HeldWheel input{x, y, dx * unit, dy * unit, popover, !zoom && unit == 1};
   uint32_t held = zoom ? PEACH_WHEEL_PINCH_DELTA_FLAG : 0u;
   const auto result = peach_input_wheel(core_, surface_, x, y, input.dx, input.dy, now(), &held);
   if (result == PEACH_WHEEL_HELD) heldWheels_[held] = input;
@@ -1159,13 +1178,16 @@ void Desktop::resolveWheel(uint32_t held, bool prevented) {
 void Desktop::applyWheel(const HeldWheel& wheel) {
   const bool horizontal = std::abs(wheel.dx) > std::abs(wheel.dy);
   const double delta = horizontal ? wheel.dx : wheel.dy;
+  const auto tracking = [&](peach_node node) {
+    return wheel.smooth ? peach_core_impl::scrollTuning(core_, surface_, node).tracking : 1.;
+  };
   if (wheel.popover) {
     if (!peach_mount_hit_test_in_root(core_, surface_, wheel.popover, wheel.x, wheel.y)) return;
     double offset = 0, page = 0, extent = 0;
     const auto node = peach_mount_scroll_at(core_, surface_, wheel.x, wheel.y, horizontal, &offset, &page, &extent);
     peach_element_geometry geometry{};
     if (!node || peach_node_read_geometry(core_, node, &geometry) != PEACH_OK) return;
-    const double next = std::clamp(offset + delta, 0.0, extent - page);
+    const double next = std::clamp(offset + delta * tracking(node), 0.0, extent - page);
     peach_scroll_report(core_, surface_, node, PEACH_SCROLL_MOVED,
         horizontal ? next : geometry.scroll_left, horizontal ? geometry.scroll_top : next,
         0, 0, now(), PEACH_SCROLL_USER);
@@ -1175,7 +1197,7 @@ void Desktop::applyWheel(const HeldWheel& wheel) {
   if (!scrollNode_) return;
   auto* axis = horizontal ? gtk_scrolled_window_get_hadjustment(scroller_)
                           : gtk_scrolled_window_get_vadjustment(scroller_);
-  gtk_adjustment_set_value(axis, gtk_adjustment_get_value(axis) + delta);
+  gtk_adjustment_set_value(axis, gtk_adjustment_get_value(axis) + delta * tracking(scrollNode_));
 }
 
 void Desktop::touchScroll(GdkEvent* event) {
@@ -1274,9 +1296,19 @@ void Desktop::prepareScroll(GdkEvent* event, const graphene_point_t& local) {
       (direction == GDK_SCROLL_SMOOTH && std::abs(dx) > std::abs(dy));
   if (gdk_event_get_modifier_state(event) & GDK_SHIFT_MASK) horizontal = !horizontal;
   aimScroll(local.x, local.y, horizontal);
+  if (smooth && scrollNode_ && !(gdk_event_get_modifier_state(event) & GDK_CONTROL_MASK)) {
+    const auto tuning = peach_core_impl::scrollTuning(core_, surface_, scrollNode_);
+    if (tuning != input::ScrollTuning{}) {
+      auto* axis = horizontal ? gtk_scrolled_window_get_hadjustment(scroller_)
+                              : gtk_scrolled_window_get_vadjustment(scroller_);
+      const double position = gtk_adjustment_get_value(axis);
+      trackpad_ = Trackpad{axis, position, position, tuning, {}};
+    }
+  }
 }
 
 void Desktop::aimScroll(double x, double y, bool horizontal) {
+  trackpad_.reset();
   double offset = 0, page = 0, extent = 0;
   const auto node = peach_mount_scroll_at(core_, surface_, x, y, horizontal, &offset, &page, &extent);
   scrollNode_ = PEACH_NODE_NONE;

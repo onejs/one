@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Accessibility.h"
+#include "../../native/core/input/scroll_motion.h"
 #include "Controls.h"
 #include "Runtime.h"
 #include "WaylandTarget.h"
@@ -199,6 +200,13 @@ class Desktop {
   peach_node scrollNode_ = 0;
   void updateScrollbars(peach_node node);
   bool scrollGesture_ = false;
+  struct Trackpad {
+    GtkAdjustment* axis;
+    double raw, position;
+    input::ScrollTuning tuning;
+    input::ScrollMotion motion;
+  };
+  std::optional<Trackpad> trackpad_;
   struct TouchScroll {
     GdkEventSequence* sequence;
     graphene_point_t start, latest;
@@ -208,6 +216,7 @@ class Desktop {
   struct HeldWheel {
     double x, y, dx, dy;
     peach_node popover;
+    bool smooth;
   };
   void applyWheel(const HeldWheel& wheel);
   std::unordered_map<uint32_t, HeldWheel> heldWheels_;

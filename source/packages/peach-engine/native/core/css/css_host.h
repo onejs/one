@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../input/scroll_motion.h"
+
 #include "../style/cascade/value_properties.h"
 #include "../dom/element_state.h"
 #include "../dom/host.h"
@@ -48,6 +50,7 @@ struct CssScrollPresentation {
   bool overflowAnchor = true;
   bool oneScroll = false;
   uint8_t chainAxes = 3;
+  peach::input::ScrollTuning tuning;
 };
 struct CssFieldMetrics { double fontSize, lineHeight; bool content; };
 

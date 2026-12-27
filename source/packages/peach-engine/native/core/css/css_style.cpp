@@ -2653,7 +2653,8 @@ peach_core_impl::CssScrollPresentation peach_core_impl::cssStyleScrollPresentati
                   ((scroll.overscroll[1] != Overscroll::None) << 1)),
           scroll.scrollbarWidth != ScrollPresentation::ScrollbarWidth::None,
           scroll.overflowAnchor, host.style->document.atoms().text(element->tag) == "#scroll",
-          uint8_t((scroll.overscroll[0] == Overscroll::Auto) | ((scroll.overscroll[1] == Overscroll::Auto) << 1))};
+          uint8_t((scroll.overscroll[0] == Overscroll::Auto) | ((scroll.overscroll[1] == Overscroll::Auto) << 1)),
+          scroll.tuning};
 }
 
 std::optional<std::array<uint32_t, 2>> peach_core_impl::cssStyleCanvasSize(CssHost& host, int slot) {

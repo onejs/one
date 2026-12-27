@@ -38,6 +38,13 @@ int scrollSlot(peach_core* core, peach_node node) {
 }  // namespace
 
 namespace peach_core_impl {
+peach::input::ScrollTuning scrollTuning(peach_core* core, peach_surface surface, peach_node node) {
+  const SurfaceScope scope(core, surface);
+  const int slot = scope ? slotOf(core, node) : -1;
+  if (slot < 0 || core->table->slot(slot).kind == PEACH_NODE_SCROLL) return {};
+  return cssStyleScrollPresentation(core, slot).tuning;
+}
+
 static int cssOverflow(peach_core* core, int slot, bool horizontal) {
   return peach_layout::usesCssLayout(slot)
       ? peach_core_style::cssOverflow(core->cold[slot].layout(), horizontal)

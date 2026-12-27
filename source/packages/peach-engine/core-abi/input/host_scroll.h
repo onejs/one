@@ -1,13 +1,20 @@
 #pragma once
 
+#include "../../native/core/input/scroll_motion.h"
+#include "../../native/core/peach_core_gesture.h"
+
 #include "../../native/core/peach_core.h"
 #include "../../native/core/peach_core_scroll.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <utility>
 
 namespace peach_core_impl {
+peach_wheel_result inputWheel(peach_core* core, peach_surface surface, double x, double y,
+    double dx, double dy, double time, uint32_t* held, std::optional<peach::input::ScrollSample> sample);
+peach::input::ScrollTuning scrollTuning(peach_core* core, peach_surface surface, peach_node node);
 // chromium scroll keys advance 40 px per line and 87.5% of the viewport per page.
 inline constexpr double scrollLine = 40;
 inline double scrollPage(double length) { return std::max(std::floor(length * 0.875), 1.0); }

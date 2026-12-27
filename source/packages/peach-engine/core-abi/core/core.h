@@ -216,6 +216,7 @@ struct Surface {
   struct HeldWheel {
     uint32_t id;
     double x, y, dx, dy, time;
+    std::optional<peach::input::ScrollSample> sample;
   };
   peach_device device{};
   // whether content overlays the keyboard, as navigator.virtualKeyboard.overlaysContent asks

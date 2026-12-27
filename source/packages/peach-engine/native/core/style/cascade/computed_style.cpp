@@ -1117,6 +1117,21 @@ void Compute::apply(std::span<const ValueBlock> blocks) {
     }
     finish();
     if (!custom.empty() && !replaced_ && !hints_.svg && hints_.tag != "input" && hints_.tag != "select") {
+      // Only declarations on this box opt in, even when a parent defines the variable.
+      const auto multiplier = [&](std::string_view name) -> double {
+        if (custom.contains(name)) {
+          if (auto tokens = lookup(name)) {
+            const auto value = trimValue(*tokens);
+            if (value.size() == 1 && value.front().kind == ValueTokenKind::Number) {
+              const double n = value.front().number;
+              if (n > 0 && n <= 4) return n;
+            }
+          }
+        }
+        return 1;
+      };
+      result.scrollPresentation.tuning = {multiplier("--one-scroll-tracking"),
+          multiplier("--one-scroll-momentum"), multiplier("--one-scroll-deceleration")};
       constexpr std::string_view sides[]{"--one-hit-slop-top", "--one-hit-slop-right",
         "--one-hit-slop-bottom", "--one-hit-slop-left"};
       for (size_t side = 0; side < std::size(sides); ++side) {

@@ -85,6 +85,26 @@ export function WorkspaceShortcuts({ onFocusSearch }: { onFocusSearch: () => voi
 
 `useCommandShortcut(id)` returns a command's shortcut as the platform's menus print it (`⌘K` on Apple keyboards, `Ctrl+K` elsewhere), for hints and help screens. On the web, a text field keeps the unmodified keys it types with, but an `Escape` it does not handle reaches the window's commands, as it does on macOS.
 
+## Tuning trackpad scrolling
+
+On macOS, Linux and Windows, set these CSS custom properties on the HTML overflow container you want to tune. Nested scrollers keep their defaults unless they declare their own values.
+
+```css
+.feed {
+  height: 480px;
+  overflow-y: auto;
+  --one-scroll-tracking: 1.1;
+  --one-scroll-momentum: 1.1;
+  --one-scroll-deceleration: 1.2;
+}
+```
+
+Tracking scales movement while your fingers are down. Momentum scales movement after release. Deceleration above 1 slows the coast sooner. Values below 1 soften the slowdown while the host is still sending motion.
+
+Each setting accepts a unitless number greater than 0 and at most 4. Missing or invalid values use 1. With all three at 1, the host keeps its default motion. Discrete wheel steps are unchanged.
+
+macOS uses AppKit momentum phases. Linux uses GTK surface scrolling and kinetic adjustments. On Windows, One estimates release from falling wheel deltas when Windows identifies the source as a touchpad. Devices reported as a mouse keep standard wheel behavior.
+
 ## Platform files for desktop
 
 Use `.desktop.tsx` for code shared by macOS and Linux, and `.macos.tsx` or `.linux.tsx` for one OS. On the desktop, a file resolves in this order:

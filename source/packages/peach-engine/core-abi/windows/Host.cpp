@@ -548,20 +548,30 @@ class Host {
       const bool zoom = !tilt && (modifiers & VirtualKeyModifiers::Control) != VirtualKeyModifiers::None;
       const bool shift = (modifiers & VirtualKeyModifiers::Shift) != VirtualKeyModifiers::None;
       const bool horizontal = tilt || (!zoom && shift);
+      std::optional<peach::input::ScrollSample> sample;
       double delta = properties.MouseWheelDelta() * (tilt ? 1.0 : -1.0);
       if (!zoom) {
         UINT units = 3;
         SystemParametersInfoW(tilt ? SPI_GETWHEELSCROLLCHARS : SPI_GETWHEELSCROLLLINES, 0, &units, 0);
         if (!units) return;
         double offset, page, extent;
-        if (!peach_mount_scroll_at(core_, surface_, p.X, p.Y, horizontal, &offset, &page, &extent))
-          page = horizontal ? metrics_.width : metrics_.height;
+        const auto node = peach_mount_scroll_at(core_, surface_, p.X, p.Y, horizontal, &offset, &page, &extent);
+        if (!node) page = horizontal ? metrics_.width : metrics_.height;
         const double distance = units * peach_core_impl::scrollLine;
         delta *= (distance > page ? peach_core_impl::scrollPage(page) : distance) / WHEEL_DELTA;
+        INPUT_MESSAGE_SOURCE source{};
+        if (node && GetCurrentInputMessageSource(&source) && source.deviceType == IMDT_TOUCHPAD) {
+          if (wheelNode_ != node || wheelHorizontal_ != horizontal) wheelMotion_ = {};
+          wheelNode_ = node;
+          wheelHorizontal_ = horizontal;
+          sample = wheelMotion_.sample(point.Timestamp() / 1e6, delta);
+        } else {
+          wheelMotion_ = {};
+        }
       }
       uint32_t held = zoom ? PEACH_WHEEL_PINCH_DELTA_FLAG : 0u;
-      args.Handled(peach_input_wheel(core_, surface_, p.X, p.Y,
-          horizontal ? delta : 0, horizontal ? 0 : delta, time_, &held) != PEACH_WHEEL_PASSED);
+      args.Handled(peach_core_impl::inputWheel(core_, surface_, p.X, p.Y,
+          horizontal ? delta : 0, horizontal ? 0 : delta, time_, &held, sample) != PEACH_WHEEL_PASSED);
     });
   }
 
@@ -638,6 +648,9 @@ class Host {
   peach_surface surface_ = 0;
   peach::desktop::Metrics metrics_{};
   std::unordered_set<uint32_t> pointers_;
+  peach::input::WheelMotion wheelMotion_;
+  peach_node wheelNode_ = PEACH_NODE_NONE;
+  bool wheelHorizontal_ = false;
   std::optional<uint32_t> hoverPointer_;
   peach_node hoverTarget_ = PEACH_NODE_NONE;
   uint64_t hoverStyle_ = 0;
