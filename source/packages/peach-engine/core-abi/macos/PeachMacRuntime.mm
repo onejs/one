@@ -23,7 +23,7 @@
 #include "../native/jsi/JscRuntime.h"
 #endif
 #include "../core/core.h"
-#include "../peach_core_leaf.h"
+#include "../mount/PeachMeasurement.h"
 #include "../value/jsc.h"
 #include "../native/JscFontTypography.h"
 #include "../peach_core_closure.h"
@@ -58,6 +58,7 @@
 #include "../native/JscEventObjects.h"
 #include "../native/BunContext.h"
 #include "../native/PeachNitro.h"
+#include "../native/VirtualViewTracker.h"
 #include "../native/PeachAssets.h"
 #include "../native/PeachDispatcher.h"
 #if PEACH_APP_NATIVE_MODULES
@@ -78,10 +79,10 @@ struct Measurement {
   peach_node node;
   JSObjectRef callback;
 };
-struct VirtualView {
-  int mode;
-  int renderState;
-};
+std::unordered_map<std::string, std::array<double, 4>>& macSystemColorCache() {
+  static auto* colorCache = new std::unordered_map<std::string, std::array<double, 4>>();
+  return *colorCache;
+}
 uint32_t resolveMacSystemColor(const char* keyword, size_t length, uint32_t dark,
     uint32_t traits, double rgba[4]) {
   const bool highContrast = (traits & PEACH_CSS_COLOR_HIGH_CONTRAST) != 0;
@@ -91,8 +92,8 @@ uint32_t resolveMacSystemColor(const char* keyword, size_t length, uint32_t dark
   cacheKey.push_back(highContrast ? '1' : '0');
   cacheKey.push_back(':');
   cacheKey.append(keyword, length);
-  static auto* colorCache = new std::unordered_map<std::string, std::array<double, 4>>();
-  if (auto found = colorCache->find(cacheKey); found != colorCache->end()) {
+  auto& colorCache = macSystemColorCache();
+  if (auto found = colorCache.find(cacheKey); found != colorCache.end()) {
     std::copy_n(found->second.data(), 4, rgba);
     return 1;
   }
@@ -139,7 +140,7 @@ uint32_t resolveMacSystemColor(const char* keyword, size_t length, uint32_t dark
   }];
   if (!resolved) return 0;
   [resolved getRed:rgba green:rgba + 1 blue:rgba + 2 alpha:rgba + 3];
-  colorCache->emplace(std::move(cacheKey), std::array<double, 4>{rgba[0], rgba[1], rgba[2], rgba[3]});
+  colorCache.emplace(std::move(cacheKey), std::array<double, 4>{rgba[0], rgba[1], rgba[2], rgba[3]});
   return 1;
 }
 uint32_t resolveMacSystemFont(const char* keyword, size_t length, uint32_t, double sizeWeight[2]) {
@@ -249,7 +250,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   JSObjectRef _gpuAPI;
   uint32_t _nextCallback;
   std::map<uint32_t, Measurement> _measurements;
-  std::map<peach_node, VirtualView> _virtualViews;
+  peach::native::VirtualViewTracker _virtualViews;
   BOOL _requested;
   BOOL _liveResize;
   BOOL _syncingResize;
@@ -487,8 +488,8 @@ id foundationValue(JSContextRef context, JSValueRef value) {
       PeachMacRuntime* owner = (__bridge PeachMacRuntime*)user;
       PeachMacRuntime* window = [owner windowForSurface:peach_core_impl::nodeSurface(owner.core, node)];
       CGSize size = [window.mount measure:node];
-      *outWidth = widthMode == PEACH_MEASURE_EXACTLY ? width : widthMode == PEACH_MEASURE_AT_MOST ? std::min(width, size.width) : size.width;
-      *outHeight = heightMode == PEACH_MEASURE_EXACTLY ? height : heightMode == PEACH_MEASURE_AT_MOST ? std::min(height, size.height) : size.height;
+      *outWidth = peach::clampMeasure(size.width, width, widthMode);
+      *outHeight = peach::clampMeasure(size.height, height, heightMode);
       return PEACH_OK;
     };
     if (peach_core_set_leaf_measurer(_core, &leaves) != PEACH_OK) return nil;
@@ -546,6 +547,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
         NSData* json = [event.userInfo[@"arguments"] dataUsingEncoding:NSUTF8StringEncoding];
         NSArray* args = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
         if (![args isKindOfClass:NSArray.class]) return;
+        peach::JscApiLock lock(owner.context);
         JSValueRef values[] = {text(owner.context, @"RCTDeviceEventEmitter"), text(owner.context, @"emit"),
           nativeValue(owner.context, @[event.userInfo[@"channel"], args])};
         [owner invoke:"__peachCallJSModule" count:3 args:values];
@@ -616,6 +618,12 @@ id foundationValue(JSContextRef context, JSValueRef value) {
         if (owner && (![note.object isKindOfClass:NSWindow.class] || note.object == owner->_root.window))
           [owner appStateChanged];
       }]];
+  if (!_secondary) {
+    [_appObservers addObject:[NSNotificationCenter.defaultCenter addObserverForName:NSSystemColorsDidChangeNotification
+      object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) {
+        [weak accessibilityPreferencesChanged];
+      }]];
+  }
 }
 
 - (PeachMacRuntime*)animationWindow {
@@ -652,7 +660,9 @@ id foundationValue(JSContextRef context, JSValueRef value) {
     @"safeArea": @{@"top": @(insets.top), @"right": @(insets.right), @"bottom": @(insets.bottom), @"left": @(insets.left)}};
 }
 - (BOOL)notifyDeviceMetrics {
-  if (!_context || ![self function:"peachDeviceMetricsChanged" on:JSContextGetGlobalObject(_context)])
+  if (!_context) return NO;
+  peach::JscApiLock lock(_context);
+  if (![self function:"peachDeviceMetricsChanged" on:JSContextGetGlobalObject(_context)])
     return NO;
   JSValueRef metrics = nativeValue(_context, [self deviceMetrics]);
   [self invoke:"peachDeviceMetricsChanged" count:1 args:&metrics];
@@ -660,6 +670,8 @@ id foundationValue(JSContextRef context, JSValueRef value) {
 }
 - (void)publishDeviceToJS {
   if (_shared) {
+    if (!_context) return;
+    peach::JscApiLock lock(_context);
     JSValueRef metrics[] = {JSValueMakeNumber(_context, _device.width), JSValueMakeNumber(_context, _device.height),
       JSValueMakeNumber(_context, _device.scale), JSValueMakeBoolean(_context, _device.dark != 0),
       JSValueMakeNumber(_context, _device.safe_top), JSValueMakeNumber(_context, _device.safe_right),
@@ -677,6 +689,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   [self publishDeviceToJS];
 }
 - (void)accessibilityPreferencesChanged {
+  macSystemColorCache().clear();
   NSWorkspace* workspace = NSWorkspace.sharedWorkspace;
   peach_css_platform_colors(_core, resolveMacSystemColor,
     workspace.accessibilityDisplayShouldIncreaseContrast ? PEACH_CSS_COLOR_HIGH_CONTRAST : 0);
@@ -799,6 +812,8 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   fprintf(stderr, "Mac JavaScript: %s\n", message.UTF8String);
 }
 - (BOOL)invoke:(const char*)name count:(size_t)count args:(const JSValueRef*)args {
+  if (!_context) return NO;
+  peach::JscApiLock lock(_context);
   JSStringRef key = JSStringCreateWithUTF8CString(name);
   JSValueRef value = JSObjectGetProperty(_context, JSContextGetGlobalObject(_context), key, nullptr);
   JSStringRelease(key);
@@ -930,7 +945,8 @@ id foundationValue(JSContextRef context, JSValueRef value) {
 }
 
 - (void)invokeWindow:(const char*)name count:(size_t)count args:(const JSValueRef*)args {
-  if (!_windowCallbacks) return;
+  if (!_windowCallbacks || !_context) return;
+  peach::JscApiLock lock(_context);
   auto function = [self function:name on:_windowCallbacks];
   if (!function) return;
   JSValueRef exception = nullptr;
@@ -941,7 +957,8 @@ id foundationValue(JSContextRef context, JSValueRef value) {
 - (void)liveResizeChanged:(BOOL)active {
   _liveResize = active;
   if (!active && _surface && _deviceJsDirty) [self resize];
-  if (!_windowCallbacks) return;
+  if (!_windowCallbacks || !_context) return;
+  peach::JscApiLock lock(_context);
   NSWindow* window = _root.window;
   const double width = NSWidth([window contentRectForFrameRect:window.frame]);
   const JSValueRef args[] = {JSValueMakeBoolean(_context, active), JSValueMakeNumber(_context, width)};
@@ -950,6 +967,8 @@ id foundationValue(JSContextRef context, JSValueRef value) {
 
 - (BOOL)startWindow:(NSString*)identifier route:(NSString*)route {
   [self resize];
+  if (!_context) return NO;
+  peach::JscApiLock lock(_context);
   auto attach = [self function:"peachMountMacWindow" on:JSContextGetGlobalObject(_context)];
   if (!attach) return NO;
   JSValueRef exception = nullptr;
@@ -1021,6 +1040,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   dispatch_async(dispatch_get_main_queue(), ^{
     PeachMacRuntime* owner = weak;
     if (!owner.context) return;
+    peach::JscApiLock lock(owner.context);
     for (uint32_t id : ready) {
       const auto found = owner->_measurements.find(id);
       if (found == owner->_measurements.end()) continue;
@@ -1038,28 +1058,17 @@ id foundationValue(JSContextRef context, JSValueRef value) {
 }
 - (void)updateVirtualViews {
   NSMutableArray<NSArray*>* changes = nil;
-  for (auto entry = _virtualViews.begin(); entry != _virtualViews.end();) {
-    auto& [node, view] = *entry;
-    peach_virtual_view_record record{};
-    const auto status = peach_mount_virtual_view(_core, node, &record);
-    if (status == PEACH_E_STALE_HANDLE) {
-      entry = _virtualViews.erase(entry);
-      continue;
-    }
-    ++entry;
-    if (status != PEACH_OK || record.mode == view.mode) continue;
-    const int previous = view.mode;
-    view.mode = record.mode;
-    if (record.mode == 0 && previous == 1 && view.renderState == 1) continue;
+  _virtualViews.update(_core, [&](peach_node node, const peach_virtual_view_record& record) {
     if (!changes) changes = [NSMutableArray array];
     [changes addObject:@[[NSString stringWithFormat:@"%llu", node],
       @{@"mode": @(record.mode), @"targetRect": rect(record.target), @"thresholdRect": rect(record.threshold)}]];
-  }
+  });
   if (!changes.count) return;
   __weak PeachMacRuntime* weak = self;
   dispatch_async(dispatch_get_main_queue(), ^{
     PeachMacRuntime* owner = weak;
     if (!owner.context) return;
+    peach::JscApiLock lock(owner.context);
     for (NSArray* change in changes) {
       JSValueRef values[] = {text(owner.context, change[0]), nativeValue(owner.context, change[1])};
       [owner invoke:"peachVirtualViewEvent" count:2 args:values];
@@ -1164,9 +1173,12 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   if (_inputMonitor) [NSEvent removeMonitor:_inputMonitor];
   _inputMonitor = nil;
   [_heldWheels removeAllObjects];
-  if (_windowCallbacks) {
+  if (_windowCallbacks && _context) {
+    peach::JscApiLock lock(_context);
     [self invokeWindow:"close" count:0 args:nullptr];
     JSValueUnprotect(_context, _windowCallbacks);
+    _windowCallbacks = nullptr;
+  } else {
     _windowCallbacks = nullptr;
   }
 #if PEACH_APP_SWIFT_PACKAGES
@@ -1177,36 +1189,39 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   else if (const peach_core_impl::SurfaceScope scope(_core, _surface); scope)
     peach::core_calls::detachSurface(_core, _surface);
   if (_context) {
-    _frameEvents.clear(_context);
-    _observerDelivery.clear(_context);
-    [_passkeys close];
-    [_localAuthentication invalidate];
-    _localAuthentication = nil;
-    if (_localAuthenticationCallback) {
-      JSValueUnprotect(_context, _localAuthenticationCallback);
-      _localAuthenticationCallback = nullptr;
-    }
-    for (const auto& [id, measurement] : _measurements) JSValueUnprotect(_context, measurement.callback);
-    _measurements.clear();
-    if (_commitStream) peachCommitStreamDestroy(std::exchange(_commitStream, nullptr));
-    for (auto* function : {&_function, &_commitFunction}) if (*function) {
-      JSObjectSetPrivate(*function, nullptr); JSValueUnprotect(_context, *function); *function = nullptr;
-    }
-    if (_commitBufferGuard) JSValueUnprotect(_context, _commitBufferGuard);
-    if (!_secondary) {
-      if (_dispatcher) _dispatcher->close();
-      _nativeRuntime.reset(); _dispatcher.reset();
-      peachCloseValues(_context);
-#if PEACH_NATIVE_WEBGPU
-      if (_gpuAPI) {
-        PeachWebGPUClose(_context);
-        JSValueUnprotect(_context, _gpuAPI);
-        _gpuAPI = nullptr;
+    {
+      peach::JscApiLock lock(_context);
+      _frameEvents.clear(_context);
+      _observerDelivery.clear(_context);
+      [_passkeys close];
+      [_localAuthentication invalidate];
+      _localAuthentication = nil;
+      if (_localAuthenticationCallback) {
+        JSValueUnprotect(_context, _localAuthenticationCallback);
+        _localAuthenticationCallback = nullptr;
       }
+      for (const auto& [id, measurement] : _measurements) JSValueUnprotect(_context, measurement.callback);
+      _measurements.clear();
+      if (_commitStream) peachCommitStreamDestroy(std::exchange(_commitStream, nullptr));
+      for (auto* function : {&_function, &_commitFunction}) if (*function) {
+        JSObjectSetPrivate(*function, nullptr); JSValueUnprotect(_context, *function); *function = nullptr;
+      }
+      if (_commitBufferGuard) JSValueUnprotect(_context, _commitBufferGuard);
+      if (!_secondary) {
+        if (_dispatcher) _dispatcher->close();
+        _nativeRuntime.reset(); _dispatcher.reset();
+        peachCloseValues(_context);
+#if PEACH_NATIVE_WEBGPU
+        if (_gpuAPI) {
+          PeachWebGPUClose(_context);
+          JSValueUnprotect(_context, _gpuAPI);
+          _gpuAPI = nullptr;
+        }
 #endif
-      _nodeEvents.clear(_context);
-      JSGlobalContextRelease(_context);
+        _nodeEvents.clear(_context);
+      }
     }
+    if (!_secondary) JSGlobalContextRelease(_context);
     _context = nullptr;
   }
   [[maybe_unused]] __attribute__((objc_precise_lifetime)) PeachMacText* text = _mount.text;
@@ -1268,24 +1283,25 @@ id foundationValue(JSContextRef context, JSValueRef value) {
     if (error) *exception = text(context, error);
     return nil;
   }
-  if ([op isEqualToString:@"portal"] && count == 3) {
-    [_mount portal:node(1) name: ::string(context, args[2])];
-    return nil;
-  }
   if (!_secondary && count > 1) {
     static NSSet<NSString*>* nodeOperations = [NSSet setWithArray:@[
-      @"activityIndicator", @"container", @"containerCommand", @"safeAreaValues", @"systemImage", @"swiftView",
+      @"activityIndicator", @"clearPresentation", @"container", @"containerCommand", @"portal",
+      @"safeAreaValues", @"systemImage", @"swiftView",
       @"textInput", @"textInputCommand", @"textInputRelease", @"webView", @"webViewCommand", @"webViewRelease",
-      @"safeAreaProvider", @"scrollTo", @"scrollToEnd", @"flashScrollIndicators", @"listItemFrame", @"virtualView",
-      @"measure", @"uiMeasure", @"toggle", @"layerShader", @"layerShaderUniforms",
+      @"safeAreaProvider", @"scrollTo", @"scrollToEnd", @"animateScroll", @"flashScrollIndicators",
+      @"listItemFrame", @"virtualView", @"measure", @"uiMeasure", @"toggle", @"layerShader", @"layerShaderUniforms",
       @"gpuCanvas", @"skinRipple", @"markdown", @"markdownTask",
-      @"markdownImageSource", @"markdownRelease", @"imagePrefetch",
+      @"markdownImageSource", @"markdownRelease",
       @"drawingAttach", @"drawingDetach", @"drawingPicture",
     ]];
     if ([nodeOperations containsObject:op]) {
       PeachMacRuntime* window = [self windowForSurface:peach_core_impl::nodeSurface(_core, node(1))];
       if (window && window != self) return [window call:context count:count args:args exception:exception jsResult:jsResult];
     }
+  }
+  if ([op isEqualToString:@"portal"] && count == 3) {
+    [_mount portal:node(1) name: ::string(context, args[2])];
+    return nil;
   }
   // the main window takes a large commit while javascript is still writing it (PeachCommit.h)
   if (!_secondary && count == 2 && [op isEqualToString:@"extension"] &&
@@ -1431,6 +1447,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
         dispatch_async(dispatch_get_main_queue(), ^{
           PeachMacRuntime* owner = weak;
           if (!owner.context) return;
+          peach::JscApiLock lock(owner.context);
           JSValueRef values[] = {text(owner.context, [NSString stringWithFormat:@"%llu", target]),
             text(owner.context, name), text(owner.context, args)};
           [owner invoke:"peachSwiftEvent" count:3 args:values];
@@ -1512,6 +1529,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
       if (metrics[@"attached"] ? !notifyAttachment : !notifyInsets) return;
       PeachMacRuntime* owner = weak;
       if (!owner.context) return;
+      peach::JscApiLock lock(owner.context);
       JSValueRef values[] = {text(owner.context, [NSString stringWithFormat:@"%llu", target]), nativeValue(owner.context, metrics)};
       [owner invoke:"peachSafeAreaChanged" count:2 args:values];
     };
@@ -1708,10 +1726,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
     }
   }
   else if ([op isEqualToString:@"virtualView"]) {
-    const int renderState = static_cast<int>(number(3));
-    auto [entry, added] = _virtualViews.try_emplace(node(1), VirtualView{number(2) != 0 ? 2 : 0, renderState});
-    entry->second.renderState = renderState;
-    if (added) {
+    if (_virtualViews.configure(node(1), number(2) != 0, static_cast<int>(number(3)))) {
       _requested = YES;
       if (_wake) _wake();
     }
@@ -1738,6 +1753,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
     [_mount toggle:target label:string(2) value:number(3) acknowledged:number(4) revision:number(5) changed:^(BOOL value, NSInteger count, NSInteger revision) {
       PeachMacRuntime* owner = weak;
       if (!owner.context) return;
+      peach::JscApiLock lock(owner.context);
       JSValueRef args[] = {text(owner.context, [NSString stringWithFormat:@"%llu", target]), JSValueMakeBoolean(owner.context, value), JSValueMakeNumber(owner.context, count), JSValueMakeNumber(owner.context, revision)};
       [owner invoke:"peachControlEvent" count:4 args:args];
     }];

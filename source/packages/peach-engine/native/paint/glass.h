@@ -123,8 +123,7 @@ inline sk_sp<SkImage> imageRef(double handle) {
     return sk_ref_sp(peach::lanePointer<SkImage>(handle));
 }
 
-// a box filter from the crop to the blur resolution: each bilinear tap
-// averages a 2x2 texel square, so ceil(ratio / 2) taps a side span the box
+// each bilinear tap averages a 2x2 texel square. spread at most 16 per axis across the box.
 inline SkRuntimeEffect* boxDownsample() {
     static const sk_sp<SkRuntimeEffect> compiled = [] {
         auto [made, error] = SkRuntimeEffect::MakeForShader(SkString(R"box(
@@ -210,24 +209,50 @@ public:
         return peach_surface_snapshot::take(std::move(target));
     }
 
-    // half `sigma` and half `wide` when there is a wide blur, else `sigma` alone
     sk_sp<SkImage> draw(SkSurface* parent, SkImage* sharp, SkIRect crop, double sigma, double wide,
                         double scale) {
         sk_sp<SkImage> image = draw(parent, sharp, crop, sigma, scale);
         if (!image || !wide) return image;
         const double wideScale = std::min(scale, 2 / wide);
         const sk_sp<SkImage> tail = draw(parent, sharp, crop, wide, wideScale);
+        if (!tail) return nullptr;
+        constexpr float ambientScale = 0.25f;
+        const auto ambient = draw(parent, tail.get(), SkIRect::MakeSize(tail->dimensions()),
+                                  2 / ambientScale, ambientScale);
         sk_sp<SkSurface> target = scratch(parent, image->width(), image->height());
-        if (!tail || !target) return nullptr;
-        SkCanvas* canvas = target->getCanvas();
+        if (!ambient || !target) return nullptr;
+        // iOS 27 spreads chroma farther across a bright panel than across a dark one.
+        static const auto panelBlend = [] {
+            auto [effect, error] = SkRuntimeEffect::MakeForShader(SkString(R"(
+uniform shader narrow;
+uniform shader wide;
+uniform shader backdrop;
+half4 main(float2 p) {
+    half4 a = narrow.eval(p), b = wide.eval(p);
+    half4 mean = (a + b) * 0.5;
+    const half3 luma = half3(0.2126, 0.7152, 0.0722);
+    half3 ambient = backdrop.eval(p).rgb;
+    half y = dot(ambient, luma);
+    half3 shift = mix(mix(a.rgb, b.rgb, 0.6), ambient, 0.4 * y * y) - mean.rgb;
+    mean.rgb += shift - dot(shift, luma);
+    return clamp(mean, 0.0, mean.a);
+}
+)"));
+            if (!effect) peach_fatal(error.c_str());
+            return effect;
+        }();
+        const float ratio = static_cast<float>(scale / wideScale);
+        const auto matrix = SkMatrix::Scale(ratio, ratio);
+        const auto ambientMatrix = SkMatrix::Scale(ratio / ambientScale, ratio / ambientScale);
+        SkRuntimeEffect::ChildPtr layers[] = {
+            glassSample(image.get(), image->dimensions(), SkFilterMode::kNearest),
+            glassSample(tail.get(), tail->dimensions(), SkFilterMode::kLinear, &matrix),
+            glassSample(ambient.get(), ambient->dimensions(), SkFilterMode::kLinear, &ambientMatrix),
+        };
         SkPaint paint;
         paint.setBlendMode(SkBlendMode::kSrc);
-        canvas->drawImage(image, 0, 0, SkSamplingOptions(), &paint);
-        paint.setBlendMode(SkBlendMode::kSrcOver);
-        paint.setAlphaf(0.5f);
-        paint.setShader(glassSample(tail.get(), tail->dimensions(), SkFilterMode::kLinear));
-        canvas->scale(static_cast<float>(scale / wideScale), static_cast<float>(scale / wideScale));
-        canvas->drawPaint(paint);
+        paint.setShader(panelBlend->makeShader(nullptr, layers));
+        target->getCanvas()->drawPaint(paint);
         return peach_surface_snapshot::take(std::move(target));
     }
 
@@ -245,7 +270,7 @@ public:
         // one pass box-filters the crop to the blur resolution and one more
         // blurs it there, reading the box image with clamped edges
         const float ratio = static_cast<float>(1 / scale);
-        const float taps = std::max(1.0f, std::ceil(ratio / 2));
+        const float taps = std::clamp(std::ceil(ratio / 2), 1.0f, 16.0f);
         const float uniforms[4] = {static_cast<float>(leftPad), static_cast<float>(topPad), ratio,
                                    taps};
         SkRuntimeEffect::ChildPtr child[] = {glassSample(sharp, crop.size(), SkFilterMode::kLinear)};
@@ -1384,23 +1409,6 @@ half4 main(float2 fragCoord) {
   if (iContinuousCorners > 0.5) surfaceNormal = continuousShape.yz;
 
   float lightScheme = iLightAppearance;
-  float lightMaterial = iAdaptiveContrast * iMeasuredTransfer * lightScheme;
-  float lightSurface = 0.0;
-  if (lightMaterial != 0.0) {
-    half4 surfaceProbe = liquidGlassBackdropScheme(
-      iSize,
-      iScreenPixelPos,
-      iLocalToPixelX,
-      iLocalToPixelY,
-      iLightAppearance
-    );
-    lightSurface = lightMaterial * smoothstep(
-      0.65,
-      0.9,
-      float(max(max(surfaceProbe.r, surfaceProbe.g), surfaceProbe.b))
-    );
-  }
-
   float distFromEdge = abs(dist);
   float edgeZone = iRefractionZone;
   float edgeInfluence = smoothstep(edgeZone, 0.0, distFromEdge);
@@ -1641,7 +1649,6 @@ R"glassprogram(
     half3(1.0) - curveRimRoom * exp(-curveRimLift / curveRimRoom),
     half(iBodyCurveRimRamp.w)
   );
-  float modeledEdge = 1.0 - iBodyCurveChroma.y;
   half luma = dot(finalColor, mix(LUMA, half3(0.2126, 0.7152, 0.0722), half(iVibrancyRec709)));
   finalColor = mix(half3(luma), finalColor, half(iVibrancy));
   half darkLuma = dot(bgColor, LUMA709);
@@ -1669,7 +1676,23 @@ R"glassprogram(
   float liftHoleMask = smoothstep(-pixelWidth, pixelWidth, liftHoleDist);
   half2 bodyLift = half2(iBodyLift + iBodyLiftOutside * liftHoleMask);
   half2 bodyLiftChroma = half2(1.0) + half2(iBodyLiftChroma * liftHoleMask);
-  if (lightMaterial != 0.0) {
+)glassprogram"
+  // test uniforms directly so rasterRefraction can fold away inactive curves.
+R"glassprogram(
+  float lightSurface = 0.0;
+  if (iAdaptiveContrast * iMeasuredTransfer * iLightAppearance != 0.0) {
+    half4 surfaceProbe = liquidGlassBackdropScheme(
+      iSize,
+      iScreenPixelPos,
+      iLocalToPixelX,
+      iLocalToPixelY,
+      iLightAppearance
+    );
+    lightSurface = iMeasuredTransfer * smoothstep(
+      0.65,
+      0.9,
+      float(max(max(surfaceProbe.r, surfaceProbe.g), surfaceProbe.b))
+    );
     half lightLuma = darkLuma;
     half lightCurveIn =
       lightLuma + half(iDarkContextLean) * (half(1.0) - half(foldMix)) *
@@ -1693,16 +1716,13 @@ R"glassprogram(
         half(
           0.01294 * (1.0 - exp(-float(lightLuma) / 0.2)) *
             (1.0 - smoothstep(0.9, 1.0, float(lightLuma))) *
-            smoothstep(62.0, 108.0, min(iSize.x, iSize.y)) *
-            smoothstep(0.5, 1.0, lightScheme)
+            smoothstep(62.0, 108.0, min(iSize.x, iSize.y))
         ),
       half3(0.0),
       half3(1.0)
     );
-    finalColor = mix(finalColor, lightBody, half(lightMaterial));
-  }
-  float darkMaterial = iAdaptiveContrast * iMeasuredTransfer * (1.0 - lightScheme);
-  if (darkMaterial != 0.0) {
+    finalColor = mix(finalColor, lightBody, half(iMeasuredTransfer));
+  } else if (iAdaptiveContrast * iMeasuredTransfer != 0.0) {
     half darkCurveIn =
       darkLuma - half(iDarkContextLean) * (half(1.0) - half(foldMix)) *
       max(half(0.0), darkLuma - darkSurfaceLuma) *
@@ -1724,11 +1744,7 @@ R"glassprogram(
       half3(0.0),
       half3(1.0)
     );
-    finalColor = mix(
-      finalColor,
-      darkBody,
-      half(iAdaptiveContrast * iMeasuredTransfer * (1.0 - lightScheme))
-    );
+    finalColor = mix(finalColor, darkBody, half(iMeasuredTransfer));
   }
   half tintPivot = mix(half(0.176), half(0.965), half(lightScheme));
   half tintGain = mix(half(iTintBody.z), half(iTintBody.y), half(lightScheme));
@@ -1815,10 +1831,11 @@ R"glassprogram(
     }
   }
   half3 clearSurfaceColor = finalColor;
-  finalColor = mix(finalColor, half3(0.0), half(brightBackdrop * borderMask * 0.12 * modeledEdge));
-  finalColor +=
-      rimColor * half(rimMask) * half(mix(0.3, 0.85, lightSurface)) *
-      half(1.0 - brightBackdrop * 0.72) * half(modeledEdge);
+  if (iBodyCurveChroma.y == 0.0) {
+    finalColor = mix(finalColor, half3(0.0), half(brightBackdrop * borderMask * 0.12));
+    finalColor += rimColor * half(rimMask) * half(mix(0.3, 0.85, lightSurface)) *
+        half(1.0 - brightBackdrop * 0.72);
+  }
   float2 shadeNormal = edgeLen > 0.001
       ? surfaceNormal
       : (q.x > q.y ? float2(sign(p.x), 0.0) : float2(0.0, sign(p.y)));
@@ -2404,7 +2421,6 @@ R"glassprogram(
     half3(1.0) - curveRimRoom * exp(-curveRimLift / curveRimRoom),
     half(iBodyCurveRimRamp.w)
   );
-  float modeledEdge = 1.0 - iBodyCurveChroma.y;
   half luma = dot(finalColor, mix(LUMA, half3(0.2126, 0.7152, 0.0722), half(iVibrancyRec709)));
   finalColor = mix(half3(luma), finalColor, half(iVibrancy));
   half darkLuma = dot(bgColor, LUMA709);
@@ -2572,10 +2588,11 @@ R"glassprogram(
     }
   }
   half3 clearSurfaceColor = finalColor;
-  finalColor = mix(finalColor, half3(0.0), half(brightBackdrop * borderMask * 0.12 * modeledEdge));
-  finalColor +=
-      rimColor * half(rimMask) * half(mix(0.3, 0.85, lightSurface)) *
-      half(1.0 - brightBackdrop * 0.72) * half(modeledEdge);
+  if (iBodyCurveChroma.y == 0.0) {
+    finalColor = mix(finalColor, half3(0.0), half(brightBackdrop * borderMask * 0.12));
+    finalColor += rimColor * half(rimMask) * half(mix(0.3, 0.85, lightSurface)) *
+        half(1.0 - brightBackdrop * 0.72);
+  }
   float2 shadeNormal = edgeLen > 0.001
       ? surfaceNormal
       : (q.x > q.y ? float2(sign(p.x), 0.0) : float2(0.0, sign(p.y)));

@@ -247,14 +247,13 @@ public class PeachReactActivity extends PeachActivity implements PermissionAware
       // a stretched edge asks to be drawn again for as long as it is held, and goes nowhere
       @Override public void draw(Canvas canvas) {
         drawing = true;
-        int saved = PeachBackground.beginDraw(this, canvas);
         try {
-          super.draw(canvas);
+          PeachBackground.drawView(this, canvas);
         } finally {
-          PeachBackground.endDraw(this, canvas, saved);
           drawing = false;
         }
       }
+      @Override public void drawContent(Canvas canvas) { super.draw(canvas); }
 
       // its draw puts one's frame behind the animator's, which glides to a page
       @Override public void startFlingAnimator(int start, int end) {
@@ -336,14 +335,13 @@ public class PeachReactActivity extends PeachActivity implements PermissionAware
       // a stretched edge asks to be drawn again for as long as it is held, and goes nowhere
       @Override public void draw(Canvas canvas) {
         drawing = true;
-        int saved = PeachBackground.beginDraw(this, canvas);
         try {
-          super.draw(canvas);
+          PeachBackground.drawView(this, canvas);
         } finally {
-          PeachBackground.endDraw(this, canvas, saved);
           drawing = false;
         }
       }
+      @Override public void drawContent(Canvas canvas) { super.draw(canvas); }
 
       // its draw puts one's frame behind the animator's, which glides to a page
       @Override public void startFlingAnimator(int start, int end) {

@@ -86,7 +86,10 @@ enum PaintKind : int {
   kPaintNearest = 1 << 10,
 };
 constexpr int kPaintBackgroundClips = kPaintGlyphClipped | kPaintBorderAreaClipped;
-constexpr int kPaintKindMask = ~(kPaintBackgroundClips | kPaintNearest);
+// skia's blend mode belongs to the image or gradient even when earlier layers are still loading
+constexpr int kPaintBlendShift = 11;
+constexpr int kPaintBlendMask = 31 << kPaintBlendShift;
+constexpr int kPaintKindMask = ~(kPaintBackgroundClips | kPaintNearest | kPaintBlendMask);
 
 enum ClipPathVerb : int { kClipMove, kClipLine, kClipQuad, kClipCubic, kClipClose };
 constexpr int kClipCoordinates[] = {2, 2, 4, 6, 0};

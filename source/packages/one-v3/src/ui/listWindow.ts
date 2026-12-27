@@ -11,6 +11,8 @@ export type ListWindow = {
   dispose(): void
 }
 
+const NO_PINNED: readonly number[] = []
+
 // windows rows the caller renders: One follows the viewport's scroll and reports the rows to
 // render, with `overscan` viewport heights of rows beyond it as VirtualList does. web only
 export async function createListWindow(
@@ -32,7 +34,7 @@ export async function createListWindow(
   const configure = () =>
     window.configure(
       heights,
-      [],
+      NO_PINNED,
       mounted,
       overscan,
       revision,
@@ -45,6 +47,7 @@ export async function createListWindow(
   configure()
   return {
     measure(index, height) {
+      if (heights.measuredHeight(index) === height) return
       heights = heights.withMeasurements(new Map([[index, height]]))
       configure()
     },

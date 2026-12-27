@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace peach_core_impl {
@@ -31,11 +32,18 @@ public:
   // a heard event is still to come, so frames go on
   bool waiting() const { return waiting_ && !slots_.empty(); }
   void restyled(int slot) { slots_[slot].fresh = waiting_ = true; }
+  bool listenersChanged() {
+    if (slots_.empty() || listenersDirty_) return false;
+    listenersDirty_ = waiting_ = true;
+    return true;
+  }
 
   template<class Collect>
   void frame(CssHost& host, double time, Collect collect) {
     waiting_ = false;
+    const bool listenersDirty = std::exchange(listenersDirty_, false);
     for (auto at = slots_.begin(); at != slots_.end();) {
+      if (listenersDirty) at->second.fresh = true;
       current_.clear();
       collect(at->first, current_);
       if (step(host, at->first, at->second, time)) ++at;
@@ -71,6 +79,7 @@ private:
   std::vector<CssMotion> current_;
   std::vector<Event> events_;
   bool waiting_ = false;
+  bool listenersDirty_ = false;
 };
 
 }  // namespace peach_core_impl

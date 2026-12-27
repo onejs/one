@@ -83,6 +83,7 @@ class ReactiveQueries {
   void customPropertiesChanged(QueryElement, std::span<const uint32_t> names);
   void propertyRegistrationsChanged(std::span<const uint32_t> names);
   void setReads(QueryElement, QueryReads);
+  bool addReads(QueryElement, const QueryReads&);
   void retire(QueryElement);
   bool hasPendingChanges() const { return !pending_.empty() || !flippedMedia_.empty(); }
   QueryChanges takeChanges();

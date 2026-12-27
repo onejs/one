@@ -258,48 +258,13 @@ function listModel<T>(
   } else {
     const prevPositions = previous.positions!
     const prevIds = previous.props.keys
-    // keep string-keyed row ids compact across filter/data swaps so native diffing stays on dense tables
-    let compactUsed: Uint32Array | undefined
-    let compactMax = 0
-    if (next + n > Math.max(n * 2, 4096)) {
-      let prevMax = 0
-      for (let i = 0; i < prevIds.length; i++) {
-        const id = prevIds[i]!
-        if (id > prevMax) prevMax = id
-      }
-      if (prevMax <= Math.max(n, prevIds.length, 4096) * 4) {
-        compactMax = prevMax
-        compactUsed = new Uint32Array((prevMax >>> 5) + 1)
-        for (let i = 0; i < prevIds.length; i++) {
-          const id = prevIds[i]!
-          compactUsed[id >>> 5]! |= 1 << (id & 31)
-        }
-      }
-    }
-    let fresh = 1
-    let maxAssigned = 0
     for (let i = 0; i < n; i++) {
       const key = keys[i]!
       positions.set(key, i)
       if (positions.size === i) throw new Error(`duplicate list key ${key}`)
       const at = prevPositions.get(key)
-      let id: number
-      if (at !== undefined) {
-        id = prevIds[at]!
-      } else if (compactUsed) {
-        while (
-          fresh <= compactMax &&
-          (compactUsed[fresh >>> 5]! & (1 << (fresh & 31))) !== 0
-        )
-          fresh++
-        id = fresh++
-      } else {
-        id = ++next
-      }
-      ids[i] = id
-      if (id > maxAssigned) maxAssigned = id
+      ids[i] = at !== undefined ? prevIds[at]! : ++next
     }
-    if (compactUsed) next = maxAssigned
   }
   return {
     data,

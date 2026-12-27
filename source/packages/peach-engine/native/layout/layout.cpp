@@ -4805,11 +4805,12 @@ bool calculateDirtyBoundaries(YGNodeRef root, YGDirection direction) {
       const auto& layout = boundary->getLayout();
       const auto proposal = layout.cachedLayout;
       const auto absolute = layout.absoluteProposal;
+      const float ownerWidth = layout.layoutOwnerWidth, ownerHeight = layout.layoutOwnerHeight;
       const bool overflow = layout.hadOverflow();
       boundary->setDirty(true);
       if (absolute.valid && absolute.measuresSize) {
         calculateLayoutInternal(boundary, absolute.width, absolute.height, layout.lastOwnerDirection,
-            absolute.widthMode, absolute.heightMode, absolute.ownerWidth, absolute.ownerHeight,
+            absolute.widthMode, absolute.heightMode, ownerWidth, ownerHeight,
             false, LayoutPassReason::kAbsMeasureChild, data, 1, generation);
         if (layout.measuredDimension(Dimension::Width) != proposal.computedWidth ||
             layout.measuredDimension(Dimension::Height) != proposal.computedHeight) {
@@ -4819,7 +4820,7 @@ bool calculateDirtyBoundaries(YGNodeRef root, YGDirection direction) {
       }
       calculateLayoutInternal(boundary, proposal.availableWidth, proposal.availableHeight,
           layout.lastOwnerDirection, proposal.widthSizingMode, proposal.heightSizingMode,
-          absolute.ownerWidth, absolute.ownerHeight, true,
+          ownerWidth, ownerHeight, true,
           absolute.valid ? LayoutPassReason::kAbsLayout : LayoutPassReason::kFlexLayout, data, 1, generation);
       boundary->getLayout().absoluteProposal = absolute;
       if (layout.hadOverflow() != overflow || layout.cachedLayout.computedWidth != proposal.computedWidth ||
@@ -5726,6 +5727,20 @@ const double* frameOf(int32_t slot) {
     return gBindings[slot].pending;
   return peach_scene::scene_doubles + slot * peach_scene::kF64Stride;
 }
+
+#ifndef PEACH_NO_SWIFT_LAYOUT
+double swiftStackGap(std::span<const int32_t> row, int32_t below) {
+  YogaSwiftTree tree;
+  const auto view = [&](int32_t slot) {
+    while (gSwift.read(slot).kind == peach_swift::kNone && !isText(slot) && tree.childCount(slot) == 1)
+      slot = tree.child(slot, 0);
+    return slot;
+  };
+  std::vector<int32_t> views;
+  for (const int32_t slot : row) views.push_back(view(slot));
+  return peach_swift::stackGap(tree, views, view(below));
+}
+#endif
 
 double* frameMemo(int32_t slot) {
   return holdsNode(slot) ? gBindings[slot].memo : nullptr;
@@ -7900,7 +7915,8 @@ bool peach_layout::bindYogaStyle(int slot, double scale, bool force, bool native
 #ifndef PEACH_CORE_ABI
     if (oneOwned)
       peach::one::onLayoutApplied(slot, wasInlineOwner,
-          peach_layout::establishesBlockFlow(slot) || peach_layout::isCssFlexContainer(slot));
+          peach_layout::establishesBlockFlow(slot) || peach_layout::isCssFlexContainer(slot),
+          gBlock[slot] == kDisplayInline);
 #endif
   }
   if (policy & 8) {

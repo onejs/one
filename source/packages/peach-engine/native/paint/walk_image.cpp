@@ -22,6 +22,46 @@ const double* imageClipRadii(int slot, const ImageRecord& record, const double* 
     return (flags & peach_image_paint::kRN) && !(ints(slot)[kFlags] & kOverflowClip) ? square : radii;
 }
 
+static SkImage* resolveLiveDrawImage(const Walk& walk, SkCanvas* target, const ImageRecord& rec,
+                                     double drawW, double drawH, int& flags) {
+    SkImage* img = rec.image.get();
+    if (!img || !(flags & peach_image_paint::kLive) ||
+        (walk.flags & (kWalkPrewarm | kWalkRecording)) ||
+        (img->width() <= 1 && img->height() <= 1) ||
+        static_cast<int>(rec.lanes[peach_image_paint::kSampling]) != 0 ||
+        static_cast<int>(rec.lanes[peach_image_paint::kMode]) == peach_image::kRepeat)
+        return img;
+    const SkMatrix& m = target->getTotalMatrix();
+    const double pending = recordingScale(walk);
+    const double deviceW = drawW * std::hypot(double(m[0]), double(m[3])) * pending;
+    const double deviceH = drawH * std::hypot(double(m[1]), double(m[4])) * pending;
+    const bool downscaled = deviceW * 1.5 < img->width() || deviceH * 1.5 < img->height();
+#ifdef SK_GRAPHITE
+    if ((flags & peach_image_paint::kGpu) && img->isTextureBacked()) {
+        if (img->hasMipmaps()) return img;
+        if (downscaled) {
+            if (!rec.mipmapped) {
+                SkSurface* surface = target->getSurface();
+                if (!surface) surface = walk.surface;
+                if (surface && surface->recorder() && surface->baseRecorder()) {
+                    rec.mipmapped = img->makeSubset(
+                        surface->baseRecorder(), img->bounds(), {true});
+                }
+            }
+            if (rec.mipmapped && rec.mipmapped->hasMipmaps()) {
+                flags |= peach_image_paint::kMipmaps;
+                return rec.mipmapped.get();
+            }
+        } else if (rec.mipmapped) {
+            rec.mipmapped.reset();
+        }
+        return img;
+    }
+#endif
+    if (downscaled) flags |= peach_image_paint::kMipmaps;
+    return img;
+}
+
 // the record's draw at its box, clipped to its content box with the scene's radii
 void drawImage(const Walk& walk, SkCanvas* canvas, const ImageRecord& record, double x,
                double y, double w, double h, const double* radii) {
@@ -41,11 +81,12 @@ void drawImage(const Walk& walk, SkCanvas* canvas, const ImageRecord& record, do
     } else {
         flags &= ~peach_image_paint::kWireframe;
     }
+    SkImage* drawImg = resolveLiveDrawImage(walk, canvas, record, w, h, flags);
     lanes[peach_image_paint::kFlags] = flags;
     SkImage* patches[9];
     for (int i = 0; i < 9; ++i) patches[i] = record.patches[i].get();
     peach_image_paint::draw(canvas, kClientPaintWalk ? peach_wireframe::state().surface : nullptr,
-                            lanes, record.image.get(),
+                            lanes, drawImg,
                             patches, x, y, w, h, radii, nullptr);
 }
 
@@ -98,11 +139,28 @@ static void noteLiveView(const Walk& walk, const std::string& view, uint64_t rev
 }
 
 peach_style_store::SlotPool<LiveImageCache> liveImages;
-std::vector<double> imageLastChangeMs;
 extern "C" int peach_layout_rtl(int32_t slot);
 extern "C" int peach_layout_style_live(int slot);
 extern "C" int peach_image_kit_version();
 extern "C" void peach_paint_build_ink(int slot);
+
+// a preview covers a cold scene until its decoder supplies the first live pixels.
+static void awaitLiveImage() {
+    if (prewarmSlice.surface && prewarmSlice.resumable) leavePrewarmUnfinished(true);
+}
+
+static void demandImportedImage(int slot) {
+    const auto rec = peach_image_record::read(slot);
+    if (!rec.length) return;
+    if (rec.key().starts_with("live:")) return awaitLiveImage();
+    uint64_t hash = 14695981039346656037ULL;
+    for (const unsigned char c : rec.key()) {
+        hash ^= c;
+        hash *= 1099511628211ULL;
+    }
+    if (peach_leaf_record::setImageDemand(slot, hash ? hash : 1ULL))
+        paintedImages.push_back(slot);
+}
 
 bool paintNativeLiveImage(Walk& walk, int slot, double x, double y, double w, double h) {
     if (w <= 0 || h <= 0) return false;
@@ -139,7 +197,6 @@ bool paintNativeLiveImage(Walk& walk, int slot, double x, double y, double w, do
             ready = false;
         } else {
             entry.frameRevision = entry.frameSlot->revision;
-            entry.lastChangeMs = walk.frameMs;
         }
     }
     if (!ready) {
@@ -151,6 +208,7 @@ bool paintNativeLiveImage(Walk& walk, int slot, double x, double y, double w, do
             return false;
         }
         if (!frameSlot) {
+            if (peach_core_scene::sceneImported(slot)) awaitLiveImage();
             auto& entry = liveImages.write(slot);
             entry.output = LiveImageCache::Output::Empty;
             entry.tag = tag;
@@ -186,7 +244,6 @@ bool paintNativeLiveImage(Walk& walk, int slot, double x, double y, double w, do
         entry.dpr = walk.dpr;
         entry.paintEpoch = walk.paintEpoch;
         entry.frameRevision = frameSlot->revision;
-        entry.lastChangeMs = walk.frameMs;
         entry.uri = std::move(uri);
         entry.frameSlot = std::move(frameSlot);
         entry.record = std::move(record);
@@ -313,20 +370,18 @@ void refreshReplayedLiveImage(const Walk& walk, int slot, ImageRecord& rec) {
     const int cacheId =
         (tag >= 0 || peach_core_scene::sceneImported(slot)) ? peach_image::cache_node_id(slot, tag) : 0;
     if (auto* live = static_cast<SkImage*>(peach_image::bind_imported_live_frame(cacheId, key))) {
-        if (rec.image.get() != live) {
+        const std::string view =
+            cacheId ? peach_image::image_cache().node_key(cacheId) : std::string(key);
+        const uint64_t rev = peach_image::live_frame_revision(view);
+        if (rec.image.get() != live || rec.liveFrameRevision != rev) {
             rec.image = sk_ref_sp(live);
+            rec.mipmapped.reset();
+            rec.liveFrameRevision = rev;
             rec.lanes[peach_image_paint::kImage] = peach::pointerLane(live);
-            if (slot >= 0) {
-                if (slot >= static_cast<int>(imageLastChangeMs.size()))
-                    imageLastChangeMs.resize(slot + 1, -INFINITY);
-                imageLastChangeMs[slot] = walk.frameMs;
-            }
             peach_backdrop::invalidate(slot);
         }
         if (peach_rec_profile_get_flags && peach_rec_profile_get_flags() & 1) {
-            const std::string view =
-                cacheId ? peach_image::image_cache().node_key(cacheId) : std::string(key);
-            noteLiveView(walk, view, peach_image::live_frame_revision(view));
+            noteLiveView(walk, view, rev);
         }
     }
 }
@@ -434,7 +489,6 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                     entry.needsResolve, surface, entry.node))
                 return false;
             entry.frameRevision = entry.frameSlot->revision;
-            entry.lastChangeMs = walk.frameMs;
             peach_backdrop::invalidate(leafSlot);
         }
         liveEntry = &entry;
@@ -560,14 +614,28 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                 static_cast<float>(x + contentLeft), static_cast<float>(y + contentTop),
                 static_cast<float>(x + contentRight), static_cast<float>(y + contentBottom)));
     }
+    int drawFlags = imgFlags & ~peach_image_paint::kGpu;
+    if (walk.flags & kWalkGpuBacked) drawFlags |= peach_image_paint::kGpu;
+    const auto drawDirect = [&](double oxDraw, double oyDraw) {
+        SkImage* drawImg =
+            resolveLiveDrawImage(walk, target, *rec, placeOut[8], placeOut[9], drawFlags);
+        if (drawFlags != imgFlags) {
+            double lanes[peach_image_paint::kLanes];
+            std::copy_n(rec->lanes, peach_image_paint::kLanes, lanes);
+            lanes[peach_image_paint::kFlags] = drawFlags;
+            peach_image_paint::drawPreplacedUnclipped(target, lanes, drawImg, oxDraw, oyDraw,
+                                                      placeOut);
+        } else {
+            peach_image_paint::drawPreplacedUnclipped(target, rec->lanes, drawImg, oxDraw, oyDraw,
+                                                      placeOut);
+        }
+    };
     if (leafScaleX != 1 || leafScaleY != 1) {
         target->translate(static_cast<float>(x + leafLeft), static_cast<float>(y + leafTop));
         target->scale(static_cast<float>(leafScaleX), static_cast<float>(leafScaleY));
-        peach_image_paint::drawPreplacedUnclipped(target, rec->lanes, rec->image.get(), 0, 0,
-                                                  placeOut);
+        drawDirect(0, 0);
     } else {
-        peach_image_paint::drawPreplacedUnclipped(target, rec->lanes, rec->image.get(),
-                                                  x + leafLeft, y + leafTop, placeOut);
+        drawDirect(x + leafLeft, y + leafTop);
     }
     walk.drawn++;
     return true;
@@ -969,17 +1037,9 @@ void peach_scene_store_image(int slot, ImageRecord&& record) {
     peach_paint::retainedChanged(slot);
     if (!record.live) {
         if (slot < static_cast<int>(images.size())) images[slot].reset();
-#ifndef PEACH_STANDALONE_CORE
-        if (slot < static_cast<int>(imageLastChangeMs.size())) imageLastChangeMs[slot] = -INFINITY;
-#endif
         return;
     }
     if (slot >= static_cast<int>(images.size())) images.resize(slot + 1);
-#ifndef PEACH_STANDALONE_CORE
-    if (slot >= static_cast<int>(imageLastChangeMs.size()))
-        imageLastChangeMs.resize(slot + 1, -INFINITY);
-    imageLastChangeMs[slot] = -INFINITY;
-#endif
     leafSize(slot, record.boxWidth, record.boxHeight);
     auto& stored = images[slot];
     if (stored) *stored = std::move(record);
@@ -993,7 +1053,7 @@ bool importedImageLeaf(const Walk& walk, int slot) {
     SkSurface* surface = walk.canvas->getSurface();
     if (!surface) surface = walk.surface;
     if (!peach_image_paint::storeImported(slot, walk.dpr, surface)) return false;
-    if (slot < static_cast<int>(demandedImages.size())) demandedImages[slot] = 0;
+    peach_leaf_record::setImageDemand(slot, 0);
     return true;
 }
 }  // namespace peach_walk
@@ -1127,7 +1187,14 @@ void peach_scene_release_picture_contents(int slot) {
 #endif
 }
 
-void peach_scene_reset_picture_contents() {
+void peach_scene_reset_leaves() {
+    texts.clear();
+    images.clear();
+    pictures.clear();
+    paintedImages.clear();
+#ifndef PEACH_STANDALONE_CORE
+    liveImages = {};
+#endif
 #if PEACH_LOCAL_PICTURE_CONTENTS
     localPictureContents.clear();
 #endif

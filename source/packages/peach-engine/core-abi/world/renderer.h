@@ -386,6 +386,7 @@ class Renderer {
   void syncParticles(const Tick& tick);
   void simulateParticles(const Ticks& ticks, float alpha, float time);
   void pruneComputes(const Tick& now);
+  void requestKernels(const Tick& tick, uint32_t camera);
   void runComputes(const Ticks& ticks, float alpha, float time);
   // what a kernel or an opaque effect sees of its camera, once the opaque surfaces are lit
   struct CameraStage {
@@ -403,7 +404,8 @@ class Renderer {
   uint32_t collectKernels(const Tick& tick, uint32_t camera, uint64_t frame);
   void encodeKernels(const Ticks& ticks, float alpha, float time, const wgpu::CommandEncoder& encoder,
       const CameraStage* stage);
-  void syncCounts(const Tick& tick, wgpu::CommandEncoder& encoder);
+  void bindCounts(const Tick& tick, wgpu::CommandEncoder* encoder);
+  void syncCounts(Batch& batch, uint32_t entity, const ComputeAsset& source, uint32_t offset, wgpu::CommandEncoder& encoder);
   struct BatchPass {
     const wgpu::RenderPassEncoder& encoder;
     RenderPass view;

@@ -605,8 +605,9 @@ export function Trigger({ id, ...props }: PartProps<SelectTriggerState>) {
       id: engine.triggerId,
       type: 'button',
       role: 'combobox',
+      disabled,
       // the invoker, so a press on it is no light dismiss; script opens the list
-      popoverTarget: engine.popupId,
+      popoverTarget: disabled ? undefined : engine.popupId,
       'aria-haspopup': 'listbox',
       'aria-expanded': engine.open,
       'aria-controls': engine.popupId,

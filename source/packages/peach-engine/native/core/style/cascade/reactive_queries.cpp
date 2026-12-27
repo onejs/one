@@ -472,6 +472,32 @@ void ReactiveQueries::setReads(QueryElement element, QueryReads reads) {
   previous.containers = std::move(reads.containers);
 }
 
+// a pseudo-element shares its origin's invalidation until the next restyle
+bool ReactiveQueries::addReads(QueryElement element, const QueryReads& extra) {
+  const bool measure = std::ranges::any_of(extra.containers, [&](const auto& read) {
+    return read.container && (read.axis || conditions_.at(read.query).query.program.axes) &&
+        !readsContainerSize(read.container);
+  });
+  const auto* reader = findReader(element);
+  auto reads = reader ? reader->reads : QueryReads{};
+  const auto join = [](auto& into, const auto& from) {
+    for (const auto& read : from)
+      if (std::ranges::find(into, read) == into.end()) into.push_back(read);
+  };
+  reads.inputs |= extra.inputs;
+  join(reads.containers, extra.containers);
+  if (!reads.values) reads.values = extra.values;
+  else if (extra.values && reads.values != extra.values) {
+    auto values = *reads.values;
+    values.inputs |= extra.values->inputs;
+    join(values.custom, extra.values->custom);
+    join(values.declarations, extra.values->declarations);
+    if (values != *reads.values) reads.values = std::make_shared<const QueryValueReads>(std::move(values));
+  }
+  if (!reader || reads != reader->reads) setReads(element, std::move(reads));
+  return measure;
+}
+
 void ReactiveQueries::removeReads(QueryElement element, const QueryReads& reads) {
   if (reads.inputs) forInput(reads.inputs, [&](auto bit) { valueInputs_[bit].erase(element); });
   if (reads.containers.empty()) return;

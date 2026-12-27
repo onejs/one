@@ -68,34 +68,6 @@ export function encodeStaticTemplate(nodes: readonly StaticTemplateNode[]) {
   return bytes
 }
 
-export function readStaticTemplate(bytes: Uint8Array, count: number) {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const nodes: { parent: number; css: Uint8Array; text?: Uint8Array }[] = []
-  let offset = 0
-  for (let index = 0; index < count; index++) {
-    const parent = view.getUint32(offset, true)
-    const cssLength = view.getUint32(offset + 4, true)
-    const textLength = view.getUint32(offset + 8, true)
-    offset += 12
-    const end = offset + cssLength + (textLength === 0xffffffff ? 0 : textLength)
-    if (
-      cssLength < 4 ||
-      end > bytes.length ||
-      (index ? !parent || parent > index : parent !== 0)
-    )
-      throw new Error('invalid static template node')
-    nodes.push({
-      parent,
-      css: bytes.subarray(offset, offset + cssLength),
-      text:
-        textLength === 0xffffffff ? undefined : bytes.subarray(offset + cssLength, end),
-    })
-    offset = end
-  }
-  if (!count || offset !== bytes.length) throw new Error('invalid static template')
-  return nodes
-}
-
 type StaticTemplate = {
   encoded: string
   count: number

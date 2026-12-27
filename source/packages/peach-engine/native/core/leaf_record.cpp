@@ -1,4 +1,6 @@
 #include "leaf_record.h"
+#include "scene_record_types.h"
+#include "../image/image_cache.h"
 #include <algorithm>
 #include <cstring>
 #include <memory>
@@ -9,14 +11,24 @@ namespace {
 
 struct Record {
   uint16_t type = 0;
+  bool live = true;
   uint64_t revision = 0;
+  uint64_t imageDemand = 0;
   std::vector<uint8_t> bytes;
   std::shared_ptr<peach_pixel_surface::Pin> pixels;
   std::shared_ptr<peach_walk::DecodedLeafPicture> picture;
-  bool live = true;
 
-  void replace(uint16_t next, size_t length) {
-    if (type != next || !length) picture.reset();
+  void replace(int slot, uint16_t next, const uint8_t* data, size_t length) {
+    if (type == PEACH_SCENE_SVG_PICTURE) {
+      // keep the previous picture only while its replacement can wait on images
+      peach_scene_svg_picture_record header{};
+      if (next == type && length >= sizeof header) std::memcpy(&header, data, sizeof header);
+      if (!(header.flags & (PEACH_SCENE_PICTURE_ENCODED_IMAGES | PEACH_SCENE_PICTURE_SHARED_IMAGES))) {
+        picture.reset();
+        peach_image::image_cache().leaf_release(slot);
+      }
+    }
+    if (next != PEACH_SCENE_IMAGE || !length) imageDemand = 0;
     type = next;
   }
 };
@@ -66,7 +78,7 @@ void store(int slot, uint16_t type, std::vector<uint8_t> bytes,
                     sameBytes(record.bytes, bytes.data(), bytes.size());
   record.live = true;
   if (same) return;
-  record.replace(type, bytes.size());
+  record.replace(slot, type, bytes.data(), bytes.size());
   record.bytes = std::move(bytes);
   record.revision = ++clock;
 }
@@ -80,7 +92,7 @@ bool store(int slot, uint16_t type, const uint8_t* bytes, size_t length) {
     return false;
   }
   record.live = true;
-  record.replace(type, length);
+  record.replace(slot, type, bytes, length);
   if (length) record.bytes.assign(bytes, bytes + length);
   else record.bytes.clear();
   record.revision = ++clock;
@@ -100,6 +112,14 @@ std::shared_ptr<peach_walk::DecodedLeafPicture>& decodedPicture(int slot) {
   return ensureRecord(slot).picture;
 }
 
+bool setImageDemand(int slot, uint64_t token) {
+  auto* record = findRecord(slot);
+  if (!record || !record->live || record->type != PEACH_SCENE_IMAGE || record->imageDemand == token)
+    return false;
+  record->imageDemand = token;
+  return true;
+}
+
 View read(int slot) {
   const auto* record = findRecord(slot);
   if (!record || !record->live) return {};
@@ -112,8 +132,9 @@ std::shared_ptr<peach_pixel_surface::Pin> pixels(int slot) {
 }
 
 void release(int slot) {
-  if (slot < 0 || static_cast<size_t>(slot) >= records.size()) return;
-  if (!records[static_cast<size_t>(slot)]) return;
+  auto* record = findRecord(slot);
+  if (!record) return;
+  if (record->type == PEACH_SCENE_SVG_PICTURE) peach_image::image_cache().leaf_release(slot);
   records[static_cast<size_t>(slot)].reset();
   --storedCount;
 }
@@ -127,8 +148,9 @@ void withdraw(int slot) {
 }
 
 void reset() {
+  for (size_t slot = 0; storedCount && slot < records.size(); ++slot)
+    release(static_cast<int>(slot));
   records.clear();
-  storedCount = 0;
   clock = 0;
 }
 
@@ -149,8 +171,7 @@ void snapshot(peach_core_scene::SnapshotWriter& out) {
 }
 
 void restore(peach_core_scene::SnapshotReader& in) {
-  records.clear();
-  storedCount = 0;
+  reset();
   clock = in.value<uint64_t>();
   const auto count = in.value<uint32_t>();
   for (uint32_t index = 0; index < count; ++index) {

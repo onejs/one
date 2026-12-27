@@ -10,12 +10,13 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { availableParallelism, homedir } from 'node:os'
+import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { bundleCoreApp } from '@one/native-engine/bundle-app'
 import { enterOneBun } from '../../../../scripts/ops/one-v3-release/host-bun'
+import { mapLimit } from '../../../../src/helpers/mapLimit'
 import { bunEngineRoot } from '../../../one-native-engine/src/bunEngine'
 import { oneNativeSources } from '../../../one-native-engine/src/serviceGraph'
 import { compileIOSAppImageTool } from '../../../one-v3/src/build/ios/iosAppShell'
@@ -32,7 +33,7 @@ import {
   sanitizerLinkFlags,
 } from '../build/cpp-checks'
 import { nativeSkiaLibraries, nativeSkiaTree } from '../closure/nativeSkia'
-import { createObjectCompiler } from '../closure/objectCompiler'
+import { createObjectCompiler, nativeBuildJobs } from '../closure/objectCompiler'
 import { writeSkiaICUSources } from '../closure/skiaICU'
 import { drawingBindingSources } from '../drawing/binding-sources'
 import { nativeBundleOptions } from '../native/bundle-options'
@@ -222,6 +223,7 @@ const closureCorePromise = runAsync(
     PEACH_CLOSURE_NO_EXPORTS: '1',
   },
 )
+if (runtimeOut) await closureCorePromise
 const sdkFrameworks =
   nativeGraph?.oneSdkFrameworks ??
   (runtimeOut
@@ -282,7 +284,7 @@ const swiftPM = hasSwiftPackages
       platform: 'macos',
       sdkPath: sdk,
       target: 'arm64-apple-macos' + deploymentTarget,
-      jobs: availableParallelism(),
+      jobs: nativeBuildJobs(),
     })
   : undefined
 const swiftPMDylib = swiftPM
@@ -330,11 +332,13 @@ const macServicesPromise = buildMacOneServices({
   ],
   simulators: nativeGraph?.simulators,
 })
+if (runtimeOut) await macServicesPromise
 const linksMarkdown = runtimeOut !== undefined || nativeGraph?.markdown === true
 const markdown = join(output, 'markdown')
 const markdownPromise = linksMarkdown
   ? runAsync('bun', [join(abi, 'markdown/build.ts'), 'native', markdown])
   : Promise.resolve()
+if (runtimeOut) await markdownPromise
 const lazySwiftDylib = buildMacSwiftPackageDylib({
   deploymentTarget,
   output,
@@ -406,6 +410,7 @@ const nitroInputsPromise = compileMacNitroPackages(
   sdk,
   deploymentTarget,
 )
+if (runtimeOut) await nitroInputsPromise
 const objects = [...macServices.objects]
 const linksDrawing = Boolean(runtimeOut || devURL || nativeGraph?.drawing)
 const linksWeb =
@@ -557,77 +562,61 @@ const tailHostFlags = [
   ...(modules?.flags ?? []),
   ...includes.map((path) => '-I' + path),
 ]
-let nextHost = 0
-const hostJobs =
-  Number(
-    process.env.TM_EXEC_CPU_CORES ||
-      process.env.CONTRAST_HEAVY_CPU_CORES ||
-      process.env.JOBS,
-  ) || availableParallelism()
-await Promise.all(
-  Array.from({ length: Math.min(hostJobs, hostUnits.length) }, async () => {
-    while (nextHost < hostUnits.length) {
-      const { source, flags, object } = hostUnits[nextHost++]
-      await compileHostObject(
-        source,
-        object,
-        ['clang++', '-std=c++20'],
-        [
-          ...(source.startsWith(abi + '/')
-            ? [
-                ...cppChecks(Boolean(devURL) || Boolean(sanitize)),
-                '-Werror=unguarded-availability-new',
-                ...sanitizerCompileFlags(sanitize),
-              ]
-            : []),
-          sanitize ? '-O1' : '-O2',
-          '-DNDEBUG',
-          '-fobjc-arc',
-          ...prefixMapFlags,
-          '-mmacosx-version-min=' + deploymentTarget,
-          '-iquote' + engineRoot,
-          ...(swiftServiceSourceSet.has(source)
-            ? macServices.swiftFlags
-            : macServices.nitroFlags),
-          ...tailHostFlags,
-          ...flags,
-          // last, so app module flags cannot turn rtti or arc back on: dawn is built without rtti
-          ...(source.endsWith('/dawn_platform.cpp')
-            ? ['-fno-rtti', '-fno-objc-arc']
-            : []),
-        ],
-      )
-    }
-  }),
-)
+const hostJobs = nativeBuildJobs()
+await mapLimit(hostUnits, hostJobs, async ({ source, flags, object }) => {
+  await compileHostObject(
+    source,
+    object,
+    ['clang++', '-std=c++20'],
+    [
+      ...(source.startsWith(abi + '/')
+        ? [
+            ...cppChecks(Boolean(devURL) || Boolean(sanitize)),
+            '-Werror=unguarded-availability-new',
+            ...sanitizerCompileFlags(sanitize),
+          ]
+        : []),
+      sanitize ? '-O1' : '-O2',
+      '-DNDEBUG',
+      '-fobjc-arc',
+      ...prefixMapFlags,
+      '-mmacosx-version-min=' + deploymentTarget,
+      '-iquote' + engineRoot,
+      ...(swiftServiceSourceSet.has(source)
+        ? macServices.swiftFlags
+        : macServices.nitroFlags),
+      ...tailHostFlags,
+      ...flags,
+      // last, so app module flags cannot turn rtti or arc back on: dawn is built without rtti
+      ...(source.endsWith('/dawn_platform.cpp') ? ['-fno-rtti', '-fno-objc-arc'] : []),
+    ],
+  )
+})
 const [nitroInputs] = await Promise.all([nitroInputsPromise, markdownPromise])
 objects.push(...hostObjects, ...(runtimeOut ? [] : selectedObjects))
 const icuSources = writeSkiaICUSources(skia, output)
 const icuObjects = [join(output, 'skia-icu-blob.o'), join(output, 'skia-icu-udata.o')]
 const icuTarget = ['-arch', 'arm64', '-mmacosx-version-min=' + deploymentTarget]
-await Promise.all([
-  runAsync('xcrun', [
-    'clang',
-    ...icuTarget,
-    '-c',
-    icuSources.assembly,
-    '-o',
-    icuObjects[0],
-  ]),
-  runAsync('xcrun', [
-    'clang++',
-    '-std=c++20',
-    '-O2',
-    '-DNDEBUG',
-    ...icuTarget,
-    ...prefixMapFlags,
-    ...icuSources.lookupFlags,
-    '-c',
-    icuSources.lookup,
-    '-o',
-    icuObjects[1],
-  ]),
-])
+await mapLimit(
+  [
+    ['clang', ...icuTarget, '-c', icuSources.assembly, '-o', icuObjects[0]],
+    [
+      'clang++',
+      '-std=c++20',
+      '-O2',
+      '-DNDEBUG',
+      ...icuTarget,
+      ...prefixMapFlags,
+      ...icuSources.lookupFlags,
+      '-c',
+      icuSources.lookup,
+      '-o',
+      icuObjects[1],
+    ],
+  ],
+  hostJobs,
+  (args) => runAsync('xcrun', args),
+)
 objects.push(...icuObjects)
 const archives = readdirSync(libraries)
   .filter(

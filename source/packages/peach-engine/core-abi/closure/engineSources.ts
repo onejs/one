@@ -3,7 +3,7 @@ import { join, relative } from 'node:path'
 import {
   isGuestEngineNativeInput,
   isGuestEngineSource,
-  isStandaloneWasmSource,
+  isStandaloneSource,
 } from '../../../peach-globals/build/swift-guest-engine-inputs'
 
 export { isGuestEngineNativeInput, isGuestEngineSource }
@@ -20,7 +20,7 @@ function walkSources(
       const local = relative(native, path)
       if (statSync(path).isDirectory()) {
         if (!skipDir?.(local)) walk(path)
-      } else if (/\.(cpp|cc)$/.test(name) && !isStandaloneWasmSource(local))
+      } else if (/\.(cpp|cc)$/.test(name) && !isStandaloneSource(local))
         sources.push(local)
     }
   }

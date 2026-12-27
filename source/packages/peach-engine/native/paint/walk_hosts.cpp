@@ -551,8 +551,7 @@ peach_host::Host* slotHost(int slot) {
 }
 
 peach_host::Host* createSlotHost(int slot) {
-    auto* host = hosts.find(hosts.create());
-    host->slot = slot;
+    auto* host = hosts.create(slot);
     layers.at(slot).host = host->id;
     peach_scene_node_flag(slot, kJsBoundary | kJsBoundaryDirty, 1);
     return host;
@@ -797,6 +796,7 @@ void compositeHost(Walk& walk, peach_host::Host& host, int slot, double x, doubl
                          walk.deviceScale, peach::pointerLane(callerFonts));
     };
     const int result = hosts.composite(host, walk.canvas, walk.canvas->getSurface(), layers);
+    if (host.disposePending) return hosts.dispose(host.id);
     publishLayerHost(walk, host);
     // negative slots mark picture hosts, including native replays.
     paintedImages.push_back(~slot);
@@ -806,7 +806,6 @@ void compositeHost(Walk& walk, peach_host::Host& host, int slot, double x, doubl
     }
     if (result & peach_host::kContinue) hostContinues.push_back(slot);
     if (!(result & peach_host::kPublished)) layers.drop(slot);
-    if (host.disposePending) peach_host_retire(slot);
 }
 
 int recordNatively(Walk& walk, int slot, peach_host::Host& host, double x, double y,
@@ -943,7 +942,8 @@ peach_host::Host* recordHost(Walk& walk, int slot, double x, double y, double tx
         visit(walk, child, entryX, entryY, childTxOffX, childTxOffY, childClip, entryPathGen,
               true);
     };
-    const int result = hosts.prewarm(*host, walk.canvas, walk.canvas->getSurface(), layers);
+    hosts.prewarm(*host, walk.canvas, walk.canvas->getSurface(), layers);
+    if (host->disposePending) hosts.dispose(host->id);
     prewarmSlice.counts[2] += hosts.realized[peach_host::kRealizePromotions - peach_host::kRealizeChunkReplays];
     prewarmSlice.counts[3] += hosts.realized[peach_host::kRealizeChunkReplays - peach_host::kRealizeChunkReplays];
     prewarmSlice.counts[4] += hosts.realized[peach_host::kRealizeRasterBlits - peach_host::kRealizeChunkReplays];
@@ -1026,7 +1026,7 @@ int recordNatively(Walk& walk, int slot, peach_host::Host& host, double x, doubl
     cache.picture_end(held ? id : 0);
     if (!held) {
         recordedChunks.clear();
-        if (host.disposePending) peach_host_retire(slot);
+        if (host.disposePending) hosts.dispose(host.id);
         else {
             host.releasePending = false;
             host.releaseReason = 0;
@@ -1094,17 +1094,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_host_frame() {
 
 // a retired node's host goes with it
 extern "C" void peach_host_retire(int slot) {
-    peach_host::Host* host = slotHost(slot);
-    if (!host) return;
-    host->withdrawLayerHost();
-    if (host->compositing || host->recording) {
-        host->disposePending = true;
-        return;
+    if (const int id = layers.retire(slot)) {
+        peach_scene_node_flag(slot, kJsBoundary | kJsBoundaryDirty, 0);
+        hosts.dispose(id);
     }
-    layers.at(slot).host = 0;
-    peach_scene_node_flag(slot, kJsBoundary | kJsBoundaryDirty, 0);
-    layers.drop(slot);
-    hosts.dispose(host->id);
 }
 
 extern "C" void peach_host_note_invalidation(int edited, int original, int cause) {
@@ -1136,11 +1129,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE double peach_host_boundary(
                 for (int child = ints(current)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling])
                     visit(visit, child);
             }
-            auto* owner = slotHost(current);
             if (op == 4) {
-                if (owner) peach_host_retire(current);
-                else layers.drop(current);
+                peach_host_retire(current);
             } else {
+                auto* owner = slotHost(current);
                 if (owner && !owner->compositing && !owner->recording) {
                     layers.drop(current);
                     released += hosts.releaseCaches(*owner) != 0;
@@ -1675,18 +1667,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE double* peach_host_texture(int id) {
     return out;
 }
 
-// a host's content, tiers or slot changed: its next visit composites in
-// javascript, and the layer's references go
-// a host's replay record, dropped when its content or tiers change; a
-// released slot also forgets its host
 extern "C" uint32_t peach_host_retire_mask() {
     uint32_t mask = 0;
     if (!layers.empty()) mask |= 1u << 0;
     if (!peach_replay::rows.empty()) mask |= 1u << 1;
-    if (!peach_classic_layout::entries.empty()) mask |= 1u << 2;
     if (!embeddedPictures.empty()) mask |= 1u << 3;
     if (!retainedPaints.empty()) mask |= 1u << 4;
-    if (peach_backdrop::hasAnySubtreeMemo()) mask |= 1u << 5;
     if (!hostKindSlots.empty()) mask |= 1u << 6;
     if (!retainedChildOrders.empty()) mask |= 1u << 7;
     if (!rasterCandidates.empty() || !rasterActiveHosts.empty()) mask |= 1u << 8;
@@ -1695,62 +1681,12 @@ extern "C" uint32_t peach_host_retire_mask() {
     return mask;
 }
 
-extern "C" int peach_host_has_any() {
-    return peach_host_retire_mask() != 0;
-}
-
-extern "C" void peach_host_drop_masked(int slot, uint32_t mask) {
-    if (mask & (1u << 0)) layers.drop(slot);
-    if (mask & (1u << 1)) peach_replay::forget(slot);
-    if (mask & (1u << 2)) peach_classic_layout::clear(slot);
-    if (mask & (1u << 3)) eraseEmbedded(slot);
-    if ((mask & (1u << 4)) && slot >= 0 && static_cast<size_t>(slot) < retainedPaints.size() &&
-        !retainedPaints[slot].empty()) {
-        retainedPaints[slot].clear();
-        peach_backdrop::bumpSubtreeDataGen(slot);
-    }
-    if (mask & (1u << 5)) peach_backdrop::dropSubtreeMemo(slot);
-    if ((mask & (1u << 6)) && hasHostKindSlot(slot)) {
-        markHostKindSlot(slot, false);
-        if (hostKindSlots.erase(slot)) ++hostKindVersion;
-    }
-    if ((mask & (1u << 7)) && slot >= 0 && static_cast<size_t>(slot) < retainedChildOrders.size())
-        retainedChildOrders[slot].reset();
-    if ((mask & (1u << 8)) && hasRasterCandidate(slot)) {
-        markRasterCandidate(slot, false);
-        rasterCandidates.erase(slot);
-        rasterActiveHosts.erase(slot);
-    }
-    if ((mask & (1u << 9)) && slot >= 0 && static_cast<size_t>(slot) < movedChildren.size())
-        movedChildren[slot].present = false;
-    if ((mask & (1u << 10)) && slot >= 0 && static_cast<size_t>(slot) < presentationRead.size())
-        presentationRead[slot] = 0;
-    if (mask & (1u << 0)) {
-        if (Layer* layer = layers.find(slot)) {
-            layer->host = 0;
-            layer->armed = kArmedNone;
-        }
-    }
-}
-
 extern "C" void peach_host_retire_bulk(const int32_t* slots, size_t count, uint32_t mask) {
     if (!mask || !count) return;
-    if (mask & (1u << 0)) {
-        for (size_t i = 0; i < count; ++i) {
-            const int slot = slots[i];
-            layers.drop(slot);
-            if (Layer* layer = layers.find(slot)) {
-                layer->host = 0;
-                layer->armed = kArmedNone;
-            }
-            peach_host_retire(slot);
-        }
-    }
+    if (mask & (1u << 0))
+        for (size_t i = 0; i < count; ++i) peach_host_retire(slots[i]);
     if (mask & (1u << 1)) {
         for (size_t i = 0; i < count; ++i) peach_replay::forget(slots[i]);
-    }
-    if (mask & (1u << 2)) {
-        for (size_t i = 0; i < count; ++i) peach_classic_layout::clear(slots[i]);
     }
     if (mask & (1u << 3)) {
         for (size_t i = 0; i < count; ++i) eraseEmbedded(slots[i]);
@@ -1764,9 +1700,6 @@ extern "C" void peach_host_retire_bulk(const int32_t* slots, size_t count, uint3
                 peach_backdrop::bumpSubtreeDataGen(slot);
             }
         }
-    }
-    if (mask & (1u << 5)) {
-        for (size_t i = 0; i < count; ++i) peach_backdrop::dropSubtreeMemo(slots[i]);
     }
     if (mask & (1u << 6)) {
         for (size_t i = 0; i < count; ++i) {
@@ -1811,39 +1744,13 @@ extern "C" void peach_host_retire_bulk(const int32_t* slots, size_t count, uint3
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_host_drop(int slot, int release) {
-    layers.drop(slot);
-    if (release) {
-        if (!peach_replay::rows.empty()) peach_replay::forget(slot);
-        if (!peach_classic_layout::entries.empty()) peach_classic_layout::clear(slot);
-        // release == 2 is slot retirement: surviving parents were already invalidated on detach
-        if (release != 2) peach_paint::retainedChanged(slot);
-        if (!embeddedPictures.empty()) eraseEmbedded(slot);
-        if (slot >= 0 && static_cast<size_t>(slot) < retainedPaints.size() &&
-            !retainedPaints[slot].empty()) {
-            retainedPaints[slot].clear();
-            peach_backdrop::bumpSubtreeDataGen(slot);
-        }
+    if (!release) return layers.drop(slot);
+    // slot retirement already invalidated surviving parents on detach
+    if (release != 2) {
+        peach_paint::retainedChanged(slot);
         peach_backdrop::dropSubtreeMemo(slot);
-        if (hasHostKindSlot(slot)) {
-            markHostKindSlot(slot, false);
-            if (hostKindSlots.erase(slot)) ++hostKindVersion;
-        }
-        if (slot >= 0 && static_cast<size_t>(slot) < retainedChildOrders.size())
-            retainedChildOrders[slot].reset();
-        if (hasRasterCandidate(slot)) {
-            markRasterCandidate(slot, false);
-            rasterCandidates.erase(slot);
-            rasterActiveHosts.erase(slot);
-        }
-        if (slot >= 0 && static_cast<size_t>(slot) < movedChildren.size())
-            movedChildren[slot].present = false;
-        if (slot >= 0 && static_cast<size_t>(slot) < presentationRead.size())
-            presentationRead[slot] = 0;
-        if (Layer* layer = layers.find(slot)) {
-            layer->host = 0;
-            layer->armed = kArmedNone;
-        }
     }
+    peach_host_retire_bulk(&slot, 1, peach_host_retire_mask());
 }
 
 

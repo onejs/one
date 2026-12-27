@@ -197,11 +197,13 @@ export const NativeTextInput = forwardRef<unknown, TextInputViewProps>(
         }
         rnStyle={
           props.allowFontScaling == null && props.maxFontSizeMultiplier == null
-            ? process.env.VXRN_PLATFORM === 'linux'
+            ? process.env.VXRN_PLATFORM === 'linux' ||
+              process.env.VXRN_PLATFORM === 'windows'
               ? [props.style, { color: 'transparent' }]
               : props.style
             : [
-                process.env.VXRN_PLATFORM === 'linux'
+                process.env.VXRN_PLATFORM === 'linux' ||
+                process.env.VXRN_PLATFORM === 'windows'
                   ? [props.style, { color: 'transparent' }]
                   : props.style,
                 {

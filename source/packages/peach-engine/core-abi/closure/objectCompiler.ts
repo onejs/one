@@ -14,7 +14,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
+import { availableParallelism, homedir } from 'node:os'
 import { join } from 'node:path'
 import { renameRetryingSync } from '../../../one-bundler/src/hostFiles'
 import { posixSeparators } from '../../../one-bundler/src/hostPaths'
@@ -102,6 +102,16 @@ export function portablePaths(
       return form ? form[0] + value.slice(form[1].length) : value
     },
   }
+}
+
+export function nativeBuildJobs() {
+  return Math.max(
+    1,
+    Number(process.env.TM_EXEC_CPU_CORES) ||
+      Number(process.env.CONTRAST_HEAVY_CPU_CORES) ||
+      Number(process.env.JOBS) ||
+      availableParallelism(),
+  )
 }
 
 type ObjectCompiler = {

@@ -1,7 +1,6 @@
 package dev.peach.core;
 
 import android.content.Context;
-import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.view.View;
@@ -51,7 +50,7 @@ final class PeachDOMCheckable {
   static void configure(CompoundButton view, Props props) {
     view.setChecked(props.checked);
     view.setEnabled(!props.disabled);
-    if (props.tint != null) view.setButtonTintList(ColorStateList.valueOf(props.tint));
+    PeachMount.tint(view.getButtonDrawable(), props.tint);
   }
 
   static boolean shows(View view, Props props) {

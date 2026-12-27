@@ -1,4 +1,4 @@
-import { sendNativeContainer } from '../../ios/container-events'
+import { containerListeners, sendNativeContainer } from '../../ios/container-events'
 import { ContainerKind, ContainerRecord } from '../../ios/container-record'
 import {
   isCheckable,
@@ -12,7 +12,7 @@ import type { DOMInputEvents, PeachCore, PeachNode } from '../../web/coreContrac
 
 const fields = new Map<
   PeachNode,
-  'checkable' | { focus: DOMTextInputSpec['focus']; selectionRevision: number }
+  'checkable' | 'select' | { focus: DOMTextInputSpec['focus']; selectionRevision: number }
 >()
 
 const keyboardTypes: Record<string, string> = {
@@ -37,16 +37,41 @@ export function clearNativeInput(node: PeachNode) {
   const field = fields.get(node)
   if (!field) return
   fields.delete(node)
-  if (field === 'checkable') {
+  if (typeof field === 'string') {
+    const kind = field === 'select' ? 'domSelect' : 'domCheckable'
+    if (field === 'select') containerListeners.delete(node)
     sendNativeContainer(
       node,
-      'domCheckable',
-      new ContainerRecord(ContainerKind.domCheckable).flag(false).bytes(),
+      kind,
+      new ContainerRecord(ContainerKind[kind]).flag(false).bytes(),
     )
     return
   }
   clearTextInputListener(node)
   __peachCall('textInputRelease', node)
+}
+
+export const configureNativeSelect: NonNullable<PeachCore['configureSelect']> = (
+  node,
+  spec,
+  change,
+) => {
+  fields.set(node, 'select')
+  containerListeners.set(node, ({ event, payload }) => {
+    const { key, eventCount } = payload
+    if (event === 'change' && typeof key === 'string' && typeof eventCount === 'number')
+      change(key, eventCount)
+  })
+  const record = new ContainerRecord(ContainerKind.domSelect)
+    .flag(true)
+    .string(spec.selection)
+    .string(spec.label)
+    .flag(spec.disabled)
+    .number(spec.acknowledged)
+    .count(spec.options.length)
+  for (const option of spec.options)
+    record.string(option.key).string(option.label).flag(option.disabled)
+  sendNativeContainer(node, 'domSelect', record.bytes())
 }
 
 export const configureDesktopInput: NonNullable<PeachCore['configureInput']> = (
@@ -80,7 +105,7 @@ export function configureNativeInput(
     return
   }
   if (!('focus' in spec)) return
-  if (previous === 'checkable') {
+  if (typeof previous === 'string') {
     clearNativeInput(node)
     previous = undefined
   }
@@ -143,6 +168,7 @@ export function configureNativeInput(
             returnKeyType:
               spec.enterKeyHint || (spec.type === 'search' ? 'search' : undefined),
             cursorColor: spec.tint,
+            lineHeight: spec.lineHeight,
           }
         : {
             rows: spec.rows,

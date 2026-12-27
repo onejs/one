@@ -317,6 +317,11 @@ export function ExactList<T>({
         } else startTransition(publish)
       }
     }
+    if (request?.kind === 'index' && !keys.includes(request.key)) {
+      if (issued.current === request) issued.current = null
+      setRequest((current) => (current === request ? null : current))
+      return
+    }
     if (!request || !ready || issued.current === request) return
     destination.current = targetRows
     issued.current = request

@@ -614,11 +614,13 @@ function fetchRawR2Range(
   path: string,
   key: string,
   start: number,
-  end: number,
+  raw: Buffer,
   etag: string | null,
   stallMs: number,
-): Promise<Buffer> {
-  const expected = end - start + 1
+): Promise<boolean> {
+  const target = raw.subarray(start, start + PARALLEL_R2_CHUNK_BYTES)
+  const expected = target.length
+  const end = start + expected - 1
   const requester = endpointUrl.protocol === 'http:' ? httpRequest : httpsRequest
   return new Promise((resolve, reject) => {
     const extra: Record<string, string> = { range: `bytes=${start}-${end}` }
@@ -626,12 +628,12 @@ function fetchRawR2Range(
     const headers = signR2Request('GET', path, '', '', extra)
     let settled = false
     let received = 0
-    const finish = (error: Error | null, buffer?: Buffer) => {
+    const finish = (result: Error | boolean) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      if (error) reject(error)
-      else resolve(buffer!)
+      if (typeof result === 'boolean') resolve(result)
+      else reject(result)
     }
     const req = requester(
       {
@@ -643,41 +645,43 @@ function fetchRawR2Range(
       },
       (res) => {
         const status = res.statusCode ?? 0
-        if (status !== 206) {
-          res.resume()
-          finish(new Error(`R2 range download for ${key} returned HTTP ${status}`))
+        if (
+          status !== 206 ||
+          res.headers['content-range'] !== `bytes ${start}-${end}/${raw.length}`
+        ) {
+          res.destroy()
+          // retrying a stale etag or an unsupported range cannot recover this offset.
+          finish(
+            status === 200 || status === 206 || status === 412
+              ? false
+              : new Error(`R2 range download for ${key} returned HTTP ${status}`),
+          )
           return
         }
-        const chunks: Buffer[] = []
         res.on('data', (chunk: Buffer) => {
-          clearTimeout(timer)
-          timer = setTimeout(onStall, stallMs)
+          if (settled) return
+          timer.refresh()
+          if (received + chunk.length <= expected) target.set(chunk, received)
           received += chunk.length
-          chunks.push(chunk)
         })
         res.on('end', () => {
-          if (received !== expected) {
-            finish(
-              new Error(
-                `R2 range download for ${key} truncated (${received}/${expected} bytes)`,
-              ),
-            )
-            return
-          }
-          finish(null, Buffer.concat(chunks, received))
+          finish(
+            received === expected
+              ? true
+              : new Error(`R2 range for ${key} returned ${received}/${expected} bytes`),
+          )
         })
-        res.on('error', (error) => finish(error))
+        res.on('error', finish)
       },
     )
-    const onStall = () => {
+    const timer = setTimeout(() => {
       const error = new Error(
         `R2 range download for ${key} stalled for ${stallMs}ms (${received}/${expected} bytes)`,
       )
       req.destroy(error)
       finish(error)
-    }
-    let timer = setTimeout(onStall, stallMs)
-    req.on('error', (error) => finish(error))
+    }, stallMs)
+    req.on('error', finish)
     req.end()
   })
 }
@@ -704,49 +708,38 @@ export async function readR2ObjectParallel(
   const endpointUrl = new URL(config.endpoint)
   const path = `/${bucket ?? config.bucket}/${encodeKeyPath(key)}`
   const stallMs = Math.min(timeoutMs, 25_000)
-  const ranges: [number, number][] = []
-  for (let start = 0; start < contentLength; start += PARALLEL_R2_CHUNK_BYTES) {
-    ranges.push([start, Math.min(contentLength - 1, start + PARALLEL_R2_CHUNK_BYTES - 1)])
-  }
-  const parts: Buffer[] = new Array(ranges.length)
+  const raw = Buffer.allocUnsafe(contentLength)
+  const ranges = Math.ceil(contentLength / PARALLEL_R2_CHUNK_BYTES)
   let next = 0
-  let firstError: unknown
+  let failed = false
   const workers = Array.from(
-    { length: Math.min(PARALLEL_R2_CONCURRENCY, ranges.length) },
+    { length: Math.min(PARALLEL_R2_CONCURRENCY, ranges) },
     async () => {
-      while (next < ranges.length && firstError === undefined) {
-        const index = next++
-        const [start, end] = ranges[index]!
-        try {
-          for (let attempt = 0; ; attempt++) {
-            try {
-              parts[index] = await fetchRawR2Range(
-                endpointUrl,
-                path,
-                key,
-                start,
-                end,
-                head.etag,
-                stallMs,
-              )
-              break
-            } catch (error) {
-              if (attempt === r2Attempts - 1) throw error
-              await new Promise((r) => setTimeout(r, r2BackoffMs(attempt)))
-            }
+      while (!failed && next < ranges) {
+        const start = next++ * PARALLEL_R2_CHUNK_BYTES
+        for (let attempt = 0; !failed; attempt++) {
+          try {
+            const filled = await fetchRawR2Range(
+              endpointUrl,
+              path,
+              key,
+              start,
+              raw,
+              head.etag,
+              stallMs,
+            )
+            if (!filled) failed = true
+            break
+          } catch {
+            if (attempt === r2Attempts - 1) failed = true
+            else if (!failed) await waitForR2Retry(r2BackoffMs(attempt))
           }
-        } catch (error) {
-          if (firstError === undefined) firstError = error
         }
       }
     },
   )
   await Promise.all(workers)
-  if (firstError !== undefined) {
-    // if the object changed mid-download (412) or range failed, fall back cleanly to full GET.
-    return readR2Object(key, timeoutMs, bucket)
-  }
-  const raw = Buffer.concat(parts, contentLength)
+  if (failed) return readR2Object(key, timeoutMs, bucket)
   return encoding === 'gzip'
     ? gunzipAsync(raw)
     : encoding === 'br'
@@ -966,7 +959,7 @@ async function listR2ObjectsPage(
   prefix: string,
   continuationToken: string,
   bucket?: string,
-  options?: { timeoutMs?: number; signal?: AbortSignal },
+  options?: { timeoutMs?: number; signal?: AbortSignal; startAfter?: string },
 ): Promise<{ objects: R2Object[]; nextToken: string | null }> {
   const config = requireR2Config()
   const path = `/${bucket ?? config.bucket}`
@@ -977,6 +970,8 @@ async function listR2ObjectsPage(
   })
   if (continuationToken) {
     params.set('continuation-token', continuationToken)
+  } else if (options?.startAfter) {
+    params.set('start-after', options.startAfter)
   }
   const page = await requestR2({
     method: 'GET',
@@ -1031,6 +1026,60 @@ export async function listR2Objects(
   }
 
   return objects
+}
+
+// partition a large prefix into disjoint half-open (startAfter, endKey] ranges
+// listed concurrently so multi-ten-thousand-key prefixes finish in a few RTTs.
+export async function listR2ObjectsPartitioned(
+  prefix: string,
+  boundaries: readonly string[],
+  bucket?: string,
+  options?: { timeoutMs?: number; signal?: AbortSignal; concurrency?: number },
+): Promise<R2Object[]> {
+  const sorted = [...new Set(boundaries)]
+    .filter((key) => key.startsWith(prefix) && key > prefix)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  if (sorted.length === 0) return listR2Objects(prefix, bucket, options)
+
+  const ranges: { startAfter?: string; endKey?: string }[] = [
+    { endKey: sorted[0] },
+    ...sorted
+      .slice(0, -1)
+      .map((startAfter, i) => ({ startAfter, endKey: sorted[i + 1] })),
+    { startAfter: sorted[sorted.length - 1] },
+  ]
+  const segments: R2Object[][] = Array.from({ length: ranges.length }, () => [])
+  const concurrency = Math.max(1, Math.min(options?.concurrency ?? 16, ranges.length))
+  let next = 0
+  await Promise.all(
+    Array.from({ length: concurrency }, async () => {
+      while (true) {
+        const index = next++
+        if (index >= ranges.length) return
+        const { startAfter, endKey } = ranges[index]!
+        const out = segments[index]!
+        let continuationToken = ''
+        while (true) {
+          const page = await listR2ObjectsPage(prefix, continuationToken, bucket, {
+            timeoutMs: options?.timeoutMs,
+            signal: options?.signal,
+            ...(continuationToken ? {} : { startAfter }),
+          })
+          let pastEnd = false
+          for (const object of page.objects) {
+            if (endKey !== undefined && object.key > endKey) {
+              pastEnd = true
+              break
+            }
+            out.push(object)
+          }
+          if (pastEnd || !page.nextToken) break
+          continuationToken = page.nextToken
+        }
+      }
+    }),
+  )
+  return segments.flat()
 }
 
 // list `prefix` only while Class A ListObjects ($4.50/M) stays cheaper than

@@ -36,8 +36,11 @@ class StyleQueries {
   void setEnvironment(QueryEnvironment);
   bool hasPendingChanges() const { return queries_.hasPendingChanges(); }
   void setRootFont(double, double lineHeight, bool usesPlatform);
-  bool readsContainerSize(Node) const;
-  void sizeReaders(std::vector<QueryElement>& out) const { queries_.sizeReaders(out); }
+  bool needsMeasurement() const { return needsMeasurement_; }
+  void sizeReaders(std::vector<QueryElement>& out) {
+    queries_.sizeReaders(out);
+    needsMeasurement_ = false;
+  }
   bool contentBox(Node, std::optional<QuerySize>);
   size_t restyle(ValueResolver&, const StyleRestyleContext&);
   const AtomTable& atoms() const { return document_.atoms(); }
@@ -47,7 +50,7 @@ class StyleQueries {
       Node, ValueResolver&, std::span<const MatchedBlock>,
       const std::shared_ptr<const ComputedStyle>& base, StyleInputs) const;
   std::shared_ptr<const ComputedStyle> computePseudo(
-      Node, GeneratedPseudo, StyleHints, ValueResolver&, StyleInputs, bool* cacheable = nullptr);
+      Node, GeneratedPseudo, StyleHints, ValueResolver&, StyleInputs);
   std::optional<Color> placeholderColor(Node, ValueResolver&);
   // names a slot whose platform field shows its ::placeholder color, and which is still to be read
   void watchPlaceholder(uint32_t slot);
@@ -123,7 +126,7 @@ class StyleQueries {
     Update update;
   };
 
-  std::shared_ptr<const QueryValueReads> valueReads(const ComputedStyle&);
+  std::shared_ptr<const QueryValueReads> valueReads(const ComputedStyle&, bool pseudo = false);
   Publication preparePublication(const ComputedStyle*, const ComputedStyle&);
   void publish(Node, RestyleSlot&, const Publication&, bool vertical, QueryReads);
   void invalidateReaders();
@@ -166,17 +169,11 @@ class StyleQueries {
   uint64_t scopePass_ = 0;
   uint64_t variableRevision_ = 0;
   uint64_t initialFontMetricsRevision_ = 0;
-  struct PlaceholderColor {
-    uint64_t variableRevision;
-    std::optional<Color> color;
-  };
-  std::unordered_map<QueryElement, PlaceholderColor> placeholderColors_;
+  std::unordered_map<QueryElement, std::optional<Color>> placeholderColors_;
   std::unordered_set<uint32_t> watchedPlaceholders_, restyledPlaceholders_;
   uint64_t restyles_ = 0, placeholderRevision_ = 0;
-  // the placeholder and variable revisions of the last take
-  std::optional<std::pair<uint64_t, uint64_t>> takenPlaceholders_;
-  // whether a color read since then asked a container, and one read since the colors were dropped a variable
-  bool placeholderReadsContainer_ = false, placeholderReadsVariable_ = false;
+  std::optional<uint64_t> takenPlaceholders_;
+  bool needsMeasurement_ = false;
   uint32_t initialUse_ = 0;
   uint64_t simplePlansRevision_ = 0;
   // slots fill on first use; constructing all of them up front dirtied about 1 MB per app

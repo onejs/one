@@ -20,7 +20,7 @@
 #include "../../native/core/style/gradient_style.h"
 #include "../../native/core/style/style_store.h"
 #include "../../native/core/style/visual_style.h"
-#include "../../native/core/style/cascade/value_tokens.h"
+#include "../text/desktop_fonts.h"
 #include "../../native/composite/layer_types.h"
 #include "../core/core.h"
 #include "../input/host_scroll.h"
@@ -237,7 +237,7 @@ struct InlineSource final : peach_inline::Source {
   void resolveInlineSystemFont(peach_inline::Face& face) const;
   std::string_view systemFamily() const;
   std::vector<SkString> families() const;
-  std::string_view platformFamily(std::string_view name) const;
+  std::string_view platformFamily(const peach::css::FontFamilyName& family) const;
   struct InlineFamilies {
     uint64_t generation = 0;
     uint32_t atom = 0;
@@ -390,6 +390,7 @@ struct peach_core_impl::Painter {
 #if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS) || defined(__ANDROID__) || defined(SK_BUILD_FOR_WIN)
   sk_sp<SkFontMgr> platformFonts;
 #endif
+  sk_sp<SkFontMgr> customFonts;
 #if defined(SK_BUILD_FOR_IOS) || defined(SK_BUILD_FOR_MAC) || defined(__ANDROID__)
   // the host draws inline text from the engine's glyphs; a picture is recorded only for the
   // text a css effect or drawn scope's raster visits, and dropped at its next paint
@@ -473,7 +474,8 @@ sk_sp<FontCollection> makeFonts(Painter& painter, const SurfacePaint* surface = 
   if (painter.platformFonts) fonts->setDefaultFontManager(painter.platformFonts, "sans-serif");
   else
 #elif defined(SK_BUILD_FOR_WIN)
-  if (painter.platformFonts) fonts->setDefaultFontManager(painter.platformFonts, "Segoe UI");
+  if (painter.platformFonts)
+    fonts->setDefaultFontManager(painter.platformFonts, peach::desktop::windowsFonts.system.data());
   else
 #endif
     fonts->disableFontFallback();
@@ -671,22 +673,8 @@ std::vector<SkString> InlineSource::resolveFamilies(std::string_view list) const
 }
 std::vector<SkString> InlineSource::namedFamilies(std::string_view list) const {
   std::vector<SkString> result;
-  for (auto& family : peach::css::fontFamilyNames(list)) {
-#if defined(SK_BUILD_FOR_MAC)
-    if (family.identifier) {
-      if (peach::css::cssEqual(family.name, "ui-monospace"))
-        family.name = ".AppleSystemUIFontMonospaced";
-      else if (peach::css::cssEqual(family.name, "ui-rounded"))
-        family.name = ".AppleSystemUIFontRounded";
-      else if (peach::css::cssEqual(family.name, "ui-serif"))
-        family.name = ".AppleSystemUIFontSerif";
-      else if (peach::css::cssEqual(family.name, "ui-sans-serif"))
-        family.name = ".AppleSystemUIFont";
-    } else if (peach::css::cssEqual(family.name, "SF Pro Rounded")) {
-      family.name = ".AppleSystemUIFontRounded";
-    }
-#endif
-    const auto resolved = platformFamily(family.name);
+  for (const auto& family : peach::css::fontFamilyNames(list)) {
+    const auto resolved = platformFamily(family);
     result.emplace_back(resolved.data(), resolved.size());
   }
   if (result.empty()) {
@@ -695,46 +683,26 @@ std::vector<SkString> InlineSource::namedFamilies(std::string_view list) const {
   }
   return result;
 }
-std::string_view InlineSource::platformFamily(std::string_view name) const {
-#if defined(SK_BUILD_FOR_IOS) || defined(SK_BUILD_FOR_MAC)
+std::string_view InlineSource::platformFamily(const peach::css::FontFamilyName& family) const {
+  const auto& name = family.name;
+#if defined(SK_BUILD_FOR_MAC)
+  if (peach::css::cssEqual(name, "SF Pro Rounded")) return peach::desktop::macFonts.uiRounded;
+  if (core->painter->platformFonts) return peach::desktop::macFonts.resolve(family);
+#elif defined(SK_BUILD_FOR_IOS)
   if (core->painter->platformFonts) {
     if (name == "serif") return "Times New Roman";
     if (name == "sans-serif") return "Arial";
-#if defined(SK_BUILD_FOR_MAC)
-    if (peach::css::cssEqual(name, "system-ui") || peach::css::cssEqual(name, "-apple-system") ||
-        peach::css::cssEqual(name, "ui-sans-serif"))
-      return ".AppleSystemUIFont";
-#else
     if (peach::css::cssEqual(name, "system-ui") || peach::css::cssEqual(name, "-apple-system") ||
         peach::css::cssEqual(name, "ui-sans-serif") || peach::css::cssEqual(name, "ui-rounded") ||
         peach::css::cssEqual(name, "ui-serif") || peach::css::cssEqual(name, "ui-monospace"))
       return name;
-#endif
     if (name == "monospace") return "Menlo";
   }
 #elif defined(SK_BUILD_FOR_WIN)
-  if (core->painter->platformFonts) {
-    if (peach::css::cssEqual(name, "serif") || peach::css::cssEqual(name, "ui-serif"))
-      return "Times New Roman";
-    if (peach::css::cssEqual(name, "sans-serif")) return "Arial";
-    if (peach::css::cssEqual(name, "system-ui") || peach::css::cssEqual(name, "ui-sans-serif") ||
-        peach::css::cssEqual(name, "ui-rounded"))
-      return "Segoe UI";
-    if (peach::css::cssEqual(name, "monospace") || peach::css::cssEqual(name, "ui-monospace"))
-      return "Consolas";
-  }
+  if (core->painter->platformFonts) return peach::desktop::windowsFonts.resolve(family);
 #elif defined(__linux__) && !defined(__ANDROID__)
-  if (core->active->device.personality == PEACH_PERSONALITY_NONE) {
-    if (peach::css::cssEqual(name, "system-ui") || peach::css::cssEqual(name, "-apple-system") ||
-        peach::css::cssEqual(name, "ui-sans-serif") || peach::css::cssEqual(name, "ui-rounded"))
-      return systemFamily();
-    if (peach::css::cssEqual(name, "ui-monospace") || peach::css::cssEqual(name, "monospace"))
-      return "monospace";
-    if (peach::css::cssEqual(name, "ui-serif") || peach::css::cssEqual(name, "serif"))
-      return "serif";
-    if (peach::css::cssEqual(name, "sans-serif"))
-      return "sans-serif";
-  }
+  if (core->active->device.personality == PEACH_PERSONALITY_NONE)
+    return peach::desktop::linuxFonts(systemFamily()).resolve(family);
 #endif
   if (core->active->device.personality == PEACH_PERSONALITY_IOS &&
       (name == "system-ui" || name == "-apple-system"))
@@ -745,7 +713,7 @@ std::string_view InlineSource::systemFamily() const {
 #if defined(__ANDROID__)
   if (core->painter->platformFonts) return "sans-serif";
 #elif defined(SK_BUILD_FOR_WIN)
-  if (core->painter->platformFonts) return "Segoe UI";
+  if (core->painter->platformFonts) return peach::desktop::windowsFonts.system;
 #endif
   const auto& catalog = core->painter->catalog;
   return catalog ? catalog->systemFamily() : std::string_view{};
@@ -1191,9 +1159,9 @@ static void bindPaintResources(peach_core* core, int slot, Painter::PaintResourc
     if (vectors && resource && resource->svg && (!maskSourceOnly || resource->svg->hasMaskSource)) {
       vectors->resize(count);
       (*vectors)[i] = resource->svg;
-    } else if (existing != images.end()) decoded[i] = existing->second;
-    else if (maskSourceOnly && resource && resource->svg)
+    } else if (maskSourceOnly && resource && resource->svg)
       decoded[i] = resource->svg->raster(resource->svg->size(), 1);
+    else if (existing != images.end()) decoded[i] = existing->second;
   }
   releasePaintResources(core, slot, resources);
   if (!handles.empty()) {
@@ -1233,7 +1201,8 @@ void painterRetire(peach_core* core, int slot) {
     auto& facts = peach_paint::paintNodeFacts[slot];
     facts.backface = facts.gradientMask = facts.cssClip = false;
     facts.cssBlendIsolation = false;
-    facts.flags &= ~peach_paint::kNodeSingularTransform;
+    facts.flags &= ~(peach_paint::kNodeSingularTransform | peach_paint::kNodeTextInput |
+                     peach_paint::kNodePlaceholder);
     facts.noteScale = peach_paint::CanvasNoteScale::none;
     facts.canvasOutline = false;
   }
@@ -2242,6 +2211,7 @@ void painterGradientPaint(peach_core* core, int slot, std::vector<double>& paint
   const auto viewport = peach_style_store::fixedBackgroundViewport(slot, core->active->device.width, core->active->device.height);
   const auto& backgrounds = core->painter->backgroundResources;
   const auto images = backgrounds.find(slot);
+  const auto blends = peach_style_store::backgroundBlendModes(slot);
   double content[4]{};
   if (peach_style_store::gradientHasBackgroundBoxes(slot)) peach_layout::contentInsets(slot, content, nullptr);
   for (int layer = count - 1; layer >= 0; --layer) {
@@ -2261,8 +2231,10 @@ void painterGradientPaint(peach_core* core, int slot, std::vector<double>& paint
       insets = relative;
     }
     const auto clip = peach_style_store::backgroundClip(slot, layer);
+    const auto mode = blends.empty() ? SkBlendMode::kSrcOver : blends[layer % blends.size()];
     const int flags = (peach_style_store::backgroundClipsText(clip) ? peach_composite::kPaintGlyphClipped : 0)
-        | (peach_style_store::backgroundClipsBorderArea(clip) ? peach_composite::kPaintBorderAreaClipped : 0);
+        | (peach_style_store::backgroundClipsBorderArea(clip) ? peach_composite::kPaintBorderAreaClipped : 0)
+        | (mode == SkBlendMode::kSrcOver ? 0 : int(mode) << peach_composite::kPaintBlendShift);
     if (image) {
       if (!tiled) tiles = {width, height, 0, 1, width, 0, 1, height};
       const int filter = !image->svg && peach_style_store::visualPixelatedImages(slot)
@@ -2540,7 +2512,13 @@ bool painterInlineCaret(peach_core* core, int slot, double x, double y, size_t* 
   return std::isfinite(nearest.first);
 }
 
-static void installPaintImage(peach_core* core, peach_resource id, sk_sp<SkImage> image);
+static void keepPaintImage(peach_core* core, peach_resource id, sk_sp<SkImage> image) {
+  auto& images = core->painter->images;
+  const auto existing = std::find_if(images.begin(), images.end(),
+      [&](const auto& entry) { return entry.first == id; });
+  if (existing == images.end()) images.emplace_back(id, std::move(image));
+  else existing->second = std::move(image);
+}
 
 void painterImage(peach_core* core, int slot) {
   auto& images = core->painter->images;
@@ -2551,9 +2529,15 @@ void painterImage(peach_core* core, int slot) {
   if (placed && !image) {
     const auto* resource = resourceOf(core, draw.image);
     if (resource && resource->svg) {
-      auto raster = resource->svg->raster(SkSize::Make(resource->width, resource->height), 1);
-      image = raster.get();
-      if (raster) installPaintImage(core, resource->id, std::move(raster));
+      const auto size = SkSize::Make(resource->width, resource->height);
+#if defined(SK_BUILD_FOR_IOS) || defined(__ANDROID__)
+      // the platform view has its own raster. only a core-drawn effect needs another.
+      auto shown = resource->svg->raster(size, 1, true);
+#else
+      auto shown = resource->svg->raster(size, 1);
+#endif
+      image = shown.get();
+      if (shown) keepPaintImage(core, resource->id, std::move(shown));
     }
   }
 #if defined(PEACH_CORE_GPU)
@@ -2615,15 +2599,11 @@ static void installPaintImage(peach_core* core, peach_resource id, sk_sp<SkImage
 #endif
   }
   for (auto& border : peach_paint::cssBorderImages) {
-    if (border.resource != id) continue;
+    if (border.resource != id || border.vector) continue;
     border.image = image;
     peach_paint::retainedChanged(border.slot);
   }
-  auto& images = core->painter->images;
-  const auto existing = std::find_if(images.begin(), images.end(),
-      [&](const auto& entry) { return entry.first == id; });
-  if (existing == images.end()) images.emplace_back(id, std::move(image));
-  else existing->second = std::move(image);
+  keepPaintImage(core, id, std::move(image));
 }
 
 #if defined(__APPLE__)
@@ -2816,6 +2796,13 @@ static sk_sp<SkData> cssFontFile(const CssFontSource& source) {
 #endif
   return peach_paint::cssFontData(source);
 }
+static sk_sp<SkFontMgr> fontDecoder(Painter& painter) {
+#if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS) || defined(__ANDROID__) || defined(SK_BUILD_FOR_WIN)
+  if (painter.platformFonts) return painter.platformFonts;
+#endif
+  if (!painter.customFonts) painter.customFonts = SkFontMgr_New_Custom_Empty();
+  return painter.customFonts;
+}
 bool painterCssFonts(peach_core* core, std::span<const CssFontSource> sources) {
   auto& painter = *core->painter;
   auto& surface = surfacePaint(core);
@@ -2824,10 +2811,7 @@ bool painterCssFonts(peach_core* core, std::span<const CssFontSource> sources) {
   for (const auto& source : sources) order.emplace_back(source.sheet, source.index);
   if (order == surface.cssFontOrder) return false;
   surface.cssFontOrder = std::move(order);
-  auto manager = SkFontMgr_New_Custom_Empty();
-#if defined(SK_BUILD_FOR_IOS) || defined(SK_BUILD_FOR_MAC)
-  if (painter.platformFonts) manager = painter.platformFonts;
-#endif
+  const auto manager = fontDecoder(painter);
   decltype(surface.cssFaces) faces;
   for (size_t i = sources.size(); i > 0; --i) {
     const auto& source = sources[i - 1];
@@ -3676,10 +3660,7 @@ extern "C" peach_status peach_closure_font(peach_core* core, peach_atom family, 
   size_t length;
   if (peach_core_atom_string(core, family, &name, &length) != PEACH_OK) return PEACH_E_INVALID;
   auto& painter = *core->painter;
-  auto manager = SkFontMgr_New_Custom_Empty();
-#if defined(SK_BUILD_FOR_IOS) || defined(SK_BUILD_FOR_MAC) || defined(__ANDROID__)
-  if (painter.platformFonts) manager = painter.platformFonts;
-#endif
+  const auto manager = fontDecoder(painter);
   if (!painter.catalog) painter.catalog = std::make_unique<peach_text::FontCatalog>();
   if (!painter.catalog->add(manager->makeFromData(SkData::MakeWithCopy(bytes, len)), std::string_view(name, length)))
     return PEACH_E_INVALID;

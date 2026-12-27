@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace peach::input {
 
@@ -34,6 +33,8 @@ class WebViewEditor {
                             bool credential) {
     if (!instance || !frame || start < 0 || end < 0) return {};
     WebViewEditorUpdate result{true};
+    // a page timer can transfer a visible keyboard, but not reopen a dismissed one (CR-e3fa3cae).
+    result.showKeyboard = gesture || (keyboardVisible_ && frame_ == frame);
     if (frame_ && frame_ != frame) result.blurFrame = frame_;
     instance_ = instance;
     frame_ = frame;
@@ -67,9 +68,6 @@ class WebViewEditor {
     const bool plain = !literal && !credential;
     traits_.autoCorrect = plain && correct != "off" && correct != "false";
     traits_.spellCheck = plain && spellCheck;
-    const bool shown = hasShown(instance);
-    result.showKeyboard = gesture || shown;
-    if (gesture && !shown) keyboardShown_.push_back(instance);
     return result;
   }
 
@@ -84,7 +82,6 @@ class WebViewEditor {
     start_ = start;
     end_ = end;
     result.showKeyboard = edited && !keyboardVisible_;
-    if (result.showKeyboard && !hasShown(instance)) keyboardShown_.push_back(instance);
     return result;
   }
 
@@ -98,14 +95,6 @@ class WebViewEditor {
   }
 
   void setKeyboardVisible(bool visible) { keyboardVisible_ = visible; }
-  void retireDocument(uint32_t instance) {
-    for (size_t i = 0; i < keyboardShown_.size(); ++i) {
-      if (keyboardShown_[i] != instance) continue;
-      keyboardShown_[i] = keyboardShown_.back();
-      keyboardShown_.pop_back();
-      break;
-    }
-  }
   uint32_t frame() const { return frame_; }
   uint32_t instance() const { return instance_; }
   const std::string& text() const { return text_; }
@@ -114,10 +103,6 @@ class WebViewEditor {
   const WebViewEditorTraits& traits() const { return traits_; }
 
  private:
-  bool hasShown(uint32_t instance) const {
-    for (const auto shown : keyboardShown_) if (shown == instance) return true;
-    return false;
-  }
   bool keyboardVisible_ = false;
   uint32_t instance_ = 0;
   uint32_t frame_ = 0;
@@ -125,7 +110,6 @@ class WebViewEditor {
   int32_t end_ = 0;
   std::string text_;
   WebViewEditorTraits traits_;
-  std::vector<uint32_t> keyboardShown_;
 };
 
 }  // namespace peach::input

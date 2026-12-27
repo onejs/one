@@ -2,6 +2,7 @@
 // (native/core/value/values.h)
 #include "values.h"
 #include "../core/core.h"
+#include "../core/css.h"
 #include "../core/dom_host.h"
 #include "../style/transform_style.h"
 #include "../../native/paint/paint_facts.h"
@@ -97,6 +98,12 @@ class ClosureValuesHost final : public ClosureDomHost<ValuesHost> {
   bool transformChannel(int slot, size_t index, std::optional<double> value) override {
     return transformStyleChannel(core_, slot, index, value);
   }
+  bool changedVectors = false;
+  void vectorMotion(int slot, uint32_t channel, uint32_t unit, std::optional<double> value) override {
+#ifndef PEACH_NO_CSS_CASCADE
+    changedVectors |= cssStyleVectorMotion(core_->active->cssStyle, slot, channel, unit, value);
+#endif
+  }
   void transformChannelsChanged(int slot) override { transformStyleChannelsChanged(core_, slot); }
   void transformMotion(int slot, peach_motion_property property, std::optional<double> value) override {
     transformStyleMotion(core_, slot, property, value);
@@ -167,6 +174,9 @@ peach_status peach_core_impl::valuesPrepare(peach_core* core, peach_txn* txn) {
 void peach_core_impl::valuesCommitted(peach_core* core) {
   ClosureValuesHost host(core);
   valuesCommitted(host);
+#ifndef PEACH_NO_CSS_CASCADE
+  if (host.changedVectors) cssStyleRestyle(core);
+#endif
 }
 void peach_core_impl::valuesOverride(peach_txn* txn, peach_node node, uint32_t field) {
   valuesOverride(*txn->core->values, txn->valueOverrides, node, field);

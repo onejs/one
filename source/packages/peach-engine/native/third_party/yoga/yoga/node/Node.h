@@ -139,7 +139,7 @@ class YG_EXPORT Node : public ::YGNode {
    * Whether the node has a "definite length" along the given axis.
    * https://www.w3.org/TR/css-sizing-3/#definite
    */
-  inline bool hasDefiniteLength(Dimension dimension, float ownerSize) {
+  inline bool hasDefiniteLength(Dimension dimension, float ownerSize) const {
     auto usedValue = getProcessedDimension(dimension).resolve(ownerSize);
     return usedValue.isDefined() && usedValue.unwrap() >= 0.0f;
   }

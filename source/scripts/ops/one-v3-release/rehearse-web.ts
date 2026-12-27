@@ -9,11 +9,13 @@ import { reservePort } from '../../lib/reserve-port'
 import { compileOne, hostStandaloneTarget } from './compile-one'
 import { packWeb } from './pack-web'
 import { beginRehearsal, releaseRepo } from './rehearsal-receipt'
+import { admitRelease, releaseBuildEnv } from './release-cpu'
 
 function bun(cwd: string, args: string[], cliPrefix?: string) {
   const result = Bun.spawnSync([process.execPath, ...args], {
     cwd,
     env: {
+      ...releaseBuildEnv(),
       PATH: process.env.PATH ?? '',
       HOME: homedir(),
       CI: '1',
@@ -54,6 +56,7 @@ async function verifyWeb(
     command,
     title,
     {
+      ...releaseBuildEnv(),
       PATH: process.env.PATH ?? '',
       HOME: homedir(),
       CI: '1',
@@ -325,6 +328,7 @@ if (import.meta.main) {
   const [output, ...extra] = process.argv.slice(2)
   if (!output || extra.length)
     throw new Error('usage: bun rehearse-web.ts <new directory outside Contrast>')
+  admitRelease(import.meta.path)
   const rehearsal = await beginRehearsal(output)
   const web = await packRehearsalWeb(rehearsal.root)
   await rehearsal.addArchives([web.artifact])

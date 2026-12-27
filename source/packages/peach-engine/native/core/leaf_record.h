@@ -32,6 +32,8 @@ bool store(int slot, uint16_t type, const uint8_t* bytes, size_t length);
 bool clear(int slot, uint16_t type);
 // a live picture keeps its previous decode while a replacement frame loads
 std::shared_ptr<peach_walk::DecodedLeafPicture>& decodedPicture(int slot);
+// one outstanding request per image key until paint succeeds or this leaf retires
+bool setImageDemand(int slot, uint64_t token);
 View read(int slot);
 std::shared_ptr<peach_pixel_surface::Pin> pixels(int slot);
 void release(int slot);

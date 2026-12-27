@@ -136,6 +136,7 @@ class ValuesHost : public DomTree {
   virtual bool present(peach_node, const Motion&, const peach_kernel&, const uint32_t* outputs,
                        uint32_t count) = 0;
   virtual void cancel(peach_node, const Motion&) = 0;
+  virtual void vectorMotion(int slot, uint32_t channel, uint32_t unit, std::optional<double> value) = 0;
   // sets or clears one transform list entry's value; true when it changed
   virtual bool transformChannel(int slot, size_t index, std::optional<double> value) = 0;
   virtual void transformChannelsChanged(int slot) = 0;

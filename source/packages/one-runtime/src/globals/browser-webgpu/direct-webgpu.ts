@@ -187,7 +187,9 @@ export function prepareDirectWebGpu(
   const formats = enums['texture format']
   if (!formats) throw new Error('missing WebGPU texture format table')
   const webGpu = classes ?? browserWebGpuClasses()
-  const decode = TextDecoder.prototype.decode.bind(new TextDecoder())
+  const decode = TextDecoder.prototype.decode.bind(
+    new TextDecoder('utf-8', { ignoreBOM: true }),
+  )
   const encode = TextEncoder.prototype.encode.bind(new TextEncoder())
   const clearColors = Array.from({ length: 8 }, () => ({ r: 0, g: 0, b: 0, a: 0 }))
   const cache: {

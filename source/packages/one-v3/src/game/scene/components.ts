@@ -505,7 +505,7 @@ export type Geometry = {
   skin?: { joints: Uint16Array; weights: Float32Array }
 }
 
-type MeshGeometry = Geometry & { uv1?: Float32Array; alpha?: Float32Array }
+export type MeshGeometry = Geometry & { uv1?: Float32Array; alpha?: Float32Array }
 
 export type AlphaMode = 'opaque' | 'mask' | 'blend' | 'premultiplied' | 'add' | 'multiply'
 
@@ -619,18 +619,30 @@ export const meshStore = new AssetStore<MeshGeometry>('mesh', measureGeometry, t
 export const materialStore = new AssetStore<Material>('material', () => 256, true)
 
 export function renderMaterial(id: number) {
+  if (recordOf(id)?.kind !== 'material') return undefined
   const entry = materialStore.resolve(id)
   if (!entry) return undefined
   const { instances, particles, cameraMaterial } = entry.value
-  const variant = cameraMaterial ?? instances ?? particles
-  const source = variant && materialStore.resolve(variant.source)
+  let source = entry
+  while (true) {
+    if (source.value.particles && !recordOf(source.value.particles.buffer))
+      return undefined
+    const next =
+      source.value.cameraMaterial ?? source.value.instances ?? source.value.particles
+    if (!next) break
+    if (recordOf(next.source)?.kind !== 'material') return undefined
+    const parent = materialStore.resolve(next.source)
+    if (!parent) return undefined
+    source = parent
+  }
   return {
     id: entry.id,
-    sourceId: source?.id ?? entry.id,
-    value: source
-      ? { ...source.value, instances, particles, cameraMaterial }
-      : entry.value,
-    version: source?.record.version ?? entry.record.version,
+    sourceId: source.id,
+    value:
+      source === entry
+        ? entry.value
+        : { ...source.value, instances, particles, cameraMaterial },
+    version: source.record.version,
   }
 }
 

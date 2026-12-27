@@ -24,14 +24,15 @@ bool resource(const Value& v) {
       index(v.get("group")) && index(v.get("binding")) &&
       (!v.get("unused").defined() || yes(v.get("unused"))) &&
       (!v.get("sampleOffsets").defined() || (v.get("kind").text == "sampler" && every(v.get("sampleOffsets"), index))) &&
-      (!v.get("textureFormatBinding").defined() || (v.get("kind").text == "texture" && index(v.get("textureFormatBinding")))) &&
+      (!v.get("textureFormatBinding").defined() || (v.get("kind").text != "buffer" && index(v.get("textureFormatBinding")))) &&
+      (!v.has("lodOnly") || (v.get("kind").text == "sampler" && v.has("textureFormatBinding") && yes(v.get("lodOnly")))) &&
       (!v.get("textureFormatIndex").defined() || (v.get("textureFormatBinding").defined() && index(v.get("textureFormatIndex")) && v.get("textureFormatIndex").number < 128)) &&
       (!v.get("cubeFaceBinding").defined() || (v.get("kind").text == "texture" && index(v.get("cubeFaceBinding")))) &&
       (!v.get("comparisonBinding").defined() || (v.get("kind").text == "sampler" && index(v.get("comparisonBinding")))) &&
       (!v.get("depthBinding").defined() || (v.get("kind").text == "sampler" && index(v.get("depthBinding")))) &&
       (!v.get("minBindingSize").defined() || (v.get("kind").text == "buffer" && index(v.get("minBindingSize")))) &&
       (!v.get("depthFilterBinding").defined() || (v.get("depthBinding").defined() && index(v.get("depthFilterBinding")))) &&
-      (!v.get("depthNearestOnly").defined() || (v.get("depthBinding").defined() && yes(v.get("depthNearestOnly")))) &&
+      (!v.get("depthOnly").defined() || (v.get("depthBinding").defined() && yes(v.get("depthOnly")))) &&
       (!v.get("pointer").defined() || (yes(v.get("pointer")) && v.get("kind").text == "buffer" &&
         text(v.get("mslType")) && index(v.get("elementStride")) && index(v.get("sourceElementStride"))));
 }
@@ -72,6 +73,8 @@ bool function(const Value& v) {
       !text(v.get("mslReturnType")) || (v.get("takesLayer").defined() && !yes(v.get("takesLayer"))) ||
       (v.has("viewportDepth") && (v.get("qualifier").text != "fragment" ||
         !oneOf(v.get("viewportDepth"), {"unused", "position"}))) ||
+      (v.has("pointEntry") && (v.get("qualifier").text != "vertex" ||
+        !text(v.get("pointEntry")) || v.get("pointEntry").text.empty())) ||
       (v.has("pointRaster") && (v.get("qualifier").text != "vertex" || !yes(v.get("pointRaster")))) ||
       (v.has("drawBase") && (v.get("qualifier").text != "vertex" || !yes(v.get("drawBase")))) ||
       !parameters(v.get("parameters")) ||

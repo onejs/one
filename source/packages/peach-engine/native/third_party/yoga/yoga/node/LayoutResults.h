@@ -43,8 +43,6 @@ struct LayoutResults {
     std::array<FloatOptional, 2> max{};
     bool operator==(const ContentLimits&) const = default;
   } contentLimits;
-  // while a box's content is measured, no limit of its own holds it
-  bool ignoresLimits = false;
 
   // the least width, the least height and the whole width of a box's content
   struct ContentMeasurement {
@@ -64,9 +62,19 @@ struct LayoutResults {
   uint32_t generationCount = 0;
   uint32_t configVersion = 0;
   Direction lastOwnerDirection = Direction::Inherit;
-  bool zeroedForDisplayNone = false;
+  bool zeroedForDisplayNone : 1 = false;
+  bool definiteHeight : 1 = false;
+  // while a box's content is measured, no limit of its own holds it
+  bool ignoresLimits = false;
 
-  uint32_t nextCachedMeasurementsIndex = 0;
+  uint8_t nextCachedMeasurementsIndex = 0;
+  // measurements with a definite percentage basis share its most recent value
+  float ownerWidth = YGUndefined;
+  float ownerHeight = YGUndefined;
+  // measurements can change the edges without replacing the layout
+  float edgesOwnerWidth = YGUndefined;
+  float layoutOwnerWidth = YGUndefined;
+  float layoutOwnerHeight = YGUndefined;
   std::array<CachedMeasurement, MaxCachedMeasurements> cachedMeasurements = {};
 
   CachedMeasurement cachedLayout{};
@@ -74,8 +82,6 @@ struct LayoutResults {
   struct AbsoluteProposal {
     float width = YGUndefined;
     float height = YGUndefined;
-    float ownerWidth = YGUndefined;
-    float ownerHeight = YGUndefined;
     SizingMode widthMode = SizingMode::MaxContent;
     SizingMode heightMode = SizingMode::MaxContent;
     bool measuresSize = false;

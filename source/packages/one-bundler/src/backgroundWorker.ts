@@ -3,7 +3,13 @@ export function backgroundWorkerSource(specifier: string, name: string) {
 // a camera's frame processor: it takes the latest frame each time it is free, and its source drops the rest
 async function processFrames(next) {
   for (;;) {
-    const frame = await next();
+    let frame;
+    try {
+      frame = await next();
+    } catch (error) {
+      self.postMessage({ ok: false, error: String(error) });
+      return;
+    }
     if (!frame) return;
     try {
       const value = await calculate(frame);
@@ -17,18 +23,24 @@ function videoFrames(read, width) {
   let canvas;
   let context;
   return async () => {
-    const video = await read();
-    if (!video) return;
-    const height = Math.round((width * video.displayHeight) / video.displayWidth);
-    if (canvas?.width !== width || canvas.height !== height) {
-      canvas = new OffscreenCanvas(width, height);
-      context = canvas.getContext('2d', { willReadFrequently: true });
+    for (;;) {
+      const video = await read();
+      if (!video) return;
+      try {
+        if (!video.displayWidth || !video.displayHeight) continue;
+        const height = Math.max(1, Math.round((width * video.displayHeight) / video.displayWidth));
+        if (canvas?.width !== width || canvas.height !== height) {
+          canvas = new OffscreenCanvas(width, height);
+          context = canvas.getContext('2d', { willReadFrequently: true });
+        }
+        context.drawImage(video, 0, 0, width, height);
+        const { timestamp } = video;
+        const { data } = context.getImageData(0, 0, width, height);
+        return { width, height, format: 'RGBA', bytesPerRow: width * 4, data: new Uint8Array(data.buffer), timestamp };
+      } finally {
+        video.close();
+      }
     }
-    context.drawImage(video, 0, 0, width, height);
-    const { timestamp } = video;
-    video.close();
-    const { data } = context.getImageData(0, 0, width, height);
-    return { width, height, format: 'RGBA', bytesPerRow: width * 4, data: new Uint8Array(data.buffer), timestamp };
   };
 }
 function streamFrames(readable) {

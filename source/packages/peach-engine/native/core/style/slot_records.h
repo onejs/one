@@ -1,12 +1,14 @@
 #ifndef PEACH_CORE_STYLE_SLOT_RECORDS_H_
 #define PEACH_CORE_STYLE_SLOT_RECORDS_H_
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace peach_style_store {
@@ -19,6 +21,7 @@ class SlotRecords {
   bool empty() const { return count_ == 0; }
   void clear() {
     pages_.clear();
+    spare_.clear();
     size_ = 0;
     count_ = 0;
   }
@@ -42,7 +45,14 @@ class SlotRecords {
   }
   T& write(size_t slot) {
     auto& page = pages_[slot / kPageSize];
-    if (!page) page = std::make_unique<Page>();
+    if (!page) {
+      if (spare_.empty()) {
+        page = std::make_unique<Page>();
+      } else {
+        page = std::move(spare_.back());
+        spare_.pop_back();
+      }
+    }
     const size_t idx = slot & (kPageSize - 1);
     const uint64_t bit = uint64_t{1} << idx;
     if (!(page->present & bit)) {
@@ -67,23 +77,10 @@ class SlotRecords {
   }
   const T& read(size_t slot) const {
     static const T empty{};
-    if (!count_ || slot >= size_) return empty;
-    const auto& page = pages_[slot / kPageSize];
-    if (!page) return empty;
-    const size_t idx = slot & (kPageSize - 1);
-    return (page->present & (uint64_t{1} << idx)) ? page->items[idx] : empty;
+    const T* item = find(slot);
+    return item ? *item : empty;
   }
-  void reset(size_t slot) {
-    if (!count_ || slot >= size_) return;
-    auto& page = pages_[slot / kPageSize];
-    if (!page) return;
-    const size_t idx = slot & (kPageSize - 1);
-    const uint64_t bit = uint64_t{1} << idx;
-    if (!(page->present & bit)) return;
-    page->present &= ~bit;
-    --count_;
-    page->items[idx] = T{};
-  }
+  void reset(size_t slot) { resetWith(slot, [](T& record) { record = T{}; }); }
   template <class Fn>
   void resetWith(size_t slot, Fn&& fn) {
     if (!count_ || slot >= size_) return;
@@ -95,23 +92,33 @@ class SlotRecords {
     page->present &= ~bit;
     --count_;
     fn(page->items[idx]);
+    if (!page->present) {
+      if (spare_.size() < kSparePages) spare_.push_back(std::move(page));
+      else page.reset();
+    }
   }
 
  private:
-  static constexpr size_t kPageSize = 64;
+  // keep the presence mask in one word and sparse pages near or below 4 KiB
+  static constexpr size_t kPageSize = std::clamp<size_t>(
+      std::bit_floor((4096 - sizeof(uint64_t)) / sizeof(T)), 1, 64);
   struct Page {
     uint64_t present = 0;
     std::array<T, kPageSize> items{};
   };
+  // reuse a bounded set of empty pages when rows recycle
+  static constexpr size_t kSparePages = std::min<size_t>(64, (256 * 1024) / sizeof(Page));
   size_t size_ = 0;
   size_t count_ = 0;
   std::vector<std::unique_ptr<Page>> pages_;
+  std::vector<std::unique_ptr<Page>> spare_;
 };
 
 // packed per-slot store with stable element addresses and free-list reuse
 template <typename T>
 class SlotPool {
  public:
+  bool empty() const { return items_.size() == free_.size(); }
   const T* find(int slot) const {
     if (slot < 0 || static_cast<size_t>(slot) >= index_.size()) return nullptr;
     const uint32_t at = index_[static_cast<size_t>(slot)];

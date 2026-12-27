@@ -397,17 +397,21 @@ export function NativeTableList<T>({
   // a control inside a row keeps its press by stopping it, as it would from a row's onClick.
   const pressStopped = useRef(false)
   useLayoutEffect(() => {
-    const began = () => {
+    const began = (event: Event) => {
+      const root = containerRef.current
+      if (!root || !(event.target instanceof Node) || !root.contains(event.target)) return
       pressStopped.current = true
     }
-    const unclaimed = () => {
+    const clear = () => {
       pressStopped.current = false
     }
     document.addEventListener('pointerdown', began, true)
-    document.addEventListener('pointerdown', unclaimed)
+    document.addEventListener('pointerdown', clear)
+    document.addEventListener('pointercancel', clear, true)
     return () => {
       document.removeEventListener('pointerdown', began, true)
-      document.removeEventListener('pointerdown', unclaimed)
+      document.removeEventListener('pointerdown', clear)
+      document.removeEventListener('pointercancel', clear, true)
     }
   }, [])
 
@@ -580,6 +584,7 @@ export function NativeTableList<T>({
     ({ event, payload }: NativeContainerEvent) => {
       const cur = latestRef.current
       if (event === 'select' && pressStopped.current) {
+        pressStopped.current = false
         if (containerRef.current)
           __peachCall(
             'containerCommand',

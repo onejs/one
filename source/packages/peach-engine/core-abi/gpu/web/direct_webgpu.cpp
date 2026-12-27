@@ -200,11 +200,11 @@ Ref WEBGPU_IMPORT(adapterInfoSnapshot) adapterInfoSnapshot(Ref);
   X(failOp) X(depthFailOp) X(passOp) X(stencilFront) X(stencilBack) X(stencilReadMask) \
   X(stencilWriteMask) X(depthBias) X(depthBiasSlopeScale) X(depthBiasClamp) X(multisample) \
   X(mask) X(alphaToCoverageEnabled) X(compute) X(depthStencil) \
-  X(entries) X(binding) X(resource) X(visibility) X(hasDynamicOffset) X(minBindingSize) \
+  X(entries) X(binding) X(bindingArraySize) X(resource) X(visibility) X(hasDynamicOffset) X(minBindingSize) \
   X(sampler) X(sampleType) X(viewDimension) X(multisampled) X(access) X(storageTexture) \
-  X(externalTexture) X(bindGroupLayouts) X(immediateSize) \
+  X(externalTexture) X(bindGroupLayouts) X(immediateSize) X(usesResourceTable) \
   X(mapState) X(byteLength) X(name) X(reason) X(message) X(messages) X(lineNum) X(linePos) \
-  X(createShaderModule) X(createRenderPipeline) X(createRenderPipelineAsync) \
+  X(create) X(createShaderModule) X(createRenderPipeline) X(createRenderPipelineAsync) \
   X(createComputePipelineAsync) X(createBindGroupLayout) X(createPipelineLayout) \
   X(source) X(flipY) X(device) X(alphaMode) X(colorSpace) \
   X(colorFormats) X(depthStencilFormat) X(premultipliedAlpha) \
@@ -482,7 +482,8 @@ void* mappedRange(WGPUBuffer buffer, size_t offset, size_t size, bool write) {
   auto* data = std::malloc(size ? size : 1);
   if (!data) return nullptr;
   const auto view = byteView(getMappedRange(ref(buffer), double(offset), double(size)));
-  if (write) std::memset(data, 0, size);
+  // only mappedAtCreation starts with guaranteed zeroes.
+  if (mapping->second.future == 0) std::memset(data, 0, size);
   else copyBytes(heap(), view, double(reinterpret_cast<uintptr_t>(data)));
   mapping->second.ranges.push_back({offset, size, data, write ? retain<void*>(view) : nullptr});
   return data;
@@ -504,6 +505,7 @@ struct Future {
 };
 
 uint64_t lastFuture;
+uint64_t lastSubmission;
 std::map<uint64_t, Future> futures;
 
 WGPUFuture watch(Ref promise, Callback callback, WGPUBuffer buffer = nullptr) {
@@ -814,9 +816,9 @@ void putResource(Ref binding, Mirror& mirror, const WGPUBindGroupEntry& source, 
 // cold pipeline/layout/shader descriptors allocate fresh objects so async device
 // hooks (such as deferred precompile helpers) observe an immutable descriptor
 Ref bindGroupLayoutEntry(const WGPUBindGroupLayoutEntry& source) {
-  if (source.bindingArraySize > 1) __builtin_trap();
   const auto entry = newObject();
   set(entry, Key::binding, double(source.binding));
+  if (source.bindingArraySize) set(entry, Key::bindingArraySize, double(source.bindingArraySize));
   set(entry, Key::visibility, double(source.visibility));
   auto buffer = missing();
   if (source.buffer.type != WGPUBufferBindingType_BindingNotUsed) {
@@ -860,7 +862,8 @@ Ref bindGroupLayoutEntry(const WGPUBindGroupLayoutEntry& source) {
 
 Ref pipelineConstants(const WGPUConstantEntry* source, size_t count) {
   if (!count) return missing();
-  const auto object = newObject();
+  // every override name must reach WebGPU validation, including __proto__.
+  const auto object = callMethod(value(Value::objectType), Key::create, __builtin_wasm_ref_null_extern());
   for (uint32_t index = 0; index < count; ++index) {
     if (source[index].nextInChain) __builtin_trap();
     if (!setNumber(object, string(source[index].key), source[index].value)) __builtin_trap();
@@ -1054,7 +1057,8 @@ extern "C" WGPUTexture peach_webgpu_canvas_texture(const void* context) {
 
 void copyExternalImage(WGPUQueue queue, const void* source, uint32_t srcX, uint32_t srcY,
     int flipY, WGPUTexture destination, uint32_t mipLevel, uint32_t dstX, uint32_t dstY,
-    uint32_t dstZ, uint32_t aspect, uint32_t width, uint32_t height, uint32_t depth) {
+    uint32_t dstZ, uint32_t aspect, bool premultipliedAlpha, bool displayP3,
+    uint32_t width, uint32_t height, uint32_t depth) {
   const auto src = value(Value::externalImageSource);
   const auto srcOrigin = value(copySource.origin);
   put(srcOrigin, copySource.originMirror, Key::x, double(srcX));
@@ -1072,6 +1076,9 @@ void copyExternalImage(WGPUQueue queue, const void* source, uint32_t srcX, uint3
   put(dst, externalDestinationMirror, Key::mipLevel, double(mipLevel));
   putPresent(dst, externalDestinationMirror, Key::origin, true, dstOrigin);
   putEnum(dst, externalDestinationMirror, Key::aspect, Value::textureAspects, aspect);
+  putBool(dst, externalDestinationMirror, Key::premultipliedAlpha, premultipliedAlpha);
+  if (!externalDestinationMirror.unchanged(uint32_t(Key::colorSpace), displayP3))
+    set(dst, Key::colorSpace, displayP3 ? string({"display-p3", WGPU_STRLEN}) : value(Value::srgbColorSpace));
 
   copyExternalImageToTexture(ref(queue), src, dst, copyExtent({width, height, depth}));
   putHandle(src, externalSourceMirror, Key::source, nullptr);
@@ -1082,7 +1089,7 @@ extern "C" void peach_webgpu_copy_external_image(
     WGPUQueue queue, const void* source, uint32_t srcX, uint32_t srcY, int flipY,
     WGPUTexture destination, uint32_t dstX, uint32_t dstY, uint32_t width, uint32_t height) {
   copyExternalImage(queue, source, srcX, srcY, flipY, destination, 0, dstX, dstY, 0,
-      uint32_t(WGPUTextureAspect_All), width, height, 1);
+      uint32_t(WGPUTextureAspect_All), false, false, width, height, 1);
 }
 
 extern "C" void peach_webgpu_configure_canvas(
@@ -1118,11 +1125,10 @@ extern "C" void peach_webgpu_atomic_add_notify(
 extern "C" void peach_webgpu_copy_external_image_ex(
     WGPUQueue queue, const void* source, uint32_t srcX, uint32_t srcY, int flipY,
     WGPUTexture destination, uint32_t mipLevel, uint32_t dstX, uint32_t dstY, uint32_t dstZ,
-    uint32_t aspect, int premultipliedAlpha, uint32_t width, uint32_t height, uint32_t depth) {
-  putBool(value(Value::externalImageDest), externalDestinationMirror, Key::premultipliedAlpha,
-      premultipliedAlpha != 0);
+    uint32_t aspect, int premultipliedAlpha, int displayP3,
+    uint32_t width, uint32_t height, uint32_t depth) {
   copyExternalImage(queue, source, srcX, srcY, flipY, destination, mipLevel, dstX, dstY, dstZ,
-      aspect, width, height, depth);
+      aspect, premultipliedAlpha != 0, displayP3 != 0, width, height, depth);
 }
 
 extern "C" void peach_webgpu_close_external(const void* handle) {
@@ -1527,8 +1533,9 @@ extern "C" WGPUBindGroupLayout wgpuDeviceCreateBindGroupLayout(
       callMethod(ref(device), Key::createBindGroupLayout, entry));
 }
 
-extern "C" WGPUPipelineLayout wgpuDeviceCreatePipelineLayout(
-    WGPUDevice device, const WGPUPipelineLayoutDescriptor* descriptor) {
+// the browser validates usesResourceTable, which the pinned C descriptor lacks.
+extern "C" WGPUPipelineLayout peach_webgpu_create_pipeline_layout(
+    WGPUDevice device, const WGPUPipelineLayoutDescriptor* descriptor, bool usesResourceTable) {
   if (descriptor->nextInChain) __builtin_trap();
   const auto entry = newObject();
   const auto groups = newArray();
@@ -1538,8 +1545,14 @@ extern "C" WGPUPipelineLayout wgpuDeviceCreatePipelineLayout(
   set(entry, Key::label, string(descriptor->label));
   set(entry, Key::bindGroupLayouts, groups);
   set(entry, Key::immediateSize, double(descriptor->immediateSize));
+  if (usesResourceTable) set(entry, Key::usesResourceTable, boolean(true));
   return retain<WGPUPipelineLayout>(
       callMethod(ref(device), Key::createPipelineLayout, entry));
+}
+
+extern "C" WGPUPipelineLayout wgpuDeviceCreatePipelineLayout(
+    WGPUDevice device, const WGPUPipelineLayoutDescriptor* descriptor) {
+  return peach_webgpu_create_pipeline_layout(device, descriptor, false);
 }
 
 extern "C" WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(
@@ -1854,10 +1867,15 @@ extern "C" WGPUCommandBuffer wgpuCommandEncoderFinish(WGPUCommandEncoder encoder
   return retain<WGPUCommandBuffer>(finish(ref(encoder)));
 }
 
+extern "C" uint64_t peach_webgpu_submission_serial() {
+  return lastSubmission;
+}
+
 extern "C" void wgpuQueueSubmit(WGPUQueue queue, size_t count, const WGPUCommandBuffer* commands) {
   const auto list = value(Value::commands);
   for (uint32_t index = 0; index < count; ++index) setElement(list, index, ref(commands[index]));
   submit(ref(queue), list);
+  if (count) ++lastSubmission;
   set(list, Key::length, 0.0);
 }
 

@@ -55,7 +55,9 @@ export function createNativeView<Props extends HostViewProps>(
     const instance = useRef<PeachInstance>(null)
     const behavior = useViewBehavior(props, instance)
     const desktopPressable =
-      (process.env.VXRN_PLATFORM === 'macos' || process.env.VXRN_PLATFORM === 'linux') &&
+      (process.env.VXRN_PLATFORM === 'macos' ||
+        process.env.VXRN_PLATFORM === 'linux' ||
+        process.env.VXRN_PLATFORM === 'windows') &&
       props.focusable !== false &&
       typeof props.onClick === 'function'
     const accessibility = nativeAccessibility({

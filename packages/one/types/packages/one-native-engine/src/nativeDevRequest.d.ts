@@ -13,5 +13,5 @@ export type NativeSocketData = {
     sequence: string | null;
     peach: 'ios' | 'android' | false;
 };
-export declare function nativeDevStatus(root: string): Response;
+export declare function nativeDevStatus(root: string, projectName?: string): Response;
 export declare function isNativeDevRequest({ pathname, searchParams }: URL): boolean;

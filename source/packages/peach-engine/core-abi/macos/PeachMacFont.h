@@ -1,5 +1,6 @@
 #pragma once
 #import <AppKit/AppKit.h>
+#include "../text/desktop_fonts.h"
 #include "../vector/apple-glyph-outline.h"
 #include <algorithm>
 #include <cstdint>
@@ -13,67 +14,28 @@ inline NSFontWeight PeachMacFontWeight(uint32_t weight) {
   return weights[(std::clamp<uint32_t>(weight, 100, 900) + 50) / 100 - 1];
 }
 
-inline NSArray<NSString*>* splitMacFontFamilies(NSString* raw) {
-  if (!raw.length) return @[];
-  NSMutableArray<NSString*>* result = [NSMutableArray array];
-  NSCharacterSet* ws = NSCharacterSet.whitespaceAndNewlineCharacterSet;
-  const NSUInteger len = raw.length;
-  NSUInteger start = 0;
-  unichar quote = 0;
-  auto push = [&](NSUInteger end) {
-    NSString* part = [[raw substringWithRange:NSMakeRange(start, end - start)]
-      stringByTrimmingCharactersInSet:ws];
-    if (part.length >= 2) {
-      const unichar first = [part characterAtIndex:0];
-      const unichar last = [part characterAtIndex:part.length - 1];
-      if ((first == '\'' || first == '"') && first == last) {
-        part = [[part substringWithRange:NSMakeRange(1, part.length - 2)]
-          stringByTrimmingCharactersInSet:ws];
-      }
-    }
-    if (part.length) [result addObject:part];
-  };
-  for (NSUInteger i = 0; i < len; ++i) {
-    const unichar c = [raw characterAtIndex:i];
-    if (quote) {
-      if (c == '\\' && i + 1 < len) { ++i; continue; }
-      if (c == quote) quote = 0;
-    } else if (c == '\'' || c == '"') {
-      quote = c;
-    } else if (c == ',') {
-      push(i);
-      start = i + 1;
-    }
-  }
-  push(len);
-  return result;
-}
-
-// appkit can answer nil when two threads look up the same face at once, so the css font warm-up and main
-// resolve faces here one at a time; a descriptor appkit cannot resolve keeps the face found so far
+// appkit can answer nil when the css font warm-up and main thread look up the same face at once
 inline NSFont* macFont(NSString* name, CGFloat size, uint32_t weight, bool italic, NSDictionary* axes = nil) {
+  const auto families = peach::css::fontFamilyNames(name.UTF8String ?: "");
+  const auto& fonts = peach::desktop::macFonts;
   static std::mutex lookup;
   std::lock_guard<std::mutex> lock(lookup);
   NSFont* font = [NSFont systemFontOfSize:size weight:PeachMacFontWeight(weight)];
-  NSArray<NSString*>* candidates = splitMacFontFamilies(name);
-  if (candidates.count) {
-    static NSDictionary<NSString*, NSFontDescriptorSystemDesign>* designs = @{
-      @"system-ui": NSFontDescriptorSystemDesignDefault,
-      @"ui-sans-serif": NSFontDescriptorSystemDesignDefault,
-      @"ui-serif": NSFontDescriptorSystemDesignSerif,
-      @"ui-rounded": NSFontDescriptorSystemDesignRounded,
-      @"ui-monospace": NSFontDescriptorSystemDesignMonospaced};
-    for (NSString* token in candidates) {
-      NSFontDescriptorSystemDesign design = designs[token.lowercaseString];
-      if (design) {
-        font = [NSFont fontWithDescriptor:[font.fontDescriptor fontDescriptorWithDesign:design] size:size] ?: font;
-        break;
-      }
-      NSFont* named = [NSFont fontWithName:token size:size];
-      if (named) {
-        font = named;
-        break;
-      }
+  for (const auto& family : families) {
+    const auto face = fonts.resolve(family);
+    NSFontDescriptorSystemDesign design = nil;
+    if (face == fonts.system) design = NSFontDescriptorSystemDesignDefault;
+    else if (face == fonts.uiSerif) design = NSFontDescriptorSystemDesignSerif;
+    else if (face == fonts.uiRounded) design = NSFontDescriptorSystemDesignRounded;
+    else if (face == fonts.uiMonospace) design = NSFontDescriptorSystemDesignMonospaced;
+    if (design) {
+      font = [NSFont fontWithDescriptor:[font.fontDescriptor fontDescriptorWithDesign:design] size:size] ?: font;
+      break;
+    }
+    NSString* token = [[NSString alloc] initWithBytes:face.data() length:face.size() encoding:NSUTF8StringEncoding];
+    if (NSFont* named = [NSFont fontWithName:token size:size]) {
+      font = named;
+      break;
     }
   }
   if (italic)

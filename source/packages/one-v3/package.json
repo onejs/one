@@ -51,6 +51,7 @@
       "macos": "./src/markdown/index.macos.ts",
       "linux": "./src/markdown/index.linux.ts",
       "android": "./src/markdown/index.android.ts",
+      "windows": "./src/markdown/index.browser.ts",
       "browser": "./src/markdown/index.browser.ts",
       "react-native": "./src/markdown/index.browser.ts",
       "default": "./src/markdown/index.ts"

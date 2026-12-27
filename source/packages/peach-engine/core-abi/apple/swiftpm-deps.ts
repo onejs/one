@@ -589,6 +589,8 @@ export async function buildAppleSwiftPMDependencies({
 }): Promise<SwiftPMBuildResult | undefined> {
   const plan = planSwiftPMDependencies(swiftPackages, platform)
   if (!plan) return undefined
+  const grant = Number(process.env.TM_EXEC_CPU_CORES)
+  if (Number.isSafeInteger(grant) && grant > 0) jobs = Math.min(grant, jobs)
 
   // reuse appRoot/Package.resolved when it already pins every remote dependency so
   // cached builds stay offline; resolve and write it when missing or incomplete

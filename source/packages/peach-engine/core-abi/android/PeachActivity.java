@@ -438,11 +438,8 @@ public class PeachActivity extends PeachActivityBase {
   private boolean nativeOwnsTouch;
   // reports from native fields the page has not heard yet
   private int inputReports;
-  private final PeachContainerEvents containerEvents = new PeachContainerEvents(
-      () -> Looper.myLooper() == Looper.getMainLooper(),
-      event -> root.post(event),
-      (node, name, payload, inFrame) -> { if (attached) deliverContainer(node, name, payload, inFrame); },
-      this::requestFrame);
+  private final PeachReports reports = new PeachReports(
+      () -> Looper.myLooper() == Looper.getMainLooper(), report -> root.post(report), this::requestFrame);
   private boolean scrollClaimedCoreTouch;
   private float panX;
   private float panY;
@@ -840,6 +837,45 @@ public class PeachActivity extends PeachActivityBase {
       }
     }
 
+    private View overflowHover;
+
+    // ViewGroup stops exploring as soon as the pointer leaves a parent's bounds.
+    // the core's hit path already includes transforms, clipping and paint order.
+    private View overflowTarget(MotionEvent event) {
+      if (!attached || !accessibility.isTouchExplorationEnabled()
+          || event.getActionMasked() == MotionEvent.ACTION_HOVER_EXIT) return null;
+      float density = getResources().getDisplayMetrics().density;
+      int[] origin = new int[2];
+      View target = null;
+      for (long node : hitPath(0, event.getX() / density, event.getY() / density)) {
+        View view = mount.view(node);
+        if (view == null) continue;
+        if (target != null) {
+          view.getLocationOnScreen(origin);
+          float x = event.getRawX() - origin[0], y = event.getRawY() - origin[1];
+          if (x < 0 || y < 0 || x >= view.getWidth() || y >= view.getHeight()) return target;
+        }
+        if (view.isImportantForAccessibility()) target = view;
+      }
+      return null;
+    }
+
+    @Override public boolean dispatchHoverEvent(MotionEvent event) {
+      View next = overflowTarget(event);
+      if (next != overflowHover) {
+        if (overflowHover != null) overflowHover.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_HOVER_EXIT);
+        else if (event.getActionMasked() == MotionEvent.ACTION_HOVER_MOVE) {
+          MotionEvent exit = MotionEvent.obtain(event);
+          exit.setAction(MotionEvent.ACTION_HOVER_EXIT);
+          super.dispatchHoverEvent(exit);
+          exit.recycle();
+        }
+        overflowHover = next;
+        if (next != null) next.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_HOVER_ENTER);
+      }
+      return next != null || super.dispatchHoverEvent(event);
+    }
+
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
       return dispatchCoreTouch(event, 0, () -> super.dispatchTouchEvent(event));
     }
@@ -941,18 +977,16 @@ public class PeachActivity extends PeachActivityBase {
             }
           });
         },
-        containerEvents);
+        (node, name, payload) -> reports.add(
+            inFrame -> { if (attached) deliverContainer(node, name, payload, inFrame); }));
     root.addOnLayoutChangeListener((view, left, top, right, bottom,
                                     oldLeft, oldTop, oldRight, oldBottom) -> attachDevice());
-    new PeachKeyboard(root, (phase, height, progress, duration, target) ->
-        root.post(() -> {
-          if (attached) {
-            reportKeyboard(phase, height, progress, duration, target);
-            onKeyboardTransition(phase, height, duration, target);
-            if (phase == 2) reportReactKeyboardFrame(height);
-            requestFrame();
-          }
-        }), () -> root.post(this::attachDevice));
+    new PeachKeyboard(root, reports, frames, (phase, height, progress, duration, target, inFrame) -> {
+      if (!attached) return;
+      reportKeyboard(phase, height, progress, duration, target, inFrame);
+      onKeyboardTransition(phase, height, duration, target);
+      if (phase == 2) reportReactKeyboardFrame(height, inFrame);
+    }, () -> root.post(this::attachDevice));
     if (Build.VERSION.SDK_INT >= 34) {
       contrast = new ContrastWatch(this);
     }
@@ -976,7 +1010,7 @@ public class PeachActivity extends PeachActivityBase {
 
   protected void onKeyboardTransition(int phase, float height, long duration, int target) {}
 
-  private void reportReactKeyboardFrame(float height) {
+  private void reportReactKeyboardFrame(float height, boolean inFrame) {
     WindowInsets insets = root.getRootWindowInsets();
     if (insets == null) return;
     float density = root.getResources().getDisplayMetrics().density;
@@ -1000,7 +1034,7 @@ public class PeachActivity extends PeachActivityBase {
     if (!visible) screenY += bottomBar;
     else if (adjust == WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING) screenY -= eventHeight;
     reportReactKeyboard(visible, visible ? frame.left / density : 0, screenY / density,
-        frame.width() / density, eventHeight / density);
+        frame.width() / density, eventHeight / density, inFrame);
   }
 
   @Override protected void onStart() {
@@ -1149,7 +1183,9 @@ public class PeachActivity extends PeachActivityBase {
 
   final void containerMoved() { if (attached) requestContainerFrame(); }
 
-  private boolean deliverContainerEvents() { return containerEvents.deliver(true); }
+  final void keyboardSettles() { frames.startInsetsAnimation(); }
+
+  private boolean deliverReports() { return reports.deliver(true); }
 
   private boolean stepFrameScroll() {
     boolean seeking = mount.stepScrollSeeks();
@@ -1240,8 +1276,8 @@ public class PeachActivity extends PeachActivityBase {
     }
   }
 
-  private void loadImage(int resource, String url) {
-    imageLoader.load(resource, url, load -> {
+  private void loadImage(int resource, byte[] address) {
+    imageLoader.load(resource, new PeachImageLoader.Address(address), load -> {
       PeachImageLoader.Picture decoded = load == null ? null : load.picture;
       int width = decoded == null ? 0 : decoded.width;
       int height = decoded == null ? 0 : decoded.height;
@@ -1388,12 +1424,12 @@ public class PeachActivity extends PeachActivityBase {
     }
   }
 
-  private void requestImage(int request, String url, String headers, boolean prefetch) {
-    imageLoader.request(request, url, headers, prefetch);
+  private void requestImage(int request, byte[] address, String headers, boolean prefetch) {
+    imageLoader.request(request, new PeachImageLoader.Address(address), headers, prefetch);
   }
 
-  private void prefetchImage(String url) {
-    imageLoader.prefetch(url);
+  private void prefetchImage(byte[] address) {
+    imageLoader.prefetch(new PeachImageLoader.Address(address));
   }
 
   private void abortImageRequest(int request) { imageLoader.abort(request); }
@@ -1423,7 +1459,9 @@ public class PeachActivity extends PeachActivityBase {
     else controller.hide(WindowInsetsCompat.Type.ime());
   }
 
-  private boolean isImageCached(String url) { return imageLoader.isCached(url); }
+  private boolean isImageCached(byte[] address) {
+    return imageLoader.isCached(new PeachImageLoader.Address(address));
+  }
 
   private long[] platformAttachments(boolean first) {
     return mount.platformAttachments(first, accessibilityTree);
@@ -1620,7 +1658,7 @@ public class PeachActivity extends PeachActivityBase {
         if (action == MotionEvent.ACTION_DOWN && mount.hasContextMenus()) {
           float density = root.getResources().getDisplayMetrics().density;
           mount.beginContextPress(
-              menuHitPath(touchRoot, dispatchingTouchX / density, dispatchingTouchY / density), event);
+              hitPath(touchRoot, dispatchingTouchX / density, dispatchingTouchY / density), event);
         } else mount.updateContextPress(event);
       }
       if (action == MotionEvent.ACTION_UP && inputReports > 0) {
@@ -2644,7 +2682,7 @@ public class PeachActivity extends PeachActivityBase {
     if (menu != null) menu.close();
     finishAllHeldScrolls();
     if (attached) {
-      containerEvents.deliver(false);
+      reports.deliver(false);
       detach();
     }
     attached = false;
@@ -2697,15 +2735,17 @@ public class PeachActivity extends PeachActivityBase {
   private native boolean selectAllDocumentText();
   private native byte[] documentSelectionText();
   private native long hitTestInput(long inputRoot, float x, float y);
-  private native long[] menuHitPath(long inputRoot, float x, float y);
+  private native long[] hitPath(long inputRoot, float x, float y);
   private native void reportScroll(long node, int phase, double x, double y,
                                    double vx, double vy, double time, int source);
   private native void reportHinge(float angle);
   private native void reportAppState(boolean resumed);
   private native void reportAppFocus(boolean focused);
   private native void reportAccessibilityState(String event, boolean enabled);
-  private native void reportKeyboard(int phase, float height, float progress, long duration, int target);
-  private native void reportReactKeyboard(boolean visible, float x, float y, float width, float height);
+  private native void reportKeyboard(int phase, float height, float progress, long duration, int target,
+                                     boolean inFrame);
+  private native void reportReactKeyboard(boolean visible, float x, float y, float width, float height,
+                                          boolean inFrame);
   private native void deliverMeasurements();
   private native void deliverInput(long node, String name, String payload);
   private native void deliverContainer(long node, String event, String payload, boolean inFrame);

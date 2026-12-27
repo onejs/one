@@ -59,7 +59,10 @@ const unmountedDocument = createViewTransitions(
 
 export function documentRoot(root: Root) {
   roots.unshift(root)
-  return () => void roots.splice(roots.indexOf(root), 1)
+  return () => {
+    const index = roots.indexOf(root)
+    if (index >= 0) roots.splice(index, 1)
+  }
 }
 
 export class DOMDocument extends EventTarget {

@@ -71,7 +71,7 @@ Record& writeDerivedStyle(std::shared_ptr<Record>& record) {
 }
 
 void snapshotAuthored(peach_core_scene::SnapshotWriter& out);
-void restoreAuthored(peach_core_scene::SnapshotReader& in, void (*retirePaint)(int));
+void restoreAuthored(peach_core_scene::SnapshotReader& in);
 
 constexpr size_t kStyleBufferLength = 128;
 constexpr size_t kStyleTextCapacity = 8192;

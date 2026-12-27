@@ -1,14 +1,17 @@
 import { info } from '../assets'
 import { color } from '../math'
-import { meshStore, type Geometry } from './components'
+import { meshStore, type Geometry, type MeshGeometry } from './components'
 
 /** copy the resident mesh in local space, without starting a load or following a fallback */
 export function read(mesh: number): Geometry | undefined {
   if (info(mesh).state !== 'ready') return
   const source = meshStore.get(mesh)
-  if (!source) return
+  return source && copy(source)
+}
+
+function copy(source: MeshGeometry): MeshGeometry {
   const { vertices, indices, radius, uv, uv1, custom, alpha, skin } = source
-  const copy = {
+  return {
     vertices: vertices.slice(),
     indices: indices.slice(),
     radius,
@@ -18,7 +21,6 @@ export function read(mesh: number): Geometry | undefined {
     alpha: alpha?.slice(),
     skin: skin && { joints: skin.joints.slice(), weights: skin.weights.slice() },
   }
-  return copy
 }
 
 type Rgb = readonly [number, number, number]
@@ -31,14 +33,18 @@ function rgb(paint: Paint): Rgb {
   return [r, g, b]
 }
 
-function finish({ vertices, indices }: Builder): Geometry {
+function radiusOf(vertices: number[] | Float32Array) {
   let radius = 0
   for (let i = 0; i < vertices.length; i += 9)
     radius = Math.max(radius, Math.hypot(vertices[i], vertices[i + 1], vertices[i + 2]))
+  return radius
+}
+
+function finish({ vertices, indices }: Builder): Geometry {
   return {
     vertices: new Float32Array(vertices),
     indices: new Uint32Array(indices),
-    radius,
+    radius: radiusOf(vertices),
   }
 }
 
@@ -305,35 +311,50 @@ export function place(
       z2,
     ]
   }
-  const v = geometry.vertices
-  const vertices: number[] = []
+  const moved = copy(geometry)
+  const v = moved.vertices
   for (let i = 0; i < v.length; i += 9) {
     const [x, y, z] = turn(v[i] * sx, v[i + 1] * sy, v[i + 2] * sz)
     const [nx, ny, nz] = turn(v[i + 3] / sx, v[i + 4] / sy, v[i + 5] / sz)
     const l = Math.hypot(nx, ny, nz) || 1
-    vertices.push(
-      x + px,
-      y + py,
-      z + pz,
-      nx / l,
-      ny / l,
-      nz / l,
-      v[i + 6],
-      v[i + 7],
-      v[i + 8],
-    )
+    v[i] = x + px
+    v[i + 1] = y + py
+    v[i + 2] = z + pz
+    v[i + 3] = nx / l
+    v[i + 4] = ny / l
+    v[i + 5] = nz / l
   }
-  return finish({ vertices, indices: Array.from(geometry.indices) })
+  moved.radius = radiusOf(v)
+  return moved
 }
 
 /** combine parts into one mesh, so a whole tower is one draw */
-export function merge(...parts: Geometry[]) {
-  const vertices: number[] = []
-  const indices: number[] = []
+export function merge(...parts: Geometry[]): Geometry {
+  const vertices = new Float32Array(parts.reduce((sum, p) => sum + p.vertices.length, 0))
+  const indices = new Uint32Array(parts.reduce((sum, p) => sum + p.indices.length, 0))
+  const merged: MeshGeometry = { vertices, indices, radius: 0 }
+  const count = vertices.length / 9
+  let base = 0
+  let index = 0
   for (const part of parts) {
-    const base = vertices.length / 9
-    for (const value of part.vertices) vertices.push(value)
-    for (const index of part.indices) indices.push(index + base)
+    vertices.set(part.vertices, base * 9)
+    for (const value of part.indices) indices[index++] = value + base
+    const { uv, uv1, alpha, custom, skin }: MeshGeometry = part
+    if (uv) (merged.uv ??= new Float32Array(count * 2)).set(uv, base * 2)
+    if (uv1) (merged.uv1 ??= new Float32Array(count * 2)).set(uv1, base * 2)
+    if (custom) (merged.custom ??= new Float32Array(count * 4)).set(custom, base * 4)
+    if (alpha) (merged.alpha ??= new Float32Array(count).fill(1)).set(alpha, base)
+    // zero weights leave a vertex in its original position
+    if (skin) {
+      merged.skin ??= {
+        joints: new Uint16Array(count * 4),
+        weights: new Float32Array(count * 4),
+      }
+      merged.skin.joints.set(skin.joints, base * 4)
+      merged.skin.weights.set(skin.weights, base * 4)
+    }
+    base += part.vertices.length / 9
   }
-  return finish({ vertices, indices })
+  merged.radius = radiusOf(vertices)
+  return merged
 }

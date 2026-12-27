@@ -141,6 +141,7 @@ export async function stageWebPackage(
       'one-v3/src/keyboard/index.web',
       'one-v3/src/jsx-runtime',
       'one-v3/src/jsx-dev-runtime',
+      'one-v3/src/platform/web/react',
       'one-v3/src/platform/web/jsx-runtime',
       'one-v3/src/platform/web/jsx-dev-runtime',
       'one-v3/src/stage/Stage',

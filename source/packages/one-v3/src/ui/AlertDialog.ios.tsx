@@ -15,7 +15,8 @@ import {
 } from 'react'
 import { useControlled } from '../platform/controlled'
 import {
-  readAlertContent,
+  AlertParts,
+  useAlertContent,
   type AlertDialogChangeDetails,
   type AlertDialogOpenChangeReason,
   type AlertDialogState,
@@ -38,8 +39,7 @@ export {
 
 // ios: the system alert or action sheet draws the parts from data:
 // Title is its title, Description its message and each Close a button. the
-// parts must appear as elements under Root, never inside another component,
-// since a component of the app's cannot be read without rendering. a button
+// the parts register as they mount, including inside app components. a button
 // press closes it, a tap outside closes an action sheet, and the system
 // reports no completed transition. an action sheet points at its Trigger, so
 // the system dialog hangs on the Trigger when there is one.
@@ -65,7 +65,7 @@ function SystemDialog({
   open: boolean
   onIsPresentedChange: (open: boolean) => void
   revision: number
-  content: ReturnType<typeof readAlertContent>
+  content: ReturnType<typeof useAlertContent>
   onAction: (id: string) => void
   anchored: boolean
   presentation: 'card' | 'sheet'
@@ -75,12 +75,7 @@ function SystemDialog({
     eventCount: number
     revision: number
   }>(({ value }) => onIsPresentedChange(value), revision)
-  if (!content.actions.length)
-    throw new Error(
-      presentation === 'sheet'
-        ? 'ConfirmationDialog must have at least one action'
-        : 'Alert must have at least one action',
-    )
+  if (!content.actions.length) return null
   return (
     <NativeSystemDialog
       value={open}
@@ -124,7 +119,7 @@ export function Root({
   useLayoutEffect(() => {
     latest.current = { open, onOpenChange }
   })
-  const content = useMemo(() => readAlertContent(children), [children])
+  const content = useAlertContent()
   const onIsPresentedChange = useCallback((presented: boolean) => {
     if (presented || !latest.current.open) return
     const details = changeDetails<AlertDialogOpenChangeReason>(
@@ -164,7 +159,7 @@ export function Root({
   )
   return (
     <AlertDialogContext value={value}>
-      {children}
+      <AlertParts value={content.registry}>{children}</AlertParts>
       {anchored ? null : native}
     </AlertDialogContext>
   )

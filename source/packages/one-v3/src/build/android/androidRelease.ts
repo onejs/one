@@ -3,7 +3,7 @@
 // does for iOS, so an app pinned to a One commit needs no installed release.
 // usage: bun androidRelease.ts --root <app> [--out <dir>] [--target android|android-x86_64] [--unsigned]
 import { execFileSync } from 'node:child_process'
-import { chmodSync, cpSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { bunExecutable } from '@one/bundler/bun-process'
@@ -11,12 +11,7 @@ import { bundleCoreApp } from '@one/native-engine/bundle-app'
 import { androidGameLibrary } from 'peach-engine/core-abi/android/gameLibraries'
 import { linkAndroidHost } from 'peach-engine/core-abi/android/link-host'
 import {
-  linuxVMLauncher,
-  restoreLinuxVMKernel,
-} from 'peach-engine/core-abi/android/linux-vm/kernel'
-import {
   androidBunCompiler,
-  androidBunCompilerFiles,
   restoreAndroidBunEngine,
 } from 'peach-engine/core-abi/android/prepare-bun-engine'
 import { androidABI } from 'peach-engine/core-abi/android/runtime'
@@ -33,21 +28,6 @@ import type { AndroidRuntimeTarget } from 'peach-engine/core-abi/android/runtime
 
 const repo = resolve(import.meta.dirname, '../../../../..')
 
-// a Mac runs the Android Bun in the Linux VM the installed CLI boots, whose kernel
-// executes the sysroot's linker, so the staged copy keeps it executable
-async function androidCompiler(
-  engine: string,
-  target: AndroidRuntimeTarget,
-  work: string,
-): Promise<[string, ...string[]]> {
-  if (process.platform !== 'darwin') return androidBunCompiler(engine, target)
-  const { bun, sysroot } = androidBunCompilerFiles(engine, target)
-  const staged = join(work, 'android-sysroot')
-  rmSync(staged, { recursive: true, force: true })
-  cpSync(sysroot, staged, { recursive: true })
-  chmodSync(join(staged, 'system/bin/linker64'), 0o755)
-  return [linuxVMLauncher(), await restoreLinuxVMKernel(), staged, bun]
-}
 const abi = join(repo, 'packages/peach-engine/core-abi')
 
 export async function buildAndroidNativeApp({
@@ -119,7 +99,7 @@ export async function buildAndroidNativeApp({
     const program = join(out, 'libbun.so')
     console.log('[phase] compiling_app')
     compileBunProgram({
-      compiler: hostBunCompiler(await androidCompiler(template, target, out)),
+      compiler: hostBunCompiler(await androidBunCompiler(template, target, out)),
       entry: aot.entry,
       workerEntries: aot.workerEntries,
       aot: true,

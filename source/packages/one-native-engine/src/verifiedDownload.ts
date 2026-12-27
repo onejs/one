@@ -1,13 +1,17 @@
 import { spawn } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import { rename } from 'node:fs/promises'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Worker } from 'node:worker_threads'
 // relative, because CI's Bun setup runs this file before any package is installed
 import {
+  heldRenameCodes,
+  removeRetrying,
   removeRetryingSync,
   renameRetryingSync,
+  retrying,
   storeLockOwner,
   storeLockOwnerLives,
   takeStoreLock,
@@ -156,6 +160,17 @@ async function waitRetryDelay(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
+function publishDownload(file: string, dest: string, signal?: AbortSignal) {
+  return retrying(
+    () => {
+      signal?.throwIfAborted()
+      return rename(file, dest)
+    },
+    (ms) => waitRetryDelay(ms, signal),
+    heldRenameCodes,
+  )
+}
+
 export async function downloadToFile(
   url: string,
   destPath: string,
@@ -212,16 +227,14 @@ export async function downloadToFile(
           throw new Error(`incomplete download (${written}/${expected} bytes): ${url}`)
         }
       }
-      signal?.throwIfAborted()
-      fs.renameSync(tmp, destPath)
       completed = true
+      await publishDownload(tmp, destPath, signal)
       return
     } catch (err) {
       if (handle) await handle.close().catch(() => {})
       if (reader && !completed) await reader.cancel().catch(() => {})
-      try {
-        fs.unlinkSync(tmp)
-      } catch {}
+      await removeRetrying(tmp, { force: true })
+      if (completed || signal?.aborted) throw err
       const message = err instanceof Error ? err.message : String(err)
       const proxyRefused =
         /\bproxy\b.*403|proxy refused to open a tunnel|host is not on the allow\s*list/i.test(
@@ -229,7 +242,7 @@ export async function downloadToFile(
         )
       const nonRetryable =
         proxyRefused || (err instanceof DownloadHttpError && !err.retryable)
-      if (signal?.aborted || nonRetryable || attempt === 4) throw err
+      if (nonRetryable || attempt === 4) throw err
       // a server that answers with an error is often back within seconds
       const wait =
         err instanceof DownloadHttpError ? 1000 * 3 ** (attempt - 1) : 250 * attempt
@@ -267,9 +280,9 @@ export async function downloadVerifiedFile({
           throw new Error(
             `sha256 mismatch for ${label}: expected ${sha256}, actual ${actual}`,
           )
-        fs.renameSync(download, destPath)
+        await publishDownload(download, destPath, signal)
       } finally {
-        fs.rmSync(download, { force: true })
+        await removeRetrying(download, { force: true })
       }
     },
     signal,
@@ -356,7 +369,7 @@ async function installVerifiedTarballLocked(
   // that ended early. mkdtemp adds six characters.
   for (const name of fs.readdirSync(parent))
     if (name.startsWith(stagingPrefix) && name.length === stagingPrefix.length + 6)
-      fs.rmSync(path.join(parent, name), { recursive: true, force: true, maxRetries: 3 })
+      await removeRetrying(path.join(parent, name), { recursive: true, force: true })
   const staging = fs.mkdtempSync(path.join(parent, stagingPrefix))
   const archivePath = localPath ?? path.join(staging, 'archive')
   const { pathname } = new URL(url)
@@ -595,7 +608,7 @@ function unpackTarball(
       else if (code === 0) reject(new Error(failure))
       else {
         const ended = endedBy ? `was stopped by ${endedBy}` : `exited with code ${code}`
-        const why = said.trim().split('\n')[0]
+        const why = said.trim().split(/\r?\n/)[0]
         reject(
           Object.assign(new Error(`tar ${ended}${why ? `: ${why}` : ''}`), {
             cmd: 'tar',

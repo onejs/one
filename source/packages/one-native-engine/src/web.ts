@@ -150,8 +150,20 @@ export async function createWebDevServer(options: {
         options.native?.platform === 'ios' &&
         url.pathname === '/status' &&
         request.method !== 'OPTIONS'
-      )
-        return nativeDevStatus(root)
+      ) {
+        const nativeApp = oneOptions.native ? oneOptions.native.app : undefined
+        const displayName =
+          nativeApp &&
+          'displayName' in nativeApp &&
+          typeof nativeApp.displayName === 'string'
+            ? nativeApp.displayName
+            : undefined
+        const nativeName =
+          nativeApp && 'name' in nativeApp && typeof nativeApp.name === 'string'
+            ? nativeApp.name
+            : undefined
+        return nativeDevStatus(root, displayName ?? nativeName ?? oneOptions.app?.name)
+      }
       if (options.native && (native || isNativeDevRequest(url))) {
         // a failed start retries on the next native request
         const routes = await (native ??= options.native

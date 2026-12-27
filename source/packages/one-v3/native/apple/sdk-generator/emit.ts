@@ -726,7 +726,15 @@ export function emitModule(
       const accessor = /\{\s*get\s+([^}]*)\}/.exec(decl)?.[1] ?? ''
       const getAsync = /\basync\b/.test(accessor)
       const getThrows = /\bthrows\b/.test(accessor)
-      const getValue = `${getThrows ? 'try ' : ''}${main || getAsync ? 'await ' : ''}${target}`
+      let getValue = `${getThrows ? 'try ' : ''}${main || getAsync ? 'await ' : ''}${target}`
+      // constrained extensions can give one static member several result types.
+      if (
+        isStatic &&
+        specialization &&
+        propertyType?.k === 'named' &&
+        propertyType.args.length
+      )
+        getValue += ` as ${swiftType(propertyType, bridge.index)}`
       const encodedGet = propertyType ? outputValue(propertyType, getValue) : getValue
       const getOpen = opens(`${usr}:get`)
       if (!exclude.has(`${usr}:get`))

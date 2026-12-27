@@ -12,6 +12,8 @@ namespace peach_core_impl {
 inline constexpr double scrollLine = 40;
 inline double scrollPage(double length) { return std::max(std::floor(length * 0.875), 1.0); }
 
+int cssPosition(const peach_core* core, int slot);
+
 struct HostScrollProjection {
   std::array<double, 2> appliedShift;
   bool rawMoved;

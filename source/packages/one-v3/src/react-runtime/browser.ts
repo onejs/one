@@ -10,7 +10,7 @@ import {
   restoreForm,
   setChangeHandler,
 } from './browserForms'
-import { registerDOMRenderer } from './flushRoots'
+import { hasReactDOMPriority, registerDOMRenderer } from './flushRoots'
 import { commitDepth, createRenderer } from './reconciler'
 import { isDiscreteInputEvent, isInputEventType, runWithInput } from './renderDiagnostics'
 import { scheduler } from './scheduler'
@@ -649,6 +649,7 @@ function domRoot(
     },
     {
       scheduler,
+      hasReactDOMPriority,
       // a trusted key, press or click is urgent whoever listens for it, as in React DOM
       hasEventPriority: () => {
         const { event } = globalThis

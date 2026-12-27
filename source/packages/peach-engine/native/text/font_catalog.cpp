@@ -145,6 +145,12 @@ bool FontCatalog::add(sk_sp<SkTypeface> typeface, std::string_view family) {
       face.candidates.push_back(std::move(candidate));
     }
   }
+  // as font_data.cpp reads it: a STAT table, and every named instance at the axis default
+  face.sizesItself = !table(*typeface, SkSetFourByteTag('S', 'T', 'A', 'T')).empty();
+  for (size_t a = 0; a < face.axes.size(); ++a)
+    if (face.axes[a].tag == kOpsz)
+      for (const auto& candidate : face.candidates)
+        if (candidate.coordinates[a] != face.axes[a].def) face.sizesItself = false;
   if (face.candidates.empty()) {
     const auto postScript = face.postScript.empty() ? face.family : face.postScript;
     face.candidates.push_back({postScript, {}, style.slant() != SkFontStyle::kUpright_Slant,
@@ -263,7 +269,7 @@ FontSelection FontCatalog::select(std::string_view family, int weight, bool ital
     selection.coordinates.push_back({tag, value});
   };
   // CoreText's automatic optical size follows the point size within the axis
-  if (std::isfinite(size)) {
+  if (std::isfinite(size) && (chosen->sizesItself || selection.sfPro)) {
     for (const auto& axis : chosen->axes) {
       if (axis.tag == kOpsz) {
         const float lo = std::min(axis.min, axis.max), hi = std::max(axis.min, axis.max);

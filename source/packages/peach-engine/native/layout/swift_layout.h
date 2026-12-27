@@ -4,11 +4,12 @@
 // the leaf measures and where frames are written.
 #pragma once
 
-#include <utility>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <span>
+#include <utility>
 
 namespace peach_swift {
 
@@ -167,6 +168,7 @@ struct Insets {
 struct Cache {
   struct PlacedState {
     bool valid = false;
+    bool positioned = false;
     Size size{};
     Proposal proposal{};
     Insets inherited{};
@@ -308,6 +310,8 @@ void defaultParams(float* params);
 void normalizeParams(float* params);
 
 Size sizeThatFits(Tree& tree, int32_t node, Proposal proposal);
+// the default spacing between a row of views and the view a vertical stack puts below it
+double stackGap(Tree& tree, std::span<const int32_t> row, int32_t below);
 struct ContentBounds {
   double x, y;
   Size size;

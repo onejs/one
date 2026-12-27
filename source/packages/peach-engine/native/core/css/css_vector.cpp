@@ -20,9 +20,10 @@ namespace {
 
 using namespace peach::css;
 
-void applyVectorTransform(const ComputedStyle& style, std::span<const double> geometry, double* save) {
+void applyVectorTransform(const ComputedStyle& style, std::span<const double> geometry, double* save,
+                          std::span<const peach_style_entry> motion) {
   const auto* origin = style.entry(StyleGroup::Rare, PEACH_FIELD_transformOrigin);
-  if (!origin && std::ranges::none_of(style.transforms, [](const auto& value) { return bool(value); })) return;
+  if (!origin && motion.empty() && std::ranges::none_of(style.transforms, [](const auto& value) { return bool(value); })) return;
   const auto* mode = style.entry(StyleGroup::Rare, PEACH_FIELD_transformBox);
   double x = 0, y = 0, width = geometry[1], height = geometry[2];
   if (mode && mode->value[0] != PEACH_ENUM_transformBox_view_box) {
@@ -55,6 +56,7 @@ void applyVectorTransform(const ComputedStyle& style, std::span<const double> ge
       {PEACH_FIELD_transform, PEACH_TRANSFORM_MATRIX_3, {save[5], save[6], 0, 1}},
     });
   }
+  entries.insert(entries.end(), motion.begin(), motion.end());
   const auto matrix = peach_transform::operationsMatrix(std::span<const peach_style_entry>(entries), width, height);
   if (matrix[3] || matrix[7] || matrix[15] != 1) return;
   if (origin) {
@@ -95,12 +97,17 @@ struct SvgSourceNode {
   }
 };
 
+struct PresentedStroke {
+  const LengthPair* offset = nullptr;
+  const double *width = nullptr, *fillOpacity = nullptr, *strokeOpacity = nullptr;
+};
+
 class SvgRenderer : private peach_vector::DrawingCommands {
  public:
   SvgRenderer(const StyleDocument& document, const std::unordered_map<uint32_t, Node>& references,
               Words source, std::vector<double>& output,
-              const std::unordered_map<int, LengthPair>* dashOffsets = nullptr)
-      : DrawingCommands(output), document(document), references(references), source(source), dashOffsets(dashOffsets),
+              const std::unordered_map<int, VectorPresentation>* presentations = nullptr)
+      : DrawingCommands(output), document(document), references(references), source(source), presentations(presentations),
         viewport(source.size() >= peach_vector::kSvgSourceHeader
             ? ViewBox{source[1], source[2], source[3] ? source[3] : source[8], source[4] ? source[4] : source[9]}
             : ViewBox{}) {
@@ -114,8 +121,8 @@ class SvgRenderer : private peach_vector::DrawingCommands {
     output[0] = 1;
     const auto* style = root ? root->computed.get() : nullptr;
     const auto mask = style ? beginMask(*style, viewport) : Mask{};
-    const auto* offset = style && style->svgPaint ? animatedDashOffset(*root, nullptr) : nullptr;
-    draw(source.subspan(peach_vector::kSvgSourceHeader), viewport, false, 0, nullptr, offset);
+    const auto stroke = style && style->svgPaint ? presentedStroke(*style->svgPaint, presentation(*root), {}) : PresentedStroke{};
+    draw(source.subspan(peach_vector::kSvgSourceHeader), viewport, false, 0, nullptr, stroke);
     finishMask(mask, viewport, 0);
   }
 
@@ -125,13 +132,31 @@ class SvgRenderer : private peach_vector::DrawingCommands {
   const StyleDocument& document;
   const std::unordered_map<uint32_t, Node>& references;
   Words source;
-  const std::unordered_map<int, LengthPair>* dashOffsets;
+  const std::unordered_map<int, VectorPresentation>* presentations;
   ViewBox viewport;
 
-  const LengthPair* animatedDashOffset(const Element& element, const LengthPair* inherited) const {
-    if (!dashOffsets || dashOffsets->empty()) return nullptr;
-    if (const auto found = dashOffsets->find(element.node.slot); found != dashOffsets->end()) return &found->second;
-    return element.computed->svgPaint->specified & (1u << SvgPaint::StrokeDashoffset) ? nullptr : inherited;
+  const VectorPresentation* presentation(const Element& element) const {
+    if (!presentations || presentations->empty()) return nullptr;
+    const auto found = presentations->find(element.node.slot);
+    return found == presentations->end() ? nullptr : &found->second;
+  }
+  static PresentedStroke presentedStroke(const SvgPaint& paint, const VectorPresentation* live,
+                                          PresentedStroke inherited) {
+    if (!live && !inherited.offset && !inherited.width && !inherited.fillOpacity && !inherited.strokeOpacity)
+      return {};
+    if (paint.specified & (1u << SvgPaint::StrokeDashoffset)) inherited.offset = nullptr;
+    if (paint.specified & (1u << SvgPaint::StrokeWidth)) inherited.width = nullptr;
+    if (paint.specified & (1u << SvgPaint::FillOpacity)) inherited.fillOpacity = nullptr;
+    if (paint.specified & (1u << SvgPaint::StrokeOpacity)) inherited.strokeOpacity = nullptr;
+    if (live) {
+      if (live->transition) inherited.offset = &*live->transition;
+      else if (live->animation) inherited.offset = &*live->animation;
+      else if (live->dashOffset) inherited.offset = &*live->dashOffset;
+      if (live->strokeWidth) inherited.width = &*live->strokeWidth;
+      if (live->fillOpacity) inherited.fillOpacity = &*live->fillOpacity;
+      if (live->strokeOpacity) inherited.strokeOpacity = &*live->strokeOpacity;
+    }
+    return inherited;
   }
   std::unordered_map<std::string_view, SvgSourceNode> definitions;
   std::unordered_set<const double*> active;
@@ -193,9 +218,9 @@ class SvgRenderer : private peach_vector::DrawingCommands {
     return !value || value->value[0] != PEACH_ENUM_display_none;
   }
   void draw(Words nodes, ViewBox box, bool clipping, unsigned depth = 0, const SvgPaint* instance = nullptr,
-            const LengthPair* offset = nullptr);
+            PresentedStroke stroke = {});
   void drawNode(const SvgSourceNode& node, ViewBox box, bool clipping, unsigned depth,
-                const SvgPaint* instance, const LengthPair* offset, bool referenced = false);
+                const SvgPaint* instance, PresentedStroke stroke, bool referenced = false);
   void geometry(const SvgSourceNode&, const ViewBox&);
   void brush(const SvgPaint& paint, bool stroke, const ViewBox& box);
   struct Mask {
@@ -357,12 +382,12 @@ void SvgRenderer::finishEffect(size_t start, const SvgSourceNode& def, bool clip
 }
 
 void SvgRenderer::draw(Words nodes, ViewBox box, bool clipping, unsigned depth, const SvgPaint* instance,
-                       const LengthPair* offset) {
-  visit(nodes, [&](const SvgSourceNode& node) { drawNode(node, box, clipping, depth, instance, offset); });
+                       PresentedStroke stroke) {
+  visit(nodes, [&](const SvgSourceNode& node) { drawNode(node, box, clipping, depth, instance, stroke); });
 }
 
 void SvgRenderer::drawNode(const SvgSourceNode& node, ViewBox box, bool clipping, unsigned depth,
-                           const SvgPaint* instance, const LengthPair* inheritedOffset, bool referenced) {
+                           const SvgPaint* instance, PresentedStroke inherited, bool referenced) {
   if (depth >= 64 || output.size() >= 2 * 1024 * 1024) return;
   const auto kind = tag(node);
   const auto& style = *node.element->computed;
@@ -397,7 +422,8 @@ void SvgRenderer::drawNode(const SvgSourceNode& node, ViewBox box, bool clipping
   }
   const auto* shadow = clonePaint ? &*clonePaint : nullptr;
   const auto& paint = shadow ? *shadow : *style.svgPaint;
-  const auto* offset = animatedDashOffset(*node.element, inheritedOffset);
+  const auto* live = presentation(*node.element);
+  const auto stroke = presentedStroke(paint, live, inherited);
 
   const double x = size(paint, SvgPaint::X, box.width), y = size(paint, SvgPaint::Y, box.height);
   const bool nested = kind == "svg" || kind == "symbol";
@@ -412,12 +438,14 @@ void SvgRenderer::drawNode(const SvgSourceNode& node, ViewBox box, bool clipping
   const auto* overflow = style.entry(StyleGroup::Box, PEACH_FIELD_overflow);
   const bool rect = kind == "rect" || kind == "image";
   const auto start = output.size();
-  save(!clipping && opacity ? opacity->value[0] : 1, node.words.subspan(2, 6));
+  const auto alpha = live && live->opacity ? *live->opacity : opacity ? opacity->value[0] : 1;
+  save(clipping ? 1 : alpha, node.words.subspan(2, 6));
   const double strokeWidth = std::max(0.0,
-      paint.strokeWidth ? points(*paint.strokeWidth, diagonal(box)) : 1);
+      stroke.width ? *stroke.width : paint.strokeWidth ? points(*paint.strokeWidth, diagonal(box)) : 1);
   const double basis[] = {0, box.width, box.height, x, y, std::max(0.0, width), std::max(0.0, height),
       (paint.stroke && paint.stroke->color[3]) || !paint.strokeResource.empty() ? strokeWidth : 0};
-  applyVectorTransform(style, std::span(basis, rect ? 8 : 3), output.data() + start + 2);
+  applyVectorTransform(style, std::span(basis, rect ? 8 : 3), output.data() + start + 2,
+                       live ? std::span<const peach_style_entry>(live->transforms) : std::span<const peach_style_entry>{});
   if (!clipping) filter(style);
 
   const auto& clip = style.clipPath.value_or("");
@@ -447,16 +475,16 @@ void SvgRenderer::drawNode(const SvgSourceNode& node, ViewBox box, bool clipping
     const auto frame = peach_vector::viewport(header, width, height);
     emit(PEACH_VECTOR_SAVE, {1, frame.width, 0, 0, frame.height, x + frame.x, y + frame.y});
     draw(node.children(), header[3] && header[4] ? ViewBox{header[1], header[2], header[3], header[4]}
-                                               : ViewBox{0, 0, width, height}, clipping, depth + 1, shadow, offset);
+                                               : ViewBox{0, 0, width, height}, clipping, depth + 1, shadow, stroke);
     emit(PEACH_VECTOR_RESTORE);
   } else if (kind == "g") {
-    draw(node.children(), box, clipping, depth + 1, shadow, offset);
+    draw(node.children(), box, clipping, depth + 1, shadow, stroke);
   } else if (kind == "use") {
     const auto href = attr(node, "href");
     const auto* target = resource(href.empty() ? attr(node, "xlinkHref") : href);
     if (target && active.insert(target->words.data()).second) {
       emit(PEACH_VECTOR_SAVE, {1, 1, 0, 0, 1, x, y});
-      drawNode(*target, box, clipping, depth + 1, &paint, offset, true);
+      drawNode(*target, box, clipping, depth + 1, &paint, stroke, true);
       emit(PEACH_VECTOR_RESTORE);
       active.erase(target->words.data());
     }
@@ -472,19 +500,19 @@ void SvgRenderer::drawNode(const SvgSourceNode& node, ViewBox box, bool clipping
         if (clipping) emit(PEACH_VECTOR_SOLID, {0, 0, 0, 1});
         else brush(paint, false, box);
         emit(PEACH_VECTOR_FILL, {double(clipping ? paint.evenOddClip : paint.evenOddFill),
-                                clipping ? 1 : paint.fillOpacity.value_or(1)});
+                                clipping ? 1 : stroke.fillOpacity ? *stroke.fillOpacity : paint.fillOpacity.value_or(1)});
         if (!clipping && strokeWidth > 0 && ((paint.stroke && paint.stroke->color[3]) || !paint.strokeResource.empty())) {
           brush(paint, true, box);
           const auto diag = diagonal(box);
-          const auto stroke = output.size();
-          const auto dashOffset = offset ? points(*offset, diag) : paint.dashOffset ? points(*paint.dashOffset, diag) : 0;
+          const auto record = output.size();
+          const auto dashOffset = stroke.offset ? points(*stroke.offset, diag) : paint.dashOffset ? points(*paint.dashOffset, diag) : 0;
           emit(PEACH_VECTOR_STROKE, {strokeWidth, double(paint.lineCap), double(paint.lineJoin), paint.miterLimit,
-                                    paint.strokeOpacity.value_or(1), dashOffset});
+                                    stroke.strokeOpacity ? *stroke.strokeOpacity : paint.strokeOpacity.value_or(1), dashOffset});
           if (paint.dashes && std::ranges::any_of(*paint.dashes, [&](const auto& dash) { return points(dash, diag) > 0; })) {
             const auto& dashes = *paint.dashes;
             for (size_t index = 0; index < dashes.size() * (1 + dashes.size() % 2); ++index)
               output.push_back(std::max(0.0, points(dashes[index % dashes.size()], diag)));
-            output[stroke + 1] = output.size() - stroke - 2;
+            output[record + 1] = output.size() - record - 2;
           }
         }
       }
@@ -613,7 +641,7 @@ void CssVectors::retire(int slot) {
     }
   }
   if (!shapes_.empty()) shapes_.erase(slot);
-  if (!dashOffsets_.empty()) dashOffsets_.erase(slot);
+  if (!presentations_.empty()) presentations_.erase(slot);
   if (!records_.empty()) clipsDirty_ |= records_.erase(slot) != 0;
   if (!clips_.empty()) clips_.erase(slot);
   if (!dirty_.empty()) dirty_.erase(slot);
@@ -637,16 +665,49 @@ std::optional<std::pair<double, double>> CssVectors::intrinsicSize(int slot) con
   return std::pair{words[3], words[4]};
 }
 
-void CssVectors::setAnimatedDashOffset(int slot, const std::optional<LengthPair>& offset) {
-  const auto node = bySlot_.find(slot);
-  if (node == bySlot_.end()) return;
-  if (offset) {
-    const auto present = dashOffsets_.find(slot);
-    if (present != dashOffsets_.end() && present->second == *offset) return;
-    dashOffsets_.insert_or_assign(slot, *offset);
-  } else if (!dashOffsets_.erase(slot)) return;
+void CssVectors::setAnimatedDashOffset(int slot, const std::optional<LengthPair>& offset,
+                                       std::optional<LengthPair> VectorPresentation::* channel) {
+  if (!bySlot_.contains(slot)) return;
+  if (!offset && !presentations_.contains(slot)) return;
+  auto& live = presentations_[slot];
+  if (live.*channel == offset) return;
+  live.*channel = offset;
+  invalidatePresentation(slot, live);
+}
 
-  auto reference = node->second;
+bool CssVectors::setMotion(int slot, uint32_t channel, uint32_t unit, std::optional<double> value) {
+  if (!isShape(slot) || (!value && !presentations_.contains(slot))) return false;
+  auto& live = presentations_[slot];
+  if (channel < 128) {
+    auto& list = live.transforms;
+    auto at = std::ranges::lower_bound(list, channel, {}, &peach_style_entry::field);
+    if (at != list.end() && at->field == channel) {
+      if (!value) list.erase(at);
+      else {
+        if (at->unit == unit && at->value[0] == *value) return false;
+        at->unit = unit;
+        at->value[0] = *value;
+      }
+    } else if (value) list.insert(at, {channel, unit, {*value, 0, 0, 0}});
+  } else {
+    const auto opacity = [&]() -> std::optional<double> {
+      return value ? std::optional(std::clamp(*value, 0.0, 1.0)) : std::nullopt;
+    };
+    switch (channel) {
+      case 128: live.opacity = opacity(); break;
+      case 129: live.dashOffset = value ? std::optional(LengthPair{*value, 0, false}) : std::nullopt; break;
+      case 130: live.strokeWidth = value; break;
+      case 131: live.fillOpacity = opacity(); break;
+      case 132: live.strokeOpacity = opacity(); break;
+    }
+  }
+  invalidatePresentation(slot, live);
+  return true;
+}
+
+void CssVectors::invalidatePresentation(int slot, const VectorPresentation& live) {
+  if (live.empty()) presentations_.erase(slot);
+  auto reference = bySlot_.at(slot);
   size_t steps = 0;
   for (auto parent = places_.find(reference); parent != places_.end() && steps < places_.size();
        parent = places_.find(reference), ++steps)
@@ -702,7 +763,7 @@ void CssVectors::apply(CssHost& host, const StyleDocument& document, bool& layou
     resolved.clear();
     if (!words.empty()) {
       const auto* root = document.elementAt(slot);
-      SvgRenderer(document, references_, words, resolved, &dashOffsets_).render(root);
+      SvgRenderer(document, references_, words, resolved, &presentations_).render(root);
     }
     host.setVector(slot, resolved);
   }

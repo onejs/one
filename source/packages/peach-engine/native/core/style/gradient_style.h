@@ -113,6 +113,18 @@ void appendGenericRGBGradient(std::vector<peach_style_entry>& entries,
                               const std::array<double, 4>& top, const std::array<double, 4>& bottom);
 void appendAuthoredGradient(std::vector<peach_style_entry>& entries,
                             const peach_paint::PaintValue& source);
+struct LinearGradientModel {
+  double startX = 0, startY = 0, endX = 1, endY = 0;
+  uint32_t count = 0;
+  std::array<double, 16> locations{};
+  std::array<float, 16 * 4> rgba{};
+  bool operator==(const LinearGradientModel&) const = default;
+};
+std::optional<LinearGradientModel> parseLinearGradientModel(const peach_style_entry* entry, size_t count);
+void appendLinearGradientStyle(std::vector<peach_style_entry>& entries,
+                               const LinearGradientModel& model, const double* locations);
+void presentLinearGradientLocations(int slot, const LinearGradientModel& model, const double* locations);
+void retireGradientPresentation(int slot);
 bool gradientStyleOwns(uint32_t field);
 bool gradientStyleValid(const peach_style_entry* entry, size_t count);
 void gradientStyleSet(int slot, const peach_style_entry* entry, size_t count);

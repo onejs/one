@@ -255,7 +255,7 @@ export type Geometry = {
         weights: Float32Array;
     };
 };
-type MeshGeometry = Geometry & {
+export type MeshGeometry = Geometry & {
     uv1?: Float32Array;
     alpha?: Float32Array;
 };

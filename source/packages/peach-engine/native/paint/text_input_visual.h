@@ -1,7 +1,12 @@
 #ifndef PEACH_CONTROLLERS_TEXT_INPUT_VISUAL_H_
 #define PEACH_CONTROLLERS_TEXT_INPUT_VISUAL_H_
 
+#include <array>
+
 namespace peach_text_input {
+
+// the scene carries x, top, height, rgba and blink separately so a local cursor can take over blinking.
+using CaretPaint = std::array<double, 8>;
 
 class CaretBlink {
  public:

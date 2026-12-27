@@ -353,14 +353,25 @@ export function Indicator(props: PartProps<TabsState>): ReactElement | null {
       const top = at.top - from.top - container.clientTop
       const width = tab.offsetWidth
       const height = tab.offsetHeight
-      setBox({
+      const next: Box = {
         left,
         top,
         right: container.scrollWidth - left - width,
         bottom: container.scrollHeight - top - height,
         width,
         height,
-      })
+      }
+      setBox((prev) =>
+        prev &&
+        prev.left === next.left &&
+        prev.top === next.top &&
+        prev.right === next.right &&
+        prev.bottom === next.bottom &&
+        prev.width === next.width &&
+        prev.height === next.height
+          ? prev
+          : next,
+      )
     }
     const observer = new ResizeObserver(measure)
     const observe = () => {

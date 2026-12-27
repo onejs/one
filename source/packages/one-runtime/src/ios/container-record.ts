@@ -58,7 +58,7 @@ export const ContainerKind = {
   androidTabs: 0x260,
   androidKotlinSource: 0x261,
   androidDateInput: 0x262,
-  androidSelect: 0x263,
+  domSelect: 0x263,
   androidToolbar: 0x264,
   androidMenu: 0x265,
   androidCompose: 0x266,

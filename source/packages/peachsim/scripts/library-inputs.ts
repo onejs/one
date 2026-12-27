@@ -496,7 +496,7 @@ function directoryInventory(
         )
         .map((entry) => join(repositoryPath, entry.name))
     : []
-  // drop only candidates git confirms are untracked and ignored, in one call each.
+  // check-ignore consults the index by default, including tracked descendants of directories.
   let inert: Set<string>
   if (candidates.length > 0) {
     const gitCacheKey = `${gitIndexStamp(checkout)}\0${repositoryPath}\0${candidates.join('\0')}`
@@ -505,37 +505,18 @@ function directoryInventory(
       inert = cachedInert
     } else {
       inert = new Set<string>()
-      const tracked = spawnSync(
-        'git',
-        ['--literal-pathspecs', 'ls-files', '-z', '--', ...candidates],
-        { cwd: checkout, encoding: 'utf8' },
-      )
-      if (tracked.error || tracked.status !== 0)
+      const ignored = spawnSync('git', ['check-ignore', '-z', '--stdin'], {
+        cwd: checkout,
+        encoding: 'utf8',
+        input: candidates.join('\0'),
+      })
+      if (ignored.error || (ignored.status !== 0 && ignored.status !== 1))
         throw (
-          tracked.error ?? new Error(`cannot inspect build sources: ${repositoryPath}`)
+          ignored.error ??
+          new Error(`cannot inspect build ignore rules: ${repositoryPath}`)
         )
-      const prefix = repositoryPath ? `${repositoryPath}/` : ''
-      const trackedEntries = new Set(
-        tracked.stdout
-          .split('\0')
-          .filter(Boolean)
-          .map((file) => `${prefix}${file.slice(prefix.length).split('/')[0]}`),
-      )
-      const untracked = candidates.filter((candidate) => !trackedEntries.has(candidate))
-      if (untracked.length > 0) {
-        const ignored = spawnSync('git', ['check-ignore', '-z', '--stdin'], {
-          cwd: checkout,
-          encoding: 'utf8',
-          input: untracked.join('\0'),
-        })
-        if (ignored.error || (ignored.status !== 0 && ignored.status !== 1))
-          throw (
-            ignored.error ??
-            new Error(`cannot inspect build ignore rules: ${repositoryPath}`)
-          )
-        for (const ignoredPath of ignored.stdout.split('\0'))
-          if (ignoredPath) inert.add(ignoredPath)
-      }
+      for (const ignoredPath of ignored.stdout.split('\0'))
+        if (ignoredPath) inert.add(ignoredPath)
       inertGitCache.set(gitCacheKey, inert)
     }
   } else {

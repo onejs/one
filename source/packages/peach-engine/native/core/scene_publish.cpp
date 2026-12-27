@@ -170,6 +170,19 @@ struct Records {
     ++count;
   }
 
+  void presentation(peach_node node, std::span<const uint8_t> graph, uint64_t& previous,
+                    size_t clockBytes = 0) {
+    const uint64_t next = graph.empty() ? 0 : hash(graph.data(), graph.size() - clockBytes);
+    if (next == previous) return;
+    const peach_scene_graph_presentation_record presentation{
+        graph.empty() ? uint32_t(PEACH_GRAPH_PRESENTATION_ENDED)
+                      : uint32_t(PEACH_GRAPH_PRESENTATION_ACTIVE),
+        uint32_t(graph.size()), 0, 0};
+    add(PEACH_SCENE_GRAPH_PRESENTATION, node, &presentation, sizeof presentation,
+        graph.data(), graph.size());
+    if (valid) previous = next;
+  }
+
   void add(uint32_t op, peach_node node, const void* input, size_t length) {
     addHot(op, node, input, length);
   }
@@ -466,7 +479,8 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
     uint32_t hostFlags =
         (paintFacts.coreAnimationLayer ? kNodeHostCoreAnimationLayer : 0u) |
         (node->flags & kRotationUsesArrivingFrame ? kNodeHostRotationUsesArrivingFrame : 0u) |
-        (node->flags & kReactAuthoredRecord ? kNodeHostReactAuthored : 0u);
+        (node->flags & kReactAuthoredRecord ? kNodeHostReactAuthored : 0u) |
+        (emitGuestView && source.isOneNode && source.isOneNode(slot) ? kNodeHostOne : 0u);
     double fabricTextEpsilon = 0;
     if (node->scalarBits) {
       hostFlags |=
@@ -750,6 +764,14 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
                          meta.empty() ? 0 : hashPresent(meta.data(), meta.size()), !meta.empty()))
           records.add(PEACH_SCENE_HOST_METADATA, handle, meta.data(), meta.size());
       }
+      const bool hadOne = !create && entry.hasCold && coldEntries_[slot].oneAccessibility;
+      if (source.oneAccessibility || hadOne) {
+        const auto one = source.oneAccessibility ? source.oneAccessibility(slot) : std::span<const uint8_t>{};
+        if ((!one.empty() || hadOne) &&
+            sendOptional(coldAt(slot).oneAccessibility,
+                         one.empty() ? 0 : hashPresent(one.data(), one.size()), !one.empty()))
+          records.add(PEACH_SCENE_ONE_ACCESSIBILITY, handle, one.data(), one.size());
+      }
     }
     // the compositor has no UIKit adoption table. send both ends of the
     // stacking relation on the view that actually paints the children.
@@ -929,35 +951,19 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
         opt.foregroundMix = 0;
         records.add(PEACH_SCENE_FOREGROUND_MIX, handle, nullptr, 0);
       }
-      if (source.graphPresentation) {
-        // a template begins or updates the presentation; its absence after one ends it
+      if (source.graphPresentation || opt.graphPresentation) {
         size_t clockBytes = 0;
-        const auto graph = source.graphPresentation(slot, clockBytes);
-        const uint64_t graphHash = graph.empty() ? 0 : hash(graph.data(), graph.size() - clockBytes);
-        if (graphHash != opt.graphPresentation) {
-          const peach_scene_graph_presentation_record presentation{
-              graph.empty() ? uint32_t(PEACH_GRAPH_PRESENTATION_ENDED)
-                            : uint32_t(PEACH_GRAPH_PRESENTATION_ACTIVE),
-              uint32_t(graph.size()), 0, 0};
-          records.add(PEACH_SCENE_GRAPH_PRESENTATION, handle, &presentation, sizeof presentation,
-                      graph.data(), graph.size());
-          opt.graphPresentation = graphHash;
-        }
-      } else if (opt.graphPresentation) {
-        const peach_scene_graph_presentation_record presentation{
-            uint32_t(PEACH_GRAPH_PRESENTATION_ENDED), 0, 0, 0};
-        records.add(PEACH_SCENE_GRAPH_PRESENTATION, handle, &presentation, sizeof presentation);
-        opt.graphPresentation = 0;
+        const auto graph = source.graphPresentation ? source.graphPresentation(slot, clockBytes)
+                                                    : std::span<const uint8_t>{};
+        records.presentation(handle, graph, opt.graphPresentation, clockBytes);
       }
       if (source.layoutTransition) {
-        const auto* transition = source.layoutTransition(slot);
+        std::span<const uint8_t> config;
+        const auto* transition = source.layoutTransition(slot, config);
         if (sendOptional(opt.layoutTransition,
                          transition ? hash(transition, sizeof *transition) : 0, transition != nullptr)) {
-          const auto config = transition && source.layoutAnimationConfig
-              ? source.layoutAnimationConfig(transition->configId)
-              : std::span<const uint8_t>{};
-          if (!config.empty() && std::find(sentConfigs.begin(), sentConfigs.end(),
-                                           transition->configId) == sentConfigs.end()) {
+          if (transition && std::find(sentConfigs.begin(), sentConfigs.end(),
+                                     transition->configId) == sentConfigs.end()) {
             records.add(PEACH_SCENE_LAYOUT_ANIMATION_CONFIG, request.root, config.data(), config.size());
             sentConfigs.push_back(transition->configId);
           }
@@ -1219,8 +1225,9 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
           removed_, changed_, nullptr, packChangedMeta(), sequence, mediaNodes_};
 }
 
-ScenePublisher::Result ScenePublisher::publishMetadata(peach_scene_owner owner,
-                                                       const PacketTarget& target) {
+ScenePublisher::Result ScenePublisher::publishMetadata(
+    peach_scene_owner owner, const PacketTarget& target, peach_node node,
+    std::span<const uint8_t> graph) {
   const auto found = owners_.find({owner.publisher, owner.surface});
   if (found == owners_.end() || found->second.generation != owner.generation ||
       found->second.retired)
@@ -1230,11 +1237,21 @@ ScenePublisher::Result ScenePublisher::publishMetadata(peach_scene_owner owner,
       active.sequence == std::numeric_limits<uint64_t>::max())
     return {PEACH_E_STATE};
   if (target.capacity < sizeof(peach_scene_batch)) return {PEACH_E_NO_MEMORY};
-  const peach_scene_batch header{1, sizeof(peach_scene_batch), owner,
-                                 active.sequence + 1, active.root, 0, 0};
+  Records records{bytes_, &target, target.capacity};
+  if (!graph.empty()) {
+    const int slot = table_.resolve(node);
+    if (slot < 0 || size_t(slot) >= entries_.size() || entries_[slot].owner != active.id ||
+        entries_[slot].handle != node) return {PEACH_E_STALE_HANDLE};
+    if (optionalEntries_.size() <= size_t(slot)) optionalEntries_.resize(table_.capacity());
+    records.presentation(node, graph, optionalEntries_[slot].graphPresentation);
+    if (!records.valid) return {PEACH_E_NO_MEMORY};
+    if (!records.count) return {PEACH_OK};
+  }
+  const peach_scene_batch header{1, uint32_t(records.length), owner,
+                                 active.sequence + 1, active.root, 0, records.count};
   target.store(0, &header, sizeof(header));
   active.sequence = header.sequence;
-  return {PEACH_OK, nullptr, sizeof(header), false, {}, {}, nullptr, {}, header.sequence};
+  return {PEACH_OK, nullptr, records.length, false, {}, {}, nullptr, {}, header.sequence};
 }
 
 void ScenePublisher::requestFull(uint64_t publisher) {

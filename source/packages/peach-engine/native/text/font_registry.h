@@ -201,5 +201,9 @@ inline bool fontFileSignature(const uint8_t* bytes, size_t length) {
 // the families a family resolves to at the regular weight and style, from the
 // registry the font policy keeps (font_policy_wasm.cpp)
 std::vector<std::string> resolveFontFamilies(const std::string& family, bool android);
+#ifndef PEACH_GUEST
+// asks the host for the word lists a line break in this heap just missed, once.
+void fetchDemandedTextData();
+#endif
 
 }  // namespace peach_text

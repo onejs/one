@@ -15,6 +15,12 @@ export async function waitForLinux<T>(
   throw new Error('Timed out waiting for ' + description)
 }
 
+// concurrent Dawn adapters can crash while enumerating unused hardware drivers.
+export const linuxTestVulkanDriver = () =>
+  process.env.VK_DRIVER_FILES ??
+  process.env.VK_ICD_FILENAMES ??
+  '/usr/share/vulkan/icd.d/lvp_icd.json'
+
 export async function startLinuxDisplay(root: string) {
   const env = {
     ...process.env,
@@ -26,8 +32,7 @@ export async function startLinuxDisplay(root: string) {
     WLR_RENDERER: 'pixman',
     GDK_BACKEND: 'wayland',
     GSK_RENDERER: 'cairo',
-    VK_DRIVER_FILES:
-      process.env.VK_DRIVER_FILES ?? '/usr/share/vulkan/icd.d/lvp_icd.json',
+    VK_DRIVER_FILES: linuxTestVulkanDriver(),
     LP_NUM_THREADS: process.env.LP_NUM_THREADS ?? '4',
   }
   const config = join(root, 'sway.conf')

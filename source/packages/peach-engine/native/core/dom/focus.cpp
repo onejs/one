@@ -222,7 +222,8 @@ struct Navigation {
       found = true;
       position = mode == Focus::StartMode::node ? at : at + 0.5;
     }
-    if (!hidden && (flags & PEACH_FOCUS_FOCUSABLE) && tab >= 0 && !host.disabled(slot))
+    if (!hidden && (flags & PEACH_FOCUS_FOCUSABLE) && tab >= 0 && !host.disabled(slot) &&
+        peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_visible)
       order.push_back({at, slot, tab});
     for (int child = host.firstChild(slot); child >= 0;
          child = host.nextSibling(child))
@@ -272,6 +273,15 @@ struct Navigation {
       if (c->tab > highest && c->tab < below) winner = c->slot, highest = c->tab;
     return winner;
   }
+
+  int next(const FocusHost& host, bool backward) const {
+    const int32_t tab = start >= 0 && mode == Focus::StartMode::node &&
+                                (host.focusFlags(start) & PEACH_FOCUS_FOCUSABLE)
+                            ? host.tabIndex(start)
+                            : 0;
+    const int next = pick(found, tab, backward);
+    return next >= 0 || !found ? next : pick(false, 0, backward);
+  }
 };
 
 // the node Tab reaches from a starting point inside the topmost modal or the
@@ -283,12 +293,7 @@ int sequential(FocusHost& host, int start, Focus::StartMode mode, bool backward)
   navigation.start = start;
   navigation.mode = mode;
   navigation.visit(host, root, false);
-  const int32_t tab = start >= 0 && mode == Focus::StartMode::node &&
-                              (host.focusFlags(start) & PEACH_FOCUS_FOCUSABLE)
-                          ? host.tabIndex(start)
-                          : 0;
-  const int next = navigation.pick(navigation.found, tab, backward);
-  return next >= 0 || !navigation.found ? next : navigation.pick(false, 0, backward);
+  return navigation.next(host, backward);
 }
 
 bool modifier(const peach_key_event& key, uint32_t mask) { return key.modifiers & mask; }
@@ -566,6 +571,24 @@ peach_status peach_core_impl::focusRequest(FocusHost& host, peach_node node,
   const auto change = focusSet(host, slot, origin);
   if (out) *out = change;
   return PEACH_OK;
+}
+
+std::array<peach_node, 2> peach_core_impl::focusTabNeighbors(
+    FocusHost& host, const std::function<bool(peach_node)>& accept) {
+  if (host.focus.slot < 0) return {};
+  const int root = scopeRoot(host);
+  if (root < 0) return {};
+  Navigation navigation;
+  navigation.start = host.focus.slot;
+  navigation.visit(host, root, false);
+  std::erase_if(navigation.order, [&](const auto& c) {
+    return c.slot == navigation.start || !accept(host.handle(c.slot));
+  });
+  const auto neighbor = [&](bool backward) {
+    const int slot = navigation.next(host, backward);
+    return slot < 0 ? PEACH_NODE_NONE : host.handle(slot);
+  };
+  return {neighbor(true), neighbor(false)};
 }
 
 bool peach_core_impl::focusTabbable(FocusHost& host, int slot) {

@@ -1,0 +1,1 @@
+import o from"react";import{motionProps as n}from"./motionProps.js";export*from"react";function f(e,t,...r){return typeof e?.type=="string"&&t&&"motion"in t&&(t=n(e.type,{style:e.props.style,ref:e.props.ref,...t})),o.cloneElement(e,t,...r)}var y={...o,cloneElement:f};export{f as cloneElement,y as default};

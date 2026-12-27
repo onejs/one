@@ -67,9 +67,7 @@ struct OwnSceneLanes {
     double version = 0;
     uint64_t checked = 0;
 };
-// each slot's index into the pool, plus one
-std::vector<uint32_t> ownSceneIndex;
-std::vector<OwnSceneLanes> ownScenePool;
+peach_style_store::SlotPool<OwnSceneLanes> ownScenePool;
 double ownSceneVersion = 0;
 
 void beginWalk() { walkEpoch++; }
@@ -115,12 +113,7 @@ inline bool takeLanes(double* held, const double* lanes, int from, int to) {
 
 double ownSceneLaneVersion(int slot) {
     using namespace peach_scene;
-    if (ownSceneIndex.size() <= static_cast<size_t>(slot)) ownSceneIndex.resize(slot + 1);
-    if (!ownSceneIndex[slot]) {
-        ownScenePool.emplace_back();
-        ownSceneIndex[slot] = ownScenePool.size();
-    }
-    OwnSceneLanes& own = ownScenePool[ownSceneIndex[slot] - 1];
+    OwnSceneLanes& own = ownScenePool.write(slot);
     if (retainedWalk && own.checked == walkEpoch) return own.version;
     own.checked = walkEpoch;
     const int32_t* i = ints(slot);
@@ -229,24 +222,8 @@ struct DepParentChain {
 };
 
 uint64_t nextDepContentId = 1;
-std::vector<std::unique_ptr<DepPrefix>> depPrefixes;
-std::vector<std::unique_ptr<DepParentChain>> depParentChains;
-
-inline DepPrefix& ensureDepPrefix(int slot) {
-    if (static_cast<size_t>(slot) >= depPrefixes.size())
-        depPrefixes.resize(static_cast<size_t>(slot) + 1);
-    auto& entryPtr = depPrefixes[slot];
-    if (!entryPtr) entryPtr = std::make_unique<DepPrefix>();
-    return *entryPtr;
-}
-
-inline DepParentChain& ensureDepParentChain(int slot) {
-    if (static_cast<size_t>(slot) >= depParentChains.size())
-        depParentChains.resize(static_cast<size_t>(slot) + 1);
-    auto& entryPtr = depParentChains[slot];
-    if (!entryPtr) entryPtr = std::make_unique<DepParentChain>();
-    return *entryPtr;
-}
+peach_style_store::SlotPool<DepPrefix> depPrefixes;
+peach_style_store::SlotPool<DepParentChain> depParentChains;
 
 inline void appendSubtreeDep(int at, std::vector<double>& inputs) {
     using namespace peach_scene;
@@ -261,7 +238,7 @@ const DepPrefix* ancestorDepPrefix(int slot, double clock0, double clock1);
 
 bool updateParentDepChain(int parent, double clock0, double clock1) {
     using namespace peach_scene;
-    DepParentChain& pc = ensureDepParentChain(parent);
+    DepParentChain& pc = depParentChains.write(parent);
     if (pc.epoch == walkEpoch && pc.outVer == outputVersion &&
         pc.clock0 == clock0 && pc.clock1 == clock1)
         return pc.ok;
@@ -288,7 +265,7 @@ bool updateParentDepChain(int parent, double clock0, double clock1) {
     uint64_t running = pc.ownId;
     const size_t outSize = outputVersions.size();
     for (int32_t sib : siblings) {
-        DepPrefix& sp = ensureDepPrefix(sib);
+        DepPrefix& sp = depPrefixes.write(sib);
         sp.chainParent = parent;
         sp.chainEpoch = walkEpoch;
         sp.chainOutVer = outputVersion;
@@ -325,7 +302,7 @@ bool updateParentDepChain(int parent, double clock0, double clock1) {
 
 const DepPrefix* ancestorDepPrefix(int slot, double clock0, double clock1) {
     using namespace peach_scene;
-    DepPrefix& out = ensureDepPrefix(slot);
+    DepPrefix& out = depPrefixes.write(slot);
     if (out.epoch == walkEpoch && out.outVer == outputVersion &&
         out.clock0 == clock0 && out.clock1 == clock1)
         return &out;
@@ -947,18 +924,23 @@ struct SubtreeMemoSlot {
     SubtreeCropMemo crops[kMaxCrops];
 };
 
-std::vector<std::unique_ptr<SubtreeMemoSlot>> subtreeMemos;
+peach_style_store::SlotPool<std::unique_ptr<SubtreeMemoSlot>> subtreeMemos;
 uint64_t activeCaptureWalkCtx = 0;
 bool activeCaptureCompositedGlass = false;
 uint64_t activeCaptureImageEpoch = 0;
 bool activeCaptureHostedCovered = false;
 
-void clearSubtreeMemos() { subtreeMemos.clear(); }
-void dropSubtreeMemo(int slot) {
-    if (slot >= 0 && static_cast<size_t>(slot) < subtreeMemos.size())
-        subtreeMemos[slot].reset();
+void dropSubtreeMemo(int slot) { subtreeMemos.erase(slot); }
+void retireDependencies(int slot) {
+    ownScenePool.erase(slot);
+    depPrefixes.erase(slot);
+    depParentChains.erase(slot);
+    dropSubtreeMemo(slot);
 }
-bool hasAnySubtreeMemo() { return !subtreeMemos.empty(); }
+bool hasDependencies() {
+    return !ownScenePool.empty() || !depPrefixes.empty() ||
+           !depParentChains.empty() || !subtreeMemos.empty();
+}
 
 uint64_t computeCaptureWalkContext(const Walk& walk, uint64_t& outImageEpoch) {
     using namespace peach_scene;
@@ -1204,8 +1186,8 @@ bool captureSubtree(int slot, const CaptureCrop& crop, DepHasher& out,
         const bool containedCandidate = boxStrictlyInside && !(flags & (kHoistHost | kPortalHost)) &&
             slotOrigin.state != OriginState::Full &&
             (!(flags & kExtentClip) || (clipBounded && pureBoxFinite));
-        SubtreeMemoSlot* memo = static_cast<size_t>(slot) < subtreeMemos.size()
-                                        ? subtreeMemos[slot].get() : nullptr;
+        const auto* cached = subtreeMemos.find(slot);
+        SubtreeMemoSlot* memo = cached ? cached->get() : nullptr;
         if (memo && memo->slotTag != memoTag) {
             memo->slotTag = memoTag;
             memo->cropCount = 0;
@@ -1280,10 +1262,7 @@ bool captureSubtree(int slot, const CaptureCrop& crop, DepHasher& out,
         if (myLiveImage && outLiveImage) *outLiveImage = true;
         if (!memoEligible) return;
         if (!myPure && outPure) *outPure = false;
-        if (static_cast<size_t>(slot) >= subtreeMemos.size())
-            subtreeMemos.resize(static_cast<size_t>(slot) + 1);
-        if (!subtreeMemos[slot]) subtreeMemos[slot] = std::make_unique<SubtreeMemoSlot>();
-        SubtreeMemoSlot& memo = *subtreeMemos[slot];
+        SubtreeMemoSlot& memo = *subtreeMemos.write(slot, [] { return std::make_unique<SubtreeMemoSlot>(); });
         if (memo.slotTag != memoTag) {
             memo.slotTag = memoTag;
             memo.cropCount = 0;

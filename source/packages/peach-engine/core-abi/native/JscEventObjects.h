@@ -134,6 +134,7 @@ inline JSObjectRef eventObject(JSContextRef context, const peach_event& event, d
   switch (event.type) {
     case PEACH_EVENT_TEXT_SELECT:
     case PEACH_EVENT_TEXT_LINK:
+    case PEACH_EVENT_CONTROL_STYLE:
       break;
     case PEACH_EVENT_CONTEXT_MENU:
       put(eventName<"surfaceX">(), event.data.context_menu.x);

@@ -113,10 +113,11 @@ constexpr uint32_t kNodeHostRotationUsesArrivingFrame = 1u << 4;
 constexpr uint32_t kNodeHostReactAuthored = 1u << 5;
 // recorded scenes carry bits 6 and 7, which nothing reads any more
 constexpr uint32_t kNodeHostReserved = 3u << 6;
+constexpr uint32_t kNodeHostOne = 1u << 8;
 constexpr uint32_t kNodeHostFlagsMask =
     kNodeHostPaper | kNodeHostAndroidLinearText | kNodeHostSvgColorUsesPaintOpacity |
     kNodeHostCoreAnimationLayer | kNodeHostRotationUsesArrivingFrame | kNodeHostReactAuthored |
-    kNodeHostReserved;
+    kNodeHostReserved | kNodeHostOne;
 }  // namespace peach_core_scene
 
 static_assert(sizeof(peach_scene_owner) == 16);

@@ -16,6 +16,7 @@ namespace {
 using namespace peach::css;
 
 constexpr std::pair<uint32_t, std::string_view> fields[] = {
+  {PEACH_FIELD_strokeDashoffset, "stroke-dashoffset"},
   {PEACH_FIELD_opacity, "opacity"}, {PEACH_FIELD_backgroundColor, "background-color"},
   {PEACH_FIELD_color, "color"},
   {PEACH_FIELD_borderColor, "border-color"}, {PEACH_FIELD_borderTopColor, "border-top-color"},
@@ -119,6 +120,10 @@ Records settledModel(const ComputedStyle& style, uint32_t field) {
 }  // namespace
 
 peach_style_entry cssAnimatedValue(const ComputedStyle& style, uint32_t field) {
+  if (field == PEACH_FIELD_strokeDashoffset) {
+    const auto offset = style.svgPaint ? style.svgPaint->dashOffset.value_or(LengthPair{}) : LengthPair{};
+    return {field, PEACH_STYLE_POINT, {offset.points, offset.percent, 0, 0}};
+  }
   auto value = modelValue(style, field);
   if (value.unit == PEACH_STYLE_UNSET) {
     const auto fallback = borderSideColor(field) ? PEACH_FIELD_borderColor :
@@ -207,7 +212,7 @@ peach_style_entry CssTransitions::Tween::sample(double time) const {
     const auto color = mixColors(from.value, target.value, pos);
     std::ranges::copy(color, entry.value);
   } else {
-    const unsigned components = radius(entry.field) ? 4 : 1;
+    const unsigned components = radius(entry.field) ? 4 : entry.field == PEACH_FIELD_strokeDashoffset ? 2 : 1;
     for (size_t i = 0; i < components; ++i) entry.value[i] = std::lerp(from.value[i], target.value[i], pos);
     if (entry.field == PEACH_FIELD_opacity) entry.value[0] = std::clamp(entry.value[0], 0.0, 1.0);
   }
@@ -216,7 +221,7 @@ peach_style_entry CssTransitions::Tween::sample(double time) const {
 
 Records CssTransitions::update(CssHost& host, int slot, double time, const ComputedStyle* before, const ComputedStyle& after,
                                bool& transformChanged, const ComputedStyle* starting,
-                               bool ancestorHidden, bool ancestorWasHidden, uint8_t animated,
+                               bool ancestorHidden, bool ancestorWasHidden, bool vectorShape, uint8_t animated,
                                uint8_t& filtered, Records& filterRecords) {
   const auto previous = slots_.find(slot);
   const Tween* runningDisplay = nullptr;
@@ -239,12 +244,15 @@ Records CssTransitions::update(CssHost& host, int slot, double time, const Compu
   const bool wasHidden = !useStarting && (ancestorWasHidden ||
       (displayNone(previousDisplay) && !visiblyExiting));
   const bool hidden = ancestorHidden || wasHidden || (displayNone(nextDisplay) && !keepDisplay);
-  filtered = updateFilters(slot, time, *before, after, hidden, useStarting, animated, filterRecords);
-  transformChanged = updateTransforms(host, slot, time, before, after, hidden);
   std::vector<Tween> next;
   Records records;
-  updateShadows(slot, time, *before, after, hidden, records);
+  if (!vectorShape) {
+    filtered = updateFilters(slot, time, *before, after, hidden, useStarting, animated, filterRecords);
+    transformChanged = updateTransforms(host, slot, time, before, after, hidden);
+    updateShadows(slot, time, *before, after, hidden, records);
+  }
   for (const auto& [field, name] : fields) {
+    if (vectorShape != (field == PEACH_FIELD_strokeDashoffset)) continue;
     auto target = cssAnimatedValue(after, field);
     const Tween* running = nullptr;
     if (previous != slots_.end()) {

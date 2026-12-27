@@ -782,15 +782,19 @@ class ListKeyIndex {
 public:
   ListKeyIndex(const uint8_t* keys, uint32_t count) : keys_(keys) {
     if (count > 64) {
+      uint64_t minKey = std::numeric_limits<uint64_t>::max();
       uint64_t maxKey = 0;
       bool valid = true;
       for (uint32_t i = 0; i < count; ++i) {
         const uint64_t key = keyAt(keys, i);
         if (!key) { valid = false; break; }
+        if (key < minKey) minKey = key;
         if (key > maxKey) maxKey = key;
       }
-      if (valid && maxKey <= std::max<uint64_t>(uint64_t(count) * 2, 16384)) {
-        dense_.assign(size_t(maxKey) + 1, 0);
+      const uint64_t span = maxKey - minKey;
+      if (valid && span <= std::max<uint64_t>(uint64_t(count) * 2, 16384)) {
+        base_ = minKey;
+        dense_.assign(size_t(span) + 1, 0);
         return;
       }
     }
@@ -805,10 +809,11 @@ public:
     const auto* keys = keys_;
     if (!dense_.empty()) {
       auto* dense = dense_.data();
+      const auto base = base_;
       for (uint32_t index = 0; index < count; ++index) {
-        const uint64_t key = keyAt(keys, index);
-        if (dense[key]) return false;
-        dense[key] = index + 1;
+        const size_t offset = size_t(keyAt(keys, index) - base);
+        if (dense[offset]) return false;
+        dense[offset] = index + 1;
       }
       return true;
     }
@@ -823,7 +828,9 @@ public:
 
   uint32_t find(uint64_t key) const {
     if (!dense_.empty()) {
-      const uint32_t entry = key < dense_.size() ? dense_[size_t(key)] : 0;
+      if (key < base_) return PEACH_LIST_UNBOUND;
+      const uint64_t offset = key - base_;
+      const uint32_t entry = offset < dense_.size() ? dense_[size_t(offset)] : 0;
       return entry ? entry - 1 : PEACH_LIST_UNBOUND;
     }
     const uint32_t entry = probe<false>(key, keys_, buckets_, mask_, 0);
@@ -850,6 +857,7 @@ private:
 
   const uint8_t* keys_;
   size_t mask_ = 0;
+  uint64_t base_ = 0;
   std::array<uint32_t, 64> local_{};
   std::vector<uint32_t> overflow_;
   std::vector<uint32_t> dense_;
@@ -877,19 +885,22 @@ peach_status validateKeys(const peach_list_props& props, const uint8_t* keys) {
       return PEACH_E_INVALID;
   }
   if (props.count > 64) {
+    uint64_t minKey = std::numeric_limits<uint64_t>::max();
     uint64_t maxKey = 0;
     for (uint32_t i = 0; i < props.count; ++i) {
       const uint64_t key = keyAt(keys, i);
       if (!key) return PEACH_E_INVALID;
+      if (key < minKey) minKey = key;
       if (key > maxKey) maxKey = key;
     }
+    const uint64_t span = maxKey - minKey;
     const uint64_t bitsetCap = std::max<uint64_t>(uint64_t(props.count) * 4, 32768);
-    if (maxKey <= bitsetCap) {
-      std::vector<uint64_t> seen((size_t(maxKey) >> 6) + 1, 0);
+    if (span <= bitsetCap) {
+      std::vector<uint64_t> seen((size_t(span) >> 6) + 1, 0);
       for (uint32_t i = 0; i < props.count; ++i) {
-        const uint64_t key = keyAt(keys, i);
-        const uint64_t bit = uint64_t(1) << (key & 63);
-        auto& word = seen[size_t(key) >> 6];
+        const size_t offset = size_t(keyAt(keys, i) - minKey);
+        const uint64_t bit = uint64_t(1) << (offset & 63);
+        auto& word = seen[offset >> 6];
         if (word & bit) return PEACH_E_INVALID;
         word |= bit;
       }

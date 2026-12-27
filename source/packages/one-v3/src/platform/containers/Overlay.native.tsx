@@ -1,4 +1,4 @@
-import { Children, isValidElement } from 'react'
+import { Children, isValidElement, useReducer } from 'react'
 import {
   InsideContainer,
   assertOneNativeChildren,
@@ -87,6 +87,7 @@ function ViewSlotFn({ name, options, children, style, ...props }: ViewSlotProps)
   const onValue = slotOption(options, 'onValue')
   if (preferenceEvent && typeof onValue !== 'function')
     throw new Error(`iOS.ViewSlot ${name}.onValue must be a callback`)
+  const [acknowledged, acknowledge] = useReducer((count: number) => count + 1, 0)
   const values = viewSlotArguments[name].map((argument) => {
     const value = slotOption(options, argument.field)
     // absent optionals encode as null so zero and false stay distinct from omission.
@@ -135,6 +136,11 @@ function ViewSlotFn({ name, options, children, style, ...props }: ViewSlotProps)
       )
     return value
   })
+  const argument = viewSlotArguments[name].find(
+    (item) => item.kind === 'bindingBoolean' || item.kind === 'bindingString',
+  )
+  // a controlled presentation can decline dismissal without changing its value
+  if (argument?.kind === 'bindingBoolean') values.push(String(acknowledged))
   return (
     <NativeOverlay
       {...props}
@@ -157,9 +163,6 @@ function ViewSlotFn({ name, options, children, style, ...props }: ViewSlotProps)
           if (typeof onValue === 'function') Reflect.apply(onValue, options, [value])
           return
         }
-        const argument = viewSlotArguments[name].find(
-          (item) => item.kind === 'bindingBoolean' || item.kind === 'bindingString',
-        )
         if (!argument) throw new Error(`iOS.ViewSlot ${name} emitted an unexpected event`)
         const binding = slotBinding(slotOption(options, argument.field))
         if (!binding)
@@ -168,6 +171,7 @@ function ViewSlotFn({ name, options, children, style, ...props }: ViewSlotProps)
           if (nativeEvent.value !== 'true' && nativeEvent.value !== 'false')
             throw new Error(`iOS.ViewSlot ${name} emitted an invalid boolean binding`)
           binding.onChange(nativeEvent.value === 'true')
+          acknowledge()
         } else {
           binding.onChange(nativeEvent.value)
         }

@@ -60,11 +60,12 @@ export function AndroidStackToolbar({
   ]
     .filter((item) => item.type === 'menu' || item.type === 'button')
     .filter((item) => item.type === 'menu' || item.label)
+  const back = !!onBack && options.headerBackVisible !== false
   useLayoutEffect(() => {
     const record = new ContainerRecord(ContainerKind.androidToolbar)
       .string(title)
       .number(safeArea.top)
-      .flag(!!onBack && options.headerBackVisible !== false)
+      .flag(back)
       .string(backLabel)
       .string(search ? (placeholder ?? 'Search') : undefined)
       .count(actions.length)
@@ -75,6 +76,9 @@ export function AndroidStackToolbar({
         .string(action['aria-label'])
     controller.current?.send(record)
   })
+  // a clear bar with nothing in it would only take the page's touches
+  if (options.headerTransparent && !title && !back && !search && !actions.length)
+    return null
   return (
     <NativeContainer
       ref={anchor}

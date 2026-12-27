@@ -1,6 +1,6 @@
 #include "Accessibility.h"
 
-#include "../peach_core_accessibility.h"
+#include "../native/DesktopAccessibility.h"
 #include "Controls.h"
 
 #include <algorithm>
@@ -39,6 +39,7 @@ void Accessibility::layout(peach_core* core, peach_surface surface, const Contro
     bool hidden;
     GtkFixed* group;
     double groupX, groupY;
+    peach_node wrapper = 0;
   };
   struct Layout {
     Accessibility& host;
@@ -47,8 +48,9 @@ void Accessibility::layout(peach_core* core, peach_surface surface, const Contro
     std::unordered_map<peach_node, Placement> parents;
     std::unordered_map<GtkFixed*, GtkWidget*> siblings;
     std::map<peach_node, GtkAccessible*> peers;
+    peach::desktop::AccessibilityRelations relations;
   } layout{*this, core, controls, {{PEACH_NODE_NONE, {{0, 0, double(gtk_widget_get_width(canvas_)),
-      double(gtk_widget_get_height(canvas_))}, 0, 0, false, layer_, 0, 0}}}, {}, {}};
+      double(gtk_widget_get_height(canvas_))}, 0, 0, false, layer_, 0, 0}}}, {}, {}, {}};
   for (auto& [_, node] : nodes_) node.placed = false;
   peach_mount_read(core, surface, [](void* user, const peach_mount_node* mount) {
     auto& layout = *static_cast<Layout*>(user);
@@ -67,34 +69,44 @@ void Accessibility::layout(peach_core* core, peach_surface surface, const Contro
     const auto flags = record.flags;
     const std::string_view semantic = record.semantic_role.len
       ? std::string_view(record.semantic_role.utf8, record.semantic_role.len) : std::string_view{};
-    static constexpr std::pair<std::string_view, GtkAccessibleRole> semanticRoles[] = {
-      {"alert", GTK_ACCESSIBLE_ROLE_ALERT}, {"alertdialog", GTK_ACCESSIBLE_ROLE_ALERT_DIALOG},
-      {"combobox", GTK_ACCESSIBLE_ROLE_COMBO_BOX}, {"dialog", GTK_ACCESSIBLE_ROLE_DIALOG},
-      {"group", GTK_ACCESSIBLE_ROLE_GROUP}, {"list", GTK_ACCESSIBLE_ROLE_LIST},
-      {"listbox", GTK_ACCESSIBLE_ROLE_LIST_BOX}, {"listitem", GTK_ACCESSIBLE_ROLE_LIST_ITEM},
-      {"menu", GTK_ACCESSIBLE_ROLE_MENU}, {"menubar", GTK_ACCESSIBLE_ROLE_MENU_BAR},
+    struct Role { std::string_view name; GtkAccessibleRole role; bool group = false; };
+    static constexpr Role semanticRoles[] = {
+      {"alert", GTK_ACCESSIBLE_ROLE_ALERT, true}, {"alertdialog", GTK_ACCESSIBLE_ROLE_ALERT_DIALOG, true},
+      {"cell", GTK_ACCESSIBLE_ROLE_CELL}, {"columnheader", GTK_ACCESSIBLE_ROLE_COLUMN_HEADER},
+      {"combobox", GTK_ACCESSIBLE_ROLE_COMBO_BOX}, {"dialog", GTK_ACCESSIBLE_ROLE_DIALOG, true},
+      {"grid", GTK_ACCESSIBLE_ROLE_GRID, true}, {"gridcell", GTK_ACCESSIBLE_ROLE_GRID_CELL},
+      {"group", GTK_ACCESSIBLE_ROLE_GROUP, true}, {"list", GTK_ACCESSIBLE_ROLE_LIST, true},
+      {"listbox", GTK_ACCESSIBLE_ROLE_LIST_BOX, true}, {"listitem", GTK_ACCESSIBLE_ROLE_LIST_ITEM, true},
+      {"menu", GTK_ACCESSIBLE_ROLE_MENU, true}, {"menubar", GTK_ACCESSIBLE_ROLE_MENU_BAR, true},
       {"menuitem", GTK_ACCESSIBLE_ROLE_MENU_ITEM}, {"menuitemcheckbox", GTK_ACCESSIBLE_ROLE_MENU_ITEM_CHECKBOX},
       {"menuitemradio", GTK_ACCESSIBLE_ROLE_MENU_ITEM_RADIO}, {"option", GTK_ACCESSIBLE_ROLE_OPTION},
-      {"status", GTK_ACCESSIBLE_ROLE_STATUS}, {"tabpanel", GTK_ACCESSIBLE_ROLE_TAB_PANEL},
-      {"tablist", GTK_ACCESSIBLE_ROLE_TAB_LIST}, {"toolbar", GTK_ACCESSIBLE_ROLE_TOOLBAR},
+      {"radiogroup", GTK_ACCESSIBLE_ROLE_RADIO_GROUP, true}, {"row", GTK_ACCESSIBLE_ROLE_ROW, true},
+      {"rowgroup", GTK_ACCESSIBLE_ROLE_ROW_GROUP, true}, {"rowheader", GTK_ACCESSIBLE_ROLE_ROW_HEADER},
+      {"separator", GTK_ACCESSIBLE_ROLE_SEPARATOR}, {"spinbutton", GTK_ACCESSIBLE_ROLE_SPIN_BUTTON},
+      {"status", GTK_ACCESSIBLE_ROLE_STATUS, true}, {"table", GTK_ACCESSIBLE_ROLE_TABLE, true},
+      {"tablist", GTK_ACCESSIBLE_ROLE_TAB_LIST, true}, {"tabpanel", GTK_ACCESSIBLE_ROLE_TAB_PANEL, true},
+      {"textbox", GTK_ACCESSIBLE_ROLE_TEXT_BOX}, {"toolbar", GTK_ACCESSIBLE_ROLE_TOOLBAR, true},
+      {"tooltip", GTK_ACCESSIBLE_ROLE_TOOLTIP}, {"tree", GTK_ACCESSIBLE_ROLE_TREE, true},
+      {"treegrid", GTK_ACCESSIBLE_ROLE_TREE_GRID, true}, {"treeitem", GTK_ACCESSIBLE_ROLE_TREE_ITEM, true},
     };
     const auto roleMatch = std::find_if(std::begin(semanticRoles), std::end(semanticRoles),
-        [&](const auto& entry) { return entry.first == semantic; });
+        [&](const auto& entry) { return entry.name == semantic; });
     const bool hidden = parent.hidden || mount->opacity <= 0 || (flags & PEACH_ACCESSIBILITY_HIDDEN);
     auto* native = layout.controls.accessibilityPeer(mount->node);
     const bool element = (flags & PEACH_ACCESSIBILITY_ELEMENT) || record.role || record.label.len ||
         roleMatch != std::end(semanticRoles);
-    const bool semanticGroup = semantic == "alert" || semantic == "alertdialog" || semantic == "dialog" ||
-        semantic == "group" || semantic == "list" || semantic == "listbox" || semantic == "listitem" ||
-        semantic == "menu" || semantic == "menubar" || semantic == "status" || semantic == "tabpanel" ||
-        semantic == "tablist" || semantic == "toolbar";
+    const bool semanticGroup = roleMatch != std::end(semanticRoles) && roleMatch->group;
     const bool exposesChildren = !element || record.container || semanticGroup ||
         (flags & PEACH_ACCESSIBILITY_EXCLUDED);
     auto& placement = layout.parents.emplace(mount->node, Placement{mount->clips ? bounds : parent.clip,
         frame.x - mount->scroll_x, frame.y - mount->scroll_y, hidden || native || !exposesChildren,
         parent.group, parent.groupX, parent.groupY}).first->second;
-    if (hidden || (flags & PEACH_ACCESSIBILITY_EXCLUDED) || bounds.width <= 0 || bounds.height <= 0 ||
-        (!native && !element && mount->kind != PEACH_NODE_TEXT)) return;
+    if (hidden || (flags & PEACH_ACCESSIBILITY_EXCLUDED)) return;
+    if (!native && !element && mount->kind != PEACH_NODE_TEXT) {
+      placement.wrapper = layout.relations.flatten(parent.wrapper, mount->node, record);
+      return;
+    }
+    if (bounds.width <= 0 || bounds.height <= 0) return;
     if (native) {
       layout.peers.emplace(mount->node, GTK_ACCESSIBLE(native));
       return;
@@ -112,9 +124,10 @@ void Accessibility::layout(peach_core* core, peach_surface surface, const Contro
     };
     const bool activate = flags & PEACH_ACCESSIBILITY_ACTIVATE;
     const bool group = !activate && (record.container || semanticGroup);
-    const auto role = roleMatch != std::end(semanticRoles) ? roleMatch->second :
+    const auto role = roleMatch != std::end(semanticRoles) ? roleMatch->role :
         record.role < G_N_ELEMENTS(roles) && record.role ?
         roles[record.role] : activate ? GTK_ACCESSIBLE_ROLE_BUTTON : GTK_ACCESSIBLE_ROLE_LABEL;
+    if (role == GTK_ACCESSIBLE_ROLE_LABEL) layout.relations.text(parent.wrapper, mount->node);
     auto entry = host.nodes_.find(mount->node);
     if (entry != host.nodes_.end() && (entry->second.role != role || entry->second.activate != activate ||
         bool(GTK_IS_FIXED(entry->second.widget)) != group)) {
@@ -235,10 +248,8 @@ void Accessibility::layout(peach_core* core, peach_surface surface, const Contro
     const uint32_t old = previous == relationMasks_.end() ? 0 : previous->second;
     for (uint32_t index = 0; index < relations.size(); ++index) {
       const uint32_t bit = 1u << index;
-      const auto count = record.relation_count[index];
-      if (!count && !(old & bit)) continue;
-      std::vector<peach_node> handles(count);
-      peach_accessibility_relation(core, node, index, handles.data(), handles.size());
+      const auto handles = layout.relations.targets(core, node, record, index);
+      if (handles.empty() && !(old & bit)) continue;
       GList* targets = nullptr;
       for (auto handle = handles.rbegin(); handle != handles.rend(); ++handle)
         if (const auto target = layout.peers.find(*handle); target != layout.peers.end())

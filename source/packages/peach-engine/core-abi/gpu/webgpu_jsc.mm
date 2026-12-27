@@ -6,6 +6,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <CoreVideo/CoreVideo.h>
 #include <CommonCrypto/CommonDigest.h>
+#include "../apple/CanvasSurface.h"
 #include "webgpu_jsc.h"
 #else
 #include "webgpu_host_jsc.h"
@@ -50,7 +51,6 @@ thread_local std::function<void(WGPUDevice)> gBeforeDeviceDestroy;
 // a host that composites the realm's canvases on its own device hands that device to every requestDevice,
 // so a canvas frame is already on the compositor's queue
 thread_local wgpu::Device gSharedDevice;
-thread_local JSObjectRef gSharedDeviceObject;
 
 struct DrawingBuffer;
 
@@ -66,11 +66,14 @@ template <class T> struct HandleObj : Obj {
   T handle;
   explicit HandleObj(K k, T h = {}) : Obj(k), handle(std::move(h)) {}
 };
+struct Deferred;
 struct DeviceObj : Obj {
   wgpu::Device device;
+  JSObjectRef wrapper = nullptr;
   JSObjectRef listeners = nullptr;
-  PeachWebGPUPost post;
+  Deferred* loss = nullptr;
   bool borrowed = false;
+  bool destroyed = false;
   std::atomic<unsigned> pendingPipelines{0};
   DeviceObj() : Obj(K::Device) {}
 };
@@ -79,18 +82,27 @@ struct QueueObj : Obj {
   wgpu::Device device;
   QueueObj(wgpu::Queue q, wgpu::Device d) : Obj(K::Queue), queue(std::move(q)), device(std::move(d)) {}
 };
+struct MappedViews {
+  struct Range { JSObjectRef bytes; size_t offset, size; uint8_t* data; bool copyBack; };
+  JSObjectRef weak, list;
+  std::vector<Range> ranges;
+};
 struct BufferObj : Obj {
+  bool writable = false;
   wgpu::Buffer buffer;
+  WGPUDevice device = nullptr;
   uint64_t size = 0, usage = 0;
-  int mapState = 0;  // 0 unmapped 1 pending 2 mapped
+  Deferred* pending = nullptr;
+  std::unique_ptr<MappedViews> views;
   BufferObj() : Obj(K::Buffer) {}
 };
 struct TextureObj : Obj {
   wgpu::Texture texture;
-  uint32_t width = 0, height = 0, depth = 1, mips = 1, samples = 1;
   uint64_t usage = 0;
   // a canvas drawing buffer in an IOSurface (canvasSurfaceTexture); null for an ordinary texture
   std::shared_ptr<DrawingBuffer> drawing;
+  wgpu::TextureView defaultView;
+  uint32_t width = 0, height = 0, depth = 1, mips = 1, samples = 1;
   wgpu::TextureFormat format = wgpu::TextureFormat::Undefined;
   wgpu::TextureDimension dim = wgpu::TextureDimension::e2D;
   bool borrowed = false;
@@ -105,14 +117,13 @@ struct CanvasObj : Obj {
   CAMetalLayer* layer = nil;
 #endif
   wgpu::SurfaceConfiguration config{};
-  uint32_t configuredWidth = 0, configuredHeight = 0;
   uint32_t width = 0, height = 0;
   uint64_t usage = 0;
   wgpu::TextureFormat format = wgpu::TextureFormat::Undefined;
   std::function<WGPUTexture(bool)> acquire;
   std::function<bool()> present;
   std::function<void(WGPUDevice, WGPUTexture, bool)> presentHTML;
-  PeachWebGPUTask clearHTML;
+  std::function<void(WGPUDevice)> clearHTML;
   std::function<bool(uint32_t*, uint32_t*)> dimensions;
   PeachWebGPUTask requestFrame;
   bool pendingLayerFrame = false, presentableLayerFrame = false;
@@ -121,11 +132,9 @@ struct CanvasObj : Obj {
 static_assert(sizeof(HandleObj<wgpu::TextureView>) == 16, "hot WebGPU handle wrappers must stay 16 bytes");
 
 // canvases holding an unpresented texture; the host presents them at the end of each task
-thread_local std::vector<CanvasObj*> gPendingPresent;
-thread_local std::vector<std::pair<JSObjectRef, CanvasObj*>> gPendingLayerPresent;
-// device wrappers and their listener arrays, protected until the realm closes: dawn's error callback holds
-// the device's Obj, which must outlive every handle that keeps the dawn device alive
-thread_local std::vector<JSObjectRef> gDevices;
+thread_local std::vector<std::pair<JSObjectRef, CanvasObj*>> gPendingPresent, gPendingLayerPresent;
+// keep listeners through the last queued uncaptured error, before the device loss task
+thread_local std::unordered_map<WGPUDevice, DeviceObj*> gDevices;
 
 thread_local JSClassRef gClasses[(int)K::COUNT];
 thread_local JSObjectRef gClassProtos[(int)K::COUNT];
@@ -196,8 +205,7 @@ template <class H, size_t N = 64> struct HandleCache {
 };
 thread_local JSObjectRef gCachedDeviceVal = nullptr;
 thread_local WGPUDevice gCachedDeviceHandle = nullptr;
-thread_local JSObjectRef gCachedQueueVal = nullptr;
-thread_local WGPUQueue gCachedQueueHandle = nullptr;
+thread_local ActiveHandleSlot gCachedQueue;
 thread_local ActiveHandleSlot gActiveEnc;
 thread_local ActiveHandleSlot gActivePass;
 thread_local HandleCache<WGPUBuffer, 64> gBufferCache;
@@ -215,9 +223,11 @@ inline void clearActiveSlot(JSGlobalContextRef ctx, ActiveHandleSlot& slot) {
   slot.obj = nullptr;
   slot.handle = nullptr;
 }
+void installRangeOwners(JSGlobalContextRef c);
 inline void initContextConsts(JSGlobalContextRef ctx) {
   gUndef = JSValueMakeUndefined(ctx);
   gNull = JSValueMakeNull(ctx);
+  installRangeOwners(ctx);
 }
 inline bool isNullish(JSValueRef v) {
   return !v || (gUndef && (v == gUndef || v == gNull));
@@ -316,6 +326,14 @@ template <class T> T& handleOf(Obj* o) { return static_cast<HandleObj<T>*>(o)->h
 template <class T> T handleVal(JSContextRef c, JSValueRef v) {
   Obj* o = P(c, v);
   return o && o->kind == kindOf<T>() ? static_cast<HandleObj<T>*>(o)->handle : T{};
+}
+wgpu::TextureView textureViewOf(Obj* o) {
+  if (!o) return {};
+  if (o->kind == K::TextureView) return handleOf<wgpu::TextureView>(o);
+  if (o->kind != K::Texture) return {};
+  auto* t = static_cast<TextureObj*>(o);
+  if (!t->defaultView && t->texture) t->defaultView = t->texture.CreateView();
+  return t->defaultView;
 }
 template <class T> JSObjectRef wrapHandle(JSContextRef c, K k, T h) {
   auto* o = new HandleObj<T>(k, std::move(h));
@@ -557,7 +575,7 @@ wgpu::StorageTextureAccess fastStorageAccess(JSContextRef c, JSValueRef v, wgpu:
 // ---------- promises ----------
 // settled in a task the future's completion posts; a closed realm runs none, and its close frees what
 // is still unsettled
-struct Deferred { JSObjectRef resolve, reject; };
+struct Deferred { JSObjectRef resolve, reject, buffer = nullptr; };
 thread_local std::unordered_set<Deferred*> gUnsettled;
 JSObjectRef makePromise(JSContextRef c, Deferred** out) {
   JSObjectRef res, rej;
@@ -567,11 +585,16 @@ JSObjectRef makePromise(JSContextRef c, Deferred** out) {
   gUnsettled.insert(*out);
   return p;
 }
+void releaseDeferred(JSGlobalContextRef c, Deferred* d) {
+  if (d->buffer) JSValueUnprotect(c, d->buffer);
+  JSValueUnprotect(c, d->resolve);
+  JSValueUnprotect(c, d->reject);
+  delete d;
+}
 void settle(Deferred* d, bool ok, JSValueRef v) {
   gUnsettled.erase(d);
   JSObjectCallAsFunction(G, ok ? d->resolve : d->reject, nullptr, 1, &v, nullptr);
-  JSValueUnprotect(G, d->resolve); JSValueUnprotect(G, d->reject);
-  delete d;
+  releaseDeferred(G, d);
 }
 JSValueRef errorValue(const std::string& m) { JSValueRef msg = jstr(G, m); return JSObjectMakeError(G, 1, &msg, nullptr); }
 
@@ -644,15 +667,16 @@ wgpu::TexelCopyBufferInfo bufCopy(JSContextRef c, JSValueRef v) {
   return b;
 }
 // bytes view of an ArrayBuffer or ArrayBufferView
+uint8_t* arrayBytes(JSContextRef c, JSObjectRef object, bool buffer);
 uint8_t* bytesOf(JSContextRef c, JSValueRef v, size_t* outLen, size_t* elemSize) {
   JSObjectRef o = (JSObjectRef)v;
   JSTypedArrayType t = JSValueGetTypedArrayType(c, v, nullptr);
   if (t == kJSTypedArrayTypeArrayBuffer) {
     *outLen = JSObjectGetArrayBufferByteLength(c, o, nullptr); *elemSize = 1;
-    return (uint8_t*)JSObjectGetArrayBufferBytesPtr(c, o, nullptr);
+    return arrayBytes(c, o, true);
   }
   if (t == kJSTypedArrayTypeNone) { *outLen = 0; return nullptr; }
-  uint8_t* base = (uint8_t*)JSObjectGetTypedArrayBytesPtr(c, o, nullptr);
+  uint8_t* base = arrayBytes(c, o, false);
   *outLen = JSObjectGetTypedArrayByteLength(c, o, nullptr);
   size_t n = JSObjectGetTypedArrayLength(c, o, nullptr);
   *elemSize = n ? *outLen / n : 1;
@@ -736,8 +760,10 @@ FN(gpuRequestAdapter) {
 }
 FN(gpuPreferredFormat) { return jstr(c, "bgra8unorm"); }
 
-void dispatchUncaptured(DeviceObj* dev, const std::string& message) {
-  if (!dev || !dev->listeners) { logGPU("webgpu uncaptured error: %s", message.c_str()); return; }
+void dispatchUncaptured(WGPUDevice device, const std::string& message) {
+  auto it = gDevices.find(device);
+  if (it == gDevices.end()) return;
+  auto* dev = it->second;
   unsigned n = len(G, dev->listeners);
   if (!n) logGPU("webgpu uncaptured error: %s", message.c_str());
   JSObjectRef ev = JSObjectMake(G, nullptr, nullptr);
@@ -748,23 +774,146 @@ void dispatchUncaptured(DeviceObj* dev, const std::string& message) {
   for (unsigned i = 0; i < n; i++) JSObjectCallAsFunction(G, (JSObjectRef)at(G, dev->listeners, i), nullptr, 1, &arg, nullptr);
 }
 
-JSObjectRef wrapDevice(JSContextRef c, DeviceObj* dev, const wgpu::Device& device) {
+// a returned ArrayBuffer keeps its mapping alive, and vice versa. the device only needs
+// weak references to find the remaining live views when it is destroyed.
+struct RangeOwners {
+  JSObjectRef links, set, lookup, drop, registry, watch, unwatch, weak, deref, transfer;
+  std::unordered_map<JSObjectRef, WGPUDevice> buffers;
+};
+thread_local RangeOwners gRanges{};
+
+FN(forgetMapping) {
+  gRanges.buffers.erase((JSObjectRef)ARG(0));
+  return U(c);
+}
+void installRangeOwners(JSGlobalContextRef c) {
+  if (gRanges.links) return;
+  auto global = JSContextGetGlobalObject(c);
+  auto keep = [&](JSObjectRef o) {
+    JSValueProtect(c, o);
+    gProtectedKeys.push_back(o);
+    return o;
+  };
+  auto& r = gRanges;
+  r.links = keep(JSObjectCallAsConstructor(c, (JSObjectRef)get(c, global, "WeakMap"), 0, nullptr, nullptr));
+  r.set = keep((JSObjectRef)get(c, r.links, "set"));
+  r.lookup = keep((JSObjectRef)get(c, r.links, "get"));
+  r.drop = keep((JSObjectRef)get(c, r.links, "delete"));
+  JSValueRef cleanup = JSObjectMakeFunctionWithCallback(c, nullptr, forgetMapping);
+  r.registry = keep(JSObjectCallAsConstructor(c, (JSObjectRef)get(c, global, "FinalizationRegistry"), 1, &cleanup, nullptr));
+  r.watch = keep((JSObjectRef)get(c, r.registry, "register"));
+  r.unwatch = keep((JSObjectRef)get(c, r.registry, "unregister"));
+  r.weak = keep((JSObjectRef)get(c, global, "WeakRef"));
+  r.deref = keep((JSObjectRef)get(c, get(c, r.weak, "prototype"), "deref"));
+  r.transfer = keep((JSObjectRef)get(c, get(c, get(c, global, "ArrayBuffer"), "prototype"), "transfer"));
+}
+
+uint8_t* arrayBytes(JSContextRef c, JSObjectRef object, bool buffer) {
+  auto& r = gRanges;
+  if (!r.buffers.empty()) {
+    // both JSCore bytes pointer APIs pin the store against detachment
+    JSValueRef key = buffer ? object : JSObjectGetTypedArrayBuffer(c, object, nullptr);
+    JSValueRef owner = JSObjectCallAsFunction(c, r.lookup, r.links, 1, &key, nullptr);
+    if (!undef(c, owner)) {
+      auto* b = (BufferObj*)JSObjectGetPrivate((JSObjectRef)owner);
+      for (const auto& range : b->views->ranges)
+        if (range.bytes == key && JSObjectGetArrayBufferByteLength(c, range.bytes, nullptr) == range.size)
+          return range.data;
+    }
+  }
+  return static_cast<uint8_t*>(buffer ? JSObjectGetArrayBufferBytesPtr(c, object, nullptr)
+                                      : JSObjectGetTypedArrayBytesPtr(c, object, nullptr));
+}
+
+void finishViews(JSContextRef c, JSValueRef buffer, BufferObj* b, bool write) {
+  auto views = std::move(b->views);
+  if (!views) return;
+  auto& r = gRanges;
+  r.buffers.erase(views->weak);
+  JSValueRef token = views->weak;
+  JSObjectCallAsFunction(c, r.unwatch, r.registry, 1, &token, nullptr);
+  JSValueRef zero = JSValueMakeNumber(c, 0);
+  for (auto [bytes, offset, size, data, copyBack] : views->ranges) {
+    JSValueRef entry = bytes;
+    JSObjectCallAsFunction(c, r.drop, r.links, 1, &entry, nullptr);
+    if (size && JSObjectGetArrayBufferByteLength(c, bytes, nullptr) != size) continue;
+    if (write && copyBack && size) {
+      if (void* dst = b->buffer.GetMappedRange(offset, size)) memcpy(dst, data, size);
+    }
+    JSObjectCallAsFunction(c, r.transfer, bytes, 1, &zero, nullptr);
+  }
+  JSObjectCallAsFunction(c, r.drop, r.links, 1, &buffer, nullptr);
+}
+
+void finishDeviceViews(WGPUDevice device) {
+  auto& r = gRanges;
+  for (auto it = r.buffers.begin(); it != r.buffers.end();) {
+    if (it->second != device) { ++it; continue; }
+    JSObjectRef weak = it->first;
+    ++it;
+    JSValueRef object = JSObjectCallAsFunction(G, r.deref, weak, 0, nullptr, nullptr);
+    if (undef(G, object)) r.buffers.erase(weak);
+    else finishViews(G, object, (BufferObj*)JSObjectGetPrivate((JSObjectRef)object), false);
+  }
+}
+
+void destroyDevice(DeviceObj& device) {
+  if (device.borrowed || device.destroyed) return;
+  device.destroyed = true;
+  finishDeviceViews(device.device.Get());
+  for (auto* d : gUnsettled) if (d->buffer) {
+    auto* b = static_cast<BufferObj*>(JSObjectGetPrivate(d->buffer));
+    if (b->device == device.device.Get()) b->pending = nullptr;
+  }
+  // dawn destroys under the device mutex, but an async pipeline needs that same
+  // mutex to finish. let the workers finish before entering Destroy.
+  while (unsigned pending = device.pendingPipelines.load()) device.pendingPipelines.wait(pending);
+  if (gBeforeDeviceDestroy) gBeforeDeviceDestroy(device.device.Get());
+  device.device.Destroy();
+}
+
+void releaseDevice(JSGlobalContextRef ctx, DeviceObj* dev) {
+  if (gCachedDeviceVal == dev->wrapper) {
+    gCachedDeviceVal = nullptr;
+    gCachedDeviceHandle = nullptr;
+    clearActiveSlot(ctx, gCachedQueue);
+  }
+  JSValueUnprotect(ctx, dev->listeners);
+  dev->listeners = nullptr;
+  JSValueUnprotect(ctx, dev->wrapper);
+}
+
+void deviceLost(WGPUDevice device, wgpu::DeviceLostReason reason, const std::string& message) {
+  auto it = gDevices.find(device);
+  if (it == gDevices.end()) return;
+  auto* dev = it->second;
+  destroyDevice(*dev);
+  Deferred* loss = dev->loss;
+  gDevices.erase(it);
+  releaseDevice(G, dev);
+  JSObjectRef info = JSObjectMake(G, nullptr, nullptr);
+  set(G, info, "reason", jstr(G, reason == wgpu::DeviceLostReason::Destroyed ? "destroyed" : "unknown"));
+  set(G, info, "message", jstr(G, message));
+  settle(loss, true, info);
+}
+
+JSObjectRef wrapDevice(JSGlobalContextRef c, const wgpu::Device& device, bool borrowed) {
+  if (auto it = gDevices.find(device.Get()); it != gDevices.end()) return it->second->wrapper;
+  auto* dev = new DeviceObj();
+  dev->borrowed = borrowed;
   dev->device = device;
-  JSObjectRef o = wrap(c, dev);
+  JSObjectRef o = dev->wrapper = wrap(c, dev);
   dev->listeners = JSObjectMakeArray(c, 0, nullptr, nullptr);
   wgpu::Queue q = device.GetQueue();
   JSObjectRef qObj = wrap(c, new QueueObj(q, device));
-  for (JSObjectRef held : {o, dev->listeners}) { JSValueProtect(c, held); gDevices.push_back(held); }
-  if (G) {
-    JSValueProtect(G, qObj);
-    gProtectedKeys.push_back(qObj);
-    gCachedDeviceVal = o;
-    gCachedDeviceHandle = device.Get();
-    gCachedQueueVal = qObj;
-    gCachedQueueHandle = q.Get();
-  }
+  JSValueProtect(c, o);
+  JSValueProtect(c, dev->listeners);
+  gDevices.emplace(device.Get(), dev);
+  gCachedDeviceVal = o;
+  gCachedDeviceHandle = device.Get();
+  setActiveSlot(c, gCachedQueue, qObj, q.Get());
   set(c, o, "queue", qObj);
-  set(c, o, "lost", JSObjectMakeDeferredPromise(c, nullptr, nullptr, nullptr));
+  set(c, o, "lost", borrowed ? JSObjectMakeDeferredPromise(c, nullptr, nullptr, nullptr) : makePromise(c, &dev->loss));
   std::vector<std::string> names;
   for (auto& [n, f] : kFeatures) if (device.HasFeature(f)) names.push_back(n);
   set(c, o, "features", featuresObject(c, names));
@@ -773,21 +922,11 @@ JSObjectRef wrapDevice(JSContextRef c, DeviceObj* dev, const wgpu::Device& devic
   return o;
 }
 
-JSObjectRef sharedDeviceObject() {
-  if (!gSharedDeviceObject) {
-    auto* dev = new DeviceObj();
-    dev->borrowed = true;
-    gSharedDeviceObject = wrapDevice(G, dev, gSharedDevice);
-    JSValueProtect(G, gSharedDeviceObject);
-  }
-  return gSharedDeviceObject;
-}
-
 FN(adapterRequestDevice) {
   wgpu::Adapter adapter = SELF_H(wgpu::Adapter);
   Deferred* d; JSObjectRef p = makePromise(c, &d);
   if (gSharedDevice) {
-    gPost([d] { settle(d, true, sharedDeviceObject()); });
+    gPost([d] { settle(d, true, wrapDevice(G, gSharedDevice, true)); });
     return p;
   }
   std::vector<wgpu::FeatureName> feats;
@@ -801,8 +940,6 @@ FN(adapterRequestDevice) {
     feats.push_back(wgpu::FeatureName::ImplicitDeviceSynchronization);
   if (std::all_of(std::begin(kSurfaceFeatures), std::end(kSurfaceFeatures), [&](wgpu::FeatureName f) { return adapter.HasFeature(f); }))
     feats.insert(feats.end(), std::begin(kSurfaceFeatures), std::end(kSurfaceFeatures));
-  // the device object exists before the callback so the error callback can reach its listeners
-  auto* dev = new DeviceObj();
   wgpu::DeviceDescriptor desc{};
   // measurement switch only: PEACH_DAWN_SKIP_VALIDATION=1 shows how much of submit is dawn validation
   static const char* skip[] = {"skip_validation"};
@@ -811,26 +948,28 @@ FN(adapterRequestDevice) {
   wgpu::DawnCacheDeviceDescriptor cache{};
   peach::gpu::attachDawnCache(desc, cache);
   desc.requiredFeatureCount = feats.size(); desc.requiredFeatures = feats.data();
-  dev->post = gPost;
-  // queued as a task, as a browser fires uncapturederror: dawn may report from a thread finishing gpu work
-  desc.SetUncapturedErrorCallback([](const wgpu::Device&, wgpu::ErrorType, wgpu::StringView m, DeviceObj* dev) {
-    std::string message(m.data, m.length);
-    dev->post([dev, message = std::move(message)] { dispatchUncaptured(dev, message); });
-  }, dev);
-  desc.SetDeviceLostCallback(wgpu::CallbackMode::AllowSpontaneous, [](const wgpu::Device&, wgpu::DeviceLostReason r, wgpu::StringView m) {
-    if (r != wgpu::DeviceLostReason::Destroyed && r != wgpu::DeviceLostReason::CallbackCancelled) logGPU("webgpu device lost: %.*s", (int)m.length, m.data);
+  // dawn drains the repeating error callback before invoking the one-shot loss callback
+  auto post = std::make_shared<PeachWebGPUPost>(gPost);
+  desc.SetUncapturedErrorCallback([](const wgpu::Device& device, wgpu::ErrorType, wgpu::StringView m, PeachWebGPUPost* post) {
+    (*post)([device, message = std::string(m.data, m.length)] { dispatchUncaptured(device.Get(), message); });
+  }, post.get());
+  desc.SetDeviceLostCallback(wgpu::CallbackMode::AllowSpontaneous, [post](const wgpu::Device& device, wgpu::DeviceLostReason r, wgpu::StringView m) {
+    if (!device) return;
+    if (r != wgpu::DeviceLostReason::Destroyed) logGPU("webgpu device lost: %.*s", (int)m.length, m.data);
+    (*post)([device, r, message = std::string(m.data, m.length)] { deviceLost(device.Get(), r, message); });
   });
-  adapter.RequestDevice(&desc, wgpu::CallbackMode::AllowSpontaneous, [d, dev, adapter, post = gPost](wgpu::RequestDeviceStatus status, wgpu::Device device, wgpu::StringView m) {
-    post([d, dev, status, device, msg = std::string(m.data, m.length)] {
-    if (status != wgpu::RequestDeviceStatus::Success) { delete dev; settle(d, false, errorValue(msg)); return; }
-    settle(d, true, wrapDevice(G, dev, device));
-  }); });
+  adapter.RequestDevice(&desc, wgpu::CallbackMode::AllowSpontaneous, [d, adapter, post](wgpu::RequestDeviceStatus status, wgpu::Device device, wgpu::StringView m) {
+    (*post)([d, status, device, msg = std::string(m.data, m.length)] {
+      if (status != wgpu::RequestDeviceStatus::Success) { settle(d, false, errorValue(msg)); return; }
+      settle(d, true, wrapDevice(G, device, false));
+    });
+  });
   return p;
 }
 
 FN(deviceAddEventListener) {
   auto* dev = SELF_AS(DeviceObj);
-  if (str(c, ARG(0)) == "uncapturederror") {
+  if (dev->listeners && str(c, ARG(0)) == "uncapturederror") {
     JSValueRef fn = ARG(1);
     JSObjectRef push = (JSObjectRef)get(c, dev->listeners, "push");
     JSObjectCallAsFunction(c, push, dev->listeners, 1, &fn, nullptr);
@@ -839,7 +978,7 @@ FN(deviceAddEventListener) {
 }
 FN(deviceRemoveEventListener) {
   auto* dev = SELF_AS(DeviceObj);
-  if (str(c, ARG(0)) == "uncapturederror") {
+  if (dev->listeners && str(c, ARG(0)) == "uncapturederror") {
     unsigned n = len(c, dev->listeners);
     for (unsigned i = 0; i < n; i++) if (JSValueIsStrictEqual(c, at(c, dev->listeners, i), ARG(1))) {
       JSValueRef args[] = {JSValueMakeNumber(c, i), JSValueMakeNumber(c, 1)};
@@ -849,15 +988,6 @@ FN(deviceRemoveEventListener) {
   }
   return U(c);
 }
-void destroyDevice(DeviceObj& device) {
-  if (device.borrowed) return;
-  // dawn destroys under the device mutex, but an async pipeline needs that same
-  // mutex to finish. let the workers finish before entering Destroy.
-  while (unsigned pending = device.pendingPipelines.load()) device.pendingPipelines.wait(pending);
-  if (gBeforeDeviceDestroy) gBeforeDeviceDestroy(device.device.Get());
-  device.device.Destroy();
-}
-
 FN(deviceDestroy) { destroyDevice(*SELF_AS(DeviceObj)); return U(c); }
 FN(devicePushErrorScope) { SELF_AS(DeviceObj)->device.PushErrorScope(kErrorFilter(c, ARG(0), wgpu::ErrorFilter::Validation)); return U(c); }
 FN(devicePopErrorScope) {
@@ -916,8 +1046,11 @@ FN(deviceCreateBuffer) {
     desc.mappedAtCreation = boolean(c, getObj(c, o, KSTR("mappedAtCreation")));
   }
   auto* o = new BufferObj();
-  o->buffer = SELF_AS(DeviceObj)->device.CreateBuffer(&desc);
-  o->size = desc.size; o->usage = (uint64_t)desc.usage; o->mapState = desc.mappedAtCreation ? 2 : 0;
+  auto& device = SELF_AS(DeviceObj)->device;
+  o->buffer = device.CreateBuffer(&desc);
+  o->device = device.Get();
+  o->writable = desc.mappedAtCreation;
+  o->size = desc.size; o->usage = (uint64_t)desc.usage;
   return wrap(c, o);
 }
 FN(deviceCreateTexture) {
@@ -1035,7 +1168,7 @@ FN(deviceCreateBindGroup) {
     x.binding = (uint32_t)num(c, getObj(c, eObj, KSTR("binding")));
     Obj* ro = P(c, r);
     if (ro && ro->kind == K::Sampler) x.sampler = handleOf<wgpu::Sampler>(ro);
-    else if (ro && ro->kind == K::TextureView) x.textureView = handleOf<wgpu::TextureView>(ro);
+    else if (ro && (ro->kind == K::TextureView || ro->kind == K::Texture)) x.textureView = textureViewOf(ro);
     else if (ro && ro->kind == K::Buffer) { x.buffer = static_cast<BufferObj*>(ro)->buffer; x.size = wgpu::kWholeSize; }
     else if (r && JSValueIsObject(c, r)) {
       JSObjectRef rObj = (JSObjectRef)r;
@@ -1212,7 +1345,7 @@ FN(deviceCreateRenderPipeline) {
 // dawn compiles on its worker threads and completes spontaneously; the promise settles in a task on the realm, and a
 // failure rejects with the GPUPipelineError reason a browser gives
 template <typename Pipeline> auto pipelineSettled(DeviceObj* device, Deferred* d) {
-  auto* pending = device->borrowed ? nullptr : &device->pendingPipelines;
+  auto* pending = device->borrowed || device->destroyed ? nullptr : &device->pendingPipelines;
   if (pending) ++*pending;
   return [d, pending, post = gPost](wgpu::CreatePipelineAsyncStatus s, Pipeline pipeline, wgpu::StringView m) {
     post([d, s, pipeline, msg = std::string(m.data, m.length)] {
@@ -1695,36 +1828,106 @@ FN(queueOnSubmittedWorkDone) {
 }
 
 // ---------- buffer ----------
+JSObjectRef mapError(const std::string& message, bool aborted = false) {
+  auto error = (JSObjectRef)errorValue(message);
+  set(G, error, "name", jstr(G, aborted ? "AbortError" : "OperationError"));
+  return error;
+}
 FN(bufferMapAsync) {
   auto* b = SELF_AS(BufferObj);
   Deferred* d; JSObjectRef p = makePromise(c, &d);
+  auto mode = (wgpu::MapMode)(uint64_t)num(c, ARG(0));
   uint64_t off = (uint64_t)num(c, ARG(1));
   size_t size = undef(c, ARG(2)) ? (size_t)(b->size - off) : (size_t)num(c, ARG(2));
-  b->mapState = 1;
-  b->buffer.MapAsync((wgpu::MapMode)(uint64_t)num(c, ARG(0)), off, size, wgpu::CallbackMode::AllowSpontaneous,
-    [d, b, post = gPost](wgpu::MapAsyncStatus s, wgpu::StringView m) {
-      post([d, b, s, msg = std::string(m.data, m.length)] {
-      b->mapState = s == wgpu::MapAsyncStatus::Success ? 2 : 0;
-      if (s == wgpu::MapAsyncStatus::Success) settle(d, true, JSValueMakeUndefined(G));
-      else settle(d, false, errorValue(msg));
-    }); });
+  if (b->pending || b->buffer.GetMapState() != wgpu::BufferMapState::Unmapped) {
+    settle(d, false, mapError("the buffer is already mapped or has a pending map"));
+    return p;
+  }
+  JSValueProtect(c, self);
+  d->buffer = self;
+  b->pending = d;
+  b->writable = mode == wgpu::MapMode::Write;
+  b->buffer.MapAsync(mode, off, size, wgpu::CallbackMode::AllowSpontaneous,
+    [d, post = gPost](wgpu::MapAsyncStatus s, wgpu::StringView m) {
+      post([d, s, msg = std::string(m.data, m.length)] {
+        // unmap can race even a successful Dawn callback while its realm task is queued
+        auto* b = static_cast<BufferObj*>(JSObjectGetPrivate(d->buffer));
+        if (b->pending != d) { settle(d, false, mapError("the buffer mapping was canceled", true)); return; }
+        b->pending = nullptr;
+        if (s == wgpu::MapAsyncStatus::Success) settle(d, true, U(G));
+        else settle(d, false, mapError(msg, s == wgpu::MapAsyncStatus::Aborted));
+      });
+    });
   return p;
 }
-FN(bufferGetMappedRange) {
+template<bool direct> FN(bufferGetMappedRange) {
   auto* b = SELF_AS(BufferObj);
   uint64_t off = (uint64_t)num(c, ARG(0));
   size_t size = undef(c, ARG(1)) ? (size_t)(b->size - off) : (size_t)num(c, ARG(1));
-  void* ptr = b->buffer.GetMappedRange(off, size);
-  if (!ptr) ptr = (void*)b->buffer.GetConstMappedRange(off, size);
-  if (!ptr) return throwErr(c, exc, "getMappedRange failed");
-  // the view is valid until unmap; the glue copies out of it before calling unmap
-  return JSObjectMakeArrayBufferWithBytesNoCopy(c, ptr, size, nullptr, nullptr, nullptr);
+  if (b->pending || off > b->size || size > b->size - off) {
+    *exc = mapError("the requested range is not mapped"); return U(c);
+  }
+  const void* ptr = b->buffer.GetConstMappedRange(off, size);
+  if (!ptr) { *exc = mapError("getMappedRange failed"); return U(c); }
+  auto& r = gRanges;
+  if (!b->views) {
+    JSValueRef target = self;
+    b->views = std::make_unique<MappedViews>();
+    auto& v = *b->views;
+    v.weak = JSObjectCallAsConstructor(c, r.weak, 1, &target, nullptr);
+    JSValueRef watch[] = {self, v.weak, v.weak};
+    JSObjectCallAsFunction(c, r.watch, r.registry, 3, watch, nullptr);
+    r.buffers.emplace(v.weak, b->device);
+    v.list = JSObjectMakeArray(c, 0, nullptr, nullptr);
+    JSValueRef link[] = {self, v.list};
+    JSObjectCallAsFunction(c, r.set, r.links, 2, link, nullptr);
+  }
+  auto& v = *b->views;
+  for (const auto& range : v.ranges) {
+    if (off < range.offset + range.size && range.offset < off + size) {
+      *exc = mapError("getMappedRange overlaps a range already returned");
+      return U(c);
+    }
+  }
+  // direct_webgpu copies to and from the wasm heap. only guest-visible buffers can
+  // be transferred out of the mapping, so those need their own storage.
+  auto* data = (uint8_t*)ptr;
+  JSTypedArrayBytesDeallocator freeData = nullptr;
+  if constexpr (!direct) {
+    data = static_cast<uint8_t*>(malloc(size ? size : 1));
+    if (!data) return throwErr(c, exc, "getMappedRange allocation failed");
+    if (size) memcpy(data, ptr, size);
+    freeData = [](void* p, void*) { free(p); };
+  }
+  auto bytes = JSObjectMakeArrayBufferWithBytesNoCopy(c, data, size, freeData, nullptr, exc);
+  if (!bytes) return U(c);
+  JSObjectSetPropertyAtIndex(c, v.list, v.ranges.size(), bytes, nullptr);
+  v.ranges.push_back({bytes, off, size, data, !direct && b->writable});
+  JSValueRef link[] = {bytes, self};
+  JSObjectCallAsFunction(c, r.set, r.links, 2, link, nullptr);
+  return bytes;
 }
-FN(bufferUnmap) { auto* b = SELF_AS(BufferObj); b->buffer.Unmap(); b->mapState = 0; return U(c); }
-FN(bufferDestroy) { SELF_AS(BufferObj)->buffer.Destroy(); return U(c); }
+FN(bufferUnmap) {
+  auto* b = SELF_AS(BufferObj);
+  b->pending = nullptr;
+  finishViews(c, self, b, true);
+  b->buffer.Unmap();
+  return U(c);
+}
+FN(bufferDestroy) {
+  auto* b = SELF_AS(BufferObj);
+  b->pending = nullptr;
+  finishViews(c, self, b, false);
+  b->buffer.Destroy();
+  return U(c);
+}
 JSValueRef bufferSize(JSContextRef c, JSObjectRef self, JSStringRef, JSValueRef*) { return JSValueMakeNumber(c, (double)SELF_AS(BufferObj)->size); }
 JSValueRef bufferUsage(JSContextRef c, JSObjectRef self, JSStringRef, JSValueRef*) { return JSValueMakeNumber(c, (double)SELF_AS(BufferObj)->usage); }
-JSValueRef bufferMapState(JSContextRef c, JSObjectRef self, JSStringRef, JSValueRef*) { auto s = SELF_AS(BufferObj)->mapState; return jstr(c, s == 2 ? "mapped" : s == 1 ? "pending" : "unmapped"); }
+JSValueRef bufferMapState(JSContextRef c, JSObjectRef self, JSStringRef, JSValueRef*) {
+  auto* b = SELF_AS(BufferObj);
+  if (b->pending) return jstr(c, "pending");
+  return jstr(c, b->buffer.GetMapState() == wgpu::BufferMapState::Mapped ? "mapped" : "unmapped");
+}
 
 // ---------- texture ----------
 FN(textureCreateView) {
@@ -1774,9 +1977,8 @@ FN(encoderBeginRenderPass) {
     auto& x = colors[i];
     if (!a || !JSValueIsObject(c, a)) continue;
     JSObjectRef aObj = (JSObjectRef)a;
-    x.view = handleVal<wgpu::TextureView>(c, getObj(c, aObj, KSTR("view")));
-    Obj* rt = P(c, getObj(c, aObj, KSTR("resolveTarget")));
-    if (rt) x.resolveTarget = handleOf<wgpu::TextureView>(rt);
+    x.view = textureViewOf(P(c, getObj(c, aObj, KSTR("view"))));
+    x.resolveTarget = textureViewOf(P(c, getObj(c, aObj, KSTR("resolveTarget"))));
     JSValueRef slice = getObj(c, aObj, KSTR("depthSlice"));
     x.depthSlice = undef(c, slice) ? wgpu::kDepthSliceUndefined : (uint32_t)JSValueToNumber(c, slice, nullptr);
     x.loadOp = fastLoadOp(c, getObj(c, aObj, KSTR("loadOp")), wgpu::LoadOp::Load);
@@ -1789,7 +1991,7 @@ FN(encoderBeginRenderPass) {
   JSValueRef ds = getObj(c, dObj, KSTR("depthStencilAttachment"));
   if (!isNullish(ds) && JSValueIsObject(c, ds)) {
     JSObjectRef dsObj = (JSObjectRef)ds;
-    dsa.view = handleVal<wgpu::TextureView>(c, getObj(c, dsObj, KSTR("view")));
+    dsa.view = textureViewOf(P(c, getObj(c, dsObj, KSTR("view"))));
     dsa.depthLoadOp = fastLoadOp(c, getObj(c, dsObj, KSTR("depthLoadOp")), wgpu::LoadOp::Undefined);
     dsa.depthStoreOp = fastStoreOp(c, getObj(c, dsObj, KSTR("depthStoreOp")), wgpu::StoreOp::Undefined);
     dsa.depthClearValue = (float)num(c, getObj(c, dsObj, KSTR("depthClearValue")), NAN);
@@ -1930,6 +2132,27 @@ void expireCanvasTexture(JSContextRef c, JSObjectRef context, CanvasObj* canvas)
   canvas->current = nullptr;
   JSObjectSetPropertyForKey(c, context, KSTR("__peachLayerFrame"), U(c), kJSPropertyAttributeNone, nullptr);
 }
+void releasePendingSurface(JSContextRef c, JSObjectRef context, CanvasObj* canvas) {
+  JSValueUnprotect(c, canvas->current);
+  canvas->current = nullptr;
+  JSValueUnprotect(c, context);
+}
+void resetCanvasTexture(JSContextRef c, JSObjectRef context, CanvasObj* canvas) {
+  if (!canvas->acquire && !canvas->presentHTML) {
+    if (canvas->current) {
+      std::erase(gPendingPresent, std::pair{context, canvas});
+      releasePendingSurface(c, context, canvas);
+    }
+    canvas->surface = nullptr;
+    return;
+  }
+  expireCanvasTexture(c, context, canvas);
+  if (canvas->pendingLayerFrame && std::erase(gPendingLayerPresent, std::pair{context, canvas})) {
+    canvas->pendingLayerFrame = false;
+    JSValueUnprotect(c, context);
+  }
+  if (canvas->clearHTML) canvas->clearHTML(canvas->device.Get());
+}
 FN(canvasConfigure) {
   auto* cv = SELF_AS(CanvasObj);
   JSValueRef d = ARG(0);
@@ -1954,9 +2177,7 @@ FN(canvasConfigure) {
   cfg.alphaMode = kAlpha(c, get(c, d, "alphaMode"), wgpu::CompositeAlphaMode::Opaque);
   cfg.presentMode = wgpu::PresentMode::Fifo;
   cv->format = cfg.format; cv->configured = true;
-  cv->configuredWidth = 0;
-  if (cv->clearHTML) cv->clearHTML();
-  if (cv->dimensions) expireCanvasTexture(c, self, cv);
+  if (!cv->acquire || cv->dimensions) resetCanvasTexture(c, self, cv);
   return U(c);
 }
 FN(canvasGetCurrentTexture) {
@@ -2002,30 +2223,29 @@ FN(canvasGetCurrentTexture) {
     }
     return cv->current;
   }
-  // the canvas size can change between frames (an OffscreenCanvas width/height write); reconfigure lazily like a browser
-  if (cv->configuredWidth != cv->width || cv->configuredHeight != cv->height) {
+#ifdef __APPLE__
+  if (!cv->surface) {
+    cv->surface = peach::apple::CanvasSurface::makeSurface(gInstance, cv->layer);
     cv->config.width = std::max(1u, cv->width); cv->config.height = std::max(1u, cv->height);
     cv->surface.Configure(&cv->config);
-    cv->configuredWidth = cv->width; cv->configuredHeight = cv->height;
   }
+#endif
   wgpu::SurfaceTexture st{};
   cv->surface.GetCurrentTexture(&st);
   if (!st.texture) return throwErr(c, exc, "surface has no texture");
   auto* t = new TextureObj();
   t->texture = st.texture; t->width = cv->config.width; t->height = cv->config.height; t->format = cv->format; t->usage = cv->usage;
   cv->current = wrap(c, t); JSValueProtect(c, cv->current);
-  gPendingPresent.push_back(cv);
+  JSValueProtect(c, self);
+  gPendingPresent.emplace_back(self, cv);
   return cv->current;
 }
 FN(canvasUnconfigure) {
   auto* cv = SELF_AS(CanvasObj);
-  if (cv->acquire || cv->presentHTML) {
-    expireCanvasTexture(c, self, cv);
-    if (cv->clearHTML) cv->clearHTML();
-  } else {
-    cv->surface.Unconfigure();
-  }
+  if (cv->presentHTML) cv->device = nullptr;
+  cv->config = {};
   cv->configured = false;
+  resetCanvasTexture(c, self, cv);
   return U(c);
 }
 FN(canvasPresentLayer) {
@@ -2127,7 +2347,7 @@ void makeClasses() {
     {"createRenderBundleEncoder", deviceCreateRenderBundleEncoder, OP}, {"createQuerySet", deviceCreateQuerySet, OP}, {"pushErrorScope", devicePushErrorScope, OP}, {"popErrorScope", devicePopErrorScope, OP},
     {"addEventListener", deviceAddEventListener, OP}, {"removeEventListener", deviceRemoveEventListener, OP}, {"destroy", deviceDestroy, OP}});
   makeClass(K::Queue, "GPUQueue", {{"submit", queueSubmit, OP}, {"writeBuffer", queueWriteBuffer, OP}, {"writeTexture", queueWriteTexture, OP}, {"copyExternalImageToTexture", queueCopyExternalImageToTexture, OP}, {"onSubmittedWorkDone", queueOnSubmittedWorkDone, OP}});
-  makeClass(K::Buffer, "GPUBuffer", {{"mapAsync", bufferMapAsync, OP}, {"getMappedRange", bufferGetMappedRange, OP}, {"unmap", bufferUnmap, OP}, {"destroy", bufferDestroy, OP}},
+  makeClass(K::Buffer, "GPUBuffer", {{"mapAsync", bufferMapAsync, OP}, {"getMappedRange", bufferGetMappedRange<false>, OP}, {"unmap", bufferUnmap, OP}, {"destroy", bufferDestroy, OP}},
     {{"size", bufferSize, nullptr, RO}, {"usage", bufferUsage, nullptr, RO}, {"mapState", bufferMapState, nullptr, RO}});
   makeClass(K::Texture, "GPUTexture", {{"createView", textureCreateView, OP}, {"destroy", textureDestroy, OP}},
     {{"width", texWidth, nullptr, RO}, {"height", texHeight, nullptr, RO}, {"depthOrArrayLayers", texDepth, nullptr, RO}, {"mipLevelCount", texMips, nullptr, RO},
@@ -2169,6 +2389,10 @@ void makeClasses() {
 }  // namespace
 
 #if !PEACH_WEBGPU_HOST_LAYERS
+uint8_t* PeachWebGPUTypedArrayBytes(JSContextRef c, JSObjectRef view) {
+  return arrayBytes(c, view, false);
+}
+
 static JSObjectRef makeInterfaceConstructor(JSGlobalContextRef ctx, const char* name, JSObjectRef proto,
                                             bool bindConstructorProp = true) {
   // JSObjectMakeConstructor creates a JSCallbackConstructor whose prototype property cannot be replaced
@@ -2265,7 +2489,6 @@ JSObjectRef PeachWebGPUInstallHost(JSGlobalContextRef ctx, WGPUInstance instance
   gPost = std::move(post);
   gBeforeDeviceDestroy = std::move(beforeDeviceDestroy);
   gSharedDevice = wgpu::Device(shared);
-  gSharedDeviceObject = nullptr;
   gInstance = shared ? gSharedDevice.GetAdapter().GetInstance() : wgpu::Instance(instance);
   makeClasses();
   installHostGlobals(ctx);
@@ -2280,9 +2503,7 @@ JSObjectRef PeachWebGPUWrapHostDevice(JSGlobalContextRef ctx, WGPUDevice raw, Pe
   gInstance = device.GetAdapter().GetInstance();
   makeClasses();
   installHostGlobals(ctx);
-  auto* dev = new DeviceObj();
-  dev->borrowed = true;
-  return wrapDevice(ctx, dev, device);
+  return wrapDevice(ctx, device, true);
 }
 
 #define PEACH_GPU_HANDLE_STRUCT(wgpuKind, enumKind, objType, member) \
@@ -2306,7 +2527,7 @@ bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPUDevice* o
   return *out;
 }
 bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPUQueue* out) {
-  if (value && value == gCachedQueueVal && gCachedQueueHandle) { *out = gCachedQueueHandle; return true; }
+  if (value && value == gCachedQueue.obj && gCachedQueue.handle) { *out = static_cast<WGPUQueue>(gCachedQueue.handle); return true; }
   const auto klass = gClasses[int(K::Queue)];
   if (!klass || isNullish(value) || !JSValueIsObjectOfClass(context, value, klass)) return false;
   auto* object = static_cast<QueueObj*>(JSObjectGetPrivate((JSObjectRef)value));
@@ -2387,7 +2608,7 @@ PEACH_GPU_HANDLE_WRAP(TextureView, TextureView)
 static JSValueRef callChecked(JSContextRef c, K kind, JSValueRef selfVal, size_t argc, const JSValueRef* argv,
                               JSObjectCallAsFunctionCallback fn, JSValueRef* exc) {
   bool hit = (kind == K::Device && selfVal == gCachedDeviceVal && gCachedDeviceVal) ||
-             (kind == K::Queue && selfVal == gCachedQueueVal && gCachedQueueVal) ||
+             (kind == K::Queue && selfVal == gCachedQueue.obj && gCachedQueue.obj) ||
              (kind == K::CommandEncoder && selfVal == gActiveEnc.obj && gActiveEnc.obj) ||
              (kind == K::RenderPassEncoder && selfVal == gActivePass.obj && gActivePass.obj);
   if (!hit && kind == K::Buffer) {
@@ -2479,7 +2700,7 @@ void PeachWebGPUCallUnmapBuffer(JSContextRef c, JSValueRef buffer, JSValueRef* e
 }
 JSValueRef PeachWebGPUCallGetMappedRange(JSContextRef c, JSValueRef buffer, double offset, double size, JSValueRef* exc) {
   JSValueRef argv[2] = {JSValueMakeNumber(c, offset), JSValueMakeNumber(c, size)};
-  return callChecked(c, K::Buffer, buffer, 2, argv, bufferGetMappedRange, exc);
+  return callChecked(c, K::Buffer, buffer, 2, argv, bufferGetMappedRange<true>, exc);
 }
 JSValueRef PeachWebGPUCallMapBuffer(JSContextRef c, JSValueRef buffer, double mode, double offset, bool hasSize, double size, JSValueRef* exc) {
   JSValueRef argv[3] = {JSValueMakeNumber(c, mode), JSValueMakeNumber(c, offset), hasSize ? JSValueMakeNumber(c, size) : U(c)};
@@ -2510,7 +2731,7 @@ JSValueRef PeachWebGPUCallGetCompilationInfo(JSContextRef c, JSValueRef shader, 
 
 JSObjectRef PeachWebGPUMakeHTMLCanvasContext(JSGlobalContextRef ctx,
     std::function<bool(uint32_t*, uint32_t*)> dimensions, PeachWebGPUTask requestFrame,
-    std::function<void(WGPUDevice, WGPUTexture, bool)> present, PeachWebGPUTask clear) {
+    std::function<void(WGPUDevice, WGPUTexture, bool)> present, std::function<void(WGPUDevice)> clear) {
   auto* cv = new CanvasObj();
   cv->dimensions = std::move(dimensions);
   cv->requestFrame = std::move(requestFrame);
@@ -2524,15 +2745,14 @@ void PeachWebGPUResetHTMLCanvasContext(JSContextRef ctx, JSObjectRef context) {
   if (!canvasClass || !JSValueIsObjectOfClass(ctx, context, canvasClass)) return;
   auto* canvas = asObj<CanvasObj>(ctx, context);
   if (!canvas->clearHTML) return;
-  expireCanvasTexture(ctx, context, canvas);
-  canvas->clearHTML();
+  resetCanvasTexture(ctx, context, canvas);
 }
 
 JSObjectRef PeachWebGPUMakeLayerContext(JSGlobalContextRef ctx, JSObjectRef device,
     std::function<WGPUTexture(bool)> acquire, std::function<bool()> present,
     std::function<bool(uint32_t*, uint32_t*)> dimensions, PeachWebGPUTask requestFrame) {
   auto* cv = new CanvasObj();
-  if (!device) device = sharedDeviceObject();
+  if (!device) device = wrapDevice(ctx, gSharedDevice, true);
   cv->device = asObj<DeviceObj>(ctx, device)->device;
   cv->acquire = acquire;
   cv->present = present;
@@ -2569,40 +2789,37 @@ void PeachWebGPUPresentLayerFrames(JSGlobalContextRef ctx) {
 #ifdef __APPLE__
 JSObjectRef PeachWebGPUMakeCanvasContext(JSGlobalContextRef ctx, CAMetalLayer* layer, uint32_t width, uint32_t height) {
   auto* cv = new CanvasObj();
-  wgpu::SurfaceSourceMetalLayer src{};
-  src.layer = (__bridge void*)layer;
-  wgpu::SurfaceDescriptor sd{};
-  sd.nextInChain = &src;
-  cv->surface = gInstance.CreateSurface(&sd);
   cv->layer = layer; cv->width = width; cv->height = height;
   return wrap(ctx, cv);
 }
 
 void PeachWebGPUResizeCanvasContext(JSObjectRef canvas, uint32_t width, uint32_t height) {
   auto* cv = (CanvasObj*)JSObjectGetPrivate(canvas);
+  if (cv->width == width && cv->height == height) return;
+  resetCanvasTexture(G, canvas, cv);
   cv->width = width; cv->height = height;
 }
 
 void PeachWebGPUPresentAll(JSGlobalContextRef ctx, void (^(^presenting)(CAMetalLayer* layer))(void)) {
-  for (CanvasObj* cv : gPendingPresent) {
-    if (!cv->current) continue;
+  for (const auto& [context, cv] : gPendingPresent) {
     void (^written)(void) = presenting(cv->layer);
     cv->config.device.GetQueue().OnSubmittedWorkDone(wgpu::CallbackMode::AllowSpontaneous, [written](wgpu::QueueWorkDoneStatus, wgpu::StringView) { written(); });
     cv->surface.Present();
-    JSValueUnprotect(ctx, cv->current);
-    cv->current = nullptr;
+    releasePendingSurface(ctx, context, cv);
   }
   gPendingPresent.clear();
 }
 
 JSValueRef PeachWebGPUImportIOSurface(JSContextRef c, JSValueRef device, IOSurfaceRef surface, void (^completed)(void), JSValueRef* exc) {
-  if (!JSValueIsObject(c, device) || std::find(gDevices.begin(), gDevices.end(), (JSObjectRef)device) == gDevices.end()) {
+  WGPUDevice raw;
+  auto it = PeachWebGPUReadHandle(c, device, &raw) ? gDevices.find(raw) : gDevices.end();
+  if (it == gDevices.end() || it->second->wrapper != device || it->second->destroyed) {
     completed();
     return throwErr(c, exc, "an IOSurface imports only into a GPUDevice of this realm");
   }
   // the producer hands over a written frame: the cpu wrote it, so no producer fence
   std::string error;
-  wgpu::Texture texture = importSurface(asObj<DeviceObj>(c, device)->device, surface, {}, completed, &error);
+  wgpu::Texture texture = importSurface(it->second->device, surface, {}, completed, &error);
   if (!texture) return throwErr(c, exc, error);
   auto* o = new TextureObj();
   o->texture = texture;
@@ -2716,33 +2933,42 @@ JSValueRef PeachWebGPUReadTexture(JSContextRef c, JSObjectRef, JSObjectRef, size
   return U(c);
 }
 
-void PeachWebGPUReduceMemory() {
-  for (JSObjectRef held : gDevices)
-    if (Obj* o = (Obj*)JSObjectGetPrivate(held); o && o->kind == K::Device)
-      dawn::native::ReduceMemoryUsage(static_cast<DeviceObj*>(o)->device.Get());
+static void clearHandleCaches(JSGlobalContextRef ctx) {
+  clearActiveSlot(ctx, gActiveEnc);
+  clearActiveSlot(ctx, gActivePass);
+  gBufferCache.clear(ctx);
+  gBindGroupCache.clear(ctx);
+  gPipelineCache.clear(ctx);
+}
+
+void PeachWebGPUReduceMemory(JSGlobalContextRef ctx) {
+  clearHandleCaches(ctx);
+  JSGarbageCollect(ctx);
+  for (auto [device, dev] : gDevices)
+    if (!dev->destroyed && !dev->borrowed) dawn::native::ReduceMemoryUsage(device);
 }
 
 void PeachWebGPUClose(JSGlobalContextRef ctx) {
   // a closing realm's devices finish their gpu work and complete every callback still in flight
   // before this returns, so no dawn thread posts to the realm afterwards
-  for (JSObjectRef held : gDevices)
-    if (Obj* o = (Obj*)JSObjectGetPrivate(held); o && o->kind == K::Device) destroyDevice(*static_cast<DeviceObj*>(o));
+  for (auto& [device, dev] : gDevices) {
+    if (dev->borrowed) finishDeviceViews(device);
+    else destroyDevice(*dev);
+  }
   // destroyed devices are idle, so the fences of imports still in flight are already reached
 #ifdef __APPLE__
   endSurfaceAccesses();
 #endif
-  for (CanvasObj* canvas : gPendingPresent) {
-    if (canvas->current) JSValueUnprotect(ctx, canvas->current);
-    canvas->current = nullptr;
-  }
+  for (const auto& [context, canvas] : gPendingPresent) releasePendingSurface(ctx, context, canvas);
   gPendingPresent.clear();
   for (const auto& [context, canvas] : gPendingLayerPresent) {
     canvas->current = nullptr;
     JSValueUnprotect(ctx, context);
   }
   gPendingLayerPresent.clear();
-  for (JSObjectRef held : gDevices) JSValueUnprotect(ctx, held);
+  for (auto& [_, dev] : gDevices) releaseDevice(ctx, dev);
   gDevices.clear();
+  gSharedDevice = nullptr;
   for (JSObjectRef& proto : gClassProtos) {
     if (proto) JSValueUnprotect(ctx, proto);
     proto = nullptr;
@@ -2751,15 +2977,8 @@ void PeachWebGPUClose(JSGlobalContextRef ctx) {
     if (proto) JSValueUnprotect(ctx, proto);
     proto = nullptr;
   }
-  clearActiveSlot(ctx, gActiveEnc);
-  clearActiveSlot(ctx, gActivePass);
-  gBufferCache.clear(ctx);
-  gBindGroupCache.clear(ctx);
-  gPipelineCache.clear(ctx);
-  gCachedDeviceVal = nullptr;
-  gCachedDeviceHandle = nullptr;
-  gCachedQueueVal = nullptr;
-  gCachedQueueHandle = nullptr;
+  clearHandleCaches(ctx);
+  gRanges = {};
   for (JSValueRef k : gProtectedKeys) JSValueUnprotect(ctx, k);
   gProtectedKeys.clear();
   ++gKeyEpoch;
@@ -2768,11 +2987,12 @@ void PeachWebGPUClose(JSGlobalContextRef ctx) {
 #ifdef __APPLE__
   gLastProcessEvents = 0;
 #endif
-  for (Deferred* d : gUnsettled) { JSValueUnprotect(ctx, d->resolve); JSValueUnprotect(ctx, d->reject); delete d; }
+  for (Deferred* d : gUnsettled) releaseDeferred(ctx, d);
   gUnsettled.clear();
   gPost = {};
   gBeforeDeviceDestroy = {};
   gInstance = nullptr;
+  G = nullptr;
 }
 
 void PeachWebGPUPrewarmCache() { peach::gpu::prewarmDawnCache(); }

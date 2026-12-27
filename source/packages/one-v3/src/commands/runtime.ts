@@ -332,7 +332,7 @@ export function installNativeCommands(
   if (platform === 'linux')
     globalThis.peachCommandRole = (role, perform, window) =>
       __peachCall('commandRole', role, Number(perform), window)
-  if (platform === 'ios' || platform === 'android')
+  if (platform === 'ios' || platform === 'android' || platform === 'windows')
     globalThis.peachCommandRole = (role, perform) =>
       __peachCall('commandRole', role, Number(perform))
 }

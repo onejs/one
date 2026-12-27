@@ -2,6 +2,7 @@
 #define PEACH_PAINT_BOX_GEOMETRY_H_
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -12,6 +13,7 @@ namespace peach_box {
 
 // a box with iOS continuous corners
 SkPath continuousRect(const SkRect& box, double radius);
+SkPath continuousRect(const SkRect& box, const std::array<double, 4>& radii);
 bool strokeContains(double x, double y, double w, double h, const double* radii, double squircle,
                     double width, double outset, bool ellipse);
 

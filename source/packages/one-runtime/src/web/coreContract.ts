@@ -88,6 +88,7 @@ export const EventType = {
   contextMenu: 22,
   valuesChanged: 23,
   cssMotion: 24,
+  controlStyle: 25,
 } as const
 export type EventType = (typeof EventType)[keyof typeof EventType]
 
@@ -391,6 +392,7 @@ export type PeachEvent =
   | PeachCssMotionEvent
   | (EventBase & { type: typeof EventType.textSelect })
   | (EventBase & { type: typeof EventType.textLink })
+  | (EventBase & { type: typeof EventType.controlStyle })
   | (EventBase & {
       type: typeof EventType.contextMenu
       surfaceX: number

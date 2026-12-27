@@ -9,7 +9,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.RenderEffect;
+import android.graphics.PorterDuff;
 import android.graphics.Shader;
 import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
@@ -22,6 +22,7 @@ import android.os.Build;
 import android.util.DisplayMetrics;
 import android.util.LongSparseArray;
 import android.util.TypedValue;
+import android.text.Layout;
 import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -32,6 +33,7 @@ import android.view.inputmethod.InputMethodManager;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
+import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeProvider;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.CompoundButton;
@@ -67,6 +69,13 @@ import java.util.function.LongSupplier;
 import kotlin.Unit;
 
 public final class PeachMount {
+  // a filter leaves the theme's stateful tint in place when the page clears its color
+  static void tint(Drawable drawable, Integer color) {
+    if (drawable == null) return;
+    if (color == null) drawable.clearColorFilter();
+    else drawable.mutate().setColorFilter(color, PorterDuff.Mode.SRC_IN);
+  }
+
   private static final int TEXT = 1;
   private static final int IMAGE = 2;
   private static final int SCROLL = 3;
@@ -91,7 +100,7 @@ public final class PeachMount {
   private static final int INTERFACE_INHERIT = 0;
   private static final int INTERFACE_DARK = 2;
 
-  private interface ScrollIndicators {
+  private interface ScrollIndicators extends PeachBackground.Content {
     void flash();
     default boolean contained() { return false; }
     default void stopCoast() {}
@@ -163,7 +172,7 @@ public final class PeachMount {
     }
   }
 
-  private static final class PictureView extends ImageView {
+  private static final class PictureView extends ImageView implements PeachBackground.Content {
     private boolean repeat;
     private Paint tilePaint;
     private Matrix tileMatrix;
@@ -186,13 +195,9 @@ public final class PeachMount {
     }
 
     @Override public void draw(Canvas canvas) {
-      int saved = PeachBackground.beginDraw(this, canvas);
-      try {
-        super.draw(canvas);
-      } finally {
-        PeachBackground.endDraw(this, canvas, saved);
-      }
+      PeachBackground.drawView(this, canvas);
     }
+    @Override public void drawContent(Canvas canvas) { super.draw(canvas); }
 
     @Override protected void onDraw(Canvas canvas) {
       Drawable drawable = getDrawable();
@@ -217,19 +222,15 @@ public final class PeachMount {
     }
   }
 
-  private static final class Box extends FrameLayout {
+  private static final class Box extends FrameLayout implements PeachBackground.Content {
     final PeachContentClip clip = new PeachContentClip(this);
 
     Box(Context context) { super(context); }
 
     @Override public void draw(Canvas canvas) {
-      int saved = PeachBackground.beginDraw(this, canvas);
-      try {
-        super.draw(canvas);
-      } finally {
-        PeachBackground.endDraw(this, canvas, saved);
-      }
+      PeachBackground.drawView(this, canvas);
     }
+    @Override public void drawContent(Canvas canvas) { super.draw(canvas); }
 
     @Override protected void dispatchDraw(Canvas canvas) {
       int saved = clip.apply(canvas);
@@ -1378,14 +1379,13 @@ public final class PeachMount {
           // a stretched edge asks to be drawn again for as long as it is held, and goes nowhere
           @Override public void draw(Canvas canvas) {
             drag.drawing = true;
-            int saved = PeachBackground.beginDraw(this, canvas);
             try {
-              super.draw(canvas);
+              PeachBackground.drawView(this, canvas);
             } finally {
-              PeachBackground.endDraw(this, canvas, saved);
               drag.drawing = false;
             }
           }
+          @Override public void drawContent(Canvas canvas) { super.draw(canvas); }
 
           @Override public void postInvalidateOnAnimation() {
             super.postInvalidateOnAnimation();
@@ -1502,14 +1502,13 @@ public final class PeachMount {
           // a stretched edge asks to be drawn again for as long as it is held, and goes nowhere
           @Override public void draw(Canvas canvas) {
             drag.drawing = true;
-            int saved = PeachBackground.beginDraw(this, canvas);
             try {
-              super.draw(canvas);
+              PeachBackground.drawView(this, canvas);
             } finally {
-              PeachBackground.endDraw(this, canvas, saved);
               drag.drawing = false;
             }
           }
+          @Override public void drawContent(Canvas canvas) { super.draw(canvas); }
 
           @Override public void postInvalidateOnAnimation() {
             super.postInvalidateOnAnimation();
@@ -1612,7 +1611,7 @@ public final class PeachMount {
         }
         PeachStackToolbar.Props toolbar = toolbarProps.get(handle);
         if (toolbar != null) {
-          PeachStackToolbar view = new PeachStackToolbar(context,
+          PeachStackToolbar view = new PeachStackToolbar(context, () -> canStartNativeInput.test(handle),
               (event, payload) -> containerEvents.send(handle, event, payload));
           view.configure(toolbar);
           return new Node(view, null);
@@ -1721,7 +1720,8 @@ public final class PeachMount {
         }
         KeyboardGesture gesture = keyboardGestures.get(handle);
         if (gesture != null) {
-          PeachKeyboardGestureArea area = new PeachKeyboardGestureArea(context);
+          PeachKeyboardGestureArea area = new PeachKeyboardGestureArea(context,
+              ((PeachActivity) root.getContext())::keyboardSettles);
           gesture.apply(area);
           return new Node(area, area);
         }
@@ -2690,7 +2690,7 @@ public final class PeachMount {
   }
 
   private void node(long handle, long parentHandle, int kind, boolean horizontal, int cssScroll,
-                    int accessibility, int interfaceStyle,
+                    int accessibility, boolean accessibilityChanged, int interfaceStyle,
                     double x, double y, double width, double height, float opacity,
                     int background, int foreground, float fontSize, int fontWeight, boolean clips,
                     int image, boolean pixelated, boolean imageRepeat, double imageX, double imageY,
@@ -2917,12 +2917,11 @@ public final class PeachMount {
     } else if (node.background == null || revChanged || (sizeChanged && node.background.hasTileLayers())) {
       node.background = PeachBackground.updateOrCreate(
           node.background, core, handle, backgroundRevision != 0, metrics.density, images);
-      // hwui turns a blur effect's radius into the sigma 0.57735 * radius + 0.5
-      float sigma = node.background.blurSigma;
+      float sigma = view instanceof PeachBackground.Content && node.background.clipsContent()
+          ? 0 : node.background.blurSigma;
       if (sigma != node.blurSigma) {
         node.blurSigma = sigma;
-        view.setRenderEffect(sigma > 0.5f ? RenderEffect.createBlurEffect((sigma - 0.5f) / 0.57735f,
-            (sigma - 0.5f) / 0.57735f, Shader.TileMode.DECAL) : null);
+        view.setRenderEffect(PeachBackground.blurEffect(sigma));
       }
       node.backgroundRevision = backgroundRevision;
       node.backgroundWidth = width;
@@ -2993,6 +2992,7 @@ public final class PeachMount {
       }
     }
     PeachAccessibility.setImportance(view, accessibility);
+    if (accessibilityChanged) view.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
     if (kind == SCROLL) view.setClipToOutline(clips);
     // css rounds replaced content with its box, whatever its overflow
     else if (view instanceof PictureView) view.setClipToOutline(radii != null);
@@ -3038,12 +3038,12 @@ public final class PeachMount {
         label.setTextSize(TypedValue.COMPLEX_UNIT_PX, (float) Math.ceil(fontPixels));
         label.setTypeface(fieldTypeface(paragraph, fontWeight));
         if (node.paragraph != null) field.applyParagraph(node.paragraph, metrics.density);
-        field.applyDOMPadding(core, metrics.density);
+        if (field.isDOMInput()) applyDOMField(field, handle);
       } else if (label instanceof PeachDOMPicker) {
         label.setTextColor(foreground);
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSize);
         label.setTypeface(fieldTypeface(paragraph, fontWeight));
-        ((PeachDOMPicker) label).applyDOMPadding(core, handle, metrics.density);
+        applyDOMField(label, handle);
       } else if (paragraph != null) paragraph.apply(label, metrics.density, true);
     } else if (view instanceof PeachVector) {
       ((PeachVector) view).update(core, handle, pixelWidth, pixelHeight, metrics.density);
@@ -3118,6 +3118,20 @@ public final class PeachMount {
       }
     }
     node.drawn.position(scrollX(node), node.view.getScrollY());
+  }
+
+  private final int[] domField = new int[6];
+  private static native boolean readDOMField(long core, long node, float density, int[] field);
+
+  private void applyDOMField(TextView view, long handle) {
+    if (!readDOMField(core, handle, metrics.density, domField)) return;
+    if (view.getPaddingLeft() != domField[0] || view.getPaddingTop() != domField[1]
+        || view.getPaddingRight() != domField[2] || view.getPaddingBottom() != domField[3])
+      view.setPadding(domField[0], domField[1], domField[2], domField[3]);
+    int gravity = (view.getGravity() & Gravity.VERTICAL_GRAVITY_MASK) | domField[4];
+    if (view.getGravity() != gravity) view.setGravity(gravity);
+    int justify = domField[5] != 0 ? Layout.JUSTIFICATION_MODE_INTER_WORD : Layout.JUSTIFICATION_MODE_NONE;
+    if (view.getJustificationMode() != justify) view.setJustificationMode(justify);
   }
 
   private PeachText.Paragraph readParagraph(Node node, long handle) {

@@ -844,6 +844,8 @@ class LayerTree {
             const bool image = backgroundImage || imageMask;
             if ((rawKind & kPaintBackgroundClips) && !backgroundImage &&
                 kind != kPaintFillItem && kind != kPaintGradientItem) return false;
+            if (const auto mode = (rawKind & kPaintBlendMask) >> kPaintBlendShift;
+                mode && ((!backgroundImage && kind != kPaintGradientItem) || mode < 14 || mode > 28)) return false;
             if ((rawKind & kPaintNearest) && !backgroundImage &&
                 kind != kPaintCssBorderImageItem && kind != kPaintImageItem) return false;
             if (kind == kPaintBorderAreaMaskItem && (size != 2 || !whole(value[0], 0, 2147483648.0)))

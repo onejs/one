@@ -98,6 +98,27 @@ export function recipeSha(emcc: string): string {
   recipeDigests.set(emcc, digest)
   return digest
 }
+export function prepareSideLink(cache: string, key: string, outputs: readonly string[]) {
+  if (existsSync(cache)) {
+    const {
+      key: saved,
+      outputs: hashes,
+    }: { key?: string; outputs?: Record<string, string> } = JSON.parse(read(cache))
+    if (
+      saved === key &&
+      hashes &&
+      Object.keys(hashes).length === outputs.length &&
+      outputs.every((path) => hashes[path] && hashes[path] === contentSha(path))
+    )
+      return
+  }
+  return () =>
+    writeJson(cache, {
+      key,
+      outputs: Object.fromEntries(outputs.map((path) => [path, sha(bytes(path))])),
+    })
+}
+
 export function buildJobs(): number {
   const raw = Number(
     process.env.JOBS ??

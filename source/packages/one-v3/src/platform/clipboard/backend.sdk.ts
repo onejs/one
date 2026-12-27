@@ -176,10 +176,12 @@ export const domPasteboard = {
     UIPasteboard.general.items = await Promise.all(
       items.map(async (item) => {
         const entries = await Promise.all(
-          Object.entries(item).map(async ([mime, data]) => [
-            formats.get(mime)!,
-            NSData.initData(await data.arrayBuffer()),
-          ]),
+          Object.entries(item)
+            .filter(([mime]) => formats.has(mime))
+            .map(async ([mime, data]) => [
+              formats.get(mime)!,
+              NSData.initData(await data.arrayBuffer()),
+            ]),
         )
         return Object.fromEntries(entries)
       }),

@@ -1902,11 +1902,14 @@ private fun RenderComposeNodeBody(
             )
         "icon" -> {
             val fontScale = LocalDensity.current.fontScale.takeIf { it > 0 } ?: 1f
+            val size = props.fontSize.composeIconTextUnit(fontScale)
             Text(
                 text = props.text.orEmpty(),
                 modifier = modifier,
                 fontFamily = materialSymbolsFontFamily(props.iconFilled),
-                fontSize = props.fontSize.composeIconTextUnit(fontScale),
+                fontSize = size,
+                // the theme's text line would push a small symbol out of its own box
+                lineHeight = size,
             )
         }
         "button" -> RenderComposeButton(node, props, modifier)

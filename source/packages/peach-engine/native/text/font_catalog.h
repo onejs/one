@@ -69,6 +69,8 @@ class FontCatalog {
     std::string fullName;
     std::vector<Axis> axes;
     std::vector<Candidate> candidates;
+    // whether the optical size follows the point size
+    bool sizesItself = false;
   };
   const Face* systemFace() const;
   sk_sp<skia::textlayout::TypefaceFontProvider> provider_;

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -14,6 +15,7 @@ import { dirname, join, resolve } from 'node:path'
 import { withKernelLock } from '../../../../scripts/lib/kernel-lock'
 import { builderArchive } from '../../scripts/builder-archive'
 import { androidCompilerCommand } from './compiler'
+import { linuxVMLauncher, restoreLinuxVMKernel } from './linux-vm/kernel'
 import { androidBunNdk } from './sdk'
 import type { AndroidRuntimeTarget } from './runtime'
 
@@ -79,12 +81,22 @@ export function androidBunCompilerFiles(engine: string, target: AndroidRuntimeTa
   }
 }
 
-export function androidBunCompiler(
+export async function androidBunCompiler(
   engine: string,
-  target: AndroidRuntimeTarget = 'android',
-) {
+  target: AndroidRuntimeTarget,
+  work: string,
+): Promise<[string, ...string[]]> {
   const { bun, sysroot, emulator } = androidBunCompilerFiles(engine, target)
-  return androidCompilerCommand(sysroot, bun, emulator)
+  const vm = process.platform === 'darwin'
+  if (!vm && emulator) return androidCompilerCommand(sysroot, bun, emulator)
+  // the Mac VM and native Linux x86_64 both execute the linker, archived without +x
+  const staged = join(work, 'android-sysroot')
+  rmSync(staged, { recursive: true, force: true })
+  cpSync(sysroot, staged, { recursive: true })
+  chmodSync(join(staged, 'system/bin/linker64'), 0o755)
+  return vm
+    ? [linuxVMLauncher(), await restoreLinuxVMKernel(), staged, bun]
+    : androidCompilerCommand(staged, bun, undefined)
 }
 
 export async function restoreAndroidBunEngine(target: AndroidRuntimeTarget = 'android') {

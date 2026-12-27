@@ -2,6 +2,7 @@ import { writeUtf8 } from '../../web/client'
 import { REACT_PROP_TYPES } from '../../web/dom-events'
 import { cssPropertyName, type InlineStyle } from './dom-inline-style'
 import { DOM_ROUTE_INDEX } from './dom-route-record'
+import { surfaceTables, type ClassTable } from './surface-tables'
 import type { PeachCore } from '../../web/coreContract'
 
 // element_state.h: the element record's listen words. a routed type's
@@ -101,13 +102,11 @@ function sameDeclarations(next: object | undefined, prior: object | undefined) {
   return count === 0
 }
 
-type ClassTable = Map<string, { id: number; committed?: boolean }>
 type CoreCssCaps = {
   residentV2: boolean
   residentV1: boolean
   sharedText: boolean
 }
-const classTables = new WeakMap<object, { surface: number; classes: ClassTable }>()
 const coreCssCaps = new WeakMap<object, CoreCssCaps>()
 
 function getCoreCssCaps(core: Pick<PeachCore, 'extension'>): CoreCssCaps {
@@ -147,11 +146,8 @@ export class CssRecords {
     const v2 = surface > 0 && !!caps?.residentV2
     this.classLimit = v2 ? 1024 : 128
     this.sharedText = !!caps?.sharedText
-    if (core && (v2 || (surface && caps?.residentV1))) {
-      const previous = classTables.get(core)
-      this.resident = previous?.surface === surface ? previous.classes : new Map()
-      classTables.set(core, { surface, classes: this.resident })
-    }
+    if (core && (v2 || (surface && caps?.residentV1)))
+      this.resident = surfaceTables(core, surface).classes
   }
 
   reset() {

@@ -64,6 +64,7 @@ enum RecordFlags {
   kSwiftGeometryReader = 1u << 24, kSwiftGeometrySource = 1u << 25, kSwiftGeometrySafeArea = 1u << 26,
   kSwiftGeometryFlags = kSwiftGeometryReader | kSwiftGeometrySource | kSwiftGeometrySafeArea,
   kFabricMaskSlot = 1u << 27,
+  kImportedOneNode = 1u << 8,
   kRotationUsesArrivingFrame = 1u << 28,
   kImportedReactChild = 1u << 29,
   kFieldPlaceholder = 1u << 30,

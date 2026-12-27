@@ -12,7 +12,7 @@ import {
 } from '../core/web/input-record'
 import { opCode } from '../core/web/op-code'
 import { polylineRecord, readPolylineRecord } from '../core/web/polyline-record'
-import { readStaticTemplate } from '../core/web/static-template'
+import { surfaceTables, type Definition } from '../core/web/surface-tables'
 import { sameRecord } from '../ios/container-record'
 import { utf8 } from './client'
 import {
@@ -68,12 +68,6 @@ const templateOp = /* @__PURE__ */ opCode('instantiateTemplate')
 // a commit hands its finished rows down in runs this long while it is still writing
 const STREAM_WORDS = 2048 * COMMIT_WORDS
 
-type TemplateDefinition = { id: number; registered: Set<PeachSurface> }
-const templateIds = new WeakMap<
-  PeachCore,
-  { next: number; ids: WeakMap<Uint8Array, TemplateDefinition> }
->()
-
 type CoreCommitCaps = {
   packsCssCreation: boolean
   streams: boolean
@@ -110,7 +104,7 @@ export class Commit {
   private recognizers = 0
   private resources = 0
   private responders: PeachNode[] = []
-  private templateDefinitions?: Set<TemplateDefinition>
+  private templateDefinitions?: Set<Definition>
   private result: Uint32Array = new Uint32Array()
   readonly packsCssCreation: boolean
   private readonly streams: boolean
@@ -249,18 +243,16 @@ export class Commit {
     this.append(CommitOp.remove, node, retiring ? 1 : 0)
   }
   instantiateTemplate(bytes: Uint8Array, count: number) {
-    let core = templateIds.get(this.core)
-    if (!core) templateIds.set(this.core, (core = { next: 0, ids: new WeakMap() }))
-    let definition = core.ids.get(bytes)
+    const table = surfaceTables(this.core, this.surface)
+    const templates = (table.templates ??= new WeakMap<Uint8Array, Definition>())
+    let definition = templates.get(bytes)
     if (!definition) {
-      definition = { id: ++core.next, registered: new Set() }
-      core.ids.set(bytes, definition)
+      definition = { id: ++table.nextTemplate }
+      templates.set(bytes, definition)
     }
     const first = -(this.nodes + 1)
     this.nodes += count
-    const define =
-      !definition.registered.has(this.surface) &&
-      !this.templateDefinitions?.has(definition)
+    const define = !definition.committed && !this.templateDefinitions?.has(definition)
     this.append(templateOp, first, definition.id, 0, 0, define ? bytes : undefined, count)
     if (define) (this.templateDefinitions ??= new Set()).add(definition)
     return first
@@ -422,7 +414,8 @@ export class Commit {
         )
       : replayCommit(this.core, this.surface, words, payload)
     this.payload.commitClasses()
-    this.templateDefinitions?.forEach(({ registered }) => registered.add(this.surface))
+    if (this.templateDefinitions)
+      for (const definition of this.templateDefinitions) definition.committed = true
   }
   reset() {
     this.used = 0
@@ -453,15 +446,6 @@ export class Commit {
   }
 }
 
-type ReplayedTemplate = {
-  bytes: Uint8Array
-  nodes: ReturnType<typeof readStaticTemplate>
-}
-const replayTemplates = new WeakMap<
-  PeachCore,
-  Map<PeachSurface, Map<number, ReplayedTemplate>>
->()
-
 // the DOM adapter replays the records through its transaction API.
 function replayCommit(
   core: PeachCore,
@@ -474,10 +458,6 @@ function replayCommit(
     recognizers: number[] = [],
     resources: number[] = []
   const releases: number[] = []
-  let definitions: Map<number, ReplayedTemplate> | undefined
-  let surfaces = replayTemplates.get(core)
-  const registered = surfaces?.get(surface)
-  const template = (id: number) => definitions?.get(id) ?? registered?.get(id)
   const resolve = (value: number) => {
     if (value === 0 || handleHigh(value)) return value
     const created = recognizers[value - 1]
@@ -493,28 +473,7 @@ function replayCommit(
       const row = commands.subarray(at, at + COMMIT_WORDS)
       if (row[0] === CommitOp.create)
         nodes.push(txn.create(Object.values(NodeKind)[row[11]!]!))
-      else if (row[0] === templateOp) {
-        const id = row[3]!
-        if (row[10]) {
-          const bytes = payload.subarray(row[9], row[9]! + row[10])
-          const previous = template(id)
-          if (previous) {
-            if (!sameRecord(bytes, previous.bytes))
-              throw new Error('conflicting static template')
-          } else {
-            const saved = bytes.slice()
-            ;(definitions ??= new Map()).set(id, {
-              bytes: saved,
-              nodes: readStaticTemplate(saved, row[11]!),
-            })
-          }
-        }
-        const record = template(id)?.nodes
-        if (!record || record.length !== row[11] || row[1] !== nodes.length + 1)
-          throw new Error('invalid static template')
-        for (const { text } of record)
-          nodes.push(txn.create(text ? NodeKind.text : NodeKind.box))
-      } else if (row[0] === CommitOp.resource)
+      else if (row[0] === CommitOp.resource)
         resources.push(
           core.resourceCreate(
             decoder.decode(payload.subarray(row[9], row[9]! + row[10]!)),
@@ -543,18 +502,6 @@ function replayCommit(
         case CommitOp.remove:
           txn.remove(node())
           break
-        case templateOp: {
-          if (!txn.setCssElement) throw new Error('native CSS is unavailable')
-          const start = row[1]! - 1
-          const record = template(row[3]!)!.nodes
-          for (const [index, { parent, css, text }] of record.entries()) {
-            const target = nodes[start + index]!
-            txn.setCssElement(target, css)
-            if (text) txn.setText(target, decoder.decode(text))
-            if (parent) txn.insert(nodes[start + parent - 1]!, target, NODE_NONE)
-          }
-          break
-        }
         case CommitOp.insert:
           txn.insert(
             handle(row[3]!, row[4]!, nodes),
@@ -649,14 +596,6 @@ function replayCommit(
     txn.abandon()
     for (const resource of resources) core.resourceRelease(resource)
     throw error
-  }
-  if (definitions) {
-    if (registered) {
-      for (const [id, record] of definitions) registered.set(id, record)
-    } else {
-      if (!surfaces) replayTemplates.set(core, (surfaces = new Map()))
-      surfaces.set(surface, definitions)
-    }
   }
   for (const resource of releases) core.resourceRelease(resource)
   const result = new Uint32Array(

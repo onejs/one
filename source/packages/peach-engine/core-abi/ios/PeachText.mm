@@ -65,9 +65,18 @@ static NSString* const PeachPillEndKernAttribute = @"PeachPillEndKern";
 }
 @end
 
+NSTextAlignment PeachTextAlignment(uint32_t align) {
+  // RCTResolveTextAlignment for a left-to-right layout; unset stays natural
+  switch (align) {
+    case PEACH_ENUM_textAlign_center: return NSTextAlignmentCenter;
+    case PEACH_ENUM_textAlign_right: case PEACH_ENUM_textAlign_end: return NSTextAlignmentRight;
+    case PEACH_ENUM_textAlign_justify: return NSTextAlignmentJustified;
+    default: return NSTextAlignmentLeft;
+  }
+}
+
 namespace {
 NSLineBreakMode lineBreak(uint32_t ellipsize);
-NSTextAlignment alignment(uint32_t align);
 
 }
 
@@ -323,16 +332,6 @@ NSArray* variantFeatures(uint32_t variant) {
 
 UIColor* color(const float rgba[4]) {
   return [UIColor colorWithRed:rgba[0] green:rgba[1] blue:rgba[2] alpha:rgba[3]];
-}
-
-NSTextAlignment alignment(uint32_t align) {
-  // RCTResolveTextAlignment for a left-to-right layout; unset stays natural
-  switch (align) {
-    case PEACH_ENUM_textAlign_center: return NSTextAlignmentCenter;
-    case PEACH_ENUM_textAlign_right: case PEACH_ENUM_textAlign_end: return NSTextAlignmentRight;
-    case PEACH_ENUM_textAlign_justify: return NSTextAlignmentJustified;
-    default: return NSTextAlignmentLeft;
-  }
 }
 
 NSString* transformed(NSString* string, uint32_t transform) {
@@ -838,6 +837,25 @@ static void updateDocumentSelection(CAShapeLayer* __strong& selection, CALayer* 
   }
 }
 
+// uikit reparents a flattened paragraph to the view that lists it. its ink
+// stays in the original view, including as that view scrolls.
+@interface PeachPassiveTextElement : UIAccessibilityElement
+@property(nonatomic, weak) UIView* host;
+@property(nonatomic) CGRect frameInHost;
+@end
+@implementation PeachPassiveTextElement
+- (CGRect)accessibilityFrame {
+  UIView* view = self.host;
+  return view ? UIAccessibilityConvertFrameToScreenCoordinates(_frameInHost, view) : CGRectZero;
+}
+- (CGRect)accessibilityFrameInContainerSpace {
+  UIView* view = self.host;
+  id parent = self.accessibilityContainer;
+  return view && view != parent && [parent isKindOfClass:UIView.class]
+    ? [view convertRect:_frameInHost toView:parent] : _frameInHost;
+}
+@end
+
 @interface PeachPassiveParagraphLayer ()
 - (void)showInk:(const ParagraphImage&)image tinted:(BOOL)tinted;
 - (BOOL)retintInk:(const InlineTextPaint&)paint bounds:(CGRect)bounds scale:(CGFloat)scale;
@@ -854,10 +872,8 @@ static void updateDocumentSelection(CAShapeLayer* __strong& selection, CALayer* 
   peach_core* accessibilityCore;
   peach_node accessibilityNode;
   __weak id accessibilityLifetime;
-  UIAccessibilityElement* accessibilityElement;
-  __weak UIView* lastAccessibilityContainer;
+  PeachPassiveTextElement* accessibilityElement;
   NSString* lastAccessibilityLabel;
-  CGRect lastAccessibilityFrame;
   CAShapeLayer* documentSelection;
   // monochrome glyph coverage filled with the text color, so a color change only retints it
   CALayer* tintedInk;
@@ -989,13 +1005,12 @@ static void updateDocumentSelection(CAShapeLayer* __strong& selection, CALayer* 
     }
   }
   if (!label.length) return nil;
-  if (!accessibilityElement || lastAccessibilityContainer != view) {
-    accessibilityElement = [[UIAccessibilityElement alloc] initWithAccessibilityContainer:view];
+  if (accessibilityElement.host != view) {
+    accessibilityElement = [[PeachPassiveTextElement alloc] initWithAccessibilityContainer:view];
+    accessibilityElement.host = view;
     accessibilityElement.accessibilityTraits = UIAccessibilityTraitStaticText;
     accessibilityElement.accessibilityIdentifier = PeachAccessibilityDefaultIdentifier(accessibilityNode);
-    lastAccessibilityContainer = view;
     lastAccessibilityLabel = nil;
-    lastAccessibilityFrame = CGRectNull;
   }
   CGRect frame = [self convertRect:self.bounds toLayer:view.layer];
   if (!rasterLayout) {
@@ -1013,10 +1028,7 @@ static void updateDocumentSelection(CAShapeLayer* __strong& selection, CALayer* 
     lastAccessibilityLabel = [label copy];
     accessibilityElement.accessibilityLabel = lastAccessibilityLabel;
   }
-  if (!CGRectEqualToRect(lastAccessibilityFrame, frame)) {
-    lastAccessibilityFrame = frame;
-    accessibilityElement.accessibilityFrameInContainerSpace = frame;
-  }
+  accessibilityElement.frameInHost = frame;
   return accessibilityElement;
 }
 @end
@@ -1350,7 +1362,7 @@ struct ParagraphStyleKeyHash {
       attributes[NSParagraphStyleAttributeName] = found->second;
     } else {
       NSMutableParagraphStyle* style = [NSMutableParagraphStyle new];
-      if (hasAlignment) style.alignment = alignment(paragraph->text_align);
+      if (hasAlignment) style.alignment = PeachTextAlignment(paragraph->text_align);
       if (hasDirection)
         style.baseWritingDirection = paragraph->writing_direction == PEACH_ENUM_writingDirection_rtl
           ? NSWritingDirectionRightToLeft : NSWritingDirectionLeftToRight;
@@ -1523,7 +1535,7 @@ struct ParagraphStyleKeyHash {
   __block CGFloat linesHeight = 0, firstBaseline = 0, lastBaseline = 0, ascender = 0, pillWidth = 0;
   const BOOL unbounded = (!std::isfinite(maximum) || maximum >= CGFLOAT_MAX * 0.5);
   const NSTextAlignment align = record->paragraph.text_align != PEACH_ENUM_textAlign_COUNT
-    ? alignment(record->paragraph.text_align) : NSTextAlignmentLeft;
+    ? PeachTextAlignment(record->paragraph.text_align) : NSTextAlignmentLeft;
   NSString* string = storage.string;
   [manager enumerateLineFragmentsForGlyphRange:glyphs usingBlock:^(CGRect rect, CGRect used,
       NSTextContainer*, NSRange lineGlyphs, BOOL*) {
@@ -2722,7 +2734,7 @@ static void drawTextKitParagraph(PeachTextLayout* layout,
   const CGFloat drawW = layout->_size.width;
   const BOOL unbounded = (!std::isfinite(drawW) || drawW >= CGFLOAT_MAX * 0.5);
   const NSTextAlignment align = layout->_props.text_align != PEACH_ENUM_textAlign_COUNT
-    ? alignment(layout->_props.text_align) : NSTextAlignmentLeft;
+    ? PeachTextAlignment(layout->_props.text_align) : NSTextAlignmentLeft;
   NSString* str = storage.string;
   [manager enumerateLineFragmentsForGlyphRange:glyphs usingBlock:^(CGRect rect, CGRect,
       NSTextContainer* tc, NSRange lineGlyphs, BOOL*) {

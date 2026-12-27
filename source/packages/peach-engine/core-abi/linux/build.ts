@@ -5,11 +5,11 @@ import { parseArgs } from 'node:util'
 import { readCoreABI } from '../apple/runtime'
 import { parseSanitize } from '../build/cpp-checks'
 import { nativeSkiaLibraries, nativeSkiaTree } from '../closure/nativeSkia'
-import { bunEngineRoot } from '../desktop/bun-engine'
+import { desktopHostCompiler } from '../desktop/bun-engine'
 import { bundleDesktopApp } from '../desktop/bundle'
 import { nativeBundleOptions } from '../native/bundle-options'
 import { linkLinuxHost } from './link'
-import { linuxArch, writeLinuxRuntime } from './runtime'
+import { linuxArch, linuxRuntimeFiles, writeLinuxRuntime } from './runtime'
 
 const { values } = parseArgs({
   options: {
@@ -73,9 +73,7 @@ if (values.routes) {
 if (values['bundle-only']) process.exit(0)
 
 const arch = linuxArch()
-const engine = await bunEngineRoot(`linux/${arch}`)
-const template = join(engine, 'linux', arch, 'OneHost')
-const compiler = join(engine, 'bun')
+const compileHost = await desktopHostCompiler(`linux/${arch}`)
 
 if (values['webgpu-bindings']) {
   const bindings = resolve(values['webgpu-bindings'])
@@ -106,17 +104,7 @@ await linkLinuxHost({
   sanitize,
   strip: Boolean(runtime),
 })
-run(compiler, [
-  'build',
-  join(here, 'run.ts'),
-  '--compile',
-  '--no-aot',
-  ...(runtime
-    ? ['--minify', '--no-compile-autoload-dotenv', '--no-compile-autoload-bunfig']
-    : []),
-  '--compile-executable-path=' + template,
-  '--outfile=' + join(output, 'one-linux-host'),
-])
+compileHost(here, join(output, linuxRuntimeFiles[0]), Boolean(runtime))
 if (runtime) {
   writeLinuxRuntime(runtime, {
     arch,

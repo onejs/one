@@ -38,7 +38,8 @@ int ImageCache::intern(const std::string& key) {
 void ImageCache::maybe_free(int id) {
   if (!id) return;
   Key& k = keys_[id];
-  if (k.in_cache || k.in_pending || k.indexed || !k.holders.empty() || k.picture_refs > 0)
+  if (k.in_cache || k.in_pending || k.indexed || !k.holders.empty() || k.picture_refs ||
+      k.registrations)
     return;
   // an unfinished picture owns its key ids until it commits or is discarded.
   for (const auto& recording : picture_recordings_)
@@ -122,9 +123,10 @@ void ImageCache::set_held_image(int id, std::shared_ptr<const HeldImage> image) 
   }
 }
 
-std::vector<int> ImageCache::held_image_nodes() const {
+std::vector<int> ImageCache::node_ids() const {
   std::vector<int> ids;
-  for (const auto& [id, node] : nodes_) if (node.heldImage) ids.push_back(id);
+  ids.reserve(nodes_.size());
+  for (const auto& [id, node] : nodes_) ids.push_back(id);
   return ids;
 }
 
@@ -825,20 +827,20 @@ std::vector<int> ImageCache::take_detached() {
   return out;
 }
 
-bool ImageCache::over() const {
-  return count() > kMaxEntries || bytes_ > pixel_budget_;
+bool ImageCache::complete_delivery(std::string_view key, Delivery delivery) {
+  const int id = cached_entry(key);
+  if (!id) return false;
+  auto& k = keys_[id];
+  if (delivery == kRegistration) ++k.registrations;
+  k.cache.delivery = k.registrations ? kRegistration : delivery;
+  return k.registrations != 0;
 }
 
-bool ImageCache::reached_holder(int id, bool with_image, uint32_t token) {
-  const std::vector<int> holders = keys_[id].holders;
-  for (const int node_id : holders) {
-    Node& node = nodes_[node_id];
-    if (with_image && !in_kick_ && !(node.has_image && node.key == id && node.token == token) &&
-        node.request != id)
-      continue;
-    if (reached(node)) return true;
-  }
-  return false;
+void ImageCache::unregister_image(std::string_view key) {
+  const int id = find(key);
+  if (!id || !keys_[id].registrations || --keys_[id].registrations) return;
+  // the release can pass the scene commit. unbound pixels return to the idle cache.
+  maybe_free(id);
 }
 
 // distance from the last composited node: what the paint reached most
@@ -861,7 +863,12 @@ double ImageCache::distance(int id) const {
 // paints still show, ignoring recorded pictures that merely hold an image
 bool ImageCache::shown_by_paint(int id) {
   const Entry& e = keys_[id].cache;
-  if (reached_holder(id, true, e.token)) return true;
+  for (const int node_id : keys_[id].holders) {
+    Node& node = nodes_.at(node_id);
+    if ((in_kick_ || node.request == id ||
+         (node.has_image && node.key == id && node.token == e.token)) && reached(node))
+      return true;
+  }
   for (const int slot : keys_[id].leaves) {
     const Leaf& leaf = leaves_.at(slot);
     const auto full = full_serial_.find(leaf.owner);
@@ -934,10 +941,33 @@ int ImageCache::emit(int op, int id) {
   return done ? op : kOpNone;
 }
 
-void ImageCache::job_evict(const std::string& protected_key) {
+void ImageCache::job_evict(const std::string& protected_key, double screen_pixels) {
   job_ = Job::kEvict;
   job_phase_ = 0;
   job_protected_ = find(protected_key);
+  job_visible_.clear();
+  job_budget_ = pixel_budget_;
+  if (pixel_budget_ != kConstrainedPixelBudget) return;
+  // a power-of-two decode can round each edge up by almost two. reserve
+  // at most that area for the visible images and deliveries awaiting a node.
+  const double limit = std::min(kPixelBudget, pixel_budget_ + screen_pixels * 4 * 4);
+  for (const int id : cache_order_) {
+    const auto& k = keys_[id];
+    if (k.cache.delivery != kRegistration || !shown_by_paint(id)) continue;
+    job_budget_ = std::min(limit, job_budget_ + k.cache.bytes);
+    if (job_budget_ >= limit || !over(job_budget_)) return;
+  }
+  // a registration lands before the scene that can draw it. give the
+  // newest arrivals the rest of the screen allowance, even between paints.
+  for (auto it = cache_order_.rbegin(); it != cache_order_.rend(); ++it) {
+    const auto& k = keys_[*it];
+    if (!k.registrations || k.cache.delivery != kRegistration || k.cache.stamped ||
+        !k.holders.empty() || k.picture_refs ||
+        job_budget_ + k.cache.bytes > limit) continue;
+    job_budget_ += k.cache.bytes;
+    if (!over(job_budget_)) return;
+    job_visible_.insert(*it);
+  }
 }
 
 void ImageCache::job_trim(double fraction) {
@@ -970,20 +1000,19 @@ bool ImageCache::protected_from_eviction(int id, const std::function<bool(int)>&
 int ImageCache::evict_step(const std::function<bool(int)>& visible) {
   switch (job_phase_) {
     case 0:
-      if (!over()) return kOpNone;
-      job_visible_.clear();
+      if (!over(job_budget_)) return kOpNone;
       job_list_.assign(cache_order_.begin(), cache_order_.end());
       job_at_ = 0;
       job_phase_ = 1;
       [[fallthrough]];
     case 1:
-      while (job_at_ < job_list_.size() && over()) {
+      while (job_at_ < job_list_.size() && over(job_budget_)) {
         const int id = job_list_[job_at_++];
         if (!keys_[id].in_cache || !keys_[id].cache.retained || on_screen(id) ||
             protected_from_eviction(id, visible)) continue;
         return emit(kOpDemote, id);
       }
-      if (!over()) {
+      if (!over(job_budget_)) {
         bytes_ = std::max(0.0, bytes_);
         return kOpNone;
       }
@@ -992,13 +1021,13 @@ int ImageCache::evict_step(const std::function<bool(int)>& visible) {
       job_phase_ = 2;
       [[fallthrough]];
     case 2:
-      while (job_at_ < job_list_.size() && over()) {
+      while (job_at_ < job_list_.size() && over(job_budget_)) {
         const size_t at = job_at_++;
         const int id = job_list_[at];
         if (protected_from_eviction(id, visible)) continue;
         if (const int op = emit(job_kinds_[at], id)) return op;
       }
-      if (!over()) {
+      if (!over(job_budget_)) {
         bytes_ = std::max(0.0, bytes_);
         return kOpNone;
       }
@@ -1007,7 +1036,7 @@ int ImageCache::evict_step(const std::function<bool(int)>& visible) {
       job_phase_ = 3;
       [[fallthrough]];
     case 3:
-      while (job_at_ < job_list_.size() && over()) {
+      while (job_at_ < job_list_.size() && over(job_budget_)) {
         const int id = job_list_[job_at_++];
         if (!keys_[id].in_cache || protected_from_eviction(id, visible)) continue;
         if (keys_[id].cache.retained && count() <= kMaxEntries) {
@@ -1022,7 +1051,7 @@ int ImageCache::evict_step(const std::function<bool(int)>& visible) {
     case 4: {
       const int id = job_list_[job_at_++];
       job_phase_ = 3;
-      if (bytes_ > pixel_budget_ && keys_[id].in_pending) return emit(kOpDropPending, id);
+      if (bytes_ > job_budget_ && keys_[id].in_pending) return emit(kOpDropPending, id);
       return evict_step(visible);
     }
   }

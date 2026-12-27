@@ -1294,7 +1294,7 @@ ${cases.join('\n')}
     // while the slot name is empty the SDK call shows; otherwise the generated
     // ViewSlot applies to the same base, with the marker as its content
     const slotted = viewSlot
-      ? `Group {\n  if model.${viewSlot.name}.isEmpty {\n    ${indent(variants, 4)}\n  } else {\n    ${indent(`${contentBody}\n.oneNativeViewSlot(model.${viewSlot.name}, values: model.${viewSlot.values}, emit: model.emitSDKEvent) {\n  model.marker ?? AnyView(EmptyView())\n}`, 4)}\n  }\n}`
+      ? `Group {\n  if model.${viewSlot.name}.isEmpty {\n    ${indent(variants, 4)}\n  } else {\n    ${indent(`${contentBody}\n.oneNativeViewSlot(model.${viewSlot.name}, values: model.${viewSlot.values}, presentation: model.presentation, emit: model.emitSDKEvent) {\n  model.marker ?? AnyView(EmptyView())\n}`, 4)}\n  }\n}`
       : variants
     const version = Math.max(
       ...[
@@ -1802,7 +1802,8 @@ ${[
     ? [`  @Published var controlled = OneNativeControlled<${boundType}>(${initialBound})`]
     : []),
   ...stored.map(
-    ({ prop, kind, initial }) => `  @Published var ${prop}: ${kind} = ${initial}`,
+    ({ prop, kind, initial }) =>
+      `  @Published var ${prop}: ${kind} = ${initial}${prop === viewSlot?.name || prop === viewSlot?.values ? ' { didSet { pendingPresentation = nil } }' : ''}`,
   ),
   ...(measured ? ['  var onHeight: ((CGFloat) -> Void)?'] : []),
   ...(marker && !key ? ['  @Published var marker: AnyView?'] : []),
@@ -1818,6 +1819,16 @@ ${[
   ...(viewSlot
     ? [
         '  var onSDKEvent: ((String, String) -> Void)?',
+        '  private var pendingPresentation: Bool?',
+        '',
+        '  // SwiftUI reads the binding again at finger lift, before React can answer.',
+        '  func presentation(_ value: Bool) -> Binding<Bool> {',
+        `    let name = ${viewSlot.name}`,
+        '    return Binding(get: { self.pendingPresentation ?? value }, set: { [self] next in',
+        '      pendingPresentation = next',
+        '      emitSDKEvent(name, String(next))',
+        '    })',
+        '  }',
         '',
         '  func emitSDKEvent(_ name: String, _ value: String) {',
         '    onSDKEvent?(name, value)',

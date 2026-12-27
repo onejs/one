@@ -4,6 +4,9 @@
 #include "../animation/value.h"
 #include <cstdlib>
 #include <cstring>
+#ifdef __wasm_simd128__
+#include <wasm_simd128.h>
+#endif
 
 namespace peach::json {
 using services::Value;
@@ -12,7 +15,18 @@ inline void appendString(std::string& out, const std::string& value) {
   constexpr char hex[] = "0123456789abcdef";
   out += '"';
   size_t start = 0;
-  for (size_t i = 0; i < value.size(); ++i) {
+  size_t i = 0;
+#ifdef __wasm_simd128__
+  // a signed comparison keeps non-ascii, including surrogate sequences, on the scalar path.
+  while (value.size() - i >= 16) {
+    const auto c = wasm_v128_load(value.data() + i);
+    const auto punctuation = wasm_v128_or(wasm_i8x16_eq(c, wasm_i8x16_splat('"')),
+                                          wasm_i8x16_eq(c, wasm_i8x16_splat('\\')));
+    if (wasm_v128_any_true(wasm_v128_or(punctuation, wasm_i8x16_lt(c, wasm_i8x16_splat(32))))) break;
+    i += 16;
+  }
+#endif
+  for (; i < value.size(); ++i) {
     const unsigned char c = value[i];
     const bool surrogate = c == 0xed && i + 2 < value.size() &&
         (uint8_t(value[i + 1]) & 0xe0) == 0xa0 && (uint8_t(value[i + 2]) & 0xc0) == 0x80;

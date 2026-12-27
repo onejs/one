@@ -53,6 +53,20 @@ double currentPaintEpoch();
 void syncClassificationContext(double surfaceHandle, bool inPaintContext);
 void setPinnedColorSchemeOverride(int scheme);
 void setUnpinnedDark(bool dark);
+
+struct ScopedPaintDevice {
+    bool active = false;
+    bool prevPaintsAndroid = false;
+    int prevPersonality = 0;
+    bool prevPolicyAndroid = false;
+    double prevDeviceScale = 1.0;
+    double prevDeviceWidth = 0;
+    double prevDeviceHeight = 0;
+    double prevPaintDeviceScale = 1.0;
+
+    ScopedPaintDevice(bool enabled, bool android, double width, double height, double deviceScale);
+    ~ScopedPaintDevice();
+};
 inline const PaintValue& policyStyle(int slot, uint32_t field) {
     static const PaintValue empty;
     const auto* key = styleFacts(slot).key(field);
@@ -380,8 +394,7 @@ inline bool policyHasDirectViewInk(const PaintNodeFacts& facts, uint32_t policyB
         facts.pictureContents || facts.imageContents ||
         facts.webViewCapture || facts.canvasOutline)
         return true;
-    return (policyBits &
-            (kPolicySkipFillEffect | kPolicyActivityIndicator | kPolicyGlassMaterialTint)) != 0;
+    return (policyBits & kDecorationInk) != 0;
 }
 
 inline bool policyNoInkChild(int slot) {

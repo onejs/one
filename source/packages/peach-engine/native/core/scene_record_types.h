@@ -52,6 +52,8 @@ typedef enum peach_scene_record_op {
   PEACH_SCENE_EDIT_MENU = 43,
   PEACH_SCENE_CONTROLLER_ACCESSIBILITY = 44,
   PEACH_SCENE_HOST_METADATA = 45,
+  // the accessibility record a One element committed, in One's own wire form
+  PEACH_SCENE_ONE_ACCESSIBILITY = 46,
 } peach_scene_record_op;
 
 typedef struct peach_scene_flex_transform_record {

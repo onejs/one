@@ -7,6 +7,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempDisposableSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -15,7 +16,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { availableParallelism, homedir } from 'node:os'
+import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { brotliCompressSync, constants } from 'node:zlib'
@@ -116,7 +117,7 @@ import {
   nativeSkiaTree,
   prepareNativeSkiaSource,
 } from './nativeSkia'
-import { createObjectCompiler } from './objectCompiler'
+import { createObjectCompiler, nativeBuildJobs } from './objectCompiler'
 import { bundlePdfHost, pdfHostFlags, pdfHostSources } from './pdfium'
 import { skiaDrawingModules } from './skiaDrawingModules'
 import { writeSkiaICUSources } from './skiaICU'
@@ -125,13 +126,20 @@ import { assertStandaloneSkiaInputs, wasmSkiaTree } from './wasmSkia'
 const here = dirname(fileURLToPath(import.meta.url))
 const native = resolve(here, '../../native')
 const repo = resolve(native, '../../..')
+const syntaxStarted = performance.now()
 const rawArgs = process.argv.slice(2)
 let sanitizeArg = process.env.PEACH_SANITIZE
+let syntaxOnly = false
+const syntaxChanged: string[] = []
 const positional: string[] = []
 for (let index = 0; index < rawArgs.length; ++index) {
   const arg = rawArgs[index]!
   if (arg.startsWith('--sanitize=')) sanitizeArg = arg.slice('--sanitize='.length)
   else if (arg === '--sanitize') sanitizeArg = rawArgs[++index] ?? ''
+  else if (arg === '--syntax-only') syntaxOnly = true
+  else if (arg.startsWith('--changed='))
+    syntaxChanged.push(arg.slice('--changed='.length))
+  else if (arg === '--changed') syntaxChanged.push(rawArgs[++index] ?? '')
   else positional.push(arg)
 }
 const sanitize = parseSanitize(sanitizeArg)
@@ -170,6 +178,10 @@ const webgpu = mode === 'webgpu'
 const port = process.env.PEACH_CLOSURE_WEBGPU_PORT ?? ''
 if (webgpu && !port) throw new Error('webgpu needs PEACH_CLOSURE_WEBGPU_PORT')
 const app = positional[1] ?? 'abi'
+if (syntaxOnly && (mode !== 'native' || app !== 'simulator'))
+  throw new Error('--syntax-only requires native simulator')
+if (syntaxChanged.length > 0 && !syntaxOnly)
+  throw new Error('--changed requires --syntax-only')
 const wptTextHinting = positional[2] === '--wpt-text-hinting'
 if (wptTextHinting && (mode !== 'wasm' || app !== 'abi'))
   throw new Error('--wpt-text-hinting requires wasm abi')
@@ -304,10 +316,13 @@ if (wasmTree && !process.env.PEACH_CLOSURE_SKIA)
   ])
 const engine = react ? join(await bunEngineRoot(`ios/${sdk}`), 'ios', sdk) : ''
 const bunCompiler = react ? resolve(engine, '../../bun') : ''
-const output = resolve(
+const outputBase = resolve(
   process.env.PEACH_CLOSURE_OUT ?? join(repo, 'scripts/tmp/peach-core-closure'),
   mode,
 )
+mkdirSync(outputBase, { recursive: true })
+const output = syntaxOnly ? mkdtempSync(join(outputBase, '.syntax-')) : outputBase
+if (syntaxOnly) process.on('exit', () => rmSync(output, { recursive: true, force: true }))
 if (windows && process.env.PEACH_WINDOWS_CACHED_CORE === 'true') {
   const archive = join(output, 'peach-core.lib')
   if (!statSync(archive, { throwIfNoEntry: false })?.isFile())
@@ -315,7 +330,6 @@ if (windows && process.env.PEACH_WINDOWS_CACHED_CORE === 'true') {
   console.log(`using cached Windows core library ${archive}`)
   process.exit(0)
 }
-mkdirSync(output, { recursive: true })
 const bundle = join(
   output,
   ios ? (react ? 'PeachReactHost.app' : 'PeachCoreHost.app') : 'apk',
@@ -615,27 +629,59 @@ const skia = externalSkia ?? wasmTree?.skia ?? nativeTree!.skia
 const libraries =
   process.env.PEACH_CLOSURE_LIBS ??
   (wasmTree ? wasmTree.libraries : nativeSkiaLibraries(mode === 'native' ? 'host' : mode))
+let dawnInclude = join(libraries, 'gen/third_party/dawn/include')
 if (
   nativeTree &&
   !process.env.PEACH_CLOSURE_LIBS &&
   !existsSync(join(libraries, 'source-key'))
-)
-  run('bun', [join(here, 'prepare-native.ts'), mode === 'native' ? 'host' : mode])
+) {
+  if (syntaxOnly) {
+    // generate the same headers as Dawn's CMake targets without joining a full archive build.
+    prepareNativeSkiaSource(nativeTree)
+    const externals = join(skia, 'third_party/externals')
+    const dawn = join(externals, 'dawn')
+    run('python3', [
+      join(dawn, 'generator/dawn_json_generator.py'),
+      '--template-dir',
+      join(dawn, 'generator/templates'),
+      '--root-dir',
+      dawn,
+      '--output-dir',
+      output,
+      '--dawn-json',
+      join(dawn, 'src/dawn/dawn.json'),
+      '--targets',
+      'headers,cpp_headers',
+      '--jinja2-path',
+      join(externals, 'jinja2'),
+      '--markupsafe-path',
+      join(externals, 'markupsafe'),
+    ])
+    dawnInclude = join(output, 'include')
+  } else run('bun', [join(here, 'prepare-native.ts'), mode === 'native' ? 'host' : mode])
+}
 const pathops = join(libraries, 'obj/src/pathops')
 const pathopsObjects =
-  light || (!wasm && !statSync(pathops, { throwIfNoEntry: false })?.isDirectory())
+  light ||
+  syntaxOnly ||
+  (!wasm && !statSync(pathops, { throwIfNoEntry: false })?.isDirectory())
     ? []
     : readdirSync(pathops)
         .filter((name) => name.endsWith(windows ? '.obj' : '.o'))
         .map((name) => join(pathops, name))
 if (!wasm) {
-  const missing = [
-    join(libraries, windows ? 'skia.lib' : 'libskia.a'),
-    join(libraries, windows ? 'skshaper.lib' : 'libskshaper.a'),
-    join(libraries, windows ? 'dawn_combined.lib' : 'libdawn_combined.a'),
-    join(libraries, 'gen/third_party/dawn/include/dawn/webgpu.h'),
-  ].filter((file) => !statSync(file, { throwIfNoEntry: false })?.isFile())
-  if (!pathopsObjects.length) missing.push(join(pathops, windows ? '*.obj' : '*.o'))
+  const missing = (
+    syntaxOnly
+      ? [join(dawnInclude, 'dawn/webgpu.h')]
+      : [
+          join(libraries, windows ? 'skia.lib' : 'libskia.a'),
+          join(libraries, windows ? 'skshaper.lib' : 'libskshaper.a'),
+          join(libraries, windows ? 'dawn_combined.lib' : 'libdawn_combined.a'),
+          join(dawnInclude, 'dawn/webgpu.h'),
+        ]
+  ).filter((file) => !statSync(file, { throwIfNoEntry: false })?.isFile())
+  if (!syntaxOnly && !pathopsObjects.length)
+    missing.push(join(pathops, windows ? '*.obj' : '*.o'))
   if (missing.length)
     throw new Error(
       `incomplete native Skia inputs in ${libraries}:\n  ${missing.join('\n  ')}`,
@@ -648,8 +694,13 @@ copyFileSync(
 )
 writeFileSync(join(output, 'layout_keys.inc'), layoutKeysInclude())
 if (!light) {
-  if (nativeTree) prepareNativeSkiaSource(nativeTree)
-  split(readFileSync(join(skia, 'third_party/externals/icu/flutter/icudtl.dat')), output)
+  if (nativeTree && (!syntaxOnly || !existsSync(join(skia, 'include'))))
+    prepareNativeSkiaSource(nativeTree)
+  if (!syntaxOnly)
+    split(
+      readFileSync(join(skia, 'third_party/externals/icu/flutter/icudtl.dat')),
+      output,
+    )
 }
 
 function run(command: string, args: string[], env = process.env) {
@@ -883,29 +934,28 @@ const sources = [
         'frame/surface_render.cpp',
       ]),
 ]
-const definitions: string[] = []
-const resolved = new Set<string>()
-for (const source of [...sources, 'paint/host_composite.h']) {
-  for (const match of readFileSync(join(native, source), 'utf8').matchAll(
-    /EM_JS\(\s*(\w+)\s*,\s*(\w+)\s*,\s*(\([^)]*\))/g,
-  )) {
-    const [, ret, name, params] = match
-    if (!resolved.has(name))
-      definitions.push(`extern "C" ${ret} ${name}${params} { unavailable("${name}"); }`)
+if (!syntaxOnly) {
+  const definitions: string[] = []
+  const resolved = new Set<string>()
+  for (const source of [...sources, 'paint/host_composite.h']) {
+    for (const match of readFileSync(join(native, source), 'utf8').matchAll(
+      /EM_JS\(\s*(\w+)\s*,\s*(\w+)\s*,\s*(\([^)]*\))/g,
+    )) {
+      const [, ret, name, params] = match
+      if (!resolved.has(name))
+        definitions.push(`extern "C" ${ret} ${name}${params} { unavailable("${name}"); }`)
+    }
   }
+  writeFileSync(
+    join(output, 'imports.cpp'),
+    `#include <cstdint>\n#include <cstdio>\n#include <cstdlib>\n[[noreturn]] static void unavailable(const char* name) { std::fprintf(stderr, "unexpected core import: %s\\n", name); std::abort(); }\n${definitions.join('\n')}\n`,
+  )
 }
-writeFileSync(
-  join(output, 'imports.cpp'),
-  `#include <cstdint>\n#include <cstdio>\n#include <cstdlib>\n[[noreturn]] static void unavailable(const char* name) { std::fprintf(stderr, "unexpected core import: %s\\n", name); std::abort(); }\n${definitions.join('\n')}\n`,
-)
 
 // native builds record through graphite on dawn (core-abi/peach_core_gpu.h)
 const webgpuIncludes = webgpu
   ? [join(dirname(port), 'webgpu/include'), join(dirname(port), 'webgpu_cpp/include')]
-  : [
-      join(skia, 'third_party/externals/dawn/include'),
-      join(libraries, 'gen/third_party/dawn/include'),
-    ]
+  : [join(skia, 'third_party/externals/dawn/include'), dawnInclude]
 const gpuFlags = [
   '-DPEACH_CORE_GPU',
   '-DSK_GRAPHITE',
@@ -1056,13 +1106,7 @@ let runtimeGroupInputs: AppleRuntimeGroupInputs[] = []
 let runtimeCompileKit: AppleCompileKit | undefined
 const deferredNative: Array<() => ReturnType<typeof linkDeferredAppleFramework>> = []
 const swiftPMFrameworks: string[] = []
-// a heavy window grants TM_EXEC_CPU_CORES; outside one the build takes the machine
-const slots = Math.max(
-  1,
-  Number(process.env.TM_EXEC_CPU_CORES) ||
-    Number(process.env.CONTRAST_HEAVY_CPU_CORES) ||
-    availableParallelism(),
-)
+const slots = nativeBuildJobs()
 let held = 0
 const queued: (() => void)[] = []
 const children = new Set<ChildProcess>()
@@ -1259,6 +1303,163 @@ function compile(
   destination.push(object)
   compileQueue.push([source, object, sourceFlags, sourceExtra])
 }
+function yogaFiles(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(directory, entry.name)
+    return entry.isDirectory()
+      ? yogaFiles(path)
+      : entry.name.endsWith('.cpp')
+        ? [path]
+        : []
+  })
+}
+if (syntaxOnly) {
+  const allSimulatorSources = [
+    ...engineSources(native),
+    ...peachSimulatorSources(native),
+    'peach/core/markdown/one_markdown.cpp',
+  ]
+  const unitKinds = new Map<string, 'engine' | 'rive' | 'usd' | 'pdf' | 'yoga'>()
+  for (const source of allSimulatorSources) {
+    if (!coreTextInline && source === 'text/core_text_inline.cpp') continue
+    const kind = riveClientSources.has(source)
+      ? 'rive'
+      : usdClientSources.has(source)
+        ? 'usd'
+        : 'engine'
+    unitKinds.set(join(native, source), kind)
+  }
+  const yogaIncludeRoot = join(native, 'third_party/yoga')
+  const yogaSourceRoot = join(yogaIncludeRoot, 'yoga')
+  for (const source of yogaFiles(yogaSourceRoot)) unitKinds.set(source, 'yoga')
+  for (const source of pdfHostSources) unitKinds.set(join(native, source), 'pdf')
+  unitKinds.set(join(dirname(here), 'core/calls.cpp'), 'engine')
+  unitKinds.set(join(dirname(here), 'peach/core/scene_calls.cpp'), 'engine')
+
+  let selected: string[]
+  if (syntaxChanged.length === 0) {
+    selected = [...unitKinds.keys()].sort()
+  } else {
+    const coreAbiRoot = dirname(here)
+    const graphFiles: string[] = []
+    const walkCpp = (directory: string) => {
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        if (entry.name === 'third_party' || entry.name === '.git') continue
+        const full = join(directory, entry.name)
+        if (entry.isDirectory()) walkCpp(full)
+        else if (/\.(?:c|cc|cpp|h|hpp|inc|inl)$/.test(entry.name)) graphFiles.push(full)
+      }
+    }
+    walkCpp(native)
+    walkCpp(yogaSourceRoot)
+    walkCpp(coreAbiRoot)
+    const knownFiles = new Set([
+      ...graphFiles,
+      ...syntaxChanged.map((rawPath) => resolve(repo, rawPath)),
+    ])
+    const includedBy = new Map<string, Set<string>>()
+    const includeRoots = [native, coreAbiRoot, here, yogaIncludeRoot]
+    for (const file of graphFiles) {
+      const parentDir = dirname(file)
+      const content = readFileSync(file, 'utf8')
+      for (const match of content.matchAll(
+        /^\s*#\s*include\s*(?:"([^"]+)"|<(yoga\/[^>]+)>)/gm,
+      )) {
+        const spec = match[1] ?? match[2]!
+        const candidates = match[2]
+          ? [resolve(yogaIncludeRoot, spec)]
+          : [
+              resolve(parentDir, spec),
+              ...includeRoots.map((root) => resolve(root, spec)),
+              ...(spec.startsWith('modules/canvaskit/peach/')
+                ? [resolve(native, spec.slice('modules/canvaskit/peach/'.length))]
+                : []),
+            ]
+        for (const candidate of candidates) {
+          if (!knownFiles.has(candidate)) continue
+          let consumers = includedBy.get(candidate)
+          if (!consumers) {
+            consumers = new Set()
+            includedBy.set(candidate, consumers)
+          }
+          consumers.add(file)
+          break
+        }
+      }
+    }
+    const visited = new Set<string>()
+    const bfs: string[] = []
+    for (const rawPath of syntaxChanged) {
+      const full = resolve(repo, rawPath)
+      if (!knownFiles.has(full) || visited.has(full)) continue
+      visited.add(full)
+      bfs.push(full)
+    }
+    for (let cursor = 0; cursor < bfs.length; ++cursor) {
+      const consumers = includedBy.get(bfs[cursor]!)
+      if (!consumers) continue
+      for (const consumer of consumers) {
+        if (visited.has(consumer)) continue
+        visited.add(consumer)
+        bfs.push(consumer)
+      }
+    }
+    selected = [...visited].filter((file) => unitKinds.has(file)).sort()
+  }
+
+  if (selected.includes(join(native, 'text-data/icu-data.cpp')))
+    split(
+      readFileSync(join(skia, 'third_party/externals/icu/flutter/icudtl.dat')),
+      output,
+    )
+
+  let riveClientFlags: string[] | null = null
+  let usdClientFlags: string[] | null = null
+  let pdfClientFlags: string[] | null = null
+  const stripForC = (args: string[]) =>
+    args.filter(
+      (flag, index) =>
+        !flag.startsWith('-std=') &&
+        flag !== '-fno-rtti' &&
+        flag !== '-frtti' &&
+        !(flag === '-include' && args[index + 1] === join(here, 'prelude.h')) &&
+        !(flag === join(here, 'prelude.h') && args[index - 1] === '-include'),
+    )
+  const commands = selected.map((file) => {
+    const kind = unitKinds.get(file)!
+    const baseFlags =
+      kind === 'rive'
+        ? [...(riveClientFlags ??= upstreamClientFlags('rive', 'rive')), ...flags]
+        : kind === 'usd'
+          ? [...(usdClientFlags ??= upstreamClientFlags('usd', 'lightusd-cxx')), ...flags]
+          : kind === 'pdf'
+            ? (pdfClientFlags ??= pdfHostFlags(native))
+            : flags
+    const checks = kind === 'yoga' ? [] : engineChecks
+    return file.endsWith('.c')
+      ? [...stripForC(baseFlags), '-x', 'c', '-std=gnu11', '-fsyntax-only', file]
+      : [...baseFlags, ...checks, '-fsyntax-only', file]
+  })
+  // the core abi builds compile these files without the swift tree
+  for (const file of selected)
+    if (
+      /\.cpp$/.test(file) &&
+      readFileSync(file, 'utf8').includes('PEACH_NO_SWIFT_LAYOUT')
+    )
+      commands.push([
+        ...flags,
+        ...engineChecks,
+        '-DPEACH_CORE_ABI',
+        '-DPEACH_NO_SWIFT_LAYOUT',
+        '-fsyntax-only',
+        file,
+      ])
+  await Promise.all(commands.map((args) => runSlot(compiler, args)))
+  console.log(
+    `native simulator --syntax-only: checked ${selected.length}/${unitKinds.size} units in ${((performance.now() - syntaxStarted) / 1000).toFixed(2)}s`,
+  )
+  process.exit(0)
+}
 if (!simulatorEngine) {
   for (const source of sources) {
     const standalone =
@@ -1441,16 +1642,6 @@ if (!simulatorEngine) {
     compile(join(dirname(here), 'gpu/proof.cpp'), 'gpu-proof')
     compile(join(native, 'composite/glass_program.cpp'), 'composite-glass-program')
   }
-}
-function yogaFiles(directory: string): string[] {
-  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(directory, entry.name)
-    return entry.isDirectory()
-      ? yogaFiles(path)
-      : entry.name.endsWith('.cpp')
-        ? [path]
-        : []
-  })
 }
 for (const source of yogaFiles(join(native, 'third_party/yoga/yoga'))) {
   compile(source, 'yoga-' + source.slice(native.length).replaceAll(sep, '-'))
@@ -2407,7 +2598,13 @@ if (library) {
         const objcopyBin = existsSync(join(dirname(compiler), 'llvm-objcopy'))
           ? join(dirname(compiler), 'llvm-objcopy')
           : 'objcopy'
-        run(ldBin, ['-r', '-o', riveBundle, '@' + rsp])
+        run(ldBin, [
+          ...(ldBin === 'ld' ? [] : ['--threads=' + slots]),
+          '-r',
+          '-o',
+          riveBundle,
+          '@' + rsp,
+        ])
         // localize only rive's forked yoga/harfbuzz/sheenbidi symbols so C++ std COMDAT
         // groups still deduplicate normally during final link
         run(objcopyBin, [
@@ -2598,20 +2795,12 @@ if (light)
     'peach_closure_scroll_motion',
     'peach_txn_replace_style',
   )
-const tintArchive = join(libraries, 'libtint_combined.a')
-if (runtimeOut && existsSync(tintArchive))
-  runtimeGroupInputs.push({
-    requires: ['webgpu'],
-    inputs: [tintArchive],
-    otherwise: [],
-  })
 const archives = (light ? [] : readdirSync(libraries))
   .filter(
     (name) =>
       /^lib.*\.a$/.test(name) &&
       !/allocator|raw_ptr|skottie|sksg|skresources|skparagraph/.test(name) &&
-      ((!android && (!ios || (linksWebGPU && !runtimeOut))) ||
-        name !== 'libtint_combined.a'),
+      name !== 'libtint_combined.a',
   )
   .map((name) => join(libraries, name))
 objects.push(...pathopsObjects)

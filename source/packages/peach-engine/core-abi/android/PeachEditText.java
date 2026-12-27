@@ -8,7 +8,6 @@ import android.content.res.Resources;
 import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.graphics.Path;
-import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.text.Editable;
 import android.text.InputFilter;
@@ -43,7 +42,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongPredicate;
 
-final class PeachEditText extends EditText {
+final class PeachEditText extends EditText implements PeachBackground.Content {
   private boolean themeHint = true;
   interface EventListener {
     void send(long node, String name, String payload);
@@ -65,7 +64,6 @@ final class PeachEditText extends EditText {
   private int contentWidth, contentHeight;
   private String submitBehavior;
   private PeachText.LineHeight lineHeight;
-  private final int[] domPadding = new int[4];
   private boolean themeHighlight = true;
   private long selectionRevision = -1;
   // the color the page's ::selection gives the selected text, null for the field's own
@@ -476,7 +474,10 @@ final class PeachEditText extends EditText {
   void applyParagraph(PeachText.Paragraph paragraph, float density) {
     paragraph.applyInsets(this, density);
     setIncludeFontPadding(paragraph.includePadding);
-    PeachText.LineHeight next = paragraph.lineHeight;
+    if (!isDOMInput()) setLineHeightSpan(paragraph.lineHeight);
+  }
+
+  private void setLineHeightSpan(PeachText.LineHeight next) {
     if (lineHeight == next || lineHeight != null && next != null && lineHeight.pixels == next.pixels)
       return;
     Editable text = getText();
@@ -485,15 +486,6 @@ final class PeachEditText extends EditText {
     applyLineHeight(text);
     setParagraphHint(getHint());
   }
-
-  void applyDOMPadding(long core, float density) {
-    if (domRevision < 0 || !readDOMPadding(core, node, density, domPadding)) return;
-    if (getPaddingLeft() != domPadding[0] || getPaddingTop() != domPadding[1]
-        || getPaddingRight() != domPadding[2] || getPaddingBottom() != domPadding[3])
-      setPadding(domPadding[0], domPadding[1], domPadding[2], domPadding[3]);
-  }
-
-  static native boolean readDOMPadding(long core, long node, float density, int[] padding);
 
   private void applyLineHeight(Editable text) {
     if (lineHeight != null && text.getSpanStart(lineHeight) < 0)
@@ -653,12 +645,8 @@ final class PeachEditText extends EditText {
       setShowSoftInputOnFocus(!readOnly && props.optBoolean("showSoftInputOnFocus", true));
       boolean cursorVisible = !readOnly && !props.optBoolean("caretHidden");
       if (isCursorVisible() != cursorVisible) setCursorVisible(cursorVisible);
-      // caret-color; transparent tints the caret away. auto keeps the theme's accent
-      Drawable cursor = Build.VERSION.SDK_INT >= 29 ? getTextCursorDrawable() : null;
-      if (cursor != null) {
-        if (props.has("cursorColor")) cursor.mutate().setTint(props.optInt("cursorColor"));
-        else cursor.setTintList(null);
-      }
+      if (Build.VERSION.SDK_INT >= 29)
+        PeachMount.tint(getTextCursorDrawable(), props.has("cursorColor") ? props.optInt("cursorColor") : null);
       setSelectAllOnFocus(props.optBoolean("selectTextOnFocus"));
       String hint = props.optString("placeholder", "");
       if (!TextUtils.equals(getHint(), hint)) setParagraphHint(hint);
@@ -684,8 +672,12 @@ final class PeachEditText extends EditText {
           }
         }
       }
-      if (isDOMInput() && multiline)
+      if (isDOMInput() && multiline) {
         setGravity((getGravity() & ~Gravity.VERTICAL_GRAVITY_MASK) | Gravity.TOP);
+        float density = getResources().getDisplayMetrics().density;
+        setLineHeightSpan(props.has("lineHeight")
+            ? new PeachText.LineHeight((int) Math.ceil(props.optDouble("lineHeight") * density)) : null);
+      }
       if (isEnabled() != editable) setEnabled(editable);
       setFocusableInTouchMode(editable && props.optBoolean("focusable", true));
       int maxLines = multiline ? props.optInt("numberOfLines", Integer.MAX_VALUE) : 1;
@@ -886,8 +878,7 @@ final class PeachEditText extends EditText {
   }
 
   @Override public void draw(Canvas canvas) {
-    int saved = PeachBackground.beginDraw(this, canvas);
-    super.draw(canvas);
-    PeachBackground.endDraw(this, canvas, saved);
+    PeachBackground.drawView(this, canvas);
   }
+  @Override public void drawContent(Canvas canvas) { super.draw(canvas); }
 }

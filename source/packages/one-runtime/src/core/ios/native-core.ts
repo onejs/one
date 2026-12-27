@@ -4,6 +4,7 @@ import {
   skinRippleDuration,
   skinRippleProgram,
 } from '../../../../one-v3/src/skin/frameSwap'
+import { progressBarRecord } from '../../android/display-records'
 import {
   containerSpecPayload,
   observeNativeContainer,
@@ -46,13 +47,13 @@ import { installDesktopVirtualKeyboard } from '../../web/dom-virtual-keyboard'
 import {
   clearAndroidInput,
   configureAndroidInput,
-  configureAndroidSelect,
   supportsAndroidInput,
 } from '../android/dom-input'
 import { androidPresentation } from '../android/dom-presentation'
 import {
   clearNativeInput,
   configureDesktopInput,
+  configureNativeSelect,
   supportsNativeInput,
 } from '../native/dom-input'
 import { androidIFrameContainer, iframeContainer } from '../native/iframe-container'
@@ -69,6 +70,7 @@ import {
 import { nestedEvent, nestedRequest } from '../web/nested-scroll'
 import { opCode } from '../web/op-code'
 import { polylineRecord } from '../web/polyline-record'
+import { clearSurfaceTables } from '../web/surface-tables'
 import {
   clearControl,
   configureDisclosure,
@@ -335,8 +337,17 @@ export function createAndroidCore(plain: boolean) {
     {
       supportsInput: supportsAndroidInput,
       configureInput: configureAndroidInput,
+      configureProgress(node, { value, max, indeterminate, tint }) {
+        const record = progressBarRecord({
+          styleAttr: 'Horizontal',
+          color: tint,
+          indeterminate,
+          progress: value / max,
+        })
+        sendNativeContainer(node, 'progressBar', record.bytes())
+      },
       configureButton,
-      configureSelect: configureAndroidSelect,
+      configureSelect: configureNativeSelect,
       ...androidPresentation(sendNativeContainer),
       clearDOMControl(node: PeachNode) {
         clearAndroidInput(node)
@@ -360,6 +371,7 @@ export function createDesktopCore(
     {
       supportsInput: supportsNativeInput,
       configureInput: configureDesktopInput,
+      ...(platform === 'macos' && { configureSelect: configureNativeSelect }),
       clearDOMControl: clearNativeInput,
       ...(platform !== 'windows' && {
         configurePresentation: configureDesktopPresentation,
@@ -473,7 +485,10 @@ function createCore(
         : call('createSurface', ...deviceArgs(device)),
     setDevice: (_surface, device) => call('setDevice', ...deviceArgs(device)),
     setRoot: (_surface, root) => call('setRoot', root),
-    destroySurface: () => call('destroySurface'),
+    destroySurface: (surface) => {
+      clearSurfaceTables(core, surface)
+      call('destroySurface')
+    },
     begin() {
       call('begin')
       return transaction

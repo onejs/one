@@ -197,6 +197,11 @@ void resetRecord(TransformRecord& rec) {
   rec.presentationLayer = false;
   resetTransformPart(rec);
   resetOriginPart(rec);
+  // retain only short lists for reuse by the next row
+  if (rec.entries.capacity() > peach_scene::kMaxTransformOps ||
+      rec.ops.capacity() > peach_scene::kMaxTransformOps ||
+      rec.oneEntries.capacity() > peach_scene::kMaxTransformOps)
+    rec = TransformRecord{};
 }
 
 bool isJsWhitespace(unsigned char ch) {

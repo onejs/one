@@ -354,7 +354,6 @@ std::unordered_map<int, EmbeddedPicture> embeddedPictures;
 std::unordered_map<uint32_t, int> embeddedReaders;
 std::vector<EmbeddedRaster> embeddedRasters;
 std::vector<int32_t> paintedImages;
-std::vector<uint64_t> demandedImages;
 std::vector<double> paintDamageOutput;
 double retainedCensusTotals[kCensusStats] = {};
 std::vector<int32_t> order;
@@ -636,25 +635,6 @@ std::unordered_map<int, ImportedGlassContent> importedGlassContent;
 std::vector<ScrollIndicatorRecord> scrollIndicators;
 std::vector<int32_t> liveIndicators;
 std::vector<FadingEdgeRecord> fadingEdges;
-
-void demandImportedImage(int slot) {
-    const auto rec = peach_image_record::read(slot);
-    if (rec.key().starts_with("live:")) {
-        // keep the preview until the decoder supplies the scene's first image.
-        if (prewarmSlice.surface && prewarmSlice.resumable) leavePrewarmUnfinished(true);
-        return;
-    }
-    uint64_t hash = 14695981039346656037ULL;
-    for (const unsigned char c : rec.key()) {
-        hash ^= c;
-        hash *= 1099511628211ULL;
-    }
-    const uint64_t token = hash ? hash : 1ULL;
-    if (slot >= static_cast<int>(demandedImages.size())) demandedImages.resize(slot + 1);
-    if (demandedImages[slot] == token) return;
-    demandedImages[slot] = token;
-    paintedImages.push_back(slot);
-}
 
 // a subtree's ink from its last walk that drew every node in it here and culled
 // none: the device bounds of its draws mapped back under the node's own
@@ -4378,7 +4358,9 @@ bool backingDraw(Walk& walk, int slot, const sk_sp<SkPicture>& picture, const Sk
 void replay(Walk& walk, int slot, double x, double y, double childX, double childY,
             double txOffX, double txOffY, const Clip* clip, double pathGen, bool linearMoved) {
     const SkMatrix composite = walk.canvas->getTotalMatrix();
-    Layer& layer = layers.at(slot);
+    auto held = layers.hold(slot);
+    if (!held) return;
+    Layer& layer = *held;
     if (layer.external && scrollAbort(kStripAbortExternal)) return;
     if (auto* host = hosts.find(layer.host)) publishLayerHost(walk, *host);
     peach_replay::Scope observation(walk.frameMs, slot, !walk.retaining && !(walk.flags & kWalkRecording));
@@ -4411,7 +4393,7 @@ void replay(Walk& walk, int slot, double x, double y, double childX, double chil
                 const double* b = chunk.bounds;
                 return backingDraw(walk, slot, chunk.picture, SkRect::MakeLTRB(b[0], b[1], b[2], b[3]), x, y);
             });
-    paintedImages.push_back(~slot);
+    if (layer.live) paintedImages.push_back(~slot);
 }
 
 // append the parent's children to `order` in paint order. a stacking host
@@ -6163,6 +6145,46 @@ void setUnpinnedDark(bool dark) {
     }
     syncPaintContext();
 }
+
+ScopedPaintDevice::ScopedPaintDevice(bool enabled, bool android, double width, double height,
+                                     double deviceScale) {
+    if (!enabled) return;
+    // an iPhone-only board already matches the host's iOS paint device and takes a single branch
+    if (!android && !paintsAndroid && !policyContext.android) return;
+    const double nextScale =
+        android && deviceScale > 0 ? deviceScale : policyContext.deviceScale;
+    const double nextWidth = width > 0 ? width : paintDevice.width;
+    const double nextHeight = height > 0 ? height : paintDevice.height;
+    const double nextPaintScale = deviceScale > 0 ? deviceScale : paintDevice.scale;
+    if (android == paintsAndroid && android == policyContext.android &&
+        nextScale == policyContext.deviceScale && nextWidth == paintDevice.width &&
+        nextHeight == paintDevice.height && nextPaintScale == paintDevice.scale)
+        return;
+    active = true;
+    prevPaintsAndroid = paintsAndroid;
+    prevPersonality = paintPersonality;
+    prevPolicyAndroid = policyContext.android;
+    prevDeviceScale = policyContext.deviceScale;
+    prevDeviceWidth = paintDevice.width;
+    prevDeviceHeight = paintDevice.height;
+    prevPaintDeviceScale = paintDevice.scale;
+    paintsAndroid = android;
+    paintPersonality = android ? 2 : 1;
+    policyContext.android = android;
+    policyContext.deviceScale = nextScale;
+    paintDevice = {nextWidth, nextHeight, nextPaintScale};
+    syncPaintContext();
+}
+
+ScopedPaintDevice::~ScopedPaintDevice() {
+    if (!active) return;
+    paintsAndroid = prevPaintsAndroid;
+    paintPersonality = prevPersonality;
+    policyContext.android = prevPolicyAndroid;
+    policyContext.deviceScale = prevDeviceScale;
+    paintDevice = {prevDeviceWidth, prevDeviceHeight, prevPaintDeviceScale};
+    syncPaintContext();
+}
 }  // namespace peach_paint
 
 namespace peach_paint {
@@ -6925,13 +6947,6 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_walk_motion_take(int damageId) {
 }
 
 
-// the host composite (host_composite.h): javascript creates a host per paint
-// boundary and disposes it with the boundary, records its chunks through the
-// record buffer, and composites a miss under the input buffer's lanes; the
-// counters hold the last composite's profile deltas
-extern "C" EMSCRIPTEN_KEEPALIVE int peach_host_create() { return hosts.create(); }
-
-
 namespace peach_paint { sk_sp<SkRuntimeEffect> uiMaterialEffect(); }
 
 // the uikit glass material's effects in a fixed order, for graphite's
@@ -7173,11 +7188,11 @@ void retirePaintAdmissionBatch(bool begin) {
                           !variableBlurs.empty() || peach_glass_morph_frame::hasAny();
 }
 void retirePaintAdmission(int slot) {
+    if (slot < 0) return;
     dropPaintAdmission(slot);
-#ifndef PEACH_STANDALONE_CORE
-    peach_image::image_cache().leaf_release(slot);
-#endif
-    if (slot < 0 || !g_retirePaintExtras) return;
+    if (paintInvalidationActive) retirePaintExtents(slot);
+    peach_backdrop::retireDependencies(slot);
+    if (!g_retirePaintExtras) return;
     peach_backdrop_membership(slot, true);
     peach_activity_indicator::retirePaint(slot);
     if (auto* filter = filterRecord(slot)) {
@@ -7207,7 +7222,8 @@ void retirePaintAdmission(int slot) {
     peach_glass_morph_frame::retire(slot);
 }
 bool hasAnyPaintAdmission() {
-    return !paintAdmissions.empty() || g_retirePaintExtras;
+    return !paintAdmissions.empty() || g_retirePaintExtras || hasPaintExtents() ||
+           peach_backdrop::hasDependencies();
 }
 }
 extern "C" int peach_paint_admission_matches(int slot) {
@@ -7325,8 +7341,7 @@ int buildBoxPaint(int slot) {
     const auto* derived = peach_style_store::authoredDerivedStyles(slot);
     constexpr uint32_t kComplexBoxPolicyBits =
         kPolicyLiquidGlass | kPolicyTenantBlur | kPolicyHasTransform |
-        kPolicyBackdropFilter | kPolicyBackdropGroupCapture |
-        kPolicySkipFillEffect | kPolicyActivityIndicator | kPolicyGlassMaterialTint;
+        kPolicyBackdropFilter | kPolicyBackdropGroupCapture | kDecorationInk;
     const uint32_t pbits = sfPtr ? sfPtr->policyBits : 0u;
     if (!(pbits & kComplexBoxPolicyBits) &&
         peach_style_store::slotStyleFamilyMask(slot) == 0 &&

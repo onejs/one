@@ -131,6 +131,8 @@ struct Record {
     uint64_t leafRevision = 0;
     double boxWidth = 0, boxHeight = 0;
     sk_sp<SkImage> image;
+    mutable sk_sp<SkImage> mipmapped;
+    uint64_t liveFrameRevision = 0;
     sk_sp<SkImage> patches[9];
     std::shared_ptr<peach_pixel_surface::Pin> surfacePixels;
     double lanes[kLanes] = {};
@@ -164,12 +166,6 @@ sk_sp<SkImage> encodedPictureImage(const void* bytes, size_t length);
 // an undecoded image that serializes to its encoded bytes, sized from its header
 // and never larger than the device pixels it draws into
 sk_sp<SkImage> encodedCanvasImage(const void* bytes, size_t length, SkISize drawn);
-#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
-// a picture's encoded image as a compositor frame draws it: GPU pixels decoded
-// off this thread, or null with `pending` set while that decode runs.
-sk_sp<SkImage> compositorPictureImage(const void* bytes, size_t length, int waitingSlot,
-                                      bool& pending);
-struct SharedPictureImage;
 // a local producer can keep a picture and its shared assets together while its leaf travels
 struct PictureSource {
     static inline PictureSource* (*lookup)(int slot) = nullptr;
@@ -180,6 +176,12 @@ struct PictureSource {
     virtual std::span<const uint8_t> publish(std::span<const uint8_t> leaf,
                                             std::vector<double>* offers) = 0;
 };
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+// a picture's encoded image as a compositor frame draws it: GPU pixels decoded
+// off this thread, or null with `pending` set while that decode runs.
+sk_sp<SkImage> compositorPictureImage(const void* bytes, size_t length, int waitingSlot,
+                                      bool& pending);
+struct SharedPictureImage;
 struct PictureVariant {
     std::string uri;
     sk_sp<const SkData> bytes;

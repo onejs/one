@@ -26,8 +26,9 @@ inline peach_status platform(peach_core* core, std::optional<double> number, pea
   return index ? peach_value_platform(core, static_cast<peach_platform_value>(*index), out) : PEACH_E_INVALID;
 }
 
-template<class Host>
-typename Host::Result call(peach_core* core, std::string_view op, size_t count, Host host, bool observes) {
+// the simulator core does not link the app host's value observation functions.
+template<bool observes, class Host>
+typename Host::Result call(peach_core* core, std::string_view op, size_t count, Host host) {
   peach_status status = PEACH_E_INVALID;
   peach_value out = 0;
   if ((op == "create" || op == "write") && count == 2) {
@@ -87,12 +88,14 @@ typename Host::Result call(peach_core* core, std::string_view op, size_t count, 
     status = peach_value_batch_end(core);
   } else if (op == "observe" && count == 3) {
     if (const auto enabled = uint32Field(host.num(2), 1)) {
-      if (!observes) return host.boolean(false);
-      status = peach_value_observe(core, host.id(1), *enabled);
-      if (status == PEACH_OK) return host.boolean(true);
+      if constexpr (observes) {
+        status = peach_value_observe(core, host.id(1), *enabled);
+        if (status == PEACH_OK) return host.boolean(true);
+      } else return host.boolean(false);
     }
-  } else if (observes && op == "takeChanged" && count == 1) {
-    return host.boolean(peach_value_take_changed(core, 1) != 0);
+  } else if constexpr (observes) {
+    if (op == "takeChanged" && count == 1)
+      return host.boolean(peach_value_take_changed(core, 1) != 0);
   }
   return status == PEACH_OK ? host.result(out) : host.error(core, op, status);
 }

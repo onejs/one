@@ -3,9 +3,10 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { brotliCompressSync } from 'node:zlib'
+import { mapLimit } from '../../../../src/helpers/mapLimit'
 import { androidClang } from '../android/sdk'
 import { cppChecks } from '../build/cpp-checks'
-import { createObjectCompiler } from '../closure/objectCompiler'
+import { createObjectCompiler, nativeBuildJobs } from '../closure/objectCompiler'
 import { wasmSkiaTree } from '../closure/wasmSkia'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -96,25 +97,23 @@ const compileObject = createObjectCompiler({
   },
 })
 const objects = sources.map((source, index) => join(out, `${index}.o`))
-await Promise.all(
-  sources.map((source, index) =>
-    compileObject(
-      source,
-      objects[index]!,
-      source.endsWith('.c')
-        ? [
-            '-x',
-            'c',
-            '-std=c11',
-            ...optimize,
-            '-DNDEBUG',
-            '-fPIC',
-            '-fvisibility=hidden',
-            ...target,
-          ]
-        : flags,
-      [],
-    ),
+await mapLimit(sources, nativeBuildJobs(), (source, index) =>
+  compileObject(
+    source,
+    objects[index]!,
+    source.endsWith('.c')
+      ? [
+          '-x',
+          'c',
+          '-std=c11',
+          ...optimize,
+          '-DNDEBUG',
+          '-fPIC',
+          '-fvisibility=hidden',
+          ...target,
+        ]
+      : flags,
+    [],
   ),
 )
 if (wasm) {

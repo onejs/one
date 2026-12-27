@@ -15,6 +15,8 @@ import {
   updateDesktopMetrics,
 } from '../desktop/host'
 import type {} from '@one/runtime/core/ios/native-core'
+import type {} from '@one/runtime/ios/virtual-view-host'
+import type {} from '@one/runtime/react-native/gesture-switch'
 import type {} from '@one/runtime/windows/native-controls'
 import type {} from '@one/runtime/windows/root'
 
@@ -121,6 +123,21 @@ host.onEvent((node, name, payload) => {
     if (name === 'iframeLoad') {
       const id = Number(node)
       globalThis.peachContainerEvent(handleLow(id), handleHigh(id), 'load', '{}')
+      return
+    }
+    if (name === 'switchChange') {
+      const parsed: unknown = JSON.parse(payload)
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        'value' in parsed &&
+        typeof parsed.value === 'boolean'
+      )
+        globalThis.peachSwitchChange?.(node, parsed.value)
+      return
+    }
+    if (name === 'virtualView') {
+      globalThis.peachVirtualViewEvent?.(node, JSON.parse(payload))
       return
     }
     globalThis.peachTextInputEvent?.(node, name, payload)

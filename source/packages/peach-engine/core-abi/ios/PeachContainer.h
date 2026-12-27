@@ -26,10 +26,11 @@ typedef void (^PeachContainerEmit)(NSString* event, NSDictionary* payload);
 - (BOOL)ownsView:(UIView*)view;
 - (void)detach;
 @optional
+@property(nonatomic, readonly) BOOL staysInFrame;
 // drop the mounted views while the live core node still owns the configuration
 - (void)unmount;
 - (BOOL)applyTextStyleWithFontSize:(CGFloat)fontSize color:(UIColor*)color
-                           caret:(UIColor*)caret placeholder:(UIColor*)placeholder;
+                           caret:(UIColor*)caret placeholder:(UIColor*)placeholder alignment:(NSTextAlignment)alignment;
 - (void)command:(NSString*)name payload:(NSDictionary*)payload;
 // whether a control out of sight can take this record once it comes near: nobody is in it, the
 // system fills nothing in, and what the record changes neither sizes it nor moves the focus

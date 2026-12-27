@@ -103,11 +103,8 @@ class ScenePublisher {
     std::span<const uint8_t> (*graphPresentation)(int, size_t& clockBytes) = nullptr;
     // the slot's media intents after a sequence (animation/lottie_intents.h)
     std::vector<peach_lottie_tenant::MediaIntent> (*mediaIntents)(int, uint32_t) = nullptr;
-    // the slot's running layout transition (layout_transition_records.h), or null
-    const peach_scene_layout_transition_record* (*layoutTransition)(int) = nullptr;
-    // the record bytes of a config a transition names, or empty
-    // (peach/animation/layout_animation_configs.h)
-    std::span<const uint8_t> (*layoutAnimationConfig)(uint32_t) = nullptr;
+    // the slot's running layout transition and its config, or null
+    const peach_scene_layout_transition_record* (*layoutTransition)(int, std::span<const uint8_t>&) = nullptr;
     // a node's children with the removed children held for their exits
     std::span<const peach_node> (*withExits)(peach_node, std::span<const peach_node>,
                                              std::vector<peach_node>&) = nullptr;
@@ -127,6 +124,8 @@ class ScenePublisher {
     peach_list_presentation (*listRow)(int) = nullptr;
     std::vector<uint8_t> (*layerShader)(int) = nullptr;
     std::span<const uint8_t> (*hostMetadata)(peach_node) = nullptr;
+    bool (*isOneNode)(int) = nullptr;
+    std::span<const uint8_t> (*oneAccessibility)(int) = nullptr;
     // the slot's own opacity where the reader presents another over it, nan for the one it shows
     double (*ownOpacity)(int) = nullptr;
     // the style an animation shows on the slot in place of its own, empty for none
@@ -193,7 +192,8 @@ class ScenePublisher {
   static void setNativeGuestCodec(NativeGuestEncode encode);
   Result publish(const peach_scene_batch& request, const Source& source,
                  bool includeGuests = false, const PacketTarget* target = nullptr);
-  Result publishMetadata(peach_scene_owner owner, const PacketTarget& target);
+  Result publishMetadata(peach_scene_owner owner, const PacketTarget& target, peach_node node,
+                         std::span<const uint8_t> graph);
   // a reader lost this publisher's stream: every surface's next packet is full
   void requestFull(uint64_t publisher);
   uint32_t route(uint64_t publisher, std::string_view name, Route op, uint32_t generation,
@@ -235,7 +235,7 @@ class ScenePublisher {
     uint64_t bitmap = 0, stacking = 0, hit = 0, scrollPosition = 0;
     uint64_t pictureVariants = 0, scroll = 0, modelScroll = 0, paintState = 0;
     uint64_t layoutPlacement = 0, controllerLayout = 0, guestView = 0, sharedLayout = 0;
-    uint64_t controllerAccessibility = 0, hostMetadata = 0;
+    uint64_t controllerAccessibility = 0, hostMetadata = 0, oneAccessibility = 0;
     // the pixels per point its picture's shared images were sized for, 0 for none
     double pictureDensity = 0;
     // the width its guest bitmap was packed at, 0 for none

@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const STANDALONE_WASM_SOURCES = new Set([
+const STANDALONE_SOURCES = new Set([
   'peach/frame/frame_driver_wasm.cpp',
   'peach/frame/shared_uikit_frame.cpp',
   'peach/image/video_frame_publication.cpp',
+  'peach/ios_properties.cpp',
   'peach/pdf/pdf_abi_side.cpp',
   'peach/pdf/pdf_host.cpp',
 ])
@@ -248,14 +249,14 @@ function isDerivedExcludedTranslationUnit(
   return isSourceGuardedOutForGuest(readFileSync(absPath, 'utf8'))
 }
 
-export function isStandaloneWasmSource(file: string): boolean {
-  return STANDALONE_WASM_SOURCES.has(normalizeRelPath(file))
+export function isStandaloneSource(file: string): boolean {
+  return STANDALONE_SOURCES.has(normalizeRelPath(file))
 }
 
 export function isGuestEngineSource(file: string, nativeRoot?: string): boolean {
   const normalized = normalizeRelPath(file)
   if (
-    STANDALONE_WASM_SOURCES.has(normalized) ||
+    STANDALONE_SOURCES.has(normalized) ||
     STRUCTURAL_NON_GUEST_SOURCES.has(normalized) ||
     normalized.startsWith('third_party/') ||
     normalized.startsWith('canvaskit/') ||

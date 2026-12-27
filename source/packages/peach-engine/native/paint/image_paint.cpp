@@ -462,7 +462,7 @@ int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
     // images need pre-uploaded mipmaps to sample them.
     const bool canMipmap = ((flags & kGpu) && image->isTextureBacked())
                                ? (flags & kMipmaps) != 0
-                               : (flags & kLive) == 0;
+                               : (flags & kLive) == 0 || (flags & kMipmaps) != 0;
     double sample[17] = {src[0], src[1], src[2], src[3], dst[0], dst[1], dst[2], dst[3], 0, 0, 0,
                          pending, placeW, placeH, double(canMipmap), imgW, imgH};
 
@@ -699,7 +699,7 @@ void drawPreplacedUnclipped(SkCanvas* canvas, const double* in, SkImage* image,
     const int flags = static_cast<int>(in[kFlags]);
     const bool canMipmap = ((flags & kGpu) && image->isTextureBacked())
                                ? (flags & kMipmaps) != 0
-                               : (flags & kLive) == 0;
+                               : (flags & kLive) == 0 || (flags & kMipmaps) != 0;
     const int mode = static_cast<int>(in[kMode]);
     double sample[17] = {
         src[0], src[1], src[2], src[3], dst[0], dst[1], dst[2], dst[3],

@@ -6,6 +6,14 @@
 
 export const PEACH_CONFIGURED_FILES_HOOK = '__peachInstallConfiguredFiles'
 
+export const HOST_ONLY_BUNDLE_FOOTERS = [
+  'globalThis.__sootsimModulePaths=',
+  '// peach.turbo=',
+  'globalThis.__peachExpoSwift=',
+  '// peach.appBundleResources=',
+  'globalThis.__sootsimNativeAppIdentity=',
+] as const
+
 // the installer occupies the start of the first line. the guest can
 // contain its own factories and installers on subsequent lines.
 export function stripConfiguredBundlePrefix(source: string): string {
@@ -251,6 +259,45 @@ export function insertBundleMetadataFooter(
   return insertFooter(source, `// peach.${name}=`, '', name, value)
 }
 
+function findHostOnlyFooterSuffixStart(source: string): number {
+  let end = source.length
+  while (end > 0) {
+    const c = source.charCodeAt(end - 1)
+    if (c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d) end--
+    else break
+  }
+  let pos = end
+  if (pos > 0) {
+    const lastNl = source.lastIndexOf('\n', pos - 1)
+    if (lastNl >= 0 && source.startsWith('//# sourceMappingURL=', lastNl + 1)) {
+      pos = lastNl
+    }
+  }
+  let suffixStart = -1
+  while (pos > 0) {
+    const nl = source.lastIndexOf('\n', pos - 1)
+    if (nl < 0) break
+    const lineStart = nl + 1
+    if (!HOST_ONLY_BUNDLE_FOOTERS.some((item) => source.startsWith(item, lineStart)))
+      break
+    suffixStart = nl
+    pos = nl
+  }
+  return suffixStart
+}
+
+// Executable footers go ahead of the contiguous host-only footer suffix so
+// splitHostFooterBytes/stripHostBundleFooters still strip every host-only line,
+// while host-only footers stay before __sootsimModulePaths so it remains last.
+export function findBundleFooterInsertionIndex(source: string, prefix: string): number {
+  const isHostOnly = HOST_ONLY_BUNDLE_FOOTERS.some((item) => item === prefix)
+  if (!isHostOnly) {
+    const hostSuffix = findHostOnlyFooterSuffixStart(source)
+    if (hostSuffix >= 0) return hostSuffix
+  }
+  return findBundleFooter(source, 'globalThis.__sootsimModulePaths=')
+}
+
 function insertFooter(
   source: string,
   prefix: string,
@@ -264,8 +311,8 @@ function insertFooter(
     .replace(/\u2029/g, '\\u2029')
     .replace(/<\//g, '<\\/')
   const footer = `\n${prefix}${json}${suffix}`
-  const identity = findBundleFooter(source, 'globalThis.__sootsimModulePaths=')
-  return identity < 0
+  const insertion = findBundleFooterInsertionIndex(source, prefix)
+  return insertion < 0
     ? source + footer
-    : source.slice(0, identity) + footer + source.slice(identity)
+    : source.slice(0, insertion) + footer + source.slice(insertion)
 }

@@ -1397,7 +1397,7 @@ bool Arena::pan_should_activate(const Recognizer& r, double dx, double dy) const
 bool Arena::pan_yields(const Recognizer& r, double dx, double dy) const {
   if (!scroll_axes_ || r.config.simultaneous_with_scroll) return false;
   bool vertical = false, horizontal = false;
-  scroll_axes_(r.tag, vertical, horizontal);
+  scroll_axes_(r.tag, dx, dy, vertical, horizontal);
   const Config& c = r.config;
   const bool y_offset = std::isfinite(c.active_offset_y[0]) || std::isfinite(c.active_offset_y[1]);
   const bool x_offset = std::isfinite(c.active_offset_x[0]) || std::isfinite(c.active_offset_x[1]);

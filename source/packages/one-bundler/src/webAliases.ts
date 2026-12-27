@@ -70,6 +70,7 @@ export function webAliases(
   renderer = routerModule,
   specializeImport?: (specifier: string) => boolean,
 ): CompilerPlugin {
+  const react = frameworkModule('packages/one-v3/src/platform/web/react')
   const jsxRuntime = frameworkModule('packages/one-v3/src/platform/web/jsx-runtime')
   const jsxDevRuntime = frameworkModule(
     'packages/one-v3/src/platform/web/jsx-dev-runtime',
@@ -111,17 +112,21 @@ export function webAliases(
   return {
     name: 'one:web-aliases',
     resolve(specifier, importer, environment, kind) {
-      if (
-        (specifier === '@one/bundler/request-context' ||
-          (specifier.startsWith('.') &&
-            (resolve(dirname(importer), specifier) === requestContext ||
-              resolve(dirname(importer), specifier) === requestContextBase))) &&
-        environment.consumer === 'client'
-      )
-        return {
-          kind: 'file',
-          path: frameworkModule('packages/one-bundler/src/clientRequestContext'),
-        }
+      if (environment.consumer === 'client') {
+        // specializing a packed re-export turns its relative path into an absolute one.
+        const target = specifier.startsWith('.')
+          ? resolve(dirname(importer), specifier)
+          : specifier
+        if (
+          target === '@one/bundler/request-context' ||
+          target === requestContext ||
+          target === requestContextBase
+        )
+          return {
+            kind: 'file',
+            path: frameworkModule('packages/one-bundler/src/clientRequestContext'),
+          }
+      }
       if (
         specifier === routerSpecifier ||
         (specifier === 'one' && importer.startsWith(LOADER_JSX_PREFIX))
@@ -161,6 +166,13 @@ export function webAliases(
           kind: 'file',
           path: frameworkModule('packages/one-v3/src/' + specifier.slice('one/'.length)),
         }
+      // react's own cjs runtimes reassign their local require binding
+      if (
+        specifier === 'react' &&
+        importer !== react &&
+        !importer.includes('/node_modules/react/')
+      )
+        return { kind: 'file', path: react }
       if (specifier === 'react/jsx-runtime' && importer !== jsxRuntime)
         return { kind: 'file', path: jsxRuntime }
       if (specifier === 'react/jsx-dev-runtime' && importer !== jsxDevRuntime)

@@ -3,6 +3,8 @@
 #include "host.h"
 #include "../peach_core_dom_text.h"
 #include "../peach_core_focus.h"
+#include <array>
+#include <functional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -128,6 +130,7 @@ void focusPointers(FocusHost&, peach_pointer_phase, std::span<const peach_pointe
 peach_focus_change focusSet(FocusHost&, int slot, peach_focus_origin origin);
 peach_status focusRequest(FocusHost&, peach_node node, peach_focus_origin, peach_focus_change*);
 bool focusTabbable(FocusHost&, int slot);
+std::array<peach_node, 2> focusTabNeighbors(FocusHost&, const std::function<bool(peach_node)>&);
 // key carries valid utf-8 and a known phase
 void inputKey(FocusHost&, const peach_key_event& key, uint32_t* handled);
 // asks the newest closable node to close; false when none is open

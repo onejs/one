@@ -2,6 +2,7 @@
 #include "../../native/text/text_record.h"
 #include "../../native/text/word_fade.h"
 #include "../style/text_style.h"
+#include "../mount/PeachMeasurement.h"
 #include "../mount/stream.h"
 #include "../../native/scene_table.h"
 #include "../../native/layout/layout.h"
@@ -140,11 +141,6 @@ bool finiteMetrics(const peach_text_layout& value) {
       std::isfinite(value.last_baseline) && std::isfinite(value.first_line_ascender);
 }
 
-double clampMeasure(double value, double bound, peach_measure_mode mode) {
-  if (mode == PEACH_MEASURE_EXACTLY) return bound;
-  return mode == PEACH_MEASURE_AT_MOST ? std::min(value, bound) : value;
-}
-
 }  // namespace
 
 struct peach_core_impl::TextModel : peach_text::TextRecords {
@@ -227,8 +223,8 @@ peach_status measureRecord(peach_core* core, const peach_text_record& record,
     if (key.capacity() > cache.scratch.capacity()) cache.scratch.swap(key);
   }
   if (intrinsic) {
-    out.width = clampMeasure(out.width, proposal.width, proposal.widthMode);
-    out.height = clampMeasure(out.height, proposal.height, proposal.heightMode);
+    out.width = peach::clampMeasure(out.width, proposal.width, proposal.widthMode);
+    out.height = peach::clampMeasure(out.height, proposal.height, proposal.heightMode);
   }
   return PEACH_OK;
 }

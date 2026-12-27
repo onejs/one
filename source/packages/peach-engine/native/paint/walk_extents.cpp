@@ -525,7 +525,7 @@ int nativePaintExtentParameters(int slot, double w, double h, bool subtree, doub
             const bool boxEmpty = plainKind && !glass && !glow && !(pbits & (kPolicyBackdropFilter | kPolicyCoreAnimationWarp)) &&
                 !(paintMode & 1) && !node.canvasOutline &&
                 !node.imageContents && !surfaceFrameDraws(slot) &&
-                (!(pbits & kPolicySkipFillEffect) || !paintStyleValue(slot,"_androidRipple").truthy()) &&
+                !(pbits & kDecorationInk) &&
                 peach_style_store::boxPaintsAtMostFill(slot,slot,slot,slot,slot,
                     (clips ? 1 : 0) | (!paintsAndroid ? 8 : 16) | (paintMode & 2 ? 32 : 0)) &&
                 !peach_style_store::borderFillVisible(slot) &&
@@ -578,13 +578,36 @@ int nativePaintExtentParameters(int slot, double w, double h, bool subtree, doub
     return flags;
 }
 
+// keep each paint mode warm, but visit only populated tables at slot retirement
+template <class T, int Variants>
+struct ExtentTables {
+    peach_style_store::SlotRecords<T> tables[4 * Variants];
+    unsigned active = 0;
+
+    T& write(size_t slot, int variant = 0) {
+        const int index = (paintMode & 3) * Variants + variant;
+        auto& records = tables[index];
+        if (records.empty()) active |= 1u << index;
+        if (records.size() <= slot) records.resize(slot + 1);
+        return records.write(slot);
+    }
+
+    void retire(size_t slot) {
+        for (unsigned mask = active; mask; mask &= mask - 1) {
+            const int index = std::countr_zero(mask);
+            auto& records = tables[index];
+            records.reset(slot);
+            if (records.empty()) active &= ~(1u << index);
+        }
+    }
+};
+
 // [0..3] local own ink, [4..7] subtree filter reach, [8..11] box effect reach,
 // [12] text/hairline pad, [13] box presence, [14..18] elevation/scale/window light,
 // [19] additional symbol ink, [20..22] mirror identity, [23] selection slot plus one.
 // subtree admission differs from the layer root's admission; each is published
 // once per intrinsic change, never once per negative animation bounds tick.
-// keep only touched pages per paint mode, without relocating lower slots
-peach_style_store::SlotRecords<IntrinsicPaintExtent> intrinsicPaintExtents[4][2];
+ExtentTables<IntrinsicPaintExtent, 2> intrinsicPaintExtents;
 double paintExtentParameters[kPaintExtentParameterCount];
 // a paragraph paints its spans with their own sizes, so its largest one sets
 // how far glyph ink can pass the line box
@@ -606,9 +629,7 @@ const IntrinsicPaintExtent& intrinsicPaintExtent(int slot, double w, double h, b
         }();
         return kSkipRecord;
     }
-    auto& records = intrinsicPaintExtents[paintMode & 3][subtree ? 1 : 0];
-    if (records.size() <= static_cast<size_t>(slot)) records.resize(slot + 1);
-    auto& prior = records.write(slot);
+    auto& prior = intrinsicPaintExtents.write(slot, subtree);
     const double* d0 = doubles(slot);
     double clock0 = -1;
     if (retainedWalk) {
@@ -730,7 +751,7 @@ struct RetainedExtent {
     uint64_t revision = 0;
     InkExtent extent;
 };
-peach_style_store::SlotRecords<RetainedExtent> retainedExtents[4][4];
+ExtentTables<RetainedExtent, 4> retainedExtents;
 
 InkExtent computePaintExtent(int slot, double x, double y, double w, double h,
                              bool skipPortalViews, bool subtree, bool transform,
@@ -927,9 +948,7 @@ InkExtent paintExtent(int slot, double x, double y, double w, double h,
                       bool skipPortalViews, bool subtree, double ancestors) {
     paintInvalidationActive = true;
     const int mode = (skipPortalViews ? 2 : 0) | (subtree ? 1 : 0);
-    auto& records = retainedExtents[paintMode & 3][mode];
-    if (records.size() <= static_cast<size_t>(slot)) records.resize(slot + 1);
-    auto& record = records.write(slot);
+    auto& record = retainedExtents.write(slot, mode);
     const int32_t tag = ints(slot)[kTag];
     const double* d = doubles(slot);
     const double boundsGen = d[kBoundsGen], subGen = d[kSubGen];
@@ -1014,13 +1033,21 @@ struct LayoutPaintExtentRecord {
     uint64_t walkEpoch = 0;
     double clock0 = -1, clock1 = -1, paramSerial = -1, paramFloor = -1, paintFloor = -1;
 };
-peach_style_store::SlotRecords<LayoutPaintExtentRecord> paintExtents[4];
+ExtentTables<LayoutPaintExtentRecord, 1> paintExtents;
+
+bool hasPaintExtents() {
+    return intrinsicPaintExtents.active || retainedExtents.active || paintExtents.active;
+}
+
+void retirePaintExtents(int slot) {
+    intrinsicPaintExtents.retire(slot);
+    retainedExtents.retire(slot);
+    paintExtents.retire(slot);
+}
 
 PaintExtent subtreePaintExtent(int slot, double version, bool android, double ancestors) {
     paintInvalidationActive = true;
-    auto& records = paintExtents[paintMode & 3];
-    if (static_cast<size_t>(slot) >= records.size()) records.resize(slot + 1);
-    auto& cached = records.write(slot);
+    auto& cached = paintExtents.write(slot);
     const double* d0 = doubles(slot);
     const double* clock = retainedWalk ? peach_scene_bookkeeping_clock() : nullptr;
     const double clock0 = clock ? clock[0] : -1;

@@ -25,3 +25,23 @@ export async function mapLimit<T, R>(
   if (failure) throw failure.error
   return results
 }
+
+export function createLimiter(slots: number) {
+  let active = 0
+  const waiting: (() => void)[] = []
+  return async <T>(task: () => Promise<T>): Promise<T> => {
+    // a released slot passes straight to the next waiter, so active never exceeds slots.
+    if (active < slots) active++
+    else {
+      // cross-request-promise: each queue belongs to one build, replay or cli operation
+      await new Promise<void>((resolve) => waiting.push(resolve))
+    }
+    try {
+      return await task()
+    } finally {
+      const next = waiting.shift()
+      if (next) next()
+      else active--
+    }
+  }
+}

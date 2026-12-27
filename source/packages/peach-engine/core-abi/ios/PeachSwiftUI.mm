@@ -204,6 +204,7 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
   ]];
   return _type != nil && [leafControls containsObject:_type];
 }
+- (BOOL)staysInFrame { return _header && _header->domControl && self.safeAreaFree; }
 - (void)updateCSSColors:(peach_node)node core:(peach_core*)core {
 #ifndef PEACH_NO_CSS_CASCADE
   NSMutableDictionary<NSString*, UIColor*>* colors = [NSMutableDictionary dictionaryWithCapacity:_cssColors.count];

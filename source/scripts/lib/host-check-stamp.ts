@@ -19,7 +19,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileHash } from '../../packages/peachsim/scripts/library-inputs.ts'
 import { isRecord } from '../../src/helpers/objectGuards.ts'
 
-const FORMAT_VERSION = 3
+const FORMAT_VERSION = 4
 const MAX_ENTRIES = 8
 
 // root and workspace resolver manifests plus dependency pins that can redirect
@@ -38,6 +38,190 @@ const BASE_SCOPE_PATHS = [
   'scripts/lib/record-loaded-modules.ts',
 ] as const
 
+export interface HostCheckGitBatch {
+  readonly repoRoot: string
+  /** End the shared scan after running work that may mutate files. */
+  invalidate: () => void
+}
+
+type GitBatchState = {
+  repoRoot: string
+  diffPositiveSet: ReadonlySet<string>
+  diffExcludes: readonly string[]
+  diffPaths: readonly string[]
+  untrackedPositiveSet: ReadonlySet<string>
+  untrackedExcludes: readonly string[]
+  untrackedPaths: readonly string[]
+  lsEntries?: { raw: string; rel: string }[] | null
+  trackedList?: string | null
+  diffFiles?: string[] | null
+  untrackedFiles?: string[] | null
+}
+
+const gitBatchStates = new WeakMap<HostCheckGitBatch, GitBatchState>()
+
+type CompiledPathspecFilter = {
+  matches: (rel: string) => boolean
+  hasWildcardInclude: boolean
+}
+
+function hasUnnormalizedPathSegment(pathspec: string): boolean {
+  if (pathspec.startsWith('/')) return true
+  const parts = pathspec.split('/')
+  for (let i = 0; i < parts.length; i++) {
+    const seg = parts[i]!
+    if (seg === '' || seg === '.' || seg === '..') return true
+  }
+  return false
+}
+
+function compileGitPathspecFilter(
+  pathspecs: readonly string[],
+): CompiledPathspecFilter | null {
+  let matchAll = false
+  let incPkgJson = false
+  let incTsconfig = false
+  const includeExact = new Set<string>()
+  const includePrefixes: string[] = []
+  const excludeExact = new Set<string>()
+  const excludePrefixes: string[] = []
+  let hasPositive = false
+
+  for (const raw of pathspecs) {
+    if (raw === ':(glob)**/package.json') {
+      incPkgJson = true
+      hasPositive = true
+      continue
+    }
+    if (raw === ':(glob)**/tsconfig*.json') {
+      incTsconfig = true
+      hasPositive = true
+      continue
+    }
+    if (raw.startsWith(':(exclude)')) {
+      const rest = raw.slice(':(exclude)'.length)
+      if (/[:*?[\]\\]/.test(rest)) return null
+      const norm = rest.replace(/\/+$/, '')
+      if (!norm || norm === '.' || hasUnnormalizedPathSegment(norm)) return null
+      excludeExact.add(norm)
+      excludePrefixes.push(`${norm}/`)
+      continue
+    }
+    if (raw.startsWith(':') || /[*?[\]\\]/.test(raw)) return null
+    hasPositive = true
+    if (raw === '.') {
+      matchAll = true
+      continue
+    }
+    const norm = raw.replace(/\/+$/, '')
+    if (!norm || hasUnnormalizedPathSegment(norm)) return null
+    includeExact.add(norm)
+    includePrefixes.push(`${norm}/`)
+  }
+
+  const matches = (rel: string): boolean => {
+    if (excludeExact.size > 0) {
+      if (excludeExact.has(rel)) return false
+      for (let i = 0; i < excludePrefixes.length; i++) {
+        if (rel.startsWith(excludePrefixes[i]!)) return false
+      }
+    }
+    if (matchAll || !hasPositive) return true
+    if (incPkgJson && (rel === 'package.json' || rel.endsWith('/package.json')))
+      return true
+    if (incTsconfig) {
+      const slash = rel.lastIndexOf('/')
+      const base = slash >= 0 ? rel.slice(slash + 1) : rel
+      if (base.startsWith('tsconfig') && base.endsWith('.json')) return true
+    }
+    if (includeExact.has(rel)) return true
+    for (let i = 0; i < includePrefixes.length; i++) {
+      if (rel.startsWith(includePrefixes[i]!)) return true
+    }
+    return false
+  }
+  return { matches, hasWildcardInclude: incPkgJson || incTsconfig }
+}
+
+function splitPositiveAndExcludes(pathspecs: readonly string[]): {
+  positives: Set<string>
+  excludes: string[]
+} | null {
+  const positives = new Set<string>()
+  const excludes: string[] = []
+  for (const spec of pathspecs) {
+    if (spec.startsWith(':(exclude)')) {
+      const rest = spec.slice(':(exclude)'.length)
+      if (/[:*?[\]\\]/.test(rest)) return null
+      const norm = rest.replace(/\/+$/, '')
+      if (!norm || norm === '.' || hasUnnormalizedPathSegment(norm)) return null
+      excludes.push(norm)
+    } else {
+      positives.add(spec)
+    }
+  }
+  return { positives, excludes }
+}
+
+function batchCoversTarget(
+  batchPositives: ReadonlySet<string>,
+  batchExcludes: readonly string[],
+  targetPaths: readonly string[],
+  targetFilter: CompiledPathspecFilter,
+): boolean {
+  for (const spec of targetPaths) {
+    if (!spec.startsWith(':(exclude)') && !batchPositives.has(spec)) return false
+  }
+  if (batchExcludes.length > 0) {
+    if (targetFilter.hasWildcardInclude) return false
+    for (const excl of batchExcludes) {
+      if (targetFilter.matches(excl) || targetFilter.matches(`${excl}/__probe__`))
+        return false
+      const exclPrefix = `${excl}/`
+      for (const spec of targetPaths) {
+        if (spec.startsWith(':(exclude)')) continue
+        const norm = spec.replace(/\/+$/, '')
+        if (norm === excl || norm.startsWith(exclPrefix)) return false
+      }
+    }
+  }
+  return true
+}
+
+/**
+ * Share read-only git index, diff-files, and untracked scans across multiple
+ * host-stamped checks in one process. Call `invalidate()` after any check miss
+ * whose body may mutate working-tree files.
+ */
+export function createHostCheckGitBatch(
+  repoRoot: string,
+  scopePaths: readonly string[],
+  untrackedScopePaths?: readonly string[],
+): HostCheckGitBatch {
+  const diffPaths = [...new Set([...BASE_SCOPE_PATHS, ...scopePaths])]
+  const diffSplit = splitPositiveAndExcludes(diffPaths)
+  const untrackedPaths = [...new Set(untrackedScopePaths ?? [])]
+  const untrackedSplit = splitPositiveAndExcludes(untrackedPaths)
+  const state: GitBatchState = {
+    repoRoot,
+    diffPositiveSet: diffSplit?.positives ?? new Set(),
+    diffExcludes: diffSplit?.excludes ?? [],
+    diffPaths: diffSplit ? diffPaths : [],
+    untrackedPositiveSet: untrackedSplit?.positives ?? new Set(),
+    untrackedExcludes: untrackedSplit?.excludes ?? [],
+    untrackedPaths: untrackedSplit ? untrackedPaths : [],
+  }
+  const batch: HostCheckGitBatch = {
+    repoRoot,
+    invalidate() {
+      // a cold run would rescan the union of all scopes for every stamp it writes.
+      gitBatchStates.delete(batch)
+    },
+  }
+  gitBatchStates.set(batch, state)
+  return batch
+}
+
 export type RecordedHostCheckOptions = {
   /** Cache directory under ~/.cache/contrast-tasks/ (must carry a v2+ name). */
   cacheName: string
@@ -55,6 +239,8 @@ export type RecordedHostCheckOptions = {
   includeTrackedFileList?: boolean
   /** Skip cache when staged index differs from HEAD/worktree (for dual index+worktree checks). */
   requireCleanIndex?: boolean
+  /** Optional shared git scan batch for processes running multiple stamped checks. */
+  gitBatch?: HostCheckGitBatch
 }
 
 export type RecordedHostCheckInput = {
@@ -84,10 +270,6 @@ export function hostCheckCacheDisabled(): boolean {
   return (
     process.argv.includes('--no-cache') || process.env.CONTRAST_NO_CHECK_CACHE === '1'
   )
-}
-
-function sha256OfFile(absPath: string): string | null {
-  return fileHash(absPath)
 }
 
 // ephemeral build outputs and scratch directories never participate in module
@@ -208,24 +390,97 @@ function gitStdout(repoRoot: string, args: readonly string[]): string | null {
   return result.status === 0 ? result.stdout : null
 }
 
-function computeScopeDigest(options: RecordedHostCheckOptions): string | null {
+function getBatchLsEntries(state: GitBatchState): { raw: string; rel: string }[] | null {
+  if (state.lsEntries !== undefined) return state.lsEntries
+  const raw = gitStdout(state.repoRoot, ['ls-files', '-v', '-s', '-z'])
+  if (raw === null) {
+    state.lsEntries = null
+    return null
+  }
+  const parsed: { raw: string; rel: string }[] = []
+  let start = 0
+  for (let end = raw.indexOf('\0', start); end !== -1; end = raw.indexOf('\0', start)) {
+    if (end > start) {
+      const entry = raw.slice(start, end)
+      const tab = entry.indexOf('\t')
+      if (tab >= 0) parsed.push({ raw: entry, rel: entry.slice(tab + 1) })
+    }
+    start = end + 1
+  }
+  state.lsEntries = parsed
+  return parsed
+}
+
+function computeScopeContext(options: RecordedHostCheckOptions) {
   if (hostCheckCacheDisabled()) return null
   const repoRoot = options.repoRoot
+  const batchState =
+    options.gitBatch && options.gitBatch.repoRoot === repoRoot
+      ? gitBatchStates.get(options.gitBatch)
+      : undefined
 
   const allPaths = [...new Set([...BASE_SCOPE_PATHS, ...(options.scanPaths ?? [])])]
-  const ls = gitStdout(repoRoot, ['ls-files', '-s', '-z', '--', ...allPaths])
+  const scopeFilter = batchState ? compileGitPathspecFilter(allPaths) : null
+
+  let ls: string | null
+  if (batchState && scopeFilter) {
+    const allLs = getBatchLsEntries(batchState)
+    if (allLs === null) return null
+    const matched: string[] = []
+    for (let i = 0; i < allLs.length; i++) {
+      const item = allLs[i]!
+      if (scopeFilter.matches(item.rel)) matched.push(item.raw)
+    }
+    ls = matched.length > 0 ? `${matched.join('\0')}\0` : ''
+  } else {
+    ls = gitStdout(repoRoot, ['ls-files', '-v', '-s', '-z', '--', ...allPaths])
+  }
   if (ls === null) return null
 
-  const diff = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames']
-  const diffFiles = gitStdout(repoRoot, [
-    '-c',
-    'diff.autoRefreshIndex=false',
-    ...diff,
-    '--name-only',
-    '-z',
-    '--',
-    ...allPaths,
-  ])
+  let diffFiles: string | null
+  if (
+    batchState &&
+    scopeFilter &&
+    batchState.diffPaths.length > 0 &&
+    batchCoversTarget(
+      batchState.diffPositiveSet,
+      batchState.diffExcludes,
+      allPaths,
+      scopeFilter,
+    )
+  ) {
+    if (batchState.diffFiles === undefined) {
+      const rawDiff = gitStdout(repoRoot, [
+        'diff-files',
+        '--no-ext-diff',
+        '--no-textconv',
+        '--no-renames',
+        '--name-only',
+        '-z',
+        '--',
+        ...batchState.diffPaths,
+      ])
+      batchState.diffFiles = rawDiff === null ? null : rawDiff.split('\0').filter(Boolean)
+    }
+    if (batchState.diffFiles === null) return null
+    const matchedDiff: string[] = []
+    for (let i = 0; i < batchState.diffFiles.length; i++) {
+      const rel = batchState.diffFiles[i]!
+      if (scopeFilter.matches(rel)) matchedDiff.push(rel)
+    }
+    diffFiles = matchedDiff.length > 0 ? `${matchedDiff.join('\0')}\0` : ''
+  } else {
+    diffFiles = gitStdout(repoRoot, [
+      'diff-files',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-renames',
+      '--name-only',
+      '-z',
+      '--',
+      ...allPaths,
+    ])
+  }
   if (diffFiles === null) return null
   const clean = diffFiles.length === 0
 
@@ -233,16 +488,50 @@ function computeScopeDigest(options: RecordedHostCheckOptions): string | null {
   const untrackedTargets = options.untrackedPaths ?? options.scanPaths ?? []
   let untrackedStdout = ''
   if (includeUntracked && untrackedTargets.length > 0) {
-    const untracked = gitStdout(repoRoot, [
-      'ls-files',
-      '--others',
-      '--exclude-standard',
-      '-z',
-      '--',
-      ...untrackedTargets,
-    ])
-    if (untracked === null) return null
-    untrackedStdout = untracked
+    const untrackedFilter = batchState ? compileGitPathspecFilter(untrackedTargets) : null
+    if (
+      batchState &&
+      untrackedFilter &&
+      batchState.untrackedPaths.length > 0 &&
+      batchCoversTarget(
+        batchState.untrackedPositiveSet,
+        batchState.untrackedExcludes,
+        untrackedTargets,
+        untrackedFilter,
+      )
+    ) {
+      if (batchState.untrackedFiles === undefined) {
+        const rawUntracked = gitStdout(repoRoot, [
+          'ls-files',
+          '--others',
+          '--exclude-standard',
+          '-z',
+          '--',
+          ...batchState.untrackedPaths,
+        ])
+        batchState.untrackedFiles =
+          rawUntracked === null ? null : rawUntracked.split('\0').filter(Boolean)
+      }
+      if (batchState.untrackedFiles === null) return null
+      const matchedUntracked: string[] = []
+      for (let i = 0; i < batchState.untrackedFiles.length; i++) {
+        const rel = batchState.untrackedFiles[i]!
+        if (untrackedFilter.matches(rel)) matchedUntracked.push(rel)
+      }
+      untrackedStdout =
+        matchedUntracked.length > 0 ? `${matchedUntracked.join('\0')}\0` : ''
+    } else {
+      const untracked = gitStdout(repoRoot, [
+        'ls-files',
+        '--others',
+        '--exclude-standard',
+        '-z',
+        '--',
+        ...untrackedTargets,
+      ])
+      if (untracked === null) return null
+      untrackedStdout = untracked
+    }
   }
 
   // dual index+working-tree checks are identical iff index matches worktree
@@ -257,7 +546,10 @@ function computeScopeDigest(options: RecordedHostCheckOptions): string | null {
         gitStdout(repoRoot, [
           '-c',
           'diff.autoRefreshIndex=false',
-          ...diff,
+          'diff',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-renames',
           '--quiet',
           '--',
           ...scanPaths,
@@ -267,9 +559,24 @@ function computeScopeDigest(options: RecordedHostCheckOptions): string | null {
 
   let trackedListStdout = ''
   if (options.includeTrackedFileList) {
-    const trackedList = gitStdout(repoRoot, ['ls-files', '-z'])
-    if (trackedList === null) return null
-    trackedListStdout = trackedList
+    if (batchState) {
+      if (batchState.trackedList === undefined) {
+        const allLs = getBatchLsEntries(batchState)
+        if (allLs === null) {
+          batchState.trackedList = null
+        } else {
+          const names = new Array<string>(allLs.length)
+          for (let i = 0; i < allLs.length; i++) names[i] = allLs[i]!.rel
+          batchState.trackedList = names.length > 0 ? `${names.join('\0')}\0` : ''
+        }
+      }
+      if (batchState.trackedList === null) return null
+      trackedListStdout = batchState.trackedList
+    } else {
+      const trackedList = gitStdout(repoRoot, ['ls-files', '-z'])
+      if (trackedList === null) return null
+      trackedListStdout = trackedList
+    }
   }
 
   const hash = createHash('sha256')
@@ -279,15 +586,27 @@ function computeScopeDigest(options: RecordedHostCheckOptions): string | null {
   hash.update(ls)
   hash.update('\0DIFF\0')
 
-  for (const rel of diffFiles.split('\0').filter(Boolean).sort()) {
-    const digest = sha256OfFile(resolve(repoRoot, rel))
-    hash.update(`${rel}\0${digest ?? 'DELETED'}\0`)
+  const fileMemo = new Map<string, string | null>()
+  const dirty = new Set(diffFiles.split('\0').filter(Boolean))
+  // diff-files skips assume-unchanged and skip-worktree paths.
+  const entries = ls.split('\0')
+  for (const entry of entries) {
+    if (entry && entry[0] !== 'H') dirty.add(entry.slice(entry.indexOf('\t') + 1))
+  }
+  const getFileHash = (rel: string) => {
+    const cached = fileMemo.get(rel)
+    if (cached !== undefined) return cached
+    const digest = fileHash(resolve(repoRoot, rel))
+    fileMemo.set(rel, digest)
+    return digest
+  }
+  for (const rel of [...dirty].sort()) {
+    hash.update(`${rel}\0${getFileHash(rel) ?? 'DELETED'}\0`)
   }
 
   hash.update('\0UNTRACKED\0')
   for (const rel of untrackedStdout.split('\0').filter(Boolean).sort()) {
-    const digest = sha256OfFile(resolve(repoRoot, rel))
-    hash.update(`${rel}\0${digest ?? 'NONFILE'}\0`)
+    hash.update(`${rel}\0${getFileHash(rel) ?? 'NONFILE'}\0`)
   }
 
   if (options.includeTrackedFileList) {
@@ -295,7 +614,7 @@ function computeScopeDigest(options: RecordedHostCheckOptions): string | null {
     hash.update(trackedListStdout)
   }
 
-  return hash.digest('hex')
+  return { scopeDigest: hash.digest('hex'), getFileHash, entries, dirty }
 }
 
 function isValidRecordedStamp(value: unknown): value is RecordedStampRecord {
@@ -393,8 +712,12 @@ function collectEnclosingManifests(
 export function collectLoadedRepoFiles(repoRoot: string): string[] {
   const realRoot = realpathSync(repoRoot)
   const files = new Set<string>()
-  const moduleCache = createRequire(import.meta.url).cache
-  for (const key of Object.keys(moduleCache)) {
+  const keys = Object.keys(createRequire(import.meta.url).cache)
+  // bun leaves the running entry point out of require.cache.
+  const entry = process.argv[1]
+  if (entry && isAbsolute(entry) && statSync(entry, { throwIfNoEntry: false })?.isFile())
+    keys.push(entry)
+  for (const key of keys) {
     if (!isAbsolute(key)) continue
     let real: string
     try {
@@ -588,24 +911,16 @@ export async function collectEntryClosureFiles(
 export function tryHitRecordedHostCheck(
   options: RecordedHostCheckOptions,
 ): { hit: true; payload: unknown } | null {
-  const scopeDigest = computeScopeDigest(options)
-  if (!scopeDigest) return null
-
   const cacheDir = join(homedir(), '.cache/contrast-tasks', options.cacheName)
   if (!existsSync(cacheDir)) return null
 
+  const scope = computeScopeContext(options)
+  if (!scope) return null
+  const { scopeDigest, getFileHash } = scope
+
   const realRoot = realpathSync(options.repoRoot)
   const expectedSalt = options.salt ?? ''
-  const fileMemo = new Map<string, string | null>()
   const dirMemo = new Map<string, string | null>()
-
-  const getFileHash = (rel: string): string | null => {
-    const cached = fileMemo.get(rel)
-    if (cached !== undefined) return cached
-    const digest = sha256OfFile(resolve(realRoot, rel))
-    fileMemo.set(rel, digest)
-    return digest
-  }
 
   const getDirHash = (rel: string): string | null => {
     const cached = dirMemo.get(rel)
@@ -648,8 +963,8 @@ export function tryHitRecordedHostCheck(
     if (parsed.salt !== expectedSalt || parsed.scopeDigest !== scopeDigest) continue
 
     let matched = true
-    for (const [rel, expectedSha256] of Object.entries(parsed.files)) {
-      if (getFileHash(rel) !== expectedSha256) {
+    for (const [rel, expectedDigest] of Object.entries(parsed.files)) {
+      if (getFileHash(rel) !== expectedDigest) {
         matched = false
         break
       }
@@ -688,8 +1003,9 @@ export function writeRecordedHostCheck(
   options: RecordedHostCheckOptions,
   recorded: RecordedHostCheckInput,
 ): void {
-  const scopeDigest = computeScopeDigest(options)
-  if (!scopeDigest) return
+  const scope = computeScopeContext(options)
+  if (!scope) return
+  const { scopeDigest, getFileHash } = scope
 
   const realRoot = realpathSync(options.repoRoot)
   const files: Record<string, string> = {}
@@ -702,6 +1018,7 @@ export function writeRecordedHostCheck(
 
   const dirRealpathCache = new Map<string, string>()
   for (const raw of recorded.files) {
+    if (normalizedFiles.has(raw)) continue
     const rel = normalizeRepoPath(realRoot, raw, dirRealpathCache)
     if (!rel) continue
     normalizedFiles.add(rel)
@@ -718,13 +1035,18 @@ export function writeRecordedHostCheck(
 
   if (normalizedFiles.size === 0) return
 
+  // the scope digest already covers the blobs of clean stage-zero regular files.
+  const covered = new Set<string>()
+  for (const entry of scope.entries) {
+    const rel = /^H 100(?:644|755) [a-f0-9]+ 0\t(.+)$/s.exec(entry)?.[1]
+    if (rel && !scope.dirty.has(rel)) covered.add(rel)
+  }
   for (const rel of [...normalizedFiles].sort()) {
-    const digest = sha256OfFile(resolve(realRoot, rel))
-    if (!digest) {
-      // fail closed: a recorded file vanished or is non-regular before stamping
-      return
+    if (!covered.has(rel)) {
+      const digest = getFileHash(rel)
+      if (!digest) return
+      files[rel] = digest
     }
-    files[rel] = digest
     // record parent directory listings for non-node_modules source files so a
     // brand-new sibling file shadowing resolution immediately invalidates.
     if (!rel.split('/').includes('node_modules')) {

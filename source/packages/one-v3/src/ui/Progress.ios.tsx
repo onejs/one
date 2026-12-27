@@ -69,6 +69,8 @@ export function Track(props: PartProps<ProgressState>): ReactElement {
     state,
     {
       ...progressAttributes(state),
+      // a regular indeterminate ProgressView is a 20pt UIActivityIndicatorView.
+      style: state.value === null ? { minHeight: 20, minWidth: 20 } : undefined,
       children: (
         <IOSProgressView
           value={

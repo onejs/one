@@ -7,6 +7,7 @@
 #include <winrt/Microsoft.UI.Xaml.Controls.Primitives.h>
 
 #include "../../native/core/containers/desktop_record.h"
+#include "../native/DesktopFieldStyle.h"
 #include "../peach_core_focus.h"
 #include "../peach_core_dom_text.h"
 #include "../mount/PeachMeasurement.h"
@@ -15,10 +16,21 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace peach::windows_host {
+
+struct TranslatedKey {
+  uint32_t modifiers = 0;
+  std::string translated;
+  std::string_view key;
+  std::string_view code;
+};
+
+bool translateWin32Key(unsigned virtualKey, unsigned scanCode, bool extended, TranslatedKey& out);
 
 class Controls {
   using Element = winrt::Microsoft::UI::Xaml::FrameworkElement;
@@ -52,8 +64,15 @@ class Controls {
     bool interactive() const { return slot && slot.IsHitTestVisible(); }
     uint32_t eventCount = 0;
     double domRevision = 0;
+    int intrinsic = 0;
     std::optional<winrt::hstring> zeroLimit;
     std::optional<uint32_t> tint;
+    std::optional<peach::desktop::FieldColor> fgColor;
+    std::optional<peach::desktop::FieldColor> onTint, offTint, thumbTint;
+    peach::desktop::FieldStyle authoredStyle;
+    std::optional<peach::desktop::FieldStyle> appliedStyle;
+    std::optional<uint64_t> styleGeneration;
+    std::string submitBehavior;
     bool updating = false, composing = false, focused = false;
     std::shared_ptr<WebPage> web;
   };
@@ -69,6 +88,12 @@ class Controls {
   void checkable(peach_node node, const peach_container::DomCheckable& field);
   void theme(ElementTheme theme);
   winrt::Windows::Foundation::Size measure(peach_node node);
+  winrt::Windows::Foundation::Size switchSize();
+  int intrinsicSize(peach_node node) const {
+    const auto found = controls_.find(node);
+    return found == controls_.end() ? 0 : found->second.intrinsic;
+  }
+  bool commandRole(std::string_view role, bool perform);
   void remove(peach_node node);
   void layout(peach_core* core, peach_surface surface, float scale);
   void focus(peach_node node, bool focused);
@@ -101,6 +126,7 @@ class Controls {
   winrt::fire_and_forget startWebView(peach_node node, WebView2 view, std::weak_ptr<WebPage> pending);
   static void showWebView(const WebView2& view, WebPage& page);
   void installFocusNavigation(const ChildSiteLink& link);
+  void updateFieldStyle(peach_core* core, peach_node node, Control& control, uint64_t generation);
   void textChanged(peach_node node, winrt::hstring value);
   void composition(peach_node node, peach_dom_edit_kind phase, const winrt::hstring& text, int start, int length);
 
@@ -111,6 +137,7 @@ class Controls {
   ElementTheme theme_ = ElementTheme::Default;
   ChildSiteLink menuLink_{nullptr};
   std::map<peach_node, Control> controls_;
+  std::optional<winrt::Windows::Foundation::Size> switchSize_;
   Emit emit_;
   peach_core* core_ = nullptr;
   peach_surface surface_ = 0;

@@ -1,8 +1,6 @@
 package dev.peach.core;
 
 import android.content.Context;
-import android.graphics.PorterDuff;
-import android.graphics.drawable.Drawable;
 import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 
@@ -43,13 +41,8 @@ final class PeachProgressBar extends FrameLayout {
     progress.setIndeterminate(props.indeterminate);
     progress.setProgress((int) (props.progress * MAX_PROGRESS));
     progress.setVisibility(props.animating ? VISIBLE : INVISIBLE);
-    Drawable drawable = props.indeterminate ? progress.getIndeterminateDrawable()
-        : progress.getProgressDrawable();
-    if (drawable == null) return;
-    if (props.color != null)
-      drawable.setColorFilter(props.color, PorterDuff.Mode.SRC_IN);
-    else
-      drawable.clearColorFilter();
+    PeachMount.tint(props.indeterminate ? progress.getIndeterminateDrawable()
+        : progress.getProgressDrawable(), props.color);
   }
 
   private static int styleAttribute(String name) {

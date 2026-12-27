@@ -92,6 +92,10 @@ struct PreparedFrameSurface {
   double fonts;
   double stamp;
   uintptr_t fontScope;
+  uint8_t android;
+  double deviceScale;
+  double deviceWidth;
+  double deviceHeight;
 };
 
 extern std::array<PreparedFrameSurface, kMaxFrameSurfaces> preparedFrameSurfaces;

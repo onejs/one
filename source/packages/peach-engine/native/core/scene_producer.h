@@ -73,6 +73,8 @@ struct RingPublication {
 peach_status bindProducerRing(SceneProducer producer, int tableBase, uint32_t capacity,
                               uint64_t publisher);
 bool producerRingBound(SceneProducer producer);
+// zero when applied, otherwise the packet end plus one to pass back on the next read
+double pendingUiScene(double pending);
 
 // a publishSurface flag, beside PEACH_SCENE_FULL: the surface takes touches, so
 // its hit records go with the packet
@@ -101,7 +103,8 @@ struct PublicationTrailer {
 
 RingPublication publishSurface(SceneProducer producer, uint32_t surface, uint32_t generation,
                                peach_node root, uint32_t flags,
-                               const PublicationTrailer& trailer = {});
+                               const PublicationTrailer& trailer = {},
+                               std::span<const uint8_t> graph = {});
 
 // a shell packet that carries surface programs (shell/surface_programs.h words)
 // instead of a scene: the batch header with this version, then the words
@@ -123,7 +126,8 @@ struct RingPacket {
 // guests carries each node's guest props (an app's; the shell's own nodes have none)
 RingPacket publishSceneTo(const peach_scene_batch& request, size_t capacity, uintptr_t writer,
                           bool interactive, bool guests, bool imported);
-RingPacket publishMetadataTo(const peach_scene_owner& owner, size_t capacity, uintptr_t writer);
+RingPacket publishMetadataTo(const peach_scene_owner& owner, size_t capacity, uintptr_t writer,
+                             peach_node node, std::span<const uint8_t> graph);
 // scene_slots.cpp: the next packet of every surface `publisher` owns is full
 void requestFullScenes(uint64_t publisher);
 

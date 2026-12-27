@@ -13,6 +13,7 @@ import { createRequire } from 'node:module'
 import { basename, dirname, join } from 'node:path'
 import { applyPatchFile } from '../build/unified-patch'
 import { extractZip, readZipFile, zipEntryNames } from '../build/zip'
+import { nativeBuildJobs } from '../closure/objectCompiler'
 import { nitroPromiseReceiverPatch } from '../native/nitro-build'
 import { compileAndroidObjects } from './compile-objects'
 import { androidGradle } from './gradle'
@@ -310,6 +311,7 @@ export async function linkAndroidNitroAddon({
         '-shared',
         '-fPIC',
         '-Wl,--no-undefined',
+        '-Wl,--threads=' + nativeBuildJobs(),
         '-Wl,--gc-sections',
         '-Wl,--strip-all',
         '-Wl,-z,max-page-size=16384',

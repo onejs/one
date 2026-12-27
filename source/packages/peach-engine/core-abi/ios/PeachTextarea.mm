@@ -435,12 +435,17 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
   _requestMount();
 }
 
+static BOOL PeachSystemFillsIn(const peach_container::TextControl& spec) {
+  return spec.kind == "password" || peachTextContent(PeachRecordString(spec.autoComplete)).length;
+}
+- (BOOL)staysInFrame { return _spec && !PeachSystemFillsIn(*_spec); }
+
 - (BOOL)canWaitFor:(NSString*)kind record:(NSData*)record {
   if (!_spec || _sizedByText || _editor.isFirstResponder || ![kind isEqualToString:@"domText"]) return NO;
   // in sight or not, the system fills in a field it knows and the keyboard moves focus past a disabled one
-  if (_field.textContentType.length || _field.secureTextEntry) return NO;
+  if (PeachSystemFillsIn(*_spec)) return NO;
   const auto next = peach_container::readTextControl({static_cast<const uint8_t*>(record.bytes), record.length});
-  return next && !next->focused && NSInteger(next->focusRevision) == _focusRevision &&
+  return next && !PeachSystemFillsIn(*next) && !next->focused && NSInteger(next->focusRevision) == _focusRevision &&
     next->disabled == _spec->disabled && next->fontSize == _spec->fontSize;
 }
 - (void)configureRecord:(NSData*)record emit:(PeachContainerEmit)emit {
@@ -661,13 +666,15 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
 }
 
 - (BOOL)applyTextStyleWithFontSize:(CGFloat)fontSize color:(UIColor*)color
-                           caret:(UIColor*)caret placeholder:(UIColor*)placeholder {
+                           caret:(UIColor*)caret placeholder:(UIColor*)placeholder alignment:(NSTextAlignment)alignment {
   const BOOL resized = fontSize != (_view ? _view.font : _field.font).pointSize;
   if (resized) {
     _field.font = _view.font = [UIFont systemFontOfSize:fontSize];
     _placeholder.font = _view.font;
     _placeholderFitValid = NO;
   }
+  if ((_view ? _view.textAlignment : _field.textAlignment) != alignment)
+    _field.textAlignment = _view.textAlignment = _placeholder.textAlignment = alignment;
   UIColor* currentColor = _view ? _view.textColor : _field.textColor;
   if (![currentColor isEqual:color]) _field.textColor = _view.textColor = color;
   if (_caret != caret && ![_caret isEqual:caret]) _editor.tintColor = _caret = caret;

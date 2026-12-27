@@ -59,6 +59,10 @@ class StyleValueHandle {
     return type() == Type::Point;
   }
 
+  constexpr bool isRelative() const {
+    return isPercent() || isCalculated();
+  }
+
   constexpr bool isSizedByContent() const {
     return type() == Type::Keyword && !isKeyword(Keyword::Stretch);
   }

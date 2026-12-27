@@ -4,7 +4,9 @@ import { pathToFileURL } from 'node:url'
 import { createBunPlugin } from '@one/bundler/bun'
 import { frameworkModule } from '@one/bundler/framework-files'
 import { join, modulePath, resolve } from '@one/bundler/host-paths'
+import { createUrlResource } from '@one/bundler/url-resource'
 import { webAliases } from '@one/bundler/web-aliases'
+import { oneErrorMessage } from '../cli/cliArguments'
 import { testSession } from './sdk'
 import type {
   Driver,
@@ -57,44 +59,55 @@ export async function runTests(
   grep?: RegExp,
 ): Promise<TestResult[]> {
   const sdk = frameworkModule('packages/one-v3/src/testing/sdk')
+  const resources = createUrlResource(root)
   const wallNow = performance.now.bind(performance)
   const results: TestResult[] = []
   const outdir = await mkdtemp(join(tmpdir(), 'one-authored-tests-'))
   try {
     for (const [index, file] of files.entries()) {
       const registration = testSession({ tests: [] })
-      const built = await Bun.build({
-        entrypoints: [resolve(root, file)],
-        outdir,
-        // css the test reaches is emitted beside the entry, so each output takes its own extension
-        naming: { entry: `${index}.[ext]` },
-        target: 'bun',
-        sourcemap: 'inline',
-        plugins: [
-          createBunPlugin([webAliases()], {
-            name: 'client',
-            consumer: 'client',
-            mode: 'production',
-            platform: 'web',
-          }).plugin,
-          {
-            name: 'one:test-sdk',
-            setup(builder) {
-              builder.onResolve({ filter: /^one\/test$/ }, () => ({
-                path: sdk,
-                external: true,
-              }))
+      const loadStart = wallNow()
+      try {
+        const built = await Bun.build({
+          entrypoints: [resolve(root, file)],
+          outdir,
+          // css the test reaches is emitted beside the entry, so each output takes its own extension
+          naming: { entry: `${index}.[ext]` },
+          target: 'bun',
+          sourcemap: 'inline',
+          plugins: [
+            createBunPlugin([resources.plugin, webAliases()], {
+              name: 'client',
+              consumer: 'client',
+              mode: 'production',
+              platform: 'web',
+            }).plugin,
+            {
+              name: 'one:test-sdk',
+              setup(builder) {
+                builder.onResolve({ filter: /^one\/test$/ }, () => ({
+                  path: sdk,
+                  external: true,
+                }))
+              },
             },
-          },
-        ],
-      })
-      if (!built.success) throw new AggregateError(built.logs, `Unable to load ${file}`)
-      const entry = built.outputs.find(
-        (output) => output.kind === 'entry-point' && output.path.endsWith('.js'),
-      )
-      if (!entry) throw new Error(`Unable to load ${file}: the build emitted no script`)
-      await import(pathToFileURL(entry.path).href)
-      if (!registration.tests.length) throw new Error(`No tests declared in ${file}`)
+          ],
+        })
+        const entry = built.outputs.find(
+          (output) => output.kind === 'entry-point' && output.path.endsWith('.js'),
+        )
+        if (!entry) throw new Error(`Unable to load ${file}: the build emitted no script`)
+        await import(pathToFileURL(entry.path).href)
+        if (!registration.tests.length) throw new Error(`No tests declared in ${file}`)
+      } catch (cause) {
+        results.push({
+          file,
+          name: file,
+          ms: wallNow() - loadStart,
+          error: oneErrorMessage(cause),
+        })
+        continue
+      }
       for (const { name, run, targets } of registration.tests) {
         if (targets && !targets.includes(target)) continue
         if (grep && !grep.test(name)) continue

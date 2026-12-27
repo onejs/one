@@ -45,6 +45,16 @@ std::vector<jsize> offsets(const peach_text_record& record) {
   return result;
 }
 
+jint horizontalGravity(uint32_t align) {
+  switch (align) {
+    case PEACH_ENUM_textAlign_center: return 1;
+    case PEACH_ENUM_textAlign_left: return 3;
+    case PEACH_ENUM_textAlign_right: return 5;
+    case PEACH_ENUM_textAlign_end: return 0x00800005;
+    default: return 0x00800003;  // Gravity.START
+  }
+}
+
 struct Shaper {
   struct CachedParagraph {
     uint64_t revision;
@@ -116,13 +126,7 @@ struct Shaper {
   }
 
   static void paragraphStyle(const peach_paragraph_props& style, jint& gravity, jint& direction) {
-    gravity = 0x00800003;  // Gravity.START
-    switch (style.text_align) {
-      case PEACH_ENUM_textAlign_center: gravity = 1; break;
-      case PEACH_ENUM_textAlign_left: gravity = 3; break;
-      case PEACH_ENUM_textAlign_right: gravity = 5; break;
-      case PEACH_ENUM_textAlign_end: gravity = 0x00800005; break;
-    }
+    gravity = horizontalGravity(style.text_align);
     direction = style.writing_direction == PEACH_ENUM_writingDirection_rtl ? 4
         : style.writing_direction == PEACH_ENUM_writingDirection_ltr ? 3 : 1;
   }
@@ -608,7 +612,7 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_dev_peach_core_PeachText_selection
   return result;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachEditText_readDOMPadding(
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachMount_readDOMField(
     JNIEnv* env, jclass, jlong handle, jlong node, jfloat density, jintArray target) {
   peach_element_geometry geometry{};
   if (peach_node_read_geometry(reinterpret_cast<peach_core*>(handle), node, &geometry) != PEACH_OK)
@@ -617,10 +621,13 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachEditText_readDOMP
   const auto pixels = [density](double value) {
     return static_cast<jint>(std::lround(std::max(0.0, value) * density));
   };
-  const jint padding[] = {pixels(box.x), pixels(box.y),
+  peach_css_text_style style{};
+  if (!peach_node_css_text_style(reinterpret_cast<peach_core*>(handle), node, &style)) return JNI_FALSE;
+  const jint field[] = {pixels(box.x), pixels(box.y),
       pixels(geometry.offset_rect.width - box.x - box.width),
-      pixels(geometry.offset_rect.height - box.y - box.height)};
-  env->SetIntArrayRegion(target, 0, 4, padding);
+      pixels(geometry.offset_rect.height - box.y - box.height),
+      horizontalGravity(style.text_align), style.text_align == PEACH_ENUM_textAlign_justify};
+  env->SetIntArrayRegion(target, 0, std::size(field), field);
   return JNI_TRUE;
 }
 

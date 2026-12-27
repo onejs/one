@@ -704,11 +704,16 @@ double surfaceRenderPass(int pass, int shellOverlay = -1) {
     if (overlay) return overlay;
     peach_paint_root_glass(frame.root, frame.frameMs, r.layout, nodeFacts(frame.root).wireSubtreeRevision, 1);
     const auto* d = doubles(frame.root);
+    const double devWidth =
+        d[kWidth] > 0 ? d[kWidth] : (frame.dpr > 0 ? frame.physicalWidth / frame.dpr : 0.0);
+    const double devHeight =
+        d[kHeight] > 0 ? d[kHeight] : (frame.dpr > 0 ? frame.physicalHeight / frame.dpr : 0.0);
     peach_render::preparedFrameSurfaces.at(static_cast<size_t>(r.mode)) = {
         frame.root, peach::pointerLane(frame.canvas), r.surface, frame.damageId,
         frame.physicalWidth, frame.physicalHeight, frame.dpr,
         d[kX] - d[kScrollX], d[kY] - d[kScrollY], frame.walkFlags, frame.fonts, frame.paintStamp,
-        peach_text::widgetFontScope()};
+        peach_text::widgetFontScope(), static_cast<uint8_t>(policyContext.android ? 1 : 0),
+        frame.deviceScale, devWidth, devHeight};
     const double measureFlags = (!policyContext.android ? 3.0 : 128.0) + ((bits & 65536u) ? 4.0 : 0.0);
     peach_layout_set_frame_text(static_cast<int>(r.mode), paintRecord.fonts, measureFlags);
 

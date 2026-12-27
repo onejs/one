@@ -344,7 +344,10 @@ module.exports = url.href;`,
     }
     try {
       if (pathname === '/status' && options.platform === 'ios') {
-        return nativeDevStatus(options.root)
+        return nativeDevStatus(
+          options.root,
+          options.nativeApp?.displayName ?? options.nativeApp?.name,
+        )
       }
       if (pathname === '/manifest' && launchManifest)
         return Response.json(launchManifest, { headers: peachHeaders })
