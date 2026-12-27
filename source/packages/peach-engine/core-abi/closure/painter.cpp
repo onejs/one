@@ -1191,9 +1191,9 @@ static void bindPaintResources(peach_core* core, int slot, Painter::PaintResourc
     if (vectors && resource && resource->svg && (!maskSourceOnly || resource->svg->hasMaskSource)) {
       vectors->resize(count);
       (*vectors)[i] = resource->svg;
-    } else if (existing != images.end()) decoded[i] = existing->second;
-    else if (maskSourceOnly && resource && resource->svg)
+    } else if (maskSourceOnly && resource && resource->svg)
       decoded[i] = resource->svg->raster(resource->svg->size(), 1);
+    else if (existing != images.end()) decoded[i] = existing->second;
   }
   releasePaintResources(core, slot, resources);
   if (!handles.empty()) {
@@ -2540,7 +2540,13 @@ bool painterInlineCaret(peach_core* core, int slot, double x, double y, size_t* 
   return std::isfinite(nearest.first);
 }
 
-static void installPaintImage(peach_core* core, peach_resource id, sk_sp<SkImage> image);
+static void keepPaintImage(peach_core* core, peach_resource id, sk_sp<SkImage> image) {
+  auto& images = core->painter->images;
+  const auto existing = std::find_if(images.begin(), images.end(),
+      [&](const auto& entry) { return entry.first == id; });
+  if (existing == images.end()) images.emplace_back(id, std::move(image));
+  else existing->second = std::move(image);
+}
 
 void painterImage(peach_core* core, int slot) {
   auto& images = core->painter->images;
@@ -2551,9 +2557,15 @@ void painterImage(peach_core* core, int slot) {
   if (placed && !image) {
     const auto* resource = resourceOf(core, draw.image);
     if (resource && resource->svg) {
-      auto raster = resource->svg->raster(SkSize::Make(resource->width, resource->height), 1);
-      image = raster.get();
-      if (raster) installPaintImage(core, resource->id, std::move(raster));
+      const auto size = SkSize::Make(resource->width, resource->height);
+#if defined(SK_BUILD_FOR_IOS) || defined(__ANDROID__)
+      // a view of the platform's shows it, but in what the core draws for an effect
+      auto shown = resource->svg->undrawn(size);
+#else
+      auto shown = resource->svg->raster(size, 1);
+#endif
+      image = shown.get();
+      if (shown) keepPaintImage(core, resource->id, std::move(shown));
     }
   }
 #if defined(PEACH_CORE_GPU)
@@ -2615,15 +2627,12 @@ static void installPaintImage(peach_core* core, peach_resource id, sk_sp<SkImage
 #endif
   }
   for (auto& border : peach_paint::cssBorderImages) {
-    if (border.resource != id) continue;
+    // an svg's border draws it at a size of its own
+    if (border.resource != id || border.vector) continue;
     border.image = image;
     peach_paint::retainedChanged(border.slot);
   }
-  auto& images = core->painter->images;
-  const auto existing = std::find_if(images.begin(), images.end(),
-      [&](const auto& entry) { return entry.first == id; });
-  if (existing == images.end()) images.emplace_back(id, std::move(image));
-  else existing->second = std::move(image);
+  keepPaintImage(core, id, std::move(image));
 }
 
 #if defined(__APPLE__)

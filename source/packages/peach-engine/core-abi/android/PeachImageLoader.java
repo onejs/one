@@ -26,6 +26,7 @@ import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.concurrent.ExecutorService;
@@ -44,6 +45,29 @@ final class PeachImageLoader {
 
   private interface Decode<T> {
     T run(InputStream input) throws IOException;
+  }
+
+  // an image's address in utf-8. a data: one holds the image, so the hash reads at most 4096 of its bytes
+  static final class Address {
+    private final byte[] bytes;
+    private final int hash;
+
+    Address(byte[] bytes) {
+      this.bytes = bytes;
+      int hash = bytes.length;
+      for (int at = 0, step = bytes.length / 4096 + 1; at < bytes.length; at += step) hash = 31 * hash + bytes[at];
+      this.hash = hash;
+    }
+
+    Address(String source) { this(source.getBytes(StandardCharsets.UTF_8)); }
+
+    @Override public boolean equals(Object other) {
+      return other instanceof Address && hash == ((Address) other).hash
+          && Arrays.equals(bytes, ((Address) other).bytes);
+    }
+
+    @Override public int hashCode() { return hash; }
+    @Override public String toString() { return new String(bytes, StandardCharsets.UTF_8); }
   }
 
   static final class Picture {
@@ -78,20 +102,22 @@ final class PeachImageLoader {
     final byte[] encoded;
     // an svg android cannot decode, parsed for the core, which owns it once imageReady returns
     final long svg;
+    private final long addressBytes;
 
-    LoadedPicture(Picture picture, byte[] encoded, long svg) {
+    LoadedPicture(Picture picture, byte[] encoded, long svg, long addressBytes) {
       this.picture = picture;
       this.svg = svg;
+      this.addressBytes = addressBytes;
       this.encoded = (svg != 0 || (picture != null && picture.bitmap == null)) ? null : encoded;
     }
 
-    long cacheBytes(String source) {
+    long cacheBytes() {
       // like the ios cache, charge for the entry and its full key, which can be a data url
-      return 128L + (long) Character.BYTES * source.length() + picture.bytes;
+      return 128L + addressBytes + picture.bytes;
     }
 
     LoadedPicture retain() {
-      return svg == 0 ? this : new LoadedPicture(picture, null, PeachVector.retainSvg(svg));
+      return svg == 0 ? this : new LoadedPicture(picture, null, PeachVector.retainSvg(svg), addressBytes);
     }
 
     void release() {
@@ -106,13 +132,13 @@ final class PeachImageLoader {
   private final ExecutorService executor = Executors.newFixedThreadPool(2);
   private final SparseArray<Cancellation> pending = new SparseArray<>();
   private final SparseArray<Cancellation> resourceLoads = new SparseArray<>();
-  private final HashMap<String, Load> loading = new HashMap<>();
+  private final HashMap<Address, Load> loading = new HashMap<>();
   private boolean closed;
-  private final LruCache<String, LoadedPicture> prefetched = new LruCache<String, LoadedPicture>(16 * 1024 * 1024) {
-    @Override protected int sizeOf(String source, LoadedPicture image) {
-      return (int) image.cacheBytes(source);
+  private final LruCache<Address, LoadedPicture> prefetched = new LruCache<Address, LoadedPicture>(16 * 1024 * 1024) {
+    @Override protected int sizeOf(Address address, LoadedPicture image) {
+      return (int) image.cacheBytes();
     }
-    @Override protected void entryRemoved(boolean evicted, String key, LoadedPicture oldValue, LoadedPicture newValue) {
+    @Override protected void entryRemoved(boolean evicted, Address key, LoadedPicture oldValue, LoadedPicture newValue) {
       oldValue.release();
     }
   };
@@ -123,21 +149,21 @@ final class PeachImageLoader {
     this.listener = listener;
   }
 
-  boolean isCached(String source) {
-    return prefetched.get(source) != null;
+  boolean isCached(Address address) {
+    return prefetched.get(address) != null;
   }
 
   // one decode per source. only the worker reads bytes, the main looper owns
   // the queue, cache and each handoff of a native svg reference.
   private final class Load {
-    final String source;
+    final Address address;
     final ArrayList<Consumer<LoadedPicture>> receivers = new ArrayList<>();
     final Future<?> task;
     boolean keep;
 
-    Load(String source) {
-      this.source = source;
-      LoadedPicture cached = prefetched.get(source);
+    Load(Address address) {
+      this.address = address;
+      LoadedPicture cached = prefetched.get(address);
       if (cached != null) {
         task = null;
         LoadedPicture hit = cached.retain();
@@ -147,6 +173,7 @@ final class PeachImageLoader {
       task = executor.submit(() -> {
         LoadedPicture image;
         try {
+          String source = address.toString();
           image = pictureOrSvg(imageBytes(source, new JSONObject()), source);
         } catch (IOException | IllegalArgumentException | SecurityException error) {
           image = null;
@@ -158,10 +185,10 @@ final class PeachImageLoader {
 
     void finish(LoadedPicture image) {
       try {
-        if (!loading.remove(source, this)) return;
+        if (!loading.remove(address, this)) return;
         if (task != null && image != null && image.picture != null
-            && image.cacheBytes(source) <= prefetched.maxSize()) {
-          prefetched.put(source, image.retain());
+            && image.cacheBytes() <= prefetched.maxSize()) {
+          prefetched.put(address, image.retain());
         }
         for (Consumer<LoadedPicture> receiver : receivers) {
           if (closed) break;
@@ -173,10 +200,10 @@ final class PeachImageLoader {
     }
 
     void remove(Consumer<LoadedPicture> receiver) {
-      if (loading.get(source) != this) return;
+      if (loading.get(address) != this) return;
       receivers.remove(receiver);
       if (receivers.isEmpty() && !keep) {
-        loading.remove(source);
+        loading.remove(address);
         if (task != null) task.cancel(true);
       }
     }
@@ -200,7 +227,7 @@ final class PeachImageLoader {
   CancellationSignal loadDrawable(String source, Consumer<Drawable> display) {
     CancellationSignal signal = new CancellationSignal();
     if (closed) return signal;
-    Load load = loading.computeIfAbsent(source, Load::new);
+    Load load = loading.computeIfAbsent(new Address(source), Load::new);
     Consumer<LoadedPicture> receiver = image -> {
       signal.setOnCancelListener(null);
       if (signal.isCanceled()) return;
@@ -214,10 +241,10 @@ final class PeachImageLoader {
     return signal;
   }
 
-  void load(int resource, String source, Consumer<LoadedPicture> loaded) {
+  void load(int resource, Address address, Consumer<LoadedPicture> loaded) {
     if (closed) return;
     cancelLoad(resource);
-    Load load = loading.computeIfAbsent(source, Load::new);
+    Load load = loading.computeIfAbsent(address, Load::new);
     Consumer<LoadedPicture> deliver = image -> loaded.accept(image == null ? null : image.retain());
     if (resource == 0) load.receivers.add(deliver);
     else load.subscribe(resourceLoads, resource, deliver);
@@ -234,9 +261,9 @@ final class PeachImageLoader {
     cancel(resourceLoads, resource);
   }
 
-  void prefetch(String source) {
-    if (closed || source == null || source.isEmpty() || isCached(source)) return;
-    loading.computeIfAbsent(source, Load::new).keep = true;
+  void prefetch(Address address) {
+    if (closed || address.bytes.length == 0 || isCached(address)) return;
+    loading.computeIfAbsent(address, Load::new).keep = true;
   }
 
   void draw(Picture picture, Consumer<Drawable> display) {
@@ -259,7 +286,7 @@ final class PeachImageLoader {
     });
   }
 
-  void request(int id, String source, String serializedHeaders, boolean prefetch) {
+  void request(int id, Address address, String serializedHeaders, boolean prefetch) {
     if (closed) throw new IllegalStateException("Android image loader is closed");
     JSONObject headers;
     try {
@@ -268,8 +295,8 @@ final class PeachImageLoader {
       throw new IllegalArgumentException("Invalid Android image request headers", error);
     }
     abort(id);
-    if (headers.length() == 0 && (prefetch || loading.containsKey(source) || isCached(source))) {
-      loading.computeIfAbsent(source, Load::new).subscribe(pending, id, image -> {
+    if (headers.length() == 0 && (prefetch || loading.containsKey(address) || isCached(address))) {
+      loading.computeIfAbsent(address, Load::new).subscribe(pending, id, image -> {
         if (image != null && image.svg != 0) {
           int[] size = PeachVector.svgSize(image.svg);
           finish(id, size[0], size[1]);
@@ -287,7 +314,7 @@ final class PeachImageLoader {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
         try {
-          Uri uri = uri(source);
+          Uri uri = uri(address.toString());
           byte[] bytes = "data".equalsIgnoreCase(uri.getScheme()) ? dataBytes(uri)
               : decode(uri, headers, input -> {
                 // only a possible xml document needs the rest of the stream
@@ -429,19 +456,21 @@ final class PeachImageLoader {
     throw new IOException("Unsupported Android image source");
   }
 
-  private static LoadedPicture picture(byte[] encoded) throws IOException {
+  private static LoadedPicture picture(byte[] encoded, long addressBytes) throws IOException {
     ImageDecoder.Source source = ImageDecoder.createSource(ByteBuffer.wrap(encoded));
-    return new LoadedPicture(new Picture(ImageDecoder.decodeDrawable(source), source, encoded.length), encoded, 0);
+    return new LoadedPicture(new Picture(ImageDecoder.decodeDrawable(source), source, encoded.length), encoded, 0,
+        addressBytes);
   }
 
   // the core parses and draws what android cannot decode, an svg
   private LoadedPicture pictureOrSvg(byte[] encoded, String source) throws IOException {
+    long addressBytes = (long) Character.BYTES * source.length();
     try {
-      return picture(encoded);
+      return picture(encoded, addressBytes);
     } catch (ImageDecoder.DecodeException undecodable) {
       if (Thread.currentThread().isInterrupted()) return null;
       long svg = PeachVector.decodeSvg(encoded, source);
-      if (svg == 0) return new LoadedPicture(null, encoded, 0);
+      if (svg == 0) return new LoadedPicture(null, encoded, 0, addressBytes);
       if (Thread.currentThread().isInterrupted()) {
         PeachVector.releaseSvg(svg);
         return null;
@@ -455,11 +484,11 @@ final class PeachImageLoader {
       long recordingBytes = PeachVector.rasterSvg(svg, bitmap);
       if (recordingBytes < 0) {
         bitmap.recycle();
-        return new LoadedPicture(null, encoded, svg);
+        return new LoadedPicture(null, encoded, svg, addressBytes);
       }
       // estimate the parsed document by its source length and charge its retained recording separately.
       return new LoadedPicture(new Picture(new BitmapDrawable(resources, bitmap), null,
-          encoded.length + recordingBytes), null, svg);
+          encoded.length + recordingBytes), null, svg, addressBytes);
     }
   }
 

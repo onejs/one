@@ -149,6 +149,17 @@ jbyteArray javaBytes(JNIEnv* env, std::span<const uint8_t> bytes) {
   return result;
 }
 
+// a string's letters in utf-8
+jbyteArray javaBytes(JNIEnv* env, JSContextRef context, JSValueRef value, JSValueRef* error) {
+  const auto source = JSValueToStringCopy(context, value, error);
+  if (!source) return nullptr;
+  const auto room = JSStringGetMaximumUTF8CStringSize(source);
+  const auto letters = std::make_unique_for_overwrite<char[]>(room);
+  const auto size = JSStringGetUTF8CString(source, letters.get(), room);
+  JSStringRelease(source);
+  return javaBytes(env, {reinterpret_cast<const uint8_t*>(letters.get()), size ? size - 1 : 0});
+}
+
 JSValueRef jsString(JNIEnv* env, JSContextRef context, jstring value) {
   if (!value) return JSValueMakeNull(context);
   const auto chars = env->GetStringChars(value, nullptr);
@@ -1122,9 +1133,10 @@ struct Runtime {
     services.load_resource = [](void* user, peach_resource resource, const char* url, size_t length) {
       auto& runtime = *static_cast<Runtime*>(user);
       if (!runtime.activity) return;
-      const auto description = runtime.env->NewStringUTF(std::string(url, length).c_str());
-      runtime.env->CallVoidMethod(runtime.activity, runtime.loadImage, resource, description);
-      runtime.env->DeleteLocalRef(description);
+      const auto address = javaBytes(runtime.env, {reinterpret_cast<const uint8_t*>(url), length});
+      if (!address) return;
+      runtime.env->CallVoidMethod(runtime.activity, runtime.loadImage, resource, address);
+      runtime.env->DeleteLocalRef(address);
     };
     if (peach_core_create(&services, &core) != PEACH_OK) return false;
     peach_core_resource_canceller(core, [](void* user, peach_resource resource) {
@@ -1442,7 +1454,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       *error = JSObjectMakeError(context, 1, &message, nullptr);
       return result;
     }
-    const auto url = javaString(env, context, arg(2), error);
+    const auto url = javaBytes(env, context, arg(2), error);
     const auto headers = url ? javaString(env, context, arg(3), error) : nullptr;
     if (headers)
       env->CallVoidMethod(activity, requestImage, static_cast<jint>(value(1)), url, headers,
@@ -1465,7 +1477,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
   }
   if (op == "isImageCached") {
     if (!activity) return JSValueMakeBoolean(context, false);
-    const auto url = javaString(env, context, arg(1), error);
+    const auto url = javaBytes(env, context, arg(1), error);
     if (!url) return result;
     const bool cached = env->CallBooleanMethod(activity, isImageCached, url);
     env->DeleteLocalRef(url);
@@ -1474,7 +1486,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
   if (op == "imagePrefetch" && count >= 2) {
     if (!activity) return result;
     if (JSValueIsString(context, arg(1))) {
-      const auto url = javaString(env, context, arg(1), error);
+      const auto url = javaBytes(env, context, arg(1), error);
       if (url) {
         env->CallVoidMethod(activity, prefetchImage, url);
         env->DeleteLocalRef(url);
@@ -1488,7 +1500,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       for (uint32_t i = 0; i < limit; ++i) {
         JSValueRef item = JSObjectGetPropertyAtIndex(context, arr, i, error);
         if (!JSValueIsString(context, item)) continue;
-        const auto url = javaString(env, context, item, error);
+        const auto url = javaBytes(env, context, item, error);
         if (url) {
           env->CallVoidMethod(activity, prefetchImage, url);
           env->DeleteLocalRef(url);
@@ -2528,16 +2540,16 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.pagerPageOffset = env->GetMethodID(type, "pagerPageOffset", "(J)[D");
     runtime.measureWindow = env->GetMethodID(type, "measureWindow", "(J)[D");
     runtime.scheduleMeasurements = env->GetMethodID(type, "scheduleMeasurements", "()V");
-    runtime.loadImage = env->GetMethodID(type, "loadImage", "(ILjava/lang/String;)V");
+    runtime.loadImage = env->GetMethodID(type, "loadImage", "(I[B)V");
     runtime.cancelImage = env->GetMethodID(type, "cancelImage", "(I)V");
-    runtime.requestImage = env->GetMethodID(type, "requestImage", "(ILjava/lang/String;Ljava/lang/String;Z)V");
+    runtime.requestImage = env->GetMethodID(type, "requestImage", "(I[BLjava/lang/String;Z)V");
 #ifdef PEACH_ANDROID_DRAWING
     runtime.configureDrawing = env->GetMethodID(type, "configureDrawing", "(JZ)V");
     runtime.invalidateDrawing = env->GetMethodID(type, "invalidateDrawing", "(J)V");
 #endif
     runtime.abortImageRequest = env->GetMethodID(type, "abortImageRequest", "(I)V");
-    runtime.isImageCached = env->GetMethodID(type, "isImageCached", "(Ljava/lang/String;)Z");
-    runtime.prefetchImage = env->GetMethodID(type, "prefetchImage", "(Ljava/lang/String;)V");
+    runtime.isImageCached = env->GetMethodID(type, "isImageCached", "([B)Z");
+    runtime.prefetchImage = env->GetMethodID(type, "prefetchImage", "([B)V");
     runtime.initialURL = env->GetMethodID(type, "initialURL", "()Ljava/lang/String;");
     runtime.pendingLink = env->GetMethodID(type, "pendingLink", "()Ljava/lang/String;");
     runtime.handleIntent = env->GetMethodID(type, "handleIntent", "(ILjava/lang/String;)Z");

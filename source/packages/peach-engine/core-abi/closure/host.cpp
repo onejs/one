@@ -38,6 +38,8 @@ extern "C" double peach_host_invoke(const char* name, const double*, int) {
 #include <unordered_set>
 #include "../../native/core/style/cascade/rule_set.h"
 #include "../../native/core/style/style_entries.h"
+#include "../../native/paint/border_image.h"
+#include "../../native/paint/gradient_paint.h"
 #include "../peach_core_css.h"
 #include <string>
 #include <string_view>
@@ -327,6 +329,45 @@ static void contract() {
   check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
   cssStyle(narrowed.back(), {{"position", "absolute"}, {"min-height", "min-content"}});
   stand(narrowed, {{0, {}, {0, 0, 200, 0}}, {1, {}, {0, 0, 100, 10}}});
+  peach_core_destroy(core);
+
+  // an element that shows an svg takes the raster of no border or mask of the same file away
+  peach_resource drawing = 0;
+  peach_host_services services{};
+  services.user = &drawing;
+  services.load_resource = [](void* user, peach_resource resource, const char*, size_t) {
+    *static_cast<peach_resource*>(user) = resource;
+  };
+  check(peach_core_create(&services, &core) == PEACH_OK);
+  check(peach_surface_create(core, &device, &surface) == PEACH_OK);
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  root = cssNode(PEACH_NODE_BOX, PEACH_NODE_NONE, {{"width", "320px"}, {"height", "240px"}});
+  check(peach_surface_set_root(core, surface, root) == PEACH_OK);
+  const auto bordered = cssNode(PEACH_NODE_BOX, root, {{"width", "100px"}, {"height", "100px"},
+      {"border", "10px solid black"}, {"border-image", "url(drawing.svg) 10"}});
+  const auto masked = cssNode(PEACH_NODE_BOX, root, {{"width", "100px"}, {"height", "100px"},
+      {"mask-image", "url(drawing.svg)"}});
+  check(peach_txn_commit(txn) == PEACH_OK);
+  const std::string_view svg =
+      R"(<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20"/></svg>)";
+  check(drawing && peach_core_resource_ready(core, drawing, reinterpret_cast<const uint8_t*>(svg.data()),
+      svg.size()) == PEACH_OK);
+  const auto border = peach_paint::cssBorderImagePosition(peach_core_impl::slotOf(core, bordered));
+  check(border != peach_paint::cssBorderImages.end() && border->slot == peach_core_impl::slotOf(core, bordered));
+  const double widths[] = {10, 10, 10, 10};
+  peach_paint::resolveBorderImage(*border, 100, 100, widths, device.scale);
+  const auto raster = border->image;
+  check(raster && raster->width() == 20 * device.scale);
+  const auto& mask = peach_style_store::gradientMaskPainter(peach_core_impl::slotOf(core, masked));
+  check(mask && mask->images.size() == 1);
+  const auto cut = mask->images[0];
+  check(cut && cut->width() == 20);
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  const auto picture = cssNode(PEACH_NODE_IMAGE, root, {{"width", "100px"}, {"height", "100px"}});
+  check(peach_txn_set_image(txn, picture, drawing) == PEACH_OK);
+  check(peach_txn_commit(txn) == PEACH_OK);
+  peach_core_impl::settleLayout(core);
+  check(border->image == raster && mask->images[0] == cut);
   peach_core_destroy(core);
 
   // a field the platform draws takes the page's ::selection and ::placeholder, and nothing without a rule
