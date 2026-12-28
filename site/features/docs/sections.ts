@@ -354,7 +354,9 @@ export const DOC_SECTIONS: readonly DocSection[] = [
           { title: 'iOS builds', route: '/docs/guides-ios-native' },
           { title: 'Calling iOS SDK APIs', route: '/docs/guides-ios-apis' },
           { title: 'Android builds', route: '/docs/guides-android-native' },
+          { title: 'Calling Android SDK APIs', route: '/docs/guides-android-apis' },
           { title: 'Desktop apps', route: '/docs/guides-desktop-native' },
+          { title: 'Calling GNOME APIs on Linux', route: '/docs/guides-linux-apis' },
         ],
       },
       {
