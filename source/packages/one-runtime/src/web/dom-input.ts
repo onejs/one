@@ -108,6 +108,7 @@ type DOMNonTextInput =
       step: number
       valueText?: string
       hidesTrack: boolean
+      hidesThumb: boolean
     }
 
 export type DOMInputSpec = DOMTextInputSpec | (DOMInputIdentity & DOMNonTextInput)
@@ -434,9 +435,9 @@ export function commitDOMInput(
     ((multiline && !!core.configureTextarea) || hasNativeDOMInput(core, type))
   const computed = hasControl && core.computedStyle?.(instance.node)
   const entries = computed ? readStyleFields(computed, INPUT_STYLES) : undefined
+  const appearance = entries?.find(({ field }) => field === APPEARANCE)?.value
   // the page draws its own checkbox or radio
-  const unstyled =
-    entries?.find(({ field }) => field === APPEARANCE)?.value[0] === APPEARANCE_NONE
+  const unstyled = appearance?.[0] === APPEARANCE_NONE
   const nativeInput = hasControl && !(isCheckable(type) && unstyled)
   const common = {
     id: props['data-testid'] ?? props.id ?? '',
@@ -478,6 +479,8 @@ export function commitDOMInput(
       value: Math.max(min, Math.min(value, max)),
       valueText: props['aria-valuetext'],
       hidesTrack: unstyled,
+      // the core answers none where the page draws the ::-webkit-slider-thumb
+      hidesThumb: appearance?.[1] === APPEARANCE_NONE,
     }
   } else if (isDateInput(type)) {
     const min = parseDateInput(type, props.min)

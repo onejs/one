@@ -2131,6 +2131,7 @@ public class PeachActivity extends PeachActivityBase {
   native void scrollSeekStop(long node);
   native boolean scrollJoinsEnd(long node, double rest, double travel);
   native double cssScrollRest(long node, boolean horizontal, double rest, double from);
+  native void sliderPosition(long node, double position, double[] thumb);
 
   private String initialURL() {
     Intent intent = getIntent();

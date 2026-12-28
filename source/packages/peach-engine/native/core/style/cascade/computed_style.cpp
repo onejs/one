@@ -524,7 +524,8 @@ uint64_t hintsHash(const StyleHints& hints) {
                    (hints.numericWidth << 3) | (hints.numericHeight << 4) | (hints.svg << 5) |
                    (hints.generated << 6) | (hints.marker << 7) | (hints.placeholder << 8) |
                    (hints.placeholderMultiline << 9) | (hints.androidCheckable << 10) |
-                   (hints.uikitSwitch << 11) | (uint32_t(hints.systemButton) << 12));
+                   (hints.uikitSwitch << 11) | (uint32_t(hints.systemButton) << 12) | (uint32_t(hints.sliderThumb) << 20) |
+                   (uint32_t(hints.sliderTrack) << 21));
 }
 
 struct InputKey {
@@ -727,6 +728,7 @@ std::string_view inputType(const StyleHints& hints) {
 // border box
 bool borderBoxByDefault(const StyleHints& hints) {
   if (hints.tag == "table" || hints.tag == "button" || hints.tag == "select") return true;
+  if (hints.sliderThumb || hints.sliderTrack) return true;
   if (hints.tag != "input") return false;
   constexpr std::string_view types[]{"radio", "checkbox", "reset", "button", "submit", "color", "search"};
   return std::ranges::any_of(types, [&](std::string_view type) { return cssEqual(hints.inputType, type); });
@@ -2325,7 +2327,7 @@ void Compute::keepSwitchSize() {
 void Compute::defaultStyle(const std::vector<ResolvedDeclaration>& declarations) {
   const auto tag = hints_.tag;
   const auto display = defaultDisplay(tag, !inputType_.empty());
-  setKeyword("display", hints_.placeholder ? "block" : display);
+  setKeyword("display", hints_.placeholder || hints_.sliderThumb || hints_.sliderTrack ? "block" : display);
   setKeyword("box-sizing", borderBoxByDefault(hints_) ? "border-box" : "content-box");
   setKeyword("position", "static");
   setKeyword("flex-direction", "row");
@@ -3567,8 +3569,16 @@ void Compute::finish() {
     result.animatedMask = source(maskSource_, "mask");
   }
   if (hints_.uikitSwitch) keepSwitchSize();
+  // a thumb that keeps its appearance is the platform's, and holds its place in the track
+  if (hints_.sliderThumb && firstValue(records.get(Group::Paint, PEACH_FIELD_appearance)) != PEACH_ENUM_appearance_none) {
+    for (const auto field : {PEACH_FIELD_width, PEACH_FIELD_height})
+      if (!records.get(Group::Box, field)) records.set(Group::Box, field, PEACH_STYLE_POINT, 16);
+    setKeyword("visibility", "hidden");
+  }
+  // the control behind them takes the touches
+  if (hints_.sliderThumb || hints_.sliderTrack) setKeyword("pointer-events", "box-none");
   if (hints_.hidden || hints_.collapseWhitespace || inputType_ == "hidden" ||
-      (hints_.generated && !hints_.placeholder && !result.generatedContent))
+      (hints_.generated && !hints_.placeholder && !hints_.sliderThumb && !hints_.sliderTrack && !result.generatedContent))
     setKeyword("display", "none");
   result.containerType = containerType_;
   result.containsDocumentPaint = containment_ || containerType_ == "size" || containerType_ == "inline-size";

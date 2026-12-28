@@ -53,6 +53,8 @@ const treePseudos = new Map([
   ['placeholder', GeneratedPseudo.Placeholder],
   ['selection', GeneratedPseudo.Selection],
   ['first-letter', GeneratedPseudo.FirstLetter],
+  ['-webkit-slider-thumb', GeneratedPseudo.SliderThumb],
+  ['-webkit-slider-runnable-track', GeneratedPseudo.SliderTrack],
 ])
 type Layer = { children: Map<string | symbol, Layer> }
 type Rule = {
@@ -112,7 +114,16 @@ function compileSelector(
     return true
   }
   for (const node of selector.children) {
-    if (part.generated) return
+    if (
+      part.generated &&
+      // a slider's parts are pressed and hovered with their input
+      !(
+        part.generated >= GeneratedPseudo.SliderThumb &&
+        node.type === 'PseudoClassSelector' &&
+        /^(active|hover)$/i.test(decodeIdentifier(node.name))
+      )
+    )
+      return
     if (node.type === 'PseudoClassSelector' || node.type === 'PseudoElementSelector') {
       const name = decodeIdentifier(node.name).toLowerCase()
       const pseudo = treePseudos.get(name)

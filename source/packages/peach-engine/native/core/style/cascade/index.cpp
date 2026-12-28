@@ -611,7 +611,7 @@ void StyleDocument::indexChunk(Sheet& sheet, uint32_t chunkOrder,
       std::ranges::any_of(chunk.blocks[rule.block].in(chunk.declarations), [&](const Declaration& declaration) {
         return atoms_.text(declaration.name) == "content";
       });
-    if (selector.generated == GeneratedPseudo::FirstLetter || (generatesContent &&
+    if (selector.generated == GeneratedPseudo::FirstLetter || isSliderPart(selector.generated) || (generatesContent &&
         (selector.generated == GeneratedPseudo::Before || selector.generated == GeneratedPseudo::After))) {
       const size_t gIdx = size_t(selector.generated);
       generatedMask_ |= 1u << uint8_t(gIdx);

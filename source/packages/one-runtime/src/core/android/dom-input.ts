@@ -60,7 +60,9 @@ export const configureAndroidInput: NonNullable<PeachCore['configureInput']> = (
         .string(spec.valueText)
         .color(spec.tint)
         .flag(spec.hidesTrack)
-    sendNativeContainer(node, kind, record.flag(spec.disabled).bytes())
+    record.flag(spec.disabled)
+    if (spec.kind === 'range') record.flag(spec.hidesThumb)
+    sendNativeContainer(node, kind, record.bytes())
     return
   }
   if (controls.has(node)) clearAndroidInput(node)

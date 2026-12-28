@@ -165,6 +165,11 @@ bool setInlineStaticPosition(int32_t slot, bool enabled);
 void setSingleLinePlaceholder(int32_t slot);
 void setFieldsetPart(int32_t slot, bool legend);
 bool setCentersContent(int32_t slot, bool centers);
+void setSliderTrack(int32_t slot);
+bool isSliderPart(int32_t slot);
+void setSliderThumb(int32_t slot, int32_t input, double position);
+// the thumb box of an input, or -1
+int32_t setSliderPosition(int32_t input, double position, bool& moved);
 bool setFixedContainingBlock(int32_t slot, bool establishes);
 void setSizeContainment(int32_t slot, uint8_t axes);
 void setIntrinsicSize(int32_t slot, float width, float height);

@@ -18,6 +18,7 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result);
 @class OneNativeGlassView;
 @interface PeachSwiftUI : NSObject <PeachContainer>
 @property(nonatomic, copy) void (^heightChanged)(CGFloat height);
+@property(nonatomic, copy) double (^sliderMoved)(double position);
 @property(nonatomic, copy) void (^slotContentLayout)(peach_node content, CGRect frame);
 @property(nonatomic, readonly) NSString* type;
 @property(nonatomic, readonly) BOOL intrinsicHeight;

@@ -3535,6 +3535,15 @@ extern "C" JNIEXPORT jdouble JNICALL Java_dev_peach_core_PeachActivity_cssScroll
   return horizontal ? x + origin : y;
 }
 
+extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_sliderPosition(
+    JNIEnv* env, jobject activity, jlong node, jdouble position, jdoubleArray place) {
+  peach_slider_thumb thumb{};
+  if (runtime.surface && runtime.isCurrentOrClosing(env, activity))
+    peach_core_slider_position(runtime.core, static_cast<peach_node>(node), position, &thumb);
+  const jdouble values[]{thumb.width, jdouble(thumb.right_to_left)};
+  env->SetDoubleArrayRegion(place, 0, 2, values);
+}
+
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_scrollJoinsEnd(
     JNIEnv* env, jobject activity, jlong node, jdouble rest, jdouble travel) {
   return runtime.surface && env->IsSameObject(runtime.activity, activity) &&

@@ -8,6 +8,7 @@ export { parseMediaQueryWithCssTree } from './dom-media-parse'
 import {
   CUSTOM_PROPERTY,
   DeclarationFlag,
+  GeneratedPseudo,
   PCSS_MAGIC,
   PCSS_VERSION,
   Section,
@@ -342,7 +343,12 @@ export function compileStylesheetRecords(
     for (let step = 0; step < selector.parts.length; step++) {
       const i = selector.relative ? step : selector.parts.length - 1 - step
       const part = selector.parts[i]!
-      if (part.generated) emit(SelectorOp.PseudoElement, part.generated)
+      if (part.generated && part.generated >= GeneratedPseudo.SliderThumb) {
+        // a core without a slider's parts refuses a sheet that names one, so to it this is a ::before of a tag that no
+        // element has
+        emit(SelectorOp.PseudoElement, GeneratedPseudo.Before, part.generated)
+        emit(SelectorOp.Tag, atom('-webkit-slider'))
+      } else if (part.generated) emit(SelectorOp.PseudoElement, part.generated)
       if (selector.relative && part.combinator)
         emit(relativeCombinatorOpcode[part.combinator])
       tests(part)

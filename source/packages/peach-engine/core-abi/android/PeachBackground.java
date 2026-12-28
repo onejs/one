@@ -972,6 +972,13 @@ final class PeachBackground extends LayerDrawable {
     canvas.drawPath(outline, outlinePaint);
   }
 
+  // clips to the padding box, as css does a box that hides its overflow
+  void clip(Canvas canvas) {
+    if (contentClip != null) canvas.clipPath(contentClip);
+    else if (radii == null) canvas.clipRect(getBounds());
+    else canvas.clipPath(shape);
+  }
+
   @Override public void getOutline(Outline outline) {
     if (radii == null) outline.setRect(getBounds());
     else if (radii[0] == radii[1] && radii[0] == radii[2] && radii[0] == radii[3])

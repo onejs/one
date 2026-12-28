@@ -132,6 +132,11 @@ bool StyleDocument::isInputButton(const Element& element) const {
   return cssEqual(type, "button") || cssEqual(type, "submit") || cssEqual(type, "reset");
 }
 
+bool StyleDocument::isRange(const Element& element) const {
+  return element.html && element.generated == GeneratedPseudo::None && atoms_.text(element.tagKey) == "input" &&
+      cssEqual(element.attribute(typeAttribute_).value_or(std::string_view{}), "range");
+}
+
 std::string_view StyleDocument::buttonLabel(const Element& element) const {
   if (!isInputButton(element)) return {};
   if (const auto value = element.attribute(valueAttribute_)) return *value;
@@ -702,11 +707,13 @@ void StyleDocument::mark(Slot slot, bool rematch) {
   const bool generatedContent = hasGeneratedRules(GeneratedPseudo::Before) ||
       hasGeneratedRules(GeneratedPseudo::After);
   const bool labelled = rematch && isInputButton(element);
+  const bool sliderParts = rematch && hasSliderParts() && isRange(element);
   if (rematch && element.generated == GeneratedPseudo::None &&
-      (generatedContent || labelled || (element.state & PlaceholderShown) || !generatedChildren_.empty())) {
+      (generatedContent || labelled || sliderParts || (element.state & PlaceholderShown) || !generatedChildren_.empty())) {
     const auto generated = generatedChildren(element.node);
-    if (!element.generatedDirty && (generatedContent || labelled || (element.state & PlaceholderShown) ||
-        (!generated.empty() && (generated[0] || generated[1] || generated[size_t(GeneratedPseudo::Placeholder) - 1])))) {
+    if (!element.generatedDirty && (generatedContent || labelled || sliderParts || (element.state & PlaceholderShown) ||
+        (!generated.empty() && (generated[0] || generated[1] || generated[size_t(GeneratedPseudo::Placeholder) - 1] ||
+            generated[size_t(GeneratedPseudo::SliderTrack) - 1])))) {
       element.generatedDirty = true;
       generatedDirty_.push_back(element.node);
     }

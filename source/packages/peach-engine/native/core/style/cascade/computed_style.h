@@ -54,6 +54,8 @@ struct StyleHints {
   bool marker = false;
   bool placeholder = false;
   bool placeholderMultiline = false;
+  bool sliderThumb = false;
+  bool sliderTrack = false;
   // the text an input button's label starts from
   std::string_view buttonLabel;
   uint64_t svgPresentationMask = 0;

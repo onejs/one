@@ -373,7 +373,7 @@ bool StyleDocument::needsGenerated(Node origin, GeneratedPseudo generated) const
     const auto bucket = rules_.find(key);
     return bucket != rules_.end() && std::ranges::any_of(bucket->second.forPseudo(generated),
       [&](const IndexedRule& entry) {
-        if (!entry.generatesContent) return false;
+        if (!entry.generatesContent && !isSliderPart(generated)) return false;
         const auto& selector = entry.chunk->selectors[entry.rule->selector];
         return entry.keyOnly || testCode(*entry.chunk, selector.code.in(entry.chunk->code).subspan(1), *record);
       });

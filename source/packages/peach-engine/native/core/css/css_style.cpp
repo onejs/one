@@ -29,6 +29,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ranges>
 #include <unordered_map>
@@ -509,11 +510,25 @@ void adoptChangedChildren(CssHost& host, CssStyle& style) {
   style.retired.clear();
 }
 
+// where a range input stands between its ends until its control says so
+double sliderPosition(const StyleDocument& document, const Element& element) {
+  const auto number = [&](std::string_view key, double fallback) {
+    const std::string text(attribute(document, element, key));
+    char* end;
+    const double value = std::strtod(text.c_str(), &end);
+    return end != text.c_str() && std::isfinite(value) ? value : fallback;
+  };
+  const double min = number("min", 0), max = std::max(min, number("max", 100));
+  const double value = number("value", number("defaultvalue", (min + max) / 2));
+  return max > min ? std::clamp((value - min) / (max - min), 0.0, 1.0) : 0;
+}
+
 bool syncGenerated(CssHost& host, CssStyle& style, std::span<const Node> dirty, bool markers = false) {
   if (dirty.empty()) return false;
   std::vector<CssGeneratedEdit> edits;
   static constexpr GeneratedPseudo content[]{GeneratedPseudo::Before, GeneratedPseudo::After, GeneratedPseudo::Placeholder};
   static constexpr GeneratedPseudo marker[]{GeneratedPseudo::Marker};
+  const bool sliderRules = !markers && style.document.hasSliderParts();
   bool changed = false;
   for (const auto origin : dirty) {
     const auto kind = host.kind(origin.slot);
@@ -522,6 +537,25 @@ bool syncGenerated(CssHost& host, CssStyle& style, std::span<const Node> dirty, 
     const auto* originElement = style.document.element(origin);
     if (!originElement->html || style.document.isRnTag(originElement->tag)) continue;
     const auto existing = style.document.generatedChildren(origin);
+    bool sliderParts = false;
+    if (container && (sliderRules || (!markers && !existing.empty()))) {
+      const auto part = [&](GeneratedPseudo pseudo) { return existing.empty() ? Node{} : existing[size_t(pseudo) - 1]; };
+      const auto track = part(GeneratedPseudo::SliderTrack), thumb = part(GeneratedPseudo::SliderThumb);
+      sliderParts = sliderRules && style.document.isRange(*originElement) &&
+          (style.document.needsGenerated(origin, GeneratedPseudo::SliderThumb) ||
+           style.document.needsGenerated(origin, GeneratedPseudo::SliderTrack));
+      if (sliderParts != bool(track)) {
+        changed = true;
+        if (sliderParts) {
+          edits.push_back({GeneratedPseudo::SliderTrack, int(origin.slot), host.firstChild(origin.slot), -1});
+          edits.push_back({GeneratedPseudo::SliderThumb, int(origin.slot), -1, -1, -1, -1, CssGeneratedEdit::inPrevious});
+        } else {
+          edits.push_back({GeneratedPseudo::SliderThumb, int(origin.slot), -1, int(thumb.slot)});
+          edits.push_back({GeneratedPseudo::SliderTrack, int(origin.slot), -1, int(track.slot)});
+          host.controlStyleChanged(origin.slot);
+        }
+      }
+    }
     for (const auto pseudo : markers ? std::span(marker) : std::span<const GeneratedPseudo>(content)) {
       const bool isPlaceholder = pseudo == GeneratedPseudo::Placeholder;
       if (!container && !isPlaceholder) continue;
@@ -529,7 +563,8 @@ bool syncGenerated(CssHost& host, CssStyle& style, std::span<const Node> dirty, 
       const auto placeholder = isPlaceholder ? style.document.placeholder(origin) : std::string_view{};
       const bool needs = markers ? displayOf(style.document.element(origin)->computed.get()) == PEACH_ENUM_display_list_item :
           isPlaceholder ? !placeholder.empty() && host.generatesPlaceholder(origin.slot, container) :
-          style.document.needsGenerated(origin, pseudo);
+          // as in safari, a range input has its track and thumb alone
+          !sliderParts && style.document.needsGenerated(origin, pseudo);
       if (needs == bool(current)) {
         if (isPlaceholder && current)
           changed |= setGeneratedText(host, style, current.slot, placeholder);
@@ -541,8 +576,10 @@ bool syncGenerated(CssHost& host, CssStyle& style, std::span<const Node> dirty, 
         continue;
       }
       int first = host.firstChild(origin.slot);
-      if (pseudo == GeneratedPseudo::Before && first >= 0 && !existing.empty() &&
-          existing[size_t(GeneratedPseudo::Marker) - 1].slot == first)
+      // a track still there leaves in this pass
+      while (pseudo == GeneratedPseudo::Before && first >= 0 && !existing.empty() &&
+             (existing[size_t(GeneratedPseudo::Marker) - 1].slot == first ||
+              existing[size_t(GeneratedPseudo::SliderTrack) - 1].slot == first))
         first = host.nextSibling(first);
       edits.push_back({pseudo, int(origin.slot), pseudo == GeneratedPseudo::After ? -1 : first, -1});
     }
@@ -553,6 +590,9 @@ bool syncGenerated(CssHost& host, CssStyle& style, std::span<const Node> dirty, 
     const auto origin = styleNode(host, edit.origin);
     style.document.adoptGenerated(styleNode(host, edit.box), origin, edit.pseudo);
     style.textNodes.try_emplace(edit.text);
+    if (edit.pseudo == GeneratedPseudo::SliderTrack) host.setSliderTrack(edit.box);
+    if (edit.pseudo == GeneratedPseudo::SliderThumb)
+      host.setSliderThumb(edit.box, edit.origin, sliderPosition(style.document, *style.document.element(origin)));
     if (edit.pseudo == GeneratedPseudo::Placeholder) {
       if (style.document.atoms().text(style.document.element(origin)->tag) == "input")
         host.setSingleLinePlaceholder(edit.box);
@@ -1069,6 +1109,14 @@ bool drawsOwnControl(const ComputedStyle* computed) {
   return appearance && appearance->value[0] == PEACH_ENUM_appearance_none;
 }
 
+// as in a browser, an input that keeps its own appearance keeps its thumb's
+bool drawsOwnThumb(const StyleDocument& document, const Element& element) {
+  if (!document.hasGeneratedRules(GeneratedPseudo::SliderThumb)) return false;
+  const auto parts = document.generatedChildren(element.node);
+  const auto* thumb = parts.empty() ? nullptr : document.element(parts[size_t(GeneratedPseudo::SliderThumb) - 1]);
+  return thumb && drawsOwnControl(thumb->computed.get()) && drawsOwnControl(element.computed.get());
+}
+
 void deriveDomElement(CssHost& host, CssStyle& style, int slot) {
   const auto* element = style.document.element(styleNode(host, slot));
   if (!element || !element->html) return;
@@ -1345,6 +1393,8 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
     hints.generated = element.generated != GeneratedPseudo::None && !firstLetter;
     hints.marker = element.generated == GeneratedPseudo::Marker;
     hints.placeholder = element.generated == GeneratedPseudo::Placeholder;
+    hints.sliderThumb = element.generated == GeneratedPseudo::SliderThumb;
+    hints.sliderTrack = element.generated == GeneratedPseudo::SliderTrack;
     if (hints.placeholder)
       hints.placeholderMultiline = document.atoms().text(document.elementAt(element.parent)->tag) == "textarea";
     if (hints.svg && hints.tag == "svg") {
@@ -1390,6 +1440,8 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
       else if (name == "hidden") hints.hidden = true;
     }
     if (hints.columnSpan.empty()) hints.columnSpan = span;
+    if (hints.sliderThumb || hints.sliderTrack)
+      hints.hidden = !drawsOwnControl(document.elementAt(element.parent)->computed.get());
     hints.link = element.state & Link;
   };
   context.attribute = [](void* data, Node node, ValueView name) -> SharedValue {
@@ -1504,8 +1556,18 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
         context.layout |= setGeneratedText(host, *style, node.slot, content ? content->text : std::string_view{});
       }
     }
+    if (element->generated == GeneratedPseudo::SliderThumb && drawsOwnControl(before) != drawsOwnControl(&after))
+      host.controlStyleChanged(element->parent);
     if (node == context.root || (context.explicitDocument && node.slot == style->virtualBody)) return;
     const auto tag = style->document.atoms().text(element->tag);
+    // a slider's parts show once their input's appearance is none
+    if (before && style->document.hasSliderParts() && element->html && tag == "input") {
+      const auto parts = style->document.generatedChildren(node);
+      if (!parts.empty() && parts[size_t(GeneratedPseudo::SliderTrack) - 1] &&
+          drawsOwnControl(before) != drawsOwnControl(&after))
+        for (const auto pseudo : {GeneratedPseudo::SliderTrack, GeneratedPseudo::SliderThumb})
+          style->document.invalidate(parts[size_t(pseudo) - 1], false);
+    }
     if (before && element->html && (tag == "input" || tag == "textarea" || tag == "progress")) {
       // the platform takes these fields when the control is configured
       for (auto rest = entries; !rest.empty(); rest = rest.subspan(peach_style_store::styleSpan(rest.data(), rest.size()))) {
@@ -2253,6 +2315,7 @@ size_t peach_core_impl::cssComputedStyle(CssHost& host, int slot, uint8_t* bytes
   const auto* computed = element ? element->computed.get() :
       text != style.textNodes.end() ? text->second.get() : nullptr;
   if (!computed) return 0;
+  const bool ownThumb = element && drawsOwnThumb(style.document, *element);
 
   const double now = host.now();
   host.style->animations.samplePresented(node.slot, now);
@@ -2267,7 +2330,7 @@ size_t peach_core_impl::cssComputedStyle(CssHost& host, int slot, uint8_t* bytes
   const auto transforms = motionTransforms(style, node.slot);
   const bool hasTransform = std::ranges::any_of(transforms, [](const auto& group) { return group.has_value(); });
   const bool hasPaint = std::ranges::any_of(paint, [](auto entries) { return !entries.empty(); });
-  if (hasTransform || clip || hasPaint || !sampled.empty()) {
+  if (hasTransform || clip || hasPaint || ownThumb || !sampled.empty()) {
     Records result;
     for (const auto& group : computed->groups) {
       const auto& entries = group->entries;
@@ -2279,8 +2342,10 @@ size_t peach_core_impl::cssComputedStyle(CssHost& host, int slot, uint8_t* bytes
         });
         if (!(hasTransform && field == PEACH_FIELD_transform) && !(clip && field == PEACH_FIELD_clipPath) &&
             !paintOverride &&
-            std::ranges::find(sampled, field, &peach_style_entry::field) == sampled.end())
+            std::ranges::find(sampled, field, &peach_style_entry::field) == sampled.end()) {
           result.insert(result.end(), entries.begin() + at, entries.begin() + at + count);
+          if (ownThumb && field == PEACH_FIELD_appearance) result.back().value[1] = PEACH_ENUM_appearance_none;
+        }
         at += count;
       }
     }

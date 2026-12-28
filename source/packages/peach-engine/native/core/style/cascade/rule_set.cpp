@@ -255,10 +255,18 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes, AtomTabl
         !keyValid(selector.key, strings.size(), true)) return false;
     const auto code = selector.code.in(sheet.code);
     if (!code.empty() && code.front().op == SelectorOp::PseudoElement) {
-      const auto target = code.front().a;
+      const auto part = code.front().b;
+      const auto target = part ? part : code.front().a;
       if (target < uint8_t(GeneratedPseudo::Before) || target >= uint8_t(GeneratedPseudo::Count))
         return false;
       selector.generated = GeneratedPseudo(target);
+      if (part) {
+        // the tag after it is there for a core without the parts, which reads a ::before that matches nothing
+        if (code.size() < 2) return false;
+        sheet.code[selector.code.first + 1] = code.front();
+        ++selector.code.first;
+        --selector.code.count;
+      }
     }
     uint32_t depth = 1;
     for (const auto& instruction : selector.code.in(sheet.code)) {

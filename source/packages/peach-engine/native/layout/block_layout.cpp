@@ -432,6 +432,22 @@ class Layout {
       through = false;
       return laid.height;
     }
+    if (children.size() == 1 && tree_.style(children.front()).sliderTrack) {
+      const int32_t track = children.front();
+      const auto& style = tree_.style(track);
+      const bool rtl = tree_.rightToLeft(node);
+      const Edges m = margins(style, width);
+      std::vector<Pending> inner;
+      const auto laid = layoutChild(track, style, width, height, inner, width, false, false);
+      const double outer = laid.height + m.top + m.bottom;
+      const double offset = m.top + (std::isfinite(height) ? (height - outer) / 2 : 0);
+      placeChild(track, style, left + horizontalMargin(style, m, width, laid.width, rtl), top + offset, laid,
+                 width, height, rtl, inner, pending);
+      baseline = NAN;
+      if (firstBaseline) *firstBaseline = NAN;
+      through = false;
+      return outer;
+    }
     const int32_t marker = !children.empty() && tree_.style(children.front()).outsideMarker ? children.front() : -1;
     double markerBaseline;
     if (marker >= 0 && !firstBaseline) firstBaseline = &markerBaseline;
@@ -1432,6 +1448,10 @@ class Layout {
                   std::vector<Pending>& pending, bool elided = false) {
     double dx = 0, dy = 0;
     relativeOffset(s, cbWidth, cbHeight, rtl, dx, dy);
+    if (!std::isnan(s.sliderPosition)) {
+      const Edges m = margins(s, cbWidth);
+      dx += (cbWidth - laid.width - m.left - m.right) * (rtl ? -s.sliderPosition : s.sliderPosition);
+    }
     x += dx;
     y += dy;
     const Edges p = padding(s, cbWidth);

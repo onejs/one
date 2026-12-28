@@ -128,6 +128,16 @@ static bool PeachIsCssPlaceholder(peach_core* core, peach_node node) {
   return slot >= 0 && (core->table->slot(slot).record->flags & peach_core_scene::kGeneratedPlaceholder);
 }
 
+static bool PeachIsSliderPart(peach_core* core, peach_node node) {
+  const int slot = peach_core_impl::slotOf(core, node);
+  return slot >= 0 && peach_layout::isSliderPart(slot);
+}
+
+// what the core draws in a control's own box: a field's placeholder above the control, a slider's parts below it
+static bool PeachIsDrawnWithControl(peach_core* core, peach_node node) {
+  return PeachIsCssPlaceholder(core, node) || PeachIsSliderPart(core, node);
+}
+
 static bool PeachNeedsAccessibilityView(const peach_accessibility_record& record, bool passiveLeaf) {
   // a passive leaf or childless box has no accessibility element or UIKit descendants to hide.
   const uint32_t passiveFlags = PEACH_ACCESSIBILITY_GROUP | (passiveLeaf ? PEACH_ACCESSIBILITY_HIDDEN : 0);
@@ -1701,6 +1711,13 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   }
   return _safeAreaSubtreeAncestors.contains(view);
 }
+#ifndef PEACH_NO_CSS_CASCADE
+- (double)moveSlider:(peach_node)node to:(double)position {
+  peach_slider_thumb thumb{};
+  peach_core_slider_position(_core, node, position, &thumb);
+  return thumb.right_to_left ? -thumb.width : thumb.width;
+}
+#endif
 #if ONE_GROUP_WEB
 - (void)webView:(peach_node)node props:(NSDictionary*)props emit:(PeachContainerEmit)emit {
   PeachWebView* view = _webViews[@(node)];
@@ -2326,6 +2343,12 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
       swift.heightChanged = nil;
       [self releaseBoundStyles:node];
     }
+#ifndef PEACH_NO_CSS_CASCADE
+    if (!swift.sliderMoved && [swift.type isEqualToString:@"OneNativeSystemSlider"]) {
+      __weak PeachMount* weakSelf = self;
+      swift.sliderMoved = ^(double position) { return [weakSelf moveSlider:node to:position]; };
+    }
+#endif
   }
   const BOOL usesCSS = [container respondsToSelector:@selector(usesCSSColors)] && container.usesCSSColors;
   if (usesCSS) {
@@ -3721,7 +3744,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     _changedHosts.insert(layer);
   }
   if (view && node->kind != PEACH_NODE_TEXT) {
-    const BOOL interactive = !placer || !PeachIsCssPlaceholder(_core, node->node);
+    const BOOL interactive = !PeachIsSliderPart(_core, node->node) && (!placer || !PeachIsCssPlaceholder(_core, node->node));
     if (interactive != view.userInteractionEnabled) view.userInteractionEnabled = interactive;
   }
   if (entry.backing != backing) {
@@ -5620,7 +5643,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       if (!entry.handle) continue;
       UIView* view = entry.view;
       CALayer* layer = entry.backing;
-      if ((container && !PeachIsCssPlaceholder(_core, entry.handle)) ||
+      if ((container && !PeachIsDrawnWithControl(_core, entry.handle)) ||
           _portalNames.contains(entry.handle) || !layer) continue;
       const CGRect projectedClip = entry.projectedClip;
       if (CGRectIsNull(projectedClip)) {
@@ -5730,7 +5753,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       const auto& mountedChild = _mounted.layer(layer);
       const auto child = mountedChild.handle;
       if (child) {
-        if (PeachIsCssPlaceholder(_core, child)) continue;
+        if (PeachIsDrawnWithControl(_core, child)) continue;
         if (placesChildren) {
           UIView* view = mountedChild.view;
           UIView* previousHost = view.superview;
@@ -5769,6 +5792,14 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       UIView* view = child.view;
       if (view && PeachIsCssPlaceholder(_core, child.handle)) {
         [view.superview bringSubviewToFront:view];
+        continue;
+      }
+      if (PeachIsSliderPart(_core, child.handle)) {
+        CALayer* control = swift.existingView.layer;
+        // an input that clips holds its parts in a layer of their own beside the control
+        CALayer* part = child.backing;
+        while (part && part.superlayer != control.superlayer) part = part.superlayer;
+        if (part && control.superlayer) [control.superlayer insertSublayer:part below:control];
         continue;
       }
       if (view && [container ownsView:view]) {

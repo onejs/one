@@ -4039,8 +4039,9 @@ class ClosureCssHost final : public ClosureDomHost<CssHost> {
     using namespace peach_core_scene;
     using peach::css::GeneratedPseudo;
     constexpr RecordFlags flags[]{kGeneratedBefore, kGeneratedAfter, kGeneratedMarker, kGeneratedPlaceholder,
-                                  RecordFlags{}, kGeneratedFirstLetter};
+                                  RecordFlags{}, kGeneratedFirstLetter, kGeneratedBefore, kGeneratedBefore};
     Txn txn(*core_->table, core_->active->surface);
+    peach_node previous = PEACH_NODE_NONE;
     for (auto& edit : edits) {
       if (edit.remove >= 0) {
         txn.release(handle(edit.remove));
@@ -4049,9 +4050,10 @@ class ClosureCssHost final : public ClosureDomHost<CssHost> {
       peach_node box = PEACH_NODE_NONE, text = PEACH_NODE_NONE;
       txn.createGenerated(PEACH_NODE_BOX, flags[size_t(edit.pseudo) - size_t(GeneratedPseudo::Before)], &box);
       txn.createGenerated(PEACH_NODE_TEXT, kGeneratedContent, &text);
-      txn.insert(handle(edit.parent >= 0 ? edit.parent : edit.origin), box,
+      txn.insert(edit.parent == CssGeneratedEdit::inPrevious ? previous : handle(edit.parent >= 0 ? edit.parent : edit.origin), box,
                  edit.before >= 0 ? handle(edit.before) : PEACH_NODE_NONE);
       txn.insert(box, text, PEACH_NODE_NONE);
+      previous = box;
       edit.box = slotOf(core_, box);
       edit.text = slotOf(core_, text);
     }
@@ -4073,6 +4075,10 @@ class ClosureCssHost final : public ClosureDomHost<CssHost> {
   void setSingleLinePlaceholder(int slot) override { peach_layout::setSingleLinePlaceholder(slot); }
   void setFieldsetPart(int slot, bool legend) override { peach_layout::setFieldsetPart(slot, legend); }
   bool setCentersContent(int slot, bool centers) override { return peach_layout::setCentersContent(slot, centers); }
+  void setSliderTrack(int slot) override { peach_layout::setSliderTrack(slot); }
+  void setSliderThumb(int slot, int input, double position) override {
+    peach_layout::setSliderThumb(slot, input, position);
+  }
   bool setOutsideMarker(int slot, bool outside) override { return peach_layout::setOutsideMarker(slot, outside); }
   void setControlIntrinsicSize(int slot, float width, float height) override {
     peach_layout::setIntrinsicSize(slot, width, height);
@@ -4429,6 +4435,22 @@ extern "C" size_t peach_node_computed_style(peach_core* core, peach_node handle,
   if (!core) return 0;
   ClosureCssHost host(core);
   return cssComputedStyle(host, slotOf(core, handle), bytes, size);
+}
+
+extern "C" peach_status peach_core_slider_position(peach_core* core, peach_node handle, double position,
+    peach_slider_thumb* output) {
+  *output = {};
+  const SurfaceScope scope(core, handle);
+  if (!scope || !std::isfinite(position)) return PEACH_E_INVALID;
+  const int slot = slotOf(core, handle);
+  if (slot < 0) return PEACH_E_STALE_HANDLE;
+  output->right_to_left = peach_layout::rightToLeft(slot);
+  bool moved = false;
+  const int thumb = peach_layout::setSliderPosition(slot, position, moved);
+  if (thumb < 0) return PEACH_OK;
+  output->width = lanes(core, thumb)[kWidth];
+  if (moved) scheduleIntrinsicLayout(core);
+  return PEACH_OK;
 }
 
 extern "C" uint32_t peach_node_css_text_style(peach_core* core, peach_node handle,

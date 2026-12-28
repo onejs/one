@@ -131,7 +131,12 @@ enum class SelectorOp : uint8_t {
   Child, Descendant, Next, Following, Lang,
 };
 
-enum class GeneratedPseudo : uint8_t { None, Before, After, Marker, Placeholder, Selection, FirstLetter, Count };
+enum class GeneratedPseudo : uint8_t { None, Before, After, Marker, Placeholder, Selection, FirstLetter, SliderThumb, SliderTrack, Count };
+
+// the boxes inside a range input
+constexpr bool isSliderPart(GeneratedPseudo pseudo) {
+  return pseudo == GeneratedPseudo::SliderThumb || pseudo == GeneratedPseudo::SliderTrack;
+}
 
 // one past the highest pseudo-class bit of State in document.h
 constexpr uint32_t kStateEnd = 1u << 19;

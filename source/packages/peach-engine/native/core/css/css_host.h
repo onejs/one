@@ -115,6 +115,8 @@ struct CssGeneratedEdit {
   peach::css::GeneratedPseudo pseudo;
   int origin, before, remove;
   int box = -1, text = -1;
+  // inPrevious is the box of the edit before
+  static constexpr int inPrevious = -2;
   int parent = -1;
 };
 
@@ -147,6 +149,8 @@ class CssHost : public DomTree {
   virtual void setSingleLinePlaceholder(int slot) = 0;
   virtual void setFieldsetPart(int slot, bool legend) = 0;
   virtual bool setCentersContent(int slot, bool centers) = 0;
+  virtual void setSliderTrack(int slot) = 0;
+  virtual void setSliderThumb(int slot, int input, double position) = 0;
   virtual bool setOutsideMarker(int slot, bool outside) = 0;
   virtual void setControlIntrinsicSize(int slot, float width, float height) = 0;
   virtual bool setInlineStaticPosition(int slot, bool enabled) = 0;

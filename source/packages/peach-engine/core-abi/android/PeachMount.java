@@ -575,7 +575,9 @@ public final class PeachMount {
     long scrollSampleTime;
     int scrollSampleX, scrollSampleY;
     int scrollMountTravelX, scrollMountTravelY;
-    final FrameLayout children;
+    FrameLayout children;
+    // the slider this node is a part of
+    PeachDOMRangeInput slider;
     final EffectView effect;
     int revision;
     int interfaceStyle;
@@ -1588,7 +1590,10 @@ public final class PeachMount {
         PeachDOMRangeInput.Props rangeInput = rangeInputProps.get(handle);
         if (rangeInput != null) {
           PeachDOMRangeInput view = new PeachDOMRangeInput(context, () -> canStartNativeInput.test(handle),
-              (event, payload) -> containerEvents.send(handle, event, payload));
+              (event, payload) -> containerEvents.send(handle, event, payload), (position, thumb) -> {
+                activity.sliderPosition(handle, position, thumb);
+                thumb[0] *= metrics.density;
+              });
           view.configure(rangeInput);
           return new Node(view, null);
         }
@@ -2706,6 +2711,7 @@ public final class PeachMount {
     } else if (node.view.getParent() instanceof ViewGroup) {
       ((ViewGroup) node.view.getParent()).removeView(node.view);
     }
+    if (node.slider != null) node.slider.partsChanged();
   }
 
   private void unmount(Node node) {
@@ -2755,6 +2761,12 @@ public final class PeachMount {
         ? (PeachStack) parent.view : null;
     KotlinSourceView foreignParent = parent != null && parent.view instanceof KotlinSourceView
         && ((KotlinSourceView) parent.view).placesChildren() ? (KotlinSourceView) parent.view : null;
+    PeachDOMRangeInput slider = parent == null ? null
+        : parent.view instanceof PeachDOMRangeInput ? (PeachDOMRangeInput) parent.view : parent.slider;
+    if (slider != null) {
+      slider.partsChanged();
+      if (slider == parent.view) parent.children = slider.parts();
+    }
     FrameLayout container = parent == null ? root : parent.children;
     if (container == null && composeParent == null && pagerParent == null && stackParent == null
         && foreignParent == null) {
@@ -2868,6 +2880,7 @@ public final class PeachMount {
     }
     node.revision = revision;
     node.parentHandle = parentHandle;
+    node.slider = slider;
     node.cssScroll = cssScroll;
 
     View view = node.view;
@@ -3034,6 +3047,7 @@ public final class PeachMount {
     if (kind == SCROLL) view.setClipToOutline(clips);
     // css rounds replaced content with its box, whatever its overflow
     else if (view instanceof PictureView) view.setClipToOutline(radii != null);
+    else if (view instanceof PeachDOMRangeInput) ((PeachDOMRangeInput) view).clipParts(clips);
     if (node.children != null) {
       // android clips each child to its own bounds; css clips to the box, which its outline does
       node.children.setClipChildren(false);

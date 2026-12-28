@@ -58,7 +58,15 @@ void peach_css_set_dom_capabilities(peach_core*, uint32_t capabilities);
 peach_status peach_txn_css_element(peach_txn*, peach_node, const uint8_t*, size_t);
 peach_status peach_txn_css_sheet(peach_txn*, peach_css_sheet_op, uint32_t id,
     int32_t position, const uint8_t*, size_t);
+// the second value of a range input's appearance is none where the page draws its ::-webkit-slider-thumb
 size_t peach_node_computed_style(peach_core*, peach_node, uint8_t*, size_t);
+// the thumb the page draws for a range input: its width, 0 before its first layout, and the input's direction
+typedef struct peach_slider_thumb {
+  double width;
+  uint32_t right_to_left;
+} peach_slider_thumb;
+// a range input's control says where it stands, from 0 at its start to 1 at its end
+peach_status peach_core_slider_position(peach_core*, peach_node, double position, peach_slider_thumb*);
 typedef struct peach_css_text_style {
   double font_size;
   double color[4];

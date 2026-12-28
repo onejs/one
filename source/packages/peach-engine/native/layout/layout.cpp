@@ -2637,6 +2637,9 @@ std::unordered_map<int32_t, std::array<double, 4>> gContentInsetObservers;
 std::unordered_map<int32_t, std::array<double, 4>> gMarginBoxObservers;
 std::unordered_set<int32_t> gOutsideMarkers;
 std::unordered_set<int32_t> gSingleLinePlaceholders;
+std::unordered_set<int32_t> gSliderTracks;
+struct SliderThumb { int32_t input; double position; };
+std::unordered_map<int32_t, SliderThumb> gSliderThumbs;
 std::unordered_set<int32_t> gCenteredContents;
 std::unordered_set<int32_t> gLegends;
 std::unordered_map<int32_t, float> gFieldsets;
@@ -2849,6 +2852,12 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
     s.collapseVisibility = peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_collapse;
     s.singleLinePlaceholder = !gSingleLinePlaceholders.empty() && gSingleLinePlaceholders.contains(slot);
     s.centersContent = !gCenteredContents.empty() && gCenteredContents.contains(slot);
+    s.sliderTrack = false;
+    s.sliderPosition = NAN;
+    if (!gSliderTracks.empty()) {
+      s.sliderTrack = gSliderTracks.contains(slot);
+      if (const auto thumb = gSliderThumbs.find(slot); thumb != gSliderThumbs.end()) s.sliderPosition = thumb->second.position;
+    }
     const auto role = tableRole(block);
     const bool hostLeaf = (gTextMeasures[slot].policy & (kMeasureText | peach_layout::kMeasureHost)) ==
         peach_layout::kMeasureHost;
@@ -2896,7 +2905,7 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
         s.table.align = activeInlineEngine()->cellAlignment(slot);
     }
     s.table.role = role;
-    s.independent = s.clips || s.formControl || s.centersContent || block == kDisplayFlowRoot || block == kDisplayInlineBlock ||
+    s.independent = s.clips || s.formControl || s.centersContent || s.sliderTrack || block == kDisplayFlowRoot || block == kDisplayInlineBlock ||
         role == peach_block::kTable || role >= peach_block::kCell;
     s.aspectRatio = YGNodeStyleGetAspectRatio(node);
     s.width = blockLength(YGNodeStyleGetWidth(node), yoga->style());
@@ -5323,6 +5332,23 @@ void setSingleLinePlaceholder(int32_t slot) {
   gSingleLinePlaceholders.insert(slot);
 }
 
+void setSliderTrack(int32_t slot) { gSliderTracks.insert(slot); }
+bool isSliderPart(int32_t slot) { return gSliderTracks.contains(slot) || gSliderThumbs.contains(slot); }
+
+void setSliderThumb(int32_t slot, int32_t input, double position) {
+  gSliderThumbs.insert_or_assign(slot, SliderThumb{input, position});
+}
+
+int32_t setSliderPosition(int32_t input, double position, bool& moved) {
+  for (auto& [slot, thumb] : gSliderThumbs) {
+    if (thumb.input != input) continue;
+    moved = std::exchange(thumb.position, position) != position;
+    if (moved) inlineContentChanged(slot);
+    return slot;
+  }
+  return -1;
+}
+
 void setFieldsetPart(int32_t slot, bool legend) {
   if (legend) gLegends.insert(slot);
   else gFieldsets.try_emplace(slot);
@@ -6213,6 +6239,8 @@ void peach_layout_node_free(int32_t slot) {
   gMarginBoxObservers.erase(slot);
   gOutsideMarkers.erase(slot);
   gSingleLinePlaceholders.erase(slot);
+  gSliderTracks.erase(slot);
+  gSliderThumbs.erase(slot);
   gCenteredContents.erase(slot);
   gLegends.erase(slot);
   gFieldsets.erase(slot);

@@ -209,6 +209,7 @@ export function configureInput(
         ticks: false,
         tint: spec.tint,
         hidesTrack: spec.hidesTrack,
+        hidesThumb: spec.hidesThumb,
       }
       break
     case 'date':

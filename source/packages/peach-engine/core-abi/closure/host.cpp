@@ -44,6 +44,8 @@ extern "C" double peach_host_invoke(const char* name, const double*, int) {
 #include "../../native/paint/gradient_paint.h"
 #include "../peach_core_css.h"
 #include <algorithm>
+#include <bit>
+#include <ranges>
 #include <string>
 #include <string_view>
 #if defined(__linux__)
@@ -427,9 +429,17 @@ static void contract() {
     check(peach_txn_css_element(txn, node, reinterpret_cast<const uint8_t*>(record.data()), record.size()) == PEACH_OK);
     check(peach_txn_commit(txn) == PEACH_OK && framed());
   };
-  // the compiled sheet of `<pseudo> { <property>: <color> }`, a rule of any element, for each entry; `--<name>` is var()'s
-  struct PseudoRule { peach::css::GeneratedPseudo pseudo; std::string_view property, color; };
-  const auto sheet = [&](peach_css_sheet_op op, uint32_t id, std::initializer_list<PseudoRule> rules) {
+  // the compiled sheet of `<pseudo> { <property>: <value> }`, a rule of any element, for each entry; the value is words
+  // and lengths in px, and `--<name>` is var()'s
+  // `unmatched` is a rule of the tag a slider's part comes with, as a core without the parts reads it
+  // `state` is what the element has to be in, as `:active`
+  struct PseudoRule {
+    peach::css::GeneratedPseudo pseudo;
+    std::string_view property, value;
+    bool unmatched = false;
+    uint32_t state = 0;
+  };
+  const auto sheet = [&](peach_css_sheet_op op, uint32_t id, const std::vector<PseudoRule>& rules) {
     using Words = std::vector<uint32_t>;
     Words atoms, tokens, declarations, blocks, code, selectors, order;
     uint32_t atomCount = 0;
@@ -442,22 +452,39 @@ static void contract() {
     };
     uint32_t index = 0;
     for (const auto& rule : rules) {
-      const auto name = atom(rule.property), color = atom(rule.color);
+      const auto name = atom(rule.property);
       const uint32_t first = tokens.size() / 5;
-      const auto token = [&](peach::css::TokenKind kind, uint32_t text) {
-        tokens.insert(tokens.end(), {uint32_t(kind), text, 0, 0, 0});
+      const auto token = [&](peach::css::TokenKind kind, uint32_t text, double number = 0) {
+        const auto bits = std::bit_cast<uint64_t>(number);
+        tokens.insert(tokens.end(), {uint32_t(kind), text, uint32_t(bits), uint32_t(bits >> 32), 0});
       };
-      const bool variable = rule.color.starts_with("--");
+      const bool variable = rule.value.starts_with("--");
       if (variable) token(peach::css::TokenKind::Function, atom("var"));
-      token(peach::css::TokenKind::Ident, color);
+      for (const auto part : std::views::split(rule.value, ' ')) {
+        const std::string_view word(part.begin(), part.end());
+        if (word.ends_with("px")) token(peach::css::TokenKind::Dimension, atom("px"), std::atof(word.data()));
+        else token(peach::css::TokenKind::Ident, atom(word));
+      }
       if (variable) token(peach::css::TokenKind::CloseRound, 0);
-      declarations.insert(declarations.end(), {variable ? uint32_t(peach::css::Substitution) : 0u, name, first, variable ? 3u : 1u});
+      declarations.insert(declarations.end(), {variable ? uint32_t(peach::css::Substitution) : 0u, name, first,
+          uint32_t(tokens.size() / 5) - first});
       blocks.insert(blocks.end(), {index, 1});
-      code.insert(code.end(), {uint32_t(peach::css::SelectorOp::PseudoElement), uint32_t(rule.pseudo), 0, 0, 0});
+      const bool part = peach::css::isSliderPart(rule.pseudo);
       const size_t selector = selectors.size();
       selectors.resize(selector + 16);
-      selectors[selector] = index;
-      selectors[selector + 1] = selectors[selector + 6] = 1;
+      selectors[selector] = code.size() / 5;
+      selectors[selector + 6] = 1;
+      code.insert(code.end(), {uint32_t(peach::css::SelectorOp::PseudoElement),
+          uint32_t(part ? peach::css::GeneratedPseudo::Before : rule.pseudo), part ? uint32_t(rule.pseudo) : 0u, 0, 0});
+      if (part || rule.unmatched)
+        code.insert(code.end(), {uint32_t(peach::css::SelectorOp::Tag), atom("-webkit-slider"), 0, 0, 0});
+      if (rule.state) {
+        code.insert(code.end(), {uint32_t(peach::css::SelectorOp::State), rule.state, 0, 0, 0});
+        selectors[selector + 2] = uint32_t(peach::css::SelectorOp::State);
+        selectors[selector + 3] = rule.state;
+        selectors[selector + 5] = 1;
+      }
+      selectors[selector + 1] = code.size() / 5 - selectors[selector];
       order.insert(order.end(), {index, index, 0, 0, 0, index, 0});
       ++index;
     }
@@ -536,6 +563,129 @@ static void contract() {
   sheet(PEACH_CSS_SHEET_REMOVE, 2, {});
   check(peach_css_generation(core) != generation);
   check(!selected().color && !selected().background && !ruled());
+
+  // a range input draws the page's track and thumb, and tells its control to hide the platform's thumb
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  const auto range = cssNode(PEACH_NODE_BOX, root, {{"position", "absolute"}, {"top", "100px"}, {"left", "10px"},
+      {"width", "100px"}, {"height", "20px"}}, "input");
+  {
+    std::string record;
+    const auto word = [&](uint32_t value) { record.append(reinterpret_cast<const char*>(&value), sizeof value); };
+    const auto text = [&](std::string_view value) { word(value.size()); record += value; };
+    word(8);  // attributes alone in the css element record
+    word(2);
+    text("type"); text("range");
+    text("value"); text("25");
+    check(peach_txn_css_element(txn, range, reinterpret_cast<const uint8_t*>(record.data()), record.size()) == PEACH_OK);
+  }
+  check(peach_txn_commit(txn) == PEACH_OK && framed());
+  const auto ownThumb = [&] {
+    std::vector<peach_style_entry> style(peach_node_computed_style(core, range, nullptr, 0) / sizeof(peach_style_entry));
+    peach_node_computed_style(core, range, reinterpret_cast<uint8_t*>(style.data()), style.size() * sizeof(peach_style_entry));
+    for (size_t at = 0; at < style.size(); at += peach_style_store::styleSpan(&style[at], style.size() - at))
+      if (style[at].field == PEACH_FIELD_appearance) return style[at].value[1] == PEACH_ENUM_appearance_none;
+    return false;
+  };
+  // the control is told to read its style again
+  const auto told = [&] {
+    bool found = false;
+    peach_event events[32];
+    for (size_t count; (count = peach_core_drain_events(core, events, 32));)
+      for (size_t index = 0; index < count; ++index)
+        found |= events[index].type == PEACH_EVENT_CONTROL_STYLE && events[index].node == range;
+    return found;
+  };
+  const auto childOf = [&](int slot) { return slot < 0 ? -1 : core->table->integers(slot)[peach_scene::kFirstChild]; };
+  using Rect = std::array<double, 4>;
+  const auto boxOf = [&](int slot) {
+    const auto* values = core->table->doubles(slot);
+    return Rect{values[peach_scene::kX], values[peach_scene::kY], values[peach_scene::kWidth], values[peach_scene::kHeight]};
+  };
+  const auto trackSlot = [&] { return childOf(peach_core_impl::slotOf(core, range)); };
+  const auto trackBox = [&] { return boxOf(trackSlot()); };
+  // behind the text every generated box has
+  const auto thumbBox = [&] { return boxOf(core->table->integers(childOf(trackSlot()))[peach_scene::kNextSibling]); };
+  const auto position = [&](double value) {
+    peach_slider_thumb thumb;
+    check(peach_core_slider_position(core, range, value, &thumb) == PEACH_OK && framed());
+    return thumb;
+  };
+  const auto parts = [&](peach_css_sheet_op op, const Styles& thumb, const Styles& track = {}) {
+    std::vector<PseudoRule> rules;
+    for (const auto& [property, value] : thumb) rules.push_back({GeneratedPseudo::SliderThumb, property, value});
+    for (const auto& [property, value] : track) rules.push_back({GeneratedPseudo::SliderTrack, property, value});
+    sheet(op, 1, rules);
+  };
+  told();
+  check(trackSlot() < 0 && !ownThumb() && !position(0.25).width);
+  parts(PEACH_CSS_SHEET_ADD, {{"appearance", "none"}, {"width", "20px"}, {"height", "30px"}}, {{"height", "8px"}});
+  // an input that keeps its own appearance shows neither
+  check(!ownThumb() && !trackBox()[2]);
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  cssStyle(range, {{"position", "absolute"}, {"top", "100px"}, {"left", "10px"}, {"width", "100px"},
+      {"height", "20px"}, {"appearance", "none"}}, "input");
+  check(peach_txn_commit(txn) == PEACH_OK && framed());
+  check(told() && ownThumb());
+  // the track is centered in the input, and the thumb starts at its top, a quarter of the way
+  check((trackBox() == Rect{0, 6, 100, 8}) && (thumbBox() == Rect{20, 0, 20, 30}));
+  // the control moves it, and learns its width
+  const auto end = position(1);
+  check(end.width == 20 && !end.right_to_left && (thumbBox() == Rect{80, 0, 20, 30}));
+  position(0.5);
+  check((thumbBox() == Rect{40, 0, 20, 30}));
+  written(root, "direction", "rtl");
+  check(position(0.25).right_to_left && (thumbBox() == Rect{60, 0, 20, 30}));
+  written(root, "direction", "ltr");
+  // a ::before takes no place beside them
+  sheet(PEACH_CSS_SHEET_ADD, 2, {{GeneratedPseudo::Before, "content", "none"}});
+  check((trackBox() == Rect{0, 6, 100, 8}) && core->table->integers(trackSlot())[peach_scene::kNextSibling] < 0);
+  sheet(PEACH_CSS_SHEET_REMOVE, 2, {});
+  check(!told());
+  // a thumb that keeps its appearance is the platform's
+  parts(PEACH_CSS_SHEET_REPLACE, {{"width", "20px"}}, {{"height", "8px"}});
+  check(told() && !ownThumb() && trackBox()[3] == 8);
+  parts(PEACH_CSS_SHEET_REPLACE, {{"appearance", "--thumb"}});
+  check(!told() && !ownThumb());
+  written(root, "--thumb", "none");
+  check(told() && ownThumb());
+  // a part follows its input's states
+  sheet(PEACH_CSS_SHEET_REPLACE, 1, {{GeneratedPseudo::SliderThumb, "appearance", "none"},
+      {GeneratedPseudo::SliderThumb, "width", "20px"},
+      {GeneratedPseudo::SliderThumb, "width", "30px", false, peach::css::Hover},
+      {GeneratedPseudo::SliderThumb, "width", "40px", false, peach::css::Active}});
+  check(thumbBox()[2] == 20);
+  const auto pointed = [&](int slot, bool active) {
+    {
+      const peach_core_impl::SurfaceScope scope(core, range);
+      peach_core_impl::cssStylePointer(core, slot, active);
+      peach_core_impl::cssStyleRefresh(core);
+    }
+    check(framed());
+    return thumbBox()[2];
+  };
+  check(pointed(peach_core_impl::slotOf(core, range), false) == 30);
+  check(pointed(peach_core_impl::slotOf(core, range), true) == 40);
+  check(pointed(-1, true) == 30 && pointed(-1, false) == 20);
+  // a ::before that waited for the parts to go takes their place
+  sheet(PEACH_CSS_SHEET_ADD, 2, {{GeneratedPseudo::Before, "content", "none"}});
+  sheet(PEACH_CSS_SHEET_REMOVE, 1, {});
+  check(told() && !ownThumb());
+  check(trackSlot() >= 0 && core->table->integers(childOf(trackSlot()))[peach_scene::kNextSibling] < 0);
+  sheet(PEACH_CSS_SHEET_REMOVE, 2, {});
+  check(trackSlot() < 0);
+  sheet(PEACH_CSS_SHEET_ADD, 1, {{GeneratedPseudo::Before, "content", "none", true}});
+  check(trackSlot() < 0);
+  sheet(PEACH_CSS_SHEET_REPLACE, 1, {{GeneratedPseudo::Before, "content", "none"}});
+  check(trackSlot() >= 0);
+  // and gives it up to parts that come later
+  sheet(PEACH_CSS_SHEET_ADD, 2, {{GeneratedPseudo::SliderTrack, "height", "8px"}});
+  check(trackBox()[3] == 8 && core->table->integers(trackSlot())[peach_scene::kNextSibling] < 0);
+  // or takes it back behind a marker
+  written(range, "display", "list-item");
+  sheet(PEACH_CSS_SHEET_REMOVE, 2, {});
+  const int behindMarker = core->table->integers(trackSlot())[peach_scene::kNextSibling];
+  check(behindMarker >= 0 && core->table->integers(childOf(behindMarker))[peach_scene::kNextSibling] < 0 &&
+      core->table->integers(behindMarker)[peach_scene::kNextSibling] < 0);
   peach_core_destroy(core);
 
   // the linux host supplies the surface fonts before its first text frame

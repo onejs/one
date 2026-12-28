@@ -264,6 +264,8 @@ export function stylingSections(manifest: Manifest, conditions: ReadonlySet<stri
       '',
       `Pseudo-elements: ${manifest.pseudoElements.map((name) => code('::' + name)).join(' ')}`,
       '',
+      "On native, a range input with `appearance: none` draws its `::-webkit-slider-runnable-track`, and its `::-webkit-slider-thumb` once that has `appearance: none` too, as Chrome and Safari do. Until then the platform's thumb stays. A slider is horizontal.",
+      '',
       'Combinators: descendant (space), `>`, `+`, `~`, and nesting with `&`.',
     ].join('\n'),
     'Conditions in style()': [...conditions].map(code).join(' '),

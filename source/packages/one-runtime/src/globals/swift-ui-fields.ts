@@ -118,6 +118,7 @@ const swiftUIHostedProps: Readonly<Record<string, readonly SwiftUIProp[]>> = {
     ['disabled', 'boolean'],
     ['tint', 'color'],
     ['hidesTrack', 'boolean'],
+    ['hidesThumb', 'boolean'],
   ],
   OneNativeSystemDatePicker: [
     ['value', 'number'],

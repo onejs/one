@@ -180,7 +180,9 @@ On the web, One writes CSS for Chrome and Edge 111, Firefox 114, Safari 16.4 and
 
 Pseudo-classes: `:active` `:any-link` `:checked` `:disabled` `:empty` `:enabled` `:first-child` `:first-of-type` `:focus` `:focus-visible` `:focus-within` `:has` `:hover` `:indeterminate` `:is` `:lang` `:last-child` `:last-of-type` `:link` `:modal` `:not` `:nth-child` `:nth-last-child` `:nth-last-of-type` `:nth-of-type` `:only-child` `:only-of-type` `:open` `:optional` `:placeholder-shown` `:popover-open` `:read-only` `:read-write` `:required` `:root` `:scope` `:where`
 
-Pseudo-elements: `::after` `::before` `::first-letter` `::marker` `::placeholder` `::selection`
+Pseudo-elements: `::-webkit-slider-runnable-track` `::-webkit-slider-thumb` `::after` `::before` `::first-letter` `::marker` `::placeholder` `::selection`
+
+On native, a range input with `appearance: none` draws its `::-webkit-slider-runnable-track`, and its `::-webkit-slider-thumb` once that has `appearance: none` too, as Chrome and Safari do. Until then the platform's thumb stays. A slider is horizontal.
 
 Combinators: descendant (space), `>`, `+`, `~`, and nesting with `&`.
 
