@@ -366,7 +366,22 @@ static void profileTap(UITouch* touch) {
   __weak PeachReactViewController* _inputMountOwner;
   UIKey* _held;
   BOOL _heldFired;
+  NSTimeInterval _activeSince;
+  NSTimeInterval _shakeBegan;
 }
+- (instancetype)initWithWindowScene:(UIWindowScene*)scene {
+  if ((self = [super initWithWindowScene:scene])) {
+    _shakeBegan = -INFINITY;
+    _activeSince = scene.activationState == UISceneActivationStateForegroundActive
+      ? NSProcessInfo.processInfo.systemUptime : INFINITY;
+    NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self selector:@selector(sceneActivated) name:UISceneDidActivateNotification object:scene];
+    [center addObserver:self selector:@selector(sceneDeactivated) name:UISceneWillDeactivateNotification object:scene];
+  }
+  return self;
+}
+- (void)sceneActivated { _activeSince = NSProcessInfo.processInfo.systemUptime; }
+- (void)sceneDeactivated { _activeSince = INFINITY; }
 - (void)holdDrawnRowsForTouch:(UITouch*)touch {
   if ([_touchedRows objectForKey:touch]) return;
   NSMutableArray<PeachDrawnRowView*>* rows = nil;
@@ -565,9 +580,17 @@ static void profileTap(UITouch* touch) {
   NSSet* rest = [self unconsumed:presses down:NO];
   if (rest.count) [super pressesCancelled:rest withEvent:event];
 }
+- (void)motionBegan:(UIEventSubtype)motion withEvent:(UIEvent*)event {
+  [super motionBegan:motion withEvent:event];
+  // the simulator leaves a motion event's timestamp at zero
+  if (motion == UIEventSubtypeMotionShake)
+    _shakeBegan = event.timestamp > 0 ? event.timestamp : NSProcessInfo.processInfo.systemUptime;
+}
 - (void)motionEnded:(UIEventSubtype)motion withEvent:(UIEvent*)event {
   [super motionEnded:motion withEvent:event];
-  if (motion == UIEventSubtypeMotionShake &&
+  // a shake made with the phone locked or in another app can reach this one in the background
+  // or as it returns, so the app has to be active for a second before one counts
+  if (motion == UIEventSubtypeMotionShake && _shakeBegan >= _activeSince + 1 &&
       [self.rootViewController isKindOfClass:PeachReactViewController.class])
     [static_cast<PeachReactViewController*>(self.rootViewController) openDevMenu];
 }
@@ -777,12 +800,14 @@ static void profileTap(UITouch* touch) {
   [self attachDevMenuGestures];
 #if TARGET_OS_SIMULATOR
   __weak PeachReactViewController* owner = self;
-  _testSession = [[PeachSimulatorTestSession alloc] initWithWindow:window pendingWork:^BOOL {
+  _testSession = [[PeachSimulatorTestSession alloc] initWithWindow:window pendingWork:^NSString*(BOOL images) {
     PeachReactViewController* current = owner;
-    const double now = CACurrentMediaTime() * 1000;
-    return !current || !current->_contentAppeared || current->_scrollMountPending ||
-      [current->_runtime hasPendingFrameWork] || current->_mount.needsFrames || current->_mount.hasNativeMotion ||
-      [current->_runtime nextFrame:now] <= now || [current->_runtime nextTask] <= now;
+    if (!current || !current->_contentAppeared) return @"the first screen";
+    NSString* left = [current->_runtime unsettled:images];
+    if (left.length) return left;
+    if (current->_mount.hasNativeMotion) return @"a scroll view";
+    return current->_scrollMountPending || current->_mount.needsFrames || [current->_runtime hasPendingFrameWork]
+      ? @"a frame" : @"";
   } keyboardFrame:^CGRect {
     PeachReactViewController* current = owner;
     return current ? current->_mount.keyboard.frame : CGRectZero;

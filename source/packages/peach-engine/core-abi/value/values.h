@@ -21,5 +21,6 @@ peach_status valuesFrame(peach_core* core, double time, bool scrolling = false);
 peach_status valuesScrolled(peach_core* core, peach_node scroll, double time);
 bool valuesObserveScroll(peach_core* core, peach_node scroll);
 bool valuesNextFrame(peach_core* core);
+bool valuesEnding(peach_core* core);
 void valuesUseCoreBackgroundColor(peach_core* core, int slot);
 }

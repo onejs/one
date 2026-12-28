@@ -57,7 +57,7 @@ enum class Field : uint32_t {
   presence = 65,
   metalEffect = 70, materialEffect = 71, maskComposition = 72, textTraits = 73, geometryEffect = 74,
   frameworkHost = 75, portalHost, overAppPortal,
-  hostMetadata = 80, inputTarget = 81, touchCancellation = 86, touchClaim = 87,
+  hostMetadata = 80, inputTarget = 81, touchCancellation = 86, touchClaim = 87, keyboardOffset = 88,
   bitmap = 82, bitmapRelease = 83, bitmapContents = 84, onePlacement = 85,
   layerAnimation = 90, layerAnimationRemove = 91, layerModel = 93, geometryReader = 94,
 };
@@ -280,6 +280,7 @@ void finish(uint32_t scope = 0);
 void requestTextFocus(peach_node node, bool focused);
 void requestKeyboardSuppressionSync(peach_node node);
 void drainTextFocus();
+void drainIncomingTextFocus();
 bool activeTextEnvironment(double& fontManager, int& flags);
 }
 

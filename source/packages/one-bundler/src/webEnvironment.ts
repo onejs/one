@@ -68,6 +68,10 @@ export function webEnvironment(options: {
     ...(options.target === 'client' ? values : { ...publicValues, ...framework }),
     NODE_ENV: options.mode,
   }
+  const serverValues: Record<string, string | undefined> = {
+    ...framework,
+    ...publicValues,
+  }
   const compiler = reactCompiler(options.root, options.oneOptions, 'web')
   const oneStyles = oneStyleCompiler(
     'web',
@@ -80,9 +84,12 @@ export function webEnvironment(options: {
     plugins: [
       importMetaEnvironment(
         values,
-        options.target === 'ssr' && options.mode === 'development'
-          ? { ...framework, ...publicValues }
-          : undefined,
+        options.target === 'client'
+          ? // the define below would put every public value where this name is read
+            (name) => (Object.hasOwn(processValues, name) ? undefined : '(void 0)')
+          : options.mode === 'development'
+            ? (name) => JSON.stringify(serverValues[name])
+            : undefined,
       ),
       oneStyles.plugin,
       ...(options.oneOptions.typegpu ? [typegpu(options.root)] : []),

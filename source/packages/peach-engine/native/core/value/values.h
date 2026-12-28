@@ -164,6 +164,8 @@ peach_status valuesFrame(ValuesHost&, double time, bool scrolling = false);
 peach_status valuesScrolled(ValuesHost&, peach_node scroll, double time);
 bool valuesObserveScroll(ValuesHost&, peach_node scroll);
 bool valuesNextFrame(ValuesHost&);
+// a value on its way to an end, unlike one that repeats or reads the clock forever
+bool valuesEnding(ValuesHost&);
 void valuesUseCoreBackgroundColor(ValuesHost&, int slot);
 void valuesCancelPresentations(ValuesHost&, bool legacy);
 

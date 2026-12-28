@@ -31,7 +31,8 @@ import UIKit
 
   public func configure(
     _ value: Double, acknowledgedEvent: Int, revision: Int, minimum: Double, maximum: Double,
-    step: Double, ticks: Bool, label: String, hint: String, disabled: Bool, tint: UIColor?
+    step: Double, ticks: Bool, label: String, hint: String, disabled: Bool, tint: UIColor?,
+    hidesTrack: Bool
   ) {
     if let next = controlled.applying(value, acknowledged: acknowledgedEvent, revision: revision) {
       controlled = next
@@ -44,7 +45,9 @@ import UIKit
       configureTrack()
     }
     control.isEnabled = !disabled
-    if control.minimumTrackTintColor != tint { control.minimumTrackTintColor = tint }
+    let filled = hidesTrack ? .clear : tint, empty = hidesTrack ? UIColor.clear : nil
+    if control.minimumTrackTintColor != filled { control.minimumTrackTintColor = filled }
+    if control.maximumTrackTintColor != empty { control.maximumTrackTintColor = empty }
     control.accessibilityLabel = label
     control.accessibilityHint = hint.isEmpty ? nil : hint
     updateValue()

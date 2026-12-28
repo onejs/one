@@ -304,6 +304,27 @@ static bool hasIndefiniteHeight(const yoga::Node* const node) {
   return !isStretched(container, node, FlexDirection::Column, direction, YGUndefined);
 }
 
+static bool givesDefiniteHeight(const yoga::Node* const node, const SizingMode heightMode) {
+  return node->getLayoutChildCount() && heightMode == SizingMode::StretchFit &&
+      (node->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto) || !hasIndefiniteHeight(node));
+}
+
+static bool holdsPercentageHeight(const yoga::Node* const node) {
+  for (const auto* const child : node->getLayoutChildren()) {
+    const auto& style = child->style();
+    if (style.flexBasis().isRelative() || style.hasRelativeLimits(Dimension::Height) ||
+        child->getProcessedDimension(Dimension::Height).isRelative() || holdsPercentageHeight(child)) return true;
+  }
+  return false;
+}
+
+// a stretched height is only definite for percentages when the box's own container makes it so
+static float definiteInnerMainSize(
+    const yoga::Node* const node, const FlexDirection mainAxis, const SizingMode mainMode, const float size) {
+  return mainMode == SizingMode::StretchFit && (isRow(mainAxis) || node->getLayout().definiteHeight)
+      ? size : YGUndefined;
+}
+
 static bool dependsOnOwner(const yoga::Node* const node) {
   return node->style().mayHaveRelativeEdgesOrLimits() && !node->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto);
 }
@@ -459,9 +480,10 @@ static void computeFlexBasisForChild(
   SizingMode childWidthSizingMode;
   SizingMode childHeightSizingMode;
 
-  // css flexbox §7.2.3: an indefinite percentage basis uses content, even with a specified height
-  const bool contentBasis = css && !isMainAxisRow && child->style().flexBasis().isRelative() &&
-      !node->getLayout().definiteHeight;
+  // css flexbox §7.2.3: an indefinite percentage basis or height uses content, even with a specified height
+  const bool contentBasis = css && !isMainAxisRow && !node->getLayout().definiteHeight &&
+      (child->style().flexBasis().isRelative() ||
+       child->getProcessedDimension(Dimension::Height).isRelative());
   const FloatOptional resolvedFlexBasis = child->resolveFlexBasis(
       direction, mainAxis, contentBasis ? YGUndefined : mainAxisOwnerSize, ownerWidth);
   const bool isRowStyleDimDefined =
@@ -2453,8 +2475,7 @@ static bool resolveAutoMinMainSizes(
     LayoutData& layoutMarkerData,
     const uint32_t depth) {
   // a constrained but indefinite flex container cannot resolve percentages.
-  const float definiteMainSize = sizingModeMainDim == SizingMode::StretchFit
-      ? availableInnerMainDim : YGUndefined;
+  const float definiteMainSize = definiteInnerMainSize(node, mainAxis, sizingModeMainDim, availableInnerMainDim);
   const float intrinsicHeight =
       definiteCrossHeight(availableInnerHeight, sizingModeCrossDim, layoutMarkerData, depth);
   // a line as long as its content never shrinks and a measured one may not be flexed, and an auto basis is the
@@ -2538,8 +2559,7 @@ static void resolveFlexibleLength(
   // The items' automatic minimums are found by now, and undefined where the
   // feature is off or an explicit `min-{w,h}` already pins the floor, in which
   // case `boundAxisWithAutoMin` reduces to `boundAxis`.
-  const float definiteMainSize = sizingModeMainDim == SizingMode::StretchFit
-      ? availableInnerMainDim : YGUndefined;
+  const float definiteMainSize = definiteInnerMainSize(node, mainAxis, sizingModeMainDim, availableInnerMainDim);
   if (!node->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto)) {
     if (flexLine.itemsInFlow.size() > localTargets.size())
       largeTargets.resize(flexLine.itemsInFlow.size());
@@ -2705,7 +2725,7 @@ static void justifyMainAxis(
   float maxDescentForCurrentLine = 0;
   const bool css = !node->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto);
   const float itemMainOwner = css
-      ? (sizingModeMainDim == SizingMode::StretchFit ? availableInnerMainDim : YGUndefined)
+      ? definiteInnerMainSize(node, mainAxis, sizingModeMainDim, availableInnerMainDim)
       : mainAxisOwnerSize;
   const float itemWidthOwner = css ? availableInnerWidth : ownerWidth;
   for (auto child : flexLine.itemsInFlow) {
@@ -2937,8 +2957,7 @@ static void calculateLayoutImpl(
   }
 
   const auto childCount = node->getLayoutChildCount();
-  node->getLayout().definiteHeight = childCount && heightSizingMode == SizingMode::StretchFit &&
-      (node->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto) || !hasIndefiniteHeight(node));
+  node->getLayout().definiteHeight = givesDefiniteHeight(node, heightSizingMode);
   if (childCount == 0) {
     measureNodeWithoutChildren(
         node,
@@ -3129,7 +3148,7 @@ static void calculateLayoutImpl(
   }
   // css: an item's percentages are parts of its own definite inner size
   const float itemMainOwnerSize = css
-      ? (sizingModeMainDim == SizingMode::StretchFit ? availableInnerMainDim : YGUndefined)
+      ? definiteInnerMainSize(node, mainAxis, sizingModeMainDim, availableInnerMainDim)
       : mainAxisOwnerSize;
   const float itemOwnerWidth = css ? availableInnerWidth : ownerWidth;
 
@@ -3959,6 +3978,10 @@ bool calculateLayoutInternal(
   }
 
   CachedMeasurement* cachedResults = nullptr;
+  // last in each match, since it walks the tree
+  const auto keepsDefiniteHeight = [&](const CachedMeasurement& entry) {
+    return entry.definiteHeight == givesDefiniteHeight(node, heightSizingMode) || !holdsPercentageHeight(node);
+  };
 
   if (node->hasMeasureFunc()) {
     cachedResults = findMeasurement(
@@ -3971,7 +3994,8 @@ bool calculateLayoutInternal(
         yoga::inexactEquals(
             layout->cachedLayout.availableHeight, availableHeight) &&
         layout->cachedLayout.widthSizingMode == widthSizingMode &&
-        layout->cachedLayout.heightSizingMode == heightSizingMode) {
+        layout->cachedLayout.heightSizingMode == heightSizingMode &&
+        keepsDefiniteHeight(layout->cachedLayout)) {
       cachedResults = &layout->cachedLayout;
     }
   } else {
@@ -3982,13 +4006,13 @@ bool calculateLayoutInternal(
           !yoga::inexactEquals(entry.availableWidth, availableWidth)) {
         continue;
       }
-      if (yoga::inexactEquals(entry.availableHeight, availableHeight) ||
+      if ((yoga::inexactEquals(entry.availableHeight, availableHeight) ||
           (naturalHeightRoot && widthSizingMode == SizingMode::StretchFit &&
            heightSizingMode == SizingMode::FitContent &&
            entry.computedHeight +
                    node->style().computeMarginForAxis(FlexDirection::Column, ownerWidth) <
                std::min(entry.availableHeight, availableHeight) &&
-           sharesNaturalHeight(node))) {
+           sharesNaturalHeight(node))) && keepsDefiniteHeight(entry)) {
         cachedResults = &entry;
         break;
       }
@@ -3999,6 +4023,7 @@ bool calculateLayoutInternal(
     if (relative && !yoga::inexactEquals(layout->edgesOwnerWidth, ownerWidth)) {
       setEdgesInContainer(node, layout->direction(), ownerWidth);
     }
+    layout->definiteHeight = cachedResults->definiteHeight;
     layout->setMeasuredDimension(
         Dimension::Width, cachedResults->computedWidth);
     layout->setMeasuredDimension(
@@ -4033,7 +4058,8 @@ bool calculateLayoutInternal(
     if (cachedResults == nullptr) {
       auto& entry = performLayout ? layout->cachedLayout : nextMeasurement(*layout, layoutMarkerData);
       entry = {availableWidth, availableHeight, widthSizingMode, heightSizingMode, axes,
-               layout->measuredDimension(Dimension::Width), layout->measuredDimension(Dimension::Height)};
+               layout->measuredDimension(Dimension::Width), layout->measuredDimension(Dimension::Height),
+               layout->definiteHeight};
     }
   }
 

@@ -85,9 +85,11 @@ import androidx.window.layout.WindowMetricsCalculator;
 import com.google.android.material.color.DynamicColors;
 import com.google.android.material.color.MaterialColors;
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PrintWriter;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
@@ -1192,6 +1194,20 @@ public class PeachActivity extends PeachActivityBase {
     return mount.scrollSteps.step() || seeking;
   }
 
+  // `adb shell dumpsys activity <package> one-unsettled` answers what a test still waits for
+  @Override public void dump(String prefix, FileDescriptor out, PrintWriter writer, String[] args) {
+    if (args == null || args.length == 0 || !args[0].equals("one-unsettled")) {
+      super.dump(prefix, out, writer, args);
+      return;
+    }
+    ArrayList<String> left = new ArrayList<>();
+    String core = attached ? unsettled() : "the first screen";
+    if (!core.isEmpty()) left.add(core);
+    if (frames.insetsMoving()) left.add("the keyboard");
+    if (PeachStack.transitions > 0) left.add("a screen transition");
+    writer.println("one-unsettled: " + String.join(", ", left));
+  }
+
   private boolean finishDisplayFrame(double displayTime) {
     long time = Math.round(displayTime * 1_000_000);
     refreshDocumentSelection();
@@ -1603,7 +1619,9 @@ public class PeachActivity extends PeachActivityBase {
   private boolean canStartNativeInput(long node) {
     if (!attached || dispatchingTouch == null) return true;
     float density = getResources().getDisplayMetrics().density;
-    return hitTestInput(touchRoot, dispatchingTouchX / density, dispatchingTouchY / density) == node;
+    for (long hit : hitPath(touchRoot, dispatchingTouchX / density, dispatchingTouchY / density))
+      if (hit == node) return true;
+    return false;
   }
 
   private double[] pagerPageOffset(long node) { return mount.pagerPageOffset(node); }
@@ -2698,6 +2716,7 @@ public class PeachActivity extends PeachActivityBase {
                              boolean resumed, boolean focused, boolean reducedMotion,
                              boolean highContrast, String cacheDirectory);
   private native void requestDisplay();
+  private native String unsettled();
   private native void frame(double time, double refresh, double shown);
   private native void trimMemory(boolean full);
   private native void presentShaders();
@@ -2734,7 +2753,6 @@ public class PeachActivity extends PeachActivityBase {
   private native boolean copyDocumentSelection();
   private native boolean selectAllDocumentText();
   private native byte[] documentSelectionText();
-  private native long hitTestInput(long inputRoot, float x, float y);
   private native long[] hitPath(long inputRoot, float x, float y);
   private native void reportScroll(long node, int phase, double x, double y,
                                    double vx, double vy, double time, int source);

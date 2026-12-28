@@ -58,7 +58,6 @@ const roots = [
 // the browser surface of these is far larger than what native has; each is flattened
 // to the members Bun's instance has
 const restricted: Record<string, readonly string[]> = {
-  Navigator: ['hardwareConcurrency', 'platform', 'userAgent'],
   Performance: [
     'clearMarks',
     'clearMeasures',

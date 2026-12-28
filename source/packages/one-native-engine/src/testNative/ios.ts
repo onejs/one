@@ -6,7 +6,8 @@ import { framePerformance } from '../../../one-v3/src/testing/performance'
 import { xcodeUiEnv } from '../xcodeUiEnv'
 import { iosTestConnection } from './iosConnection'
 import { iosTestInput } from './iosInput'
-import { command, cpuTimeMs, record, string } from './transport'
+import { recordSimulator } from './recorder'
+import { command, cpuTimeMs, record, settleTimeout, string } from './transport'
 import type {
   NativeState,
   OpenOptions,
@@ -118,7 +119,8 @@ function iosNodes(value: unknown): TestNode[] {
       typeof height !== 'number'
     )
       throw new Error('Invalid iOS semantic node')
-    return { id, role, name, text, x, y, width, height }
+    const content = string(node.content)
+    return { id, role, name, text, content, x, y, width, height }
   })
 }
 
@@ -286,17 +288,24 @@ export async function iosTarget(config: NativeOptions) {
         const starting = !active
         const app = (active ??= await launch())
         let completedTouches = 0
-        const settle = async (route?: string) => {
+        // a tap or a new route waits for motion alone, so an image that never loads fails neither
+        const settle = async (route?: string, timeoutMs = 5000, images = false) => {
           try {
-            await app.connection.request('settle', {
-              afterCompletedTouches: completedTouches,
-              route,
-            })
+            await app.connection.request(
+              'settle',
+              { afterCompletedTouches: completedTouches, route, images },
+              timeoutMs,
+            )
           } catch (error) {
             const observed = await app.connection.request('state').catch(() => undefined)
-            const actualRoute = record(observed) ? string(observed.route) : ''
+            if (!record(observed)) throw error
+            const left = string(observed.unsettled)
+            const elsewhere = route !== undefined && route !== string(observed.route)
             throw new Error(
-              `iOS did not settle at ${route ?? path} after ${completedTouches} completed touches${actualRoute ? ` (observed ${actualRoute})` : ''}: ${String(error)}`,
+              settleTimeout(
+                timeoutMs,
+                elsewhere ? `${route} (at ${string(observed.route)})` : left,
+              ),
               { cause: error },
             )
           }
@@ -353,8 +362,12 @@ export async function iosTarget(config: NativeOptions) {
         }
         return {
           snapshot: async () => iosNodes(await app.connection.request('snapshot')),
-          settle,
+          settle: (timeoutMs) => settle(undefined, timeoutMs, true),
           tap,
+          async screenshot(file) {
+            await sim('io', device, 'screenshot', '--type=png', file)
+          },
+          record: (file) => recordSimulator(device, file),
           interactions: {
             touch,
             native: async (testId) =>

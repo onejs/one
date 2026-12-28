@@ -135,6 +135,8 @@ export function ScrollPanel({ children }: { children: React.ReactNode }) {
 }
 ```
 
+On iOS, `deceleration="fast"` stops a flick sooner than the default, which suits carousels with `snapOffsets`.
+
 ## `UI.List`, `ListItem`, and `Swipeable`
 
 For a short list, compose `UI.ListItem` rows, which have `Title` and `Subtitle` parts, and wrap a row in `UI.Swipeable` to reveal actions from its `leading` or `trailing` edge. On iOS the actions are UIKit's own swipe actions, and `ios={{ icon: 'archivebox.fill' }}` draws an action as an SF Symbol, with its text as the accessibility label.

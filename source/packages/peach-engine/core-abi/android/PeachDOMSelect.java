@@ -6,6 +6,7 @@ import android.widget.ArrayAdapter;
 import android.widget.Spinner;
 import androidx.appcompat.app.AlertDialog;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import org.json.JSONObject;
 
 final class PeachDOMSelect extends PeachDOMPicker {
@@ -39,8 +40,8 @@ final class PeachDOMSelect extends PeachDOMPicker {
   }
   private AlertDialog picker;
 
-  PeachDOMSelect(Context context, BiConsumer<String, String> emit) {
-    super(context);
+  PeachDOMSelect(Context context, BooleanSupplier canStartTouch, BiConsumer<String, String> emit) {
+    super(context, canStartTouch);
     this.emit = emit;
   }
 

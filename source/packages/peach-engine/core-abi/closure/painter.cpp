@@ -2341,7 +2341,7 @@ bool painterInlineFillClip(peach_core* core, int slot, std::vector<double>& pain
   return true;
 }
 void painterLayerMasks(peach_core* core, int slot, std::vector<double>& paint) {
-#if defined(SK_BUILD_FOR_IOS) || defined(__ANDROID__)
+#if defined(__APPLE__) || defined(__ANDROID__)
   namespace clip = peach_paint::css_clip;
   using namespace peach_composite;
   const auto* lanes = core->table->doubles(slot);
@@ -2358,7 +2358,7 @@ void painterLayerMasks(peach_core* core, int slot, std::vector<double>& paint) {
   }
   namespace style = peach_style_store;
   if (!peach_paint::nodeFacts(slot).gradientMask || width <= 0 || height <= 0) return;
-#if defined(__ANDROID__)
+#if !defined(SK_BUILD_FOR_IOS)
   paint.insert(paint.end(), {kPaintRasterMaskItem, 2, double(slot), lanes[peach_scene::kSelfGen]});
   return;
 #endif
@@ -2578,7 +2578,7 @@ static void installPaintImage(peach_core* core, peach_resource id, sk_sp<SkImage
     mask.valid = false;
     peach_paint::retainedChanged(slot);
     paintChanged(core, slot);
-#if defined(SK_BUILD_FOR_IOS) || defined(__ANDROID__)
+#if defined(__APPLE__) || defined(__ANDROID__)
     layersChanged(core, slot);
 #endif
   }
@@ -2745,7 +2745,7 @@ void painterResourceSettled(peach_core* core, peach_resource id) {
       peach_paint::retainedChanged(slot);
     }
     paintChanged(core, slot);
-#if defined(SK_BUILD_FOR_IOS) || defined(__ANDROID__)
+#if defined(__APPLE__) || defined(__ANDROID__)
     layersChanged(core, slot);
 #endif
   }
@@ -3635,8 +3635,10 @@ std::optional<double> peach_core_impl::painterCssFontMetric(peach_core* core, st
       font.setLinearMetrics(true);
       if (metric != CssFontMetric::ZeroAdvance) {
         SkFontMetrics metrics;
-        const auto spacing = font.getMetrics(&metrics);
-        const double value = metric == CssFontMetric::XHeight ? metrics.fXHeight : std::round(spacing);
+        font.getMetrics(&metrics);
+        // a line of text rounds each part of its height
+        const double value = metric == CssFontMetric::XHeight ? metrics.fXHeight
+            : std::round(-metrics.fAscent) + std::round(metrics.fDescent) + std::round(metrics.fLeading);
         return value > 0 ? std::optional(value) : std::nullopt;
       }
       if (const auto glyph = font.unicharToGlyph('0')) {

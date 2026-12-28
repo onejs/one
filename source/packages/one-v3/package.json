@@ -56,7 +56,10 @@
       "react-native": "./src/markdown/index.browser.ts",
       "default": "./src/markdown/index.ts"
     },
-    "./headless": "./src/testing/headless.ts",
+    "./headless": {
+      "browser": "./src/testing/headless.ts",
+      "default": "./src/testing/headlessServer.ts"
+    },
     "./test": "./src/testing/sdk.ts",
     "./ui": {
       "types": "./src/ui/index.ts",

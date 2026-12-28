@@ -372,6 +372,44 @@ for (const [renderer, createRoot] of [
     root.flush(() => root.render(null))
   })
 
+  test(`${renderer} cleans up refs and layout effects before their elements leave`, () => {
+    const container = memoryContainer()
+    const root = createRoot(container)
+    const seen: string[] = []
+    function Row({ name }: { name: string }) {
+      useLayoutEffect(
+        () => () => {
+          seen.push(`${name} ${textContent(container)}`)
+        },
+        [name],
+      )
+      return (
+        <b
+          ref={() => () => {
+            seen.push(`ref ${name} ${textContent(container)}`)
+          }}
+        >
+          {name}
+        </b>
+      )
+    }
+    const page = (open: boolean) => (
+      <main>
+        <i>stays</i>
+        {open ? (
+          <section>
+            <Row name="a" />
+            <Row name="b" />
+          </section>
+        ) : null}
+      </main>
+    )
+    root.flush(() => root.render(page(true)))
+    root.flush(() => root.render(page(false)))
+    expect(seen).toEqual(['a staysab', 'ref a staysab', 'b staysab', 'ref b staysab'])
+    expect(textContent(container)).toBe('stays')
+  })
+
   test(`${renderer} preserves hook identity, reads context, and updates a portal`, () => {
     const container = memoryContainer()
     const target = memoryContainer()

@@ -4,6 +4,7 @@ import { use, useLayoutEffect, useRef } from 'react'
 import { useSkin } from '../../skin/context'
 import { Skinned } from '../../skin/Skinned'
 import { swiftSystemVersion } from '../swiftUIRuntime.native'
+import { GlassFallback } from './GlassFallback'
 import type { GlassProps } from './glassTypes'
 
 export function Glass({
@@ -11,6 +12,7 @@ export function Glass({
   variant = 'regular',
   interactive = false,
   tint,
+  fallback,
   skin,
   skinState,
   children,
@@ -25,20 +27,18 @@ export function Glass({
   const drawsGlass = swiftSystemVersion() >= 26
   const effect = drawsGlass ? variant : 'identity'
   useLayoutEffect(() => {
-    const swiftStyle = drawsGlass
-      ? undefined
-      : { material: variant === 'clear' ? 'thin' : 'regular' }
-    configureSwiftUIElement(host.current, 'OneNativeGlass', swiftStyle, {
+    configureSwiftUIElement(host.current, 'OneNativeGlass', undefined, {
       glassEffect: effect,
       interactive,
       tint: processColor(tint),
       shape: 'rect',
       cornerRadius: radius,
     })
-  }, [drawsGlass, effect, interactive, processColor, radius, skinned, tint, variant])
+  }, [effect, interactive, processColor, radius, skinned, tint])
   const hostStyle = {
     position: 'relative',
     zIndex: 0,
+    ...(!drawsGlass && { backgroundColor: tint }),
     ...style,
   } satisfies GlassProps['style']
   if (skinned) {
@@ -60,6 +60,7 @@ export function Glass({
   }
   return (
     <div {...props} ref={host} style={hostStyle}>
+      {!drawsGlass && <GlassFallback>{fallback}</GlassFallback>}
       {children}
     </div>
   )

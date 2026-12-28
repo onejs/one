@@ -1,6 +1,6 @@
 {
   "name": "one",
-  "version": "3.26.5",
+  "version": "3.27.0",
   "description": "The fastest cross-platform framework: native apps and the web from one binary.",
   "license": "MIT",
   "type": "module",
@@ -63,8 +63,9 @@
       "default": "./dist-lib/packages/one/src/markdown/index.js"
     },
     "./headless": {
-      "types": "./types/packages/one/src/testing/headless.d.ts",
-      "default": "./dist-lib/packages/one/src/testing/headless.js"
+      "types": "./types/packages/one/src/testing/headlessServer.d.ts",
+      "browser": "./dist-lib/packages/one/src/testing/headless.js",
+      "default": "./dist-lib/packages/one/src/testing/headlessServer.js"
     },
     "./test": {
       "types": "./types/packages/one/src/testing/sdk.d.ts",

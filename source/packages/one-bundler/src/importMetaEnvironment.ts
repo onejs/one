@@ -16,9 +16,13 @@ function isMetaEnvironment(node: MemberExpression) {
   )
 }
 
+const processEnvironment =
+  /\bprocess\s*(?:\??\.\s*env\b|\[\s*['"]env['"])(?:\s*\??\.\s*([\w$]+))?/g
+
+// processRead gives the code a `process.env` name reads as, or nothing to leave the read alone
 export function importMetaEnvironment(
   values: Record<string, string> = {},
-  processValues?: Record<string, string>,
+  processRead?: (name: string) => string | undefined,
 ): CompilerPlugin {
   return {
     name: 'one:import-meta-environment',
@@ -27,7 +31,12 @@ export function importMetaEnvironment(
       run(source, _id, environment, _kind, getSyntax, getEdits) {
         if (
           !source.includes('import.meta') &&
-          !(processValues && /\bprocess\s*(?:\.\s*env\b|\[\s*['"]env['"])/.test(source))
+          !(
+            processRead &&
+            source
+              .matchAll(processEnvironment)
+              .some(([, name]) => !name || processRead(name) !== undefined)
+          )
         )
           return
         const syntax = getSyntax()
@@ -67,20 +76,16 @@ export function importMetaEnvironment(
             continue
           }
           if (
-            processValues &&
+            processRead &&
             !syntax.writes.has(node) &&
             typeof property === 'string' &&
-            Object.hasOwn(processValues, property) &&
             node.object.type === 'MemberExpression' &&
             node.object.object.type === 'Identifier' &&
             node.object.object.name === 'process' &&
             propertyName(node.object) === 'env'
           ) {
-            getEdits().overwrite(
-              node.start,
-              node.end,
-              JSON.stringify(processValues[property]),
-            )
+            const code = processRead(property)
+            if (code !== undefined) getEdits().overwrite(node.start, node.end, code)
             continue
           }
           if (!isMetaEnvironment(node)) continue

@@ -147,6 +147,12 @@ std::optional<QuantityKind> registeredNumericType(const VariableRegistration* re
   }
 }
 
+// the registered types that move smoothly between two values
+bool interpolates(const VariableRegistration* registration) {
+  return registeredNumericType(registration) ||
+      (registration && registration->singleType == RegistrationType::Color);
+}
+
 std::optional<double> registeredNumericValue(const SharedValue& value, QuantityKind unit,
                                               const LengthContext& lengths) {
   if (!value) return {};
@@ -156,6 +162,18 @@ std::optional<double> registeredNumericValue(const SharedValue& value, QuantityK
   const auto resolved = evaluateMath(*math, lengths, dependencies);
   if (!resolved || resolved->kind != unit || !std::isfinite(resolved->value)) return {};
   return resolved->value;
+}
+
+SharedValue mixedValue(const SharedValue& from, const SharedValue& to, double progress, bool color) {
+  const auto part = [&](const SharedValue& value, double share) {
+    const auto text = serializeValue(trimValue(*value));
+    return color ? text + " " + cssNumber(share * 100) + "%" : "(" + text + ") * " + cssNumber(share);
+  };
+  if (color) progress = std::clamp(progress, 0.0, 1.0);
+  auto mixed = tokenizeValue(color
+      ? "color-mix(in srgb, " + part(from, 1 - progress) + ", " + part(to, progress) + ")"
+      : "calc(" + part(from, 1 - progress) + " + " + part(to, progress) + ")");
+  return mixed ? std::make_shared<const ValueTokens>(std::move(*mixed)) : to;
 }
 
 std::optional<double> timelineProgress(CssHost& host, int slot, const AnimationTimeline& timeline) {
@@ -235,6 +253,19 @@ bool CssAnimations::Program::finished(double time) const {
   return !paused && ((rate > 0 && current(time) >= end()) || (rate < 0 && current(time) <= 0));
 }
 
+bool CssAnimations::ending(double time) const {
+  return std::ranges::any_of(active_, [&](int slot) {
+    const auto found = slots_.find(slot);
+    return found != slots_.end() && std::ranges::any_of(found->second.runs, [&](const Run& run) {
+      if (run.program)
+        return !run.program->paused && std::isfinite(run.program->end()) && !run.program->finished(time);
+      const auto& [delay, duration] = std::pair(run.animation.timing.delay, run.animation.timing.duration);
+      return !run.pause && !run.progress && run.animation.iterations >= 0 &&
+        time < run.start + delay + duration * run.animation.iterations;
+    });
+  });
+}
+
 bool CssAnimations::Program::takeFinish(bool finished) {
   const bool wasAnnounced = std::exchange(announced, finished);
   return finished && !wasAnnounced;
@@ -300,7 +331,81 @@ uint32_t CssAnimations::command(CssHost& host, Slot slot, uint32_t id, peach_ani
   return program.paused ? 2 : finished ? 3 : 1;
 }
 
+bool CssAnimations::transition(Node node, double time, const ComputedStyle* before, const ComputedStyle& after,
+                               bool hidden, const StyleQueries& queries, ValueResolver& resolver,
+                               const StyleInputs& inputs) {
+  auto programs = programs_.find(node.slot);
+  if (!after.transitions && programs == programs_.end()) return false;
+  const auto running = [&](std::string_view name) -> Program* {
+    if (programs != programs_.end())
+      for (auto& [id, program] : programs->second)
+        if (program.transition && program.transition->name == name) return &program;
+    return nullptr;
+  };
+  const FindVariableRegistration find = [&](std::string_view name) { return queries.registration(name); };
+  const auto value = [&](const ComputedStyle& style, std::string_view name) {
+    return style.variables ? style.variables->get(name, find) : queries.registration(name)->initial;
+  };
+  const auto same = [](const SharedValue& a, const SharedValue& b) {
+    return a == b || (a && b && serializeValue(trimValue(*a)) == serializeValue(trimValue(*b)));
+  };
+  bool touched = false;
+  const auto& names = after.dependencies.variables;
+  if (programs != programs_.end())
+    touched = std::erase_if(programs->second, [&](const auto& entry) {
+      const auto& program = entry.second;
+      return program.transition && (hidden || program.finished(time) ||
+          std::ranges::find(names, program.transition->name) == names.end());
+    }) > 0;
+  if (!hidden && before) for (const auto& listed : names) {
+    const std::string name(listed);
+    const auto* registration = queries.registration(name);
+    if (!interpolates(registration)) continue;
+    auto* previous = running(name);
+    const auto from = value(*before, name), to = value(after, name);
+    if (!from || !to || same(previous ? previous->transition->to : from, to)) {
+      touched |= previous != nullptr;
+      continue;
+    }
+    auto timing = after.transitions ? after.transitions->find(name) : std::nullopt;
+    PropertyTransition next{name, from, to, from};
+    if (previous) {
+      const auto& turned = *previous->transition;
+      const auto& old = previous->animation.timing;
+      const double progress = cssTransitionProgress(old, previous->start + old.delay, time);
+      const AuthoredValue current{.name = name, .tokens = *mixedValue(turned.from, turned.to, progress,
+          !registeredNumericType(registration))};
+      if (const auto at = queries.computeWithVariables(node, resolver, {&current, 1}, inputs)) next.from = value(*at, name);
+      if (timing && same(turned.reverseStart, to)) {
+        next.reverseStart = turned.to;
+        next.factor = cssReversingFactor(progress, turned.factor);
+        timing->duration *= next.factor;
+        if (timing->delay < 0) timing->delay *= next.factor;
+      }
+      const auto id = previous->id;
+      programs->second.erase(id);
+      touched = true;
+    }
+    if (!timing || timing->delay + timing->duration <= 0 || same(next.from, to)) continue;
+    const auto id = ++sequence_;
+    StyleAnimation animation;
+    animation.timing = *timing;
+    animation.fill = 1;  // backwards, through the delay
+    programs = programs_.try_emplace(node.slot).first;
+    programs->second.emplace(id, Program{.transition = std::move(next), .animation = std::move(animation),
+                                         .start = time, .id = id});
+    touched = true;
+  }
+  if (programs != programs_.end() && programs->second.empty()) programs_.erase(programs);
+  return touched;
+}
+
 void CssAnimations::motions(int slot, const StyleQueries& queries, std::vector<CssMotion>& out) const {
+  if (const auto programs = programs_.find(slot); programs != programs_.end())
+    for (const auto& [id, program] : programs->second)
+      if (const auto& timing = program.animation.timing; program.transition)
+        out.push_back({program.transition->name, program.start, timing.delay, timing.duration, 1, {}, true,
+                       program.clock.set()});
   const auto node = slots_.find(slot);
   if (node == slots_.end()) return;
   for (const auto& run : node->second.runs) {
@@ -320,7 +425,8 @@ void CssAnimations::retire(int slot, ValueResolver& resolver) {
   if (programs_.empty()) return;
   const auto programs = programs_.find(slot);
   if (programs == programs_.end()) return;
-  for (const auto& [id, program] : programs->second) resolver.retireBlocks(*program.frames);
+  for (const auto& [id, program] : programs->second)
+    if (program.frames) resolver.retireBlocks(*program.frames);
   programs_.erase(programs);
 }
 
@@ -365,9 +471,11 @@ Records CssAnimations::update(CssHost& host, Node node, double time, const std::
   for (size_t runIndex = 0; runIndex < next.runs.size(); ++runIndex) {
     const auto& run = next.runs[runIndex];
     if (run.animation.timeline.source == AnimationTimeline::Disabled) continue;
-    const auto frames = run.program ? AnimationFrames{run.program->frames.get(), run.program->frames->frames}
+    const auto* changing = run.program && run.program->transition ? &*run.program->transition : nullptr;
+    const auto frames = changing ? AnimationFrames{}
+      : run.program ? AnimationFrames{run.program->frames.get(), run.program->frames->frames}
       : queries.animationFrames(run.animation.name);
-    if (!frames.chunk) continue;
+    if (!frames.chunk && !changing) continue;
     const auto& atoms = queries.atoms();
     std::array<std::vector<Stop<peach_style_entry>>, std::size(channels)> stops;
     std::vector<Stop<std::vector<ShadowValue>>> shadows;
@@ -375,11 +483,31 @@ Records CssAnimations::update(CssHost& host, Node node, double time, const std::
     std::vector<std::shared_ptr<const ComputedStyle>> frameStyles;
     std::array<std::vector<Stop<std::string>>, kCssFilters.size()> filterStops;
     std::map<std::string, std::vector<Stop<double>>, std::less<>> variableStops;
+    std::map<std::string, std::vector<Stop<SharedValue>>, std::less<>> colorStops;
+    // the element's own style at each frame that moves a custom property it reads
+    std::vector<Stop<std::shared_ptr<const ComputedStyle>>> dependents;
+    const auto& image = style->animatedBackground ? style->animatedBackground : style->animatedMask;
     std::array<std::vector<Stop<BackgroundPositionAxis>>, positionChannels> positionStops;
     const bool hasMask = style->paint && !style->paint->mask[ComputedPaint::MaskImage].empty() &&
         style->paint->fragmentMask().empty();
     std::vector<Stop<ClipPathFrame>> clips;
     const auto defaultEasing = run.program ? TimingCurve{{0, 0, 1, 1}} : run.animation.timing.curve;
+    const auto addVariable = [&](const std::string& name, const SharedValue& value, double offset, const TimingCurve& easing) {
+      const auto add = [&](auto& list, const auto& stop) {
+        if (list.empty() || list.back().offset != offset) list.push_back({offset, stop, easing});
+      };
+      if (!image || !value) return;
+      const auto unit = registeredNumericType(queries.registration(name));
+      if (!unit) add(colorStops[name], value);
+      else if (const auto numeric = registeredNumericValue(value, *unit, image->lengths)) add(variableStops[name], *numeric);
+    };
+    if (changing) for (const double offset : {0.0, 1.0}) {
+      const auto& value = offset ? changing->to : changing->from;
+      const AuthoredValue custom{.name = changing->name, .tokens = *value};
+      if (auto dependent = queries.computeWithVariables(node, resolver, {&custom, 1}, inputs))
+        dependents.push_back({offset, std::move(dependent), defaultEasing});
+      addVariable(changing->name, value, offset, defaultEasing);
+    }
     std::vector<MatchedBlock> blocks;
     for (size_t first = 0; first < frames.frames.size();) {
       const double offset = frames.frames[first].offset;
@@ -387,7 +515,7 @@ Records CssAnimations::update(CssHost& host, Node node, double time, const std::
       std::array<bool, std::size(channels)> authored{};
       std::array<bool, kTransformProperties.size()> transformed{};
       std::array<bool, kCssFilters.size()> filtered{};
-      std::vector<std::string_view> custom;
+      std::vector<AuthoredValue> custom;
       std::array<bool, backgroundAxes.size()> positioned{};
       bool clipped = false, maskPositioned = false, shadowed = false;
       auto easing = defaultEasing;
@@ -396,9 +524,10 @@ Records CssAnimations::update(CssHost& host, Node node, double time, const std::
         for (const auto& declaration : block.declarations()) {
           const auto name = propertyName(atoms.text(declaration.name));
           if (vectorShape && name != "stroke-dashoffset" && name != "animation-timing-function") continue;
-          if (style->animatedBackground && name.starts_with("--") &&
+          if (name.starts_with("--") && interpolates(queries.registration(name)) &&
               std::ranges::find(style->dependencies.variables, name) != style->dependencies.variables.end())
-            custom.push_back(atoms.text(declaration.name));
+            if (auto value = valueFromRuleTokens(declaration.tokens.in(frames.chunk->tokens), atoms))
+              custom.push_back({.name = std::string(name), .tokens = std::move(*value)});
           for (size_t channel = 0; channel < std::size(channels); ++channel)
             authored[channel] |= setsChannel(name, channels[channel], style->text().rtl);
           shadowed |= name == "box-shadow";
@@ -418,16 +547,13 @@ Records CssAnimations::update(CssHost& host, Node node, double time, const std::
       } while (first < frames.frames.size() && frames.frames[first].offset == offset);
       const auto& frameStyle = frameStyles.emplace_back(
           queries.computeAnimationFrame(node, resolver, blocks, style, inputs));
-      for (const auto name : custom) {
-        const auto* registration = queries.registration(name);
-        const auto unit = registeredNumericType(registration);
-        if (!unit) continue;
-        const auto value = (registration->inherits ? frameStyle->variables->inheritedValue(name)
-                                                  : frameStyle->variables->localValue(name)).value_or(registration->initial);
-        if (const auto numeric = registeredNumericValue(value, *unit, style->animatedBackground->lengths)) {
-          auto& list = variableStops[std::string(name)];
-          if (list.empty() || list.back().offset != offset) list.push_back({offset, *numeric, easing});
-        }
+      if (!custom.empty())
+        if (auto dependent = queries.computeWithVariables(node, resolver, custom, inputs))
+          dependents.push_back({offset, std::move(dependent), easing});
+      for (const auto& variable : custom) {
+        const auto* registration = queries.registration(variable.name);
+        addVariable(variable.name, (registration->inherits ? frameStyle->variables->inheritedValue(variable.name)
+            : frameStyle->variables->localValue(variable.name)).value_or(registration->initial), offset, easing);
       }
       if (clipped) clips.push_back({offset, ClipPathFrame(clipValue(*frameStyle)), easing});
       if (shadowed && frameStyle->shadows) shadows.push_back({offset, cssShadowValues(*frameStyle), easing});
@@ -453,23 +579,67 @@ Records CssAnimations::update(CssHost& host, Node node, double time, const std::
         if (entry.unit <= PEACH_STYLE_UNSET) stops[channel].push_back({offset, entry, easing});
       }
     }
+    if (!dependents.empty()) {
+      // what the frames set themselves wins over what a custom property would make of it
+      const auto resting = queries.computeWithVariables(node, resolver, {}, inputs);
+      const auto follow = [&](auto& list, const auto& read, const auto& same) {
+        if (!list.empty()) return;
+        const auto rest = read(*resting);
+        if (std::ranges::all_of(dependents, [&](const auto& stop) { return same(read(*stop.value), rest); })) return;
+        for (const auto& stop : dependents) list.push_back({stop.offset, read(*stop.value), stop.easing});
+      };
+      const auto equal = [](const auto& a, const auto& b) { return a == b; };
+      const auto equalEntry = [](const peach_style_entry& a, const peach_style_entry& b) {
+        return a.unit == b.unit && std::ranges::equal(a.value, b.value);
+      };
+      for (size_t channel = 0; channel < std::size(channels); ++channel) {
+        const auto field = channels[channel].field;
+        if (field == PEACH_FIELD_strokeDashoffset) continue;
+        follow(stops[channel], [&](const auto& frame) { return cssAnimatedValue(frame, field); }, equalEntry);
+        if (std::ranges::any_of(stops[channel], [](const auto& stop) { return stop.value.unit > PEACH_STYLE_UNSET; }))
+          stops[channel].clear();
+      }
+      follow(shadows, [](const auto& frame) { return cssShadowValues(frame); }, equal);
+      follow(clips, [](const auto& frame) { return ClipPathFrame(clipValue(frame)); },
+             [](const auto& a, const auto& b) { return a.text == b.text; });
+      for (size_t group = 0; group < kTransformProperties.size(); ++group)
+        follow(transforms[group], [&](const auto& frame) { return transformEntries(frame.transforms[group]); },
+               [&](const auto& a, const auto& b) { return std::ranges::equal(a, b, [&](const auto& x, const auto& y) {
+                 return x.field == y.field && equalEntry(x, y); }); });
+      for (size_t group = 0; group < kCssFilters.size(); ++group)
+        follow(filterStops[group],
+               [&](const auto& frame) { return std::string(cssFilterValue(frame, kCssFilters[group].first)); }, equal);
+    }
+    const auto trackVariable = [&](const std::string& name, auto& list, const auto& base) -> VariableTrack& {
+      using Value = std::decay_t<decltype(base)>;
+      if (list.front().offset != 0) list.insert(list.begin(), Stop<Value>{0, base, defaultEasing});
+      if (list.back().offset != 1) list.push_back({1, base, defaultEasing});
+      if (!next.variableImages)
+        next.variableImages = std::make_unique<VariableImages>(VariableImages{
+            {}, {style->animatedBackground,
+                 cssModelRecords(*style, StyleGroup::Paint, PEACH_FIELD_experimental_backgroundImage), {}},
+            {style->animatedMask, cssModelRecords(*style, StyleGroup::Rare, PEACH_FIELD_maskImage), {}},
+            style->paint, &queries, node});
+      auto& track = next.variableImages->tracks.emplace_back();
+      track.run = runIndex;
+      track.name = name;
+      track.coverage = packStops(run, list, 0, [](const auto&, size_t) { return 1; });
+      return track;
+    };
     for (auto& [name, list] : variableStops) {
       const auto unit = registeredNumericType(queries.registration(name));
-      const auto base = registeredNumericValue(queries.customValue(node, name), *unit, style->animatedBackground->lengths);
+      const auto base = registeredNumericValue(queries.customValue(node, name), *unit, image->lengths);
       if (!base) continue;
-      if (list.front().offset != 0) list.insert(list.begin(), Stop<double>{0, *base, defaultEasing});
-      if (list.back().offset != 1) list.push_back({1, *base, defaultEasing});
-      if (!next.variableBackground) {
-        next.variableBackground = std::make_unique<VariableBackground>(VariableBackground{
-            {}, style->animatedBackground,
-            cssModelRecords(*style, StyleGroup::Paint, PEACH_FIELD_experimental_backgroundImage), {}, &queries, node});
-      }
-      auto& track = next.variableBackground->tracks.emplace_back();
-      track.run = runIndex;
+      auto& track = trackVariable(name, list, *base);
       track.unit = *unit;
-      track.name = name;
       track.values = packStops(run, list, *base, [](double value, size_t) { return value; });
-      track.coverage = packStops(run, list, 0, [](double, size_t) { return 1; });
+    }
+    for (auto& [name, list] : colorStops) {
+      const SharedValue base = queries.customValue(node, name);
+      if (!base) continue;
+      auto& track = trackVariable(name, list, base);
+      track.values = packStops(run, list, 0, [](const auto&, size_t index) { return index; });
+      for (const auto& stop : list) track.colors.push_back(stop.value);
     }
     for (size_t channel = 0; channel < std::size(channels); ++channel) {
       auto& list = stops[channel];
@@ -639,10 +809,19 @@ Records CssAnimations::update(CssHost& host, Node node, double time, const std::
   }
   if (next.dashOffset || (old != slots_.end() && old->second.dashOffset))
     host.setAnimatedDashOffset(slot, next.dashOffset);
-  if (next.variableBackground || (old != slots_.end() && old->second.variableBackground)) {
-    const auto background = next.variableBackground ? next.variableBackground->sampled :
-        cssModelRecords(*style, StyleGroup::Paint, PEACH_FIELD_experimental_backgroundImage);
-    records.insert(records.end(), background.begin(), background.end());
+  if (next.variableImages || (old != slots_.end() && old->second.variableImages)) {
+    const auto* now = next.variableImages.get();
+    const auto* before = old != slots_.end() ? old->second.variableImages.get() : nullptr;
+    if ((now && now->background.source) || (before && before->background.source)) {
+      const auto background = now && now->background.source ? now->background.sampled :
+          cssModelRecords(*style, StyleGroup::Paint, PEACH_FIELD_experimental_backgroundImage);
+      records.insert(records.end(), background.begin(), background.end());
+    }
+    if (!next.mask && ((now && now->mask.source) || (before && before->mask.source))) {
+      const auto mask = now && now->mask.source ? now->mask.sampled :
+          cssModelRecords(*style, StyleGroup::Rare, PEACH_FIELD_maskImage);
+      records.insert(records.end(), mask.begin(), mask.end());
+    }
   }
   if (!clipReference(next.clipBase) &&
       (!next.clipTracks.empty() || (old != slots_.end() && !old->second.clipTracks.empty()))) {
@@ -720,9 +899,10 @@ std::span<const peach_style_entry> CssAnimations::sampledPaint(int slot, uint32_
   const auto& animation = at->second;
   if (field == PEACH_FIELD_boxShadow) return animation.shadowRecords;
   if (field == PEACH_FIELD_experimental_backgroundPosition) return animation.backgroundRecords;
-  if (field == PEACH_FIELD_experimental_backgroundImage && animation.variableBackground)
-    return animation.variableBackground->sampled;
+  if (field == PEACH_FIELD_experimental_backgroundImage && animation.variableImages)
+    return animation.variableImages->background.sampled;
   if (field == PEACH_FIELD_maskImage && animation.mask) return animation.mask->records;
+  if (field == PEACH_FIELD_maskImage && animation.variableImages) return animation.variableImages->mask.sampled;
   return {};
 }
 
@@ -929,7 +1109,7 @@ bool CssAnimations::sample(NodeAnimations& node, double time, Slot slot, const d
     auto* program = run.program;
     if (!program || program->paused || !program->rate) continue;
     const bool finished = program->finished(time);
-    if (finished && program->takeFinish(true)) finishes.push_back({slot, program->id});
+    if (finished && program->takeFinish(true) && !program->transition) finishes.push_back({slot, program->id});
     running |= !finished;
   }
   node.dashOffset.reset();
@@ -1065,14 +1245,19 @@ bool CssAnimations::sample(NodeAnimations& node, double time, Slot slot, const d
     const bool transformsRunning = sampleTransforms(node, time, box[peach_scene::kWidth], box[peach_scene::kHeight]);
     if (!node.presentsTransform()) running |= transformsRunning;
   }
-  if (auto* background = node.variableBackground.get()) {
+  if (auto* images = node.variableImages.get()) {
     Variables::Values overrides;
-    for (auto& track : background->tracks) {
+    for (auto& track : images->tracks) {
       bool settled = false;
       const auto visible = sampleChannel(track.run, track.coverage, settled);
       running |= !settled;
       if (!visible) continue;
       const auto value = sampleChannel(track.run, track.values, settled);
+      if (!track.colors.empty()) {
+        const auto at = static_cast<size_t>(std::clamp(value, 0.0, double(track.colors.size() - 2)));
+        overrides.insert_or_assign(track.name, mixedValue(track.colors[at], track.colors[at + 1], value - at, true));
+        continue;
+      }
       auto kind = ValueTokenKind::Number;
       std::string suffix;
       switch (track.unit) {
@@ -1085,23 +1270,37 @@ bool CssAnimations::sample(NodeAnimations& node, double time, Slot slot, const d
       overrides.insert_or_assign(track.name,
           std::make_shared<ValueTokens>(ValueTokens{{kind, std::move(suffix), value, spelling}}));
     }
-    background->sampled = background->model;
-    if (!overrides.empty()) {
-      const auto& source = *background->source;
+    const LookupVariable lookup = [&](std::string_view name) {
+      if (const auto at = overrides.find(name); at != overrides.end()) return at->second;
+      return images->queries->customValue(images->node, name);
+    };
+    const FindVariableRegistration registration = [&](std::string_view name) {
+      return images->queries->registration(name);
+    };
+    const auto resolve = [&](VariableImage& image, const auto& records) {
+      image.sampled = image.model;
+      if (!image.source || overrides.empty()) return;
+      const auto& source = *image.source;
       ValueDependencies dependencies;
-      const LookupVariable lookup = [&](std::string_view name) {
-        if (const auto at = overrides.find(name); at != overrides.end()) return at->second;
-        return background->queries->customValue(background->node, name);
-      };
-      const FindVariableRegistration registration = [&](std::string_view name) {
-        return background->queries->registration(name);
-      };
-      if (auto value = substituteValue(source.source, lookup, {}, source.environment, registration, dependencies)) {
-        ComputedPaint paint;
-        if (auto image = applyBackgroundImage(paint, source.shorthand, *value, source.lengths,
-                                              dependencies.bits, source.color, source.dark))
-          background->sampled = std::move(image->records);
-      }
+      ComputedPaint paint;
+      if (auto value = substituteValue(source.source, lookup, {}, source.environment, registration, dependencies))
+        if (auto sampled = records(paint, source, *value, dependencies.bits)) image.sampled = std::move(*sampled);
+    };
+    resolve(images->background, [](auto& paint, const auto& source, const auto& value, auto& reads) -> std::optional<Records> {
+      auto image = applyBackgroundImage(paint, source.shorthand, value, source.lengths, reads, source.color, source.dark);
+      return image ? std::optional(std::move(image->records)) : std::nullopt;
+    });
+    resolve(images->mask, [&](auto& paint, const auto& source, const auto& value, auto& reads) -> std::optional<Records> {
+      if (!applyMask(paint, source.shorthand ? "mask" : "mask-image", value, nullptr, source.lengths, reads,
+                     source.color, source.dark, true)) return {};
+      // later longhands set the rest, so only the image is taken from the value
+      auto masked = *images->paint;
+      masked.mask[ComputedPaint::MaskImage] = std::move(paint.mask[ComputedPaint::MaskImage]);
+      return node.mask ? maskPositionRecords(masked, node.mask->current) : maskRecords(masked);
+    });
+    if (node.mask && images->mask.source) {
+      node.mask->records = images->mask.sampled;
+      node.mask->changed = true;
     }
   }
   return running;
@@ -1133,8 +1332,11 @@ bool CssAnimations::advance(CssHost& host, double time, std::vector<int>& transf
     if (run.mask && run.mask->changed) {
       host.apply(slot, run.mask->records, layout, transform);
     }
-    if (run.variableBackground) {
-      host.apply(slot, run.variableBackground->sampled, layout, transform);
+    if (run.variableImages) {
+      if (run.variableImages->background.source)
+        host.apply(slot, run.variableImages->background.sampled, layout, transform);
+      if (run.variableImages->mask.source && !run.mask)
+        host.apply(slot, run.variableImages->mask.sampled, layout, transform);
     }
     if (run.unsettled && std::ranges::all_of(run.runs, &Run::settled)) {
       present(host, slot, run, &run, *std::exchange(run.unsettled, nullptr));

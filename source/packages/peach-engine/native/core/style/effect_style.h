@@ -75,6 +75,9 @@ struct EffectRecord {
   // a UIGlassContainerEffect draws all its glass under all its content
   bool containerUiKit = false;
   bool numericText = false;
+  // continuous-corner box excluded from the node's clip (x, y, w, h, tl, tr, br, bl)
+  bool clipDifference = false;
+  double clipDifferenceBox[8] = {};
 };
 const EffectRecord& effectRecord(int slot);
 

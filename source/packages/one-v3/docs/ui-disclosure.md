@@ -110,7 +110,7 @@ export function StatusBanner({ visible }: { visible: boolean }) {
 
 | API | Behavior |
 | --- | --- |
-| `UI.Glass` (every platform) | Takes div props, `style`, `variant` (`regular` or `clear`), `interactive`, `tint`, and `skin`. Uses SwiftUI glass on iOS, `NSGlassEffectView` on macOS, Material 3 `surfaceContainer` on Android, and backdrop blur on web, Linux, and Windows. Corners follow `borderRadius`. |
+| `UI.Glass` (every platform) | Takes div props, `style`, `variant` (`regular` or `clear`), `interactive`, `tint`, `fallback`, and `skin`. Uses SwiftUI glass on iOS 26 and later and `NSGlassEffectView` on macOS. Everywhere else it is clear, over the element given as `fallback`, such as `<UI.Blur />`. Corners follow `borderRadius`. |
 | `iOS.GlassEffect` (iOS 26+) | SwiftUI's own `GlassEffect` and `GlassEffectContainer` with `regular`, `clear`, and `identity` styles plus morphing between neighboring glass shapes. Use in `.ios.tsx` or behind `process.env.ONE_PLATFORM === 'ios'`. See [iOS Groups](native/ios-groups.md). |
 | `UI.Blur` & `UI.ShaderEffect` | `UI.Blur` and `UI.EdgeFade` from [Effects](native/effects.md), or backdrop sampling in a shader with `UI.ShaderEffect` from [Graphics](graphics.md). |
 

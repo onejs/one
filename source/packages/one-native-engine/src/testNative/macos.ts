@@ -1,8 +1,17 @@
 import { mkdtemp, rm } from 'node:fs/promises'
+import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { framePerformance } from '../../../one-v3/src/testing/performance'
-import { appleRole, command, cpuTimeMs, record, string, waitForWindow } from './transport'
+import {
+  appleRole,
+  command,
+  cpuTimeMs,
+  record,
+  string,
+  waitForWindow,
+  whenSettled,
+} from './transport'
 import type { OpenOptions } from '../../../one-v3/src/testing/types'
 import type { NativeApp, NativeOptions, TestNode } from './transport'
 
@@ -143,6 +152,25 @@ default:
 }
 `
 
+// one line to the app's test socket, and its answer
+async function ask(unix: string, line: string) {
+  const socket = connect(unix)
+  try {
+    socket.setTimeout(5000, () =>
+      socket.destroy(new Error('The macOS app is not answering')),
+    )
+    socket.write(line + '\n')
+    let answer = ''
+    for await (const chunk of socket.setEncoding('utf8')) {
+      answer += chunk
+      if (answer.endsWith('\n')) return answer.trim()
+    }
+    throw new Error('The macOS app closed its test socket')
+  } finally {
+    socket.destroy()
+  }
+}
+
 function macosNodes(value: unknown): TestNode[] {
   if (!Array.isArray(value))
     throw new Error('macOS returned an invalid accessibility tree')
@@ -161,6 +189,7 @@ function macosNodes(value: unknown): TestNode[] {
       role: appleRole(string(item.role)),
       name: string(item.name),
       text: string(item.text),
+      content: string(item.content),
       x,
       y,
       width,
@@ -218,7 +247,8 @@ export async function macosTarget(config: NativeOptions, environment = process.e
       const path = options.path ?? '/'
       if (path !== '/' && !config.scheme) throw new Error('Native paths require --scheme')
       const frameFile = join(directory, 'frames')
-      const env = { ...environment }
+      const input = join(directory, 'input.sock')
+      const env: NodeJS.ProcessEnv = { ...environment, ONE_TEST_INPUT: input }
       if (config.fps) {
         await Bun.write(frameFile, '')
         env.ONE_TEST_FRAMES = frameFile
@@ -236,8 +266,19 @@ export async function macosTarget(config: NativeOptions, environment = process.e
         await app.exited
       }
       try {
-        const appSnapshot = () => snapshot(app.pid)
-        await waitForWindow(appSnapshot, `macOS app PID ${app.pid}`)
+        await waitForWindow(() => snapshot(app.pid), `macOS app PID ${app.pid}`)
+        // the accessibility tree leaves out plain elements, which a test may still ask for by test id
+        const appSnapshot = async () => {
+          const [nodes, answer] = await Promise.all([
+            snapshot(app.pid),
+            ask(input, 'identified'),
+          ])
+          const exposed = new Set(nodes.map((node) => node.id))
+          return [
+            ...nodes,
+            ...macosNodes(JSON.parse(answer)).filter((node) => !exposed.has(node.id)),
+          ]
+        }
         await run('activate')
         if (path !== '/')
           await command('open', ['-a', bundle, `${config.scheme}://${path}`])
@@ -254,6 +295,11 @@ export async function macosTarget(config: NativeOptions, environment = process.e
           pid: app.pid,
           snapshot: appSnapshot,
           tap,
+          settle: (timeoutMs) => whenSettled(() => ask(input, 'unsettled'), timeoutMs),
+          async screenshot(file) {
+            const answer = await ask(input, `screenshot ${file}`)
+            if (answer !== 'ok') throw new Error(`macOS screenshot failed: ${answer}`)
+          },
           async press(name) {
             await run('press', name)
           },

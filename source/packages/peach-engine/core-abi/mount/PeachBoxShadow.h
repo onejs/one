@@ -56,7 +56,22 @@ CALayer* PeachBoxShadow(const double* v, CGFloat scale, CGRect bounds,
   const CGRect shadowRect = CGRectOffset(CGRectInset(footprint, -spread, -spread), v[0] / scale, v[1] / scale);
   const bool hasShadowPath = shadowRect.size.width > 0 && shadowRect.size.height > 0;
   if (!inset && !hasShadowPath) return nil;
-  if (!shadow) shadow = [CALayer layer];
+  const auto rounding = curved ? std::nullopt : PeachCircularRounding(footprint.size, footprintCorners);
+  // a sharp inset shadow around the whole box is a border, which needs no mask.
+  // core animation draws a border of partial pixels unevenly.
+  if (inset && rounding && v[0] == 0 && v[1] == 0 && v[2] == 0 && v[3] == std::round(v[3])) {
+    if (spread >= 0) return nil;
+    CALayer* ring = shadow && !shadow.mask ? shadow : [CALayer layer];
+    ring.frame = footprint;
+    ring.contentsScale = scale;
+    ring.borderWidth = -spread;
+    CGColorRef edge = CGColorCreateSRGB(v[4], v[5], v[6], v[7]);
+    ring.borderColor = edge;
+    CGColorRelease(edge);
+    PeachSetLayerRounding(ring, *rounding);
+    return ring;
+  }
+  if (!shadow || !shadow.mask) shadow = [CALayer layer];
   shadow.frame = bounds;
   shadow.contentsScale = scale;
   CGColorRef color = CGColorCreateSRGB(v[4], v[5], v[6], v[7]);
@@ -84,7 +99,6 @@ CALayer* PeachBoxShadow(const double* v, CGFloat scale, CGRect bounds,
   } else shadow.shadowPath = shadowPath;
   const CGFloat blur = 2 * (v[2] * 2 / scale + 1);
   const CGRect reach = CGRectInset(shadowRect, -blur, -blur);
-  const auto rounding = curved ? std::nullopt : PeachCircularRounding(footprint.size, footprintCorners);
   CALayer* mask = nil;
   if (rounding) {
     // the border's outer corners are round, and hold the shadow's square ones.

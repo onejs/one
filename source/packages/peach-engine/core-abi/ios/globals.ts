@@ -23,6 +23,10 @@ type SocketEvent =
   | { type: 'error'; message: string }
   | { type: 'close'; code: number; reason: string }
 type SocketHandler<T extends Event> = ((this: DevWebSocket, event: T) => void) | null
+type WebSocketOptions = {
+  headers?: Record<string, string>
+  protocols?: string | string[]
+}
 const sockets = new Map<number, DevWebSocket>()
 
 class DevWebSocket extends EventTarget {
@@ -30,7 +34,10 @@ class DevWebSocket extends EventTarget {
   static OPEN = 1
   static CLOSING = 2
   static CLOSED = 3
+  readonly CONNECTING = DevWebSocket.CONNECTING
   readonly OPEN = DevWebSocket.OPEN
+  readonly CLOSING = DevWebSocket.CLOSING
+  readonly CLOSED = DevWebSocket.CLOSED
   readonly id: number
   private negotiatedProtocol = ''
   readyState = DevWebSocket.CONNECTING
@@ -39,11 +46,14 @@ class DevWebSocket extends EventTarget {
   onmessage: SocketHandler<MessageEvent<string | ArrayBuffer | Blob>> = null
   onerror: SocketHandler<ErrorEvent> = null
   onclose: SocketHandler<CloseEvent> = null
-  constructor(
-    readonly url: string,
-    protocols: string | string[] = [],
-  ) {
+  readonly url: string
+  constructor(url: string | URL, options: string | string[] | WebSocketOptions = []) {
     super()
+    this.url = String(url)
+    const { protocols = [], headers }: WebSocketOptions =
+      typeof options === 'string' || Array.isArray(options)
+        ? { protocols: options }
+        : options
     const offered = typeof protocols === 'string' ? [protocols] : [...protocols]
     if (
       offered.some(
@@ -55,15 +65,23 @@ class DevWebSocket extends EventTarget {
     ) {
       throw new DOMException('Invalid WebSocket subprotocols', 'SyntaxError')
     }
-    this.id = call('socketOpen', url, JSON.stringify({ protocols: offered }))
+    this.id = call(
+      'socketOpen',
+      this.url,
+      JSON.stringify({
+        protocols: offered,
+        headers: Object.fromEntries(new Headers(headers)),
+      }),
+    )
     sockets.set(this.id, this)
   }
   get protocol() {
     return this.negotiatedProtocol
   }
   send(message: string | ArrayBuffer | ArrayBufferView | Blob) {
-    if (this.readyState !== DevWebSocket.OPEN)
-      throw new Error('the development socket is not open')
+    if (this.readyState === DevWebSocket.CONNECTING)
+      throw new DOMException('The WebSocket is still connecting', 'InvalidStateError')
+    if (this.readyState !== DevWebSocket.OPEN) return
     if (message instanceof Blob) {
       // keep the frame in order with synchronous sends that follow it.
       const bytes = Bun.peek(message.arrayBuffer())

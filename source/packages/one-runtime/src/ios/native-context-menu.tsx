@@ -116,7 +116,7 @@ export function NativeContextMenu({
         clear()
         return
       }
-      if (instance.children.length !== 1 || child.nodeType === 3) {
+      if (instance.mounted.length !== 1 || child.nodeType === 3) {
         throw new Error(
           'Context menu requires one child element that renders a single view',
         )

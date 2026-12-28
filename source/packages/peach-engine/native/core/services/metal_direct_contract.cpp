@@ -142,8 +142,7 @@ bool texture(const Value& v, double limit, bool registration = false) {
   if (v.has("depthLayer") && !v.has("privateTexture")) return false;
   if (v.has("arrayLength") && !positive(layers)) return false;
   if (v.has("cube") && (!isTrue(v.get("cube")) || v.get("width").number != v.get("height").number)) return false;
-  if (v.has("storageWrite") && (!isTrue(v.get("storageWrite")) ||
-      !colorFormat(format) || format.text == "rgba8unorm-srgb")) return false;
+  if (v.has("storageWrite") && (!isTrue(v.get("storageWrite")) || !colorFormat(format))) return false;
   if (v.has("srgbView") && (!v.has("privateTexture") || !isTrue(v.get("srgbView")) ||
       v.has("storageWrite") || format.text != "rgba8unorm")) return false;
   if (v.has("privateTexture"))

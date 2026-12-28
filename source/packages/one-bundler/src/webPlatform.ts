@@ -54,8 +54,8 @@ export function webPlatform(root: string, tsConfigPaths: boolean): CompilerPlugi
   return {
     name: 'one:web-platform',
     resolve(specifier, importer, environment) {
-      const extension = extname(specifier)
-      if (extension && !sourceExtensions.includes(extension)) return
+      const ending = extname(specifier)
+      const extension = sourceExtensions.includes(ending) ? ending : ''
       const paths = isAbsolute(specifier)
         ? [specifier]
         : specifier.startsWith('.') && isAbsolute(importer)
@@ -73,6 +73,9 @@ export function webPlatform(root: string, tsConfigPaths: boolean): CompilerPlugi
           const names = entries(directory)
           if (!names) continue
           const name = basename(base)
+          const entry = names.get(name)
+          // let the full resolver handle an existing asset such as icon.png
+          if (ending && !extension && entry && !entry.isDirectory()) return
           if (variants)
             for (const platform of platforms)
               for (const suffix of extension ? [extension] : sourceExtensions) {
@@ -83,7 +86,7 @@ export function webPlatform(root: string, tsConfigPaths: boolean): CompilerPlugi
           // the dev shortcut skips files the resolver handles without extension lookup.
           if (
             environment.mode !== 'development' ||
-            names.get(name)?.isFile() ||
+            entry?.isFile() ||
             (base !== path && names.has('package.json')) ||
             base.includes('...')
           )

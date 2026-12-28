@@ -9,6 +9,8 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <span>
+#include <string>
 
 namespace peach::css {
 
@@ -48,6 +50,8 @@ struct VariableRegistration {
   SharedValue initial;
   // null for a value the syntax does not take, and unset where it takes any
   std::function<SharedValue(SharedValue)> compute;
+  // its values hold lengths, which descendants inherit in pixels
+  bool measured = false;
   std::optional<RegistrationType> singleType;
 };
 
@@ -70,6 +74,9 @@ class Variables {
       const std::shared_ptr<const Variables>&, const VariableDeclarations&,
       const FindVariableRegistration&, const ValueFunctions&, const QueryEnvironment&, ValueDependencies&,
       std::vector<std::string>*);
+  friend std::shared_ptr<const Variables> measureVariables(
+      const std::shared_ptr<const Variables>&, std::span<const std::string>,
+      const FindVariableRegistration&, const LengthContext&, uint32_t&);
 
   struct Inherited {
     std::shared_ptr<const Inherited> parent;
@@ -86,6 +93,11 @@ std::shared_ptr<const Variables> computeVariables(
     const FindVariableRegistration& find, const ValueFunctions& functions,
     const QueryEnvironment& environment, ValueDependencies& reads,
     std::vector<std::string>* overrides = nullptr);
+
+// `names`, which the variables set, with the units that depend on the element turned into pixels
+std::shared_ptr<const Variables> measureVariables(
+    const std::shared_ptr<const Variables>& variables, std::span<const std::string> names,
+    const FindVariableRegistration& find, const LengthContext& lengths, uint32_t& reads);
 
 }  // namespace peach::css
 

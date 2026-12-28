@@ -48,7 +48,7 @@ function markdownTapTarget(
     const { core, surface } = node.container
     return core.hitTest?.(x, y, surface, node.node) === hit ? node : undefined
   }
-  for (const child of node.children) {
+  for (const child of node.mounted) {
     const target = markdownTapTarget(child, hit, x, y)
     if (target) return target
   }

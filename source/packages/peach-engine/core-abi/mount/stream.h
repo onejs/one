@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "../peach_core_mount.h"
@@ -83,6 +84,9 @@ bool layersOutOfSight(peach_core* core, int slot);
 bool layersScroll(peach_core* core);
 // whether the host has a surface to draw a scroller's effects on
 void layersSetDrawn(peach_core* core, bool drawn);
+// what still moves or loads on its way to an end, empty once the surface rests. animations that
+// repeat forever are left out, since a test waiting for them would never go on
+std::string unsettled(peach_core* core, peach_surface surface, bool images = true);
 // true leaves a child and everything under it as the host last read them
 using MountSame = bool (*)(void* user, int slot, int parent);
 // true leaves a child and everything under it out, so the host has none of them

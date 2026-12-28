@@ -13,6 +13,8 @@ export type TestNode = TestRect & {
   role: string
   name: string
   text: string
+  // what the elements inside a container say, which getByText finds on those elements
+  content?: string
 }
 
 export type NativeOptions = {
@@ -25,11 +27,13 @@ export type NativeOptions = {
 
 export type NativeApp = {
   snapshot(): Promise<TestNode[]>
-  settle?(): Promise<void>
+  settle(timeoutMs?: number): Promise<void>
   interactions?: Omit<Interactions, 'bounds'>
   tap(node: TestNode): Promise<void>
   fill(node: TestNode, text: string): Promise<void>
   performance?(): Promise<PerformanceResult>
+  screenshot: NonNullable<Driver['screenshot']>
+  record?: Driver['record']
   close(): Promise<void>
 }
 
@@ -92,6 +96,24 @@ export async function waitForWindow(snapshot: () => Promise<TestNode[]>, name: s
   throw new Error(`No accessible window appeared for ${name}`)
 }
 
+// waits for two answers in a row that nothing moves or loads
+export async function whenSettled(unsettled: () => Promise<string>, timeoutMs = 5000) {
+  const deadline = performance.now() + timeoutMs
+  let quiet = 0
+  let left = ''
+  while (quiet < 2) {
+    const current = await unsettled()
+    quiet = current ? 0 : quiet + 1
+    if (current) left = current
+    if (quiet < 2 && performance.now() >= deadline)
+      throw new Error(settleTimeout(timeoutMs, left))
+    await sleep(16)
+  }
+}
+
+export const settleTimeout = (timeoutMs: number, left: string) =>
+  `The app did not settle within ${timeoutMs} ms${left ? `, waiting for ${left}` : ''}`
+
 export function nativeDriver(app: NativeApp): Driver {
   async function matches(selector: Selector) {
     return (await app.snapshot()).filter((node) => {
@@ -113,6 +135,8 @@ export function nativeDriver(app: NativeApp): Driver {
   }
   return {
     accessibility: () => app.snapshot(),
+    screenshot: app.screenshot,
+    record: app.record,
     interactions: app.interactions && { ...app.interactions, bounds: element },
     clock: {
       async advance(ms) {
@@ -120,10 +144,7 @@ export function nativeDriver(app: NativeApp): Driver {
           throw new RangeError('Advance by finite, nonnegative milliseconds')
         await sleep(ms)
       },
-      async settle() {
-        if (app.settle) await app.settle()
-        else await app.snapshot()
-      },
+      settle: (options) => app.settle(options?.timeoutMs),
     },
     async tap(selector) {
       const node = await element(selector)
@@ -138,7 +159,8 @@ export function nativeDriver(app: NativeApp): Driver {
       return (await matches(selector)).length
     },
     async text(selector) {
-      return (await element(selector)).text
+      const { text, content } = await element(selector)
+      return text || content || ''
     },
     performance: app.performance,
     close: app.close,

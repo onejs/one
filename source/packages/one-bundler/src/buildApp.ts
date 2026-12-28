@@ -26,6 +26,7 @@ type BuildAppOptions = {
   oneOptions?: OneProjectOptions
   cacheKey: string
   keepComponentNames?: boolean
+  sourcemap?: boolean
   flags?: WebAppFlags
   clientEnvironment?: Record<string, string>
   serverEnvironment?: Record<string, string>
@@ -102,6 +103,7 @@ export async function buildApp(options: BuildAppOptions) {
       ...common,
       outdir: assets,
       keepComponentNames: options.keepComponentNames,
+      sourcemap: options.sourcemap,
       environment: options.clientEnvironment,
       plugins: rendering.clientPlugins,
     },

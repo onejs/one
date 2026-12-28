@@ -24,7 +24,6 @@ import {
   oneAndroidRuntimeSourceKey,
   oneLinuxRuntimeSourceKey,
   oneRuntimeSourceKey,
-  oneRuntimeSourceKeys,
 } from '../../../packages/peach-engine/core-abi/closure/ios-native-link-cache'
 import {
   builderHome,
@@ -446,9 +445,10 @@ function appleIndexes(sources = runtimeSources('apple')) {
 }
 
 export function platformIndexes(commit: string) {
-  const keys = oneRuntimeSourceKeys(releaseRepo, commit)
-  if (!keys) throw new Error(`Unable to fingerprint the One runtimes at ${commit}`)
-  return [...appleIndexes(keys.apple), ...androidIndexes(keys.android)]
+  return [
+    ...appleIndexes(runtimeSources('apple', commit)),
+    ...androidIndexes(runtimeSources('android', commit)),
+  ]
 }
 
 async function runtimesStored(store: Store) {

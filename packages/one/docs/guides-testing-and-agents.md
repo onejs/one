@@ -53,7 +53,8 @@ test('creates and filters a note', async () => {
 
 - Locators: `app.getByRole(role, { name? })`, `app.getByTestId(id)` and `app.getByText(text)`, each with `tap()`, `fill(text)`, `count()` and `text()`.
 - Assertions: `toExist()`, `toHaveCount(n)`, `toHaveText(str)`, `toBe(value)` and `toEqual(value)`.
-- Clock: `await app.clock.advance(ms)` steps frames exactly in headless runs and waits that long on real targets; `await app.clock.settle()` runs pending one-shot timers and frames.
+- Clock: `await app.clock.advance(ms)` steps frames exactly in headless runs and waits that long on real targets; `await app.clock.settle()` waits until the screen is at rest.
+- Captures: `await app.screenshot(name)` saves a PNG on every target except headless, and `await app.record(name, run)` saves an MP4 on iOS and Android. See [Screenshots and recordings](testing.md#screenshots-and-recordings).
 
 ## 3. Run `one test` across targets
 

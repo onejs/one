@@ -67,7 +67,7 @@
         "../packages/one/src/markdown/index.d.ts"
       ],
       "one/headless": [
-        "../packages/one/src/testing/headless.d.ts"
+        "../packages/one/src/testing/headlessServer.d.ts"
       ],
       "one/test": [
         "../packages/one/src/testing/sdk.d.ts"

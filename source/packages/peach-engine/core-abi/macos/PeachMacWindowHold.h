@@ -1,6 +1,9 @@
 #pragma once
 #import <AppKit/AppKit.h>
 
+// what the app shows in one of its windows, owned by the caller; nullptr without a picture
+CGImageRef PeachMacWindowImage(NSWindow* window);
+
 // the window as it looked before an appearance change, in a child window over all of it,
 // titlebar included, until the app has restyled.
 @interface PeachMacWindowHold : NSObject {

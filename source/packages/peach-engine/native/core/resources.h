@@ -105,6 +105,8 @@ bool draw(Store& store, Host& host, int slot, ImageDraw& out);
 bool pixelated(const Store& store, int slot);
 void frame(Store& store, Host& host);
 bool animating(const Store& store, Host& host);
+// an image the slot waits for, or nullptr
+const Resource* loading(const Store& store, int slot);
 
 }  // namespace peach::resources
 

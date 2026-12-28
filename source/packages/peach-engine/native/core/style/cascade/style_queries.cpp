@@ -201,6 +201,38 @@ std::shared_ptr<const ComputedStyle> StyleQueries::computeAnimationFrame(
   return resolver.computeTransient(blocks, document_.atoms(), hints, base, inputs);
 }
 
+std::shared_ptr<const ComputedStyle> StyleQueries::computeWithVariables(
+    Node node, ValueResolver& resolver, std::span<const AuthoredValue> variables, StyleInputs inputs) const {
+  const auto& element = *document_.element(node);
+  if (node.slot >= restyleSlots_.size() || !restyleSlots_[node.slot].plan) return {};
+  QueryReads reads;
+  const QueryContext query{node, false, reads};
+  configure(query, inputs);
+  std::vector<MatchedBlock> blocks;
+  for (const auto& block : restyleSlots_[node.slot].plan->candidates) {
+    if (block.starting) continue;
+    if (block.media || block.container) {
+      const auto first = chunks_.at(block.chunk->identity).first;
+      if (!queries_.matchesMedia(block.media ? first + block.media - 1 : 0)) continue;
+      if (block.container && !queries_.matchesContainer(first + block.container - 1, key(node), reads)) continue;
+    }
+    blocks.push_back(block);
+  }
+  InlineStyle inlineStyle;
+  if (element.inlineStyle) {
+    inlineStyle.hasRollback = element.inlineStyle->hasRollback;
+    inlineStyle.declarations = element.inlineStyle->declarations;
+  }
+  inlineStyle.declarations.insert(inlineStyle.declarations.end(), variables.begin(), variables.end());
+  inlineStyle.hasCustom = true;
+  // orders the blocks for this one computation instead of caching them
+  inlineStyle.hasImportant = true;
+  const auto* parent = document_.elementAt(element.parent);
+  const StyleHints hints{.tag = document_.atoms().text(element.tag), .svg = !element.html};
+  return resolver.computeMatched(blocks, document_.atoms(), hints, parent ? parent->computed : nullptr, inputs,
+                                 nullptr, &inlineStyle);
+}
+
 std::shared_ptr<const ComputedStyle> StyleQueries::computePseudo(
     Node node, GeneratedPseudo pseudo, StyleHints hints, ValueResolver& resolver, StyleInputs inputs) {
   MatchPlan plan;

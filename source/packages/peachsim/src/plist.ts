@@ -1,3 +1,5 @@
+import { parseOpenStepPlist } from './openstep-plist'
+
 export type PlistValue =
   | string
   | number
@@ -476,6 +478,43 @@ function evaluateXmlXpath(source: string, rawExpr: string): string[] {
     return [current.length > 0 ? nodeText(current[0]!.node) : '']
   }
   return current.map((c) => nodeText(c.node))
+}
+
+// plutil tells xml, json and openstep text apart by their contents.
+function parsePlutilInput(source: string): PlistValue {
+  if (/^\s*</.test(source)) return parsePlist(source)
+  try {
+    return JSON.parse(source)
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    return parseOpenStepPlist(source)
+  }
+}
+
+/** `plutil -convert xml1|json [-r] [-o output] [--] file`, with `-` for the standard streams. */
+export function runPlutil(args: readonly string[], read: (file: string) => string) {
+  let format: string | undefined
+  let output: string | undefined
+  let index = 0
+  for (; args[index]?.startsWith('-') && args[index] !== '-'; index++) {
+    const flag = args[index]
+    if (flag === '--') {
+      index++
+      break
+    }
+    if (flag === '-convert') format = args[++index]
+    else if (flag === '-o') output = args[++index]
+    else if (flag !== '-r') throw new Error(`unsupported plutil option ${flag}`)
+  }
+  const [file, ...rest] = args.slice(index)
+  if ((format !== 'xml1' && format !== 'json') || !file || rest.length > 0)
+    throw new Error(`unsupported plutil command ${args.join(' ')}`)
+  const value = parsePlutilInput(read(file))
+  return {
+    file,
+    output,
+    text: format === 'json' ? JSON.stringify(value) : buildPlist(value),
+  }
 }
 
 // PlistBuddy Print/Add/Set/Delete over colon-separated dictionary keys and array indices,

@@ -268,6 +268,7 @@ export class EffectGpu {
       : undefined
     const { lights, code } = this.sceneLights.withLights(
       tgpu.resolve({
+        names: 'random',
         config,
         externals: {
           ...externals,

@@ -1,0 +1,1 @@
+import{jsx as i}from"react/jsx-runtime";function n({children:e}){return e==null?null:i("div",{"aria-hidden":!0,style:{position:"absolute",inset:0,zIndex:-1,display:"grid",overflow:"hidden",borderRadius:"inherit",pointerEvents:"none"},children:e})}export{n as GlassFallback};

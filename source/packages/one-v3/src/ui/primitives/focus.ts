@@ -1,3 +1,5 @@
+type FocusContainer = Pick<Document, 'querySelectorAll'>
+
 const TABBABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [contenteditable]:not([contenteditable="false"]), [tabindex]'
 
@@ -9,7 +11,7 @@ const stops = (element: HTMLElement) =>
   element.tabIndex >= 0 && !element.closest('[inert]') && element.checkVisibility()
 
 // the stops Tab visits inside `container`, in tab order: positive tabIndex first
-export function tabbables(container: ParentNode = document): HTMLElement[] {
+export function tabbables(container: FocusContainer = document): HTMLElement[] {
   const found = Array.from(container.querySelectorAll<HTMLElement>(TABBABLE)).filter(
     stops,
   )
@@ -64,7 +66,7 @@ export const focusUsable = (element: HTMLElement) =>
 // the browser's own pick can land on a scrollable container ahead of the
 // first control, so focus goes to a visible control asking for it, else the
 // first one Tab reaches
-export function focusTarget(container: ParentNode) {
+export function focusTarget(container: FocusContainer) {
   const found = tabbables(container)
   return (
     Array.from(container.querySelectorAll<HTMLElement>('[autofocus]')).find(

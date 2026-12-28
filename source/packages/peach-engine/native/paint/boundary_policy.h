@@ -16,6 +16,7 @@
 #include "../core/style/style_store.h"
 
 bool peach_glass_program_has_adaptive_ink(int slot, double tag);
+int peach_glass_program_uikit_material(int slot, double tag);
 bool peach_glass_any_recorded();
 bool peach_glass_recorded(int slot);
 

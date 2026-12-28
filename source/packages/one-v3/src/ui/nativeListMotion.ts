@@ -200,7 +200,7 @@ export function createListProjectionManager(): ListProjectionManager {
   const getPolicy = () => policy
   const byKey = new Map<string, Binding>()
   const findRow = (key: string): PeachInstance | null => {
-    for (const child of content?.children ?? [])
+    for (const child of content?.mounted ?? [])
       if (child.props.listKey === key) return child
     return null
   }
@@ -230,7 +230,7 @@ export function createListProjectionManager(): ListProjectionManager {
       content = next
       if (!byKey.size) return
       const active = new Set<string>()
-      for (const child of content?.children ?? []) {
+      for (const child of content?.mounted ?? []) {
         const key = child.props.listKey
         if (key !== undefined) active.add(key)
       }

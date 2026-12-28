@@ -413,6 +413,7 @@ inline bool isPortalNodeKind(uint32_t kind) {
 extern uint32_t livePortalSlotCount;
 extern uint32_t liveGlassStyleCount;
 extern uint32_t liveMirrorStyleCount;
+inline uint64_t promotedLayerGeneration = 1;
 // the last box the frame sampled for each active refresh control, in scroll view coordinates
 inline std::unordered_map<int, std::array<double, 4>> refreshPaintBoxes;
 inline void trackRefreshPaint(int slot, const PaintNodeFacts& facts) {
@@ -496,6 +497,7 @@ inline void setPaintNode(int slot, PaintNodeFacts facts) {
     const bool wasPortal = isPortalNodeKind(paintNodeFacts[slot].kind);
     const bool isPortal = isPortalNodeKind(facts.kind);
     if (wasPortal != isPortal) livePortalSlotCount += isPortal ? 1u : static_cast<uint32_t>(-1);
+    if ((paintNodeFacts[slot].flags ^ facts.flags) & kNodePromoted) ++promotedLayerGeneration;
     paintNodeFacts[slot] = facts;
     trackRefreshPaint(slot, facts);
     if ((facts.flags & kNodeTextInput) || !textInputSlots.empty())
@@ -599,6 +601,7 @@ inline void retirePaintFactsFast(int slot, uint32_t activeMask) {
               (idx < canvasNodeProps.size() && hasCanvasProps(canvasNodeProps[idx])))))
             forgetPaintNode(slot);
         if (isPortalNodeKind(f.kind)) --livePortalSlotCount;
+        if (f.flags & kNodePromoted) ++promotedLayerGeneration;
         static const PaintNodeFacts kDefaultFacts{};
         f = kDefaultFacts;
     }

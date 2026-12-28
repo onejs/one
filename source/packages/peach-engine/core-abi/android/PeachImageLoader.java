@@ -21,6 +21,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.ByteBuffer;
@@ -79,6 +80,9 @@ final class PeachImageLoader {
     private final Drawable.ConstantState still;
     private final ImageDecoder.Source source;
     private Drawable prepared;
+    // the last size an svg was drawn at, which the rows of a list share
+    private WeakReference<Bitmap> placed = new WeakReference<>(null);
+    private float placedWidth, placedHeight;
 
     Picture(Drawable drawable, ImageDecoder.Source source, long sourceBytes) {
       width = drawable.getIntrinsicWidth();
@@ -285,6 +289,35 @@ final class PeachImageLoader {
     });
   }
 
+  // draws an svg for the box it is placed in, so its viewBox keeps its ratio and its edges stay sharp.
+  // takes ownership of the svg reference
+  void drawSvg(Picture picture, long svg, float width, float height, Consumer<Drawable> display) {
+    Bitmap shared = picture.placedWidth == width && picture.placedHeight == height ? picture.placed.get() : null;
+    if (closed || shared != null) {
+      PeachVector.releaseSvg(svg);
+      if (shared != null) display.accept(new BitmapDrawable(resources, shared));
+      return;
+    }
+    float scale = Math.min(resources.getDisplayMetrics().density, 4096 / Math.max(width, height));
+    executor.execute(() -> {
+      Bitmap bitmap;
+      try {
+        bitmap = Bitmap.createBitmap(Math.max(1, (int) Math.ceil(width * scale)),
+            Math.max(1, (int) Math.ceil(height * scale)), Bitmap.Config.ARGB_8888);
+        if (PeachVector.rasterSvg(svg, bitmap, width, height) < 0) return;
+      } finally {
+        PeachVector.releaseSvg(svg);
+      }
+      main.post(() -> {
+        if (closed) return;
+        picture.placed = new WeakReference<>(bitmap);
+        picture.placedWidth = width;
+        picture.placedHeight = height;
+        display.accept(new BitmapDrawable(resources, bitmap));
+      });
+    });
+  }
+
   void request(int id, Address address, String serializedHeaders, boolean prefetch) {
     if (closed) throw new IllegalStateException("Android image loader is closed");
     JSONObject headers;
@@ -478,7 +511,7 @@ final class PeachImageLoader {
       if (maxSide > 0 && maxSide * scale > 4096.0) scale = 4096.0 / maxSide;
       Bitmap bitmap = Bitmap.createBitmap(Math.max(1, (int) Math.ceil(size[0] * scale)),
           Math.max(1, (int) Math.ceil(size[1] * scale)), Bitmap.Config.ARGB_8888);
-      long recordingBytes = PeachVector.rasterSvg(svg, bitmap);
+      long recordingBytes = PeachVector.rasterSvg(svg, bitmap, 0, 0);
       if (recordingBytes < 0) {
         bitmap.recycle();
         return new LoadedPicture(null, encoded, svg);

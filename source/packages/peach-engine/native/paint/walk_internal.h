@@ -658,6 +658,8 @@ struct Walk {
     // alpha carried through a chain proven to draw one svg path
     float pathAlpha = 1;
     float swiftUIOpacity = 1;
+    // the group whose blur the first descendants that paint apply for themselves
+    int inkFilter = -1;
     // kWalkNoReplay is set only by swiftui alpha, which a host's record carries
     bool fadeNoReplay = false;
     // the walk visits the children of a host whose flattening texture keeps
@@ -937,6 +939,7 @@ struct TextRecord {
     double originBounds = -1;
     double originX = 0, originY = 0;
     bool originTransformed = false;
+    uint64_t originPromotedGen = 0;
     bool clip = false;
     // input text keeps its live drawing origin instead of a retained picture.
     bool direct = false;

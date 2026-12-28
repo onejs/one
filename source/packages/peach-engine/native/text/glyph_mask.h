@@ -131,34 +131,46 @@ inline SkPath outline(hb_font_t* font, SkGlyphID glyphID, SkMatrix matrix) {
 using Contours = std::vector<std::vector<Point>>;
 
 // a flattened outline needs pathops only where its winding regions overlap.
-// bound the pairwise test to short outlines. touching or collinear edges also
-// go through pathops, which can split or merge them before band clipping.
+// edges sorted by their lowest y meet only the edges that start below their top.
+// touching or collinear edges also go through pathops, which can split or merge
+// them before band clipping.
 inline bool separateEdges(const Contours& contours) {
+    struct Span {
+        Point a, b;
+        int32_t low, high;
+        size_t previous, next;
+    };
     const auto apart = [](int64_t u, int64_t v) {
         return (u < 0 && v < 0) || (u > 0 && v > 0);
     };
     const auto side = [](Point a, Point b, Point p) {
         return int64_t(b.x - a.x) * (p.y - a.y) - int64_t(b.y - a.y) * (p.x - a.x);
     };
+    std::vector<Span> spans;
     for (const auto& loop : contours) {
         if (loop.size() < 4 || loop.front().x != loop.back().x || loop.front().y != loop.back().y)
             return false;
-        for (size_t i = 1; i < loop.size(); ++i) {
-            const Point a = loop[i - 1], b = loop[i];
-            const Point c = i + 1 == loop.size() ? loop[1] : loop[i + 1];
+        const size_t base = spans.size(), count = loop.size() - 1;
+        for (size_t i = 0; i < count; ++i) {
+            const Point a = loop[i], b = loop[i + 1];
+            const Point c = i + 1 == count ? loop[1] : loop[i + 2];
             if (float(b.x - a.x) * (c.y - b.y) == float(b.y - a.y) * (c.x - b.x)) return false;
-            for (const auto& other : contours) {
-                const bool same = &other == &loop;
-                for (size_t j = 1; j < (same ? i - 1 : other.size()); ++j) {
-                    if (same && j == 1 && i + 1 == loop.size()) continue;
-                    const Point p = other[j - 1], q = other[j];
-                    if (std::max(a.x, b.x) < std::min(p.x, q.x) || std::min(a.x, b.x) > std::max(p.x, q.x) ||
-                        std::max(a.y, b.y) < std::min(p.y, q.y) || std::min(a.y, b.y) > std::max(p.y, q.y)) continue;
-                    if (!apart(side(a, b, p), side(a, b, q)) &&
-                        !apart(side(p, q, a), side(p, q, b))) return false;
-                }
-                if (same) break;
-            }
+            spans.push_back({a, b, std::min(a.y, b.y), std::max(a.y, b.y),
+                             base + (i + count - 1) % count, base + (i + 1) % count});
+        }
+    }
+    std::vector<size_t> order(spans.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::sort(order.begin(), order.end(),
+              [&](size_t u, size_t v) { return spans[u].low < spans[v].low; });
+    for (size_t i = 0; i < order.size(); ++i) {
+        const auto& [a, b, low, high, previous, next] = spans[order[i]];
+        for (size_t j = i + 1; j < order.size() && spans[order[j]].low <= high; ++j) {
+            if (order[j] == previous || order[j] == next) continue;
+            const Point p = spans[order[j]].a, q = spans[order[j]].b;
+            if (std::max(a.x, b.x) < std::min(p.x, q.x) || std::min(a.x, b.x) > std::max(p.x, q.x)) continue;
+            if (!apart(side(a, b, p), side(a, b, q)) &&
+                !apart(side(p, q, a), side(p, q, b))) return false;
         }
     }
     return true;
@@ -229,7 +241,7 @@ inline void raster(hb_font_t* font, SkMatrix matrix,
     matrix.postTranslate(0, glyph.height());
     const auto path = outline(font, glyph.getGlyphID(), matrix);
     Contours contours;
-    if (path.countPoints() > 96 || !readContours(path, contours, true)) {
+    if (!readContours(path, contours, true)) {
         const auto simplified = Simplify(path);
         if (!simplified) return;
         readContours(*simplified, contours, false);

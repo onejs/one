@@ -1039,7 +1039,7 @@ static bool anchorExcluded(peach_core* core, int slot, int scroll) {
     !cssStyleScrollPresentation(core, slot).overflowAnchor;
 }
 
-static int selectLayoutAnchor(peach_core* core, int parent, int scroll,
+static int selectLayoutAnchor(peach_core* core, int parent, int scroll, const peach_core_scene::Txn* txn,
                               const std::array<double, 4>& region, double x, double y) {
   using namespace peach_core_style;
   for (int slot = core->table->integers(parent)[kFirstChild]; slot >= 0;
@@ -1055,11 +1055,13 @@ static int selectLayoutAnchor(peach_core* core, int parent, int scroll,
     const double right = left + d[kWidth], bottom = top + d[kHeight];
     const bool visible = left < region[2] && right > region[0] && top < region[3] && bottom > region[1];
     if (!(visible || contents || inlineBox)) continue;
+    // as in a browser, a node the commit moves or removes cannot hold the view
+    if (txn && txn->relinks(core->table->handle(slot))) continue;
     const bool eligible = visible && !contents && !inlineBox && right > left && bottom > top;
     if (eligible && left >= region[0] && top >= region[1] && right <= region[2] && bottom <= region[3])
       return slot;
     if (!isScrollContainer(core, slot))
-      if (const int child = selectLayoutAnchor(core, slot, scroll, region, left, top); child >= 0)
+      if (const int child = selectLayoutAnchor(core, slot, scroll, txn, region, left, top); child >= 0)
         return child;
     if (eligible) return slot;
   }
@@ -1093,7 +1095,7 @@ static bool hasScrollViewport(const double* bounds) {
   return bounds[kWidth] > 0 && bounds[kHeight] > 0;
 }
 
-static void captureLayoutAnchor(peach_core* core, int scroll, bool oneScroll) {
+static void captureLayoutAnchor(peach_core* core, int scroll, bool oneScroll, const peach_core_scene::Txn* txn = nullptr) {
   const auto* d = core->table->doubles(scroll);
   if (!hasScrollViewport(d)) return;
   const auto& props = core->active->input->props(scroll);
@@ -1112,7 +1114,7 @@ static void captureLayoutAnchor(peach_core* core, int scroll, bool oneScroll) {
   region[1] += padding[0];
   region[2] -= padding[1];
   region[3] -= padding[2];
-  const int slot = selectLayoutAnchor(core, scroll, scroll, region, 0, 0);
+  const int slot = selectLayoutAnchor(core, scroll, scroll, txn, region, 0, 0);
   if (slot < 0) return;
   double origin = 0;
   for (int at = slot; at != scroll; at = core->table->integers(at)[kParent])
@@ -1159,14 +1161,14 @@ static void captureExplicitAnchor(peach_core* core, int scroll, ScrollAnchor& an
   }
 }
 
-void captureScrollAnchors(peach_core* core) {
+void captureScrollAnchors(peach_core* core, const peach_core_scene::Txn* txn) {
   core->active->layoutScrollAnchors.clear();
   if (core->active->hostCssScroll && core->active->device.personality == PEACH_PERSONALITY_IOS) {
     for (const auto& css : core->active->cssScrolls)
-      if (css.programAxes & 2) captureLayoutAnchor(core, css.slot, false);
+      if (css.programAxes & 2) captureLayoutAnchor(core, css.slot, false, txn);
     for (int slot : core->active->nativeScrollNodes)
       if (cssStyleScrollPresentation(core, slot).oneScroll && !core->active->scrollAnchors.contains(slot))
-        captureLayoutAnchor(core, slot, true);
+        captureLayoutAnchor(core, slot, true, txn);
   }
   for (auto& [scroll, anchor] : core->active->scrollAnchors)
     captureExplicitAnchor(core, scroll, anchor);

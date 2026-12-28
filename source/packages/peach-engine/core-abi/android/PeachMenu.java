@@ -21,6 +21,7 @@ import android.widget.PopupMenu;
 
 import java.util.HashMap;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 final class PeachMenu {
@@ -196,12 +197,14 @@ final class PeachMenu {
   static final class Trigger extends FrameLayout {
     private final GestureDetector detector;
     private final BiConsumer<View, MotionEvent> takeTouch;
+    private final BooleanSupplier canStartTouch;
     private int activation;
     private boolean ownsGesture;
 
-    Trigger(Context context, BiConsumer<View, MotionEvent> takeTouch, Runnable open) {
+    Trigger(Context context, BiConsumer<View, MotionEvent> takeTouch, BooleanSupplier canStartTouch, Runnable open) {
       super(context);
       this.takeTouch = takeTouch;
+      this.canStartTouch = canStartTouch;
       detector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
         @Override public boolean onDown(MotionEvent event) { return true; }
 
@@ -244,8 +247,10 @@ final class PeachMenu {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
-      if (activation >= 2 && event.getActionMasked() == MotionEvent.ACTION_DOWN)
-        takeTouch.accept(this, event);
+      if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+        if (!canStartTouch.getAsBoolean()) return false;
+        if (activation >= 2) takeTouch.accept(this, event);
+      }
       if (isLongClickable()) detector.onTouchEvent(event);
       boolean handled = super.dispatchTouchEvent(event);
       int action = event.getActionMasked();

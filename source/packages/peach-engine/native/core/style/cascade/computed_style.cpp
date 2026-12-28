@@ -749,6 +749,7 @@ class Compute {
 
  private:
   void applyRn(const std::vector<ResolvedDeclaration>& declarations);
+  double normalLineHeight() const;
   void textStyle(const std::vector<ResolvedDeclaration>& declarations);
   bool cornerShape(std::string_view name, const ResolvedDeclaration& declaration);
   void svgStyle(const std::vector<ResolvedDeclaration>& declarations);
@@ -805,6 +806,7 @@ class Compute {
 
   std::optional<ComputedPaint> paint_;
   const AuthoredValue* backgroundSource_ = nullptr;
+  const AuthoredValue* maskSource_ = nullptr;
   std::optional<TransitionList> transitions_;
   std::optional<AnimationList> animations_;
   std::unique_ptr<AnchorStyle> anchor_;
@@ -1093,6 +1095,9 @@ void Compute::apply(std::span<const ValueBlock> blocks) {
     }
   }
   textStyle(declarations);
+  if (!result.variableOverrides.empty() && inputs_.registration)
+    result.variables = measureVariables(result.variables, result.variableOverrides, inputs_.registration, lengths_,
+                                        result.dependencies.bits);
   if (hints_.tag != "#text") {
     for (const auto& decl : declarations)
       if ((!decl.pre || !decl.pre->hasConstant) && decl.authored->name == "field-sizing") declaration(decl);
@@ -1737,6 +1742,17 @@ void Compute::svgStyle(const std::vector<ResolvedDeclaration>& declarations) {
   result.svgPaint = std::move(storage);
 }
 
+double Compute::normalLineHeight() const {
+  if (inputs_.normalLineHeight) {
+    const auto* font = records.get(Group::Inherited, PEACH_FIELD_fontFamily);
+    const auto family = font ? peach_style_store::styleText(*font) : std::string_view(kInitialFontFamily);
+    const auto weight = firstValue(records.get(Group::Inherited, PEACH_FIELD_fontWeight), 400);
+    const bool italic = firstValue(records.get(Group::Inherited, PEACH_FIELD_fontStyle)) != 0;
+    if (auto line = inputs_.normalLineHeight(family, text_.fontSize, weight, italic)) return *line;
+  }
+  return text_.fontSize * 1.2;
+}
+
 void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
   const auto tag = hints_.tag;
   const auto* inheritedGroup = parent_ ? parent_->inheritedGroupPtr().get() : nullptr;
@@ -2238,18 +2254,9 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
   }
   // inheritance and em-based geometry use the authored metrics; layout and paint share the adjusted runs
   text_.lineHeight = lengths_.lineHeight;
+  if (!lengths_.lineHeight) lengths_.normalLineHeight = [this] { return normalLineHeight(); };
   if (tag == "html") {
-    auto normal = [&] {
-      if (inputs_.normalLineHeight) {
-        const auto* font = records.get(Group::Inherited, PEACH_FIELD_fontFamily);
-        const auto family = font ? peach_style_store::styleText(*font) : std::string_view(kInitialFontFamily);
-        const auto weight = firstValue(records.get(Group::Inherited, PEACH_FIELD_fontWeight), 400);
-        const bool italic = firstValue(records.get(Group::Inherited, PEACH_FIELD_fontStyle)) != 0;
-        if (auto line = inputs_.normalLineHeight(family, text_.fontSize, weight, italic)) return *line;
-      }
-      return text_.fontSize * 1.2;
-    };
-    lengths_.rootLineHeight = lengths_.lineHeight ? *lengths_.lineHeight : normal();
+    lengths_.rootLineHeight = lengths_.lineHeight ? *lengths_.lineHeight : normalLineHeight();
   }
   result.rootLineHeight = lengths_.rootLineHeight;
   double scale = 1;
@@ -3166,6 +3173,7 @@ bool Compute::declaration(const ResolvedDeclaration& declaration) {
     if (applyMask(*paint_, name, value, parent_ ? parent_->paint.get() : nullptr, lengths_,
                   result.dependencies.bits, current_, dark_, declaration.changed)) {
       if (word(value, "inherit")) result.explicitInheritance = true;
+      if (name == "mask" || name == "mask-image") maskSource_ = declaration.changed ? declaration.authored : nullptr;
       return true;
     }
   }
@@ -3544,12 +3552,19 @@ void Compute::finish() {
     result.animationList = std::make_shared<const AnimationList>(std::move(*animations_));
     if (!animations.empty())
       result.animations = std::make_shared<const std::vector<StyleAnimation>>(std::move(animations));
-    if (result.animations && backgroundSource_ && !result.dependencies.variables.empty()) {
+  }
+  if ((result.animations || result.transitions) && !result.dependencies.variables.empty()) {
+    const auto source = [&](const AuthoredValue* value, std::string_view shorthand) -> std::shared_ptr<const AnimatedImage> {
+      if (!value) return {};
       auto lengths = lengths_;
       lengths.containerSize = {};
-      result.animatedBackground = std::make_shared<const AnimatedBackground>(AnimatedBackground{
-          backgroundSource_->tokens, std::move(lengths), inputs_.query, current_, backgroundSource_->name == "background", dark_});
-    }
+      if (lengths.normalLineHeight) lengths.lineHeight = lengths.normalLineHeight();
+      lengths.normalLineHeight = {};
+      return std::make_shared<const AnimatedImage>(AnimatedImage{
+          value->tokens, std::move(lengths), inputs_.query, current_, value->name == shorthand, dark_});
+    };
+    result.animatedBackground = source(backgroundSource_, "background");
+    result.animatedMask = source(maskSource_, "mask");
   }
   if (hints_.uikitSwitch) keepSwitchSize();
   if (hints_.hidden || hints_.collapseWhitespace || inputType_ == "hidden" ||

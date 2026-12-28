@@ -4,7 +4,7 @@ function textContent(instance: PeachInstance): string {
   const { children } = instance.props
   if (instance.dom?.tag === '#text' && typeof children === 'string') return children
   if (instance.dom?.tag === 'script') return ''
-  return instance.children.map(textContent).join('')
+  return instance.mounted.map(textContent).join('')
 }
 
 export function domLabel(instance: PeachInstance): string {

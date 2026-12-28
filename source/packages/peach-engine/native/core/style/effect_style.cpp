@@ -360,7 +360,7 @@ bool effectStyleOwns(uint32_t f) {
          f == field("_glassContainer") || f == field("_numericText") ||
          f == field("_liquidGlassEdge") || f == field("_tenantBlur") ||
          f == field("_androidRipple") || f == field("_androidSwitch") ||
-         f == field("_peachMetalPrograms");
+         f == field("_peachMetalPrograms") || f == field("clipPath");
 }
 
 bool effectStyleValid(const peach_style_entry* entry, size_t count) {
@@ -369,6 +369,13 @@ bool effectStyleValid(const peach_style_entry* entry, size_t count) {
   const double length = entry->value[0];
   switch (entry->field) {
     case field("_peachMetalPrograms"): return validMetalPrograms(entry, count);
+    case field("clipPath"): {
+      if (entry->unit == PEACH_STYLE_TEXT) return true;
+      if (entry->unit != PEACH_STYLE_NUMBERS || length != 8) return false;
+      const double* v = styleNumbers(*entry);
+      return v[2] > 0 && v[3] > 0 && v[4] >= 0 && v[5] >= 0 && v[6] >= 0 && v[7] >= 0 &&
+             std::all_of(v, v + 8, [](double d) { return std::isfinite(d); });
+    }
     case field("_filter"): {
       using namespace peach_filter_ops;
       if (entry->unit != PEACH_STYLE_NUMBERS || !std::isfinite(length) || length < 0 ||
@@ -450,6 +457,17 @@ void effectStyleSet(int slot, const peach_style_entry* entry, size_t count) {
     case field("_tenantBlur"): r.tenantBlur = !unset && entry->value[0] != 0; return;
     case field("_androidRipple"): r.androidRipple = !unset && entry->value[0] != 0; return;
     case field("_androidSwitch"): r.androidSwitch = !unset && entry->value[0] != 0; return;
+    case field("clipPath"): {
+      const bool active = !unset && entry->unit == PEACH_STYLE_NUMBERS && length == 8;
+      const bool was = r.clipDifference;
+      r.clipDifference = active;
+      if (active) std::copy_n(numbers, 8, r.clipDifferenceBox);
+      if (slot >= 0 && (active || was)) {
+        peach_paint::ensurePaintCapacity(static_cast<size_t>(slot) + 1);
+        peach_paint::paintNodeFacts[slot].cssClip = active;
+      }
+      return;
+    }
   }
 }
 
@@ -463,7 +481,12 @@ void ensureEffectCapacity(size_t capacity) {
 }
 
 void retireEffectSlot(int slot) {
-  if (slot >= 0 && static_cast<size_t>(slot) < records.size()) records.reset(slot);
+  if (slot >= 0 && static_cast<size_t>(slot) < records.size()) {
+    if (records.read(slot).clipDifference &&
+        static_cast<size_t>(slot) < peach_paint::paintNodeFacts.size())
+      peach_paint::paintNodeFacts[slot].cssClip = false;
+    records.reset(slot);
+  }
 }
 
 }  // namespace peach_style_store

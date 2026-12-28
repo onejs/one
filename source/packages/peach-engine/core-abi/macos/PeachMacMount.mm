@@ -6,6 +6,7 @@
 #import "../mount/PeachOutline.h"
 #import "../mount/PeachRasterImage.h"
 #include "../paint/mask_images.h"
+#include "../../native/paint/css_mask.h"
 #include "../../native/core/containers/tooltip_record.h"
 #include "../../native/core/containers/context_menu_record.h"
 #import "PeachMacText.h"
@@ -49,6 +50,15 @@
 #include <array>
 #include <limits>
 using namespace peach_composite;
+
+@interface PeachMacMasks : NSObject {
+@public
+  CALayer *outer, *inner;
+  peach_paint::CssMaskRaster raster;
+}
+@end
+@implementation PeachMacMasks
+@end
 
 static NSImage* resourceImage(peach_core* core, peach_resource id) {
   auto* resource = peach_core_impl::resourceOf(core, id);
@@ -104,7 +114,7 @@ static char borderKey;
 static char boxShadowKey;
 static char radiusMaskKey;
 static char scrollFillKey;
-static char listMotionMaskKey;
+static char masksKey;
 static char imageLayerKey;
 static char symbolLayerKey;
 
@@ -141,7 +151,8 @@ static void clearBorders(CALayer* layer) {
     state->valid = NO;
   }
 }
-static void applyBorders(CALayer* layer, const double* values, double scale,
+// the sides go above the backgrounds, which are the layer's first sublayers
+static void applyBorders(CALayer* layer, NSUInteger backgrounds, const double* values, double scale,
                          const std::optional<std::array<double, 8>>& cssRadii,
                          const std::optional<peach_paint::css_corner::Curvatures>& curves) {
   const BOOL equalWidths = std::equal(values + 1, values + 4, values);
@@ -204,7 +215,7 @@ static void applyBorders(CALayer* layer, const double* values, double scale,
       } else {
         strip = [CALayer layer];
         strip.actions = peachNoLayerActions();
-        [layer insertSublayer:strip atIndex:unsigned(used)];
+        [layer insertSublayer:strip atIndex:unsigned(backgrounds + used)];
         [state->strips addObject:strip];
       }
       strip.hidden = NO;
@@ -250,7 +261,7 @@ static void applyBorders(CALayer* layer, const double* values, double scale,
     } else {
       border = [CAShapeLayer layer];
       CAShapeLayer* mask = [CAShapeLayer layer]; mask.fillRule = kCAFillRuleEvenOdd; border.mask = mask;
-      [layer insertSublayer:border atIndex:unsigned(used)];
+      [layer insertSublayer:border atIndex:unsigned(backgrounds + used)];
       [state->sides addObject:border];
     }
     border.hidden = NO;
@@ -740,7 +751,22 @@ void PeachMacPointerOverText(BOOL text) {
   _scrollerReflectionPending = NO;
   [super reflectScrolledClipView:clipView];
 }
+// appkit picks the knob for the window's appearance, which a page's own background can contradict
+- (void)matchKnobToBackground {
+  NSScrollerKnobStyle knob = NSScrollerKnobStyleDefault;
+  for (CALayer* layer = self.layer; layer; layer = layer.superlayer) {
+    CALayer* fill = objc_getAssociatedObject(layer, &scrollFillKey) ?: layer;
+    const CGColorRef painted = fill.backgroundColor;
+    if (!painted || CGColorGetAlpha(painted) < 0.9) continue;
+    NSColor* color = [[NSColor colorWithCGColor:painted] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    const double brightness = 0.2126 * color.redComponent + 0.7152 * color.greenComponent + 0.0722 * color.blueComponent;
+    knob = brightness > 0.5 ? NSScrollerKnobStyleDark : NSScrollerKnobStyleLight;
+    break;
+  }
+  if (self.scrollerKnobStyle != knob) self.scrollerKnobStyle = knob;
+}
 - (void)flashScrollers {
+  [self matchKnobToBackground];
   [self flushPendingScrollerReflection];
   [super flashScrollers];
 }
@@ -772,6 +798,7 @@ void PeachMacPointerOverText(BOOL text) {
   [self endSeek];
   _liveScroll = YES;
   _lastUserScrollTime = CACurrentMediaTime();
+  [self matchKnobToBackground];
   [self flushPendingScrollerReflection];
   _dragTravel = 0;
   _dragStart = [self position];
@@ -1578,6 +1605,27 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
   if (!layer || !_root.layer) return NO;
   *out = [_root.layer convertRect:layer.bounds fromLayer:layer];
   return YES;
+}
+- (NSArray<NSDictionary*>*)identified {
+  std::vector<peach_node> nodes;
+  peach_mount_read(_core, _surface, [](void* user, const peach_mount_node* mount) {
+    if (mount->opacity > 0) static_cast<std::vector<peach_node>*>(user)->push_back(mount->node);
+  }, &nodes);
+  NSMutableArray<NSDictionary*>* found = [NSMutableArray array];
+  const CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+  for (const peach_node node : nodes) {
+    peach_accessibility_record record{};
+    NSRect frame;
+    if (![self readAccessibility:node record:&record kind:nullptr] || !record.identifier.len ||
+        ![self frameInRoot:node out:&frame] || NSIsEmptyRect(frame)) continue;
+    frame = [_root.window convertRectToScreen:[_root convertRect:frame toView:nil]];
+    [found addObject:@{
+      @"id": axString(record.identifier), @"content": axComputed(_core, node, peach_accessibility_text) ?: @"",
+      @"x": @(NSMinX(frame)), @"y": @(top - NSMaxY(frame)),
+      @"width": @(NSWidth(frame)), @"height": @(NSHeight(frame)),
+    }];
+  }
+  return found;
 }
 - (NSUInteger)viewCount { return _nodes.size(); }
 - (CGSize)measure:(peach_node)node {
@@ -2532,13 +2580,18 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
   if (!CATransform3DEqualToTransform(backing.transform, transform)) backing.transform = transform;
   LayerModel paint;
   if (model.kind == kGroupLayer && _tree.model(layer + 1, paint)) model.paint = paint.paint;
-  const auto [cssRadii, curves] = PeachLayerCssCorners(model, scale);
+  auto [cssRadii, curves] = PeachLayerCssCorners(model, scale);
+  if (!cssRadii && std::any_of(f + kCornerRadii, f + kCornerRadii + 3, [&](double radius) { return radius != f[kRadius]; })) {
+    cssRadii.emplace();
+    for (size_t i = 0; i < cssRadii->size(); ++i)
+      (*cssRadii)[i] = std::max(0.0, double(i < 2 ? f[kRadius] : f[kCornerRadii + i / 2 - 1]) / scale);
+  }
   const auto contour = [&](CGRect rect, const std::array<CGSize, 4>& radii) {
     return roundedPath(rect, radii, curves ? &*curves : nullptr);
   };
   std::array<CGSize, 4> corners;
   for (size_t i = 0; i < corners.size(); ++i) {
-    const double radius = std::max(0.0, f[i == 0 ? kRadius : kCornerRadii + i - 1] / scale);
+    const double radius = std::max(0.0, f[kRadius] / scale);
     corners[i] = cssRadii ? CGSizeMake((*cssRadii)[2 * i], (*cssRadii)[2 * i + 1])
                          : CGSizeMake(radius, radius);
   }
@@ -2568,6 +2621,29 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
   if (view && view.clipsToBounds != clips) view.clipsToBounds = clips;
   if (backing.masksToBounds != clips) backing.masksToBounds = clips;
   if (scroll && scroll.contentView.layer.cornerRadius != cornerRadius) scroll.contentView.layer.cornerRadius = cornerRadius;
+  // clip-path, masks and a list row's reveal wrap the corner mask, so they come off while it changes
+  PeachMacMasks* masks = objc_getAssociatedObject(backing, &masksKey);
+  if (masks && masks->outer) {
+    CALayer* corner = masks->inner.mask;
+    masks->inner.mask = nil;
+    if (backing.mask == masks->outer) backing.mask = corner;
+    masks->outer = masks->inner = nil;
+  }
+  const auto addMask = [&](CALayer* mask) {
+    if (!masks) {
+      masks = [PeachMacMasks new];
+      objc_setAssociatedObject(backing, &masksKey, masks, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (!masks->inner) masks->inner = mask;
+    mask.mask = masks->outer;
+    masks->outer = mask;
+  };
+  const auto installImages = [&](int from, bool background) {
+    for (const auto id : peach_core_impl::painterMissingPaintImages(_core, from, background)) {
+      CGImageRef pixels = [resourceImage(_core, id) CGImageForProposedRect:nullptr context:nil hints:nil];
+      if (pixels) peach_core_impl::painterInstallPaintImage(_core, id, PeachSkRasterImage(pixels));
+    }
+  };
   CALayer* clipped = scroll ? scroll.contentView.layer : backing;
   CAShapeLayer* radiusMask = objc_getAssociatedObject(clipped, &radiusMaskKey);
   if (!uniform && node.clips) {
@@ -2582,24 +2658,6 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
     if (clipped.mask != radiusMask) clipped.mask = radiusMask;
   } else if (radiusMask && clipped.mask == radiusMask) {
     clipped.mask = nil;
-  }
-  if (_core->cold[slot].listRow) {
-    const auto row = peach_core_impl::listPresentation(_core, slot);
-    CALayer* rowMask = objc_getAssociatedObject(backing, &listMotionMaskKey);
-    if (row.clipping) {
-      if (!rowMask) {
-        rowMask = [CALayer layer];
-        rowMask.backgroundColor = NSColor.whiteColor.CGColor;
-        objc_setAssociatedObject(backing, &listMotionMaskKey, rowMask, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      }
-      CGRect clip = backing.bounds;
-      CGFloat& extent = row.horizontal ? clip.size.width : clip.size.height;
-      extent = std::max(0.0, extent - row.clip);
-      rowMask.frame = clip;
-      backing.mask = rowMask;
-    } else if (rowMask && backing.mask == rowMask) {
-      backing.mask = nil;
-    }
   }
   const BOOL doubleSided = model.paint->empty() || model.paint->front() != double(kPaintHideBackfaceItem);
   if (backing.doubleSided != doubleSided) backing.doubleSided = doubleSided;
@@ -2621,13 +2679,39 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
     const double* v = model.paint->data() + at + 2;
     if (kind == kPaintBorderAreaMaskItem) {
       borderAreaSlot = int(v[0]);
+    } else if (kind == kPaintClipPathItem) {
+      CAShapeLayer* mask = [CAShapeLayer layer];
+      mask.frame = backing.bounds;
+      if (v[0]) mask.fillRule = kCAFillRuleEvenOdd;
+      CGPathRef path = PeachPaintClipPath(v, count, scale);
+      mask.path = path;
+      CGPathRelease(path);
+      addMask(mask);
+    } else if (kind == kPaintGradientMaskItem) {
+      // a list row's reveal, cut at the end of its fade
+      CALayer* mask = [CALayer layer];
+      mask.backgroundColor = NSColor.whiteColor.CGColor;
+      mask.frame = CGRectMake(0, 0, (v[7] ?: 1) * v[3] / scale, (v[8] ?: 1) * v[4] / scale);
+      addMask(mask);
+    } else if (kind == kPaintRasterMaskItem) {
+      CALayer* mask = [CALayer layer];
+      mask.frame = backing.bounds;
+      addMask(mask);
+      installImages(int(v[0]), false);
+      auto& raster = masks->raster;
+      peach_paint::rasterCssMask(int(v[0]), scale, raster);
+      if (CGImageRef pixels = PeachRasterCGImage(raster.image)) {
+        CALayer* draw = [CALayer layer];
+        draw.frame = CGRectMake(raster.pixels.x() / scale, raster.pixels.y() / scale,
+                                raster.pixels.width() / scale, raster.pixels.height() / scale);
+        draw.contentsScale = scale;
+        draw.contents = (__bridge id)pixels;
+        CGImageRelease(pixels);
+        [mask addSublayer:draw];
+      }
     } else if (kind == kPaintBlendedBackgroundItem) {
       const int slot = int(v[0]);
-      for (const auto id : peach_core_impl::painterMissingPaintImages(_core, slot, true)) {
-        NSImage* source = resourceImage(_core, id);
-        CGImageRef pixels = [source CGImageForProposedRect:nullptr context:nil hints:nil];
-        if (pixels) peach_core_impl::painterInstallPaintImage(_core, id, PeachSkRasterImage(pixels));
-      }
+      installImages(slot, true);
       CALayer* decoration = PeachRasterBackgroundLayer(backing.bounds, slot, scale, v[2] != 0);
       [backing insertSublayer:decoration atIndex:unsigned(boxShadows.count)];
       [boxShadows addObject:decoration];
@@ -2685,7 +2769,7 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
       if (generated && contents) CGImageRelease(contents);
     }
     else if (kind == kPaintBorderItem) {
-      applyBorders(fill, v, scale, uniform ? std::nullopt : cssRadii, curves);
+      applyBorders(fill, fill == backing ? boxShadows.count : 0, v, scale, uniform ? std::nullopt : cssRadii, curves);
       hasBorders = YES;
     }
     else if (kind == kPaintOutlineItem) {
@@ -2715,6 +2799,12 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
       }
     }
     at += count + 2;
+  }
+  if (masks && masks->outer) {
+    CALayer* corner = backing.mask;
+    backing.mask = nil;
+    masks->inner.mask = corner;
+    backing.mask = masks->outer;
   }
   if (oldDecorations || boxShadows.count)
     objc_setAssociatedObject(backing, &boxShadowKey, boxShadows.count ? boxShadows : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);

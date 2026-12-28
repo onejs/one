@@ -33,7 +33,7 @@ export function AndroidContextMenuTrigger({
         menuTriggerRecord(activation, triggerNode).bytes(),
       )
     const sync = () => {
-      const next = new Set(enabled() ? instance.children.map((child) => child.node) : [])
+      const next = new Set(enabled() ? instance.mounted.map((child) => child.node) : [])
       for (const trigger of mounted) {
         if (next.has(trigger)) continue
         send(trigger, 0)

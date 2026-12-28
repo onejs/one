@@ -1432,9 +1432,14 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
     }
     const bool vectorShape = !element->html && style->vectors.isShape(node.slot);
     bool transformAnimation = false;
-    const bool animates = after.animations || (before && before->animations);
     const bool skipTransition =
         !style->skipTransitions.empty() && style->skipTransitions.contains(node.slot);
+    const bool changes = !vectorShape && style->animations.transition(node, context.now,
+        skipTransition ? nullptr : starting ? starting : before, after,
+        ancestorHidden || ancestorWasHidden || displayOf(&after) == PEACH_ENUM_display_none ||
+            (!starting && displayOf(before) == PEACH_ENUM_display_none),
+        style->queries, style->values, context.inputs);
+    const bool animates = changes || after.animations || (before && before->animations);
     const bool transitions = !skipTransition && (after.transitions || (before && before->transitions));
     const auto animated = animates
         ? style->animations.update(host, node, context.now, element->computed, style->values,
@@ -1720,6 +1725,12 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
 void peach_core_impl::cssStyleScrollChanged(CssHost& host) {
   if (host.style && host.style->animations.scrollDriven())
     host.requestFrame();
+}
+
+const char* peach_core_impl::cssStyleEnding(const CssStyle* style, double time) {
+  if (!style) return nullptr;
+  if (style->transitions.active()) return "a transition";
+  return style->animations.ending(time) ? "an animation" : nullptr;
 }
 
 bool peach_core_impl::cssStyleAnimating(const CssStyle* style) {

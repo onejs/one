@@ -26,6 +26,7 @@ import {
   type ListPlan,
 } from '../platform/web/listWindow'
 import { flushDOMRoots } from '../react-runtime/flushRoots'
+import { longestIncreasing } from '../react-runtime/longestIncreasing'
 import { ExactList, type ExactListPlatform, type MeasuredListProps } from './exactList'
 import { ItemProjection, type RowTransition } from './itemProjection'
 import { ItemTransition } from './ItemTransition'
@@ -70,6 +71,28 @@ type RowMeasurement = { index: number; height: number }
 
 function indexForKey(keys: readonly string[], index: number, key: string) {
   return keys[index] === key ? index : keys.indexOf(key)
+}
+
+// old indices of the rows an update reordered, leaving out the most rows that kept their order
+function movedRows(previous: readonly string[], next: readonly string[]) {
+  const shared = Math.min(previous.length, next.length)
+  let start = 0
+  while (start < shared && previous[start] === next[start]) start++
+  let end = 0
+  while (end < shared - start && previous.at(-1 - end) === next.at(-1 - end)) end++
+  const indices = new Map<string, number>()
+  for (let index = start; index < next.length - end; index++)
+    indices.set(next[index]!, index)
+  const rows: number[] = []
+  const places: number[] = []
+  for (let row = start; indices.size && row < previous.length - end; row++) {
+    const place = indices.get(previous[row]!)
+    if (place === undefined) continue
+    rows.push(row)
+    places.push(place)
+  }
+  const kept = longestIncreasing(places)
+  return new Set(rows.filter((_, index) => !kept[index]))
 }
 
 function updateModel(model: ListModel, itemKeys: string[], estimate: number): ListModel {
@@ -851,7 +874,9 @@ function BrowserList<T>({
         let visible = controller.current?.indexAt(
           Math.max(position + insetTop, old.top) - old.top + 0.5,
         )
-        // a row can be replaced by a regrouped key; anchor to the first visible survivor.
+        // a row can be replaced by a regrouped key or move away; anchor to the first visible
+        // row that stayed.
+        const moved = old.keys === keys ? undefined : movedRows(old.keys, keys)
         let index = -1
         while (
           visible !== undefined &&
@@ -859,7 +884,12 @@ function BrowserList<T>({
           old.heights.offset(visible) < position - old.top + clientHeight - insetBottom
         ) {
           index = indexForKey(keys, visible, old.keys[visible]!)
-          if (index !== -1 && old.heights.measuredHeight(visible) !== undefined) break
+          if (
+            index !== -1 &&
+            !moved?.has(visible) &&
+            old.heights.measuredHeight(visible) !== undefined
+          )
+            break
           index = -1
           visible++
         }

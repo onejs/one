@@ -28,6 +28,8 @@ export type { MarkdownProps } from './markdownTypes'
 
 type GalleryValue = NonNullable<ContextType<typeof GalleryImages>>
 const noImages: readonly MediaViewerItem[] = []
+// Quick Look throws on any other address, and Markdown can name one, such as a relative path
+const viewableImage = /^(?:https?|file):\/\//
 type ImagePress = {
   nativeEvent: { url: string }
   zoomSource: () => string | undefined
@@ -38,7 +40,9 @@ function galleryItems(
   source: string,
   streaming: boolean,
 ): readonly MediaViewerItem[] {
-  const images = markdownDocumentImages(source, streaming)
+  const images = markdownDocumentImages(source, streaming).filter(({ url }) =>
+    viewableImage.test(url),
+  )
   return images.length
     ? images.map((image, index) => ({
         id: `${key}:${index}`,

@@ -74,6 +74,12 @@ function hashDiskEntry(absPath: string, algorithm: string) {
   return `${mode} ${hash} 0`
 }
 
+// a workspace's own version is in the lockfile but in no native build
+function lockfileKey(text: string) {
+  const inputs = text.replace(/^ {6}"version": "[^"]*",\n/gm, '')
+  return `100644 ${createHash('sha256').update(inputs).digest('hex')} 0`
+}
+
 // a commit keys its tree; without one the key covers the checkout, edits included
 function trackedInputs(
   root: string,
@@ -100,7 +106,10 @@ function trackedInputs(
       if (!include(path)) continue
       const [mode, type, object] = entry.slice(0, tab).split(' ')
       if (type !== 'blob' || (mode !== '100644' && mode !== '100755')) return
-      entries.push(`${mode} ${object} 0\t${path}\0`)
+      const lockfile = path === 'bun.lock' ? git(['cat-file', 'blob', object]) : null
+      entries.push(
+        `${lockfile === null ? `${mode} ${object} 0` : lockfileKey(lockfile)}\t${path}\0`,
+      )
     }
     return keyEntries(entries)
   }
@@ -148,6 +157,8 @@ function trackedInputs(
     if (state === null) entries.delete(rel)
     else entries.set(rel, state)
   }
+  if (entries.has('bun.lock'))
+    entries.set('bun.lock', lockfileKey(readFileSync(join(root, 'bun.lock'), 'utf8')))
   return keyEntries(
     [...entries.keys()].sort().map((rel) => `${entries.get(rel)}\t${rel}\0`),
   )
@@ -233,37 +244,6 @@ export function oneLinuxRuntimeSourceKey(framework: string) {
       !path.endsWith('.md') &&
       !NON_LINUX_RUNTIME_PREFIXES.some((prefix) => path.startsWith(prefix)),
   )
-}
-
-// compute both Apple and Android runtime keys from one `git ls-tree` walk.
-export function oneRuntimeSourceKeys(framework: string, commit: string) {
-  const result = spawnSync(
-    'git',
-    ['ls-tree', '-r', '-z', '--full-tree', commit, '--', ...ONE_RUNTIME_INPUT_PATHS],
-    { cwd: framework, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
-  )
-  if (result.status !== 0) return
-  const appleEntries: string[] = []
-  const androidEntries: string[] = []
-  for (const entry of result.stdout.split('\0')) {
-    if (!entry) continue
-    const tab = entry.indexOf('\t')
-    const path = entry.slice(tab + 1)
-    if (path.endsWith('.md')) continue
-    const includeApple = !NON_IOS_RUNTIME_PREFIXES.some((prefix) =>
-      path.startsWith(prefix),
-    )
-    const includeAndroid = !NON_ANDROID_RUNTIME_PREFIXES.some((prefix) =>
-      path.startsWith(prefix),
-    )
-    if (!includeApple && !includeAndroid) continue
-    const [mode, type, object] = entry.slice(0, tab).split(' ')
-    if (type !== 'blob' || (mode !== '100644' && mode !== '100755')) return
-    const record = `${mode} ${object} 0\t${path}\0`
-    if (includeApple) appleEntries.push(record)
-    if (includeAndroid) androidEntries.push(record)
-  }
-  return { apple: keyEntries(appleEntries), android: keyEntries(androidEntries) }
 }
 
 export function iosNativeSourceKey(

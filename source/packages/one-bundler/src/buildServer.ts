@@ -53,6 +53,7 @@ import { createServerCss } from './webCss'
 import { resolveWebRenderer } from './webEntry'
 import { webEnvironment } from './webEnvironment'
 import { webPlatform } from './webPlatform'
+import { assetPattern } from './webServer'
 import type { StaticArtifacts } from './generateStaticPages'
 import type { OneProjectOptions, WebAppFlags } from './projectOptions'
 import type { BuildEnvironment, CompilerPlugin, WebClientAssets } from './types'
@@ -340,6 +341,7 @@ const getSetupPromise=${setupPromise};
           options.oneOptions.bun?.plugins,
           root,
           target === 'workerd' ? 'browser' : target,
+          'production',
         )),
         ...(target === 'workerd' ? [workerExternalPlugin, workerWasmPlugin] : []),
         ...plugins,
@@ -520,6 +522,28 @@ process.exit(0);`
       routeMap: info.routeMap,
     }
   }
+  const publicFiles = (
+    await readdir(resolve(root, options.publicDir ?? 'public'), {
+      recursive: true,
+      withFileTypes: true,
+    }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+  ).filter((entry) => !entry.isDirectory())
+  // the server reads these ahead of a page at the same path
+  const publicPaths = publicFiles
+    .map(({ parentPath, name }) => {
+      const url = new URL('https://one.local')
+      const path = relative(
+        resolve(root, options.publicDir ?? 'public'),
+        join(parentPath, name),
+      )
+      url.pathname = path.replaceAll('%', '%25')
+      return url.pathname
+    })
+    .filter((pathname) => !assetPattern.test(pathname))
+    .sort()
   const fileAssets = options.target !== 'workerd' && options.staticAssets
   let fileAssetsEntry = ''
   let compressAssets: (() => Promise<unknown>) | undefined
@@ -601,16 +625,10 @@ process.exit(0);`
     }
     // the server may run on node, so content types come from the build: the client output
     // here now, plus the public files, url assets and version.json written after this
-    const publicFiles = await readdir(resolve(root, options.publicDir ?? 'public'), {
-      recursive: true,
-    }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return []
-      throw error
-    })
     const extensions = new Set([...urlAssetExtensions, '.json'])
     for (const name of [
       ...(await readdir(fileAssets.directory, { recursive: true })),
-      ...publicFiles,
+      ...publicFiles.map(({ name }) => name),
     ])
       extensions.add(extname(name).toLowerCase())
     extensions.delete('')
@@ -687,6 +705,7 @@ import {createWebServer} from ${localFile('packages/one-bundler/src/webServer')}
 ${loaderRequestImport}
 ${fileAssetsEntry}
 const info=${JSON.stringify(info)};
+const publicFiles=new Set(${JSON.stringify(publicPaths)});
 ${canonicalAssetRequest ? `const encodedAssets=${JSON.stringify(workerAssetPaths)};` : ''}
 ${
   browserWorkerPaths.length
@@ -698,7 +717,11 @@ const modules={pages,api:{${importMap(api)}},middlewares:{${importMap(middleware
 // generated filenames keep URL escapes and reserved characters as literal bytes on
 // disk, and the asset binding redirects any path that is not its component-encoded form
 const assetPath=(path)=>path.split('/').map(encodeURIComponent).join('/');
-const handler=createWebServer(info,modules,${needsRenderer ? 'async()=>createServerApp()' : 'undefined'},getSetupPromise);
+const handler=createWebServer(info,modules,${needsRenderer ? 'async()=>createServerApp()' : 'undefined'},getSetupPromise,undefined,(pathname,request,env)=>{
+  const assets=env?.ASSETS${fileAssets ? '??fileAssets' : ''};
+  // middleware sets headers on the answer, and those an assets binding returns are read-only
+  if(assets&&publicFiles.has(pathname))return async()=>{const file=await assets.fetch(request);return new Response(file.body,file)};
+});
 export default {async fetch(request,env,ctx){
   const assets=env?.ASSETS${fileAssets ? '??fileAssets' : ''};
   ${readLoaderAsset}

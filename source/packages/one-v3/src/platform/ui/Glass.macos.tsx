@@ -11,6 +11,7 @@ export function Glass({
   style,
   variant: _variant,
   tint: _tint,
+  fallback: _fallback,
   interactive = false,
   skin,
   skinState,

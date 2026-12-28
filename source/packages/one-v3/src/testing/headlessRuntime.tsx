@@ -7,12 +7,13 @@ import { COMMIT_WORDS, Personality, PointerPhase } from '@one/runtime/web/coreCo
 import { installDOMGlobals } from '@one/runtime/web/dom-window'
 import {
   createRoot,
+  flushDOMUpdates,
   onReactRenderError,
   PeachInstance,
 } from '@one/runtime/web/react-client'
 import { createWasmCore } from '@one/runtime/web/standalone-wasm-link'
 import { textEditTypes } from '@one/runtime/web/text-contract'
-import { closurePainter } from '@one/runtime/web/wasm-core'
+import { closurePainter, type Painter } from '@one/runtime/web/wasm-core'
 import { attachWasmFocus, attachWasmHtml } from '@one/runtime/web/wasm-html'
 import type { virtualClock } from './clock'
 import type {
@@ -36,6 +37,8 @@ import type { ReactNode } from 'react'
 export type HeadlessHost = {
   wasm: WebAssembly.Module
   font: Uint8Array
+  scale?: number
+  loadImage?: Painter['loadImage']
   options: OpenOptions
   clock: ReturnType<typeof virtualClock>
   storage: StorageHost
@@ -44,7 +47,7 @@ export type HeadlessHost = {
 }
 
 export type HeadlessMount = {
-  core: Awaited<ReturnType<typeof createWasmCore>> &
+  core: Awaited<ReturnType<typeof createWasmCore<ReturnType<typeof closurePainter>>>> &
     Pick<ReturnType<typeof attachWasmLists>, 'listItemFrame'>
   surface: PeachSurface
   root: ReturnType<typeof createRoot>
@@ -105,7 +108,7 @@ export async function mountHeadless(
     width: host.options.width ?? 390,
     height: host.options.height ?? 844,
     dark: host.options.appearance === 'dark',
-    scale: 1,
+    scale: host.scale ?? 1,
     personality: Personality.none,
     safeLeft: 0,
     cornerRadii: [0, 0, 0, 0],
@@ -131,7 +134,14 @@ export async function mountHeadless(
     checkRenderError()
   }
   const core = attachWasmLists(
-    attachWasmFocus(attachWasmHtml(await createWasmCore(host.wasm, closurePainter))),
+    attachWasmFocus(
+      attachWasmHtml(
+        await createWasmCore(host.wasm, (abi) => ({
+          ...closurePainter(abi),
+          loadImage: host.loadImage,
+        })),
+      ),
+    ),
   )
   await core.font(host.font)
   const surface = core.createSurface(device)
@@ -175,7 +185,9 @@ export async function mountHeadless(
   const tick = (time: number) => {
     frameRequested = false
     core.advance(surface, time)
-    root.dispatch(core.drainEvents())
+    const events = core.drainEvents()
+    if (host.loadImage && events.length) flushDOMUpdates(() => root.dispatch(events))
+    else root.dispatch(events)
     const sample = sampleValues
     sampleValues = undefined
     sample?.()
@@ -209,7 +221,7 @@ export async function mountHeadless(
   }
 
   function renderedText(node: PeachInstance): string {
-    if (node.nodeType !== 3) return node.children.map(renderedText).join('')
+    if (node.nodeType !== 3) return node.mounted.map(renderedText).join('')
     const text = node.textContent
     const style = core.computedStyle?.(node.node)
     if (!style) return text
@@ -265,7 +277,7 @@ export async function mountHeadless(
     function visit(node: PeachInstance) {
       if (['HEAD', 'SCRIPT', 'STYLE', 'NOSCRIPT'].includes(node.tagName)) return
       const before = found.length
-      for (const child of node.children) if (child.nodeType !== 3) visit(child)
+      for (const child of node.mounted) if (child.nodeType !== 3) visit(child)
       if (found.length === before && normalize(node.textContent) === text)
         found.push(node)
     }
@@ -292,8 +304,8 @@ export async function mountHeadless(
     },
     clock: {
       advance,
-      async settle() {
-        await clock.settle()
+      async settle(options) {
+        await clock.settle(options)
         checkRenderError()
       },
     },

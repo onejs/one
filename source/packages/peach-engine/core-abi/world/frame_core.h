@@ -95,7 +95,7 @@ struct GpuLight {
 struct GpuAtlasTile {
   float viewProj[16];
   float rectBias[4];     // x, y, size (atlas UV 0..1), depthBias
-  float filterParams[4]; // normalBias, softness, filterKind, unused
+  float filterParams[4]; // normalBias, softness, filterKind, cube face border (0 for a spot)
 };
 
 struct AtlasTileDesc {

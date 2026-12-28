@@ -10,6 +10,7 @@ import android.widget.DatePicker;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 
 final class PeachDOMDateInput extends PeachDOMPicker {
   private final BiConsumer<String, String> emit;
@@ -35,8 +36,8 @@ final class PeachDOMDateInput extends PeachDOMPicker {
   }
   private Dialog picker;
 
-  PeachDOMDateInput(Context context, BiConsumer<String, String> emit) {
-    super(context);
+  PeachDOMDateInput(Context context, BooleanSupplier canStartTouch, BiConsumer<String, String> emit) {
+    super(context, canStartTouch);
     this.emit = emit;
   }
 

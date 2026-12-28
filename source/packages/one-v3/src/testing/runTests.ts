@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { createBunPlugin } from '@one/bundler/bun'
@@ -23,6 +23,7 @@ export type TestResult = {
   error?: string
   trace?: TraceCommit[]
   performance?: PerformanceResult[]
+  captures?: string[]
 }
 
 export type TestSuite = {
@@ -62,6 +63,7 @@ export async function runTests(
   const resources = createUrlResource(root)
   const wallNow = performance.now.bind(performance)
   const results: TestResult[] = []
+  const captured = new Set<string>()
   const outdir = await mkdtemp(join(tmpdir(), 'one-authored-tests-'))
   try {
     for (const [index, file] of files.entries()) {
@@ -115,6 +117,7 @@ export async function runTests(
         const events: TraceCommit[] = []
         const samples: PerformanceResult[] = []
         const drivers: Driver[] = []
+        const captures: string[] = []
         testSession({
           tests: registration.tests,
           target,
@@ -126,6 +129,19 @@ export async function runTests(
             )
             drivers.push(driver)
             return driver
+          },
+          async capture(file) {
+            if (!/^[\w-][\w.-]*$/.test(file))
+              throw new Error(
+                'Name a capture with letters, digits, dots, dashes and underscores',
+              )
+            if (captured.has(file)) throw new Error(`This run already captured ${file}`)
+            captured.add(file)
+            const path = resolve(root, '.one/captures', target, file)
+            await mkdir(join(path, '..'), { recursive: true })
+            await rm(path, { force: true })
+            captures.push(path)
+            return path
           },
         })
         let error: string | undefined
@@ -157,6 +173,7 @@ export async function runTests(
           error,
           trace: trace ? events : undefined,
           performance: fps ? samples : undefined,
+          captures: captures.length ? captures : undefined,
         })
       }
     }
@@ -183,6 +200,7 @@ export function printTestResults(
         console.log(
           `  ${entry.atMs.toFixed(2)} virtual ms · ${entry.commitMs.toFixed(2)} ms commit · ${entry.operations.join(', ')}`,
         )
+      for (const file of test.captures ?? []) console.log(`  ${file}`)
       for (const sample of test.performance ?? [])
         console.log(`  ${formatPerformance(sample)}`)
     }

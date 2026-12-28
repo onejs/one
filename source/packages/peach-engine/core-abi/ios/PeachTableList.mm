@@ -395,6 +395,39 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   if (selected) [cell setSelected:YES animated:NO];
 }
 
+// previous indices of the rows an update reordered, leaving out the most rows that kept their order
+static NSIndexSet* PeachMovedTableRows(NSArray<NSString*>* previous, NSArray<NSString*>* next) {
+  const NSUInteger shared = MIN(previous.count, next.count);
+  NSUInteger start = 0, end = 0;
+  while (start < shared && [previous[start] isEqualToString:next[start]]) ++start;
+  while (end < shared - start &&
+         [previous[previous.count - 1 - end] isEqualToString:next[next.count - 1 - end]]) ++end;
+  NSMutableIndexSet* moved = [NSMutableIndexSet indexSet];
+  if (start + end >= shared) return moved;
+  NSMutableDictionary<NSString*, NSNumber*>* places = [NSMutableDictionary dictionary];
+  for (NSUInteger index = start; index < next.count - end; ++index) places[next[index]] = @(index);
+  std::vector<NSUInteger> tails;
+  std::vector<std::pair<NSUInteger, size_t>> rows;
+  for (NSUInteger row = start; row < previous.count - end; ++row) {
+    NSNumber* place = places[previous[row]];
+    if (!place) continue;
+    const auto tail = std::lower_bound(tails.begin(), tails.end(), place.unsignedIntegerValue);
+    rows.emplace_back(row, tail - tails.begin());
+    if (tail == tails.end()) tails.push_back(place.unsignedIntegerValue);
+    else *tail = place.unsignedIntegerValue;
+  }
+  size_t length = tails.size();
+  NSUInteger bound = NSNotFound;
+  for (size_t index = rows.size(); index--;) {
+    const NSUInteger place = places[previous[rows[index].first]].unsignedIntegerValue;
+    if (length && rows[index].second == length - 1 && place < bound) {
+      bound = place;
+      --length;
+    } else [moved addIndex:rows[index].first];
+  }
+  return moved;
+}
+
 @implementation PeachTableList {
   peach_core* _core;
   peach_surface _surface;
@@ -1216,10 +1249,14 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   const BOOL preserveOffset = !_commandScrolling && !anchors && _hasMountedTable;
   if (!followTop && !_commandScrolling && anchors && previousViewport.origin.y > -previousTopInset) {
     const CGRect region = UIEdgeInsetsInsetRect(previousViewport, indicator);
-    NSIndexPath* path = [_table indexPathsForRowsInRect:region].firstObject;
-    if (path && path.row < (NSInteger)_mountedKeys.count) {
+    NSIndexSet* moved = _keysDirty ? PeachMovedTableRows(_mountedKeys, _keys) : nil;
+    for (NSIndexPath* path in [_table indexPathsForRowsInRect:region]) {
+      if (path.row >= (NSInteger)_mountedKeys.count) break;
+      // the first row that stayed holds the view. one that moved away would drag it along.
+      if (_keysDirty && ([moved containsIndex:path.row] || ![self indexForKey:_mountedKeys[path.row]])) continue;
       anchorKey = _mountedKeys[path.row];
       anchorPosition = CGRectGetMinY([_table rectForRowAtIndexPath:path]) - previousViewport.origin.y;
+      break;
     }
   }
   if (!_retainedRowsHost) {

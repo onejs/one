@@ -91,6 +91,7 @@ type LinuxAddon = {
   requestFrame(id?: string): void
   headlessFrame(x?: number, y?: number, value?: string): false | Promise<boolean>
   headlessSnapshot(): unknown
+  headlessUnsettled(): string
   setColorScheme(scheme: WindowAppearance): void
   desktopWindow(op: 'configure', stay: number): void
   desktopWindow(
@@ -594,6 +595,11 @@ const headlessControl =
       const { pathname } = new URL(request.url)
       if (pathname === '/ready' && request.method === 'GET')
         return new Response(null, { status: (await native.headlessFrame()) ? 204 : 503 })
+      if (pathname === '/unsettled' && request.method === 'GET') {
+        // the frame asked for shows what the app changed last
+        await native.headlessFrame()
+        return new Response(native.headlessUnsettled())
+      }
       if (pathname === '/accessibility' && request.method === 'GET')
         return Response.json(native.headlessSnapshot())
       if ((pathname !== '/tap' && pathname !== '/fill') || request.method !== 'POST')

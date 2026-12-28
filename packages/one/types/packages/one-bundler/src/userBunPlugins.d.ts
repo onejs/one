@@ -1,4 +1,4 @@
-import type { CompilerPlugin } from "./types.js";
+import type { BuildEnvironment, CompilerPlugin } from "./types.js";
 type PluginTarget = 'bun' | 'node' | 'browser';
 type PluginFilter = {
     filter: RegExp;
@@ -22,6 +22,7 @@ interface PluginBuilder {
     config: {
         root?: string;
         target?: PluginTarget;
+        define?: Record<string, string>;
         entrypoints: string[];
         plugins: BunPlugin[];
     };
@@ -47,5 +48,5 @@ export interface BunPlugin {
 interface UserCompilerPlugin extends CompilerPlugin {
     matchesResolve?: (specifier: string) => boolean;
 }
-export declare function userBunPlugins(plugins: readonly BunPlugin[] | undefined, root: string, target: PluginTarget): Promise<UserCompilerPlugin[]>;
+export declare function userBunPlugins(plugins: readonly BunPlugin[] | undefined, root: string, target: PluginTarget, mode: BuildEnvironment['mode']): Promise<UserCompilerPlugin[]>;
 export {};

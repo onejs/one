@@ -157,11 +157,7 @@ function OpenAndroidViewport({
             autoFocus
             contain={dialog.modal}
             restore
-            style={
-              sheet
-                ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }
-                : { flex: 1 }
-            }
+            style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
             onKeyDown={(event) => {
               if (
                 event.key !== 'Escape' ||

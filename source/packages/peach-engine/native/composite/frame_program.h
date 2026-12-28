@@ -909,8 +909,16 @@ class FrameProgram {
         }
         const bool surface = effect == kSurfaceGroup;
         const double scale = surface ? std::hypot(layer.fields[kMatrix], layer.fields[kMatrix + 1]) : 1;
-        const double sigma = surface ? (scale > 0 ? layer.fields[kEffectParams] / scale : 0)
-                                    : effect == kBlurGroup || effect == kUIMaterialGroup ? layer.fields[kEffectParams] : 0;
+        const double kScaleAbs = std::abs(layer.fields[kScale]);
+        const double blurScaleX = effect == kBlurGroup
+            ? std::hypot(layer.fields[kMatrix], layer.fields[kMatrix + 1]) * kScaleAbs : 1.0;
+        const double blurScaleY = effect == kBlurGroup
+            ? std::hypot(layer.fields[kMatrix + 4], layer.fields[kMatrix + 5]) * kScaleAbs : 1.0;
+        const double sigmaX = surface ? (scale > 0 ? layer.fields[kEffectParams] / scale : 0)
+                                      : effect == kBlurGroup ? layer.fields[kEffectParams] * blurScaleX
+                                      : effect == kUIMaterialGroup ? layer.fields[kEffectParams] : 0;
+        const double sigmaY = effect == kBlurGroup ? layer.fields[kEffectParams] * blurScaleY : sigmaX;
+        const double sigma = std::max(sigmaX, sigmaY);
         Layer groupQuad = layer;
         if (effect == kPlainGroup && groupQuad.fields[kEffectParams + 2] > 0 && groupQuad.fields[kEffectParams + 3] > 0) {
           const double ox = groupQuad.fields[kEffectParams], oy = groupQuad.fields[kEffectParams + 1];
@@ -931,7 +939,9 @@ class FrameProgram {
         const bool tinted = layer.fields[kRecolor + 10] > 0;
         Target content = surface ? take(bounds[2], bounds[3], 0, 0) : acquire(group, bounds, sigma);
         const bool spared = sigma > 0 || recolors(effect) || effect == kUIMaterialGroup;
-        const Target spare = !spared ? content : surface ? take(bounds[2], bounds[3], 0, 0) : acquire(group, bounds, sigma);
+        const Target spare = !spared ? content
+            : surface ? take(bounds[2], bounds[3], 0, 0)
+            : take(content.width, content.height, content.x, content.y);
         // a group that holds a backdrop reader, or whose effect reads what is under it, starts as
         // that: its readers sample it as the rows before them leave it, as they would the root
         // target, and its quad puts the same pixels back wherever no row drew
@@ -977,8 +987,8 @@ class FrameProgram {
             recipe(layer, content.view, spare.view, area);
             blurRegion(spare, content, area, sigma, false);
           }
-        } else if (sigma > 0) {
-          blurRegion(content, spare, area, sigma, false);
+        } else if (sigmaX > 0 && sigmaY > 0) {
+          blurRegion(content, spare, area, sigmaX, sigmaY, false);
         }
         if (surface) {
           Layer backing = layers[group];
@@ -1038,9 +1048,31 @@ class FrameProgram {
       return std::min(limit, (whole + kPoolBucket - 1) / kPoolBucket * kPoolBucket);
     };
     uint32_t w = bucket(r - l, width), h = bucket(b - t, height);
-    // a sliding screen exposes a different strip each frame. grow only its moving axis geometrically.
-    if (h == height) w = std::min(width, std::bit_ceil(w));
-    else if (w == width) h = std::min(height, std::bit_ceil(h));
+    // reuse an idle offscreen that fits the group inside the surface so scaling cards
+    // do not accumulate one texture per intermediate bucket.
+    Pooled* best = nullptr;
+    uint64_t bestArea = UINT64_MAX;
+    for (Pooled& pooled : pool_) {
+      if (pooled.busy || pooled.width < w || pooled.height < h ||
+          pooled.width > width || pooled.height > height)
+        continue;
+      const uint64_t area = static_cast<uint64_t>(pooled.width) * pooled.height;
+      if (area < bestArea) {
+        best = &pooled;
+        bestArea = area;
+        if (pooled.width == w && pooled.height == h) break;
+      }
+    }
+    if (best) {
+      best->busy = best->used = true;
+      return {best->offscreen.texture, best->offscreen.view,
+              std::min(static_cast<uint32_t>(l), width - best->width),
+              std::min(static_cast<uint32_t>(t), height - best->height),
+              best->width, best->height};
+    }
+    // a moving or scaling group exposes different sizes across frames; grow geometrically.
+    if (w > kPoolBucket) w = std::min(width, std::bit_ceil(w));
+    if (h > kPoolBucket) h = std::min(height, std::bit_ceil(h));
     return take(w, h, std::min(static_cast<uint32_t>(l), width - w), std::min(static_cast<uint32_t>(t), height - h));
   }
 
@@ -1339,7 +1371,13 @@ class FrameProgram {
   void colorMatrix(Op& current, size_t row, const Target& content, const Target& spare,
                    WGPUTexture texture, WGPUTextureView target, const std::array<uint32_t, 4>& scissor,
                    const std::array<uint32_t, 4>& bounds) {
-    markTargetDirtyAll(texture);
+    const uint32_t rl = std::max(bounds[0], scissor[0]), rt = std::max(bounds[1], scissor[1]);
+    const uint32_t rr = std::min(bounds[0] + bounds[2], scissor[0] + scissor[2]);
+    const uint32_t rb = std::min(bounds[1] + bounds[3], scissor[1] + scissor[3]);
+    if (rr <= rl || rb <= rt) return;
+    const int dirtyRect[4] = {static_cast<int>(rl), static_cast<int>(rt),
+                              static_cast<int>(rr), static_cast<int>(rb)};
+    markTargetDirty(texture, dirtyRect);
     const Layer& layer = (*layers_)[row];
     ops_.push_back(std::move(current));
     Op mask{spare.view, true, false, {bounds[0], bounds[1], bounds[2], bounds[3]}, {}};
@@ -1359,10 +1397,7 @@ class FrameProgram {
       uniforms[15] = -1;
       for (int k = 0; k < 4; k++) uniforms[16 + k] = static_cast<float>(layer.fields[kEffectParams + k]);
     }
-    const uint32_t rl = std::max(bounds[0], scissor[0]), rt = std::max(bounds[1], scissor[1]);
-    const uint32_t rr = std::min(bounds[0] + bounds[2], scissor[0] + scissor[2]);
-    const uint32_t rb = std::min(bounds[1] + bounds[3], scissor[1] + scissor[3]);
-    Op recolor{target, false, false, {rl, rt, rr > rl ? rr - rl : 0, rb > rt ? rb - rt : 0}, {}};
+    Op recolor{target, false, false, {rl, rt, rr - rl, rb - rt}, {}};
     recolor.colorMatrix = static_cast<int>(colorMatrixOps_.size());
     colorMatrixOps_.push_back({texture, spare.view, stage(uniforms, sizeof(uniforms))});
     ops_.push_back(std::move(recolor));
@@ -1769,11 +1804,11 @@ class FrameProgram {
 
   // downsample large blurs into a pyramid so wide retina blurs stay bounded in gpu taps
   void blurRegion(const Target& src, const Target& scratch, const std::array<uint32_t, 4>& bounds,
-                  double sigma, bool normalize) {
+                  double sigmaX, double sigmaY, bool normalize) {
     const uint32_t bw = bounds[2], bh = bounds[3];
-    if (sigma <= 4.0 || bw < 16 || bh < 16) {
-      blur(src.view, scratch.view, 1, 0, sigma, bounds, normalize);
-      blur(scratch.view, src.view, 0, 1, sigma, bounds, normalize);
+    if (std::min(sigmaX, sigmaY) <= 4.0 || bw < 16 || bh < 16) {
+      blur(src.view, scratch.view, 1, 0, sigmaX, bounds, normalize);
+      blur(scratch.view, src.view, 0, 1, sigmaY, bounds, normalize);
       return;
     }
     std::vector<Target> levels;
@@ -1785,8 +1820,8 @@ class FrameProgram {
               static_cast<float>(bw), static_cast<float>(bh)},
              {0, 0, curW, curH}, true);
     while (levels.size() < 4 && curW >= 16 && curH >= 16 &&
-           sigma / (static_cast<double>(bw) / curW) > 4.0 &&
-           sigma / (static_cast<double>(bh) / curH) > 4.0) {
+           sigmaX / (static_cast<double>(bw) / curW) > 4.0 &&
+           sigmaY / (static_cast<double>(bh) / curH) > 4.0) {
       const uint32_t prevW = curW, prevH = curH;
       curW = std::max<uint32_t>(4, (curW + 1) / 2);
       curH = std::max<uint32_t>(4, (curH + 1) / 2);
@@ -1796,17 +1831,22 @@ class FrameProgram {
                {0, 0, curW, curH}, true);
       levels.push_back(next);
     }
-    const double sigmaX = sigma / (static_cast<double>(bw) / curW);
-    const double sigmaY = sigma / (static_cast<double>(bh) / curH);
+    const double sx = sigmaX / (static_cast<double>(bw) / curW);
+    const double sy = sigmaY / (static_cast<double>(bh) / curH);
     Target tmp = take(curW, curH, 0, 0);
     const std::array<uint32_t, 4> small{0, 0, curW, curH};
-    blur(levels.back().view, tmp.view, 1, 0, sigmaX, small, normalize);
-    blur(tmp.view, levels.back().view, 0, 1, sigmaY, small, normalize);
+    blur(levels.back().view, tmp.view, 1, 0, sx, small, normalize);
+    blur(tmp.view, levels.back().view, 0, 1, sy, small, normalize);
     release(tmp);
     resample(levels.back().view, src.view,
              {0.0f, 0.0f, static_cast<float>(curW), static_cast<float>(curH)},
              bounds, false);
     for (const Target& level : levels) release(level);
+  }
+
+  void blurRegion(const Target& src, const Target& scratch, const std::array<uint32_t, 4>& bounds,
+                  double sigma, bool normalize) {
+    blurRegion(src, scratch, bounds, sigma, sigma, normalize);
   }
 
   // a material group's recipe from `from` into `to` over `bounds`

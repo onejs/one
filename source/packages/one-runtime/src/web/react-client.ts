@@ -53,7 +53,9 @@ import {
 } from '../core/web/dom-attributes'
 import {
   fillFormData,
+  formControls,
   formOwner,
+  isFormControl,
   registerDOMForm,
   setCustomValidity,
   validateForm,
@@ -781,7 +783,7 @@ declare module 'react' {
   function createElement<Tag extends keyof JSX.IntrinsicElements & `peach-${string}`>(
     type: Tag,
     props?: (Attributes & JSX.IntrinsicElements[Tag]) | null,
-    ...children: ReactNode[]
+    ...mounted: ReactNode[]
   ): ReactElement
 
   namespace JSX {
@@ -823,7 +825,8 @@ export class PeachInstance extends ElementImage {
   node: PeachNode = NODE_NONE
   recognizer: PeachRecognizer = NODE_NONE
   resource: PeachResource = 0
-  readonly children: PeachInstance[] = []
+  // what React mounted here, texts included
+  readonly mounted: PeachInstance[] = []
   directText?: PeachInstance
   nativeContainer?: NativeContainerSpec
   // a platform host type's name and the props React gave it (registerContainerHost)
@@ -1056,7 +1059,11 @@ export class PeachInstance extends ElementImage {
   }
 
   get parentElement(): PeachInstance | null {
-    return this.parent instanceof PeachInstance ? this.parent : null
+    return domParent(this)
+  }
+
+  get children() {
+    return new DOMList(this.mounted.filter((child) => child.nodeType !== 3))
   }
 
   get nodeType() {
@@ -1072,24 +1079,23 @@ export class PeachInstance extends ElementImage {
   }
 
   get firstChild(): PeachInstance | null {
-    return this.children[0] ?? null
+    return this.mounted[0] ?? null
   }
 
   get lastChild(): PeachInstance | null {
-    return this.children.at(-1) ?? null
+    return this.mounted.at(-1) ?? null
   }
 
   get childNodes() {
-    return new DOMList(this.children)
+    return new DOMList(this.mounted)
   }
 
   get textContent(): string {
-    return this.nodeValue ?? this.children.map((child) => child.textContent).join('')
+    return this.nodeValue ?? this.mounted.map((child) => child.textContent).join('')
   }
 
   get parentNode(): PeachInstance | DOMDocument | null {
-    if (this.parent instanceof PeachInstance) return this.parent
-    return this.parent ? domDocument : null
+    return domParent(this) ?? (this.parent ? domDocument : null)
   }
 
   get tagName() {
@@ -1152,15 +1158,15 @@ export class PeachInstance extends ElementImage {
   }
 
   get tHead(): PeachInstance | null {
-    return this.children.find((child) => child.dom?.tag === 'thead') ?? null
+    return this.mounted.find((child) => child.dom?.tag === 'thead') ?? null
   }
 
   get tFoot(): PeachInstance | null {
-    return this.children.find((child) => child.dom?.tag === 'tfoot') ?? null
+    return this.mounted.find((child) => child.dom?.tag === 'tfoot') ?? null
   }
 
   get caption(): PeachInstance | null {
-    return this.children.find((child) => child.dom?.tag === 'caption') ?? null
+    return this.mounted.find((child) => child.dom?.tag === 'caption') ?? null
   }
 
   get rowIndex() {
@@ -1373,6 +1379,35 @@ export class PeachInstance extends ElementImage {
 
   reset() {
     if (this.dom?.tag === 'form') resetForm(this)
+  }
+
+  get form(): PeachInstance | null | undefined {
+    return isFormControl(this) ? (formOwner(this) ?? null) : undefined
+  }
+
+  get elements(): DOMList<PeachInstance> | undefined {
+    return this.dom?.tag === 'form' ? new DOMList(formControls(this)) : undefined
+  }
+
+  get htmlFor(): string | undefined {
+    return this.dom?.tag === 'label' ? (this.getAttribute('for') ?? '') : undefined
+  }
+
+  get control(): PeachInstance | null | undefined {
+    return this.dom?.tag === 'label' ? (labeledControl(this) ?? null) : undefined
+  }
+
+  get labels(): DOMList<PeachInstance> | null | undefined {
+    if (!this.dom || !LABELABLE.has(this.dom.tag)) return undefined
+    if (this.dom.tag === 'input' && inputType(this.dom.props.type) === 'hidden')
+      return null
+    return new DOMList(
+      [...this.container.nodes.values()]
+        .filter((node) => node.dom?.tag === 'label' && labeledControl(node) === this)
+        .sort((a, b) =>
+          a.compareDocumentPosition(b) & DOCUMENT_POSITION.following ? -1 : 1,
+        ),
+    )
   }
 
   requestSubmit(submitter?: PeachInstance) {
@@ -1597,18 +1632,25 @@ export class PeachInstance extends ElementImage {
   }
 
   contains(other: PeachInstance | null) {
-    for (let node: Parent | null = other; node; node = parentInstance(node))
-      if (node === this) return true
+    for (let node = other; node; node = domParent(node)) if (node === this) return true
     return false
   }
 
   private selectByQuery(selector: string, query: SelectorQuery) {
-    const { core, nodes } = this.container
+    const { core, nodes, root } = this.container
+    // a box without a tag, such as an app's outermost, has no style record to search from
+    const untagged =
+      !this.dom && (query === SelectorQuery.first || query === SelectorQuery.all)
     return core
-      .querySelector(this.node, query, String(selector), compileDOMSelector)
+      .querySelector(
+        untagged ? root.node : this.node,
+        untagged ? SelectorQuery.all : query,
+        String(selector),
+        compileDOMSelector,
+      )
       .flatMap((handle) => {
         const match = nodes.get(handle)
-        return match ? [match] : []
+        return match && (!untagged || this.contains(match)) ? [match] : []
       })
   }
 
@@ -1634,7 +1676,7 @@ export class PeachInstance extends ElementImage {
     if (other === this) return 0
     const path = (node: PeachInstance) => {
       const nodes: Parent[] = []
-      for (let at: Parent | null = node; at; at = parentInstance(at)) nodes.unshift(at)
+      for (let at: Parent | null = node; at; at = nodeParent(at)) nodes.unshift(at)
       return nodes
     }
     const mine = path(this)
@@ -1651,9 +1693,12 @@ export class PeachInstance extends ElementImage {
       return DOCUMENT_POSITION.containedBy | DOCUMENT_POSITION.following
     if (shared === theirs.length)
       return DOCUMENT_POSITION.contains | DOCUMENT_POSITION.preceding
-    const { children } = mine[shared - 1]!
+    const { mounted } = mine[shared - 1]!
+    // a portal's content comes after what its host already holds
     const order = (node: Parent | undefined) =>
-      children.findIndex((child) => child === node)
+      node instanceof PeachInstance && mounted.includes(node)
+        ? mounted.indexOf(node)
+        : mounted.length
     return order(mine[shared]) < order(theirs[shared])
       ? DOCUMENT_POSITION.following
       : DOCUMENT_POSITION.preceding
@@ -1730,7 +1775,7 @@ export class PeachInstance extends ElementImage {
     const own = effectTimes(this).map((times) => elementAnimation(this, times))
     const all = [...own, ...elementAnimations(this)]
     if (!options?.subtree) return all
-    return [...all, ...this.children.flatMap((child) => child.getAnimations(options))]
+    return [...all, ...this.mounted.flatMap((child) => child.getAnimations(options))]
   }
 }
 
@@ -1749,6 +1794,15 @@ const DOCUMENT_POSITION = {
 function parentInstance(node: Parent) {
   return node instanceof PeachInstance ? node.parent : null
 }
+
+// a portal's content sits in its host, while its events go to its React parent
+function domParent(node: PeachInstance): PeachInstance | null {
+  if (node.placedPortalTarget) return node.placedPortalTarget
+  return node.parent instanceof PeachInstance ? node.parent : null
+}
+
+const nodeParent = (node: Parent) =>
+  node instanceof PeachInstance ? (domParent(node) ?? node.parent) : null
 
 const NO_FOCUS_RECORD = [0, 0] as const
 const NATIVE_FIELD_RECORD = [
@@ -2242,7 +2296,7 @@ export type PeachRoot = {
   unmount(): void
 }
 
-type Parent = { node: PeachNode; children: PeachInstance[] }
+type Parent = { node: PeachNode; mounted: PeachInstance[] }
 
 // a portal host from the render can be removed earlier in the same commit.
 function livePortalTarget(target: PeachInstance | undefined) {
@@ -2608,7 +2662,7 @@ function applyProps(
   const portal = livePortalTarget(next.portalTarget)
   if (previous && parent && instance.placedPortalTarget !== portal) {
     instance.placedPortalTarget = portal
-    placeNativeChild(txn, parent, instance, parent.children.indexOf(instance))
+    placeNativeChild(txn, parent, instance, parent.mounted.indexOf(instance))
   }
   const accessibility = next.accessibility,
     priorAccessibility = previous?.accessibility
@@ -2781,7 +2835,7 @@ function applyProps(
   if (bits !== (previous ? observed(previous, instance.parent, instance) : 0))
     txn.observe(node, bits)
   if (!!next.onChildFrame !== !!previous?.onChildFrame)
-    for (const child of instance.children)
+    for (const child of instance.mounted)
       if (child.node !== NODE_NONE)
         txn.observe(
           child.node,
@@ -2804,7 +2858,7 @@ function applyProps(
 }
 
 function markDescendantControls(instance: PeachInstance) {
-  for (const child of instance.children) {
+  for (const child of instance.mounted) {
     if (isDOMInput(child.dom?.tag) || child.dom?.tag === 'select')
       instance.container.domControls.add(child)
     markDescendantControls(child)
@@ -2917,7 +2971,7 @@ function queueDOMToggle(instance: PeachInstance, state: DOMToggleState, before: 
 }
 
 function detailsSummary(instance: PeachInstance) {
-  return instance.children.find((child) => child.dom?.tag === 'summary')
+  return instance.mounted.find((child) => child.dom?.tag === 'summary')
 }
 
 function prepareDetails(instance: PeachInstance) {
@@ -2936,7 +2990,7 @@ function prepareDetails(instance: PeachInstance) {
       txn.insert(
         instance.node,
         header.node,
-        instance.children.find((child) => !child.presentation)?.node ?? NODE_NONE,
+        instance.mounted.find((child) => !child.presentation)?.node ?? NODE_NONE,
         NODE_NONE,
       )
     }
@@ -2956,7 +3010,7 @@ function prepareDetails(instance: PeachInstance) {
     setDetailsOpen(instance, authoredOpen)
   }
   const summary = detailsSummary(instance)
-  for (const child of instance.children) {
+  for (const child of instance.mounted) {
     const hidden = child === summary ? !!state.header : !state.open
     if (child.disclosureHidden === hidden) continue
     child.disclosureHidden = hidden
@@ -3110,11 +3164,11 @@ function preparePresentation(instance: PeachInstance) {
     const previous = state.host
       ? ([...anchors.keys()].findLast(
           (anchor) => anchors.get(anchor)?.presentation?.host === state.host,
-        ) ?? state.host.children.at(-1))
+        ) ?? state.host.mounted.at(-1))
       : ([...anchors.keys()].findLast(
           (anchor) => !anchors.get(anchor)?.presentation?.host,
         ) ??
-        container.root.children.findLast(
+        container.root.mounted.findLast(
           (child) => !child.presentation && !child.placedPortalTarget,
         ))
     txn.insert(
@@ -3190,7 +3244,7 @@ function syncTopLayerAccessibility(container: Container, txn: Commit) {
   const modal = layers.findLastIndex(
     ([, instance]) => instance.presentation?.open && instance.presentation.modal,
   )
-  for (const child of container.root.children) {
+  for (const child of container.root.mounted) {
     if (!child.presentation) setHidden(child, modal !== -1)
   }
   layers.forEach(([anchor], index) => setHidden(anchor, index < modal))
@@ -3299,7 +3353,7 @@ function labeledControl(label: PeachInstance): PeachInstance | undefined {
     return undefined
   }
   const search = (node: PeachInstance): PeachInstance | undefined => {
-    for (const child of node.children) {
+    for (const child of node.mounted) {
       if (child.dom && LABELABLE.has(child.dom.tag)) return child
       const found = search(child)
       if (found) return found
@@ -3839,7 +3893,11 @@ function domPointers(container: Container) {
       hit: (x, y, root) => hitElement(container, x, y, root),
       rect: (node) =>
         node.isConnected ? container.core.nodeBoundingClientRect(node.node) : undefined,
-      contains: (ancestor, node) => ancestor.contains(node),
+      contains(ancestor, node) {
+        for (let at: Parent | null = node; at; at = parentInstance(at))
+          if (at === ancestor) return true
+        return false
+      },
       parent(node) {
         for (let at = node.parent; at instanceof PeachInstance; at = at.parent)
           if (at.dom && at.dom.tag !== '#text') return at
@@ -4109,7 +4167,7 @@ function refreshStylesheets(container: Container) {
     const sheets: [PeachInstance | string, NativeStylesheet['source'], boolean?][] = []
     let registryPlaced = false
     const visit = (parent: Parent) => {
-      for (const child of parent.children) {
+      for (const child of parent.mounted) {
         if (child.dom?.tag !== 'style') {
           visit(child)
         } else if (child.dom.props.peachStylesheet) {
@@ -4604,7 +4662,7 @@ function materialize(
     const nodes: PeachInstance[] = []
     const visit = (node: PeachInstance) => {
       nodes.push(node)
-      for (const child of node.children) visit(child)
+      for (const child of node.mounted) visit(child)
     }
     visit(instance)
     if (
@@ -4773,7 +4831,7 @@ function materialize(
     txn.setActivityVisibility(instance.node, true)
   if (detached) return
   let sibling = NODE_NONE
-  for (const child of instance.children) {
+  for (const child of instance.mounted) {
     if (child.props.svgShape && !(native && child.svgFacts)) continue
     const target = livePortalTarget(child.props.portalTarget)
     child.placedPortalTarget = target
@@ -4851,7 +4909,7 @@ function release(
   if (container.retained.size)
     for (const [child, removeNow] of container.retained)
       if (child.parent === instance) removeNow()
-  for (const child of instance.children)
+  for (const child of instance.mounted)
     release(container, txn, child, retiredOwner, retirement)
   releaseInstance(container, txn, instance, retirement)
 }
@@ -5069,7 +5127,7 @@ function prepareDetachedTree(
       entry.size = eligible ? 1 : 0
       if (!eligible) allEligible = false
       let previous: PeachInstance | undefined
-      for (const child of instance.children) {
+      for (const child of instance.mounted) {
         candidates.push({
           instance: child,
           parent: instance,
@@ -5221,7 +5279,7 @@ function vectorChildren(
     out: SvgNode[] | undefined,
     parentReference: number | undefined,
   ) => {
-    const children = parent.children
+    const children = parent.mounted
     for (let index = 0; index < children.length; index++) {
       const child = children[index]!
       const shape = child.props.svgShape
@@ -5229,7 +5287,7 @@ function vectorChildren(
       const reference = parentReference && shape.styleReference
       if (place && parentReference && reference)
         place(child.node, reference, parentReference, index)
-      const hasChildren = child.children.length > 0
+      const hasChildren = child.mounted.length > 0
       let descendants: SvgNode[] | undefined
       if (out && !child.offscreen) {
         descendants = hasChildren ? [] : EMPTY_SVG_CHILDREN
@@ -5260,7 +5318,7 @@ function markChildrenChanged(container: Container, parent: Parent) {
 }
 
 function containerHostChildren(instance: PeachInstance): ContainerHostChild[] {
-  return instance.children.map((child) => ({
+  return instance.mounted.map((child) => ({
     node: child.node,
     type: child.host?.type,
     props: child.host?.props ?? child.props,
@@ -5313,16 +5371,16 @@ function place(
   const publishingPreparedTree = !child.parent && child.preparedTree?.intact
   invalidatePreparedTree(parent)
   if (child.parent) invalidatePreparedTree(child)
-  const at = child.parent === parent ? parent.children.indexOf(child) : -1
+  const at = child.parent === parent ? parent.mounted.indexOf(child) : -1
   if (at >= 0) {
     recordChildListMutation(parent, child, at, 'remove')
-    parent.children.splice(at, 1)
+    parent.mounted.splice(at, 1)
   }
   child.parent = parent
-  const beforeIndex = before ? parent.children.indexOf(before) : parent.children.length
-  const index = beforeIndex >= 0 ? beforeIndex : Math.max(0, parent.children.length - 1)
-  if (before) parent.children.splice(index, 0, child)
-  else parent.children.push(child)
+  const beforeIndex = before ? parent.mounted.indexOf(before) : parent.mounted.length
+  const index = beforeIndex >= 0 ? beforeIndex : Math.max(0, parent.mounted.length - 1)
+  if (before) parent.mounted.splice(index, 0, child)
+  else parent.mounted.push(child)
   if (child.containsStyle && parent instanceof PeachInstance) markContainsStyle(parent)
   if (parent instanceof PeachInstance) notifyHostChildren(parent)
   recordChildListMutation(parent, child, index, 'add')
@@ -5356,8 +5414,8 @@ function placeNativeChild(
   txn.insert(
     portal?.node ?? parent.node,
     child.node,
-    nativeSibling(parent.children, index, 1, portal) ?? NODE_NONE,
-    nativeSibling(parent.children, index, -1, portal) ??
+    nativeSibling(parent.mounted, index, 1, portal) ?? NODE_NONE,
+    nativeSibling(parent.mounted, index, -1, portal) ??
       (!portal && parent instanceof PeachInstance
         ? parent.details?.header?.node
         : undefined) ??
@@ -5381,13 +5439,13 @@ function remove(
   container: Container,
   parent: Parent,
   child: PeachInstance,
-  index = parent.children.indexOf(child),
+  index = parent.mounted.indexOf(child),
 ) {
   markChildrenChanged(container, parent)
   container.dirtyContainerHosts.delete(child)
   invalidatePreparedTree(parent)
   recordChildListMutation(parent, child, index, 'remove')
-  parent.children.splice(index, 1)
+  parent.mounted.splice(index, 1)
   if (parent instanceof PeachInstance) notifyHostChildren(parent)
   if (child.props.svgShape) {
     markVector(child)
@@ -5423,7 +5481,7 @@ function remove(
         (process.env.ONE_PLATFORM === 'ios' || process.env.ONE_PLATFORM === 'android') &&
         container.core.applyCommit &&
         child.dom &&
-        child.children.length > 0 &&
+        child.mounted.length > 0 &&
         nativeRoot > NODE_NONE &&
         !child.offscreen &&
         !container.unmounting &&
@@ -5478,8 +5536,8 @@ function recordChildListMutation(
     'childList',
     null,
     null,
-    parent.children[index - 1] ?? null,
-    parent.children[index + 1] ?? null,
+    parent.mounted[index - 1] ?? null,
+    parent.mounted[index + 1] ?? null,
     kind === 'add' ? child : undefined,
     kind === 'remove' ? child : undefined,
   )
@@ -5927,7 +5985,7 @@ const reactHost = {
         const child = directTextNode(text, container)
         child.parent = instance
         instance.directText = child
-        instance.children.push(child)
+        instance.mounted.push(child)
       }
       return instance
     }
@@ -5963,7 +6021,7 @@ const reactHost = {
     else transaction(instance.container).setText(instance.node, '')
   },
   appendInitialChild(parent: PeachInstance, child: PeachInstance) {
-    parent.children.push(child)
+    parent.mounted.push(child)
     child.parent = parent
     if (child.containsStyle) markContainsStyle(parent)
   },
@@ -6000,8 +6058,7 @@ const reactHost = {
   resetAfterCommit(container: Container) {
     container.commits++
     const { root } = container
-    const blockRoot =
-      root.children.length > 0 && root.children.every((child) => child.dom)
+    const blockRoot = root.mounted.length > 0 && root.mounted.every((child) => child.dom)
     const css = container.nativeCSS
     const base = blockRoot ? ROOT_CSS.document : ROOT_CSS.native
     if (css?.body && css.body.style !== base.style) syncRootCSS(container, blockRoot)
@@ -6013,7 +6070,7 @@ const reactHost = {
       )
     }
     const documentRoot =
-      blockRoot && root.children.some((child) => child.dom?.tag === 'html')
+      blockRoot && root.mounted.some((child) => child.dom?.tag === 'html')
     if (container.documentRoot !== documentRoot) {
       container.documentRoot = documentRoot
       transaction(container).setStyle(
@@ -6073,7 +6130,7 @@ const reactHost = {
         parent.container,
         parent,
         children[i]!,
-        parent.children.lastIndexOf(children[i]!),
+        parent.mounted.lastIndexOf(children[i]!),
       )
   },
   appendChildToContainer(container: Container, child: PeachInstance) {
@@ -6259,7 +6316,7 @@ const createStockReconciler = () => {
     getInstanceFromScope: nil,
     detachDeletedInstance: noop,
     clearContainer(container) {
-      for (const child of [...container.root.children])
+      for (const child of [...container.root.mounted])
         remove(container, container.root, child)
     },
     setCurrentUpdatePriority: (next) => void (priority = next),
@@ -6601,7 +6658,7 @@ function makeContainer(
     retained: new Map(),
     surface,
     txn: null,
-    root: { node, children: [] },
+    root: { node, mounted: [] },
     blockRoot: false,
     documentRoot: false,
     nodes: new Map(),
@@ -6739,7 +6796,7 @@ function rootHandle(
   const html = viewportElement('html')
   const body = viewportElement('body')
   const renderedHtml = () =>
-    container.root.children.find((node) => node.dom?.tag === 'html')
+    container.root.mounted.find((node) => node.dom?.tag === 'html')
   let selectionChangePending = false
   const selection = new PeachSelection(
     container.core,
@@ -6800,7 +6857,7 @@ function rootHandle(
     },
     focused: () => focusedInstance(container),
     element: () => renderedHtml() ?? html,
-    body: () => renderedHtml()?.children.find((node) => node.dom?.tag === 'body') ?? body,
+    body: () => renderedHtml()?.mounted.find((node) => node.dom?.tag === 'body') ?? body,
     select,
   })
   // window and document listeners hear the keys the core routes to the root
@@ -6841,7 +6898,7 @@ function rootHandle(
   const snapshotNode = (instance: PeachInstance): PeachTreeNode => ({
     node: instance.node,
     observe: observed(instance.props, instance.parent, instance),
-    children: instance.props.svgRoot ? [] : instance.children.map(snapshotNode),
+    children: instance.props.svgRoot ? [] : instance.mounted.map(snapshotNode),
   })
   const accessibleNodes = (
     instance: PeachInstance,
@@ -6873,7 +6930,7 @@ function rootHandle(
         text,
         interactive: !!(instance.props.onGesture || instance.props.onTouch),
       })
-    for (const child of instance.children)
+    for (const child of instance.mounted)
       if (!individualLayers || !child.presentation)
         accessibleNodes(
           child,
@@ -6917,9 +6974,9 @@ function rootHandle(
     get commits() {
       return container.commits
     },
-    hasContent: () => container.root.children.some((child) => child.dom?.tag !== 'style'),
+    hasContent: () => container.root.mounted.some((child) => child.dom?.tag !== 'style'),
     snapshot() {
-      return { children: container.root.children.map(snapshotNode) }
+      return { children: container.root.mounted.map(snapshotNode) }
     },
     accessibility(resolveDetails = true) {
       const out: PeachAccessibleNode[] = []
@@ -6927,7 +6984,7 @@ function rootHandle(
       const modal = layers.findLastIndex(
         ({ presentation }) => presentation?.open && presentation.modal,
       )
-      const roots = modal < 0 ? container.root.children : layers.slice(modal)
+      const roots = modal < 0 ? container.root.mounted : layers.slice(modal)
       for (const child of roots) accessibleNodes(child, out, modal >= 0, resolveDetails)
       return out
     },

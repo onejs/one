@@ -220,6 +220,8 @@ bool cssStyleRestyle(CssHost&);
 bool cssStyleHasWork(CssHost&);
 bool cssStyleFontMetricsChanged(CssHost&);
 bool cssStyleAnimating(const CssStyle*);
+// what a style still moves towards an end, or nullptr
+const char* cssStyleEnding(const CssStyle*, double time);
 bool cssStyleFrame(CssHost&, double time);
 const double* cssStyleHitSlop(CssHost&, int slot);
 // the entry span the element's computed style holds for one field, empty without one

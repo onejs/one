@@ -6,7 +6,11 @@ export type CaptureElementOptions = {
 }
 
 export type ElementCapture = {
-  readonly image: ImageBitmap
+  readonly image: {
+    readonly width: number
+    readonly height: number
+    close(): void
+  }
   readonly bounds: Rect
 }
 

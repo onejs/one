@@ -2,7 +2,7 @@ import { dirname, hostPath, isAbsolute, moduleId, modulePath } from './hostPaths
 import { mapMaybePromise } from './maybePromise'
 import { sourceLoader } from './pipeline'
 import { readInlineSourceMap } from './sourceMap'
-import type { CompilerPlugin, LoadedModule } from './types'
+import type { BuildEnvironment, CompilerPlugin, LoadedModule } from './types'
 
 type PluginTarget = 'bun' | 'node' | 'browser'
 type PluginFilter = { filter: RegExp; namespace?: string }
@@ -44,6 +44,7 @@ interface PluginBuilder {
   config: {
     root?: string
     target?: PluginTarget
+    define?: Record<string, string>
     entrypoints: string[]
     plugins: BunPlugin[]
   }
@@ -97,6 +98,7 @@ export async function userBunPlugins(
   plugins: readonly BunPlugin[] | undefined,
   root: string,
   target: PluginTarget,
+  mode: BuildEnvironment['mode'],
 ): Promise<UserCompilerPlugin[]> {
   const compilerPlugins: UserCompilerPlugin[] = []
   for (const plugin of plugins ?? []) {
@@ -119,7 +121,13 @@ export async function userBunPlugins(
       }
       return paths.map(modulePath)
     }
-    const config = { root: hostPath(root), target, entrypoints: [], plugins: [plugin] }
+    const config = {
+      root: hostPath(root),
+      target,
+      define: { 'process.env.NODE_ENV': JSON.stringify(mode) },
+      entrypoints: [],
+      plugins: [plugin],
+    }
     const builder = {
       config: Object.freeze(config),
       onResolve(constraints, callback) {

@@ -2,62 +2,64 @@
 
 ### Features
 
-- Share VirtualViewTracker across desktop hosts and wire Windows commandRole
-- Add Windows commandRole, native Switch/ProgressRing, and consolidate desktop WebView/Blur
-- Unify desktop text field CSS styling and close Windows editor parity gaps
+- Render a component to pixels in Bun with renderToPixels #1406
+- Take screenshots and recordings in one test, and settle when the screen rests
+- Send headers with a native WebSocket #1715
+- UI.Glass is clear without system glass, with a fallback #1707
+- Add --sourcemap to one export #1709 #1343 by @aleclarson
 
 ### Fixes
 
-- Report what IntersectionObserver measured on each scroll #1700
-- Clip and blend mounted backgrounds in CSS paint order #1699 by @YevheniiKotyrlo
-- Stage the Android linker for Linux x86_64 builds
-- Finish caching native archives before releasing the install lock
-- Refresh controls when cascading styles change #1698 by @YevheniiKotyrlo
-- Resolve percentage limits and edges against the current container #1697 by @YevheniiKotyrlo
-- Cull distant rows with positioned labels #1695 by @YevheniiKotyrlo
-- Keep vertex attributes when placing and merging geometry
-- Draw SVG child motion and dash transitions from live values #1681 #1684
-- Veil active shader children while their first frame compiles #1683
-- Draw unstyled Android toggle groups with the system button #1693
-- Collect native alert actions through component wrappers #1689
-- Honor custom iOS controls and the native progress indicator size #1672 #1688 #1692
-- Draw keyboard followers in the same frame as the inset step #1670 by @YevheniiKotyrlo
-- Keep passive text accessibility frames relative to their drawing view #1682
-- Align DOM controls and placeholders with their computed text #1676
-- Preserve CSS transforms through AppKit layout #1673
-- Pass slider labels to unnamed thumbs #1694
-- Keep server request state out of packed browser imports #1687
-- Expose visible overflow to accessibility and touch exploration #1668
-- Refresh cached accessibility nodes after semantic changes #1667
-- Show and acknowledge HTML select values in the native picker #1675
-- Keep React internal imports on its own runtime
-- Type static generic getters before encoding their results
-- Apply motion on cloned elements and keep child bindings live #1680
-- Load gesture assets and report each test file independently #1678 #1679
-- Flush One roots with React DOM across layout effects and transitions #1669 by @YevheniiKotyrlo
-- Apply field typography and join rounded borders at their corners #1671 #1674 #1685
-- Finish nested navigation swipes in a single pop
-- Release static template registrations with each surface
-- Include the shared desktop font resolver in copied cores
-- Share CSS font resolution across desktop text and native editors
-- Use the SDK delay hook type and include motion dependencies directly
-- Isolate packaged Windows apps from launch directory settings
-- Remeasure Windows progress rings and share desktop size constraints
-- Retry held files and preserve Windows compiler diagnostics
-- Expose desktop control labels and accessibility relationships
-- Restore surface cleanup without bundling React listener setup
-- Keep previous iOS UI.Code rows during updates, share SkFontMgr across platforms, guard Linux gtk-font-name
-- Keep VirtualList string ids monotonic and shift dense native tables by minKey
-- Unwrap nested derived materials, cascade unhide in one tick, and fire onAdd on load
+- Keep a tapped Markdown picture from ending the app
+- Open the dev menu only for a shake made in the app
+- Tell Bun plugins the build mode, and build in production mode #1720
+- Run a page's middleware for the public file that replaces it
+- Use the engine whose built-in modules match One's host
+- Run an app's middleware for its public html documents
+- Stop an app from freezing when nested views trade places
+- Keep page titles and meta tags in the document head #1718 by @YevheniiKotyrlo
+- Five defects on pages One serves #1718 by @YevheniiKotyrlo
+- Give labels, fields and forms their links to each other #1717
+- Answer element.children, contains and parentElement as a browser does #1717
+- Hide the native range track with appearance: none by @YevheniiKotyrlo
+- Find any element by test ID in Mac tests
+- Type the settle options in native test drivers
+- Let an app name its shader functions anything
+- Close the lit seams in point light shadows
+- Find an element's text once in Linux tests
+- Read an element's real box when a press starts on the web
+- Inherit registered lengths in pixels and measure lh from the font #1714
+- Keep a removed VirtualList row in place as it animates out
+- Run transitions of registered custom properties #1702
+- Draw masks, clip-path and mixed corner radii in Mac apps
+- Animate everything that reads an @property value #1702
+- Keep Mac scrollbars visible on the page's own background #1708 by @aleclarson
+- Keep iPhone scroll areas in place when their top row moves
+- Keep SVG proportions and clip covered images on Android #1711
+- Declare the DOM members apps already answer #1710 by @YevheniiKotyrlo
+- Stop iOS and Mac apps crashing on Temporal and legacy text encodings #1473
+- Keep native lists in place when their top row moves
+- Hide WebAssembly in iOS and Mac apps #1473
+- Keep a native list in place when its top row moves
+- Keep a list in place when its top row moves
+- Keep a worker whose package has no side effects
+- Leave touches to whatever covers a native control #1706
+- Run a deleted element's cleanups before removing it #1704
+- Keep focus that reached a menu item before the menu finished opening
+- Resolve platform files for dotted module names #1701
+- Type portable controls without the browser library
 
 ### Performance
 
-- Skip formatting discarded Swift binding warnings
-- Detach offscreen form controls while preserving focus and edits #1686 by @YevheniiKotyrlo
-- Defer mobile SVG image rasters and bound Android URL hashing #1677 by @YevheniiKotyrlo
+- Keep the selectors an app looks up by #1716 by @YevheniiKotyrlo
+
+### Docs
+
+- Document the iPhone deceleration setting on UI.Scroll
 
 ### Contributors
 
 - @YevheniiKotyrlo
+- @aleclarson
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.26.4...v3.26.5
+**Full changelog**: https://github.com/onejs/one/compare/v3.26.5...v3.27.0

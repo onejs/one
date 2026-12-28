@@ -10,6 +10,7 @@
 #include "../native/PeachFrames.h"
 #include "../native/PeachHostLoop.h"
 #include "../native/PeachScheduler.h"
+#include "../native/Unsettled.h"
 #include "../peach_core_closure.h"
 #include "../peach_core_css.h"
 #include "../peach_core_dom_text.h"
@@ -2784,6 +2785,14 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_requestDispl
   if (env->IsSameObject(runtime.activity, activity)) runtime.requestFrame(host::kFramePaint);
 }
 
+extern "C" JNIEXPORT jstring JNICALL Java_dev_peach_core_PeachActivity_unsettled(
+    JNIEnv* env, jobject activity) {
+  if (!env->IsSameObject(runtime.activity, activity)) return env->NewStringUTF("the first screen");
+  auto left = host::unsettled(runtime.core, runtime.surface, runtime.loop.get());
+  if (runtime.scrolling) host::addUnsettled(left, "a scroll view");
+  return env->NewStringUTF(left.c_str());
+}
+
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_frame(
     JNIEnv* env, jobject activity, jdouble time, jdouble refresh, jdouble shown) {
   if (env->IsSameObject(runtime.activity, activity)) host::loopFrame(runtime.loop.get(), time, refresh, shown);
@@ -3431,11 +3440,6 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_cancelSc
   if (slot < 0) return JNI_FALSE;
   runtime.core->active->input->cancel_scroll_touches(slot, now(nullptr));
   return runtime.core->active->input->has_simultaneous_scroll_recognizer(slot) ? JNI_TRUE : JNI_FALSE;
-}
-
-extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachActivity_hitTestInput(
-    JNIEnv*, jobject, jlong root, jfloat x, jfloat y) {
-  return static_cast<jlong>(peach_mount_hit_test_in_root(runtime.core, runtime.surface, root, x, y));
 }
 
 extern "C" JNIEXPORT jlongArray JNICALL Java_dev_peach_core_PeachActivity_hitPath(

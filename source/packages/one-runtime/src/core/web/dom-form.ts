@@ -3,7 +3,8 @@ import { inputType } from '../../web/dom-input'
 import { domDisabled } from '../../web/dom-state'
 import type { PeachInstance } from '../../web/react-client'
 
-const formControls = new Set(['input', 'textarea', 'select', 'button'])
+const controlTags = new Set(['input', 'textarea', 'select', 'button'])
+export const isFormControl = (node: PeachInstance) => controlTags.has(node.dom?.tag ?? '')
 const forms = new WeakSet<object>()
 const customErrors = new WeakMap<PeachInstance, string>()
 const emptyValidity = {
@@ -30,9 +31,9 @@ export function formOwner(control: PeachInstance): PeachInstance | undefined {
     if (node.dom?.tag === 'form') return node
 }
 
-function controls(form: PeachInstance) {
+export function formControls(form: PeachInstance) {
   return [...form.container.nodes.values()]
-    .filter((node) => formControls.has(node.dom?.tag ?? '') && formOwner(node) === form)
+    .filter((node) => isFormControl(node) && formOwner(node) === form)
     .sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1))
 }
 
@@ -48,7 +49,7 @@ export function willValidate(control: PeachInstance) {
   const tag = control.dom?.tag ?? ''
   const type = controlType(control)
   return (
-    formControls.has(tag) &&
+    controlTags.has(tag) &&
     !domDisabled(control) &&
     !['hidden', 'reset', 'button'].includes(type) &&
     !(
@@ -162,7 +163,7 @@ function isFormPathNode(candidate: unknown): candidate is PeachInstance {
 }
 
 export function validateForm(element: PeachInstance, interactive = false) {
-  const fields = element.dom?.tag === 'form' ? controls(element) : [element]
+  const fields = element.dom?.tag === 'form' ? formControls(element) : [element]
   let valid = true
   let focus: PeachInstance | undefined
   for (const field of fields) {
@@ -201,7 +202,7 @@ export function fillFormData(
   submitter?: PeachInstance | null,
 ) {
   if (submitter) verifySubmitter(form, submitter)
-  for (const control of controls(form)) {
+  for (const control of formControls(form)) {
     const { name } = control
     const type = controlType(control)
     if (!name || domDisabled(control)) continue

@@ -115,7 +115,7 @@ enum Param : uint8_t {
   kPositionY,
   kZStackAlignX,
   kZStackAlignY,
-  kContainerAxes,     // a .containerRelativeFrame's axes: 1 horizontal, 2 vertical; NaN unset
+  kContainerAxes,     // a .containerRelativeFrame's axes: 1 horizontal, 2 vertical, 4 custom length; NaN unset
   kContainerCount,    // the columns it divides its container into; NaN takes the whole container
   kContainerSpan,
   kContainerSpacing,

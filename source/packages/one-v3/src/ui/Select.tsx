@@ -227,7 +227,9 @@ export function Root({
         (option) => option.getAttribute('aria-selected') === 'true',
       )
       const target = chosen ?? (openFocus.current === 'last' ? list.at(-1) : list[0])
-      ;(target ?? popup).focus({ preventScroll: true })
+      // this runs after the options are shown, so one may already have focus.
+      if (!popup.contains(document.activeElement))
+        (target ?? popup).focus({ preventScroll: true })
     },
   })
   const { close, show } = engine

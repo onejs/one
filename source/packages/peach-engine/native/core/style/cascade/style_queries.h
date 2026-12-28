@@ -49,6 +49,9 @@ class StyleQueries {
   std::shared_ptr<const ComputedStyle> computeAnimationFrame(
       Node, ValueResolver&, std::span<const MatchedBlock>,
       const std::shared_ptr<const ComputedStyle>& base, StyleInputs) const;
+  // the node's own style with these custom properties in place of the ones it sets
+  std::shared_ptr<const ComputedStyle> computeWithVariables(
+      Node, ValueResolver&, std::span<const AuthoredValue>, StyleInputs) const;
   std::shared_ptr<const ComputedStyle> computePseudo(
       Node, GeneratedPseudo, StyleHints, ValueResolver&, StyleInputs);
   std::optional<Color> placeholderColor(Node, ValueResolver&);

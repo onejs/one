@@ -3,6 +3,8 @@
 #include "../../native/core/peach_core_controls.h"
 #import "PeachMac.h"
 #include "../native/PeachHostLoop.h"
+#include "../native/Unsettled.h"
+#include "../apple/LayerAnimating.h"
 #include "../peach_core_vector.h"
 #import "PeachMacText.h"
 #include "../closure/inline-text.h"
@@ -498,6 +500,10 @@ id foundationValue(JSContextRef context, JSValueRef value) {
     _context = peach::createBunContext(1, arguments);
     if (!_context) return nil;
     JSGlobalContextRetain(_context);
+    // the engine is linked without webassembly, and libraries look for the global before they use it
+    JSStringRef wasm = JSStringCreateWithUTF8CString("WebAssembly");
+    JSObjectDeleteProperty(_context, JSContextGetGlobalObject(_context), wasm, nullptr);
+    JSStringRelease(wasm);
     peachInstallValues(_context, _core, PeachMacTextOutline);
     __weak PeachMacRuntime* weak = self;
     _accessibilityObserver = [NSWorkspace.sharedWorkspace.notificationCenter
@@ -636,6 +642,15 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   }
   return visible;
 }
+
+- (NSString*)unsettled {
+  auto left = peach::host::unsettled(_core, _surface, self.loop);
+  if (_root.inLiveResize || [_mount hasActiveScrolls]) peach::host::addUnsettled(left, "a scroll view");
+  if (PeachLayerAnimating(_root.layer)) peach::host::addUnsettled(left, "a native animation");
+  return @(left.c_str());
+}
+
+- (NSArray<NSDictionary*>*)identified { return [_mount identified]; }
 
 - (BOOL)needsFrames {
   double next = NAN;

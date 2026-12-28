@@ -48,6 +48,7 @@ export type ScrollProps = ScrollInsetOptions &
     /** iOS. Receives the borrowed UIScrollView after mount and null when its host releases it. */
     onNativeHandle?: NativeHandleCallback<UIScrollView>
     snapOffsets?: number[]
+    /** iOS. How soon a flick stops. */
     deceleration?: 'normal' | 'fast'
     'data-testid'?: string
     scrollEventThrottle?: number

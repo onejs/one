@@ -80,6 +80,8 @@ bool hasInlineAttachments(int32_t slot);
 void invalidateFontWaiters(std::span<const uint64_t> nodes);
 // a bar changed a scroll view's insets after layout, which its content may be sized or placed from
 void swiftScrollInsetsChanged(int32_t slot);
+// a view swiftui sizes itself, such as its own text field, unlike a uikit view it hosts
+bool swiftSizesNode(int32_t slot);
 // a swift scroll view whose default anchor is its bottom edge
 bool swiftScrollAnchorsEnd(int32_t slot);
 void invalidateTextFonts();

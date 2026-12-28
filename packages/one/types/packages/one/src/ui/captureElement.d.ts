@@ -4,7 +4,11 @@ export type CaptureElementOptions = {
     readonly maxDimension?: number;
 };
 export type ElementCapture = {
-    readonly image: ImageBitmap;
+    readonly image: {
+        readonly width: number;
+        readonly height: number;
+        close(): void;
+    };
     readonly bounds: Rect;
 };
 export declare function captureElement(_element: Element, _options?: CaptureElementOptions): Promise<ElementCapture | null>;

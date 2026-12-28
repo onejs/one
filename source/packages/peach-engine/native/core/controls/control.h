@@ -172,7 +172,8 @@ struct FrameActivity {
 };
 
 [[gnu::visibility("hidden")]]
-FrameActivity stepFrame(peach_core* core, double timeMs, double displayMs, bool deferSheets = false);
+FrameActivity stepFrame(peach_core* core, double timeMs, double displayMs, bool deferSheets = false,
+                        double* nextDueMs = nullptr);
 [[gnu::visibility("hidden")]]
 bool stepNativeSheets(peach_core* core, double timeMs);
 

@@ -13,7 +13,7 @@ export declare function laidOutRect(element: HTMLElement): {
     width: number;
     height: number;
 };
-export declare function untransformedRect(rect: DOMRectReadOnly, style: CSSStyleDeclaration, width: number, height: number): {
+export declare function untransformedRect(rect: DOMRectReadOnly, style: ReturnType<typeof getComputedStyle>, width: number, height: number): {
     left: number;
     top: number;
     right: number;

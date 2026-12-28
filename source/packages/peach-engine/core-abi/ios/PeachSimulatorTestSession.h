@@ -6,7 +6,7 @@
 @interface PeachSimulatorTestSession : NSObject
 @property(nonatomic, copy) NSString* route;
 - (instancetype)initWithWindow:(UIWindow*)window
-                    pendingWork:(BOOL (^)(void))pendingWork
+                    pendingWork:(NSString* (^)(BOOL images))pendingWork
                   keyboardFrame:(CGRect (^)(void))keyboardFrame;
 - (void)close;
 - (void)touchPhase:(UITouchPhase)phase;

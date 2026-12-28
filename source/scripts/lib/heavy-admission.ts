@@ -300,8 +300,11 @@ export function ensureHeavyCoreGrant(
   process.exit(admitted.status ?? 1)
 }
 
-export function admitBrowserJobs(requested: number, scriptFile: string): number {
-  const perBrowser = process.platform === 'linux' ? LINUX_CORES_PER_BROWSER : 1
+export function admitBrowserJobs(
+  requested: number,
+  scriptFile: string,
+  perBrowser = process.platform === 'linux' ? LINUX_CORES_PER_BROWSER : 1,
+): number {
   const cores = ensureHeavyCoreGrant(
     requested * perBrowser,
     scriptFile,

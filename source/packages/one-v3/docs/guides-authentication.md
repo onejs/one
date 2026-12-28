@@ -87,6 +87,19 @@ export function PasskeySignIn({
 - **Web**: use `HttpOnly`, `Secure`, `SameSite=Lax` cookies set by `+api.ts` auth endpoints or SSR loaders.
 - **iOS, macOS and Android**: keep session tokens in `One.SecureStore` (Keychain, EncryptedSharedPreferences), or in `One.ProtectedStore` to require biometrics. Keep other preferences in `One.Storage`.
 
+## Authenticated WebSockets
+
+In a native app, pass headers as the second argument of `WebSocket`. They are sent with the request that opens the connection, so the server can check them before accepting it.
+
+```ts
+const socket = new WebSocket('wss://chat.example.com/room/42', {
+  headers: { Authorization: `Bearer ${token}` },
+  protocols: ['chat'],
+})
+```
+
+Browsers accept only protocols there and throw when given headers. On the web, use a session cookie or a short-lived token in the URL. A native app sends no `Origin` header unless you add one, and a redirect fails the connection.
+
 ## Declarative client guards
 
 In stacks and tabs, wrap signed-in screens in `<Protected guard={Boolean(session)}>`, so they do not exist in the navigator for a signed-out user:

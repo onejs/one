@@ -208,6 +208,7 @@ export function configureInput(
         step: spec.step,
         ticks: false,
         tint: spec.tint,
+        hidesTrack: spec.hidesTrack,
       }
       break
     case 'date':

@@ -551,7 +551,15 @@ uint32_t captureBackdropGroup(SkSurface* surface, int damageId, double dpr, cons
         }
     }
     if (!image) {
-        image = peach_surface_snapshot::snapshot(surface, SkIRect::MakeXYWH(l, t, w, h));
+        const auto pixels = SkIRect::MakeXYWH(l, t, w, h);
+#if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
+        if (peach_graphite_reuses_glass_captures(surface->recorder())) {
+            SkCanvas* target = surface->getCanvas();
+            if (peach_backdrop::persistentDevice(target, SkCanvasPriv::TopDevice(target)))
+                image = peach_backdrop::snapshot(target, pixels);
+        }
+#endif
+        if (!image) image = peach_surface_snapshot::snapshot(surface, pixels);
         if (!image) peach_fatal("backdrop group capture failed");
         if (proven && !skipStore)
             glassBackdropCache.store(surfaceId, cacheKey, snapshot,
@@ -754,8 +762,13 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
         }
         if (!snapshot) {
             const auto pixels = SkIRect::MakeXYWH(l, t, cw, ch);
-            snapshot = rootDevice ? peach_surface_snapshot::snapshot(surface, pixels)
-                                  : peach_backdrop::snapshot(canvas, pixels);
+#if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
+            if (rootDevice && peach_graphite_reuses_glass_captures(surface->recorder()))
+                snapshot = peach_backdrop::snapshot(canvas, pixels);
+#endif
+            if (!snapshot)
+                snapshot = rootDevice ? peach_surface_snapshot::snapshot(surface, pixels)
+                                      : peach_backdrop::snapshot(canvas, pixels);
             if (proven && !skipStore && snapshot)
                 glassBackdropCache.store(surfaceId, cacheKey, snapKey,
                                          peach::pointerLane(snapshot.get()), 1, l, t, cw, ch,

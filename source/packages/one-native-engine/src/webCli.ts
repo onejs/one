@@ -416,6 +416,7 @@ async function runCommand(
     return
   }
   if (command === 'build' || command === 'export') {
+    process.env.NODE_ENV = 'production'
     const { buildApp, exportStaticApp } = await import('@one/bundler/build-app')
     const options = {
       root,
@@ -424,7 +425,7 @@ async function runCommand(
       cacheKey: String(Date.now()),
     }
     if (command === 'export') {
-      const exported = await exportStaticApp(options)
+      const exported = await exportStaticApp({ ...options, sourcemap: values.sourcemap })
       console.log(`Exported web · ${relative(root, exported) || '.'}`)
     } else {
       const started = performance.now()

@@ -427,6 +427,20 @@ const host: MutationHost<DOMNode, DOMContainer, DOMHostContext> = {
       tag === 'foreignObject' ? HTML : tag === 'svg' ? SVG : context.namespace
     return namespace === context.namespace ? context : { ...context, namespace }
   },
+  hoistContainer(type, props, { namespace, document, container }) {
+    if (type !== 'title' && type !== 'meta' && type !== 'link') return null
+    if (namespace === SVG || props.itemProp != null) return null
+    if (
+      type === 'link' &&
+      (!props.rel ||
+        !props.href ||
+        props.rel === 'stylesheet' ||
+        props.onLoad ||
+        props.onError)
+    )
+      return null
+    return (document ?? container.ownerDocument).head
+  },
   createInstance(type, props, _container, context) {
     const namespace = type === 'svg' ? SVG : context.namespace
     const document = context.document ?? context.container.ownerDocument
@@ -506,7 +520,18 @@ const host: MutationHost<DOMNode, DOMContainer, DOMHostContext> = {
   },
   appendChildToContainer(container, child) {
     if (container instanceof Document && child === container.documentElement) return
-    place(containerParent(container), child, null)
+    if (!(container instanceof HTMLHeadElement && child instanceof Element))
+      return place(containerParent(container), child, null)
+    // the server sent this tag too
+    for (const tag of container.getElementsByTagName(child.localName))
+      if (!headTags.has(tag) && tag.isEqualNode(child)) {
+        tag.remove()
+        break
+      }
+    headTags.add(child)
+    // the document takes its first title, so the page's goes before the layout's
+    const title = child instanceof HTMLTitleElement && container.querySelector('title')
+    place(container, child, title || null)
   },
   insertInContainerBefore: (container, child, before) => {
     if (container instanceof Document && child === container.documentElement) return
@@ -564,6 +589,8 @@ const host: MutationHost<DOMNode, DOMContainer, DOMHostContext> = {
     hidden.delete(node)
   },
 }
+
+const headTags = new WeakSet<Element>()
 
 function isDOMNode(node: Node): node is DOMNode {
   return node instanceof Element || node instanceof Text

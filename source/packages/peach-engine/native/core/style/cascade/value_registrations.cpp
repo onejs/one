@@ -59,6 +59,9 @@ VariableRegistration valueRegistration(const PropertyRegistration& registration,
   VariableRegistration value{registration.inherits, std::move(initial), {}};
   if (registration.alternatives.size() == 1 && registration.alternatives[0].repeat == RegistrationRepeat::Once)
     value.singleType = registration.alternatives[0].type;
+  value.measured = std::ranges::any_of(registration.alternatives, [](const RegistrationAlternative& alternative) {
+    return alternative.type == RegistrationType::Length || alternative.type == RegistrationType::LengthPercentage;
+  });
   if (!registration.alternatives.empty()) {
     value.compute = [syntax = registration.alternatives](SharedValue declared) -> SharedValue {
       const auto taken = std::find_if(syntax.begin(), syntax.end(),

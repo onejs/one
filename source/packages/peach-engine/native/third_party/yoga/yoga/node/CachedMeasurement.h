@@ -28,11 +28,12 @@ struct CachedMeasurement {
   uint8_t basis = 0;
   float computedWidth{-1};
   float computedHeight{-1};
+  bool definiteHeight = false;
 
   bool operator==(CachedMeasurement measurement) const {
     bool isEqual = widthSizingMode == measurement.widthSizingMode &&
         heightSizingMode == measurement.heightSizingMode &&
-        basis == measurement.basis;
+        basis == measurement.basis && definiteHeight == measurement.definiteHeight;
 
     if (!yoga::isUndefined(availableWidth) ||
         !yoga::isUndefined(measurement.availableWidth)) {

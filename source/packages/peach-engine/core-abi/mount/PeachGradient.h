@@ -44,11 +44,16 @@ CALayer* PeachPlaceBackgroundLayer(CALayer* content, CGRect bounds, const double
       result = copies;
     }
   }
-  CAShapeLayer* mask = [CAShapeLayer layer];
   CGPathRef shape = PeachBackgroundPath(bounds, corners, insets, path);
-  mask.path = shape;
+  CGRect box;
+  // a mask costs an offscreen pass every frame, and the layer's own bounds clip a plain rectangle without one.
+  if (CGPathIsRect(shape, &box) && CGRectEqualToRect(box, bounds)) result.masksToBounds = YES;
+  else {
+    CAShapeLayer* mask = [CAShapeLayer layer];
+    mask.path = shape;
+    result.mask = mask;
+  }
   CGPathRelease(shape);
-  result.mask = mask;
   return result;
 }
 

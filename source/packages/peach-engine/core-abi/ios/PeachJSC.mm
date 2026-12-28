@@ -31,6 +31,7 @@
 #include "../peach_core_css.h"
 #include "../native/jsi/JscRuntime.h"
 #include "../native/BridgeWatch.h"
+#include "../native/Unsettled.h"
 #include "../core/core.h"
 #include "../text/text_record.h"
 #include "../../native/core/containers/container_record.h"
@@ -514,6 +515,10 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   _context = peach::createBunContext(1, arguments);
   if (!_context) { [self report:@"Bun could not load the compiled program"]; return NO; }
   JSGlobalContextRetain(_context);
+  // the engine is linked without webassembly, and libraries look for the global before they use it
+  JSStringRef wasm = JSStringCreateWithUTF8CString("WebAssembly");
+  JSObjectDeleteProperty(_context, JSContextGetGlobalObject(_context), wasm, nullptr);
+  JSStringRelease(wasm);
   _embedded = true;
   // the loop installs requestAnimationFrame and Bun's wake before the app's entry runs
   _loop = peach::host::loopCreate(_context, _loopHost);
@@ -1536,14 +1541,15 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
     NSString* address = [NSString stringWithUTF8String:string(context, args[1]).c_str()];
     NSURL* url = [NSURL URLWithString:address];
     if (!url.host || !([url.scheme isEqualToString:@"ws"] || [url.scheme isEqualToString:@"wss"])) {
-      *exception = text(context, "a development socket requires a ws or wss URL");
+      *exception = text(context, "a WebSocket requires a ws or wss URL");
       return result;
     }
-    NSArray<NSString*>* protocols = record(context, args[2])[@"protocols"];
+    NSDictionary* options = record(context, args[2]);
     const uint32_t id = ++_nextSocket;
     if (!_sockets) _sockets = [NSMutableDictionary dictionary];
     __weak PeachJSC* weakSelf = self;
-    _sockets[@(id)] = [[PeachDevSocket alloc] initWithURL:url protocols:protocols event:^(NSDictionary* event) {
+    _sockets[@(id)] = [[PeachDevSocket alloc] initWithURL:url protocols:options[@"protocols"]
+        headers:options[@"headers"] event:^(NSDictionary* event) {
       PeachJSC* owner = weakSelf;
       if (!owner) return;
       JSValueRef arguments[] = {JSValueMakeNumber(context, id), nativeValue(context, event)};
@@ -2606,6 +2612,10 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   if (peach_mount_next_frame(_core, _surface, time, &deadline) != PEACH_OK)
     [NSException raise:NSInternalInconsistencyException format:@"the core frame clock is invalid"];
   return deadline;
+}
+
+- (NSString*)unsettled:(BOOL)images {
+  return @(peach::host::unsettled(_core, _surface, _loop, images).c_str());
 }
 
 - (double)nextTask {

@@ -599,23 +599,27 @@ const icuObjects = [join(output, 'skia-icu-blob.o'), join(output, 'skia-icu-udat
 const icuTarget = ['-arch', 'arm64', '-mmacosx-version-min=' + deploymentTarget]
 await mapLimit(
   [
-    ['clang', ...icuTarget, '-c', icuSources.assembly, '-o', icuObjects[0]],
-    [
-      'clang++',
-      '-std=c++20',
-      '-O2',
-      '-DNDEBUG',
-      ...icuTarget,
-      ...prefixMapFlags,
-      ...icuSources.lookupFlags,
-      '-c',
-      icuSources.lookup,
-      '-o',
-      icuObjects[1],
-    ],
+    () =>
+      runAsync('xcrun', [
+        'clang',
+        ...icuTarget,
+        '-c',
+        icuSources.assembly,
+        '-o',
+        icuObjects[0],
+      ]),
+    () =>
+      compileHostObject(
+        icuSources.lookup,
+        icuObjects[1],
+        ['clang++', '-std=c++20', '-O2', '-DNDEBUG', ...icuTarget, ...prefixMapFlags],
+        icuSources.lookupFlags,
+      ),
   ],
   hostJobs,
-  (args) => runAsync('xcrun', args),
+  async (compile) => {
+    await compile()
+  },
 )
 objects.push(...icuObjects)
 const archives = readdirSync(libraries)

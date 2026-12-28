@@ -780,6 +780,14 @@ bool needsTime(ValuesHost& host, Slot& value, uint64_t visit, double time) {
   return value.needsFrame;
 }
 }
+bool valuesEnding(ValuesHost& host) {
+  const double time = host.time();
+  return std::ranges::any_of(host.values.timeKernels, [&](uint32_t index) {
+    const auto& value = host.values.slots[index];
+    return value.live && value.kernel && !value.scroll && value.directTime &&
+        std::isfinite(value.until) && time < value.until;
+  });
+}
 bool valuesNextFrame(ValuesHost& host) {
   for (uint32_t index : host.values.dirtyKernels) {
     const auto& value = host.values.slots[index];
