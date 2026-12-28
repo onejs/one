@@ -563,7 +563,9 @@ static NSView* zoomMenuBridge(NSButton* button) {
     if (point.y >= 0 && point.y < titlebarTop &&
         peach_mount_app_region_at(_runtime.core, _runtime.surface, point.x, point.y) == PEACH_ENUM_appRegion_no_drag) {
       if (!self.isKeyWindow) [self makeKeyAndOrderFront:nil];
-      [_root pointer:event phase:PEACH_POINTER_DOWN];
+      // bypass the title bar, but let the hit view handle the press like any other content
+      NSView* target = [_root hitTest:[_root.superview convertPoint:event.locationInWindow fromView:nil]];
+      [target mouseDown:event];
       return;
     }
   }

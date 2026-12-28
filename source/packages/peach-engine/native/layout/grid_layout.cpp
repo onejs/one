@@ -642,7 +642,7 @@ Contribution contribution(Tree& tree, const Item& item, const peach_grid::Style&
   const bool least = axis == kColumn && size.preferredUnit == peach_block::kMinContent;
   const bool whole = axis == kColumn && size.preferredUnit == peach_block::kMaxContent;
   const double min = compressible ? size.min
-      : std::isfinite(size.preferred) ? bound(size.preferred, size) : measure(whole ? kMax : kMin);
+      : std::isfinite(size.preferred) ? bound(size.preferred, size) : measure(whole || axis == kRow ? kMax : kMin);  // css sizing §5.1: a content height is one height
   const double max = std::isfinite(size.preferred) ? bound(size.preferred, size)
       : axis == kRow || least || whole || tree.sameIntrinsicWidths(item.slot) ? min : measure(kMax);
   const double margin = size.start + size.end;
@@ -682,7 +682,7 @@ std::vector<Item> collectItems(Tree& tree, int32_t root, const peach_grid::Style
         flushText();
         const auto& properties = tree.item(slot);
         axes[kRow].baselineAligned |= properties.align[kRow] == Align::FirstBaseline;
-        if (box.display == peach_block::kAtomic || box.inlineAtomic) {
+        if (box.usesAtomicLayout()) {
           const auto* nested = tree.container(slot);
           axes[kRow].baselineAligned |= nested && nested->explicitTracks[kRow].subgrid;
         }

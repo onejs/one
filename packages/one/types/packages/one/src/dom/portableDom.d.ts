@@ -373,8 +373,8 @@ export namespace DOM {
 
   // an element or its text
   interface ChildNode extends DOMNode {
-    readonly nodeValue: string | null
-    readonly textContent: string | null
+    nodeValue: string | null
+    textContent: string | null
     readonly isConnected: boolean
     readonly ownerDocument: Document
     readonly parentElement: Element | null
@@ -386,6 +386,9 @@ export namespace DOM {
   }
 
   interface Element extends ChildNode {
+    onclick: ((this: Element, event: globalThis.PointerEvent) => unknown) | null
+    onscroll: ((this: Element, event: globalThis.Event) => unknown) | null
+    onscrollend: ((this: Element, event: globalThis.Event) => unknown) | null
     readonly tagName: string
     readonly children: List<Element>
     readonly style: InlineStyle
@@ -566,8 +569,8 @@ export namespace DOM {
     showPicker(): void
   }
 
-  interface TextAreaElement extends InputElement {
-    // an input passes for a text area
+  interface TextAreaElement
+    extends Omit<InputElement, 'checked' | 'defaultChecked' | 'indeterminate' | 'files' | 'showPicker'> {
     readonly rows?: number
   }
 

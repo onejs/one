@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 import { Values, type Value } from './values.web'
 
 export type WindowValues = Readonly<{
@@ -54,7 +54,6 @@ let windowValueUsers = 0
 let unwatchWindowValues: (() => void) | undefined
 
 function syncWindowValues() {
-  if (typeof window === 'undefined') return
   const next = readSize()
   if (widthSource.get() === next.width && heightSource.get() === next.height) return
   Values.batch(() => {
@@ -63,13 +62,17 @@ function syncWindowValues() {
   })
 }
 
+// only a page that hydrates has the server's 0 to match
+function currentWindowValues() {
+  syncWindowValues()
+  return windowValues
+}
+
 function observeWindowValues() {
-  if (typeof window === 'undefined') return
   windowValueUsers++
   if (windowValueUsers === 1) {
     unwatchWindowValues = subscribe(syncWindowValues)
   }
-  syncWindowValues()
   return () => {
     if (--windowValueUsers === 0) {
       unwatchWindowValues?.()
@@ -79,6 +82,9 @@ function observeWindowValues() {
 }
 
 export function useWindowValues(): WindowValues {
-  useEffect(observeWindowValues, [])
-  return windowValues
+  return useSyncExternalStore(
+    observeWindowValues,
+    currentWindowValues,
+    () => windowValues,
+  )
 }

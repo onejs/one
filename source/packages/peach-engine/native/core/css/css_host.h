@@ -145,6 +145,7 @@ class CssHost : public DomTree {
   virtual bool commitGenerated(std::span<CssGeneratedEdit>) = 0;
   virtual bool setGeneratedText(int slot, std::string_view) = 0;
   virtual void setSingleLinePlaceholder(int slot) = 0;
+  virtual void setFieldsetPart(int slot, bool legend) = 0;
   virtual bool setCentersContent(int slot, bool centers) = 0;
   virtual bool setOutsideMarker(int slot, bool outside) = 0;
   virtual void setControlIntrinsicSize(int slot, float width, float height) = 0;

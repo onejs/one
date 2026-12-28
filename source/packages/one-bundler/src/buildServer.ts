@@ -571,10 +571,13 @@ process.exit(0);`
     )
     const files = [...spaHtml.keys()]
     if (platform !== 'vercel') {
-      // from 256 bytes, brotli saves more than its two response headers add
+      // from 256 bytes, the savings on code and model data outweigh the two extra headers
       files.push(
         ...[...fileAssets.reserved]
-          .filter((path) => /\.(?:m?js|css)$/.test(path) && Bun.file(path).size >= 256)
+          .filter(
+            (path) =>
+              /\.(?:m?js|css|wasm|glb|gltf)$/i.test(path) && Bun.file(path).size >= 256,
+          )
           .sort(
             (a, b) =>
               Number(startup.has(assetPath(b))) - Number(startup.has(assetPath(a))),

@@ -190,11 +190,12 @@ FontSelection FontCatalog::select(std::string_view family, int weight, bool ital
   else if (folded == "ui-monospace") wanted = "SF Mono";
   else if (folded == "monospace" || folded == "serif" || folded == "sans-serif") wanted = folded;
   if (family.empty() || family == "System" || folded == "system-ui") wanted = system->family;
-  // the system face ships smcp, tnum and pnum in its companion, same outlines and cmap
+  // the system face ships smcp, c2sc, tnum and pnum in its companion, same outlines and cmap
   // (scripts/build/sf-pro-font.py --extras)
   if (wanted == "SF Pro" && features)
     for (size_t f = 0; f < featureCount; ++f)
-      if (features[f] == SkSetFourByteTag('s', 'm', 'c', 'p') || features[f] == SkSetFourByteTag('t', 'n', 'u', 'm') ||
+      if (features[f] == SkSetFourByteTag('s', 'm', 'c', 'p') || features[f] == SkSetFourByteTag('c', '2', 's', 'c') ||
+          features[f] == SkSetFourByteTag('t', 'n', 'u', 'm') ||
           features[f] == SkSetFourByteTag('p', 'n', 'u', 'm')) {
         for (const auto& face : faces_)
           if (face.family == "SF Pro Variant") wanted = face.family;

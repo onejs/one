@@ -1,4 +1,6 @@
-type DOMInternals = { d: { f: () => boolean }; p: number }
+import { hintDispatcher, type HintDispatcher } from './resourceHints'
+
+type DOMInternals = { d: HintDispatcher & { f: () => boolean }; p: number }
 
 const DiscreteEventPriority = 2
 
@@ -27,6 +29,7 @@ export function joinReactDOM(reactDOM: object, flush: () => boolean) {
   const next = internals.d
   internals.d = {
     ...next,
+    ...hintDispatcher(next),
     f() {
       const wasRendering = next.f()
       return flush() || wasRendering

@@ -34,6 +34,10 @@ void calculateLayout(
     bool stretchAutoWidth = true,
     float rootIntrinsicHeight = -1.0f);
 
+// lays the absolute boxes a flex container holds against the containing block outside it, whose padding box
+// starts at left and top from the container's border box
+void layoutOuterAbsolutes(yoga::Node* node, float left, float top, float width, float height);
+
 bool calculateLayoutInternal(
     yoga::Node* node,
     float availableWidth,

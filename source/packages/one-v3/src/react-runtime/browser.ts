@@ -1,5 +1,6 @@
 import { isValue } from '../platform/valueBrand.web'
 import { unitless } from '../style/unitless'
+import { forgetPortalChild, listenTo, mountPortalChild } from './browserEvents'
 import {
   commitForm,
   dispatchFormChange,
@@ -10,6 +11,7 @@ import {
   restoreForm,
   setChangeHandler,
 } from './browserForms'
+import { isDocument, isElement, isFragment, isStyled, isTag, isText } from './domNodes'
 import { hasReactDOMPriority, registerDOMRenderer } from './flushRoots'
 import { commitDepth, createRenderer } from './reconciler'
 import { isDiscreteInputEvent, isInputEventType, runWithInput } from './renderDiagnostics'
@@ -147,7 +149,7 @@ function styleRecord(input: unknown) {
 }
 
 function patchStyle(node: Element, previous: unknown, next: unknown) {
-  if (!('style' in node) || !(node.style instanceof CSSStyleDeclaration)) return
+  if (!isStyled(node)) return
   const style = node.style
   const current = bindings.get(node)
   const old = styleRecord(previous)
@@ -222,11 +224,7 @@ function focusOnPage(tree: Node): HeldFocus | null {
   let element =
     (tree instanceof ShadowRoot && tree.activeElement) || document.activeElement
   while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement
-  if (
-    element === document.body ||
-    !(element instanceof HTMLElement || element instanceof SVGElement)
-  )
-    return null
+  if (element === document.body || !isStyled(element)) return null
   // firefox keeps the focused element of a frame the user has left, whose focus() would take the focus back
   if (window !== window.top && !document.hasFocus()) return null
   // isContentEditable updates the page's style first
@@ -301,8 +299,6 @@ function setDOMProp(node: Element, name: string, value: unknown, previous: unkno
       const listener = (native: Event) => {
         // as in react-dom, no handler hears the focus a commit moves as it changes the page
         if (ofFocus && commits[commitDepth]?.changesPage) return
-        if (!('nativeEvent' in native))
-          Object.defineProperty(native, 'nativeEvent', { value: native })
         try {
           if (isInputEventType(native.type)) runWithInput(() => value(native))
           else value(native)
@@ -315,8 +311,7 @@ function setDOMProp(node: Element, name: string, value: unknown, previous: unkno
         current = new Map()
         bindings.set(node, current)
       }
-      node.addEventListener(event, listener, capture)
-      current.set(name, () => node.removeEventListener(event, listener, capture))
+      current.set(name, listenTo(node, name, event, capture, listener))
     }
     return
   }
@@ -375,18 +370,19 @@ function patchProps(node: Element, previous: HostProps, next: HostProps) {
 }
 
 function parentElement(parent: DOMNode): Element {
-  if (parent instanceof Element) return parent
+  if (isElement(parent)) return parent
   throw new Error('Text cannot contain DOM children')
 }
 
 function containerParent(container: DOMContainer) {
-  return container instanceof Document ? container.body : container
+  return isDocument(container) ? container.body : container
 }
 
 function removeBindings(node: DOMNode) {
   for (const stop of bindings.get(node)?.values() ?? []) stop()
   bindings.delete(node)
   hidden.delete(node)
+  forgetPortalChild(node)
   forgetForm(node)
 }
 
@@ -412,14 +408,11 @@ function scalarText(type: string, props: HostProps): string | null {
 
 const host: MutationHost<DOMNode, DOMContainer, DOMHostContext> = {
   isContainer: (value): value is DOMContainer =>
-    value instanceof Element ||
-    value instanceof DocumentFragment ||
-    value instanceof Document,
+    isElement(value) || isFragment(value) || isDocument(value),
   getRootHostContext(container) {
-    if (container instanceof Document)
+    if (isDocument(container))
       return { namespace: HTML, document: container, container: null }
-    const namespace =
-      container instanceof Element ? (container.namespaceURI ?? HTML) : HTML
+    const namespace = isElement(container) ? (container.namespaceURI ?? HTML) : HTML
     return { namespace, document: null, container }
   },
   getChildHostContext(context, tag) {
@@ -482,12 +475,13 @@ const host: MutationHost<DOMNode, DOMContainer, DOMHostContext> = {
     setBinding(instance, 'text', value, (sample) => setText(instance, sample))
   },
   disposeInstance: removeBindings,
+  mountPortalChild,
   shouldSetTextContent: (type, props) =>
     props.dangerouslySetInnerHTML != null || scalarText(type, props) !== null,
   resetTextContent: (node) => parentElement(node).replaceChildren(),
   getPublicInstance: (node) => node,
   commitMount(node, _type, props) {
-    if (props.autoFocus && node instanceof HTMLElement) node.focus()
+    if (props.autoFocus && isStyled(node)) node.focus()
   },
   commitUpdate(node, type, previous, next) {
     const element = parentElement(node)
@@ -502,7 +496,7 @@ const host: MutationHost<DOMNode, DOMContainer, DOMHostContext> = {
     const text = scalarText(type, next)
     if (text === null) return
     const child = element.firstChild
-    if (child instanceof Text && !child.nextSibling) child.data = text
+    if (isText(child) && !child.nextSibling) child.data = text
     else element.textContent = text
   },
   commitTextUpdate: (node, _previous, next) => setText(node, next),
@@ -519,8 +513,8 @@ const host: MutationHost<DOMNode, DOMContainer, DOMHostContext> = {
     else for (const child of children) parent.removeChild(child)
   },
   appendChildToContainer(container, child) {
-    if (container instanceof Document && child === container.documentElement) return
-    if (!(container instanceof HTMLHeadElement && child instanceof Element))
+    if (isDocument(container) && child === container.documentElement) return
+    if (!(isTag(container, 'head') && isElement(child)))
       return place(containerParent(container), child, null)
     // the server sent this tag too
     for (const tag of container.getElementsByTagName(child.localName))
@@ -530,21 +524,21 @@ const host: MutationHost<DOMNode, DOMContainer, DOMHostContext> = {
       }
     headTags.add(child)
     // the document takes its first title, so the page's goes before the layout's
-    const title = child instanceof HTMLTitleElement && container.querySelector('title')
+    const title = isTag(child, 'title') && container.querySelector('title')
     place(container, child, title || null)
   },
   insertInContainerBefore: (container, child, before) => {
-    if (container instanceof Document && child === container.documentElement) return
+    if (isDocument(container) && child === container.documentElement) return
     const parent = containerParent(container)
     place(parent, child, before.parentNode === parent ? before : null)
   },
   removeChildFromContainer: (container, child) => {
-    if (container instanceof Document && child === container.documentElement) return
+    if (isDocument(container) && child === container.documentElement) return
     containerParent(container).removeChild(child)
   },
   prepareForCommit(container) {
     commits[commitDepth] = { changesPage: true }
-    if (!(container instanceof Document) && pendingMounts.delete(container))
+    if (!isDocument(container) && pendingMounts.delete(container))
       container.replaceChildren()
     return null
   },
@@ -571,12 +565,12 @@ const host: MutationHost<DOMNode, DOMContainer, DOMHostContext> = {
     commit.changesPage = false
   },
   hideInstance(node) {
-    if (!(node instanceof HTMLElement || node instanceof SVGElement)) return
+    if (!isStyled(node)) return
     hidden.set(node, node.style.display)
     node.style.setProperty('display', 'none', 'important')
   },
   unhideInstance(node) {
-    if (!(node instanceof HTMLElement || node instanceof SVGElement)) return
+    if (!isStyled(node)) return
     node.style.display = hidden.get(node) ?? ''
     hidden.delete(node)
   },
@@ -593,16 +587,13 @@ const host: MutationHost<DOMNode, DOMContainer, DOMHostContext> = {
 const headTags = new WeakSet<Element>()
 
 function isDOMNode(node: Node): node is DOMNode {
-  return node instanceof Element || node instanceof Text
+  return isElement(node) || isText(node)
 }
 
 function hydratable(first: Node | null): DOMNode | null {
   for (let node = first; node; node = node.nextSibling) {
     if (node.nodeType === Node.COMMENT_NODE) continue
-    if (
-      node instanceof HTMLLinkElement &&
-      (node.rel === 'preload' || node.rel === 'modulepreload')
-    )
+    if (isTag(node, 'link') && (node.rel === 'preload' || node.rel === 'modulepreload'))
       continue
     if (isDOMNode(node)) return node
   }
@@ -612,14 +603,12 @@ function hydratable(first: Node | null): DOMNode | null {
 const domHydration = {
   firstInContainer: (container) => hydratable(container.firstChild),
   firstChild: (node, hasChildren) =>
-    !hasChildren && node instanceof HTMLTextAreaElement
-      ? null
-      : hydratable(node.firstChild),
+    !hasChildren && isTag(node, 'textarea') ? null : hydratable(node.firstChild),
   nextSibling: (node) => hydratable(node.nextSibling),
   matchesElement(node, type, context, props) {
     const namespace = type === 'svg' ? SVG : context.namespace
     if (
-      !(node instanceof Element) ||
+      !isElement(node) ||
       node.namespaceURI !== namespace ||
       node.localName !== (namespace === HTML ? type.toLowerCase() : type)
     )
@@ -629,21 +618,19 @@ const domHydration = {
     const child = hydratable(node.firstChild)
     if (child === null) return text === ''
     return (
-      child instanceof Text &&
+      isText(child) &&
       (!!props.suppressHydrationWarning || child.data === text) &&
       hydratable(child.nextSibling) === null
     )
   },
-  matchesText: (node, text) =>
-    node instanceof Text && (text === null || text === node.data),
+  matchesText: (node, text) => isText(node) && (text === null || text === node.data),
   hydrateElement(node, props) {
     const element = parentElement(node)
     for (const name in props) {
       if (!Object.hasOwn(props, name)) continue
       const value = props[name]
       if (name === 'style') {
-        if (!('style' in element) || !(element.style instanceof CSSStyleDeclaration))
-          continue
+        if (!isStyled(element)) continue
         const styles = styleRecord(value)
         for (const key in styles) {
           if (!Object.hasOwn(styles, key)) continue
@@ -711,7 +698,7 @@ export function createOneDOMRoot(
   container: DOMContainer,
   onUncaughtError?: (error: unknown) => void,
 ) {
-  if (!(container instanceof Document)) pendingMounts.add(container)
+  if (!isDocument(container)) pendingMounts.add(container)
   return domRoot(container, { onUncaughtError })
 }
 

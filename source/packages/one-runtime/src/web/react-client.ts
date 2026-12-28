@@ -219,6 +219,7 @@ import {
   outerListenerMasks,
   outerTargetList,
   outerListensFor,
+  REACT_PROPS,
   REACT_PROP_TYPES,
   reactHandler,
   removeEventListenerFrom,
@@ -247,6 +248,8 @@ import {
   commitDOMInputs,
   domCheckedSeeded,
   domInputChecked,
+  domInputDefaultValue,
+  domInputLength,
   domInputSelection,
   hasNativeDOMInput,
   isHiddenFormProxyInput,
@@ -1078,6 +1081,11 @@ export class PeachInstance extends ElementImage {
     return this.nodeType === 3 ? textOf(this.props.children) : null
   }
 
+  set nodeValue(value: string | null) {
+    if (this.nodeType === 3)
+      commitHostMutation(this, () => writeText(this, String(value ?? '')))
+  }
+
   get firstChild(): PeachInstance | null {
     return this.mounted[0] ?? null
   }
@@ -1092,6 +1100,20 @@ export class PeachInstance extends ElementImage {
 
   get textContent(): string {
     return this.nodeValue ?? this.mounted.map((child) => child.textContent).join('')
+  }
+
+  set textContent(value: string | null) {
+    if (this.nodeType === 3) {
+      this.nodeValue = value
+      return
+    }
+    const text = String(value ?? '')
+    commitHostMutation(this, () => {
+      this.directText = undefined
+      for (let i = this.mounted.length - 1; i >= 0; i--)
+        remove(this.container, this, this.mounted[i]!, i)
+      if (text) updateDirectText(this, text)
+    })
   }
 
   get parentNode(): PeachInstance | DOMDocument | null {
@@ -1197,97 +1219,6 @@ export class PeachInstance extends ElementImage {
     this.setAttribute('colspan', String(tableSpanValue(value, 'colspan')))
   }
 
-  get value(): string | number {
-    const tag = this.dom?.tag
-    if (isFileInput(this)) {
-      const first = chosenFiles(this).item(0)
-      return first ? `C:\\fakepath\\${first.name}` : ''
-    }
-    if (tag === 'progress') return domProgress(this).value
-    if (tag === 'option') return domOptionValue(this)
-    return tag && isDOMInput(tag) ? domInputValue(this) : domSelectValue(this)
-  }
-
-  get position() {
-    const progress = domProgress(this)
-    return progress.indeterminate ? -1 : progress.value / progress.max
-  }
-
-  set value(next: unknown) {
-    const change = () => dispatchDOMValue(this)
-    if (isFileInput(this)) {
-      if (String(next) !== '')
-        throw new DOMException(
-          'This input element accepts a filename, which may only be programmatically set to the empty string.',
-          'InvalidStateError',
-        )
-      setChosenFiles(this, new FileList([]))
-    } else if (this.dom?.tag === 'select')
-      writeDOMSelect(
-        this,
-        domSelectOptions(this).find(
-          (option) => domOptionValue(option) === String(next),
-        ) ?? 'none',
-        change,
-      )
-    else if (isDOMInput(this.dom?.tag) && !isCheckable(inputType(this.dom?.props.type)))
-      writeDOMInput(this, String(next), () => configureDOMInput(this))
-  }
-
-  get options() {
-    return this.dom?.tag === 'select' ? domSelectOptions(this) : undefined
-  }
-
-  get selectedIndex() {
-    return this.dom?.tag === 'select' ? domSelectedIndex(this) : undefined
-  }
-
-  set selectedIndex(index: number | undefined) {
-    if (this.dom?.tag === 'select')
-      writeDOMSelect(this, domSelectOptions(this)[index ?? -1] ?? 'none', () =>
-        dispatchDOMValue(this),
-      )
-  }
-
-  // an option's place in its select, and whether it is the chosen one
-  get index(): number {
-    const select = optionSelect(this)
-    return select ? domSelectOptions(select).indexOf(this) : 0
-  }
-
-  get selected() {
-    const select = optionSelect(this)
-    return !!select && domOptionSelected(select, this)
-  }
-
-  set selected(next: boolean) {
-    const select = optionSelect(this)
-    if (!select) return
-    const chosen = domOptionSelected(select, this)
-    if (next && !chosen) writeDOMSelect(select, this, () => dispatchDOMValue(select))
-    else if (!next && chosen)
-      writeDOMSelect(select, 'default', () => dispatchDOMValue(select))
-  }
-
-  get defaultValue() {
-    const props = this.dom?.props
-    const text =
-      this.dom?.tag === 'textarea' && typeof props?.children === 'string'
-        ? props.children
-        : ''
-    return String(props?.defaultValue ?? props?.value ?? text)
-  }
-
-  get maxLength() {
-    const value = Number(this.dom?.props.maxLength)
-    return value >= 0 && value <= 0x7fffffff ? Math.trunc(value) : -1
-  }
-
-  get minLength() {
-    const value = Number(this.dom?.props.minLength)
-    return value >= 0 && value <= 0x7fffffff ? Math.trunc(value) : -1
-  }
-
   get textareaRows() {
     const value = Number(this.dom?.props.rows)
     return value >= 1 && value <= 0x7fffffff ? Math.trunc(value) : 2
@@ -1342,39 +1273,6 @@ export class PeachInstance extends ElementImage {
 
   get disabled() {
     return !!this.dom?.props.disabled
-  }
-
-  get checked(): boolean {
-    return domInputChecked(this)
-  }
-
-  set checked(next: unknown) {
-    if (this.dom?.tag === 'input' && isCheckable(inputType(this.dom.props.type)))
-      writeChecked(this, !!next)
-  }
-
-  get indeterminate() {
-    return indeterminate.has(this)
-  }
-
-  // a script-only state, shown through :indeterminate
-  set indeterminate(next: unknown) {
-    if (!!next === indeterminate.has(this)) return
-    if (next) indeterminate.add(this)
-    else indeterminate.delete(this)
-    const { container } = this
-    if (container.nativeCSS && this.node)
-      container.core.cssState?.(
-        container.surface,
-        this.node,
-        next ? INDETERMINATE : 0,
-        next ? 0 : INDETERMINATE,
-      )
-  }
-
-  get defaultChecked() {
-    const props = this.dom?.props
-    return !!(props?.defaultChecked ?? props?.checked)
   }
 
   reset() {
@@ -1438,63 +1336,6 @@ export class PeachInstance extends ElementImage {
 
   reportValidity() {
     return validateForm(this, true)
-  }
-
-  get selectionStart() {
-    return domInputSelection(this)?.start ?? null
-  }
-
-  set selectionStart(start: number | null) {
-    const selection = domInputSelection(this)
-    const offset = (start ?? 0) >>> 0
-    this.setSelectionRange(
-      offset,
-      Math.max(offset, selection?.end ?? 0),
-      selection?.direction,
-    )
-  }
-
-  get selectionEnd() {
-    return domInputSelection(this)?.end ?? null
-  }
-
-  set selectionEnd(end: number | null) {
-    const selection = domInputSelection(this)
-    this.setSelectionRange(selection?.start ?? 0, end ?? 0, selection?.direction)
-  }
-
-  get selectionDirection() {
-    return domInputSelection(this)?.direction ?? null
-  }
-
-  set selectionDirection(direction: string | null) {
-    const selection = domInputSelection(this)
-    this.setSelectionRange(
-      selection?.start ?? 0,
-      selection?.end ?? 0,
-      direction ?? undefined,
-    )
-  }
-
-  setSelectionRange(start: number, end: number, direction?: string) {
-    if (!reviseDOMInputSelection(this, start, end, direction)) return
-    const { container } = this
-    if (container.txn) container.domControls.add(this)
-    else configureDOMInput(this)
-  }
-
-  select() {
-    if (!domInputSelection(this)) return
-    this.setSelectionRange(0, String(this.value).length)
-    this.focus()
-  }
-
-  setRangeText(value: string, start?: number, end?: number, mode?: SelectionMode) {
-    replaceDOMText(this, value, start, end, mode)
-    markDOMInputSelection(this)
-    const { container } = this
-    if (container.txn) container.domControls.add(this)
-    else configureDOMInput(this)
   }
 
   get name() {
@@ -1605,18 +1446,6 @@ export class PeachInstance extends ElementImage {
     else if (DOM_ROUTE_INDEX.has(event.type)) dispatchRouted(event, this, true)
     else dispatchPath(event, this, isInstance)
     return !event.defaultPrevented
-  }
-
-  get files() {
-    return isFileInput(this) ? chosenFiles(this) : null
-  }
-
-  set files(files: FileList | null) {
-    if (isFileInput(this) && files instanceof FileList) setChosenFiles(this, files)
-  }
-
-  showPicker() {
-    if (isFileInput(this) && !domDisabled(this)) openFilePicker(this)
   }
 
   click() {
@@ -1777,6 +1606,285 @@ export class PeachInstance extends ElementImage {
     if (!options?.subtree) return all
     return [...all, ...this.mounted.flatMap((child) => child.getAnimations(options))]
   }
+}
+
+class TextFieldInstance extends PeachInstance {
+  get value(): string {
+    if (isFileInput(this)) {
+      const first = chosenFiles(this).item(0)
+      return first ? `C:\\fakepath\\${first.name}` : ''
+    }
+    return domInputValue(this)
+  }
+
+  set value(next: unknown) {
+    if (isFileInput(this)) {
+      if (String(next) !== '')
+        throw new DOMException(
+          'This input element accepts a filename, which may only be programmatically set to the empty string.',
+          'InvalidStateError',
+        )
+      setChosenFiles(this, new FileList([]))
+    } else if (!isCheckable(inputType(this.dom?.props.type)))
+      writeDOMInput(this, String(next), () => configureDOMInput(this))
+  }
+
+  get defaultValue() {
+    return domInputDefaultValue(this)
+  }
+
+  get maxLength() {
+    return domInputLength(this.dom?.props.maxLength)
+  }
+
+  get minLength() {
+    return domInputLength(this.dom?.props.minLength)
+  }
+
+  get selectionStart() {
+    return domInputSelection(this)?.start ?? null
+  }
+
+  set selectionStart(start: number | null) {
+    const selection = domInputSelection(this)
+    const offset = (start ?? 0) >>> 0
+    this.setSelectionRange(
+      offset,
+      Math.max(offset, selection?.end ?? 0),
+      selection?.direction,
+    )
+  }
+
+  get selectionEnd() {
+    return domInputSelection(this)?.end ?? null
+  }
+
+  set selectionEnd(end: number | null) {
+    const selection = domInputSelection(this)
+    this.setSelectionRange(selection?.start ?? 0, end ?? 0, selection?.direction)
+  }
+
+  get selectionDirection() {
+    return domInputSelection(this)?.direction ?? null
+  }
+
+  set selectionDirection(direction: string | null) {
+    const selection = domInputSelection(this)
+    this.setSelectionRange(
+      selection?.start ?? 0,
+      selection?.end ?? 0,
+      direction ?? undefined,
+    )
+  }
+
+  setSelectionRange(start: number, end: number, direction?: string) {
+    if (!reviseDOMInputSelection(this, start, end, direction)) return
+    const { container } = this
+    if (container.txn) container.domControls.add(this)
+    else configureDOMInput(this)
+  }
+
+  select() {
+    if (!domInputSelection(this)) return
+    this.setSelectionRange(0, this.value.length)
+    this.focus()
+  }
+
+  setRangeText(value: string, start?: number, end?: number, mode?: SelectionMode) {
+    replaceDOMText(this, value, start, end, mode)
+    markDOMInputSelection(this)
+    const { container } = this
+    if (container.txn) container.domControls.add(this)
+    else configureDOMInput(this)
+  }
+}
+
+class InputInstance extends TextFieldInstance {
+  get checked(): boolean {
+    return domInputChecked(this)
+  }
+
+  set checked(next: unknown) {
+    if (isCheckable(inputType(this.dom?.props.type))) writeChecked(this, !!next)
+  }
+
+  get indeterminate() {
+    return indeterminate.has(this)
+  }
+
+  // a script-only state, shown through :indeterminate
+  set indeterminate(next: unknown) {
+    if (!!next === indeterminate.has(this)) return
+    if (next) indeterminate.add(this)
+    else indeterminate.delete(this)
+    const { container } = this
+    if (container.nativeCSS && this.node)
+      container.core.cssState?.(
+        container.surface,
+        this.node,
+        next ? INDETERMINATE : 0,
+        next ? 0 : INDETERMINATE,
+      )
+  }
+
+  get defaultChecked() {
+    const props = this.dom?.props
+    return !!(props?.defaultChecked ?? props?.checked)
+  }
+
+  get files() {
+    return isFileInput(this) ? chosenFiles(this) : null
+  }
+
+  set files(files: FileList | null) {
+    if (isFileInput(this) && files instanceof FileList) setChosenFiles(this, files)
+  }
+
+  showPicker() {
+    if (isFileInput(this) && !domDisabled(this)) openFilePicker(this)
+  }
+}
+
+class SelectInstance extends PeachInstance {
+  get value() {
+    return domSelectValue(this)
+  }
+
+  set value(next: unknown) {
+    const key = String(next)
+    writeDOMSelect(
+      this,
+      this.options.find((option) => domOptionValue(option) === key) ?? 'none',
+      () => dispatchDOMValue(this),
+    )
+  }
+
+  get options() {
+    return domSelectOptions(this)
+  }
+
+  get selectedIndex() {
+    return domSelectedIndex(this)
+  }
+
+  set selectedIndex(index: number) {
+    writeDOMSelect(this, this.options[index] ?? 'none', () => dispatchDOMValue(this))
+  }
+}
+
+class OptionInstance extends PeachInstance {
+  get value() {
+    return domOptionValue(this)
+  }
+
+  // an option's place in its select, and whether it is the chosen one
+  get index(): number {
+    const select = optionSelect(this)
+    return select ? domSelectOptions(select).indexOf(this) : 0
+  }
+
+  get selected() {
+    const select = optionSelect(this)
+    return !!select && domOptionSelected(select, this)
+  }
+
+  set selected(next: boolean) {
+    const select = optionSelect(this)
+    if (!select) return
+    const chosen = domOptionSelected(select, this)
+    if (next && !chosen) writeDOMSelect(select, this, () => dispatchDOMValue(select))
+    else if (!next && chosen)
+      writeDOMSelect(select, 'default', () => dispatchDOMValue(select))
+  }
+}
+
+class ProgressInstance extends PeachInstance {
+  get value() {
+    return domProgress(this).value
+  }
+
+  get position() {
+    const progress = domProgress(this)
+    return progress.indeterminate ? -1 : progress.value / progress.max
+  }
+}
+
+class AttributeValueInstance extends PeachInstance {
+  get value(): string | number {
+    const value = this.getAttribute('value') ?? ''
+    if (this.dom?.tag === 'li') return parseInt(value, 10) || 0
+    if (this.dom?.tag === 'meter') {
+      const min = Number(this.getAttribute('min')) || 0
+      const max = Number(this.getAttribute('max') ?? 1)
+      return Math.max(min, Math.min(Number.isFinite(max) ? max : 1, Number(value) || 0))
+    }
+    return value
+  }
+
+  set value(next: unknown) {
+    this.setAttribute('value', String(next))
+  }
+}
+
+class OutputInstance extends PeachInstance {
+  private initial?: string
+
+  get defaultValue() {
+    return this.initial ?? this.textContent
+  }
+
+  get value() {
+    return this.textContent
+  }
+
+  set value(next: unknown) {
+    this.initial ??= this.textContent
+    this.textContent = String(next)
+  }
+}
+
+// tag-specific members belong on the prototype so feature tests work without
+// defining properties on every node.
+const elementClasses = new Map<string, typeof PeachInstance>([
+  ['input', InputInstance],
+  ['textarea', TextFieldInstance],
+  ['select', SelectInstance],
+  ['option', OptionInstance],
+  ['progress', ProgressInstance],
+  ['button', AttributeValueInstance],
+  ['data', AttributeValueInstance],
+  ['li', AttributeValueInstance],
+  ['meter', AttributeValueInstance],
+  ['param', AttributeValueInstance],
+  ['output', OutputInstance],
+])
+
+type EventHandler = (this: PeachInstance, event: WebEvent) => unknown
+const handlers = new WeakMap<PeachInstance, Map<string, EventHandler>>()
+
+// replacing an event handler preserves its place among the other listeners
+function runHandler(this: PeachInstance, event: WebEvent) {
+  if (handlers.get(this)?.get(event.type)?.call(this, event) === false)
+    event.preventDefault()
+}
+
+for (const name of Object.keys(REACT_PROPS)) {
+  const type = name === 'focusin' ? 'focus' : name === 'focusout' ? 'blur' : name
+  Object.defineProperty(PeachInstance.prototype, `on${type}`, {
+    configurable: true,
+    enumerable: true,
+    get(this: PeachInstance) {
+      return handlers.get(this)?.get(type) ?? null
+    },
+    set(this: PeachInstance, handler: EventHandler | null) {
+      let own = handlers.get(this)
+      if (typeof handler === 'function') {
+        if (!own) handlers.set(this, (own = new Map()))
+        if (!own.has(type)) this.addEventListener(type, runHandler)
+        own.set(type, handler)
+      } else if (own?.delete(type)) this.removeEventListener(type, runHandler)
+    },
+  })
 }
 
 // elements whose click() is running, which a nested click() skips
@@ -3417,7 +3525,7 @@ function radioGroup(radio: PeachInstance) {
 function uncheckRadioGroup(radio: PeachInstance, configure = configureDOMInput) {
   if (inputType(radio.dom?.props.type) !== 'radio') return
   for (const other of radioGroup(radio))
-    if (other !== radio && domCheckedSeeded(other) && other.checked)
+    if (other !== radio && domCheckedSeeded(other) && domInputChecked(other))
       writeDOMInput(other, false, () => configure(other))
 }
 
@@ -3491,8 +3599,8 @@ function resetForm(form: PeachInstance) {
   const { container } = form
   commitDOMInputs(container, configureDOMInput, (configure) => {
     for (const node of container.nodes.values()) {
-      if (!isDOMInput(node.dom?.tag) || formOwner(node) !== form) continue
-      if (node.dom?.tag === 'input' && isCheckable(inputType(node.dom.props.type)))
+      if (!(node instanceof TextFieldInstance) || formOwner(node) !== form) continue
+      if (node instanceof InputInstance && isCheckable(inputType(node.dom?.props.type)))
         writeChecked(node, node.defaultChecked, configure)
       else writeDOMInput(node, node.defaultValue, () => configure(node))
     }
@@ -3728,15 +3836,14 @@ function clickEvent(
 // from the click when it changed, then the browser sends input and change, and
 // a controlled `checked` wins again once the event is over
 function dispatchClick<E extends WebEvent>(target: PeachInstance, event: E) {
-  const dom = target.dom
-  const type =
-    dom?.tag === 'input' && !domDisabled(target) ? inputType(dom.props.type) : undefined
-  const checkable = !!type && isCheckable(type)
-  const wasChecked = target.checked
-  const wasIndeterminate = target.indeterminate
+  const input = target instanceof InputInstance && !domDisabled(target)
+  const type = input ? inputType(target.dom?.props.type) : undefined
+  const checkable = input && !!type && isCheckable(type)
+  const wasChecked = checkable && target.checked
+  const wasIndeterminate = checkable && target.indeterminate
   const group = type === 'radio' ? radioGroup(target) : []
-  const previous = group.find((radio) => radio.checked)
-  if (type === 'checkbox') {
+  const previous = group.find(domInputChecked)
+  if (checkable && type === 'checkbox') {
     target.indeterminate = false
     writeChecked(target, !wasChecked)
   } else if (type === 'radio') writeChecked(target, true)
@@ -5441,6 +5548,8 @@ function remove(
   child: PeachInstance,
   index = parent.mounted.indexOf(child),
 ) {
+  // textContent can detach a child before react retires it
+  if (index < 0) return
   markChildrenChanged(container, parent)
   container.dirtyContainerHosts.delete(child)
   invalidatePreparedTree(parent)
@@ -5880,6 +5989,17 @@ function directTextNode(text: string, container: Container) {
   })
 }
 
+function writeText(instance: PeachInstance, text: string) {
+  invalidatePreparedTree(instance)
+  if (instance.props.svgShape) return
+  const previous = textOf(instance.props.children)
+  instance.props = { ...instance.props, children: text }
+  if (instance.node !== NODE_NONE)
+    transaction(instance.container).setText(instance.node, text)
+  if (instance.dom) recordMutation(instance, 'characterData', previous)
+  markDOMControl(instance)
+}
+
 function updateDirectText(instance: PeachInstance, text: string) {
   const { container, directText: child } = instance
   if (!text && child) {
@@ -5889,12 +6009,7 @@ function updateDirectText(instance: PeachInstance, text: string) {
     instance.directText = directTextNode(text, container)
     place(container, instance, instance.directText, null)
   } else if (child) {
-    const previous = textOf(child.props.children)
-    if (previous === text) return
-    child.props = { children: text }
-    transaction(container).setText(child.node, text)
-    recordMutation(child, 'characterData', previous)
-    markDOMControl(child)
+    if (textOf(child.props.children) !== text) writeText(child, text)
   }
 }
 
@@ -5976,10 +6091,11 @@ const reactHost = {
               : type === 'textarea'
                 ? NodeKind.leaf
                 : NodeKind.box
-      const instance = new PeachInstance(domKind, EMPTY_PROPS, container, {
-        tag: type,
-        props,
-      })
+      const Element = elementClasses.get(type)
+      const dom = { tag: type, props }
+      const instance = Element
+        ? new Element(domKind, EMPTY_PROPS, container, dom)
+        : new PeachInstance(domKind, EMPTY_PROPS, container, dom)
       const text = directText(type, props)
       if (text) {
         const child = directTextNode(text, container)
@@ -6006,13 +6122,8 @@ const reactHost = {
         : { tag: '#text', props: EMPTY_DOM_PROPS }
     return new PeachInstance(NodeKind.text, { children: text }, container, dom)
   },
-  commitTextUpdate(instance: PeachInstance, previous: string, next: string) {
-    invalidatePreparedTree(instance)
-    if (instance.props.svgShape) return
-    instance.props = { ...instance.props, children: next }
-    transaction(instance.container).setText(instance.node, next)
-    if (instance.dom) recordMutation(instance, 'characterData', previous)
-    markDOMControl(instance)
+  commitTextUpdate(instance: PeachInstance, _previous: string, next: string) {
+    writeText(instance, next)
   },
   resetTextContent(instance: PeachInstance) {
     invalidatePreparedTree(instance)

@@ -1,4 +1,6 @@
 import { isValue } from '../platform/valueBrand.web'
+import { dispatchListeners, portalRoute } from './browserEvents'
+import { isDocument, isElement, isFragment, isTag } from './domNodes'
 import { flushDOMEventWork } from './flushRoots'
 import { runWithInput } from './renderDiagnostics'
 import type { HostProps } from './hostContract'
@@ -16,11 +18,7 @@ const pendingSelects = new Map<HTMLSelectElement, boolean | undefined>()
 const changeEvents = ['input', 'change', 'click']
 
 function control(node: EventTarget | null): node is Control {
-  return (
-    node instanceof HTMLInputElement ||
-    node instanceof HTMLTextAreaElement ||
-    node instanceof HTMLSelectElement
-  )
+  return isTag(node, 'input') || isTag(node, 'textarea') || isTag(node, 'select')
 }
 
 function checkable(node: HTMLInputElement | HTMLTextAreaElement) {
@@ -28,7 +26,7 @@ function checkable(node: HTMLInputElement | HTMLTextAreaElement) {
 }
 
 function currentValue(node: HTMLInputElement | HTMLTextAreaElement) {
-  return node instanceof HTMLInputElement && checkable(node) ? node.checked : node.value
+  return isTag(node, 'input') && checkable(node) ? node.checked : node.value
 }
 
 function track(node: HTMLInputElement | HTMLTextAreaElement) {
@@ -87,15 +85,15 @@ export function ownsFormProp(
   node: Element,
   name: 'value' | 'checked' | 'defaultValue',
 ): node is Control {
-  if (name === 'checked') return node instanceof HTMLInputElement
-  if (name === 'defaultValue') return node instanceof HTMLSelectElement
+  if (name === 'checked') return isTag(node, 'input')
+  if (name === 'defaultValue') return isTag(node, 'select')
   return control(node)
 }
 
 export function restoreForm(node: Control, props = propsByControl.get(node)) {
   if (!props) return
   const value = sample(props.value)
-  if (node instanceof HTMLSelectElement) {
+  if (isTag(node, 'select')) {
     if (value != null) selectOptions(node, value)
     return
   }
@@ -104,7 +102,7 @@ export function restoreForm(node: Control, props = propsByControl.get(node)) {
     if (
       node.value !== text &&
       !(
-        node instanceof HTMLInputElement &&
+        isTag(node, 'input') &&
         node.type === 'number' &&
         typeof value === 'number' &&
         node.value !== '' &&
@@ -113,12 +111,12 @@ export function restoreForm(node: Control, props = propsByControl.get(node)) {
     )
       node.value = text
     const initial =
-      node instanceof HTMLTextAreaElement && props.defaultValue != null
+      isTag(node, 'textarea') && props.defaultValue != null
         ? String(sample(props.defaultValue))
         : node.value
     if (node.defaultValue !== initial) node.defaultValue = initial
   }
-  if (node instanceof HTMLInputElement) {
+  if (isTag(node, 'input')) {
     const checked = sample(props.checked)
     if (checked != null && node.checked !== !!checked) node.checked = !!checked
   }
@@ -132,13 +130,13 @@ export function commitForm(
 ) {
   if (!control(node)) return
   propsByControl.set(node, props)
-  if (node instanceof HTMLSelectElement) {
+  if (isTag(node, 'select')) {
     if (!hydrating)
       pendingSelects.set(node, previous && props.multiple !== previous.multiple)
   } else {
     if (!hydrating) {
       restoreForm(node, props)
-      if (!previous && node instanceof HTMLInputElement && props.checked != null)
+      if (!previous && isTag(node, 'input') && props.checked != null)
         node.defaultChecked = !!sample(props.checked)
     }
     track(node)
@@ -163,7 +161,7 @@ export function forgetForm(node: Node) {
   bubbles.delete(node)
   if (!control(node)) return
   propsByControl.delete(node)
-  if (node instanceof HTMLSelectElement) pendingSelects.delete(node)
+  if (isTag(node, 'select')) pendingSelects.delete(node)
   else {
     const tracker = trackers.get(node)
     if (tracker) Reflect.deleteProperty(node, tracker.field)
@@ -180,8 +178,8 @@ export function setChangeHandler(node: Element, capture: boolean, value: unknown
 function isFormChange(event: Event) {
   const node = event.target
   if (!control(node)) return event.type === 'change'
-  if (node instanceof HTMLSelectElement || node.type === 'file')
-    return event.type === 'change'
+  if (!propsByControl.has(node)) return false
+  if (isTag(node, 'select') || node.type === 'file') return event.type === 'change'
   if (
     checkable(node)
       ? event.type !== 'click'
@@ -199,16 +197,9 @@ function restoreGroup(node: Control) {
   const props = propsByControl.get(node)
   if (!props) return
   restoreForm(node, props)
-  if (!(node instanceof HTMLInputElement) || node.type !== 'radio' || !node.name) return
+  if (!isTag(node, 'input') || node.type !== 'radio' || !node.name) return
   const root = node.getRootNode()
-  if (
-    !(
-      root instanceof Document ||
-      root instanceof DocumentFragment ||
-      root instanceof Element
-    )
-  )
-    return
+  if (!(isDocument(root) || isFragment(root) || isElement(root))) return
   const group = root.querySelectorAll<HTMLInputElement>(
     `input[type="radio"][name="${CSS.escape(node.name)}"]`,
   )
@@ -223,18 +214,19 @@ function restoreGroup(node: Control) {
 
 export function dispatchFormChange(native: Event, stoppedBeforeRoot = false) {
   if (!control(native.target) && native.type !== 'change') return
-  const path = native.composedPath()
+  const actual = native.composedPath()
   if (
     (!stoppedBeforeRoot &&
-      path.find((node) => node !== undefined && containers.has(node)) !==
+      actual.find((node) => node !== undefined && containers.has(node)) !==
         native.currentTarget) ||
     !isFormChange(native)
   )
     return
   const outer = !pendingChanges
   const pending = (pendingChanges ??= new Set())
-  if (control(native.target) && propsByControl.has(native.target))
-    pending.add(native.target)
+  if (control(native.target)) pending.add(native.target)
+  const route = portalRoute(native, actual)
+  const path = route ? [...route.nodes, ...route.outer] : actual
   const calls: [EventTarget, Listener][] = []
   for (let i = path.length - 1; i >= 0; i--) {
     const node = path[i]!
@@ -246,40 +238,10 @@ export function dispatchFormChange(native: Event, stoppedBeforeRoot = false) {
     const listener = bubbles.get(node)
     if (listener) calls.push([node, listener])
   }
-  let current: EventTarget | null = null
-  let stopped = false
   try {
-    if (!calls.length) return
-    const event = new Proxy(native, {
-      get(target, key) {
-        if (key === 'type') return 'change'
-        if (key === 'nativeEvent') return native
-        if (key === 'currentTarget') return current
-        if (key === 'stopPropagation')
-          return () => {
-            stopped = true
-            target.stopPropagation()
-          }
-        if (key === 'isPropagationStopped') return () => stopped
-        if (key === 'isDefaultPrevented') return () => target.defaultPrevented
-        const value = Reflect.get(target, key, target)
-        return typeof value === 'function' ? value.bind(target) : value
-      },
-    })
-    // a browser can run microtasks between native listeners. all change handlers see the edit before a commit.
-    runWithInput(() => {
-      for (const [node, listener] of calls) {
-        if (stopped && current !== node) break
-        current = node
-        try {
-          listener(event)
-        } catch (error) {
-          reportError(error)
-        }
-      }
-    })
+    // all change handlers see the edit before a commit
+    if (calls.length) runWithInput(() => dispatchListeners(native, 'change', calls))
   } finally {
-    current = null
     if (outer) {
       pendingChanges = undefined
       if (pending.size) {

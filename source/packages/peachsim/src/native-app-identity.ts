@@ -124,6 +124,7 @@ export interface NativeAppIdentity {
   backgroundModes?: readonly string[]
   supportedInterfaceOrientations?: readonly string[]
   ipadSupportedInterfaceOrientations?: readonly string[]
+  deviceFamilies?: readonly number[]
   defaultScreenOrientationMask?: string
   // ordered, resolved keychain groups from the selected signing entitlement input.
   keychainAccessGroups?: readonly string[]
@@ -378,6 +379,14 @@ export function isNativeAppIdentity(value: unknown): value is NativeAppIdentity 
       return false
   }
   if (
+    value.deviceFamilies !== undefined &&
+    (!Array.isArray(value.deviceFamilies) ||
+      !value.deviceFamilies.every(
+        (family) => typeof family === 'number' && Number.isInteger(family) && family > 0,
+      ))
+  )
+    return false
+  if (
     value.defaultScreenOrientationMask !== undefined &&
     typeof value.defaultScreenOrientationMask !== 'string'
   )
@@ -502,6 +511,9 @@ export function readNativeAppIdentity(value: unknown): NativeAppIdentity | null 
             ...value.ipadSupportedInterfaceOrientations,
           ],
         }),
+    ...(value.deviceFamilies === undefined
+      ? {}
+      : { deviceFamilies: [...value.deviceFamilies] }),
     ...(value.defaultScreenOrientationMask === undefined
       ? {}
       : { defaultScreenOrientationMask: value.defaultScreenOrientationMask }),
@@ -666,7 +678,30 @@ export function readNativeAppIdentityFromInfoPlistDictionary(
     ipadSupportedInterfaceOrientations: stringArray(
       dictionary['UISupportedInterfaceOrientations~ipad'],
     ),
+    ...(() => {
+      const families = parseDeviceFamilies(dictionary.UIDeviceFamily)
+      return families ? { deviceFamilies: families } : {}
+    })(),
   }
+}
+
+export function parseDeviceFamilies(raw: unknown): number[] | undefined {
+  const parts = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : []
+  const families = new Set<number>()
+  for (const part of parts) {
+    const parsed =
+      typeof part === 'number'
+        ? part
+        : typeof part === 'string' && /^\s*\d+\s*$/.test(part)
+          ? Number(part.trim())
+          : NaN
+    if (Number.isInteger(parsed) && parsed > 0) families.add(parsed)
+  }
+  return families.size > 0 ? [...families].sort((a, b) => a - b) : undefined
+}
+
+export function isIpadOnlyDeviceFamilies(families?: readonly number[]): boolean {
+  return Boolean(families?.length && families.includes(2) && !families.includes(1))
 }
 
 // one line, so the footer survives a bundle whose last statement is the Metro
@@ -1457,6 +1492,12 @@ function nativeAppIdentityFromIos(
     ),
     supportedInterfaceOrientations,
     ipadSupportedInterfaceOrientations,
+    ...(() => {
+      const families =
+        parseDeviceFamilies(dictionary.UIDeviceFamily) ??
+        parseDeviceFamilies(settings.TARGETED_DEVICE_FAMILY)
+      return families ? { deviceFamilies: families } : {}
+    })(),
     ...(defaultScreenOrientationMask === undefined
       ? {}
       : { defaultScreenOrientationMask }),

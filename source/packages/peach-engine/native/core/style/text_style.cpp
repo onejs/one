@@ -250,7 +250,7 @@ void textStyleSet(DerivedStyleRecords* styles, const peach_style_entry* entry, s
       r.hasFontVariant = present;
       if (entry->unit == PEACH_STYLE_LIST) {
         constexpr std::string_view names[] = {
-          "small-caps", "oldstyle-nums", "lining-nums", "tabular-nums", "proportional-nums", "cv09",
+          "small-caps", "oldstyle-nums", "lining-nums", "tabular-nums", "proportional-nums", "cv09", "c2sc",
         };
         r.fontVariantMask = 0;
         const auto* end = entry + count;

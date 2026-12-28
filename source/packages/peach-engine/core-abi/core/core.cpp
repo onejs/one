@@ -4071,6 +4071,7 @@ class ClosureCssHost final : public ClosureDomHost<CssHost> {
     return true;
   }
   void setSingleLinePlaceholder(int slot) override { peach_layout::setSingleLinePlaceholder(slot); }
+  void setFieldsetPart(int slot, bool legend) override { peach_layout::setFieldsetPart(slot, legend); }
   bool setCentersContent(int slot, bool centers) override { return peach_layout::setCentersContent(slot, centers); }
   bool setOutsideMarker(int slot, bool outside) override { return peach_layout::setOutsideMarker(slot, outside); }
   void setControlIntrinsicSize(int slot, float width, float height) override {

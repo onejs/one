@@ -96,6 +96,15 @@ struct LayoutResults {
     direction_ = direction;
   }
 
+  // whether absolute boxes in here belong to a containing block outside the laid out tree
+  bool holdsOuterAbsolutes() const {
+    return holdsOuterAbsolutes_;
+  }
+
+  void setHoldsOuterAbsolutes(bool holds) {
+    holdsOuterAbsolutes_ = holds;
+  }
+
   bool hadOverflow() const {
     return hadOverflow_;
   }
@@ -165,6 +174,7 @@ struct LayoutResults {
  private:
   Direction direction_ : bitCount<Direction>() = Direction::Inherit;
   bool hadOverflow_ : 1 = false;
+  bool holdsOuterAbsolutes_ : 1 = false;
 
   std::array<float, 2> dimensions_ = {{YGUndefined, YGUndefined}};
   std::array<float, 2> measuredDimensions_ = {{YGUndefined, YGUndefined}};
