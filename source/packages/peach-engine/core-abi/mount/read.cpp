@@ -207,6 +207,37 @@ extern "C" peach_status peach_mount_next_frame(peach_core* core, peach_surface s
   return PEACH_OK;
 }
 
+std::string peach_core_impl::unsettled(peach_core* core, peach_surface surface, bool images) {
+  const SurfaceScope scope(core, surface);
+  if (!scope) return "the first screen";
+  const double time = core->active->time;
+  std::string left;
+  const auto add = [&](std::string_view name) {
+    if (!left.empty()) left += ", ";
+    left += name;
+  };
+  if (core->active->commitLayoutPending || core->active->leafLayoutPending || listsPending(core)) add("layout");
+  if (std::isfinite(core->active->input->next_frame(time)) || std::isfinite(core->active->cssWheelDeadline))
+    add("a touch or scroll");
+#ifndef PEACH_NO_CSS_CASCADE
+  if (const char* moving = cssStyleEnding(core->active->cssStyle, time)) add(moving);
+#endif
+  if (valuesEnding(core)) add("an animated value");
+  if (painterViewTransitionActive(core)) add("a view transition");
+  if (imagesAnimating(core) || textHasFades(core)) add("a fade");
+  if (!images) return left;
+  const auto& device = core->active->device;
+  for (int slot = 0; slot < int(core->table->capacity()); ++slot) {
+    if (!live(core, slot) || !surfaceOwns(core, slot)) continue;
+    const auto* image = peach::resources::loading(*core->resources, slot);
+    peach_rect box{};
+    if (!image || peach_node_bounding_client_rect(core, core->table->handle(slot), &box) != PEACH_OK ||
+        box.x >= device.width || box.y >= device.height || box.x + box.width <= 0 || box.y + box.height <= 0) continue;
+    add("the image " + image->url.substr(0, 200));
+  }
+  return left;
+}
+
 peach_status peach_core_impl::readMount(peach_core* core, peach_surface surface,
     peach_mount_visit visit, void* user, bool drawnScopes, bool hit, MountSame same, MountSkip skip) {
   const SurfaceScope scope(core, surface);

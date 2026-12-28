@@ -827,7 +827,28 @@ struct peach_core_impl::LayerStream {
       dirtyPeerCounts.push_back(at);
     }
   }
+  bool inside(int slot, int ancestor) const {
+    for (int at = slot; at >= 0; at = visibilityStates[at].parent)
+      if (at == ancestor) return true;
+    return false;
+  }
+  bool mounts(peach_core* core, int parent, int child) {
+    if (!live(core, parent)) return false;
+    std::vector<int32_t> scratch;
+    const auto children = mountChildren(core, parent, scratch);
+    return std::ranges::find(children, child) != children.end();
+  }
   int setParent(peach_core* core, int slot, int parent) {
+    // a read updates one parent at a time, so when two nodes trade places, or their reused slots do,
+    // the new parent can still sit inside the slot. cut the outdated link, which the read then renews
+    if (visibilityStates[slot].parent != parent && !entries[slot].children.empty() && inside(parent, slot)) {
+      int moved = parent;
+      for (int above = visibilityStates[moved].parent; above != slot && mounts(core, above, moved);
+           above = visibilityStates[moved].parent)
+        moved = above;
+      setParent(core, moved, -1);
+      mark(moved);
+    }
     const int previous = std::exchange(visibilityStates[slot].parent, parent);
     if (previous != parent) {
       const int32_t subtree = (entries[slot].emitted ? 1 : 0) +

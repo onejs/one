@@ -19,7 +19,7 @@ export async function bundleHeadlessRenderer(repo: string) {
     target: 'browser',
     minify: true,
     external: ['react', 'react/jsx-runtime'],
-    define: { 'process.env.NODE_ENV': '"production"' },
+    define: { 'process.env.NODE_ENV': 'process.env.NODE_ENV' },
   })
   const renderer = outputs[0]
   if (!renderer) throw new Error('headless renderer build emitted no JavaScript')
@@ -89,7 +89,12 @@ export async function packRuntimeCompanion(
     const renderers =
       kind === 'stage'
         ? await bundleStageRenderers(repo)
-        : [{ file: 'headless.cjs', artifact: await bundleHeadlessRenderer(repo) }]
+        : [
+            {
+              file: 'headless.cjs',
+              artifact: await bundleHeadlessRenderer(repo),
+            },
+          ]
     const fingerprint = createHash('sha256')
     for (const { file, artifact } of renderers) {
       assertJavaScriptSourceProtection(file, await artifact.text())

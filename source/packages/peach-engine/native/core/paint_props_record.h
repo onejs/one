@@ -1157,9 +1157,11 @@ inline void adopt(peach_core_scene::NodeRecord& node, int slot, const uint8_t* b
     facts.kind = wireKind;
   }
   // promotion belongs to this side's layer pass, which flips it only while these facts show it
+  const uint32_t prevFlags = facts.flags;
   facts.flags = (wireFlags & ~(kStickyHiddenWire | kRemoveClippedWire | kNodePromoted)) |
       (facts.flags & kRetainedPaintFlags) |
       (!isCreated && node.read(kPromotedLayer) ? kNodePromoted : 0u);
+  if ((prevFlags ^ facts.flags) & kNodePromoted) ++promotedLayerGeneration;
   if (!isCreated || (wireFlags & (kStickyHiddenWire | kRemoveClippedWire))) {
     node.values[kInteractionFacts] =
         (uint32_t(node.values[kInteractionFacts]) & ~(kStickyHiddenOnScroll | kRemoveClippedSubviews)) |

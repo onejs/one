@@ -104,6 +104,46 @@ extern "C" void peach_paint_layer_part(
         SkCanvas* canvas, int slot, int part, double dpr, double motionMs) {
     using namespace peach_paint;
     using namespace peach_scene;
+    if (part == 2) {
+        const auto* appearance = peach_core_scene::controllerAppearanceAt(slot);
+        const auto* glow = appearance && appearance->glow() ? &*appearance->glow() : nullptr;
+        if (!glow || !(glow->littleOpacity > 0 && glow->scale > 0)) return;
+        const bool presented = (ints(slot)[kFlags] & kPresentedBox) != 0;
+        const double w = policyNumber(slot, presented ? kPresentedWidth : kWidth);
+        const double h = policyNumber(slot, presented ? kPresentedHeight : kHeight);
+        if (!(w > 0 && h > 0)) return;
+        double radius = std::min(w, h) / 2;
+        const auto glass = peach_core_scene::controllerGlass(slot);
+        if (!glass.empty()) {
+            const double corner = glass[peach_glass_resolve::fieldOffset(
+                peach_glass_resolve::Field::CornerRadius)];
+            if (corner >= 0) radius = std::min(radius, corner);
+        } else if (std::isfinite(glow->cornerRadius) && glow->cornerRadius >= 0) {
+            radius = std::min(radius, glow->cornerRadius);
+        }
+        const bool clips = (ints(slot)[kFlags] & kOverflowClip) != 0;
+        const double* r = doubles(slot) + kRadii;
+        const double corners[4] = {
+            clips && radius == 0 ? r[0] : radius,
+            clips && radius == 0 ? r[1] : radius,
+            clips && radius == 0 ? r[2] : radius,
+            clips && radius == 0 ? r[3] : radius,
+        };
+        const double littleRadius = glow->scale * std::min(1.5 * std::min(w, h), 160.0) / 2;
+        const double lightX = glow->x, lightY = glow->y;
+        const double reach = kLittleGlowReach * littleRadius;
+        SkPaint paint;
+        paint.setColor(SK_ColorWHITE);
+        paint.setShader(SkShaders::RadialGradient(
+            {float(lightX), float(lightY)}, float(reach), littleGlowProfile()));
+        SkAutoCanvasRestore restore(canvas, true);
+        canvas->clipRect(SkRect::MakeLTRB(lightX - reach, lightY - reach,
+                                          lightX + reach, lightY + reach));
+        peach_box_fill(canvas, 1, 1, 1, 1, 0, 0, w, h, corners[0], corners[1], corners[2],
+                       corners[3], doubles(slot)[kShape], true, -1, paint.getShader(), nullptr, 1,
+                       dpr);
+        return;
+    }
     const double w = policyNumber(slot,kWidth), h = policyNumber(slot,kHeight);
     const bool clips = paintClips(slot);
     const int bits = peach_scene_build_box(slot,slot,slot,-1,

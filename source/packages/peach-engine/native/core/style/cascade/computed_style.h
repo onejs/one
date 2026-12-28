@@ -160,7 +160,8 @@ struct SvgPaint {
 
 bool sameSvgPaint(const SvgPaint* before, const SvgPaint* after);
 
-struct AnimatedBackground {
+// an image whose value reads custom properties, kept to resolve again as those animate
+struct AnimatedImage {
   ValueTokens source;
   LengthContext lengths;
   QueryEnvironment environment;
@@ -196,7 +197,7 @@ struct ComputedStyle {
   std::shared_ptr<const GeneratedContent> generatedContent;
   std::shared_ptr<const CounterChanges> counters;
   std::shared_ptr<const ComputedPaint> paint;
-  std::shared_ptr<const AnimatedBackground> animatedBackground;
+  std::shared_ptr<const AnimatedImage> animatedBackground, animatedMask;
   std::shared_ptr<const std::map<uint32_t, PaintColorValue>> paintColors;
   std::shared_ptr<const SvgPaint> svgPaint;
   std::optional<ScrollSnap> scrollSnap;

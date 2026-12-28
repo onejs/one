@@ -1262,6 +1262,7 @@ ${reflectionBound && liquid ? (ocean ? oceanShadeWGSL : material.liquid ? liquid
   const hit = entries.find(({ keys }) => keys.every((key, i) => key === inputs[i]))
   if (hit) return hit.code
   const code = tgpu.resolve({
+    names: 'random',
     config: maps?.config,
     externals: {
       ...maps?.externals,

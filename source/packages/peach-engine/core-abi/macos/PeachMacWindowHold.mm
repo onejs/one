@@ -2,23 +2,28 @@
 #import <QuartzCore/QuartzCore.h>
 #include <dlfcn.h>
 
+CGImageRef PeachMacWindowImage(NSWindow* window) {
+  using Capture = CGImageRef (*)(CGRect, CGWindowListOption, CGWindowID, CGWindowImageOption);
+  // obsoleted in the macos 15 sdk for screen capture; an app may still image its own windows
+  static const auto capture = reinterpret_cast<Capture>(dlsym(RTLD_DEFAULT, "CGWindowListCreateImage"));
+  return capture ? capture(CGRectNull, kCGWindowListOptionIncludingWindow, CGWindowID(window.windowNumber),
+      kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution) : nullptr;
+}
+
 @implementation PeachMacWindowHold
 - (BOOL)holdWindow:(NSWindow*)window { return [self holdWindow:window includingHold:NO]; }
 
 - (BOOL)holdWindow:(NSWindow*)window includingHold:(BOOL)includingHold {
   if (!(window.occlusionState & NSWindowOcclusionStateVisible)) return NO;
-  using Capture = CGImageRef (*)(CGRect, CGWindowListOption, CGWindowID, CGWindowImageOption);
   using CaptureList = CGImageRef (*)(CGRect, CFArrayRef, CGWindowImageOption);
-  // obsoleted in the macos 15 sdk for screen capture; an app may still image its own windows
-  static const auto capture = reinterpret_cast<Capture>(dlsym(RTLD_DEFAULT, "CGWindowListCreateImage"));
   static const auto captureList = reinterpret_cast<CaptureList>(dlsym(RTLD_DEFAULT, "CGWindowListCreateImageFromArray"));
-  const auto options = kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution;
   CGImageRef image = nullptr;
   if (includingHold && _held.visible && captureList) {
     NSArray* windows = @[@(_held.windowNumber), @(window.windowNumber)];
-    image = captureList(CGRectNull, (__bridge CFArrayRef)windows, options);
-  } else if (capture) {
-    image = capture(CGRectNull, kCGWindowListOptionIncludingWindow, CGWindowID(window.windowNumber), options);
+    image = captureList(CGRectNull, (__bridge CFArrayRef)windows,
+        kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution);
+  } else {
+    image = PeachMacWindowImage(window);
   }
   if (!image) return NO;
   _heldImage = CFBridgingRelease(image);

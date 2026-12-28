@@ -1178,15 +1178,6 @@ ShadowCoverage shadowMask(const ShadowMaskKey& key, double pad) {
             : SkImages::RasterFromPixmapCopy(SkPixmap(info, texels.data(), width));
     }
     if (!coverage.image) return {};
-    if (key.pointScale > 1) {
-        auto points = SkSurfaces::Raster(coverage.caster->imageInfo());
-        if (!points) return {};
-        auto* canvas = points->getCanvas();
-        canvas->scale(key.pointScale, key.pointScale);
-        canvas->drawImage(coverage.image, 0, 0, SkSamplingOptions(SkFilterMode::kLinear));
-        coverage.image = points->makeImageSnapshot();
-        if (!coverage.image) return {};
-    }
     gShadowMasks.insert(gShadowMasks.begin(), {key, coverage});
     gShadowMaskBytes += coverage.bytes();
     while (gShadowMaskBytes > kShadowMaskBudget && gShadowMasks.size() > 1) {
@@ -1716,9 +1707,10 @@ static void drawShadowMask9Patch(SkCanvas* canvas, float r, float g, float b, fl
     };
     int srcX[4], srcY[4];
     double dstW[3], dstH[3];
-    const double scale = pointScale ? pointScale : 1;
-    const int nx = spans(bx, mask->width() / scale, srcX, dstW);
-    const int ny = spans(by, mask->height() / scale, srcY, dstH);
+    const double casterScale = pointScale ? pointScale : 1;
+    const double maskScale = (caster && mask == caster) ? casterScale : 1;
+    const int nx = spans(bx, mask->width() / maskScale, srcX, dstW);
+    const int ny = spans(by, mask->height() / maskScale, srcY, dstH);
     SkPaint paint;
     if (!useRgba) setColor(paint, r, g, b, a);
     // the fast constraint samples each span's neighbours in the small mask,
@@ -1737,8 +1729,8 @@ static void drawShadowMask9Patch(SkCanvas* canvas, float r, float g, float b, fl
     for (int j = 0; j < ny; j++) {
         double left = startLeft;
         for (int i = 0; i < nx; i++) {
-            const auto src = SkRect::MakeLTRB(srcX[i] * scale, srcY[j] * scale,
-                                              srcX[i + 1] * scale, srcY[j + 1] * scale);
+            const auto src = SkRect::MakeLTRB(srcX[i] * maskScale, srcY[j] * maskScale,
+                                              srcX[i + 1] * maskScale, srcY[j + 1] * maskScale);
             const auto dst = xywh(left, top, dstW[i], dstH[j]);
             if (composite) {
                 compositeShadowPatch(*composite, texels, paint.getAlphaf(),
@@ -1747,8 +1739,11 @@ static void drawShadowMask9Patch(SkCanvas* canvas, float r, float g, float b, fl
                 const SkSamplingOptions linear(SkFilterMode::kLinear);
                 SkAutoCanvasRestore restore(canvas, caster != nullptr);
                 if (caster) {
+                    const auto casterSrc = SkRect::MakeLTRB(
+                            srcX[i] * casterScale, srcY[j] * casterScale,
+                            srcX[i + 1] * casterScale, srcY[j + 1] * casterScale);
                     const auto placement = SkMatrix::RectToRectOrIdentity(
-                        src, dst.makeOffset(-offsetX, -offsetY));
+                            casterSrc, dst.makeOffset(-offsetX, -offsetY));
                     canvas->clipShader(caster->makeShader(linear, placement), SkClipOp::kDifference);
                 }
                 canvas->drawImageRect(mask, src, dst, linear,
@@ -2696,4 +2691,18 @@ SkPath peach_box::continuousRect(const SkRect& box, double radius) {
 
 SkPath peach_box::continuousRect(const SkRect& box, const std::array<double, 4>& radii) {
     return squirclePath(box.x(), box.y(), box.width(), box.height(), {radii[0], radii[1], radii[2], radii[3]}, 1);
+}
+
+void peach_box::clipContinuousDifference(SkCanvas* canvas, double x, double y, double w, double h,
+                                         const std::array<double, 4>& radii) {
+#ifdef SK_GRAPHITE
+    if (canvas->recorder()) {
+        // reveal difference clips exist only while a navigation screen is sliding
+        const Radii clamped = clampRadii(w, h, {radii[0], radii[1], radii[2], radii[3]});
+        canvas->clipRRect(rrect(x, y, w, h, clamped), SkClipOp::kDifference, true);
+        return;
+    }
+#endif
+    clipContinuousBox(canvas, x, y, w, h, {radii[0], radii[1], radii[2], radii[3]}, 1,
+                      SkClipOp::kDifference);
 }

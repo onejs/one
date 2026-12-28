@@ -101,6 +101,8 @@ class Txn {
                        size_t length);
   bool onlyPayload(uint32_t type) const;
   bool onlyReleases(void* user, bool (*matches)(void*, peach_node)) const;
+  // whether a command moves, removes or releases the node
+  bool relinks(peach_node node) const;
   peach_status authoredPayload(peach_node node, int& slot);
   peach_status retainControllerRoot(peach_node node);
   // `root` is the surface's root slot after the commit, or -1. a created node

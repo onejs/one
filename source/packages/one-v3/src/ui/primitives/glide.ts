@@ -27,7 +27,7 @@ export function laidOutRect(element: HTMLElement) {
 
 export function untransformedRect(
   rect: DOMRectReadOnly,
-  style: CSSStyleDeclaration,
+  style: ReturnType<typeof getComputedStyle>,
   width: number,
   height: number,
 ) {
@@ -159,7 +159,7 @@ function parseDurationMs(value: string | undefined): number {
 }
 
 function transitionSpec(
-  computed: CSSStyleDeclaration,
+  computed: ReturnType<typeof getComputedStyle>,
   property: string,
 ): { duration: number; easing: string } | null {
   const props = splitCssList(computed.transitionProperty)

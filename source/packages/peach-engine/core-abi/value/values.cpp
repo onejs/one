@@ -248,6 +248,10 @@ bool peach_core_impl::valuesNextFrame(peach_core* core) {
   ClosureValuesHost host(core);
   return valuesNextFrame(host);
 }
+bool peach_core_impl::valuesEnding(peach_core* core) {
+  ClosureValuesHost host(core);
+  return valuesEnding(host);
+}
 void peach_core_impl::valuesUseCoreBackgroundColor(peach_core* core, int slot) {
   ClosureValuesHost host(core);
   valuesUseCoreBackgroundColor(host, slot);

@@ -944,6 +944,36 @@ void clear(Lists& lists) {
   lists.dirty = false;
 }
 
+// old rows an update reordered, leaving out the most rows that kept their order
+std::vector<bool> movedRows(const List& list, const ListKeyIndex& positions, const uint8_t* keys, uint32_t count) {
+  std::vector<bool> moved(list.count);
+  const uint32_t shared = std::min(list.count, count);
+  uint32_t start = 0, end = 0;
+  while (start < shared && list.keys[start] == keyAt(keys, start)) ++start;
+  while (end < shared - start && list.keys[list.count - 1 - end] == keyAt(keys, count - 1 - end)) ++end;
+  if (start + end >= shared) return moved;
+  struct Row { uint32_t row, next; size_t length; };
+  std::vector<Row> rows;
+  std::vector<uint32_t> tails;
+  for (uint32_t row = start; row < list.count - end; ++row) {
+    const auto next = positions.find(list.keys[row]);
+    if (next == PEACH_LIST_UNBOUND) continue;
+    const auto tail = std::lower_bound(tails.begin(), tails.end(), next);
+    rows.push_back({row, next, size_t(tail - tails.begin()) + 1});
+    if (tail == tails.end()) tails.push_back(next);
+    else *tail = next;
+  }
+  size_t length = tails.size();
+  uint32_t bound = PEACH_LIST_UNBOUND;
+  for (auto row = rows.rbegin(); row != rows.rend(); ++row) {
+    if (row->length == length && row->next < bound) {
+      bound = row->next;
+      --length;
+    } else moved[row->row] = true;
+  }
+  return moved;
+}
+
 void apply(Lists& lists, Host& host, int slot, const ListRecord& record) {
   const auto& props = record.value;
   auto& table = host.table();
@@ -1052,16 +1082,18 @@ void apply(Lists& lists, Host& host, int slot, const ListRecord& record) {
       : std::pair<double, double>{0, 0};
   if (reordered && list.count) {
     const double viewport = scroll >= 0 ? table.doubles(scroll)[horizontal ? kWidth : kHeight] : 0;
+    const auto moved = movedRows(list, *positions, record.keyBytes, props.count);
+    const auto stays = [&](size_t row) { return !moved[row] && positions->contains(list.keys[row]); };
     const auto oldAnchor = list.prependAnchor != PEACH_LIST_UNBOUND ? list.prependAnchor
         : static_cast<uint32_t>(grid.firstMeasured(list, position + leadingInset, position + viewport - trailingInset,
-            [&](size_t row) { return positions->contains(list.keys[row]); }));
+            stays));
     uint32_t kept = oldAnchor;
-    while (kept < list.count && !positions->contains(list.keys[kept])) ++kept;
+    while (kept < list.count && !stays(kept)) ++kept;
     if (kept == list.count) {
       kept = oldAnchor;
-      while (kept && !positions->contains(list.keys[kept])) --kept;
+      while (kept && !stays(kept)) --kept;
     }
-    if (positions->contains(list.keys[kept])) {
+    if (stays(kept)) {
       anchor = list.keys[kept];
       oldStart = grid.start(list, kept);
     }

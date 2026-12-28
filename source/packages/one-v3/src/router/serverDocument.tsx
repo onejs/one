@@ -342,6 +342,30 @@ export function createServerApp(
   }
 }
 
+// react writes what it hoists before a root without its own <html>. One moves the tags its
+// own runtime hoists too, and leaves styles and scripts, whose attributes mark them, in place
+const hoistedTag =
+  /(<title\b[^>]*>[^<]*<\/title>|<meta\b(?![^>]*\sitemprop=)[^>]*>|<link\b(?![^>]*\sitemprop=)(?![^>]*\srel="stylesheet")[^>]*>)|<link\b[^>]*\sdata-precedence=[^>]*>|<style\b[^>]*\sdata-precedence=[^>]*>[\s\S]*?<\/style>|<script\b[^>]*\sasync=[^>]*><\/script>/y
+const unfinishedTag =
+  /^(?:<[^>]*|<(title|style|script)\b[^>]*>(?![\s\S]*<\/\1>)[\s\S]*)?$/
+
+function splitHoisted(html: string) {
+  let head = ''
+  let body = ''
+  let end = 0
+  hoistedTag.lastIndex = 0
+  for (let tag = hoistedTag.exec(html); tag; tag = hoistedTag.exec(html)) {
+    if (tag[1]) head += tag[1]
+    else body += tag[0]
+    end = hoistedTag.lastIndex
+  }
+  return {
+    head,
+    body: body + html.slice(end),
+    unfinished: unfinishedTag.test(html.slice(end)),
+  }
+}
+
 async function frameDocument(
   stream: ReadableStream<Uint8Array>,
   runtimeStyles: readonly RuntimeStyle[],
@@ -367,13 +391,17 @@ async function frameDocument(
         break
       }
     }
-  } while (!end && (prefix.length < 15 || (document && !insert)))
+  } while (
+    !end &&
+    (prefix.length < 15 || (document ? !insert : splitHoisted(prefix).unfinished))
+  )
 
   const { early, resources } = links(document)
   const trailing = runtimeStyles.map(({ html }) => html).join('')
   let suffix = ''
   if (!document) {
-    prefix = `<!doctype html><html><head><meta charset="utf-8">${early}${resources}${trailing}</head><body><div id="__one-root">${prefix}`
+    const { head, body } = splitHoisted(prefix)
+    prefix = `<!doctype html><html><head><meta charset="utf-8">${early}${head}${resources}${trailing}</head><body><div id="__one-root">${body}`
     suffix = '</div></body></html>'
   } else if (insert) {
     if (insert[0][1] === '/') {

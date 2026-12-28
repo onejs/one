@@ -1,4 +1,4 @@
-import u from"typegpu";import{mapLayoutEntries as l}from"./materialTextures.js";var n=class{constructor(t){this.device=t;let e=GPUShaderStage.COMPUTE;this.input=t.createBindGroupLayout({entries:[{binding:0,visibility:e,buffer:{}},{binding:1,visibility:e,buffer:{type:"storage"}},{binding:2,visibility:e,buffer:{type:"storage"}}]})}compiled=new Map;pending=new Set;input;get(t,e,s){let i=u.resolve({config:e?.config,externals:{...e?.externals,instancePlacement:t},template:`
+import u from"typegpu";import{mapLayoutEntries as l}from"./materialTextures.js";var n=class{constructor(t){this.device=t;let e=GPUShaderStage.COMPUTE;this.input=t.createBindGroupLayout({entries:[{binding:0,visibility:e,buffer:{}},{binding:1,visibility:e,buffer:{type:"storage"}},{binding:2,visibility:e,buffer:{type:"storage"}}]})}compiled=new Map;pending=new Set;input;get(t,e,s){let i=u.resolve({names:"random",config:e?.config,externals:{...e?.externals,instancePlacement:t},template:`
 struct LevelFrame {
   // the camera, and the share of its view a radius of 1 covers at a distance of 1, as in the culling pass
   measure: vec4f,

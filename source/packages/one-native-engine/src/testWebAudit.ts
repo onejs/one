@@ -1,4 +1,5 @@
 import { describeAccessibility } from '../../one-v3/src/testing/accessibility'
+import { afterFrames, whenPageSettled } from './testWebDriver'
 import type { AccessibilityNode, PerformanceResult } from '../../one-v3/src/testing/types'
 import type { openWebSuite } from './testWebDriver'
 
@@ -29,36 +30,6 @@ export type WebAudit = {
 
 const SETTLE_MS = 3000
 
-async function settle(page: WebApp['page'], limit: number) {
-  await page.evaluate(async (limit) => {
-    await document.fonts.ready
-    // css animations have a timeline, while motion writes the element's inline style.
-    let quiet = 0
-    const changes = new MutationObserver(() => {
-      quiet = 0
-    })
-    changes.observe(document.body, {
-      subtree: true,
-      attributes: true,
-      childList: true,
-      attributeFilter: ['style', 'class'],
-    })
-    const deadline = performance.now() + limit
-    while (quiet < 2 && performance.now() < deadline) {
-      await new Promise(requestAnimationFrame)
-      const animating = document
-        .getAnimations()
-        .some(
-          (animation) =>
-            animation.playState === 'running' &&
-            Number.isFinite(animation.effect?.getComputedTiming().endTime),
-        )
-      quiet = animating ? 0 : quiet + 1
-    }
-    changes.disconnect()
-  }, limit)
-}
-
 export async function auditWeb(
   app: WebApp,
   path: string,
@@ -71,7 +42,7 @@ export async function auditWeb(
   let accessibility: AccessibilityNode[]
   let hasContent: boolean
   do {
-    await settle(page, deadline - performance.now())
+    await whenPageSettled(page, Math.max(0, deadline - performance.now()))
     accessibility = await app.accessibility()
     hasContent = accessibility.some(
       ({ role }) => !['RootWebArea', 'generic', 'none', ''].includes(role),
@@ -288,7 +259,7 @@ export async function auditWeb(
     await page.mouse.move(x, y)
     for (let step = 0; step < 8; step++) {
       await page.mouse.wheel(x, y, before > 24 ? -48 : 48)
-      await app.clock.settle()
+      await afterFrames(page, 2)
     }
     const moved = Math.abs((await position()) - before) > 12
     const performance = await measure?.()

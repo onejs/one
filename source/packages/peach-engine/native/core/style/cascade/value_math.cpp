@@ -244,7 +244,9 @@ std::optional<Quantity> literal(const MathInstruction& instruction, const Length
       return point(context.rootLineHeight);
     case Lh:
       if (context.lineHeight) return point(*context.lineHeight);
-      return {};
+      if (!context.normalLineHeight) return {};
+      dependencies |= FontMetrics;
+      return point(context.normalLineHeight());
     case Vw: case Vh:
       if (auto size = viewport(instruction.unit == Vw)) return point(*size / 100);
       return {};

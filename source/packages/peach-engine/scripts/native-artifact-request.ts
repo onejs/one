@@ -13,6 +13,8 @@ import {
   uploadToR2,
 } from './s3.ts'
 
+const PREEMPT_WINDOW_MS = 60_000
+
 interface R2Lease {
   schema: 'r2-single-flight-v1'
   id: string
@@ -203,8 +205,10 @@ export async function withR2SingleFlight<T>({
     const owner = current?.failure === undefined ? current : undefined
     const now = Date.now()
     const ownerPriority = owner?.priority ?? 0
+    // a takeover starts the build over, so it only pays before the owner has done much
     const canPreempt =
-      Boolean(owner) &&
+      owner !== undefined &&
+      now - owner.startedAtMs < PREEMPT_WINDOW_MS &&
       effectivePriority !== undefined &&
       effectivePriority > ownerPriority
     if (

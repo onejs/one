@@ -106,6 +106,9 @@ export class DOMDocument extends EventTarget {
       this.activeElement?.ownerDocument?.getSelection() ?? roots[0]?.selection() ?? null
     )
   }
+  contains(other: { readonly isConnected?: boolean } | null) {
+    return other === this || !!other?.isConnected
+  }
   querySelector(selector: string) {
     return roots[0]?.select(selector)[0] ?? null
   }

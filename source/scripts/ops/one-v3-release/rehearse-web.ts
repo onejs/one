@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, rename, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, rename, symlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { chromium, type Page } from '@playwright/test'
@@ -129,7 +129,9 @@ export async function packRehearsalWeb(root: string, deterministicStamp?: string
 export function readRehearsalWeb(artifact: string) {
   const manifest = (file: string) =>
     JSON.parse(
-      execFileSync('tar', ['-xOzf', artifact, 'package/' + file], { encoding: 'utf8' }),
+      execFileSync('tar', ['-xOzf', artifact, 'package/' + file], {
+        encoding: 'utf8',
+      }),
     )
   const {
     name,
@@ -157,12 +159,17 @@ export async function createStarter(
 ) {
   const cliPrefix = join(root, 'cli')
   const bin = join(cliPrefix, 'bin')
-  const compiled = await compileOne(bin, hostStandaloneTarget(), { tarball: artifact })
+  const compiled = await compileOne(bin, hostStandaloneTarget(), {
+    tarball: artifact,
+  })
   const one = join(bin, 'one')
   await rename(compiled, one)
   const creator = join(root, 'creator')
   await mkdir(creator)
-  await manifest(creator, { private: true, dependencies: { [name]: framework } })
+  await manifest(creator, {
+    private: true,
+    dependencies: { [name]: framework },
+  })
   await install(creator)
   const modules = join(creator, 'node_modules')
   for (const dependency of ['typegpu', 'react-native-web']) {
@@ -194,26 +201,67 @@ export async function checkStrictDeclarations(root: string, app: string) {
     join(strict, 'tsconfig.json'),
     JSON.stringify({
       extends: 'one/tsconfig/app',
-      compilerOptions: { exactOptionalPropertyTypes: true, skipLibCheck: false },
+      compilerOptions: {
+        exactOptionalPropertyTypes: true,
+        skipLibCheck: false,
+      },
       include: ['index.tsx'],
     }),
   )
+  await copyFile(
+    join(
+      releaseRepo,
+      'packages/peach-conformance/src/assets/fonts/IBMPlexMono-Regular.ttf',
+    ),
+    join(strict, 'mono.ttf'),
+  )
+  await writeFile(
+    join(strict, 'card.module.css'),
+    `@font-face { font-family: Report; src: url('./mono.ttf') }
+body { margin: 0 }
+.card { width: 50vw; height: 50vh; background: #ff000080; font: 20px/30px Report; color: white }`,
+  )
   await writeFile(
     join(strict, 'index.tsx'),
-    `import type { OneProjectOptions } from 'one'
+    `/** @jsxImportSource one */\nimport type { OneProjectOptions } from 'one'
+import { Button } from 'one/ui'
+import { renderToPixels } from 'one/headless'
+import styles from './card.module.css'
 
 export type Options = OneProjectOptions
 
 export function Card(props: { onClick?: () => void; id?: string }) {
   return (
     <div onClick={props.onClick} id={props.id}>
-      card
+      <Button>card</Button>
     </div>
   )
+}
+
+const size = { width: 320, height: 120 }
+await renderToPixels(<img src="./missing.png" />, size).then(
+  () => { throw new Error('Missing image did not reject') },
+  error => { if (!String(error).includes('missing.png')) throw error },
+)
+for (const scale of [1, 2]) {
+  const { width, height, rgba } = await renderToPixels(
+    <div className={styles.card}>WWWWWW</div>, { ...size, scale },
+  )
+  const edge = (width * (height / 2 - 1) + width / 2) * 4
+  if (width !== size.width * scale || height !== size.height * scale ||
+      rgba.length !== width * height * 4 ||
+      rgba.slice(edge - 4, edge + 4).join() !== '255,0,0,128,0,0,0,0')
+    throw new Error('Expected straight RGBA through the last pixel of the card at ' + scale + 'x')
+  let ink = 0
+  for (let i = 1; i < rgba.length; i += 4)
+    if (rgba[i]) ink = Math.max(ink, Math.floor(i / 4) % width)
+  if (ink < 65 * scale || ink >= 80 * scale)
+    throw new Error('Missing local font in the card at ' + scale + 'x')
 }
 `,
   )
   bun(strict, ['check', '--no-script', '--no-pretty', '--all', '-p', 'tsconfig.json'])
+  return strict
 }
 
 export async function verifyStarterWeb(app: string, cliPrefix: string) {
@@ -254,7 +302,11 @@ export async function upgradeOne2(
     'react-dom': react,
     'react-native-web': '0.21.2',
   }
-  const legacyManifest = { name: 'one-2-example', private: true, type: 'module' }
+  const legacyManifest = {
+    name: 'one-2-example',
+    private: true,
+    type: 'module',
+  }
   const options =
     "{ config: { ensureTSConfig: false }, devtools: false, web: { defaultRenderMode: 'ssr' } }"
   const title = 'Existing One route'

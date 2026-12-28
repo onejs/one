@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { framePerformance } from '../../../one-v3/src/testing/performance'
 import { androidDevTools, androidSdkLocation } from '../androidSdk'
-import { command } from './transport'
+import { recorder } from './recorder'
+import { command, whenSettled } from './transport'
 import type { OpenOptions } from '../../../one-v3/src/testing/types'
 import type { NativeApp, NativeOptions, TestNode } from './transport'
 
@@ -56,7 +57,15 @@ function androidNodes(xml: string, bundleId: string) {
   if (!xml.includes('<hierarchy'))
     throw new Error('Android did not return an accessibility tree')
   const nodes: TestNode[] = []
-  for (const [, source] of xml.matchAll(/<node\s+([^>]+)>/g)) {
+  // the elements around the current one, undefined for one the test cannot see
+  const around: (TestNode | undefined)[] = []
+  for (const [tag, source] of xml.matchAll(/<node\s+([^>]+)>|<\/node>/g)) {
+    if (source === undefined) {
+      around.pop()
+      continue
+    }
+    const depth = around.push(undefined) - 1
+    if (tag.endsWith('/>')) around.pop()
     const attributes = new Map(
       [...source.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [
         key,
@@ -72,7 +81,7 @@ function androidNodes(xml: string, bundleId: string) {
     const text = attributes.get('text') ?? ''
     const name = attributes.get('content-desc') || text
     const resource = attributes.get('resource-id')
-    nodes.push({
+    const node: TestNode = {
       id: resource?.split(':id/').at(-1),
       role: androidRole(
         attributes.get('class') ?? '',
@@ -84,7 +93,13 @@ function androidNodes(xml: string, bundleId: string) {
       y,
       width: right - x,
       height: bottom - y,
-    })
+    }
+    nodes.push(node)
+    if (node.text)
+      for (const container of around.slice(0, depth))
+        if (container && !container.text)
+          container.content = [container.content, node.text].filter(Boolean).join('\n')
+    if (around.length > depth) around[depth] = node
   }
   return nodes
 }
@@ -125,6 +140,16 @@ export async function androidTarget(
     throw new Error('Install Android SDK Platform-Tools or put adb on PATH')
   const adb = (...args: string[]) => command(executable, ['-s', device, ...args])
   const shell = (...args: string[]) => adb('shell', args.map(shellQuote).join(' '))
+  // screencap and screenrecord write to the device, which hands the file over
+  const pull = async (from: string, file: string) => {
+    try {
+      await adb('pull', from, file)
+    } finally {
+      await shell('rm', '-f', from)
+    }
+  }
+  const temporary = (extension: string) =>
+    `/data/local/tmp/one-test-${randomUUID()}.${extension}`
   if (config.app) await adb('install', '-r', resolve(config.app))
   const component = (
     await shell('cmd', 'package', 'resolve-activity', '--brief', bundleId)
@@ -170,7 +195,7 @@ export async function androidTarget(
             )
       if (!/^Status: ok\s*$/m.test(launch))
         throw new Error(`Android launch failed: ${launch}`)
-      const hierarchy = `/data/local/tmp/one-test-${randomUUID()}.xml`
+      const hierarchy = temporary('xml')
       const snapshot = async () => {
         const xml = await shell(
           'sh',
@@ -196,6 +221,42 @@ export async function androidTarget(
         snapshot,
         tap,
         close,
+        settle: (timeoutMs) =>
+          whenSettled(async () => {
+            const answer = await shell('dumpsys', 'activity', bundleId, 'one-unsettled')
+            const found = /^\s*one-unsettled: ?(.*)$/m.exec(answer)
+            if (!found)
+              throw new Error(
+                `${bundleId} does not answer one test. Build it with this version of One`,
+              )
+            return found[1].trim()
+          }, timeoutMs),
+        async screenshot(file) {
+          const image = temporary('png')
+          await shell('screencap', '-p', image)
+          await pull(image, file)
+        },
+        async record(file) {
+          const video = temporary('mp4')
+          const stop = await recorder(
+            [
+              executable,
+              '-s',
+              device,
+              'shell',
+              `echo "pid $$"; exec screenrecord --verbose ${video}`,
+            ],
+            {
+              // --verbose reports the encoder before the first frame
+              started: (log) => /Content area|encoder/i.test(log),
+              stop: (_, log) => shell('kill', '-INT', /^pid (\d+)/m.exec(log)?.[1] ?? ''),
+            },
+          )
+          return async () => {
+            await stop()
+            await pull(video, file)
+          }
+        },
         async fill(node, text) {
           await tap(node)
           await shell('input', 'keycombination', '113', '29')

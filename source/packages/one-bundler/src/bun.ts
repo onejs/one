@@ -34,7 +34,6 @@ export function createBunPlugin(
     const key = virtual ? `${virtualNamespace}:${id}` : id
     const trackedLoad = () =>
       mapMaybePromise(loadModule(id, virtual), (module) => {
-        modules.set(key, module)
         if (module.watchFiles?.length) watchFiles.set(key, module.watchFiles)
         else watchFiles.delete(key)
         if (module.watchDirectories?.length)
@@ -44,10 +43,11 @@ export function createBunPlugin(
       })
     return mapMaybePromise(
       processModule ? processModule(key, trackedLoad) : trackedLoad(),
-      ({ contents, loader }) => ({
-        contents,
-        loader,
-      }),
+      (module) => {
+        // the client can relink cached modules without calling trackedLoad again.
+        modules.set(key, module)
+        return { contents: module.contents, loader: module.loader }
+      },
     )
   }
 
@@ -112,9 +112,10 @@ export function createBunPlugin(
       }
     },
   } satisfies BunPlugin
-  function mapOutput(value: unknown, path: string) {
+  function mapOutput(value: unknown, path?: string) {
     const map = parseFlatSourceMap(value)
-    const directory = dirname(resolve(path))
+    // in-memory builds resolve source paths from the working directory.
+    const directory = path ? dirname(resolve(path)) : process.cwd()
     const inputs = new Map<string, string>()
     map.sources = map.sources.map((source) => {
       if (

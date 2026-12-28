@@ -1,43 +1,37 @@
 import { use } from 'react'
 import { SkinContext } from '../../skin/context'
 import { Skinned } from '../../skin/Skinned'
-import type { CSSProperties } from '../../jsx'
+import { GlassFallback } from './GlassFallback'
 import type { GlassProps } from './glassTypes'
 
-// UI.Blur's default backdrop: a blur under a veil that follows the color scheme,
-// fainter for clear glass
-const BACKDROP: CSSProperties = {
-  backdropFilter: 'blur(10px)',
-  colorScheme: 'light dark',
-  backgroundColor: 'light-dark(rgba(255,255,255,0.15),rgba(0,0,0,0.15))',
-}
-const CLEAR_BACKDROP: CSSProperties = {
-  ...BACKDROP,
-  backgroundColor: 'light-dark(rgba(255,255,255,0.05),rgba(0,0,0,0.05))',
-}
-
+// for platforms with no glass of their own: clear, over whatever fallback is given
 export function Glass({
   style,
-  variant = 'regular',
+  variant: _variant,
   interactive: _interactive,
   tint,
+  fallback,
   skin,
   skinState,
+  children,
   ...props
 }: GlassProps) {
   const activeSkin = use(SkinContext)
   const skinRole = skin ?? (activeSkin?.roles.has('ios.glass') ? 'ios.glass' : undefined)
   if (skinRole && activeSkin?.roles.has(skinRole)) {
-    return <Skinned skin={skinRole} state={skinState} style={style} {...props} />
+    return (
+      <Skinned skin={skinRole} state={skinState} style={style} {...props}>
+        {children}
+      </Skinned>
+    )
   }
   return (
     <div
       {...props}
-      style={{
-        ...(variant === 'clear' ? CLEAR_BACKDROP : BACKDROP),
-        ...(tint ? { backgroundColor: tint } : undefined),
-        ...style,
-      }}
-    />
+      style={{ position: 'relative', zIndex: 0, backgroundColor: tint, ...style }}
+    >
+      <GlassFallback>{fallback}</GlassFallback>
+      {children}
+    </div>
   )
 }

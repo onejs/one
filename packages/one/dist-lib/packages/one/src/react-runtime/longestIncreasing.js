@@ -1,0 +1,1 @@
+function h(r){let t=[],i=new Int32Array(r.length);for(let n=0;n<r.length;n++){let e=0,l=t.length;for(;e<l;){let o=e+l>>1;r[t[o]]<r[n]?e=o+1:l=o}i[n]=e>0?t[e-1]:-1,t[e]=n}let g=new Uint8Array(r.length);for(let n=t.length?t[t.length-1]:-1;n>=0;n=i[n])g[n]=1;return g}export{h as longestIncreasing};

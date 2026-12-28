@@ -27,6 +27,7 @@ export class InstanceLevels {
 
   get(place: TgpuFn, textures: Textures, load: (work: Promise<void>) => void) {
     const code = tgpu.resolve({
+      names: 'random',
       config: textures?.config,
       externals: { ...textures?.externals, instancePlacement: place },
       template: /* wgsl */ `

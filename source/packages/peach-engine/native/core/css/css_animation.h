@@ -28,9 +28,14 @@ public:
   std::optional<TransformRecords> transforms(int slot, size_t group) const;
   uint8_t filters(int slot) const;
   bool active() const { return !active_.empty(); }
+  bool ending(double time) const;
   // samples the transforms a platform presents, which frames leave unsampled
   void samplePresented(int slot, double time);
   bool hasProgramChanges() const { return !programChanges_.empty(); }
+  // starts, turns and drops the transitions of registered custom properties. true when the slot had or has one
+  bool transition(peach::css::Node, double time, const peach::css::ComputedStyle* before,
+                  const peach::css::ComputedStyle& after, bool hidden, const peach::css::StyleQueries&,
+                  peach::css::ValueResolver&, const peach::css::StyleInputs&);
   void motions(int slot, const peach::css::StyleQueries&, std::vector<CssMotion>&) const;
   bool scrollDriven() const { return !scroll_.empty(); }
   void retire(int slot, peach::css::ValueResolver&);
@@ -42,8 +47,15 @@ public:
   void collectChanged(std::optional<uint64_t> revision, std::vector<int>&);
 
 private:
+  // a registered custom property on its way between two values
+  struct PropertyTransition {
+    std::string name;
+    peach::css::SharedValue from, to, reverseStart;
+    double factor = 1;
+  };
   struct Program {
     std::unique_ptr<peach::css::SheetChunk> frames;
+    std::optional<PropertyTransition> transition;
     peach::css::StyleAnimation animation;
     double start, local = 0, rate = 1;
     uint32_t id;
@@ -95,11 +107,17 @@ private:
     std::string name;
     peach::css::QuantityKind unit;
     std::vector<double> values, coverage;
+    // a color's stops, which `values` then indexes
+    std::vector<peach::css::SharedValue> colors;
   };
-  struct VariableBackground {
-    std::vector<VariableTrack> tracks;
-    std::shared_ptr<const peach::css::AnimatedBackground> source;
+  struct VariableImage {
+    std::shared_ptr<const peach::css::AnimatedImage> source;
     peach::css::Records model, sampled;
+  };
+  struct VariableImages {
+    std::vector<VariableTrack> tracks;
+    VariableImage background, mask;
+    std::shared_ptr<const peach::css::ComputedPaint> paint;
     const peach::css::StyleQueries* queries;
     peach::css::Node node;
   };
@@ -132,7 +150,7 @@ private:
     std::vector<TransformTrack> transformTracks;
     TransformPresentation transforms;
     std::vector<FilterTrack> filterTracks;
-    std::unique_ptr<VariableBackground> variableBackground;
+    std::unique_ptr<VariableImages> variableImages;
     uint8_t filters = 0;
     bool opacityEffect = false;
     std::vector<ClipTrack> clipTracks;

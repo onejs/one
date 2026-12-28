@@ -10,7 +10,7 @@ const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
 function length(node: PeachInstance) {
-  return node.nodeValue?.length ?? node.children.length
+  return node.nodeValue?.length ?? node.mounted.length
 }
 
 function boundary(node: PeachInstance, offset: number): Boundary {
@@ -33,8 +33,8 @@ function compare(a: Boundary, b: Boundary) {
   while (shared < left.length && left[shared] === right[shared]) shared++
   const parent = left[shared - 1]
   if (!parent) return 0
-  const i = parent.children.indexOf(left[shared]!)
-  const j = parent.children.indexOf(right[shared]!)
+  const i = parent.mounted.indexOf(left[shared]!)
+  const j = parent.mounted.indexOf(right[shared]!)
   if (shared === left.length) return a.offset <= j ? -1 : 1
   if (shared === right.length) return b.offset <= i ? 1 : -1
   return i - j
@@ -46,7 +46,7 @@ function ordered(anchor: Boundary, focus: Boundary): [Boundary, Boundary] {
 
 function writePoint(view: DataView, at: number, { node, offset }: Boundary) {
   const value = node.nodeValue
-  const child = value === null ? node.children[offset] : undefined
+  const child = value === null ? node.mounted[offset] : undefined
   if (
     value &&
     offset > 0 &&
@@ -123,7 +123,7 @@ export class PeachRange {
       const first = { node, offset: 0 }
       const last = { node, offset: length(node) }
       if (compare(last, start) <= 0 || compare(first, end) >= 0) return
-      if (node.nodeValue === null) for (const child of node.children) visit(child)
+      if (node.nodeValue === null) for (const child of node.mounted) visit(child)
       else
         parts.push(
           node.nodeValue.slice(

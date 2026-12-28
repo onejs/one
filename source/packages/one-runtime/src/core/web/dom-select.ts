@@ -21,7 +21,7 @@ type Selection = {
 const selections = new WeakMap<PeachInstance, Selection>()
 
 function collectOptions(instance: PeachInstance, options: Option[]) {
-  for (const child of instance.children) {
+  for (const child of instance.mounted) {
     const dom = child.dom
     if (!dom) continue
     if (dom.tag === 'optgroup') {

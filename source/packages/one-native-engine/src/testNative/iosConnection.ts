@@ -63,7 +63,12 @@ export function iosTestConnection() {
     },
   })
 
-  async function beforeDeadline<T>(operation: string, work: Promise<T>, fence?: number) {
+  async function beforeDeadline<T>(
+    operation: string,
+    work: Promise<T>,
+    fence?: number,
+    timeoutMs = 5000,
+  ) {
     let timeout: ReturnType<typeof setTimeout> | undefined
     try {
       return await Promise.race([
@@ -79,7 +84,7 @@ export function iosTestConnection() {
               expired.add(fence)
             }
             reject(error)
-          }, 5000)
+          }, timeoutMs)
         }),
       ])
     } finally {
@@ -93,7 +98,11 @@ export function iosTestConnection() {
       await beforeDeadline('launch', connected.promise)
       if (failure) throw failure
     },
-    async request(method: string, params?: Record<string, unknown>): Promise<unknown> {
+    async request(
+      method: string,
+      params?: Record<string, unknown>,
+      timeoutMs?: number,
+    ): Promise<unknown> {
       if (failure) throw failure
       if (!socket) throw new Error('The iOS test app is not connected')
       const id = ++nextId
@@ -103,7 +112,12 @@ export function iosTestConnection() {
         disconnect(new Error('Could not send an iOS test request'))
         socket.close()
       }
-      return beforeDeadline(method, reply.promise, method === 'settle' ? id : undefined)
+      return beforeDeadline(
+        method,
+        reply.promise,
+        method === 'settle' ? id : undefined,
+        timeoutMs,
+      )
     },
     async close() {
       disconnect(new Error('The iOS test session closed'))

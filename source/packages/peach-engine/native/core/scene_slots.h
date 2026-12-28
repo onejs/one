@@ -12,6 +12,7 @@ namespace peach_paint { struct PaintStyleFacts; }
 namespace peach_uikit {
 bool hasProcessScenes();
 bool isSelfFramedNode(peach_node node);
+bool sharesAction(peach_node node, peach_node target);
 }
 
 extern "C" int peach_node_children_edit(peach_node parent, peach_node child, peach_node before, int op);

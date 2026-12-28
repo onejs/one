@@ -32,6 +32,8 @@ type TestSession = {
   tests: TestCase[]
   target?: TestTarget
   open?: (options: OpenOptions) => Promise<Driver>
+  // the file a named capture of the running test goes to
+  capture?: (name: string) => Promise<string>
 }
 const sessionKey = Symbol.for('one.test.session')
 const roleDiagnostics = new WeakMap<Locator, () => Promise<string>>()
@@ -70,8 +72,8 @@ export function test(
 }
 
 export async function open(options: OpenOptions | string = {}): Promise<TestApp> {
-  const { open: start, target } = testSession()
-  if (!start) throw new Error('Call open inside a test')
+  const { open: start, capture, target } = testSession()
+  if (!start || !capture) throw new Error('Call open inside a test')
   const driver = await start(typeof options === 'string' ? { path: options } : options)
   const selectors = new WeakMap<Locator, Selector>()
   function locator(selector: Selector): Locator {
@@ -149,6 +151,32 @@ export async function open(options: OpenOptions | string = {}): Promise<TestApp>
   }
   return {
     clock: driver.clock,
+    async screenshot(name) {
+      if (!driver.screenshot)
+        throw new Error(
+          `The ${target} target has no screen to capture. Run one test with --target web, ios, android, macos or linux`,
+        )
+      const file = await capture(name + '.png')
+      await driver.screenshot(file)
+      return file
+    },
+    async record(name, run) {
+      if (!driver.record)
+        throw new Error(
+          `The ${target} target cannot record. Run one test with --target ios or android`,
+        )
+      const file = await capture(name + '.mp4')
+      const stop = await driver.record(file)
+      try {
+        await run()
+      } catch (error) {
+        // the test's own failure matters more than a recording that did not finish
+        await stop().catch(() => {})
+        throw error
+      }
+      await stop()
+      return file
+    },
     getByTestId: (testId) => locator({ testId }),
     getByRole: (role: string, { name }: { name?: string } = {}) =>
       locator({ role, name }),

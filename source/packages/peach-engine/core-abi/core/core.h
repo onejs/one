@@ -516,7 +516,7 @@ int layerParent(peach_core* core, int slot);
 void refreshCssStickyLayout(peach_core* core);
 void positionCssSticky(peach_core* core, int changedScroll = -1);
 void shiftScroll(peach_core* core, int slot, bool horizontal, double delta, double velocity);
-void captureScrollAnchors(peach_core* core);
+void captureScrollAnchors(peach_core* core, const peach_core_scene::Txn* txn = nullptr);
 void captureScrollAnchors(peach_core*, std::span<const peach_layout::NativeFrame>,
                           std::unordered_set<int>& visited);
 // focus/focus.cpp

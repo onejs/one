@@ -7,6 +7,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <optional>
 
 struct PeachLayerRounding {
@@ -48,13 +49,15 @@ inline void PeachSetLayerRounding(CALayer* layer, PeachLayerRounding rounding,
 
 inline std::array<CGPoint, 4> PeachBorderJoins(CGSize size, const double (&widths)[4],
                                                const std::array<CGSize, 4>& corners) {
-  // two sides meet on the line from the outer corner through the inner one, up to where it leaves the curve's box.
+  // two sides meet on the line from the outer corner through the inner one, up to where it enters the inner ellipse.
   // a side with a bare neighbor paints the whole corner.
   std::array<CGPoint, 4> inside;
   for (int corner = 0; corner < 4; ++corner) {
     const double x = widths[corner == 0 || corner == 3 ? 3 : 1], y = widths[corner < 2 ? 0 : 2];
     const CGSize radius = corners[corner];
-    const double reach = x > 0 && y > 0 ? std::max(1.0, std::min(radius.width / x, radius.height / y)) : 0;
+    const double across = x / (radius.width - x), down = y / (radius.height - y);
+    const double reach = x <= 0 || y <= 0 ? 0 : radius.width <= x || radius.height <= y ? 1 :
+        1 + 1 / (across + down + std::sqrt(2 * across * down));
     const double dx = reach ? x * reach : x > 0 ? std::max<double>(x, radius.width) : 0;
     const double dy = reach ? y * reach : y > 0 ? std::max<double>(y, radius.height) : 0;
     inside[corner] = CGPointMake(corner == 0 || corner == 3 ? dx : size.width - dx,
@@ -91,6 +94,25 @@ inline peach_paint::CssRoundedBox PeachCssBox(CGRect rect, const std::array<CGSi
   for (size_t corner = 0; corner < radii.size(); ++corner)
     box.corners[corner] = {radii[corner].width, radii[corner].height};
   return box;
+}
+
+// the path of a clip item, in points. its first value asks for the even-odd rule
+inline CGPathRef PeachPaintClipPath(const double* v, int count, double scale) {
+  using namespace peach_composite;
+  CGMutablePathRef path = CGPathCreateMutable();
+  for (int offset = 1; offset < count;) {
+    const int verb = int(v[offset++]);
+    const auto* p = v + offset;
+    switch (verb) {
+      case kClipMove: CGPathMoveToPoint(path, nullptr, p[0] / scale, p[1] / scale); break;
+      case kClipLine: CGPathAddLineToPoint(path, nullptr, p[0] / scale, p[1] / scale); break;
+      case kClipQuad: CGPathAddQuadCurveToPoint(path, nullptr, p[0] / scale, p[1] / scale, p[2] / scale, p[3] / scale); break;
+      case kClipCubic: CGPathAddCurveToPoint(path, nullptr, p[0] / scale, p[1] / scale, p[2] / scale, p[3] / scale, p[4] / scale, p[5] / scale); break;
+      case kClipClose: CGPathCloseSubpath(path); break;
+    }
+    offset += kClipCoordinates[verb];
+  }
+  return path;
 }
 
 inline CGPathRef PeachCGPath(const SkPath& source) {

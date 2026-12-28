@@ -137,7 +137,7 @@ export function createDOMBundle(
     const host = createBunPlugin(
       [
         browser,
-        ...(await userBunPlugins(oneOptions.bun?.plugins, root, 'browser')),
+        ...(await userBunPlugins(oneOptions.bun?.plugins, root, 'browser', mode)),
         environmentAliases(root, oneOptions.alias),
         environmentGuard(oneOptions.environmentGuards),
         importMetaGlob(root, oneOptions.config?.tsConfigPaths !== false),

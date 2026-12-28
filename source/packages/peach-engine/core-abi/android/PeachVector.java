@@ -58,7 +58,9 @@ final class PeachVector extends View implements PeachBackground.Content {
   static native long retainSvg(long svg);
   static native void releaseSvg(long svg);
   static native int[] svgSize(long svg);
-  static native long rasterSvg(long svg, Bitmap bitmap);
+  static native long resourceSvg(long core, int image);
+  // an empty size draws the svg at its own
+  static native long rasterSvg(long svg, Bitmap bitmap, float width, float height);
 
   void update(long core, long node, int width, int height, float scale) {
     if (width <= 0 || height <= 0 || (long) width * height > 16 * 1024 * 1024) {

@@ -34,7 +34,7 @@ declare global {
   }
   var console: Console
 
-  interface Event {
+  interface Event extends DOM.EventPhases {
     readonly type: string
     readonly target: EventTarget | null
     readonly currentTarget: EventTarget | null
@@ -57,7 +57,7 @@ declare global {
     dispatchEvent(event: Event): boolean
   }
 
-  var Event: { new(type: string, init?: { bubbles?: boolean; cancelable?: boolean; composed?: boolean }): Event }
+  var Event: DOM.EventPhases & { new(type: string, init?: { bubbles?: boolean; cancelable?: boolean; composed?: boolean }): Event }
 
   function setTimeout<Args extends unknown[]>(callback: (...args: Args) => void, delay?: number, ...args: Args): number | object
   function clearTimeout(id?: ReturnType<typeof setTimeout>): void
@@ -65,17 +65,28 @@ declare global {
   function clearInterval(id?: ReturnType<typeof setInterval>): void
 
   interface Node extends DOM.DOMNode {}
+  interface ChildNode extends DOM.ChildNode {}
   interface Element extends DOM.Element {}
   interface HTMLElement extends DOM.Element {}
   interface HTMLDivElement extends DOM.Element {}
-  interface HTMLButtonElement extends DOM.Element {}
+  interface HTMLButtonElement extends DOM.Maybe<DOM.ButtonElement> {}
+  interface HTMLAnchorElement extends DOM.Maybe<DOM.AnchorElement> {}
+  interface HTMLDetailsElement extends DOM.Maybe<DOM.DetailsElement> {}
+  interface HTMLFieldSetElement extends DOM.Maybe<DOM.FieldSetElement> {}
+  interface HTMLIFrameElement extends DOM.Maybe<DOM.IFrameElement> {}
+  interface HTMLLabelElement extends DOM.Maybe<DOM.LabelElement> {}
+  interface HTMLOptGroupElement extends DOM.Maybe<DOM.OptGroupElement> {}
+  interface HTMLOptionElement extends DOM.Maybe<DOM.OptionElement> {}
+  interface HTMLOutputElement extends DOM.Maybe<DOM.FormControl> {}
+  interface HTMLProgressElement extends DOM.Maybe<DOM.ProgressElement> {}
+  interface HTMLTableElement extends DOM.Maybe<DOM.TableElement> {}
+  interface HTMLTableSectionElement extends DOM.Maybe<DOM.TableSectionElement> {}
+  interface HTMLTableRowElement extends DOM.Maybe<DOM.TableRowElement> {}
+  interface HTMLTableCellElement extends DOM.Maybe<DOM.TableCellElement> {}
   interface HTMLInputElement extends DOM.InputElement {}
-  interface HTMLTextAreaElement extends DOM.InputElement {}
+  interface HTMLTextAreaElement extends DOM.TextAreaElement {}
   interface HTMLDialogElement extends DOM.DialogElement {}
-  interface HTMLCanvasElement extends DOM.Element {
-    width: number
-    height: number
-  }
+  interface HTMLCanvasElement extends DOM.CanvasElement {}
   interface HTMLFormElement extends DOM.FormElement {}
   interface HTMLSelectElement extends DOM.SelectElement {}
   interface HTMLImageElement extends DOM.ImageElement {}
@@ -86,6 +97,20 @@ declare global {
   interface Window extends DOM.Window, Pick<typeof globalThis, Extract<Exclude<DOMGlobal, keyof DOM.Window>, keyof typeof globalThis>> {}
   interface Storage extends DOM.Storage {}
   interface MediaQueryList extends DOM.MediaQuery {}
+  interface Navigator extends DOM.Navigator {}
+  interface Clipboard extends DOM.Clipboard {}
+  interface ClipboardItem extends DOM.ClipboardItem {}
+  interface VirtualKeyboard extends DOM.VirtualKeyboard {}
+  interface Screen extends DOM.Screen {}
+  interface Selection extends DOM.Selection {}
+  interface Range extends DOM.Range {}
+  interface FileList extends DOM.FileList {}
+  interface DOMTokenList extends DOM.TokenList {}
+  interface ValidityState extends DOM.ValidityState {}
+  interface Animation extends DOM.ScriptAnimation {}
+  interface Keyframe extends DOM.Keyframe {}
+  interface PropertyIndexedKeyframes extends DOM.PropertyIndexedKeyframes {}
+  interface KeyframeAnimationOptions extends DOM.KeyframeAnimationOptions {}
   interface DOMRectReadOnly extends DOM.Rect {}
   interface DOMRect extends DOM.Rect {
     x: number
@@ -94,9 +119,12 @@ declare global {
     height: number
   }
   interface DOMRectList extends DOM.List<DOMRect> {}
+  interface DOMMatrixReadOnly extends DOM.Matrix {}
 
   var window: Window
   var self: Window
+  var parent: Window
+  var screen: Screen
   var document: Document
   var localStorage: Storage
   var innerWidth: number
@@ -111,20 +139,32 @@ declare global {
   var Node: ElementInterface<Node>
   var Element: ElementInterface<Element>
   var HTMLElement: ElementInterface<HTMLElement>
+  var HTMLButtonElement: ElementInterface<HTMLButtonElement>
   var HTMLInputElement: ElementInterface<HTMLInputElement>
   var HTMLTextAreaElement: ElementInterface<HTMLTextAreaElement>
   var HTMLDialogElement: ElementInterface<HTMLDialogElement>
   var HTMLCanvasElement: ElementInterface<HTMLCanvasElement>
   var MediaQueryList: { readonly prototype: MediaQueryList }
+  var Storage: { readonly prototype: Storage }
+  var Range: { new(): Range }
+  // Apple platforms and browsers
+  var ClipboardItem: {
+    new(items: Record<string, Blob | string | Promise<Blob | string>>, options?: {
+      presentationStyle?: ClipboardItem['presentationStyle']
+    }): ClipboardItem
+    supports(type: string): boolean
+  } | undefined
   var DOMRectList: { readonly prototype: DOMRectList }
   var ResizeObserverEntry: { readonly prototype: ResizeObserverEntry }
   var IntersectionObserverEntry: { readonly prototype: IntersectionObserverEntry }
   var MutationRecord: { readonly prototype: MutationRecord }
   var DOMRect: { new(x?: number, y?: number, width?: number, height?: number): DOMRect }
   var DOMRectReadOnly: { new(x?: number, y?: number, width?: number, height?: number): DOMRectReadOnly }
+  var DOMMatrixReadOnly: { new(init?: string | number[]): DOMMatrixReadOnly }
 
   function matchMedia(query: string): MediaQueryList
   function getComputedStyle(element: Element): DOM.ComputedStyle
+  function getSelection(): Selection | null
   function scrollTo(options: DOM.ScrollOptions): void
   function scrollTo(x: number, y: number): void
   function addEventListener(...args: Parameters<EventTarget['addEventListener']>): void
@@ -133,16 +173,18 @@ declare global {
   function requestAnimationFrame(callback: (time: number) => void): number
   function cancelAnimationFrame(id: number): void
 
-  interface UIEvent extends Event { readonly detail: number }
-  interface MouseEvent extends UIEvent, DOM.MouseEvent {}
-  interface PointerEvent extends MouseEvent, DOM.PointerEvent {}
+  interface UIEvent extends Event, DOM.ListenerUIEvent {}
+  interface MouseEvent extends UIEvent, DOM.ListenerMouseEvent {}
+  interface PointerEvent extends MouseEvent, DOM.ListenerPointerEvent {}
   interface WheelEvent extends MouseEvent, DOM.WheelEvent {}
   interface KeyboardEvent extends UIEvent, DOM.KeyboardEvent {}
   interface FocusEvent extends UIEvent, DOM.FocusEvent {}
-  interface Touch extends DOM.Touch {}
-  interface TouchEvent extends UIEvent, DOM.TouchEvent {}
+  interface Touch extends DOM.ListenerTouch {}
+  interface TouchEvent extends UIEvent, DOM.ListenerTouchEvent {}
   interface InputEvent extends UIEvent, DOM.InputEvent {}
   interface CompositionEvent extends UIEvent { readonly data: string }
+  interface ClipboardEvent extends Event, DOM.ListenerClipboardEvent {}
+  interface PromiseRejectionEvent extends Event, DOM.PromiseRejectionEvent {}
   interface SubmitEvent extends Event, DOM.SubmitEvent {}
   interface ToggleEvent extends Event, DOM.ToggleEvent {}
   interface AnimationEvent extends Event, DOM.AnimationEvent {}
@@ -165,6 +207,16 @@ declare global {
   var Touch: { new(init: { identifier: number; target: EventTarget } & Partial<Touch>): Touch }
   var InputEvent: OneEventConstructor<InputEvent>
   var CompositionEvent: OneEventConstructor<CompositionEvent>
+  var ClipboardEvent: OneEventConstructor<ClipboardEvent>
+  var PromiseRejectionEvent: {
+    new(type: string, init: {
+      promise: Promise<unknown>
+      reason?: unknown
+      bubbles?: boolean
+      cancelable?: boolean
+      composed?: boolean
+    }): PromiseRejectionEvent
+  }
   var SubmitEvent: OneEventConstructor<SubmitEvent>
   var ToggleEvent: OneEventConstructor<ToggleEvent>
   var AnimationEvent: OneEventConstructor<AnimationEvent>
@@ -198,7 +250,7 @@ declare global {
     readonly intersectionRatio: number
     readonly time: number
   }
-  interface IntersectionObserver {
+  interface IntersectionObserver extends DOM.IntersectionOptions {
     observe(target: Element): void
     unobserve(target: Element): void
     disconnect(): void
@@ -212,7 +264,7 @@ declare global {
     }): IntersectionObserver
   }
 
-  interface MutationRecord {
+  interface MutationRecord extends DOM.MutationPlace {
     readonly type: 'attributes' | 'characterData' | 'childList'
     readonly target: Node
     readonly addedNodes: DOM.List<Node>

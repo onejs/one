@@ -105,8 +105,9 @@ class FontRegistry {
   Families* families_ = &baseFamilies_;
   std::unordered_set<Families*> widgetFamilies_;
   std::vector<NamedFontFace> iosFaces_, androidFaces_;
-  struct FaceNames { std::string family, postScript; };
-  std::array<std::vector<FaceNames>, 2> faceNames_;
+  struct PostScriptFace { size_t index; std::string family; };
+  std::array<std::unordered_map<std::string, PostScriptFace>, 2> faceByPostScript_;
+  std::array<std::unordered_map<std::string, std::vector<size_t>>, 2> facesByFamily_;
   std::vector<std::string> languages_, cascade_;
   std::string androidSymbols_;
   mutable const Families* cacheFamilies_ = nullptr;

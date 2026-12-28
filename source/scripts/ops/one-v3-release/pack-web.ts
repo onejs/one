@@ -35,8 +35,9 @@ const workspaceImports = new Set([
   'peachsim',
 ])
 const peers = new Set(['react', 'react-dom', 'scheduler', 'typegpu'])
-const bundledPackages = new Set(['react-refresh/runtime', 'tinyest-for-wgsl'])
-const bundledDependency = /\/node_modules\/(?:react-refresh|tinyest(?:-for-wgsl)?)\//
+const bundledPackages = new Set(['pngjs', 'react-refresh/runtime', 'tinyest-for-wgsl'])
+const bundledDependency =
+  /\/node_modules\/(?:pngjs|react-refresh|tinyest(?:-for-wgsl)?)\//
 
 export async function stageWebPackage(
   stage: string,
@@ -268,6 +269,7 @@ export async function stageWebPackage(
       bundle: true,
       format: 'esm',
       platform: 'neutral',
+      mainFields: ['module', 'main'],
       resolveExtensions: [
         '.web.tsx',
         '.web.ts',

@@ -1,5 +1,6 @@
 #include "value_substitution.h"
 #include "query_values.h"
+#include "value_properties.h"
 
 #include <algorithm>
 #include <set>
@@ -347,6 +348,42 @@ std::shared_ptr<const Variables> computeVariables(
       Variables::Inherited{std::move(inherited), std::move(overrides), depth});
   }
   return result;
+}
+
+std::shared_ptr<const Variables> measureVariables(
+    const std::shared_ptr<const Variables>& variables, std::span<const std::string> names,
+    const FindVariableRegistration& find, const LengthContext& lengths, uint32_t& reads) {
+  constexpr std::string_view units[]{
+    "em", "ex", "ch", "lh", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
+  };
+  std::shared_ptr<Variables> result;
+  std::shared_ptr<Variables::Inherited> inherited;
+  for (const auto& name : names) {
+    const auto* registration = find(name);
+    if (!registration || !registration->measured) continue;
+    const auto& values = registration->inherits ? variables->inherited_->overrides : variables->local_;
+    const auto found = values.find(name);
+    if (found == values.end() || !found->second) continue;
+    std::shared_ptr<ValueTokens> measured;
+    for (size_t at = 0; at < found->second->size(); ++at) {
+      const auto& token = (*found->second)[at];
+      if (token.kind != ValueTokenKind::Dimension ||
+          std::ranges::none_of(units, [&](auto unit) { return cssEqual(token.text, unit); })) continue;
+      const auto math = parseMath(ValueView(&token, 1));
+      const auto length = math ? evaluateMath(*math, lengths, reads) : std::nullopt;
+      if (!length || length->kind != QuantityKind::Point) continue;
+      if (!measured) measured = std::make_shared<ValueTokens>(*found->second);
+      (*measured)[at] = {ValueTokenKind::Dimension, "px", length->value, cssNumber(length->value) + "px"};
+    }
+    if (!measured) continue;
+    if (!result) result = std::make_shared<Variables>(*variables);
+    if (!registration->inherits) result->local_.insert_or_assign(name, std::move(measured));
+    else {
+      if (!inherited) result->inherited_ = inherited = std::make_shared<Variables::Inherited>(*variables->inherited_);
+      inherited->overrides.insert_or_assign(name, std::move(measured));
+    }
+  }
+  return result ? result : variables;
 }
 
 }  // namespace peach::css

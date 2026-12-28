@@ -166,7 +166,9 @@ function useMenuEngine(
             : openFocus.current === 'popup'
               ? element
               : undefined
-      target?.focus({ preventScroll: true })
+      // this runs after the items are shown, so one may already have focus.
+      if (!element.contains(document.activeElement))
+        target?.focus({ preventScroll: true })
       openFocus.current = 'popup'
     },
   })

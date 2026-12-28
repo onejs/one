@@ -4,6 +4,7 @@ type TestSession = {
     tests: TestCase[];
     target?: TestTarget;
     open?: (options: OpenOptions) => Promise<Driver>;
+    capture?: (name: string) => Promise<string>;
 };
 export declare function testSession(session?: TestSession): TestSession;
 export declare function test(name: string, run: TestCase['run'], { targets }?: {

@@ -601,6 +601,21 @@ return half4(clamp(rgb, half3(0), half3(a)), a);
 }
 
 
+// whether a blurred group holds vibrant ink and no filter of its own beneath
+bool passesBlurToInk(int root) {
+    bool vibrant = false;
+    const auto scan = [&](const auto& self, int slot) -> bool {
+        for (int child = ints(slot)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling]) {
+            if (filterRecord(child)) return false;
+            const auto& backdrop = peach_style_store::backdropRecord(child);
+            vibrant |= backdrop.matrix || backdrop.plus || backdrop.legacy;
+            if (!self(self, child)) return false;
+        }
+        return true;
+    };
+    return scan(scan, root) && vibrant;
+}
+
 bool sourceLinearBlendMode(int mode) {
     return mode == 3 || mode == 4 || mode == 6 || mode == 7 || mode == 12 || mode == 13 ||
            mode == PEACH_ENUM_mixBlendMode_destination_out || mode == peach_style_store::kUIKitBlendSourceAtop;
@@ -2101,7 +2116,10 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     const bool cssBackdrop = mat && mat->cssBackdrop;
     const bool gradientMask = !capturingBackdrop && peach_paint::nodeFacts(slot).gradientMask &&
                               !drawsWireframe();
-    const bool cssClip = !capturingBackdrop && peach_paint::nodeFacts(slot).cssClip && !drawsWireframe();
+    const bool clipDiff = peach_style_store::effectRecord(slot).clipDifference && !drawsWireframe();
+    const bool cssClip =
+        (!capturingBackdrop && peach_paint::nodeFacts(slot).cssClip && !drawsWireframe()) ||
+        clipDiff;
     const bool fold = !filterOpacity && !distributed && (bits & kPaintFold) && opacity < 1;
     // a shared material copy walks hosted content at the copy's origin, outside
     // the source layer's retained chunks.
@@ -2297,6 +2315,21 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         walk.swiftUIOpacity = 1;
     }
     const bool clips = (bits & kPaintClip) != 0;
+    // vibrant ink takes its coverage from the backdrop it blends with, and a blur layer
+    // around it has none. such a group passes its blur down, past boxes that paint
+    // nothing, and each descendant that paints blurs inside its own blend layer
+    const int inheritedFilter = walk.inkFilter;
+    struct RestoreInkFilter {
+        Walk& walk;
+        int slot;
+        ~RestoreInkFilter() { walk.inkFilter = slot; }
+    } restoreInkFilter{walk, inheritedFilter};
+    const bool passesInkFilter = kind == kKindBox && ints(slot)[kFirstChild] >= 0 && !host &&
+        !transformed && !clips && !cssClip && !gradientMask && opacity == 1 && !filterRecord(slot) &&
+        !(flags & (kPortalHost | kPortalView | kSourceLayerProjection | kTransformStyle)) &&
+        !(bits & ~(kPaintFold | kPaintLayer | kPaintSizeFree | kPaintAntialias | kPaintCaRounded));
+    const int ownInkFilter = passesInkFilter ? -1 : inheritedFilter;
+    if (ownInkFilter >= 0) walk.inkFilter = -1;
     const bool screenRim = rimShadowZoom > 0 && area;
     const bool outerSave = transformed || (flags & kTransformStyle) || clips || cssClip || screenRim;
     if (outerSave) canvas->save();
@@ -2337,6 +2370,12 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     const bool backdropOpacity = backdropBeforeContent && !distributed && opacity < 1;
     const auto clipPath = [&] {
         if (!cssClip) return;
+        if (clipDiff) {
+            const double* b = peach_style_store::effectRecord(slot).clipDifferenceBox;
+            peach_box::clipContinuousDifference(
+                canvas, x + b[0], y + b[1], b[2], b[3], {b[4], b[5], b[6], b[7]});
+            return;
+        }
         namespace clip = peach_paint::css_clip;
         const auto& shape = clip::shapes.at(slot);
         if (shape.legacy) canvas->clipRect(clip::legacyRect(shape, w, h).makeOffset(x, y));
@@ -2401,9 +2440,13 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         const int bounded = layerBounds(walk, slot, x, y, w, h, transformed, bounds);
         // read after the callback: javascript can move the table
         d = doubles(slot);
-        const SkRect rect = SkRect::MakeLTRB(
+        SkRect rect = SkRect::MakeLTRB(
                 static_cast<float>(bounds[0]), static_cast<float>(bounds[1]),
                 static_cast<float>(bounds[2]), static_cast<float>(bounds[3]));
+        if (ownInkFilter >= 0) {
+            const float reach = static_cast<float>(filterReach(*filterRecord(ownInkFilter), ownInkFilter));
+            rect.outset(reach, reach);
+        }
         SkPaint paint;
         bool directMatrix = false;
         if (explicitBlendLayer && isBlenderMode(blendMode)) {
@@ -2432,7 +2475,8 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
                                                           std::move(backdrop),
                                                           SkShaders::Color(SK_ColorWHITE));
                         int budget = 64;
-                        if (deviceInk && directMatrixInkSubtree(walk, slot, pathGen, true, budget)) {
+                        if (deviceInk && ownInkFilter < 0 &&
+                            directMatrixInkSubtree(walk, slot, pathGen, true, budget)) {
                             matrixInkScope.walk = &walk;
                             matrixInkScope.saved = canvas;
                             matrixInkScope.need = need;
@@ -2549,7 +2593,17 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     bool filterDevice = false;
     bool filterClip = false;
     double filterOutset = 0;
-    FilterRecord* filter = filterRecord(slot);
+    const int filterSlot = ownInkFilter >= 0 ? ownInkFilter : slot;
+    FilterRecord* filter = filterRecord(filterSlot);
+    if (ownInkFilter < 0 && filter && !filter->css && !filter->opaque && !filter->metal && !wireframe &&
+        singleBlurSigma(*filter, slot) > 0 && passesBlurToInk(slot) &&
+        !peach_filter_ops::deviceBlurTransform(canvas->getTotalMatrix()).has_value()) {
+        walk.inkFilter = slot;
+        walk.flags |= kWalkNoReplay;
+        walk.fadeNoReplay = false;
+        walk.unrecorded++;
+        filter = nullptr;
+    }
     if (peach_paint::nodeFacts(slot).flatten == kFlattenWarp &&
         paintStyleValue(slot, "_coreAnimationWarp").get("filterBackdrop").truthy())
         filter = nullptr;
@@ -2602,10 +2656,10 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
             filterSigma(filter->ops[0], slot) > 0;
         auto chain = foldFilterOpacity
             ? peach_filter_ops::filter(filter->ops[0].in, nullptr, 1, 1, laneSigma(slot))
-            : filterChain(*filter, slot);
+            : filterChain(*filter, filterSlot);
         if (chain) {
             const bool unbounded = filter->unbounded;
-            const double reach = filterReach(*filter, slot);
+            const double reach = filterReach(*filter, filterSlot);
             filterOutset = reach;
             double bounds[4];
             const int bounded = layerBounds(walk, slot, x, y, w, h, 0, bounds);
@@ -2650,7 +2704,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
             const SkRect layerRect = filterDevice ? total.mapRect(rect) : rect;
             SkPaint paint;
             if (foldFilterOpacity) paint.setAlphaf(static_cast<float>(filter->ops[1].in[1]));
-            paint.setImageFilter(filterDevice ? buildFilterChain(*filter, slot, sx, sy)
+            paint.setImageFilter(filterDevice ? buildFilterChain(*filter, filterSlot, sx, sy)
                                               : std::move(chain));
             if (filterDevice) {
                 canvas->save();

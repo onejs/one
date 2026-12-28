@@ -138,15 +138,29 @@ export async function compileNativeStylesheet(
   return compileStylesheetRecords(source, sheetStamp, options)
 }
 
+// the selectors asked for last, since an app looks elements up by the same few again and again
+const selectorRecords = new Map<string, Uint8Array>()
+
 export function compileDOMSelector(source: string, fingerprint: number) {
-  let selectors: ReturnType<typeof compileDOMSelectorList>
-  try {
-    selectors = compileDOMSelectorList(source)
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error
+  const key = `${fingerprint} ${source}`
+  let record = selectorRecords.get(key)
+  if (record) selectorRecords.delete(key)
+  else {
+    let selectors: ReturnType<typeof compileDOMSelectorList>
+    try {
+      selectors = compileDOMSelectorList(source)
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+    }
+    if (!selectors) throw new DOMException('Invalid selector: ' + source, 'SyntaxError')
+    // the compiler returns a view of a larger buffer
+    record = compileStylesheetRecords('', fingerprint, { selectors }).slice()
+    const [oldest] = selectorRecords.keys()
+    if (oldest !== undefined && selectorRecords.size === 256)
+      selectorRecords.delete(oldest)
   }
-  if (!selectors) throw new DOMException('Invalid selector: ' + source, 'SyntaxError')
-  return compileStylesheetRecords('', fingerprint, { selectors })
+  selectorRecords.set(key, record)
+  return record
 }
 
 export function compileStylesheetRecords(

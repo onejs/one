@@ -1385,6 +1385,10 @@ bool Txn::onlyReleases(void* user, bool (*matches)(void*, peach_node)) const {
       });
 }
 
+bool Txn::relinks(peach_node node) const {
+  return std::ranges::any_of(commands_, [&](const Command& command) { return command.node == node; });
+}
+
 peach_status Txn::authoredPayload(peach_node node, int& slot) {
   const auto status = resolve(node, &slot);
   if (status == PEACH_OK) ++authoredPayloads_;

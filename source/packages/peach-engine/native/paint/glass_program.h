@@ -288,7 +288,8 @@ class GlassPrograms {
             if (op.kind == UIKit) {
                 padding = std::max(padding, materialExtent(static_cast<int>(v[0]), v[2], ow, oh));
             } else {
-                const auto* arrow = op.effect->findUniform("iArrowProfile");
+                const auto& fx = op.resolvedEffect();
+                const auto* arrow = fx ? fx->findUniform("iArrowProfile") : nullptr;
                 const double reach = arrow ? v[kValues + arrow->offset / sizeof(float)] : 0;
                 padding = std::max(padding, v[1] + reach);
                 if (v[34] != 0)
@@ -418,13 +419,23 @@ class GlassPrograms {
             }
         }
         if (kind == Refract) {
-            operation.effect =
-                sk_ref_sp(peach::lanePointer<SkRuntimeEffect>(input_[0]));
-            operation.ink =
-                sk_ref_sp(peach::lanePointer<SkRuntimeEffect>(input_[23]));
-            if (!operation.effect ||
-                operation.effect->uniformSize() != static_cast<size_t>(input_[31]) * sizeof(float))
-                peach_fatal("glass uniform block does not match its effect");
+            if (input_[0] >= 1 && input_[0] <= 3 && input_[0] == std::trunc(input_[0])) {
+                operation.effectId = static_cast<int>(input_[0]);
+                if (static_cast<int>(input_[31]) != packetEffectUniformCount(operation.effectId))
+                    peach_fatal("glass uniform block does not match its effect");
+            } else {
+                operation.effect =
+                    sk_ref_sp(peach::lanePointer<SkRuntimeEffect>(input_[0]));
+                if (!operation.effect ||
+                    operation.effect->uniformSize() != static_cast<size_t>(input_[31]) * sizeof(float))
+                    peach_fatal("glass uniform block does not match its effect");
+            }
+            if (input_[23] == 1) {
+                operation.adaptiveInk = true;
+            } else if (input_[23] != 0) {
+                operation.ink =
+                    sk_ref_sp(peach::lanePointer<SkRuntimeEffect>(input_[23]));
+            }
         }
         pending_->ops.push_back(std::move(operation));
     }
@@ -749,14 +760,45 @@ class GlassPrograms {
             default: return 1;
         }
     }
+    static constexpr int packetEffectUniformCount(int id) {
+        switch (id) {
+            case 1: return 257;
+            case 2:
+            case 3: return 249;
+            default: return 0;
+        }
+    }
+    static sk_sp<SkRuntimeEffect> packetEffect(int id) {
+        sk_sp<SkRuntimeEffect> effect;
+        switch (id) {
+            case 1: effect = peach_soft_glass::effect(); break;
+            case 2: effect = refractionLensEffect(); break;
+            case 3: effect = refractionEndsEffect(); break;
+            default: return nullptr;
+        }
+        if (!effect || effect->uniformSize() !=
+                           static_cast<size_t>(packetEffectUniformCount(id)) * sizeof(float))
+            peach_fatal("glass packet effect uniform count drifted");
+        return effect;
+    }
     struct Operation {
         int kind = 0;
         bool fixed = false;
         double x = 0, y = 0, w = 0, h = 0;
         std::vector<double> values;
-        sk_sp<SkRuntimeEffect> effect, ink;
+        int effectId = 0;
+        bool adaptiveInk = false;
+        mutable sk_sp<SkRuntimeEffect> effect, ink;
         double baseFlattening = -1;
         bool regularGlass() const { return kind == UIKit && values[0] == 0; }
+        const sk_sp<SkRuntimeEffect>& resolvedEffect() const {
+            if (!effect && effectId > 0) effect = packetEffect(effectId);
+            return effect;
+        }
+        const sk_sp<SkRuntimeEffect>& resolvedInk() const {
+            if (!ink && adaptiveInk) ink = adaptiveForegroundEffect();
+            return ink;
+        }
     };
     struct Program {
         bool hasRect = false;
@@ -784,7 +826,7 @@ class GlassPrograms {
         for (const Operation& op : program->ops) {
             if ((op.kind == UIKit && op.values.size() > peach_glass_input::kUIKitHasInk &&
                  op.values[peach_glass_input::kUIKitHasInk] == 1) ||
-                (op.kind == Refract && op.ink)) {
+                (op.kind == Refract && (op.ink || op.adaptiveInk))) {
                 program->adaptiveInk = true;
                 break;
             }
@@ -797,14 +839,6 @@ class GlassPrograms {
         ++activeProgramCount_;
         programs_[slot] = std::move(program);
     }
-    static sk_sp<SkRuntimeEffect> packetEffect(int id) {
-        switch (id) {
-            case 1: return peach_soft_glass::effect();
-            case 2: return refractionLensEffect();
-            case 3: return refractionEndsEffect();
-            default: return nullptr;
-        }
-    }
     // the operation with the parameters a presented animation moved, at the
     // values a publish of them would have encoded
     static Operation animatedOperation(const Operation& authored,
@@ -815,7 +849,8 @@ class GlassPrograms {
         double* v = op.values.data();
         const auto moves = [&](Parameter parameter) { return animated && (animated->mask & (1 << parameter)) != 0; };
         const auto uniform = [&](const char* name) -> double& {
-            const auto* found = op.effect->findUniform(name);
+            const auto& fx = op.resolvedEffect();
+            const auto* found = fx ? fx->findUniform(name) : nullptr;
             if (!found) peach_fatal("glass uniform missing from its native effect");
             return v[kValues + found->offset / sizeof(float)];
         };
@@ -878,7 +913,8 @@ class GlassPrograms {
         if (folds && op.kind == Refract && v[34]) {
             double left = rect[0], top = rect[1];
             double right = rect[0] + rect[2], bottom = rect[1] + rect[3];
-            const auto* mergeRects = op.effect->findUniform("iMergeRect");
+            const auto& fx = op.resolvedEffect();
+            const auto* mergeRects = fx ? fx->findUniform("iMergeRect") : nullptr;
             if (!mergeRects) peach_fatal("glass merge rectangle uniform missing");
             double* shapes = v + kValues + mergeRects->offset / sizeof(float);
             double folded = 0;
@@ -898,7 +934,7 @@ class GlassPrograms {
             v[37] = right - left + 2 * pad; v[38] = bottom - top + 2 * pad;
             v[12] = folded;
             if (v[15] && !v[20]) std::copy_n(v + 35, 4, v + 16);
-            const auto* centre = op.effect->findUniform("iMagnifyCentre");
+            const auto* centre = fx ? fx->findUniform("iMagnifyCentre") : nullptr;
             if (!centre) peach_fatal("glass merge centre uniform missing");
             double* point = v + kValues + centre->offset / sizeof(float);
             point[0] = (left + right) / 2 - rect[0];
@@ -1226,7 +1262,10 @@ private:
 
 inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const Program& program,
                                    const Key& key, double x, double y, double w, double h) {
-    if (!(w > 0 && h > 0) || !surface_ || !op.effect) return;
+    const auto& fx = op.resolvedEffect();
+    if (!(w > 0 && h > 0) || !surface_ || !fx) return;
+    if (fx->uniformSize() != static_cast<size_t>(op.values[31]) * sizeof(float))
+        peach_fatal("glass uniform block does not match its effect");
     const double* v = op.values.data();
     const auto* animated = peach_animated_glass::at(key.slot, program.tag);
     const bool materialLayered = v[32] && animated &&
@@ -1244,11 +1283,11 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
     const int sw = surface_->width(), sh = surface_->height();
     const bool merged = v[34] != 0;
     // an anchored popover's arrow reaches past the box by its depth
-    const auto* arrowProfile = op.effect->findUniform("iArrowProfile");
+    const auto* arrowProfile = fx->findUniform("iArrowProfile");
     const double arrow = arrowProfile ? v[kValues + arrowProfile->offset / sizeof(float)] : 0;
     const double ring = (v[10] ? 3 / px : 0) + v[11] + v[12] + arrow;
     // shared ink and appearance probes can still feed a visible sibling.
-    if (!op.ink && !v[15] && !v[13] && effectOutsideClip(canvas, x, y, w, h, std::max(4.0, ring)))
+    if (!op.ink && !op.adaptiveInk && !v[15] && !v[13] && effectOutsideClip(canvas, x, y, w, h, std::max(4.0, ring)))
         return;
     double visible[4], sample[4], output[4];
     bounds(m, merged ? v[35] : -arrow, merged ? v[36] : -arrow, merged ? v[35] + v[37] : w + arrow,
@@ -1260,7 +1299,7 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
         return;
     }
     Material material;
-    material.effect = op.effect;
+    material.effect = fx;
     const int count = std::clamp(static_cast<int>(v[31]), 0, kUniformCapacity);
     material.uniforms.resize(count);
     for (int i = 0; i < count; i++) material.uniforms[i] = static_cast<float>(v[kValues + i]);
@@ -1284,7 +1323,7 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
 
     // nothing has drawn over the level's base: it is the crop's content.
     // an ink keeps the crop it inherits to the glass under it
-    auto* level = op.ink ? nullptr : levelBackdrop(op, merged ? v[14] : 0);
+    auto* level = (op.ink || op.adaptiveInk) ? nullptr : levelBackdrop(op, merged ? v[14] : 0);
     if (key.census) {
         key.census[kRefractDraws]++;
         key.census[kRefractLevels] += level != nullptr;
@@ -1514,7 +1553,7 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
                          : std::min(w, h) * 0.22});
     if (!merged) set(material, "iMagnifyCentre", {w / 2, h / 2});
     set(material, "iScreenPixelPos", {m[2] - cx, m[5] - cy});
-    if (op.effect == refractionEndsEffect()) {
+    if (op.effectId == 3 || (!op.effectId && fx == refractionEndsEffect())) {
         // the held lens foreground uses a 100pt halo, clipped to the screen,
         // with each source dimension rounded to 64px (held lens optics spec).
         const double margin = 100 * px;
@@ -1571,10 +1610,10 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
                                  1};
         std::copy(matrix, matrix + 9, material.sampleMatrix);
     }
-    if (op.ink) {
+    if (const auto& inkFx = op.resolvedInk()) {
         Ink ink;
         ink.backdrop = source;
-        ink.effect = op.ink;
+        ink.effect = inkFx;
         ink.crop = SkIRect::MakeSize(sourceSize).makeOffset(cx, cy);
         const double values[15] = {m[2] - cx, m[5] - cy, 0,     0,     m[0],  m[3],  m[1], m[4],
                                    v[24],     v[25],     v[26], v[27], v[28], v[29], v[30]};
@@ -1595,7 +1634,7 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
                                canvas->getSurface() == surface_ &&
                                peach_backdrop::persistentDevice(canvas, SkCanvasPriv::TopDevice(canvas));
     const std::string compositeKey =
-        std::to_string(handle(op.effect.get())) + ":" +
+        std::to_string(handle(fx.get())) + ":" +
         std::string(reinterpret_cast<const char*>(material.uniforms.data()), count * sizeof(float));
     if (compositeable)
         material.composite = cache_.composite(surfaceId_, cacheKey, compositeKey, ow, oh);
@@ -2228,12 +2267,16 @@ inline std::vector<double> GlassPrograms::packet(int slot) const {
         if (op.baseFlattening >= 0)
             out[start + peach_glass_input::kUIKitCoveredFlattening] = op.baseFlattening;
         if (op.kind == Refract) {
-            int effect = 1;
-            while (effect <= 3 && packetEffect(effect) != op.effect) ++effect;
-            if (effect > 3 || (op.ink && op.ink != adaptiveForegroundEffect()))
+            int effect = op.effectId;
+            if (effect <= 0) {
+                effect = 1;
+                while (effect <= 3 && packetEffect(effect) != op.effect) ++effect;
+                if (effect > 3) peach_fatal("glass uses an unknown portable effect");
+            }
+            if (op.ink && op.ink != adaptiveForegroundEffect())
                 peach_fatal("glass uses an unknown portable effect");
             out[start] = effect;
-            out[start + 23] = bool(op.ink);
+            out[start + 23] = op.adaptiveInk || bool(op.ink);
         }
         if (op.kind == Refract || op.kind == UIKit) out[start + 21] = op.values[21] != 0;
     }
@@ -2273,21 +2316,20 @@ inline bool GlassPrograms::receive(const uint8_t* bytes, size_t length, int slot
         const size_t start = at + opHeader;
         if (static_cast<size_t>(count) > data.size() - start) return false;
         const double* values = data.data() + start;
-        sk_sp<SkRuntimeEffect> effect;
+        int effectId = 0;
         int uniforms = 0;
         if (kind == Refract) {
             if (count < kValues || !integer(values[0], 1, 3) || !integer(values[23], 0, 1) ||
                 !integer(values[31], 0, kUniformCapacity)) return false;
-            uniforms = values[31];
-            effect = packetEffect(values[0]);
-            if (!effect || effect->uniformSize() != static_cast<size_t>(uniforms) * sizeof(float))
-                return false;
+            effectId = static_cast<int>(values[0]);
+            uniforms = static_cast<int>(values[31]);
+            if (uniforms != packetEffectUniformCount(effectId)) return false;
         }
         if (count != parameterCount(kind, uniforms)) return false;
         if (program) {
             Operation op{kind, data[at + 1] != 0, data[at + 2], data[at + 3], data[at + 4],
-                         data[at + 5], {values, values + count}, std::move(effect), nullptr};
-            if (kind == Refract && values[23]) op.ink = adaptiveForegroundEffect();
+                         data[at + 5], {values, values + count},
+                         effectId, kind == Refract && values[23] != 0, {}, {}};
             if (kind == UIKit && op.values[40] >= 0) op.values[40] = slot;
             program->ops.push_back(std::move(op));
         }

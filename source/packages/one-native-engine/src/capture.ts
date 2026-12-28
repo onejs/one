@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 type CaptureOptions = {
@@ -48,10 +48,7 @@ export async function captureRoute(options: CaptureOptions): Promise<Capture> {
     try {
       const app = await suite.open({ path })
       try {
-        const { data } = await app.cdp.send<{ data: string }>('Page.captureScreenshot', {
-          format: 'png',
-        })
-        await Bun.write(screenshot, Buffer.from(data, 'base64'))
+        await app.screenshot(screenshot)
       } finally {
         await app.close()
       }
@@ -63,7 +60,7 @@ export async function captureRoute(options: CaptureOptions): Promise<Capture> {
     const device = options.device
     if (!device) throw new Error('The ios target requires --device <simulator UDID>')
     const { prepareNative } = await import('./testNative/driver')
-    const { command } = await import('./testNative/transport')
+    const { recordSimulator } = await import('./testNative/recorder')
     const suite = await prepareNative('ios', {
       ...options,
       app: options.app ? resolve(options.root, options.app) : undefined,
@@ -73,16 +70,11 @@ export async function captureRoute(options: CaptureOptions): Promise<Capture> {
       try {
         if (duration !== undefined) {
           recording = join(directory, name + '.mp4')
-          await recordSimulator(device, recording, duration)
+          const stop = await recordSimulator(device, recording)
+          await Bun.sleep(duration * 1000)
+          await stop()
         }
-        await command('xcrun', [
-          'simctl',
-          'io',
-          device,
-          'screenshot',
-          '--type=png',
-          screenshot,
-        ])
+        await app.screenshot?.(screenshot)
       } finally {
         await app.close()
       }
@@ -99,72 +91,6 @@ export async function captureRoute(options: CaptureOptions): Promise<Capture> {
     width: png.readUInt32BE(16),
     height: png.readUInt32BE(20),
     ...(recording ? { recording, duration } : {}),
-  }
-}
-
-async function recordSimulator(device: string, file: string, seconds: number) {
-  const recorder = Bun.spawn(
-    ['xcrun', 'simctl', 'io', device, 'recordVideo', '--codec=h264', '--force', file],
-    { stdout: 'ignore', stderr: 'pipe', windowsHide: true },
-  )
-  const started = Promise.withResolvers<void>()
-  let log = ''
-  const drained = (async () => {
-    const decoder = new TextDecoder()
-    for await (const chunk of recorder.stderr) {
-      log += decoder.decode(chunk, { stream: true })
-      if (log.includes('Recording started')) started.resolve()
-    }
-  })()
-  const waitWithTimeout = async <T>(
-    promise: Promise<T>,
-    ms: number,
-  ): Promise<T | 'timeout'> => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      return await Promise.race([
-        promise,
-        new Promise<'timeout'>((done) => {
-          timer = setTimeout(() => done('timeout'), ms)
-        }),
-      ])
-    } finally {
-      if (timer) clearTimeout(timer)
-    }
-  }
-  const forceStop = async () => {
-    recorder.kill('SIGKILL')
-    await waitWithTimeout(recorder.exited, 5_000)
-  }
-  try {
-    const startResult = await waitWithTimeout(
-      Promise.race([started.promise, recorder.exited]),
-      15_000,
-    )
-    if (startResult === 'timeout') {
-      await forceStop()
-      throw new Error(`simctl recordVideo timed out starting: ${log}`)
-    }
-    if (!log.includes('Recording started')) {
-      await drained
-      throw new Error(`simctl recordVideo failed: ${log}`)
-    }
-    const earlyExit = await waitWithTimeout(recorder.exited, seconds * 1000)
-    if (earlyExit !== 'timeout') {
-      await drained
-      throw new Error(`simctl recordVideo exited early (${earlyExit}): ${log}`)
-    }
-    recorder.kill('SIGINT')
-    const status = await waitWithTimeout(recorder.exited, 15_000)
-    if (status === 'timeout') {
-      await forceStop()
-      throw new Error(`simctl recordVideo timed out stopping: ${log}`)
-    }
-    await drained
-    if (status !== 0) throw new Error(`simctl recordVideo failed: ${log}`)
-  } catch (error) {
-    await rm(file, { force: true }).catch(() => {})
-    throw error
   }
 }
 

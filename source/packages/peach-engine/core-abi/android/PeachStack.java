@@ -15,6 +15,7 @@ import androidx.fragment.app.FragmentTransaction;
 import androidx.transition.Fade;
 import androidx.transition.Slide;
 import androidx.transition.Transition;
+import androidx.transition.TransitionListenerAdapter;
 import com.google.android.material.transition.Hold;
 import com.google.android.material.transition.MaterialSharedAxis;
 import java.util.ArrayList;
@@ -89,8 +90,17 @@ final class PeachStack extends FrameLayout {
     }
 
     private static Transition transition(int animation, boolean forward, boolean covered) {
+      if (animation == NONE) return null;
+      Transition transition = style(animation, forward, covered);
+      transition.addListener(new TransitionListenerAdapter() {
+        @Override public void onTransitionStart(Transition moving) { transitions++; }
+        @Override public void onTransitionEnd(Transition moving) { transitions--; }
+      });
+      return transition;
+    }
+
+    private static Transition style(int animation, boolean forward, boolean covered) {
       switch (animation) {
-        case NONE: return null;
         case FADE: return new Fade();
         case SLIDE_FROM_RIGHT: return new Slide(covered ? Gravity.LEFT : Gravity.RIGHT);
         case SLIDE_FROM_LEFT: return new Slide(covered ? Gravity.RIGHT : Gravity.LEFT);
@@ -113,6 +123,9 @@ final class PeachStack extends FrameLayout {
   // the Stack's `animation` option, as native-stack.tsx numbers it
   private static final int NONE = 1, FADE = 2, SLIDE_FROM_RIGHT = 3, SLIDE_FROM_LEFT = 4,
       SLIDE_FROM_BOTTOM = 5, FADE_FROM_BOTTOM = 6;
+
+  // screens on their way in or out
+  static int transitions;
 
   private final int containerId = View.generateViewId();
   private final Events events;

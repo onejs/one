@@ -15,6 +15,7 @@ export async function writeClientAssets({
   appDir,
   outdir,
   artifacts,
+  mapOutput,
   metafile: { inputs, outputs },
   manifest,
   urlAssets,
@@ -27,6 +28,7 @@ export async function writeClientAssets({
   appDir: string
   outdir: string
   artifacts: BuildArtifact[]
+  mapOutput: (value: unknown) => unknown
   metafile: BuildMetafile
   manifest: RouteManifest
   urlAssets: Map<string, Blob>
@@ -323,7 +325,10 @@ export async function writeClientAssets({
     if (entryUrl !== bundleEntry) preloads.unshift(entryUrl)
     routePreloads[routeBuildKey(route)] = preloads
   }
-  const emitted = artifacts.filter(({ path }) => !rewritten.has(path))
+  const emitted = artifacts.filter(
+    ({ path, kind }) =>
+      !rewritten.has(path) && (kind !== 'sourcemap' || path.endsWith('.js.map')),
+  )
   const emittedPaths = new Set(emitted.map(({ path }) => path))
   for (const { path } of emitted) {
     if (!path.endsWith('.js')) continue
@@ -340,7 +345,9 @@ export async function writeClientAssets({
   const outputPaths = await Promise.all(
     emitted.map(async (artifact) => {
       const path = resolve(outdir, artifact.path)
-      await Bun.write(path, artifact)
+      if (artifact.kind === 'sourcemap')
+        await Bun.write(path, JSON.stringify(mapOutput(await artifact.json())))
+      else await Bun.write(path, artifact)
       return path
     }),
   )

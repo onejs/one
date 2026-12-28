@@ -460,11 +460,6 @@ interface MessagePortEventMap extends MessageEventTargetEventMap {
   "messageerror": MessageEvent;
 }
 type NamedCurve = string;
-interface Navigator {
-  readonly hardwareConcurrency: number;
-  readonly platform: string;
-  readonly userAgent: string;
-}
 interface Pbkdf2Params extends Algorithm {
   hash: HashAlgorithmIdentifier;
   iterations: number;
@@ -1081,9 +1076,16 @@ interface WebSocket extends EventTarget {
   removeEventListener<K extends keyof WebSocketEventMap>(type: K, listener: (this: WebSocket, ev: WebSocketEventMap[K]) => any, options?: boolean | EventListenerOptions): void;
   removeEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions): void;
 }
+interface WebSocketOptions {
+  /** Sent with the request that opens the connection. */
+  headers?: Record<string, string>;
+  protocols?: string | string[];
+}
 declare var WebSocket: {
     prototype: WebSocket;
     new(url: string | URL, protocols?: string | string[]): WebSocket;
+    /** Native apps only. Browsers throw, because they accept only protocols here. */
+    new(url: string | URL, options: WebSocketOptions): WebSocket;
     readonly CONNECTING: 0;
     readonly OPEN: 1;
     readonly CLOSING: 2;

@@ -2573,7 +2573,7 @@ extern "C" peach_status peach_txn_commit(peach_txn* txn) {
 #endif
   if (needsLayout && !frameAnchors && (!pendingLayout || core->active->captureAnchorsFromFrames)) {
     core->active->captureAnchorsFromFrames = false;
-    captureScrollAnchors(core);
+    captureScrollAnchors(core, &txn->txn);
   }
   core->active->input->begin_recognizer_batch();
   status = txn->txn.commit(slotOf(core, core->active->container), applyPayload, core);
@@ -3060,11 +3060,14 @@ static peach_status inputPointers(peach_core* core, peach_surface surface, peach
   const int root = surfaceSlot(core, subtree ? subtree : core->active->container);
   if (root < 0 || !live(core, root)) return PEACH_E_STALE_HANDLE;
   std::vector<int> hitSlots;
-  if (hits && phase == PEACH_POINTER_DOWN) {
+  if ((hits || subtree) && phase == PEACH_POINTER_DOWN) {
     hitSlots.assign(count, -1);
     for (size_t i = 0; i < count; ++i) {
-      if (points[i].stationary || !hits[i]) continue;
-      const int slot = surfaceSlot(core, hits[i]);
+      if (points[i].stationary) continue;
+      const peach_node hit = hits ? hits[i]
+          : peach_mount_hit_test_in_root(core, surface, subtree, points[i].x, points[i].y);
+      if (!hit) continue;
+      const int slot = surfaceSlot(core, hit);
       if (slot < 0 || !live(core, slot)) return PEACH_E_STALE_HANDLE;
       hitSlots[i] = slot;
     }

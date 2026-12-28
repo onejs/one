@@ -31,6 +31,8 @@ struct LengthContext {
   double rootFontSize = 16;
   double rootLineHeight = 19.2;
   std::optional<double> lineHeight;
+  // what the font gives a line whose height is normal
+  std::function<double()> normalLineHeight;
   std::optional<double> zeroAdvance;
   std::optional<double> xHeight;
   double resolution = 1;

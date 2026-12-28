@@ -6,11 +6,12 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { removeRetrying, renameRetrying } from '@one/bundler/host-files'
 
-// commit is the onejs/bun-engine commit the release is tagged at. One's darwin host Bun
-// (host-bun-pins.json) compiles programs for this runtime, so it is built from the same commit
+// commit is the onejs/bun-engine commit with this release's Bun source. One's darwin host Bun
+// (host-bun-pins.json) compiles programs for this runtime, so it is built from the same commit.
+// a release that only changes scripts/removed-features.txt keeps it
 export const appleRelease = {
-  version: '0.3.0-canary.bun-1.5.0',
-  digest: 'a4add45b97d705bd82bc71214612d7c6c32bd505aea0ddddbe513c279d7f0143',
+  version: '0.3.2-canary.bun-1.5.0',
+  digest: '2cbad9a8df29fedbbb6019cca68e84908da5280a858a7c7aed8c23478ff035e9',
   commit: '77b34b82e478c8723c13798040ad853e68d10c36',
 }
 

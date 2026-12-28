@@ -85,7 +85,7 @@ export function validityFlags(valid: boolean | null = null): ValidityFlags {
 // an element the browser validates
 type ValidatableInput = {
   disabled?: boolean
-  validity: ValidityState
+  validity: Readonly<ValidityFlags & { valid: boolean }>
   validationMessage: string
   setCustomValidity: (message: string) => void
 }

@@ -190,6 +190,7 @@ export class ComputeGpu {
       tgpu.const(app.uniforms.schema, app.uniforms.schema(app.uniforms.value))
     const { lights, code: shader } = this.lights.withLights(
       tgpu.resolve({
+        names: 'random',
         config,
         externals: {
           ...externals,

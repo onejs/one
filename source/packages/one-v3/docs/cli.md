@@ -153,7 +153,10 @@ one export [options]
   --root <directory>    Project root (default: current directory)
   --outdir <directory>  Output directory (default: dist/static)
   --base-path <path>    URL path prefix for web assets and routes
+  --sourcemap           Emit separate browser JavaScript source maps
 ```
+
+Use `one export --sourcemap` to write `.js.map` files beside browser bundles, split chunks and workers. The JavaScript does not link to the maps. Maps can contain original source code. Upload them to your error tracker and exclude them from public deployment. Use a fresh custom output directory to avoid retaining maps from earlier exports.
 
 ## one serve
 

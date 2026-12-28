@@ -19,6 +19,7 @@
 #include "../native/NapiCoreCalls.h"
 #include "../native/NapiCoreValue.h"
 #include "../native/VirtualViewTracker.h"
+#include "../mount/stream.h"
 #include "../vector/path-commands.h"
 #include "../../native/core/containers/desktop_record.h"
 #include "../../native/core/scene_slots.h"
@@ -1332,9 +1333,10 @@ napi_value headlessSnapshot(napi_env env, napi_callback_info info) {
   napi_create_array(env, &result);
   if (!desktop.mappedCanvas() || !desktop.surface()) return result;
 
-  std::vector<peach_node> nodes;
+  std::vector<std::pair<peach_node, bool>> nodes;
   peach_mount_read(desktop.core(), desktop.surface(), [](void* user, const peach_mount_node* mount) {
-    if (mount->opacity > 0) static_cast<std::vector<peach_node>*>(user)->push_back(mount->node);
+    if (mount->opacity > 0)
+      static_cast<decltype(nodes)*>(user)->emplace_back(mount->node, mount->kind == PEACH_NODE_TEXT);
   }, &nodes);
   const auto view = [](peach_accessibility_string value) {
     return value.len ? std::string_view(value.utf8, value.len) : std::string_view{};
@@ -1343,7 +1345,7 @@ napi_value headlessSnapshot(napi_env env, napi_callback_info info) {
       "heading", "searchbox", "slider", "switch", "button", "tab", "text", "checkbox",
       "radio", "button", "tablist", "progressbar"};
   uint32_t index = 0;
-  for (const auto node : nodes) {
+  for (const auto& [node, isText] : nodes) {
     peach_accessibility_record record{};
     peach_accessibility_read(desktop.core(), node, &record);
     if (record.flags & (PEACH_ACCESSIBILITY_HIDDEN | PEACH_ACCESSIBILITY_EXCLUDED)) continue;
@@ -1361,16 +1363,27 @@ napi_value headlessSnapshot(napi_env env, napi_callback_info info) {
     if (peach_node_bounding_client_rect(desktop.core(), node, &bounds) != PEACH_OK ||
         bounds.width <= 0 || bounds.height <= 0) continue;
     const auto content = read(peach_accessibility_text);
+    // words that come from the text inside an element have their own entry there
+    const bool repeats = view(record.value).empty() && !isText && !content.empty();
     auto value = view(record.value);
     if (value.empty()) value = content.empty() ? std::string_view(name) : std::string_view(content);
     auto item = rect(env, bounds);
     if (!id.empty()) napi_set_named_property(env, item, "id", text(env, id));
     napi_set_named_property(env, item, "role", text(env, role));
     napi_set_named_property(env, item, "name", text(env, name));
-    napi_set_named_property(env, item, "text", text(env, value));
+    napi_set_named_property(env, item, "text", text(env, repeats ? std::string_view{} : value));
+    if (repeats) napi_set_named_property(env, item, "content", text(env, value));
     napi_set_element(env, result, index++, item);
   }
   return result;
+}
+
+napi_value headlessUnsettled(napi_env env, napi_callback_info info) {
+  const Call call(env, info);
+  auto& desktop = static_cast<Host*>(call.owner)->primary.desktop;
+  const auto left = desktop.surface() ? peach_core_impl::unsettled(desktop.core(), desktop.surface())
+                                      : std::string("the first screen");
+  return text(env, left);
 }
 
 napi_value headlessFrame(napi_env env, napi_callback_info info) {
@@ -1848,6 +1861,7 @@ napi_value install(napi_env env, napi_value exports) {
       {"desktopWindow", desktopWindow},
       {"value", value}, {"requestFrame", requestFrame}, {"resourceReady", resourceReady}, {"openLink", openLink},
       {"attachRoot", attachRoot}, {"headlessFrame", headlessFrame}, {"headlessSnapshot", headlessSnapshot},
+      {"headlessUnsettled", headlessUnsettled},
       {"sendNotification", sendNotification}, {"withdrawNotification", withdrawNotification},
       {"readClipboard", readClipboard}, {"writeClipboard", writeClipboard}, {"pickDocuments", pickDocuments},
       {"desktopPasswords", desktopPasswords}, {"promptAttachmentPath", promptAttachmentPath},

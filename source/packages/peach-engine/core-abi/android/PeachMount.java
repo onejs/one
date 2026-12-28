@@ -176,6 +176,7 @@ public final class PeachMount {
     private boolean repeat;
     private Paint tilePaint;
     private Matrix tileMatrix;
+    private float placeX, placeY, placeWidth, placeHeight;
 
     PictureView(Context context) {
       super(context);
@@ -192,6 +193,24 @@ public final class PeachMount {
     @Override public void setImageDrawable(Drawable drawable) {
       if (getDrawable() != drawable && tilePaint != null) tilePaint.setShader(null);
       super.setImageDrawable(drawable);
+      fit();
+    }
+
+    void place(float x, float y, float width, float height) {
+      placeX = x;
+      placeY = y;
+      placeWidth = width;
+      placeHeight = height;
+      fit();
+    }
+
+    private void fit() {
+      Drawable drawable = getDrawable();
+      if (drawable == null) return;
+      Matrix matrix = new Matrix();
+      matrix.setScale(placeWidth / drawable.getIntrinsicWidth(), placeHeight / drawable.getIntrinsicHeight());
+      matrix.postTranslate(placeX, placeY);
+      setImageMatrix(matrix);
     }
 
     @Override public void draw(Canvas canvas) {
@@ -202,7 +221,11 @@ public final class PeachMount {
     @Override protected void onDraw(Canvas canvas) {
       Drawable drawable = getDrawable();
       if (!repeat || !(drawable instanceof BitmapDrawable)) {
+        // object-fit: cover places the image past its box, which no container clips
+        int saved = canvas.save();
+        canvas.clipRect(0, 0, getWidth(), getHeight());
         super.onDraw(canvas);
+        canvas.restoreToCount(saved);
         return;
       }
       BitmapDrawable picture = (BitmapDrawable) drawable;
@@ -339,7 +362,19 @@ public final class PeachMount {
     }
   }
 
-  abstract static class ComposeView extends FrameLayout {
+  // native content that takes a finger only where the page's own hit test reaches it
+  private abstract static class TouchHost extends FrameLayout {
+    private BooleanSupplier canStartTouch;
+
+    TouchHost(Context context) { super(context); }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+      if (event.getActionMasked() == MotionEvent.ACTION_DOWN && !canStartTouch.getAsBoolean()) return false;
+      return super.dispatchTouchEvent(event);
+    }
+  }
+
+  abstract static class ComposeView extends TouchHost {
     ComposeView(Context context) { super(context); }
     abstract void configure(Map<String, Object> props);
     abstract void place(ComposeView child, int index);
@@ -347,7 +382,7 @@ public final class PeachMount {
     abstract void dispose();
   }
 
-  abstract static class KotlinSourceView extends FrameLayout {
+  abstract static class KotlinSourceView extends TouchHost {
     KotlinSourceView(Context context) { super(context); }
     abstract void configure(KotlinSourceProps props);
     abstract void dispose();
@@ -549,6 +584,7 @@ public final class PeachMount {
     boolean retired;
     int image;
     boolean pixelated, imageFilter;
+    float svgWidth, svgHeight;
     PeachText.Paragraph paragraph;
     ComposeView composeParent;
     PeachPager pagerParent;
@@ -1544,14 +1580,14 @@ public final class PeachMount {
       default:
         PeachDOMSelect.Props select = selectProps.get(handle);
         if (select != null) {
-          PeachDOMSelect view = new PeachDOMSelect(context,
+          PeachDOMSelect view = new PeachDOMSelect(context, () -> canStartNativeInput.test(handle),
               (event, payload) -> containerEvents.send(handle, event, payload));
           view.configure(select);
           return new Node(view, null);
         }
         PeachDOMRangeInput.Props rangeInput = rangeInputProps.get(handle);
         if (rangeInput != null) {
-          PeachDOMRangeInput view = new PeachDOMRangeInput(context,
+          PeachDOMRangeInput view = new PeachDOMRangeInput(context, () -> canStartNativeInput.test(handle),
               (event, payload) -> containerEvents.send(handle, event, payload));
           view.configure(rangeInput);
           return new Node(view, null);
@@ -1560,7 +1596,7 @@ public final class PeachMount {
         if (checkable != null) return new Node(PeachDOMCheckable.create(context, checkable), null);
         PeachDOMDateInput.Props dateInput = dateInputProps.get(handle);
         if (dateInput != null) {
-          PeachDOMDateInput view = new PeachDOMDateInput(context,
+          PeachDOMDateInput view = new PeachDOMDateInput(context, () -> canStartNativeInput.test(handle),
               (event, payload) -> containerEvents.send(handle, event, payload));
           view.configure(dateInput);
           return new Node(view, null);
@@ -1569,6 +1605,7 @@ public final class PeachMount {
         if (compose != null) {
           ComposeView view = PeachAppNativeSources.compose(context, takeNativeTouch, imageLoader,
               (event, payload) -> containerEvents.send(handle, event, payload));
+          ((TouchHost) view).canStartTouch = () -> canStartNativeInput.test(handle);
           view.configure(compose);
           return new Node(view, null);
         }
@@ -1576,6 +1613,7 @@ public final class PeachMount {
         if (kotlinSource != null) {
           KotlinSourceView view = activity.createKotlinSourceView(context, handle, takeNativeTouch,
               (event, payload) -> containerEvents.send(handle, event, payload));
+          ((TouchHost) view).canStartTouch = () -> canStartNativeInput.test(handle);
           view.configure(kotlinSource);
           return new Node(view, view.childContainer());
         }
@@ -1675,7 +1713,7 @@ public final class PeachMount {
         }
         PeachTabs.Props tabsSpec = tabsProps.get(handle);
         if (tabsSpec != null && tabsSpec.items != null) {
-          PeachTabs.Inline tabs = new PeachTabs.Inline(context, takeNativeTouch,
+          PeachTabs.Inline tabs = new PeachTabs.Inline(context, takeNativeTouch, () -> canStartNativeInput.test(handle),
               (event, payload) -> containerEvents.send(handle, event, payload));
           return new Node(tabs, null);
         }
@@ -1692,7 +1730,7 @@ public final class PeachMount {
         }
         JSONObject switchSpec = switchProps.get(handle);
         if (switchSpec != null) {
-          PeachSwitch view = new PeachSwitch(context, takeNativeTouch,
+          PeachSwitch view = new PeachSwitch(context, takeNativeTouch, () -> canStartNativeInput.test(handle),
               checked -> containerEvents.send(handle, "switchChange", "{\"value\":" + checked + "}"));
           view.configure(switchSpec);
           return new Node(view, null);
@@ -1713,7 +1751,7 @@ public final class PeachMount {
         }
         Integer activation = menuTriggers.get(handle);
         if (activation != null) {
-          PeachMenu.Trigger view = new PeachMenu.Trigger(context, takeLongPress,
+          PeachMenu.Trigger view = new PeachMenu.Trigger(context, takeLongPress, () -> canStartNativeInput.test(handle),
               () -> containerEvents.send(handle, "open", "{}"));
           view.configure(activation);
           return new Node(view, view);
@@ -3057,27 +3095,34 @@ public final class PeachMount {
           picture.getDrawable().setFilterBitmap(!pixelated && node.imageFilter);
         picture.invalidate();
       }
-      if (node.image != image) {
+      float density = metrics.density;
+      if (drawable != null) picture.place((float) (imageX * density), (float) (imageY * density),
+          (float) (imageWidth * density), (float) (imageHeight * density));
+      boolean placed = drawable != null && imageWidth > 0 && imageHeight > 0 && !imageRepeat
+          && (Math.ceil(imageWidth * density) != drawable.width || Math.ceil(imageHeight * density) != drawable.height);
+      long svg = placed ? PeachVector.resourceSvg(core, image) : 0;
+      float svgWidth = svg == 0 ? 0 : (float) imageWidth, svgHeight = svg == 0 ? 0 : (float) imageHeight;
+      if (node.image == image && node.svgWidth == svgWidth && node.svgHeight == svgHeight) {
+        if (svg != 0) PeachVector.releaseSvg(svg);
+      } else {
+        // a resized svg shows its last drawing until the next is ready
+        if (node.image != image || svg == 0) clearImage(picture);
         node.image = image;
-        clearImage(picture);
+        node.svgWidth = svgWidth;
+        node.svgHeight = svgHeight;
         Node mounted = node;
-        if (drawable != null) imageLoader.draw(drawable, decoded -> {
-          if (mounted.image != image || picture.getDrawable() != null) return;
+        Consumer<Drawable> show = decoded -> {
+          if (mounted.image != image || mounted.svgWidth != svgWidth || mounted.svgHeight != svgHeight
+              || (svg == 0 && picture.getDrawable() != null)) return;
           if (decoded instanceof BitmapDrawable) {
             mounted.imageFilter = ((BitmapDrawable) decoded).isFilterBitmap();
             if (mounted.pixelated) decoded.setFilterBitmap(false);
           }
           picture.setImageDrawable(decoded);
           if (decoded instanceof Animatable) ((Animatable) decoded).start();
-        });
-      }
-      if (drawable != null) {
-        float density = metrics.density;
-        Matrix matrix = new Matrix();
-        matrix.setScale((float) (imageWidth * density / drawable.width),
-                        (float) (imageHeight * density / drawable.height));
-        matrix.postTranslate((float) (imageX * density), (float) (imageY * density));
-        picture.setImageMatrix(matrix);
+        };
+        if (svg != 0) imageLoader.drawSvg(drawable, svg, svgWidth, svgHeight, show);
+        else if (drawable != null) imageLoader.draw(drawable, show);
       }
     }
   }
@@ -3142,6 +3187,27 @@ public final class PeachMount {
     return paragraph;
   }
 
+  private static final float[] IDENTITY = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+
+  // a rotation of a scale around the view's corner, false for any other matrix
+  private static boolean setProperties(View view, float[] values) {
+    float a = values[Matrix.MSCALE_X], b = values[Matrix.MSKEW_Y];
+    float c = values[Matrix.MSKEW_X], d = values[Matrix.MSCALE_Y];
+    double x = Math.hypot(a, b), y = Math.hypot(c, d);
+    if (values[Matrix.MPERSP_0] != 0 || values[Matrix.MPERSP_1] != 0 || values[Matrix.MPERSP_2] != 1
+        || Math.abs(a * c + b * d) > 1e-4 * x * y) return false;
+    boolean flipped = a * d < b * c;
+    double turn = x > 0 ? Math.atan2(b, a) : Math.atan2(-c, d);
+    view.setPivotX(0);
+    view.setPivotY(0);
+    view.setScaleX((float) x);
+    view.setScaleY((float) (flipped ? -y : y));
+    view.setRotation((float) Math.toDegrees(turn));
+    view.setTranslationX(values[Matrix.MTRANS_X]);
+    view.setTranslationY(values[Matrix.MTRANS_Y]);
+    return true;
+  }
+
   private void applyTransform(Node node, float[] values) {
     if (values != null) {
       float density = metrics.density;
@@ -3152,20 +3218,15 @@ public final class PeachMount {
     }
     if (Arrays.equals(node.transform, values)) return;
     node.transform = values;
-    boolean translationOnly = values == null ||
-        (values[Matrix.MSCALE_X] == 1 && values[Matrix.MSCALE_Y] == 1 &&
-         values[Matrix.MSKEW_X] == 0 && values[Matrix.MSKEW_Y] == 0 &&
-         values[Matrix.MPERSP_0] == 0 && values[Matrix.MPERSP_1] == 0 &&
-         values[Matrix.MPERSP_2] == 1);
-    // translation properties also invalidate Android's accessibility subtree.
-    if (translationOnly && node.animationMatrix) node.view.setAnimationMatrix(null);
-    node.view.setTranslationX(translationOnly && values != null ? values[Matrix.MTRANS_X] : 0);
-    node.view.setTranslationY(translationOnly && values != null ? values[Matrix.MTRANS_Y] : 0);
-    if (!translationOnly) {
+    // android finds the touched and the accessible view through a view's own properties and never through its
+    // animation matrix, so only what those cannot hold, a skew or a perspective, goes in the matrix
+    boolean matrix = !setProperties(node.view, values == null ? IDENTITY : values);
+    if (matrix) {
+      setProperties(node.view, IDENTITY);
       transformMatrix.setValues(values);
       node.view.setAnimationMatrix(transformMatrix);
-    }
-    node.animationMatrix = !translationOnly;
+    } else if (node.animationMatrix) node.view.setAnimationMatrix(null);
+    node.animationMatrix = matrix;
   }
 
   private void clearImage(ImageView image) {

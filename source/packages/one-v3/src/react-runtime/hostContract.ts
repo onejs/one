@@ -12,6 +12,8 @@ export interface MutationHost<Instance, Container, Context> {
   isContainer(input: unknown): input is Container
   getRootHostContext(container: Container): Context
   getChildHostContext(context: Context, type: string, container: Container): Context
+  // the container an element lives in wherever it is rendered, such as a title's document head
+  hoistContainer?(type: string, props: HostProps, context: Context): Container | null
   createInstance(
     type: string,
     props: HostProps,

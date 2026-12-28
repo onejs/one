@@ -29,7 +29,7 @@ export type AccessibilityNode = {
 
 export type Clock = {
   advance(ms: number): Promise<void>
-  settle(): Promise<void>
+  settle(options?: { timeoutMs?: number }): Promise<void>
 }
 
 export type TraceCommit = {
@@ -83,6 +83,8 @@ export type TestEvent =
 
 export type TestApp = {
   clock: Clock
+  screenshot(name: string): Promise<string>
+  record(name: string, run: () => Promise<void>): Promise<string>
   getByTestId(id: string): Locator
   getByRole(role: string, options?: { name?: string }): Locator
   getByText(text: string): Locator
@@ -128,6 +130,9 @@ export type Driver = {
   text(selector: Selector): Promise<string>
   interactions?: Interactions
   performance?(): Promise<PerformanceResult>
+  screenshot?(file: string): Promise<void>
+  // starts recording and resolves to what finishes the file
+  record?(file: string): Promise<() => Promise<void>>
   close(): Promise<void>
 }
 

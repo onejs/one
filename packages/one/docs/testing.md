@@ -60,10 +60,53 @@ test('a downward drag closes the keyboard', async () => {
 
 `app.native(testId?)` reads the route, keyboard frame, presented menu, and, when requested, an element's focus, selection and scroll offset. Selection uses UTF-16 offsets with an exclusive end. Frames and selection rectangles use viewport points. Scroll offsets use content points. Absent or unavailable values are `null`. Duplicate test IDs throw. `app.events()` reads ordered navigation and haptic events since `open()`. Call `app.clock.settle()` to wait for the work triggered by an action.
 
-### Deterministic clock
+### Clock
 
 - `await app.clock.advance(ms)` steps the 60 Hz clock exactly in headless runs, and waits that long on a real target.
-- `await app.clock.settle()` runs pending one-shot timers and frames. A screen that animates continuously needs `advance(ms)`.
+- `await app.clock.settle({ timeoutMs? })` waits until the screen is at rest. On a real target that means touches, scrolling, transitions and animations have ended and visible images have loaded, for two frames in a row. On the web it also waits for fonts. In headless runs it runs pending one-shot timers and frames, so a screen that animates continuously needs `advance(ms)` there.
+
+On a real target, `settle()` skips CSS animations that repeat forever. If the screen is still busy after `timeoutMs` (5000 by default), it rejects and names what it was waiting for, such as `a transition` or the URL of an image.
+
+### Screenshots and recordings
+
+```ts tests/profile.one.test.ts
+import { open, test } from 'one/test'
+
+test('the profile opens', async () => {
+  const app = await open('/profile')
+  await app.clock.settle()
+  await app.screenshot('profile')
+
+  await app.record('edit-profile', async () => {
+    await app.getByRole('button', { name: 'Edit' }).tap()
+    await app.clock.settle()
+  })
+}, { targets: ['ios', 'android'] })
+```
+
+- `await app.screenshot(name)` saves a PNG and returns its path. It works on every target except headless, which has no screen.
+- `await app.record(name, run)` records an MP4 while `run` executes and returns its path. It works on iOS simulators and Android, where a recording can last up to three minutes. If `run` throws, `record` stops the recording and throws the same error.
+
+Files are saved as `.one/captures/<target>/<name>`, and `one test --json` lists them under `captures` for each test. A second capture with the same name in one run throws.
+
+### Rendering a component to pixels
+
+`renderToPixels` from `one/headless` draws one frame of a component in Bun, without a browser or simulator:
+
+```tsx fileName=card.tsx
+import { renderToPixels } from 'one/headless'
+
+const { width, height, rgba } = await renderToPixels(<Card />, {
+  width: 600,
+  height: 315,
+  scale: 2,
+})
+```
+
+- `width` and `height` are CSS pixels. `scale` (default `1`) multiplies them for the output, so this frame is 1200 by 630.
+- `rgba` is a `Uint8Array` with four bytes per pixel (red, green, blue, alpha), row by row from the top. Alpha is not multiplied into the colors.
+- The frame is drawn once imported CSS, fonts and images have loaded. Images must be local files or `data:` URLs.
+- `timeoutMs` (default `5000`) covers loading and drawing. The promise rejects when it runs out, when an image cannot be loaded, or when the component throws.
 
 ## Running `one test`
 

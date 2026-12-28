@@ -13,6 +13,8 @@ import { loaderClient } from './loaderClient'
 import { mapMaybePromise } from './maybePromise'
 import { postcssPlugin } from './postcss'
 import { rawResource } from './rawResource'
+import { SourceEdits } from './sourceEdits'
+import { applySourceEdits } from './sourceSyntax'
 import { createPathsMatcher, getTsconfig } from './tsconfigPaths'
 import { createUrlResource, emitUrlAssets } from './urlResource'
 import { userBunPlugins } from './userBunPlugins'
@@ -34,6 +36,7 @@ export async function buildClient(
     oneOptions: OneProjectOptions
     cacheKey: string
     keepComponentNames?: boolean
+    sourcemap?: boolean
     flags?: WebAppFlags
     environment?: Record<string, string>
     publicDir?: string
@@ -80,6 +83,7 @@ export async function buildClient(
     options.oneOptions.bun?.plugins,
     root,
     'browser',
+    'production',
   )
   const aliases = options.oneOptions.alias
   const tsConfigPaths = options.oneOptions.config?.tsConfigPaths !== false
@@ -133,16 +137,20 @@ export async function buildClient(
     (id, load) => {
       const cached = compiledModules.get(id)
       if (cached && !collectingStyleNames) {
-        let { contents } = cached
+        const { contents } = cached
         if (typeof contents !== 'string') return cached
-        if (linkedWorkers) contents = background.link(contents)
+        const edits = new SourceEdits(contents)
+        if (linkedWorkers) background.link(contents, edits)
         if (styleNames.size) {
-          contents = contents.replace(
-            /__one_compiled_style_(_[a-z0-9]{8})/g,
-            (_match, name: string) => styleNames.get(name) ?? name,
-          )
+          for (const match of contents.matchAll(/__one_compiled_style_(_[a-z0-9]{8})/g)) {
+            edits.overwrite(
+              match.index,
+              match.index + match[0].length,
+              styleNames.get(match[1]) ?? match[1],
+            )
+          }
         }
-        return contents === cached.contents ? cached : { ...cached, contents }
+        return edits.hasChanged() ? applySourceEdits(cached, id, edits) : cached
       }
       return mapMaybePromise(load(), (module) => {
         compiledModules.set(id, module)
@@ -174,6 +182,7 @@ export async function buildClient(
     },
     target: 'browser',
     format: 'esm',
+    sourcemap: options.sourcemap ? 'external' : 'none',
     metafile: true,
     splitting: true,
     modulePreload: true,
@@ -211,6 +220,7 @@ export async function buildClient(
     linkedWorkers = await background.emit(resources.assets, {
       plugins,
       define,
+      sourcemap: options.sourcemap,
       conditions: options.oneOptions.bun?.conditions,
     })
     // bun 1.4 loses package sideEffects metadata for imports that match a resolver,
@@ -261,6 +271,7 @@ export async function buildClient(
     appDir: resolve(root, routerRoot),
     outdir,
     artifacts: result.outputs,
+    mapOutput: host.mapOutput,
     metafile: result.metafile,
     manifest: entry.manifest(),
     urlAssets: resources.assets,

@@ -736,6 +736,10 @@ void peach_glass_program_forget(int slot) {
 bool peach_glass_program_has_adaptive_ink(int slot, double tag) {
     return glassPrograms.hasAdaptiveInk(slot, tag);
 }
+int peach_glass_program_uikit_material(int slot, double tag) {
+    const double* v = glassPrograms.uikit(slot, tag);
+    return v ? static_cast<int>(v[0]) : -1;
+}
 bool peach_glass_any_recorded() {
     return peach_core_scene::hasAnyControllerGlass() || !glassPrograms.empty();
 }
@@ -784,14 +788,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_glass_config_resolve(double x, double 
                                                         double surface, double tenantImage,
                                                         double tenantScale, double motionSlot,
                                                         double backdropKey) {
-    const auto handle = [](const sk_sp<SkRuntimeEffect>& effect) {
-        return static_cast<double>(reinterpret_cast<uintptr_t>(effect.get()));
-    };
     peach_glass_resolve::Environment env;
-    env.softEffect = handle(peach_soft_glass::effect());
-    env.lensEffect = handle(peach_glass::refractionLensEffect());
-    env.endsEffect = handle(peach_glass::refractionEndsEffect());
-    env.adaptiveEffect = handle(peach_glass::adaptiveForegroundEffect());
+    env.softEffect = 1;
+    env.lensEffect = 2;
+    env.endsEffect = 3;
+    env.adaptiveEffect = 1;
     env.x = x; env.y = y; env.w = w; env.h = h;
     env.dark = flags & 1;
     env.drawsMaterial = flags & 2;
@@ -814,10 +815,10 @@ namespace {
 void drawOverlayGlass(SkCanvas* canvas, SkSurface* surface, double surfaceId, double dpr, double now,
                       const double* config, peach_glass_resolve::Environment& env) {
     using namespace peach_glass_resolve;
-    env.softEffect = peach::pointerLane(peach_soft_glass::effect().get());
-    env.lensEffect = peach::pointerLane(peach_glass::refractionLensEffect().get());
-    env.endsEffect = peach::pointerLane(peach_glass::refractionEndsEffect().get());
-    env.adaptiveEffect = peach::pointerLane(peach_glass::adaptiveForegroundEffect().get());
+    env.softEffect = 1;
+    env.lensEffect = 2;
+    env.endsEffect = 3;
+    env.adaptiveEffect = 1;
     env.backdropKeyed = true;
     env.backdropKey = env.drawsMaterial ? 0 : -9007199254740991.0;
     GlassProgramSink sink;

@@ -4,6 +4,7 @@
 #import "PeachAccessibility.h"
 #import "PeachDevSocket.h"
 #import "PeachPlatform.h"
+#import "../apple/LayerAnimating.h"
 #include <cmath>
 #import <objc/runtime.h>
 
@@ -62,6 +63,7 @@ void visit(id node, UIWindow* window, NSHashTable* visited, NSMutableArray* node
     }
   }
   if (accessible) return;
+  const NSUInteger parent = nodes.count;
   NSArray* children = [node accessibilityElements];
   if (children) {
     for (id child in children) visit(child, window, visited, nodes);
@@ -76,6 +78,15 @@ void visit(id node, UIWindow* window, NSHashTable* visited, NSMutableArray* node
       }
     }
   }
+  // a container found by its test ID reads as the text inside it, as on the web
+  if (!identifier.length || !parent || nodes.count == parent) return;
+  NSMutableDictionary* container = [nodes[parent - 1] mutableCopy];
+  if (![container[@"id"] isEqualToString:identifier]) return;
+  NSMutableArray<NSString*>* text = [NSMutableArray array];
+  for (NSUInteger index = parent; index < nodes.count; ++index)
+    if ([nodes[index][@"text"] length]) [text addObject:nodes[index][@"text"]];
+  container[@"content"] = [text componentsJoinedByString:@"\n"];
+  nodes[parent - 1] = container;
 }
 
 void visitSwipeActionButtons(UIView* view, UIWindow* window, NSMutableArray* nodes,
@@ -101,18 +112,6 @@ void visitSwipeActionButtons(UIView* view, UIWindow* window, NSMutableArray* nod
   for (UIView* child in view.subviews) visitSwipeActionButtons(child, window, nodes, swipeActions);
 }
 
-BOOL layerAnimating(CALayer* layer) {
-  if (layer.hidden) return NO;
-  for (NSString* key in layer.animationKeys) {
-    CAAnimation* animation = [layer animationForKey:key];
-    if (animation.removedOnCompletion && animation.repeatCount <= 1 && animation.repeatDuration == 0)
-      return YES;
-  }
-  for (CALayer* child in layer.sublayers)
-    if (layerAnimating(child)) return YES;
-  return NO;
-}
-
 BOOL transitioning(UIViewController* controller) {
   if (controller.transitionCoordinator) return YES;
   if (controller.presentedViewController && transitioning(controller.presentedViewController)) return YES;
@@ -121,15 +120,19 @@ BOOL transitioning(UIViewController* controller) {
   return NO;
 }
 
-BOOL scrolling(UIView* view) {
+// uikit does not say that an animated setContentOffset: runs, so offsets are compared with the last look's
+BOOL scrolling(UIView* view, NSMapTable<UIScrollView*, NSValue*>* offsets) {
   if (view.hidden) return NO;
+  BOOL moving = NO;
   if ([view isKindOfClass:UIScrollView.class]) {
     UIScrollView* scroll = static_cast<UIScrollView*>(view);
-    if (scroll.dragging || scroll.decelerating) return YES;
+    NSValue* offset = [NSValue valueWithCGPoint:scroll.contentOffset];
+    NSValue* last = [offsets objectForKey:scroll];
+    moving = scroll.dragging || scroll.decelerating || (last && ![last isEqualToValue:offset]);
+    [offsets setObject:offset forKey:scroll];
   }
-  for (UIView* child in view.subviews)
-    if (scrolling(child)) return YES;
-  return NO;
+  for (UIView* child in view.subviews) moving |= scrolling(child, offsets);
+  return moving;
 }
 
 void findViews(UIView* view, NSString* identifier, NSMutableArray<UIView*>* matches) {
@@ -200,7 +203,9 @@ void PeachSimulatorTestMenu(UIView* view, NSArray<UIMenuElement*>* items) {
 
 @implementation PeachSimulatorTestSession {
   __weak UIWindow* _window;
-  BOOL (^_pendingWork)(void);
+  NSString* (^_pendingWork)(BOOL images);
+  BOOL _waitsForImages;
+  NSMapTable<UIScrollView*, NSValue*>* _offsets;
   CGRect (^_keyboardFrame)(void);
   PeachDevSocket* _socket;
   CADisplayLink* _link;
@@ -215,7 +220,7 @@ void PeachSimulatorTestMenu(UIView* view, NSArray<UIMenuElement*>* items) {
 
 @synthesize route = _route;
 
-- (instancetype)initWithWindow:(UIWindow*)window pendingWork:(BOOL (^)(void))pendingWork
+- (instancetype)initWithWindow:(UIWindow*)window pendingWork:(NSString* (^)(BOOL images))pendingWork
                   keyboardFrame:(CGRect (^)(void))keyboardFrame {
   NSProcessInfo* info = NSProcessInfo.processInfo;
   if (![[NSBundle.mainBundle objectForInfoDictionaryKey:@"OneV3InternalDiagnostics"] boolValue] &&
@@ -229,9 +234,10 @@ void PeachSimulatorTestMenu(UIView* view, NSArray<UIMenuElement*>* items) {
   _keyboardFrame = [keyboardFrame copy];
   _fences = [NSMutableDictionary dictionary];
   _events = [NSMutableArray array];
+  _offsets = [NSMapTable weakToStrongObjectsMapTable];
   objc_setAssociatedObject(window, &testSessionKey, self, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   __weak PeachSimulatorTestSession* weakSelf = self;
-  _socket = [[PeachDevSocket alloc] initWithURL:url protocols:@[] event:^(NSDictionary* event) {
+  _socket = [[PeachDevSocket alloc] initWithURL:url protocols:@[] headers:@{} event:^(NSDictionary* event) {
     if ([event[@"type"] isEqualToString:@"message"] && [event[@"data"] isKindOfClass:NSString.class])
       [weakSelf receive:event[@"data"]];
     if ([event[@"type"] isEqualToString:@"close"]) [weakSelf close];
@@ -367,7 +373,7 @@ void PeachSimulatorTestMenu(UIView* view, NSArray<UIMenuElement*>* items) {
     } : NSNull.null;
     const CGRect frame = _keyboardFrame();
     [self reply:identifier result:@{
-      @"route": self.route ?: @"", @"element": element,
+      @"route": self.route ?: @"", @"element": element, @"unsettled": [self unsettled],
       @"keyboardFrame": !finiteRect(frame) || CGRectIsEmpty(frame) ? NSNull.null : rectangle(frame),
       @"menu": _menuSource.window ? @{@"items": _menuItems} : NSNull.null,
     } error:nil];
@@ -376,6 +382,7 @@ void PeachSimulatorTestMenu(UIView* view, NSArray<UIMenuElement*>* items) {
       ? params[@"afterCompletedTouches"] : @0;
     NSString* route = [params[@"route"] isKindOfClass:NSString.class] ? params[@"route"] : nil;
     _fences[identifier] = route ? @{@"minimum": minimum, @"route": route} : @{@"minimum": minimum};
+    _waitsForImages = [params[@"images"] boolValue];
     _settledFrames = 0;
     if (!_link) {
       _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(checkIdle:)];
@@ -386,10 +393,21 @@ void PeachSimulatorTestMenu(UIView* view, NSArray<UIMenuElement*>* items) {
   }
 }
 
-- (void)checkIdle:(CADisplayLink*)link {
+- (NSString*)unsettled {
   UIWindow* window = _window;
-  if (!window || _keyboardMoving || _pendingWork() || transitioning(window.rootViewController) ||
-      scrolling(window) || layerAnimating(window.layer)) {
+  if (!window) return @"the window";
+  NSMutableArray<NSString*>* left = [NSMutableArray array];
+  NSString* work = _pendingWork(_waitsForImages);
+  if (work.length) [left addObject:work];
+  if (_keyboardMoving) [left addObject:@"the keyboard"];
+  if (transitioning(window.rootViewController)) [left addObject:@"a screen transition"];
+  if (scrolling(window, _offsets)) [left addObject:@"a scroll view"];
+  if (PeachLayerAnimating(window.layer)) [left addObject:@"a native animation"];
+  return [left componentsJoinedByString:@", "];
+}
+
+- (void)checkIdle:(CADisplayLink*)link {
+  if ([self unsettled].length) {
     _settledFrames = 0;
     return;
   }

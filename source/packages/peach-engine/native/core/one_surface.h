@@ -165,6 +165,7 @@ void applyPayload(peach_txn* txn, int slot, const peach_core_scene::Payload& pay
 peach_surface inputSurfaceForHit(int slot);
 enum class SlotInteraction : uint8_t { none, rawTouch, tap, textInput };
 SlotInteraction slotInteraction(int slot);
+bool selectsRow(int slot);
 constexpr uint32_t inputPointerFromAux(uint32_t pointer) { return pointer + 1; }
 bool hasActiveInputDrag(peach_surface surface, uint32_t pointer);
 bool inputOwnsPan(peach_surface surface, uint32_t pointer, uint8_t direction);

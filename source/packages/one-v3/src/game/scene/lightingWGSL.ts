@@ -17,7 +17,7 @@ struct GpuLight {
 struct GpuAtlasTile {
   viewProj: mat4x4f,
   rectBias: vec4f,     // x, y, size (in 0..1 atlas UV), depthBias
-  filterParams: vec4f, // normalBias, softness, filterKind, unused
+  filterParams: vec4f, // normalBias, softness, filterKind, cube face border (0 for a spot)
 }
 
 struct Frame {
@@ -90,8 +90,14 @@ fn sampleAtlasShadow(tileIdx: u32, world: vec3f, normal: vec3f) -> f32 {
   let p = tile.viewProj * vec4f(world + normal * tile.filterParams.x * 16.0, 1.0);
   if (p.w <= 0.0) { return 1.0; }
   let ndc = p.xyz / p.w;
-  let localUv = vec2f(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
-  if (any(localUv < vec2f(0.002)) || any(localUv > vec2f(0.998)) || ndc.z < 0.0 || ndc.z > 1.0) { return 1.0; }
+  var localUv = vec2f(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
+  let border = tile.filterParams.w;
+  if (ndc.z < 0.0 || ndc.z > 1.0) { return 1.0; }
+  if (border > 0.0) {
+    localUv = clamp(localUv, vec2f(border), vec2f(1.0 - border));
+  } else if (any(localUv < vec2f(0.002)) || any(localUv > vec2f(0.998))) {
+    return 1.0;
+  }
   let atlasUv = tile.rectBias.xy + localUv * tile.rectBias.z;
   let z = ndc.z - tile.rectBias.w * 2.0;
   let filterKind = u32(tile.filterParams.z);

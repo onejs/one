@@ -107,7 +107,8 @@ bool boxPaintsAtMostFill(int borderSlot, int visualSlot, int shadowSlot, int eff
                         int backdropSlot, int flags) {
   const EffectRecord& effect = effectRecord(effectSlot);
   if (effect.glass || effect.glassEdge || effect.tenantBlur || effect.androidRipple ||
-      effect.androidSwitch || (!effect.filterOps.empty() && !(flags & 64)) ||
+      effect.androidSwitch || effect.clipDifference ||
+      (!effect.filterOps.empty() && !(flags & 64)) ||
       backdropRecord(backdropSlot).warp || (!(flags & 4) && backdropFilterPresent(backdropSlot)) ||
       visualOutlineWidth(visualSlot) > 0)
     return false;

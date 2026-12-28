@@ -44,7 +44,9 @@ export type ValidityData = {
 export declare function validityFlags(valid?: boolean | null): ValidityFlags;
 type ValidatableInput = {
     disabled?: boolean;
-    validity: ValidityState;
+    validity: Readonly<ValidityFlags & {
+        valid: boolean;
+    }>;
     validationMessage: string;
     setCustomValidity: (message: string) => void;
 };

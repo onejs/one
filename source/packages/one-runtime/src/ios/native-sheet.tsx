@@ -146,7 +146,7 @@ export const NativeSheetContent = forwardRef<PeachInstance, ViewProps>(
         measured(
           Math.max(
             0,
-            ...host.children
+            ...host.mounted
               .filter((child) => !child.placedPortalTarget)
               .map((child) => {
                 const frame = host.container.core.nodeFrame(child.node)

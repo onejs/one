@@ -443,7 +443,12 @@ async function createNativeEngine(
     : buildCwd
   const { assetUrl } = options
   const plugins: readonly CompilerPlugin[] = [
-    ...(await userBunPlugins(options.bunPlugins, root, 'browser')),
+    ...(await userBunPlugins(
+      options.bunPlugins,
+      root,
+      'browser',
+      dev ? 'development' : 'production',
+    )),
     ...(assetUrl
       ? [
           servedNativeAssetPlugin(options, (file) => {

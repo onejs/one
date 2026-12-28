@@ -44,7 +44,7 @@ const httpMethods = [
   'PATCH',
 ]
 const preloadPattern = /_\d+_preload(_css)?\.js$/
-const assetPattern =
+export const assetPattern =
   /\.(?:css|js|json|xml|webmanifest|wasm|woff2?|map|ico|png|jpe?g|webp|svg|gif|mp4|glb|gltf|usdz|hdr|exr|ktx2)$/i
 const staticCacheControl =
   'public, max-age=0, must-revalidate, s-maxage=60, stale-while-revalidate=120'
@@ -193,6 +193,11 @@ export function createWebServer(
   loadRenderer?: () => Promise<WebServerRenderer>,
   getSetupPromise?: () => Promise<unknown>,
   onLoaderDependency?: (file: string, dependency: string) => void,
+  publicFile?: (
+    pathname: string,
+    request: Request,
+    env: WorkerContext['env'],
+  ) => (() => Promise<Response>) | undefined,
 ) {
   const pages = info.manifest.pages.filter((route) => !route.slot && !route.intercept)
   const rootMiddleware = info.rootMiddleware ?? []
@@ -394,6 +399,11 @@ export function createWebServer(
     }
     if (!active) return null
     const { route, params } = active
+    // a public file replaces the page at its path, under the middleware that guards the page.
+    // an html document stays with the page: an assets binding redirects it to its bare path
+    const readFile =
+      loaderRoute || path.endsWith('.html') ? undefined : publicFile?.(path, request, env)
+    if (readFile) return withMiddleware(route.middlewares, request, readFile)
     const subdomain = url.hostname.split('.').slice(0, -2).join('.') || undefined
     let cleaned = request
     if (loaderRoute || recovering) {
@@ -411,6 +421,9 @@ export function createWebServer(
     }
     if (loaderRoute) {
       const pageUrl = new URL(cleaned.url)
+      // middleware sees the error a loader threw, and the router the answer for it
+      const errors = new Map<Response, unknown>()
+      let failure: { error: unknown; response: Response } | undefined
       const response = await withMiddleware(route.middlewares, cleaned, async () => {
         if (staticPath !== undefined && readStaticLoader) {
           const pathname = loaderRequestPath({
@@ -430,12 +443,9 @@ export function createWebServer(
               return await runLoaderMatch(file, props, route.mode === 'ssr')
             } catch (error) {
               if (request.signal.aborted && error === request.signal.reason) throw error
-              return {
-                routeId: file,
-                pathname: path,
-                params,
-                loaderData: error instanceof Response ? error : internalError(error),
-              }
+              const answer = error instanceof Response ? error : internalError(error)
+              if (answer !== error) errors.set(answer, error)
+              return { routeId: file, pathname: path, params, loaderData: answer }
             }
           }),
         )
@@ -444,13 +454,17 @@ export function createWebServer(
           const layouts = matches
             .slice(0, -1)
             .filter(({ loaderData }) => !(loaderData instanceof Response))
-          return loaderResponse(
+          const answer = loaderResponse(
             failed.loaderData,
             pageUrl,
             loaderRoute.native,
             failed.routeId,
             layouts,
           )
+          if (!errors.has(failed.loaderData)) return answer
+          const error = errors.get(failed.loaderData)
+          failure = { error, response: answer }
+          throw error
         }
         return loaderModule(
           routeLoaderData(matches.pop()?.loaderData, matches),
@@ -458,6 +472,7 @@ export function createWebServer(
         )
       }).catch((error) => {
         if (error instanceof Response) return error
+        if (failure && error === failure.error) return failure.response
         throw error
       })
       return loaderResponse(response, pageUrl, loaderRoute.native)

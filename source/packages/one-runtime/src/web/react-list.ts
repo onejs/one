@@ -754,7 +754,8 @@ function ListWindow<T>({
     rowPool.commit(nextPool)
   }, [rowPool, nextPool])
   const rows: ReactNode[] = []
-  const plainRow = !onRowFrame
+  // a row keeps its component, and with it its state and place, as it exits
+  const plainRow = !onRowFrame && !retainExits
   const entries = recycledPlan
     ? recycledPlan.rows
     : (() => {

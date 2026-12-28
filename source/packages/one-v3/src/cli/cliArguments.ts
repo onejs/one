@@ -12,6 +12,7 @@ const flags = {
     help: 'Project root (default: current directory)',
   },
   outdir: { type: 'string', label: 'directory', help: 'Output directory' },
+  sourcemap: { type: 'boolean', help: 'Emit separate browser JavaScript source maps' },
   port: { type: 'string', label: 'port', help: 'Port to listen on' },
   'base-path': {
     type: 'string',
@@ -304,7 +305,7 @@ const commands = {
   },
   export: {
     description: 'Export a static web build',
-    options: ['root', 'outdir', 'base-path'],
+    options: ['root', 'outdir', 'base-path', 'sourcemap'],
     help: { outdir: 'Output directory (default: dist/static)' },
   },
   check: {

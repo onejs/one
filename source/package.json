@@ -188,6 +188,7 @@
   "devDependencies": {
     "connect": "catalog:",
     "tsx": "catalog:",
+    "pngjs": "catalog:",
     "scheduler": "catalog:"
   },
   "overrides": {

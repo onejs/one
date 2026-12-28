@@ -61,12 +61,6 @@ function contains(root: string, file: string) {
   return !leavesFolder(relative(root, file))
 }
 
-interface ServedFile {
-  file: string
-  size: number
-  modified: string
-}
-
 export function decodeAssetPath(pathname: string) {
   try {
     const path = decodeURIComponent(pathname)
@@ -76,16 +70,11 @@ export function decodeAssetPath(pathname: string) {
   }
 }
 
-export async function resolveContainedFile(
-  base: string,
-  target: string,
-): Promise<ServedFile | null> {
+export async function resolveContainedFile(base: string, target: string) {
   if (!contains(base, target)) return null
   const file = await realpath(target).catch(missingFile)
   if (!file || !contains(base, file)) return null
-  const info = await stat(file).catch(missingFile)
-  if (!info?.isFile()) return null
-  return { file, size: info.size, modified: info.mtime.toUTCString() }
+  return file
 }
 
 function responseStream(file: string, range?: { start: number; end: number }) {
@@ -113,9 +102,9 @@ export function createFileAssets(
   types: Readonly<Record<string, string>>,
 ) {
   let root: Promise<string | null> | undefined
-  // build output does not move, so each served file resolves once and its
-  // headers need no disk round trip
-  const served = new Map<string, ServedFile>()
+  // each served file resolves once. a build beside a running server can still
+  // replace or remove it, so its size and date are read for every response
+  const served = new Map<string, string>()
   return {
     async fetch(request: Request, generatedPath?: string) {
       const missing = () => new Response(null, { status: 404 })
@@ -134,16 +123,20 @@ export function createFileAssets(
         !range &&
         selectEncoding(request.headers.get('accept-encoding')) === 'br'
       const target = compressed ? candidate + '.br' : candidate
-      const entry = served.get(target) ?? (await resolveContainedFile(base, target))
-      if (!entry) return missing()
-      served.set(target, entry)
+      const file = served.get(target) ?? (await resolveContainedFile(base, target))
+      const info = file && (await stat(file).catch(missingFile))
+      if (!info || !info.isFile()) {
+        served.delete(target)
+        return missing()
+      }
+      served.set(target, file)
       const immutable = canonicalPath.startsWith(`/${hashedAssetDirectory}/`)
       // a hashed file never changes, so it carries no date to revalidate against
       const headers = {
-        'content-length': String(entry.size),
+        'content-length': String(info.size),
         'content-type':
           types[extname(candidate).toLowerCase()] ?? 'application/octet-stream',
-        ...(!immutable && { 'last-modified': entry.modified }),
+        ...(!immutable && { 'last-modified': info.mtime.toUTCString() }),
         ...(variant && { vary: 'Accept-Encoding' }),
         ...(compressed && { 'content-encoding': 'br' }),
         ...(immutable && {
@@ -155,7 +148,7 @@ export function createFileAssets(
       const ifRange = request.headers.get('if-range')
       const selected = selectByteRange(
         !ifRange || ifRange === headers['last-modified'] ? range : null,
-        entry.size,
+        info.size,
       )
       if (selected?.status === 416)
         return new Response(null, {
@@ -163,7 +156,7 @@ export function createFileAssets(
           headers: { ...headers, ...selected.headers },
         })
       const body = responseStream(
-        entry.file,
+        file,
         selected && { start: selected.start, end: selected.end },
       )
       return new Response(body, {

@@ -563,6 +563,9 @@ AtlasPackResult packLightsAndAtlas(const LocalLightInput* inputs, uint32_t count
       continue;
     }
     outLights[li].outerKindShadowLayers[2] = tilesUsed + 1; // 1-based
+    // a cube face draws past its 90 degrees by the reach of the filter, so a sample at its edge stays in its tile
+    const float border = l.kind == 1 ? 0.f
+        : std::min(.25f, ((l.shadowFilter ? l.shadowSoftness : 0.f) + .5f) / float(tileSize));
     for (uint32_t f = 0; f < faces; ++f) {
       Mat4 view{}, proj{}, vp{};
       if (l.kind == 1) {
@@ -575,6 +578,8 @@ AtlasPackResult packLightsAndAtlas(const LocalLightInput* inputs, uint32_t count
         const Vec3 target{l.position.x + d.x, l.position.y + d.y, l.position.z + d.z};
         view = lookAtMat(l.position, target, cubeUps[f]);
         makePerspective(1.5707963f, 1.f, std::min(.1f, l.range * .5f), l.range, {0, 0}, nullptr, &proj);
+        proj.m[0] *= 1.f - 2.f * border;
+        proj.m[5] *= 1.f - 2.f * border;
       }
       mat4Mul(proj, view, &vp);
       auto& gt = outGpuTiles[tilesUsed];
@@ -586,7 +591,7 @@ AtlasPackResult packLightsAndAtlas(const LocalLightInput* inputs, uint32_t count
       gt.filterParams[0] = l.shadowNormalBias / float(tileSize);
       gt.filterParams[1] = l.shadowSoftness / float(tileSize);
       gt.filterParams[2] = float(l.shadowFilter);
-      gt.filterParams[3] = 0.f;
+      gt.filterParams[3] = border;
 
       auto& td = outTileDescs[tilesUsed];
       td.lightEntity = l.entity;

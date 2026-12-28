@@ -377,7 +377,7 @@ export async function createWebDevServer(options: {
     const platformFiles = webPlatform(root, oneOptions.config?.tsConfigPaths !== false)
     const plugins = [
       entry.plugin,
-      ...(await userBunPlugins(oneOptions.bun?.plugins, root, 'browser')),
+      ...(await userBunPlugins(oneOptions.bun?.plugins, root, 'browser', 'development')),
       ...rendering.clientPlugins,
       ...(inspector ? [sourceInspector(root)] : []),
       environmentAliases(root, oneOptions.alias),

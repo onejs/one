@@ -16,6 +16,11 @@ std::vector<peach::css::ShadowValue> cssShadowValues(const peach::css::ComputedS
 std::vector<peach::css::ShadowValue> interpolateCssShadows(std::span<const peach::css::ShadowValue> from,
     std::span<const peach::css::ShadowValue> target, double progress);
 
+// how far a transition set to start at `anchor` has come, by its easing
+double cssTransitionProgress(const peach::css::StyleTiming&, double anchor, double time);
+// what is left of a transition turned back after `progress`, itself shortened by `factor`
+double cssReversingFactor(double progress, double factor);
+
 class CssTransitions {
 public:
   peach::css::Records update(CssHost&, int slot, double time, const peach::css::ComputedStyle* before,

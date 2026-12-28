@@ -5775,6 +5775,15 @@ void observeContentInsets(int32_t slot, bool observe) {
   }
 }
 
+bool swiftSizesNode(int32_t slot) {
+#ifndef PEACH_NO_SWIFT_LAYOUT
+  const int kind = holdsNode(slot) ? gSwift.read(slot).kind : peach_swift::kNone;
+  return kind != peach_swift::kNone && kind != peach_swift::kHost && kind != peach_swift::kLeaf;
+#else
+  return false;
+#endif
+}
+
 bool swiftScrollAnchorsEnd(int32_t slot) {
 #ifndef PEACH_NO_SWIFT_LAYOUT
   return holdsNode(slot) && gSwift.read(slot).params[peach_swift::kFrameAlignY] == 1;

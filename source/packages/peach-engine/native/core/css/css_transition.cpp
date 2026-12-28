@@ -175,11 +175,11 @@ bool interpolates(const peach_style_entry& a, const peach_style_entry& b) {
 
 }  // namespace
 
-double CssTransitions::Window::progress(double time) const {
+double cssTransitionProgress(const StyleTiming& timing, double anchor, double time) {
   if (timing.duration == 0) return time < anchor ? 0 : 1;
   if (!timing.curve.linear.empty()) {
     if (time < anchor) return 0;
-    if (!active(time)) return 1;
+    if (time >= anchor + timing.duration) return 1;
     return peach_motion::sampleLinearEasing(timing.curve.linear, (time - anchor) / timing.duration);
   }
   const double params[peach_motion::kLeafParams]{
@@ -191,9 +191,17 @@ double CssTransitions::Window::progress(double time) const {
   return peach_motion::sampleLeaf(kind, params, time, &settled);
 }
 
+double cssReversingFactor(double progress, double factor) {
+  const double raw = std::abs(progress * factor + (1 - factor));
+  return std::isfinite(raw) ? std::clamp(raw, 0.0, 1.0) : 1.0;
+}
+
+double CssTransitions::Window::progress(double time) const {
+  return cssTransitionProgress(timing, anchor, time);
+}
+
 void CssTransitions::Window::shorten(double time, const Window& previous) {
-  const double raw = std::abs(previous.progress(time) * previous.factor + (1 - previous.factor));
-  factor = std::isfinite(raw) ? std::clamp(raw, 0.0, 1.0) : 1.0;
+  factor = cssReversingFactor(previous.progress(time), previous.factor);
   timing.duration *= factor;
   if (timing.delay < 0) timing.delay *= factor;
   anchor = time + timing.delay;

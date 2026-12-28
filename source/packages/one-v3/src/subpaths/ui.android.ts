@@ -10,7 +10,7 @@ export {
 } from '../platform/ui/PictureInPicture.plain.android'
 export { Fonts } from '../platform/fonts/plain.android'
 export { Portal, PortalHost } from '../platform/OverlayPortal.native'
-export { Glass } from '../platform/ui/Glass.android'
+export { Glass } from '../platform/ui/Glass'
 export { Image } from '../platform/ui/Image.tsx'
 export { Map } from '../platform/ui/Map'
 export type {

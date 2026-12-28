@@ -48,7 +48,7 @@ export function virtualClock({ waitForDeferredTimers = true } = {}) {
   let onFrame: ((time: number) => void) | undefined
   let coreFrame: (() => number) | undefined
 
-  async function runUntil(end: number, settle: boolean) {
+  async function runUntil(end: number, settle?: number) {
     if (pending) throw new Error('Await the previous clock operation')
     pending = true
     try {
@@ -56,21 +56,21 @@ export function virtualClock({ waitForDeferredTimers = true } = {}) {
       await setImmediate()
       for (let work = 0; work < workLimit; work++) {
         const due = [...jobs.values()]
-          .filter((job) => !settle || job.interval === undefined)
+          .filter((job) => settle === undefined || job.interval === undefined)
           .sort((a, b) => a.at - b.at || a.id - b.id)[0]
         const paint = coreFrame?.() ?? Infinity
         const at = Math.min(due?.at ?? Infinity, paint)
         if (at > end + frameToleranceMs || !Number.isFinite(at)) {
           if (
-            settle &&
+            settle !== undefined &&
             Number.isFinite(at) &&
             (waitForDeferredTimers ||
               Number.isFinite(paint) ||
               [...jobs.values()].some((job) => job.frame))
           ) {
-            throw new Error('The app did not settle within 5000 virtual ms')
+            throw new Error(`The app did not settle within ${settle} virtual ms`)
           }
-          if (!settle) time = Math.max(time, end)
+          if (settle === undefined) time = Math.max(time, end)
           return
         }
         time = Math.max(time, at)
@@ -116,8 +116,9 @@ export function virtualClock({ waitForDeferredTimers = true } = {}) {
     async advance(ms: number) {
       if (!Number.isFinite(ms) || ms < 0)
         throw new RangeError('Advance by finite, nonnegative milliseconds')
-      await runUntil(time + ms, false)
+      await runUntil(time + ms)
     },
-    settle: () => runUntil(time + 5000, true),
+    settle: ({ timeoutMs = 5000 }: { timeoutMs?: number } = {}) =>
+      runUntil(time + timeoutMs, timeoutMs),
   }
 }

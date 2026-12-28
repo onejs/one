@@ -30,6 +30,7 @@ import {
   type QueueState,
   type Update,
 } from './lanes'
+import { longestIncreasing } from './longestIncreasing'
 import {
   ActivityType,
   ConsumerType,
@@ -1536,7 +1537,6 @@ class RuntimeRoot<I, C, H> {
         const { host } = pass.hydration
         this.hydration = null
         if (
-          this.#usesPortals ||
           !this.#adoptChildren(
             host,
             pass.root,
@@ -2073,7 +2073,7 @@ class RuntimeRoot<I, C, H> {
           : null
     const length = values?.length ?? 1
     const { description: child } = pass
-    const isBindableText = this.host.isBindableText
+    const { isBindableText, hoistContainer } = this.host
     const paths = pass.hydration?.paths
     const parentId = paths?.get(parent) ?? rootTreeId
     const hidden =
@@ -2090,6 +2090,22 @@ class RuntimeRoot<I, C, H> {
       const input: unknown = values ? values[position] : children
       if (input == null || typeof input === 'boolean' || input === '') continue
       describe(input, child, isBindableText)
+      if (hostType !== null) {
+        childHostContext = this.host.getChildHostContext(
+          childHostContext,
+          hostType,
+          parent.container,
+        )
+        hostType = null
+      }
+      if (hoistContainer && child.tag === Host && typeof child.type === 'string') {
+        const target = hoistContainer(child.type, child.props, childHostContext)
+        if (target !== null && hostParent.type !== target && hostParent.type !== 'head') {
+          child.tag = Portal
+          child.type = target
+          child.input = { containerInfo: target, children: input }
+        }
+      }
       // only ancestors of stateful render nodes need descendant lanes.
       if (parent.owner === leafOwner && child.tag !== Host && child.tag !== Text)
         ensureHostOwner(parent)
@@ -2114,20 +2130,8 @@ class RuntimeRoot<I, C, H> {
       } else previous = null
       const container =
         child.tag === Portal ? this.#portalContainer(child.input) : parent.container
-      let context: H
-      if (child.tag === Portal) {
-        context = this.host.getRootHostContext(container)
-      } else {
-        if (hostType !== null) {
-          childHostContext = this.host.getChildHostContext(
-            childHostContext,
-            hostType,
-            container,
-          )
-          hostType = null
-        }
-        context = childHostContext
-      }
+      const context =
+        child.tag === Portal ? this.host.getRootHostContext(container) : childHostContext
       const fiber = previous
         ? alternate(previous)
         : new Fiber(
@@ -2400,6 +2404,9 @@ class RuntimeRoot<I, C, H> {
       if (fiber.flags & Unchanged) continue
       const previous = fiber.alternate
       const { props, type } = fiber
+      // the server sends no portal, so hydration creates what is inside one
+      const adopted =
+        pass.hydration !== null && fiber.tag !== Portal && fiber.instance !== null
       if (fiber.tag === Host && typeof type === 'string') {
         const instance = fiber.instance
         if (instance !== null && previous) {
@@ -2439,7 +2446,7 @@ class RuntimeRoot<I, C, H> {
       if (pass.frozen?.has(fiber) && previous?.props.mode !== 'hidden')
         this.#freeze(fiber)
       if (
-        !pass.hydration &&
+        !adopted &&
         !previous &&
         fiber.child &&
         !(fiber.flags & InitialChildrenPrepared)
@@ -2449,7 +2456,7 @@ class RuntimeRoot<I, C, H> {
           if (!child.sibling && (child.tag === Host || child.tag === Text))
             host.appendInitialChild(fiber.instance, child.instance!)
           else this.#appendInitialHostChildren(fiber.instance, child)
-        } else if (fiber.tag === Root || fiber.tag === Portal) {
+        } else if (fiber.tag === Portal || (fiber.tag === Root && !pass.hydration)) {
           this.#appendInitialContainerChildren(fiber.container, fiber.child)
         }
       }
@@ -2905,23 +2912,9 @@ class RuntimeRoot<I, C, H> {
       this.classes.delete(fiber.classState.instance)
     }
     if (fiber.detach) this.#invokeCommit(fiber, fiber.detach)
-    const { host } = this
-    let childParent = hostParent
-    let childRemove = removeHost
-    if (fiber.tag === Portal) {
-      childParent = fiber
-      childRemove = true
-    } else if (fiber.tag === Host || fiber.tag === Text) {
-      if (removeHost && fiber.instance !== null && hostParent !== null) {
-        if (removed) removed.push(fiber.instance)
-        else if (hostParent.instance !== null)
-          host.removeChild(hostParent.instance, fiber.instance)
-        else host.removeChildFromContainer(hostParent.container, fiber.instance)
-      }
-      childParent = fiber
-      childRemove = false
-    }
-    if (fiber.instance !== null) host.disposeInstance?.(fiber.instance)
+    const isHost = fiber.tag === Host || fiber.tag === Text
+    const childParent = isHost || fiber.tag === Portal ? fiber : hostParent
+    const childRemove = fiber.tag === Portal || (removeHost && !isHost)
     if (fiber.flags & HasEffects) {
       const hooks = fiber.functionState!.hooks
       for (let index = 0; index < hooks.length; index++) {
@@ -2937,6 +2930,17 @@ class RuntimeRoot<I, C, H> {
     const childRemoved = childRemove && fiber.tag !== Portal ? removed : undefined
     for (let child = fiber.child; child; child = child.sibling)
       this.#commitDeletion(child, childParent, childRemove, childRemoved)
+    // cleanups inside an element still find it in place
+    const { host } = this
+    const { instance } = fiber
+    if (instance === null) return
+    if (isHost && removeHost && hostParent !== null) {
+      if (removed) removed.push(instance)
+      else if (hostParent.instance !== null)
+        host.removeChild(hostParent.instance, instance)
+      else host.removeChildFromContainer(hostParent.container, instance)
+    }
+    host.disposeInstance?.(instance)
   }
 
   #hostSibling(fiber: Fiber<I, C, H>, hostParent: Fiber<I, C, H>): I | null {
@@ -2996,26 +3000,6 @@ function minimizeMoves<I, C, H>(
       placements.push(fiber)
     }
   }
-}
-
-function longestIncreasing(values: readonly number[]): Uint8Array {
-  const tails: number[] = []
-  const before = new Int32Array(values.length)
-  for (let i = 0; i < values.length; i++) {
-    let low = 0
-    let high = tails.length
-    while (low < high) {
-      const middle = (low + high) >> 1
-      if (values[tails[middle]!]! < values[i]!) low = middle + 1
-      else high = middle
-    }
-    before[i] = low > 0 ? tails[low - 1]! : -1
-    tails[low] = i
-  }
-  const kept = new Uint8Array(values.length)
-  for (let i = tails.length ? tails[tails.length - 1]! : -1; i >= 0; i = before[i]!)
-    kept[i] = 1
-  return kept
 }
 
 function firstStableHost<I, C, H>(node: Fiber<I, C, H>): I | null {

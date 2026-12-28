@@ -30,11 +30,13 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongFunction;
 
 final class PeachTabs extends FrameLayout {
   static final class Inline extends FrameLayout {
     private final Runnable takeTouch;
+    private final BooleanSupplier canStartTouch;
     private final BiConsumer<String, String> emit;
     private TabLayout bar;
     private Props props;
@@ -43,9 +45,10 @@ final class PeachTabs extends FrameLayout {
     private boolean applying;
     private int night;
 
-    Inline(Context context, Runnable takeTouch, BiConsumer<String, String> emit) {
+    Inline(Context context, Runnable takeTouch, BooleanSupplier canStartTouch, BiConsumer<String, String> emit) {
       super(context);
       this.takeTouch = takeTouch;
+      this.canStartTouch = canStartTouch;
       this.emit = emit;
       night = nightMode(context.getResources().getConfiguration());
       bar = createBar();
@@ -66,6 +69,7 @@ final class PeachTabs extends FrameLayout {
     private TabLayout createBar() {
       TabLayout created = new TabLayout(materialContext(getContext())) {
         @Override public boolean dispatchTouchEvent(MotionEvent event) {
+          if (event.getActionMasked() == MotionEvent.ACTION_DOWN && !canStartTouch.getAsBoolean()) return false;
           boolean handled = super.dispatchTouchEvent(event);
           if (handled) takeTouch.run();
           return handled;

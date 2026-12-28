@@ -4,6 +4,7 @@ import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.os.Build;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
@@ -35,6 +36,21 @@ final class PeachDOMDialog extends PeachDOMPresentation {
     nativeWindow.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
     nativeWindow.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
     WindowCompat.setDecorFitsSystemWindows(nativeWindow, false);
+    nativeWindow.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+    if (Build.VERSION.SDK_INT < 35) {
+      nativeWindow.setStatusBarColor(Color.TRANSPARENT);
+      nativeWindow.setNavigationBarColor(Color.TRANSPARENT);
+    }
+    Window page = activity.getWindow();
+    WindowCompat.getInsetsController(nativeWindow, nativeWindow.getDecorView()).setAppearanceLightStatusBars(
+        WindowCompat.getInsetsController(page, page.getDecorView()).isAppearanceLightStatusBars());
+    if (Build.VERSION.SDK_INT >= 30) {
+      // the page lays out over the whole screen, as the activity's own window does
+      WindowManager.LayoutParams attributes = nativeWindow.getAttributes();
+      attributes.setFitInsetsTypes(0);
+      attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+      nativeWindow.setAttributes(attributes);
+    }
     presented.show();
     nativeWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
   }

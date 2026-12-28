@@ -241,6 +241,10 @@ int textLayoutOrigin(int slot, double& x, double& y, bool& transformed) {
     int steps = 0;
     for (int at = slot; at >= 0 && steps < 512; at = ints(at)[kParent], ++steps) {
         const double* d = doubles(at);
+        // a promoted backing layer already composites its subtree with bilinear filtering.
+        if (backingPath && (peach_paint::nodeFacts(at).flags & peach_paint::kNodePromoted)) {
+            backingPath = false;
+        }
         x += d[kX];
         y += d[kY];
         if (backingPath) {
@@ -267,18 +271,22 @@ bool textCurrent(int slot, double dpr, double fontGeneration, int flags) {
             record.imported.layoutFontGeneration != peach_text::fontLayoutGeneration())
         return false;
 #endif
-    if (record.originRoot >= 0 &&
-            record.originBounds != doubles(record.originRoot)[kBoundsGen]) {
-        double x, y;
-        bool transformed;
-        const int root = textLayoutOrigin(slot, x, y, transformed);
-        // a scale or rotation crossing identity changes the paragraph's backing
-        // policy even when its layout origin stays fixed. varying a nonidentity
-        // transform keeps the same record throughout the animation.
-        if (x != record.originX || y != record.originY ||
-                transformed != record.originTransformed) return false;
-        record.originRoot = root;
-        record.originBounds = doubles(root)[kBoundsGen];
+    if (record.originRoot >= 0) {
+        const uint64_t promotedGen = peach_paint::promotedLayerGeneration;
+        if (record.originPromotedGen != promotedGen ||
+                record.originBounds != doubles(record.originRoot)[kBoundsGen]) {
+            double x, y;
+            bool transformed;
+            const int root = textLayoutOrigin(slot, x, y, transformed);
+            // a scale or rotation crossing identity changes the paragraph's backing
+            // policy even when its layout origin stays fixed. varying a nonidentity
+            // transform keeps the same record throughout the animation.
+            if (x != record.originX || y != record.originY ||
+                    transformed != record.originTransformed) return false;
+            record.originRoot = root;
+            record.originBounds = doubles(root)[kBoundsGen];
+            record.originPromotedGen = promotedGen;
+        }
     }
     return true;
 }
@@ -456,6 +464,7 @@ bool textLeafTransformedBacking(int slot, bool swift) {
     if (paintPersonality != 1) return false;
     int steps = 0;
     for (int at = slot; at >= 0 && steps < 512; at = ints(at)[kParent], ++steps) {
+        if (peach_paint::nodeFacts(at).flags & peach_paint::kNodePromoted) break;
         const double* values = peach_core_scene::sceneRecordValues(at);
         if (swift && (translatedPresentationLayer(ints(at)[kFlags], doubles(at)) ||
                      (values[peach_core_scene::kZoomScaleSet] &&
@@ -520,6 +529,7 @@ extern "C" void peach_paint_text_record(
     record.localBaselineY = localBaselineY;
     record.originRoot = (clip & 4) ? textLayoutOrigin(slot, record.originX, record.originY, record.originTransformed) : -1;
     record.originBounds = record.originRoot >= 0 ? doubles(record.originRoot)[kBoundsGen] : -1;
+    record.originPromotedGen = record.originRoot >= 0 ? peach_paint::promotedLayerGeneration : 0;
     record.clip = (clip & 1) != 0;
     record.direct = (clip & 8) != 0 || record.numeric.enabled ||
             (peach_paint::nodeFacts(slot).flags & peach_paint::kNodeSelection)

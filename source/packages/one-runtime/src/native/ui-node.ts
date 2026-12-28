@@ -84,8 +84,8 @@ function findCoreNodeAtWindowPoint(
     y > frame.pageY + frame.height
   )
     return null
-  for (let i = node.instance.children.length - 1; i >= 0; i--) {
-    const child = node.instance.children[i]
+  for (let i = node.instance.mounted.length - 1; i >= 0; i--) {
+    const child = node.instance.mounted[i]
     if (child) {
       const hit = findCoreNodeAtWindowPoint(uiNode(child), x, y)
       if (hit) return hit

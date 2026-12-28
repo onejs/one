@@ -103,6 +103,8 @@ final class PeachFrameLoop {
     if (pendingFrame != null) finishVsync(true);
   }
 
+  boolean insetsMoving() { return trackingInsets; }
+
   void endInsetsAnimation() {
     trackingInsets = false;
     scheduleDisplay();

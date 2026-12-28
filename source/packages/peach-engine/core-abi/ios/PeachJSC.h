@@ -62,6 +62,7 @@ struct PeachTableWindowReport;
 // the display link's tick at its display time T
 - (void)frame:(double)time refreshInterval:(double)refreshInterval;
 - (BOOL)hasPendingFrameWork;
+- (NSString*)unsettled:(BOOL)images;
 - (void)didMount;
 - (double)nextFrame:(double)time;
 - (double)nextTask;

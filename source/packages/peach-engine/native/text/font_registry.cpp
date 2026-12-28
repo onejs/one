@@ -97,11 +97,16 @@ void FontRegistry::setCssFamilies(std::vector<std::string> families) {
 void FontRegistry::configure(std::vector<NamedFontFace> ios, std::vector<NamedFontFace> android, std::string symbols) {
   iosFaces_ = std::move(ios); androidFaces_ = std::move(android); androidSymbols_ = std::move(symbols);
   for (bool isAndroid : {false, true}) {
-    auto& names = faceNames_[isAndroid];
-    names.clear();
-    names.reserve(namedFaces(isAndroid).size());
-    for (const auto& face : namedFaces(isAndroid))
-      names.push_back({fold(face.family), fold(face.postScript)});
+    auto& byPs = faceByPostScript_[isAndroid];
+    auto& byFamily = facesByFamily_[isAndroid];
+    byPs.clear();
+    byFamily.clear();
+    const auto& faces = namedFaces(isAndroid);
+    for (size_t i = 0; i < faces.size(); ++i) {
+      std::string foldedFamily = fold(faces[i].family);
+      byPs.try_emplace(fold(faces[i].postScript), PostScriptFace{i, foldedFamily});
+      byFamily[std::move(foldedFamily)].push_back(i);
+    }
   }
   advanceGeneration(2, sharedGenerations_);
 }
@@ -365,20 +370,21 @@ bool FontRegistry::defaultSystem(const std::string& family, bool android) const 
 int FontRegistry::namedFace(const std::string& family, std::optional<double> weight, std::optional<bool> italic, bool android) const {
   if (family.empty()) return -1;
   const auto& faces = namedFaces(android);
-  const auto& names = faceNames_[android];
   const auto key = fold(family);
-  const auto found = std::ranges::find(names, key, &FaceNames::postScript);
-  const auto* named = found == names.end() ? nullptr : &faces[found - names.begin()];
-  std::string_view wanted = key;
-  if (named) wanted = found->family;
-  else if (android && (key == "sans-serif-monospace" || key == "monaco")) wanted = "monospace";
+  const auto psFound = faceByPostScript_[android].find(key);
+  const auto* named = psFound == faceByPostScript_[android].end() ? nullptr : &faces[psFound->second.index];
+  static const std::string kMonospace = "monospace";
+  const std::string& wanted = psFound != faceByPostScript_[android].end()
+      ? psFound->second.family
+      : (android && (key == "sans-serif-monospace" || key == "monaco")) ? kMonospace : key;
+  const auto familyFound = facesByFamily_[android].find(wanted);
+  if (familyFound == facesByFamily_[android].end()) return -1;
   const double matchWeight = weight ? requestedWeight(*weight, android) : named ? named->weight : requestedWeight(400, android);
   const bool matchItalic = italic.value_or(named && named->italic);
   int best = -1, fallback = -1;
-  for (size_t i = 0; i < faces.size(); ++i) {
-    if (names[i].family != wanted) continue;
+  for (const size_t i : familyFound->second) {
     int& match = faces[i].italic == matchItalic ? best : fallback;
-    if (match < 0 || std::abs(faces[i].weight - matchWeight) < std::abs(faces[match].weight - matchWeight)) match = i;
+    if (match < 0 || std::abs(faces[i].weight - matchWeight) < std::abs(faces[match].weight - matchWeight)) match = static_cast<int>(i);
   }
   return best < 0 && android ? fallback : best;
 }

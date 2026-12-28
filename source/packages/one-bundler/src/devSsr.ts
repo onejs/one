@@ -1,4 +1,4 @@
-import { realpathSync, watch, type FSWatcher } from 'node:fs'
+import { realpathSync, statSync, watch, type FSWatcher } from 'node:fs'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { projectRouteKey } from '@one/route-manifest'
@@ -9,6 +9,7 @@ import { isBunEmbedded } from './bunProcess'
 import { createDevSsrBuild } from './devSsrBuild'
 import { environmentAliases } from './environmentAliases'
 import { environmentGuard } from './environmentGuard'
+import { decodeAssetPath } from './fileAssets'
 import { createFileChanges, createTreeChanges } from './fileChanges'
 import { removeRetrying } from './hostFiles'
 import {
@@ -116,6 +117,7 @@ export async function createDevSsr(options: {
   const underRoot = (path: string) => !leavesFolder(relative(root, path))
   const appDirUnderRoot = underRoot(appDir)
   const renderer = resolveWebRenderer(root, options.renderer)
+  const publicRoot = resolve(root, options.publicDir ?? 'public')
   const resources = createUrlResource(root, options.publicDir)
   const environment = webEnvironment({
     ...options,
@@ -190,7 +192,12 @@ export async function createDevSsr(options: {
     options.oneOptions.config?.tsConfigPaths !== false,
   )
   const serverPlugins = [
-    ...(await userBunPlugins(options.oneOptions.bun?.plugins, root, 'bun')),
+    ...(await userBunPlugins(
+      options.oneOptions.bun?.plugins,
+      root,
+      'bun',
+      'development',
+    )),
     ...(options.plugins ?? []),
     ...(inspector ? [sourceInspector(root)] : []),
     environmentAliases(root, options.oneOptions.alias),
@@ -353,6 +360,16 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
       getSetupPromise,
       (file, dependency) => {
         graph.record(resolve(appDir, file), resolve(root, dependency))
+      },
+      (pathname) => {
+        const path = decodeAssetPath(pathname)
+        const file = path && resolve(publicRoot, `.${path}`)
+        if (
+          file &&
+          !leavesFolder(relative(publicRoot, file)) &&
+          statSync(file, { throwIfNoEntry: false })?.isFile()
+        )
+          return async () => new Response(Bun.file(file))
       },
     )
     return {

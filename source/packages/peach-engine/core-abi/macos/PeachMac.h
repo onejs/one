@@ -50,6 +50,7 @@ BOOL PeachMacLookUpKey(NSEvent* event, NSWindow* window);
 @property(nonatomic, copy) NSView* (^portalView)(NSString* name);
 - (void)portal:(peach_node)node name:(NSString*)name;
 - (BOOL)frameInRoot:(peach_node)node out:(NSRect*)out;
+- (NSArray<NSDictionary*>*)identified;
 - (NSUInteger)viewCount;
 - (CGSize)measure:(peach_node)node;
 - (void)activityIndicator:(peach_node)node props:(NSDictionary*)props;
@@ -99,6 +100,10 @@ BOOL PeachMacLookUpKey(NSEvent* event, NSWindow* window);
 @property(nonatomic, readonly) PeachMacMount* mount;
 @property(nonatomic, readonly) JSGlobalContextRef context;
 @property(nonatomic, readonly) BOOL needsFrames;
+// what a test still waits for in this window, empty once it rests
+@property(nonatomic, readonly) NSString* unsettled;
+// each drawn element with a test id, its text and its box on the screen from the top left
+@property(nonatomic, readonly) NSArray<NSDictionary*>* identified;
 @property(nonatomic, copy) void (^wake)(void);
 @property(nonatomic, copy) void (^onDevLoaded)(void);
 @property(nonatomic, copy) NSString* (^onNavigate)(NSString* operation, NSString* path);

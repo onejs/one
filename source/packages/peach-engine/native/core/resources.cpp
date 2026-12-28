@@ -529,6 +529,13 @@ void frame(Store& store, Host& host) {
   for (const int slot : changed) host.onNodeFadeChanged(slot);
 }
 
+const Resource* loading(const Store& store, int slot) {
+  const auto* node = store.nodes.find(static_cast<size_t>(slot));
+  if (!node) return nullptr;
+  const auto found = store.byId.find(asked(*node));
+  return found != store.byId.end() && found->second.state == Resource::loading ? &found->second : nullptr;
+}
+
 bool animating(const Store& store, Host& host) {
   return std::any_of(store.fading.begin(), store.fading.end(),
                      [&](int slot) { return host.slotOnActiveSurface(slot); });

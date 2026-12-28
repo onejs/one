@@ -480,19 +480,7 @@ static bool straightBorder(const double* v, CGRect bounds, const std::array<CGSi
 }
 
 static UIBezierPath* paintClipPath(const double* v, int count, CGFloat scale) {
-  CGMutablePathRef path = CGPathCreateMutable();
-  for (int offset = 1; offset < count;) {
-    const int verb = int(v[offset++]);
-    const auto* p = v + offset;
-    switch (verb) {
-      case kClipMove: CGPathMoveToPoint(path, nullptr, p[0] / scale, p[1] / scale); break;
-      case kClipLine: CGPathAddLineToPoint(path, nullptr, p[0] / scale, p[1] / scale); break;
-      case kClipQuad: CGPathAddQuadCurveToPoint(path, nullptr, p[0] / scale, p[1] / scale, p[2] / scale, p[3] / scale); break;
-      case kClipCubic: CGPathAddCurveToPoint(path, nullptr, p[0] / scale, p[1] / scale, p[2] / scale, p[3] / scale, p[4] / scale, p[5] / scale); break;
-      case kClipClose: CGPathCloseSubpath(path); break;
-    }
-    offset += kClipCoordinates[verb];
-  }
+  CGPathRef path = PeachPaintClipPath(v, count, scale);
   UIBezierPath* result = [UIBezierPath bezierPathWithCGPath:path];
   result.usesEvenOddFillRule = v[0] != 0;
   CGPathRelease(path);

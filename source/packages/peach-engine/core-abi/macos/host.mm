@@ -12,6 +12,7 @@
 #include "../peach_core_mount.h"
 #include "peach_core_closure_fields.h"
 #include "../native/PeachHostLoop.h"
+#import "PeachMacWindowHold.h"
 #include "embed.h"
 #include <atomic>
 #include <cmath>
@@ -626,14 +627,45 @@ static char kPendingHandoffsKey;
 // `down|drag|up <window> <x> <y> [clicks]` hands the view under the press the mouse event
 // appkit would send it, `scroll <window> <x> <y> <dy> [dx]` a pixel wheel event, and
 // `action <window> <selector>` (copy:, selectAll:) goes up the window's responder chain
+// `screenshot <file>` saves the front window as a PNG.
+// `unsettled` alone answers what still moves or loads, an empty line once the app rests.
+// `identified` alone answers the elements with a test id as JSON
 static __weak NSView* testPressView;
 
 static NSString* runTestInput(NSString* line) {
   NSArray<NSString*>* parts = [line componentsSeparatedByString:@" "];
+  NSString* verb = parts[0];
+  if ([verb isEqualToString:@"unsettled"]) {
+    NSMutableSet<NSString*>* left = [NSMutableSet set];
+    for (NSWindow* window in NSApp.windows) {
+      if (!window.visible || ![window isKindOfClass:PeachMacWindow.class]) continue;
+      NSString* moving = static_cast<PeachMacWindow*>(window).runtime.unsettled;
+      if (moving.length) [left addObject:moving];
+    }
+    return [left.allObjects componentsJoinedByString:@", "];
+  }
+  if ([verb isEqualToString:@"identified"]) {
+    NSMutableArray<NSDictionary*>* found = [NSMutableArray array];
+    for (NSWindow* window in NSApp.windows)
+      if (window.visible && [window isKindOfClass:PeachMacWindow.class])
+        [found addObjectsFromArray:static_cast<PeachMacWindow*>(window).runtime.identified];
+    NSData* json = [NSJSONSerialization dataWithJSONObject:found options:0 error:nil];
+    return [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+  }
+  if ([verb isEqualToString:@"screenshot"] && parts.count > 1) {
+    for (NSWindow* window in NSApp.orderedWindows) {
+      if (![window isKindOfClass:PeachMacWindow.class]) continue;
+      const id image = CFBridgingRelease(PeachMacWindowImage(window));
+      if (!image) return @"error no picture";
+      NSBitmapImageRep* pixels = [[NSBitmapImageRep alloc] initWithCGImage:(__bridge CGImageRef)image];
+      NSData* png = [pixels representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+      return [png writeToFile:[line substringFromIndex:verb.length + 1] atomically:YES] ? @"ok" : @"error cannot write the file";
+    }
+    return @"error no window";
+  }
   if (parts.count < 3) return @"error usage";
   NSWindow* window = [NSApp windowWithWindowNumber:parts[1].integerValue];
   if (!window) return @"error no window";
-  NSString* verb = parts[0];
   if ([verb isEqualToString:@"action"])
     return [window.firstResponder tryToPerform:NSSelectorFromString(parts[2]) with:nil] ? @"ok" : @"error unhandled";
   if (parts.count < 4) return @"error usage";

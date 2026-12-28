@@ -8,12 +8,17 @@
   BOOL _failurePending;
 }
 - (instancetype)initWithURL:(NSURL*)url protocols:(NSArray<NSString*>*)protocols
+                    headers:(NSDictionary<NSString*, NSString*>*)headers
                       event:(void (^)(NSDictionary* event))event {
   if ((self = [super init])) {
     _event = [event copy];
     _session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration
                                            delegate:self delegateQueue:NSOperationQueue.mainQueue];
-    _task = [_session webSocketTaskWithURL:url protocols:protocols];
+    NSMutableURLRequest* request = [NSMutableURLRequest requestWithURL:url];
+    request.allHTTPHeaderFields = headers;
+    if (protocols.count)
+      [request setValue:[protocols componentsJoinedByString:@", "] forHTTPHeaderField:@"Sec-WebSocket-Protocol"];
+    _task = [_session webSocketTaskWithRequest:request];
     [_task resume];
     [self receive];
   }
@@ -61,6 +66,12 @@
   [_session invalidateAndCancel];
   _event(@{@"type": @"close", @"code": @(code), @"reason": reason});
   _event = nil;
+}
+// a redirect fails the socket, as in browsers and on our other platforms, so its headers reach no other server
+- (void)URLSession:(NSURLSession*)session task:(NSURLSessionTask*)task
+  willPerformHTTPRedirection:(NSHTTPURLResponse*)response newRequest:(NSURLRequest*)request
+  completionHandler:(void (^)(NSURLRequest*))completionHandler {
+  completionHandler(nil);
 }
 - (void)URLSession:(NSURLSession*)session webSocketTask:(NSURLSessionWebSocketTask*)task
   didOpenWithProtocol:(NSString*)protocol {

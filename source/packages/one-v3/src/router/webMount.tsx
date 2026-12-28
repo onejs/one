@@ -216,7 +216,7 @@ export async function mount<P extends CreateAppProps>(
       if (!isSafeNavigationUrl(anchor.href)) return
       const url = new URL(anchor.href, window.location.href)
       const path = withoutBasePath(url.pathname) + url.search + url.hash
-      if (session.resolve(path))
+      if (url.origin === window.location.origin && session.resolve(path))
         void run((navigation) => navigation.navigate(path)).catch(console.error)
       else if (url.protocol === 'http:' || url.protocol === 'https:')
         window.location.assign(url)

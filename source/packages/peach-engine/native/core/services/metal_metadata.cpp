@@ -31,8 +31,9 @@ bool resource(const Value& v) {
       (!v.get("comparisonBinding").defined() || (v.get("kind").text == "sampler" && index(v.get("comparisonBinding")))) &&
       (!v.get("depthBinding").defined() || (v.get("kind").text == "sampler" && index(v.get("depthBinding")))) &&
       (!v.get("minBindingSize").defined() || (v.get("kind").text == "buffer" && index(v.get("minBindingSize")))) &&
-      (!v.get("depthFilterBinding").defined() || (v.get("depthBinding").defined() && index(v.get("depthFilterBinding")))) &&
-      (!v.get("depthOnly").defined() || (v.get("depthBinding").defined() && yes(v.get("depthOnly")))) &&
+      (!v.get("depthFilterBinding").defined() || (v.get("kind").text == "sampler" && index(v.get("depthFilterBinding")))) &&
+      (!v.get("depthOnly").defined() ||
+        ((v.get("depthBinding").defined() || v.get("depthFilterBinding").defined()) && yes(v.get("depthOnly")))) &&
       (!v.get("pointer").defined() || (yes(v.get("pointer")) && v.get("kind").text == "buffer" &&
         text(v.get("mslType")) && index(v.get("elementStride")) && index(v.get("sourceElementStride"))));
 }

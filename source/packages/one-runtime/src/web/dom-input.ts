@@ -107,6 +107,7 @@ type DOMNonTextInput =
       max: number
       step: number
       valueText?: string
+      hidesTrack: boolean
     }
 
 export type DOMInputSpec = DOMTextInputSpec | (DOMInputIdentity & DOMNonTextInput)
@@ -421,12 +422,9 @@ export function commitDOMInput(
   const computed = hasControl && core.computedStyle?.(instance.node)
   const entries = computed ? readStyleFields(computed, INPUT_STYLES) : undefined
   // the page draws its own checkbox or radio
-  const nativeInput =
-    hasControl &&
-    !(
-      isCheckable(type) &&
-      entries?.find(({ field }) => field === APPEARANCE)?.value[0] === APPEARANCE_NONE
-    )
+  const unstyled =
+    entries?.find(({ field }) => field === APPEARANCE)?.value[0] === APPEARANCE_NONE
+  const nativeInput = hasControl && !(isCheckable(type) && unstyled)
   const common = {
     id: props['data-testid'] ?? props.id ?? '',
     ...domControlName(instance, nativeInput),
@@ -466,6 +464,7 @@ export function commitDOMInput(
       step: props.step === 'any' ? 0 : step > 0 ? step : 1,
       value: Math.max(min, Math.min(value, max)),
       valueText: props['aria-valuetext'],
+      hidesTrack: unstyled,
     }
   } else if (isDateInput(type)) {
     const min = parseDateInput(type, props.min)

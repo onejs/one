@@ -6,6 +6,7 @@ import { buildApp } from '@one/bundler/build-app'
 import { removeRetrying } from '@one/bundler/host-files'
 import { framePerformance } from '../../one-v3/src/testing/performance'
 import { serveProduction } from './productionServe'
+import { settleTimeout } from './testNative/transport'
 import { launchWebBrowser, resolveWebBrowser, waitFor } from './testWebBrowser'
 import type { Driver, OpenOptions, Selector } from '../../one-v3/src/testing/types'
 import type { WebSession } from './testWebBrowser'
@@ -62,7 +63,71 @@ function pageControls(cdp: WebSession) {
 
 type Page = ReturnType<typeof pageControls>
 
-function afterFrames(page: Page, count: number) {
+// resolves to what still moves or loads when the time is up, or to nothing once two frames in a row
+// are at rest. animations that repeat forever are left out
+export function whenPageSettled(page: Page, timeoutMs: number) {
+  return page.evaluate(async (limit) => {
+    const deadline = performance.now() + limit
+    const changed = new Set<string>()
+    // css animations have a timeline, while script animations write the element's inline style
+    const changes = new MutationObserver((records) => {
+      for (const { type } of records)
+        changed.add(type === 'childList' ? 'new elements' : 'a style change')
+    })
+    changes.observe(document, {
+      subtree: true,
+      attributes: true,
+      childList: true,
+      attributeFilter: ['style', 'class'],
+    })
+    const scrolled = () => changed.add('a scroll')
+    document.addEventListener('scroll', scrolled, true)
+    const left = () => {
+      const waiting = new Set(changed)
+      changed.clear()
+      if (document.fonts.status === 'loading') waiting.add('fonts')
+      for (const animation of document.getAnimations())
+        if (
+          (animation.playState === 'running' || animation.pending) &&
+          animation.timeline instanceof DocumentTimeline &&
+          Number.isFinite(animation.effect?.getComputedTiming().endTime)
+        )
+          waiting.add(
+            animation instanceof CSSTransition ? 'a transition' : 'an animation',
+          )
+      for (const image of document.images) {
+        if (image.complete) continue
+        const box = image.getClientRects()[0]
+        if (
+          box &&
+          box.bottom > 0 &&
+          box.right > 0 &&
+          box.top < innerHeight &&
+          box.left < innerWidth
+        )
+          waiting.add(`the image ${(image.currentSrc || image.src).slice(0, 200)}`)
+      }
+      return [...waiting].join(', ')
+    }
+    try {
+      let quiet = 0
+      let last = ''
+      while (quiet < 2) {
+        await new Promise(requestAnimationFrame)
+        const current = left()
+        quiet = current ? 0 : quiet + 1
+        if (current) last = current
+        if (quiet < 2 && performance.now() >= deadline) return last
+      }
+      return ''
+    } finally {
+      changes.disconnect()
+      document.removeEventListener('scroll', scrolled, true)
+    }
+  }, timeoutMs)
+}
+
+export function afterFrames(page: Page, count: number) {
   return page.evaluate(
     (frames) =>
       new Promise<void>((resolve) => {
@@ -448,7 +513,16 @@ export async function openWebSuite(executable: string, url: URL, fps: boolean) {
                 throw new RangeError('Advance by finite, nonnegative milliseconds')
               return sleep(ms)
             },
-            settle: () => afterFrames(page, 2),
+            async settle({ timeoutMs = 5000 }: { timeoutMs?: number } = {}) {
+              const left = await whenPageSettled(page, timeoutMs)
+              if (left) throw new Error(settleTimeout(timeoutMs, left))
+            },
+          },
+          async screenshot(file: string) {
+            const { data } = await cdp.send<{ data: string }>('Page.captureScreenshot', {
+              format: 'png',
+            })
+            await Bun.write(file, Buffer.from(data, 'base64'))
           },
           async tap(selector: Selector) {
             const {

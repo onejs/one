@@ -12,7 +12,7 @@ function tableMembers(
   kind: TableCollectionKind,
 ): PeachInstance[] {
   const tag = element.dom?.tag
-  const { children } = element
+  const { mounted: children } = element
   if (kind === 'cells')
     return tag === 'tr'
       ? children.filter((cell) => cell.dom?.tag === 'td' || cell.dom?.tag === 'th')

@@ -2,12 +2,11 @@ import * as React from 'react'
 
 let shared: Record<'H' | 'T' | 'S', unknown> | undefined
 
+export const clientInternals =
+  '__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE'
 export function getInternals() {
   if (shared) return shared
-  const value: unknown = Reflect.get(
-    React,
-    '__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE',
-  )
+  const value: unknown = Reflect.get(React, clientInternals)
   if (
     typeof value !== 'object' ||
     value === null ||

@@ -825,10 +825,16 @@ extern "C" JNIEXPORT jintArray JNICALL Java_dev_peach_core_PeachVector_svgSize(J
   return result;
 }
 
+extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachVector_resourceSvg(JNIEnv*, jclass, jlong core, jint image) {
+  const auto* resource = peach_core_impl::resourceOf(
+      reinterpret_cast<peach_core*>(core), static_cast<peach_resource>(image));
+  return resource && resource->svg ? reinterpret_cast<jlong>(new std::shared_ptr(resource->svg)) : 0;
+}
+
 extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachVector_rasterSvg(
-    JNIEnv* env, jclass, jlong handle, jobject bitmap) {
+    JNIEnv* env, jclass, jlong handle, jobject bitmap, jfloat width, jfloat height) {
   auto& svg = **reinterpret_cast<std::shared_ptr<peach_paint::SvgImage>*>(handle);
-  const auto viewport = svg.size();
+  const auto viewport = width > 0 && height > 0 ? SkSize::Make(width, height) : svg.size();
   const auto picture = svg.picture(viewport);
   if (!picture) return -1;
   const bool drawn = peach::android::drawBitmap(env, bitmap, [&](SkCanvas* canvas, SkISize size) {

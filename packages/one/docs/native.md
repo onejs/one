@@ -42,7 +42,7 @@ import { LiveActivities, Widgets, WidgetUI } from 'one/widgets'
 
 For a view that runs only on iOS or Android, place the code in the matching platform file. On iOS, keep `one/ios/*` SDK imports out of shared modules so the build links only the frameworks your app uses. Configure OS permissions and entitlements under `native.app` in `one.config.ts`.
 
-`UI.Glass` takes div props, `style`, `variant` (`regular` or `clear`), `interactive`, `tint` and `skin` on every platform. iOS 26 and later draw SwiftUI glass in that variant (a regular or thin material on earlier iOS). macOS draws an `NSGlassEffectView`, which ignores `variant` and `tint`. Android fills it with Material 3 `surfaceContainer`. The web, Linux and Windows draw a backdrop blur with `tint` as its color. Its corners follow the style's `borderRadius`. For SwiftUI's own glass options on iOS, use `iOS.GlassEffect`. For a glass button on macOS, use `macOS.Button` with `bezelStyle="glass"`; `borderShape` takes AppKit's `automatic`, `capsule`, `roundedRectangle` or `circle`.
+`UI.Glass` takes div props, `style`, `variant` (`regular` or `clear`), `interactive`, `tint`, `fallback` and `skin` on every platform. iOS 26 and later draw SwiftUI glass in that variant. macOS draws an `NSGlassEffectView`, which ignores `variant` and `tint`. Everywhere else it is clear, with `tint` as its color, and `fallback` takes an element to draw behind the children, such as `<UI.Blur />`. Its corners follow the style's `borderRadius`. For SwiftUI's own glass options on iOS, use `iOS.GlassEffect`. For a glass button on macOS, use `macOS.Button` with `bezelStyle="glass"`; `borderShape` takes AppKit's `automatic`, `capsule`, `roundedRectangle` or `circle`.
 
 ## macOS SDK bindings
 
