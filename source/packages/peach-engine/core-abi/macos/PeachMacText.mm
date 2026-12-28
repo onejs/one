@@ -817,12 +817,21 @@ static void drawMacTextKitParagraph(PeachMacTextLayout* layout,
   [self setNeedsDisplay];
 }
 - (void)drawInContext:(CGContextRef)context {
-  const BOOL unflipped = CGContextGetCTM(context).d > 0;
-  if (unflipped) {
-    CGContextSaveGState(context);
+  CGContextSaveGState(context);
+  if (CGContextGetCTM(context).d > 0) {
     CGContextTranslateCTM(context, 0, self.bounds.size.height);
     CGContextScaleCTM(context, 1, -1);
   }
+  CGContextSetShouldAntialias(context, true);
+  if (!self.opaque) {
+    CGContextSetAllowsFontSmoothing(context, false);
+    CGContextSetShouldSmoothFonts(context, false);
+  }
+  CGContextSetAllowsFontSubpixelPositioning(context, true);
+  CGContextSetShouldSubpixelPositionFonts(context, true);
+  const bool quantize = self.contentsScale < 2.0;
+  CGContextSetAllowsFontSubpixelQuantization(context, quantize);
+  CGContextSetShouldSubpixelQuantizeFonts(context, quantize);
   if (_inlineColor) {
     if (!_selectionRects.empty()) {
       CGContextSetFillColorWithColor(context, (_selectionBackground ?: self.selectionBackground).CGColor);
@@ -898,7 +907,7 @@ static void drawMacTextKitParagraph(PeachMacTextLayout* layout,
       [layout->_manager removeTemporaryAttribute:NSForegroundColorAttributeName forCharacterRange:characters];
     [NSGraphicsContext restoreGraphicsState];
   }
-  if (unflipped) CGContextRestoreGState(context);
+  CGContextRestoreGState(context);
 }
 @end
 
