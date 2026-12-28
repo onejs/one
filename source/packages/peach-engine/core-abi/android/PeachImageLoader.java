@@ -1,5 +1,6 @@
 package dev.peach.core;
 
+import android.app.Application;
 import android.content.Context;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
@@ -9,6 +10,7 @@ import android.graphics.drawable.Animatable;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.net.http.HttpResponseCache;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
@@ -17,27 +19,45 @@ import android.util.LruCache;
 import android.util.SparseArray;
 import android.webkit.URLUtil;
 import java.io.BufferedInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.lang.ref.WeakReference;
+import java.net.CacheRequest;
+import java.net.CacheResponse;
 import java.net.HttpURLConnection;
+import java.net.ResponseCache;
+import java.net.URI;
 import java.net.URL;
+import java.net.URLConnection;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 final class PeachImageLoader {
+  // as many as chromium asks one host for at once
+  private static final int DOWNLOADS = 6;
+  // the size of the ios session's
+  private static final long KEPT_RESPONSES = 50 * 1024 * 1024;
+  private static boolean keepsResponses;
+
   interface Listener {
     void finish(int request, int width, int height, String error);
   }
@@ -45,7 +65,68 @@ final class PeachImageLoader {
   private interface Cancellation { void cancel(); }
 
   private interface Decode<T> {
-    T run(InputStream input) throws IOException;
+    // a length below 1 is unknown
+    T run(InputStream input, int length) throws IOException;
+  }
+
+  private interface Read {
+    byte[] run() throws IOException;
+  }
+
+  // a download's thread. android's client takes an interrupt that meets it writing its cache for a broken disk, and
+  // keeps nothing more. so what is cancelled loses its connection, or the decode it waits for, and no interrupt
+  // reaches the client
+  private static final class Download extends Thread {
+    private Runnable stop;
+    private boolean stopped;
+
+    Download(Runnable task) { super(task); }
+
+    synchronized void begin() {
+      stopped = Thread.interrupted();
+      stop = () -> {};
+    }
+
+    synchronized void waitFor(Runnable stop) throws InterruptedIOException {
+      if (stopped) throw new InterruptedIOException();
+      this.stop = stop;
+    }
+
+    synchronized void end() { stop = null; }
+
+    @Override public synchronized void interrupt() {
+      if (stop == null) {
+        super.interrupt();
+        return;
+      }
+      stopped = true;
+      stop.run();
+    }
+  }
+
+  // android asks one cache for every request of the process. this one answers for an image alone, so a font's, the
+  // app's own and a library's go to their servers as they do without a cache
+  private static final class ImageResponses extends ResponseCache {
+    private final HttpResponseCache kept;
+
+    ImageResponses(HttpResponseCache kept) { this.kept = kept; }
+
+    @Override public CacheResponse get(URI uri, String method, Map<String, List<String>> headers) throws IOException {
+      if (!(Thread.currentThread() instanceof Download)) return null;
+      CacheResponse found = kept.get(uri, method, headers);
+      if (found != null) return found;
+      // android stores an answer without the encoding it was asked in where the server writes its vary in lower case
+      Map<String, List<String>> plain = new HashMap<>(headers);
+      return plain.remove("Accept-Encoding") == null ? null : kept.get(uri, method, plain);
+    }
+
+    @Override public CacheRequest put(URI uri, URLConnection connection) throws IOException {
+      if (!(Thread.currentThread() instanceof Download)) return null;
+      // android stores such an answer without the cookie it was given for
+      String varies = String.valueOf(connection.getHeaderFields().get("Vary"));
+      if (varies.toLowerCase(Locale.ROOT).contains("cookie")) return null;
+      return kept.put(uri, connection);
+    }
   }
 
   // data urls can be megabytes. sample the hash but compare every byte on a hit.
@@ -62,6 +143,11 @@ final class PeachImageLoader {
     }
 
     Address(String source) { this(source.getBytes(StandardCharsets.UTF_8)); }
+
+    boolean isRemote() {
+      String scheme = new String(bytes, 0, Math.min(bytes.length, 6), StandardCharsets.UTF_8);
+      return scheme.regionMatches(true, 0, "http:", 0, 5) || scheme.equalsIgnoreCase("https:");
+    }
 
     @Override public boolean equals(Object other) {
       return other instanceof Address && hash == ((Address) other).hash
@@ -133,6 +219,7 @@ final class PeachImageLoader {
   private final Listener listener;
   private final Handler main = new Handler(Looper.getMainLooper());
   private final ExecutorService executor = Executors.newFixedThreadPool(2);
+  private final ExecutorService downloads = downloads();
   private final SparseArray<Cancellation> pending = new SparseArray<>();
   private final SparseArray<Cancellation> resourceLoads = new SparseArray<>();
   private final HashMap<Address, Load> loading = new HashMap<>();
@@ -150,6 +237,43 @@ final class PeachImageLoader {
     this.context = context.getApplicationContext();
     resources = context.getResources();
     this.listener = listener;
+  }
+
+  private static ExecutorService downloads() {
+    ThreadPoolExecutor threads =
+        new ThreadPoolExecutor(DOWNLOADS, DOWNLOADS, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
+            Download::new);
+    threads.allowCoreThreadTimeOut(true);
+    return threads;
+  }
+
+  // reads an image's bytes, null where that fails, and decodes them. a download keeps its thread until its image is
+  // decoded, so no more images than threads are held undecoded
+  private Future<?> submit(Address address, Read read, Consumer<byte[]> decode) {
+    if (!address.isRemote()) return executor.submit(() -> decode.accept(bytes(read)));
+    return downloads.submit(() -> {
+      Download thread = (Download) Thread.currentThread();
+      thread.begin();
+      byte[] encoded = bytes(read);
+      Future<?> decoding = executor.submit(() -> decode.accept(encoded));
+      try {
+        thread.waitFor(() -> decoding.cancel(true));
+        return decoding.get();
+      } catch (CancellationException | InterruptedIOException cancelled) {
+        decoding.cancel(true);
+        return null;
+      } finally {
+        thread.end();
+      }
+    });
+  }
+
+  private static byte[] bytes(Read read) {
+    try {
+      return read.run();
+    } catch (IOException | RuntimeException | OutOfMemoryError error) {
+      return null;
+    }
   }
 
   boolean isCached(Address address) {
@@ -173,11 +297,10 @@ final class PeachImageLoader {
         main.post(() -> finish(hit));
         return;
       }
-      task = executor.submit(() -> {
+      task = submit(address, () -> imageBytes(address.toString(), new JSONObject()), encoded -> {
         LoadedPicture image;
         try {
-          String source = address.toString();
-          image = pictureOrSvg(imageBytes(source, new JSONObject()), source);
+          image = encoded == null ? null : pictureOrSvg(encoded, address);
         } catch (IOException | IllegalArgumentException | SecurityException error) {
           image = null;
         }
@@ -342,24 +465,26 @@ final class PeachImageLoader {
     // standalone size requests can stop at the header. custom headers must
     // neither read nor populate the URL-only cache.
     class Bounds implements Cancellation {
-      final Future<?> task = executor.submit(() -> {
-        BitmapFactory.Options options = new BitmapFactory.Options();
+      final BitmapFactory.Options options = new BitmapFactory.Options();
+      final Future<?> task = submit(address, () -> {
         options.inJustDecodeBounds = true;
+        Uri uri = uri(address.toString());
+        return "data".equalsIgnoreCase(uri.getScheme()) ? dataBytes(uri)
+            : decode(uri, headers, (input, length) -> {
+              // only a possible xml document needs the rest of the stream
+              BufferedInputStream stream = new BufferedInputStream(input);
+              stream.mark(1);
+              int first = stream.read();
+              stream.reset();
+              if (first == '<' || first == 0xef || Character.isWhitespace(first)) return readAll(stream, length);
+              BitmapFactory.decodeStream(stream, null, options);
+              return new byte[0];
+            });
+      }, encoded -> {
         try {
-          Uri uri = uri(address.toString());
-          byte[] bytes = "data".equalsIgnoreCase(uri.getScheme()) ? dataBytes(uri)
-              : decode(uri, headers, input -> {
-                // only a possible xml document needs the rest of the stream
-                BufferedInputStream stream = new BufferedInputStream(input);
-                stream.mark(1);
-                int first = stream.read();
-                stream.reset();
-                if (first == '<' || first == 0xef || Character.isWhitespace(first)) return readAll(stream);
-                BitmapFactory.decodeStream(stream, null, options);
-                return null;
-              });
-          if (bytes != null) bounds(bytes, options);
-        } catch (IOException | IllegalArgumentException | SecurityException error) {
+          if (encoded == null) options.outWidth = options.outHeight = 0;
+          else if (encoded.length > 0) bounds(encoded, options);
+        } catch (IllegalArgumentException | SecurityException error) {
           options.outWidth = options.outHeight = 0;
         }
         main.post(() -> {
@@ -401,6 +526,7 @@ final class PeachImageLoader {
     closed = true;
     loading.clear();
     resourceLoads.clear();
+    downloads.shutdownNow();
     executor.shutdownNow();
     prefetched.evictAll();
     int[] cancelled = new int[pending.size()];
@@ -432,14 +558,19 @@ final class PeachImageLoader {
   private <T> T decode(Uri uri, JSONObject headers, Decode<T> decoder) throws IOException {
     String scheme = uri.getScheme();
     if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+      keepResponses(context);
+      Download thread = (Download) Thread.currentThread();
       URL initial = new URL(uri.toString());
       URL current = initial;
       for (int hop = 0; hop <= 5; hop++) {
+        // the loader's cache tells answers apart by their address alone
+        boolean passesCache = headers.length() > 0 && ResponseCache.getDefault() instanceof ImageResponses;
         HttpURLConnection connection = (HttpURLConnection) current.openConnection();
         try {
           connection.setInstanceFollowRedirects(false);
           connection.setConnectTimeout(15000);
           connection.setReadTimeout(15000);
+          if (passesCache) connection.setUseCaches(false);
           boolean keepCredentials = sameOrigin(initial, current);
           for (Iterator<String> keys = headers.keys(); keys.hasNext();) {
             String name = keys.next();
@@ -448,23 +579,28 @@ final class PeachImageLoader {
                 || "proxy-authorization".equalsIgnoreCase(name))) continue;
             connection.setRequestProperty(name, headers.optString(name));
           }
+          // a disconnect does nothing before there is a connection, so a cancel that came by then is met below
+          thread.waitFor(connection::disconnect);
+          connection.connect();
+          thread.waitFor(connection::disconnect);
           int status = connection.getResponseCode();
-          if (status == HttpURLConnection.HTTP_MOVED_PERM || status == HttpURLConnection.HTTP_MOVED_TEMP
-              || status == HttpURLConnection.HTTP_SEE_OTHER || status == 307 || status == 308) {
-            String location = connection.getHeaderField("Location");
-            if (location == null || location.isEmpty() || hop == 5)
-              throw new IOException("Android image redirect failed (" + status + ")");
-            URL next = new URL(current, location);
-            String nextScheme = next.getProtocol();
-            if (!"http".equalsIgnoreCase(nextScheme) && !"https".equalsIgnoreCase(nextScheme))
-              throw new IOException("Unsupported Android image redirect scheme: " + nextScheme);
-            current = next;
-            continue;
-          }
-          if (status < 200 || status >= 300)
-            throw new IOException("Android image request failed (" + status + ")");
-          try (InputStream input = connection.getInputStream()) {
-            return decoder.run(input);
+          // the cache keeps an answer that isn't read once its body is closed, and none that is disconnected before
+          try (InputStream body = status < 400 ? connection.getInputStream() : connection.getErrorStream()) {
+            if (status == HttpURLConnection.HTTP_MOVED_PERM || status == HttpURLConnection.HTTP_MOVED_TEMP
+                || status == HttpURLConnection.HTTP_SEE_OTHER || status == 307 || status == 308) {
+              String location = connection.getHeaderField("Location");
+              if (location == null || location.isEmpty() || hop == 5)
+                throw new IOException("Android image redirect failed (" + status + ")");
+              URL next = new URL(current, location);
+              String nextScheme = next.getProtocol();
+              if (!"http".equalsIgnoreCase(nextScheme) && !"https".equalsIgnoreCase(nextScheme))
+                throw new IOException("Unsupported Android image redirect scheme: " + nextScheme);
+              current = next;
+              continue;
+            }
+            if (status < 200 || status >= 300)
+              throw new IOException("Android image request failed (" + status + ")");
+            return decoder.run(body, connection.getContentLength());
           }
         } finally {
           connection.disconnect();
@@ -476,16 +612,39 @@ final class PeachImageLoader {
       String path = uri.getPath();
       if (path == null || !path.startsWith("/")) throw new IOException("Invalid Android asset URI");
       try (InputStream input = context.getAssets().open(path.substring(1))) {
-        return decoder.run(input);
+        return decoder.run(input, 0);
       }
     }
     if ("file".equals(scheme) || "content".equals(scheme) || "android.resource".equals(scheme)) {
       try (InputStream input = context.getContentResolver().openInputStream(uri)) {
         if (input == null) throw new IOException("Android could not open the image");
-        return decoder.run(input);
+        return decoder.run(input, 0);
       }
     }
     throw new IOException("Unsupported Android image source");
+  }
+
+  // an image stays on disk for the time its headers give it. past that it is asked about at each load, since android
+  // tells this kind of cache no new dates. an app that has set a cache by then keeps its own, and one it sets later
+  // takes this one's place
+  private static void keepResponses(Context context) {
+    synchronized (HttpResponseCache.class) {
+      // android reads and sets the process's cache under this lock, so no request meets the one installed below bare
+      synchronized (ResponseCache.class) {
+        if (keepsResponses || ResponseCache.getDefault() != null) return;
+        keepsResponses = true;
+        // two processes must not share a cache's folder
+        String process = Application.getProcessName();
+        String folder = process.equals(context.getPackageName()) ? "one-images"
+            : "one-images-" + process.replace(':', '-');
+        try {
+          ResponseCache.setDefault(new ImageResponses(
+              HttpResponseCache.install(new File(context.getCacheDir(), folder), KEPT_RESPONSES)));
+        } catch (IOException unavailable) {
+          // the images still load, each from its server
+        }
+      }
+    }
   }
 
   private static LoadedPicture picture(byte[] encoded) throws IOException {
@@ -494,12 +653,12 @@ final class PeachImageLoader {
   }
 
   // the core parses and draws what android cannot decode, an svg
-  private LoadedPicture pictureOrSvg(byte[] encoded, String source) throws IOException {
+  private LoadedPicture pictureOrSvg(byte[] encoded, Address address) throws IOException {
     try {
       return picture(encoded);
     } catch (ImageDecoder.DecodeException undecodable) {
       if (Thread.currentThread().isInterrupted()) return null;
-      long svg = PeachVector.decodeSvg(encoded, source);
+      long svg = PeachVector.decodeSvg(encoded, address.toString());
       if (svg == 0) return new LoadedPicture(null, encoded, 0);
       if (Thread.currentThread().isInterrupted()) {
         PeachVector.releaseSvg(svg);
@@ -522,12 +681,21 @@ final class PeachImageLoader {
     }
   }
 
-  private static byte[] readAll(InputStream input) throws IOException {
-    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-    byte[] buffer = new byte[16384];
-    int count;
-    while ((count = input.read(buffer)) != -1) bytes.write(buffer, 0, count);
-    return bytes.toByteArray();
+  // a server can name any length, so an array of it waits until 4 mb have arrived, and past 32 mb it doubles
+  private static byte[] readAll(InputStream input, int length) throws IOException {
+    int named = Math.min(length, 32 * 1024 * 1024);
+    byte[] bytes = new byte[Math.max(16384, Math.min(named, 4 * 1024 * 1024))];
+    int size = 0;
+    while (true) {
+      int count = input.read(bytes, size, bytes.length - size);
+      if (count > 0) size += count;
+      if (count == -1) return size == bytes.length ? bytes : Arrays.copyOf(bytes, size);
+      if (size < bytes.length) continue;
+      int next = input.read();
+      if (next == -1) return bytes;
+      bytes = Arrays.copyOf(bytes, named > size ? named : size * 2);
+      bytes[size++] = (byte) next;
+    }
   }
 
   private static byte[] dataBytes(Uri uri) {
