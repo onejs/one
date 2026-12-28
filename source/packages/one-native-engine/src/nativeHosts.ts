@@ -9,7 +9,7 @@ export function requireLinuxReleaseHost([platform, arch]: Host = currentHost) {
 
 export function requireWindowsReleaseHost([platform, arch]: Host = currentHost) {
   if (platform !== 'win32' || arch !== 'x64')
-    throw new Error('One Windows release builds require a Windows x64 host')
+    throw new Error('The Windows target requires a Windows x64 host')
 }
 
 // the Android Bun writes an app's AoT image on Linux x86_64: natively there, in a Linux VM on

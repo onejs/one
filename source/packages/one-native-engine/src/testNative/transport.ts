@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type {
   Driver,
@@ -39,6 +40,24 @@ export type NativeApp = {
 }
 
 export type NativeTarget = Exclude<TestTarget, 'headless' | 'web'>
+
+export function desktopLog(root: string) {
+  const stdout = Bun.file(join(root, 'app.stdout'))
+  const stderr = Bun.file(join(root, 'app.stderr'))
+  return {
+    streams: { stdout, stderr },
+    async failure(cause: unknown) {
+      const message = cause instanceof Error ? cause.message : String(cause)
+      const output = await Promise.all(
+        [stdout, stderr].map((file) => file.text().catch(() => '')),
+      )
+      return new Error(
+        [message, ...output.map((s) => s.trim())].filter(Boolean).join('\n'),
+        { cause },
+      )
+    },
+  }
+}
 
 export async function command(
   tool: string,

@@ -381,6 +381,11 @@ jobs:
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/proof" | Out-Null
           Copy-Item .one/captures/windows/windows-message.png "$env:RUNNER_TEMP/proof"
 
+      - name: Edit the Windows app in place
+        shell: powershell
+        timeout-minutes: 4
+        run: ../scripts/windows/proof.ps1 -App dev -HostDirectory "$env:RUNNER_TEMP/app" -Bundle "$env:RUNNER_TEMP/one/one-windows-x64.exe" -Output "$env:RUNNER_TEMP/proof"
+
       - name: Type, scroll and resize
         shell: powershell
         timeout-minutes: 4

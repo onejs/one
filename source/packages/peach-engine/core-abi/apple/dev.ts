@@ -11,6 +11,7 @@ export {
 } from '../../../one-native-engine/src/devTarget'
 export { createCoreDevRoutes } from '../ios/dev-server'
 export { installedAndroidDevHost, openAndroidDevHost } from '../android/dev'
+export { openWindowsDevHost } from '../windows/cli'
 
 export function installedAppleDevHost(
   root: string,

@@ -1,8 +1,8 @@
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { startLinuxDisplay, waitForLinux } from './linuxDisplay'
-import { command, isTestNode, waitForWindow, whenSettled } from './transport'
+import { command, desktopLog, isTestNode, waitForWindow, whenSettled } from './transport'
 import type { OpenOptions } from '../../../one-v3/src/testing/types'
 import type { NativeApp, NativeOptions, TestNode } from './transport'
 
@@ -19,11 +19,10 @@ export function linuxTarget(config: NativeOptions) {
     await access(executable)
     const root = await mkdtemp(join(tmpdir(), 'one-test-linux-'))
     const unix = join(root, 'test.sock')
-    const log = join(root, 'app.log')
+    const log = desktopLog(root)
     try {
       const display = await startLinuxDisplay(root)
       try {
-        await writeFile(log, '')
         const app = Bun.spawn([executable, id, 'One test'], {
           cwd: root,
           env: {
@@ -32,8 +31,7 @@ export function linuxTarget(config: NativeOptions) {
             ONE_TEST_APPEARANCE: options.appearance,
             ONE_TEST_PATH: options.path,
           },
-          stdout: Bun.file(log),
-          stderr: Bun.file(log),
+          ...log.streams,
           windowsHide: true,
         })
         let closed = false
@@ -58,9 +56,7 @@ export function linuxTarget(config: NativeOptions) {
         }
         const request = async (path: string, body?: unknown) => {
           if (app.exitCode !== null || app.signalCode !== null)
-            throw new Error(
-              (await readFile(log, 'utf8')).trim() || 'The Linux app exited',
-            )
+            throw await log.failure('The Linux app exited')
           return fetch('http://localhost/' + path, {
             unix,
             signal: AbortSignal.timeout(3000),
@@ -86,18 +82,15 @@ export function linuxTarget(config: NativeOptions) {
         try {
           await waitForLinux('the first Graphite frame', async () => {
             if (app.exitCode !== null || app.signalCode !== null)
-              throw new Error(
-                (await readFile(log, 'utf8')).trim() || 'The Linux app exited',
-              )
+              throw new Error('The Linux app exited')
             const response = await request('ready').catch(() => undefined)
             if (response?.ok) return true
           })
           await waitForWindow(snapshot, executable)
         } catch (error) {
-          const details = (await readFile(log, 'utf8')).trim()
+          const failure = await log.failure(error)
           await close().catch(() => undefined)
-          if (details) throw new Error(details, { cause: error })
-          throw error
+          throw failure
         }
         return {
           snapshot,

@@ -1,29 +1,41 @@
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { access, mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { removeRetrying } from '@one/bundler/host-files'
 import { nativeTestConnection } from './connection'
-import { command, isTestNode, waitForWindow, whenSettled } from './transport'
+import { command, desktopLog, isTestNode, waitForWindow, whenSettled } from './transport'
 import type { OpenOptions } from '../../../one-v3/src/testing/types'
 import type { NativeApp, NativeOptions, TestNode } from './transport'
 
 const capture = String.raw`
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Drawing,UIAutomationClient,UIAutomationTypes
+Add-Type -AssemblyName System.Drawing
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class Capture {
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out Rect bounds, int size);
   [DllImport("dwmapi.dll")] public static extern int DwmFlush();
+  public static Rect Bounds(uint pid) {
+    var window = GetAncestor(GetForegroundWindow(), 3);
+    uint owner;
+    GetWindowThreadProcessId(window, out owner);
+    if (owner != pid) throw new InvalidOperationException("Bring the test app to the front to capture it");
+    Rect bounds;
+    Marshal.ThrowExceptionForHR(DwmGetWindowAttribute(window, 9, out bounds, Marshal.SizeOf(typeof(Rect))));
+    return bounds;
+  }
 }
 '@
 [Capture]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null
-$window = (Get-Process -Id $env:ONE_CAPTURE_PID).MainWindowHandle
-if (!$window -or $window -ne [Capture]::GetForegroundWindow()) { throw 'Bring the test app to the front to capture it' }
 [Capture]::DwmFlush() | Out-Null
-$bounds = [Windows.Automation.AutomationElement]::FromHandle($window).Current.BoundingRectangle
-$image = [Drawing.Bitmap]::new([int]$bounds.Width, [int]$bounds.Height)
+$bounds = [Capture]::Bounds($env:ONE_CAPTURE_PID)
+$image = [Drawing.Bitmap]::new(($bounds.Right - $bounds.Left), ($bounds.Bottom - $bounds.Top))
 $graphics = [Drawing.Graphics]::FromImage($image)
 try {
   $graphics.CopyFromScreen([int]$bounds.Left, [int]$bounds.Top, 0, 0, $image.Size)
@@ -43,7 +55,7 @@ export function windowsTarget(config: NativeOptions) {
   return async (options: OpenOptions): Promise<NativeApp> => {
     await access(executable)
     const root = await mkdtemp(join(tmpdir(), 'one-test-windows-'))
-    const log = join(root, 'app.log')
+    const log = desktopLog(root)
     const connection = nativeTestConnection('Windows')
     let app: Bun.Subprocess | undefined
     let closed = false
@@ -56,15 +68,13 @@ export function windowsTarget(config: NativeOptions) {
           const timer = setTimeout(() => app?.kill(), 2500)
           try {
             if ((await app.exited) !== 0)
-              throw new Error(
-                (await readFile(log, 'utf8')).trim() || 'The Windows test app failed',
-              )
+              throw await log.failure('The Windows test app failed')
           } finally {
             clearTimeout(timer)
           }
         }
       } finally {
-        await rm(root, { recursive: true, force: true })
+        await removeRetrying(root, { recursive: true, force: true })
       }
     }
     try {
@@ -77,9 +87,7 @@ export function windowsTarget(config: NativeOptions) {
           ONE_TEST_PATH: options.path,
           ONE_TEST_APPEARANCE: options.appearance,
         },
-        stdout: Bun.file(log),
-        stderr: Bun.file(log),
-        windowsHide: true,
+        ...log.streams,
       })
       const pid = app.pid
       const { request } = connection
@@ -128,10 +136,9 @@ export function windowsTarget(config: NativeOptions) {
         close,
       }
     } catch (error) {
-      const details = await readFile(log, 'utf8').catch(() => '')
+      const failure = await log.failure(error)
       await close().catch(() => {})
-      if (details.trim()) throw new Error(details.trim(), { cause: error })
-      throw error
+      throw failure
     }
   }
 }

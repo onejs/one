@@ -1,7 +1,7 @@
 param(
   [Parameter(Mandatory)][string]$HostDirectory,
   [Parameter(Mandatory)][string]$Output,
-  [Parameter(Mandatory)][ValidateSet('starter', 'team-machine', 'winui', 'webview', 'installed')][string]$App,
+  [Parameter(Mandatory)][ValidateSet('starter', 'team-machine', 'winui', 'webview', 'installed', 'dev')][string]$App,
   [Parameter(Mandatory)][string]$Bundle
 )
 $ErrorActionPreference = 'Stop'
@@ -184,6 +184,66 @@ function Assert-ControlBounds($Element, $MinimumHeight) {
   $bounds = $Element.Current.BoundingRectangle
   if ($Element.Current.IsOffscreen -or $bounds.IsEmpty -or $bounds.Height -lt $MinimumHeight) {
     throw "The native control is clipped ($bounds)"
+  }
+}
+
+if ($App -eq 'dev') {
+  $route = Join-Path $HostDirectory 'routes/index.tsx'
+  $original = [IO.File]::ReadAllText($route)
+  $stdout = Join-Path $Output 'dev-stdout.log'
+  $stderr = Join-Path $Output 'dev-stderr.log'
+  $window = [IntPtr]::Zero
+  $server = $null
+  $process = $null
+  function Edit-Page([string] $Label) {
+    [IO.File]::WriteAllText($route, $original.Replace('Installed One app', $Label))
+  }
+  try {
+    [IO.File]::WriteAllText($route, 'export default function BadStartup( {')
+    $server = Start-Process $Bundle -ArgumentList @('dev', '--target', 'windows', '--root', "`"$HostDirectory`"", '--port', '0') -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+    $process = Wait-For $server 'the native Windows development host' {
+      $candidate = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($server.Id) AND Name='one-windows-host.exe'"
+      if ($candidate) { Get-Process -Id $candidate.ProcessId }
+    }
+    Wait-For $process 'a reported first compile error' {
+      Select-String -Quiet -SimpleMatch '/native.bundle failed' -Path $stderr
+    } | Out-Null
+    $window = Wait-For $process 'the native development window' {
+      $visible = [Desktop]::VisibleWindows($process.Id)
+      foreach ($handle in $visible) {
+        $rect = [Desktop]::Bounds($handle)
+        if (($rect.Right - $rect.Left) -gt 500) { return $handle }
+      }
+    }
+    if (-not [Desktop]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 0, 0, 0x0005)) { throw 'Could not position the development window' }
+    Edit-Page 'After initial error'
+    Wait-For $process 'the corrected initial route' { Find-Element $window 'After initial error' } | Out-Null
+    Edit-Page 'Live edit'
+    Wait-For $process 'an edit in the same window' { Find-Element $window 'Live edit' } | Out-Null
+    Save-Window $window 'dev-edit'
+    $offset = (Get-Item $stderr).Length
+    [IO.File]::WriteAllText($route, 'export default function BadUpdate( {')
+    Wait-For $process 'a reported edit error' { (Get-Item $stderr).Length -gt $offset } | Out-Null
+    Edit-Page 'After edit error'
+    Wait-For $process 'recovery after a bad edit' { Find-Element $window 'After edit error' } | Out-Null
+    [IO.File]::WriteAllText($route, "throw new Error('throw in dev route')`n" + $original)
+    Wait-For $process 'the route error' { Select-String -Quiet -SimpleMatch 'throw in dev route' -Path $stderr } | Out-Null
+    Edit-Page 'After module error'
+    Wait-For $process 'recovery after a throwing route' { Find-Element $window 'After module error' } | Out-Null
+    Save-Window $window 'dev-recovered'
+    Stop-Process -Id $server.Id
+    if (-not $process.WaitForExit(10000)) { throw 'The Windows host outlived one dev' }
+    if ($process.ExitCode -ne 0) { throw "App exited with code $($process.ExitCode)" }
+    Write-Host 'Windows dev opened, refreshed, recovered and closed in the same process.'
+  } finally {
+    if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id }
+    if ($process -and -not $process.HasExited) {
+      if ($window -ne [IntPtr]::Zero) { Save-Window $window 'dev-failure' }
+      Stop-Process -Id $process.Id
+    }
+    [IO.File]::WriteAllText($route, $original)
+    if (Test-Path $stdout) { Get-Content $stdout -Tail 12 }
+    if (Test-Path $stderr) { Get-Content $stderr -Tail 20 }
   }
 }
 

@@ -318,17 +318,15 @@ async function runCommand(
     target === 'ios-simulator' ||
     target === 'macos' ||
     target === 'ios' ||
-    target === 'android'
+    target === 'android' ||
+    target === 'windows'
       ? target
       : undefined
   if (target !== undefined && !devTarget) throw new Error(oneCommandUsage('dev'))
   const androidDev = devTarget === 'android'
   if (androidDev) requireAndroidCompilerHost()
-  if (
-    devTarget &&
-    !androidDev &&
-    (process.platform !== 'darwin' || process.arch !== 'arm64')
-  )
+  else if (devTarget === 'windows') requireWindowsReleaseHost()
+  else if (devTarget && (process.platform !== 'darwin' || process.arch !== 'arm64'))
     throw new Error('Native development requires an Apple Silicon Mac with Xcode')
   if (
     devTarget === 'ios-simulator' &&
@@ -471,7 +469,7 @@ async function runCommand(
   const { createWebDevServer } = await import('./web')
   const { loadOneOptions, loadProjectRoutes } =
     await import('@one/bundler/project-options')
-  const platform = devTarget === 'macos' ? 'macos' : androidDev ? 'android' : 'ios'
+  const platform = !devTarget || devTarget === 'ios-simulator' ? 'ios' : devTarget
   process.env.NODE_ENV = 'development'
   if (devTarget) process.env.ONE_PLATFORM = platform
   const oneOptions = await loadOneOptions(root)
@@ -514,7 +512,11 @@ async function runCommand(
         devTarget === 'macos' && installed.runtime
           ? compiler.installedAppleDevHost(root, devTarget, installed.runtime).macFacades
           : undefined,
-      build: (output: string, url: URL) => buildTarget(devTarget, output, url),
+      windowsRuntime: devTarget === 'windows' ? installed.runtime : undefined,
+      build:
+        devTarget === 'windows'
+          ? undefined
+          : (output: string, url: URL) => buildTarget(devTarget, output, url),
       buildTarget,
     }
     return { ...compiler, dependencyRoot, host }
@@ -551,8 +553,9 @@ async function runCommand(
       },
     },
   })
+  let closeWindow: (() => Promise<number>) | undefined
   const stop = async () => {
-    await server.close()
+    await Promise.all([server.close(), closeWindow?.()])
     process.exit()
   }
   process.once('SIGTERM', stop)
@@ -565,7 +568,27 @@ async function runCommand(
       const { nativeTargetNames } = await import('./nativeRelease')
       const build = targetPackages.host?.build
       let appName: string
-      if (devTarget === 'android') {
+      if (devTarget === 'windows') {
+        const runtime = targetPackages.host?.windowsRuntime
+        if (!runtime)
+          throw new Error('Windows development requires the installed framework')
+        const manifest = oneOptions.native && oneOptions.native.app
+        appName = (manifest && (manifest.displayName || manifest.name)) || 'One'
+        const child = await targetPackages.openWindowsDevHost(
+          root,
+          runtime,
+          appName,
+          server.url,
+        )
+        closeWindow = async () => {
+          await child.stdin.end()
+          return child.exited
+        }
+        void child.exited.then((code) => {
+          if (code !== 0) console.error(`The Windows app exited with code ${code}`)
+          closeWindow = undefined
+        })
+      } else if (devTarget === 'android') {
         const buildTarget = targetPackages.host?.buildTarget
         if (!buildTarget)
           throw new Error('Android development requires the installed framework')

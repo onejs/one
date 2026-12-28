@@ -161,7 +161,15 @@ class Host {
     hwnd_ = winrt::Microsoft::UI::GetWindowFromWindowId(window_.Id());
     check_bool(SetWindowSubclass(hwnd_, settingsChanged, 0, reinterpret_cast<DWORD_PTR>(this)));
     window_.Title(title);
-    window_.Resize({960, 640});
+    // the system cascades new windows past the desktop edge on small test displays.
+    if (GetEnvironmentVariableW(L"ONE_TEST_CONNECTION", nullptr, 0)) {
+      RECT area{};
+      check_bool(SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0));
+      window_.MoveAndResize({area.left, area.top, std::min(960L, area.right - area.left),
+          std::min(640L, area.bottom - area.top)});
+    } else {
+      window_.Resize({960, 640});
+    }
     window_.AssociateWithDispatcherQueue(queue_.DispatcherQueue());
     window_.Closing([this](auto const&, auto const& args) {
       args.Cancel(true);

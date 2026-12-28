@@ -1122,7 +1122,11 @@ void Controls::layout(peach_core* core, peach_surface surface, float scale) {
 void Controls::testInput(peach_node node, const std::optional<std::string>& value) {
   const auto& control = controls_.at(node);
   if (!control.visible() || !control.interactive()) throw std::runtime_error("the control is not visible");
+  const auto peer = Automation::Peers::FrameworkElementAutomationPeer::CreatePeerForElement(control.element);
+  if (!peer || !peer.IsEnabled()) throw std::runtime_error("the control is not enabled");
   if (control.kind == L"text" || control.kind == L"password") {
+    if (value && control.kind == L"text" && control.element.as<TextBox>().IsReadOnly())
+      throw std::runtime_error("the field is read-only");
     focus(node, true);
     if (!value) return;
     if (control.kind == L"text") control.element.as<TextBox>().Text(to_hstring(*value));
@@ -1131,8 +1135,6 @@ void Controls::testInput(peach_node node, const std::optional<std::string>& valu
   }
   if (value) throw std::runtime_error("the target is not an editable control");
   using Automation::Peers::PatternInterface;
-  const auto peer = Automation::Peers::FrameworkElementAutomationPeer::CreatePeerForElement(control.element);
-  if (!peer || !peer.IsEnabled()) throw std::runtime_error("the control is not enabled");
   if (auto action = peer.GetPattern(PatternInterface::Invoke).try_as<Automation::Provider::IInvokeProvider>())
     action.Invoke();
   else if (auto toggle = peer.GetPattern(PatternInterface::Toggle).try_as<Automation::Provider::IToggleProvider>())
