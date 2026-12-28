@@ -2431,7 +2431,9 @@ type Container = {
     nextSheet: number
     nextVectorStyle: number
     body?: ElementFacts
-    documentStyle?: ElementFacts['inlineStyle']
+    rootStyle?: ElementFacts['inlineStyle']
+    // an update can bring this client to an app whose core gives <html>'s record to the root node
+    takesHtmlStyle: boolean
   }
   commits: number
   committing: boolean
@@ -5883,14 +5885,34 @@ const ROOT_CSS: Record<'document' | 'native', ElementFacts> = {
   native: { style: { display: 'flex', flexDirection: 'column', margin: 0, padding: 0 } },
 }
 
+// what <html> hands down to the page. the core keeps an html element above the root node
+// for these; the root node, which plays body, draws the box the rest of <html>'s style is of.
+// its color-scheme stays there with the colors that depend on it: a dark html turns text without
+// a color white, and the window behind the page keeps the system's scheme
+const HTML_INHERITED = new Set(
+  'border-collapse border-spacing caption-side cursor font font-family font-size font-style font-variant font-variant-caps font-variant-numeric font-variation-settings font-weight hyphens image-rendering letter-spacing line-height list-style list-style-position list-style-type overflow-wrap pointer-events text-align text-align-last text-size-adjust text-transform text-underline-offset text-wrap text-wrap-mode text-wrap-style visibility white-space word-break word-spacing word-wrap -webkit-text-size-adjust'.split(
+    ' ',
+  ),
+)
+const inheritsFromHtml = (property: string) =>
+  property.startsWith('--') || HTML_INHERITED.has(property)
+
+// an em or lh in <html>'s own box is of <html>'s font, which rem and rlh name on the root node too
+const HTML_LENGTH =
+  /url\([^)]*\)|"[^"]*"|'[^']*'|(?<![\w#-])([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(em|lh)\b/gi
+const ofHtmlFont = (value: string) =>
+  value.replace(HTML_LENGTH, (whole, count?: string, unit?: string) =>
+    unit ? `${count}r${unit}` : whole,
+  )
+
 function syncRootCSS(container: Container, blockRoot: boolean) {
   const css = container.nativeCSS
   if (!css) return
   const base = blockRoot ? ROOT_CSS.document : ROOT_CSS.native
-  const body = css.documentStyle?.size
+  const body = css.rootStyle?.size
     ? {
         ...base,
-        inlineStyle: new Map([...reactInlineStyle(base.style), ...css.documentStyle]),
+        inlineStyle: new Map([...reactInlineStyle(base.style), ...css.rootStyle]),
       }
     : base
   const first = !css.body
@@ -6761,7 +6783,12 @@ function makeContainer(
   return {
     core,
     nativeCSS: core.extension('css-cascade-v1')
-      ? { sheets: new Map(), nextSheet: 0, nextVectorStyle: 0 }
+      ? {
+          sheets: new Map(),
+          nextSheet: 0,
+          nextVectorStyle: 0,
+          takesHtmlStyle: core.extension('css-html-style-v1') === 1,
+        }
       : undefined,
     commits: 0,
     committing: false,
@@ -6870,6 +6897,10 @@ function rootHandle(
   unsubscribeRefresh?: () => void,
   shareUrgentWork?: PeachRoot['shareUrgentWork'],
 ): PeachRoot {
+  let htmlNode: PeachNode | undefined
+  let htmlStyled = false
+  const standsOnHtml = (property: string) =>
+    container.nativeCSS?.takesHtmlStyle === true && inheritsFromHtml(property)
   const viewportElement = (tag: 'html' | 'body') =>
     new (class extends ElementAttributes {
       readonly dom = { tag, props: {} }
@@ -6889,18 +6920,44 @@ function rootHandle(
           ? (container.core.styleViewport?.().height ?? super.clientHeight)
           : super.clientHeight
       }
+      styleNode(property: string) {
+        if (tag === 'body' || !standsOnHtml(property)) return this.node
+        htmlNode ??= container.core.querySelector(
+          this.node,
+          SelectorQuery.closest,
+          'html',
+          compileDOMSelector,
+        )[0]
+        return htmlNode ?? this.node
+      }
       protected attributesWritten(name: string) {
         const css = container.nativeCSS
         if ((name !== 'style' && name !== 'dir') || !css) return
         // the document element's dir sets the page's direction, as a browser's does
         const dir = html.dir === 'auto' ? '' : (html.dir ?? '')
         if (name === 'dir') container.core.documentDirection?.(dir)
-        css.documentStyle = new Map([
+        const htmlStyle = [...(elementFacts(html, html.dom.props).inlineStyle ?? [])]
+        css.rootStyle = new Map([
           ...(dir ? [['direction', { value: dir, important: false }] as const] : []),
-          ...(elementFacts(html, html.dom.props).inlineStyle ?? []),
+          ...htmlStyle
+            .filter(([property]) => !standsOnHtml(property))
+            .map(
+              ([property, { value, important }]) =>
+                [
+                  property,
+                  { value: css.takesHtmlStyle ? ofHtmlFont(value) : value, important },
+                ] as const,
+            ),
           ...(elementFacts(body, body.dom.props).inlineStyle ?? []),
         ])
         syncRootCSS(container, container.blockRoot)
+        const inherited = new Map(
+          htmlStyle.filter(([property]) => standsOnHtml(property)),
+        )
+        if (tag === 'html' && name === 'style' && (inherited.size || htmlStyled)) {
+          transaction(container).setHtmlStyle(container.root.node, inherited)
+          htmlStyled = inherited.size > 0
+        }
         if (!container.committing) flushCoreCommit(container)
       }
     })()

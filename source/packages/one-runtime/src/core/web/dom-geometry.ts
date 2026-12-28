@@ -60,6 +60,11 @@ export abstract class ElementGeometry {
     )
   }
 
+  // the node whose computed style answers for a property
+  styleNode(_property: string) {
+    return this.node
+  }
+
   geometry(): PeachNodeGeometry {
     return this.isConnected ? this.container.core.nodeGeometry(this.node) : EMPTY
   }

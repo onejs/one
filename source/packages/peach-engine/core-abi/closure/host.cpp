@@ -57,6 +57,7 @@ static void contract() {
   peach_core* core = nullptr;
   check(peach_core_create(nullptr, &core) == PEACH_OK);
   check(peach_core_extension("closure-v1") == 1);
+  check(peach_core_extension("css-html-style-v1") == 1);
   check(peach_core_extension("unknown") == 0);
   peach_surface surface;
   peach_device device{};
@@ -171,7 +172,7 @@ static void contract() {
   using Styles = std::vector<std::pair<std::string_view, std::string_view>>;
   std::vector<uint8_t> cssRecord;
   const auto cssStyle = [&](peach_node node, const Styles& declarations,
-      std::string_view tag = "div", std::string_view placeholder = {}) {
+      std::string_view tag = "div", std::string_view placeholder = {}, bool virtualElement = false) {
     cssRecord.clear();
     const auto word = [&](uint32_t value) {
       const auto* bytes = reinterpret_cast<const uint8_t*>(&value);
@@ -182,7 +183,7 @@ static void contract() {
       cssRecord.insert(cssRecord.end(), value.begin(), value.end());
     };
     // tag, attributes and inline declarations in the css element record
-    word(placeholder.empty() ? 1 | 16 : 1 | 8 | 16);
+    word((placeholder.empty() ? 1 | 16 : 1 | 8 | 16) | (virtualElement ? 32 : 0));
     text(tag);
     if (!placeholder.empty()) { word(1); text("placeholder"); text(placeholder); }
     word(declarations.size());
@@ -342,6 +343,40 @@ static void contract() {
   check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
   cssStyle(narrowed.back(), {{"position", "absolute"}, {"min-height", "min-content"}});
   stand(narrowed, {{0, {}, {0, 0, 200, 0}}, {1, {}, {0, 0, 100, 10}}});
+  peach_core_destroy(core);
+
+  // the style of <html>, which the client writes on its root node, sizes each length in rem; the root node's
+  // own, which is <body>'s, sizes none
+  check(peach_core_create(nullptr, &core) == PEACH_OK);
+  check(peach_surface_create(core, &device, &surface) == PEACH_OK);
+  check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  check(peach_txn_create(txn, PEACH_NODE_BOX, &root) == PEACH_OK);
+  cssStyle(root, {{"font-size", "20px"}}, "body", {}, true);
+  check(peach_surface_set_root(core, surface, root) == PEACH_OK);
+  const auto sized = cssNode(PEACH_NODE_BOX, root, {{"width", "10rem"}, {"height", "1em"}});
+  check(peach_txn_observe(txn, sized, PEACH_CLOSURE_FRAME) == PEACH_OK);
+  const auto sizes = [&](double width, double height, std::source_location location = std::source_location::current()) {
+    check(peach_txn_commit(txn) == PEACH_OK);
+    check(peach_core_frame(core, surface, 0) == PEACH_OK);
+    peach_rect laid;
+    check(peach_node_frame(core, sized, &laid) == PEACH_OK);
+    check(laid.width == width && laid.height == height, location);
+    check(peach_txn_begin(core, surface, &txn) == PEACH_OK);
+  };
+  sizes(160, 20);
+  cssStyle(root, {{"font-size", "32px"}}, "html", {}, true);
+  sizes(320, 20);
+  cssStyle(root, {{"font-size", "40px"}}, "body", {}, true);
+  sizes(320, 40);
+  cssStyle(root, {}, "body", {}, true);
+  sizes(320, 32);
+  cssStyle(root, {{"font-size", "32px"}, {"line-height", "50px"}}, "html", {}, true);
+  cssStyle(sized, {{"width", "10rem"}, {"height", "1rlh"}});
+  sizes(320, 50);
+  cssStyle(root, {}, "html", {}, true);
+  cssStyle(sized, {{"width", "10rem"}, {"height", "1em"}});
+  sizes(160, 16);
+  check(peach_txn_commit(txn) == PEACH_OK);
   peach_core_destroy(core);
 
   // an img must not replace the sized border or mask raster of the same svg

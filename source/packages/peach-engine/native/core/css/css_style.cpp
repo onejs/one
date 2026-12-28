@@ -943,9 +943,11 @@ void peach_core_impl::cssStyleElement(CssHost& host, int slot, std::span<const u
                                      CssElementBatch* batch) {
   auto& style = ensureDocument(host);
   auto& document = style.document;
-  const auto node = styleNode(host, slot);
   auto& input = style.elementInput;
   if (!readElement<true>(bytes, input, batch)) return;
+  // the client's root node plays body, and the container above it html
+  if ((input.flags & kVirtual) && input.tag == "html") slot = host.container();
+  const auto node = styleNode(host, slot);
   if (input.flags & kClassReference) {
     const auto* name = batch ? batch->className(input.classId, input.flags & kResidentClass) : nullptr;
     if (!name) return;

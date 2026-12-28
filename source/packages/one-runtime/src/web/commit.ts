@@ -1,5 +1,6 @@
 import { packedListRecord, readPackedListRecord } from '../core/native/list-record'
 import { CssRecords, type ElementFacts } from '../core/web/css-records'
+import type { InlineStyle } from '../core/web/dom-inline-style'
 import { domListenRecord, type DomListen } from '../core/web/dom-route-record'
 import { HANDLE_HIGH, handleHigh, handleLow, handleOf } from '../core/web/handle'
 import {
@@ -283,6 +284,18 @@ export class Commit {
   ) {
     const offset = this.payload.element(tag, next, prior, virtual, svgReference, node < 0)
     if (offset !== undefined) this.appendCss(node, offset)
+  }
+  // the html element the core keeps above the root node, which no node of the client names
+  setHtmlStyle(root: PeachNode, inlineStyle: InlineStyle) {
+    const offset = this.payload.element(
+      'html',
+      { inlineStyle },
+      undefined,
+      true,
+      undefined,
+      true,
+    )
+    if (offset !== undefined) this.appendCss(root, offset)
   }
   setCssInlineSuffix(
     node: PeachNode,

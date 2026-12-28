@@ -2110,7 +2110,8 @@ extern "C" uint32_t peach_core_extension(const char* name) {
       !std::strcmp(name, "permissions-v1")) return 1;
 #endif
 #ifndef PEACH_NO_CSS_CASCADE
-  if (!std::strcmp(name, "css-cascade-v1") || !std::strcmp(name, "packed-css-creation-v1")) return 1;
+  if (!std::strcmp(name, "css-cascade-v1") || !std::strcmp(name, "packed-css-creation-v1") ||
+      !std::strcmp(name, "css-html-style-v1")) return 1;
 #if defined(__APPLE__)
   if (!std::strcmp(name, "css-commit-text-v1") || !std::strcmp(name, "resident-css-classes-v1") ||
       !std::strcmp(name, "resident-css-classes-v2")) return 1;

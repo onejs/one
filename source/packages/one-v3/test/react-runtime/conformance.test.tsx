@@ -47,6 +47,7 @@ import { counterChain, list, sparseCounter } from './fixtures'
 import { memoryContainer, memoryHost, textContent } from './memory'
 import { createOneRoot } from './one'
 import { createStockRoot } from './stock'
+import type { ElementAttributes } from '../../../one-runtime/src/core/web/dom-attributes'
 import type { HostPreparation, Work } from '../../src/react-runtime/hostContract'
 import type { ComponentRender } from '../../src/react-runtime/renderDiagnostics'
 
@@ -3844,4 +3845,126 @@ describe('same-frame native updates', () => {
     expect(drawn.length).toBeGreaterThan(5)
     expect(drawn.every((values) => values.size === 1)).toBe(true)
   })
+})
+
+test.each([
+  ['keeps the inline style of <html> apart from that of <body>', true],
+  ['writes both styles on <body> for a core that takes none of <html>', false],
+])('the root of an app %s', async (_name, takesHtmlStyle) => {
+  const { ONE_REACT_RUNTIME, ONE_PLATFORM } = process.env
+  process.env.ONE_REACT_RUNTIME = 'one'
+  process.env.ONE_PLATFORM = 'ios'
+  const { createRoot } = await import('../../../one-runtime/src/web/react-client')
+  const { CommitOp } = await import('../../../one-runtime/src/web/commit')
+  const { COMMIT_WORDS } = await import('../../../one-runtime/src/web/coreContract')
+  const { document, getComputedStyle } = await import(
+    '../../../one-runtime/src/web/dom-window'
+  )
+  const rootNode = 1
+  const htmlNode = 99
+  // the inline declarations each element of the root was last given
+  const styles: Record<string, Record<string, string>> = {}
+  const read = (payload: Uint8Array, start: number) => {
+    const view = new DataView(payload.buffer, payload.byteOffset)
+    let at = start
+    const word = () => view.getUint32((at += 4) - 4, true)
+    const text = () => {
+      const length = word()
+      if (length === 0xffffffff) return ''
+      return new TextDecoder().decode(payload.subarray(at, (at += length)))
+    }
+    const flags = word()
+    const tag = flags & 1 ? text() : 'body'
+    if (flags & 2) text()
+    if (flags & 4) text()
+    if (flags & 8) for (let left = word() * 2; left > 0; left--) text()
+    if (!(flags & 16)) return
+    styles[tag] = Object.fromEntries(
+      Array.from({ length: word() }, () => {
+        const name = text()
+        word()
+        return [name, text()]
+      }),
+    )
+  }
+  let nodes = 0
+  const core = {
+    extension: (name: string) =>
+      Number(
+        name === 'css-cascade-v1' || (takesHtmlStyle && name === 'css-html-style-v1'),
+      ),
+    begin: () => ({ commit() {}, abandon() {} }),
+    cssMaskSupports: () => true,
+    applyCommit(
+      _surface: number,
+      words: Uint32Array,
+      payload: Uint8Array,
+      results: number,
+    ) {
+      const reply = new Uint32Array(results)
+      for (let at = 0; at < words.length; at += COMMIT_WORDS) {
+        if (words[at] === CommitOp.create) reply[3 + 2 * reply[0]!++] = ++nodes
+        else if (words[at] === CommitOp.cssElement && words[at + 1] === rootNode)
+          read(payload, words[at + 9]!)
+      }
+      return reply
+    },
+    querySelector: () => [htmlNode],
+    computedValue: (node: number, property: string) => `${property} of ${node}`,
+  }
+  const root = createRoot(core as unknown as Parameters<typeof createRoot>[0], 1 as never)
+  try {
+    root.render(<main />)
+    const html = document.documentElement as ElementAttributes
+    const body = document.body as ElementAttributes
+    const computed = (element: ElementAttributes, property: string) =>
+      getComputedStyle(element).getPropertyValue(property)
+    html.style.setProperty('background-color', 'red')
+    expect(styles.html).toBeUndefined()
+    html.style.setProperty('font-size', '32px')
+    html.style.setProperty('--gap', '1em')
+    html.style.setProperty('padding', '1em calc(2px + -.5em)')
+    html.style.setProperty('min-height', '2lh')
+    html.style.setProperty('background-image', 'url(1em.png)')
+    html.style.setProperty('color-scheme', 'dark')
+    body.style.setProperty('font-size', '20px')
+    if (!takesHtmlStyle) {
+      expect(styles).toEqual({
+        body: {
+          'background-color': 'red',
+          '--gap': '1em',
+          padding: '1em calc(2px + -.5em)',
+          'min-height': '2lh',
+          'background-image': 'url(1em.png)',
+          'color-scheme': 'dark',
+          'font-size': '20px',
+        },
+      })
+      expect(computed(html, 'font-size')).toBe(`font-size of ${rootNode}`)
+      return
+    }
+    expect(styles).toEqual({
+      html: { 'font-size': '32px', '--gap': '1em' },
+      body: {
+        'background-color': 'red',
+        padding: '1rem calc(2px + -.5rem)',
+        'min-height': '2rlh',
+        'background-image': 'url(1em.png)',
+        'color-scheme': 'dark',
+        'font-size': '20px',
+      },
+    })
+    expect(computed(html, 'font-size')).toBe(`font-size of ${htmlNode}`)
+    expect(computed(html, 'background-color')).toBe(`background-color of ${rootNode}`)
+    expect(computed(body, 'font-size')).toBe(`font-size of ${rootNode}`)
+    html.style.removeProperty('font-size')
+    expect(styles.html).toEqual({ '--gap': '1em' })
+    html.style.removeProperty('--gap')
+    expect(styles.html).toEqual({})
+  } finally {
+    root.unmount()
+    for (const [name, value] of Object.entries({ ONE_REACT_RUNTIME, ONE_PLATFORM }))
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+  }
 })
