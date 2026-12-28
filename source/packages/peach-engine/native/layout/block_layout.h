@@ -115,6 +115,7 @@ struct Style {
   bool replaced = false;
   bool fixed = false;
   bool inlineAtomic = false;
+  bool usesAtomicLayout() const { return display == kAtomic || inlineAtomic; }
   bool fixedContainingBlock = false;
   bool recordContentBox = false;
   bool recordMarginBox = false;
@@ -324,6 +325,10 @@ class Tree {
   virtual Size layoutAtomic(int32_t node, double borderWidth, double containingWidth,
                             double containingHeight, double borderHeight = NAN,
                             double* firstBaseline = nullptr) = 0;
+  // whether a flex box without a position holds absolute boxes that belong to a containing block around it
+  virtual bool holdsOuterAbsolutes(int32_t node) = 0;
+  // containing is relative to the flex box's border box
+  virtual void layoutOuterAbsolutes(int32_t node, const InlineRect& containing) = 0;
   virtual IntrinsicSize intrinsicSize(int32_t node) = 0;
   // the border box width that min-content or max-content gives an atomic box, whatever its own width and limits
   virtual double contentWidth(int32_t node, Size containing, Unit keyword) = 0;

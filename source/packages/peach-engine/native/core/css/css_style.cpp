@@ -1517,6 +1517,8 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
         }
       }
     }
+    if (element->html && (tag == "fieldset" || tag == "legend"))
+      host.setFieldsetPart(node.slot, tag == "legend");
     if (element->html && (tag == "button" || tag == "input"))
       context.layout |= host.setCentersContent(node.slot, tag == "button" || style->document.isInputButton(*element));
     const auto& text = after.text();

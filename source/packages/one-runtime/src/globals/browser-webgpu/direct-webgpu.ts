@@ -73,30 +73,44 @@ function browserWebGpuClasses(): DirectWebGpuClasses | undefined {
 
 // webkit frees a destroyed texture's metal memory when its js wrappers are collected, and the
 // wrappers are too small to start a collection. an unused buffer as large as the textures
-// waiting on it counts toward the next one.
+// waiting on it counts toward the next one. small textures still occupy metal tile pages, so
+// count at least 64 KB per texture, and let trim flush a nudge once wgpuTextureRelease runs.
 const COLLECTED_TEXTURE_BYTES = 32 * 1024 * 1024
+const TRIM_COLLECT_BYTES = 128 * 1024 * 1024
+const MIN_COLLECTED_TEXTURE_BYTES = 64 * 1024
 function destroyAndCollect(destroy: (texture: GPUTexture) => void) {
   let waiting = 0
-  return (texture: GPUTexture) => {
-    waiting +=
-      texture.width *
-      texture.height *
-      texture.depthOrArrayLayers *
-      texture.sampleCount *
-      (texture.format.startsWith('rgba16') ? 8 : 4)
-    destroy(texture)
-    if (waiting < COLLECTED_TEXTURE_BYTES) return
-    new ArrayBuffer(waiting)
-    waiting = 0
+  let destroyedSinceCollect = false
+  return {
+    destroy(texture: GPUTexture) {
+      const bytes =
+        texture.width *
+        texture.height *
+        texture.depthOrArrayLayers *
+        texture.sampleCount *
+        (texture.format.startsWith('rgba16') ? 8 : 4)
+      waiting += Math.max(MIN_COLLECTED_TEXTURE_BYTES, bytes)
+      destroyedSinceCollect = true
+      destroy(texture)
+      if (waiting < COLLECTED_TEXTURE_BYTES) return
+      new ArrayBuffer(waiting)
+      waiting = 0
+    },
+    collectPending() {
+      if (!destroyedSinceCollect) return
+      new ArrayBuffer(Math.max(waiting, TRIM_COLLECT_BYTES))
+      waiting = 0
+      destroyedSinceCollect = false
+    },
   }
 }
 
 // a collection can still leave more than a gigabyte waiting on a desktop heap, so a large render
 // target goes to the next request for the same kind instead, blank as a new texture is.
 const REUSED_TEXTURE_BYTES = 1024 * 1024
-const KEPT_TEXTURE_BYTES = 160 * 1024 * 1024
-const KEPT_OF_A_KIND = 4
-const KEPT_MS = 5000
+const KEPT_TEXTURE_BYTES = 48 * 1024 * 1024
+const KEPT_OF_A_KIND = 2
+const KEPT_MS = 2000
 const RENDER_ATTACHMENT = 0x10
 const TRANSIENT_ATTACHMENT = 0x20
 function reuseRenderTargets(
@@ -112,11 +126,14 @@ function reuseRenderTargets(
   const kindOf = (width: number, height: number, format: string, usage: number) =>
     `${width} ${height} ${format} ${usage}`
   const release = () => {
+    clearTimeout(expiry)
+    expiry = undefined
     for (const textures of kept.values()) for (const texture of textures) destroy(texture)
     kept.clear()
     keptBytes = 0
   }
   return {
+    release,
     create(device: GPUDevice, descriptor: GPUTextureDescriptor) {
       if (!reusable.has(device)) {
         release()
@@ -286,11 +303,12 @@ export function prepareDirectWebGpu(
       }
   const tex = proto(webGpu?.GPUTexture)
   const webkit = /AppleWebKit(?!.*Chrom)/.test(globalThis.navigator?.userAgent ?? '')
-  const destroyNow = webkit ? destroyAndCollect(tex('destroy')) : tex('destroy')
+  const collector = webkit ? destroyAndCollect(tex('destroy')) : null
+  const destroyNow = collector ? collector.destroy : tex('destroy')
   const textures =
     webkit && reuseTextures
       ? reuseRenderTargets(createNewTexture, destroyNow)
-      : { create: createNewTexture, destroy: destroyNow }
+      : { create: createNewTexture, destroy: destroyNow, release: () => {} }
   const queue = proto(webGpu?.GPUQueue)
   const buf = proto(webGpu?.GPUBuffer)
   const enc = proto(webGpu?.GPUCommandEncoder)
@@ -474,6 +492,10 @@ export function prepareDirectWebGpu(
   }
   return {
     imports: { peachWebGpu: imports },
+    trimTextures() {
+      textures.release()
+      if (collector) setTimeout(() => collector.collectPending(), 0)
+    },
     initialize(exports: WebAssembly.Exports, synchronous = false) {
       const {
         memory: wasmMemory,

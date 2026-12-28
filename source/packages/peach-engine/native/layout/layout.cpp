@@ -2638,6 +2638,8 @@ std::unordered_map<int32_t, std::array<double, 4>> gMarginBoxObservers;
 std::unordered_set<int32_t> gOutsideMarkers;
 std::unordered_set<int32_t> gSingleLinePlaceholders;
 std::unordered_set<int32_t> gCenteredContents;
+std::unordered_set<int32_t> gLegends;
+std::unordered_map<int32_t, float> gFieldsets;
 uint32_t gBlockStamp = 0;
 uint32_t gActiveBlockStyleStamp = 0;
 void releaseLargeBlockCache();
@@ -2970,6 +2972,42 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
     if (placing_ && YGNodeGetHasNewLayout(node)) markReadbackPath(node);
     return size;
   }
+  bool holdsOuterAbsolutes(int32_t slot) override {
+    if (!gridDisplay(gBlock[slot]))
+      return facebook::yoga::resolveRef(gNodes[slot])->getLayout().holdsOuterAbsolutes();
+    const auto& children = sourceChildren(slot);
+    return std::any_of(children.begin(), children.end(), [&](const auto* child) {
+      const int32_t item = slotOf(child);
+      return YGNodeStyleGetDisplay(child) == YGDisplayContents ? holdsOuterAbsolutes(item)
+          : waitsForContainingBlock(item) || passesOuterAbsolutes(item);
+    });
+  }
+  // the boxes a grid holds have the frames it gave them, which are their static positions
+  void layoutGridOuterAbsolutes(int32_t slot, const peach_block::InlineRect& containing, bool own) {
+    for (auto* child : sourceChildren(slot)) {
+      const int32_t item = slotOf(child);
+      if (YGNodeStyleGetDisplay(child) == YGDisplayContents) {
+        layoutGridOuterAbsolutes(item, containing, own);
+        continue;
+      }
+      const double left = YGNodeLayoutGetLeft(child), top = YGNodeLayoutGetTop(child);
+      if (own && waitsForContainingBlock(item)) {
+        const bool right = rightToLeft(slot);
+        const auto margin = [&](YGEdge edge) { return YGNodeLayoutGetMargin(child, edge); };
+        const double x = right ? left + YGNodeLayoutGetWidth(child) + margin(YGEdgeRight) : left - margin(YGEdgeLeft);
+        peach_block::layoutPositioned(*this, item, containing, {x, top - margin(YGEdgeTop)}, {}, right, right);
+      } else if (passesOuterAbsolutes(item)) {
+        layoutOuterAbsolutes(item, {containing.x - left, containing.y - top, containing.width, containing.height});
+      }
+    }
+  }
+  void layoutOuterAbsolutes(int32_t slot, const peach_block::InlineRect& containing) override {
+    if (gridDisplay(gBlock[slot])) return layoutGridOuterAbsolutes(slot, containing, true);
+    const auto node = gNodes[slot];
+    facebook::yoga::layoutOuterAbsolutes(facebook::yoga::resolveRef(node), static_cast<float>(containing.x),
+        static_cast<float>(containing.y), static_cast<float>(containing.width), static_cast<float>(containing.height));
+    if (YGNodeGetHasNewLayout(node)) markReadbackPath(node);
+  }
   peach_block::IntrinsicSize intrinsicSize(int32_t slot) override { return gReplacedSizes.at(slot).intrinsic(); }
   double contentWidth(int32_t slot, peach_block::Size containing, peach_block::Unit keyword) override {
     using peach_grid::SizeKind;
@@ -3196,8 +3234,18 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
     if (!std::isnan(contained.height) && request[1].kind != peach_grid::SizeKind::Exact)
       request[1] = {peach_grid::SizeKind::Exact, std::max(rowLimits.min, std::min(rowLimits.max, contained.height))};
     const auto* authored = peach_grid::styles(slot).container;
-    return peach_grid::layout(*this, slot, authored ? *authored : initial, request, inset, placing, inherited,
-                             repeatSizes, firstBaseline, rowLimits, widthOnly);
+    const auto size = peach_grid::layout(*this, slot, authored ? *authored : initial, request, inset, placing, inherited,
+                                         repeatSizes, firstBaseline, rowLimits, widthOnly);
+    const auto& box = style(slot);
+    if (placing && (box.position != peach_block::kStatic || box.fixedContainingBlock)) {
+      const float* border = box.border;
+      layoutGridOuterAbsolutes(slot, {border[peach_block::kLeft], border[peach_block::kTop],
+          size.width + inset[peach_block::kLeft] + inset[peach_block::kRight] -
+              border[peach_block::kLeft] - border[peach_block::kRight],
+          size.height + inset[peach_block::kTop] + inset[peach_block::kBottom] -
+              border[peach_block::kTop] - border[peach_block::kBottom]}, false);
+    }
+    return size;
   }
 
   peach_block::Size cachedGridMeasure(int32_t slot, peach_grid::Request request, peach_block::Size containing,
@@ -3232,7 +3280,7 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
   }
   bool sameIntrinsicWidths(int32_t slot) override {
     const auto& box = style(slot);
-    return !gridDisplay(gBlock[slot]) && box.display == peach_block::kAtomic && !box.replaced &&
+    return !gridDisplay(gBlock[slot]) && box.usesAtomicLayout() && !box.replaced &&
         peach_layout::hasOneContentWidth(facebook::yoga::resolveRef(gNodes[slot]));
   }
   double firstBaseline(int32_t slot, peach_grid::Request request, peach_block::Size containing,
@@ -3264,6 +3312,16 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
   }
 
  private:
+  bool waitsForContainingBlock(int32_t slot) {
+    return YGNodeStyleGetPositionType(gNodes[slot]) == YGPositionTypeAbsolute &&
+        YGNodeStyleGetDisplay(gNodes[slot]) != YGDisplayNone && !(gFlags[slot] & kFixedPosition);
+  }
+  bool passesOuterAbsolutes(int32_t slot) {
+    const auto node = gNodes[slot];
+    return YGNodeStyleGetPositionType(node) == YGPositionTypeStatic && !YGNodeGetAlwaysFormsContainingBlock(node) &&
+        YGNodeStyleGetDisplay(node) != YGDisplayNone &&
+        (gridDisplay(gBlock[slot]) || peach_layout::isCssFlexContainer(slot)) && holdsOuterAbsolutes(slot);
+  }
   bool retainsAbsolutePlacement(int32_t slot) const {
 #ifndef PEACH_NO_SWIFT_LAYOUT
     if (gLayoutRoots[slot].count) return false;
@@ -3392,7 +3450,7 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
       const double max = limit(axis, axis == 0 ? box.maxWidth : box.maxHeight, INFINITY);
       return std::max(min, std::min(max, value));
     };
-    if (!grid && box.display == peach_block::kAtomic && !box.replaced) {
+    if (!grid && box.usesAtomicLayout() && !box.replaced) {
       probed();
       YGNodeRef node = gNodes[slot];
       auto* yoga = facebook::yoga::resolveRef(node);
@@ -3465,6 +3523,12 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
       repeats[peach_grid::kColumn] = repeatSize(peach_grid::kColumn, minWidth, maxWidth, min, max);
       repeats[peach_grid::kRow] = repeatSize(peach_grid::kRow, min, max, minWidth, maxWidth);
       if (exact && bounded) request[1].value = std::max(min, std::min(max, request[1].value));
+      const bool sharesColumns = inherited && inherited->axes[peach_grid::kColumn].span;
+      if (request[0].kind != SizeKind::Exact && !sharesColumns && (minWidth > 0 || std::isfinite(maxWidth))) {
+        const auto content = gridContents(slot, request, inset, false, inherited, repeats, nullptr, {}, true);
+        request[0] = {SizeKind::Exact, constrain(0, content.width)};
+        repeats[peach_grid::kColumn] = {};
+      }
       size = gridContents(slot, request, inset, placing, inherited, repeats, firstBaseline,
                           bounded && !exact ? peach_grid::RowLimits{min, max} : peach_grid::RowLimits{}, widthOnly);
     } else if (box.replaced) {
@@ -3635,7 +3699,6 @@ void placeBlock(int32_t slot, float width, float height) {
   if (gridDisplay(gBlock[slot])) {
     using peach_grid::SizeKind;
     tree.gridContents(slot, {{{SizeKind::Exact, contentWidth}, {SizeKind::Exact, contentHeight}}}, inset, true);
-    return;
   }
   peach_block::ContainingBlock ancestorCb{};
   peach_block::ContainingBlock* containing = nullptr;
@@ -3653,8 +3716,14 @@ void placeBlock(int32_t slot, float width, float height) {
     ancestorCb.rtl = tree.rightToLeft(slotOf(cb));
     containing = &ancestorCb;
   }
-  peach_block::layoutContents(tree, slot, contentWidth, autoBody ? NAN : contentHeight, inset,
-                              contentHeight, nullptr, containing);
+  if (!gridDisplay(gBlock[slot])) {
+    peach_block::layoutContents(tree, slot, contentWidth, autoBody ? NAN : contentHeight, inset,
+                                contentHeight, nullptr, containing);
+  } else if (containing && tree.holdsOuterAbsolutes(slot)) {
+    const auto& box = ancestorCb.box;
+    tree.layoutOuterAbsolutes(slot, {box.x - ox, box.y - oy, box.width, box.height});
+    ancestorCb.used = true;
+  }
   auto& placed = gPlaced[slot];
   placed.frameKind = containing && containing->used ? RootPlacement::ContainingBlock : RootPlacement::Unset;
   if (placed.frameKind == RootPlacement::ContainingBlock) {
@@ -4972,6 +5041,120 @@ void calculateWithRoots(YGNodeRef root, float width, float height, YGDirection d
     facebook::yoga::invalidateContentMeasurements();
 }
 
+// a fieldset lays out its other children in the space below the rendered legend.
+// keep the legend in the document tree and out of the flex, grid or block child list.
+struct RenderedLegend {
+  using Dimension = facebook::yoga::Dimension;
+  using Length = facebook::yoga::StyleSizeLength;
+  facebook::yoga::Node *field, *legend;
+  size_t index;
+  float& extra;
+  const float top = borderValue(field, peach_block::kTop, false);
+  const facebook::yoga::StyleLength border = field->style().border(facebook::yoga::Edge::Top);
+  const Length height = field->style().dimension(Dimension::Height);
+  const Length minHeight = field->style().minDimension(Dimension::Height);
+  const Length maxHeight = field->style().maxDimension(Dimension::Height);
+  const Length minWidth = field->style().minDimension(Dimension::Width);
+
+  void reserve(float amount) const {
+    using namespace facebook::yoga;
+    auto& style = field->style();
+    style.setBorder(Edge::Top, amount > 0 ? StyleLength::points(top + amount) : border);
+    if (style.boxSizing() != BoxSizing::ContentBox) return;
+    const auto remaining = [amount](Length size) {
+      return Length::points(std::max(0.0f, size.value().unwrap() - amount));
+    };
+    if (height.isPoints()) style.setDimension(Dimension::Height, remaining(height));
+    if (minHeight.isPoints()) style.setMinDimension(Dimension::Height, remaining(minHeight));
+    if (maxHeight.isPoints()) style.setMaxDimension(Dimension::Height, remaining(maxHeight));
+  }
+
+  bool place(YogaBlockTree& tree) const {
+    using namespace peach_block;
+    using peach_grid::SizeKind;
+    double inset[4];
+    blockInsets(field, inset);
+    const double edges = inset[kLeft] + inset[kRight];
+    const double width = std::max(0.0, YGNodeLayoutGetWidth(field) - edges);
+    const int slot = slotOf(legend);
+    const auto& style = tree.style(slot);
+    const auto margin = [&](int side) {
+      const double value = style.margin[side].resolve(width);
+      return std::isfinite(value) ? value : 0;
+    };
+    const double room = std::max(0.0, width - margin(kLeft) - margin(kRight));
+    const Size containing{width, NAN};
+    const auto size = tree.measure(slot, {{{SizeKind::FitContent, room}, {SizeKind::MaxContent}}},
+                                   containing, nullptr, false);
+    const bool autoLeft = style.margin[kLeft].unit == kAuto;
+    const bool autoRight = style.margin[kRight].unit == kAuto;
+    const double free = room - size.width;
+    const bool rtl = tree.rightToLeft(slotOf(field));
+    double dx = 0, dy = 0;
+    relativeOffset(style, width, NAN, rtl, dx, dy);
+    double x = inset[kLeft] + margin(kLeft) + dx;
+    if (free > 0 && (autoLeft || autoRight)) {
+      if (autoLeft) x += autoRight ? free / 2 : free;
+    } else if (rtl) x += free;
+    const double y = std::max(0.0, (top - size.height) / 2) + dy;
+    tree.place(slot, {{{SizeKind::Exact, size.width}, {SizeKind::Exact, size.height}}}, containing, x, y, nullptr);
+    legend->setDirty(false);
+
+    const float next = std::max(0.0, size.height + margin(kBottom) - top);
+    bool wider = false;
+    if (free < 0 && minWidth.isMinContent()) {
+      const auto minimum = tree.measure(slot, {{{SizeKind::MinContent}, {SizeKind::MaxContent}}},
+                                        {NAN, NAN}, nullptr, true);
+      if (minimum.width > room) {
+        const double required = minimum.width + margin(kLeft) + margin(kRight);
+        const bool content = field->style().boxSizing() == facebook::yoga::BoxSizing::ContentBox;
+        field->style().setMinDimension(Dimension::Width, Length::points(required + (content ? 0 : edges)));
+        wider = true;
+      }
+    }
+    if (!wider && extra == next) return false;
+    reserve(extra = next);
+    field->markDirtyAndPropagate();
+    return true;
+  }
+};
+
+void calculateWithFieldsets(YGNodeRef root, float width, float height, YGDirection direction) {
+  if (gFieldsets.empty() || gLegends.empty()) return calculateWithRoots(root, width, height, direction);
+  using namespace facebook::yoga;
+  std::vector<RenderedLegend> legends;
+  for (auto& [slot, extra] : gFieldsets) {
+    auto* field = resolveRef(gNodes[slot]);
+    auto* ancestor = field;
+    while (ancestor && ancestor != root && ancestor->style().display() != Display::None)
+      ancestor = ancestor->getOwner();
+    if (ancestor != root || field->style().display() != Display::Flex) continue;
+    for (size_t i = 0; i < field->getChildCount(); ++i) {
+      auto* child = field->getChild(i);
+      const int item = slotOf(child);
+      if (!gLegends.contains(item) || child->style().display() != Display::Flex ||
+          child->style().positionType() == PositionType::Absolute || (gFlowFlags[item] & kFloatSideMask)) continue;
+      auto& entry = legends.emplace_back(field, child, i, extra);
+      field->removeChild(i);
+      entry.reserve(extra);
+      break;
+    }
+  }
+  calculateWithRoots(root, width, height, direction);
+  if (legends.empty()) return;
+  bool changed = false;
+  YogaBlockTree tree(true);
+  for (const auto& entry : legends) changed |= entry.place(tree);
+  if (!gRootTasks.empty()) placeRoots();
+  if (changed) calculateWithRoots(root, width, height, direction);
+  for (const auto& entry : legends) {
+    entry.reserve(0);
+    entry.field->style().setMinDimension(Dimension::Width, entry.minWidth);
+    entry.field->setLayoutBorder(entry.top, PhysicalEdge::Top);
+    entry.field->insertChild(entry.legend, entry.index);
+  }
+}
+
 }  // namespace
 
 namespace peach_layout {
@@ -5140,6 +5323,11 @@ void setSingleLinePlaceholder(int32_t slot) {
   gSingleLinePlaceholders.insert(slot);
 }
 
+void setFieldsetPart(int32_t slot, bool legend) {
+  if (legend) gLegends.insert(slot);
+  else gFieldsets.try_emplace(slot);
+}
+
 bool setCentersContent(int32_t slot, bool centers) {
   const bool changed = centers ? gCenteredContents.insert(slot).second : gCenteredContents.erase(slot) != 0;
   if (changed) inlineContentChanged(slot);
@@ -5266,7 +5454,7 @@ bool containedContentSize(int32_t slot, double out[2]) {
 bool measureDetached(int32_t slot) {
   YGNodeRef node = nodeAt(slot, "measure detached");
   if (!node || !YGNodeIsDirty(node)) return false;
-  calculateWithRoots(node, YGUndefined, YGUndefined, YGDirectionLTR);
+  calculateWithFieldsets(node, YGUndefined, YGUndefined, YGDirectionLTR);
   return true;
 }
 
@@ -6026,6 +6214,8 @@ void peach_layout_node_free(int32_t slot) {
   gOutsideMarkers.erase(slot);
   gSingleLinePlaceholders.erase(slot);
   gCenteredContents.erase(slot);
+  gLegends.erase(slot);
+  gFieldsets.erase(slot);
   gCssLengthCalculations.erase(slot);
   gTextMetadata.erase(slot);
   if (gInlineEngine) gInlineEngine->retire(slot);
@@ -7105,7 +7295,7 @@ void peach_layout_calculate(int32_t rootSlot, float width, float height, int dir
   if (!root) return;
   YGNodeStyleSetWidth(root, width);
   YGNodeStyleSetHeight(root, height);
-  calculateWithRoots(root, width, height, static_cast<YGDirection>(direction));
+  calculateWithFieldsets(root, width, height, static_cast<YGDirection>(direction));
   if (failedHostMeasure()) return;
   flushTextMetadata();
   if (!gMeasureRequests.empty()) return;
@@ -7114,7 +7304,7 @@ void peach_layout_calculate(int32_t rootSlot, float width, float height, int dir
     const bool vertical = alignVerticalGuides(root);
     const bool placed = placeCentered(root);
     if (!aligned && !placed && !vertical) break;
-    calculateWithRoots(root, width, height, static_cast<YGDirection>(direction));
+    calculateWithFieldsets(root, width, height, static_cast<YGDirection>(direction));
     if (failedHostMeasure()) return;
     flushTextMetadata();
     if (!gMeasureRequests.empty()) return;

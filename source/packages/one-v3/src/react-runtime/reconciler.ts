@@ -2121,8 +2121,12 @@ class RuntimeRoot<I, C, H> {
       } else if (nextOld || keyed) {
         if (!keyed) {
           keyed = new Map()
-          for (; nextOld; nextOld = nextOld.sibling)
-            keyed.set(nextOld.key ?? nextOld.index, nextOld)
+          for (; nextOld; nextOld = nextOld.sibling) {
+            const oldKey = nextOld.key ?? nextOld.index
+            const existing = keyed.get(oldKey)
+            if (existing) pass.deleted.push(existing)
+            keyed.set(oldKey, nextOld)
+          }
         }
         const match = keyed.get(key)
         previous = match && this.#sameType(match, child) ? match : null
@@ -2520,6 +2524,20 @@ class RuntimeRoot<I, C, H> {
     commitQueue(pass.update)
     for (let index = 0; index < completed.length; index++) {
       const fiber = completed[index]!
+      if (
+        this.#usesPortals &&
+        host.mountPortalChild &&
+        !fiber.alternate &&
+        fiber.tag === Host &&
+        fiber.hostParent?.tag === Portal &&
+        reactType(fiber.hostParent.input) === PortalType &&
+        fiber.instance !== null
+      ) {
+        const ancestors: I[] = []
+        for (let parent = fiber.hostParent.hostParent; parent; parent = parent.hostParent)
+          if (parent.instance !== null) ancestors.push(parent.instance)
+        host.mountPortalChild(fiber.instance, ancestors, pass.root.container)
+      }
       if (fiber.owner === leafOwner) continue
       fiber.owner.mounted = true
       const hidden = (fiber.flags & Hidden) !== 0

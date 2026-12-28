@@ -450,8 +450,15 @@ function namespaceMembers(
   const key = `${platform ?? ''}\0${path}#${name}`
   if (memberMaps.has(key)) return memberMaps.get(key)
   memberMaps.set(key, undefined)
-  const { program, errors } = parseSync(path, readFileSync(path, 'utf8'))
+  const { program, module, errors } = parseSync(path, readFileSync(path, 'utf8'))
   if (errors.length) return undefined
+  // packed modules export the minified binding separately, e.g. export { x as One }
+  const local = module.staticExports
+    .flatMap(({ entries }) => entries)
+    .find(
+      (entry) => !entry.isType && !entry.moduleRequest && entry.exportName.name === name,
+    )?.localName.name
+  if (!local) return undefined
   const imports = new Map<string, { file: string; export: Export }>()
   const namespaces = new Map<string, string>()
   for (const declaration of program.body) {
@@ -518,14 +525,11 @@ function namespaceMembers(
     }
     return members
   }
-  for (const declaration of program.body) {
-    if (
-      declaration.type !== 'ExportNamedDeclaration' ||
-      declaration.declaration?.type !== 'VariableDeclaration'
-    )
-      continue
-    for (const declarator of declaration.declaration.declarations) {
-      if (declarator.id.type !== 'Identifier' || declarator.id.name !== name) continue
+  for (const node of program.body) {
+    const declaration = node.type === 'ExportNamedDeclaration' ? node.declaration : node
+    if (declaration?.type !== 'VariableDeclaration') continue
+    for (const declarator of declaration.declarations) {
+      if (declarator.id.type !== 'Identifier' || declarator.id.name !== local) continue
       const object = frozenObject(declarator.init)
       const members = object && objectMembers(object)
       memberMaps.set(key, members)

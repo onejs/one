@@ -660,18 +660,22 @@ uint32_t touch_phases(int slot) {
   return phases;
 }
 
-PointerTargets pointer_targets(int slot) {
-  PointerTargets out;
+int press_target(int slot) {
   // a lower priority press is the fallback only when no portal view ends the walk
-  int fallback = -1, at = slot;
-  for (; at >= 0; at = ints(at)[kParent]) {
+  int fallback = -1;
+  for (int at = slot; at >= 0; at = ints(at)[kParent]) {
     const Record& r = get(at);
     const uint32_t priority = hasMenuTap(at) ? 4u : (r.press & kPressPriorityMask);
-    if (priority >= 2 || (r.flags & kPortalView)) break;
+    if (priority >= 2) return at;
+    if (r.flags & kPortalView) return -1;
     if (priority > 0 && fallback < 0) fallback = at;
   }
-  if (at < 0) out.pressable = fallback;
-  else if (hasMenuTap(at) || (get(at).press & kPressPriorityMask) >= 2) out.pressable = at;
+  return fallback;
+}
+
+PointerTargets pointer_targets(int slot) {
+  PointerTargets out;
+  out.pressable = press_target(slot);
   out.menu = nearest_press(slot, kPressMenuPrimaryAction);
   const int long_press = nearest_press(slot, kPressLongPress);
   out.long_press = out.menu >= 0

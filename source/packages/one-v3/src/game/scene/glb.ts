@@ -410,9 +410,9 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
       if (!bin) throw new Error('glTF binary has no BIN chunk')
       return new type.array(data, bin.byteOffset + byteOffset, length)
     }
-    const readAt = (source: ArrayLike<number>, first: number, row: number) => {
-      for (let c = 0; c < width; c++) {
-        const raw = source[first + c]
+    const readAt = (src: ArrayLike<number>, at: number, row: number, n = width) => {
+      for (let c = 0; c < n; c++) {
+        const raw = src[at + c]
         out[row * width + c] = scale === 1 ? raw : Math.max(-1, raw * scale)
       }
     }
@@ -425,10 +425,10 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
         (bufferView.byteOffset ?? 0) + (accessor.byteOffset ?? 0),
         (accessor.count - 1) * stride + width,
       )
-      if (scale === 1 && stride === width) out.set(source)
-      else {
+      if (stride !== width) {
         for (let i = 0; i < accessor.count; i++) readAt(source, i * stride, i)
-      }
+      } else if (scale === 1) out.set(source)
+      else readAt(source, 0, 0, out.length)
     }
     if (accessor.sparse) {
       const { count, indices, values } = accessor.sparse
@@ -470,8 +470,8 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
   ) => {
     if ((primitive.mode ?? 4) !== 4)
       throw new Error('only triangle glTF primitives are supported')
-    const positions = read(primitive.attributes.POSITION).values
-    const count = positions.length / 3
+    const world = read(primitive.attributes.POSITION).values
+    const count = world.length / 3
     if (skin && skin.joints.length !== count * 4)
       throw new Error('glTF skin vertex count does not match positions')
     const normals =
@@ -529,18 +529,17 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
       m[2] * m[4] - m[0] * m[6],
       m[0] * m[5] - m[1] * m[4],
     ]
-    const world = new Float32Array(count * 3)
     const center = [0, 0, 0]
-    for (let i = 0; i < count; i++) {
-      const x = positions[i * 3]
-      const y = positions[i * 3 + 1]
-      const z = positions[i * 3 + 2]
+    for (let i = 0; i < world.length; i += 3) {
+      const x = world[i],
+        y = world[i + 1],
+        z = world[i + 2]
       for (let axis = 0; axis < 3; axis++) {
-        world[i * 3 + axis] =
-          m[axis] * x + m[4 + axis] * y + m[8 + axis] * z + m[12 + axis]
-        if (!skin) center[axis] += world[i * 3 + axis] / count
+        world[i + axis] = m[axis] * x + m[4 + axis] * y + m[8 + axis] * z + m[12 + axis]
+        if (!skin) center[axis] += world[i + axis]
       }
     }
+    if (count) for (let axis = 0; axis < 3; axis++) center[axis] /= count
     const faceNormals = normals ? undefined : new Float32Array(count * 3)
     if (faceNormals)
       for (let i = 0; i < indices.length; i += 3) {
@@ -565,12 +564,15 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
       }
 
     const vertices = new Float32Array(count * 9)
-    let radius = 0
+    let squared = 0
     for (let i = 0; i < count; i++) {
       const o = i * 9
       for (let axis = 0; axis < 3; axis++)
         vertices[o + axis] = world[i * 3 + axis] - center[axis]
-      radius = Math.max(radius, Math.hypot(vertices[o], vertices[o + 1], vertices[o + 2]))
+      const x = vertices[o],
+        y = vertices[o + 1],
+        z = vertices[o + 2]
+      squared = Math.max(squared, x * x + y * y + z * z)
       let nx: number, ny: number, nz: number
       if (normals) {
         const sx = normals[i * 3]
@@ -584,10 +586,10 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
         ny = faceNormals![i * 3 + 1]
         nz = faceNormals![i * 3 + 2]
       }
-      const length = Math.hypot(nx, ny, nz) || 1
-      vertices[o + 3] = nx / length
-      vertices[o + 4] = ny / length
-      vertices[o + 5] = nz / length
+      const inverse = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1)
+      vertices[o + 3] = nx * inverse
+      vertices[o + 4] = ny * inverse
+      vertices[o + 5] = nz * inverse
       for (let k = 0; k < 3; k++)
         vertices[o + 6 + k] = colors ? colors.values[i * colors.width + k] : 1
       if (alpha && colors) alpha[i] = colors.values[i * 4 + 3]
@@ -597,6 +599,7 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
       for (let i = 0; i < indices.length; i += 3)
         [indices[i + 1], indices[i + 2]] = [indices[i + 2], indices[i + 1]]
 
+    const radius = Math.sqrt(squared)
     const mesh = meshStore.register(
       { vertices, indices, radius, uv: uvs, custom, uv1, alpha, skin },
       asset,

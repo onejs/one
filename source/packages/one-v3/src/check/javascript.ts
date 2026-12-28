@@ -261,8 +261,9 @@ function binds(node: Node | null | undefined, scope: Scope) {
   }
 }
 
-function isBound(scope: Scope | undefined, name: string): boolean {
-  return !!scope && (scope.bindings.has(name) || isBound(scope.parent, name))
+function bindingScope(scope: Scope | undefined, name: string) {
+  while (scope && !scope.bindings.has(name)) scope = scope.parent
+  return scope
 }
 
 function expressionPath(node: Node): string | undefined {
@@ -350,13 +351,14 @@ function propertyValue(node: Node) {
 type ImportEdge = {
   name: string
   start: number
-  scope: 'server' | 'client' | 'shared'
+  scope: ModuleInfo['boundary']
+  serverUse?: 'component' | 'value'
 }
 
 export type ModuleInfo = {
   platform?: FileTarget
   browser: boolean
-  boundary: 'server' | 'client' | 'shared'
+  boundary: 'server' | 'client' | 'shared' | 'island'
   imports: ImportEdge[]
 }
 
@@ -398,12 +400,12 @@ export function checkJavaScript(
     directives.has('use server') ||
     imports.some(({ moduleRequest }) => moduleRequest.value === 'server-only')
       ? 'server'
-      : directives.has('use client') ||
-          directives.has('use dom') ||
-          /\.client\.[cm]?[jt]sx?$/.test(file) ||
+      : /\.client\.[cm]?[jt]sx?$/.test(file) ||
           imports.some(({ moduleRequest }) => moduleRequest.value === 'client-only')
         ? 'client'
-        : 'shared'
+        : directives.has('use client')
+          ? 'island'
+          : 'shared'
   if (!emit) return { platform, browser, boundary, imports: [] }
   const report = emit
   const shared = platform === undefined
@@ -488,15 +490,20 @@ export function checkJavaScript(
       }
   }
   const edges: ImportEdge[] = []
-  // only a loader can use a static import in a different scope from its module
+  // a loader may pass a client component to JSX or Markdown without running it
+  type Usage = ImportEdge['scope'] | 'component'
   const references =
-    loader && loaderBodies.size && boundary !== 'server'
-      ? new Map<string, Set<ImportEdge['scope']>>()
+    (loader && loaderBodies.size) || boundary === 'server'
+      ? new Map<string, Set<Usage>>()
       : undefined
   if (references)
     for (const { entries } of imports)
       for (const entry of entries)
         if (!entry.isType) references.set(entry.localName.value, new Set())
+  function importUses(name: string, scope: Scope) {
+    const uses = references?.get(name)
+    if (uses && !bindingScope(scope, name)?.parent) return uses
+  }
   const missingImports: { name: string; local: string; start: number }[] = []
   const styleNames = new Set<string>()
   const styleNamespaces = new Set<string>()
@@ -632,7 +639,9 @@ export function checkJavaScript(
           let component = node.name
           while (component.type === 'JSXMemberExpression') component = component.object
           if (component.type === 'JSXIdentifier' && (!tag || /^[A-Z]/.test(tag)))
-            references.get(component.name)?.add(usage)
+            importUses(component.name, scope)?.add(
+              usage === 'server' ? 'component' : usage,
+            )
         }
         if (!strict || reactJSX || !/^[a-z]/.test(tag)) break
         if (!tags.has(tag)) {
@@ -793,7 +802,17 @@ export function checkJavaScript(
             (parent.type === 'LabeledStatement' && parent.label === node))
         )
           break
-        references?.get(node.name)?.add(usage)
+        const uses = importUses(node.name, scope)
+        if (uses) {
+          const option = parents.at(-3)
+          const component =
+            usage === 'server' &&
+            parent?.type === 'Property' &&
+            parent.value === node &&
+            option?.type === 'Property' &&
+            nameOf(option.key) === 'components'
+          uses.add(component ? 'component' : usage)
+        }
         if (
           strict &&
           usage !== 'server' &&
@@ -862,7 +881,7 @@ export function checkJavaScript(
   }
   walk(program, { bindings: new Set(), functionScope: true }, boundary)
   for (const read of access)
-    if (!isBound(read.scope, read.root) && !isGuarded(read))
+    if (!bindingScope(read.scope, read.root) && !isGuarded(read))
       report(
         'browser-global',
         read.node.start,
@@ -870,9 +889,10 @@ export function checkJavaScript(
         'Use a web-only module or guard the call with process.env.ONE_PLATFORM === "web".',
       )
 
+  const serverOnly = (uses?: Set<Usage>) =>
+    uses?.size && [...uses].every((use) => use === 'server' || use === 'component')
   for (const { name, local, start } of missingImports) {
-    const usages = references?.get(local)
-    if (boundary === 'server' || (usages?.size === 1 && usages.has('server'))) continue
+    if (boundary === 'server' || serverOnly(references?.get(local))) continue
     report(
       'platform-export',
       start,
@@ -882,15 +902,22 @@ export function checkJavaScript(
   }
 
   for (const { moduleRequest, entries } of imports) {
-    let scope: ImportEdge['scope'] = boundary
+    const edge: ImportEdge = {
+      name: moduleRequest.value,
+      start: moduleRequest.start,
+      scope: boundary,
+    }
     if (references) {
-      const usages = new Set<ImportEdge['scope']>()
+      const usages = new Set<Usage>()
       for (const entry of entries)
         if (!entry.isType)
           for (const usage of references.get(entry.localName.value)!) usages.add(usage)
-      if (usages.size === 1) scope = usages.values().next().value!
+      // the page may also use the same import outside its loader
+      if (usages.has('server')) edge.serverUse = 'value'
+      else if (usages.has('component')) edge.serverUse = 'component'
+      if (serverOnly(usages)) edge.scope = 'server'
     }
-    edges.push({ name: moduleRequest.value, start: moduleRequest.start, scope })
+    edges.push(edge)
   }
 
   if (strict) {
@@ -930,14 +957,13 @@ export function checkImport(
   report: Report,
 ) {
   const clientOnly =
-    edge.name === 'client-only' ||
     /\.client(?:\.[cm]?[jt]sx?)?$/.test(edge.name) ||
-    destination?.boundary === 'client'
+    destination?.boundary === 'client' ||
+    (destination?.boundary === 'island' && edge.serverUse !== 'component')
   const platform = platformOf(edge.name) ?? destination?.platform
   const nativeOnly = edge.name === 'native-only' || (platform && platform !== 'web')
   const webOnly = edge.name === 'web-only' || platformOf(edge.name) === 'web'
-  const isGuard = edge.name === 'server-only' || edge.name === 'client-only'
-  if (clientOnly && edge.scope === 'server' && !isGuard && !destination?.browser) {
+  if (clientOnly && (edge.scope === 'server' || edge.serverUse)) {
     report(
       'client-import',
       edge.start,

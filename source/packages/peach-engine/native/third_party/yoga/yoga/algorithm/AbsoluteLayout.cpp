@@ -574,6 +574,8 @@ bool layoutAbsoluteDescendants(
     if (child->style().display() == Display::None) {
       continue;
     } else if (child->style().positionType() == PositionType::Absolute) {
+      if (standsForContainingBlock(containingNode))
+        containingNode->getLayout().setHoldsOuterAbsolutes(true);
       const bool absoluteErrata =
           currentNode->hasErrata(Errata::AbsolutePercentAgainstInnerSize);
       const float containingBlockWidth = absoluteErrata

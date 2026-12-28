@@ -50,16 +50,19 @@ export function captureCanvasKitAotBindings(
   return { imports, exports }
 }
 
-function bindWasmExportsAtRun(glue: string): string {
-  const marker = 'function doRun(){'
-  assert(glue.includes(marker), 'threaded glue has no runtime entry')
-  const assignments = new Set<string>()
-  for (const match of glue.matchAll(
-    /=>\(([A-Za-z_$][\w$]*=(?:Module\["[\w$]+"\]=)?wasmExports\["[\w$]+"\])\)/g,
-  ))
-    assignments.add(match[1] + ';')
-  assert(assignments.size, 'threaded glue has no lazy export bindings')
-  return glue.replace(marker, marker + [...assignments].join(''))
+// emscripten emits first-call wrappers after awaiting the instance. bind the
+// actual functions there so even a table populated before run sees their identity.
+export function bindThreadedWasmExports(glue: string): string {
+  const ready = /var wasmExports\s*=\s*await createWasm\(\);/.exec(glue)
+  const wrapper =
+    /var ([\w$]+\s*=\s*(?:Module\["[\w$]+"\]\s*=\s*)?)\(?([a\d, ]*?)\)?\s*=>\s*\(\1(wasmExports\["[\w$]+"\])\)\(\2\);/g
+  assert(
+    ready && glue.search(wrapper) > ready.index,
+    'expected wrappers after createWasm',
+  )
+  const bound = glue.replace(wrapper, 'var $1$3;')
+  assert(!/=>\s*\([^()]*=\s*wasmExports\[/.test(bound), 'unbound threaded wasm export')
+  return bound
 }
 
 export function assertCanvasKitAotBindings(
@@ -144,14 +147,10 @@ if (import.meta.main) {
   const sharedMemory = WebAssembly.Module.imports(new WebAssembly.Module(wasm)).some(
     (item) => item.kind === 'memory',
   )
-  if (bindOnly) {
-    if (sharedMemory) writeFileSync(glue, bindWasmExportsAtRun(source))
-  } else {
-    const bindings = captureCanvasKitAotBindings(source, wasm)
-    assertCanvasKitAotBindings(bindings, wasm)
-    // a shared-memory link exports through wrappers that become the wasm function only on
-    // their first call; table slots and identity checks need the wasm function from the start
-    if (sharedMemory) writeFileSync(glue, bindWasmExportsAtRun(source))
+  const bindings = bindOnly ? undefined : captureCanvasKitAotBindings(source, wasm)
+  if (bindings) assertCanvasKitAotBindings(bindings, wasm)
+  if (sharedMemory) writeFileSync(glue, bindThreadedWasmExports(source))
+  if (bindings) {
     execFileSync(
       process.execPath,
       [join(dirname(fileURLToPath(import.meta.url)), './minify-js.mjs'), glue],

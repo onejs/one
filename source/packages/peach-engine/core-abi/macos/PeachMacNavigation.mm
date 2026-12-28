@@ -381,7 +381,10 @@ static void applyToolbarGroupBadges(NSToolbarItemGroup* group, const MacToolbarI
   [_dirtyMenus removeObject:identifier];
   [menu removeAllItems];
   PeachMacToolbarDefinition* definition = _definitions[identifier];
-  if (definition) addMenuEntries(definition->item.menu, menu, self, @selector(performMenuCommand:));
+  if (!definition) return;
+  // the toolbar pull-down reserves its first item for the button title
+  [menu addItemWithTitle:MacRecordString(definition->item.choice.label) action:nil keyEquivalent:@""].hidden = YES;
+  addMenuEntries(definition->item.menu, menu, self, @selector(performMenuCommand:));
 }
 - (void)emit:(NSString*)event payload:(NSDictionary*)payload {
   NSString* identifier = payload[@"id"];

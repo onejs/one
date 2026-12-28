@@ -60,7 +60,7 @@ export function DrawerOverlay() {
 | `width` | `Value<number>` | Window width in points / CSS pixels. |
 | `height` | `Value<number>` | Window height in points / CSS pixels. |
 
-On web, `width` and `height` start at `0` during SSR so server HTML and client hydration match, then sync on mount and update atomically inside `Values.batch` on viewport resize. On native, each window exposes its own live platform values immediately on mount.
+On web, `width` and `height` start at `0` during SSR and hydration so the server HTML matches, then update. A component that mounts later reads the window's size on its first render. Both values update atomically inside `Values.batch` on viewport resize. On native, each window exposes its own live platform values immediately on mount.
 
 ## Choosing between viewport hooks
 

@@ -163,6 +163,7 @@ void retireCssLengthCalculations(int32_t slot);
 bool setOutsideMarker(int32_t slot, bool outside);
 bool setInlineStaticPosition(int32_t slot, bool enabled);
 void setSingleLinePlaceholder(int32_t slot);
+void setFieldsetPart(int32_t slot, bool legend);
 bool setCentersContent(int32_t slot, bool centers);
 bool setFixedContainingBlock(int32_t slot, bool establishes);
 void setSizeContainment(int32_t slot, uint8_t axes);

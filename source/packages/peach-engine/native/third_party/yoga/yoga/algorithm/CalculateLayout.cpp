@@ -2679,7 +2679,10 @@ static void justifyMainAxis(
       ? node->style().justifyContent()
       : fallbackAlignment(node->style().justifyContent());
 
-  if (flexLine.numberOfAutoMargins == 0) {
+  // css flexbox §9.5: auto margins take free space only, so a line without any is still justified
+  if (flexLine.numberOfAutoMargins == 0 ||
+      (flexLine.layout.remainingFreeSpace < 0 &&
+       !node->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto))) {
     switch (justifyContent) {
       case Justify::Start:
       case Justify::End:
@@ -4140,6 +4143,7 @@ void calculateLayout(
   SizingMode widthSizingMode = SizingMode::MaxContent;
   const auto& style = node->style();
   if (style.hasContentLimits()) keepRootLimits(node, direction, ownerWidth);
+  node->getLayout().setHoldsOuterAbsolutes(false);
   if (node->hasDefiniteLength(Dimension::Width, ownerWidth)) {
     width =
         (node->getResolvedDimension(
@@ -4215,6 +4219,37 @@ void calculateLayout(
   }
 
   Event::publish<Event::LayoutPassEnd>(node, {&markerData});
+}
+
+void layoutOuterAbsolutes(
+    yoga::Node* const node,
+    const float left,
+    const float top,
+    const float width,
+    const float height) {
+  LayoutData markerData = {};
+  for (yoga::Node* at = node; at != nullptr; at = at->getOwner()) {
+    at->roundedOrigin().fixed = false;
+    if (at == layoutLeaseRoot) break;
+  }
+  const uint32_t generation = gCurrentGenerationCount.fetch_add(1, std::memory_order_relaxed) + 1;
+  const RunningPass running({RunningPass::outermost(generation), node});
+  yoga::Node containing(node->getConfig());
+  containing.setLayoutMeasuredDimension(width, Dimension::Width);
+  containing.setLayoutMeasuredDimension(height, Dimension::Height);
+  layoutAbsoluteDescendants(
+      &containing,
+      node,
+      SizingMode::StretchFit,
+      node->getLayout().direction(),
+      markerData,
+      1,
+      generation,
+      -left,
+      -top,
+      width,
+      height);
+  roundLayoutResultsToPixelGrid(node, 0.0f, 0.0f);
 }
 
 } // namespace facebook::yoga

@@ -269,6 +269,7 @@ struct PointerTargets {
   uint32_t touch_phases = 0;
   int swipe = -1;
 };
+int press_target(int slot);
 PointerTargets pointer_targets(int slot);
 // the touch phases handlers on the path from `slot` up to a native window take
 uint32_t touch_phases(int slot);

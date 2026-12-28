@@ -1,10 +1,13 @@
 import { dispatchPath, Event } from '../../web/dom-events'
-import { inputType } from '../../web/dom-input'
+import { domInputChecked, inputType } from '../../web/dom-input'
 import { domDisabled } from '../../web/dom-state'
+import { domOptionSelected, domOptionValue, domSelectOptions } from './dom-select'
 import type { PeachInstance } from '../../web/react-client'
 
 const controlTags = new Set(['input', 'textarea', 'select', 'button'])
-export const isFormControl = (node: PeachInstance) => controlTags.has(node.dom?.tag ?? '')
+type FormControl = PeachInstance & { value: string }
+export const isFormControl = (node: PeachInstance): node is FormControl =>
+  controlTags.has(node.dom?.tag ?? '')
 const forms = new WeakSet<object>()
 const customErrors = new WeakMap<PeachInstance, string>()
 const emptyValidity = {
@@ -33,7 +36,9 @@ export function formOwner(control: PeachInstance): PeachInstance | undefined {
 
 export function formControls(form: PeachInstance) {
   return [...form.container.nodes.values()]
-    .filter((node) => isFormControl(node) && formOwner(node) === form)
+    .filter(
+      (node): node is FormControl => isFormControl(node) && formOwner(node) === form,
+    )
     .sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1))
 }
 
@@ -69,7 +74,7 @@ export function validity(control: PeachInstance): ValidityState {
   const { tag, props } = control.dom ?? {}
   if (!tag || !props) return flags
   const type = controlType(control)
-  const value = String(control.value ?? '')
+  const value = isFormControl(control) ? control.value : ''
   if (tag === 'input' && type === 'radio' && control.name) {
     // a required radio makes its whole group miss a value until one is checked
     const form = formOwner(control)
@@ -81,14 +86,15 @@ export function validity(control: PeachInstance): ValidityState {
         formOwner(node) !== form
       )
         continue
-      if (node.checked) {
+      if (domInputChecked(node)) {
         flags.valueMissing = false
         break
       }
       if (node.hasAttribute('required')) flags.valueMissing = true
     }
   } else if (control.hasAttribute('required') && type !== 'hidden' && tag !== 'button') {
-    if (type === 'checkbox' || type === 'radio') flags.valueMissing = !control.checked
+    if (type === 'checkbox' || type === 'radio')
+      flags.valueMissing = !domInputChecked(control)
     else flags.valueMissing = value === ''
   }
   if (value && type === 'email') {
@@ -213,14 +219,18 @@ export function fillFormData(
     )
       continue
     if (type === 'checkbox' || type === 'radio') {
-      if (control.checked) data.append(name, String(control.value ?? 'on'))
+      if (domInputChecked(control)) data.append(name, control.value)
     } else if (type === 'submit' || type === 'image') {
       data.append(name, String(control.dom?.props.value ?? ''))
     } else if (control.dom?.tag === 'select') {
-      for (const option of control.options ?? [])
-        if (option.selected && !domDisabled(option) && !option.hasAttribute('disabled'))
-          data.append(name, String(option.value))
-    } else data.append(name, String(control.value ?? ''))
+      for (const option of domSelectOptions(control))
+        if (
+          domOptionSelected(control, option) &&
+          !domDisabled(option) &&
+          !option.hasAttribute('disabled')
+        )
+          data.append(name, domOptionValue(option))
+    } else data.append(name, control.value)
   }
   const event = new FormDataEvent('formdata', { bubbles: true, formData: data })
   event.isTrusted = true

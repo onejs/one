@@ -148,7 +148,8 @@ bool startsContext(const Style& s) { return s.independent || s.sizeContainment |
       s.position == kAbsolute; }
 
 // an absolutely positioned box waiting for its containing block: its static
-// position and its parent's origin, both in the current box's border box
+// position and its parent's origin, both in the current box's border box.
+// a flex box waits for the ones it holds, at its own origin
 struct Pending {
   int32_t node;
   double staticX;
@@ -156,6 +157,7 @@ struct Pending {
   double parentX;
   double parentY;
   bool staticRight = false;
+  bool holder = false;
 };
 
 struct Laid {
@@ -1017,7 +1019,7 @@ class Layout {
     const Edges p = padding(s, cbWidth);
     const Edges b{s.border[kTop], s.border[kRight], s.border[kBottom], s.border[kLeft]};
     const double extra = p.left + p.right + b.left + b.right;
-    const bool atomic = s.display == kAtomic || s.inlineAtomic;
+    const bool atomic = s.usesAtomicLayout();
     const double available = cbWidth - m.left - m.right - extra;
     double width = widthLength(node, s, s.width, extra, cbWidth, cbHeight, available);
     if (std::isnan(width)) width = autoWidthFromRatio(node, s, p, b, cbWidth, cbHeight);
@@ -1335,7 +1337,7 @@ class Layout {
     double min, max;
     if (s.replaced) {
       min = max = tree_.intrinsicSize(node).size.width;
-    } else if (s.display == kAtomic || s.inlineAtomic) {
+    } else if (s.usesAtomicLayout()) {
       if (length.unit == kMinContent) return atomicWidth(node, kMinContent, extra, cbWidth, cbHeight);
       max = std::isnan(borderHeight) ? atomicWidth(node, kMaxContent, extra, cbWidth, cbHeight)
           : tree_.layoutAtomic(node, NAN, cbWidth, cbHeight, borderHeight).width - extra;
@@ -1453,6 +1455,8 @@ class Layout {
       resolveAbsolute(node, s, laid.width, laid.height, inner);
       return;
     }
+    if (s.usesAtomicLayout() && tree_.placing() && tree_.holdsOuterAbsolutes(node))
+      pending.push_back({node, x, y, x, y, false, true});
     for (Pending entry : inner) {
       entry.staticX += x;
       entry.staticY += y;
@@ -1485,6 +1489,10 @@ class Layout {
   void placeAbsolute(const Pending& entry, double cbWidth, double cbHeight, double cbLeft,
                      double cbTop, bool rtl) {
     const int32_t node = entry.node;
+    if (entry.holder) {
+      tree_.layoutOuterAbsolutes(node, {cbLeft - entry.staticX, cbTop - entry.staticY, cbWidth, cbHeight});
+      return;
+    }
     const Style& s = tree_.style(node);
     const bool hasTopInset = s.inset[kTop].unit != kUnset && s.inset[kTop].unit != kAuto;
     const bool hasBottomInset = s.inset[kBottom].unit != kUnset && s.inset[kBottom].unit != kAuto;
@@ -1549,7 +1557,7 @@ class Layout {
       if (std::isnan(height) && hasInsetHeight && !ratioHeight)
         height = std::max(0.0, cbHeight - topInset - bottomInset - orZero(mt) - orZero(mb) - extraY);
       if (ratioWidth) width = widthFromRatio(s, p, b, clampHeight(s, p, b, cbHeight, height));
-      const bool atomic = s.display == kAtomic || s.inlineAtomic;
+      const bool atomic = s.usesAtomicLayout();
       if (std::isnan(width)) {
         const double borderHeightGiven =
             std::isnan(height) ? NAN : clampHeight(s, p, b, cbHeight, height) + extraY;
@@ -1751,7 +1759,7 @@ class Layout {
     if (std::isnan(width)) width = autoWidthFromRatio(node, s, p, b, NAN, cbHeight);
     if (!std::isnan(width)) {
       min = max = width;
-    } else if (s.display == kAtomic || s.inlineAtomic) {
+    } else if (s.usesAtomicLayout()) {
       min = atomicWidth(node, s.width.unit == kMaxContent ? kMaxContent : kMinContent, extra, NAN, cbHeight);
       max = s.width.unit == kMinContent || s.width.unit == kMaxContent ? min
           : atomicWidth(node, kMaxContent, extra, NAN, cbHeight);

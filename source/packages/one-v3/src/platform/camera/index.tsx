@@ -282,6 +282,8 @@ export function Camera<Result = unknown>({
         video: {
           facingMode: facing === 'front' ? 'user' : 'environment',
           frameRate: fps,
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
         },
         audio: false,
       })

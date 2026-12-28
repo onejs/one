@@ -35,11 +35,12 @@ const SKIPPED = new Set([
   'suppressHydrationWarning',
   'defaultValue',
   'defaultChecked',
-  'value',
   'checked',
 ])
 
-function attributeName(prop: string) {
+function attributeName(prop: string, tag: string) {
+  if (prop === 'value' && (tag === 'input' || tag === 'textarea' || tag === 'select'))
+    return
   if (SKIPPED.has(prop) || /^on[A-Z]/.test(prop)) return
   return ATTRIBUTE_NAMES[prop] ?? (/^(data|aria)-/.test(prop) ? prop : prop.toLowerCase())
 }
@@ -137,7 +138,11 @@ function readAttribute(
   const keys = Object.keys(props)
   for (let index = keys.length - 1; index >= 0; index--) {
     const prop = keys[index]!
-    if (prop === 'style' || prop === 'inlineStyle' || attributeName(prop) !== name)
+    if (
+      prop === 'style' ||
+      prop === 'inlineStyle' ||
+      attributeName(prop, source.tag) !== name
+    )
       continue
     const value = attributeValue(prop, Reflect.get(props, prop))
     if (value !== null) return value
@@ -149,7 +154,7 @@ export function attributes(element: object, source: AttributeSource | undefined)
   const found = new Map<string, string>()
   if (!source) return found
   for (const [prop, value] of Object.entries(elementFacts(element, source.props))) {
-    const name = attributeName(prop)
+    const name = attributeName(prop, source.tag)
     if (prop === 'style' || prop === 'inlineStyle') continue
     const text = name && attributeValue(prop, value)
     if (name && text !== null && text !== undefined) found.set(name, text)
@@ -262,7 +267,7 @@ export abstract class ElementAttributes extends ElementGeometry {
     const previous = this.getAttribute(name)
     if (previous === null && value === undefined) return
     const prop =
-      Object.keys(dom.props).find((key) => attributeName(key) === name) ??
+      Object.keys(dom.props).find((key) => attributeName(key, dom.tag) === name) ??
       PROP_NAMES[name] ??
       name
     const writes = written.get(this) ?? new Map<string, string | undefined>()

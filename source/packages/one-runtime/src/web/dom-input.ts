@@ -201,6 +201,18 @@ function colorInput(value: unknown) {
     : '#000000'
 }
 
+export function domInputDefaultValue({ dom }: PeachInstance) {
+  const props = dom?.props
+  const text =
+    dom?.tag === 'textarea' && typeof props?.children === 'string' ? props.children : ''
+  return String(props?.defaultValue ?? props?.value ?? text)
+}
+
+export function domInputLength(length: unknown) {
+  const value = Number(length)
+  return value >= 0 && value <= 0x7fffffff ? Math.trunc(value) : -1
+}
+
 export function domInputValue(instance: PeachInstance) {
   const props = instance.dom?.props
   const state = inputs.get(instance)
@@ -385,8 +397,9 @@ export function commitDOMInput(
   const state =
     previous?.type === type
       ? previous
-      : inputState(instance, type, instance.defaultValue, previous)
+      : inputState(instance, type, domInputDefaultValue(instance), previous)
   const disabled = domDisabled(instance)
+  const maxLength = domInputLength(props.maxLength)
   let field: ReturnType<typeof readDOMText>
   if (isTextInput(type)) {
     const flags =
@@ -401,7 +414,7 @@ export function commitDOMInput(
       TextCommand.configure,
       String(props.value ?? state.value),
       flags,
-      instance.maxLength,
+      maxLength,
       0,
       multiline ? instance.textareaRows : 0,
     )
@@ -528,7 +541,7 @@ export function commitDOMInput(
         props.spellCheck === undefined
           ? undefined
           : props.spellCheck !== false && props.spellCheck !== 'false',
-      maxLength: instance.maxLength < 0 ? undefined : instance.maxLength,
+      maxLength: maxLength < 0 ? undefined : maxLength,
     }
   }
   if (spec.kind !== 'date') state.value = spec.value

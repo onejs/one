@@ -276,7 +276,12 @@ export const AndroidTabsScreen = forwardRef<PeachInstance, Screen>(
             ].map(
               ([iconRef, element], index) =>
                 element && (
-                  <Box key={index} ref={iconRef} rnStyle={{ width: 24, height: 24 }}>
+                  // clipping keeps a native view for the tab bar to draw into a bitmap
+                  <Box
+                    key={index}
+                    ref={iconRef}
+                    rnStyle={{ width: 24, height: 24, overflow: 'hidden' }}
+                  >
                     {element}
                   </Box>
                 ),

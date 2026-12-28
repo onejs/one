@@ -127,7 +127,7 @@
       "frameworks": ["QuickLook"],
       "components": ["OneNativeQuickLook"],
       "hybrids": [],
-      "uses": ["MediaViewer"],
+      "uses": ["MediaViewer", "Markdown"],
       "modifiers": ["quickLookPreview"],
       "slots": [],
       "values": []

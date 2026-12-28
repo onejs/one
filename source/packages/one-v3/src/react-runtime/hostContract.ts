@@ -59,6 +59,7 @@ export interface MutationHost<Instance, Container, Context> {
     before: Instance,
   ): void
   removeChildFromContainer(container: Container, instance: Instance): void
+  mountPortalChild?(child: Instance, ancestors: Instance[], root: Container): void
   prepareForCommit(container: Container): unknown
   resetAfterCommit(container: Container): void
   hideInstance(instance: Instance): void

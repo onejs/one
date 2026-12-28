@@ -498,8 +498,10 @@ export async function uploadToR2Immutable(
   options: {
     bucket?: string
     cacheControl?: string
-    // repair an interrupted entry or a verified catalog input
-    unpublished?: boolean
+    // a catalog input is content-addressed. entry files belong to the first completed publish.
+    repair?:
+      | { marker: string; claim?: (existing: Buffer) => boolean | Promise<boolean> }
+      | 'verified-input'
     // caller already proved the key is absent (e.g. via listR2Objects or headR2Object)
     skipHead?: boolean
     signal?: AbortSignal
@@ -508,12 +510,7 @@ export async function uploadToR2Immutable(
   // destructuring a bare bucket name would silently select the public bucket.
   if (!options || typeof options !== 'object' || Array.isArray(options))
     throw new TypeError('Pass R2 upload options as { bucket, cacheControl }')
-  const {
-    bucket,
-    cacheControl = 'public, max-age=31536000',
-    unpublished,
-    skipHead,
-  } = options
+  const { bucket, cacheControl = 'public, max-age=31536000', repair, skipHead } = options
   const { payload, encoding, decode } = await prepareR2Payload(
     key,
     body,
@@ -565,9 +562,15 @@ export async function uploadToR2Immutable(
     existing.bytes[1] === 0x8b
       ? gunzipSync(existing.bytes)
       : existing.bytes
+  const canRepair = async () => {
+    if (!repair) return false
+    if (repair === 'verified-input') return true
+    if (repair.claim && !(await repair.claim(existingDecoded))) return false
+    return !(await headR2Object(repair.marker, undefined, bucket, options.signal))
+  }
   if (existingDecoded.equals(expected)) {
     if ((existing.contentEncoding ?? undefined) === encoding) return r2PublicUrl(key)
-  } else if (!unpublished) {
+  } else if (!(await canRepair())) {
     throw new R2ImmutableConflict(
       `${key} already holds different bytes: refusing to overwrite`,
     )
@@ -1112,8 +1115,27 @@ export async function createExistingR2KeyLookup(
       return async (key) => (key.startsWith(prefix) ? listed.has(key) : headCheck(key))
     }
     if (pages === 1 && lastKey) {
-      const estimatedPages = estimateHexPrefixPages(prefix, lastKey)
-      if (estimatedPages !== null && estimatedPages > maxPages) break
+      const estimatedPages = estimateHexPrefixPages(prefix, lastKey) ?? 0
+      if (estimatedPages > maxPages) break
+      // split a content-addressed folder once. charge the probe and leave room
+      // for one partial page per digit, even when the estimate is optimistic.
+      const digits = '0123456789abcdef'
+      if (
+        prefix.endsWith('/') &&
+        estimatedPages >= digits.length &&
+        estimatedPages + digits.length <= maxPages
+      ) {
+        const share = Math.floor(
+          (candidateCount - R2_HEADS_PER_LIST_PAGE) / digits.length,
+        )
+        const lookup = await Promise.all(
+          Array.from(digits, (digit) =>
+            createExistingR2KeyLookup(prefix + digit, share, bucket, options),
+          ),
+        )
+        return (key) =>
+          (lookup[digits.indexOf(key.charAt(prefix.length))] ?? headCheck)(key)
+      }
     }
     if (pages >= maxPages) break
     continuationToken = page.nextToken

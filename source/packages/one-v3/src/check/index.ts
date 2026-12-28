@@ -207,7 +207,7 @@ async function checkProjectSources(
       : undefined
   return checkSources({
     files: filesAt(root),
-    target,
+    target: target === 'all' && oneOptions.native === false ? 'web' : target,
     document,
     hasTypegpu: canResolvePackage(root, 'typegpu'),
     parsers: { parseSync, visitorKeys, scanStylesheet },
@@ -243,12 +243,15 @@ export async function checkProject(
   options: Omit<Options, 'format'>,
 ): Promise<CheckResult> {
   const { root } = options
-  const target = targetOf(options.target ?? (options.reactCompiler && 'ios'))
+  const oneOptions = await loadOneOptions(root)
+  const target = targetOf(
+    options.target ??
+      (options.reactCompiler && (oneOptions.native === false ? 'web' : 'ios')),
+  )
   const compilerTarget =
     target === 'all' || target === 'shared' || target === 'native' ? undefined : target
   if (options.reactCompiler && !compilerTarget)
     throw new Error('--react-compiler requires a concrete platform target')
-  const oneOptions = await loadOneOptions(root)
   const projectRoutes = await loadProjectRoutes(root, oneOptions)
   const platform = target === 'all' || target === 'shared' ? 'web' : target
   const { manifest } = projectRoutes.scan({

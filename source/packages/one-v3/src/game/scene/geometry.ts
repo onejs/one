@@ -33,19 +33,17 @@ function rgb(paint: Paint): Rgb {
   return [r, g, b]
 }
 
-function radiusOf(vertices: number[] | Float32Array) {
-  let radius = 0
-  for (let i = 0; i < vertices.length; i += 9)
-    radius = Math.max(radius, Math.hypot(vertices[i], vertices[i + 1], vertices[i + 2]))
-  return radius
+function radiusOf(v: Float32Array) {
+  let squared = 0
+  for (let i = 0; i < v.length; i += 9)
+    squared = Math.max(squared, v[i] ** 2 + v[i + 1] ** 2 + v[i + 2] ** 2)
+  return Math.sqrt(squared)
 }
 
-function finish({ vertices, indices }: Builder): Geometry {
-  return {
-    vertices: new Float32Array(vertices),
-    indices: new Uint32Array(indices),
-    radius: radiusOf(vertices),
-  }
+function finish(builder: Builder): Geometry {
+  const vertices = new Float32Array(builder.vertices)
+  const indices = new Uint32Array(builder.indices)
+  return { vertices, indices, radius: radiusOf(vertices) }
 }
 
 function vertex(b: Builder, p: Rgb, n: Rgb, c: Rgb) {
@@ -114,31 +112,42 @@ export function prism({
   const b: Builder = { vertices: [], indices: [] }
   const side = rgb(paint)
   const capPaint = rgb(cap)
-  const ring = (r: number, y: number, i: number): Rgb => {
-    const a = angle + (i / sides) * Math.PI * 2
-    return [Math.cos(a) * r, y, Math.sin(a) * r]
-  }
+  sides = Math.ceil(sides)
+  const base: Rgb[] = [],
+    lid: Rgb[] = []
+  const length = Math.hypot(height, radius - top) || 1
+  const radial = Math.abs(height) / length
+  const rise = ((height < 0 ? -1 : 1) * (radius - top)) / length
   for (let i = 0; i < sides; i++) {
-    const a0 = ring(radius, 0, i),
-      a1 = ring(radius, 0, i + 1)
-    const b0 = ring(top, height, i),
-      b1 = ring(top, height, i + 1)
+    const a = angle + (i / sides) * Math.PI * 2
+    const x = Math.cos(a),
+      z = Math.sin(a)
+    base.push([x * radius, 0, z * radius])
+    lid.push([x * top, height, z * top])
     if (smooth) {
-      const outward = (t: number): Rgb => {
-        const a = angle + t * Math.PI * 2
-        const slope = (radius - top) / height
-        const l = Math.hypot(1, slope)
-        return [Math.cos(a) / l, slope / l, Math.sin(a) / l]
-      }
-      const s = b.vertices.length / 9
-      vertex(b, a0, outward(i / sides), side)
-      vertex(b, a1, outward((i + 1) / sides), side)
-      vertex(b, b1, outward((i + 1) / sides), side)
-      vertex(b, b0, outward(i / sides), side)
-      b.indices.push(s, s + 3, s + 2, s, s + 2, s + 1)
-    } else quad(b, a0, b0, b1, a1, side)
-    if (top > 0) triangle(b, [0, height, 0], b1, b0, capPaint)
-    triangle(b, [0, 0, 0], a0, a1, capPaint)
+      const n: Rgb = [x * radial, rise, z * radial]
+      vertex(b, base[i], n, side)
+      vertex(b, lid[i], n, side)
+    }
+  }
+  // keep the flat caps separate from the sides, with one centre and one rim each.
+  const fan = (ring: Rgb[], y: number, normal: Rgb) => {
+    const center = vertex(b, [0, y, 0], normal, capPaint)
+    for (const p of ring) vertex(b, p, normal, capPaint)
+    return center
+  }
+  const low = radius > 0 && sides > 0 ? fan(base, 0, [0, -1, 0]) : -1
+  const high = top > 0 && sides > 0 ? fan(lid, height, [0, 1, 0]) : -1
+  for (let i = 0; i < sides; i++) {
+    const j = (i + 1) % sides
+    if (smooth) {
+      if (high >= 0) b.indices.push(i * 2, i * 2 + 1, j * 2 + 1)
+      if (low >= 0) b.indices.push(i * 2, j * 2 + 1, j * 2)
+    } else if (high >= 0 && low >= 0) quad(b, base[i], lid[i], lid[j], base[j], side)
+    else if (high >= 0) triangle(b, base[i], lid[i], lid[j], side)
+    else if (low >= 0) triangle(b, base[i], lid[j], base[j], side)
+    if (high >= 0) b.indices.push(high, high + 1 + j, high + 1 + i)
+    if (low >= 0) b.indices.push(low, low + 1 + i, low + 1 + j)
   }
   return finish(b)
 }
@@ -292,37 +301,38 @@ export type Place = {
   scale?: Rgb | number
 }
 
+const origin: Rgb = [0, 0, 0]
+
 /** a copy of the geometry moved, turned and scaled */
 export function place(
   geometry: Geometry,
-  { position = [0, 0, 0], rotation = [0, 0, 0], scale = 1 }: Place,
+  { position = origin, rotation = origin, scale = 1 }: Place,
 ): Geometry {
-  const [px, py, pz] = position
   const [rx, ry, rz] = rotation
   const [sx, sy, sz] = typeof scale === 'number' ? [scale, scale, scale] : scale
-  const turn = (x: number, y: number, z: number): Rgb => {
-    const x1 = Math.cos(ry) * x + Math.sin(ry) * z
-    const z1 = -Math.sin(ry) * x + Math.cos(ry) * z
-    const y2 = Math.cos(rx) * y - Math.sin(rx) * z1
-    const z2 = Math.sin(rx) * y + Math.cos(rx) * z1
-    return [
-      Math.cos(rz) * x1 - Math.sin(rz) * y2,
-      Math.sin(rz) * x1 + Math.cos(rz) * y2,
-      z2,
-    ]
-  }
+  const cosX = Math.cos(rx),
+    sinX = Math.sin(rx)
+  const cosY = Math.cos(ry),
+    sinY = Math.sin(ry)
+  const cosZ = Math.cos(rz),
+    sinZ = Math.sin(rz)
   const moved = copy(geometry)
   const v = moved.vertices
+  function turn(i: number, x: number, y: number, z: number, offset: Rgb) {
+    const x1 = cosY * x + sinY * z
+    const z1 = -sinY * x + cosY * z
+    const y2 = cosX * y - sinX * z1
+    v[i] = cosZ * x1 - sinZ * y2 + offset[0]
+    v[i + 1] = sinZ * x1 + cosZ * y2 + offset[1]
+    v[i + 2] = sinX * y + cosX * z1 + offset[2]
+  }
   for (let i = 0; i < v.length; i += 9) {
-    const [x, y, z] = turn(v[i] * sx, v[i + 1] * sy, v[i + 2] * sz)
-    const [nx, ny, nz] = turn(v[i + 3] / sx, v[i + 4] / sy, v[i + 5] / sz)
-    const l = Math.hypot(nx, ny, nz) || 1
-    v[i] = x + px
-    v[i + 1] = y + py
-    v[i + 2] = z + pz
-    v[i + 3] = nx / l
-    v[i + 4] = ny / l
-    v[i + 5] = nz / l
+    turn(i, v[i] * sx, v[i + 1] * sy, v[i + 2] * sz, position)
+    const x = v[i + 3] / sx,
+      y = v[i + 4] / sy,
+      z = v[i + 5] / sz
+    const inverse = 1 / (Math.sqrt(x * x + y * y + z * z) || 1)
+    turn(i + 3, x * inverse, y * inverse, z * inverse, origin)
   }
   moved.radius = radiusOf(v)
   return moved
@@ -338,7 +348,8 @@ export function merge(...parts: Geometry[]): Geometry {
   let index = 0
   for (const part of parts) {
     vertices.set(part.vertices, base * 9)
-    for (const value of part.indices) indices[index++] = value + base
+    const faces = part.indices
+    for (let i = 0; i < faces.length; i++) indices[index++] = faces[i] + base
     const { uv, uv1, alpha, custom, skin }: MeshGeometry = part
     if (uv) (merged.uv ??= new Float32Array(count * 2)).set(uv, base * 2)
     if (uv1) (merged.uv1 ??= new Float32Array(count * 2)).set(uv1, base * 2)

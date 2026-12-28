@@ -103,7 +103,7 @@ function start(
           ? [first.transcript]
           : []
       })
-      .join(' ')
+      .join('')
       .trim()
     if (text !== transcript) {
       transcript = text

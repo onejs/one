@@ -1,0 +1,1 @@
+function e(n){return typeof n=="object"&&n!==null&&"nodeType"in n?n.nodeType:void 0}var t=n=>e(n)===1,s=n=>e(n)===3,i=n=>e(n)===9,u=n=>e(n)===11;function a(n,o){return t(n)&&n.localName===o&&n.namespaceURI==="http://www.w3.org/1999/xhtml"}var T=n=>t(n)&&"style"in n&&"focus"in n;export{i as isDocument,t as isElement,u as isFragment,T as isStyled,a as isTag,s as isText};
