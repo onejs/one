@@ -17,6 +17,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 public static class Desktop {
+  [DllImport("kernel32.dll")] public static extern bool GetExitCodeProcess(IntPtr process, out uint code);
   [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
   [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
@@ -231,9 +232,13 @@ if ($App -eq 'dev') {
     Edit-Page 'After module error'
     Wait-For $process 'recovery after a throwing route' { Find-Element $window 'After module error' } | Out-Null
     Save-Window $window 'dev-recovered'
+    # keep the child's handle while it exits, since Get-Process only looked up its id
+    $hostHandle = $process.Handle
     Stop-Process -Id $server.Id
     if (-not $process.WaitForExit(10000)) { throw 'The Windows host outlived one dev' }
-    if ($process.ExitCode -ne 0) { throw "App exited with code $($process.ExitCode)" }
+    [uint32]$code = 0
+    if (-not [Desktop]::GetExitCodeProcess($hostHandle, [ref]$code)) { throw 'Could not read the Windows host exit code' }
+    if ($code -ne 0) { throw "App exited with code $code" }
     Write-Host 'Windows dev opened, refreshed, recovered and closed in the same process.'
   } finally {
     if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id }
