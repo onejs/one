@@ -32,7 +32,8 @@
 
 #include "../peach_core_gpu.h"
 #include "../input/host_scroll.h"
-#include "../native/NapiCoreCalls.h"
+#include "../native/NapiTest.h"
+#include "../mount/stream.h"
 #include "../native/NapiCoreValue.h"
 #include "../native/VirtualViewTracker.h"
 #include "../../native/core/containers/desktop_record.h"
@@ -399,6 +400,18 @@ class Host {
   peach_core* core() const { return core_; }
   peach_surface surface() const { return surface_; }
   double now() const { return time_; }
+  bool presented() const { return presented_; }
+  void testInput(double x, double y, std::optional<std::string> value) {
+    const auto node = peach_mount_hit_test(core_, surface_, x, y);
+    if (!node) throw std::runtime_error("the target is outside the window");
+    if (controls_.contains(node)) {
+      controls_.testInput(node, value);
+    } else {
+      if (value) throw std::runtime_error("the target is not an editable control");
+      check(peach_input_pointer(core_, surface_, PEACH_POINTER_DOWN, 1, x, y, time_), "press");
+      check(peach_input_pointer(core_, surface_, PEACH_POINTER_UP, 1, x, y, time_), "release");
+    }
+  }
   std::string_view appState() const {
     if (IsIconic(hwnd_)) return "background";
     return GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == hwnd_ ? "active" : "inactive";
@@ -797,6 +810,15 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
   if (op == "uiMeasure") return peach::napi::measure(env, host->core(), node);
   using namespace winrt::Windows::Data::Json;
   try {
+    if (op == "testSnapshot")
+      return peach::napi::testSnapshot(env, host->core(), host->presented() ? host->surface() : 0);
+    if (op == "testUnsettled")
+      return text(env, host->presented() ? peach_core_impl::unsettled(host->core(), host->surface())
+                                         : std::string("the first screen"));
+    if (op == "testInput") {
+      host->testInput(call.num(1), call.num(2), call.size > 3 ? std::optional{call.string(3)} : std::nullopt);
+      return result;
+    }
     if (op == "readClipboard" || op == "openURL") {
       HostPromise promise{env};
       if (napi_create_promise(env, &promise.pending, &result) != napi_ok) return nullptr;

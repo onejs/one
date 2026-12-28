@@ -20,6 +20,8 @@ export async function prepareNative(
   } else if (target === 'android')
     launch = await (await import('./android')).androidTarget(config)
   else if (target === 'linux') launch = (await import('./linux')).linuxTarget(config)
+  else if (target === 'windows')
+    launch = (await import('./windows')).windowsTarget(config)
   else {
     const app = await (await import('./macos')).macosTarget(config)
     launch = app.open

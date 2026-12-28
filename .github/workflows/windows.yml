@@ -365,11 +365,21 @@ jobs:
         run: |
           $one = "$env:RUNNER_TEMP/one/one-windows-x64.exe"
           & $one create "$env:RUNNER_TEMP/app"
+          Copy-Item "$env:RUNNER_TEMP/app/routes/index.tsx" "$env:RUNNER_TEMP/app/routes/counter.tsx"
+          Copy-Item ../scripts/windows/app.one.test.ts "$env:RUNNER_TEMP/app/tests/home.one.test.ts"
           Copy-Item ../scripts/windows/app-page.tsx "$env:RUNNER_TEMP/app/routes/index.tsx"
           Set-Location "$env:RUNNER_TEMP/app"
           "export default { app: { name: 'Installed App' }, native: { app: {} }, web: { defaultRenderMode: 'ssg' } }" | Set-Content one.config.ts
           & $one check
           & $one build --target windows
+
+      - name: Test the installed Windows app
+        run: |
+          Set-Location "$env:RUNNER_TEMP/app"
+          & "$env:RUNNER_TEMP/one/one-windows-x64.exe" test --target windows --app .one/native/windows/one-windows-host.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/proof" | Out-Null
+          Copy-Item .one/captures/windows/windows-message.png "$env:RUNNER_TEMP/proof"
 
       - name: Type, scroll and resize
         shell: powershell

@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { framePerformance } from '../../../one-v3/src/testing/performance'
 import { xcodeUiEnv } from '../xcodeUiEnv'
-import { iosTestConnection } from './iosConnection'
+import { nativeTestConnection } from './connection'
 import { iosTestInput } from './iosInput'
 import { recordSimulator } from './recorder'
 import { command, cpuTimeMs, record, settleTimeout, string } from './transport'
@@ -217,7 +217,7 @@ export async function iosTarget(config: NativeOptions) {
   if (!bundle) throw new Error('The iOS target requires --app or --bundle-id')
   const bundleId = bundle
   async function launch() {
-    const connection = iosTestConnection()
+    const connection = nativeTestConnection('iOS')
     let running = false
     async function close() {
       await connection.close()

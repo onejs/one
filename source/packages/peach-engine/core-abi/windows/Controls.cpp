@@ -12,6 +12,7 @@
 #include <winrt/Microsoft.UI.Input.h>
 #include <winrt/Microsoft.UI.Xaml.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
+#include <winrt/Microsoft.UI.Xaml.Automation.Provider.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
 #include <winrt/Microsoft.Web.WebView2.Core.h>
 #include <winrt/Microsoft.UI.Xaml.Input.h>
@@ -1116,6 +1117,29 @@ void Controls::layout(peach_core* core, peach_surface surface, float scale) {
         float(frame.x), float(frame.y), 0));
   }
   for (auto node : removed) remove(node);
+}
+
+void Controls::testInput(peach_node node, const std::optional<std::string>& value) {
+  const auto& control = controls_.at(node);
+  if (!control.visible() || !control.interactive()) throw std::runtime_error("the control is not visible");
+  if (control.kind == L"text" || control.kind == L"password") {
+    focus(node, true);
+    if (!value) return;
+    if (control.kind == L"text") control.element.as<TextBox>().Text(to_hstring(*value));
+    else control.element.as<PasswordBox>().Password(to_hstring(*value));
+    return;
+  }
+  if (value) throw std::runtime_error("the target is not an editable control");
+  using Automation::Peers::PatternInterface;
+  const auto peer = Automation::Peers::FrameworkElementAutomationPeer::CreatePeerForElement(control.element);
+  if (!peer || !peer.IsEnabled()) throw std::runtime_error("the control is not enabled");
+  if (auto action = peer.GetPattern(PatternInterface::Invoke).try_as<Automation::Provider::IInvokeProvider>())
+    action.Invoke();
+  else if (auto toggle = peer.GetPattern(PatternInterface::Toggle).try_as<Automation::Provider::IToggleProvider>())
+    toggle.Toggle();
+  else if (auto selection = peer.GetPattern(PatternInterface::SelectionItem).try_as<Automation::Provider::ISelectionItemProvider>())
+    selection.Select();
+  else throw std::runtime_error("the control does not support a tap");
 }
 
 void Controls::focus(peach_node node, bool focused) {

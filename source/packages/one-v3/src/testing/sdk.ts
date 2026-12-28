@@ -1,5 +1,6 @@
 import { deepStrictEqual, strictEqual } from 'node:assert'
 import { describeAccessibility } from './accessibility'
+import { testTargets } from './types'
 import type {
   Driver,
   Expectation,
@@ -53,17 +54,9 @@ export function test(
 ) {
   const session = testSession()
   if (session.open) throw new Error('Declare tests at the top level of the test file')
-  const supported: readonly TestTarget[] = [
-    'headless',
-    'web',
-    'ios',
-    'macos',
-    'android',
-    'linux',
-  ]
   if (
     targets &&
-    (!Array.isArray(targets) || targets.some((target) => !supported.includes(target)))
+    (!Array.isArray(targets) || targets.some((target) => !testTargets.includes(target)))
   )
     throw new Error('Unknown one test target in the test declaration')
   if (session.tests.some((entry) => entry.name === name))
@@ -154,7 +147,7 @@ export async function open(options: OpenOptions | string = {}): Promise<TestApp>
     async screenshot(name) {
       if (!driver.screenshot)
         throw new Error(
-          `The ${target} target has no screen to capture. Run one test with --target web, ios, android, macos or linux`,
+          `The ${target} target has no screen to capture. Run one test with --target web, ios, android, macos, linux or windows`,
         )
       const file = await capture(name + '.png')
       await driver.screenshot(file)

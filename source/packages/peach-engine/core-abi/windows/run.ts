@@ -147,7 +147,10 @@ host.onEvent((node, name, payload) => {
 })
 console.log(`One core ABI ${abi >>> 16}.${abi & 0xffff}, Bun ${Bun.version}`)
 let storage: ReturnType<typeof openDesktopStorage> | undefined
+const testURL = process.env.ONE_TEST_CONNECTION
 try {
+  if (testURL && process.env.ONE_TEST_APPEARANCE)
+    host.call('colorScheme', process.env.ONE_TEST_APPEARANCE)
   globalThis.peachDevice = desktopDevice(host.metrics())
   if (appFile) {
     const local = process.env.LOCALAPPDATA
@@ -156,10 +159,37 @@ try {
     mkdirSync(data, { recursive: true })
     storage = openDesktopStorage(data)
     await import(bundleURL)
+    if (testURL) connectTest(testURL)
   }
 } catch (error) {
   finish()
   throw error
+}
+
+function connectTest(url: string) {
+  const socket = new WebSocket(url)
+  socket.onclose = () => host.call('commandRole', 'close', 1)
+  socket.onmessage = ({ data }) => {
+    const { id, method, params } = JSON.parse(data)
+    const reply = (result: unknown) => socket.send(JSON.stringify({ id, result }))
+    try {
+      if (method === 'snapshot') return reply(host.call('testSnapshot'))
+      if (method === 'unsettled') return reply(host.call('testUnsettled'))
+      if (
+        method !== 'input' ||
+        !Number.isFinite(params?.x) ||
+        !Number.isFinite(params?.y)
+      )
+        throw new Error('Invalid Windows test request')
+      const { x, y, value } = params
+      if (value === undefined) host.call('testInput', x, y)
+      else if (typeof value === 'string') host.call('testInput', x, y, value)
+      else throw new Error('Expected a string for fill')
+      requestAnimationFrame(() => reply(null))
+    } catch (error) {
+      socket.send(JSON.stringify({ id, error: String(error) }))
+    }
+  }
 }
 
 function afterFrame(time: number) {

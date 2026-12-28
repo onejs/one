@@ -97,6 +97,7 @@ class Controls {
   void remove(peach_node node);
   void layout(peach_core* core, peach_surface surface, float scale);
   void focus(peach_node node, bool focused);
+  void testInput(peach_node node, const std::optional<std::string>& value);
   void command(peach_node node, std::string_view command, const winrt::Windows::Data::Json::JsonArray& args);
   bool contains(peach_node node) const {
     const auto found = controls_.find(node);

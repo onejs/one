@@ -2,23 +2,9 @@ import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { startLinuxDisplay, waitForLinux } from './linuxDisplay'
-import { command, record, waitForWindow, whenSettled } from './transport'
+import { command, isTestNode, waitForWindow, whenSettled } from './transport'
 import type { OpenOptions } from '../../../one-v3/src/testing/types'
 import type { NativeApp, NativeOptions, TestNode } from './transport'
-
-function isTestNode(value: unknown): value is TestNode {
-  return (
-    record(value) &&
-    (value.id === undefined || typeof value.id === 'string') &&
-    typeof value.role === 'string' &&
-    typeof value.name === 'string' &&
-    typeof value.text === 'string' &&
-    (value.content === undefined || typeof value.content === 'string') &&
-    [value.x, value.y, value.width, value.height].every(
-      (n) => typeof n === 'number' && Number.isFinite(n),
-    )
-  )
-}
 
 export function linuxTarget(config: NativeOptions) {
   if (process.platform !== 'linux')

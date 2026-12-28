@@ -1,5 +1,6 @@
 import { relative } from 'node:path'
 import { parseArgs } from 'node:util'
+import { testTargets } from '../testing/types'
 
 // `help` is the line one <command> --help prints for the flag; a command whose use of
 // a shared flag differs gives its own line under `help` in its definition
@@ -350,9 +351,9 @@ const commands = {
       'bundle-id',
       'scheme',
     ],
-    labels: { target: 'headless|web|ios|macos|android|linux' },
+    labels: { target: testTargets.join('|') },
     help: {
-      target: 'headless (default), web, ios, macos, android or linux',
+      target: 'headless (default), web, ios, macos, android, linux or windows',
       runtime: 'An unpacked Stage runtime for headless runs',
     },
   },

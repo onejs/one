@@ -6,6 +6,7 @@ import type {
   PerformanceResult,
   Selector,
   TestRect,
+  TestTarget,
 } from '../../../one-v3/src/testing/types'
 
 export type TestNode = TestRect & {
@@ -37,7 +38,7 @@ export type NativeApp = {
   close(): Promise<void>
 }
 
-export type NativeTarget = 'ios' | 'macos' | 'android' | 'linux'
+export type NativeTarget = Exclude<TestTarget, 'headless' | 'web'>
 
 export async function command(
   tool: string,
@@ -68,6 +69,20 @@ export async function command(
 
 export function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export function isTestNode(value: unknown): value is TestNode {
+  return (
+    record(value) &&
+    (value.id === undefined || typeof value.id === 'string') &&
+    typeof value.role === 'string' &&
+    typeof value.name === 'string' &&
+    typeof value.text === 'string' &&
+    (value.content === undefined || typeof value.content === 'string') &&
+    [value.x, value.y, value.width, value.height].every(
+      (n) => typeof n === 'number' && Number.isFinite(n),
+    )
+  )
 }
 
 export function string(value: unknown): string {

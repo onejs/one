@@ -90,7 +90,8 @@ export async function testCommand(options: Options, releaseRoot?: URL) {
     target === 'ios' ||
     target === 'macos' ||
     target === 'android' ||
-    target === 'linux'
+    target === 'linux' ||
+    target === 'windows'
   ) {
     if (options.runtime)
       throw new Error('Use --app <built app> or --bundle-id for a native test')
