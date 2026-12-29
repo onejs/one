@@ -125,9 +125,14 @@ export type ListRowPresentation = {
 export type Interactions = {
   bounds(selector: Selector): TestRect | Promise<TestRect>
   listRowPresentation?(selector: Selector): ListRowPresentation
+  slide?(
+    from: { x: number; y: number },
+    to: { x: number; y: number },
+    durationMs: number,
+  ): Promise<void>
   touch(samples: readonly TouchSample[]): Promise<void>
-  native(testId?: string): Promise<NativeState>
-  events(): Promise<readonly TestEvent[]>
+  native?(testId?: string): Promise<NativeState>
+  events?(): Promise<readonly TestEvent[]>
 }
 
 export type Driver = {

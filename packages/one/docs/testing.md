@@ -34,13 +34,35 @@ These locators each have `tap()`, `fill(text)`, `count()` and `text()`:
 
 `expect(locator)` has `toExist()`, `toHaveCount(n)` and `toHaveText(str)`; `toBe` and `toEqual` compare values.
 
-### iOS gestures and state
+### Touch gestures
 
-Only `one test --platform ios` (headless iOS) and `one test --target ios` (iOS Simulator) support `app.touch`, `drag`, `swipe`, `longPress` and `doubleTap`. The default headless run and Chromium support locator interactions such as `tap()` and `fill()`.
+Use `app.swipe`, `drag`, `longPress`, `touch` and `doubleTap` on Android (`--target android`), iOS Simulator (`--target ios`) and headless iOS (`--platform ios`). Other targets, including default headless and Chromium, support locator actions such as `tap()` and `fill()` only.
 
-Use `test(name, run, { targets: ['headless', 'ios'] })` when running the suite in those two lanes. The `headless` target also matches the default run, so pass `--platform ios` for gesture tests. Omit the options to run a case on every target. Use `{ targets: ['ios'] }` when the assertion depends on UIKit.
+Select `{ targets: ['android', 'ios'] }` for a shared device test. After scrolling, wait for motion to stop before looking up the newly visible control.
+
+```ts tests/profile-scroll.one.test.ts
+import { expect, open, test } from 'one/test'
+
+test('open profile settings', async () => {
+  const app = await open('/')
+  await app.clock.settle()
+  await app.swipe({ x: 200, y: 690 }, { x: 200, y: 215 }, { durationMs: 450 })
+  await app.clock.settle()
+  await app.getByRole('button', { name: 'Open profile' }).tap()
+  await app.clock.settle()
+  expect((await app.getByText('Profile settings').count()) > 0).toBe(true)
+}, { targets: ['android', 'ios'] })
+```
+
+On Android, use density-independent points for coordinates and locator offsets. The driver converts them to screen pixels using the current display density. Android can only resolve locators exposed by UIAutomator. Start with viewport coordinates if the control is offscreen.
+
+`swipe`, `drag` and `longPress` use ADB alone. For `touch` and `doubleTap`, put `java` and `javac` on PATH and install an Android SDK platform and Build Tools. One compiles a temporary single-pointer input helper and removes it when the test closes. These two methods use internal Android input APIs and may fail on devices that restrict shell input injection.
 
 `app.touch(steps)` takes viewport points and times in milliseconds. Start with `down` at zero, add any `move` steps, and finish with `up` or `cancel`. A point can be `{ x, y }` or `{ locator, x?, y? }`, with offsets from the locator's top-left corner. Omit an offset to use the center on that axis. `drag` and `swipe` take two points and optional `durationMs` (300 and 150 ms by default). `longPress` takes a point and optional `durationMs` (600 ms). `doubleTap` takes a point and optional `intervalMs` (100 ms between taps).
+
+### iOS state and events
+
+Only iOS Simulator and headless iOS support `app.native()` and `app.events()`. For tests targeting `['headless', 'ios']`, pass `--platform ios` on the headless run. Use `{ targets: ['ios'] }` for UIKit assertions.
 
 ```ts tests/composer.one.test.ts
 import { expect, open, test } from 'one/test'

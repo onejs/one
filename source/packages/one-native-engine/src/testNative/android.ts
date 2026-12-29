@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { framePerformance } from '../../../one-v3/src/testing/performance'
 import { androidDevTools, androidSdkLocation } from '../androidSdk'
+import { androidInput } from './androidInput'
 import { recorder } from './recorder'
 import { command, whenSettled } from './transport'
 import type { OpenOptions } from '../../../one-v3/src/testing/types'
@@ -170,9 +171,10 @@ export async function androidTarget(
       throw new Error('Could not read the Android appearance')
     if (options.appearance)
       await shell('cmd', 'uimode', 'night', options.appearance === 'dark' ? 'yes' : 'no')
+    const input = androidInput(executable, device, temporary('dex'))
     const close = async () => {
       try {
-        await shell('am', 'force-stop', bundleId)
+        await Promise.all([input.close(), shell('am', 'force-stop', bundleId)])
       } finally {
         if (prior) await shell('cmd', 'uimode', 'night', prior)
       }
@@ -219,6 +221,7 @@ export async function androidTarget(
       }
       return {
         snapshot,
+        interactions: input.interactions,
         tap,
         close,
         settle: (timeoutMs) =>

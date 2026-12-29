@@ -89,7 +89,7 @@ export async function open(options: OpenOptions | string = {}): Promise<TestApp>
   }
   function interactions() {
     if (!driver.interactions)
-      throw new Error(`The ${target} target does not support iOS test interactions`)
+      throw new Error(`The ${target} target does not support touch gestures`)
     return driver.interactions
   }
   function pointResolver() {
@@ -127,6 +127,7 @@ export async function open(options: OpenOptions | string = {}): Promise<TestApp>
     validateDuration(durationMs)
     const resolve = pointResolver()
     const [start, end] = await Promise.all([resolve(from), resolve(to)])
+    if (input.slide) return input.slide(start, end, durationMs)
     const intervals = Math.min(1200, Math.max(2, Math.ceil(durationMs / (1000 / 60))))
     const samples: TouchSample[] = [{ pointerId: 1, phase: 'down', atMs: 0, ...start }]
     for (let i = 1; i <= intervals; i++) {
@@ -194,6 +195,7 @@ export async function open(options: OpenOptions | string = {}): Promise<TestApp>
       const input = interactions()
       validateDuration(durationMs)
       const location = await pointResolver()(point)
+      if (input.slide) return input.slide(location, location, durationMs)
       await input.touch([
         { pointerId: 1, phase: 'down', atMs: 0, ...location },
         { pointerId: 1, phase: 'up', atMs: durationMs, ...location },
@@ -211,10 +213,14 @@ export async function open(options: OpenOptions | string = {}): Promise<TestApp>
       ])
     },
     async native(testId) {
-      return interactions().native(testId)
+      if (!driver.interactions?.native)
+        throw new Error(`The ${target} target does not support iOS test interactions`)
+      return driver.interactions.native(testId)
     },
     async events() {
-      return interactions().events()
+      if (!driver.interactions?.events)
+        throw new Error(`The ${target} target does not support iOS test interactions`)
+      return driver.interactions.events()
     },
   }
 }
