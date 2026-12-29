@@ -81,6 +81,7 @@ enum PaintKind : int {
   kPaintBorderAreaMaskItem = 23,
   kPaintGeneratedBorderImageItem = 24,
   kPaintBlendedBackgroundItem = 25,
+  kPaintInlineFragmentsItem = 26,
   kPaintGlyphClipped = 1 << 8,
   kPaintBorderAreaClipped = 1 << 9,
   kPaintNearest = 1 << 10,

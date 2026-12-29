@@ -2,6 +2,7 @@
 #define PEACH_CORE_STYLE_VISUAL_STYLE_H_
 
 #include "peach_core_closure_fields.h"
+#include "style_fields.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -15,6 +16,9 @@ namespace peach_style_store {
 
 struct DerivedStyleRecords;
 
+inline constexpr uint32_t kBoxDecorationBreak = field("boxDecorationBreak");
+inline constexpr const char* kDecorationBreakNames[] = {"slice", "clone"};
+inline constexpr int kDecorationClone = 1;
 inline constexpr int kObjectFitNone = 4;
 inline constexpr int kUIKitBlendSourceAtop = PEACH_ENUM_mixBlendMode_COUNT;
 inline constexpr std::string_view kUIKitBlendNames[] = {
@@ -42,6 +46,7 @@ int visualPointerEvents(int slot);
 int visualObjectFit(int slot);
 int visualObjectFitMode(int slot);
 bool visualPixelatedImages(int slot);
+bool clonesDecoration(int slot);
 int visualBoxSizing(int slot);
 int visualResizeMode(int slot);
 int visualDisplay(int slot);

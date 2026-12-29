@@ -1,5 +1,9 @@
 #include "value_properties.h"
 #include "../style_entries.h"
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#include "../visual_style.h"
+#endif
 
 #include "../color_parse.h"
 #include "../../../animation/value.h"
@@ -27,6 +31,10 @@ using Unit = QuantityKind;
 #undef CSS_PROPERTY
 
 constexpr Property properties[] = {
+#if defined(__APPLE__) && TARGET_OS_OSX
+  {"box-decoration-break", peach_style_store::kBoxDecorationBreak, PropertyKind::Keyword, StyleGroup::Box,
+   peach_style_store::kDecorationBreakNames},
+#endif
   {"text-size-adjust", 0, PropertyKind::Text, StyleGroup::Inherited, {}},
 #define CSS_ENUM(name, field, group) {name, PEACH_FIELD_##field, PropertyKind::Keyword, StyleGroup::group, field##Keywords},
 #define CSS_PROPERTY(name, field, kind, group) {name, PEACH_FIELD_##field, PropertyKind::kind, StyleGroup::group, {}},

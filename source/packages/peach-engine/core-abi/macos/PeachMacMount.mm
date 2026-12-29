@@ -2670,6 +2670,8 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
   std::array<CGFloat, 4> shadowWidths{};
   BOOL resolvedShadowWidths = NO;
   int borderAreaSlot = -1;
+  std::span<const double> fragments;
+  bool clone = false, rtl = false;
   std::array<sk_sp<SkImage>, 2> borderAreaRasters;
   for (size_t at = 0; at < model.paint->size();) {
     const int raw = int((*model.paint)[at]), count = int((*model.paint)[at + 1]);
@@ -2677,7 +2679,43 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
     const bool text = (raw & kPaintGlyphClipped) != 0;
     const int kind = area ? raw & kPaintKindMask : raw & ~kPaintNearest;
     const double* v = model.paint->data() + at + 2;
-    if (kind == kPaintBorderAreaMaskItem) {
+    if (kind == kPaintInlineFragmentsItem) {
+      clone = v[0];
+      rtl = v[1];
+      fragments = {v + 2, size_t(count - 2)};
+    } else if (!fragments.empty() && !area && (kind == kPaintFillItem || kind == kPaintBorderItem)) {
+      for (size_t i = 0; i < fragments.size(); i += 4) {
+        const bool first = i == 0, last = i + 4 == fragments.size();
+        const bool left = clone || (rtl ? last : first);
+        const bool right = clone || (rtl ? first : last);
+        auto radii = corners;
+        if (!left) radii[0] = radii[3] = CGSizeZero;
+        if (!right) radii[1] = radii[2] = CGSizeZero;
+        CAShapeLayer* line = [CAShapeLayer layer];
+        const double x = std::round(fragments[i]), y = std::round(fragments[i + 1]);
+        line.frame = CGRectMake(x / scale, y / scale,
+            (std::round(fragments[i + 2]) - x) / scale, (std::round(fragments[i + 3]) - y) / scale);
+        if (kind == kPaintFillItem) {
+          CGPathRef path = contour(line.bounds, radii);
+          line.path = path;
+          CGPathRelease(path);
+          line.fillColor = [NSColor colorWithSRGBRed:v[0] green:v[1] blue:v[2] alpha:v[3]].CGColor;
+        } else {
+          std::array<double, 21> border;
+          std::copy_n(v, border.size(), border.begin());
+          if (!left) border[3] = 0;
+          if (!right) border[1] = 0;
+          std::array<double, 8> sizes;
+          for (size_t i = 0; i < radii.size(); ++i) {
+            sizes[2 * i] = radii[i].width;
+            sizes[2 * i + 1] = radii[i].height;
+          }
+          applyBorders(line, 0, border.data(), scale, sizes, curves);
+        }
+        [backing insertSublayer:line atIndex:unsigned(boxShadows.count)];
+        [boxShadows addObject:line];
+      }
+    } else if (kind == kPaintBorderAreaMaskItem) {
       borderAreaSlot = int(v[0]);
     } else if (kind == kPaintClipPathItem) {
       CAShapeLayer* mask = [CAShapeLayer layer];

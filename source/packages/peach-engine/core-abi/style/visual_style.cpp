@@ -31,6 +31,7 @@ bool peach_core_impl::visualStyleOwns(const peach_closure_style_entry& entry) {
   switch (entry.field) {
     case PEACH_FIELD_appearance:
     case PEACH_FIELD_boxSizing:
+    case peach_style_store::kBoxDecorationBreak:
     case PEACH_FIELD_objectFit:
     case PEACH_FIELD_pointerEvents:
     case PEACH_FIELD_mixBlendMode:
@@ -51,6 +52,8 @@ bool peach_core_impl::visualStyleValid(const peach_closure_style_entry& entry) {
   switch (entry.field) {
     case PEACH_FIELD_appearance:
       return entry.unit == 0 && (entry.value[0] == PEACH_ENUM_appearance_auto || entry.value[0] == PEACH_ENUM_appearance_none);
+    case peach_style_store::kBoxDecorationBreak:
+      return entry.unit == 0 && (entry.value[0] == 0 || entry.value[0] == peach_style_store::kDecorationClone);
     case PEACH_FIELD_boxSizing:
       return entry.unit == 0 && entry.value[0] >= 0 && entry.value[0] < PEACH_ENUM_boxSizing_COUNT &&
              std::floor(entry.value[0]) == entry.value[0];
@@ -95,6 +98,10 @@ bool peach_core_impl::visualStyle(VisualStyles* styles, peach_core* core, int sl
   switch (entry.field) {
     // the page reads this from the computed style, to choose whether a control mounts
     case PEACH_FIELD_appearance: break;
+    case peach_style_store::kBoxDecorationBreak:
+      if (!core->cold[slot].layoutDirty) core->active->layoutDirty.push_back(slot);
+      core->cold[slot].layoutDirty = core->cold[slot].inlineDirty = true;
+      break;
     case PEACH_FIELD_boxSizing:
       r.boxSizing = unset ? defaults.boxSizing : static_cast<uint32_t>(entry.value[0]);
       r.hasBoxSizing = !unset;

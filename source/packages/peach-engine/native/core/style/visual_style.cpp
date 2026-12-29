@@ -38,6 +38,7 @@ struct VisualRecord {
   int objectFit = -1;            // -1=unset, 0..4 objectFit code
   int objectFitResizeMode = -1;  // -1=unset, 0..5 resizeMode code
   bool pixelatedImages = false;
+  bool cloneDecoration = false;
   uint8_t visibility = PEACH_ENUM_visibility_visible;
   int styleResizeMode = -1;      // -1=unset, 0..5 resizeMode code
   int display = peach_layout_style::kEnum_display_flex;
@@ -64,6 +65,7 @@ const VisualRecord& recordForRead(int slot) {
 }
 
 std::span<const std::string_view> enumMembers(uint32_t f) {
+  static constexpr std::string_view decoration[] = {kDecorationBreakNames[0], kDecorationBreakNames[1]};
   static constexpr std::string_view box[] = {"border-box", "content-box"};
   static constexpr std::string_view object[] = {"contain", "cover", "fill", "scale-down", "none"};
   static constexpr std::string_view imageRendering[] = {"auto", "pixelated", "crisp-edges"};
@@ -88,6 +90,7 @@ std::span<const std::string_view> enumMembers(uint32_t f) {
   static_assert(std::size(box) == peach_layout_style::kEnum_boxSizing_COUNT);
   static_assert(std::size(display) == peach_layout_style::kEnum_display_COUNT);
   switch (f) {
+    case kBoxDecorationBreak: return decoration;
     case field("boxSizing"): return box;
     case field("objectFit"): return object;
     case field("imageRendering"): return imageRendering;
@@ -212,6 +215,7 @@ void visualStyleSet(DerivedStyleRecords* styles, const peach_style_entry& entry)
   const int ordinal = members.empty() ? -1 : styleOrdinal(entry, members);
   const bool unset = entry.unit == PEACH_STYLE_UNSET;
   switch (entry.field) {
+    case kBoxDecorationBreak: r.cloneDecoration = ordinal == kDecorationClone; return;
     case field("boxSizing"): r.boxSizing = ordinal == 1 ? 1 : 0; return;
     case field("objectFit"):
       r.objectFit = ordinal;
@@ -285,6 +289,7 @@ const float* visualTintColor(int slot, bool dark) {
   const Color& color = recordForRead(slot).tintColor;
   return color.present ? color.forScheme(dark) : nullptr;
 }
+bool clonesDecoration(int slot) { return recordForRead(slot).cloneDecoration; }
 int visualBoxSizing(int slot) { return recordForRead(slot).boxSizing; }
 int visualObjectFit(int slot) { return recordForRead(slot).objectFit; }
 int visualObjectFitMode(int slot) { return recordForRead(slot).objectFitResizeMode; }

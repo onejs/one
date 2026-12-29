@@ -1923,7 +1923,8 @@ static void calculateLayout(peach_core* core, bool placedLists) {
     if (paint) paintChanged(core, slot);
     if (paint || core->cold[slot].hasTransform) transformStyleLayout(core, slot);
     if (moved || changed) transformStyleScroll(core, slot);
-    if (moved || inlineText) layersChanged(core, slot);
+    if (moved || inlineText || (forced && (ints(core, slot)[kPaintBits] & (kPaintFill | kPaintBorder)) &&
+        peach_layout::inlineFragments(slot))) layersChanged(core, slot);
     if (moved && (core->cold[slot].observe & PEACH_CLOSURE_FRAME)) {
       peach_event value{PEACH_EVENT_FRAME_CHANGED, core->active->surface, handleOf(core, slot), core->active->time};
       value.data.frame = rect;

@@ -2,6 +2,9 @@
 #include "../../native/core/style/border_style.h"
 #include "../../native/core/style/visual_style.h"
 #include "stream.h"
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #include "../style/transform_style.h"
 #include "../core/css.h"
 #include "../peach_core_layers.h"
@@ -15,6 +18,7 @@
 #include "../core/core.h"
 #include "../input/host_scroll.h"
 #include "../../native/layout/layout.h"
+#include "../../native/layout/block_layout.h"
 #include "../../native/core/resources.h"
 #include "../style/shadow_style.h"
 #include "../style/outline_style.h"
@@ -1428,11 +1432,23 @@ struct peach_core_impl::LayerStream {
     bool paintReadsStamp = false;
     constexpr bool blendedBackground = false;
 #endif
+#if defined(__APPLE__) && TARGET_OS_OSX
+    if (!ios && (paintBits & (kPaintFill | kPaintBorder))) {
+      const auto* pieces = peach_layout::inlineFragments(slot);
+      if (pieces && pieces->size() > 1) {
+        paint.insert(paint.end(), {kPaintInlineFragmentsItem, double(2 + 4 * pieces->size()),
+            double(peach_style_store::clonesDecoration(slot)), double(peach_layout::rightToLeft(slot))});
+        for (const auto& piece : *pieces)
+          paint.insert(paint.end(), {piece.x * scale, piece.y * scale,
+              (piece.x + piece.width) * scale, (piece.y + piece.height) * scale});
+      }
+    }
+#endif
     if (!blendedBackground && (paintBits & kPaintFill)) {
       const auto insets = (paintBits & kPaintGradient) ? layersFillInsets(core, slot) : std::nullopt;
       const auto clip = peach_style_store::backgroundClip(slot);
 #if defined(__APPLE__)
-      const bool lines = !peach_style_store::backgroundClipsText(clip) && painterInlineFillClip(core, slot, paint);
+      const bool lines = ios && !peach_style_store::backgroundClipsText(clip) && painterInlineFillClip(core, slot, paint);
 #else
       constexpr bool lines = false;
 #endif
