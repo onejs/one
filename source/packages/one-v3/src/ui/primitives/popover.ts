@@ -103,6 +103,7 @@ function hideSynchronized(flag: RefObject<boolean>, element: HTMLElement) {
 let framesYield = false
 function yieldFrames() {
   if (framesYield || process.env.VITE_NATIVE === '1') return
+  if (!document.adoptedStyleSheets || typeof CSSStyleSheet === 'undefined') return
   framesYield = true
   const sheet = new CSSStyleSheet()
   sheet.replaceSync(
