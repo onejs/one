@@ -362,6 +362,7 @@ jobs:
           & "$env:RUNNER_TEMP/one/one-windows-x64.exe" test
 
       - name: Create and build an app
+        id: build_app
         run: |
           $one = "$env:RUNNER_TEMP/one/one-windows-x64.exe"
           & $one create "$env:RUNNER_TEMP/app"
@@ -383,11 +384,13 @@ jobs:
           Copy-Item .one/captures/windows/windows-message.png "$env:RUNNER_TEMP/proof"
 
       - name: Edit the Windows app in place
+        if: ${{ !cancelled() && steps.build_app.outcome == 'success' }}
         shell: powershell
         timeout-minutes: 4
         run: ../scripts/windows/proof.ps1 -App dev -HostDirectory "$env:RUNNER_TEMP/app" -Bundle "$env:RUNNER_TEMP/one/one-windows-x64.exe" -Output "$env:RUNNER_TEMP/proof"
 
       - name: Type, scroll and resize
+        if: ${{ !cancelled() && steps.build_app.outcome == 'success' }}
         shell: powershell
         timeout-minutes: 4
         run: ../scripts/windows/proof.ps1 -App installed -HostDirectory "$env:RUNNER_TEMP/app/.one/native/windows" -Bundle "$env:RUNNER_TEMP/app/.one/native/windows/app.js" -Output "$env:RUNNER_TEMP/proof"
