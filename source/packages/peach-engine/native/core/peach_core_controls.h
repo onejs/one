@@ -35,6 +35,7 @@ typedef enum peach_control_kind {
   PEACH_CONTROL_PICKER = 45,
   PEACH_CONTROL_GAUGE = 46,
   PEACH_CONTROL_SEARCH_CONTROLLER = 47,
+  PEACH_CONTROL_SCROLL_EDGE = 48,
 } peach_control_kind;
 
 // event-only families carried by PEACH_EVENT_CONTROL

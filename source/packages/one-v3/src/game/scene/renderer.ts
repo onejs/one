@@ -1,15 +1,8 @@
-import tgpu from 'typegpu'
+import tgpu, { type TgpuFn } from 'typegpu'
 import * as d from 'typegpu/data'
 import { gpuDevice } from '../../platform/gpuDevice'
-import {
-  markUploaded,
-  onAssetEvict,
-  recordOf,
-  release,
-  scheduleNotify,
-  touchAsset,
-} from '../assets'
-import { referencedAsset, type World } from '../world'
+import { markUploaded, onAssetEvict, recordOf, release, touchAsset } from '../assets'
+import { watchAssetReferences, type World } from '../world'
 import {
   AmbientOcclusion,
   AreaLight,
@@ -35,7 +28,7 @@ import { sceneHooks } from './input'
 import { CLUSTER_COUNT, CLUSTER_X, CLUSTER_Y, CLUSTER_Z, clusterShader } from './lighting'
 import { lightingWGSL } from './lightingWGSL'
 import { createOceanSurface, spectralSurface } from './oceanSurface'
-import { PostStack, resolveHdrFormat } from './post'
+import { maxHdr, PostStack, resolveHdrFormat } from './post'
 import { resolveQuality, type Quality, type ResolvedQuality } from './quality'
 import {
   attributeStride,
@@ -413,7 +406,7 @@ fn coatSpecular(n: vec3f, v: vec3f, l: vec3f, roughness: f32, radiance: vec3f) -
   let ndv = max(dot(n, v), 0.001);
   let ndh = max(dot(n, normalize(v + l)), 0.0);
   let spec = distributionGGX(ndh, roughness) * geometrySmith(ndv, ndl, roughness) / max(4.0 * ndv * ndl, 0.001);
-  return vec3f(spec) * radiance * ndl / 0.04;
+  return vec3f(spec) * radiance * ndl;
 }
 
 fn evalBrdf(albedo: vec3f, n: vec3f, v: vec3f, l: vec3f, roughness: f32, metalness: f32, radiance: vec3f) -> vec3f {
@@ -907,7 +900,6 @@ function layoutId(layout: GPUBindGroupLayout): number {
 }
 
 type CoreBasePipelines = {
-  shadows: GPURenderPipeline[]
   atlasShadow: GPURenderPipeline
   atlasClear: GPURenderPipeline
   cluster: GPUComputePipeline
@@ -925,6 +917,19 @@ type SurfacePair = {
 
 type SurfaceSlot = { pair: SurfacePair; index: number }
 
+// pairable materials share the same geometry and lighting template. resolve only
+// the hooks here so compiling the pair is the first time we build its full program.
+const hookSources = new WeakMap<TgpuFn, string>()
+function hookSource(hook: TgpuFn | undefined) {
+  if (!hook) return ''
+  let code = hookSources.get(hook)
+  if (code === undefined) {
+    code = tgpu.resolve([hook], { names: 'random' })
+    hookSources.set(hook, code)
+  }
+  return code
+}
+
 export class SurfaceSlots extends WeakMap<Material, SurfaceSlot> {
   private readonly byCode = new Map<string, SurfaceSlot>()
 
@@ -939,7 +944,6 @@ export class SurfaceSlots extends WeakMap<Material, SurfaceSlot> {
       assets.push({ id, asset })
       const mat = asset.value
       if (
-        !mat.surface ||
         this.has(mat) ||
         mat.shading !== 'lit' ||
         mat.alpha !== 'opaque' ||
@@ -947,6 +951,7 @@ export class SurfaceSlots extends WeakMap<Material, SurfaceSlot> {
         !mat.depthWrite ||
         !mat.tonemapped ||
         mat.clearcoat ||
+        mat.cameraMaterial ||
         mat.volume ||
         mat.liquid ||
         mat.ocean ||
@@ -958,16 +963,17 @@ export class SurfaceSlots extends WeakMap<Material, SurfaceSlot> {
         continue
       // pair surfaces before compiling so a draw can select either one uniformly.
       // larger groups drive up fragment cost on tile-based GPUs.
-      const code = moduleCode(mat)
+      const code = `${hookSource(mat.light)}\0${hookSource(mat.surface)}`
       let slot = this.byCode.get(code)
       if (!slot) {
         const pair = open.get(mat.light)
+        const surface = mat.surface ?? defaultSurfaceHook
         if (pair) {
-          pair.second = mat.surface
+          pair.second = surface
           open.delete(mat.light)
           slot = { pair, index: 1 }
         } else {
-          slot = { pair: { first: mat.surface }, index: 0 }
+          slot = { pair: { first: surface }, index: 0 }
           open.set(mat.light, slot.pair)
         }
         this.byCode.set(code, slot)
@@ -1262,8 +1268,7 @@ fn blendColor(color: vec4f) -> vec4f {
       ? `// display colour: exposed, clamped and sRGB-encoded for the display layer, skipping tone mapping and grading
   let exposed = clamp(color.rgb / frame.displayParams.x, vec3f(0.0), vec3f(1.0));
   let rgb = select(1.055 * pow(exposed, vec3f(1.0 / 2.4)) - 0.055, exposed * 12.92, exposed <= vec3f(0.0031308));`
-      : // clamp to rg11b10ufloat finite range (64512) and non-negative so Metal never writes inf/nan into bloom.
-        'let rgb = clamp(color.rgb, vec3f(0.0), vec3f(64512.0));'
+      : `let rgb = clamp(color.rgb, vec3f(0.0), vec3f(${maxHdr}.0));`
   }
   return ${material.alpha === 'premultiplied' ? 'vec4f(rgb * color.a, color.a)' : 'vec4f(rgb, color.a)'};
 }
@@ -1543,6 +1548,7 @@ export class Renderer {
   private post!: PostStack
   private loadingPost!: Promise<void>
   private ocean?: OceanWaves
+  private loadingOcean?: Promise<void>
   private oceanSurface?: ReturnType<typeof createOceanSurface>
   private backing?: ReturnType<PostStack['createTargets']>
   private outputs?: RenderTargetGpu
@@ -1585,6 +1591,7 @@ export class Renderer {
   private msaaCount: 1 | 4
 
   private readonly nativeAssetIds = new Set([standard])
+  private assetsChanged = false
   private readonly lutIds = new Set<number>()
   private readonly meshBuffers = new Map<number, MeshGpu>()
   private readonly materialGpus = new Map<number, MaterialGpu>()
@@ -1727,8 +1734,10 @@ export class Renderer {
       size: CLUSTER_COUNT * q.lightsPerCluster * 4,
       usage: GPUBufferUsage.STORAGE,
     })
-    this.unsubAsset = this.world.listen(referencedAsset, (id) => {
-      if (this.requestAsset(id)) scheduleNotify()
+    this.unsubAsset = watchAssetReferences(world, (id) => {
+      if (!this.requestAsset(id)) return
+      this.assetsChanged = true
+      world.requestRender()
     })
     this.unsubEvict = onAssetEvict((rec) => {
       // exporting a cached id would start its loader again after eviction.
@@ -2028,17 +2037,25 @@ export class Renderer {
     )
   }
 
+  private directionalShadows<T>(compile: (layer: number) => T) {
+    // the native record has four slots. only layers below maxCascades can be drawn.
+    const layers = Array<T>(4).fill(compile(0))
+    for (let i = 1; i < Math.min(4, this.quality.maxCascades); i++) layers[i] = compile(i)
+    return layers
+  }
+
   private async prepareCorePipelines() {
     const cache = this.deviceCache
-    const coreModule = () => this.shaderModule(moduleCode({}))
+    let core: GPUShaderModule | undefined
+    const coreModule = () => (core ??= this.shaderModule(moduleCode({})))
+    const directional = this.directionalShadows((layer) =>
+      this.compilePipelineAsync(`dir-shadow/${layer}`, () =>
+        shadowDescriptor(coreModule(), cache.dirShadowLayout, layer),
+      ),
+    )
     if (!cache.coreBase) {
       const module = coreModule()
-      const makeShadow = (layer: number) =>
-        this.device.createRenderPipelineAsync(
-          shadowDescriptor(module, cache.dirShadowLayout, layer),
-        )
       cache.coreBase = Promise.all([
-        Promise.all([0, 1, 2, 3].map(makeShadow)),
         this.device.createRenderPipelineAsync(
           shadowDescriptor(module, cache.atlasShadowLayout, 4),
         ),
@@ -2061,8 +2078,7 @@ export class Renderer {
           },
         }),
       ])
-        .then(([shadows, atlasShadow, atlasClear, cluster]) => ({
-          shadows,
+        .then(([atlasShadow, atlasClear, cluster]) => ({
           atlasShadow,
           atlasClear,
           cluster,
@@ -2109,12 +2125,13 @@ export class Renderer {
         })
       cache.coreMsaa.set(msaaKey, msaaPromise)
     }
-    const [base, msaa] = await Promise.all([
+    const [base, msaa, shadows] = await Promise.all([
       cache.coreBase,
       msaaPromise,
+      Promise.all(directional),
       this.reflectionsEnabled && this.loadReflectionSky(),
     ])
-    this.shadowPipelines = base.shadows
+    this.shadowPipelines = shadows
     this.atlasShadowPipeline = base.atlasShadow
     this.atlasClearPipeline = base.atlasClear
     this.skyPipeline = this.environment?.sky ?? msaa.sky
@@ -2236,10 +2253,36 @@ export class Renderer {
     return skin && !existing?.skin ? undefined : existing
   }
 
+  private oceanBindings() {
+    this.oceanSurface ??= createOceanSurface(this.device, this.createLiquidBindings(true))
+    return this.oceanSurface.gpu
+  }
+
+  private loadOcean() {
+    return (this.loadingOcean ??= Promise.resolve()
+      .then(async () => {
+        if (this.disposed) return
+        const surface = this.oceanBindings()
+        const [{ OceanWaves }] = await Promise.all([
+          import('./ocean'),
+          this.world.nativeWorld?.(6, 1),
+        ])
+        if (this.disposed) return
+        const ocean = await OceanWaves.create(this.device, surface)
+        if (this.disposed) ocean.dispose()
+        else this.ocean = ocean
+      })
+      .catch((error) => {
+        this.loadingOcean = undefined
+        throw error
+      }))
+  }
+
   private async prepareMaterials() {
     const assets = this.deviceCache.surfaces.collect(this.nativeAssetIds)
-    await Promise.all(
-      assets.map(async ({ id, asset }) => {
+    await Promise.all([
+      assets.some(({ asset }) => asset.value.ocean) && this.loadOcean(),
+      ...assets.map(async ({ id, asset }) => {
         if (id !== asset.id) return
         if (needsTextures(asset.value)) await this.loadTextures()
         if (asset.value.liquid && !asset.value.ocean) await this.loadLiquidShade()
@@ -2253,7 +2296,7 @@ export class Renderer {
         if (this.currentMaterial(asset))
           this.installMaterialGpu(asset, pipelines, layout, textures?.maps)
       }),
-    )
+    ])
   }
 
   private materialBatchLayout(maps: MaterialMap[] = [], skin?: SkinGpu) {
@@ -2298,13 +2341,8 @@ export class Renderer {
         display,
         pair: textures ? undefined : this.deviceCache.surfaces.get(mat)?.pair,
       })
-      if (liquid && mat.ocean && !this.oceanSurface)
-        this.oceanSurface = createOceanSurface(
-          this.device,
-          this.createLiquidBindings(true),
-        )
       const liquidBindings =
-        liquid && (mat.ocean ? this.oceanSurface?.gpu.layout : this.liquidBindings)
+        liquid && (mat.ocean ? this.oceanBindings().layout : this.liquidBindings)
       const format = own?.format ?? (display ? displayFormat : this.sceneFormat)
       const samples = reflect || own?.format ? 1 : this.msaaCount
       const key = [
@@ -2412,7 +2450,7 @@ export class Renderer {
       ? this.pipelineLayout([this.sharedLayout, batchL, this.atlasTileReadLayout])
       : this.deviceCache.atlasShadowLayout
     const batchId = layoutId(batchL)
-    return [0, 1, 2, 3, 4].map((layer) =>
+    const makeShadow = (layer: number) =>
       compile(`shadow/${mat.alpha}/${layer}/${batchId}/${code}`, () =>
         shadowDescriptor(
           (module ??= this.shaderModule(code)),
@@ -2421,8 +2459,8 @@ export class Renderer {
           mat.alpha === 'mask',
           buffers,
         ),
-      ),
-    )
+      )
+    return [...this.directionalShadows(makeShadow), makeShadow(4)]
   }
 
   private installMaterialGpu(
@@ -2560,6 +2598,7 @@ export class Renderer {
   }
 
   private requestAsset(id: number) {
+    if (this.nativeAssetIds.has(id)) return false
     const kind = recordOf(id)?.kind
     if (kind === 'effect') {
       if (this.effectIds.has(id)) return false
@@ -2583,11 +2622,7 @@ export class Renderer {
       if (this.loadingPost && !this.loadingComputes) this.load(this.loadComputes(), id)
       return true
     }
-    if (
-      (kind !== 'mesh' && kind !== 'material' && kind !== 'renderTarget') ||
-      this.nativeAssetIds.has(id)
-    )
-      return false
+    if (kind !== 'mesh' && kind !== 'material' && kind !== 'renderTarget') return false
     this.nativeAssetIds.add(id)
     if (kind === 'renderTarget') {
       this.needsOutputs = true
@@ -2712,21 +2747,12 @@ export class Renderer {
       )
   }
 
-  requestNativeAssets(ids: Uint32Array) {
-    let changed = false
+  requestNativeAssets(ids?: Uint32Array) {
+    if (!ids?.length) return this.assetsChanged
+    let changed = this.assetsChanged
     for (const id of ids) {
       if (id === 0 && this.oceanSurface) {
-        const surface = this.oceanSurface.gpu
-        this.load(
-          new Promise<void>((resolve) => queueMicrotask(resolve))
-            .then(() => Promise.all([import('./ocean'), this.world.nativeWorld?.(6, 1)]))
-            .then(([{ OceanWaves }]) => OceanWaves.create(this.device, surface))
-            .then((ocean) => {
-              if (this.disposed) ocean.dispose()
-              else this.ocean = ocean
-            }),
-          standard,
-        )
+        if (!this.loadingOcean) this.load(this.loadOcean(), standard)
       } else if (id === 1 || id === 4) {
         const kind = id === 1 ? 'ao' : 'volumetricFog'
         this.load(this.loadDepthOverlay(kind), standard)
@@ -2778,6 +2804,7 @@ export class Renderer {
 
   /** exports Dawn GPU asset handles for Peach native AOT compositor */
   nativeAssets() {
+    this.assetsChanged = false
     const meshes: Array<{
       id: number
       vertices: GPUBuffer

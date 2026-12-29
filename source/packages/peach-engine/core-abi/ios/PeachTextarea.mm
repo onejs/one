@@ -1,4 +1,5 @@
 #import "PeachTextarea.h"
+#import "PeachText.h"
 #import "PeachKeyboard.h"
 #import "PeachProfiler.h"
 #import "PeachSimulatorTestSession.h"
@@ -172,11 +173,22 @@ PEACH_MARKED_TEXT_METHODS
     _label.isAccessibilityElement = NO;
     _label.font = self.font;
     _label.textColor = self.textColor;
+    _label.textAlignment = self.textAlignment;
     [self addSubview:_label];
   }
   if ([super text].length) [super setText:@""];
-  _label.text = _resting = [text copy];
+  _resting = [text copy];
+  NSNumber* spacing = self.defaultTextAttributes[NSKernAttributeName];
+  if (spacing) _label.attributedText = [[NSAttributedString alloc] initWithString:_resting
+      attributes:@{NSKernAttributeName: spacing, NSFontAttributeName: self.font}];
+  else _label.text = _resting;
   _label.hidden = NO;
+}
+- (void)setLetterSpacing:(CGFloat)spacing {
+  NSMutableDictionary* attrs = [self.defaultTextAttributes mutableCopy];
+  attrs[NSKernAttributeName] = spacing ? @(spacing) : nil;
+  self.defaultTextAttributes = attrs;
+  if (_resting) [self rest:_resting];
 }
 - (void)wake {
   if (_resting) self.text = _resting;
@@ -189,6 +201,7 @@ PEACH_MARKED_TEXT_METHODS
 }
 - (NSString*)accessibilityValue { return _resting ?: [super accessibilityValue]; }
 - (void)setFont:(UIFont*)font { [super setFont:font]; _label.font = font; }
+- (void)setTextAlignment:(NSTextAlignment)alignment { [super setTextAlignment:alignment]; _label.textAlignment = alignment; }
 - (void)setTextColor:(UIColor*)color { [super setTextColor:color]; _label.textColor = color; }
 - (void)layoutSubviews {
   [super layoutSubviews];
@@ -337,6 +350,7 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
   PeachTextareaField* _field;
   PeachTextareaView* _view;
   UILabel* _placeholder;
+  CGFloat _spacing;
   UIColor* _caret;
   BOOL _measurementChanged;
   BOOL _sizedByText;
@@ -665,13 +679,37 @@ static BOOL PeachSystemFillsIn(const peach_container::TextControl& spec) {
   }
 }
 
-- (BOOL)applyTextStyleWithFontSize:(CGFloat)fontSize color:(UIColor*)color
-                           caret:(UIColor*)caret placeholder:(UIColor*)placeholder alignment:(NSTextAlignment)alignment {
-  const BOOL resized = fontSize != (_view ? _view.font : _field.font).pointSize;
+- (BOOL)usesCSSTextStyle { return _spec && _spec->cssTextStyle; }
+- (BOOL)applyCSSTextStyle:(const peach_css_text_style&)style {
+  const auto uiColor = [](const double* rgba) {
+    return [UIColor colorWithRed:rgba[0] green:rgba[1] blue:rgba[2] alpha:rgba[3]];
+  };
+  UIColor* color = uiColor(style.color);
+  UIColor* caret = style.has_caret ? uiColor(style.caret) : nil;
+  UIColor* placeholder = style.has_placeholder ? uiColor(style.placeholder) : nil;
+  const auto alignment = PeachTextAlignment(style.text_align);
+  const CGFloat spacing = style.letter_spacing;
+  NSString* family = style.font_family_size ? [[NSString alloc] initWithBytes:style.font_family
+      length:style.font_family_size encoding:NSUTF8StringEncoding] : nil;
+  UIFont* font = PeachResolveBarFont(family, MAX(style.font_size, 0.01), PeachFontWeight(style.font_weight),
+      style.italic);
+  const BOOL resized = ![font isEqual:(_view ? _view.font : _field.font)] || spacing != _spacing;
   if (resized) {
-    _field.font = _view.font = [UIFont systemFontOfSize:fontSize];
+    _field.font = _view.font = font;
     _placeholder.font = _view.font;
     _placeholderFitValid = NO;
+  }
+  if (spacing != _spacing) {
+    _spacing = spacing;
+    [_field setLetterSpacing:spacing];
+    if (_view) {
+      NSMutableDictionary* typing = [_view.typingAttributes mutableCopy];
+      typing[NSKernAttributeName] = spacing ? @(spacing) : nil;
+      NSRange range = NSMakeRange(0, _view.textStorage.length);
+      if (spacing) [_view.textStorage addAttribute:NSKernAttributeName value:@(spacing) range:range];
+      else [_view.textStorage removeAttribute:NSKernAttributeName range:range];
+      _view.typingAttributes = typing;
+    }
   }
   if ((_view ? _view.textAlignment : _field.textAlignment) != alignment)
     _field.textAlignment = _view.textAlignment = _placeholder.textAlignment = alignment;
@@ -736,12 +774,16 @@ static BOOL PeachSystemFillsIn(const peach_container::TextControl& spec) {
   NSAttributedString* attributed = _placeholder.attributedText;
   NSParagraphStyle* previous = attributed.length
     ? [attributed attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:nullptr] : nil;
-  if (paragraph.minimumLineHeight != previous.minimumLineHeight) {
-    _placeholder.attributedText = [[NSAttributedString alloc] initWithString:_placeholder.text attributes:@{
+  NSNumber* kern = attributed.length
+    ? [attributed attribute:NSKernAttributeName atIndex:0 effectiveRange:nullptr] : nil;
+  if (paragraph.minimumLineHeight != previous.minimumLineHeight || kern.doubleValue != _spacing) {
+    NSMutableDictionary* attributes = [@{
       NSFontAttributeName: _placeholder.font,
       NSForegroundColorAttributeName: _placeholder.textColor,
       NSParagraphStyleAttributeName: paragraph ?: NSParagraphStyle.defaultParagraphStyle,
-    }];
+    } mutableCopy];
+    if (_spacing) attributes[NSKernAttributeName] = @(_spacing);
+    _placeholder.attributedText = [[NSAttributedString alloc] initWithString:_placeholder.text attributes:attributes];
     _placeholderFitValid = NO;
   }
   const UIEdgeInsets inset = _view.textContainerInset;

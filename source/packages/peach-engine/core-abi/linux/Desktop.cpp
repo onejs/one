@@ -1,9 +1,11 @@
 #include "Desktop.h"
 
+#include "../closure/inline-text.h"
 #include "../core/core.h"
 #include "../core/css.h"
 #include "../peach_core_closure.h"
 #include "../peach_core_css.h"
+#include "../peach_core_focus.h"
 #include "../peach_core_gesture.h"
 #include "../peach_core_image.h"
 #include "../mount/PeachMeasurement.h"
@@ -12,13 +14,14 @@
 #include "../../native/core/peach_core_text.h"
 #include "peach_core_closure_fields.h"
 
-#include <fontconfig/fontconfig.h>
+#include "include/core/SkFontScanner.h"
+#include "include/ports/SkFontMgr_fontconfig.h"
+#include "include/ports/SkFontScanner_FreeType.h"
 #include <gdk/wayland/gdkwayland.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <utility>
 
 namespace peach::linux_host {
@@ -74,11 +77,27 @@ struct CoreViewport {
   GtkWidget parent;
   GtkAdjustment* adjustments[2];
   GtkScrollablePolicy policies[2];
+  GdkRectangle scroll;
 };
 struct CoreViewportClass { GtkWidgetClass parent; };
 
+void scrollableInit(GtkScrollableInterface* scrollable) {
+  // gtk owns the scrollbar. the rest of the canvas is outside the active scroll box.
+  scrollable->get_border = [](GtkScrollable* widget, GtkBorder* border) -> gboolean {
+    const auto& scroll = reinterpret_cast<CoreViewport*>(widget)->scroll;
+    const GdkRectangle frame{0, 0, gtk_widget_get_width(GTK_WIDGET(widget)), gtk_widget_get_height(GTK_WIDGET(widget))};
+    GdkRectangle visible{};
+    if (!gdk_rectangle_intersect(&scroll, &frame, &visible)) return FALSE;
+    border->left = visible.x;
+    border->top = visible.y;
+    border->right = frame.width - visible.x - visible.width;
+    border->bottom = frame.height - visible.y - visible.height;
+    return TRUE;
+  };
+}
+
 G_DEFINE_TYPE_WITH_CODE(CoreViewport, core_viewport, GTK_TYPE_WIDGET,
-    G_IMPLEMENT_INTERFACE(GTK_TYPE_SCROLLABLE, nullptr))
+    G_IMPLEMENT_INTERFACE(GTK_TYPE_SCROLLABLE, scrollableInit))
 
 void core_viewport_init(CoreViewport*) {}
 
@@ -114,66 +133,19 @@ double now() { return g_get_monotonic_time() / 1000.0; }
 
 }  // namespace
 
-void DesktopApplication::ensureSystemFonts(GtkWidget* widget) {
-  if (!core_) return;
-  auto* settings = gtk_widget_get_settings(widget);
+void DesktopApplication::updateSystemFonts() {
   char* name = nullptr;
-  g_object_get(settings, "gtk-font-name", &name, nullptr);
+  g_object_get(gtk_settings_get_default(), "gtk-font-name", &name, nullptr);
   auto* description = pango_font_description_from_string(name && *name ? name : "Sans");
-  const char* uiFamily = pango_font_description_get_family(description);
-  std::unordered_map<std::string, std::string> fileCache;
-  static constexpr std::pair<int, int> styles[] = {
-      {FC_WEIGHT_REGULAR, FC_SLANT_ROMAN},
-      {FC_WEIGHT_BOLD, FC_SLANT_ROMAN},
-      {FC_WEIGHT_REGULAR, FC_SLANT_ITALIC},
-      {FC_WEIGHT_BOLD, FC_SLANT_ITALIC},
-  };
-  const auto loadFamily = [&](const char* queryFamily, const char* registerFamily) {
-    if (!queryFamily || !*queryFamily) return;
-    peach_atom familyAtom = 0;
-    if (registerFamily && *registerFamily &&
-        peach_core_atom(core_, registerFamily, std::strlen(registerFamily), &familyAtom) != PEACH_OK)
-      return;
-    for (const auto& [weight, slant] : styles) {
-      auto* pattern = FcPatternCreate();
-      FcPatternAddString(pattern, FC_FAMILY, reinterpret_cast<const FcChar8*>(queryFamily));
-      FcPatternAddInteger(pattern, FC_WEIGHT, weight);
-      FcPatternAddInteger(pattern, FC_SLANT, slant);
-      FcConfigSubstitute(nullptr, pattern, FcMatchPattern);
-      FcDefaultSubstitute(pattern);
-      FcResult result;
-      auto* match = FcFontMatch(nullptr, pattern, &result);
-      FcChar8* path = nullptr;
-      if (match && FcPatternGetString(match, FC_FILE, 0, &path) == FcResultMatch && path) {
-        const std::string file(reinterpret_cast<const char*>(path));
-        std::string key(registerFamily ? registerFamily : "");
-        key.push_back('\0');
-        key += file;
-        if (loadedFonts_.insert(key).second) {
-          auto cached = fileCache.find(file);
-          if (cached == fileCache.end()) {
-            char* bytes = nullptr;
-            gsize size = 0;
-            if (g_file_get_contents(file.c_str(), &bytes, &size, nullptr)) {
-              cached = fileCache.emplace(file, std::string(bytes, size)).first;
-              g_free(bytes);
-            }
-          }
-          if (cached != fileCache.end() && !cached->second.empty())
-            peach_closure_font(core_, familyAtom,
-                reinterpret_cast<const uint8_t*>(cached->second.data()), cached->second.size());
-        }
-      }
-      if (match) FcPatternDestroy(match);
-      FcPatternDestroy(pattern);
-    }
-  };
-  loadFamily(uiFamily, nullptr);
-  loadFamily("sans-serif", "sans-serif");
-  loadFamily("serif", "serif");
-  loadFamily("monospace", "monospace");
+  const char* family = pango_font_description_get_family(description);
+  peach_core_impl::painterUseLinuxFonts(core_, SkFontMgr_New_FontConfig(
+      FcConfigReference(FcConfigGetCurrent()), SkFontScanner_Make_FreeType()), family ? family : "Sans");
   pango_font_description_free(description);
   g_free(name);
+  for (auto& [id, desktop] : surfaces_) {
+    desktop->controls.systemFontChanged();
+    desktop->requestFrame();
+  }
 }
 
 DesktopApplication::~DesktopApplication() { close(); }
@@ -227,6 +199,9 @@ bool DesktopApplication::open(const char* id, const char* title) {
     if (app.resource) app.resource(id, {url, length});
   };
   if (peach_core_create(&services, &core_) != PEACH_OK) return false;
+  updateSystemFonts();
+  g_signal_connect_swapped(gtk_settings_get_default(), "notify::gtk-font-name",
+      G_CALLBACK(+[](DesktopApplication* self) { self->updateSystemFonts(); }), this);
   peach_core_resource_canceller(core_, [](void* self, peach_resource id) {
     auto& app = *static_cast<DesktopApplication*>(self);
     if (app.resource) app.resource(id, "");
@@ -252,9 +227,10 @@ void DesktopApplication::close() {
   if (imageLoads_) g_cancellable_cancel(imageLoads_);
   if (imageDecoders_) g_thread_pool_free(std::exchange(imageDecoders_, nullptr), TRUE, TRUE);
   g_clear_object(&imageLoads_);
-  if (core_) peach_core_destroy(core_);
-  core_ = nullptr;
-  loadedFonts_.clear();
+  if (core_) {
+    g_signal_handlers_disconnect_by_data(gtk_settings_get_default(), this);
+    peach_core_destroy(std::exchange(core_, nullptr));
+  }
   if (style_) {
     gtk_style_context_remove_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(style_));
     g_clear_object(&style_);
@@ -457,7 +433,6 @@ bool Desktop::open(const char* title, const WindowStyle& style) {
   }
 
   configure(style);
-  app_.ensureSystemFonts(canvas_);
   installInput();
 
   g_signal_connect(window_, "close-request", G_CALLBACK(+[](GtkWindow*, Desktop* self) -> gboolean {
@@ -466,11 +441,6 @@ bool Desktop::open(const char* title, const WindowStyle& style) {
     self->target_.close();
     gtk_widget_set_visible(GTK_WIDGET(self->window_), FALSE);
     return TRUE;
-  }), this);
-  g_signal_connect_swapped(gtk_widget_get_settings(canvas_), "notify::gtk-font-name", G_CALLBACK(+[](
-      Desktop* self) {
-    self->app_.ensureSystemFonts(self->canvas_);
-    self->requestFrame();
   }), this);
   const auto changed = G_CALLBACK(+[](Desktop* self) { self->queueWindowUpdate(); });
   g_signal_connect_swapped(gtk_widget_get_settings(canvas_), "notify::gtk-enable-animations", changed, this);
@@ -919,6 +889,7 @@ peach_status Desktop::paint(double time) {
   bindPresentations();
   const auto status = peach_core_frame(core_, surface_, time);
   if (status != PEACH_OK) return status;
+  if (scrollNode_) updateScrollbars(scrollNode_);
   const auto dialog = paintPresentations(time);
   controls.layout(core_, surface_, dialog);
   // the accessibility walk reads every mounted node; screen readers need no more than 10 Hz of it
@@ -932,9 +903,30 @@ peach_status Desktop::paint(double time) {
   return target_.present(core_, surface_, time, 0, target_.rippling() && device_.reducedMotion);
 }
 
-void Desktop::pointer(peach_pointer_phase phase, double x, double y, uint32_t id) {
+// key state can change between a press, its release and the next frame's event drain.
+static void pointerModifiers(peach_core* core, size_t before, GdkEvent* event) {
+  if (!event) return;
+  const auto state = gdk_event_get_modifier_state(event);
+  const uint32_t modifiers = (state & GDK_SHIFT_MASK ? PEACH_KEY_SHIFT : 0) |
+      (state & GDK_CONTROL_MASK ? PEACH_KEY_CONTROL : 0) |
+      (state & GDK_ALT_MASK ? PEACH_KEY_ALT : 0) |
+      (state & GDK_SUPER_MASK ? PEACH_KEY_META : 0);
+  if (!modifiers) return;
+  for (size_t i = before; i < core->events.size(); ++i) {
+    auto& record = core->events[i];
+    if (record.type == PEACH_EVENT_TOUCH) record.data.touch.modifiers = modifiers;
+    if (record.type == PEACH_EVENT_GESTURE)
+      record.data.gesture.pointer_inside |= modifiers << PEACH_GESTURE_MODIFIERS_SHIFT;
+  }
+}
+
+void Desktop::pointer(peach_pointer_phase phase, double x, double y, uint32_t id,
+    GdkEvent* event, peach_node root) {
   if (!surface_) return;
-  peach_input_pointer(core_, surface_, phase, id, x, y, now());
+  const peach_pointer_point point{id, 0, x, y};
+  const size_t before = core_->events.size();
+  peach_mount_input_pointers_in_root(core_, surface_, root, phase, &point, 1, now());
+  pointerModifiers(core_, before, event);
   requestFrame();
 }
 
@@ -984,7 +976,7 @@ void Desktop::installInput() {
     }
     if (event && gdk_event_get_event_type(event) == GDK_TOUCH_BEGIN) return;
     self->pressed_ = true;
-    self->pointer(PEACH_POINTER_DOWN, x, y);
+    self->pointer(PEACH_POINTER_DOWN, x, y, 1, event);
     gtk_widget_grab_focus(self->canvas_);
   }), this);
   g_signal_connect(click, "released", G_CALLBACK(+[](GtkGestureClick* click, int, double x, double y,
@@ -993,7 +985,7 @@ void Desktop::installInput() {
     if (event && gdk_event_get_event_type(event) == GDK_TOUCH_END) return;
     if (!self->pressed_) return;
     self->pressed_ = false;
-    self->pointer(PEACH_POINTER_UP, x, y);
+    self->pointer(PEACH_POINTER_UP, x, y, 1, event);
   }), this);
   g_signal_connect(click, "cancel", G_CALLBACK(+[](GtkGesture*, GdkEventSequence* sequence, Desktop* self) {
     if (sequence || !self->pressed_) return;
@@ -1014,7 +1006,8 @@ void Desktop::installInput() {
       Desktop* self) {
     self->x_ = x;
     self->y_ = y;
-    if (self->pressed_) self->pointer(PEACH_POINTER_MOVE, x, y);
+    if (self->pressed_) self->pointer(PEACH_POINTER_MOVE, x, y, 1,
+        gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller)));
     else self->hover(controller, x, y);
   };
   g_signal_connect(motion, "enter", G_CALLBACK(move), this);
@@ -1083,18 +1076,22 @@ std::optional<graphene_point_t> Desktop::inputOrigin() const {
   return point;
 }
 
-void Desktop::hover(GtkEventControllerMotion* controller, double x, double y) {
+void Desktop::hover(GtkEventControllerMotion* controller, double x, double y, peach_node root) {
   if (!surface_) return;
   auto* motion = GTK_EVENT_CONTROLLER(controller);
   auto* canvas = gtk_event_controller_get_widget(motion);
   auto* event = gtk_event_controller_get_current_event(motion);
-  const auto target = peach_mount_hit_test(core_, surface_, x, y);
+  const auto target = peach_mount_hit_test_in_root(core_, surface_, root, x, y);
   const bool sameTarget = hover_ && hover_->target == target && hover_->canvas == canvas;
   // gtk can synthesize motion after presenting a frame without moving the pointer.
   const bool synthetic = sameTarget && hover_->x == x && hover_->y == y && event &&
       gdk_event_get_event_type(event) == GDK_MOTION_NOTIFY &&
       gdk_event_get_time(event) == GDK_CURRENT_TIME;
-  if (!synthetic) peach_input_hover(core_, surface_, PEACH_HOVER_MOVE, 1, x, y, now());
+  if (!synthetic) {
+    const auto before = core_->events.size();
+    peach_core_impl::hoverInput(core_, surface_, PEACH_HOVER_MOVE, 1, x, y, now(), target);
+    pointerModifiers(core_, before, event);
+  }
   const auto style = peach_css_generation(core_);
   if (!sameTarget || hover_->style != style) {
     char name[32]{};
@@ -1135,7 +1132,7 @@ bool Desktop::wheel(GdkEvent* event, double x, double y, peach_node popover) {
   if (!zoom && (modifiers & GDK_SHIFT_MASK)) std::swap(dx, dy);
   const HeldWheel input{x, y, dx * unit, dy * unit, popover};
   uint32_t held = zoom ? PEACH_WHEEL_PINCH_DELTA_FLAG : 0u;
-  const auto result = peach_input_wheel(core_, surface_, x, y, input.dx, input.dy, now(), &held);
+  const auto result = peach_core_impl::wheelInput(core_, surface_, popover, x, y, input.dx, input.dy, now(), &held);
   if (result == PEACH_WHEEL_HELD) heldWheels_[held] = input;
   else if (popover && result == PEACH_WHEEL_PASSED) applyWheel(input);
   requestFrame();
@@ -1155,9 +1152,9 @@ void Desktop::applyWheel(const HeldWheel& wheel) {
   const bool horizontal = std::abs(wheel.dx) > std::abs(wheel.dy);
   const double delta = horizontal ? wheel.dx : wheel.dy;
   if (wheel.popover) {
-    if (!peach_mount_hit_test_in_root(core_, surface_, wheel.popover, wheel.x, wheel.y)) return;
     double offset = 0, page = 0, extent = 0;
-    const auto node = peach_mount_scroll_at(core_, surface_, wheel.x, wheel.y, horizontal, &offset, &page, &extent);
+    const auto node = peach_core_impl::scrollAt(core_, surface_, wheel.popover, wheel.x, wheel.y,
+        horizontal, &offset, &page, &extent);
     peach_element_geometry geometry{};
     if (!node || peach_node_read_geometry(core_, node, &geometry) != PEACH_OK) return;
     const double next = std::clamp(offset + delta, 0.0, extent - page);
@@ -1286,9 +1283,19 @@ void Desktop::aimScroll(double x, double y, bool horizontal) {
 
 void Desktop::updateScrollbars(peach_node node) {
   const peach_core_impl::SurfaceScope scope(core_, surface_);
-  const int slot = peach_core_impl::slotOf(core_, node);
-  const auto policy = slot >= 0 && peach_core_impl::cssStyleScrollPresentation(core_, slot).showsIndicators
-      ? GTK_POLICY_AUTOMATIC : GTK_POLICY_EXTERNAL;
+  const int slot = scope ? peach_core_impl::slotOf(core_, node) : -1;
+  if (slot < 0) scrollNode_ = PEACH_NODE_NONE;
+  peach_rect rect{};
+  const bool show = slot >= 0 && peach_core_impl::cssStyleScrollPresentation(core_, slot).showsIndicators &&
+      peach_node_bounding_client_rect(core_, node, &rect) == PEACH_OK && rect.width > 0 && rect.height > 0;
+  auto* viewport = reinterpret_cast<CoreViewport*>(gtk_scrolled_window_get_child(scroller_));
+  const GdkRectangle box{int(std::lround(rect.x)), int(std::lround(rect.y)),
+      int(std::lround(rect.width)), int(std::lround(rect.height))};
+  if (!gdk_rectangle_equal(&box, &viewport->scroll)) {
+    viewport->scroll = box;
+    gtk_widget_queue_allocate(GTK_WIDGET(scroller_));
+  }
+  const auto policy = show ? GTK_POLICY_AUTOMATIC : GTK_POLICY_EXTERNAL;
   gtk_scrolled_window_set_policy(scroller_, policy, policy);
 }
 

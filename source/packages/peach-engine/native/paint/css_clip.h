@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../core/style/effect_style.h"
 #include "../layout/layout.h"
 #include "box_geometry.h"
 #include "include/core/SkMatrix.h"
@@ -15,7 +16,6 @@
 #include <cstdlib>
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace peach_paint::css_clip {
@@ -37,8 +37,8 @@ struct Command {
 };
 
 struct Shape {
-    int box;
-    char type;
+    int box = 0;
+    char type = 'n';
     bool evenOdd = false;
     std::vector<Length> lengths;
     std::vector<Command> commands;
@@ -51,8 +51,6 @@ struct Shape {
     std::optional<SkRRect> resolvedRounded;
     bool cached = false;
 };
-
-inline std::unordered_map<int, Shape> shapes;
 
 inline bool readLength(const char*& next, Length& length) {
     if (*next != ' ') return false;
@@ -179,12 +177,15 @@ inline bool readShape(const std::string& text, Shape& shape) {
     return true;
 }
 
-inline bool set(int slot, const std::string& text) {
-    shapes.erase(slot);
-    Shape shape{0, 'n'};
-    if (!readShape(text, shape) || shape.box > 3) return false;
-    shapes.emplace(slot, std::move(shape));
-    return true;
+inline Shape* parsedShape(int slot) {
+    auto& path = peach_style_store::effectRecord(slot).clipPath;
+    if (const auto* text = std::get_if<std::string>(&path)) {
+        auto parsed = std::make_shared<Shape>();
+        if (!readShape(*text, *parsed) || parsed->box > 3) parsed.reset();
+        path = std::move(parsed);
+    }
+    const auto* parsed = std::get_if<std::shared_ptr<Shape>>(&path);
+    return parsed ? parsed->get() : nullptr;
 }
 
 inline SkPath commandPath(const Shape& shape, const SkRect& box) {
@@ -314,8 +315,7 @@ inline SkPath resolveShape(Shape& shape, const SkRect& box) {
     return shape.resolved;
 }
 
-inline SkPath resolve(int slot, float width, float height, const double* borderRadii) {
-    auto& shape = shapes.at(slot);
+inline SkPath resolve(Shape& shape, int slot, float width, float height, const double* borderRadii) {
     double edges[4]{};
     if (shape.box == 3) {
         peach_layout::marginBoxOutsets(slot, edges);

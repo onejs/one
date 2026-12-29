@@ -27,6 +27,7 @@ export type DOMMessage = Envelope &
     | { type: 'call'; requestId: string; name: string; args: DOMValue[] }
     | { type: 'result'; requestId: string; result: DOMResult }
     | { type: 'handle'; methods: string[] }
+    | { type: 'focus' }
     | { type: 'size'; width: number; height: number }
     | { type: 'error'; error: DOMError }
     | { type: 'dispose' }
@@ -171,6 +172,7 @@ export function parseMessage(raw: string): DOMMessage {
     case 'size':
       keys(data, [...common, 'width', 'height'])
       return { ...base, type, width: size(data.width), height: size(data.height) }
+    case 'focus':
     case 'dispose':
       keys(data, common)
       return { ...base, type }

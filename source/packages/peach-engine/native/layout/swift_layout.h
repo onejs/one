@@ -4,10 +4,15 @@
 // the leaf measures and where frames are written.
 #pragma once
 
+#include "../core/peach_core.h"
+#include "swift_spacing.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 
@@ -24,6 +29,14 @@ struct Size {
   double width;
   double height;
 };
+
+// yoga and ideal image dimensions arrive as floats. restore exact pixel lengths
+// before a stack or an aspect ratio puts a shared edge on a half-pixel tie.
+inline double pixelLength(float length, double scale) {
+  if (!(scale > 0)) return length;
+  const double exact = std::round(length * scale) / scale;
+  return static_cast<float>(exact) == length ? exact : length;
+}
 
 enum Kind : uint8_t {
   kNone = 0,
@@ -65,9 +78,20 @@ inline bool hostLaysOutChildren(uint8_t kind) {
 
 // the five-row grid uses the same pixel-rounded height in the proposal and the controller.
 struct CalendarGrid {
-  static constexpr double maxWidth = 391, chromeHeight = 286.0 / 3, margin = 8;
+  static constexpr double titleHeight = 113.0 / 3, weekdayHeight = 47.0 / 3, margin = 8;
+  // each label takes whole pixels before the day grid begins.
+  double title, weekday;
+  explicit CalendarGrid(double scale)
+      : title(std::ceil(titleHeight * scale) / scale), weekday(std::ceil(weekdayHeight * scale) / scale) {}
+  double weekdayTop() const { return title + 32; }
+  double daysTop() const { return weekdayTop() + weekday + 1; }
+  double chromeHeight() const { return daysTop() + 9; }
+  static double maxWidth(double screenWidth, uint32_t pose) {
+    if (pose & PEACH_DUO_COVER) return std::max(280.0, screenWidth - 48);
+    return pose & PEACH_DUO_PRESENT ? 375 : 391;
+  }
   static double rowsHeight(double width, double scale) {
-    return std::round(std::clamp(width, 280.0, maxWidth) * (5.0 / 7) * scale) / scale;
+    return std::round(std::max(width, 280.0) * (5.0 / 7) * scale) / scale;
   }
 };
 
@@ -75,7 +99,7 @@ struct CalendarGrid {
 // content, padding, flexible frame, fixed frame, fixedSize
 enum Param : uint8_t {
   kSpacing,         // a stack's uniform spacing; NaN spaces each pair as its views ask
-  kSpaceKind,       // how a view spaces in a stack: 0 by its kind, 1 text, 2 a bare symbol image, 3 plain
+  kSpaceKind,       // how a view spaces in a stack: 0 by its kind, 1 text, 2 a bare symbol image, 3 plain, 5 a lazy row not built yet
   kStackAlignment,  // the minor axis guide as a fraction; kFirstLine centers on first lines
   kFrameAlignX,     // where a frame puts its content, or a scroll view content shorter than it, as a fraction
   kFrameAlignY,
@@ -124,6 +148,7 @@ enum Param : uint8_t {
   kSafeAreaBarCount,  // positive for bars before the content, negative for bars after it
   kSafeAreaPadding,
   kCalendarInset,  // a calendar's leading inset beside its day grid; NaN is a multi-date picker's 0
+  kRightToLeft,  // 1 lays its views out from the right, 0 from the left; NaN follows the view that holds it
   kParamCount,
 };
 
@@ -149,6 +174,7 @@ struct ListWindow {
   double safeLeading = 0;
   double safeTrailing = 0;
   bool inOpenDuoSheet = false;
+  uint32_t duoPose = 0;
 };
 
 // the safe area still ahead of a node on each side: what a view that ignores
@@ -165,6 +191,13 @@ struct Insets {
   bool operator==(const Insets&) const = default;
 };
 
+struct Presentation {
+  Size model{};
+  Size displayed{};
+  virtual void place(int32_t child, double& x, double& y) const = 0;
+  virtual ~Presentation() = default;
+};
+
 struct Cache {
   struct PlacedState {
     bool valid = false;
@@ -175,6 +208,7 @@ struct Cache {
     Insets bleed{};
     Insets band{};
     ListMargins listMargins{};
+    bool rightToLeft = false;
     double x = 0;
     double y = 0;
   };
@@ -189,10 +223,12 @@ struct Cache {
   uint8_t guides = 0xff;
   ListMargins listMargins;
   Size container{NAN, NAN};
-  // a scroll view whose content is sized from its container
+  // axes read from the enclosing container, separate from the scroll inset dependency
+  uint8_t containerAxes = 0;
   bool sizesFromContainer = false;
   PlacedState placed;
-  void clear() { count = next = contentCount = contentNext = 0; guides = 0xff; placed.valid = false; }
+  std::shared_ptr<const Presentation> presentation;
+  void clear() { count = next = contentCount = contentNext = containerAxes = 0; guides = 0xff; placed.valid = false; }
 };
 
 struct GridTrack {
@@ -212,12 +248,10 @@ struct CustomPlacementSink {
   void (*write)(const void*, const CustomPlacement&);
 };
 
-struct Padding {
-  double top = NAN, leading = NAN, bottom = NAN, trailing = NAN;
-};
-
-struct TextSpacing {
-  double top = NAN, bottom = NAN, leading = NAN;
+struct LayoutGeometry {
+  double dx, dy, width, height;
+  bool rightToLeft = false;
+  bool operator==(const LayoutGeometry&) const = default;
 };
 
 class Tree {
@@ -226,12 +260,14 @@ class Tree {
   // the size a .containerRelativeFrame divides: a list cell's width, else the nearest scroll viewport
   // inside its content insets, else the window's safe region; NaN on an axis nothing has sized
   Size container{NAN, NAN};
-  bool containerRead = false;
+  uint8_t containerRead = 0;
   // where the view an overlay or background is being placed on holds the layer's guides; NaN without
   double hostGuideX = NAN, hostGuideY = NAN;
   // the safe area beyond the window's content, or a hosting view's: how far a view whose edge lies
   // in it may grow to the window edge
   Insets band;
+  // the direction around the views this lays out, until one of them sets its own
+  bool rightToLeft = false;
   virtual ~Tree() = default;
   virtual ListWindow listWindow(int32_t node) = 0;
   virtual uint8_t kind(int32_t node) = 0;
@@ -262,7 +298,7 @@ class Tree {
   virtual double gridAvailable(int32_t node, bool horizontal, double available, bool placing) = 0;
   // origin relative to the node's swiftui parent
   virtual void place(int32_t node, double x, double y, Size size, Proposal proposal, Insets insets,
-                     double textOffsetY) = 0;
+                     double textOffsetY, const LayoutGeometry& layout) = 0;
 };
 
 class ListMarginScope {
@@ -281,15 +317,20 @@ class ContainerScope {
  public:
   // an axis the viewport leaves unsized keeps the outer container's length
   ContainerScope(Tree& tree, Size viewport, int32_t scroll = -1)
-      : tree_(tree), scroll_(scroll), previous_(tree.container), read_(std::exchange(tree.containerRead, false)) {
-    if (std::isfinite(viewport.width)) tree.container.width = viewport.width;
-    if (std::isfinite(viewport.height)) tree.container.height = viewport.height;
+      : tree_(tree), scroll_(scroll), previous_(tree.container), read_(std::exchange(tree.containerRead, 0)) {
+    if (std::isfinite(viewport.width)) {
+      tree.container.width = viewport.width;
+      supplied_ |= 1;
+    }
+    if (std::isfinite(viewport.height)) {
+      tree.container.height = viewport.height;
+      supplied_ |= 2;
+    }
   }
   ~ContainerScope() {
     if (scroll_ >= 0 && tree_.containerRead) tree_.cache(scroll_).sizesFromContainer = true;
     tree_.container = previous_;
-    // a scroll view answers for what its content read; any other scope leaves that to the one outside it
-    tree_.containerRead = read_ || (scroll_ < 0 && tree_.containerRead);
+    tree_.containerRead = read_ | (tree_.containerRead & ~supplied_);
   }
   ContainerScope(const ContainerScope&) = delete;
   ContainerScope& operator=(const ContainerScope&) = delete;
@@ -298,7 +339,7 @@ class ContainerScope {
   Tree& tree_;
   int32_t scroll_;
   Size previous_;
-  bool read_;
+  uint8_t read_, supplied_ = 0;
 };
 
 // the parameters of a node that sets none: no frame, padding or priority,
@@ -331,3 +372,12 @@ double explicitAlignment(Tree& tree, int32_t node, Size size, Proposal proposal,
 double heldGuide(Tree& tree, int32_t node, Size size, Proposal proposal, double guide, bool horizontal);
 
 }  // namespace peach_swift
+
+namespace peach_layout {
+struct SwiftFrame {
+  double x, y;
+  peach_swift::Size size;
+};
+std::optional<SwiftFrame> swiftFrame(int32_t slot, int32_t parent = -1);
+bool presentSwiftLayout(int32_t slot, std::shared_ptr<const peach_swift::Presentation> presentation);
+}

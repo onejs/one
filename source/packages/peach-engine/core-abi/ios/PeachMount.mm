@@ -1,12 +1,7 @@
-#if PEACH_ONE_KEYBOARD
-#import "PeachKeyboardViews.h"
-#endif
+#import "PeachContainerHosts.h"
 #import "PeachEffects.h"
 #import "PeachSystemButton.h"
 #import "PeachMotion.h"
-#if ONE_GROUP_MEDIA
-#import "PeachCamera.h"
-#endif
 #if ONE_GROUP_WEB
 #import "PeachIFrame.h"
 #endif
@@ -46,20 +41,12 @@
 #import "PeachSwipeActions.h"
 #import "PeachTableList.h"
 #import "PeachPager.h"
-#if ONE_GROUP_VIDEO
-#import "PeachPictureInPicture.h"
-#endif
 #import "PeachPlatform.h"
 #import "PeachPopover.h"
-#import "PeachSheet.h"
 #import "PeachSplitView.h"
 #import "PeachSwiftUI.h"
 #import "PeachTextarea.h"
-#import "PeachToolbar.h"
 #import "PeachNativeHandles.h"
-#if ONE_GROUP_VIDEO
-#import "PeachVideo.h"
-#endif
 #if ONE_GROUP_WEB
 #import "PeachWebView.h"
 #endif
@@ -104,7 +91,10 @@ static void runDiscardDetachedRasters(__weak UIView* detached, int deferRemainin
     });
     return;
   }
-  if (candidate) PeachDiscardTextRasters(candidate.layer);
+  if (candidate) {
+    PeachDiscardTextRasters(candidate.layer);
+    PeachDiscardDetachedTableRowsInView(candidate);
+  }
   PeachTrimDecodedImageCache();
 }
 
@@ -148,7 +138,7 @@ static bool PeachCanClipBoxInPlace(const LayerModel& model, peach_core* core, in
   return model.kind == kGroupLayer && model.paint->empty() &&
     fields[kRadius] <= 0 && fields[kCornerRadii] <= 0 &&
     fields[kCornerRadii + 1] <= 0 && fields[kCornerRadii + 2] <= 0 &&
-    !peach_core_impl::layersNeedInputView(core, slot) &&
+    !peach_core_impl::layersNeedView(core, slot) &&
     std::all_of(borderWidths, borderWidths + 4, [](double width) { return width == 0; });
 }
 
@@ -352,11 +342,6 @@ static void PeachSetMountedOpacity(UIView* view, CALayer* backing, float opacity
   }
   return self;
 }
-@end
-
-@interface PeachZoomContainer : NSObject <PeachContainer>
-- (instancetype)initWithAlignment:(BOOL)alignment;
-@property(nonatomic, readonly) BOOL isSource;
 @end
 
 @implementation PeachZoomContainer {
@@ -1647,23 +1632,6 @@ static bool PeachScrollCanPrepareListRow(PeachScrollView* scroll, CGRect extent,
   for (dispatch_block_t notify in notifications) notify();
   return YES;
 }
-static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
-  if ([container isKindOfClass:PeachSwiftUIClassIfLoaded()])
-    return static_cast<PeachSwiftUI*>(container).safeAreaFree;
-  return [container isKindOfClass:PeachSwipeActions.class] ||
-         [container isKindOfClass:PeachMenu.class] ||
-         [container isKindOfClass:PeachContextMenu.class] ||
-         [container isKindOfClass:PeachMask.class] ||
-         [container isKindOfClass:PeachBlur.class] ||
-         [container isKindOfClass:PeachEdgeFade.class] ||
-         [container isKindOfClass:PeachZoomContainer.class] ||
-         [container isKindOfClass:PeachToolbarEntry.class] ||
-         [container isKindOfClass:PeachRefreshControl.class] ||
-#if ONE_GROUP_VIDEO
-         [container isKindOfClass:PeachVideo.class] ||
-#endif
-         [container isKindOfClass:PeachTextarea.class];
-}
 - (uint64_t)safeAreaConsumerRevision { return _safeAreaConsumerRevision; }
 - (void)bumpSafeAreaConsumerRevision {
   ++_safeAreaConsumerRevision;
@@ -2178,10 +2146,6 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
       return request && request(node, revision);
     }];
   }
-  if (!container && ([kind isEqualToString:@"zoomSource"] || [kind isEqualToString:@"zoomAlignment"]))
-    _containers[node] = container = [[PeachZoomContainer alloc] initWithAlignment:[kind isEqualToString:@"zoomAlignment"]];
-  if (!container && [kind isEqualToString:@"scrollScope"]) _containers[node] = container = [PeachScrollScope new];
-  if (!container && [kind isEqualToString:@"refreshControl"]) _containers[node] = container = [PeachRefreshControl new];
   if (!container && [kind isEqualToString:@"tableList"])
     _containers[node] = container = [[PeachTableList alloc] initWithCore:_core surface:surface
       node:node mount:self requestFrame:_requestFrame];
@@ -2207,37 +2171,11 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   if (!container && [kind isEqualToString:@"inputAccessory"])
     _containers[node] = container = [[PeachInputAccessory alloc] initWithInputs:_inputs];
 #endif
-  if (!container && ([kind isEqualToString:@"toolbarItem"] || [kind isEqualToString:@"menuAction"]))
-    _containers[node] = container = [[PeachToolbarEntry alloc] initWithKind:kind];
-#if PEACH_ONE_KEYBOARD
-  if (!container && ([kind hasPrefix:@"keyboard"] || [kind isEqualToString:@"overKeyboard"]))
-    _containers[node] = container = [[PeachKeyboardViews alloc] initWithKind:kind];
-#endif
-#if ONE_GROUP_VIDEO
-  if (!container && [kind isEqualToString:@"video"])
-    _containers[node] = container = [[PeachVideo alloc] initWithCore:_core node:node];
-#endif
-  if (!container && [kind isEqualToString:@"swiftUI"])
-    _containers[node] = container = [PEACH_SWIFTUI_CLASS(PeachSwiftUI, @"PeachSwiftUI") new];
-  if (!container) {
-    NSDictionary<NSString*, Class>* kinds = @{@"stack": PeachNavigation.class, @"tabs": PeachTabs.class,
-      @"splitView": PeachSplitView.class, @"menu": PeachMenu.class, @"contextMenu": PeachContextMenu.class,
-      @"swipeActions": PeachSwipeActions.class,
-      @"sheet": PeachSheet.class, @"toolbar": PeachToolbar.class,
-#if ONE_GROUP_VIDEO
-      @"pictureInPicture": PeachPictureInPicture.class,
-#endif
-#if ONE_GROUP_MEDIA
-      @"camera": PeachCamera.class,
-#endif
 #if ONE_GROUP_WEB
-      @"iframe": PeachIFrame.class,
+  if (!container && [kind isEqualToString:@"iframe"])
+    _containers[node] = container = [PeachIFrame new];
 #endif
-      @"pager": PeachPager.class};
-    NSAssert(kinds[kind], @"container kind %@ has no UIKit host", kind);
-    container = [kinds[kind] new];
-    _containers[node] = container;
-  }
+  if (!container) _containers[node] = container = PeachCreateContainer(kind, _core, node);
   // a native host places a container's children in its own geometry, so clips
   // above the container never cull them (a sheet presents its content elsewhere)
   if (!existed)
@@ -2290,7 +2228,7 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   if (!existed && !PeachContainerIsSafeAreaFree(container) && _safeAreaConsumerNodes.insert(node).second)
     [self bumpSafeAreaConsumerRevision];
   BOOL cssMembershipChanged = !existed;
-  if (textControl && textControl->cssTextStyle) {
+  if ([container respondsToSelector:@selector(usesCSSTextStyle)] && container.usesCSSTextStyle) {
     if (!_cssTextControls) _cssTextControls = [NSMutableSet set];
     if (![_cssTextControls containsObject:@(node)]) {
       [_cssTextControls addObject:@(node)];
@@ -3963,7 +3901,8 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   }
   std::vector<double> filteredFill;
   if (!hasChildren && !hasAttachment &&
-      model.paint->size() >= 12 && (*model.paint)[6] == kPaintFilterFillItem) {
+      model.paint->size() >= 12 && (*model.paint)[0] == kPaintFillItem && (*model.paint)[1] == 4 &&
+      (*model.paint)[6] == kPaintFilterFillItem) {
     const double* filtered = model.paint->data() + 8;
     const size_t count = size_t((*model.paint)[7]);
     filteredFill = *model.paint;
@@ -4402,7 +4341,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   const auto hasChildren = model.children->size() > (model.kind == kGroupLayer ? 1 : 0);
   if (passiveLeaf && hasChildren) return;
   if (hasChildren && peach_core_impl::transformStylePreservesDepth(_core, slot)) return;
-  if (peach_core_impl::layersNeedInputView(_core, slot)) return;
+  if (peach_core_impl::layersNeedView(_core, slot)) return;
   const auto bindingIndex = uint32_t(node);
   const auto* values = _core->values;
   if (_attachments.contains(node) || _gestureNodeSet.contains(node) ||
@@ -4616,7 +4555,10 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       if (!represented) break;
       if (![self drawsNatively:native]) continue;
       CALayer* attached = _mounted[native].backing;
-      if (attached.superlayer && CGRectIntersectsRect(visible, [_root.layer convertRect:attached.bounds fromLayer:attached]))
+      // enclosing navigation views and controls in front contribute no pixels to the capture.
+      if (attached.superlayer && !attached.hidden && attached.opacity > 0 &&
+          CGRectIntersectsRect(visible, [_root.layer convertRect:attached.bounds fromLayer:attached]) &&
+          PeachLayerMayAppearBehind(attached, layer, false))
         represented = NO;
     }
     const CGRect crop = CGRectIntegral(CGRectApplyAffineTransform(visible, pixelScale));
@@ -4823,9 +4765,6 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   _changedLayers.clear();
   Changes changes{self, _layerChanges, _changedLayers};
 #ifndef PEACH_NO_CSS_CASCADE
-  const auto uiColor = [](const double* rgba) {
-    return [UIColor colorWithRed:rgba[0] green:rgba[1] blue:rgba[2] alpha:rgba[3]];
-  };
   const uint64_t cssGeneration = peach_css_generation(core);
   const bool cssMoved = _cssControlsConfigured || cssGeneration != _cssGeneration;
   _cssControlsConfigured = NO;
@@ -4835,9 +4774,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     const peach_node node = key.unsignedLongLongValue;
     peach_css_text_style style;
     if (!peach_node_css_text_style(core, node, &style)) continue;
-    if ([PeachFindNodeObject(_containers, node) applyTextStyleWithFontSize:MAX(style.font_size, 0.01)
-        color:uiColor(style.color) caret:style.has_caret ? uiColor(style.caret) : nil
-        placeholder:style.has_placeholder ? uiColor(style.placeholder) : nil alignment:PeachTextAlignment(style.text_align)])
+    if ([PeachFindNodeObject(_containers, node) applyCSSTextStyle:style])
       peach_leaf_invalidate(core, node);
   }
 #endif

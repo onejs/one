@@ -38,6 +38,7 @@ enum TextSet : uint32_t {
   kSetMaxFontSizeMultiplier = 1u << 19,
   kSetDynamicTypeRamp = 1u << 20,
   kSetFillColor = 1u << 21,
+  kSetFontSmoothing = 1u << 22,
 };
 // React Native's FontVariant bits: small-caps is bit 1, stylistic-twenty bit 25
 constexpr uint32_t kFontVariantMask = ((1u << 30) - 1) & ~1u;
@@ -67,6 +68,7 @@ struct TextFace {
   double textShadowOffsetY = 0;
   double textShadowRadius = 0;
   bool includeFontPadding = true;
+  uint8_t fontSmoothing = PEACH_ENUM_WebkitFontSmoothing_auto;
   uint32_t textAlignVertical = PEACH_ENUM_textAlignVertical_auto;
   uint32_t writingDirection = PEACH_ENUM_writingDirection_auto;
   uint32_t fontVariant = 0;

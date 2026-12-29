@@ -25,6 +25,7 @@ class AttributedParagraph;
 
 namespace peach_uikit { struct OnePlacement; }
 namespace peach_inline { struct CapturedLine; }
+namespace peach::frame { enum class ProducerWake; }
 
 namespace peach_text_input {
 struct TextField;
@@ -141,10 +142,13 @@ void pushEvent(const peach_event& event);
 // an app producer about to step the anchored surfaces can service their web wake itself
 class PendingFrameStep {
  public:
-  PendingFrameStep();
+  explicit PendingFrameStep(frame::ProducerWake wake);
   ~PendingFrameStep();
   PendingFrameStep(const PendingFrameStep&) = delete;
   PendingFrameStep& operator=(const PendingFrameStep&) = delete;
+
+ private:
+  std::optional<frame::ProducerWake> previous_;
 };
 
 bool framePending();
@@ -169,7 +173,7 @@ bool selectsRow(int slot);
 constexpr uint32_t inputPointerFromAux(uint32_t pointer) { return pointer + 1; }
 bool hasActiveInputDrag(peach_surface surface, uint32_t pointer);
 bool inputOwnsPan(peach_surface surface, uint32_t pointer, uint8_t direction);
-bool trackPendingInputRightwardPans(peach_surface surface, uint32_t pointer, std::vector<int>& tags);
+bool trackPendingInputBackPans(peach_surface surface, uint32_t pointer, bool leftward, std::vector<int>& tags);
 bool inputPansFailed(peach_surface surface, std::span<const int> tags);
 bool inputTextControlKey(std::string_view key, uint32_t modifiers);
 bool keyboardTextField(int slot, peach_text_input::TextField& field);

@@ -9,7 +9,7 @@ import {
   type MaterialMap,
 } from './materialTextures'
 import { opaqueFogWGSL } from './opaqueFog'
-import { cachedPostPipeline, type PostStack } from './post'
+import { cachedPostPipeline, maxHdr, type PostStack } from './post'
 import { unrollLoops } from './unrollLoops'
 import type { motionGpu } from './motionGpu'
 import type { SceneLights } from './sceneLights'
@@ -294,8 +294,10 @@ ${declarations}
     opaque
       ? `// only what the effect changed is fogged again, so one that changes nothing leaves the pixel exact
   let changed = (result - color) * frame.timeWeight.y * vec4f(vec3f(1.0 - scene_mistOver(vec2i(pos.xy))), 1.0);
-  return max(vec4f(0.0), drawn + changed);`
-      : 'return mix(color, result, frame.timeWeight.y);'
+  return clamp(drawn + changed, vec4f(0.0), vec4f(${maxHdr}.0));`
+      : stage === 'hdr'
+        ? `return min(mix(color, result, frame.timeWeight.y), vec4f(${maxHdr}.0));`
+        : 'return mix(color, result, frame.timeWeight.y);'
   }
 }
 `,

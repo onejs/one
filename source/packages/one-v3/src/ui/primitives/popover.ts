@@ -98,22 +98,17 @@ function hideSynchronized(flag: RefObject<boolean>, element: HTMLElement) {
   }
 }
 
-// the browser's light dismiss hears presses in this document only. a press in a
-// frame, such as an embedded preview, moves focus into it instead, so that closes
-// the open auto popovers outside the frame, as a press beside them would
-let dismissesOnFrameFocus = false
-function dismissOnFrameFocus() {
-  if (dismissesOnFrameFocus || process.env.VITE_NATIVE === '1') return
-  dismissesOnFrameFocus = true
-  window.addEventListener('blur', () => {
-    const frame = document.activeElement
-    if (!(frame instanceof HTMLIFrameElement)) return
-    const open = [...document.querySelectorAll<HTMLElement>('[popover]:popover-open')]
-      .filter((popup) => popup.popover === 'auto')
-      .reverse()
-    if (open.some((popup) => popup.contains(frame))) return
-    for (const popup of open) if (popup.matches(':popover-open')) popup.hidePopover()
-  })
+// the browser's light dismiss hears presses in this document only. frames outside
+// an open popup take no presses, so one there lands beside the popup and closes it
+let framesYield = false
+function yieldFrames() {
+  if (framesYield || process.env.VITE_NATIVE === '1') return
+  framesYield = true
+  const sheet = new CSSStyleSheet()
+  sheet.replaceSync(
+    ':root:has([popover=auto]:popover-open) iframe:not([popover=auto]:popover-open iframe) { pointer-events: none }',
+  )
+  document.adoptedStyleSheets.push(sheet)
 }
 
 // chromium throws InvalidStateError if showPopover() runs while another popover
@@ -396,17 +391,20 @@ export function usePopoverEngine<Reason extends string>({
     (element: HTMLElement | null) => {
       popup.current = element
       if (!element) return
-      dismissOnFrameFocus()
+      yieldFrames()
 
       // the browser hands focus back to what held it before the popup opened, which
       // inside a dialog is a control there, so a popup that held focus returns it
-      // to its trigger. a press outside it inside a modal dialog focuses the
-      // dialog itself, which counts as the page
+      // to its trigger — unless the action that closed it moved focus somewhere new.
+      // a press outside it inside a modal dialog focuses the dialog itself, which
+      // counts as the page
       let heldFocus = false
+      let focusBeforeOpen: Element | null = null
       const onBeforeToggle = (event: ToggleEvent) => {
         const opening = event.newState === 'open'
         withActiveShow(opening, () => {
-          if (!opening) heldFocus = element.contains(document.activeElement)
+          if (opening) focusBeforeOpen = document.activeElement
+          else heldFocus = element.contains(document.activeElement)
           if (opening) {
             element.removeAttribute('data-one-exiting')
             unpin(element)
@@ -489,11 +487,15 @@ export function usePopoverEngine<Reason extends string>({
           callbacks.current.focusOnOpen(element)
         } else if (
           reasons.current.returnsFocus &&
-          (heldFocus || focusLeftBehind(element))
+          (focusLeftBehind(element) ||
+            (heldFocus && document.activeElement === focusBeforeOpen))
         ) {
           ;(returnFocus.current ?? trigger.current)?.focus({ preventScroll: true })
         }
-        if (!opening) returnFocus.current = null
+        if (!opening) {
+          returnFocus.current = null
+          focusBeforeOpen = null
+        }
         const finish = () =>
           void animationsFinished(element).then(() => {
             if (generation.current !== current) return
@@ -508,11 +510,21 @@ export function usePopoverEngine<Reason extends string>({
         }
       }
 
+      // chromium's native popover="auto" light-dismiss fires on Escape even while
+      // an IME composition is active unless keydown is default-prevented
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key === 'Escape' && (event.isComposing || event.keyCode === 229)) {
+          event.preventDefault()
+        }
+      }
+
       element.addEventListener('beforetoggle', onBeforeToggle)
       element.addEventListener('toggle', onToggle)
+      element.addEventListener('keydown', onKeyDown)
       return () => {
         element.removeEventListener('beforetoggle', onBeforeToggle)
         element.removeEventListener('toggle', onToggle)
+        element.removeEventListener('keydown', onKeyDown)
       }
     },
     [place],

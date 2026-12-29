@@ -542,6 +542,7 @@ void Recorder::freeGpuResources() {
 
     // Notify the atlas and resource provider to free any resources it can (does not include
     // resources that are locked due to pending work).
+    fAtlasProvider->largeMaskKeys().freeGpuResources(this);
     fAtlasProvider->freeGpuResources();
 
     fResourceProvider->freeGpuResources();

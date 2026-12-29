@@ -25,6 +25,10 @@ enum Timer : int {
 
 constexpr double kWheelPinchZoomRate = 0.01;
 constexpr double kWheelEndMs = 140.0;
+// canvasMapEmbed.normalizeZoomWheelDelta maps ±48..±140 mouse wheel notches to 22.5..28.4 while trackpad pinch stays <= 17
+constexpr double kWheelDiscreteZoomDelta = 21.0;
+constexpr double kWheelDiscreteZoomEaseMs = 180.0;
+constexpr double kWheelDiscreteZoomEndTailMs = 80.0;
 
 // avoids pulling musl libm exp (~3 KB brotli) into standalone gestures.wasm; accurate to <1e-9
 double wheel_exp(double x) {
@@ -158,8 +162,9 @@ struct Arena::Recognizer {
   bool wheel_inside = true;
   double wheel_from_x = 0, wheel_from_y = 0, wheel_target_x = 0, wheel_target_y = 0, wheel_cur_x = 0, wheel_cur_y = 0;
   double wheel_from_scale = 1, wheel_target_scale = 1, wheel_cur_scale = 1;
+  double wheel_from_log_scale = 0, wheel_target_log_scale = 0;
   double wheel_start_scale = 1, wheel_start_rot = 0, wheel_rot = 0;
-  double wheel_ease_start = 0;
+  double wheel_ease_start = 0, wheel_ease_ms = 0;
 };
 
 struct Arena::Recognizers {
@@ -545,7 +550,7 @@ void Arena::reset_for_pointer(int tag) {
 }
 
 void Arena::hover(int pointer, const std::vector<int>& path, double x, double y, double time) {
-  advance(time);
+  advance(time, false);
   std::vector<int> next;
   for (int tag : path) {
     const Config* record = config(tag);
@@ -602,10 +607,15 @@ double Arena::next_deadline() const {
     }
   }
   for (const int tag : {wheel_pan_tag_, wheel_pinch_tag_}) {
-    if (!tag) continue;
+    if (!tag || (tag == wheel_pinch_tag_ && wheel_safari_)) continue;
     const Recognizer* r = find(tag);
-    if (r && r->wheel_active && r->config.wheel_smoothing_ms > 0 &&
-        now_ < r->wheel_ease_start + r->config.wheel_smoothing_ms) {
+    if (!r || !r->wheel_active) continue;
+    const double ease_ms = r->wheel_ease_ms > 0 ? r->wheel_ease_ms : r->config.wheel_smoothing_ms;
+    const bool easing =
+        r->wheel_cur_x != r->wheel_target_x ||
+        r->wheel_cur_y != r->wheel_target_y ||
+        r->wheel_cur_scale != r->wheel_target_scale;
+    if (ease_ms > 0 && (now_ < r->wheel_ease_start + ease_ms || easing)) {
       if (std::isnan(next) || now_ < next) next = now_;
     }
   }
@@ -653,7 +663,7 @@ bool Arena::filter_input(Recognizer& r, Phase phase, PointerEvent& event) {
 }
 
 void Arena::feed(int tag, Phase phase, const PointerEvent& event) {
-  advance(event.time);
+  advance(event.time, false);
   Recognizer* r = find(tag);
   if (!r) return;
   if (r->config.contract == Contract::kUIKit && phase == Phase::kDown)
@@ -754,8 +764,9 @@ void Arena::manual(Recognizer& r, Phase phase, const PointerEvent& event) {
 
 void Arena::pointer(const std::vector<int>& path, Phase phase, const PointerEvent& source, bool scroll_claimed,
                     const std::vector<PointerTarget>& targets) {
-  advance(source.time);
-  if (phase == Phase::kDown) end_wheel(true, source.time);
+  // keep the last painted pose on pointer takeover instead of advancing the wheel ease on input
+  if (phase == Phase::kDown) end_wheel(true, source.time, false);
+  advance(source.time, false);
   const auto present = [](const std::vector<Touch>& touches, int id) {
     return std::any_of(touches.begin(), touches.end(), [id](const Touch& t) { return t.id == id; });
   };
@@ -862,13 +873,14 @@ void Arena::pointer(const std::vector<int>& path, Phase phase, const PointerEven
   }
 }
 
-void Arena::advance(double now) {
+void Arena::advance(double now, bool advance_wheel) {
   for (;;) {
     Recognizer* due = nullptr;
     int timer = 0;
     for (Recognizer* r : armed_timers_) {
       for (unsigned timers = r->timers; timers; timers &= timers - 1) {
         const int t = std::countr_zero(timers);
+        if (t == kWheelEnd && !advance_wheel) continue;
         if (r->deadline[t] > now) continue;
         if (!due || r->deadline[t] < due->deadline[timer] ||
             (r->deadline[t] == due->deadline[timer] && r->sequence[t] < due->sequence[timer])) {
@@ -892,8 +904,10 @@ void Arena::advance(double now) {
     }
     cancel_controls();
   }
+  // an input event timestamp can trail the last rAF sample; never rewind an in-flight wheel ease
+  const double wheel_now = std::max(now_, now);
   now_ = now;
-  tick_wheel(now);
+  if (advance_wheel) tick_wheel(wheel_now);
 }
 
 bool Arena::uikit_tap(Recognizer& r, Phase phase, const PointerEvent& event) {
@@ -1454,7 +1468,7 @@ void Arena::emit_wheel(Recognizer& r, int state, int old_state, double vx, doubl
   }
 }
 
-void Arena::finish_wheel(int& active_tag, bool success, double now) {
+void Arena::finish_wheel(int& active_tag, bool success, double now, bool snap_to_target) {
   if (!active_tag) return;
   const int tag = active_tag;
   active_tag = 0;
@@ -1464,9 +1478,24 @@ void Arena::finish_wheel(int& active_tag, bool success, double now) {
   now_ = now;
   clear_timer(*r, kWheelEnd);
   r->wheel_active = false;
-  r->wheel_cur_x = r->wheel_target_x;
-  r->wheel_cur_y = r->wheel_target_y;
-  r->wheel_cur_scale = r->wheel_target_scale;
+  if (snap_to_target) {
+    const bool snapped =
+        r->wheel_cur_x != r->wheel_target_x ||
+        r->wheel_cur_y != r->wheel_target_y ||
+        r->wheel_cur_scale != r->wheel_target_scale;
+    r->wheel_cur_x = r->wheel_target_x;
+    r->wheel_cur_y = r->wheel_target_y;
+    r->wheel_cur_scale = r->wheel_target_scale;
+    r->wheel_from_log_scale = r->wheel_target_log_scale = 0.0;
+    r->wheel_ease_ms = 0.0;
+    if (success && snapped) emit_wheel(*r, kActive, kActive, 0, 0, true);
+  } else {
+    r->wheel_target_x = r->wheel_cur_x;
+    r->wheel_target_y = r->wheel_cur_y;
+    r->wheel_target_scale = r->wheel_cur_scale;
+    r->wheel_from_log_scale = r->wheel_target_log_scale = 0.0;
+    r->wheel_ease_ms = 0.0;
+  }
   emit_wheel(*r, success ? kEnded : kCancelled, kActive, 0, 0, false);
   r->state = kPossible;
 }
@@ -1479,18 +1508,20 @@ void Arena::wheel_fire(Recognizer& r) {
   }
 }
 
-void Arena::end_wheel(bool success, double now) {
-  finish_wheel(wheel_pan_tag_, success, now);
+void Arena::end_wheel(bool success, double now, bool snap_to_target) {
+  finish_wheel(wheel_pan_tag_, success, now, snap_to_target);
   wheel_safari_ = false;
-  finish_wheel(wheel_pinch_tag_, success, now);
+  finish_wheel(wheel_pinch_tag_, success, now, snap_to_target);
 }
 
 void Arena::tick_wheel(double now) {
   for (const int tag : {wheel_pan_tag_, wheel_pinch_tag_}) {
-    if (!tag) continue;
+    if (!tag || (tag == wheel_pinch_tag_ && wheel_safari_)) continue;
     Recognizer* r = find(tag);
-    if (!r || !r->wheel_active || r->config.wheel_smoothing_ms <= 0) continue;
-    const double alpha = std::clamp((now - r->wheel_ease_start) / r->config.wheel_smoothing_ms, 0.0, 1.0);
+    if (!r || !r->wheel_active) continue;
+    const double ease_ms = r->wheel_ease_ms > 0 ? r->wheel_ease_ms : r->config.wheel_smoothing_ms;
+    if (ease_ms <= 0) continue;
+    const double alpha = std::clamp((now - r->wheel_ease_start) / ease_ms, 0.0, 1.0);
     if (r->config.kind == Kind::kPan) {
       const double nx = r->wheel_from_x + (r->wheel_target_x - r->wheel_from_x) * alpha;
       const double ny = r->wheel_from_y + (r->wheel_target_y - r->wheel_from_y) * alpha;
@@ -1503,7 +1534,12 @@ void Arena::tick_wheel(double now) {
       r->wheel_last_t = now;
       emit_wheel(*r, kActive, kActive, vx, vy, true);
     } else {
-      const double ns = r->wheel_from_scale + (r->wheel_target_scale - r->wheel_from_scale) * alpha;
+      const double inv = 1.0 - alpha;
+      const double t = ease_ms > r->config.wheel_smoothing_ms ? 1.0 - inv * inv * inv : alpha;
+      const double ns = alpha >= 1.0
+          ? r->wheel_target_scale
+          : wheel_exp(r->wheel_from_log_scale +
+                      (r->wheel_target_log_scale - r->wheel_from_log_scale) * t);
       if (ns == r->wheel_cur_scale) continue;
       r->wheel_cur_scale = ns;
       emit_wheel(*r, kActive, kActive, 0, 0, true);
@@ -1529,8 +1565,9 @@ bool Arena::wheel(const std::vector<int>& path, WheelPhase phase, const WheelEve
   const auto retarget = [&](Recognizer& r) {
     // advance the previous ease to the sample time before changing its destination.
     const double start = std::max(r.wheel_ease_start, ease_start);
-    const double alpha = r.config.wheel_smoothing_ms > 0
-        ? std::min((start - r.wheel_ease_start) / r.config.wheel_smoothing_ms, 1.0)
+    const double ease_ms = r.wheel_ease_ms > 0 ? r.wheel_ease_ms : r.config.wheel_smoothing_ms;
+    const double alpha = ease_ms > 0
+        ? std::min((start - r.wheel_ease_start) / ease_ms, 1.0)
         : 1.0;
     r.wheel_ease_start = start;
     return alpha;
@@ -1568,6 +1605,8 @@ bool Arena::wheel(const std::vector<int>& path, WheelPhase phase, const WheelEve
     r->wheel_start_scale = event.dx > 0 ? event.dx : 1.0;
     r->wheel_start_rot = event.dy;
     r->wheel_from_scale = r->wheel_target_scale = r->wheel_cur_scale = 1.0;
+    r->wheel_from_log_scale = r->wheel_target_log_scale = 0.0;
+    r->wheel_ease_ms = 0.0;
     r->wheel_rot = 0.0;
     locate_wheel(*r);
     emit_wheel(*r, kBegan, kPossible, 0, 0, false);
@@ -1601,6 +1640,11 @@ bool Arena::wheel(const std::vector<int>& path, WheelPhase phase, const WheelEve
     if (wheel_safari_ || event.dy == 0) return true;
     finish_wheel(wheel_pan_tag_, true, event.time);
     if (wheel_pinch_tag_ && wheel_pinch_tag_ != r->tag) finish_wheel(wheel_pinch_tag_, true, event.time);
+    const double next_ease_ms = r->config.wheel_smoothing_ms > 0
+        ? (std::abs(event.dy) >= kWheelDiscreteZoomDelta
+               ? std::max(r->config.wheel_smoothing_ms, kWheelDiscreteZoomEaseMs)
+               : r->config.wheel_smoothing_ms)
+        : 0.0;
     if (!r->wheel_active) {
       // keep focal point anchored until this pinch ends so cursor drift mid-zoom never teleports cameras
       locate_wheel(*r);
@@ -1608,15 +1652,28 @@ bool Arena::wheel(const std::vector<int>& path, WheelPhase phase, const WheelEve
       r->wheel_active = true;
       r->wheel_start_t = r->wheel_last_t = event.time;
       r->wheel_from_scale = r->wheel_target_scale = r->wheel_cur_scale = 1.0;
+      r->wheel_from_log_scale = r->wheel_target_log_scale = 0.0;
       r->wheel_ease_start = event.time;
+      r->wheel_ease_ms = next_ease_ms;
       r->wheel_rot = 0.0;
       emit_wheel(*r, kBegan, kPossible, 0, 0, false);
       emit_wheel(*r, kActive, kBegan, 0, 0, false);
     } else {
-      r->wheel_from_scale += (r->wheel_target_scale - r->wheel_from_scale) * retarget(*r);
+      const double prev_ease_ms =
+          r->wheel_ease_ms > 0 ? r->wheel_ease_ms : r->config.wheel_smoothing_ms;
+      const double alpha = retarget(*r);
+      const double inv = 1.0 - alpha;
+      const double t = prev_ease_ms > r->config.wheel_smoothing_ms ? 1.0 - inv * inv * inv : alpha;
+      r->wheel_from_log_scale += (r->wheel_target_log_scale - r->wheel_from_log_scale) * t;
+      r->wheel_from_scale = wheel_exp(r->wheel_from_log_scale);
+      r->wheel_ease_ms = next_ease_ms;
     }
-    r->wheel_target_scale *= wheel_exp(-event.dy * kWheelPinchZoomRate);
-    schedule(*r, kWheelEnd, event.time + kWheelEndMs);
+    r->wheel_target_log_scale += -event.dy * kWheelPinchZoomRate;
+    r->wheel_target_scale = wheel_exp(r->wheel_target_log_scale);
+    const double end_ms = next_ease_ms > r->config.wheel_smoothing_ms
+        ? std::max(kWheelEndMs, next_ease_ms + kWheelDiscreteZoomEndTailMs)
+        : kWheelEndMs;
+    schedule(*r, kWheelEnd, event.time + end_ms);
     if (r->config.wheel_smoothing_ms <= 0) {
       r->wheel_cur_scale = r->wheel_target_scale;
       emit_wheel(*r, kActive, kActive, 0, 0, true);
@@ -1639,6 +1696,7 @@ bool Arena::wheel(const std::vector<int>& path, WheelPhase phase, const WheelEve
     r->wheel_from_x = r->wheel_target_x = r->wheel_cur_x = 0.0;
     r->wheel_from_y = r->wheel_target_y = r->wheel_cur_y = 0.0;
     r->wheel_ease_start = event.time;
+    r->wheel_ease_ms = r->config.wheel_smoothing_ms;
     emit_wheel(*r, kBegan, kPossible, 0, 0, false);
     emit_wheel(*r, kActive, kBegan, 0, 0, false);
   } else {

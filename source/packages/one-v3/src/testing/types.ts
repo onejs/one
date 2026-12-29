@@ -1,4 +1,13 @@
-export type TestTarget = 'headless' | 'web' | 'ios' | 'macos' | 'android' | 'linux'
+export const testTargets = [
+  'headless',
+  'web',
+  'ios',
+  'macos',
+  'android',
+  'linux',
+  'windows',
+] as const
+export type TestTarget = (typeof testTargets)[number]
 
 export type OpenOptions = {
   path?: string

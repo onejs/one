@@ -694,9 +694,11 @@ static void contract() {
         {{"display", "block"}, {"width", "360px"}, {"height", "640px"}});
     check(peach_surface_set_root(cullCore, cullSurface, root) == PEACH_OK);
     check(peach_scroll_host(cullCore, cullSurface, PEACH_SCROLL_HOST_PLATFORM) == PEACH_OK);
-    const Styles mainStyle = {{"display", "block"}, {"width", "360px"}, {"height", "400px"},
-        {"overflow-y", "auto"}, {"padding", "48px 24px"}};
-    const auto main = cssNode(PEACH_NODE_BOX, root, mainStyle, "main");
+    const auto mainStyle = [](std::string_view position) -> Styles {
+      return {{"display", "block"}, {"width", "360px"}, {"height", "400px"},
+          {"overflow-y", "auto"}, {"padding", "48px 24px"}, {"position", position}};
+    };
+    const auto main = cssNode(PEACH_NODE_BOX, root, mainStyle("relative"), "main");
     const auto teal = cssNode(PEACH_NODE_BOX, main, card);
     const auto contentsDiv = cssNode(PEACH_NODE_BOX, main, {{"display", "contents"}});
     const auto purple = cssNode(PEACH_NODE_BOX, contentsDiv, card);
@@ -707,7 +709,8 @@ static void contract() {
     const auto nearRow = cssNode(PEACH_NODE_BOX, main, row);
     const auto nearLabel = cssNode(PEACH_NODE_BOX, nearRow, label, "span");
     // a label painted in a box that is itself painted past two scrollers
-    const auto nested = cssNode(PEACH_NODE_BOX, main, {{"display", "block"}, {"height", "100px"}, {"overflow-y", "auto"}});
+    const auto nested = cssNode(PEACH_NODE_BOX, main,
+        {{"display", "block"}, {"height", "100px"}, {"overflow-y", "auto"}, {"position", "relative"}});
     cssNode(PEACH_NODE_BOX, nested, {{"display", "block"}, {"height", "600px"}});
     const auto carrier = cssNode(PEACH_NODE_BOX, nested, {{"display", "block"}, {"position", "absolute"},
         {"opacity", "0.9"}, {"width", "40px"}, {"height", "20px"}});
@@ -757,11 +760,9 @@ static void contract() {
     scrollTo(nested, 0, 2);
     check(!visited.contains(carrier) && !visited.contains(carriedLabel));
     double frameTime = 3;
-    for (const bool positioned : {true, false}) {
+    for (const auto position : {"static", "relative"}) {
       check(peach_txn_begin(cullCore, cullSurface, &txn) == PEACH_OK);
-      Styles style = mainStyle;
-      if (positioned) style.emplace_back("position", "relative");
-      cssStyle(main, style, "main");
+      cssStyle(main, mainStyle(position), "main");
       check(peach_txn_commit(txn) == PEACH_OK);
       check(peach_core_frame(cullCore, cullSurface, frameTime++) == PEACH_OK);
       walk();

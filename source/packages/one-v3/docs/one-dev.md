@@ -18,7 +18,7 @@ one dev [options]
 
 --root <directory>    # project root (default: current directory)
 --port <number>       # port to listen on (0 picks an open port)
---target <target>     # ios-simulator | ios | macos | android (default: web)
+--target <target>     # ios-simulator | ios | macos | android | windows (default: web)
 --device <id>         # simulator (default: the booted one), paired iPhone or ADB serial
 --provisioning-profile <file> # development profile for --target ios
 ```
@@ -49,6 +49,14 @@ To develop on macOS, run:
 ```sh
 one dev --target macos
 ```
+
+On Windows x64, run the following command from the app directory.
+
+```powershell
+one dev --target windows
+```
+
+One opens the native window and reloads edits in place. Press Ctrl+C in the terminal to stop the server and close the window.
 
 To develop on Android, [install the Android tools](guides-android-native.md#install-the-android-tools), connect a phone or create an emulator, and run:
 

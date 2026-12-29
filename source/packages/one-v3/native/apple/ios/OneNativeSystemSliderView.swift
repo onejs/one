@@ -14,6 +14,9 @@ import UIKit
   private var stepCount: Double { span / stepValue }
   private var lastStep: Double { stepCount.rounded(.down) }
   public var onChange: ((Double, Int, Int) -> Void)?
+  public override var semanticContentAttribute: UISemanticContentAttribute {
+    didSet { control.semanticContentAttribute = semanticContentAttribute }
+  }
 
   public override init(frame: CGRect) {
     super.init(frame: frame)
@@ -21,6 +24,7 @@ import UIKit
   }
 
   private func attachControl() {
+    control.semanticContentAttribute = semanticContentAttribute
     control.addTarget(self, action: #selector(sliderChanged), for: .valueChanged)
     control.adjustStep = { [weak self] direction in self?.adjustSlider(direction) }
     addSubview(control)

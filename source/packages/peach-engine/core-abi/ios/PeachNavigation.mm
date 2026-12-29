@@ -1064,11 +1064,7 @@ void PeachSetDocumentDirection(UIWindowScene* scene, NSString* dir) {
     const UINavigationItemStyle style = header.navigationItemStyle == "browser" ? UINavigationItemStyleBrowser :
       header.navigationItemStyle == "editor" ? UINavigationItemStyleEditor : UINavigationItemStyleNavigator;
     if (item.style != style) item.style = style;
-    const BOOL supplementsBackButton = header.backVisible.value_or(false);
-    const BOOL hidesBackButton = header.backVisible && !supplementsBackButton;
-    if (item.hidesBackButton != hidesBackButton) item.hidesBackButton = hidesBackButton;
-    if (item.leftItemsSupplementBackButton != supplementsBackButton)
-      item.leftItemsSupplementBackButton = supplementsBackButton;
+    PeachApplyBackVisibility(item, header);
     const BOOL largeTitle = header.largeTitleEnabled.value_or(false);
     if (largeTitle) {
       UINavigationBar* bar = (controller.modalNavigation ?: _controller).navigationBar;
@@ -1080,13 +1076,18 @@ void PeachSetDocumentDirection(UIWindowScene* scene, NSString* dir) {
     if (item.largeTitleDisplayMode != largeTitleDisplay) item.largeTitleDisplayMode = largeTitleDisplay;
     const bool fresh = !controller.headerApplied;
     if (fresh || controller->header.leftItems != header.leftItems) {
+      UIViewController* column = controllers.count || modals.count ? nil : _controller.parentViewController;
+      UIBarButtonItem* toggle = [column conformsToProtocol:@protocol(PeachSplitColumn)]
+        ? static_cast<UIViewController<PeachSplitColumn>*>(column).sidebarToggle : nil;
       NSArray<UIBarButtonItem*>* existingLeft = item.leftBarButtonItems;
+      if (toggle && existingLeft.firstObject == toggle)
+        existingLeft = [existingLeft subarrayWithRange:NSMakeRange(1, existingLeft.count - 1)];
       NSArray<UIBarButtonItem*>* nextLeft = [self headerItems:header.leftItems
                                                      previous:controller->header.leftItems
                                                      existing:existingLeft
                                                           key:key side:@"left" views:views];
       if (fresh || ![self sameBarButtonArray:existingLeft other:nextLeft])
-        item.leftBarButtonItems = nextLeft;
+        item.leftBarButtonItems = toggle ? [@[toggle] arrayByAddingObjectsFromArray:nextLeft] : nextLeft;
     }
     if (fresh || controller->header.rightItems != header.rightItems) {
       NSArray<UIBarButtonItem*>* existingRight = item.rightBarButtonItems;
@@ -1159,14 +1160,7 @@ void PeachSetDocumentDirection(UIWindowScene* scene, NSString* dir) {
           if (route.dismissRequested) route.dismissRequested();
         }];
       } else if (!replaceBackAction && item.backAction) item.backAction = nil;
-      NSString* backTitle = PeachRecordString(controller->header.backTitle);
-      if (!PeachSameNavigationValue(previous.backButtonTitle, backTitle)) previous.backButtonTitle = backTitle;
-      const std::string& mode = controller->header.backButtonDisplayMode;
-      const UINavigationItemBackButtonDisplayMode displayMode =
-        mode == "minimal" ? UINavigationItemBackButtonDisplayModeMinimal :
-        mode == "generic" ? UINavigationItemBackButtonDisplayModeGeneric :
-        UINavigationItemBackButtonDisplayModeDefault;
-      if (previous.backButtonDisplayMode != displayMode) previous.backButtonDisplayMode = displayMode;
+      PeachApplyBackTitle(previous, controller->header);
       const BOOL hideMenu = replaceBackAction || !controller->header.backMenuEnabled;
       const auto& backFont = controller->header.backTitleStyle;
       const bool backStyled = backFont && (backFont->fontFamily || backFont->fontSize);
@@ -1378,7 +1372,11 @@ void PeachSetDocumentDirection(UIWindowScene* scene, NSString* dir) {
       PeachRouteController* next = controllers[index];
       if (next.sheetConfiguration.needsContentMeasurement) return after();
       const BOOL last = index == controllers.count - 1;
-      next.overrideUserInterfaceStyle = owner->_controller.overrideUserInterfaceStyle;
+      // a presented screen takes its scheme from the window, past any controller that set one
+      UIViewController* scheme = owner->_controller;
+      while (scheme.overrideUserInterfaceStyle == UIUserInterfaceStyleUnspecified && scheme.parentViewController)
+        scheme = scheme.parentViewController;
+      next.overrideUserInterfaceStyle = scheme.overrideUserInterfaceStyle;
       if (previous.beingDismissed) return after();
       PeachReleaseParkedTableRowsInView(previous.viewIfLoaded);
       [previous presentViewController:next animated:last && !next.skipAnimation completion:^{

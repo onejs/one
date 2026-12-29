@@ -74,6 +74,8 @@ bool metalLibraryBytes(const Value& value, double limit);
 WireResult metalShaderContract(WireContract contract, const Value& arguments);
 WireResult audioContract(WireContract contract, const Value& arguments);
 WireResult metalDirectContract(WireContract contract, const Value& value);
+inline constexpr char kMalformedMetalMetadata[] = "Metal compiler returned malformed schema-v4 metadata";
+bool validMetalReflection(const Value& value, bool requireBindings);
 WireResult readMetalMetadata(const Value& value);
 WireResult readWireContract(WireContract contract, const Value& value);
 }

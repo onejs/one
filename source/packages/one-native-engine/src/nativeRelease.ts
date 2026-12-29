@@ -310,7 +310,7 @@ export async function nativeBuildPackages(
 export async function nativeDevPackages(
   root: string,
   releaseRoot: URL,
-  target?: NativeDevTarget,
+  target?: NativeDevTarget | 'windows',
   reactNative = false,
 ) {
   return nativeToolPackages(

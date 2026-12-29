@@ -90,6 +90,7 @@ std::optional<std::array<LengthPair, 2>> positionValue(std::span<const ValueView
 std::optional<double> angleValue(ValueView value, const LengthContext&, uint32_t&);
 bool matchesRegisteredType(std::string_view type, ValueView value);
 std::string cssNumber(double value);
+std::string lengthText(const LengthPair&, bool nonNegative);
 Records textRecord(uint32_t field, std::string_view text);
 
 }  // namespace peach::css

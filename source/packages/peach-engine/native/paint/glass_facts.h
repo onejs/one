@@ -214,7 +214,7 @@ inline void updateGlassState(GlassContainerFacts& record) {
         effect = true;
         stale = stale || !glassContentCurrent(member, record.version);
     }
-    record.state.jsPaint = record.morph || record.emptyDraw ||
+    record.state.jsPaint = record.morph || record.emptyDraw || record.mixed ||
                           (effect && (record.merged || stale));
     if (!record.initialized) {
         record.previous = record.state;
@@ -251,6 +251,13 @@ inline std::vector<int> syncGlassState(int slot) {
     }
     record.previous = record.state;
     return changed;
+}
+
+inline bool sharesGlassBackdrop(int slot) {
+    const auto& effect = peach_style_store::effectRecord(slot);
+    if (!effect.container || effect.containerUiKit) return effect.containerUiKit;
+    const auto found = glassContainerFacts.find(slot);
+    return found != glassContainerFacts.end() && found->second.mixed;
 }
 
 inline bool glassNeedsJsPaint(int slot) {

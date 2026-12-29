@@ -204,8 +204,8 @@ void ParagraphImpl::layout(SkScalar rawWidth) {
                 this->fOldHeight = this->fHeight;
 
                 return;
-            } else {
-                // Add the paragraph to the cache
+            } else if (!fHasTabStops) {
+                // Add the paragraph to the cache (its key would hold a space for each tab)
                 fFontCollection->getParagraphCache()->updateParagraph(this);
             }
         }
@@ -312,11 +312,13 @@ bool ParagraphImpl::computeCodeUnitProperties() {
         return false;
     }
 
+    fHasTabStops = fParagraphStyle.tabInterval() > 0 && fText.contains("\t");
+
     // Collect all spaces and some extra information
     // (and also substitute \t with a space while we are at it)
     if (!fUnicode->computeCodeUnitFlags(&fText[0],
                                         fText.size(),
-                                        this->paragraphStyle().getReplaceTabCharacters(),
+                                        this->paragraphStyle().getReplaceTabCharacters() || fHasTabStops,
                                         &fCodeUnitProperties)) {
         return false;
     }
@@ -621,6 +623,39 @@ void ParagraphImpl::applySpacingAndBuildClusterTable() {
     }
 }
 
+void ParagraphImpl::applyTabStops() {
+    const SkScalar interval = fParagraphStyle.tabInterval();
+    const SkScalar last = interval * fParagraphStyle.tabStopCount();
+    SkScalar x = 0, shift = 0;
+    for (auto& run : fRuns) {
+        if (run.isPlaceholder()) {
+            x += run.advance().fX;
+            continue;
+        }
+        run.iterateThroughClusters([this, &run, &x, &shift, interval, last](Cluster* cluster) {
+            run.shift(cluster, shift);
+            if (cluster->isHardBreak()) {
+                x = 0;
+                return;
+            }
+            if (this->codeUnitHasProperty(cluster->textRange().start, SkUnicode::CodeUnitFlags::kTabulation)) {
+                const SkScalar stop = (SkScalarFloorToScalar(x / interval + SK_ScalarNearlyZero) + 1) * interval;
+                const bool pastStops = last > 0 && stop > last;
+                const SkScalar grow = (pastStops ? 0 : stop - x) - cluster->width();
+                run.addSpacesAtTheEnd(grow, cluster);
+                if (cluster->endPos() == run.size()) run.extend(cluster, grow);
+                shift += grow;
+                if (pastStops && fParagraphStyle.getMaxLines() != 1) {
+                    cluster->fIsHardBreak = true;
+                    x = 0;
+                    return;
+                }
+            }
+            x += cluster->width();
+        });
+    }
+}
+
 // Clusters in the order of the input text
 void ParagraphImpl::buildClusterTable() {
     // It's possible that one grapheme includes few runs; we cannot handle it
@@ -676,6 +711,14 @@ void ParagraphImpl::buildClusterTable() {
         run.setClusterRange(runStart, fClusters.size());
         fMaxIntrinsicWidth += run.advance().fX;
     }
+    // a font without a space draws nothing for invisible characters, so a run of only those has no
+    // glyphs and is dropped. they take no room and belong to the cluster before them.
+    ClusterIndex covered = 0;
+    for (size_t i = 0; i < fText.size(); ++i) {
+        auto& index = fClustersIndexFromCodeUnit[i];
+        if (index == EMPTY_INDEX) index = covered;
+        else covered = index;
+    }
     fClustersIndexFromCodeUnit[fText.size()] = fClusters.size();
     fClusters.emplace_back(this, EMPTY_RUN, 0, 0, this->text({fText.size(), fText.size()}), 0, 0);
 }
@@ -694,6 +737,7 @@ bool ParagraphImpl::shapeTextIntoEndlessLine() {
     fUnresolvedGlyphs = oneLineShaper.unresolvedGlyphs();
 
     this->applySpacingAndBuildClusterTable();
+    if (fHasTabStops) this->applyTabStops();
 
     return result;
 }

@@ -24,6 +24,7 @@ struct RefreshControl {
 // UIScrollEdgeEffect per edge: top, right, bottom, left
 struct ScrollScope {
   enum class Effect : uint8_t { automatic, hard, soft, hidden };
+  enum RouteEdge : uint32_t { softTop = 1, softBottom = 2, hiddenTop = 4, hiddenBottom = 8 };
   std::array<Effect, 4> edges{};
   bool operator==(const ScrollScope&) const = default;
 };

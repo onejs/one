@@ -54,7 +54,7 @@ One has no data sync or user account service. Bring your own sync engine and aut
 | [One.ScreenOrientation](native/screen-orientation.md) & [One.ScreenCapture](native/screen-capture.md) | Orientation locking, screenshot events, and capture prevention (`usePreventScreenCapture`) |
 | [One.BackgroundTasks](native/background-tasks.md) | OS-scheduled background execution (for in-process off-thread JS work, use [`'use background'`](native/background-computation.md)) |
 | [One.DeviceAttestation](native/device-attestation.md), [One.AppTracking](native/app-tracking.md), [One.AppIcon](native/app-icon.md), [One.LaunchScreen](native/launch-screen.md), [One.KeepAwake](native/keep-awake.md), [One.Print](native/print.md), [One.StoreReview](native/store-review.md), [One.QuickActions](native/quick-actions.md), [One.AppIntents](native/app-intents.md) | System integrations |
-| [one/widgets, one/widgets, WidgetUI](native/ios-widgets.md) | WidgetKit extensions and ActivityKit Live Activities |
+| [one/widgets](native/ios-widgets.md) | Home Screen widgets on iOS and Android, Live Activities on iOS |
 
 ## Example: secure storage and connectivity
 

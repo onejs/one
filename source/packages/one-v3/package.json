@@ -130,6 +130,9 @@
       "default": "./native/linux/gir/modules/*.mjs"
     },
     "./linux-runtime": "./src/platform/sdk/linuxRuntime.ts",
+    "./windows/Windows.ApplicationModel.DataTransfer": "./src/platform/sdk/windows/Windows.ApplicationModel.DataTransfer.ts",
+    "./windows/Windows.Storage.Pickers": "./src/platform/sdk/windows/Windows.Storage.Pickers.ts",
+    "./windows/Windows.Storage": "./src/platform/sdk/windows/Windows.Storage.ts",
     "./router": "./src/router/index.ts",
     "./routes": "./src/routes.ts",
     "./web": "./src/web.ts",

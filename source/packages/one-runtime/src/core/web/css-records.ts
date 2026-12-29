@@ -1,5 +1,6 @@
+import { resolveStyleURLs } from '../../../../one-v3/src/platform/nativeImageSource'
 import { writeUtf8 } from '../../web/client'
-import { REACT_PROP_TYPES } from '../../web/dom-events'
+import { REACT_PROP_TYPES, REACT_PROPS } from '../../web/dom-events'
 import { cssPropertyName, type InlineStyle } from './dom-inline-style'
 import { DOM_ROUTE_INDEX } from './dom-route-record'
 import { surfaceTables, type ClassTable } from './surface-tables'
@@ -16,7 +17,7 @@ const REACT_LISTEN = new Map<string, readonly [0 | 1 | 2, number]>()
 for (const [prop, type] of REACT_PROP_TYPES) {
   const index = DOM_ROUTE_INDEX.get(type)
   if (index !== undefined)
-    REACT_LISTEN.set(prop, [prop.endsWith('Capture') ? 0 : 1, 1 << index])
+    REACT_LISTEN.set(prop, [prop === REACT_PROPS[type]!.capture ? 0 : 1, 1 << index])
   else if (type === 'keydown' || type === 'keyup')
     REACT_LISTEN.set(prop, [2, ReactListenOther.keys])
   else if (type === 'scroll' || type === 'scrollend')
@@ -291,14 +292,14 @@ export class CssRecords {
     return start
   }
 
-  private declaration(name: string, value: string | number) {
+  private declaration(name: string, value: string | number, important = false) {
     this.text(name)
     const numeric = typeof value === 'number'
-    this.word(Number(numeric))
+    this.word(important ? 2 : Number(numeric))
     if (numeric) {
       const at = this.reserve(8)
       this.view.setFloat64(at, value, true)
-    } else this.text(value)
+    } else this.text(resolveStyleURLs(value))
   }
 
   private declarations(style: object) {
@@ -306,7 +307,8 @@ export class CssRecords {
     let count = 0
     if (isObjectRecord(style)) {
       for (const name in style) {
-        const value = style[name]
+        const entry = style[name]
+        const value = Array.isArray(entry) ? String(entry) : entry
         if (typeof value === 'number') {
           if (!Number.isFinite(value)) continue
         } else if (typeof value !== 'string') continue
@@ -454,11 +456,8 @@ export class CssRecords {
       flags |= INLINE
       if (next.inlineStyle) {
         this.word(next.inlineStyle.size)
-        for (const [name, { value, important }] of next.inlineStyle) {
-          this.text(name)
-          this.word(important ? 2 : 0)
-          this.text(value)
-        }
+        for (const [name, { value, important }] of next.inlineStyle)
+          this.declaration(name, value, important)
       } else this.declarations(next.style ?? {})
     }
     if (flags & LISTEN) {

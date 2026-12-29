@@ -425,6 +425,9 @@ export declare class Layout_Alignment extends java_lang_Enum<Layout_Alignment> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Layout_Alignment
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Layout_Alignment[]
   static readonly ALIGN_CENTER: Layout_Alignment
   static readonly ALIGN_NORMAL: Layout_Alignment
   static readonly ALIGN_OPPOSITE: Layout_Alignment
@@ -921,6 +924,9 @@ export declare class TextUtils_TruncateAt extends java_lang_Enum<TextUtils_Trunc
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : TextUtils_TruncateAt
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : TextUtils_TruncateAt[]
   static readonly END: TextUtils_TruncateAt
   static readonly MARQUEE: TextUtils_TruncateAt
   static readonly MIDDLE: TextUtils_TruncateAt

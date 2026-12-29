@@ -4280,6 +4280,9 @@ export declare class ImageView_ScaleType extends java_lang_Enum<ImageView_ScaleT
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : ImageView_ScaleType
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : ImageView_ScaleType[]
   static readonly CENTER: ImageView_ScaleType
   static readonly CENTER_CROP: ImageView_ScaleType
   static readonly CENTER_INSIDE: ImageView_ScaleType
@@ -8839,6 +8842,9 @@ export declare class TextView_BufferType extends java_lang_Enum<TextView_BufferT
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : TextView_BufferType
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : TextView_BufferType[]
   static readonly EDITABLE: TextView_BufferType
   static readonly NORMAL: TextView_BufferType
   static readonly SPANNABLE: TextView_BufferType

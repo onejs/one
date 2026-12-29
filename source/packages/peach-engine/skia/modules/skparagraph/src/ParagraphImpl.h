@@ -203,6 +203,7 @@ public:
 
     bool computeCodeUnitProperties();
     void applySpacingAndBuildClusterTable();
+    void applyTabStops();
     void buildClusterTable();
     bool shapeTextIntoEndlessLine();
     void breakShapedTextIntoLines(SkScalar maxWidth);
@@ -305,6 +306,7 @@ private:
     bool fHasLineBreaks;
     bool fHasCssMinContentBreaks = false;
     bool fHasWhitespacesInside;
+    bool fHasTabStops = false;
     TextIndex fTrailingSpaces;
 };
 }  // namespace textlayout

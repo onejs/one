@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { framePerformance } from '../../../one-v3/src/testing/performance'
 import { xcodeUiEnv } from '../xcodeUiEnv'
-import { iosTestConnection } from './iosConnection'
+import { nativeTestConnection } from './connection'
 import { iosTestInput } from './iosInput'
 import { recordSimulator } from './recorder'
 import { command, cpuTimeMs, record, settleTimeout, string } from './transport'
@@ -217,7 +217,7 @@ export async function iosTarget(config: NativeOptions) {
   if (!bundle) throw new Error('The iOS target requires --app or --bundle-id')
   const bundleId = bundle
   async function launch() {
-    const connection = iosTestConnection()
+    const connection = nativeTestConnection('iOS')
     let running = false
     async function close() {
       await connection.close()
@@ -288,6 +288,16 @@ export async function iosTarget(config: NativeOptions) {
         const starting = !active
         const app = (active ??= await launch())
         let completedTouches = 0
+        const inputCounts = async (): Promise<number[]> => {
+          const counts = await app.connection.request('inputCounts')
+          if (
+            !Array.isArray(counts) ||
+            typeof counts[2] !== 'number' ||
+            typeof counts[3] !== 'number'
+          )
+            throw new Error('Invalid iOS input counts')
+          return counts
+        }
         // a tap or a new route waits for motion alone, so an image that never loads fails neither
         const settle = async (route?: string, timeoutMs = 5000, images = false) => {
           try {
@@ -299,7 +309,12 @@ export async function iosTarget(config: NativeOptions) {
           } catch (error) {
             const observed = await app.connection.request('state').catch(() => undefined)
             if (!record(observed)) throw error
-            const left = string(observed.unsettled)
+            const counts = await inputCounts()
+            const left =
+              string(observed.unsettled) ||
+              (counts[2] + counts[3] < completedTouches
+                ? 'the touch to end'
+                : 'the app to stay still')
             const elsewhere = route !== undefined && route !== string(observed.route)
             throw new Error(
               settleTimeout(
@@ -331,13 +346,7 @@ export async function iosTarget(config: NativeOptions) {
         const stopSampling = performance && (() => (sample ??= performance()))
         const touch = async (samples: readonly TouchSample[]) => {
           input ??= await iosTestInput(device)
-          const counts = await app.connection.request('inputCounts')
-          if (
-            !Array.isArray(counts) ||
-            typeof counts[2] !== 'number' ||
-            typeof counts[3] !== 'number'
-          )
-            throw new Error('Invalid iOS input counts')
+          const counts = await inputCounts()
           completedTouches =
             Math.max(completedTouches, counts[2] + counts[3]) +
             samples.filter(({ phase }) => phase === 'up' || phase === 'cancel').length

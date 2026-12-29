@@ -9,6 +9,7 @@ namespace peach_inspect_host {
 peach::value::Value inspectVisibilityOp(peach_node handle, const peach::value::Value& args);
 peach::value::Value debugSnapshotOp(const peach::value::Value& args, int scope);
 peach::value::Value accessibilityFormatOp(const peach::value::Value& args);
+bool keepOnScreen(peach::value::Value& node, double width, double height);
 peach::value::Value accessibilityWebViewsOp(const peach::value::Value& args);
 peach::value::Value inspectInfoOp(peach_node handle, const peach::value::Value& args);
 peach::value::Value inspectNavOp(peach_node handle, const peach::value::Value& args);

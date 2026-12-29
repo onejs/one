@@ -232,15 +232,18 @@ fn shapeSdf(p: vec2f) -> vec3f {
 
 // group fields carry a positive texel scale only when sampled
 constexpr const char* kGroupSdf = R"(
-fn groupField(p: vec2f) -> vec4f {
+struct GroupSample { sdf: vec3f, owned: bool, tintEdge: f32 }
+fn groupField(p: vec2f, tint: bool) -> GroupSample {
   var distance = 0.0;
   var gradient = vec2f(0.0);
   var nearest = 1e30;
   var owner = -1.0;
+  var localTint = false;
   for (var i = 0; i < 9; i++) {
     if (f32(i) >= groupCount) { break; }
     let member = continuousShapeSdf(p - groupRect[i].xy, groupRect[i].zw, groupInfo[i].x);
-    if (groupInfo[i].y < 0.5 && member.x < nearest) {
+    localTint = localTint || groupInfo[i].y < 0.0;
+    if (select(groupInfo[i].y <= 0.0, groupInfo[i].y == 0.0, tint) && member.x < nearest) {
       nearest = member.x;
       owner = f32(i);
     }
@@ -256,15 +259,18 @@ fn groupField(p: vec2f) -> vec4f {
     }
   }
   let magnitude = max(length(gradient), 0.05);
-  let own = select(0.0, 1.0, owner == groupOwner);
-  if (G4(6u).x == 0.0) { return vec4f(distance / magnitude, gradient / magnitude, own); }
+  let own = owner == groupOwner;
+  if (G4(6u).x == 0.0) {
+    let sdf = vec3f(distance, gradient) / magnitude;
+    return GroupSample(sdf, own, select(sdf.x, nearest, localTint));
+  }
   let value = decalC(p * G4(6u).x + G4(6u).yz);
-  if (value.a < 0.5) { return vec4f(10000.0, 1.0, 0.0, own); }
+  if (value.a < 0.5) { return GroupSample(vec3f(10000.0, 1.0, 0.0), own, 10000.0); }
   var normal = vec2f(value.g, value.b);
   normal /= max(length(normal), 1e-6);
-  return vec4f(value.r / value.a, normal, own);
+  return GroupSample(vec3f(value.r / value.a, normal), own, value.r / value.a);
 }
-fn shapeSdf(p: vec2f) -> vec3f { return groupField(p + center).xyz; }
+fn shapeSdf(p: vec2f) -> vec3f { return groupField(p + center, false).sdf; }
 )";
 
 constexpr const char* kPyramidSampling = R"(
@@ -484,8 +490,8 @@ fn effectMain(p: vec2f) -> vec4f {
 SHAPE
   let fw = (abs(s.y) + abs(s.z)) * px;
   var ga = 1.0;
-  if (!(s.x <= 0.0)) {
-    if (s.x >= 10.0) { ga = 0.0; } else { ga = 1.0 - bezier(s.x / 10.0); }
+  if (!(d <= 0.0)) {
+    if (d >= 10.0) { ga = 0.0; } else { ga = 1.0 - bezier(d / 10.0); }
   }
   let k = ga * clamp(0.5 - (s.x + fillOffset) / max(fw, 1e-4), 0.0, 1.0);
   return vec4f(k * 0.25);
@@ -527,7 +533,7 @@ SHAPE
 
 constexpr const char* kShapeSample = "  let s = shapeSdf(p - center);";
 constexpr const char* kOwnedSample =
-    "  let field = groupField(p);\n  if (field.w < 0.5) { return vec4f(0.0); }\n  let s = field.xyz;";
+    "  let field = groupField(p, false);\n  if (!field.owned) { return vec4f(0.0); }\n  let s = field.sdf;";
 
 // a material layer composited through vibrantColorMatrix, reading the destination it replaces
 // from its copy in texA, offset by the copy's origin
@@ -744,6 +750,12 @@ GlassSource glassSource(GlassEffect effect, GlassShape shape) {
         case GlassEffect::kTint:
             out.layout = parseUniforms(shapeUniforms + kTintUniforms + kVibrantUniforms);
             body = shapeCode + kTintBody + kVibrantMain;
+            replace(body, "SHAPE", group ? R"(
+  let field = groupField(p, true);
+  if (!field.owned) { return vec4f(0.0); }
+  let s = field.sdf;
+  let d = field.tintEdge;
+)" : sample + "\n  let d = s.x;");
             break;
         case GlassEffect::kHighlight:
             out.layout = parseUniforms(shapeUniforms + kHighlightUniforms + kVibrantUniforms);

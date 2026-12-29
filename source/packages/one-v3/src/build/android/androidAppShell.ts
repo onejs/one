@@ -246,6 +246,7 @@ export function writeAndroidAppShell(
   output: string,
   activity: string,
   reactActivity: boolean,
+  devHost?: string,
 ) {
   const android = app.android
   const packageName = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/i
@@ -513,6 +514,12 @@ public final class OneIconLauncherActivity extends Activity {
       join(resources, 'xml/one_capture.xml'),
       `<paths><cache-path name="cache" path="." /></paths>`,
     )
+  // android refuses plain http, which the dev server speaks
+  if (devHost)
+    write(
+      join(resources, 'xml/one_dev_network.xml'),
+      `<network-security-config><domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">${xml(devHost)}</domain></domain-config></network-security-config>`,
+    )
   const manifest = join(output, 'AndroidManifest.xml')
   const hostQueries = `<queries>
     <intent><action android:name="android.speech.RecognitionService" /></intent>
@@ -528,7 +535,7 @@ public final class OneIconLauncherActivity extends Activity {
     `<manifest xmlns:android="${androidNamespace}" xmlns:tools="http://schemas.android.com/tools" package="${android.applicationId}" android:versionCode="${versionCode}" android:versionName="${xml(androidVersionName(app))}">
   ${androidPermissions(app).join('\n  ')}
   ${hostQueries}
-  <application android:label="@string/one_app_name" android:theme="@style/OneAppTheme" android:supportsRtl="true" android:appComponentFactory="dev.peach.core.PeachApplicationFactory" tools:replace="android:appComponentFactory" android:extractNativeLibs="${reactActivity}"${icon ? ` android:icon="${icon}"` : ''}>
+  <application android:label="@string/one_app_name" android:theme="@style/OneAppTheme" android:supportsRtl="true" android:appComponentFactory="dev.peach.core.PeachApplicationFactory" tools:replace="android:appComponentFactory" android:extractNativeLibs="${reactActivity}"${icon ? ` android:icon="${icon}"` : ''}${devHost ? ' android:networkSecurityConfig="@xml/one_dev_network"' : ''}>
     <profileable android:shell="true" />
     <activity android:name="${activity}" android:exported="true" android:launchMode="singleTask" android:screenOrientation="${orientation}" android:configChanges="fontScale|keyboard|keyboardHidden|layoutDirection|locale|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"${plain && app.pictureInPicture ? ' android:supportsPictureInPicture="true"' : ''} android:enableOnBackInvokedCallback="true">
       ${launcherSource ? '' : launcherFilter}

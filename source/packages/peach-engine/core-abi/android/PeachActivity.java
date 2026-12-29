@@ -13,6 +13,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.content.res.TypedArray;
 import android.database.ContentObserver;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -146,6 +147,9 @@ public class PeachActivity extends PeachActivityBase {
 
   private final WeakHashMap<InputDevice, SparseIntArray> physicalKeys = new WeakHashMap<>();
   private boolean commandKeysEnabled;
+  private boolean choseStatusBarContent;
+  private int pageStyle = -1;
+  private long handledEnter = -1;
   private CancellationSignal localAuthentication;
   private PeachPasskeys passkeys;
   private PeachPasskeys passkeys() {
@@ -284,9 +288,16 @@ public class PeachActivity extends PeachActivityBase {
   }
 
   private boolean routeHardwareKey(KeyEvent event, View focused) {
-    return deliverKey(event.getAction(), domKey(event), domKeyCode(physicalKeyLocation(event)),
+    String key = domKey(event);
+    boolean handled = deliverKey(event.getAction(), key, domKeyCode(physicalKeyLocation(event)),
         keyModifiers(event) | (event.isCapsLockOn() ? 16 : 0), event.getRepeatCount() != 0,
         composing(focused), event.getEventTime());
+    // EditText advances focus on release even when the page consumed the press.
+    if ("Enter".equals(key)) {
+      if (event.getAction() == KeyEvent.ACTION_UP) return handled || handledEnter == event.getDownTime();
+      if (event.getRepeatCount() == 0) handledEnter = handled ? event.getDownTime() : -1;
+    }
+    return handled;
   }
 
   boolean dispatchPeachKeyPreIme(KeyEvent event, View focused) {
@@ -793,7 +804,7 @@ public class PeachActivity extends PeachActivityBase {
   };
   private ContrastWatch contrast;
 
-  static class HardwareKeyFrame extends FrameLayout {
+  static class HardwareKeyFrame extends dev.onejs.onenative.OneNativeBackdropGroup {
     private final PeachActivity activity;
 
     HardwareKeyFrame(PeachActivity activity) {
@@ -1059,6 +1070,7 @@ public class PeachActivity extends PeachActivityBase {
     browser.onResume();
     if (display != null) display.resume();
     resumed = true;
+    host.screenOrientation.resume(this, root);
     if (purchases != null) purchases.resume();
     PeachNotifications.resume(this);
     if (attached) reportAppState(true);
@@ -1069,6 +1081,7 @@ public class PeachActivity extends PeachActivityBase {
     browser.onPause();
     PeachNotifications.pause(this);
     resumed = false;
+    host.screenOrientation.pause(this);
     if (attached) reportAppState(false);
     if (hinge != null) sensors.unregisterListener(hingeListener);
     super.onPause();
@@ -1358,8 +1371,10 @@ public class PeachActivity extends PeachActivityBase {
             case "@one/PictureInPicture": pictureInPicture().call(method, options, reply); break;
             case "@one/QuickActions": quickActions().call(method, options, reply); break;
             case "@one/ScreenCapture": screenCapture().call(method, options, reply); break;
+            case "@one/ScreenOrientation": host.screenOrientation.call(method, options, reply); break;
             case "@one/ShareTarget": shareTarget().call(method, options, reply); break;
             case "@one/Widgets": PeachWidgets.call(this, method, options, reply); break;
+            case "@one/ProtectedStore": secureStore().protectedCall(method, options, reply); break;
             case "@one/SecureStore": secureStore().call(method, options, reply); break;
             case "@one/Speech": speech().call(method, options, reply); break;
             case "@one/Synthesis": synthesis().call(method, options, reply); break;
@@ -1483,7 +1498,23 @@ public class PeachActivity extends PeachActivityBase {
     return mount.platformAttachments(first, accessibilityTree);
   }
 
+  // the window behind the page and its system bars take the page's own color-scheme
+  private void followPageStyle(int style) {
+    pageStyle = style;
+    Context context = mount.appearanceContext(style);
+    TypedArray theme = context.obtainStyledAttributes(new int[] {android.R.attr.windowBackground});
+    getWindow().setBackgroundDrawable(theme.getDrawable(0));
+    theme.recycle();
+    boolean light = (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+        != Configuration.UI_MODE_NIGHT_YES;
+    WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), root);
+    if (!choseStatusBarContent) bars.setAppearanceLightStatusBars(light);
+    bars.setAppearanceLightNavigationBars(light);
+  }
+
   private void publish(long core, int surface, long[] retired, boolean drawnScopes) {
+    int style = pageStyle(core, surface);
+    if (style != pageStyle) followPageStyle(style);
     int status = mount.update(core, surface, accessibilityTree, retired, drawnScopes);
     if (status != 0) throw new IllegalStateException("Android view mount failed with status " + status);
     if (accessibilityEvents != null) {
@@ -2265,6 +2296,7 @@ public class PeachActivity extends PeachActivityBase {
   }
 
   private void statusBar(boolean visibility, boolean enabled) {
+    choseStatusBarContent |= !visibility;
     if (Build.VERSION.SDK_INT >= 30) {
       WindowInsetsController controller = getWindow().getInsetsController();
       if (controller == null) return;
@@ -2544,6 +2576,10 @@ public class PeachActivity extends PeachActivityBase {
     return host.fonts().isLoaded(family);
   }
 
+  private void registerBundledFonts() {
+    fonts.registerBundled();
+  }
+
   protected Drawable createViewDrawable(JSONObject props) {
     throw new UnsupportedOperationException("React Native view feedback requires the Android React host");
   }
@@ -2647,6 +2683,8 @@ public class PeachActivity extends PeachActivityBase {
     super.onConfigurationChanged(configuration);
     java.util.Arrays.fill(materialContexts, null);
     mount.resetAppearanceContexts();
+    if (pageStyle >= 0) followPageStyle(pageStyle);
+    host.screenOrientation.changed();
     attachDevice();
   }
 
@@ -2716,6 +2754,7 @@ public class PeachActivity extends PeachActivityBase {
                              boolean resumed, boolean focused, boolean reducedMotion,
                              boolean highContrast, String cacheDirectory);
   private native void requestDisplay();
+  private static native int pageStyle(long core, int surface);
   private native String unsettled();
   private native void frame(double time, double refresh, double shown);
   private native void trimMemory(boolean full);
@@ -2769,6 +2808,7 @@ public class PeachActivity extends PeachActivityBase {
   private native void deliverContainer(long node, String event, String payload, boolean inFrame);
   private native void requestContainerFrame();
   private native void deliverImageRequest(int request, int width, int height, String error);
+  native String registerFontAsset(String path);
   native boolean registerInlineFont(String family, byte[] bytes);
   // the core keeps the picture for as long as an element shows the resource
   private native boolean imageReady(int resource, int width, int height, byte[] encoded, long svg,

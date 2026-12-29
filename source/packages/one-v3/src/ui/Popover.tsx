@@ -487,9 +487,11 @@ export function Trigger<Payload>({
       },
       onKeyDown: () => store.root?.touch(false),
       onClick: (event: MouseEvent<HTMLElement>) => {
-        // a press on a span or div trigger of an open popup light-dismissed it
-        if (pressedOpen.take() && !(event.currentTarget instanceof HTMLButtonElement))
+        // WebKit light-dismisses before click even on a <button popovertarget>; don't reopen
+        if (pressedOpen.take() && !open) {
+          event.preventDefault()
           return
+        }
         store.root?.press(id, event)
       },
     },

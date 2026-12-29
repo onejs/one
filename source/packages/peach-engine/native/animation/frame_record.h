@@ -39,6 +39,7 @@ enum FrameDemandReason : uint32_t {
   kDemandAppCallback = 1u << 7,
   kDemandTransition = 1u << 8,
   kDemandExternal = 1u << 9,
+  kDemandLaunchZoom = 1u << 10,
 };
 
 enum FrameProducerId : uint32_t {
@@ -131,7 +132,11 @@ static_assert(sizeof(FrameRecord) == kFrameRecordBytes, "FrameRecord must be 128
 inline constexpr size_t kStatusBackdropOffset = kFrameRecordBytes + 64;
 inline constexpr size_t kKeyboardShownOffset = kStatusBackdropOffset + sizeof(uint64_t);
 inline constexpr size_t kUiInputOffset = kKeyboardShownOffset + 2 * sizeof(uint64_t);
-inline constexpr size_t kFramePageBytes = kUiInputOffset + sizeof(uint64_t);
+// the five-word paired display header starts at 224. its targets start at index
+// one (byte 272), leaving the baseline word at 264 for the shell pan.
+inline constexpr size_t kShellDragStartOffset = kUiInputOffset + 6 * sizeof(uint64_t);
+static_assert(kShellDragStartOffset == 264);
+inline constexpr size_t kFramePageBytes = kShellDragStartOffset + sizeof(uint64_t);
 static_assert(offsetof(FrameRecord, frame_number) == 16);
 static_assert(offsetof(FrameRecord, display_time_bits) == 24);
 static_assert(offsetof(FrameRecord, deadline_bits) == 32);

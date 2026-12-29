@@ -30,7 +30,7 @@ struct Route {
 std::optional<Route> route(peach_node node);
 peach_swift::Size customLayout(peach_swift::Tree& tree, int32_t slot,
                               peach_swift::Proposal proposal, const peach_rect* bounds,
-                              bool rightToLeft, peach_swift::CustomPlacementSink output = {});
+                              peach_swift::CustomPlacementSink output = {});
 
 enum GeometryReads : uint32_t {
   kLocalFrame = 1, kViewport = 2, kWindowFrame = 4, kScrollState = 8, kSafeArea = 16,
@@ -89,7 +89,8 @@ peach_status stageGeometryReader(peach_txn*, peach_node, std::span<const uint8_t
 peach_status refineGeometryReaders(uint32_t scope, std::span<const uint8_t> rows, uint32_t count);
 void geometryFrameChanged(peach_node);
 bool tracksGeometrySafeArea();
-void geometryLayoutChanged(int32_t slot, peach_swift::Size size, peach_swift::Insets);
+void geometryLayoutChanged(int32_t slot, peach_swift::LayoutGeometry, peach_swift::Insets);
+void restoreLayoutOrigin(peach_node node, int32_t slot, double* origin);
 void geometrySourceChanged(peach_node, bool topologyChanged = false);
 std::span<const peach_node> updateGeometryRoots();
 void finishLayoutPass();

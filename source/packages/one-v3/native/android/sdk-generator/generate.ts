@@ -278,6 +278,18 @@ function parseFile(pkg: string, text: string, declarations: Declaration[]) {
         members: [],
         constants: [],
       }
+      // javac adds these overloads to every enum, so the source stubs omit them.
+      if (kind === 'enum') {
+        const type = declaration.source
+        declaration.members.push(
+          parseMember(declaration, `public static ${type}[] values();`, [])!,
+          parseMember(
+            declaration,
+            `public static ${type} valueOf(java.lang.String name);`,
+            [],
+          )!,
+        )
+      }
       if (words.has('public') || words.has('protected') || outer?.kind === 'interface') {
         declarations.push(declaration)
       }

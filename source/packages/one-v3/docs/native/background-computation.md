@@ -3,7 +3,7 @@ title: "Background work"
 description: "Run CPU-heavy async functions off the main JavaScript thread with the 'use background' directive."
 ---
 
-Put `'use background'` at the top of an exported `async function` and it runs in a worker, off the main JavaScript thread, on web, iOS, macOS, Android, and Linux. The compiler moves the function and the imports only it uses into a worker bundle, so there is no worker file, message code, or extra package to write.
+Put `'use background'` at the top of an exported `async function` to run it in a worker on web, iOS, macOS and Android. One moves the function and its private imports into a worker bundle. On Linux and Windows the function runs on the app's main JavaScript thread.
 
 Use it for work that would otherwise stall typing, scrolling, or animation while the app is open. For work the OS schedules while the app is suspended, see [Background Tasks](background-tasks.md).
 
@@ -86,7 +86,7 @@ A background function runs in its own worker, so the build enforces:
 
 ## Platform behavior
 
-| | Web | iOS, macOS, Android, Linux |
+| | Web | iOS, macOS, Android |
 | --- | --- | --- |
 | Runs in | A module Web Worker per function, closed when no call is pending | A pool of up to two native JavaScript workers, kept between calls |
 | Arguments and results | `structuredClone` | Native structured clone |
@@ -94,7 +94,7 @@ A background function runs in its own worker, so the build enforces:
 
 ## Node and Bun APIs in native apps
 
-Packaged iOS, macOS, Android, and Linux apps run in One's embedded JavaScript runtime rather than Node or Bun. Neither the main bundle nor `'use background'` workers have `node:*` built-ins (such as `node:fs` or `node:child_process`) or `Bun` globals, so `one build` rejects static Node imports in native code. Bun runs only during development and bundling.
+For portable code, use the APIs One provides. `one build` rejects static Node imports in native code, including `node:fs` and `node:child_process`. Avoid relying on `Bun` globals in either the main bundle or the worker.
 
 For native desktop and mobile capabilities on macOS and other targets:
 

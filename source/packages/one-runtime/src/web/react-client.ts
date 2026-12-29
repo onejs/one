@@ -160,6 +160,7 @@ import {
   EventType,
   DEFAULT_PARAGRAPH,
   GestureState,
+  modifierKeys,
   NODE_NONE,
   NodeKind,
   Observe,
@@ -2431,7 +2432,8 @@ type Container = {
     nextSheet: number
     nextVectorStyle: number
     body?: ElementFacts
-    documentStyle?: ElementFacts['inlineStyle']
+    documentBody?: ElementFacts
+    adoptHtml?: () => void
   }
   commits: number
   committing: boolean
@@ -3795,6 +3797,7 @@ function dispatchDOMClick(
   return dispatchClick(
     target,
     clickEvent(target, native?.timeMs, {
+      ...(point?.modifiers && modifierKeys(point.modifiers)),
       clientX: point?.surfaceX ?? 0,
       clientY: point?.surfaceY ?? 0,
       screenX: point?.surfaceX ?? 0,
@@ -3901,6 +3904,7 @@ function dispatchDOMHover(container: Container, event: PeachGestureEvent) {
     event.surfaceX,
     event.surfaceY,
     event.timeMs,
+    event.modifiers,
   )
 }
 
@@ -3971,6 +3975,7 @@ function dispatchDOMTap(instance: PeachInstance, event: PeachGestureEvent) {
           dispatchDOMClick(click, event, detail)
           return click
         },
+        event.modifiers,
       )
       return
     }
@@ -5754,6 +5759,11 @@ function flushCoreCommit(container: Container) {
       } finally {
         container.coreCommitting = false
       }
+      const css = container.nativeCSS
+      if (css?.adoptHtml) {
+        css.adoptHtml()
+        css.adoptHtml = undefined
+      }
       if (container.hover !== undefined) container.hover = txn.recognizer(container.hover)
       let needsBindings = false
       for (const instance of container.pending) {
@@ -5883,14 +5893,31 @@ const ROOT_CSS: Record<'document' | 'native', ElementFacts> = {
   native: { style: { display: 'flex', flexDirection: 'column', margin: 0, padding: 0 } },
 }
 
+// the viewport has an html style record. the visible page box belongs to body.
+const HTML_INHERITED = new Set(
+  'border-collapse border-spacing caption-side color-scheme cursor font font-family font-size font-style font-variant font-variant-caps font-variant-numeric font-variation-settings font-weight hyphens image-rendering letter-spacing line-height list-style list-style-position list-style-type overflow-wrap pointer-events text-align text-align-last text-size-adjust text-transform text-underline-offset text-wrap text-wrap-mode text-wrap-style visibility white-space word-break word-spacing word-wrap -webkit-font-smoothing -webkit-text-size-adjust'.split(
+    ' ',
+  ),
+)
+const inheritsFromHtml = (property: string) =>
+  property.startsWith('--') || HTML_INHERITED.has(property)
+
+// preserve the root font for em and lh lengths painted on the body box
+const HTML_LENGTH =
+  /url\([^)]*\)|"[^"]*"|'[^']*'|(?<![\w#-])([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(em|lh)\b/gi
+
 function syncRootCSS(container: Container, blockRoot: boolean) {
   const css = container.nativeCSS
   if (!css) return
   const base = blockRoot ? ROOT_CSS.document : ROOT_CSS.native
-  const body = css.documentStyle?.size
+  const body = css.documentBody
     ? {
         ...base,
-        inlineStyle: new Map([...reactInlineStyle(base.style), ...css.documentStyle]),
+        ...css.documentBody,
+        inlineStyle: new Map([
+          ...reactInlineStyle(base.style),
+          ...(css.documentBody.inlineStyle ?? []),
+        ]),
       }
     : base
   const first = !css.body
@@ -6870,14 +6897,33 @@ function rootHandle(
   unsubscribeRefresh?: () => void,
   shareUrgentWork?: PeachRoot['shareUrgentWork'],
 ): PeachRoot {
+  let htmlNode: PeachNode | undefined
+  let htmlFacts: ElementFacts | undefined
+  const documentNode = () =>
+    (htmlNode ??= container.core.querySelector(
+      container.root.node,
+      SelectorQuery.closest,
+      'html',
+      compileDOMSelector,
+    )[0])
   const viewportElement = (tag: 'html' | 'body') =>
     new (class extends ElementAttributes {
       readonly dom = { tag, props: {} }
-      readonly id = ''
+      get id() {
+        return this.getAttribute('id') ?? ''
+      }
+      set id(value: string) {
+        this.setAttribute('id', value)
+      }
       readonly tagName = tag.toUpperCase()
       readonly container = container
       get node() {
         return container.root.node
+      }
+      override styleNode(property: string) {
+        return tag === 'html' && inheritsFromHtml(property)
+          ? (documentNode() ?? this.node)
+          : this.node
       }
       get clientWidth() {
         return tag === 'html'
@@ -6891,15 +6937,40 @@ function rootHandle(
       }
       protected attributesWritten(name: string) {
         const css = container.nativeCSS
-        if ((name !== 'style' && name !== 'dir') || !css) return
-        // the document element's dir sets the page's direction, as a browser's does
+        if (!css) return
         const dir = html.dir === 'auto' ? '' : (html.dir ?? '')
-        if (name === 'dir') container.core.documentDirection?.(dir)
-        css.documentStyle = new Map([
-          ...(dir ? [['direction', { value: dir, important: false }] as const] : []),
-          ...(elementFacts(html, html.dom.props).inlineStyle ?? []),
-          ...(elementFacts(body, body.dom.props).inlineStyle ?? []),
-        ])
+        if (tag === 'html' && name === 'dir') container.core.documentDirection?.(dir)
+        const root = elementFacts(html, html.dom.props)
+        const page = elementFacts(body, body.dom.props)
+        const inherited = new Map(root.inlineStyle)
+        const box = new Map<string, { value: string; important: boolean }>()
+        if (dir) box.set('direction', { value: dir, important: false })
+        for (const [key, declaration] of inherited) {
+          if (inheritsFromHtml(key)) continue
+          inherited.delete(key)
+          box.set(key, {
+            ...declaration,
+            value: declaration.value.replace(HTML_LENGTH, (whole, count, unit) =>
+              unit ? `${count}r${unit}` : whole,
+            ),
+          })
+        }
+        if (tag === 'html') {
+          const write = () => {
+            const node = documentNode()
+            if (!node) return
+            const next = { ...root, inlineStyle: inherited }
+            transaction(container).setCssElement(node, 'html', next, htmlFacts)
+            htmlFacts = next
+          }
+          // the first css commit creates the html element above body
+          if (documentNode()) write()
+          else css.adoptHtml = write
+        }
+        css.documentBody = {
+          ...page,
+          inlineStyle: new Map([...box, ...(page.inlineStyle ?? [])]),
+        }
         syncRootCSS(container, container.blockRoot)
         if (!container.committing) flushCoreCommit(container)
       }

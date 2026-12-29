@@ -217,7 +217,8 @@ export const routerStore = /* @__PURE__ */ (() => ({
   preloadRoute(href: string, injectCSS = false) {
     const runtime = activeApp()
     const location = runtime?.navigation.resolve(href)
-    if (location?.match) return runtime?.preload(location, injectCSS)
+    if (location?.match)
+      return runtime?.preload(location, injectCSS ? undefined : 'prefetch')
   },
   linkTo,
 }))()

@@ -861,7 +861,7 @@ void peach_core_impl::cssStyleDestroy(CssHost& host) {
 }
 
 void peach_core_impl::cssStyleRetire(CssHost& host, int slot) {
-  peach_layout::retireCssLengthCalculations(slot);
+  peach_layout::retireCssElement(slot);
   if (!host.state.snapStyles.empty()) host.state.snapStyles.erase(slot);
   if (auto* style = host.style) {
     const auto node = styleNode(host, slot);
@@ -1441,6 +1441,9 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
         style->queries, style->values, context.inputs);
     const bool animates = changes || after.animations || (before && before->animations);
     const bool transitions = !skipTransition && (after.transitions || (before && before->transitions));
+    // release the channels before a keyframe animation replaces a transition on the same layer.
+    if (animates && !after.transitions && before && before->transitions)
+      style->transitions.stopPresentation(host, node.slot);
     const auto animated = animates
         ? style->animations.update(host, node, context.now, element->computed, style->values,
                                    style->queries, context.inputs, transformAnimation, vectorShape)
@@ -1453,6 +1456,8 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
             ancestorHidden, ancestorWasHidden, vectorShape, animates ? style->animations.filters(node.slot) : 0,
             filtered, style->filterPresentation)
         : Records{};
+    if (transformMotion && style->animations.animatesTransform(node.slot))
+      style->transitions.stopPresentation(host, node.slot);
     if (animates || transitions) {
       style->motionScratch.clear();
       style->motions(node.slot, style->motionScratch);
@@ -1504,6 +1509,8 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
         context.layout |= setGeneratedText(host, *style, node.slot, content ? content->text : std::string_view{});
       }
     }
+    if (node == context.root)
+      host.setPageColorScheme(after.text().nativeDark, after.text().followsColorSchemePreference());
     if (node == context.root || (context.explicitDocument && node.slot == style->virtualBody)) return;
     const auto tag = style->document.atoms().text(element->tag);
     if (before && element->html && (tag == "input" || tag == "textarea" || tag == "progress")) {
@@ -1652,8 +1659,10 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
       const auto entries = style->animations.update(host, element->node, applied.now, element->computed,
                                                      style->values, style->queries, inputs, transformAnimation,
                                                      style->vectors.isShape(slot));
-      if (transformAnimation)
+      if (transformAnimation) {
+        if (element->computed->transitions) style->transitions.stopPresentation(host, slot);
         applyTransformPresentation(host, slot, *element->computed, applied.layout, applied.transform);
+      }
       if (entries.empty()) continue;
       host.apply(slot, entries,
                         applied.layout, applied.transform);
@@ -2323,6 +2332,17 @@ uint32_t peach_core_impl::cssTextStyle(CssHost& host, int slot,
   const auto* color = style.entry(StyleGroup::Inherited, PEACH_FIELD_color);
   const auto* size = style.entry(StyleGroup::Inherited, PEACH_FIELD_fontSize);
   output->font_size = size ? size->value[0] : style.text().fontSize;
+  const auto* family = style.entry(StyleGroup::Inherited, PEACH_FIELD_fontFamily);
+  const auto name = family ? peach_style_store::styleText(*family) : std::string_view{};
+  output->font_family = name.data();
+  output->font_family_size = name.size();
+  const auto* weight = style.entry(StyleGroup::Inherited, PEACH_FIELD_fontWeight);
+  const auto* spacing = style.entry(StyleGroup::Inherited, PEACH_FIELD_letterSpacing);
+  const auto* slant = style.entry(StyleGroup::Inherited, PEACH_FIELD_fontStyle);
+  output->font_weight = weight ? weight->value[0] : 400;
+  output->letter_spacing = spacing ? spacing->value[0] : 0;
+  output->italic = slant && slant->value[0] == PEACH_ENUM_fontStyle_italic;
+  output->rtl = style.text().rtl;
   const auto* align = style.entry(StyleGroup::Inherited, PEACH_FIELD_textAlign);
   output->text_align = align ? uint32_t(align->value[0]) : PEACH_ENUM_textAlign_start;
   if (output->text_align == PEACH_ENUM_textAlign_start || output->text_align == PEACH_ENUM_textAlign_end)
@@ -2591,7 +2611,8 @@ std::optional<std::string_view> computedInitial(std::string_view name) {
       {"text-transform", "none"}, {"text-underline-offset", "auto"}, {"text-wrap-style", "auto"},
       {"top", "auto"}, {"transform-box", "view-box"}, {"transform-style", "flat"},
       {"user-select", "auto"}, {"vertical-align", "baseline"}, {"visibility", "visible"},
-      {"-webkit-text-fill-color", ""}, {"white-space", "normal"}, {"width", "auto"},
+      {"-webkit-font-smoothing", "auto"}, {"-webkit-text-fill-color", ""},
+      {"white-space", "normal"}, {"width", "auto"},
       {"word-break", "normal"}, {"word-spacing", "0px"}, {"z-index", "auto"},
   };
   const auto found = initial.find(name);

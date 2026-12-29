@@ -295,15 +295,19 @@ void installKeyboard(jsi::Runtime& runtime, PeachKeyboard* keyboard) {
   const BOOL transitioning = [notification.name isEqualToString:UIKeyboardWillShowNotification] ||
     [notification.name isEqualToString:UIKeyboardWillHideNotification] ||
     [notification.name isEqualToString:UIKeyboardWillChangeFrameNotification];
-  if (transitioning) [self followKeyboard];
-  if (transitioning && _root.window) {
+  if (transitioning) {
     UIWindow* window = _root.window;
     const CGRect screen = [info[UIKeyboardFrameEndUserInfoKey] CGRectValue];
-    const CGRect frame = [_root convertRect:[window convertRect:screen fromCoordinateSpace:window.screen.coordinateSpace]
-      fromView:window];
-    const CGRect covered = CGRectIntersection(_root.bounds, frame);
-    const CGFloat shown = CGRectIsNull(covered) ? 0 : covered.size.height - [self invisibleAccessory];
-    if (shown > 0) _shownHeight = shown;
+    // scene focus can announce a hidden keyboard before the first edit.
+    if (!_followsKeyboard && (!window || !CGRectIsEmpty(CGRectIntersection(window.screen.coordinateSpace.bounds, screen))))
+      [self followKeyboard];
+    if (window) {
+      const CGRect frame = [_root convertRect:[window convertRect:screen fromCoordinateSpace:window.screen.coordinateSpace]
+        fromView:window];
+      const CGRect covered = CGRectIntersection(_root.bounds, frame);
+      const CGFloat shown = CGRectIsNull(covered) ? 0 : covered.size.height - [self invisibleAccessory];
+      if (shown > 0) _shownHeight = shown;
+    }
   }
   if (_listeners && _core) {
     UIWindow* window = self.window ?: _input.window;

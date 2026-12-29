@@ -142,6 +142,7 @@ function escapeAttribute(value: string) {
 export function createServerApp(
   options: Pick<RootProps, 'routes' | 'manifest' | 'routerRoot'> & {
     getSetupPromise?: () => Promise<unknown>
+    cacheKey?: string
   },
 ) {
   const manifest =
@@ -259,7 +260,7 @@ export function createServerApp(
       Object.is(pageMatch.loaderData, loaderData)
         ? [...matches.slice(0, -1), { ...pageMatch, loaderData: undefined }]
         : matches
-    const boot = `<script>globalThis.__one_server_context__=${jsonExpression({ ...data, matches: initialMatches }, true)};</script>`
+    const boot = `<script>globalThis.__one_server_context__=${jsonExpression({ ...data, matches: initialMatches, cacheKey: options.cacheKey }, true)};</script>`
     const skewProtection =
       process.env.NODE_ENV === 'production' && process.env.ONE_SKEW_PROTECTION !== 'false'
     return frameDocument(stream, runtimeStyles, (document) => {

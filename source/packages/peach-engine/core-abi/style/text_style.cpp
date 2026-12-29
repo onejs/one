@@ -29,6 +29,7 @@ bool sameTextFace(const TextFace& a, const TextFace& b) {
       a.textAlign != b.textAlign || a.textAlignLast != b.textAlignLast ||
       a.textDecorationLine != b.textDecorationLine || a.textDecorationStyle != b.textDecorationStyle ||
       a.textTransform != b.textTransform || a.includeFontPadding != b.includeFontPadding ||
+      a.fontSmoothing != b.fontSmoothing ||
       a.textAlignVertical != b.textAlignVertical || a.writingDirection != b.writingDirection ||
       a.whiteSpace != b.whiteSpace || a.wrapStyle != b.wrapStyle ||
       a.wordBreak != b.wordBreak || a.overflowWrap != b.overflowWrap || a.hyphens != b.hyphens ||
@@ -79,7 +80,7 @@ size_t hashTextFace(const TextFace& f) {
   h = mix(h, (uint64_t(f.textDecorationLine) << 32) | f.textTransform);
   h = mix(h, (uint64_t(f.fontVariant) << 32) | f.lineClamp);
   h = mix(h, (uint64_t(f.ellipsizes) << 16) | (uint64_t(f.wordBreak) << 8) | f.overflowWrap);
-  h = mix(h, f.fontVariationSettings);
+  h = mix(h, (uint64_t(f.fontSmoothing) << 32) | f.fontVariationSettings);
   h = mix(h, hashDouble(f.textShadowRadius));
   return static_cast<size_t>(h);
 }
@@ -197,6 +198,7 @@ uint32_t setBit(uint32_t field) {
     case PEACH_FIELD_textDecorationColor: return kSetDecorationColor;
     case PEACH_FIELD_textDecorationStyle: return kSetDecorationStyle;
     case PEACH_FIELD_textTransform: return kSetTextTransform;
+    case PEACH_FIELD_WebkitFontSmoothing: return kSetFontSmoothing;
     case PEACH_FIELD_textShadowColor: return kSetShadowColor;
     case PEACH_FIELD_textShadowOffset: return kSetShadowOffset;
     case PEACH_FIELD_textShadowRadius: return kSetShadowRadius;
@@ -248,6 +250,7 @@ bool peach_core_impl::textStyleOwns(const peach_closure_style_entry& entry) {
     case PEACH_FIELD_textDecorationColor:
     case PEACH_FIELD_textDecorationStyle:
     case PEACH_FIELD_textTransform:
+    case PEACH_FIELD_WebkitFontSmoothing:
     case PEACH_FIELD_textShadowColor:
     case PEACH_FIELD_textShadowOffset:
     case PEACH_FIELD_textShadowRadius:
@@ -328,6 +331,7 @@ bool peach_core_impl::textStyleValid(const peach_closure_style_entry& entry, std
     case PEACH_FIELD_textDecorationLine: return ordinal(value, PEACH_ENUM_textDecorationLine_COUNT);
     case PEACH_FIELD_textDecorationStyle: return ordinal(value, PEACH_ENUM_textDecorationStyle_COUNT);
     case PEACH_FIELD_textTransform: return ordinal(value, PEACH_ENUM_textTransform_COUNT);
+    case PEACH_FIELD_WebkitFontSmoothing: return ordinal(value, PEACH_ENUM_WebkitFontSmoothing_COUNT);
     case PEACH_FIELD_includeFontPadding:
     case PEACH_FIELD__allowFontScaling: return value == 0 || value == 1;
     // any number; under 1 the multiplier is uncapped
@@ -429,6 +433,9 @@ bool peach_core_impl::textStyle(TextStyles* styles, peach_core* core, int slot,
     case PEACH_FIELD_textTransform:
       face.textTransform = unset ? defaults.textTransform : static_cast<uint32_t>(value);
       break;
+    case PEACH_FIELD_WebkitFontSmoothing:
+      face.fontSmoothing = unset ? defaults.fontSmoothing : static_cast<uint8_t>(value);
+      break;
     case PEACH_FIELD_includeFontPadding:
       face.includeFontPadding = unset ? defaults.includeFontPadding : (value != 0);
       break;
@@ -500,6 +507,7 @@ bool peach_core_impl::textStyle(TextStyles* styles, peach_core* core, int slot,
 bool peach_core_impl::textStyleMeasures(uint32_t field) {
   switch (field) {
     case PEACH_FIELD_color: case PEACH_FIELD_textFillColor: case PEACH_FIELD_textAlign:
+    case PEACH_FIELD_WebkitFontSmoothing:
     case PEACH_FIELD_textDecorationLine: case PEACH_FIELD_textDecorationColor:
     case PEACH_FIELD_textDecorationStyle: case PEACH_FIELD_textDecorationThickness:
     case PEACH_FIELD_textUnderlineOffset: case PEACH_FIELD_textShadowColor:

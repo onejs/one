@@ -249,7 +249,17 @@ export async function packageAndroidApk(inputs: AndroidApk) {
       String(minSdk),
       '--target-sdk-version',
       String(targetSdk),
-      ...(assets ? ['-A', assets, '-0', '.font'] : []),
+      // keep bundled fonts directly mappable by the native font catalog
+      ...(assets
+        ? [
+            '-A',
+            assets,
+            '-0',
+            '.font',
+            '--no-compress-regex',
+            'assets[/\\\\]fonts[/\\\\].*',
+          ]
+        : []),
       ...unpacked.flatMap((archive) => (archive.assets ? ['-A', archive.assets] : [])),
       ...(libraryResources.length
         ? ['--auto-add-overlay', ...compiledResources.flatMap((file) => ['-R', file])]
@@ -444,6 +454,7 @@ function packageAndroidBundle({
   writeFileSync(
     config,
     JSON.stringify({
+      compression: { uncompressedGlob: ['assets/fonts/**'] },
       optimizations: {
         uncompressNativeLibraries: { enabled: true, alignment: 'PAGE_ALIGNMENT_16K' },
       },

@@ -31,7 +31,7 @@ bool layersListPreparationPending(peach_core* core);
 void layersSetListPreparationPending(peach_core* core, bool pending);
 #endif
 #if defined(__APPLE__)
-bool layersNeedInputView(peach_core* core, int slot);
+bool layersNeedView(peach_core* core, int slot);
 bool layersNodeCulled(peach_core* core, int slot);
 #endif
 // what the android mount has to read again: the node, something under it, or all of its subtree

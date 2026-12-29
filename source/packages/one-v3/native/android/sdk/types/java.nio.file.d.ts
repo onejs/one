@@ -26,6 +26,9 @@ type $Implement<T> = T | Partial<T>
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : AccessMode
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : AccessMode[]
   static readonly EXECUTE: AccessMode
   static readonly READ: AccessMode
   static readonly WRITE: AccessMode
@@ -230,6 +233,9 @@ export declare const DirectoryStream_Filter: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : FileVisitOption
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : FileVisitOption[]
   static readonly FOLLOW_LINKS: FileVisitOption
 }
 /** @since API 26 */ export interface FileVisitor<T = any> extends java_lang_Object {
@@ -248,6 +254,9 @@ export declare const FileVisitor: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : FileVisitResult
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : FileVisitResult[]
   static readonly CONTINUE: FileVisitResult
   static readonly SKIP_SIBLINGS: FileVisitResult
   static readonly SKIP_SUBTREE: FileVisitResult
@@ -270,6 +279,9 @@ export declare const FileVisitor: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : LinkOption
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : LinkOption[]
   static readonly NOFOLLOW_LINKS: LinkOption
 }
 /** @since API 26 */ export declare class LinkPermission extends java_security_BasicPermission {
@@ -396,6 +408,9 @@ export declare const SecureDirectoryStream: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : StandardCopyOption
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : StandardCopyOption[]
   static readonly ATOMIC_MOVE: StandardCopyOption
   static readonly COPY_ATTRIBUTES: StandardCopyOption
   static readonly REPLACE_EXISTING: StandardCopyOption
@@ -407,6 +422,9 @@ export declare const SecureDirectoryStream: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : StandardOpenOption
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : StandardOpenOption[]
   static readonly APPEND: StandardOpenOption
   static readonly CREATE: StandardOpenOption
   static readonly CREATE_NEW: StandardOpenOption

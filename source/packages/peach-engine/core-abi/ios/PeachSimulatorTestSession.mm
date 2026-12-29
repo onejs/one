@@ -40,6 +40,17 @@ NSString* role(id node) {
   return @"group";
 }
 
+CGRect elementBounds(id node, UIWindow* window) {
+  // uikit resolves an element's frame in its container only while an assistive app runs
+  if ([node isKindOfClass:UIAccessibilityElement.class]) {
+    UIAccessibilityElement* element = static_cast<UIAccessibilityElement*>(node);
+    const CGRect frame = element.accessibilityFrameInContainerSpace;
+    if (!CGRectIsEmpty(frame) && [element.accessibilityContainer isKindOfClass:UIView.class])
+      return [static_cast<UIView*>(element.accessibilityContainer) convertRect:frame toView:window];
+  }
+  return [window convertRect:[node accessibilityFrame] fromCoordinateSpace:window.screen.coordinateSpace];
+}
+
 void visit(id node, UIWindow* window, NSHashTable* visited, NSMutableArray* nodes) {
   if ([visited containsObject:node]) return;
   [visited addObject:node];
@@ -49,8 +60,7 @@ void visit(id node, UIWindow* window, NSHashTable* visited, NSMutableArray* node
   NSString* identifier = [node respondsToSelector:@selector(accessibilityIdentifier)]
     ? [node accessibilityIdentifier] : nil;
   if (accessible || identifier.length) {
-    const CGRect bounds = view ? [view convertRect:view.bounds toView:window]
-      : [window convertRect:[node accessibilityFrame] fromCoordinateSpace:window.screen.coordinateSpace];
+    const CGRect bounds = view ? [view convertRect:view.bounds toView:window] : elementBounds(node, window);
     if (finiteRect(bounds) && !CGRectIsEmpty(bounds) && CGRectIntersectsRect(window.bounds, bounds)) {
       NSString* name = [node accessibilityLabel] ?: @"";
       NSString* value = [node accessibilityValue] ?: @"";

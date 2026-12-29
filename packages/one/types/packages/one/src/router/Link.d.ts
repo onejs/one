@@ -6,7 +6,7 @@ export type LinkProps<T extends string | object = string> = Omit<ComponentPropsW
     asChild?: boolean;
     replace?: boolean;
     push?: boolean;
-    prefetch?: boolean;
+    prefetch?: boolean | 'code';
     scroll?: boolean;
     mask?: Href;
     zoom?: string;

@@ -7,6 +7,9 @@ export type HeadlessHost = {
   display: boolean
   // a hardware GPU a headed browser would render on
   gpu: boolean
+  // headless linux GPU hosts present webgpu swapchains through a virtual x11 display
+  // without claiming a desktop monitor for interactive browser opens.
+  virtualDisplay?: string
 }
 
 // the one place every launcher decides headless versus headed.
@@ -36,12 +39,33 @@ export function currentHeadlessHost(
   platform: NodeJS.Platform = process.platform,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): HeadlessHost {
+  const gpu = hostHasGpu(platform)
+  const virtualDisplay = hostVirtualDisplay(platform, env, gpu)
   return {
     platform,
     env,
     display: hostHasDisplay(platform, env),
-    gpu: hostHasGpu(platform),
+    gpu,
+    ...(virtualDisplay ? { virtualDisplay } : {}),
   }
+}
+
+// dedicated high display clear of xvfb-run's default SERVERNUM=99 auto-search.
+const LINUX_VIRTUAL_GPU_DISPLAY = ':199'
+
+function hostVirtualDisplay(
+  platform: NodeJS.Platform,
+  env: Readonly<Record<string, string | undefined>>,
+  gpu: boolean,
+): string | undefined {
+  if (platform !== 'linux' || !gpu || env.DISPLAY || env.WAYLAND_DISPLAY) {
+    return undefined
+  }
+  const socket = `/tmp/.X11-unix/X${LINUX_VIRTUAL_GPU_DISPLAY.slice(1)}`
+  return safe(() => {
+    accessSync(socket, constants.R_OK | constants.W_OK)
+    return statSync(socket).isSocket() ? LINUX_VIRTUAL_GPU_DISPLAY : undefined
+  }, undefined)
 }
 
 function hostHasDisplay(

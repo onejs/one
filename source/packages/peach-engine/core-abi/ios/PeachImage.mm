@@ -3,6 +3,7 @@
 #import "PeachDiagnostics.h"
 #import "PeachDrawnRow.h"
 #import "PeachImageEncoding.h"
+#import "../apple/PeachURLAddress.h"
 #import "PeachViewPool.h"
 #include "../paint/mask_images.h"
 #include "../peach_core_layers.h"
@@ -527,7 +528,7 @@ UIImage* luminanceMask(UIImage* image) {
 
 NSURL* resolve(NSString* url) {
   if ([url hasPrefix:@"/"]) return [NSURL fileURLWithPath:url];
-  NSURL* value = [NSURL URLWithString:url];
+  NSURL* value = [NSURL URLWithString:PeachURLAddress(url)];
   if (value.scheme) return value;
   return [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:url];
 }
@@ -776,12 +777,7 @@ static PeachImageStore* sharedImageStore;
    requestKey:(id<NSCopying>)requestKey {
   const BOOL usesImageCache = headers.count == 0;
   const auto cacheGeneration = _cacheGeneration;
-  NSString* fetchUrl = url;
-  if ([url rangeOfString:@"data:" options:NSAnchoredSearch | NSCaseInsensitiveSearch].location == 0) {
-    const auto fragment = [url rangeOfString:@"#"];
-    if (fragment.location != NSNotFound) fetchUrl = [url substringToIndex:fragment.location];
-  }
-  NSURL* location = resolve(fetchUrl);
+  NSURL* location = resolve(url);
   void (^finish)(NSData*, UIImage*, NSUInteger) = ^(NSData* data, UIImage* asset, NSUInteger bytes) {
     PeachImageSource* source = data || asset
       ? [[PeachImageSource alloc] initWithData:data asset:asset density:sourceDensity(asset, location) url:url] : nil;

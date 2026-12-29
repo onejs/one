@@ -55,6 +55,7 @@ export function renderSpaDocument(
   client: WebClientAssets,
   route?: DocumentAssets,
   skewProtection = false,
+  cacheKey?: string,
 ) {
   const css = route?.css ?? client.css ?? []
   const styles = css
@@ -69,7 +70,7 @@ export function renderSpaDocument(
   const header =
     '<script>globalThis.global=globalThis;' +
     'globalThis.__one_server_context__=' +
-    safeJson({ mode: 'spa', css }) +
+    safeJson({ mode: 'spa', css, cacheKey }) +
     ';globalThis.__oneLoadedCSS=new Set(' +
     safeJson(css) +
     ')</script>'

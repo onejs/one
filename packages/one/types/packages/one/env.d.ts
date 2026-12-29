@@ -41,6 +41,12 @@ interface OneEnvVariables {
 // interfaces merge with bun and node, and the module declarations below are
 // ambient rather than augmentations.
 
+declare namespace One {
+  type CSSProperties = import("./src/jsx.js").CSSProperties
+  type Element = import("./src/dom/portableDom.js").DOM.Element
+  type Event<Target extends Element = Element> = import("./src/dom/portableDom.js").DOM.Event<Target>
+}
+
 declare namespace NodeJS {
   interface ProcessEnv extends Partial<OneEnvVariables> {
     [key: string]: string | undefined

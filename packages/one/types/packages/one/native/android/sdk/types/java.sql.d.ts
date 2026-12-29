@@ -233,6 +233,9 @@ export declare const CallableStatement: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : ClientInfoStatus
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : ClientInfoStatus[]
   static readonly REASON_UNKNOWN: ClientInfoStatus
   static readonly REASON_UNKNOWN_PROPERTY: ClientInfoStatus
   static readonly REASON_VALUE_INVALID: ClientInfoStatus
@@ -965,6 +968,9 @@ export declare const RowId: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : RowIdLifetime
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : RowIdLifetime[]
   static readonly ROWID_UNSUPPORTED: RowIdLifetime
   static readonly ROWID_VALID_FOREVER: RowIdLifetime
   static readonly ROWID_VALID_OTHER: RowIdLifetime

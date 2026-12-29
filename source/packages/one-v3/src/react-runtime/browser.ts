@@ -282,7 +282,7 @@ function setDOMProp(node: Element, name: string, value: unknown, previous: unkno
     return
   }
   if (name.startsWith('on') && name.length > 2) {
-    const capture = name.endsWith('Capture')
+    const capture = name.endsWith('Capture') && !name.endsWith('PointerCapture')
     let event = name.slice(2, capture ? -7 : undefined).toLowerCase()
     if (event === 'change') {
       setChangeHandler(node, capture, value)

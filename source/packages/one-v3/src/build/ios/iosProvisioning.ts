@@ -39,6 +39,7 @@ const capabilities: Record<string, { type: string; settings?: unknown[] }> = {
 // entitlements every profile carries, which no capability grants
 const signingEntitlements = new Set([
   'application-identifier',
+  'beta-reports-active',
   'com.apple.application-identifier',
   'com.apple.developer.team-identifier',
   'get-task-allow',

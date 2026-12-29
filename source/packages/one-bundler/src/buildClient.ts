@@ -168,7 +168,11 @@ export async function buildClient(
   }
   const buildOptions: BuildConfig & { modulePreload: boolean; minChunkSize: number } = {
     conditions: options.oneOptions.bun?.conditions,
-    entrypoints: [`virtual:${entry.id}`],
+    // explicit page entries keep their changing URLs out of the shared runtime.
+    entrypoints: [
+      `virtual:${entry.id}`,
+      ...(entry.pageEntries ?? []).map((file) => resolve(root, routerRoot, file)),
+    ],
     naming: {
       entry: options.headlessRuntime
         ? 'client.[ext]'
@@ -269,11 +273,13 @@ export async function buildClient(
   if (!result.metafile) throw new Error('client build omitted metadata')
   const { assets, outputPaths } = await writeClientAssets({
     appDir: resolve(root, routerRoot),
+    clientId: entry.id,
     outdir,
     artifacts: result.outputs,
     mapOutput: host.mapOutput,
     metafile: result.metafile,
     manifest: entry.manifest(),
+    pageEntries: entry.pageEntries,
     urlAssets: resources.assets,
     inlineLayoutCSS: options.oneOptions.web?.inlineLayoutCSS,
     extractedStyles,

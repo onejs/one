@@ -149,7 +149,8 @@ struct Member {
   double height() const { return v[3]; }
   double radius() const { return v[4]; }
   bool earlier() const { return v[5] != 0; }
-  bool folded() const { return v[6] != 0; }
+  bool folded() const { return v[6] > 0; }
+  double role() const { return v[6]; }
 };
 
 double orZero(double value) { return std::isnan(value) ? 0 : value; }
@@ -364,7 +365,7 @@ int material(const Record& r, const Environment& env, Writer& out, double corner
       slot[3] = member.height();
       slot[4] = member.radius();
       slot[5] = member.earlier() ? 1 : 0;
-      slot[6] = member.folded() ? 1 : 0;
+      slot[6] = member.role();
     }
     if (r.has(Field::FieldRadius)) {
       input[116] = r(Field::FieldRadius);
@@ -759,7 +760,7 @@ double gapBetween(const double* a, const double* b) {
 }
 
 void writeMember(double* out, int at, const double* rect, double dx, double dy,
-                 bool earlier, bool folded) {
+                 bool earlier, double role) {
   double* member = out + 6 + at * 7;
   member[0] = rect[0] - dx;
   member[1] = rect[1] - dy;
@@ -767,7 +768,8 @@ void writeMember(double* out, int at, const double* rect, double dx, double dy,
   member[3] = rect[3];
   member[4] = rect[4];
   member[5] = earlier ? 1 : 0;
-  member[6] = folded ? 1 : 0;
+  // positive folds into the outline only, zero shares the tint, negative paints its own tint.
+  member[6] = role;
 }
 
 }  // namespace
@@ -777,11 +779,13 @@ void writeMember(double* out, int at, const double* rect, double dx, double dy,
 // reach it, but one within twice the spacing still bends a bridge it shares
 // with a member between them, so it joins while there is room, nearest first:
 // both members of that bridge must fold the same surfaces to agree on it.
-int memberMerge(const double* rects, int count, int index, double spacing, double* out) {
-  if (index < 0 || index >= count || !(spacing > 0)) return kNoMerge;
-  const double* self = rects + index * 5;
-  const auto rect = [&](int i) { return rects + i * 5; };
-  const auto gap = [&](int i) { return gapBetween(rect(i), self); };
+int memberMerge(const std::vector<Surface>& members, int index, double spacing, double* out) {
+  const int count = members.size();
+  if (index < 0 || index >= count || !(spacing >= 0)) return kNoMerge;
+  const auto rect = [&](int i) { return members[i].rect.data(); };
+  const auto self = rect(index);
+  const auto same = [&](int i) { return members[i].material == members[index].material; };
+  const auto gap = [&](int i) { return same(i) ? gapBetween(rect(i), self) : INFINITY; };
   std::vector<bool> folds(count, false);
   int inReach = 0;
   for (int i = 0; i < count; ++i) {
@@ -803,7 +807,8 @@ int memberMerge(const double* rects, int count, int index, double spacing, doubl
   for (int i = 0; i < static_cast<int>(near.size()) && i < kMergeMembers - inReach; ++i)
     folds[near[i]] = true;
   Box bounds;
-  for (int i = 0; i < count; ++i) bounds.add(rect(i));
+  for (int i = 0; i < count; ++i)
+    if (same(i)) bounds.add(rect(i));
   const double outset = spacing / 4;
   // every member joined to this one through a chain of bridges
   std::vector<int> surface{index};
@@ -811,7 +816,7 @@ int memberMerge(const double* rects, int count, int index, double spacing, doubl
   joined[index] = true;
   for (size_t i = 0; i < surface.size(); ++i) {
     for (int member = 0; member < count; ++member) {
-      if (!joined[member] && gapBetween(rect(member), rect(surface[i])) < spacing) {
+      if (!joined[member] && same(member) && gapBetween(rect(member), rect(surface[i])) < spacing) {
         joined[member] = true;
         surface.push_back(member);
       }
@@ -830,7 +835,9 @@ int memberMerge(const double* rects, int count, int index, double spacing, doubl
   out[5] = joint.top + jointHeight / 2 - self[1];
   int written = 0;
   for (int i = 0; i < count; ++i) {
-    if (folds[i]) writeMember(out, written++, rect(i), self[0], self[1], i < index, false);
+    if (!folds[i]) continue;
+    const double role = members[i].tint == members[index].tint ? 0 : -1;
+    writeMember(out, written++, rect(i), self[0], self[1], i < index, role);
   }
   return written;
 }
@@ -848,7 +855,7 @@ int foldedMerge(const double* rect, const double* folded, int count, double outs
   out[3] = bottom - top;
   out[4] = (left + right) / 2 - rect[0];
   out[5] = (top + bottom) / 2 - rect[1];
-  for (int i = 0; i < count; ++i) writeMember(out, i, folded + i * 5, rect[0], rect[1], false, true);
+  for (int i = 0; i < count; ++i) writeMember(out, i, folded + i * 5, rect[0], rect[1], false, 1);
   return count;
 }
 

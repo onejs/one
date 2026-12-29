@@ -628,9 +628,12 @@ export function Trigger({ id, ...props }: PartProps<SelectTriggerState>) {
       },
       onClick: (event) => {
         event.preventDefault()
-        const dismissed =
-          pressedOpen.take() && !(event.currentTarget instanceof HTMLButtonElement)
-        if (pressOpened.take() || dismissed) return
+        const wasOpen = pressedOpen.take()
+        if (pressOpened.take()) return
+        if (wasOpen) {
+          if (engine.open) engine.close('trigger-press', event)
+          return
+        }
         if (disabled) return
         if (engine.open) engine.close('trigger-press', event)
         else

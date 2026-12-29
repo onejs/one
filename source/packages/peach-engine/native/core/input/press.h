@@ -53,7 +53,7 @@ struct Emitted {
 double command(int op, uint32_t pointer, const double* args, size_t count, double time,
                std::vector<Emitted>& out, Route route = {});
 bool node_pressed(int slot);
-void accepted_tap(uint32_t pointer, Route route);
+bool accept_delayed_tap(uint32_t pointer, Route route);
 void deliver_aux_press(const Emitted&);
 // `pointer` lifted or cancelled at the device, whatever a view saw of it
 void lift(uint32_t pointer);

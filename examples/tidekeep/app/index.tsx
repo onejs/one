@@ -1,7 +1,7 @@
 import '../components/tidekeep.css'
-import { useRouter } from 'one'
+import { One, useRouter } from 'one'
 import { Scene } from 'one/game'
-import { useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { VoyageControls } from '../components/VoyageControls'
 import { levels } from '../game/levels'
 import { createTidekeep } from '../game/tidekeep'
@@ -13,6 +13,19 @@ export default function Title() {
     createTidekeep({ level: 1, seed: 7, showcase: true }),
   )
   const [ready, setReady] = useState(false)
+  useLayoutEffect(() => {
+    if (One.platform === 'ios') One.LaunchScreen.preventAutoHide()
+  }, [])
+  useEffect(() => {
+    if (!ready || One.platform !== 'ios') return
+    One.LaunchScreen.hide({ fade: true })
+  }, [ready])
+  useEffect(
+    () => () => {
+      if (One.platform === 'ios') One.LaunchScreen.hide({ fade: true })
+    },
+    [],
+  )
   return (
     <main className="screen">
       <Scene.View

@@ -91,6 +91,10 @@ struct ProjectedPlacement {
     double x = 0, y = 0;
     double left = -INFINITY, top = -INFINITY, right = INFINITY, bottom = INFINITY;
     bool clips = false;
+
+    bool contains(double px, double py) const {
+        return !clips || (px >= left && py >= top && px < right && py < bottom);
+    }
 };
 
 using ProjectedClip = void (*)(void*, int32_t, double, double);
@@ -173,6 +177,7 @@ bool cssFilterSolidFill(int32_t slot, const float* fill, float* result, double* 
 double cssFilterBlur(int32_t slot);
 // the standard deviation of a css backdrop's widest blur, 0 without one
 double cssBackdropBlur(int32_t slot);
+void appendCssBackdropFilters(int32_t slot, double item, std::vector<double>& words);
 
 inline bool cssPaintsAboveInFlow(int32_t slot, double opacity) {
     if (!peach_layout::hasAnyNode() || !peach_layout::holdsNode(slot))

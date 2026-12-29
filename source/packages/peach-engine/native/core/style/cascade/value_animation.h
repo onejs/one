@@ -7,7 +7,8 @@ namespace peach::css {
 struct AnimationTimeline {
   enum Source : uint8_t { Time, Disabled, Nearest, Root, Self, View } source = Time;
   enum Axis : uint8_t { Block, Inline, X, Y } axis = Block;
-  std::array<std::optional<std::array<double, 2>>, 2> insets;
+  // points and fraction of the scroll extent, or of the scrollport for view() insets
+  std::array<std::optional<std::array<double, 2>>, 2> offsets;
 
   bool operator==(const AnimationTimeline&) const = default;
 };
@@ -37,6 +38,7 @@ private:
   static bool read(StyleAnimation&, Field, ValueView);
   std::array<std::vector<StyleAnimation>, Count> longhands_;
   std::vector<StyleAnimation> shorthand_;
+  std::array<std::vector<std::optional<LengthPair>>, 2> ranges_;
 };
 
 std::optional<std::string> computedAnimationProperty(const AnimationList*, std::string_view property);

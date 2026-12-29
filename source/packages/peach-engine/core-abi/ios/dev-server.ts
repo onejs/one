@@ -11,11 +11,7 @@ import { watchTypedRoutes } from '@one/bundler/typed-routes'
 import { createNativeDevRoutes, createNativeDevServer } from '@one/native-engine/server'
 import { isOneFramework } from '../../../contrast-bundler/src/oneFramework'
 import { coreNativeCompiler } from '../../../one-native-engine/src/nativeCompiler'
-import {
-  generateAndroidApp,
-  generateIOSApp,
-  generateMacOSApp,
-} from '../../../one-v3/src/build/iosApp'
+import { generateNativeApp } from '../../../one-v3/src/build/iosApp'
 import { macCoreCompiler } from '../macos/compiler'
 import { nativeBundleOptions } from '../native/bundle-options'
 import type { CompilerPlugin } from '@one/bundler'
@@ -45,7 +41,7 @@ async function oneDaemonTools(oneRoot: string) {
 type CoreDevOptions = {
   entry?: string
   root?: string
-  platform: 'ios' | 'macos' | 'android'
+  platform: 'ios' | 'macos' | 'android' | 'windows'
   cacheDir: string
   bun?: string
   dependencyRoot?: string
@@ -61,11 +57,11 @@ async function prepareCoreDev(options: CoreDevOptions & { daemonPort?: boolean }
   const root = resolve(options.root ?? repo)
   if (!options.entry && !options.root)
     throw new Error('provide an entry or a project root')
-  const generateApp = {
-    ios: generateIOSApp,
-    macos: generateMacOSApp,
-    android: generateAndroidApp,
-  }[options.platform]
+  const generateApp = (root: string, output: string) =>
+    generateNativeApp(root, output, {
+      platform: options.platform,
+      ...(options.platform === 'windows' && { reactNative: false, development: true }),
+    })
   await mkdir(options.cacheDir, { recursive: true })
   const generated = options.entry
     ? undefined
@@ -101,7 +97,6 @@ async function prepareCoreDev(options: CoreDevOptions & { daemonPort?: boolean }
       const types = watchTypedRoutes({
         root,
         projectRoutes,
-        platform: options.platform,
         router: app.options.router,
         app: app.options.app,
         onFiles(files) {
@@ -310,10 +305,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     (!values.entry && !root) ||
     (values.platform !== 'ios' &&
       values.platform !== 'macos' &&
-      values.platform !== 'android')
+      values.platform !== 'android' &&
+      values.platform !== 'windows')
   )
     throw new Error(
-      'expected --entry or --root, --cache and --platform ios|macos|android',
+      'expected --entry or --root, --cache and --platform ios|macos|android|windows',
     )
   const hostBun = pathToFileURL(join(repo, 'scripts/ops/one-v3-release/host-bun.ts'))
   const {

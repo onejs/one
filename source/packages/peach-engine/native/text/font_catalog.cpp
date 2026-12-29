@@ -98,8 +98,8 @@ constexpr uint32_t kSlnt = SkSetFourByteTag('s', 'l', 'n', 't');
 
 FontCatalog::FontCatalog() : provider_(sk_make_sp<skia::textlayout::TypefaceFontProvider>()) {}
 
-bool FontCatalog::add(sk_sp<SkTypeface> typeface, std::string_view family) {
-  if (!typeface) return false;
+std::string FontCatalog::add(sk_sp<SkTypeface> typeface, std::string_view family) {
+  if (!typeface) return {};
   Face face;
   const auto name = table(*typeface, SkSetFourByteTag('n', 'a', 'm', 'e'));
   face.family = family.empty() ? nameOf(name, 16) : std::string(family);
@@ -109,7 +109,7 @@ bool FontCatalog::add(sk_sp<SkTypeface> typeface, std::string_view family) {
     typeface->getFamilyName(&family);
     face.family = family.c_str();
   }
-  if (face.family.empty()) return false;
+  if (face.family.empty()) return {};
   face.postScript = nameOf(name, 6);
   face.fullName = nameOf(name, 4);
   const auto style = typeface->fontStyle();
@@ -162,7 +162,7 @@ bool FontCatalog::add(sk_sp<SkTypeface> typeface, std::string_view family) {
   provider_->registerTypeface(typeface, SkString(face.family.c_str()));
   face.typeface = std::move(typeface);
   faces_.push_back(std::move(face));
-  return true;
+  return faces_.back().family;
 }
 
 const FontCatalog::Face* FontCatalog::systemFace() const {

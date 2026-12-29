@@ -22,6 +22,9 @@ export declare class Authenticator_RequestorType extends java_lang_Enum<Authenti
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Authenticator_RequestorType
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Authenticator_RequestorType[]
   static readonly PROXY: Authenticator_RequestorType
   static readonly SERVER: Authenticator_RequestorType
 }
@@ -485,6 +488,9 @@ export declare class Proxy_Type extends java_lang_Enum<Proxy_Type> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Proxy_Type
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Proxy_Type[]
   static readonly DIRECT: Proxy_Type
   static readonly HTTP: Proxy_Type
   static readonly SOCKS: Proxy_Type
@@ -663,6 +669,9 @@ export declare class SocketTimeoutException extends java_io_InterruptedIOExcepti
   hashCode() : number
   name() : string
   toString() : string
+  static valueOf(name: string) : StandardProtocolFamily
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : StandardProtocolFamily[]
   static readonly INET: StandardProtocolFamily
   static readonly INET6: StandardProtocolFamily
   static readonly UNIX: StandardProtocolFamily

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <new>
 #include <optional>
 #include <unordered_map>
 #include <utility>
@@ -206,6 +207,23 @@ class Pin {
     return false;
   }
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+  void keepLocal() {
+    struct Snapshot : Binding {
+      Entry entry;
+      std::unique_ptr<uint8_t[]> bytes;
+    };
+    const auto size = size_t(pixels_.length);
+    auto snapshot = std::make_shared<Snapshot>();
+    snapshot->bytes.reset(new (std::nothrow) uint8_t[size]);
+    if (!snapshot->bytes || !copyPixels({snapshot->bytes.get(), size})) return;
+    binding_->access.release(entry_);
+    pixels_.offset = reinterpret_cast<uintptr_t>(snapshot->bytes.get());
+    snapshot->entry = {kReference | ref_.revision, pixels_};
+    snapshot->localTable = {&snapshot->entry, 1};
+    binding_ = std::move(snapshot);
+    entry_ = 1;
+  }
+
   bool copyRows(uint32_t row, uint32_t rows, uint8_t* output) const {
     const uint64_t offset = pixels_.offset + uint64_t(row) * pixels_.stride;
     if (localData() || !binding_->copy || row + rows > pixels_.height ||
@@ -316,7 +334,27 @@ inline std::shared_ptr<Pin> retain(Reference ref) {
   return pin;
 }
 
-inline void detach(uint64_t process) { tables.erase(process); }
+inline void detach(uint64_t process) {
+  auto removed = tables.extract(process);
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+  if (removed.empty()) return;
+  const auto& binding = *removed.mapped();
+  if (!binding.access.upload || !binding.copy) return;
+  // the outgoing scene can outlive its process. keep a small set of pixels
+  // locally instead of retaining the entire guest heap for the next zoom.
+  size_t remaining = 16u << 20;
+  for (const auto& [slot, weak] : binding.pins) {
+    if (auto pin = weak.lock()) {
+      const auto bytes = pin->pixels().length;
+      if (bytes > remaining) return;
+      remaining -= size_t(bytes);
+    }
+  }
+  for (const auto& [slot, weak] : binding.pins) {
+    if (auto pin = weak.lock()) pin->keepLocal();
+  }
+#endif
+}
 
 inline void detachCommit(uint32_t commitScope) {
   const auto it = commitScopes.find(commitScope);

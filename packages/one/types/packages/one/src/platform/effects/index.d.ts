@@ -1,8 +1,6 @@
 export { EdgeFade } from "./EdgeFade.js";
 export type * from "./types.js";
 export { Icon } from "../ui/Icon.js";
-export { Image } from "../ui/Image.js";
-export type { ImageProps } from "../ui/imageTypes.js";
 export type { IconColorRole, IconElements, IconProps } from "../ui/Icon.js";
 export { Map } from "../ui/Map.js";
 export { PictureInPicture } from "../ui/PictureInPicture.js";

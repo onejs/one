@@ -102,7 +102,7 @@ double now(void*) {
 
 JSValueRef startWorldRenderer(JSContextRef context, JSObjectRef, JSObjectRef, size_t count, const JSValueRef args[],
     JSValueRef* exception);
-bool nextFrame(double* nowSec, double* targetSec, double* intervalSec);
+bool nextFrame(peach::runtime::FrameDeadline& frame);
 
 void defineGlobal(JSContextRef context, const char* name, JSObjectRef value) {
   const auto key = JSStringCreateWithUTF8CString(name);
@@ -324,6 +324,7 @@ struct Runtime {
   peach_device device{};
   double windowHeight = 0;
   double measuredHeight = 0;
+  double windowSafeBottom = 0;
   double layoutKeyboardHeight = 0;
   double keyboardProgress = 0;
   bool keyboardOverlaysContent = false;
@@ -823,9 +824,10 @@ struct Runtime {
     return JSObjectIsFunction(context, callback) ? invoke(callback, count, args) : nullptr;
   }
 
-  double viewportHeight() const {
-    return keyboardOverlaysContent ? windowHeight :
+  std::pair<double, double> keyboardViewport() const {
+    const double height = keyboardOverlaysContent ? windowHeight :
         std::min(measuredHeight, std::max(1., windowHeight - layoutKeyboardHeight));
+    return {height, std::max(0., windowSafeBottom - (windowHeight - height))};
   }
 
   void publishDevice() {
@@ -835,9 +837,10 @@ struct Runtime {
   }
 
   void resizeKeyboardViewport() {
-    const auto height = viewportHeight();
-    if (device.height == height) return;
+    const auto [height, bottom] = keyboardViewport();
+    if (device.height == height && device.safe_bottom == bottom) return;
     device.height = height;
+    device.safe_bottom = bottom;
     publishDevice();
   }
 
@@ -2365,10 +2368,6 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     if (status == PEACH_OK) status = peach_scroll_host(core, surface, PEACH_SCROLL_HOST_PLATFORM);
     if (status == PEACH_OK && keyboardOverlaysContent)
       peach_css_keyboard_overlays_content(core, surface, true);
-    if (status == PEACH_OK && plainSurface) {
-      statusBarDarkContent = !device.dark;
-      applyStatusBar();
-    }
     result = number(surface);
   } else if (op == "setDevice") status = peach_surface_set_device(core, surface, &device);
   else if (op == "destroySurface") {
@@ -2446,8 +2445,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
 
 Runtime runtime;
 
-bool nextFrame(double* nowSec, double* targetSec, double* intervalSec) {
-  return host::loopNextFrame(runtime.loop.get(), nowSec, targetSec, intervalSec);
+bool nextFrame(peach::runtime::FrameDeadline& frame) {
+  return host::loopNextFrame(runtime.loop.get(), frame);
 }
 
 // a one/game world drawn on the page's WebGPU device into its node's canvas each surface frame. no native
@@ -2503,7 +2502,7 @@ extern "C" __attribute__((visibility("default"))) void peach_android_set_nitro(
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     JNIEnv* env, jobject activity, jfloat width, jfloat height, jfloat windowHeight, jfloat density,
-    jfloat top, jfloat right, jfloat bottom, jfloat left, jboolean dark, jfloat fontScale,
+    jfloat top, jfloat right, jfloat windowSafeBottom, jfloat left, jboolean dark, jfloat fontScale,
     jboolean hasHingeSensor, jfloat hingeAngle, jboolean resumed, jboolean focused,
     jboolean reducedMotion, jboolean highContrast, jstring cacheDirectory) {
   runtime.env = env;
@@ -2661,7 +2660,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
       runtime.device.scale != density;
   runtime.windowHeight = windowHeight;
   runtime.measuredHeight = height;
-  const double viewportHeight = runtime.viewportHeight();
+  runtime.windowSafeBottom = windowSafeBottom;
+  const auto [viewportHeight, bottom] = runtime.keyboardViewport();
   // the root attaches on every layout pass. republishing the device repaints every surface and
   // tells js its dimensions changed, so only a changed device publishes.
   const bool metricsChanged = windowResized || appearanceChanged || contrastChanged ||
@@ -2759,10 +2759,6 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
       }
       if (windowResized && runtime.core->keyboard[3] > 0)
         runtime.updateKeyboardFrame(runtime.core->keyboard[3], runtime.keyboardProgress);
-      if (runtime.plainSurface && appearanceChanged) {
-        runtime.statusBarDarkContent = !dark;
-        runtime.applyStatusBar();
-      }
     }
     if (runtime.nitro) nitroHooks->window(width, height);
     // the app outlived its last activity, so a fresh launch or pre-attach intent arrives as onNewIntent's do
@@ -2791,6 +2787,17 @@ extern "C" JNIEXPORT jstring JNICALL Java_dev_peach_core_PeachActivity_unsettled
   auto left = host::unsettled(runtime.core, runtime.surface, runtime.loop.get());
   if (runtime.scrolling) host::addUnsettled(left, "a scroll view");
   return env->NewStringUTF(left.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachActivity_pageStyle(
+    JNIEnv*, jclass, jlong core, jint surface) {
+  auto* instance = reinterpret_cast<peach_core*>(core);
+  const peach_core_impl::SurfaceScope scope(instance, static_cast<peach_surface>(surface));
+  using Style = peach_core_impl::CssInterfaceStyle;
+  if (!scope || !instance->active->cssStyle) return -1;
+  const auto style = instance->active->pageStyle;
+  return style == Style::Dark ? PEACH_MOUNT_INTERFACE_DARK
+      : style == Style::Light ? PEACH_MOUNT_INTERFACE_LIGHT : PEACH_MOUNT_INTERFACE_UNSPECIFIED;
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_frame(
@@ -3893,6 +3900,18 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachHost_deliverNativeSou
   const JSValueRef args[] = {jsString(env, context, channel), jsString(env, context, payload)};
   runtime.invoke("peachAndroidNativeSourceEvent", 2, args);
   host::loopRuntimeTurn(runtime.loop.get());
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_dev_peach_core_PeachActivity_registerFontAsset(
+    JNIEnv* env, jobject activity, jstring file) {
+  const auto chars = env->GetStringChars(file, nullptr);
+  if (!chars) return nullptr;
+  const auto path = peach::utf8({reinterpret_cast<const char16_t*>(chars), size_t(env->GetStringLength(file))});
+  env->ReleaseStringChars(file, chars);
+  const auto name = peach_core_impl::painterFontAsset(runtime.core, path);
+  if (name.empty()) return nullptr;
+  const auto text = peach::utf16(name);
+  return env->NewString(reinterpret_cast<const jchar*>(text.data()), text.size());
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_registerInlineFont(

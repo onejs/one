@@ -9,7 +9,11 @@ export default {
   native: {
     app: {
       // the title screen's night sea, the colour the game first appears on
-      splash: { source: './assets/splash.png', width: 112, backgroundColor: '#070c1a' },
+      splash: {
+        source: './assets/splash.png',
+        resizeMode: 'cover',
+        backgroundColor: '#070c1a',
+      },
       ios: { bundleId: 'dev.onejs.tidekeep' },
       android: { applicationId: 'dev.onejs.tidekeep' },
     },

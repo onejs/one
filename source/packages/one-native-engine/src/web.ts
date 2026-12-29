@@ -66,7 +66,7 @@ export async function createWebDevServer(options: {
   documentHeaders?: HeadersInit
   // native apps and the hosted preview load from the same port; started by the first native request
   native?: {
-    platform: 'ios' | 'macos' | 'android'
+    platform: 'ios' | 'macos' | 'android' | 'windows'
     start(serverUrl: string): Promise<NativeDevRoutes>
   }
 }) {

@@ -75,9 +75,10 @@ export declare function buildIOSAppIntentsMetadata({ bundle, output, sdk, sdkPat
     intent: NonNullable<ReturnType<typeof prepareIOSHeadlessServices>>['intent'];
     packages?: ReturnType<typeof prepareIOSAppIntentPackages>;
 }): void;
-export declare function buildIOSWidgetExtension({ app, bundle, sdk, sdkPath, deploymentTarget, sources, }: {
+export declare function buildIOSWidgetExtension({ app, bundle, output, sdk, sdkPath, deploymentTarget, sources, }: {
     app?: NativeAppManifest;
     bundle: string;
+    output: string;
     sdk: string;
     sdkPath: string;
     deploymentTarget: string;
@@ -115,7 +116,7 @@ export declare function installIOSAppFramework({ source, name, bundle, output, }
     bundle: string;
     output: string;
 }): void;
-export declare function installIOSAppDeferredFrameworks(sources: string[], bundle: string, output: string): void;
+export declare function installIOSAppDeferredFrameworks(sources: string[], bundle: string, output: string, sdk: string): void;
 export declare function compileIOSAppImageTool(output: string): string;
 export declare function iosAppShellKey(app: NativeAppManifest | undefined, root: string): string;
 export declare function buildIOSArtwork({ app, root, bundle, output, sdk, deploymentTarget, toolchainKey, imageTool, }: {
@@ -147,6 +148,7 @@ export declare function iosAppDebugFiles(output: string, imageUUID: string): {
     maps: string;
     symbols: string;
 };
+export declare function saveIOSSymbols(binary: string, output: string): string;
 export declare function pruneIOSAppDebugFiles(output: string, imageUUID: string): void;
 export declare function hasIOSAppLink(bundle: string, output: string, binary: string, key: string): boolean;
 export declare function signIOSApp({ bundle, output, binary, linkedBinary, link, entitlements, simulatorIdentity, }: {

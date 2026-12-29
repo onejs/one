@@ -175,16 +175,22 @@ export function computeBackingSize(
 }
 
 // follows the median of drawn frames, so one slow frame changes nothing. a display holds fast
-// frames to its refresh, which hides spare time, so the way back up is a trial: a scale that
-// proved too slow is not tried again.
+// frames to its refresh, which hides spare time, so the way back up is a trial: each one that
+// proves too slow makes the next wait longer. a smaller image that draws no sooner is given
+// back, since something other than its pixels is slow.
 export function dynamicScaler({
   min,
   max = 1,
   frameMs,
 }: NonNullable<Quality['dynamicScale']>) {
   let scale = max
-  let ceiling = max
   let good = 0
+  let slow = 0
+  let climb = 3
+  let raised: number | undefined
+  let cut: { scale: number; median: number } | undefined
+  let hold: { median: number; remaining: number } | undefined
+  let patience = 20
   let frames: number[] = []
   let elapsed = 0
   return {
@@ -192,20 +198,54 @@ export function dynamicScaler({
       return scale
     },
     frame(interval: number) {
+      // a pause says nothing about how fast frames draw
+      if (interval > 500) {
+        frames = []
+        elapsed = 0
+        return false
+      }
       frames.push(interval)
       elapsed += interval
-      if (frames.length < 3 || (frames.length < 20 && elapsed < 1000)) return false
+      const enough = raised === undefined ? 20 : 8
+      if (frames.length < 3 || (frames.length < enough && elapsed < 1000)) return false
       const median = frames.sort((a, b) => a - b)[frames.length >> 1]!
       frames = []
       elapsed = 0
       const before = scale
       if (median > frameMs * 1.15) {
         good = 0
-        ceiling = Math.max(min, scale * 0.9)
-        scale = Math.max(min, scale * Math.max(0.6, Math.sqrt(frameMs / median)))
-      } else if (++good >= 6) {
-        good = 0
-        scale = Math.min(ceiling, scale * 1.1)
+        if (hold) {
+          if (Math.abs(median - hold.median) < hold.median * 0.1 && hold.remaining-- > 0)
+            return false
+          hold = undefined
+        }
+        if (raised !== undefined) {
+          scale = raised
+          raised = undefined
+          climb = Math.min(climb * 2, 24)
+        } else if (++slow >= 2 || (!cut && median > frameMs * 2.5)) {
+          slow = 0
+          // compare to the last step, since only part of the work scales with pixels
+          if (cut && median > cut.median * 0.9) {
+            scale = cut.scale
+            hold = { median: cut.median, remaining: patience }
+            patience = Math.min(patience * 4, 80)
+            cut = undefined
+          } else {
+            cut = scale > min ? { scale, median } : undefined
+            scale = Math.max(min, scale * Math.max(0.6, Math.sqrt(frameMs / median)))
+          }
+        }
+      } else {
+        if (raised !== undefined) climb = 3
+        raised = cut = hold = undefined
+        patience = 20
+        slow = 0
+        if (scale < max && ++good >= climb) {
+          good = 0
+          raised = scale
+          scale = Math.min(max, scale * 1.25)
+        }
       }
       return scale !== before
     },

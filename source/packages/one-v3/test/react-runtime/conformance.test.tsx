@@ -3774,6 +3774,41 @@ describe('same-frame native updates', () => {
     expect(await frames(1)).toEqual(['0', '2'])
   })
 
+  test('a transition follows an update that waits for the next frame, without waiting itself', async () => {
+    const committed: string[] = []
+    let edit = (_pending?: string) => {}
+    function Field() {
+      const [saved, setSaved] = useState('old')
+      const [pending, setPending] = useState<string>()
+      edit = setPending
+      const shown = pending ?? saved
+      useLayoutEffect(() => void committed.push(shown), [shown])
+      useEffect(() => {
+        if (!pending) return
+        setSaved(pending)
+        startTransition(() => setPending(undefined))
+      }, [pending])
+      return <output>{shown}</output>
+    }
+    const frames = await mount(<Field />)
+    edit('new')
+    await frames(3)
+    expect(committed).toEqual(['old', 'new'])
+
+    // a screen whose content comes in a transition beside an update from an effect
+    function Screen() {
+      const [ready, setReady] = useState(false)
+      const [feed, setFeed] = useState('')
+      useEffect(() => {
+        setReady(true)
+        startTransition(() => setFeed('feed'))
+      }, [])
+      return <output>{`${ready}${feed}`}</output>
+    }
+    const screen = await mount(<Screen />)
+    expect(await screen(1)).toEqual(['truefeed'])
+  })
+
   test('a host that cannot say what its frame takes draws an update with the next', async () => {
     const frames = await mount(<Clock />, { saysWhatItsFrameTakes: false })
     expect(await frames(5)).toEqual(['0', '2', '2', '4', '4'])

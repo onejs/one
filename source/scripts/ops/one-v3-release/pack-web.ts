@@ -103,7 +103,7 @@ export async function stageWebPackage(
     // these entry points are loaded by the native compiler or the Stage companion
     if (
       !fallback ||
-      /^\.\/(?:ios|android|linux)\//.test(name) ||
+      /^\.\/(?:ios|android|linux|windows)\//.test(name) ||
       fallback.includes('.native.') ||
       name === './swift-layout' ||
       name === './stage/worker'

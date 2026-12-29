@@ -9,5 +9,6 @@
 - (BOOL)holds:(peach_node)node;
 - (BOOL)focused:(peach_node)node;
 - (NSView*)show:(NSView*)host node:(peach_node)node;
+- (void)restyle;
 - (void)forget:(peach_node)node;
 @end

@@ -80,6 +80,7 @@ bool hasInlineAttachments(int32_t slot);
 void invalidateFontWaiters(std::span<const uint64_t> nodes);
 // a bar changed a scroll view's insets after layout, which its content may be sized or placed from
 void swiftScrollInsetsChanged(int32_t slot);
+double updateSwiftCalendarInset(int32_t slot, double previous);
 // a view swiftui sizes itself, such as its own text field, unlike a uikit view it hosts
 bool swiftSizesNode(int32_t slot);
 // a swift scroll view whose default anchor is its bottom edge
@@ -160,6 +161,7 @@ int32_t flexItemOrder(int32_t slot);
 void setCssLayout(int32_t slot, bool css);
 void applyCssLengthCalculations(int32_t slot, std::span<const peach_style_entry> entries);
 void retireCssLengthCalculations(int32_t slot);
+void retireCssElement(int32_t slot);
 bool setOutsideMarker(int32_t slot, bool outside);
 bool setInlineStaticPosition(int32_t slot, bool enabled);
 void setSingleLinePlaceholder(int32_t slot);

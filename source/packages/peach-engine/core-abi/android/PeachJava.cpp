@@ -1,5 +1,6 @@
 #include "PeachJava.h"
 #include "../native/JscApiLock.h"
+#include "../native/JscHeldValues.h"
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -131,8 +132,8 @@ JSValueRef toJS(JNIEnv* e, JSContextRef context, jobject value) {
   } else if (e->IsInstanceOf(value, objectArrayType)) {
     const auto array = static_cast<jobjectArray>(value);
     const auto length = e->GetArrayLength(array);
-    std::vector<JSValueRef> items(static_cast<size_t>(length));
-    for (jsize i = 0; i < length; i++) items[i] = toJS(e, context, e->GetObjectArrayElement(array, i));
+    peach::jsc::HeldValues items(context, static_cast<size_t>(length));
+    for (jsize i = 0; i < length; i++) items.add(toJS(e, context, e->GetObjectArrayElement(array, i)));
     result = JSObjectMakeArray(context, items.size(), items.data(), nullptr);
   } else {
     result = handle(e, context, value, false);
@@ -389,8 +390,8 @@ jobject invokeCallback(JNIEnv* e, jclass, jlong id, jobject self, jstring method
     if (!JSObjectIsFunction(context, function)) return nullptr;
   }
   const auto length = e->GetArrayLength(values);
-  std::vector<JSValueRef> items(static_cast<size_t>(length));
-  for (jsize i = 0; i < length; i++) items[i] = toJS(e, context, e->GetObjectArrayElement(values, i));
+  peach::jsc::HeldValues items(context, static_cast<size_t>(length));
+  for (jsize i = 0; i < length; i++) items.add(toJS(e, context, e->GetObjectArrayElement(values, i)));
   JSValueRef exception = nullptr;
   const auto result = JSObjectCallAsFunction(context, function, receiver, items.size(), items.data(), &exception);
   jobject converted = nullptr;

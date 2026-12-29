@@ -83,6 +83,7 @@ void Culler::resize(uint32_t capacity, uint32_t batches, const wgpu::Buffer& cur
 }
 
 void Culler::upload(std::span<const Candidate> candidates) {
+  direct_.clear();
   count_ = uint32_t(candidates.size());
   if (count_) device_.GetQueue().WriteBuffer(candidates_, 0, candidates.data(), candidates.size_bytes());
 }

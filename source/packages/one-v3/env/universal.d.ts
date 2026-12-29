@@ -1,7 +1,6 @@
 /// <reference path="../env.d.ts" />
 /// <reference path="./web-globals.d.ts" />
 
-import type { CSSProperties as OneCSS } from '../src/jsx'
 import type { DOMGlobal } from '../src/capabilities/manifest.generated'
 import type { DOM } from '../src/dom/portableDom'
 
@@ -17,12 +16,6 @@ declare global {
 
   interface OneStyleEnvironment {
     portable: true
-  }
-
-  namespace One {
-    type CSSProperties = OneCSS
-    type Element = DOM.Element
-    type Event<Target extends Element = Element> = DOM.Event<Target>
   }
 
   interface Console {

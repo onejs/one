@@ -534,8 +534,28 @@ export function useStackLayout(props: LayoutNavigatorProps) {
     return focused ? { screens, focused } : undefined
   }, [frames, buildScreen, current, parentFocused])
 
+  const readStaged = useCallback(() => {
+    const card = navigation.getStagedCard()
+    if (!layout || !parentFocused || !card || card.source !== entry) return
+    const frame = stackFrames(navigation.getSnapshot(), layout, card.entry)[0]
+    // ancestor layouts keep their existing keys. only the new screen owns the card.
+    if (frame?.key === card.entry.key) return { source: entry, frame }
+  }, [navigation, layout, entry, parentFocused])
+  const [staged, setStaged] = useState(readStaged)
+  useLayoutEffect(() => {
+    if (process.env.VXRN_PLATFORM !== 'ios') return
+    return navigation.subscribeStagedCard(() => {
+      startTransition(() => setStaged(readStaged()))
+    })
+  }, [navigation, readStaged])
+  const stagedCard = useMemo(() => {
+    if (staged && staged.source === entry && parentFocused)
+      return buildScreen(staged.frame, false)
+  }, [staged, entry, parentFocused, buildScreen])
+
   return {
     value: denied ? undefined : value,
+    stagedCard,
     config,
     frames,
     layout,
@@ -558,6 +578,7 @@ function useStackHost(
   props: StackLayoutProps,
   {
     value,
+    stagedCard,
     config,
     frames,
     layout,
@@ -787,18 +808,6 @@ function useStackHost(
     [partition, navigation],
   )
 
-  const [staged, setStaged] = useState(navigation.getStagedCard)
-  useLayoutEffect(() => {
-    if (process.env.VXRN_PLATFORM !== 'ios' || scope?.depth !== 0) return
-    return navigation.subscribeStagedCard(() => {
-      startTransition(() => setStaged(navigation.getStagedCard()))
-    })
-  }, [navigation, scope?.depth])
-  const stagedCard = useMemo(() => {
-    if (!layout || scope?.depth !== 0 || !staged || staged.source !== entry) return
-    const frame = stackFrames(state, layout, staged.entry)[0]
-    return frame && buildScreen(frame, false)
-  }, [layout, scope?.depth, staged, entry, state, buildScreen])
   // prepare the card in the navigator that will adopt its push.
   const tabCard =
     stagedCard &&
@@ -861,7 +870,7 @@ function useStackHost(
     nestedTabStack: ownsNestedTabStack ? nestedTabStack : undefined,
     listenerScreens: adopted?.allScreens ?? value?.screens,
     stagedCard: ownsNestedTabStack
-      ? nestedTabStack.stagedCard
+      ? (nestedTabStack.stagedCard ?? stagedCard)
       : tabCard
         ? undefined
         : stagedCard,

@@ -150,8 +150,12 @@ export async function withR2SingleFlight<T>({
     }
   }
 
-  const replaceLease = async (lease: R2Lease | null, etag: string | null) => {
+  const replaceLease = async (
+    lease: R2Lease | null,
+    etag: string | null,
+  ): Promise<{ ok: true; etag: string | null } | { ok: false; etag: null }> => {
     try {
+      let nextEtag: string | null = null
       // a lease write is tiny: a stalled attempt must fail and retry well inside
       // the ttl, or one hung heartbeat holds the next ones until the lease expires
       await uploadToR2(
@@ -163,11 +167,15 @@ export async function withR2SingleFlight<T>({
         bucket,
         undefined,
         10_000,
+        undefined,
+        (value) => {
+          nextEtag = value
+        },
       )
-      return true
+      return { ok: true, etag: nextEtag }
     } catch (error) {
       if (!(error instanceof R2PreconditionFailed)) throw error
-      return false
+      return { ok: false, etag: null }
     }
   }
 
@@ -232,7 +240,9 @@ export async function withR2SingleFlight<T>({
         ttlMs,
         ...(effectivePriority ? { priority: effectivePriority } : {}),
       }
-      if (!(await replaceLease(lease, etag))) continue
+      const acquired = await replaceLease(lease, etag)
+      if (!acquired.ok) continue
+      let ownedEtag: string | null = acquired.etag
       leaveQueue(0)
       if (canPreempt && owner) {
         const age = Math.max(0, Math.round((now - owner.startedAtMs) / 1000))
@@ -244,6 +254,23 @@ export async function withR2SingleFlight<T>({
       let preemptedBy: R2Lease | undefined
       let failure: string | undefined
       const updateOwnedLease = async (action: 'renew' | 'release') => {
+        const nextLease = () =>
+          action === 'renew'
+            ? { ...lease, heartbeatAtMs: Date.now() }
+            : failure === undefined
+              ? null
+              : { ...lease, heartbeatAtMs: Date.now(), failure }
+        // fast path: conditional PUT against the last ETag we wrote skips a serial GET;
+        // any concurrent takeover returns 412 and falls through to readLease().
+        if (ownedEtag !== null) {
+          const next = nextLease()
+          const direct = await replaceLease(next, ownedEtag)
+          if (direct.ok) {
+            ownedEtag = direct.etag
+            return next?.heartbeatAtMs
+          }
+          ownedEtag = null
+        }
         for (let attempt = 0; attempt < 2; attempt++) {
           const current = await readLease()
           if (current.owner?.id !== lease.id) {
@@ -251,13 +278,12 @@ export async function withR2SingleFlight<T>({
             return
           }
           // reading the owner can take several heartbeat intervals under build load.
-          const next =
-            action === 'renew'
-              ? { ...lease, heartbeatAtMs: Date.now() }
-              : failure === undefined
-                ? null
-                : { ...lease, heartbeatAtMs: Date.now(), failure }
-          if (await replaceLease(next, current.etag)) return next?.heartbeatAtMs
+          const next = nextLease()
+          const replaced = await replaceLease(next, current.etag)
+          if (replaced.ok) {
+            ownedEtag = replaced.etag
+            return next?.heartbeatAtMs
+          }
           const latest = await readLease()
           if (latest.owner?.id !== lease.id) {
             if (latest.owner) preemptedBy = latest.owner

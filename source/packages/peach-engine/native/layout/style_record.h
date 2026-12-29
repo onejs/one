@@ -19,6 +19,18 @@ struct Authored {
   uint8_t unit[kKeyCount];
   float value[kKeyCount];
 };
+// a control writes left for its leading edge and right for its trailing one
+constexpr int leadingKey(int key) {
+  switch (key) {
+    case k_left: return k_start;
+    case k_right: return k_end;
+    case k_marginLeft: return k_marginStart;
+    case k_marginRight: return k_marginEnd;
+    case k_paddingLeft: return k_paddingStart;
+    case k_paddingRight: return k_paddingEnd;
+    default: return key;
+  }
+}
 inline bool validAuthored(const Authored& style) {
   for (int i = 0; i < kKeyCount; ++i)
     if (style.unit[i] > kUnitUnset + 1 ||

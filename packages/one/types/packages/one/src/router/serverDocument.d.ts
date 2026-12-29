@@ -14,6 +14,7 @@ type DocumentProps = InitialRouteData & {
 };
 export declare function createServerApp(options: Pick<RootProps, 'routes' | 'manifest' | 'routerRoot'> & {
     getSetupPromise?: () => Promise<unknown>;
+    cacheKey?: string;
 }): {
     render(props: DocumentProps): Promise<string>;
     renderStream(props: DocumentProps): Promise<ReadableStream<Uint8Array<ArrayBufferLike>>>;

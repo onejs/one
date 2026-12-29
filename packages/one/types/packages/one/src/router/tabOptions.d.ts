@@ -11,6 +11,7 @@ export interface TabsScreenOptions extends Pick<UIKitStackOptions, TabStackOptio
     header?: ScreenHeader<TabsScreenOptions>;
     tabBarActiveTintColor?: ColorValue;
     tabBarInactiveTintColor?: ColorValue;
+    tabBarActiveIndicatorColor?: ColorValue;
     tabBarItemLabelVisibilityMode?: 'auto' | 'selected' | 'labeled' | 'unlabeled';
     tabBarLabelStyle?: Pick<TextStyle, 'color' | 'fontFamily' | 'fontSize' | 'fontStyle' | 'fontWeight'>;
     tabBarLabelPositionAdjustment?: Partial<Record<'stacked' | 'inline' | 'compactInline', {

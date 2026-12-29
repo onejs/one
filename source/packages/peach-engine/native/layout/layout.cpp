@@ -55,11 +55,12 @@
 #include "layout_hooks.h"
 #include "../core/style/transform_style.h"
 #include "../core/node_record_columns.h"
-#ifndef PEACH_NO_SWIFT_LAYOUT
 #include "swift_layout.h"
+#ifndef PEACH_NO_SWIFT_LAYOUT
 #include "../core/input/scroll_scene.h"
 #include "../core/one_safe_area.h"
 #include "../core/swift_edge_readbacks.h"
+#include "../core/swift_edge_animation.h"
 #include "../text/text_host_wasm.h"
 #endif
 #include "../fatal.h"
@@ -480,6 +481,7 @@ static void requestMeasure(int32_t slot, double width, int32_t widthMode, float 
 std::vector<uint8_t> gFlags;
 std::vector<uint8_t> gLayoutSampledStyle;
 std::unordered_set<int32_t> gPortals;
+std::unordered_set<int32_t> gTransitionRoots;
 // children a split set aside for its parent's calculate, by split slot
 std::unordered_map<int32_t, std::vector<facebook::yoga::Node*>> gSplitChildren;
 std::vector<int32_t> gFreedNodes;
@@ -856,6 +858,7 @@ struct Frame {
   uint32_t next;
   bool hidden;
   bool wrote;
+  bool inserted = false;
   // how far this pass moved the node's origin, summed over the layerless swiftui stacks above it
   double dx = 0, dy = 0;
 };
@@ -1997,12 +2000,8 @@ bool fillsHeight(YGNodeRef node) {
 // size, as One's slot does: its content size, or the proposal when that is
 // smaller or the subtree fills it. yoga lays a root out at exactly the height
 // it is given, so a hugging subtree gets the proposed height only to clip.
-// yoga answers in floats; a whole number of pixels gets its double back, since a stack adds sizes
-// up and a text that starts on half a pixel is drawn by the last bit of the sum
 double wholePixels(int32_t slot, float length) {
-  const double scale = gBindings[slot].point;
-  const double exact = std::round(length * scale) / scale;
-  return static_cast<float>(exact) == length ? exact : length;
+  return peach_swift::pixelLength(length, gBindings[slot].point);
 }
 
 peach_swift::Size nestedYoga(YGNodeRef node, peach_swift::Proposal proposal) {
@@ -2087,7 +2086,7 @@ class YogaSwiftTree final : public peach_swift::Tree {
     auto fn = peach_layout::controllerHooks().nativeSheetIsOpenDuoFor;
     inOpenDuoSheet = fn && fn(handle);
 #endif
-    return {device.width, device.scale, device.safe_left, device.safe_right, inOpenDuoSheet};
+    return {device.width, device.scale, device.safe_left, device.safe_right, inOpenDuoSheet, device.duo_pose};
   }
   uint8_t kind(int32_t slot) override {
     const uint8_t kind = gSwift.read(slot).kind;
@@ -2146,13 +2145,12 @@ class YogaSwiftTree final : public peach_swift::Tree {
     return rowOwner(node) ? rowYoga(node, proposal) : nestedYoga(node, proposal);
   }
   peach_swift::Size measureCustom(int32_t slot, peach_swift::Proposal proposal) override {
-    return peach_swift_readbacks::customLayout(*this, slot, proposal, nullptr, false);
+    return peach_swift_readbacks::customLayout(*this, slot, proposal, nullptr);
   }
   void placeCustom(int32_t slot, double x, double y, peach_swift::Size size,
                    peach_swift::Proposal proposal, peach_swift::CustomPlacementSink output) override {
     const peach_rect bounds{x, y, size.width, size.height};
-    const bool rtl = YGNodeLayoutGetDirection(gNodes[slot]) == YGDirectionRTL;
-    peach_swift_readbacks::customLayout(*this, slot, proposal, &bounds, rtl, output);
+    peach_swift_readbacks::customLayout(*this, slot, proposal, &bounds, output);
   }
   const SuppliedMeasure* suppliedText(int32_t slot, peach_swift::Proposal proposal) {
     const bool bounded = std::isfinite(proposal.width);
@@ -2285,8 +2283,13 @@ class YogaSwiftTree final : public peach_swift::Tree {
     return true;
   }
   void place(int32_t slot, double x, double y, peach_swift::Size size,
-             peach_swift::Proposal proposal, peach_swift::Insets insets, double textOffsetY = 0) override {
-    if (tracksGeometrySafeArea_) peach_swift_readbacks::geometryLayoutChanged(slot, size, insets);
+             peach_swift::Proposal proposal, peach_swift::Insets insets) {
+    place(slot, x, y, size, proposal, insets, 0, {0, 0, size.width, size.height});
+  }
+  void place(int32_t slot, double x, double y, peach_swift::Size size,
+             peach_swift::Proposal proposal, peach_swift::Insets insets, double textOffsetY,
+             const peach_swift::LayoutGeometry& layout) override {
+    if (tracksGeometrySafeArea_) peach_swift_readbacks::geometryLayoutChanged(slot, layout, insets);
     YGNodeRef node = gNodes[slot];
     if (kind(slot) == peach_swift::kScroll &&
         peach::scroll::stageSwiftLayoutInsets(slot, insets)) {
@@ -2304,7 +2307,7 @@ class YogaSwiftTree final : public peach_swift::Tree {
     if (peach_swift::hostLaysOutChildren(kind(slot))) {
       const auto sameNum = [](double a, double b) { return a == b || (std::isnan(a) && std::isnan(b)); };
       auto& placed = gSwift.write(slot).cache.placed;
-      if (canSkipCleanPlacement(slot) && placed.valid &&
+      if (canSkipCleanPlacement(slot) && placed.valid && placed.rightToLeft == layout.rightToLeft &&
           sameNum(placed.size.width, size.width) && sameNum(placed.size.height, size.height) &&
           sameNum(placed.proposal.width, proposal.width) && sameNum(placed.proposal.height, proposal.height)) {
         writeFrame(node, x, y, size.width, size.height, swiftTextLeaf, textOffsetY);
@@ -2328,10 +2331,10 @@ class YogaSwiftTree final : public peach_swift::Tree {
               size.width, size.height});
         }
       } else
-        YGNodeCalculateLayout(node, static_cast<float>(size.width),
-                              static_cast<float>(size.height), YGDirectionLTR);
+        YGNodeCalculateLayout(node, static_cast<float>(size.width), static_cast<float>(size.height),
+                              layout.rightToLeft ? YGDirectionRTL : YGDirectionLTR);
       if (!gSwiftTextPlacements)
-        placed = {.valid = true, .size = size, .proposal = proposal, .x = x, .y = y};
+        placed = {.valid = true, .size = size, .proposal = proposal, .rightToLeft = layout.rightToLeft, .x = x, .y = y};
     }
     writeFrame(node, x, y, size.width, size.height, swiftTextLeaf, textOffsetY);
     for (const int32_t absolute : lists(slot).absolute) {
@@ -2351,7 +2354,7 @@ class YogaSwiftTree final : public peach_swift::Tree {
       child->setOwner(root);
       root->setDirty(true);
       YGNodeCalculateLayout(absoluteRoot_, static_cast<float>(size.width),
-                            static_cast<float>(size.height), YGDirectionLTR);
+                            static_cast<float>(size.height), layout.rightToLeft ? YGDirectionRTL : YGDirectionLTR);
       writeFrame(absNode, YGNodeLayoutGetLeft(absNode), YGNodeLayoutGetTop(absNode),
                  YGNodeLayoutGetWidth(absNode), YGNodeLayoutGetHeight(absNode));
       if (!gSwiftTextPlacements) {
@@ -3483,6 +3486,7 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
           YGDirectionLTR);
       yoga->style().setDimension(Dimension::Width, width);
       yoga->style().setDimension(Dimension::Height, height);
+      if (firstBaseline) *firstBaseline = facebook::yoga::calculateBaseline(yoga);
       if (placing && YGNodeGetHasNewLayout(node)) markReadbackPath(node);
       if (placing && box.sizeContainment)
         gContainedContent[slot] = {YGNodeLayoutGetWidth(node) - edges[0],
@@ -4735,6 +4739,8 @@ void placeRoots() {
         continue;
       }
       YogaSwiftTree tree;
+      const float direction = tree.params(slot)[peach_swift::kRightToLeft];
+      tree.rightToLeft = std::isnan(direction) ? peach_layout::rightToLeft(slot) : direction == 1;
       auto rootInsets = windowRoot ? insets : swiftRootInsets(slot);
       // a uikit presentation keeps its size under the keyboard; hosting views in it still see the overlap.
       // a hosting root takes the overlap itself, against its own safe area.
@@ -4746,9 +4752,11 @@ void placeRoots() {
       const double availableHeight = height - consumed;
       const peach_swift::Proposal proposal{width, unboundedHeight ? NAN : availableHeight};
       tree.place(slot, YGNodeLayoutGetLeft(node), YGNodeLayoutGetTop(node),
-                 {width, height}, {width, unboundedHeight ? NAN : height}, rootInsets);
+                 {width, height}, {width, unboundedHeight ? NAN : height}, rootInsets, 0,
+                 {0, 0, width, height, tree.rightToLeft});
       if (windowRoot) {
-        if (window != slot) tree.place(window, 0, 0, {width, height}, proposal, rootInsets);
+        if (window != slot)
+          tree.place(window, 0, 0, {width, height}, proposal, rootInsets, 0, {0, 0, width, height, tree.rightToLeft});
         peach_swift::placeWindowRoot(tree, window, {width, height}, rootInsets);
       } else {
         auto bleed = insets;
@@ -4772,7 +4780,7 @@ void placeRoots() {
     const float width = YGNodeLayoutGetWidth(node), height = YGNodeLayoutGetHeight(node);
     // yoga cached the root as the childless leaf it measured
     facebook::yoga::resolveRef(node)->setDirty(true);
-    YGNodeCalculateLayout(node, width, height, YGDirectionLTR);
+    YGNodeCalculateLayout(node, width, height, peach_layout::rightToLeft(slot) ? YGDirectionRTL : YGDirectionLTR);
     writeFrame(node, left, top, width, height);
   }
   if (!gRootTasks.empty()) placeRoots();
@@ -5124,6 +5132,7 @@ void calculateWithFieldsets(YGNodeRef root, float width, float height, YGDirecti
   using namespace facebook::yoga;
   std::vector<RenderedLegend> legends;
   for (auto& [slot, extra] : gFieldsets) {
+    if (!peach_layout::holdsNode(slot)) continue;
     auto* field = resolveRef(gNodes[slot]);
     auto* ancestor = field;
     while (ancestor && ancestor != root && ancestor->style().display() != Display::None)
@@ -5549,6 +5558,16 @@ void applyCssLengthCalculations(int32_t slot, std::span<const peach_style_entry>
 
 void retireCssLengthCalculations(int32_t slot) {
   if (!gCssLengthCalculations.empty()) gCssLengthCalculations.erase(slot);
+}
+
+// a live element can lose and regain its yoga node without a new style pass.
+void retireCssElement(int32_t slot) {
+  retireCssLengthCalculations(slot);
+  gOutsideMarkers.erase(slot);
+  gSingleLinePlaceholders.erase(slot);
+  gCenteredContents.erase(slot);
+  gLegends.erase(slot);
+  gFieldsets.erase(slot);
 }
 
 void setTableStyle(int32_t slot, TableProperty property, double first, double second) {
@@ -5980,6 +5999,48 @@ bool swiftScrollAnchorsEnd(int32_t slot) {
 #endif
 }
 
+std::optional<SwiftFrame> swiftFrame(int32_t slot, int32_t parent) {
+#ifndef PEACH_NO_SWIFT_LAYOUT
+  if (holdsNode(slot) && gSwift.find(slot)) {
+    auto* view = gNodes[slot];
+    if (parent >= 0 && (gBindings[slot].retainFrame || YGNodeGetOwner(view) != gNodes[parent] ||
+                        gSwift.read(slot).kind == peach_swift::kBackground))
+      return std::nullopt;
+    const SwiftFrame frame{YGNodeLayoutGetLeft(view), YGNodeLayoutGetTop(view),
+                           {YGNodeLayoutGetWidth(view), YGNodeLayoutGetHeight(view)}};
+    if (std::isfinite(frame.size.width) && std::isfinite(frame.size.height) &&
+        std::isfinite(frame.x) && std::isfinite(frame.y)) return frame;
+  }
+#endif
+  return std::nullopt;
+}
+
+bool presentSwiftLayout(int32_t slot, std::shared_ptr<const peach_swift::Presentation> presentation) {
+#ifndef PEACH_NO_SWIFT_LAYOUT
+  auto* node = gSwift.find(slot);
+  if (node && (presentation || node->cache.presentation)) {
+    node->cache.presentation = std::move(presentation);
+    invalidateMeasurement(slot);
+    return true;
+  }
+#endif
+  return false;
+}
+
+double updateSwiftCalendarInset(int32_t slot, double previous) {
+#ifndef PEACH_NO_SWIFT_LAYOUT
+  if (holdsNode(slot) && gSwift.read(slot).kind == peach_swift::kMultiDatePicker) {
+    const double bottom = gSwift.read(slot).cache.placed.inherited.bottom;
+    if (previous != bottom) {
+      markDirty(slot, kDirtyStyle);
+      invalidateMeasurement(slot);
+    }
+    return bottom;
+  }
+#endif
+  return 0;
+}
+
 void swiftScrollInsetsChanged(int32_t slot) {
 #ifndef PEACH_NO_SWIFT_LAYOUT
   if (!holdsNode(slot)) return;
@@ -6211,12 +6272,6 @@ void peach_layout_node_free(int32_t slot) {
   gContainedContent.erase(slot);
   gContentInsetObservers.erase(slot);
   gMarginBoxObservers.erase(slot);
-  gOutsideMarkers.erase(slot);
-  gSingleLinePlaceholders.erase(slot);
-  gCenteredContents.erase(slot);
-  gLegends.erase(slot);
-  gFieldsets.erase(slot);
-  gCssLengthCalculations.erase(slot);
   gTextMetadata.erase(slot);
   if (gInlineEngine) gInlineEngine->retire(slot);
   peach_layout::releaseParagraph(slot);
@@ -6238,6 +6293,7 @@ void peach_layout_node_free(int32_t slot) {
   gBindings[slot] = Binding{};
   gTextMeasures[slot] = TextMeasure{};
   gPortals.erase(slot);
+  gTransitionRoots.erase(slot);
   if ((gVerticalGuides[slot].flags >> 3) & 3)
     std::erase(gVerticalRows, slot);
   gVerticalGuides[slot] = VerticalGuide{};
@@ -6798,6 +6854,10 @@ EMSCRIPTEN_KEEPALIVE void peach_layout_apply(int32_t slot) {
   Binding& binding = gBindings[slot];
   const bool retained = binding.retainFrame;
   layBinding(binding, node);
+  if (binding.retainFrame && !retained) {
+    binding.hasFrame = false;
+    gTransitionRoots.insert(slot);
+  }
   YGNodeRef owner = YGNodeGetOwner(node);
   const bool wasHidden = YGNodeStyleGetDisplay(node) == YGDisplayNone;
   const bool contents = gRecord.enums[kDisplay] == YGDisplayContents;
@@ -7526,6 +7586,13 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
   YGNodeRef root = nodeAt(rootSlot, "readback");
   if (!root) return 0;
   ++gReadbackStamp;
+#ifndef PEACH_NO_SWIFT_LAYOUT
+  const bool model = !gSwiftNodes.empty() && peach_swift_animation::readsModelLayout();
+  const bool presenting = !gTransitionRoots.empty() && peach_swift_animation::presentsLayout();
+  // a cached stack can move without laying out its children. visit the paths to
+  // the drawings it left in place, including the pass that settles the stack.
+  for (int32_t slot : gTransitionRoots) peach_layout_force(slot);
+#endif
   gReadingBack = true;
   gWalk.push_back({root, 0, false, false});
   bool entering = true;
@@ -7559,6 +7626,7 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
         entering = false;
         continue;
       }
+      [[maybe_unused]] const double dx = frame.dx, dy = frame.dy;
       if (!layerless(slot)) frame.dx = frame.dy = 0;
       if (node->style().display() == facebook::yoga::Display::None) frame.hidden = true;
       // yoga leaves descendants untouched when their constraints match. a new
@@ -7596,6 +7664,28 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
           preserveCenteredSwiftTextWidth(node, gTextMeasures[slot], x, width);
         using namespace peach_scene;
         const double* old = scene_doubles + slot * kF64Stride;
+#ifndef PEACH_NO_SWIFT_LAYOUT
+        if (model) {
+          frame.inserted = !binding.hasFrame;
+          if (frame.inserted && !frame.hidden && gWalk.size() > 1 &&
+              !gWalk[gWalk.size() - 2].inserted && gSwiftNodes.contains(slot)) {
+            gTransitionRoots.insert(slot);
+          } else if (!frame.inserted && (gFlags[slot] & kForced) && gTransitionRoots.contains(slot)) {
+            // compare on the device grid. undoing a stack's fractional translation
+            // must not turn an unrelated update into a new destination.
+            if (roundFrame(x, binding.point) != roundFrame(old[0] - dx, binding.point) ||
+                roundFrame(y, binding.point) != roundFrame(old[1] - dy, binding.point))
+              gTransitionRoots.erase(slot);
+          }
+        } else if ((gFlags[slot] & kForced) && !gTransitionRoots.empty()) {
+          if (!presenting) gTransitionRoots.erase(slot);
+          else if (!frame.hidden && gTransitionRoots.contains(slot)) {
+            // an inserted view is already at its destination in the enclosing host.
+            x = old[0] - dx;
+            y = old[1] - dy;
+          }
+        }
+#endif
         const bool origin = keepOrigin && slot == rootSlot;
         const bool css = gFlags[slot] & kCssLayout;
         binding.stamp = gReadbackStamp;
@@ -7672,7 +7762,7 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
       break;
     }
     if (next) {
-      gWalk.push_back({next, 0, frame.hidden, false, frame.dx, frame.dy});
+      gWalk.push_back({next, 0, frame.hidden, false, false, frame.dx, frame.dy});
       entering = true;
       continue;
     }

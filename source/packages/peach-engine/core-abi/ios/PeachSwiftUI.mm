@@ -93,6 +93,7 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
   NSDictionary<NSString*, UIColor*>* _resolvedCSSColors;
   PeachSwiftUIConfigure _generated;
   BOOL _nativeLayout;
+  UISemanticContentAttribute _rangeDirection;
   BOOL _composed;
   BOOL _coreMeasuredLeaf;
   BOOL _deferred;
@@ -179,6 +180,14 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
 - (UIView*)existingView { return _view ?: _deferredView; }
 - (UIView*)accessibilityView { return [self existingView]; }
 - (BOOL)usesCSSColors { return _cssColors.count != 0; }
+- (BOOL)usesCSSTextStyle {
+  return _header && _header->domControl && [_type isEqual:@"OneNativeSystemSlider"];
+}
+- (BOOL)applyCSSTextStyle:(const peach_css_text_style&)style {
+  _rangeDirection = style.rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+  [self existingView].semanticContentAttribute = _rangeDirection;
+  return NO;
+}
 - (BOOL)composed { return _composed; }
 - (BOOL)coreMeasuredLeaf { return _coreMeasuredLeaf; }
 - (BOOL)measuresIntrinsicWidth {
@@ -397,10 +406,12 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
     };
   } else if ([nativeView isKindOfClass:OneNativeSystemRadioView.class]) {
     const auto p = peach_swiftui::readOneNativeSystemRadio(props);
+    nativeView.accessibilityIdentifier = identifier;
     [static_cast<OneNativeSystemRadioView*>(nativeView) configure:p.value label:p.label ?: @"" hint:p.hint ?: @""
       disabled:p.disabled tint:p.tint];
   } else if ([nativeView isKindOfClass:OneNativeSystemSliderView.class]) {
     OneNativeSystemSliderView* view = static_cast<OneNativeSystemSliderView*>(nativeView);
+    if (header.domControl) view.semanticContentAttribute = _rangeDirection;
     const auto p = peach_swiftui::readOneNativeSystemSlider(props);
     view.onChange = ^(double value, NSInteger count, NSInteger revision) {
       forward(@"onSystemSliderChange", @{@"value": @(value), @"eventCount": @(count), @"revision": @(revision)});

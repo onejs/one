@@ -452,6 +452,7 @@ typedef struct peach_touch_event {
   // the focus default of a desktop mousedown or a phone tap, awaiting the
   // client's verdict, or zero
   uint32_t focus_press;
+  uint32_t modifiers;
 } peach_touch_event;
 
 // wheel input (peach_input_wheel) at the hit DOM element. held names the
@@ -520,9 +521,10 @@ typedef struct peach_resource_event {
 // on the surface, a pan's translation and velocity in points per second, how
 // long a long press has been held, and a pinch or rotation's scale, rotation
 // in radians and focal point
-// pointer_inside bit 0: pointer inside bounds; bits 1..2: input source
+// pointer_inside bit 0: pointer inside bounds; bits 1..2: input source; bits 3..6: key modifiers
 #define PEACH_GESTURE_POINTER_INSIDE 1u
 #define PEACH_GESTURE_SOURCE_SHIFT 1u
+#define PEACH_GESTURE_MODIFIERS_SHIFT 3u
 #define PEACH_GESTURE_SOURCE_TOUCH 0u
 #define PEACH_GESTURE_SOURCE_POINTER 1u
 #define PEACH_GESTURE_SOURCE_WHEEL 2u

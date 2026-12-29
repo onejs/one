@@ -119,6 +119,28 @@ void textContentInsets(int32_t slot, double* out);
 void settledContentInsets(int32_t slot, double* out);
 double scaleCssFont(double size, uint32_t category);
 void setTypographyConfiguration(double multiplier, bool bold, bool rtl = false);
+enum class SystemTextStyle { largeTitle, body, footnote, caption1, caption2, title3 };
+// what is laid out inside takes this content size category, counted from 1, where 0 is the device's:
+// an app can set one for a part of its screen
+class TextSizeScope {
+ public:
+  explicit TextSizeScope(int category);
+  ~TextSizeScope();
+  TextSizeScope(const TextSizeScope&) = delete;
+
+ private:
+  int outer_;
+};
+// whether an app's own size is in force
+bool appTextSize();
+// the system size of a text style at the device's content size category, held between two categories
+double textStyleSize(SystemTextStyle style, int lowest = 0, int highest = 11);
+// ios bars grow their titles, buttons and symbols up to the extra extra large category and stop there
+double barTextScale();
+// a length that follows the body style's line height at the device's content size category
+double bodyScaledLength(double length);
+// ios lays out its accessibility categories differently
+bool accessibilityTextSize();
 void textLayoutConfiguration(double& multiplier, bool& bold, bool& rtl);
 uint64_t textLayoutEnvironmentGeneration();
 void configureTypographyScratch(const double* data, std::optional<double> lineAscent = {});

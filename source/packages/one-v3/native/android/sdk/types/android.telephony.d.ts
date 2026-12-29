@@ -2617,6 +2617,9 @@ export declare class ServiceState extends java_lang_Object {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : SmsMessage_MessageClass
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : SmsMessage_MessageClass[]
   static readonly CLASS_0: SmsMessage_MessageClass
   static readonly CLASS_1: SmsMessage_MessageClass
   static readonly CLASS_2: SmsMessage_MessageClass

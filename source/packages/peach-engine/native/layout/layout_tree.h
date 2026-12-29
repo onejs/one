@@ -12,6 +12,8 @@
 
 #include "../core/peach_core.h"
 
+extern "C" int peach_layout_direction(int current);
+
 namespace peach_layout_driver {
 int32_t authoredParent(int32_t slot);
 

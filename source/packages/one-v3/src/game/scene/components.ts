@@ -604,6 +604,9 @@ export type Material = MaterialTextures &
   }
 
 function measureGeometry(g: MeshGeometry) {
+  const { radius } = g
+  if (typeof radius !== 'number' || radius < 0 || !Number.isFinite(Math.fround(radius)))
+    throw new RangeError('Scene.mesh requires a finite, nonnegative geometry radius')
   return (
     g.vertices.byteLength +
     g.indices.byteLength +
@@ -751,6 +754,30 @@ export function material(options: MaterialOptions = {}, asset?: AssetOptions): n
   return registerMaterial(options, asset)
 }
 
+// the asset sweep visits a shared material once per model. plain materials
+// need no callback until a texture or buffer is bound.
+function materialDependencies(mat: Material) {
+  if (
+    !mat.colorTexture &&
+    !mat.ormTexture &&
+    !mat.normalTexture &&
+    !mat.emissiveTexture &&
+    !mat.gltf?.occlusion &&
+    !mat.textures?.length &&
+    !mat.buffers?.length
+  )
+    return
+  return (visit: (id: number) => void) => {
+    if (mat.colorTexture) visit(mat.colorTexture)
+    if (mat.ormTexture) visit(mat.ormTexture)
+    if (mat.normalTexture) visit(mat.normalTexture)
+    if (mat.emissiveTexture) visit(mat.emissiveTexture)
+    if (mat.gltf?.occlusion) visit(mat.gltf.occlusion)
+    if (mat.textures) for (const binding of mat.textures) visit(binding.texture)
+    if (mat.buffers) for (const binding of mat.buffers) visit(binding.buffer)
+  }
+}
+
 export function registerMaterial(
   options: MaterialOptions,
   asset?: AssetOptions,
@@ -808,15 +835,7 @@ export function registerMaterial(
   }
   return materialStore.register(mat, {
     ...asset,
-    forEachDependency(visit) {
-      if (mat.colorTexture) visit(mat.colorTexture)
-      if (mat.ormTexture) visit(mat.ormTexture)
-      if (mat.normalTexture) visit(mat.normalTexture)
-      if (mat.emissiveTexture) visit(mat.emissiveTexture)
-      if (mat.gltf?.occlusion) visit(mat.gltf.occlusion)
-      if (mat.textures) for (const binding of mat.textures) visit(binding.texture)
-      if (mat.buffers) for (const binding of mat.buffers) visit(binding.buffer)
-    },
+    forEachDependency: materialDependencies(mat),
   })
 }
 
@@ -824,29 +843,49 @@ export type MaterialUpdate = MaterialTextures &
   Response &
   Pick<Material, 'color' | 'roughness' | 'metalness' | 'emissive' | 'alphaCutoff'>
 
+// touching a material republishes the scene's GPU assets to the native player.
+function applyMaterial<T extends Partial<MaterialUpdate>>(mat: T, values: Partial<T>) {
+  let changed = false
+  for (const key in values) {
+    const value = values[key]
+    const current = mat[key]
+    if (value === undefined || Object.is(current, value)) continue
+    if (
+      Array.isArray(value) &&
+      Array.isArray(current) &&
+      value.length === current.length &&
+      current.every((item, i) => Object.is(item, value[i]))
+    )
+      continue
+    mat[key] = value
+    changed = true
+  }
+  return changed
+}
+
 export function setMaterial(id: number, update: Partial<MaterialUpdate>) {
   const mat = materialStore.get(id)
   if (!mat) return
-  if (update.color)
-    mat.color = [update.color[0], update.color[1], update.color[2], update.color[3]]
-  if (update.roughness !== undefined)
-    mat.roughness = clampUnit(update.roughness, 'roughness')
-  if (update.metalness !== undefined)
-    mat.metalness = clampUnit(update.metalness, 'metalness')
-  if (update.emissive)
-    mat.emissive = [update.emissive[0], update.emissive[1], update.emissive[2]]
-  if (update.alphaCutoff !== undefined)
-    mat.alphaCutoff = clampUnit(update.alphaCutoff, 'alphaCutoff')
-  if (update.colorTexture !== undefined) mat.colorTexture = update.colorTexture
-  if (update.ormTexture !== undefined) mat.ormTexture = update.ormTexture
-  if (update.normalTexture !== undefined) mat.normalTexture = update.normalTexture
-  if (update.normalScale !== undefined) mat.normalScale = update.normalScale
-  if (update.emissiveTexture !== undefined) mat.emissiveTexture = update.emissiveTexture
-  if (update.textures !== undefined)
-    mat.textures = update.textures.map(({ slot, texture }) => ({ slot, texture }))
-  if (update.buffers !== undefined)
-    mat.buffers = update.buffers.map(({ slot, buffer }) => ({ slot, buffer }))
-  Object.assign(mat, response(update, mat))
+  const { color, emissive, roughness, metalness, alphaCutoff } = update
+  const changed = applyMaterial<MaterialUpdate>(mat, {
+    color: color && [color[0], color[1], color[2], color[3]],
+    emissive: emissive && [emissive[0], emissive[1], emissive[2]],
+    roughness: roughness === undefined ? undefined : clampUnit(roughness, 'roughness'),
+    metalness: metalness === undefined ? undefined : clampUnit(metalness, 'metalness'),
+    alphaCutoff:
+      alphaCutoff === undefined ? undefined : clampUnit(alphaCutoff, 'alphaCutoff'),
+    colorTexture: update.colorTexture,
+    ormTexture: update.ormTexture,
+    normalTexture: update.normalTexture,
+    normalScale: update.normalScale,
+    emissiveTexture: update.emissiveTexture,
+    textures: update.textures?.map(({ slot, texture }) => ({ slot, texture })),
+    buffers: update.buffers?.map(({ slot, buffer }) => ({ slot, buffer })),
+    ...response(update, mat),
+  })
+  if (!changed) return
+  const record = recordOf(id)
+  if (record) record.forEachDependency ??= materialDependencies(mat)
   touchAsset(id)
 }
 

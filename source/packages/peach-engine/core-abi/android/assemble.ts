@@ -384,7 +384,7 @@ export async function assembleInstalledAndroidApp({
       (file) => extname(file) === '.aar',
     ),
     excludeNativeLibraries: nitro ? ['libc++_shared.so'] : [],
-    development: devURL !== undefined,
+    devHost: devURL?.hostname,
     nativeSymbols: symbols,
   })
   return { appPath, manifest }

@@ -151,43 +151,19 @@ EffectRecord& recordFor(int slot) {
 
 }  // namespace
 
-uint32_t stageEffectStyle(int slot, const peach_paint::PaintStyleFacts& style, bool initial) {
+static double numeric(const peach_paint::PaintValue& raw) {
+  using namespace peach_paint;
+  const auto& sample = raw.get(kGlassHostLeaf);
+  const auto& value = sample.defined() ? sample : raw;
+  return value.kind == kString ? peach_style_policy::numberText(peach_style_policy::trim(value.text))
+                              : value.numericValue();
+}
+
+uint32_t appendFilterStyle(std::vector<peach_style_entry>& entries, const peach_paint::PaintValue& filter) {
   using namespace peach_paint;
   using namespace peach_filter_ops;
   using namespace peach_composite::metal_effect;
-  constexpr unsigned family = 32, needsClear = 1, authoredPresence = 1u << 8;
   constexpr uint32_t filterField = field("_filter"), programsField = field("_peachMetalPrograms");
-  constexpr uint32_t glassField = field("_liquidGlass"), rectField = field("_liquidGlassRect");
-  constexpr uint32_t containerField = field("_glassContainer");
-  constexpr std::array booleanFields{field("_numericText"), field("_liquidGlassEdge"),
-      field("_tenantBlur"), field("_androidRipple"), field("_androidSwitch")};
-  constexpr std::array objectFields{filterField, glassField, rectField, containerField};
-
-  const auto present = [&](uint32_t id) {
-    const auto* key = style.key(id);
-    return key && (key->flags & kKeyTruthy);
-  };
-  const bool authored = std::ranges::any_of(objectFields, present) ||
-      std::ranges::any_of(booleanFields, present);
-  if (!authored && (initial || !peach_style_family_cache(slot, family, needsClear))) return PEACH_OK;
-  const auto value = [&](uint32_t id) -> const PaintValue& {
-    static const PaintValue empty;
-    const auto* key = style.key(id);
-    return key ? key->value : empty;
-  };
-
-  std::vector<peach_style_entry> entries;
-  const auto unset = [&](uint32_t id) { entries.push_back({id, PEACH_STYLE_UNSET, {}}); };
-  const auto number = [&](uint32_t id, double x) {
-    entries.push_back({id, PEACH_STYLE_NUMBER, {x}});
-  };
-  const auto numbers = [&](uint32_t id, std::span<const double> values) {
-    entries.push_back({id, PEACH_STYLE_NUMBERS, {double(values.size())}});
-    const size_t start = entries.size();
-    entries.resize(start + (values.size_bytes() + sizeof(peach_style_entry) - 1) /
-                              sizeof(peach_style_entry));
-    if (!values.empty()) std::memcpy(entries.data() + start, values.data(), values.size_bytes());
-  };
   const auto list = [&](uint32_t id, size_t length, double index = 0) {
     entries.push_back({id, PEACH_STYLE_LIST, {double(length), index}});
   };
@@ -204,17 +180,10 @@ uint32_t stageEffectStyle(int slot, const peach_paint::PaintStyleFacts& style, b
       if (parseStyleColor(source.text, rgba)) std::copy_n(rgba, 4, out);
     }
   };
-  const auto numeric = [](const PaintValue& raw) {
-    const auto& sample = raw.get(kGlassHostLeaf);
-    const auto& value = sample.defined() ? sample : raw;
-    return value.kind == kString ? peach_style_policy::numberText(peach_style_policy::trim(value.text))
-                                : value.numericValue();
-  };
-
-  const auto& ops = value(filterField).elements;
+  const auto& ops = filter.elements;
   if (ops.empty()) {
-    unset(filterField);
-    unset(programsField);
+    entries.push_back({filterField, PEACH_STYLE_UNSET, {}});
+    entries.push_back({programsField, PEACH_STYLE_UNSET, {}});
   } else {
     if (ops.size() > kMaxOps) return PEACH_E_SCHEMA;
     constexpr std::array<std::string_view, kMetal + 1> types{"blur", "color-matrix", "",
@@ -270,8 +239,8 @@ uint32_t stageEffectStyle(int slot, const peach_paint::PaintStyleFacts& style, b
         row[1] = numeric(op.get("value"));
       }
     }
-    numbers(filterField, words);
-    if (programs.empty()) unset(programsField);
+    appendStyleNumbers(entries, filterField, words);
+    if (programs.empty()) entries.push_back({programsField, PEACH_STYLE_UNSET, {}});
     else {
       list(programsField, programs.size());
       for (const auto index : programs) {
@@ -293,7 +262,7 @@ uint32_t stageEffectStyle(int slot, const peach_paint::PaintStyleFacts& style, b
           } else if (kind == "data") {
             const auto bytes = peach::utf16(argument.get("bytes").text);
             appendStyleText(entries, kRecordBytes, std::string(bytes.begin(), bytes.end()));
-          } else if (kind == "boundingRect") number(kRecordBounds, 0);
+          } else if (kind == "boundingRect") entries.push_back({kRecordBounds, PEACH_STYLE_NUMBER, {0}});
           else if (kind == "color" || kind == "colorArray") {
             const auto& colors = argument.get("colors").elements;
             std::vector<double> channels(colors.size() * 8);
@@ -301,19 +270,51 @@ uint32_t stageEffectStyle(int slot, const peach_paint::PaintStyleFacts& style, b
               color(colors[at], "light", channels.data() + 8 * at);
               color(colors[at], "dark", channels.data() + 8 * at + 4);
             }
-            numbers(kind == "color" ? kRecordColor : kRecordColorArray, channels);
+            appendStyleNumbers(entries, kind == "color" ? kRecordColor : kRecordColorArray, channels);
           } else {
             constexpr std::array<std::string_view, 5> scalars{"float", "float2", "float3", "float4", "floatArray"};
             const auto type = styleOrdinal(kind, scalars);
             if (type < 0) return PEACH_E_SCHEMA;
             std::vector<double> values;
             for (const auto& item : argument.get("values").elements) values.push_back(numeric(item));
-            numbers(type, values);
+            appendStyleNumbers(entries, type, values);
           }
         }
       }
     }
   }
+  return PEACH_OK;
+}
+
+uint32_t stageEffectStyle(int slot, const peach_paint::PaintStyleFacts& style, bool initial) {
+  using namespace peach_paint;
+  constexpr unsigned family = 32, needsClear = 1, authoredPresence = 1u << 8;
+  constexpr uint32_t filterField = field("_filter");
+  constexpr uint32_t glassField = field("_liquidGlass"), rectField = field("_liquidGlassRect");
+  constexpr uint32_t containerField = field("_glassContainer");
+  constexpr std::array booleanFields{field("_numericText"), field("_liquidGlassEdge"),
+      field("_tenantBlur"), field("_androidRipple"), field("_androidSwitch")};
+  constexpr std::array objectFields{filterField, glassField, rectField, containerField};
+
+  const auto present = [&](uint32_t id) {
+    const auto* key = style.key(id);
+    return key && (key->flags & kKeyTruthy);
+  };
+  const bool authored = std::ranges::any_of(objectFields, present) ||
+      std::ranges::any_of(booleanFields, present);
+  if (!authored && (initial || !peach_style_family_cache(slot, family, needsClear))) return PEACH_OK;
+  const auto value = [&](uint32_t id) -> const PaintValue& {
+    static const PaintValue empty;
+    const auto* key = style.key(id);
+    return key ? key->value : empty;
+  };
+
+  std::vector<peach_style_entry> entries;
+  const auto unset = [&](uint32_t id) { entries.push_back({id, PEACH_STYLE_UNSET, {}}); };
+  const auto number = [&](uint32_t id, double x) {
+    entries.push_back({id, PEACH_STYLE_NUMBER, {x}});
+  };
+  if (const auto status = appendFilterStyle(entries, value(filterField))) return status;
   if (present(glassField)) {
     const auto& glass = value(glassField);
     const auto& padding = glass.get("capturePadding");
@@ -326,7 +327,7 @@ uint32_t stageEffectStyle(int slot, const peach_paint::PaintStyleFacts& style, b
     const std::array values{!padding.defined() || padding.isNull() ? 22 : numeric(padding),
         double(peach_glass_author::materialCode(paintField(material.text.c_str()))),
         std::isfinite(intensity) ? intensity : 1};
-    numbers(glassField, values);
+    appendStyleNumbers(entries, glassField, values);
   } else unset(glassField);
   if (present(rectField)) {
     const auto& rect = value(rectField);
@@ -339,7 +340,7 @@ uint32_t stageEffectStyle(int slot, const peach_paint::PaintStyleFacts& style, b
     addRect(rect);
     values.push_back(!spacing.defined() || spacing.isNull() ? 0 : numeric(spacing));
     for (const auto& member : merge.get("members").elements) addRect(member);
-    numbers(rectField, values);
+    appendStyleNumbers(entries, rectField, values);
   } else unset(rectField);
   if (present(containerField)) {
     const auto& spacing = value(containerField).get("spacing");
@@ -458,13 +459,16 @@ void effectStyleSet(int slot, const peach_style_entry* entry, size_t count) {
     case field("_androidRipple"): r.androidRipple = !unset && entry->value[0] != 0; return;
     case field("_androidSwitch"): r.androidSwitch = !unset && entry->value[0] != 0; return;
     case field("clipPath"): {
-      const bool active = !unset && entry->unit == PEACH_STYLE_NUMBERS && length == 8;
-      const bool was = r.clipDifference;
-      r.clipDifference = active;
-      if (active) std::copy_n(numbers, 8, r.clipDifferenceBox);
-      if (slot >= 0 && (active || was)) {
+      const bool was = r.clips();
+      if (entry->unit == PEACH_STYLE_NUMBERS && length == 8)
+        std::copy_n(numbers, 8, r.clipPath.emplace<ClipDifference>().begin());
+      else if (entry->unit == PEACH_STYLE_TEXT)
+        r.clipPath.emplace<std::string>(styleText(*entry));
+      else
+        r.clipPath = std::monostate{};
+      if (slot >= 0 && (was || r.clips())) {
         peach_paint::ensurePaintCapacity(static_cast<size_t>(slot) + 1);
-        peach_paint::paintNodeFacts[slot].cssClip = active;
+        peach_paint::paintNodeFacts[slot].cssClip = r.clips();
       }
       return;
     }
@@ -482,8 +486,7 @@ void ensureEffectCapacity(size_t capacity) {
 
 void retireEffectSlot(int slot) {
   if (slot >= 0 && static_cast<size_t>(slot) < records.size()) {
-    if (records.read(slot).clipDifference &&
-        static_cast<size_t>(slot) < peach_paint::paintNodeFacts.size())
+    if (records.read(slot).clips() && static_cast<size_t>(slot) < peach_paint::paintNodeFacts.size())
       peach_paint::paintNodeFacts[slot].cssClip = false;
     records.reset(slot);
   }

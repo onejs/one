@@ -5,6 +5,8 @@
 #include "../peach_core_focus.h"
 #include <array>
 #include <functional>
+#include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -72,6 +74,7 @@ struct DOMText {
   uint32_t start = 0, end = 0, direction = 0, flags = 0;
   uint32_t maxLength = UINT32_MAX;
   uint32_t rows = 2;
+  double desiredArrowX = std::numeric_limits<double>::quiet_NaN();
 };
 using DomTextFields = std::unordered_map<int, DOMText>;
 
@@ -113,6 +116,13 @@ class FocusHost : public DomTree {
   virtual void fieldRowsChanged(int slot, bool created) = 0;
   // the leaf measurer sizes fields, so an edit settles layout at once
   virtual bool measuresFields() const = 0;
+  // optional visual-line caret geometry for soft-wrapped multiline DOM fields
+  virtual std::optional<uint32_t> fieldVerticalCaret(int, uint32_t, bool, double&) {
+    return std::nullopt;
+  }
+  virtual std::optional<uint32_t> fieldVisualLineEdge(int, uint32_t, bool) {
+    return std::nullopt;
+  }
 };
 
 void focusApply(FocusHost&, int slot, uint32_t flags, int32_t tabIndex);

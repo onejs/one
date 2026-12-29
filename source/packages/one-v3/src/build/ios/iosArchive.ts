@@ -166,20 +166,20 @@ export function archiveBuiltIOSApp(
       `expected an iPhoneOS app with a plain product name, found ${product}`,
     )
   const version = readInfo(sourceInfo, 'CFBundleShortVersionString')
-  const executable = readInfo(sourceInfo, 'CFBundleExecutable')
   assertIOSStoreReady(source)
-  const uuidLine = /^UUID: ([A-F0-9-]+) \(arm64\)/m
-  const uuid = run('xcrun', ['dwarfdump', '--uuid', join(source, executable)]).match(
-    uuidLine,
-  )?.[1]
-  const symbolBundle = join(dirname(source), `OneNativeSymbols-${uuid}.dSYM`)
-  if (
-    !uuid ||
-    !existsSync(symbolBundle) ||
-    run('xcrun', ['dwarfdump', '--uuid', symbolBundle]).match(uuidLine)?.[1] !== uuid
-  ) {
-    throw new Error('device executable does not have its exact matching arm64 dSYM')
+  const readUUID = (file: string) =>
+    run('xcrun', ['dwarfdump', '--uuid', file]).match(
+      /^UUID: ([A-F0-9-]+) \(arm64\)/m,
+    )?.[1]
+  const symbols = (path: string) => {
+    const uuid = readUUID(
+      join(path, readInfo(join(path, 'Info.plist'), 'CFBundleExecutable')),
+    )
+    return { uuid, dsym: join(dirname(source), `OneNativeSymbols-${uuid}.dSYM`) }
   }
+  const { uuid, dsym } = symbols(source)
+  if (!uuid || !existsSync(dsym) || readUUID(dsym) !== uuid)
+    throw new Error('device executable does not have its exact matching arm64 dSYM')
   const mapName = `OneJavaScriptSourceMaps-${uuid}.json`
   const sourceMap = join(dirname(source), mapName)
   if (!existsSync(sourceMap))
@@ -196,10 +196,21 @@ export function archiveBuiltIOSApp(
     mkdirSync(dirname(app), { recursive: true })
     cpSync(source, app, { recursive: true, verbatimSymlinks: true })
     mkdirSync(join(archive, 'dSYMs'))
-    cpSync(symbolBundle, join(archive, 'dSYMs', `${product}.app.dSYM`), {
-      recursive: true,
-      verbatimSymlinks: true,
-    })
+    const copySymbols = (from: string, name: string) =>
+      cpSync(from, join(archive, 'dSYMs', name + '.dSYM'), {
+        recursive: true,
+        verbatimSymlinks: true,
+      })
+    copySymbols(dsym, `${product}.app`)
+    for (const folder of ['Frameworks', 'PlugIns']) {
+      if (!existsSync(join(app, folder))) continue
+      for (const name of readdirSync(join(app, folder))) {
+        if (!/\.(framework|appex)$/.test(name)) continue
+        // a prebuilt framework's owner keeps its symbols
+        const embedded = symbols(join(app, folder, name))
+        if (existsSync(embedded.dsym)) copySymbols(embedded.dsym, name)
+      }
+    }
     cpSync(sourceMap, join(archive, mapName))
 
     const plugins = join(app, 'PlugIns')

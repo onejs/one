@@ -371,14 +371,14 @@ export declare class BufferedOutputStreamPrivate {
 export type BusAcquiredCallback = (connection: DBusConnection, name: string) => void
 export type BusNameAcquiredCallback = (connection: DBusConnection, name: string) => void
 export type BusNameAppearedCallback = (connection: DBusConnection, name: string, name_owner: string) => void
-export type BusNameLostCallback = (connection: DBusConnection, name: string) => void
+export type BusNameLostCallback = (connection: DBusConnection | null, name: string) => void
 export declare enum BusNameOwnerFlags {
   NONE = 0,
   ALLOW_REPLACEMENT = 1,
   REPLACE = 2,
   DO_NOT_QUEUE = 4,
 }
-export type BusNameVanishedCallback = (connection: DBusConnection, name: string) => void
+export type BusNameVanishedCallback = (connection: DBusConnection | null, name: string) => void
 export declare enum BusNameWatcherFlags {
   NONE = 0,
   AUTO_START = 1,
@@ -722,8 +722,8 @@ export declare class DBusConnection extends GObject_Object {
   init_finish(res: AsyncResult): boolean
   is_closed(): boolean
   new_finish(res: AsyncResult): GObject_Object
-  register_object(object_path: string, interface_info: DBusInterfaceInfo, method_call_closure: GObject_Closure | null, get_property_closure: GObject_Closure | null, set_property_closure: GObject_Closure | null): number
-  register_object_with_closures2(object_path: string, interface_info: DBusInterfaceInfo, method_call_closure: GObject_Closure | null, get_property_closure: GObject_Closure | null, set_property_closure: GObject_Closure | null): number
+  register_object(object_path: string, interface_info: DBusInterfaceInfo, method_call_closure: GObject_Closure | DBusInterfaceMethodCallFunc | null, get_property_closure: GObject_Closure | ((connection: DBusConnection, sender: string | null, path: string, iface: string, name: string) => GLib_Variant | null) | null, set_property_closure: GObject_Closure | ((connection: DBusConnection, sender: string | null, path: string, iface: string, name: string, value: GLib_Variant) => boolean) | null): number
+  register_object_with_closures2(object_path: string, interface_info: DBusInterfaceInfo, method_call_closure: GObject_Closure | DBusInterfaceMethodCallFunc | null, get_property_closure: GObject_Closure | ((connection: DBusConnection, sender: string | null, path: string, iface: string, name: string) => GLib_Variant | null) | null, set_property_closure: GObject_Closure | ((connection: DBusConnection, sender: string | null, path: string, iface: string, name: string, value: GLib_Variant) => boolean) | null): number
   register_subtree(object_path: string, vtable: DBusSubtreeVTable, flags: DBusSubtreeFlags, user_data: any | null, user_data_free_func: GLib_DestroyNotify): number
   remove_filter(filter_id: number): void
   send_message(message: DBusMessage, flags: DBusSendMessageFlags): [boolean, number]
@@ -4340,12 +4340,12 @@ export declare function async_initable_newv_async(object_type: number, n_paramet
 export declare function bus_get(bus_type: BusType, cancellable: Cancellable | null, callback: AsyncReadyCallback | null): void
 export declare function bus_get_finish(res: AsyncResult): DBusConnection
 export declare function bus_get_sync(bus_type: BusType, cancellable: Cancellable | null): DBusConnection
-export declare function bus_own_name_on_connection(connection: DBusConnection, name: string, flags: BusNameOwnerFlags, name_acquired_closure: GObject_Closure | null, name_lost_closure: GObject_Closure | null): number
-export declare function bus_own_name(bus_type: BusType, name: string, flags: BusNameOwnerFlags, bus_acquired_closure: GObject_Closure | null, name_acquired_closure: GObject_Closure | null, name_lost_closure: GObject_Closure | null): number
+export declare function bus_own_name_on_connection(connection: DBusConnection, name: string, flags: BusNameOwnerFlags, name_acquired_closure: GObject_Closure | BusNameAcquiredCallback | null, name_lost_closure: GObject_Closure | BusNameLostCallback | null): number
+export declare function bus_own_name(bus_type: BusType, name: string, flags: BusNameOwnerFlags, bus_acquired_closure: GObject_Closure | BusAcquiredCallback | null, name_acquired_closure: GObject_Closure | BusNameAcquiredCallback | null, name_lost_closure: GObject_Closure | BusNameLostCallback | null): number
 export declare function bus_unown_name(owner_id: number): void
 export declare function bus_unwatch_name(watcher_id: number): void
-export declare function bus_watch_name_on_connection(connection: DBusConnection, name: string, flags: BusNameWatcherFlags, name_appeared_closure: GObject_Closure | null, name_vanished_closure: GObject_Closure | null): number
-export declare function bus_watch_name(bus_type: BusType, name: string, flags: BusNameWatcherFlags, name_appeared_closure: GObject_Closure | null, name_vanished_closure: GObject_Closure | null): number
+export declare function bus_watch_name_on_connection(connection: DBusConnection, name: string, flags: BusNameWatcherFlags, name_appeared_closure: GObject_Closure | BusNameAppearedCallback | null, name_vanished_closure: GObject_Closure | BusNameVanishedCallback | null): number
+export declare function bus_watch_name(bus_type: BusType, name: string, flags: BusNameWatcherFlags, name_appeared_closure: GObject_Closure | BusNameAppearedCallback | null, name_vanished_closure: GObject_Closure | BusNameVanishedCallback | null): number
 export declare function content_type_can_be_executable(type: string): boolean
 export declare function content_type_equals(type1: string, type2: string): boolean
 export declare function content_type_from_mime_type(mime_type: string): string | null

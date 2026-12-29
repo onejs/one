@@ -356,6 +356,7 @@ bool retireMenu() {
 
 void drawLeavingMenu(SkCanvas* canvas, SkSurface* surface, const double* input, double time) {
   auto& menu = *leavingMenu;
+  if (std::isnan(menu.startMs)) menu.startMs = time;
   if (time - menu.startMs >= kMenuCloseMs) return leavingMenu.reset();
   const auto swapShown = [&] {
     std::swap(commands, menu.commands);
@@ -381,6 +382,7 @@ void drawMenu(const double* input) {
   const double* anchor = overlay + (panel ? 7 : 1);
   layoutMenu(panel, overlay[5], {anchor[0], anchor[1], anchor[2], anchor[3]},
              surface->width() / menuDpr, surface->height() / menuDpr, input[4] > 0 ? input[4] : 20);
+  if (std::isnan(menuOpenedMs)) menuOpenedMs = input[7];
   const double open = input[7] - menuOpenedMs;
   const bool opening = kMenuAnimates && !panel && open < kMenuOpenMs &&
                        (menuFacts & peach_text_input::kMenuIOS);
@@ -586,12 +588,14 @@ void showEditMenu(peach_node node, bool canPaste, bool expand) {
   const bool hasField = inspect &&
       inspect(node, &ios, &secure, &fieldEditable, &isFocused, &selectionActive, &valueLength, &coversAll);
   const bool one = !hasField && peach::one::hasTextControlSelection(node);
-  if (!one && (!hasField || !ios || secure || !isFocused)) return;
-  if (one) ios = peach_core_scene::sceneDevice().personality == PEACH_PERSONALITY_IOS;
+  const bool staticText = !hasField && !one && hasStaticTextSelection(node);
+  if (!one && !staticText && (!hasField || !ios || secure || !isFocused)) return;
+  if (one || staticText) ios = peach_core_scene::sceneDevice().personality == PEACH_PERSONALITY_IOS;
   const auto fact = [](bool holds, EditMenuFact value) { return holds ? uint32_t(value) : 0u; };
   const uint32_t facts = fact(ios, kMenuIOS) | fact(one || fieldEditable, kMenuEditable) |
       fact(canPaste, kMenuClipboard) | fact(expand, kMenuExpanded) |
-      fact(one || selectionActive, kMenuSelected) | fact(!one && !coversAll, kMenuPartial) |
+      fact(one || staticText || selectionActive, kMenuSelected) |
+      fact(!one && !staticText && !coversAll, kMenuPartial) |
       fact(valueLength > 0, kMenuHasText);
   const peach_node previous = guestEditor;
   const auto anchor = editMenuAnchor(node);
@@ -657,8 +661,25 @@ peach_node editMenuEditor() {
   auto inspect = editMenuHostHooks().inspectField;
   const bool hasField = inspect &&
       inspect(guestEditor, &ios, &secure, &fieldEditable, &isFocused, &selectionActive, &valueLength, &coversAll);
-  if (!hasField && peach::one::hasTextControlSelection(guestEditor)) return guestEditor;
+  if (!hasField && (peach::one::hasTextControlSelection(guestEditor) ||
+                    hasStaticTextSelection(guestEditor)))
+    return guestEditor;
   return hasField && isFocused ? guestEditor : PEACH_NODE_NONE;
+}
+
+std::vector<EditMenuAccessibilityEntry> editMenuAccessibilityEntries() {
+  std::vector<EditMenuAccessibilityEntry> out;
+  if (!editMenuEditor()) return out;
+  if (!hasBar) layoutShownMenu();
+  if (!hasBar) return out;
+  const size_t count = std::min(items.size(), hitRects.size());
+  out.reserve(count);
+  for (size_t i = 0; i < count; ++i) {
+    const auto& rect = hitRects[i];
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    out.push_back({menuFace(items[i].action).label, rect.x, rect.y, rect.width, rect.height});
+  }
+  return out;
 }
 
 int hitEditMenu(double x, double y) {

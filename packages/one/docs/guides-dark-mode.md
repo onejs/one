@@ -7,7 +7,7 @@ Light and dark mode use standard CSS (`color-scheme: light dark` and `light-dark
 
 ## Define tokens with `color-scheme` and `light-dark()`
 
-Set `color-scheme: light dark` on `:root` and declare each color once with `light-dark()`:
+Pages on the web, iOS and Android start in light mode, even on a device in dark mode. The starter opts into both schemes with `color-scheme: light dark` on `:root`. That lets text, form fields and placeholders follow the device. Choose foreground and background colors together with `light-dark()`.
 
 ```css fileName=routes/theme.css
 :root {

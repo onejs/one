@@ -259,7 +259,7 @@ export function nativeSkiaArguments(target: string, includeDirs: string[], sdk?:
     skia_use_vulkan: false,
     skia_enable_tools: false,
     skia_enable_pdf: false,
-    skia_use_fontconfig: false,
+    skia_use_fontconfig: target === 'host' && process.platform === 'linux',
     skia_use_freetype: true,
     skia_use_system_freetype2: false,
     skia_use_freetype_woff2: true,

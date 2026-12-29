@@ -65,10 +65,10 @@ fn atmosphere(ray: vec3f) -> vec3f {
 
 fn environmentSky(ray: vec3f, background: vec3f, spread: f32) -> vec3f {
   var rgb = background;
-  if (environment.rayleigh.w > 0.0) {
+  let sky = environment.skybox;
+  if (sky.w < 1.0 && environment.rayleigh.w > 0.0) {
     rgb = mix(rgb, atmosphere(ray), environment.rayleigh.w);
   }
-  let sky = environment.skybox;
   if (sky.w > 0.0) {
     let d = vec3f(sky.x * ray.x - sky.y * ray.z, ray.y, sky.y * ray.x + sky.x * ray.z);
     let lod = clamp(spread / 1.3, 0.0, 1.0) * f32(textureNumLevels(skyFaces) - 1u);

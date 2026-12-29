@@ -37,9 +37,8 @@ struct FontSelection {
 class FontCatalog {
  public:
   FontCatalog();
-  // family names the face as a css @font-face rule does, else it takes the
-  // family its name table carries. false when it has neither
-  bool add(sk_sp<SkTypeface> typeface, std::string_view family = {});
+  // return the css @font-face alias or the family in the font's own name table
+  std::string add(sk_sp<SkTypeface> typeface, std::string_view family = {});
   // the family the system font resolves to, empty before any face
   std::string_view systemFamily() const { const Face* face = systemFace(); return face ? std::string_view(face->family) : std::string_view(); }
   bool empty() const { return faces_.empty(); }

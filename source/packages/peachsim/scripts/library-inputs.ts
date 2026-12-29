@@ -2,10 +2,14 @@ import { spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   accessSync,
+  type BigIntStats,
+  closeSync,
   constants,
   type Dirent,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -14,7 +18,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import {
@@ -190,12 +194,9 @@ function loadFileHashCache(): void {
         }
       }
     }
-  } catch (error) {
-    if (
-      !(error && typeof error === 'object' && Reflect.get(error, 'code') === 'ENOENT')
-    ) {
-      rmSync(FILE_HASH_CACHE_PATH, { force: true })
-    }
+  } catch {
+    // a concurrent writer may already have replaced this cache.
+    return
   }
 }
 
@@ -219,9 +220,9 @@ function flushFileHashCache(): void {
   }
 }
 
-function rememberFileHash(path: string, identity: string, hash: string): void {
-  if (hashedFiles.has(path)) hashedFiles.delete(path)
-  hashedFiles.set(path, { identity, hash })
+function rememberFileHash(key: string, identity: string, hash: string): void {
+  if (hashedFiles.has(key)) hashedFiles.delete(key)
+  hashedFiles.set(key, { identity, hash })
   fileHashCacheDirty = true
   if (!fileHashCacheExitHooked) {
     fileHashCacheExitHooked = true
@@ -229,55 +230,75 @@ function rememberFileHash(path: string, identity: string, hash: string): void {
   }
 }
 
-function fileIdentity(path: string): string | null {
+type FileStamp = { key: string; identity: string }
+
+function fileIdentity(stat: BigIntStats): string {
+  return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+}
+
+function fileStamp(path: string): FileStamp | null {
   const stat = statSync(path, { bigint: true, throwIfNoEntry: false })
   if (!stat?.isFile()) return null
-  // bun hardlinks node_modules across worktrees on linux; concurrent installs bump ctimeNs via st_nlink without changing bytes.
-  const isNodeModule =
-    path.includes(`${sep}node_modules${sep}`) || path.includes('/node_modules/')
-  return isNodeModule
-    ? `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`
-    : `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+  // installers can preserve mtime on a same-size edit. share a digest between
+  // hardlinks only while the inode and both timestamps still match.
+  return {
+    key: stat.nlink > 1n ? `${stat.dev}:${stat.ino}` : path,
+    identity: fileIdentity(stat),
+  }
 }
 
 export function fileHash(path: string): string | null {
   loadFileHashCache()
-  const identity = fileIdentity(path)
-  if (identity === null) return null
-  const known = hashedFiles.get(path)
+  const stamp = fileStamp(path)
+  if (!stamp) return null
+  const { key, identity } = stamp
+  const known = hashedFiles.get(key)
   if (known?.identity === identity) return known.hash
-  return hashReadFile(path, identity, readFileSync(path))
+  const fd = openSync(path, 'r')
+  try {
+    return hashReadFile(fd, stamp, readFileSync(fd))
+  } finally {
+    closeSync(fd)
+  }
 }
 
-function hashReadFile(path: string, identity: string, bytes: Uint8Array): string {
-  if (fileIdentity(path) !== identity) return contentHash(bytes)
-  const known = hashedFiles.get(path)
-  if (known?.identity === identity) return known.hash
+function hashReadFile(
+  fd: number,
+  { key, identity }: FileStamp,
+  bytes: Uint8Array,
+): string {
   const hash = contentHash(bytes)
-  rememberFileHash(path, identity, hash)
+  // the path can move away and back while a cache directory is published.
+  if (fileIdentity(fstatSync(fd, { bigint: true })) === identity)
+    rememberFileHash(key, identity, hash)
   return hash
 }
 
 // a concurrent cache publish can replace a file between verification and use.
 export function readVerifiedBuildOutput(path: string, expected: string): Buffer | null {
-  loadFileHashCache()
-  const identity = fileIdentity(path)
-  if (identity === null) return null
+  if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return null
   const bytes = readFileSync(path)
-  return hashReadFile(path, identity, bytes) === expected ? bytes : null
+  return contentHash(bytes) === expected ? bytes : null
 }
 
 const pendingFileHashes = new Map<string, { identity: string; hash: Promise<string> }>()
 
 export async function fileHashAsync(path: string): Promise<string | null> {
   loadFileHashCache()
-  const identity = fileIdentity(path)
-  if (identity === null) return null
-  const known = hashedFiles.get(path)
+  const stamp = fileStamp(path)
+  if (!stamp) return null
+  const { key, identity } = stamp
+  const known = hashedFiles.get(key)
   if (known?.identity === identity) return known.hash
   const pending = pendingFileHashes.get(path)
   if (pending?.identity === identity) return pending.hash
-  const hash = readFile(path).then((contents) => hashReadFile(path, identity, contents))
+  const hash = open(path, 'r').then(async (file) => {
+    try {
+      return hashReadFile(file.fd, stamp, await file.readFile())
+    } finally {
+      await file.close()
+    }
+  })
   pendingFileHashes.set(path, { identity, hash })
   try {
     return await hash
@@ -355,8 +376,6 @@ function isInertDependencyRoot(path: string): boolean {
 }
 
 const realRootCache = new Map<string, string>()
-const inertGitCache = new Map<string, Set<string>>()
-const turnGitIndexStamps = new Map<string, string>()
 
 function cachedRealPath(target: string): string {
   let resolved = realRootCache.get(target)
@@ -367,38 +386,43 @@ function cachedRealPath(target: string): string {
   return resolved
 }
 
-function gitIndexStamp(checkout: string): string {
-  const cached = turnGitIndexStamps.get(checkout)
-  if (cached) return cached
-  let gitDir = join(checkout, '.git')
-  if (lstatSync(gitDir, { throwIfNoEntry: false })?.isFile()) {
-    const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitDir, 'utf8'))
-    if (match) gitDir = resolve(checkout, match[1]!.trim())
-  }
-  const options = { bigint: true, throwIfNoEntry: false } as const
-  const indexStat = statSync(join(gitDir, 'index'), options)
-  const ignoreStat = statSync(join(checkout, '.gitignore'), options)
-  const stamp = `${checkout}\0${indexStat?.mtimeNs ?? 0}:${indexStat?.size ?? 0}:${ignoreStat?.mtimeNs ?? 0}`
-  if (!turnGitIndexStamps.size) queueMicrotask(() => turnGitIndexStamps.clear())
-  turnGitIndexStamps.set(checkout, stamp)
-  return stamp
+export function resolveGitIndexPath(checkout: string): string | null {
+  if (process.env.GIT_INDEX_FILE) return resolve(checkout, process.env.GIT_INDEX_FILE)
+  if (process.env.GIT_DIR) return resolve(checkout, process.env.GIT_DIR, 'index')
+  const marker = join(checkout, '.git')
+  const stat = statSync(marker, { throwIfNoEntry: false })
+  if (stat?.isDirectory()) return join(marker, 'index')
+  if (!stat?.isFile()) return null
+  const gitDir = /^gitdir: (.+)$/m.exec(readFileSync(marker, 'utf8'))?.[1]
+  return gitDir ? resolve(checkout, gitDir, 'index') : null
 }
 
 // one collator orders every key; localeCompare builds a new one per comparison.
 const keyCollator = new Intl.Collator()
-const hashedDirectories = new Map<string, { identity: string; hash: string | null }>()
 
-function directoryCacheIdentity(path: string, checkout: string): string | null {
+type IgnoreStamp = { rules: string[]; inputs: string }
+const hashedDirectories = new Map<
+  string,
+  { identity: string; hash: string | null; ignore: IgnoreStamp | undefined }
+>()
+
+function ignoreInputs(checkout: string, rules: string[]): string {
+  const index = resolveGitIndexPath(checkout)
+  return [
+    index,
+    index && fileStamp(index)?.identity,
+    ...rules.map((rule) => fileStamp(join(checkout, rule))?.identity),
+  ].join('\0')
+}
+
+function directoryCacheIdentity(path: string): string | null {
   const stat = statSync(path, { bigint: true, throwIfNoEntry: false })
   if (!stat?.isDirectory()) return null
   const nmStat = lstatSync(join(path, 'node_modules'), {
     bigint: true,
     throwIfNoEntry: false,
   })
-  const nmStamp = nmStat
-    ? `${nmStat.dev}:${nmStat.ino}:${nmStat.size}:${nmStat.mtimeNs}:${nmStat.ctimeNs}`
-    : 'none'
-  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}|${nmStamp}|${gitIndexStamp(checkout)}`
+  return `${fileIdentity(stat)}|${nmStat ? fileIdentity(nmStat) : 'none'}`
 }
 
 export function directoryHash(
@@ -407,16 +431,21 @@ export function directoryHash(
   identityRoot: string = packageRoot,
   checkout = repositoryRoot,
 ): string | null {
-  const identity = directoryCacheIdentity(path, checkout)
+  const identity = directoryCacheIdentity(path)
   if (identity === null) return null
-  const cacheKey = `${path}\0${packageRoot}\0${identityRoot}`
+  const cacheKey = `${path}\0${packageRoot}\0${identityRoot}\0${checkout}`
   const known = hashedDirectories.get(cacheKey)
-  if (known?.identity === identity) return known.hash
+  if (
+    known?.identity === identity &&
+    (!known.ignore || ignoreInputs(checkout, known.ignore.rules) === known.ignore.inputs)
+  )
+    return known.hash
   const inventory = directoryInventory(path, packageRoot, identityRoot, checkout)
   const hash =
     inventory && contentHash(JSON.stringify([inventory.identity, inventory.entries]))
-  if (directoryCacheIdentity(path, checkout) === identity) {
-    hashedDirectories.set(cacheKey, { identity, hash })
+  const ignore = inventory?.ignore
+  if (ignore !== null && directoryCacheIdentity(path) === identity) {
+    hashedDirectories.set(cacheKey, { identity, hash, ignore })
   }
   return hash
 }
@@ -426,7 +455,11 @@ function directoryInventory(
   packageRoot: string,
   identityRoot: string,
   checkout = repositoryRoot,
-): { identity: string; entries: string[][] } | null {
+): {
+  identity: string
+  entries: string[][]
+  ignore: IgnoreStamp | null | undefined
+} | null {
   if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) return null
   if (isInertDependencyRoot(path)) return null
   const dependencyRoot = basename(path) === 'node_modules'
@@ -468,6 +501,11 @@ function directoryInventory(
                 ((entry.isFile() || entry.isSymbolicLink()) &&
                   /^\.env(?:\..+)?$/.test(entry.name)))) ||
             (entry.isDirectory() && entry.name === '__pycache__') ||
+            (repositoryPath === 'packages/peach-engine' &&
+              entry.isFile() &&
+              /^\.native-artifacts(?:(?:-worker-(?:graphite|headless))?(?:\.\d+)?|\.install\.lock)$/.test(
+                entry.name,
+              )) ||
             // the CLI and site materialize proof outputs alongside tracked inputs.
             // the files actually imported are fingerprinted by content.
             (repositoryPath === 'packages/peach-compat/src/generated' &&
@@ -497,30 +535,40 @@ function directoryInventory(
         .map((entry) => join(repositoryPath, entry.name))
     : []
   // check-ignore consults the index by default, including tracked descendants of directories.
-  let inert: Set<string>
-  if (candidates.length > 0) {
-    const gitCacheKey = `${gitIndexStamp(checkout)}\0${repositoryPath}\0${candidates.join('\0')}`
-    const cachedInert = inertGitCache.get(gitCacheKey)
-    if (cachedInert) {
-      inert = cachedInert
-    } else {
-      inert = new Set<string>()
-      const ignored = spawnSync('git', ['check-ignore', '-z', '--stdin'], {
-        cwd: checkout,
-        encoding: 'utf8',
-        input: candidates.join('\0'),
-      })
-      if (ignored.error || (ignored.status !== 0 && ignored.status !== 1))
-        throw (
-          ignored.error ??
-          new Error(`cannot inspect build ignore rules: ${repositoryPath}`)
-        )
-      for (const ignoredPath of ignored.stdout.split('\0'))
-        if (ignoredPath) inert.add(ignoredPath)
-      inertGitCache.set(gitCacheKey, inert)
+  const inert = new Set<string>()
+  let ignore: IgnoreStamp | null | undefined
+  if (candidates.length) {
+    const rules = ['.gitignore']
+    for (let dir = repositoryPath; dir && dir !== '.'; dir = dirname(dir))
+      rules.push(join(dir, '.gitignore'))
+    const inputs = ignoreInputs(checkout, rules)
+    const ignored = spawnSync('git', ['check-ignore', '-v', '-z', '--stdin'], {
+      cwd: checkout,
+      encoding: 'utf8',
+      input: candidates.join('\0'),
+    })
+    if (ignored.error || (ignored.status !== 0 && ignored.status !== 1))
+      throw (
+        ignored.error ?? new Error(`cannot inspect build ignore rules: ${repositoryPath}`)
+      )
+    // verbose -z reports source, line, pattern and path, including negations.
+    // only repo matches are decided by the index and ancestor .gitignore files.
+    const fields = ignored.stdout.split('\0')
+    let local = true
+    for (let i = 0; i < fields.length - 1; i += 4) {
+      if (!rules.includes(fields[i]!)) local = false
+      if (!fields[i + 2]!.startsWith('!')) inert.add(fields[i + 3]!)
     }
-  } else {
-    inert = new Set<string>()
+    const unmatched = candidates.filter((candidate) => !inert.has(candidate))
+    const determined =
+      local &&
+      (unmatched.length === 0 ||
+        spawnSync(
+          'git',
+          ['--literal-pathspecs', 'ls-files', '--error-unmatch', '--', ...unmatched],
+          { cwd: checkout, stdio: 'ignore' },
+        ).status === 0)
+    ignore = determined ? { rules, inputs } : null
   }
   const entries = siblings
     .filter((entry) => !root || !isGeneratedRootEntry(entry))
@@ -562,7 +610,7 @@ function directoryInventory(
     .sort(([a], [b]) => keyCollator.compare(a!, b!))
   // portable stamps name the same directory relative to their canonical source root.
   const identity = relative(cachedRealPath(identityRoot), realPath)
-  return { identity, entries }
+  return { identity, entries, ignore }
 }
 
 export function libraryCompilerOverride(): string | null {

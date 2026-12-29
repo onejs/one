@@ -44,6 +44,7 @@ struct FontBox {
   double capHeight = 0;
   double rawAscent = 0;
   double fontHeight = 0;
+  double above = 0;
   double tightAscentOffset = 0;
   double baselineScale = 0;
 
@@ -135,10 +136,8 @@ TextStyle textStyle(const Face& face) {
   return style;
 }
 
-// the leading splits with the odd pixel below (blink's CalculateLeadingSpace)
 Extent extent(const FontBox& box) {
-  const double above = box.ascent + std::floor((box.lineHeight - box.ascent - box.descent) / 2);
-  return {above, box.lineHeight - above};
+  return {box.above, box.lineHeight - box.above};
 }
 
 size_t utf16Length(const std::string& utf8) {
@@ -1638,9 +1637,11 @@ class Paragraphs final : public Engine {
           trail.edge = rtl ? INFINITY : -INFINITY;
           if (factory_) {
             trail.native = paragraph.truncate(line, lineEnd[line],
-                std::max(0.0, (rtl ? trail.start - start : end - trail.start) - correction));
-          } else {
-            trail.cut = rtl ? start + markerWidth : end - markerWidth;
+                std::max(0.0, (rtl ? trail.start - start : end - trail.start) - correction), visualOrder);
+          }
+          if (!factory_ || visualOrder) {
+            const double marker = trail.native ? trail.native->markerWidth : markerWidth;
+            trail.cut = rtl ? start + marker : end - marker;
           }
         }
       }
@@ -1678,7 +1679,7 @@ class Paragraphs final : public Engine {
             clusterRight = placedX + (next < info->count ? info->positions[next].fX - info->positions[glyph].fX
                 : info->font.getWidth(info->glyphs[next - 1]));
           }
-          const bool clipped = trail->native
+          const bool clipped = trail->native && !visualOrder
               ? !std::ranges::binary_search(trail->native->retained, byte)
               : rtl ? clusterLeft < trail->cut : clusterRight > trail->cut;
           trail->paintedClusters.try_emplace(byte, !clipped);
@@ -1725,7 +1726,7 @@ class Paragraphs final : public Engine {
         if (!trail.native && !std::isfinite(trail.cut)) continue;
         const double start = rtl ? rect.x + rect.width : rect.x;
         const double end = rtl ? rect.x : rect.x + rect.width;
-        const bool clipped = trail.native
+        const bool clipped = trail.native && !visualOrder
             ? !std::ranges::binary_search(trail.native->retained, built.utf8[index])
             : rtl ? end < trail.cut : end > trail.cut;
         if (clipped) {
@@ -2024,6 +2025,19 @@ class Paragraphs final : public Engine {
       box.lineHeight = box.fontHeight;
       box.baselineScale = face.deviceScale;
     }
+    // split the leading with the odd pixel below (blink's CalculateLeadingSpace).
+    // on a dense phone do all three roundings in screen pixels.
+#if defined(__ANDROID__)
+    if (!std::isnan(face.lineHeight) && face.deviceScale > 1 && box.fontHeight > 0) {
+      const double scale = face.deviceScale;
+      const double ascent = std::round(box.rawAscent * scale);
+      const double descent = std::round((box.fontHeight - box.rawAscent) * scale);
+      box.ascent = ascent / scale;
+      box.descent = descent / scale;
+      box.above = (ascent + std::floor((box.lineHeight * scale - ascent - descent) / 2)) / scale;
+    } else
+#endif
+      box.above = box.ascent + std::floor((box.lineHeight - box.ascent - box.descent) / 2);
     const double halfLeading = (face.lineHeight - box.ascent - box.descent) / 2;
     if (face.leadingAbove && box.fontHeight > 0 && !std::isnan(face.lineHeight) &&
         face.lineHeight > box.fontHeight) {

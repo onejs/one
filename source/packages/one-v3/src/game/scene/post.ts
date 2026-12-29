@@ -1,6 +1,9 @@
 import { unrollLoops } from './unrollLoops'
 
 export const hdrFormat: GPUTextureFormat = 'rgba16float'
+// the largest finite value shared by all three rg11b10ufloat channels.
+// an infinite highlight spreads through the bloom pyramid.
+export const maxHdr = 64512
 
 export function resolveHdrFormat(device: GPUDevice, opaque: boolean): GPUTextureFormat {
   return opaque && device.features.has('rg11b10ufloat-renderable')

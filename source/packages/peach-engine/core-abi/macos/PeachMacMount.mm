@@ -1431,6 +1431,7 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
   NSMutableDictionary<NSNumber*, PeachVideo*>* _videos;
 #endif
   PeachMacTextInput* _inputs;
+  uint64_t _cssGeneration;
   PeachMacWindowHold* _hold;
   // nil when the app links no webgpu
   PeachMacGPU* _gpu;
@@ -2670,14 +2671,19 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
   std::array<CGFloat, 4> shadowWidths{};
   BOOL resolvedShadowWidths = NO;
   int borderAreaSlot = -1;
+  const double* glyphClip = nullptr;
+  int glyphClipCount = 0;
   std::array<sk_sp<SkImage>, 2> borderAreaRasters;
   for (size_t at = 0; at < model.paint->size();) {
     const int raw = int((*model.paint)[at]), count = int((*model.paint)[at + 1]);
     const bool area = (raw & kPaintBorderAreaClipped) != 0;
     const bool text = (raw & kPaintGlyphClipped) != 0;
-    const int kind = area ? raw & kPaintKindMask : raw & ~kPaintNearest;
+    const int kind = area || text ? raw & kPaintKindMask : raw & ~kPaintNearest;
     const double* v = model.paint->data() + at + 2;
-    if (kind == kPaintBorderAreaMaskItem) {
+    if (kind == kPaintBackgroundTextClipItem) {
+      glyphClip = v;
+      glyphClipCount = count;
+    } else if (kind == kPaintBorderAreaMaskItem) {
       borderAreaSlot = int(v[0]);
     } else if (kind == kPaintClipPathItem) {
       CAShapeLayer* mask = [CAShapeLayer layer];
@@ -2715,7 +2721,7 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
       CALayer* decoration = PeachRasterBackgroundLayer(backing.bounds, slot, scale, v[2] != 0);
       [backing insertSublayer:decoration atIndex:unsigned(boxShadows.count)];
       [boxShadows addObject:decoration];
-    } else if (kind == kPaintFillItem && count == 4 && uniform && !area) {
+    } else if (kind == kPaintFillItem && count == 4 && uniform && !area && !text) {
       background = [NSColor colorWithSRGBRed:v[0] green:v[1] blue:v[2] alpha:v[3]];
     } else if (kind == kPaintFillItem || kind == kPaintGradientItem || kind == kPaintBackgroundImageItem) {
       const auto path = [&](CGRect rect, const std::array<CGSize, 4>& radii) {
@@ -2739,7 +2745,8 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
         } else image.contents = (__bridge id)[source CGImageForProposedRect:nullptr context:nil hints:nil];
       } else {
         CGColorRef color = [NSColor colorWithSRGBRed:v[0] green:v[1] blue:v[2] alpha:v[3]].CGColor;
-        CGPathRef fillPath = PeachBackgroundPath(backing.bounds, corners, !area && count == 8 ? v + 4 : nullptr, path);
+        CGPathRef fillPath = area || (text && count == 4) ? CGPathCreateWithRect(backing.bounds, nullptr)
+            : PeachBackgroundPath(backing.bounds, corners, count == 8 ? v + 4 : nullptr, path);
         CAShapeLayer* fill = [CAShapeLayer layer];
         fill.path = fillPath; fill.fillColor = color;
         CGPathRelease(fillPath);
@@ -2748,6 +2755,20 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
       if (area)
         PeachApplyBorderAreaMask(decoration, backing.bounds.size, borderAreaSlot, scale, text,
                                  borderAreaRasters[text]);
+      else if (text) {
+        CAShapeLayer* mask = [CAShapeLayer layer];
+        mask.frame = backing.bounds;
+        if (glyphClip) {
+          CGPathRef path = PeachPaintClipPath(glyphClip, glyphClipCount, scale);
+          mask.path = path;
+          CGPathRelease(path);
+        }
+        CALayer* content = decoration;
+        decoration = [CALayer layer];
+        decoration.frame = backing.bounds;
+        [decoration addSublayer:content];
+        decoration.mask = mask;
+      }
       [backing insertSublayer:decoration atIndex:unsigned(boxShadows.count)];
       [boxShadows addObject:decoration];
     }
@@ -3552,6 +3573,12 @@ static bool retainsOpaqueBackground(CALayer* root, CALayer* paint) {
   const CGFloat scale = _root.window.backingScaleFactor ?: 1;
   for (uint32_t layer : changes.nodes)
     [self mount:layer changed:changes.nodes visited:visited viewRequired:viewRequired reorderedParents:changes.parents scale:scale];
+#ifndef PEACH_NO_CSS_CASCADE
+  if (const uint64_t css = peach_css_generation(_core); css != _cssGeneration) {
+    _cssGeneration = css;
+    [_inputs restyle];
+  }
+#endif
   // defer off-window retired NSView deallocation off the active switch frame
   if (retiringViewList.count) {
     NSArray<NSView*>* deferred = retiringViewList;

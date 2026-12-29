@@ -30,7 +30,7 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { extname, join, posix, relative, resolve } from 'node:path'
-import { parseSync, Visitor } from 'oxc-parser'
+import { parse, parseSync, Visitor, type ParseResult } from 'oxc-parser'
 import { isRecord } from '../../src/helpers/objectGuards'
 import type { Metafile, OutputFile } from 'esbuild'
 
@@ -126,10 +126,32 @@ export interface Leak {
   packageName: string
 }
 
+const jsImportScanner =
+  typeof Bun !== 'undefined' ? new Bun.Transpiler({ loader: 'js' }) : null
+
+function scanImports(code: string) {
+  // bun skips calls with extra arguments. let oxc handle ambiguous first arguments,
+  // comments between tokens and esbuild's shim.
+  const needsVisitor =
+    /\b__require\b|\brequire\s*(?:\?\.\s*)?(?:\/|\(\s*(?:\/|"[^"\\]*(?:\\|"\s*[,/])|'[^'\\]*(?:\\|'\s*[,/])))/.test(
+      code,
+    )
+  if (!jsImportScanner || needsVisitor) return
+  try {
+    return jsImportScanner.scanImports(code)
+  } catch {
+    // valid JavaScript such as a CLI hashbang can be unsupported by the scanner.
+    return undefined
+  }
+}
+
 /** module names a built file loads: static import and re-export declarations, import(),
  *  and require calls including esbuild's __require shim. strings and comments are not loads. */
-function loadedModuleNames(file: string, code: string): string[] {
-  const parsed = parseSync(file, code, { sourceType: 'unambiguous' })
+function extractExternalPackages(
+  file: string,
+  code: string,
+  parsed: ParseResult,
+): string[] {
   if (parsed.errors.length > 0)
     throw new Error(
       `${relative(REPO, file)} does not parse: ${parsed.errors[0]?.message}`,
@@ -140,10 +162,19 @@ function loadedModuleNames(file: string, code: string): string[] {
     )
   )
     throw new Error(relative(REPO, file) + ' contains a source map directive')
-  const names: string[] = []
+  const packages = new Set<string>()
+  const add = (name: string) => {
+    if (!name || /^[.#/]/.test(name) || name.startsWith('node:')) return
+    packages.add(name.split('/', name.startsWith('@') ? 2 : 1).join('/'))
+  }
+  const imports = scanImports(code)
+  if (imports) {
+    for (const imp of imports) add(imp.path)
+    return [...packages]
+  }
   const literal = (node: unknown) => {
     if (isRecord(node) && node.type === 'Literal' && typeof node.value === 'string')
-      names.push(node.value)
+      add(node.value)
   }
   new Visitor({
     ImportDeclaration: (node) => literal(node.source),
@@ -155,12 +186,12 @@ function loadedModuleNames(file: string, code: string): string[] {
         literal(node.arguments[0])
     },
   }).visit(parsed.program)
-  return names
+  return [...packages]
 }
 
 const MODULE_LOAD_CACHE_PATH = join(
   homedir(),
-  '.cache/contrast-tasks/private-package-leak-v2.json',
+  '.cache/contrast-tasks/private-package-leak-v4.json',
 )
 const MAX_MODULE_LOAD_CACHE_ENTRIES = 4096
 
@@ -218,12 +249,7 @@ function writeModuleLoadCache(additions: Map<string, string[]>): void {
   }
 }
 
-/** scan a package's built output (dist-cli/, dist-lib/) for
- *  imports/requires of private workspace packages. */
-export function findPrivatePackageLeaks(
-  packageDir: string,
-  packedFiles?: Iterable<string>,
-): Leak[] {
+function preparePackageLeakScan(packageDir: string, packedFiles?: Iterable<string>) {
   packageDir = resolve(packageDir)
   const manifest = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'))
   const self: unknown = manifest.name
@@ -289,6 +315,22 @@ export function findPrivatePackageLeaks(
         .filter((entry) => !entry.isDirectory())
         .map((entry) => relative(packageDir, join(entry.parentPath, entry.name)))
     })
+  const uncached = new Map<string, { full: string; code: string }>()
+  const pending: Array<{ full: string; cacheKey: string }> = []
+  const recordPackages = (full: string, packages: readonly string[]) => {
+    const referenced = new Set<string>()
+    for (const pkg of packages) {
+      if (privateNames.has(pkg)) referenced.add(pkg)
+      // a workspace link can hide a missing dependency even when that package is public.
+      else if (packed && !declared.has(pkg)) {
+        const link = join(REPO, 'node_modules', pkg)
+        if (existsSync(link) && !realpathSync(link).includes('/node_modules/'))
+          referenced.add(pkg)
+      }
+    }
+    for (const name of referenced)
+      leaks.push({ file: relative(REPO, full), packageName: name })
+  }
   for (const file of files) {
     const full = join(packageDir, file)
     if (
@@ -332,32 +374,53 @@ export function findPrivatePackageLeaks(
       })
     }
     const cacheKey = `${extname(full)}:${digest}`
-    let names = moduleLoadCache.get(cacheKey)
-    if (!names) {
-      names = [...new Set(loadedModuleNames(full, code))]
-      moduleLoadCache.set(cacheKey, names)
-      newCacheEntries.set(cacheKey, names)
+    const cached = moduleLoadCache.get(cacheKey)
+    if (cached) recordPackages(full, cached)
+    else {
+      if (!uncached.has(cacheKey)) uncached.set(cacheKey, { full, code })
+      pending.push({ full, cacheKey })
     }
-    const referenced = new Set<string>()
-    for (const name of names) {
-      if (!name || /^[.#/]/.test(name) || name.startsWith('node:')) continue
-      const pkg = name.split('/', name.startsWith('@') ? 2 : 1).join('/')
-      if (privateNames.has(pkg)) referenced.add(pkg)
-      // a workspace link can hide a missing dependency even when that package is public.
-      else if (packed && !declared.has(pkg)) {
-        const link = join(REPO, 'node_modules', pkg)
-        if (existsSync(link) && !realpathSync(link).includes('/node_modules/'))
-          referenced.add(pkg)
-      }
-    }
-    for (const name of referenced)
-      leaks.push({ file: relative(REPO, full), packageName: name })
   }
   if (scannedFiles === 0) {
     throw new Error(`${relative(REPO, packageDir)} has no built JavaScript to scan`)
   }
-  writeModuleLoadCache(newCacheEntries)
-  return leaks
+  const finish = () => {
+    for (const { full, cacheKey } of pending)
+      recordPackages(full, newCacheEntries.get(cacheKey)!)
+    writeModuleLoadCache(newCacheEntries)
+    return leaks
+  }
+  const record = (key: string, parsed: ParseResult) => {
+    const { full, code } = uncached.get(key)!
+    newCacheEntries.set(key, extractExternalPackages(full, code, parsed))
+  }
+  return { uncached, record, finish }
+}
+
+/** scan a package's built output (dist-cli/, dist-lib/) for
+ *  imports/requires of private workspace packages. */
+export function findPrivatePackageLeaks(
+  packageDir: string,
+  packedFiles?: Iterable<string>,
+): Leak[] {
+  const { uncached, record, finish } = preparePackageLeakScan(packageDir, packedFiles)
+  for (const [key, { full, code }] of uncached) {
+    record(key, parseSync(full, code, { sourceType: 'unambiguous' }))
+  }
+  return finish()
+}
+
+async function findPrivatePackageLeaksAsync(packageDir: string): Promise<Leak[]> {
+  const { uncached, record, finish } = preparePackageLeakScan(packageDir)
+  const work = uncached.entries()
+  await Promise.all(
+    Array.from({ length: Math.min(8, uncached.size) }, async () => {
+      for (const [key, { full, code }] of work) {
+        record(key, await parse(full, code, { sourceType: 'unambiguous' }))
+      }
+    }),
+  )
+  return finish()
 }
 
 /** editor bundles may publish declarations and package metadata, never private source. */
@@ -418,7 +481,7 @@ export function assertPrivateEditorTypes(publicDir: string): void {
 }
 
 if (import.meta.main) {
-  const dirs = process.argv.slice(2)
+  const dirs = process.argv.slice(2).filter((arg) => arg !== '--no-cache')
   if (dirs.length === 0) {
     console.error(
       'usage: bun scripts/check/private-package-leak.ts <packageDir|public>...',
@@ -431,7 +494,7 @@ if (import.meta.main) {
     const leaks =
       packageDir === join(REPO, 'public')
         ? findPrivateEditorTypeLeaks(packageDir)
-        : findPrivatePackageLeaks(packageDir)
+        : await findPrivatePackageLeaksAsync(packageDir)
     const counts = new Map<string, number>()
     for (const leak of leaks) {
       const count = (counts.get(leak.packageName) ?? 0) + 1

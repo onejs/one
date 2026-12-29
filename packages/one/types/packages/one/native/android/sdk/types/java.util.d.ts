@@ -1064,6 +1064,9 @@ export declare class Formatter_BigDecimalLayoutForm extends java_lang_Enum<Forma
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Formatter_BigDecimalLayoutForm
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Formatter_BigDecimalLayoutForm[]
   static readonly DECIMAL_FLOAT: Formatter_BigDecimalLayoutForm
   static readonly SCIENTIFIC: Formatter_BigDecimalLayoutForm
 }
@@ -1701,6 +1704,9 @@ export declare class Locale extends java_lang_Object {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Locale_Category
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Locale_Category[]
   static readonly DISPLAY: Locale_Category
   static readonly FORMAT: Locale_Category
 }
@@ -1711,6 +1717,9 @@ export declare class Locale extends java_lang_Object {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Locale_FilteringMode
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Locale_FilteringMode[]
   static readonly AUTOSELECT_FILTERING: Locale_FilteringMode
   static readonly EXTENDED_FILTERING: Locale_FilteringMode
   static readonly IGNORE_EXTENDED_RANGES: Locale_FilteringMode
@@ -1724,6 +1733,9 @@ export declare class Locale extends java_lang_Object {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Locale_IsoCountryCode
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Locale_IsoCountryCode[]
   static readonly PART1_ALPHA2: Locale_IsoCountryCode
   static readonly PART1_ALPHA3: Locale_IsoCountryCode
   static readonly PART3: Locale_IsoCountryCode

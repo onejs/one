@@ -1,4 +1,4 @@
-import{viewPointWGSL as u}from"./screenDepth.js";var l=`
+import{viewPointWGSL as x}from"./screenDepth.js";var l=`
 struct TemporalFrame {
   // pixels of the scene and of the display
   size: vec4f,
@@ -15,12 +15,16 @@ ${l}
 fn toLuma(c: vec4f) -> vec4f {
   return vec4f(dot(c.rgb, vec3f(0.25, 0.5, 0.25)), dot(c.rgb, vec3f(0.5, 0.0, -0.5)), dot(c.rgb, vec3f(-0.25, 0.5, -0.25)), c.a);
 }
+// adjacent cameras share the history textures. bilinear taps stay inside this viewport.
+fn historyPixel(at: vec2f) -> vec2f {
+  return clamp(at, temporal.region.xy + 0.5, temporal.region.xy + temporal.region.zw - 0.5);
+}
 fn colorAt(pixel: vec2i) -> vec4f {
   let low = vec2i(frame.region.xy);
   let inside = clamp(pixel, low, low + vec2i(frame.region.zw) - 1);
   return toLuma(clamp(textureLoad(source, inside, 0), vec4f(0.0), vec4f(1.0)));
 }
-`,x=`
+`,u=`
 ${s}
 struct MotionFrame { previousViewProjection: mat4x4f, jitter: vec4f }
 @group(1) @binding(0) var<uniform> motion: MotionFrame;
@@ -30,7 +34,7 @@ struct MotionFrame { previousViewProjection: mat4x4f, jitter: vec4f }
 @group(2) @binding(2) var gathered: texture_2d<f32>;
 @group(2) @binding(3) var linearSampler: sampler;
 
-${u}
+${x}
 
 struct Survey {
   // the way back in display pixels, how wrong the gathered image is there (below 0 is unknown), and
@@ -93,7 +97,7 @@ fn moved(pixel: vec2i, depthValue: f32) -> vec2f {
   var expectedSquare = vec4f(0.0);
   for (var i = 0; i < 9; i++) {
     let away = vec2f(vec2i(i % 3, i / 3) - 1) * scale;
-    let guess = toLuma(textureSampleLevel(history, linearSampler, (prior + away) / temporal.size.zw, 0.0));
+    let guess = toLuma(textureSampleLevel(history, linearSampler, historyPixel(prior + away) / temporal.size.zw, 0.0));
     wrong += colors[i] - guess;
     expected += guess;
     expectedSquare += guess * guess;
@@ -103,7 +107,7 @@ fn moved(pixel: vec2i, depthValue: f32) -> vec2f {
   let worst = max(max(abs(miss.x), abs(miss.y)), max(abs(miss.z), abs(miss.w)));
   // a sample that misses a thin line is wrong one way and then the other. a change stays on one side
   // and a large miss is something new, which counts at once
-  let before = textureSampleLevel(gathered, linearSampler, prior / temporal.size.zw, 0.0).g;
+  let before = textureSampleLevel(gathered, linearSampler, historyPixel(prior) / temporal.size.zw, 0.0).g;
   let drift = select(mix(before, clamp(miss.x, -2.0, 2.0), 0.25), 2.0, worst > 2.5);
   return Survey(vec4f(shift, min(worst, 2.0), drift), around);
 }
@@ -136,9 +140,10 @@ fn historyAt(at: vec2f) -> vec4f {
   let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
   let w3 = f * f * (-0.5 + 0.5 * f);
   let w12 = w1 + w2;
-  let a = (middle - 1.0) / size;
-  let b = (middle + w2 / w12) / size;
-  let c = (middle + 2.0) / size;
+  let last = temporal.region.xy + temporal.region.zw - 0.5;
+  let a = max(middle - 1.0, temporal.region.xy + 0.5) / size;
+  let b = min(middle + w2 / w12, last) / size;
+  let c = min(middle + 2.0, last) / size;
   let sum =
     textureSampleLevel(history, linearSampler, vec2f(b.x, a.y), 0.0) * (w12.x * w0.y) +
     textureSampleLevel(history, linearSampler, vec2f(a.x, b.y), 0.0) * (w0.x * w12.y) +
@@ -150,7 +155,7 @@ fn historyAt(at: vec2f) -> vec4f {
   var least = textureLoad(history, corner, 0);
   var most = least;
   for (var i = 1; i < 4; i++) {
-    let texel = textureLoad(history, min(corner + vec2i(i & 1, i >> 1), vec2i(size) - 1), 0);
+    let texel = textureLoad(history, min(corner + vec2i(i & 1, i >> 1), vec2i(last)), 0);
     least = min(least, texel);
     most = max(most, texel);
   }
@@ -181,9 +186,10 @@ const sharpness = 4.5;
       old = toLuma(textureLoad(history, vec2i(at.xy), 0));
       samples = min(textureLoad(gathered, vec2i(at.xy), 0).r, share * mix(6.0, 128.0, steady));
     } else {
-      old = toLuma(historyAt(prior));
+      let inside = historyPixel(prior);
+      old = toLuma(historyAt(inside));
       // a jump lands on whatever was drawn there, so it is soon forgotten
-      samples = min(textureSampleLevel(gathered, linearSampler, prior / temporal.size.zw, 0.0).r,
+      samples = min(textureSampleLevel(gathered, linearSampler, inside / temporal.size.zw, 0.0).r,
         share * mix(mix(mix(6.0, 128.0, steady), mix(6.0, 20.0, steady), saturate(speed)), 2.0, saturate(speed / (0.06 * temporal.region.w))));
     }
     let off = abs(old.xyz - near.xyz) / max(near.w, 0.004);
@@ -241,4 +247,4 @@ fn at(pixel: vec2i) -> vec3f {
   let random = fract(sin(dot(cell, vec2f(12.9898, 78.233)) + floor(temporal.grain.w * 60.0)) * 43758.5453) - 0.5;
   return vec4f(color + random * temporal.grain.y * center.a, center.a);
 }
-`;async function g(e,a,n,m){let t=GPUShaderStage.FRAGMENT,r=e.createBindGroupLayout({entries:[{binding:0,visibility:t,buffer:{}},{binding:1,visibility:t,texture:{}},{binding:2,visibility:t,texture:{}},{binding:3,visibility:t,sampler:{}}]}),o=e.createBindGroupLayout({entries:[{binding:0,visibility:t,texture:{}},{binding:1,visibility:t,texture:{}}]}),i=e.createShaderModule({code:d}),[c,p,f]=await Promise.all([a.postPipeline("temporalSurvey",x,[n,r],["rgba16float","rgba16float"]),a.postPipeline("temporalResolve",v,[r,o],["rgba16float","rg16float"]),e.createRenderPipelineAsync({layout:e.createPipelineLayout({bindGroupLayouts:[r]}),vertex:{module:i,entryPoint:"cover"},fragment:{module:i,entryPoint:"temporalPresent",targets:[{format:m}]}})]);return{input:r,surveyed:o,survey:c,resolve:p,present:f,sampler:e.createSampler({magFilter:"linear",minFilter:"linear"})}}export{g as temporalGpu};
+`;async function g(e,a,n,m){let t=GPUShaderStage.FRAGMENT,r=e.createBindGroupLayout({entries:[{binding:0,visibility:t,buffer:{}},{binding:1,visibility:t,texture:{}},{binding:2,visibility:t,texture:{}},{binding:3,visibility:t,sampler:{}}]}),i=e.createBindGroupLayout({entries:[{binding:0,visibility:t,texture:{}},{binding:1,visibility:t,texture:{}}]}),o=e.createShaderModule({code:d}),[c,p,f]=await Promise.all([a.postPipeline("temporalSurvey",u,[n,r],["rgba16float","rgba16float"]),a.postPipeline("temporalResolve",v,[r,i],["rgba16float","rg16float"]),e.createRenderPipelineAsync({layout:e.createPipelineLayout({bindGroupLayouts:[r]}),vertex:{module:o,entryPoint:"cover"},fragment:{module:o,entryPoint:"temporalPresent",targets:[{format:m}]}})]);return{input:r,surveyed:i,survey:c,resolve:p,present:f,sampler:e.createSampler({magFilter:"linear",minFilter:"linear"})}}export{g as temporalGpu};

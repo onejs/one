@@ -16,26 +16,48 @@ bool every(const Value& v, bool (*check)(const Value&), size_t limit = SIZE_MAX)
   return v.kind == PEACH_SERVICE_ARRAY && v.items.size() <= limit && std::all_of(v.items.begin(), v.items.end(), check);
 }
 bool attribute(const Value& v) {
-  return object(v) && text(v.get("name")) && (isNull(v.get("index")) || index(v.get("index"))) &&
-      (isNull(v.get("value")) || text(v.get("value")));
+  const auto& slot = v["index"];
+  const auto& value = v["value"];
+  return object(v) && text(v["name"]) && (isNull(slot) || index(slot)) && (isNull(value) || text(value));
 }
-bool resource(const Value& v) {
-  return object(v) && oneOf(v.get("kind"), {"buffer", "texture", "sampler"}) && index(v.get("index")) &&
-      index(v.get("group")) && index(v.get("binding")) &&
-      (!v.get("unused").defined() || yes(v.get("unused"))) &&
-      (!v.get("sampleOffsets").defined() || (v.get("kind").text == "sampler" && every(v.get("sampleOffsets"), index))) &&
-      (!v.get("textureFormatBinding").defined() || (v.get("kind").text != "buffer" && index(v.get("textureFormatBinding")))) &&
-      (!v.has("lodOnly") || (v.get("kind").text == "sampler" && v.has("textureFormatBinding") && yes(v.get("lodOnly")))) &&
-      (!v.get("textureFormatIndex").defined() || (v.get("textureFormatBinding").defined() && index(v.get("textureFormatIndex")) && v.get("textureFormatIndex").number < 128)) &&
-      (!v.get("cubeFaceBinding").defined() || (v.get("kind").text == "texture" && index(v.get("cubeFaceBinding")))) &&
-      (!v.get("comparisonBinding").defined() || (v.get("kind").text == "sampler" && index(v.get("comparisonBinding")))) &&
-      (!v.get("depthBinding").defined() || (v.get("kind").text == "sampler" && index(v.get("depthBinding")))) &&
-      (!v.get("minBindingSize").defined() || (v.get("kind").text == "buffer" && index(v.get("minBindingSize")))) &&
-      (!v.get("depthFilterBinding").defined() || (v.get("kind").text == "sampler" && index(v.get("depthFilterBinding")))) &&
-      (!v.get("depthOnly").defined() ||
-        ((v.get("depthBinding").defined() || v.get("depthFilterBinding").defined()) && yes(v.get("depthOnly")))) &&
-      (!v.get("pointer").defined() || (yes(v.get("pointer")) && v.get("kind").text == "buffer" &&
-        text(v.get("mslType")) && index(v.get("elementStride")) && index(v.get("sourceElementStride"))));
+bool resource(const Value& v, const std::string& type) {
+  const auto& kind = v["kind"];
+  if (!object(v) || !oneOf(kind, {"buffer", "texture", "sampler"}) ||
+      !index(v["index"]) || !index(v["group"]) || !index(v["binding"])) return false;
+  const bool sampler = kind.text == "sampler";
+  const bool buffer = kind.text == "buffer";
+  const auto& format = v["textureFormatBinding"];
+  const auto& slot = v["textureFormatIndex"];
+  const auto& offsets = v["sampleOffsets"];
+  if ((format.defined() && (buffer || !index(format))) ||
+      (slot.defined() && (!format.defined() || !index(slot) || slot.number >= 128)) ||
+      (offsets.defined() && (!sampler || !every(offsets, index)))) return false;
+  for (auto key : {"comparisonBinding", "depthBinding", "depthFilterBinding"}) {
+    const auto& binding = v[key];
+    if (binding.defined() && (!sampler || !index(binding))) return false;
+  }
+  const auto& faces = v["cubeFaceBinding"];
+  const auto& minimum = v["minBindingSize"];
+  const auto& pairs = v["writeMips"];
+  if (pairs.defined()) {
+    if (kind.text != "texture" || type.rfind("texture_storage_", 0) ||
+        !every(pairs, index, 30) || pairs.items.empty() || pairs.items.size() % 2) return false;
+    unsigned levels = 0;
+    for (size_t i = 0; i < pairs.items.size(); i += 2) {
+      const auto level = pairs[i].number;
+      if (level < 1 || level > 15 || pairs[i + 1].number > UINT32_MAX) return false;
+      const auto bit = 1u << static_cast<unsigned>(level);
+      if (levels & bit) return false;
+      levels |= bit;
+    }
+  }
+  return (!v.has("unused") || yes(v["unused"])) &&
+      (!v.has("lodOnly") || (sampler && format.defined() && yes(v["lodOnly"]))) &&
+      (!faces.defined() || (kind.text == "texture" && index(faces))) &&
+      (!minimum.defined() || (buffer && index(minimum))) &&
+      (!v.has("depthOnly") || (yes(v["depthOnly"]) && (v.has("depthBinding") || v.has("depthFilterBinding")))) &&
+      (!v.has("pointer") || (buffer && yes(v["pointer"]) && text(v["mslType"]) &&
+        index(v["elementStride"]) && index(v["sourceElementStride"])));
 }
 bool samplerState(const Value& v) {
   if (!object(v)) return false;
@@ -44,22 +66,26 @@ bool samplerState(const Value& v) {
   for (auto key : {"addressModeU", "addressModeV", "addressModeW"})
     if (!oneOf(v.get(key), {"clamp-to-edge", "repeat", "mirror-repeat"})) return false;
   const auto& lod = v.get("lodMaxClamp");
+  const auto& compare = v["compare"];
+  const auto& aniso = v["maxAnisotropy"];
   return oneOf(v.get("coord"), {"normalized", "pixel"}) &&
       (!lod.defined() || (lod.kind == PEACH_SERVICE_NUMBER && lod.number == 0)) &&
-      (!v.get("compare").defined() || oneOf(v.get("compare"), {"never", "less", "equal", "less-equal", "greater", "not-equal", "greater-equal", "always"})) &&
-      (!v.get("maxAnisotropy").defined() || (index(v.get("maxAnisotropy")) && v.get("maxAnisotropy").number >= 1));
+      (!compare.defined() || oneOf(compare, {"never", "less", "equal", "less-equal", "greater", "not-equal", "greater-equal", "always"})) &&
+      (!aniso.defined() || (index(aniso) && aniso.number >= 1));
 }
 bool sampler(const Value& v) {
-  return object(v) && oneOf(v.get("kind"), {"sampler"}) && v.get("group").kind == PEACH_SERVICE_NUMBER &&
-      (v.get("group").number == 0 || v.get("group").number == 1 || v.get("group").number == 2) &&
+  const auto& group = v["group"];
+  return object(v) && oneOf(v.get("kind"), {"sampler"}) && index(group) && group.number <= 2 &&
       index(v.get("binding")) && samplerState(v.get("sampler"));
 }
 bool parameter(const Value& v) {
-  return object(v) && text(v.get("name")) && text(v.get("mslType")) && text(v.get("wgslType")) &&
+  const auto& type = v["wgslType"];
+  const auto& format = v["textureFormatArgument"];
+  const auto& res = v["resource"];
+  return object(v) && text(v.get("name")) && text(v.get("mslType")) && text(type) &&
       every(v.get("attributes"), attribute) &&
-      (!v.get("textureFormatArgument").defined() || (yes(v.get("textureFormatArgument")) &&
-        v.get("wgslType").text == "texture_2d<f32>" && isNull(v.get("resource")))) &&
-      (isNull(v.get("resource")) || resource(v.get("resource")));
+      (!format.defined() || (yes(format) && type.text == "texture_2d<f32>" && isNull(res))) &&
+      (isNull(res) || resource(res, type.text));
 }
 bool parameters(const Value& v) {
   // AIR expands argument tables into separate buffer, texture and sampler slots.
@@ -78,6 +104,8 @@ bool function(const Value& v) {
         !text(v.get("pointEntry")) || v.get("pointEntry").text.empty())) ||
       (v.has("pointRaster") && (v.get("qualifier").text != "vertex" || !yes(v.get("pointRaster")))) ||
       (v.has("drawBase") && (v.get("qualifier").text != "vertex" || !yes(v.get("drawBase")))) ||
+      (v.has("viewportArrayIndex") && (v.get("qualifier").text != "vertex" ||
+        !text(v.get("viewportArrayIndex")) || v.get("viewportArrayIndex").text.empty())) ||
       !parameters(v.get("parameters")) ||
       (v.get("resources").defined() && !every(v.get("resources"), sampler)) ||
       !every(v.get("attributes"), attribute, 64) || (v.has("hostName") && !text(v.get("hostName"))) ||
@@ -97,19 +125,108 @@ bool function(const Value& v) {
   return host ? v.get("hostName").same(host->get("value")) : !v.has("hostName");
 }
 bool binding(const Value& v) {
+  const auto& type = v["type"];
+  const auto& access = v["access"];
   return object(v) && index(v.get("group")) && index(v.get("binding")) && text(v.get("name")) &&
-      text(v.get("type")) && text(v.get("dataType")) && text(v.get("visibility")) &&
-      (!v.get("access").defined() || oneOf(v.get("access"), {"read", "read_write"})) &&
-      (v.get("type").text != "storage" || oneOf(v.get("access"), {"read", "read_write"}));
+      text(type) && text(v.get("dataType")) && text(v.get("visibility")) &&
+      ((!access.defined() && type.text != "storage") || oneOf(access, {"read", "read_write"}));
 }
+bool bdaMetadata(const Value& v) {
+  if (!object(v) || !oneOf(v["access"], {"read", "read_write", "atomic"})) return false;
+  const auto& tg = v["tableGroup"], &tb = v["tableBinding"];
+  const auto& hg = v["heapGroup"], &hb = v["heapBinding"];
+  return index(tg) && tg.number == 1 && index(tb) && tb.number == 48 &&
+      index(hg) && hg.number == 1 && index(hb) && hb.number == 49 &&
+      every(v["directBuffers"], index, 32) &&
+      (!v.has("fragmentDirectBuffers") || every(v["fragmentDirectBuffers"], index, 32));
+}
+bool stageField(const Value& v) {
+  return object(v) && index(v["location"]) && index(v["offset"]) && text(v["type"]) && !v["type"].text.empty();
+}
+bool stageInMetadata(const Value& v) {
+  return object(v) && index(v["group"]) && v["group"].number == 1 &&
+      index(v["binding"]) && v["binding"].number == 50 &&
+      index(v["stride"]) && every(v["fields"], stageField, 64);
+}
+bool tessMetadata(const Value& v) {
+  if (!object(v) || !oneOf(v["patchType"], {"quad", "triangle"}) ||
+      !index(v["controlPoints"]) || !index(v["vertsGroup"]) || v["vertsGroup"].number != 1 ||
+      !index(v["vertsBinding"]) || v["vertsBinding"].number != 50) return false;
+  if (v.has("patchInBinding") &&
+      (!index(v["patchInBinding"]) || v["patchInBinding"].number != 51 ||
+       !index(v["patchInStride"]) || !every(v["patchInFields"], stageField, 64))) return false;
+  if (v.has("cpInBinding") &&
+      (!index(v["cpInBinding"]) || v["cpInBinding"].number != 52 ||
+       !index(v["cpInStride"]) || !every(v["cpInFields"], stageField, 64))) return false;
+  return true;
+}
+bool meshField(const Value& v) {
+  return object(v) &&
+      oneOf(v["kind"], {"position", "point_size", "clip_distance", "data",
+                        "primitive_id", "layer", "viewport", "culled"}) &&
+      (!v.has("slot") || index(v["slot"])) &&
+      (!v.has("semantic") || text(v["semantic"])) &&
+      index(v["offset"]) && index(v["bytes"]) && text(v["type"]) && !v["type"].text.empty();
+}
+bool objectMetadata(const Value& v) {
+  if (!object(v) || !index(v["dispatchGroup"]) || v["dispatchGroup"].number != 1 ||
+      !index(v["dispatchBinding"]) || v["dispatchBinding"].number != 54) return false;
+  if (v.has("payloadBinding") &&
+      (!index(v["payloadGroup"]) || v["payloadGroup"].number != 1 ||
+       !index(v["payloadBinding"]) || v["payloadBinding"].number != 53 ||
+       !index(v["payloadBytes"]) || !index(v["payloadStride"]))) return false;
+  return true;
+}
+bool meshMetadata(const Value& v) {
+  if (!object(v) || !oneOf(v["topology"], {"point", "line", "triangle"}) ||
+      !index(v["maxVertices"]) || !index(v["maxPrimitives"]) ||
+      !index(v["vertexStride"]) || !index(v["primitiveStride"]) ||
+      !index(v["countsGroup"]) || v["countsGroup"].number != 1 ||
+      !index(v["countsBinding"]) || v["countsBinding"].number != 54 ||
+      !every(v["vertexFields"], meshField, 64) || !every(v["primitiveFields"], meshField, 64)) return false;
+  if (v.has("vertsBinding") &&
+      (!index(v["vertsGroup"]) || v["vertsGroup"].number != 1 ||
+       !index(v["vertsBinding"]) || v["vertsBinding"].number != 55)) return false;
+  if (v.has("primsBinding") &&
+      (!index(v["primsGroup"]) || v["primsGroup"].number != 1 ||
+       !index(v["primsBinding"]) || v["primsBinding"].number != 56)) return false;
+  if (v.has("indicesBinding") &&
+      (!index(v["indicesGroup"]) || v["indicesGroup"].number != 1 ||
+       !index(v["indicesBinding"]) || v["indicesBinding"].number != 57)) return false;
+  if (v.has("payloadBinding") &&
+      (!index(v["payloadGroup"]) || v["payloadGroup"].number != 1 ||
+       !index(v["payloadBinding"]) || v["payloadBinding"].number != 53 ||
+       !index(v["payloadBytes"]))) return false;
+  return true;
+}
+}
+bool validMetalReflection(const Value& value, bool requireBindings) {
+  return every(value["functions"], function) &&
+      ((!requireBindings && !value.has("bindings")) || every(value["bindings"], binding));
 }
 WireResult readMetalMetadata(const Value& value) {
   const auto& shader = value.get("shader");
-  bool valid = object(value) && value.get("version").kind == PEACH_SERVICE_NUMBER && value.get("version").number == 4 && object(shader);
-  for (auto key : {"vertexEntry", "fragmentEntry", "computeEntry"}) valid = valid && (isNull(shader.get(key)) || text(shader.get(key)));
-  if (!valid || !every(value.get("functions"), function) || !every(value.get("bindings"), binding))
-    return {{}, "Metal compiler returned malformed schema-v4 metadata"};
-  return {record({{"version", 4.0}, {"shader", record({{"vertexEntry", shader.get("vertexEntry")}, {"fragmentEntry", shader.get("fragmentEntry")}, {"computeEntry", shader.get("computeEntry")}})}, {"functions", value.get("functions")}, {"bindings", value.get("bindings")}})};
+  const auto& version = value["version"];
+  if (!object(value) || version.kind != PEACH_SERVICE_NUMBER || version.number != 4 ||
+      !object(shader) || !validMetalReflection(value, true)) return {{}, kMalformedMetalMetadata};
+  if (value.has("bda") && !bdaMetadata(value["bda"])) return {{}, kMalformedMetalMetadata};
+  if (value.has("stageIn") && !stageInMetadata(value["stageIn"])) return {{}, kMalformedMetalMetadata};
+  if (value.has("tessellation") && !tessMetadata(value["tessellation"])) return {{}, kMalformedMetalMetadata};
+  if (value.has("object") && !objectMetadata(value["object"])) return {{}, kMalformedMetalMetadata};
+  if (value.has("mesh") && !meshMetadata(value["mesh"])) return {{}, kMalformedMetalMetadata};
+  auto entries = Value::object();
+  for (auto key : {"vertexEntry", "fragmentEntry", "computeEntry"}) {
+    const auto& entry = shader[key];
+    if (!isNull(entry) && !text(entry)) return {{}, kMalformedMetalMetadata};
+    entries.set(key, entry);
+  }
+  auto metadata = Value::object();
+  metadata.set("version", 4.0).set("shader", std::move(entries));
+  for (auto key : {"functions", "bindings"}) metadata.set(key, value[key]);
+  for (auto key : {"bda", "stageIn", "tessellation", "object", "mesh"}) {
+    if (value.has(key)) metadata.set(key, value[key]);
+  }
+  return {std::move(metadata)};
 }
 }
 #pragma clang attribute pop

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 // guest field 17: SwiftUI's animatable attribute retargeting
@@ -38,7 +39,7 @@ inline bool validCurve(const Animation& animation) {
     case AnimationCurve::fluidSpring:
       return animation.parameters[0] > 0 && animation.parameters[1] > 0 &&
           animation.parameters[2] >= 0 &&
-          (animation.curve == AnimationCurve::spring || animation.parameters[3] == 0);
+          (animation.curve == AnimationCurve::spring || animation.parameters[3] >= 0);
   }
   return false;
 }
@@ -82,10 +83,12 @@ class Motion {
   bool done() const { return done_; }
   bool infinite() const { return std::isinf(repeatCount_); }
 
-  void step(double now) {
+  void step(double now, bool missedDisplay = false) {
     if (done_) return;
     // start the drive on its first display frame, when the original pose is still presented.
     if (!start_) {
+      // a callback can outlive the tick. only the first sample waits for the next display.
+      if (missedDisplay && !std::exchange(deferred_, true)) return;
       start_ = now + outerDelay_ + delay_;
       if (curve_ == AnimationCurve::fluidSpring && outerDelay_ == 0 && delay_ == 0 && clock_.lastTime < now)
         start_ = clock_.lastTime;
@@ -217,23 +220,28 @@ class Motion {
   }
 
   void stepFluid(double now) {
-    const double elapsed = (now - *start_) / 1000;
-    const double stiffness = spring_.stiffness / spring_.mass;
-    const double damping = spring_.damping / spring_.mass;
-    double& velocity = clock_.lastVelocity;
+    // CR-b66e93d4: advance the original spring in animation time. a retarget inherits wall-clock velocity.
+    const double speed = points_[3] > 0 ? points_[3] : 1;
+    const double elapsed = (now - *start_) * speed / 1000;
+    const double stiffness = spring_.stiffness / spring_.mass / (speed * speed);
+    const double damping = spring_.damping / spring_.mass / speed;
+    double velocity = clock_.lastVelocity / speed;
+    double acceleration = 0;
     int steps = 0;
-    while (clock_.frameTime < elapsed && steps < 4096) {
-      peach_spring::stepFluid(to_, stiffness, damping, value_, velocity);
+    while (clock_.frameTime + 1e-9 < elapsed && steps < 4096) {
+      acceleration = peach_spring::stepFluid(to_, stiffness, damping, value_, velocity);
       clock_.frameTime += peach_spring::kFluidStepSeconds;
       ++steps;
-      if (peach_spring::atRest(spring_, to_, value_, velocity)) {
-        value_ = to_;
-        velocity = 0;
-        done_ = true;
-        break;
-      }
     }
-    if (!done_ && clock_.frameTime < elapsed) clock_.frameTime = elapsed;
+    // CR-26e3f129: test the displayed sample. a retarget can start at its goal with velocity.
+    if (steps && (to_ == from_ || std::abs(to_ - value_) <= std::abs(to_ - from_) * .01) &&
+        std::abs(velocity) <= .06 && std::abs(acceleration) <= .06) {
+      value_ = to_;
+      velocity = 0;
+      done_ = true;
+    }
+    if (clock_.frameTime < elapsed) clock_.frameTime = elapsed;
+    clock_.lastVelocity = velocity * speed;
     clock_.lastTime = now;
   }
 
@@ -246,6 +254,7 @@ class Motion {
   bool autoreverses_ = false;
   size_t leg_ = 0;
   bool pendingReset_ = false;
+  bool deferred_ = false;
   std::optional<double> start_;
   peach_spring::Resolved spring_;
   peach_spring::Clock clock_;
@@ -283,6 +292,7 @@ class Channel {
   }
 
   bool active() const { return base_.has_value(); }
+  bool settling() const { return active() && !latest().infinite(); }
   double target() const { return target_; }
 
   double output() const {
@@ -297,7 +307,7 @@ class Channel {
   // an unbounded repeat cannot settle on its own, so stop it at the new target
   void shift(double to) {
     if (to == target_) return;
-    if (base_ && (newest_ < 0 ? base_->infinite() : ops_[size_t(newest_)].blend->infinite())) {
+    if (active() && latest().infinite()) {
       base_.reset();
       ops_.clear();
       fluidBase_ = false;
@@ -351,12 +361,12 @@ class Channel {
   void retarget(const Animation& animation, double to) { retarget(RepeatAnimation{animation}, to); }
 
   // true while it still moves; at rest the output is the target
-  bool step(double now, bool snap = false) {
+  bool step(double now, bool snap = false, bool missedDisplay = false) {
     if (!base_) return false;
-    base_->step(now);
+    base_->step(now, missedDisplay);
     for (auto& op : ops_)
-      if (op.blend) op.blend->step(now);
-    const auto& newest = newest_ < 0 ? *base_ : *ops_[size_t(newest_)].blend;
+      if (op.blend) op.blend->step(now, missedDisplay);
+    const auto& newest = latest();
     if (!newest.done() && (!snap || newest.infinite())) return true;
     base_.reset();
     ops_.clear();
@@ -372,6 +382,10 @@ class Channel {
   };
 
   explicit Channel(double target) : target_(target) {}
+
+  const Motion& latest() const {
+    return newest_ < 0 ? *base_ : *ops_[size_t(newest_)].blend;
+  }
 
   static bool isPlainFluid(const RepeatAnimation& animation) {
     return animation.base.curve == AnimationCurve::fluidSpring &&
@@ -437,7 +451,8 @@ void retire(peach_node node);
 bool exiting(peach_node node);
 
 // one display tick on the controls clock; true while a channel moves
-bool frame(double now);
+bool frame(double now, bool missedDisplay = false);
+bool hasFiniteMotion(bool (*visible)(peach_node));
 
 // geometry readers read SwiftUI's model layout, as on iOS, while animated
 // layout dimensions present in-between values. a pass over presented

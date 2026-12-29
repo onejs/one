@@ -26,6 +26,36 @@
 #include <span>
 using namespace peach_composite;
 
+// the walks run for every changed layer, so they skip ARC retains on layers the tree already owns
+BOOL PeachLayerMayAppearBehind(CALayer* dirty, CALayer* shader, bool includeAncestor) {
+  if (!dirty || !shader || dirty == shader) return NO;
+  __unsafe_unretained CALayer* chain[64];
+  int depth = 0;
+  for (__unsafe_unretained CALayer* cur = shader; cur && depth < 64; cur = cur.superlayer) {
+    if (cur == dirty) return includeAncestor;
+    chain[depth++] = cur;
+  }
+  __unsafe_unretained CALayer* dirtyChild = nil;
+  for (__unsafe_unretained CALayer* cur = dirty; cur; cur = cur.superlayer) {
+    if (cur == shader) return NO;
+    for (int i = 0; i < depth; ++i) {
+      if (chain[i] == cur) {
+        if (i == 0 || !dirtyChild) return NO;
+        __unsafe_unretained CALayer* shaderChild = chain[i - 1];
+        const CGFloat dz = dirtyChild.zPosition;
+        const CGFloat sz = shaderChild.zPosition;
+        if (dz != sz) return dz < sz;
+        NSArray<CALayer*>* subs = cur.sublayers;
+        const NSUInteger di = [subs indexOfObjectIdenticalTo:dirtyChild];
+        const NSUInteger si = [subs indexOfObjectIdenticalTo:shaderChild];
+        return di != NSNotFound && si != NSNotFound && di < si;
+      }
+    }
+    dirtyChild = cur;
+  }
+  return NO;
+}
+
 BOOL PeachApplyCssBackdrop(CALayer* layer, peach_core* core, int slot, CGRect screenPixels,
                            peach_paint::CssBackdropCache& cache) {
   const auto rect = SkRect::MakeXYWH(screenPixels.origin.x, screenPixels.origin.y,
@@ -226,7 +256,6 @@ void PeachCoverCssFilteredLayer(CALayer* layer, BOOL covered) {
   BOOL continuous;
   CGFloat scale;
   UIBezierPath* shape;
-  UIBezierPath* backgroundText;
   std::vector<NSUInteger> decorationEnds;
   BOOL groupsBackdrop;
   int rasterSlot;
@@ -645,7 +674,9 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
   NSUInteger first = 0;
   std::array<CGFloat, 4> shadowWidths{};
   BOOL resolvedShadowWidths = NO, sameShadowBounds = YES;
-  UIBezierPath* backgroundText = nil;
+  const double* glyphClip = nullptr;
+  int glyphClipCount = 0;
+  BOOL sameGlyphClip = YES;
   int borderAreaSlot = -1;
   std::array<sk_sp<SkImage>, 2> borderAreaRasters;
   for (size_t at = 0; at < model.paint->size();) {
@@ -681,7 +712,9 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
     if (reuse) {
       for (NSUInteger previous = first; previous < last; ++previous) [decorations addObject:priorLayers[previous]];
     } else if (kind == kPaintBackgroundTextClipItem) {
-      backgroundText = sameValue && sameGeometry ? state->backgroundText : paintClipPath(v, count, scale);
+      glyphClip = v;
+      glyphClipCount = count;
+      sameGlyphClip = sameValue && sameGeometry;
     } else if (kind == kPaintBorderAreaMaskItem) {
       borderAreaSlot = int(v[0]);
     } else if (kind == kPaintFillItem) {
@@ -693,7 +726,7 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
         CAShapeLayer* fill = old ? (CAShapeLayer*)retained(0) : nil;
         if (!fill || !sameGeometry || !std::equal(v + 4, v + count, old + 4)) {
           if (!fill) fill = [CAShapeLayer layer];
-          CGPathRef path = area ? CGPathCreateWithRect(bounds, nullptr)
+          CGPathRef path = area || (glyphs && count == 4) ? CGPathCreateWithRect(bounds, nullptr)
               : PeachBackgroundPath(bounds, corners, count == 8 ? v + 4 : nullptr, backgroundPath);
           fill.path = path;
           CGPathRelease(path);
@@ -930,10 +963,10 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
       }
       if (area) {
         PeachApplyBorderAreaMask(wrapper, bounds.size, borderAreaSlot, scale, glyphs, borderAreaRasters[glyphs]);
-      } else if (!reuse || backgroundText != state->backgroundText) {
+      } else if (!reuse || !sameGlyphClip) {
         CAShapeLayer* mask = (CAShapeLayer*)wrapper.mask;
         mask.frame = bounds;
-        mask.path = backgroundText.CGPath;
+        mask.path = glyphClip ? paintClipPath(glyphClip, glyphClipCount, scale).CGPath : nullptr;
       }
     }
     ends.push_back(decorations.count);
@@ -968,7 +1001,6 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
   state->decorations = decorations;
   state->decorationEnds = std::move(ends);
   state->values = *model.paint;
-  state->backgroundText = backgroundText;
   if (!nativeFill && layer.backgroundColor) layer.backgroundColor = nil;
   if (!nativeBorder && layer.borderWidth) layer.borderWidth = 0;
   if (!nativeShadow && layer.shadowOpacity) layer.shadowOpacity = 0;

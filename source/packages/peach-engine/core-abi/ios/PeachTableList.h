@@ -44,6 +44,7 @@ void PeachClearTableSelectionsInView(UIView* route,
 void PeachDeferTableReturnPreparationInView(UIView* route,
                                              id<UIViewControllerTransitionCoordinator> coordinator);
 void PeachReleaseParkedTableRowsInView(UIView* route);
+void PeachDiscardDetachedTableRowsInView(UIView* route);
 void PeachTableListDisableSafeAreaIsolationForView(UIView* view);
 void PeachTableListSyncSafeAreaIsolation(PeachMount* mount);
 #ifdef __cplusplus

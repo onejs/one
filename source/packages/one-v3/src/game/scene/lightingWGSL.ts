@@ -53,33 +53,93 @@ fn sampleDirectionalShadow(world: vec3f, normal: vec3f) -> f32 {
   if (count == 0u) { return 1.0; }
   let shadowSize = max(frame.sunShadowMeta.x, 256.0);
   let texel = 1.0 / shadowSize;
-  let bias = frame.sunShadowParams.y * texel * 1.5;
-  let normalOffset = frame.sunShadowParams.z * texel * 20.0;
-  let softness = frame.sunShadowParams.w * texel * 1.5;
   let filterKind = u32(frame.sunShadowMeta.y);
-  // the loop only picks the cascade: filter taps inside a loop webkit keeps rolled ran at half rate.
+  let softness = frame.sunShadowParams.w * texel * select(1.5, 1.0, filterKind == 2u);
+  let blend = clamp(frame.sunShadowMeta.z, 0.0, 1.0) * 0.5;
+  let inset = texel + select(0.0, softness, filterKind != 0u);
+  // keep filter taps outside the selection loop, which webkit leaves rolled.
   var layer = count;
-  var uv = vec2f(0.0);
-  var z = 0.0;
+  var next = count;
+  var inner = vec4f(0.0);
+  var outer = vec4f(0.0);
+  var fade = 0.0;
   for (var index = 0u; index < count; index++) {
-    let p = frame.cascadeMats[index] * vec4f(world + normal * normalOffset, 1.0);
+    // one texel in world units, then in the depth range of this orthographic projection.
+    let ortho = frame.cascadeMats[index];
+    let x = vec3f(ortho[0].x, ortho[1].x, ortho[2].x);
+    let worldTexel = 2.0 * texel * inverseSqrt(dot(x, x));
+    let p = ortho * vec4f(world + normal * (frame.sunShadowParams.z * worldTexel), 1.0);
     let ndc = p.xyz / p.w;
-    let at = vec2f(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
-    let margin = select(texel * 2.0, 0.0, index + 1u == count);
-    if (any(at < vec2f(margin)) || any(at > vec2f(1.0 - margin)) || ndc.z < 0.0 || ndc.z > 1.0) { continue; }
+    let uv = ndc.xy * vec2f(0.5, -0.5) + 0.5;
+    let last = index + 1u == count;
+    let border = abs(uv - 0.5);
+    let margin = 0.5 - max(border.x, border.y) - select(inset, 0.0, last);
+    if (margin < 0.0 || ndc.z < 0.0 || ndc.z > 1.0) { continue; }
+    let d = vec3f(ortho[0].z, ortho[1].z, ortho[2].z);
+    let depthTexel = worldTexel * length(d);
+    let coord = vec4f(uv, ndc.z - frame.sunShadowParams.y * depthTexel, depthTexel);
+    if (layer != count) {
+      next = index;
+      outer = coord;
+      break;
+    }
     layer = index;
-    uv = at;
-    z = ndc.z - bias;
-    break;
+    inner = coord;
+    if (last || margin >= blend) { break; }
+    fade = 1.0 - smoothstep(0.0, blend, margin);
   }
   if (layer == count) { return 1.0; }
-  if (filterKind == 0u || softness <= 0.0) {
+  let light = filterDirectionalShadow(layer, inner, filterKind, softness, shadowSize);
+  if (next == count) { return light; }
+  return mix(light, filterDirectionalShadow(next, outer, filterKind, softness, shadowSize), fade);
+}
+
+fn filterDirectionalShadow(layer: u32, coord: vec4f, filterKind: u32, softness: f32, shadowSize: f32) -> f32 {
+  let uv = coord.xy;
+  let z = coord.z;
+  let depthTexel = coord.w;
+  let texel = 1.0 / shadowSize;
+  let angle = frame.dirLights[0].colorAngular.w;
+  if (filterKind == 0u || softness <= 0.0 || (filterKind == 2u && angle <= 0.0)) {
     return textureSampleCompareLevel(shadowMap, shadowSampler, uv, i32(layer), z);
   }
+  if (filterKind == 2u) {
+    var radius = softness;
+    // at one texel or less a blocker search cannot change the filter radius.
+    if (softness > texel) {
+      var gaps = 0.0;
+      var hits = 0.0;
+      let offsets = array<vec2f, 5>(vec2f(0.0), vec2f(0.92, 0.38), vec2f(-0.92, -0.38), vec2f(-0.38, 0.92), vec2f(0.38, -0.92));
+      for (var i = 0; i < 5; i++) {
+        let at = clamp(uv + offsets[i] * softness, vec2f(0.0), vec2f(1.0 - texel));
+        let depth = textureLoad(shadowMap, vec2i(at * shadowSize), i32(layer), 0);
+        gaps += max(0.0, z - depth);
+        hits += select(0.0, 1.0, depth < z);
+      }
+      if (hits == 0.0) {
+        return textureSampleCompareLevel(shadowMap, shadowSampler, uv, i32(layer), z);
+      }
+      // angular diameter times mean blocker distance gives the penumbra width.
+      let cone = gaps / hits * angle * 0.5 / depthTexel;
+      radius = min(softness, texel * sqrt(1.0 + cone * cone));
+    }
+    // these three pairs and the centre project to seven even steps on both texel axes.
+    let u = vec2f(0.6, 0.2) * radius;
+    let v = u.yx;
+    let taps = array<vec2f, 3>(u, v, v - u);
+    var sum = textureSampleCompareLevel(shadowMap, shadowSampler, uv, i32(layer), z);
+    for (var j = 0; j < 3; j++) {
+      sum += textureSampleCompareLevel(shadowMap, shadowSampler, uv + taps[j], i32(layer), z);
+      sum += textureSampleCompareLevel(shadowMap, shadowSampler, uv - taps[j], i32(layer), z);
+    }
+    return sum / 7.0;
+  }
+  let stepX = vec2f(softness, 0.0);
+  let stepY = vec2f(-stepX.y, stepX.x);
   var sum = 0.0;
   for (var x = -1; x <= 1; x++) {
     for (var y = -1; y <= 1; y++) {
-      sum += textureSampleCompareLevel(shadowMap, shadowSampler, uv + vec2f(f32(x), f32(y)) * softness, i32(layer), z);
+      sum += textureSampleCompareLevel(shadowMap, shadowSampler, uv + f32(x) * stepX + f32(y) * stepY, i32(layer), z);
     }
   }
   return sum / 9.0;

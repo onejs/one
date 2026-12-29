@@ -8,10 +8,12 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  watch,
   writeFileSync,
+  type FSWatcher,
 } from 'node:fs'
 import { mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
 
 // a watched folder can disappear or become a file before the event is delivered
 function watchRead<T>(read: () => T) {
@@ -21,7 +23,9 @@ function watchRead<T>(read: () => T) {
     if (
       error instanceof Error &&
       'code' in error &&
-      (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+      (error.code === 'ENOENT' ||
+        error.code === 'ENOTDIR' ||
+        (process.platform === 'win32' && error.code === 'EPERM'))
     )
       return
     throw error
@@ -30,6 +34,60 @@ function watchRead<T>(read: () => T) {
 
 export function watchStat(path: string) {
   return watchRead(() => statSync(path, { throwIfNoEntry: false, bigint: true }))
+}
+
+// a watch follows the old directory when a checkout replaces it. while the path
+// is missing, watch the nearest parent for its return.
+export function watchFolder(
+  path: string,
+  changed: (event: 'rename' | 'change', filename: string | null) => void,
+) {
+  let active: FSWatcher | undefined
+  function attach(recheck = true): void {
+    for (let dir = path; ; dir = dirname(dir)) {
+      const child = dir === path ? '' : relative(dir, path).split(sep)[0]
+      const own = basename(dir)
+      const watcher = watchRead(() => {
+        if (!watchStat(dir)?.isDirectory()) return
+        return watch(dir, (event, name) => {
+          if (active !== watcher) return
+          if (child) {
+            if (name && name !== child && name !== own) return
+          } else if (event !== 'rename' || (name && name !== own)) {
+            changed(event, name)
+            return
+          }
+          reconnect()
+        })
+      })
+      if (!watcher) {
+        if (dirname(dir) === dir) throw new Error(`Cannot watch ${path}`)
+        continue
+      }
+      function reconnect() {
+        if (active !== watcher) return
+        active?.close()
+        attach()
+        changed('rename', null)
+      }
+      active = watcher
+      watcher.once('error', reconnect)
+      // check once for a race with opening the parent. on Windows a pending
+      // deletion can leave a directory readable but reject a watch with EPERM.
+      if (recheck && child && watchStat(join(dir, child))?.isDirectory()) {
+        watcher.close()
+        return attach(false)
+      }
+      return
+    }
+  }
+  attach()
+  return {
+    close() {
+      active?.close()
+      active = undefined
+    },
+  }
 }
 
 export function directoryEntries(path: string) {

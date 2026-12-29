@@ -55,6 +55,10 @@ void markStyleRecordSlot(int slot, uint8_t bit) {
   g_slotStyleMask[idx] |= bit;
 }
 
+void unmarkStyleRecordSlot(int slot, uint8_t bit) {
+  if (slotStyleFamilyMask(slot) & bit) g_slotStyleMask[slot] &= ~bit;
+}
+
 uint8_t slotStyleFamilyMask(int slot) {
   return slot >= 0 && static_cast<size_t>(slot) < g_slotStyleMask.size()
       ? g_slotStyleMask[static_cast<size_t>(slot)] : 0;
@@ -107,7 +111,7 @@ bool boxPaintsAtMostFill(int borderSlot, int visualSlot, int shadowSlot, int eff
                         int backdropSlot, int flags) {
   const EffectRecord& effect = effectRecord(effectSlot);
   if (effect.glass || effect.glassEdge || effect.tenantBlur || effect.androidRipple ||
-      effect.androidSwitch || effect.clipDifference ||
+      effect.androidSwitch || effect.clips() ||
       (!effect.filterOps.empty() && !(flags & 64)) ||
       backdropRecord(backdropSlot).warp || (!(flags & 4) && backdropFilterPresent(backdropSlot)) ||
       visualOutlineWidth(visualSlot) > 0)

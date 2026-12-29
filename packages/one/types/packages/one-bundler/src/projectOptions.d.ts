@@ -109,6 +109,7 @@ export interface OneProjectOptions {
         linking?: {
             scheme?: string | string[];
             prefixes?: string[];
+            exclude?: string[];
         };
         restore?: boolean;
         experimental?: {

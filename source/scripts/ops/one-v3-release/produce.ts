@@ -473,11 +473,7 @@ export async function produceAppleToolchain(
       appleRuntime(source, target, store, reactNative),
     ),
   )
-  const compiler = await packNativeToolchain(join(source.root, 'apple-artifacts'), [
-    ...new Set(
-      runtimes.flatMap(({ sdk, index }) => (sdk === 'macosx' ? [] : index.sdkFrameworks)),
-    ),
-  ])
+  const compiler = await packNativeToolchain(join(source.root, 'apple-artifacts'))
   return { compiler, runtimes }
 }
 

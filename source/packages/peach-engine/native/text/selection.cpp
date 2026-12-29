@@ -332,8 +332,18 @@ EMSCRIPTEN_KEEPALIVE int peach_selection_text_length() { return text.size(); }
 EMSCRIPTEN_KEEPALIVE int peach_selection_status() { return status; }
 EMSCRIPTEN_KEEPALIVE int peach_selection_host(int slot) {
   int host = -1;
-  for (int steps = 0; slot >= 0 && steps < 4096 && lane(slot, peach_scene::kTextRole) == peach_scene::kTextSpan; ++steps) {
-    host = slot; slot = lane(slot, peach_scene::kParent);
+  for (int steps = 0; slot >= 0 && steps < 4096; ++steps) {
+    const int role = lane(slot, peach_scene::kTextRole);
+    if (role == peach_scene::kTextSpan) {
+      host = slot;
+      slot = lane(slot, peach_scene::kParent);
+      continue;
+    }
+    if (role != peach_scene::kTextFragment &&
+        (lane(slot, peach_scene::kFlags) & peach_scene::kTextNode)) {
+      host = slot;
+    }
+    break;
   }
   return host;
 }

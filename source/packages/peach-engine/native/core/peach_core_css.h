@@ -67,6 +67,13 @@ typedef struct peach_css_text_style {
   uint32_t has_caret;
   uint32_t has_placeholder;
   uint32_t text_align;
+  double font_weight;
+  double letter_spacing;
+  uint32_t italic;
+  uint32_t rtl;
+  // borrowed from the computed style until the next css update
+  const char* font_family;
+  size_t font_family_size;
 } peach_css_text_style;
 uint32_t peach_node_css_text_style(peach_core*, peach_node, peach_css_text_style*);
 typedef struct peach_css_class_text_style {

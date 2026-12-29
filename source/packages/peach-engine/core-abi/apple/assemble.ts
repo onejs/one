@@ -321,7 +321,7 @@ export async function assembleInstalledAppleApp({
     runtime,
     frameworks: graph.oneSdkFrameworks,
     selection: graph.oneSdkSelection,
-    toolchain,
+    toolchain: { ...toolchain, optimizeSwift: !devURL },
     output,
   })
   const linkedFiles = new Set<string>()
@@ -442,7 +442,8 @@ function requireRuntimeCapabilities(
   selectedServices: readonly string[] = graph.oneServices,
 ) {
   const sdkFrameworks = graph.oneSdkFrameworks.filter(
-    (framework) => !runtime.sdkFrameworks.includes(framework),
+    (framework) =>
+      !runtime.sdkFrameworks.includes(framework) && !(framework in runtime.sdkSources),
   )
   const services = selectedServices.filter(
     (service) => !runtime.services.includes(service),

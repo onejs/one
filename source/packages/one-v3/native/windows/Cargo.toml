@@ -1,0 +1,9 @@
+[package]
+name = "one-windows-metadata"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+windows-metadata = "=0.102.0"
+windows-default = "=0.103.0"

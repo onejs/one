@@ -215,10 +215,14 @@ export async function mount<P extends CreateAppProps>(
     const follow = (anchor: HTMLAnchorElement) => {
       if (!isSafeNavigationUrl(anchor.href)) return
       const url = new URL(anchor.href, window.location.href)
-      const path = withoutBasePath(url.pathname) + url.search + url.hash
-      if (url.origin === window.location.origin && session.resolve(path))
-        void run((navigation) => navigation.navigate(path)).catch(console.error)
-      else if (url.protocol === 'http:' || url.protocol === 'https:')
+      const visible = withoutBasePath(url.pathname) + url.search + url.hash
+      const masked = anchor.dataset.oneLink
+      const path = masked ? withoutBasePath(masked) : visible
+      if (!isSafeNavigationUrl(path)) return
+      if (url.origin === window.location.origin && session.resolve(path)) {
+        const options = masked ? { mask: { href: visible } } : undefined
+        void run((navigation) => navigation.navigate(path, options)).catch(console.error)
+      } else if (url.protocol === 'http:' || url.protocol === 'https:')
         window.location.assign(url)
     }
     Reflect.set(globalThis, '__oneFollowLink', follow)

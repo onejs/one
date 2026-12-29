@@ -316,6 +316,9 @@ final class PeachWebView extends WebView {
             + JSONObject.quote(data) + " }));", null);
         break;
       case "requestFocus": requestFocus(); break;
+      case "focusInput":
+        if (requestFocus()) PeachEditText.showKeyboard(this);
+        break;
       case "clearFormData": clearFormData(); break;
       case "clearHistory": clearHistory(); break;
       case "clearCache": clearCache(arguments.optBoolean(0)); break;

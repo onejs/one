@@ -28,13 +28,14 @@ async function buildHeadlessIOS(root: string, outdir: string) {
 registerHeadlessIOS(() => import(${JSON.stringify(app.entry)}).then(({ start }) => start()), ${JSON.stringify(app.schemes[0])})
 `,
   )
-  // the browser builds of these modules, by the path a relative import resolves to
+  // the builds that need no apple framework, by the path a relative import resolves to
   const wasmModules = new Map(
     [
       ...['animation', 'kernel-client', 'kernel-validation', 'motion', 'transport'].map(
         (name) => 'packages/one-runtime/src/value/' + name,
       ),
       'packages/one-runtime/src/core/web/dom-svg',
+      'packages/one-v3/src/platform/network/backend',
     ].map((module) => [frameworkFile(module), frameworkFile(module + '.ts')]),
   )
   const markdown = frameworkFile('packages/one-v3/src/markdown/index.browser.ts')

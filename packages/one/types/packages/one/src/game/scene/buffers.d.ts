@@ -25,7 +25,7 @@ export type BufferBinding = {
 };
 export declare const bufferStore: AssetStore<BufferAsset>;
 export declare const bufferGpu: {
-    flush?: (id: number) => void;
+    flush?: (id: number, data?: ArrayBufferView, offset?: number) => void;
 };
 export declare function buffer(schema: d.AnyWgslData, options: {
     count: number;

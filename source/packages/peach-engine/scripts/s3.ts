@@ -346,6 +346,7 @@ export async function uploadToR2(
   contentEncoding?: string,
   timeoutMs = 300_000,
   signal?: AbortSignal,
+  onEtag?: (etag: string | null) => void,
 ): Promise<string> {
   // a native image is read by every host, so an address only its builder's bridge answers is a 404
   if (key.startsWith('native/') && key.endsWith('.json')) {
@@ -353,20 +354,25 @@ export async function uploadToR2(
     // an escaped quote is text inside a value, such as a url in a header's comment.
     const local =
       /(?<!\\)"(?:\/__peach\/|https?:\/\/(?:[^"/]*\.)?(?:localhost|127\.0\.0\.1)[:/])[^"]*"/g
-    // ios-rn.json is a relocatable archive. its reader serves the listed assets on each host.
     const bundled = new Set<string>()
-    if (key.startsWith('native/ios-rn/') && key.endsWith('/ios-rn.json')) {
-      const archive = JSON.parse(text)
-      const { assets } = archive
-      // expo's default Metro origin is an app setting. keep checking every file path.
-      const plist = archive.metadata?.expoSwift?.nativeAppIdentity?.infoPlist
-      const launcher = plist?.DEV_CLIENT_DEFAULT_LAUNCHER_URL
-      if (typeof launcher === 'string' && /^https?:\/\/[^/?#]+\/?$/.test(launcher)) {
-        delete plist.DEV_CLIENT_DEFAULT_LAUNCHER_URL
-        text = JSON.stringify(archive)
+    const family = /^native\/ios-rn\/[^/]+\/[^/]+\/(ios-rn|turbo)\.json$/.exec(key)?.[1]
+    if (family && text.search(local) !== -1) {
+      const record = JSON.parse(text)
+      const entries =
+        family === 'turbo'
+          ? [record]
+          : [record.metadata?.expoSwift, record.metadata?.turbo]
+      // the Expo launcher origin is an app setting in both copies of the identity.
+      for (const entry of entries) {
+        const plist = entry?.nativeAppIdentity?.infoPlist
+        const launcher = plist?.DEV_CLIENT_DEFAULT_LAUNCHER_URL
+        const origin = typeof launcher === 'string' && URL.parse(launcher)?.origin
+        if (origin && (launcher === origin || launcher === origin + '/'))
+          delete plist.DEV_CLIENT_DEFAULT_LAUNCHER_URL
       }
-      if (Array.isArray(assets))
-        for (const asset of assets)
+      text = JSON.stringify(record)
+      if (family === 'ios-rn' && Array.isArray(record.assets))
+        for (const asset of record.assets)
           if (typeof asset?.path === 'string') bundled.add('/' + asset.path)
     }
     for (const [url] of text.matchAll(local))
@@ -462,7 +468,10 @@ export async function uploadToR2(
       await new Promise((resolve) => setTimeout(resolve, r2BackoffMs(attempt)))
       continue
     }
-    if (response.ok) return r2PublicUrl(key)
+    if (response.ok) {
+      onEtag?.(response.headers.get('etag'))
+      return r2PublicUrl(key)
+    }
     // a conditional upload may have reached R2 before a 5xx or connection
     // failure. only accept a later precondition failure if the stored bytes
     // prove that this exact immutable write completed.
@@ -472,8 +481,10 @@ export async function uploadToR2(
       if (
         existing?.bytes.equals(decode()) &&
         (existing.contentEncoding ?? undefined) === encoding
-      )
+      ) {
+        onEtag?.(existing.etag)
         return r2PublicUrl(key)
+      }
       throw new R2PreconditionFailed(`R2 upload failed (${response.status}): ${text}`)
     }
     if (attempt < r2Attempts - 1 && (response.status === 429 || response.status >= 500)) {
@@ -958,12 +969,14 @@ function estimateHexPrefixPages(prefix: string, lastKey: string): number | null 
   return 0x1_0000_0000 / (Number.parseInt(hex8, 16) + 1)
 }
 
-async function listR2ObjectsPage(
+type R2ListOptions = { timeoutMs?: number; signal?: AbortSignal; delimiter?: '/' }
+
+async function listR2Page(
   prefix: string,
   continuationToken: string,
   bucket?: string,
-  options?: { timeoutMs?: number; signal?: AbortSignal; startAfter?: string },
-): Promise<{ objects: R2Object[]; nextToken: string | null }> {
+  options?: R2ListOptions & { startAfter?: string },
+) {
   const config = requireR2Config()
   const path = `/${bucket ?? config.bucket}`
   const params = new URLSearchParams({
@@ -971,6 +984,7 @@ async function listR2ObjectsPage(
     prefix,
     'max-keys': '1000',
   })
+  if (options?.delimiter) params.set('delimiter', options.delimiter)
   if (continuationToken) {
     params.set('continuation-token', continuationToken)
   } else if (options?.startAfter) {
@@ -985,6 +999,12 @@ async function listR2ObjectsPage(
     signal: options?.signal,
   })
   const xml = page?.bytes.toString('utf8') ?? ''
+  const token = xml.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/)
+  return { xml, nextToken: token ? decodeXmlText(token[1]) : null }
+}
+
+async function listR2ObjectsPage(...args: Parameters<typeof listR2Page>) {
+  const { xml, nextToken } = await listR2Page(...args)
   const objects: R2Object[] = []
   for (const match of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
     const block = match[1]
@@ -1004,19 +1024,13 @@ async function listR2ObjectsPage(
       })
     }
   }
-  const nextTokenMatch = xml.match(
-    /<NextContinuationToken>([^<]+)<\/NextContinuationToken>/,
-  )
-  return {
-    objects,
-    nextToken: nextTokenMatch ? decodeXmlText(nextTokenMatch[1]) : null,
-  }
+  return { objects, nextToken }
 }
 
 export async function listR2Objects(
   prefix: string,
   bucket?: string,
-  options?: { timeoutMs?: number; signal?: AbortSignal },
+  options?: R2ListOptions,
 ): Promise<R2Object[]> {
   const objects: R2Object[] = []
   let continuationToken = ''
@@ -1166,38 +1180,21 @@ export async function listR2Prefixes(
   bucket?: string,
   options?: { timeoutMs?: number; signal?: AbortSignal },
 ): Promise<string[]> {
-  const config = requireR2Config()
-  const path = `/${bucket ?? config.bucket}`
   const prefixes: string[] = []
   let continuationToken = ''
 
   while (true) {
-    const params = new URLSearchParams({
-      'list-type': '2',
-      prefix,
+    const { xml, nextToken } = await listR2Page(prefix, continuationToken, bucket, {
+      ...options,
       delimiter: '/',
-      'max-keys': '1000',
     })
-    if (continuationToken) {
-      params.set('continuation-token', continuationToken)
-    }
-    const page = await requestR2({
-      method: 'GET',
-      path,
-      query: params.toString(),
-      label: `list prefixes ${prefix}`,
-      timeoutMs: options?.timeoutMs ?? 25_000,
-      signal: options?.signal,
-    })
-    const xml = page?.bytes.toString('utf8') ?? ''
     for (const match of xml.matchAll(/<CommonPrefixes>([\s\S]*?)<\/CommonPrefixes>/g)) {
       const found = match[1]?.match(/<Prefix>([^<]+)<\/Prefix>/)?.[1]
       if (found) prefixes.push(decodeXmlText(found))
     }
 
-    const nextToken = xml.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/)
     if (!nextToken) break
-    continuationToken = decodeXmlText(nextToken[1])
+    continuationToken = nextToken
   }
 
   return prefixes

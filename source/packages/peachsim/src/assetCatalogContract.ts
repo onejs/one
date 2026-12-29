@@ -52,6 +52,7 @@ export interface SwiftImageSource {
   resizing?: CatalogImageResizing
   pixelSize?: { width: number; height: number }
   startup?: boolean
+  firstPaint?: boolean
   interaction?: boolean
 }
 
@@ -85,6 +86,7 @@ export function isSwiftImageVariants(value: unknown): value is SwiftImageVariant
           image.renderingMode === 'original') &&
         (image.resizing === undefined || isCatalogImageResizing(image.resizing)) &&
         (image.startup === undefined || typeof image.startup === 'boolean') &&
+        (image.firstPaint === undefined || typeof image.firstPaint === 'boolean') &&
         (image.interaction === undefined || typeof image.interaction === 'boolean'),
     )
   )
@@ -96,22 +98,31 @@ export function markStartupCatalogImages(
   resources: SwiftImageResources | undefined,
   urls: ReadonlySet<string>,
   interactions: ReadonlySet<string>,
+  phase: 'startup' | 'firstPaint' = 'startup',
 ): SwiftImageResources | undefined {
   if (!resources) return resources
   const out: SwiftImageResources = {}
   for (const [bundle, table] of Object.entries(resources)) {
     const nextTable: Record<string, SwiftImageVariants> = {}
     for (const [name, variants] of Object.entries(table)) {
-      const phases = new Map<SwiftImageSource['appearance'], 'startup' | 'interaction'>()
+      const phases = new Map<
+        SwiftImageSource['appearance'],
+        typeof phase | 'interaction'
+      >()
       for (const variant of variants) {
-        if (urls.has(variant.uri)) phases.set(variant.appearance, 'startup')
+        if (urls.has(variant.uri)) phases.set(variant.appearance, phase)
         else if (!phases.has(variant.appearance) && interactions.has(variant.uri))
           phases.set(variant.appearance, 'interaction')
       }
       nextTable[name] = variants.map(
-        ({ startup: _startup, interaction: _interaction, ...source }) => {
-          const phase = phases.get(source.appearance)
-          return phase ? { ...source, [phase]: true } : source
+        ({
+          startup: _startup,
+          firstPaint: _firstPaint,
+          interaction: _interaction,
+          ...source
+        }) => {
+          const recorded = phases.get(source.appearance)
+          return recorded ? { ...source, [recorded]: true } : source
         },
       )
     }

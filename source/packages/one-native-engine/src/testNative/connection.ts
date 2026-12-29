@@ -4,7 +4,7 @@ import type { ServerWebSocket } from 'bun'
 
 type Reply = (value: unknown) => void
 
-export function iosTestConnection() {
+export function nativeTestConnection(platform: 'iOS' | 'Windows') {
   const path = '/' + randomUUID()
   const connected = Promise.withResolvers<void>()
   const pending = new Map<number, { resolve: Reply; reject: (error: Error) => void }>()
@@ -44,21 +44,22 @@ export function iosTestConnection() {
         try {
           const reply: unknown = typeof message === 'string' ? JSON.parse(message) : null
           if (!record(reply) || typeof reply.id !== 'number')
-            throw new Error('Invalid iOS test response')
+            throw new Error(`Invalid ${platform} test response`)
           const request = pending.get(reply.id)
           if (expired.delete(reply.id)) return
-          if (!request) throw new Error('Unexpected iOS test response')
+          if (!request) throw new Error(`Unexpected ${platform} test response`)
           pending.delete(reply.id)
           if (typeof reply.error === 'string') request.reject(new Error(reply.error))
           else if (Object.hasOwn(reply, 'result')) request.resolve(reply.result)
-          else request.reject(new Error('Invalid iOS test result'))
+          else request.reject(new Error(`Invalid ${platform} test result`))
         } catch (error) {
           disconnect(error instanceof Error ? error : new Error(String(error)))
           connection.close()
         }
       },
       close(connection) {
-        if (socket === connection) disconnect(new Error('The iOS test app disconnected'))
+        if (socket === connection)
+          disconnect(new Error(`The ${platform} test app disconnected`))
       },
     },
   })
@@ -75,7 +76,9 @@ export function iosTestConnection() {
         work,
         new Promise<never>((_, reject) => {
           timeout = setTimeout(() => {
-            const error = new Error(`The iOS test app did not acknowledge ${operation}`)
+            const error = new Error(
+              `The ${platform} test app did not acknowledge ${operation}`,
+            )
             if (fence === undefined) {
               disconnect(error)
               socket?.close()
@@ -104,12 +107,12 @@ export function iosTestConnection() {
       timeoutMs?: number,
     ): Promise<unknown> {
       if (failure) throw failure
-      if (!socket) throw new Error('The iOS test app is not connected')
+      if (!socket) throw new Error(`The ${platform} test app is not connected`)
       const id = ++nextId
       const reply = Promise.withResolvers<unknown>()
       pending.set(id, reply)
       if (!socket.send(JSON.stringify({ id, method, params }))) {
-        disconnect(new Error('Could not send an iOS test request'))
+        disconnect(new Error(`Could not send a test request to ${platform}`))
         socket.close()
       }
       return beforeDeadline(
@@ -120,7 +123,7 @@ export function iosTestConnection() {
       )
     },
     async close() {
-      disconnect(new Error('The iOS test session closed'))
+      disconnect(new Error(`The ${platform} test session closed`))
       await server.stop(true)
     },
   }

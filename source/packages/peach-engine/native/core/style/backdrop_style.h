@@ -11,6 +11,7 @@ namespace peach_paint { struct PaintStyleFacts; }
 namespace peach_style_store {
 
 constexpr double kQuarterBackdropResolution = 0.25;
+constexpr double kAdaptivePlusVibrancy = 4;
 
 struct BackdropRecord {
   double sigma = 0;
@@ -22,9 +23,12 @@ struct BackdropRecord {
   std::array<float, 7> plusUniforms(bool dark) const {
     const int i = dark ? 4 : 0;
     const auto& c = vibrancyColors;
+    // the glass grabber changes polarity between gray 125 and 126 in both appearances.
+    const bool darker = !(plusColors & 2) || (plusColors == 3 && !dark);
+    const float split = plusColors == kAdaptivePlusVibrancy ? 125.5f / 255 : darker ? -1.f : 2.f;
     return {static_cast<float>(c[i]), static_cast<float>(c[i + 1]), static_cast<float>(c[i + 2]),
             static_cast<float>(c[i + 8]), static_cast<float>(c[i + 9]), static_cast<float>(c[i + 10]),
-            !(plusColors & 2) || (plusColors == 3 && !dark) ? -1.0f : 2.0f};
+            split};
   }
   // a CAColorMatrix's r, g and b rows (four weights and a bias each); the
   // blender keeps the backdrop's alpha, so a style's alpha row is not read

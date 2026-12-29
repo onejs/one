@@ -15,7 +15,12 @@ import {
 import { createBunPlugin } from '@one/bundler/bun'
 import { bunExecutable, bunEnvironment, isBunEmbedded } from '@one/bundler/bun-process'
 import { frameworkFile, frameworkModule } from '@one/bundler/framework-files'
-import { removeRetrying, watchRevision, watchStat } from '@one/bundler/host-files'
+import {
+  removeRetrying,
+  watchFolder,
+  watchRevision,
+  watchStat,
+} from '@one/bundler/host-files'
 import {
   basename,
   dirname,
@@ -550,7 +555,7 @@ async function createNativeEngine(
   const modules = new Map<string, CompiledModule>()
   const ordinals = new Map<string, number>()
   const maps = new Map<string, string>()
-  const watchers = new Map<string, FSWatcher>()
+  const watchers = new Map<string, ReturnType<typeof watchFolder>>()
   let rootWatcher: FSWatcher | undefined
   const underRoot = (path: string) => path === root || path.startsWith(root + '/')
   let watchOwners = new Map<string, Set<string>>()
@@ -1681,8 +1686,8 @@ async function createNativeEngine(
     }
     for (const directory of perDirectory) {
       if (watchers.has(directory)) continue
-      const watcher = watch(directory, (_, filename) => {
-        const changed = filename ? resolve(directory, filename.toString()) : undefined
+      const watcher = watchFolder(directory, (_, filename) => {
+        const changed = filename ? resolve(directory, filename) : undefined
         syncDirectory(directory)
         if (changed) markChanged(changed)
         else

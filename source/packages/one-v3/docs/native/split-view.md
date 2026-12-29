@@ -7,7 +7,8 @@ description: Sidebar, content, and detail columns from one layout, with UISplitV
 optional content column, and a detail stack. On iPad it is a native
 `UISplitViewController`, on macOS a native split view, and on the web a
 column layout. In a compact window it collapses to a single stack, so the
-same routes push and pop on a phone.
+same routes push and pop on a phone. Folding or resizing keeps the
+sidebar mounted on iOS, with its scroll position and state.
 
 ## Usage
 
@@ -51,7 +52,7 @@ export default function Sidebar() {
 | `content` | `string` | Route shown in the middle column. Omit it for two columns. |
 | `sidebarWidth` | `{ min?: number; ideal: number; max?: number }` | Sidebar width in points. |
 | `defaultColumnVisibility` | `'automatic' \| 'all' \| 'doubleColumn' \| 'detailOnly'` | Initial visible columns. |
-| `columnVisibility` | same as above | Controlled visible columns. |
+| `columnVisibility` | same as above | Controlled visible columns. On iOS the system's sidebar button is left out, so add your own to a column's toolbar. |
 | `onColumnVisibilityChange` | `(visibility) => void` | Called when the visible columns change. |
 | `preferredCompactColumn` | `'sidebar' \| 'content' \| 'detail'` | Column shown first when collapsed. Defaults to `sidebar`. |
 

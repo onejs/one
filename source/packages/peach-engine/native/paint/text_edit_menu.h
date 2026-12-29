@@ -37,6 +37,11 @@ void hideTextLoupe(peach_node editor);
 peach_node editMenuEditor();
 // the hit item's EditMenuAction, -2 inside the menu but on no item, -1 outside it
 int hitEditMenu(double x, double y);
+struct EditMenuAccessibilityEntry {
+  std::u16string_view label;
+  double x, y, width, height;
+};
+std::vector<EditMenuAccessibilityEntry> editMenuAccessibilityEntries();
 void addEditMenuDamage(int root, int damageId, double width, double height);
 void drawEditMenu(SkCanvas* canvas, SkSurface* surface, int root, double dpr, double time,
                   double glassSurface, bool dark);

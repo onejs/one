@@ -509,7 +509,7 @@ void borderStyleResolve(DerivedStyleRecords* styles) {
   resolveRecord(styles ? *styles->border : g_scratch);
 }
 
-void presentBorderCorners(int slot, std::span<const peach_style_entry> entries) {
+void presentBorderStyle(int slot, std::span<const peach_style_entry> entries) {
   auto& presentation = presentedBorders[slot];
   const auto* style = authoredDerivedStyles(slot);
   presentation.border = style ? style->border : nullptr;
@@ -519,7 +519,7 @@ void presentBorderCorners(int slot, std::span<const peach_style_entry> entries) 
 }
 
 void retireBorderPresentation(int slot) {
-  presentedBorders.erase(slot);
+  if (presentedBorders.erase(slot)) unmarkStyleRecordSlot(slot, kStyleFamilyPresentedBorder);
 }
 
 void yogaBorderWidths(int slot, double widths[5]) {

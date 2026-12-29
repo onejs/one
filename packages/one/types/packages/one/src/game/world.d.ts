@@ -98,6 +98,7 @@ export type ComponentInfo = {
     name: string;
 };
 export declare const maskWords = 8;
+export declare function hasComponentAt(mask: Uint32Array, index: number, id: number): boolean;
 export interface DataComponent<S extends Fields = Fields> {
     (init?: Init<S>): Bundle;
     readonly kind: 'data';
@@ -163,7 +164,7 @@ export declare function command<S extends Fields>(fields: S): Message<Values<S>>
 export declare function command<T>(): Message<T>;
 export declare function event<S extends Fields>(fields: S): Message<Values<S>>;
 export declare function event<T>(): Message<T>;
-export declare const referencedAsset: Message<number>;
+export declare function watchAssetReferences(world: World, listen: (id: number) => void): () => undefined;
 export declare const Schedule: Readonly<{
     readonly Startup: 'startup';
     readonly First: 'first';
@@ -280,7 +281,9 @@ export declare class World {
     private free;
     private high;
     private stores;
+    private jsColumns;
     private queries;
+    private queriesByComponent;
     private changed;
     private watchers;
     private commands;
@@ -338,7 +341,6 @@ export declare class World {
     add(id: number, bundle: Bundle | (() => Bundle)): void;
     remove(id: number, comp: AnyComponent): void;
     has(id: number, comp: AnyComponent): boolean;
-    private hasMask;
     parent(id: number): number;
     children(id: number): readonly number[];
     ancestors(id: number): IterableIterator<number>;
@@ -363,6 +365,7 @@ export declare class World {
     dataStore(id: number): DataStore;
     jsValues(id: number): unknown[];
     forEachReferencedAsset(visit: (assetId: number) => void): void;
+    private registerQuery;
     private singleQuery;
     columns<S extends Fields>(comp: DataComponent<S>, access?: 'read'): Columns<S>;
     interpolate<S extends Fields>(comp: DataComponent<S>): Columns<S>;

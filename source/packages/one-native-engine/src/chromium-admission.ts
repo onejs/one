@@ -61,6 +61,8 @@ export function readChromiumQueue(
     'chromium-admission',
   )
   fs.mkdirSync(dir, { recursive: true })
+  // every account on the machine queues here, so its owner opens it to all as /tmp is
+  if (fs.statSync(dir).uid === process.getuid?.()) fs.chmodSync(dir, 0o1777)
   // one GPU chrome per two cores on hardware-GPU hosts. on Linux software
   // SwiftShader hosts, bound the shared host queue by both CPU (3 cores/browser)
   // and the shared slice or cgroup root memory ceiling (5 GiB/browser — live

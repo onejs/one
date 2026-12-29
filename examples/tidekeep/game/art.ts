@@ -39,18 +39,21 @@ function seaGrid(segments: number, floor = false) {
   const { vertices } = grid
   const stretch = (p: number) =>
     p + Math.sign(p) * 202 * (Math.max(0, Math.abs(p) - 15) / 13) ** 3
-  for (let i = 0; i < vertices.length; i += 9) {
-    const x = stretch(vertices[i])
-    const z = stretch(vertices[i + 2])
-    vertices[i] = x
-    vertices[i + 2] = z
-    if (floor) {
-      const coast =
-        Math.max(Math.abs(z), Math.abs(x * 0.8660254) + Math.abs(z) * 0.5) - 9.8
-      const slope = Math.max(0, coast)
-      const contour = Math.sin(x * 1.21 + z * 0.31) * Math.cos(z * 1.17 - x * 0.45)
-      vertices[i + 1] =
-        -0.17 - Math.min(13, 0.21 * slope + 0.077 * slope ** 2) + 0.074 * contour
+  const axis = Array.from({ length: segments + 1 }, (_, i) => stretch(vertices[i * 9]))
+  let i = 0
+  for (const z of axis) {
+    for (const x of axis) {
+      vertices[i] = x
+      vertices[i + 2] = z
+      if (floor) {
+        const coast =
+          Math.max(Math.abs(z), Math.abs(x * 0.8660254) + Math.abs(z) * 0.5) - 9.8
+        const slope = Math.max(0, coast)
+        const contour = Math.sin(x * 1.21 + z * 0.31) * Math.cos(z * 1.17 - x * 0.45)
+        vertices[i + 1] =
+          -0.17 - Math.min(13, 0.21 * slope + 0.077 * slope ** 2) + 0.074 * contour
+      }
+      i += 9
     }
   }
   grid.radius = 327

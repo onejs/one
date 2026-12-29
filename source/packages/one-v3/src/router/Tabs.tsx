@@ -110,7 +110,7 @@ export function useVisitedScreens(value: ScreenSet | undefined, web = false) {
       for (const { key, href } of eager) {
         const location = navigation.resolve(href)
         if (!location?.match) continue
-        void preload(location, false).then(() => {
+        void preload(location, 'prefetch').then(() => {
           if (!cancelled) setVisited((current) => new Set(current).add(key))
         }, console.error)
       }

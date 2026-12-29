@@ -81,10 +81,8 @@ void PeachBeginGestureEvent(void) { ++eventSequence; }
 
 // bit 0: content view forwards delayed touches to PeachDeliverViewTouches;
 // bit 1: a UIControl consumes them, so only CSS :active highlight still delays.
-static uint8_t delaysContentTouches(UIView* target, bool onField) {
-  bool control = false;
+static uint8_t delaysContentTouches(UIView* target, bool control) {
   for (UIView* view = target; view; view = view.superview) {
-    if (!onField && [view isKindOfClass:UIControl.class]) control = true;
     if (![view isKindOfClass:UIScrollView.class]) continue;
     UIScrollView* scroll = static_cast<UIScrollView*>(view);
     if (scroll.scrollEnabled) return scroll.delaysContentTouches ? (control ? 2u : 1u) : 0u;
@@ -162,7 +160,7 @@ static int kGestureScrollHoldContext;
 }
 - (void)pin {
   if (_clamping || !_scroll || (!_holdX && !_holdY)) return;
-  const UIEdgeInsets inset = _scroll.adjustedContentInset;
+  const UIEdgeInsets inset = PeachGestureScrollInsets(_scroll);
   CGPoint target = _scroll.contentOffset;
   if (_holdX) target.x = _x - inset.left;
   if (_holdY) target.y = _y - inset.top;
@@ -213,7 +211,7 @@ static int kGestureScrollHoldContext;
   dispatch_async(dispatch_get_main_queue(), ^{
     UIScrollView* scroll = self->_scroll;
     if (scroll) {
-      const UIEdgeInsets inset = scroll.adjustedContentInset;
+      const UIEdgeInsets inset = PeachGestureScrollInsets(scroll);
       CGPoint target = scroll.contentOffset;
       if (self->_holdX) target.x = self->_x - inset.left;
       if (self->_holdY) target.y = self->_y - inset.top;
@@ -251,8 +249,9 @@ struct NativeScrollStart {
 @public
   CGPoint start;
   NSTimeInterval began;
-  // began on a field; uikit clears the touch's view when the field's own gesture takes it
+  // began on a field or control; uikit clears the touch's view when its own gesture takes it
   BOOL onField;
+  BOOL onControl;
   std::vector<NativeScrollStart> scrolls;
 }
 @property(nonatomic, weak) UIView* textInput;
@@ -1026,6 +1025,7 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
   contact.textInput = textInputForTouch(touch);
   contact->onField = textInput(touch.view) != nil;
   for (UIView* view = touch.view; view; view = view.superview) {
+    if (!contact->onField && [view isKindOfClass:UIControl.class]) contact->onControl = YES;
     if (![view isKindOfClass:UIScrollView.class]) continue;
     UIScrollView* scroll = static_cast<UIScrollView*>(view);
     // reaching the edge during a scrolling gesture must not turn it into a different drag.
@@ -1182,7 +1182,7 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
   std::vector<peach_pointer_point> points;
   std::vector<peach_node> hits;
   std::vector<uint8_t> contentTouchDelays;
-  std::vector<peach_pointer_point> fieldPoints;
+  std::vector<peach_pointer_point> controlPoints;
   bool hasChanged = false;
   for (NSUInteger index = 0; index < _touches.count; ++index) {
     UITouch* touch = (__bridge UITouch*)[_touches pointerAtIndex:index];
@@ -1191,7 +1191,7 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
     const bool stationary = ![changed containsObject:touch];
     const bool moved = touch.view.superview != [_parents objectForKey:touch];
     PeachNativeDrag* contact = [_nativeDrags objectForKey:touch];
-    const bool onField = contact && contact->onField;
+    const bool consumed = contact && (contact->onField || contact->onControl);
     if (terminal && !stationary) {
       [_activeTouches removeObject:touch];
       [_textTouches removeObjectForKey:touch];
@@ -1248,28 +1248,28 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
       }
       hits.push_back(hit);
       contentTouchDelays.push_back(
-          stationary ? 0u : delaysContentTouches(PeachDrawnRowTouchTarget(touch.view), onField));
+          stationary ? 0u : delaysContentTouches(PeachDrawnRowTouchTarget(touch.view), contact && contact->onControl));
     }
     points.push_back({pointer, stationary ? 1u : 0u, x, y});
     // no responder callback reaches a view uikit dropped or the mount moved, so its lift ends
     // the view's touches and a drop cancels them; cancelling a pointer clears its touch slot
     // before touchesCancelled reaches the view.
     const bool lifted = phase == PEACH_POINTER_UP && touch.view && moved;
-    if (!stationary && (phase == PEACH_POINTER_CANCEL || (!onField && (lifted || !touch.view)))) {
+    if (!stationary && (phase == PEACH_POINTER_CANCEL || (!consumed && (lifted || !touch.view)))) {
       uint32_t beganContentGesture = 0;
       peach_mount_input_view_touches(self.runtime.core, self.runtime.surface,
         lifted ? PEACH_TOUCH_ENDED : PEACH_TOUCH_CANCELLED, &points.back(), 1, time * 1000, &beganContentGesture);
-    } else if (!stationary && onField) fieldPoints.push_back(points.back());
+    } else if (!stationary && consumed) controlPoints.push_back(points.back());
     hasChanged |= !stationary;
   }
   if (hasChanged)
     [self.runtime pointers:phase points:points.data() count:points.size() time:time * 1000
       hits:hits.empty() ? nullptr : hits.data()
       delaysContentTouches:contentTouchDelays.empty() ? nullptr : contentTouchDelays.data()];
-  // a field's own gestures take its touch before the view hears of it
-  if (!fieldPoints.empty())
+  // text input gestures and uicontrol tracking consume touches before they reach the root.
+  if (!controlPoints.empty())
     [self.runtime viewTouches:phase == PEACH_POINTER_DOWN ? PEACH_TOUCH_BEGAN : phase == PEACH_POINTER_UP ? PEACH_TOUCH_ENDED : PEACH_TOUCH_MOVED
-        points:fieldPoints.data() count:fieldPoints.size() time:time * 1000];
+        points:controlPoints.data() count:controlPoints.size() time:time * 1000];
   if (terminal) [self finishScrollHoldsForTouches:changed];
 }
 - (void)finishScrollHoldsForTouches:(NSSet<UITouch*>*)ended {
@@ -1673,7 +1673,7 @@ BOOL PeachGestureCall(PeachJSC* runtime, JSContextRef context, size_t count,
     if (!scroll) {
       *result = JSValueMakeNull(context);
     } else {
-      const UIEdgeInsets inset = scroll.adjustedContentInset;
+      const UIEdgeInsets inset = PeachGestureScrollInsets(scroll);
       const CGPoint offset = scroll.contentOffset;
       const JSValueRef values[2] = {
         JSValueMakeNumber(context, offset.x + inset.left),

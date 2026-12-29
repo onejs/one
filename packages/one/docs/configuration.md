@@ -85,6 +85,7 @@ export default {
     linking: {
       scheme: 'myapp',
       prefixes: ['https://example.com'],
+      exclude: ['/signed-in'],
     },
     restore: true,
     experimental: {
@@ -98,7 +99,7 @@ export default {
 | --- | --- |
 | `root` | The folder of file routes, like `routesDirectory`, which wins when both are set. |
 | `ignoredRouteFiles` | Glob patterns that are never routes. |
-| `linking` | URL schemes and universal link prefixes for native deep links. |
+| `linking` | URL schemes and universal link prefixes for native deep links, and the paths your [app handles itself](guides-deep-linking.md). |
 | `restore` | Reopen the route the app was on after a reload or relaunch. |
 | `experimental.typedRoutesGeneration` | Add `RouteType` (`'type'`) or `createRoute` (`'runtime'`) to each new route file. |
 

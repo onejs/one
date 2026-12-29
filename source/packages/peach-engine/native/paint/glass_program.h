@@ -556,7 +556,8 @@ class GlassPrograms {
         for (int slot : rectangleSlots_) visit(slot, programs_[slot]->tag);
     }
 
-    bool draw(SkCanvas* canvas, int slot, const Key& targetKey, bool masked = false) {
+    bool draw(SkCanvas* canvas, int slot, const Key& targetKey, bool masked = false,
+              std::unique_ptr<peach_uikit_glass::HighlightLayer>* highlight = nullptr) {
         lastMoved_ = false;
         lastMovedDev_ = SkRect::MakeEmpty();
         Key key = targetKey;
@@ -698,7 +699,7 @@ class GlassPrograms {
                     uint32_t nextId = 0;
                     SkIRect nextRect = SkIRect::MakeEmpty();
                     if (!drawUIKit(canvas, op, *program, key, x, y, w, h, openedMaterialLayer,
-                                   nextId, nextRect))
+                                   nextId, nextRect, highlight))
                         cachedCompositeOnly = false;
                     compositeId = nextId;
                     compositeRect = nextRect;
@@ -1057,11 +1058,11 @@ class GlassPrograms {
         return level;
     }
     sk_sp<SkImage> levelBlur(peach_uikit_glass::LevelBackdrops::Level& level, double sigma,
-                             double wide, double scale) {
-        const std::array<double, 3> key = {sigma, wide, scale};
+                             double wide, double scale, double ambientScale, bool dark) {
+        const std::array<double, 5> key = {sigma, wide, scale, ambientScale, dark ? 1. : 0.};
         for (const auto& [at, image] : level.blurs)
             if (at == key) return image;
-        auto image = blur_.draw(surface_, level.base.get(), level.base->bounds(), sigma, wide, scale);
+        auto image = blur_.draw(surface_, level.base.get(), level.base->bounds(), sigma, wide, scale, ambientScale, dark);
         if (!image) return nullptr;
         if (level.blurs.size() >= 4) level.blurs.erase(level.blurs.begin());
         level.blurs.push_back({key, image});
@@ -1107,7 +1108,7 @@ class GlassPrograms {
                  double);
     bool drawUIKit(SkCanvas*, const Operation&, const Program&, const Key&, double, double, double,
                    double, bool openedMaterialLayer, uint32_t& outCompositeId,
-                   SkIRect& outCompositeRect);
+                   SkIRect& outCompositeRect, std::unique_ptr<peach_uikit_glass::HighlightLayer>*);
     void inkUnder(const Operation& op, const Program& program, const Key& key, double x, double y) {
         const double* v = op.values.data();
         if (!v[8]) return;
@@ -1366,6 +1367,9 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
     }
 
     const double sigma = v[2] * px, wide = v[50] * px;
+    const bool darkPanel = wide > 0 && !v[30];
+    // surrounding color spreads in proportion to the shorter side of an alert.
+    const double ambientScale = wide ? std::min(1.0, v[50] / (0.36 * std::min(w, h))) : 0;
     const int sigmaRound = static_cast<int>(std::floor(sigma + 0.5));
     std::string snapshot;
     snapshot.reserve(32);
@@ -1375,13 +1379,16 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
     appendInt(snapshot, ch); snapshot.push_back(',');
     appendInt(snapshot, sigmaRound);
     if (wide) {
-        snapshot.push_back('+');
+        snapshot.push_back(',');
+        appendInt(snapshot, static_cast<int>(wide / ambientScale + 0.5));
+        snapshot.push_back(',');
         appendInt(snapshot, static_cast<int>(wide + 0.5));
     }
     std::string motionKey;
     motionKey.reserve(24);
     motionKey.append("number:");
     appendInt(motionKey, static_cast<int64_t>(v[14]));
+    if (darkPanel) motionKey += ":dark";
     std::string cacheKey = motionKey;
     if (!peach_capture::clips.empty()) {
         cacheKey += ":capture:";
@@ -1416,7 +1423,8 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
         frozen = cache_.motionStatus()[1] == 1;
     }
     // a level's glasses share one blur of its base, sampled like a frozen one
-    if (!blurred && level && sigma >= 1) blurred = levelBlur(*level, sigma, wide, std::min(0.25, 2 / sigma));
+    if (!blurred && level && sigma >= 1)
+        blurred = levelBlur(*level, sigma, wide, std::min(0.25, 2 / sigma), ambientScale, darkPanel);
     const bool frozenImage = blurred != nullptr;
     const bool layered = key.layered || materialLayered;
     bool changed = true, persistent = false;
@@ -1493,7 +1501,7 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
             return;
         }
         blurred = sigma < 1 ? source : blur_.draw(surface_, source.get(),
-                                                  SkIRect::MakeXYWH(bx, by, bw, bh), sigma, wide, scale);
+                                                  SkIRect::MakeXYWH(bx, by, bw, bh), sigma, wide, scale, ambientScale, darkPanel);
         if (!blurred) {
             flat(canvas, op, x, y, w, h);
             return;
@@ -1710,7 +1718,8 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
 inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, const Program& program,
                                      const Key& key, double x, double y, double w, double h,
                                      bool openedMaterialLayer, uint32_t& outCompositeId,
-                                     SkIRect& outCompositeRect) {
+                                     SkIRect& outCompositeRect,
+                                     std::unique_ptr<peach_uikit_glass::HighlightLayer>* highlight) {
     if (!surface_) return false;
     const double* v = op.values.data();
     double matrix[9];
@@ -2110,6 +2119,7 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
         return false;
     }
     if (packed != peach_glass_input::UIKitPack::kPacked) return false;
+    if (highlight && backdrop && v[5]) *highlight = uikit_.takePopoverHighlight();
     input[peach_uikit_glass::kInMotionId] = program.id;
     input[peach_uikit_glass::kInMotionTime] = now_;
     input[peach_uikit_glass::kInRenderDpr] = key.dpr;

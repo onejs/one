@@ -306,7 +306,8 @@ void prepareSelection(int slot, const double* paragraph, double* out) {
   const double* t = outputBuffer();
   const std::string family = t[kTOutHasFontFamily]
       ? std::string(reinterpret_cast<const char*>(peach_text_family_ptr(slot)), t[kTOutFontFamilyLen]) : "";
-  const bool swift = policyTrue(policyStyle(slot, "_swiftUIText"));
+  const bool swift = policyTrue(policyStyle(slot, "_swiftUIText")) ||
+      (!input && policyTrue(policyStyle(slot, "selectable")));
   const bool field = (fieldOwner == slot && !props.get("multiline").truthy()) ||
       policyTrue(policyStyle(slot, "_fieldLine"));
   const bool readonly = ios && swift;
@@ -467,8 +468,19 @@ static std::optional<CaretPaint> localCaret(int slot, uint64_t node, int owner, 
     const bool nativeTextView = device.personality == PEACH_PERSONALITY_IOS &&
         peach_style_store::layoutStyleFlag(slot, peach_style_store::field("_textKitLeadingAbove"));
     if (placeholder >= 0 && !nativeTextView) {
-      const double height = number(placeholder, peach_scene::kHeight);
+      double height = number(placeholder, peach_scene::kHeight);
       if (height > 0) {
+        if (device.personality == PEACH_PERSONALITY_IOS) {
+          // a placeholder that wraps or fills reserved lines still gets a caret one line tall
+          peach_text_style_read(placeholder, dark);
+          const double* style = peach_style_store::outputBuffer();
+          const double size = style[peach_style_store::kTOutHasFontSize] &&
+              style[peach_style_store::kTOutFontSize] > 0 ? style[peach_style_store::kTOutFontSize] : 17.0;
+          const double line = style[peach_style_store::kTOutHasLineHeight] &&
+              style[peach_style_store::kTOutLineHeight] > 0
+              ? style[peach_style_store::kTOutLineHeight] : peach_text::iosSystemLineHeight(size);
+          if (height > 1.5 * line) height = line;
+        }
         return paint(number(placeholder, peach_scene::kX) + 1,
                      number(placeholder, peach_scene::kY), height, tint);
       }
@@ -588,7 +600,7 @@ void paintTextInput(PaintStage stage, int slot, SkCanvas* canvas, double x, doub
     for (int at : {6, 9, 14}) snap(p[at]);
   }
   paintHandles(canvas, x, y, record[23], record[24], record[25], record[26],
-               iosInput, iosInput && record[13], handles[6], p, record[33] > 0);
+               iosInput || readonly, iosInput && record[13], handles[6], p, record[33] > 0);
 }
 }
 

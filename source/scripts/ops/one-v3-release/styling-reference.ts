@@ -113,6 +113,7 @@ const groups: readonly (readonly [title: string, stems: readonly string[]])[] = 
       'initial-letter',
       'user-select',
       '-webkit-line-clamp',
+      '-webkit-font-smoothing',
       '-webkit-text-fill-color',
       '-webkit-background-clip',
       '-webkit-box-orient',
@@ -246,7 +247,6 @@ const reached = [
   'paint-order',
   'scroll-timeline',
   'view-timeline',
-  'animation-range',
   'interpolate-size',
 ]
 

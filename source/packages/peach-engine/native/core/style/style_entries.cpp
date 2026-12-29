@@ -184,9 +184,15 @@ bool styleRecordValid(const peach_style_entry* entries, size_t count, bool guest
     if (guestLayer && guestBooleanField(entry.field)) {
       if (entry.unit != PEACH_STYLE_UNSET && !guestBooleanValue(entry)) return false;
     } else if (guestLayer && (entry.field == field("opacity") || entry.field == field("zIndex") ||
-                       entry.field == field("overflow"))) {
+                       entry.field == field("overflow") || entry.field == field("_accessibilitySortPriority"))) {
       if (entry.unit != PEACH_STYLE_UNSET &&
           (entry.unit != PEACH_STYLE_NUMBER || !std::isfinite(entry.value[0]))) return false;
+    } else if (guestLayer && entry.field == field("accessibilityLiveRegion")) {
+      if (entry.unit != PEACH_STYLE_UNSET) {
+        if (entry.unit != PEACH_STYLE_TEXT) return false;
+        const auto text = styleText(entry);
+        if (text != "polite" && text != "assertive" && text != "none") return false;
+      }
     } else if (backdropStyleOwns(entry.field)) {
       if (!backdropStyleValid(entry)) return false;
     } else if (transformStyleOwns(entry.field)) {

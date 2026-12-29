@@ -336,6 +336,7 @@ export function hasSkinRole(node: ReactNode, skin: Skin | null, own?: string): b
   return hasSkinRole(node.props.children, skin)
 }
 
+// a name or an index on a part leaves the system's drawing in place
 export function hasCustomParts(
   node: ReactNode,
   parts: readonly ReactElement['type'][],
@@ -344,7 +345,9 @@ export function hasCustomParts(
     (child) =>
       !isValidElement<{ children?: ReactNode }>(child) ||
       !parts.includes(child.type) ||
-      Object.keys(child.props).some((name) => name !== 'children') ||
+      Object.keys(child.props).some(
+        (name) => !/^(?:children|index|aria-.*|data-.*)$/.test(name),
+      ) ||
       hasCustomParts(child.props.children, parts),
   )
 }

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, watch, type FSWatcher } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -14,6 +14,7 @@ import {
   openDesktopStorage,
   updateDesktopMetrics,
 } from '../desktop/host'
+import { startDevBundle } from '../native/dev-bundle'
 import type {} from '@one/runtime/core/ios/native-core'
 import type {} from '@one/runtime/ios/virtual-view-host'
 import type {} from '@one/runtime/react-native/gesture-switch'
@@ -43,8 +44,18 @@ const {
 const hostDirectory = dirname(process.execPath)
 // a built app sits beside its host, so opening the executable opens it
 const built = join(hostDirectory, 'app.js')
-const appFile = values.app ? resolve(values.app) : existsSync(built) ? built : undefined
-const bundleURL = appFile ? pathToFileURL(appFile).href : ''
+const dev =
+  values.app && /^https?:\/\//.test(values.app) ? new URL(values.app) : undefined
+if (dev && !['localhost', '127.0.0.1', '[::1]'].includes(dev.hostname))
+  throw new Error('Use a local server for Windows development')
+const appFile = dev
+  ? undefined
+  : values.app
+    ? resolve(values.app)
+    : existsSync(built)
+      ? built
+      : undefined
+const bundleURL = dev?.href ?? (appFile ? pathToFileURL(appFile).href : '')
 const title =
   requestedTitle ??
   (appFile === built
@@ -66,7 +77,7 @@ const desktop = createDesktopHost({
 })
 globalThis.__peachCommit = host.operate
 Object.assign(globalThis, {
-  __DEV__: false,
+  __DEV__: !!dev,
   nativeModuleProxy: createDesktopNativeModuleProxy(desktop, {
     colorScheme: () => (host.metrics().dark ? 'dark' : 'light'),
     setColorScheme(scheme) {
@@ -86,6 +97,7 @@ Object.assign(globalThis, {
 let startupError: unknown
 let startupFailed = false
 globalThis.peachWindowsStartupFailed = (error) => {
+  if (dev) return console.error(error)
   startupFailed = true
   startupError = error
 }
@@ -147,19 +159,74 @@ host.onEvent((node, name, payload) => {
 })
 console.log(`One core ABI ${abi >>> 16}.${abi & 0xffff}, Bun ${Bun.version}`)
 let storage: ReturnType<typeof openDesktopStorage> | undefined
+let disconnect: (() => void) | undefined
+let failedStart: FSWatcher | undefined
+const testURL = process.env.ONE_TEST_CONNECTION
 try {
+  if (testURL && process.env.ONE_TEST_APPEARANCE)
+    host.call('colorScheme', process.env.ONE_TEST_APPEARANCE)
   globalThis.peachDevice = desktopDevice(host.metrics())
-  if (appFile) {
+  if (appFile || dev) {
     const local = process.env.LOCALAPPDATA
     if (!local) throw new Error('the Windows local app data directory is unavailable')
-    const data = join(local, 'One', createHash('sha256').update(appFile).digest('hex'))
+    const data = join(
+      local,
+      'One',
+      createHash('sha256')
+        .update(appFile ?? process.cwd())
+        .digest('hex'),
+    )
     mkdirSync(data, { recursive: true })
     storage = openDesktopStorage(data)
-    await import(bundleURL)
+    if (dev) {
+      // the pipe also closes if the terminal terminates the CLI without a signal.
+      process.stdin.once('end', () => host.call('commandRole', 'close', 1))
+      process.stdin.resume()
+      disconnect = startDevBundle(bundleURL, disposeRoot, (message, reload) => {
+        console.error(message)
+        // a broken first bundle never reaches the live reload socket.
+        if (!reload) return
+        failedStart = watch(process.cwd(), { recursive: true }, (_, file) => {
+          if (!file || /^(\.one|\.git|node_modules)[/\\]/.test(file)) return
+          failedStart?.close()
+          failedStart = undefined
+          reload()
+        })
+      })
+    } else {
+      await import(bundleURL)
+      if (testURL) connectTest(testURL)
+    }
   }
 } catch (error) {
   finish()
   throw error
+}
+
+function connectTest(url: string) {
+  const socket = new WebSocket(url)
+  socket.onclose = () => host.call('commandRole', 'close', 1)
+  socket.onmessage = ({ data }) => {
+    const { id, method, params } = JSON.parse(data)
+    const reply = (result: unknown) => socket.send(JSON.stringify({ id, result }))
+    try {
+      if (method === 'snapshot') return reply(host.call('testSnapshot'))
+      if (method === 'unsettled') return reply(host.call('testUnsettled'))
+      if (
+        method !== 'input' ||
+        !Number.isFinite(params?.x) ||
+        !Number.isFinite(params?.y)
+      )
+        throw new Error('Invalid Windows test request')
+      const { x, y, value } = params
+      if (value === undefined) host.call('testInput', x, y)
+      else if (typeof value === 'string') host.call('testInput', x, y, value)
+      else throw new Error('Expected a string for fill')
+      requestAnimationFrame(() => reply(null))
+    } catch (error) {
+      socket.send(JSON.stringify({ id, error: String(error) }))
+    }
+  }
 }
 
 function afterFrame(time: number) {
@@ -189,9 +256,17 @@ function afterFrame(time: number) {
   if (host.value('takeChanged')) globalThis.peachSampleValues?.()
 }
 
+function disposeRoot() {
+  const dispose = globalThis.peachDisposeWindowsRoot
+  globalThis.peachDisposeWindowsRoot = undefined
+  dispose?.()
+}
+
 function finish() {
+  failedStart?.close()
+  disconnect?.()
   desktop.close()
-  globalThis.peachDisposeWindowsRoot?.()
+  disposeRoot()
   storage?.close()
   host.close()
 }

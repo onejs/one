@@ -1,6 +1,6 @@
 {
   "name": "one",
-  "version": "3.27.1",
+  "version": "3.28.0",
   "description": "The fastest cross-platform framework: native apps and the web from one binary.",
   "license": "MIT",
   "type": "module",
@@ -168,6 +168,15 @@
     "./linux-runtime": {
       "types": "./types/packages/one/src/platform/sdk/linuxRuntime.d.ts",
       "default": "./dist-lib/packages/one/src/platform/sdk/linuxRuntime.js"
+    },
+    "./windows/Windows.ApplicationModel.DataTransfer": {
+      "types": "./types/packages/one/src/platform/sdk/windows/Windows.ApplicationModel.DataTransfer.d.ts"
+    },
+    "./windows/Windows.Storage.Pickers": {
+      "types": "./types/packages/one/src/platform/sdk/windows/Windows.Storage.Pickers.d.ts"
+    },
+    "./windows/Windows.Storage": {
+      "types": "./types/packages/one/src/platform/sdk/windows/Windows.Storage.d.ts"
     },
     "./router": {
       "types": "./types/packages/one/src/router/index.d.ts",

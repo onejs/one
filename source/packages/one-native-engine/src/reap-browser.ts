@@ -54,6 +54,7 @@ import { windowsProcessLines } from './process-table.ts'
 export type BrowserLaunchRuntime = {
   platform: NodeJS.Platform
   gpu?: boolean
+  virtualDisplay?: string
   env: Readonly<Record<string, string | undefined>>
 }
 
@@ -191,26 +192,56 @@ export function processIdentity(pid: number): string | null {
   }
 }
 
+function hasLinuxGpuDisplay(runtime: BrowserLaunchRuntime): boolean {
+  return runtime.gpu === true && Boolean(runtime.env.DISPLAY || runtime.virtualDisplay)
+}
+
+// conformance proofs compare pixels against stored software baselines unless
+// a caller explicitly selects another compositor backend.
+function managedLinuxPictureProof(runtime: BrowserLaunchRuntime): boolean {
+  return (
+    Boolean(runtime.env.PEACH_CONFORMANCE_SHELL || runtime.env.CONFORMANCE_PROOF_DIR) &&
+    !runtime.env.PEACH_TEST_COMPOSITOR_BACKEND
+  )
+}
+
 // Linux hosts with no hardware GPU use Playwright's software Chromium.
-// explicit virtual host modes also use it: the remote Linux builder, a provisioned
-// beast host's shells (CONTRAST_GPU_LESS_HOST), GitHub Actions Linux runners, the
-// cf-factory container, whose image sets CONTRAST_CF_FACTORY_CONTAINER, and a
-// run whose compositor draws in the native linux host
-// (PEACH_NATIVE_COMPOSITOR=1), where chrome draws
-// no part of the simulator.
+// explicit virtual host modes also use it: a provisioned GPU-less beast host
+// (CONTRAST_GPU_LESS_HOST), the cf-factory container, a run whose compositor
+// draws in the native linux host (PEACH_NATIVE_COMPOSITOR=1), and managed
+// picture proofs. remote Linux builders and self-hosted GitHub Actions Linux
+// runners use the hardware GPU when a usable GPU and X11 display are present.
 export function softwareChromeAllowed(
   runtime: BrowserLaunchRuntime = currentRuntime(),
 ): boolean {
   if (runtime.platform !== 'linux') return false
-  return (
+  if (
     runtime.gpu === false ||
+    runtime.env.CONTRAST_GPU_LESS_HOST === '1' ||
+    runtime.env.CONTRAST_CF_FACTORY_CONTAINER === '1' ||
+    runtime.env.PEACH_NATIVE_COMPOSITOR === '1' ||
+    managedLinuxPictureProof(runtime)
+  ) {
+    return true
+  }
+  if (
     (runtime.env.TM_EXEC_ADMITTED === '1' && Boolean(runtime.env.LINUX_BUILD_SCOPE)) ||
     runtime.env.CONTRAST_REMOTE_BUILD === 'linux' ||
-    runtime.env.CONTRAST_GPU_LESS_HOST === '1' ||
-    (runtime.env.GITHUB_ACTIONS === 'true' && runtime.env.RUNNER_OS === 'Linux') ||
-    runtime.env.CONTRAST_CF_FACTORY_CONTAINER === '1' ||
-    runtime.env.PEACH_NATIVE_COMPOSITOR === '1'
-  )
+    (runtime.env.GITHUB_ACTIONS === 'true' && runtime.env.RUNNER_OS === 'Linux')
+  ) {
+    return !hasLinuxGpuDisplay(runtime)
+  }
+  // ozone headless on linux drops webgpu offscreencanvas swapchains with zero-copy;
+  // a gpu linux host without any display falls back to software rather than blanking.
+  if (
+    runtime.gpu === true &&
+    !runtime.env.DISPLAY &&
+    !runtime.env.WAYLAND_DISPLAY &&
+    !runtime.virtualDisplay
+  ) {
+    return true
+  }
+  return false
 }
 
 function isSoftwareRendererArgument(value: unknown): boolean {
@@ -686,7 +717,15 @@ export function gpuChromeArgs(platform: NodeJS.Platform = process.platform): str
     '--enable-zero-copy',
     '--ignore-gpu-blocklist',
     // angle selects vulkan for webgl. webgpu needs chrome's vulkan feature too.
-    ...(platform === 'linux' ? [UNHINTED_TEXT, '--enable-features=Vulkan'] : []),
+    // concurrent x11 windows on a virtual display overlap, so keep occluded renderers active.
+    ...(platform === 'linux'
+      ? [
+          UNHINTED_TEXT,
+          '--disable-backgrounding-occluded-windows',
+          '--disable-renderer-backgrounding',
+          '--enable-features=Vulkan',
+        ]
+      : []),
   ]
 }
 
@@ -738,7 +777,13 @@ const PLAYWRIGHT_ENABLED_FEATURES = ['CDPScreenshotNewSurface']
 // fulfilled response, which chrome files under the public address space, so
 // local network access checks then block that page's navigation to any local
 // origin, a hop no WKWebView ever refuses.
-const DISABLED_FEATURES = ['NetworkTimeServiceQuerying', 'LocalNetworkAccessChecks']
+// a touch swipe from the left edge over a WebView belongs to the simulated app,
+// not chromium's aura history-back navigation (which unloads the sim tab to about:blank).
+const DISABLED_FEATURES = [
+  'NetworkTimeServiceQuerying',
+  'LocalNetworkAccessChecks',
+  'OverscrollHistoryNavigation',
+]
 
 // the one --disable-features switch every sim browser launch ends with:
 // playwright's defaults plus ours, since chrome keeps only the last one.
@@ -801,11 +846,40 @@ export function gpuChromeLaunchOptions(
     '--enable-zero-copy',
     '--ignore-gpu-blocklist',
   ])
+  // full chrome on linux asks the user's systemd over the session bus to move
+  // its main process into a transient app scope (user.slice, CPUWeight 100)
+  // while its children stay in the caller's cgroup, which starves the main
+  // process inside a protected compute scope. an unreachable session bus keeps
+  // the whole tree where the caller put it. strip Dawn's Vulkan ICD overrides
+  // so Chromium binds the system GPU driver instead of aborting WebGPU mapAsync.
+  let env: unknown = opts.env
+  let linuxVirtualX11Gpu = false
+  if (runtime.platform === 'linux') {
+    const linuxEnv: Record<string, unknown> = Object.assign(
+      {},
+      opts.env ?? runtime.env,
+      LINUX_CHROME_SCOPE_ENV,
+    )
+    for (const key of LINUX_VULKAN_DRIVER_ENV) delete linuxEnv[key]
+    if (!linuxEnv.DISPLAY) {
+      if (runtime.env.DISPLAY) linuxEnv.DISPLAY = runtime.env.DISPLAY
+      else if (runtime.virtualDisplay) linuxEnv.DISPLAY = runtime.virtualDisplay
+    }
+    // only force X11 headed mode on the dedicated virtual display (:199) so explicit
+    // headless launches on an interactive Linux desktop never open a visible window.
+    linuxVirtualX11Gpu = Boolean(
+      runtime.virtualDisplay && linuxEnv.DISPLAY === runtime.virtualDisplay,
+    )
+    env = linuxEnv
+  }
   const unmanagedCallerArgs = callerArgs.filter((arg) => {
     const value = String(arg)
+    if (linuxVirtualX11Gpu && /^--headless(?:=.*)?$/i.test(value)) return false
     return !managedGpuArgs.has(value) && !value.startsWith('--use-angle=')
   })
   const callerArgSet = new Set(unmanagedCallerArgs.map(String))
+  // compute unattended media flags before switching linux GPU launches to X11
+  // headed mode so synthetic media devices stay active under virtual displays.
   const mediaArgs = unattendedMediaChromeArgs(opts, runtime).filter(
     (flag) => !callerArgSet.has(flag),
   )
@@ -815,20 +889,11 @@ export function gpuChromeLaunchOptions(
   const ignoredDefaults = [
     ...new Set([...callerIgnored, '--disable-gpu', '--enable-unsafe-swiftshader']),
   ]
-  // full chrome on linux asks the user's systemd over the session bus to move
-  // its main process into a transient app scope (user.slice, CPUWeight 100)
-  // while its children stay in the caller's cgroup, which starves the main
-  // process inside a protected compute scope. an unreachable session bus keeps
-  // the whole tree where the caller put it.
-  const env =
-    runtime.platform === 'linux'
-      ? {
-          ...(opts.env ?? runtime.env),
-          ...LINUX_CHROME_SCOPE_ENV,
-        }
-      : opts.env
   return {
     ...opts,
+    // ozone headless on linux drops webgpu offscreencanvas swapchains with zero-copy;
+    // draw through the dedicated Xvfb display (:199) so presented frames reach screenshots.
+    ...(linuxVirtualX11Gpu ? { headless: false } : {}),
     ...(env ? { env } : {}),
     // playwright's `chromium` channel is the full Google Chrome for Testing
     // app, not chromium_headless_shell. on macOS it has bundle id
@@ -938,7 +1003,7 @@ function platformChromeLaunch<B>(
     const software = policy.software ?? softwareChromeAllowed(runtime)
     const options = software
       ? softwareChromeLaunchOptions(opts, runtime)
-      : chromeLaunchOptions(opts, runtime)
+      : gpuChromeLaunchOptions(withClaimedSignalShutdown(opts), runtime)
     if (policy.provisionedExecutable)
       options.executablePath = policy.provisionedExecutable
     let browser: B
@@ -1007,7 +1072,10 @@ export function softwareChromeLaunchOptions(
   if (
     runtime.platform === 'linux' &&
     (runtime.env.PEACH_NATIVE_COMPOSITOR === '1' ||
-      (runtime.env.PEACH_CONFORMANCE_SHELL && !runtime.env.PEACH_TEST_COMPOSITOR_BACKEND))
+      ((runtime.env.PEACH_CONFORMANCE_SHELL ||
+        runtime.env.CONFORMANCE_PROOF_DIR ||
+        callerArgSet.has('--disable-gpu')) &&
+        !runtime.env.PEACH_TEST_COMPOSITOR_BACKEND))
   ) {
     // managed proofs on cpu hosts raster directly in CanvasKit. forcing
     // Graphite over SwiftShader makes each readback wait on a software gpu.
@@ -1019,7 +1087,7 @@ export function softwareChromeLaunchOptions(
       args: [
         ...callerArgs.filter((arg) => !arg.startsWith('--js-flags=')),
         ...mediaArgs,
-        '--disable-gpu',
+        ...(callerArgSet.has('--disable-gpu') ? [] : ['--disable-gpu']),
         `--js-flags=${[
           ...callerArgs
             .filter((arg) => arg.startsWith('--js-flags='))

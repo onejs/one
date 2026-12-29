@@ -1,6 +1,7 @@
 export interface OneLinkingConfig {
   scheme?: string | string[]
   prefixes?: string[]
+  exclude?: string[]
   filter?(url: string): boolean
 }
 
@@ -10,6 +11,11 @@ function withLeadingSlash(path: string) {
 
 export function nativeRouteHref(url: string, config: OneLinkingConfig = {}) {
   if (config.filter && !config.filter(url)) return
+  const href = linkedHref(url, config)
+  if (href && !config.exclude?.includes(href.split(/[?#]/, 1)[0])) return href
+}
+
+function linkedHref(url: string, config: OneLinkingConfig) {
   const schemes = [config.scheme ?? []]
     .flat()
     .filter(Boolean)

@@ -119,6 +119,7 @@ const { width, height, rgba } = await renderToPixels(<Card />, {
 | macOS | `one test --target macos --app <app bundle>` (requires Accessibility permission) |
 | Android | `one test --target android --device <ADB serial> --bundle-id <app ID>` (optional `--app <APK>`) |
 | Linux | `one test --target linux --app <built launcher>` (optional `--bundle-id <app ID>`; runs on Linux under Wayland/Sway) |
+| Windows x64 | `one test --target windows --app .\.one\native\windows\one-windows-host.exe` (run on Windows after `one build --target windows`) |
 
 Add `--json` for machine-readable output, `--fps` on a real target for frame rate, p95 and CPU, and `--scheme <scheme>` when a native test opens a deep link.
 

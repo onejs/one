@@ -55,6 +55,9 @@ type $Implement<T> = T | Partial<T>
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : AlphabeticIndex_Bucket_LabelType
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : AlphabeticIndex_Bucket_LabelType[]
   static readonly INFLOW: AlphabeticIndex_Bucket_LabelType
   static readonly NORMAL: AlphabeticIndex_Bucket_LabelType
   static readonly OVERFLOW: AlphabeticIndex_Bucket_LabelType
@@ -458,6 +461,9 @@ export declare const Collator_ReorderCodes: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : CompactDecimalFormat_CompactStyle
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : CompactDecimalFormat_CompactStyle[]
   static readonly LONG: CompactDecimalFormat_CompactStyle
   static readonly SHORT: CompactDecimalFormat_CompactStyle
 }
@@ -660,6 +666,9 @@ export declare const Collator_ReorderCodes: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : DateFormat_BooleanAttribute
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : DateFormat_BooleanAttribute[]
   static readonly PARSE_ALLOW_NUMERIC: DateFormat_BooleanAttribute
   static readonly PARSE_ALLOW_WHITESPACE: DateFormat_BooleanAttribute
   static readonly PARSE_MULTIPLE_PATTERNS_FOR_MATCH: DateFormat_BooleanAttribute
@@ -706,6 +715,9 @@ export declare const Collator_ReorderCodes: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : DateFormat_HourCycle
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : DateFormat_HourCycle[]
   static readonly HOUR_CYCLE_11: DateFormat_HourCycle
   static readonly HOUR_CYCLE_12: DateFormat_HourCycle
   static readonly HOUR_CYCLE_23: DateFormat_HourCycle
@@ -892,6 +904,9 @@ export declare const Collator_ReorderCodes: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : DateTimePatternGenerator_DisplayWidth
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : DateTimePatternGenerator_DisplayWidth[]
   static readonly ABBREVIATED: DateTimePatternGenerator_DisplayWidth
   static readonly NARROW: DateTimePatternGenerator_DisplayWidth
   static readonly WIDE: DateTimePatternGenerator_DisplayWidth
@@ -1128,6 +1143,9 @@ export declare const Collator_ReorderCodes: {
   toString() : string
   type() : DisplayContext_Type
   value() : number
+  static valueOf(name: string) : DisplayContext
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : DisplayContext[]
   static readonly CAPITALIZATION_FOR_BEGINNING_OF_SENTENCE: DisplayContext
   static readonly CAPITALIZATION_FOR_MIDDLE_OF_SENTENCE: DisplayContext
   static readonly CAPITALIZATION_FOR_STANDALONE: DisplayContext
@@ -1147,6 +1165,9 @@ export declare const Collator_ReorderCodes: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : DisplayContext_Type
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : DisplayContext_Type[]
   static readonly CAPITALIZATION: DisplayContext_Type
   static readonly DIALECT_HANDLING: DisplayContext_Type
   static readonly DISPLAY_LENGTH: DisplayContext_Type
@@ -1182,6 +1203,9 @@ export declare const Collator_ReorderCodes: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : DisplayOptions_Capitalization
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : DisplayOptions_Capitalization[]
   static readonly VALUES: java_util_List<DisplayOptions_Capitalization>
   static readonly BEGINNING_OF_SENTENCE: DisplayOptions_Capitalization
   static readonly MIDDLE_OF_SENTENCE: DisplayOptions_Capitalization
@@ -1196,6 +1220,9 @@ export declare const Collator_ReorderCodes: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : DisplayOptions_DisplayLength
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : DisplayOptions_DisplayLength[]
   static readonly VALUES: java_util_List<DisplayOptions_DisplayLength>
   static readonly LENGTH_FULL: DisplayOptions_DisplayLength
   static readonly LENGTH_SHORT: DisplayOptions_DisplayLength
@@ -1210,6 +1237,9 @@ export declare const Collator_ReorderCodes: {
   hashCode() : number
   toString() : string
   static fromIdentifier(identifier: string) : DisplayOptions_GrammaticalCase
+  static valueOf(name: string) : DisplayOptions_GrammaticalCase
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : DisplayOptions_GrammaticalCase[]
   static readonly VALUES: java_util_List<DisplayOptions_GrammaticalCase>
   static readonly ABLATIVE: DisplayOptions_GrammaticalCase
   static readonly ACCUSATIVE: DisplayOptions_GrammaticalCase
@@ -1234,6 +1264,9 @@ export declare const Collator_ReorderCodes: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : DisplayOptions_NameStyle
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : DisplayOptions_NameStyle[]
   static readonly VALUES: java_util_List<DisplayOptions_NameStyle>
   static readonly DIALECT_NAMES: DisplayOptions_NameStyle
   static readonly STANDARD_NAMES: DisplayOptions_NameStyle
@@ -1248,6 +1281,9 @@ export declare const Collator_ReorderCodes: {
   hashCode() : number
   toString() : string
   static fromIdentifier(identifier: string) : DisplayOptions_NounClass
+  static valueOf(name: string) : DisplayOptions_NounClass
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : DisplayOptions_NounClass[]
   static readonly VALUES: java_util_List<DisplayOptions_NounClass>
   static readonly ANIMATE: DisplayOptions_NounClass
   static readonly COMMON: DisplayOptions_NounClass
@@ -1268,6 +1304,9 @@ export declare const Collator_ReorderCodes: {
   hashCode() : number
   toString() : string
   static fromIdentifier(identifier: string) : DisplayOptions_PluralCategory
+  static valueOf(name: string) : DisplayOptions_PluralCategory
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : DisplayOptions_PluralCategory[]
   static readonly VALUES: java_util_List<DisplayOptions_PluralCategory>
   static readonly FEW: DisplayOptions_PluralCategory
   static readonly MANY: DisplayOptions_PluralCategory
@@ -1284,6 +1323,9 @@ export declare const Collator_ReorderCodes: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : DisplayOptions_SubstituteHandling
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : DisplayOptions_SubstituteHandling[]
   static readonly VALUES: java_util_List<DisplayOptions_SubstituteHandling>
   static readonly NO_SUBSTITUTE: DisplayOptions_SubstituteHandling
   static readonly SUBSTITUTE: DisplayOptions_SubstituteHandling
@@ -1349,6 +1391,9 @@ export declare const FormattedValue: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : IDNA_Error
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : IDNA_Error[]
   static readonly BIDI: IDNA_Error
   static readonly CONTEXTJ: IDNA_Error
   static readonly CONTEXTO_DIGITS: IDNA_Error
@@ -1405,6 +1450,9 @@ export declare const FormattedValue: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : ListFormatter_Type
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : ListFormatter_Type[]
   static readonly AND: ListFormatter_Type
   static readonly OR: ListFormatter_Type
   static readonly UNITS: ListFormatter_Type
@@ -1416,6 +1464,9 @@ export declare const FormattedValue: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : ListFormatter_Width
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : ListFormatter_Width[]
   static readonly NARROW: ListFormatter_Width
   static readonly SHORT: ListFormatter_Width
   static readonly WIDE: ListFormatter_Width
@@ -1450,6 +1501,9 @@ export declare const FormattedValue: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : LocaleDisplayNames_DialectHandling
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : LocaleDisplayNames_DialectHandling[]
   static readonly DIALECT_NAMES: LocaleDisplayNames_DialectHandling
   static readonly STANDARD_NAMES: LocaleDisplayNames_DialectHandling
 }
@@ -1497,6 +1551,9 @@ export declare const FormattedValue: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : MeasureFormat_FormatWidth
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : MeasureFormat_FormatWidth[]
   static readonly NARROW: MeasureFormat_FormatWidth
   static readonly NUMERIC: MeasureFormat_FormatWidth
   static readonly SHORT: MeasureFormat_FormatWidth
@@ -1596,6 +1653,9 @@ export declare const FormattedValue: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : MessagePattern_ApostropheMode
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : MessagePattern_ApostropheMode[]
   static readonly DOUBLE_OPTIONAL: MessagePattern_ApostropheMode
   static readonly DOUBLE_REQUIRED: MessagePattern_ApostropheMode
 }
@@ -1607,6 +1667,9 @@ export declare const FormattedValue: {
   hasPluralStyle() : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : MessagePattern_ArgType
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : MessagePattern_ArgType[]
   static readonly CHOICE: MessagePattern_ArgType
   static readonly NONE: MessagePattern_ArgType
   static readonly PLURAL: MessagePattern_ArgType
@@ -1635,6 +1698,9 @@ export declare const FormattedValue: {
   hasNumericValue() : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : MessagePattern_Part_Type
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : MessagePattern_Part_Type[]
   static readonly ARG_DOUBLE: MessagePattern_Part_Type
   static readonly ARG_INT: MessagePattern_Part_Type
   static readonly ARG_LIMIT: MessagePattern_Part_Type
@@ -1702,6 +1768,9 @@ export declare const FormattedValue: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Normalizer2_Mode
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Normalizer2_Mode[]
   static readonly COMPOSE: Normalizer2_Mode
   static readonly COMPOSE_CONTIGUOUS: Normalizer2_Mode
   static readonly DECOMPOSE: Normalizer2_Mode
@@ -1887,6 +1956,9 @@ export declare const FormattedValue: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : PluralRules_PluralType
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : PluralRules_PluralType[]
   static readonly CARDINAL: PluralRules_PluralType
   static readonly ORDINAL: PluralRules_PluralType
 }
@@ -1918,6 +1990,9 @@ export declare const FormattedValue: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : RelativeDateTimeFormatter_AbsoluteUnit
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : RelativeDateTimeFormatter_AbsoluteUnit[]
   static readonly DAY: RelativeDateTimeFormatter_AbsoluteUnit
   static readonly FRIDAY: RelativeDateTimeFormatter_AbsoluteUnit
   static readonly HOUR: RelativeDateTimeFormatter_AbsoluteUnit
@@ -1941,6 +2016,9 @@ export declare const FormattedValue: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : RelativeDateTimeFormatter_Direction
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : RelativeDateTimeFormatter_Direction[]
   static readonly LAST: RelativeDateTimeFormatter_Direction
   static readonly LAST_2: RelativeDateTimeFormatter_Direction
   static readonly NEXT: RelativeDateTimeFormatter_Direction
@@ -1969,6 +2047,9 @@ export declare const FormattedValue: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : RelativeDateTimeFormatter_RelativeDateTimeUnit
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : RelativeDateTimeFormatter_RelativeDateTimeUnit[]
   static readonly DAY: RelativeDateTimeFormatter_RelativeDateTimeUnit
   static readonly FRIDAY: RelativeDateTimeFormatter_RelativeDateTimeUnit
   static readonly HOUR: RelativeDateTimeFormatter_RelativeDateTimeUnit
@@ -1992,6 +2073,9 @@ export declare const FormattedValue: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : RelativeDateTimeFormatter_RelativeUnit
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : RelativeDateTimeFormatter_RelativeUnit[]
   static readonly DAYS: RelativeDateTimeFormatter_RelativeUnit
   static readonly FRIDAYS: RelativeDateTimeFormatter_RelativeUnit
   static readonly HOURS: RelativeDateTimeFormatter_RelativeUnit
@@ -2015,6 +2099,9 @@ export declare const FormattedValue: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : RelativeDateTimeFormatter_Style
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : RelativeDateTimeFormatter_Style[]
   static readonly LONG: RelativeDateTimeFormatter_Style
   static readonly NARROW: RelativeDateTimeFormatter_Style
   static readonly SHORT: RelativeDateTimeFormatter_Style
@@ -2131,6 +2218,9 @@ export declare const Replaceable: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : SearchIterator_ElementComparisonType
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : SearchIterator_ElementComparisonType[]
   static readonly ANY_BASE_WEIGHT_IS_WILDCARD: SearchIterator_ElementComparisonType
   static readonly PATTERN_BASE_WEIGHT_IS_WILDCARD: SearchIterator_ElementComparisonType
   static readonly STANDARD_ELEMENT_COMPARISON: SearchIterator_ElementComparisonType
@@ -2284,6 +2374,9 @@ export declare const SymbolTable: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : TimeZoneFormat_GMTOffsetPatternType
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : TimeZoneFormat_GMTOffsetPatternType[]
   static readonly NEGATIVE_H: TimeZoneFormat_GMTOffsetPatternType
   static readonly NEGATIVE_HM: TimeZoneFormat_GMTOffsetPatternType
   static readonly NEGATIVE_HMS: TimeZoneFormat_GMTOffsetPatternType
@@ -2298,6 +2391,9 @@ export declare const SymbolTable: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : TimeZoneFormat_ParseOption
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : TimeZoneFormat_ParseOption[]
   static readonly ALL_STYLES: TimeZoneFormat_ParseOption
   static readonly TZ_DATABASE_ABBREVIATIONS: TimeZoneFormat_ParseOption
 }
@@ -2308,6 +2404,9 @@ export declare const SymbolTable: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : TimeZoneFormat_Style
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : TimeZoneFormat_Style[]
   static readonly EXEMPLAR_LOCATION: TimeZoneFormat_Style
   static readonly GENERIC_LOCATION: TimeZoneFormat_Style
   static readonly GENERIC_LONG: TimeZoneFormat_Style
@@ -2336,6 +2435,9 @@ export declare const SymbolTable: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : TimeZoneFormat_TimeType
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : TimeZoneFormat_TimeType[]
   static readonly DAYLIGHT: TimeZoneFormat_TimeType
   static readonly STANDARD: TimeZoneFormat_TimeType
   static readonly UNKNOWN: TimeZoneFormat_TimeType
@@ -2361,6 +2463,9 @@ export declare const SymbolTable: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : TimeZoneNames_NameType
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : TimeZoneNames_NameType[]
   static readonly EXEMPLAR_LOCATION: TimeZoneNames_NameType
   static readonly LONG_DAYLIGHT: TimeZoneNames_NameType
   static readonly LONG_GENERIC: TimeZoneNames_NameType
@@ -2590,6 +2695,9 @@ export declare const UnicodeMatcher: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : UnicodeSet_ComparisonStyle
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : UnicodeSet_ComparisonStyle[]
   static readonly LEXICOGRAPHIC: UnicodeSet_ComparisonStyle
   static readonly LONGER_FIRST: UnicodeSet_ComparisonStyle
   static readonly SHORTER_FIRST: UnicodeSet_ComparisonStyle
@@ -2607,6 +2715,9 @@ export declare const UnicodeMatcher: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : UnicodeSet_SpanCondition
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : UnicodeSet_SpanCondition[]
   static readonly CONDITION_COUNT: UnicodeSet_SpanCondition
   static readonly CONTAINED: UnicodeSet_SpanCondition
   static readonly NOT_CONTAINED: UnicodeSet_SpanCondition
@@ -2651,6 +2762,9 @@ export declare const UnicodeMatcher: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : UnicodeSetSpanner_CountMethod
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : UnicodeSetSpanner_CountMethod[]
   static readonly MIN_ELEMENTS: UnicodeSetSpanner_CountMethod
   static readonly WHOLE_SPAN: UnicodeSetSpanner_CountMethod
 }
@@ -2661,6 +2775,9 @@ export declare const UnicodeMatcher: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : UnicodeSetSpanner_TrimOption
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : UnicodeSetSpanner_TrimOption[]
   static readonly BOTH: UnicodeSetSpanner_TrimOption
   static readonly LEADING: UnicodeSetSpanner_TrimOption
   static readonly TRAILING: UnicodeSetSpanner_TrimOption

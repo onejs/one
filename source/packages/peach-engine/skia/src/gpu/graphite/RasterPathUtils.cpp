@@ -962,4 +962,18 @@ void LargeMaskKeys::compact(Recorder* recorder) {
     }
 }
 
+void LargeMaskKeys::freeGpuResources(Recorder* recorder) {
+    ProxyCache* proxyCache = recorder->priv().proxyCache();
+    fLastUse.foreach([proxyCache](const skgpu::UniqueKey& key, const Use&) {
+        proxyCache->remove(key);
+    });
+    fScaleSources.foreach([proxyCache](const skgpu::UniqueKey&, const ScaleSource& source) {
+        proxyCache->remove(source.fKey);
+    });
+    fLastUse.reset();
+    fPlacements.reset();
+    fScaleSources.reset();
+    fWindows.reset();
+}
+
 }  // namespace skgpu::graphite

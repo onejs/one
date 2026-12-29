@@ -2,6 +2,7 @@
 
 #include "layer_curve.h"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -29,38 +30,35 @@ constexpr int64_t kUnit = 4096;
 // one clipped edge in 1/4096 fixed point: it runs from (x0, y0) down the row axis to y1. slope
 // is dx/dy and inverse is dy/dx, both scaled by 4096 and truncated toward zero.
 struct Edge {
-    int64_t x0, y0, y1, minX, maxX, slope, inverse, x;
+    int64_t x0, y0, y1, slope, inverse, x;
     int direction;
 };
 
 struct SliceEdge {
-    int index;
+    Edge* edge;
     int64_t key;
-    int64_t slope;
+
+    bool operator<(const SliceEdge& other) const {
+        return key != other.key ? key < other.key : edge->slope < other.edge->slope;
+    }
 };
 
 struct RowEdge {
-    int index;
+    Edge* edge;
     int64_t minX;
     int64_t maxX;
 };
 
-struct RowDelta {
-    int32_t x;
-    int64_t delta;
-};
-
-constexpr size_t kMaxSparseDeltas = 256;
-
 struct RasterizerScratch {
     std::vector<peach_layer_curve::ArcPiece> arcs;
     std::vector<Edge> edges;
-    std::vector<int64_t> pixels;
-    std::vector<RowDelta> deltas;
+    std::vector<int64_t> deltas;
+    std::vector<uint64_t> touched, groups;
     std::vector<int> active;
     std::vector<RowEdge> rowEdges;
     std::vector<SliceEdge> slice;
-    std::vector<int64_t> cuts;
+    uint64_t cuts[64]{};
+    uint8_t changed[kUnit]{};
 };
 
 inline RasterizerScratch& rasterizerScratch() {
@@ -111,8 +109,6 @@ private:
     // an axis-aligned image quad quantizes its edge to 255 levels, a bitmap path to 256
     bool imageQuad_;
     RasterizerScratch& scratch_;
-    bool dense_ = false;
-    int low_ = 0, high_ = -1;
     std::vector<CoverageSpan> spans_;
 
     bool parseCommands(const double* commands, int count) {
@@ -200,10 +196,7 @@ private:
         if (dx && dy * kUnit / dx == 0) bx = ax = (ax + bx) >> 1;
         const int64_t run = bx - ax;
         const int64_t slope = run * kUnit / dy;
-        const int64_t endX = ax + (((by - ay) * slope) >> 12);
-        const int64_t minX = std::min(ax, endX) - 1;
-        const int64_t maxX = std::max(ax, endX) + 1;
-        scratch_.edges.push_back({ax, ay, by, minX, maxX, slope, run ? dy * kUnit / run : 0, ax, direction});
+        scratch_.edges.push_back({ax, ay, by, slope, run ? dy * kUnit / run : 0, ax, direction});
     }
 
     static Point midpoint(Point a, Point b) { return {(a.x + b.x) / 2, (a.y + b.y) / 2}; }
@@ -248,108 +241,47 @@ private:
 
     static int64_t edgeX(const Edge& e, int64_t y) { return e.x0 + (((y - e.y0) * e.slope) >> 12); }
 
-    static void sortDeltas(std::vector<RowDelta>& deltas) {
-        const size_t n = deltas.size();
-        if (n <= 32) {
-            for (size_t i = 1; i < n; ++i) {
-                const RowDelta v = deltas[i];
-                size_t j = i;
-                while (j > 0 && deltas[j - 1].x > v.x) {
-                    deltas[j] = deltas[j - 1];
-                    --j;
-                }
-                deltas[j] = v;
-            }
-        } else {
-            std::sort(deltas.begin(), deltas.end(),
-                [](const RowDelta& a, const RowDelta& b) { return a.x < b.x; });
-        }
+    // mark changed positions so long flat spans never need a per-pixel pass.
+    void addDelta(int x, int64_t delta) {
+        auto& word = scratch_.deltas[x];
+        const bool marked = word != 0;
+        word += delta;
+        if (marked) return;
+        const int block = x >> 6;
+        // a second bitset skips untouched blocks even on wide, sparse rows.
+        auto& bits = scratch_.touched[block];
+        if (!bits) scratch_.groups[block >> 6] |= uint64_t{1} << (block & 63);
+        bits |= uint64_t{1} << (x & 63);
     }
 
-    void pushDelta(int32_t x, int64_t delta) {
-        auto& deltas = scratch_.deltas;
-        if (!deltas.empty() && deltas.back().x == x) {
-            deltas.back().delta += delta;
-            if (deltas.back().delta == 0) deltas.pop_back();
-            return;
-        }
-        deltas.push_back({x, delta});
-    }
-
-    void spillToDense() {
-        const size_t pixNeeded = static_cast<size_t>(width_) + 2;
-        if (scratch_.pixels.size() < pixNeeded) scratch_.pixels.assign(pixNeeded, 0);
-        dense_ = true;
-        auto& deltas = scratch_.deltas;
-        if (deltas.empty()) return;
-        sortDeltas(deltas);
-        auto* pix = scratch_.pixels.data();
-        int64_t word = 0;
-        int firstNonZero = width_ + 1;
-        int lastNonZero = -1;
-        const size_t n = deltas.size();
-        size_t i = 0;
-        while (i < n) {
-            const int x = deltas[i].x;
-            if (x >= width_) break;
-            do {
-                word += deltas[i].delta;
-                ++i;
-            } while (i < n && deltas[i].x == x);
-            const int nextX = i < n ? std::min(deltas[i].x, width_) : width_;
-            if (word != 0) {
-                for (int p = x; p < nextX; ++p) pix[p] += word;
-                if (x < firstNonZero) firstNonZero = x;
-                if (nextX - 1 > lastNonZero) lastNonZero = nextX - 1;
-            }
-        }
-        if (firstNonZero <= lastNonZero) {
-            if (firstNonZero < low_) low_ = firstNonZero;
-            if (lastNonZero > high_) high_ = lastNonZero;
-        }
-        deltas.clear();
-    }
-
-    void addRange(int64_t x0, int64_t x1, int64_t amount) {
-        if (amount == 0) return;
-        x0 = std::max<int64_t>(x0, 0);
-        x1 = std::min<int64_t>(x1, width_);
-        if (x0 >= x1) return;
-        if (!dense_) {
-            if (scratch_.deltas.size() + 2 > coverage::kMaxSparseDeltas) {
-                spillToDense();
-            } else {
-                pushDelta(static_cast<int32_t>(x0), amount);
-                if (x1 < width_) pushDelta(static_cast<int32_t>(x1), -amount);
-                return;
-            }
-        }
-        auto* pix = scratch_.pixels.data();
-        const int start = static_cast<int>(x0);
-        const int end = static_cast<int>(x1);
-        for (int p = start; p < end; ++p) pix[p] += amount;
-        if (start < low_) low_ = start;
-        if (end - 1 > high_) high_ = end - 1;
-    }
-
-    void touch(int64_t pixel, int64_t amount) {
-        if (pixel < 0 || pixel >= width_ || amount == 0) return;
-        addRange(pixel, pixel + 1, amount);
+    void touch(int64_t pixel, int64_t amount, int64_t before = 0, int64_t after = 0) {
+        if (pixel < 0 || pixel >= width_) return;
+        const int x = static_cast<int>(pixel);
+        if (amount != before) addDelta(x, amount - before);
+        if (amount != after && x + 1 < width_) addDelta(x + 1, after - amount);
     }
 
     // one edge over one slice [ys, ye): the corner-triangle area terms for the pixels it passes
     // through, signed by whether the edge opens (+1), closes (-1) or stays inside the filled
-    // region (0). returns the edge's x at ye.
-    int64_t contribute(Edge& e, int64_t ys, int64_t ye, int sign) {
-        const int64_t h = ye - ys, xs = e.x, xe = edgeX(e, ye);
-        e.x = xe;
-        if (!sign) return xe;
+    // region (0). keep single-column triangles with the partial pixel at xe.
+    static int64_t sameColumn(int64_t xs, int64_t xe, int64_t h, int sign) {
+        return xe < 0 ? 0 : sign * (((xe - xs) * h) << 3);
+    }
+
+    int64_t crossColumns(const Edge& e, int64_t xs, int64_t ys, int64_t h, int sign) {
+        const int64_t xe = e.x;
         const int64_t x0 = e.x0, y0 = e.y0, f = e.inverse;
+        const auto endTriangle = [&](int64_t p, int64_t wl, int64_t yb) -> int64_t {
+            const int64_t area = sign * (((xe - wl) * (h + yb - ys)) << 3);
+            if (p >= 0 && p == (xe >> 12)) return area;
+            touch(p, area);
+            return 0;
+        };
         if (f >= 1) {
             const int64_t xb = (xs & ~0xfffLL) + kUnit;
             if (xb >= xe) {
                 touch(xs >> 12, sign * (((xe - xs) * h) << 3));
-                return xe;
+                return 0;
             }
             int64_t yb = y0 + (((xb - x0) * f) >> 12), p = xs >> 12, wl = xb;
             touch(p++, sign * (((xb - xs) * (yb - ys)) << 3));
@@ -358,13 +290,9 @@ private:
                 yb += f;
                 wl += kUnit;
             }
-            touch(p, sign * (((xe - wl) * (h + yb - ys)) << 3));
+            return endTriangle(p, wl, yb);
         } else {
             const int64_t px = xs & ~0xfffLL;
-            if (px <= xe) {
-                touch(xs >> 12, sign * (((xe - xs) * h) << 3));
-                return xe;
-            }
             int64_t yb = y0 + (((px - x0) * f) >> 12), p = xs >> 12, wl = px;
             touch(p--, sign * (((px - xs) * (yb - ys)) << 3));
             while (wl - kUnit > xe) {
@@ -372,28 +300,23 @@ private:
                 yb -= f;
                 wl -= kUnit;
             }
-            touch(p, sign * (((xe - wl) * (h + yb - ys)) << 3));
+            return endTriangle(p, wl, yb);
         }
-        return xe;
     }
 
     // the filled box between two edges at the slice end.
-    void fillBetween(int64_t xl, int64_t xr, int64_t h) {
+    void fillBetween(int64_t xl, int64_t xr, int64_t h, int64_t left, int64_t right) {
         xr = std::min<int64_t>(xr, static_cast<int64_t>(width_) << 12);
         xl = std::max<int64_t>(xl, 0);
-        const int64_t first = xl >> 12, inner = (xr >> 12) - first - 1;
-        if (inner < 0) {
-            touch(first, (h << 4) * (xr - xl));
+        const int64_t first = xl >> 12, last = xr >> 12;
+        if (last <= first) {
+            touch(first, (h << 4) * (xr - xl) + left + right);
             return;
         }
-        touch(first, (h - (((xl & 0xfff) * h) >> 12)) << 16);
-        if (inner > 0) {
-            const int64_t full = h << 16;
-            const int64_t start = first + 1;
-            const int64_t end = std::min<int64_t>(start + inner, static_cast<int64_t>(width_));
-            if (start < end) addRange(start, end, full);
-        }
-        touch(first + 1 + inner, (h << 4) * (xr - ((xr >> 12) << 12)));
+        // the partial pixels step directly into and out of the flat interior.
+        const int64_t full = h << 16;
+        touch(first, ((h - (((xl & 0xfff) * h) >> 12)) << 16) + left, 0, full);
+        touch(last, (h << 4) * (xr & 0xfff) + right, full, 0);
     }
 
     // shape layers sum signed areas before saturating the pixel. bitmap
@@ -406,18 +329,16 @@ private:
     template<typename EmitSpan>
     void scan(EmitSpan&& emitSpan) {
         auto& edges = scratch_.edges;
-        if (edges.empty()) return;
-        dense_ = false;
-        scratch_.deltas.clear();
-        if (scratch_.deltas.capacity() < coverage::kMaxSparseDeltas) {
-            scratch_.deltas.reserve(coverage::kMaxSparseDeltas);
+        if (edges.empty() || width_ <= 0) return;
+        const size_t width = static_cast<size_t>(width_);
+        if (scratch_.deltas.size() < width) {
+            scratch_.deltas.resize(width);
+            scratch_.touched.resize((width + 63) / 64);
+            scratch_.groups.resize((width + 4095) / 4096);
         }
-        low_ = width_ + 1;
-        high_ = -1;
         std::sort(edges.begin(), edges.end(), [](const Edge& a, const Edge& b) { return a.y0 < b.y0; });
         auto& active = scratch_.active;
         auto& slice = scratch_.slice;
-        auto& cuts = scratch_.cuts;
         active.clear();
         size_t next = 0;
         int64_t row = edges.front().y0 >> 12;
@@ -436,34 +357,40 @@ private:
                 continue;
             }
             if (row >= height_) break;
-            scanRow(row, ys, active, slice, cuts, emitSpan);
+            scanRow(row, ys, active, slice, emitSpan);
             ++row;
         }
     }
 
     template<typename EmitSpan>
     void scanRow(int64_t row, int64_t ys, const std::vector<int>& active, std::vector<SliceEdge>& slice,
-            std::vector<int64_t>& cuts, EmitSpan&& emitSpan) {
+            EmitSpan&& emitSpan) {
         auto& edges = scratch_.edges;
         auto& rowEdges = scratch_.rowEdges;
         const int64_t rowEnd = ys + kUnit;
         const size_t nActive = active.size();
-        cuts.assign(1, rowEnd);
+        // row cuts lie on the 4096 subpixel boundaries after ys. enumerate each height once.
+        auto& cuts = scratch_.cuts;
+        uint64_t groups = 0;
+        const auto cut = [&](int64_t y) {
+            const int offset = static_cast<int>(y - ys - 1);
+            cuts[offset >> 6] |= uint64_t{1} << (offset & 63);
+            groups |= uint64_t{1} << (offset >> 6);
+        };
+        cut(rowEnd);
         rowEdges.clear();
         if (nActive >= 2) rowEdges.reserve(nActive);
+        bool rowOrdered = nActive >= 2;
         bool rowNeedsSort = false;
         for (const int i : active) {
-            const Edge& e = edges[i];
-            if (e.y0 > ys && e.y0 < rowEnd) cuts.push_back(e.y0);
-            if (e.y1 > ys && e.y1 < rowEnd) cuts.push_back(e.y1);
+            Edge& e = edges[i];
             if (nActive >= 2) {
-                const int64_t lo = e.y0 > ys ? e.y0 : ys;
                 const int64_t hi = e.y1 < rowEnd ? e.y1 : rowEnd;
-                const int64_t x0 = edgeX(e, lo);
+                const int64_t x0 = e.x;
                 const int64_t x1 = e.slope == 0 ? x0 : edgeX(e, hi);
                 const int64_t rMin = (x0 < x1 ? x0 : x1) - 1;
                 rowNeedsSort |= !rowEdges.empty() && rowEdges.back().minX > rMin;
-                rowEdges.push_back({i, rMin, (x0 > x1 ? x0 : x1) + 1});
+                rowEdges.push_back({&e, rMin, (x0 > x1 ? x0 : x1) + 1});
             }
         }
         if (nActive >= 2) {
@@ -474,49 +401,99 @@ private:
             }
             for (size_t a = 0; a < nActive; ++a) {
                 const RowEdge& ra = rowEdges[a];
-                const Edge& p = edges[ra.index];
+                const Edge& p = *ra.edge;
                 for (size_t b = a + 1; b < nActive; ++b) {
                     const RowEdge& rb = rowEdges[b];
                     if (rb.minX >= ra.maxX) break;
-                    const Edge& q = edges[rb.index];
+                    const Edge& q = *rb.edge;
                     const int64_t lo = std::max({p.y0, q.y0, ys}), hi = std::min({p.y1, q.y1, rowEnd});
                     if (lo >= hi) continue;
                     const int64_t dl = edgeX(p, lo) - edgeX(q, lo);
                     const int64_t dh = edgeX(p, hi) - edgeX(q, hi);
+                    // only reuse the row order when the quantized midpoints cannot tie.
+                    if (rowOrdered && (dl >= -1 || dh >= -1)) {
+                        const bool opening = p.slope < q.slope;
+                        const int64_t y = opening ? lo : hi;
+                        const int64_t dx = (p.x0 - q.x0) * kUnit +
+                            (y - p.y0) * p.slope - (y - q.y0) * q.slope;
+                        rowOrdered = dx <= (opening ? 0 : -kUnit);
+                    }
                     if ((dl == 0) || (dh == 0) || ((dl < 0) == (dh < 0))) continue;
                     // a crossing event lands one past the floor of the lines' intersection
                     const int64_t crossing = floorDiv(((q.x0 - p.x0) << 12) + p.y0 * p.slope - q.y0 * q.slope,
                         p.slope - q.slope) + 1;
-                    if (crossing > lo && crossing < hi) cuts.push_back(crossing);
+                    if (crossing > lo && crossing < hi) cut(crossing);
                 }
             }
         }
-        if (cuts.size() > 1) {
-            if (cuts.size() <= 16) {
-                for (size_t i = 1; i < cuts.size(); ++i) {
-                    const int64_t v = cuts[i];
-                    size_t j = i;
-                    while (j > 0 && cuts[j - 1] > v) { cuts[j] = cuts[j - 1]; --j; }
-                    cuts[j] = v;
-                }
-            } else {
-                std::sort(cuts.begin(), cuts.end());
-            }
-            size_t uniq = 1;
-            for (size_t i = 1; i < cuts.size(); ++i) {
-                if (cuts[i] != cuts[uniq - 1]) cuts[uniq++] = cuts[i];
-            }
-            cuts.resize(uniq);
+        const auto byIndex = [&](size_t i) -> Edge& {
+            return rowOrdered ? *rowEdges[i].edge : edges[active[i]];
+        };
+        // up to 64 edges can enter or leave at most twice each within this row.
+        auto& changed = scratch_.changed;
+        uint8_t links[128];
+        uint64_t mask = 0;
+        const bool indexed = nActive <= 64;
+        const auto boundary = [&](int64_t y, size_t index) {
+            cut(y);
+            if (!indexed) return;
+            auto& head = changed[y - ys];
+            links[index] = head;
+            head = static_cast<uint8_t>(index + 1);
+        };
+        for (size_t i = 0; i < nActive; ++i) {
+            const auto& e = byIndex(i);
+            if (e.y0 > ys) boundary(e.y0, 2 * i);
+            else if (indexed) mask |= uint64_t{1} << i;
+            if (e.y1 < rowEnd) boundary(e.y1, 2 * i + 1);
         }
         int64_t cursor = ys;
-        for (const int64_t end : cuts) {
+        while (groups) {
+            const int i = std::countr_zero(groups);
+            auto& bits = cuts[i];
+            const int64_t end = ys + i * 64 + std::countr_zero(bits) + 1;
+            bits &= bits - 1;
+            if (!bits) groups &= groups - 1;
+            int winding = 0;
+            int64_t previous = 0, carry = 0;
+            const auto accumulate = [&](Edge& e) {
+                const int before = coverageWeight(winding);
+                winding += e.direction;
+                const int sign = coverageWeight(winding) - before;
+                const int64_t xs = e.x;
+                e.x = edgeX(e, end);
+                const int64_t triangle = !sign ? 0 : (xs >> 12) == (e.x >> 12)
+                    ? sameColumn(xs, e.x, end - cursor, sign) : crossColumns(e, xs, cursor, end - cursor, sign);
+                if (before && e.x > previous) {
+                    fillBetween(previous, e.x, before * (end - cursor), carry, triangle);
+                    carry = 0;
+                } else {
+                    if (carry) touch(previous >> 12, carry);
+                    carry = triangle;
+                }
+                previous = e.x;
+            };
+            auto& head = changed[cursor - ys];
+            while (head) {
+                const unsigned entry = head - 1;
+                mask ^= uint64_t{1} << (entry >> 1);
+                head = links[entry];
+            }
             slice.clear();
-            const int64_t sumY = cursor + end;
-            for (const int i : active) {
-                const Edge& e = edges[i];
-                if (e.y0 <= cursor && cursor < e.y1) {
-                    const int64_t key = e.x0 + (((sumY - 2 * e.y0) * e.slope) >> 13);
-                    slice.push_back({i, key, e.slope});
+            const auto visit = [&](Edge& e) {
+                if (rowOrdered) accumulate(e);
+                else {
+                    const int64_t key = e.x0 + (((cursor + end - 2 * e.y0) * e.slope) >> 13);
+                    slice.push_back({&e, key});
+                }
+            };
+            if (indexed) {
+                for (auto bits = mask; bits; bits &= bits - 1)
+                    visit(byIndex(std::countr_zero(bits)));
+            } else {
+                for (size_t j = 0; j < nActive; ++j) {
+                    auto& e = byIndex(j);
+                    if (e.y0 <= cursor && cursor < e.y1) visit(e);
                 }
             }
             const size_t nSlice = slice.size();
@@ -524,27 +501,17 @@ private:
                 for (size_t i = 1; i < nSlice; ++i) {
                     const SliceEdge v = slice[i];
                     size_t j = i;
-                    while (j > 0 && (slice[j - 1].key > v.key || (slice[j - 1].key == v.key && slice[j - 1].slope > v.slope))) {
+                    while (j > 0 && v < slice[j - 1]) {
                         slice[j] = slice[j - 1];
                         --j;
                     }
                     slice[j] = v;
                 }
             } else {
-                std::sort(slice.begin(), slice.end(), [](const SliceEdge& a, const SliceEdge& b) {
-                    return a.key != b.key ? a.key < b.key : a.slope < b.slope;
-                });
+                std::sort(slice.begin(), slice.end());
             }
-            int winding = 0;
-            int64_t previous = 0;
-            for (const SliceEdge& se : slice) {
-                Edge& e = edges[se.index];
-                const int before = coverageWeight(winding);
-                winding += e.direction;
-                const int64_t x = contribute(e, cursor, end, coverageWeight(winding) - before);
-                if (before && x > previous) fillBetween(previous, x, before * (end - cursor));
-                previous = x;
-            }
+            for (const auto& entry : slice) accumulate(*entry.edge);
+            if (carry) touch(previous >> 12, carry);
             cursor = end;
         }
         emitRow(static_cast<int>(row), emitSpan);
@@ -561,54 +528,31 @@ private:
     template<typename EmitSpan>
     void emitRow(int row, EmitSpan&& emitSpan) {
         const int y = height_ - 1 - row;
-        int run = 0, runAlpha = 0, runStart = 0;
-        const auto flush = [&](int end) {
-            if (run && runAlpha) emitSpan(runStart, y, end - runStart, runAlpha);
-            run = 0;
-        };
-        if (!dense_) {
-            auto& deltas = scratch_.deltas;
-            if (deltas.empty()) return;
-            sortDeltas(deltas);
-            int64_t word = 0;
-            const size_t n = deltas.size();
-            size_t i = 0;
-            while (i < n) {
-                const int x = deltas[i].x;
-                if (x >= width_) break;
-                do {
-                    word += deltas[i].delta;
-                    ++i;
-                } while (i < n && deltas[i].x == x);
-                const int alpha = alphaFromWord(word);
-                if (!run || alpha != runAlpha) {
-                    flush(x);
-                    run = 1;
-                    runAlpha = alpha;
+        int runAlpha = 0, runStart = 0;
+        int64_t word = 0;
+        const int groups = (width_ - 1) / 4096 + 1;
+        for (int group = 0; group < groups; ++group) {
+            uint64_t blocks = scratch_.groups[group];
+            scratch_.groups[group] = 0;
+            while (blocks) {
+                const int i = group * 64 + std::countr_zero(blocks);
+                blocks &= blocks - 1;
+                uint64_t bits = scratch_.touched[i];
+                scratch_.touched[i] = 0;
+                while (bits) {
+                    const int x = i * 64 + std::countr_zero(bits);
+                    bits &= bits - 1;
+                    word += scratch_.deltas[x];
+                    scratch_.deltas[x] = 0;
+                    const int alpha = alphaFromWord(word);
+                    if (alpha == runAlpha) continue;
+                    if (runAlpha) emitSpan(runStart, y, x - runStart, runAlpha);
                     runStart = x;
+                    runAlpha = alpha;
                 }
             }
-            flush(width_);
-            deltas.clear();
-            return;
         }
-        if (low_ <= high_) {
-            const int endX = std::min(high_ + 1, width_);
-            auto* pix = scratch_.pixels.data();
-            for (int x = low_; x < endX; ++x) {
-                const int alpha = alphaFromWord(pix[x]);
-                if (run && alpha == runAlpha) continue;
-                flush(x);
-                run = 1;
-                runAlpha = alpha;
-                runStart = x;
-            }
-            flush(endX);
-            std::memset(pix + low_, 0, static_cast<size_t>(high_ - low_ + 1) * sizeof(int64_t));
-        }
-        low_ = width_ + 1;
-        high_ = -1;
-        dense_ = false;
+        if (runAlpha) emitSpan(runStart, y, width_ - runStart, runAlpha);
     }
 
     void emit(int x, int y, int spanWidth, int alpha) {

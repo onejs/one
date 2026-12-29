@@ -1,13 +1,13 @@
 ---
 title: "Desktop apps"
-description: "Build native AppKit and GTK desktop apps with multi-window _desktop.ts declarations, docked windows, menus, and _commands.ts shortcuts."
+description: "Build, run and test One apps on macOS, Linux and Windows. Use native windows, menus, shortcuts and platform SDKs."
 ---
 
-One compiles the same React, HTML and CSS into desktop apps: AppKit on macOS and GTK 4 on Linux, both drawn by the shared C++ layout, CSS, input and rendering core.
+One runs the same React, HTML and CSS on macOS, Linux and Windows. The three hosts share a rendering core and use AppKit, GTK 4 and WinUI for native controls.
 
 ## Declaring windows and menus
 
-Declare your app's windows in `routes/_desktop.ts` with `defineDesktop` from `one/desktop`. Include a `main` window with its route and default size.
+On macOS and Linux, declare your app's windows in `routes/_desktop.ts` with `defineDesktop` from `one/desktop`. Include a `main` window with its route and default size. Windows opens one app window and ignores `_desktop.ts`.
 
 ```ts fileName=routes/_desktop.ts
 import { defineDesktop } from 'one/desktop'
@@ -87,9 +87,9 @@ export function WorkspaceShortcuts({ onFocusSearch }: { onFocusSearch: () => voi
 
 ## Platform files for desktop
 
-Use `.desktop.tsx` for code shared by macOS and Linux, and `.macos.tsx` or `.linux.tsx` for one OS. On the desktop, a file resolves in this order:
+Use `.desktop.tsx` for a route shared by macOS, Linux and Windows. One resolves desktop routes in this order.
 
-1. Exact OS suffix (`.macos.tsx` or `.linux.tsx`)
+1. Exact OS suffix (`.macos.tsx`, `.linux.tsx` or `.windows.tsx`)
 2. `.desktop.tsx`
 3. `.native.tsx`
 4. Unsuffixed `.tsx`
@@ -98,9 +98,38 @@ Web, iOS, and Android never load `.desktop` files.
 
 On macOS, `one/macos` has the AppKit controls. On Linux, `onLinuxDesktopEvent` from `one` subscribes to GTK desktop events, and desktop features include GTK right-click context menus (`Menu` and `ContextMenu`), standard CSS `cursor` values, persisted window size and fullscreen state, and Wayland transient child windows.
 
-## Building and testing for macOS and Linux
+## Windows controls and SDK imports
 
-Run `one check --target macos` or `one check --target linux` first. `one` downloads the build support for each target the first time you build it.
+Import `Windows` from `one/desktop` for WinUI buttons, toggles, menus and scroll views. A Windows route can also use the system file picker and read clipboard text directly. These are the first Windows SDK bindings. One generates them from Windows metadata.
+
+```ts fileName=notes.windows.ts
+import { Clipboard, StandardDataFormats } from 'one/windows/Windows.ApplicationModel.DataTransfer'
+import { FileOpenPicker } from 'one/windows/Windows.Storage.Pickers'
+import type { StorageFile } from 'one/windows/Windows.Storage'
+
+export async function chooseNote(): Promise<StorageFile | null> {
+  const picker = new FileOpenPicker()
+  picker.fileTypeFilter.append('.md')
+  return picker.pickSingleFileAsync()
+}
+
+export async function pasteText() {
+  const item = Clipboard.getContent()
+  if (item.contains(StandardDataFormats.text)) return item.getTextAsync()
+}
+```
+
+Call these functions from a user action in the foreground window. The picker returns a file with `name` and `path`, or `null` if the user cancels. Handle errors from both calls in the app.
+
+## Building and testing
+
+Run `one check --target macos`, `one check --target linux` or `one check --target windows` first. One downloads build support for each target the first time you build it.
 
 - **macOS**: on an Apple Silicon Mac with Xcode, run `one build --target macos --outdir ./build-macos`, and test with `one test --target macos --app ./build-macos/MyApp.app`.
 - **Linux**: on Linux `x86_64`, run `one build --target linux --outdir ./build-linux`, start `./build-linux/linux/run`, or run `one test --target linux --app ./build-linux/linux/run`. The app needs a Wayland session with a Vulkan driver, GTK 4 and libadwaita.
+- On **Windows x64**, use `one dev --target windows` to open the app and reload it on edits. Build and test the executable from PowerShell.
+
+```powershell
+one build --target windows
+one test --target windows --app .\.one\native\windows\one-windows-host.exe
+```

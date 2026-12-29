@@ -51,6 +51,10 @@ export abstract class ElementGeometry {
   abstract readonly id: string
   abstract readonly tagName: string
 
+  styleNode(_property: string) {
+    return this.node
+  }
+
   // a removed element has no box and does not scroll, as when detached in a browser
   get isConnected() {
     const { node, container } = this

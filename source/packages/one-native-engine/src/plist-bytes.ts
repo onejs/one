@@ -1,5 +1,5 @@
-import assert from 'node:assert/strict'
 import { parsePlistSource } from 'peachsim/plist'
+import { isBinaryPlist, readBinaryPlist } from './binary-plist'
 
 export interface ParseBinaryPlistOptions {
   strict?: boolean
@@ -18,129 +18,13 @@ export function parseBinaryPlist(
   source: Uint8Array,
   options: ParseBinaryPlistOptions = {},
 ): unknown {
-  const bytes = Buffer.isBuffer(source) ? source : Buffer.from(source)
-  assert(bytes.length >= 40, 'binary plist is too short')
-  assert(bytes.toString('ascii', 0, 8) === 'bplist00', 'invalid binary plist header')
-  const trailer = bytes.length - 32
-  const offsetWidth = bytes[trailer + 6]!
-  const refWidth = bytes[trailer + 7]!
-  assert(offsetWidth > 0 && offsetWidth <= 8 && refWidth > 0 && refWidth <= 8)
-  const count = Number(bytes.readBigUInt64BE(trailer + 8))
-  const root = Number(bytes.readBigUInt64BE(trailer + 16))
-  const table = Number(bytes.readBigUInt64BE(trailer + 24))
-  assert(
-    table >= 8 &&
-      table < trailer &&
-      count > 0 &&
-      count <= (trailer - table) / offsetWidth,
-  )
-  const unsigned = (at: number, width: number): bigint => {
-    assert(at >= 8 && at + width <= trailer)
-    let result = 0n
-    for (let i = at; i < at + width; i++) result = result * 256n + BigInt(bytes[i]!)
-    return result
-  }
-  const cache = new Map<number, unknown>()
-  const visiting = new Set<number>()
-  const visit = (ref: number): unknown => {
-    assert(ref >= 0 && ref < count && !visiting.has(ref))
-    if (cache.has(ref)) return cache.get(ref)
-    visiting.add(ref)
-    const at = Number(unsigned(table + ref * offsetWidth, offsetWidth))
-    assert(at >= 8 && at < table)
-    const marker = bytes[at]!
-    const type = marker >> 4
-    let length = marker & 15
-    let data = at + 1
-    if (length === 15 && [4, 5, 6, 7, 10, 12, 13].includes(type)) {
-      assert(data < table && bytes[data]! >> 4 === 1)
-      const width = 2 ** (bytes[data]! & 15)
-      assert(width <= 8 && data + 1 + width <= table)
-      length = Number(unsigned(data + 1, width))
-      data += 1 + width
-    }
-    const end = (size: number): number => {
-      assert(Number.isSafeInteger(size) && data + size <= table)
-      return data + size
-    }
-    const references = (total: number): unknown[] => {
-      end(total * refWidth)
-      return Array.from({ length: total }, (_, i) =>
-        visit(Number(unsigned(data + i * refWidth, refWidth))),
-      )
-    }
-    let value: unknown
-    switch (type) {
-      case 0:
-        if (!options.strict && marker === 0) {
-          value = null
-          break
-        }
-        assert(marker === 8 || marker === 9)
-        value = marker === 9
-        break
-      case 1: {
-        const size = 2 ** length
-        assert(size <= 16)
-        end(size)
-        const raw = unsigned(data, size)
-        const signed = size >= 8 ? BigInt.asIntN(size * 8, raw) : raw
-        value = options.onInteger ? options.onInteger(signed) : defaultInteger(signed)
-        break
-      }
-      case 2: {
-        assert(length === 2 || length === 3)
-        end(2 ** length)
-        const real = length === 2 ? bytes.readFloatBE(data) : bytes.readDoubleBE(data)
-        value = options.onReal ? options.onReal(real) : real
-        break
-      }
-      case 3:
-        assert(length === 3)
-        end(8)
-        value = new Date(Date.UTC(2001, 0, 1) + bytes.readDoubleBE(data) * 1000)
-        break
-      case 4:
-        value = bytes.subarray(data, end(length))
-        break
-      case 5:
-        value = bytes.toString('ascii', data, end(length))
-        break
-      case 6:
-        value = Buffer.from(bytes.subarray(data, end(length * 2)))
-          .swap16()
-          .toString('utf16le')
-        break
-      case 7:
-        value = bytes.toString('utf8', data, end(length))
-        break
-      case 8: {
-        if (options.strict) throw new Error(`unsupported binary plist type ${type}`)
-        const size = length + 1
-        assert(size >= 1 && size <= 8)
-        end(size)
-        value = { UID: Number(unsigned(data, size)) }
-        break
-      }
-      case 10:
-      case 12:
-        value = references(length)
-        break
-      case 13: {
-        const elements = references(length * 2)
-        const keys = elements.slice(0, length)
-        assert(keys.every((key) => typeof key === 'string'))
-        value = Object.fromEntries(keys.map((key, i) => [key, elements[length + i]]))
-        break
-      }
-      default:
-        throw new Error(`unsupported binary plist type ${type}`)
-    }
-    visiting.delete(ref)
-    cache.set(ref, value)
-    return value
-  }
-  return visit(root)
+  return readBinaryPlist<unknown>(source, {
+    onInteger: options.onInteger ?? defaultInteger,
+    onReal: options.onReal,
+    onData: (bytes) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length),
+    onUID: options.strict ? undefined : (UID) => ({ UID }),
+    nullValue: options.strict ? undefined : null,
+  })
 }
 
 export function parsePlistBytes(
@@ -148,9 +32,7 @@ export function parsePlistBytes(
   parseXml: (source: string) => unknown = parsePlistSource,
 ): unknown {
   const bytes = Buffer.from(source)
-  return bytes.subarray(0, 8).toString('ascii') === 'bplist00'
-    ? parseBinaryPlist(bytes)
-    : parseXml(bytes.toString('utf8'))
+  return isBinaryPlist(bytes) ? parseBinaryPlist(bytes) : parseXml(bytes.toString('utf8'))
 }
 
 // what the binary writer takes; an undefined dictionary member is left out

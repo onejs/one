@@ -1040,7 +1040,7 @@ class CoreTextInlineParagraph final : public InlineParagraph {
     }
   }
 
-  std::optional<TruncatedLine> truncate(size_t index, size_t end, double width) override {
+  std::optional<TruncatedLine> truncate(size_t index, size_t end, double width, bool visualOrder) override {
     TruncatedLine out;
     const auto start = (*lines_)[index].metrics.fStartIndex;
     const auto content = CFRangeMake(start, end - start);
@@ -1065,16 +1065,20 @@ class CoreTextInlineParagraph final : public InlineParagraph {
     out.markerWidth = cached->width;
     if (out.markerWidth > width) return out;
 
-    const auto piece = sk_cfp<CFAttributedStringRef>(
-        CFAttributedStringCreateWithSubstring(nullptr, prepared_->attributed.get(), content));
-    auto source = sk_cfp<CFMutableAttributedStringRef>(CFAttributedStringCreateMutableCopy(nullptr, 0, piece.get()));
-    CFAttributedStringReplaceAttributedString(source.get(), CFRangeMake(content.length, 0), cached->attributed.get());
-    CFAttributedStringSetAttribute(source.get(), CFRangeMake(0, content.length + 1),
-                                  kCTParagraphStyleAttributeName, direction_.get());
-    const auto full = sk_cfp<CTLineRef>(CTLineCreateWithAttributedString(source.get()));
-    const auto cut = sk_cfp<CTLineRef>(CTLineCreateTruncatedLine(full.get(), width,
-        kCTLineTruncationEnd, cached->line.get()));
-    if (!cut) return out;
+    // core text shortens the logical string. bidi lines need the marker alone so
+    // the shared layout can clip clusters at the visual end of the line.
+    auto cut = cached->line;
+    if (!visualOrder) {
+      const auto piece = sk_cfp<CFAttributedStringRef>(
+          CFAttributedStringCreateWithSubstring(nullptr, prepared_->attributed.get(), content));
+      auto source = sk_cfp<CFMutableAttributedStringRef>(CFAttributedStringCreateMutableCopy(nullptr, 0, piece.get()));
+      CFAttributedStringReplaceAttributedString(source.get(), CFRangeMake(content.length, 0), cached->attributed.get());
+      CFAttributedStringSetAttribute(source.get(), CFRangeMake(0, content.length + 1),
+                                    kCTParagraphStyleAttributeName, direction_.get());
+      const auto full = sk_cfp<CTLineRef>(CTLineCreateWithAttributedString(source.get()));
+      cut.reset(CTLineCreateTruncatedLine(full.get(), width, kCTLineTruncationEnd, cached->line.get()));
+      if (!cut) return out;
+    }
     const auto glyphRuns = CTLineGetGlyphRuns(cut.get());
     double markerOrigin = INFINITY;
     std::vector<CFIndex> copiedIndices;

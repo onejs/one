@@ -136,6 +136,7 @@ export function androidHostJavaSources({
     'PeachImageManipulator.java',
     'PeachLocation.java',
     'PeachScreenCapture.java',
+    'PeachScreenOrientation.java',
     'PeachSecureStore.java',
     'PeachShareTarget.java',
     'PeachWidgets.java',
@@ -351,7 +352,7 @@ export async function packageAndroidHost({
   jars,
   archives,
   excludeNativeLibraries,
-  development,
+  devHost,
   nativeSymbols,
 }: {
   manifest: OneNativeApp
@@ -369,7 +370,8 @@ export async function packageAndroidHost({
   jars: string[]
   archives: string[]
   excludeNativeLibraries?: string[]
-  development?: boolean
+  // the host a development app loads its bundle from
+  devHost?: string
   nativeSymbols?: string
 }) {
   mkdirSync(dirname(output), { recursive: true })
@@ -389,6 +391,7 @@ export async function packageAndroidHost({
       staging,
       activity,
       reactActivity,
+      devHost,
     )
     if (launcherSource) sources.push(launcherSource)
     return await packageAndroidApk({
@@ -402,7 +405,7 @@ export async function packageAndroidHost({
       archives,
       excludeNativeLibraries,
       excludeOneResources: linked.compose ? [] : androidControlFonts,
-      development,
+      development: devHost !== undefined,
       nativeSymbols,
     })
   } finally {

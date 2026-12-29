@@ -18,7 +18,7 @@ export function resolveWebRenderer(
   return resolvePath(specifier, root)
 }
 
-export const clientStylesGlobal = 'globalThis.__ONE_BUN_ROUTE_STYLES__'
+export const clientRoutesGlobal = 'globalThis.__ONE_BUN_ROUTES__'
 
 function routeSource({ segments: _segments, ...route }: RouteModule) {
   return JSON.stringify(route)
@@ -36,7 +36,15 @@ export async function createWebEntry(options: {
   registerWorker: (path: string, contents: string) => string
 }) {
   const { routerRoot, directory: appDir } = options.projectRoutes
-  const discover = createRouteDiscovery(options)
+  const scan = createRouteDiscovery(options)
+  const built = options.development ? undefined : scan()
+  const discover = () => built ?? scan()
+  const pageEntries =
+    !options.headlessRuntime &&
+    !options.renderer &&
+    options.oneOptions.web?.renderer !== 'canvas'
+      ? built?.renderPaths
+      : undefined
   const devtools = options.oneOptions.devtools
   const devtoolsPlugins =
     options.development && typeof devtools === 'object' ? (devtools.plugins ?? []) : []
@@ -161,10 +169,15 @@ stage.runStage(()=>stageWebApp({routes,manifest,routerRoot}),{wasm,fonts:[{src:f
               `import(${JSON.stringify(path)}).then(module=>{(globalThis.__oneDevtoolsPlugins??=[]).push(module.default??module)}).catch(error=>console.error('[One DevTools] Failed to load plugin '+${JSON.stringify(specifier)},error));`,
           )
           .join('\n')
+        // keep deployment identity in the document so the same code keeps the same URL.
+        const cacheKey =
+          options.development || options.renderer
+            ? JSON.stringify(options.cacheKey)
+            : 'globalThis.__one_server_context__?.cacheKey'
         const styles = options.development
           ? ''
           : `import {loadClientStyles} from ${JSON.stringify(frameworkModule('packages/one-bundler/src/clientStyles'))};
-const routeStyles=${clientStylesGlobal};
+const routeStyles=${clientRoutesGlobal};
 const initialCss=globalThis.__one_server_context__?.css?.flatMap(path=>routeStyles?.includes[path]??[path]);
 const loadRouteStyles=(path,park)=>loadClientStyles(routeStyles?.files[path],initialCss,park);`
         return {
@@ -175,9 +188,9 @@ ${seedBackStack ? `import {seedInitialBackStack as seedBackStack} from ${JSON.st
 ${styles}
 ${pluginImports}
 const routerRoot=${JSON.stringify(routerRoot)};
-const routes={${routes}};
+const routes=${pageEntries ? 'routeStyles.modules' : '{' + routes + '}'};
 ${manifest}
-createApp({routes,manifest,routerRoot,${seedBackStack ? 'seedBackStack,' : ''}flags:${JSON.stringify(options.flags)},linking:${JSON.stringify(options.oneOptions.router?.linking)},cacheKey:${JSON.stringify(options.cacheKey)},development:${options.development},getSetupPromise:${setupPromise}${commandFile ? `,commands:()=>import(${JSON.stringify(commandFile)})` : ''}${options.development ? '' : ',loadRouteStyles'}});`,
+createApp({routes,manifest,routerRoot,${seedBackStack ? 'seedBackStack,' : ''}flags:${JSON.stringify(options.flags)},linking:${JSON.stringify(options.oneOptions.router?.linking)},cacheKey:${cacheKey},development:${options.development},getSetupPromise:${setupPromise}${commandFile ? `,commands:()=>import(${JSON.stringify(commandFile)})` : ''}${options.development ? '' : ',loadRouteStyles'}});`,
         }
       },
     },
@@ -187,6 +200,7 @@ createApp({routes,manifest,routerRoot,${seedBackStack ? 'seedBackStack,' : ''}fl
     plugin,
     renderer,
     setupModule,
+    pageEntries,
     manifest: () => discover().info.manifest,
     signature() {
       const { info, commands } = discover()

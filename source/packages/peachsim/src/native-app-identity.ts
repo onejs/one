@@ -704,6 +704,12 @@ export function isIpadOnlyDeviceFamilies(families?: readonly number[]): boolean 
   return Boolean(families?.length && families.includes(2) && !families.includes(1))
 }
 
+export function preferredIosDevice(
+  families?: readonly number[],
+): 'ipad-pro-11' | undefined {
+  return isIpadOnlyDeviceFamilies(families) ? 'ipad-pro-11' : undefined
+}
+
 // one line, so the footer survives a bundle whose last statement is the Metro
 // module identity footer and can be found again by reading the text.
 export function createNativeAppIdentityFooter(identity: NativeAppIdentity): string {

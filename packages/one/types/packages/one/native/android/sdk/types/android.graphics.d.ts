@@ -10,7 +10,7 @@ import type { Handler as android_os_Handler, LocaleList as android_os_LocaleList
 import type { DisplayMetrics as android_util_DisplayMetrics, Size as android_util_Size, TypedValue as android_util_TypedValue } from "./android.util.js"
 import type { Surface as android_view_Surface } from "./android.view.js"
 import type { File as java_io_File, FileDescriptor as java_io_FileDescriptor, IOException as java_io_IOException, InputStream as java_io_InputStream, OutputStream as java_io_OutputStream, PrintWriter as java_io_PrintWriter } from "./java.io.js"
-import type { CharSequence as java_lang_CharSequence, Enum as java_lang_Enum, Exception as java_lang_Exception, Object as java_lang_Object, Runnable as java_lang_Runnable } from "./java.lang.js"
+import type { CharSequence as java_lang_CharSequence, Class as java_lang_Class, Enum as java_lang_Enum, Exception as java_lang_Exception, Object as java_lang_Object, Runnable as java_lang_Runnable } from "./java.lang.js"
 import type { Buffer as java_nio_Buffer, ByteBuffer as java_nio_ByteBuffer, ShortBuffer as java_nio_ShortBuffer } from "./java.nio.js"
 import type { Locale as java_util_Locale } from "./java.util.js"
 import type { Callable as java_util_concurrent_Callable, Executor as java_util_concurrent_Executor } from "./java.util.concurrent.js"
@@ -99,6 +99,9 @@ export declare class Bitmap_CompressFormat extends java_lang_Enum<Bitmap_Compres
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Bitmap_CompressFormat
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Bitmap_CompressFormat[]
   static readonly JPEG: Bitmap_CompressFormat
   static readonly PNG: Bitmap_CompressFormat
   static readonly WEBP: Bitmap_CompressFormat
@@ -112,6 +115,9 @@ export declare class Bitmap_Config extends java_lang_Enum<Bitmap_Config> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Bitmap_Config
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Bitmap_Config[]
   static readonly ALPHA_8: Bitmap_Config
   static readonly ARGB_4444: Bitmap_Config
   static readonly ARGB_8888: Bitmap_Config
@@ -194,6 +200,9 @@ export declare class BitmapShader extends Shader {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : BlendMode
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : BlendMode[]
   static readonly CLEAR: BlendMode
   static readonly COLOR: BlendMode
   static readonly COLOR_BURN: BlendMode
@@ -242,6 +251,9 @@ export declare class BlurMaskFilter_Blur extends java_lang_Enum<BlurMaskFilter_B
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : BlurMaskFilter_Blur
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : BlurMaskFilter_Blur[]
   static readonly INNER: BlurMaskFilter_Blur
   static readonly NORMAL: BlurMaskFilter_Blur
   static readonly OUTER: BlurMaskFilter_Blur
@@ -386,6 +398,9 @@ export declare class Canvas extends java_lang_Object {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Canvas_EdgeType
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Canvas_EdgeType[]
   static readonly AA: Canvas_EdgeType
   static readonly BW: Canvas_EdgeType
 }
@@ -396,6 +411,9 @@ export declare class Canvas_VertexMode extends java_lang_Enum<Canvas_VertexMode>
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Canvas_VertexMode
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Canvas_VertexMode[]
   static readonly TRIANGLES: Canvas_VertexMode
   static readonly TRIANGLE_FAN: Canvas_VertexMode
   static readonly TRIANGLE_STRIP: Canvas_VertexMode
@@ -540,6 +558,9 @@ export declare class ColorMatrixColorFilter extends ColorFilter {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : ColorSpace_Adaptation
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : ColorSpace_Adaptation[]
   static readonly BRADFORD: ColorSpace_Adaptation
   static readonly CIECAT02: ColorSpace_Adaptation
   static readonly VON_KRIES: ColorSpace_Adaptation
@@ -560,6 +581,9 @@ export declare class ColorMatrixColorFilter extends ColorFilter {
   getComponentCount() : number
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : ColorSpace_Model
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : ColorSpace_Model[]
   static readonly CMYK: ColorSpace_Model
   static readonly LAB: ColorSpace_Model
   static readonly RGB: ColorSpace_Model
@@ -572,6 +596,9 @@ export declare class ColorMatrixColorFilter extends ColorFilter {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : ColorSpace_Named
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : ColorSpace_Named[]
   static readonly ACES: ColorSpace_Named
   static readonly ACESCG: ColorSpace_Named
   static readonly ADOBE_RGB: ColorSpace_Named
@@ -600,6 +627,9 @@ export declare class ColorMatrixColorFilter extends ColorFilter {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : ColorSpace_RenderIntent
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : ColorSpace_RenderIntent[]
   static readonly ABSOLUTE: ColorSpace_RenderIntent
   static readonly PERCEPTUAL: ColorSpace_RenderIntent
   static readonly RELATIVE: ColorSpace_RenderIntent
@@ -908,6 +938,9 @@ export declare class Interpolator_Result extends java_lang_Enum<Interpolator_Res
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Interpolator_Result
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Interpolator_Result[]
   static readonly FREEZE_END: Interpolator_Result
   static readonly FREEZE_START: Interpolator_Result
   static readonly NORMAL: Interpolator_Result
@@ -997,6 +1030,9 @@ export declare class Matrix_ScaleToFit extends java_lang_Enum<Matrix_ScaleToFit>
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Matrix_ScaleToFit
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Matrix_ScaleToFit[]
   static readonly CENTER: Matrix_ScaleToFit
   static readonly END: Matrix_ScaleToFit
   static readonly FILL: Matrix_ScaleToFit
@@ -1291,6 +1327,9 @@ export declare class Paint_Align extends java_lang_Enum<Paint_Align> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Paint_Align
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Paint_Align[]
   static readonly CENTER: Paint_Align
   static readonly LEFT: Paint_Align
   static readonly RIGHT: Paint_Align
@@ -1302,6 +1341,9 @@ export declare class Paint_Cap extends java_lang_Enum<Paint_Cap> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Paint_Cap
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Paint_Cap[]
   static readonly BUTT: Paint_Cap
   static readonly ROUND: Paint_Cap
   static readonly SQUARE: Paint_Cap
@@ -1339,6 +1381,9 @@ export declare class Paint_Join extends java_lang_Enum<Paint_Join> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Paint_Join
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Paint_Join[]
   static readonly BEVEL: Paint_Join
   static readonly MITER: Paint_Join
   static readonly ROUND: Paint_Join
@@ -1350,6 +1395,9 @@ export declare class Paint_Style extends java_lang_Enum<Paint_Style> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Paint_Style
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Paint_Style[]
   static readonly FILL: Paint_Style
   static readonly FILL_AND_STROKE: Paint_Style
   static readonly STROKE: Paint_Style
@@ -1432,6 +1480,9 @@ export declare class Path_Direction extends java_lang_Enum<Path_Direction> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Path_Direction
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Path_Direction[]
   static readonly CCW: Path_Direction
   static readonly CW: Path_Direction
 }
@@ -1442,6 +1493,9 @@ export declare class Path_FillType extends java_lang_Enum<Path_FillType> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Path_FillType
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Path_FillType[]
   static readonly EVEN_ODD: Path_FillType
   static readonly INVERSE_EVEN_ODD: Path_FillType
   static readonly INVERSE_WINDING: Path_FillType
@@ -1454,6 +1508,9 @@ export declare class Path_FillType extends java_lang_Enum<Path_FillType> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Path_Op
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Path_Op[]
   static readonly DIFFERENCE: Path_Op
   static readonly INTERSECT: Path_Op
   static readonly REVERSE_DIFFERENCE: Path_Op
@@ -1470,6 +1527,9 @@ export declare class PathDashPathEffect_Style extends java_lang_Enum<PathDashPat
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : PathDashPathEffect_Style
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : PathDashPathEffect_Style[]
   static readonly MORPH: PathDashPathEffect_Style
   static readonly ROTATE: PathDashPathEffect_Style
   static readonly TRANSLATE: PathDashPathEffect_Style
@@ -1603,6 +1663,9 @@ export declare class PorterDuff_Mode extends java_lang_Enum<PorterDuff_Mode> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : PorterDuff_Mode
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : PorterDuff_Mode[]
   static readonly ADD: PorterDuff_Mode
   static readonly CLEAR: PorterDuff_Mode
   static readonly DARKEN: PorterDuff_Mode
@@ -1849,6 +1912,9 @@ export declare class Region_Op extends java_lang_Enum<Region_Op> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Region_Op
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Region_Op[]
   static readonly DIFFERENCE: Region_Op
   static readonly INTERSECT: Region_Op
   static readonly REPLACE: Region_Op
@@ -2014,6 +2080,9 @@ export declare class Shader_TileMode extends java_lang_Enum<Shader_TileMode> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Shader_TileMode
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Shader_TileMode[]
   static readonly CLAMP: Shader_TileMode
   static readonly DECAL: Shader_TileMode
   static readonly MIRROR: Shader_TileMode

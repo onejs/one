@@ -21,7 +21,7 @@ export declare function createWebDevServer(options: {
     request?: (request: Request) => Response | undefined | Promise<Response | undefined>;
     documentHeaders?: HeadersInit;
     native?: {
-        platform: 'ios' | 'macos' | 'android';
+        platform: 'ios' | 'macos' | 'android' | 'windows';
         start(serverUrl: string): Promise<NativeDevRoutes>;
     };
 }): Promise<{

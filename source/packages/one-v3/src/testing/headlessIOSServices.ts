@@ -4,6 +4,7 @@ import type { OneSDKValue, SDKNative } from '../platform/sdk/wireContract'
 import type { OneAdaptive } from '../platform/specs/OneAdaptive.nitro'
 import type { OneFileSystem } from '../platform/specs/OneFileSystem.nitro'
 import type { OneHaptics } from '../platform/specs/OneHaptics.nitro'
+import type { OneNetwork } from '../platform/specs/OneNetwork.nitro'
 import type { OneNotifications } from '../platform/specs/OneNotifications.nitro'
 import type { OneScreenCapture } from '../platform/specs/OneScreenCapture.nitro'
 import type { OneUpdates } from '../platform/specs/OneUpdates.nitro'
@@ -143,6 +144,25 @@ export function headlessIOSServices(
         return () => {}
       },
     }
+  const online: Awaited<ReturnType<OneNetwork['getState']>> = {
+    type: 'wifi',
+    isConnected: true,
+    isInternetReachable: true,
+  }
+  let networkListeners = 0
+  const network: Pick<OneNetwork, 'name' | 'getState' | 'addStateListener'> = {
+    name: 'OneNetwork',
+    getState: async () => online,
+    addStateListener(listener) {
+      let active = true
+      // the monitor sends its state once, when the first listener starts it
+      if (networkListeners++ === 0) queueMicrotask(() => active && listener(online))
+      return () => {
+        if (active) networkListeners--
+        active = false
+      }
+    },
+  }
   const notifications: Pick<
     OneNotifications,
     'name' | 'setListeners' | 'getPendingNotificationResponses'
@@ -198,6 +218,7 @@ export function headlessIOSServices(
       if (name === 'OneSDK') return sdk
       if (name === 'OneFileSystem') return fileSystem
       if (name === 'OneScreenCapture') return screenCapture
+      if (name === 'OneNetwork') return network
       if (name === 'OneNotifications') return notifications
       if (name === 'OneUpdates') return updates
       if (name === 'OneAdaptive') return adaptive

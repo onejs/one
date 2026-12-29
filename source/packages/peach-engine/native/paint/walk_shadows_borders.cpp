@@ -485,6 +485,10 @@ struct RimShadowImage {
 };
 static std::vector<RimShadowImage> rimShadowImages;
 
+void clearRimShadowImages() {
+    rimShadowImages.clear();
+}
+
 static int rimMaskApron(float at, int first, int last, int extent) {
     return (first > 0 && at >= first ? 2 : 0) + (last < extent && at >= last ? 2 : 0);
 }
@@ -1188,6 +1192,14 @@ static std::array<float, 4> symbolGradientBounds(int slot, double width, double 
             float(paintStyleValue(glyph, "sfSymbolGlyphHeight").number)};
 }
 
+// the box of the view a fill sits behind, from the fill that grew past it into the safe area
+static std::array<float, 4> parentGradientBounds(int slot) {
+    const int host = ints(slot)[kParent];
+    if (host < 0) return {};
+    return {float(-doubles(slot)[kX]), float(-doubles(slot)[kY]),
+            float(doubles(host)[kWidth]), float(doubles(host)[kHeight])};
+}
+
 bool paintGradient(Walk& walk, int slot, double x, double y, double w, double h,
                    const double* radii, double shape, bool antiAlias, bool shareInsetClip) {
     const auto& gradient = peach_style_store::gradientPainter(slot);
@@ -1197,9 +1209,10 @@ bool paintGradient(Walk& walk, int slot, double x, double y, double w, double h,
     const auto* border = d + kBorderWidths;
     double content[4]{};
     if (gradient->hasBoxes) peach_layout::contentInsets(slot, content, nullptr);
-    if (!gradient->layers.empty() && gradient->layers.front().style.symbolBounds) {
+    if (!gradient->layers.empty() && (gradient->layers.front().style.symbolBounds ||
+                                      gradient->layers.front().style.parentBounds)) {
         auto& layer = gradient->layers.front();
-        const auto bounds = symbolGradientBounds(slot, w, h);
+        const auto bounds = layer.style.symbolBounds ? symbolGradientBounds(slot, w, h) : parentGradientBounds(slot);
         if (layer.style.bounds != bounds) {
             layer.style.bounds = bounds;
             layer.built = false;
@@ -1644,13 +1657,21 @@ bool peach_paint::rasterCssMask(int slot, double scale, CssMaskRaster& raster) {
     auto shader = style::gradientMaskPainter(slot)->shader;
     if (shader == raster.shader && pixels == raster.pixels && scale == raster.scale) return false;
     raster = {std::move(shader), nullptr, pixels, scale};
-    if (pixels.isEmpty() || pixels.width() > hosts.params.maxSidePx ||
-        pixels.height() > hosts.params.maxSidePx ||
-        double(pixels.width()) * pixels.height() * 4 > motionMaxBytes || !raster.shader) return true;
-    auto surface = SkSurfaces::Raster(SkImageInfo::Make(pixels.width(), pixels.height(),
+    if (pixels.isEmpty() || !raster.shader) return true;
+    // the hosts stretch the image to raster.pixels. cap only the oversized axis of a long strip.
+    const int side = static_cast<int>(hosts.params.maxSidePx);
+    int w = std::min(pixels.width(), side), h = std::min(pixels.height(), side);
+    const double budget = std::min(motionMaxBytes / 4, 4096.0 * 4096);
+    if (double(w) * h > budget) {
+        const double fit = std::sqrt(budget / (double(w) * h));
+        w = std::max(1, int(w * fit));
+        h = std::max(1, int(h * fit));
+    }
+    auto surface = SkSurfaces::Raster(SkImageInfo::Make(w, h,
         kRGBA_8888_SkColorType, kPremul_SkAlphaType, SkColorSpace::MakeSRGB()));
     if (!surface) return true;
     auto* canvas = surface->getCanvas();
+    canvas->scale(float(w) / pixels.width(), float(h) / pixels.height());
     canvas->translate(-pixels.left(), -pixels.top());
     canvas->scale(scale, scale);
     SkPaint paint;
@@ -1677,7 +1698,13 @@ bool peach_paint::cssForegroundExtent(int slot, double scale, SkIRect& localPixe
 }
 #endif
 
-
+static bool emptyBoxStyle(int borderSlot, int visualSlot) {
+    if (borderSlot < 0 || borderSlot != visualSlot) return false;
+    const auto* derived = peach_style_store::authoredDerivedStyles(borderSlot);
+    // a presentation can still paint a fill or corners after the model cleared them.
+    return (!derived || (!derived->border && !derived->visual)) &&
+        !(peach_style_store::slotStyleFamilyMask(borderSlot) & peach_style_store::kStyleFamilyPresentedBorder);
+}
 
 // write a w by h box's corner radii, border widths and colors and its
 // continuous-corner shapes from its border style record (-1 for the scratch
@@ -1695,25 +1722,22 @@ extern "C" int peach_scene_build_box(int slot, int borderSlot, int visualSlot,
     const bool usesCss = peach_layout::hasAnyNode() && peach_layout::usesCssLayout(slot);
     const auto clipMode = peach_paint::nodeFacts(slot).clipMode;
     const bool borderClip = clipMode == DerivedClip ? !usesCss : clipMode == ClipBorderBox;
-    if (borderSlot >= 0 && borderSlot == visualSlot) {
-        const auto* derived = store::authoredDerivedStyles(borderSlot);
-        if (!derived || (!derived->border && !derived->visual)) {
-            int bits = 0;
-            if (!paintsAndroid && clips && borderClip) bits |= kPaintClipBorderBox;
-            if (!paintsAndroid) bits |= kPaintCaRounded;
-            if ((flags & (kBoxGradient | kBoxTransform)) == kBoxTransform &&
-                store::transformActive(transformSlot))
-                bits |= kPaintAntialias;
-            double* d = const_cast<double*>(scene_doubles) + slot * kF64Stride;
-            std::fill_n(d + kRadii, 4, 0.0);
-            d[kShape] = -1.0;
-            d[kFillShape] = -1.0;
-            std::fill_n(d + kBorderWidths, 4, 0.0);
-            float* f = const_cast<float*>(scene_floats) + slot * kF32Stride;
-            std::fill_n(f + kFill, 4, 0.0f);
-            std::fill_n(f + kBorderColors, 16, 0.0f);
-            return bits;
-        }
+    if (emptyBoxStyle(borderSlot, visualSlot)) {
+        int bits = 0;
+        if (!paintsAndroid && clips && borderClip) bits |= kPaintClipBorderBox;
+        if (!paintsAndroid) bits |= kPaintCaRounded;
+        if ((flags & (kBoxGradient | kBoxTransform)) == kBoxTransform &&
+            store::transformActive(transformSlot))
+            bits |= kPaintAntialias;
+        double* d = const_cast<double*>(scene_doubles) + slot * kF64Stride;
+        std::fill_n(d + kRadii, 4, 0.0);
+        d[kShape] = -1.0;
+        d[kFillShape] = -1.0;
+        std::fill_n(d + kBorderWidths, 4, 0.0);
+        float* f = const_cast<float*>(scene_floats) + slot * kF32Stride;
+        std::fill_n(f + kFill, 4, 0.0f);
+        std::fill_n(f + kBorderColors, 16, 0.0f);
+        return bits;
     }
     store::BorderBox box = store::borderBox(borderSlot, dark);
     const auto cssRadii = store::cssCornerRadii(borderSlot, w, h, usesCss);
@@ -1966,15 +1990,12 @@ extern "C" int peach_scene_build_blend(
         int slot, int borderSlot, int visualSlot, int shadowSlot, int effectSlot,
         int backdropSlot, int flags) {
     namespace store = peach_style_store;
-    if (borderSlot >= 0 && borderSlot == visualSlot) {
-        const auto* derived = store::authoredDerivedStyles(borderSlot);
-        if (!derived || (!derived->border && !derived->visual)) {
-            const auto& backdrop = store::backdropRecord(backdropSlot);
-            if (!backdrop.legacy && !backdrop.plus && !backdrop.matrix) {
-                if (slot < static_cast<int>(slotBlenders.size())) slotBlenders[slot].reset();
-                if (slot < static_cast<int>(slotBackdropMatrix.size())) slotBackdropMatrix[slot] = false;
-                return kPaintLayer;
-            }
+    if (emptyBoxStyle(borderSlot, visualSlot)) {
+        const auto& backdrop = store::backdropRecord(backdropSlot);
+        if (!backdrop.legacy && !backdrop.plus && !backdrop.matrix) {
+            if (slot < static_cast<int>(slotBlenders.size())) slotBlenders[slot].reset();
+            if (slot < static_cast<int>(slotBackdropMatrix.size())) slotBackdropMatrix[slot] = false;
+            return kPaintLayer;
         }
     }
     const int admission = ((flags & 8) ? 1 : 0) | (paintsAndroid ? 16 : 8) |

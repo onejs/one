@@ -109,7 +109,7 @@ RingPublication publishSurface(SceneProducer producer, uint32_t surface, uint32_
 // a shell packet that carries surface programs (shell/surface_programs.h words)
 // instead of a scene: the batch header with this version, then the words
 inline constexpr uint32_t kSurfaceProgramBatch = 2;
-RingPublication publishSurfacePrograms(std::span<const double> words);
+RingPublication publishSurfacePrograms(std::span<const double> words, bool launching);
 
 // request a card image from an app surface's last presented backing.
 // generation zero releases the image without reading a surface.

@@ -7,6 +7,7 @@
 #include "src/core/SkFontPriv.h"
 
 #include <algorithm>
+#include <utility>
 #include <cstdint>
 #include <unordered_set>
 
@@ -670,7 +671,12 @@ bool OneLineShaper::shape() {
             fCurrentText = block.fRange;
             fUnresolvedBlocks.emplace_back(RunBlock(block.fRange));
 
+            // text runs name our stand-in for a script's font as their family. iOS draws a borrowed symbol as it is.
+            const auto& families = block.fStyle.getFontFamilies();
+            bool requested = families.empty() ||
+                (!families[0].startsWith("SootSim ") && !families[0].startsWith(".PingFangUIText"));
             this->matchResolvedFonts(block.fStyle, [&](sk_sp<SkTypeface> typeface) {
+                const bool fallback = !std::exchange(requested, false);
 
                 // Create one more font to try
                 SkFont font(std::move(typeface), block.fStyle.getFontSize());
@@ -692,6 +698,16 @@ bool OneLineShaper::shape() {
                   bool fakeItalic =
                       block.fStyle.getFontStyle().slant() == SkFontStyle::kItalic_Slant &&
                       font.getTypeface()->fontStyle().slant() != SkFontStyle::kItalic_Slant;
+                  // ran ios 27: a font without the style draws as it is, and a script's own font is never
+                  // slanted. sf pro, new york and sf mono have italics there, which come later or not at all here.
+                  if (fParagraph->paragraphStyle().advanceRoundingScale() <= 0) {
+                      fakeBold = fakeBold && fallback;
+                      if (fakeItalic) {
+                          SkString name;
+                          font.getTypeface()->getFamilyName(&name);
+                          fakeItalic = !fallback && (name.equals("SF Pro") || name.equals("New York") || name.equals("SF Mono"));
+                      }
+                  }
                   font.setEmbolden(fakeBold);
                   if (fakeBold && fParagraph->paragraphStyle().advanceRoundingScale() > 0) {
                       SkFontPriv::SetAndroidEmbolden(&font);

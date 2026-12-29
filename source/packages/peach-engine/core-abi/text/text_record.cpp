@@ -273,6 +273,7 @@ Attributes apply(peach_core* core, int slot, Attributes a, bool span) {
   }
   if (set & kSetShadowRadius) a.shadowRadius = face.textShadowRadius;
   if (set & kSetTextTransform) a.transform = face.textTransform;
+  if (set & kSetFontSmoothing) a.fontSmoothing = face.fontSmoothing;
   if (set & kSetAllowFontScaling) a.allowFontScaling = face.allowFontScaling;
   if (set & kSetMaxFontSizeMultiplier) a.maxFontSizeMultiplier = face.maxFontSizeMultiplier;
   if (set & kSetDynamicTypeRamp) a.dynamicTypeRamp = face.dynamicTypeRamp;

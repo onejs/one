@@ -1,7 +1,6 @@
-import './appleUIAppearance.css'
+import './mobileAppearance.css'
 import { onAppleAppDeactivation } from '@one/runtime/one/apple-lifecycle.ios'
 import { DevMenuRoot } from '../devMenu/DevMenuRoot.ios'
-import { useSystemScheme } from '../platform/color/scheme.plain.ios'
 import { createAppleApp, type AppleRootProps } from './appleEntry.native'
 import { Root } from './routeContext'
 import { SafeAreaRoot } from './safeAreaRoot.native'
@@ -13,8 +12,7 @@ function AppRoot({
   wrapper: Wrapper,
   ...props
 }: AppleRootProps) {
-  const scheme = useSystemScheme()
-  const app = headless ? <Root {...props} /> : <UIKitRoot {...props} scheme={scheme} />
+  const app = headless ? <Root {...props} /> : <UIKitRoot {...props} />
   const route = () => props.runtime?.navigation.entry().location.href ?? ''
   return (
     <SafeAreaRoot>

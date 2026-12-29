@@ -62,7 +62,6 @@ type AssetRecord = {
     version: number;
     forEachDependency?: (visit: (id: number) => void) => void;
 };
-export declare function scheduleNotify(): void;
 export declare function attachWorldAssets(world: World): () => void;
 export declare function watchAssets(listener: () => void): () => undefined;
 export declare function onAssetEvict(listener: (record: AssetRecord) => void): () => undefined;

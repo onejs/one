@@ -576,17 +576,24 @@ final class PeachEditText extends EditText implements PeachBackground.Content {
       emit("selectionChange", "{\"selection\":{\"start\":" + start + ",\"end\":" + end + "}}");
   }
 
+  @Override public boolean bringPointIntoView(int offset) {
+    // an unfocused html input shows its start even when its caret is at the end
+    return super.bringPointIntoView(isDOMInput() && !multiline && !isFocused() ? 0 : offset);
+  }
+
   @Override public boolean onTouchEvent(MotionEvent event) {
     int action = event.getActionMasked();
     if (action == MotionEvent.ACTION_DOWN) {
       if (!canStartTouch.test(node)) return false;
-      if (isEnabled() && isFocused()) getParent().requestDisallowInterceptTouchEvent(true);
+      if (isEnabled() && isFocused() && (!isDOMInput() ||
+          (multiline && (canScrollVertically(-1) || canScrollVertically(1)))))
+        getParent().requestDisallowInterceptTouchEvent(true);
       pressX = event.getX();
       pressY = event.getY();
       dragged = false;
     } else if (action == MotionEvent.ACTION_MOVE)
       dragged |= Math.hypot(event.getX() - pressX, event.getY() - pressY) > touchSlop;
-    // the page hears a tap too; a drag or a long press is the field's own, to scroll or select
+    // the page hears a tap too, unless the field took a drag or a long press
     if (dragged && isEnabled()) takeTouch.run();
     return super.onTouchEvent(event);
   }
@@ -798,9 +805,13 @@ final class PeachEditText extends EditText implements PeachBackground.Content {
 
   void focusInput() {
     if (!requestFocus() || !getShowSoftInputOnFocus()) return;
-    InputMethodManager ime = getContext().getSystemService(InputMethodManager.class);
-    if (ime != null) post(() -> {
-      if (hasFocus()) ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
+    showKeyboard(this);
+  }
+
+  static void showKeyboard(View editor) {
+    InputMethodManager ime = editor.getContext().getSystemService(InputMethodManager.class);
+    if (ime != null) editor.post(() -> {
+      if (editor.hasFocus()) ime.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT);
     });
   }
 

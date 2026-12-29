@@ -1,8 +1,27 @@
+import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { requireWindowsReleaseHost } from '@one/native-engine/native-hosts'
 import { buildInstalledDesktopApp } from '../desktop/cli'
 import { verifyWindowsRuntime, windowsHostExecutable } from './runtime'
+
+export async function openWindowsDevHost(
+  root: string,
+  runtime: string,
+  title: string,
+  server: URL,
+) {
+  const tools = resolve(import.meta.dirname, '../../../..')
+  const abi = await readFile(join(tools, 'core-abi-version'), 'utf8')
+  await verifyWindowsRuntime(runtime, abi.trim())
+  const bundle = new URL('/native.bundle', server)
+  if (bundle.hostname === '0.0.0.0') bundle.hostname = '127.0.0.1'
+  if (bundle.hostname === '[::]') bundle.hostname = '[::1]'
+  return Bun.spawn([join(runtime, windowsHostExecutable), title, '--app', bundle.href], {
+    cwd: root,
+    stdio: ['pipe', 'inherit', 'inherit'],
+  })
+}
 
 export async function buildInstalledWindowsApp(toolDirectory: string, args: string[]) {
   requireWindowsReleaseHost()

@@ -5,6 +5,26 @@ description: "Cross-platform buttons, text fields, date pickers, toggles, switch
 
 The form and action controls under `one/ui` share one prop API on every platform. On the web they render accessible HTML. On iOS, `Switch`, `Slider`, `Toggle`, `Input`, `TextArea`, `DateField`, `Progress` and `Spinner` are the system's own controls. On Android, `Switch`, `Slider`, `Toggle`, `Progress` and `Spinner` use Material 3 controls, and text selection uses the native floating `ActionMode` (`Copy`, `Select All`, `Share`). The rest render the same HTML through One's native renderer.
 
+A `Slider` or `Switch` with a `style` or `className` on its track or thumb draws those parts instead of the system control:
+
+```tsx fileName=components/Volume.tsx
+import * as UI from 'one/ui'
+
+export function Volume() {
+  return (
+    <UI.Slider.Root aria-label="Volume" defaultValue={50}>
+      <UI.Slider.Control style={{ padding: '19px 8px' }}>
+        <UI.Slider.Track style={{ height: 6, borderRadius: 3, backgroundColor: 'silver' }}>
+          <UI.Slider.Thumb
+            style={{ width: 16, height: 16, borderRadius: 8, top: -5, backgroundColor: 'navy' }}
+          />
+        </UI.Slider.Track>
+      </UI.Slider.Control>
+    </UI.Slider.Root>
+  )
+}
+```
+
 <DocExample name="buttons-inputs" />
 
 ## Controls

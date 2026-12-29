@@ -8,9 +8,14 @@
 #include <vector>
 
 namespace peach::runtime {
+struct FrameDeadline {
+  double nowSec = 0, targetSec = 0, intervalSec = 0;
+  bool committed = false;
+};
+
 class Scheduler {
 public:
-  using FrameClock = bool (*)(double* nowSec, double* targetSec, double* intervalSec);
+  using FrameClock = bool (*)(FrameDeadline&);
 private:
   struct Task { uint32_t id; double expires; int priority; bool live = true; bool continued = false; };
   struct Scope { uint32_t task; int priority; double deadline; double expires; };
@@ -91,8 +96,9 @@ public:
     frameDelay = 0;
     if (!std::isnan(sliceStart)) {
       double budgetMs = sliceMs;
-      double now = 0, target = 0, interval = 0;
-      if (frameClock && frameClock(&now, &target, &interval) && target > 0 && interval > 0) {
+      FrameDeadline frame;
+      if (frameClock && frameClock(frame) && frame.targetSec > 0 && frame.intervalSec > 0) {
+        auto [now, target, interval, committed] = frame;
         if (target <= now) {
           const double elapsed = now - target;
           if (elapsed < interval * 3.0) {
@@ -104,7 +110,7 @@ public:
         if (target > now) {
           constexpr double kCommitMarginMs = 1.5;
           const double untilRefreshMs = (target - now) * 1000.0;
-          const double remainingMs = untilRefreshMs - kCommitMarginMs;
+          const double remainingMs = untilRefreshMs - (committed ? 0 : kCommitMarginMs);
           budgetMs = remainingMs <= 0.5 ? 0.0 : std::min(sliceMs, remainingMs);
           if (mayDefer && budgetMs == 0) frameDelay = untilRefreshMs;
         }

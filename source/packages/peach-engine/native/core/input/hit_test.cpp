@@ -263,7 +263,17 @@ bool childHit(Walk& walk, int slot, double px, double py, double childX, double 
     const bool hoisted = ints(child)[kParent] != slot;
     if (hoisted && hoistedAncestorBlocksHit(walk, slot, child)) continue;
     double x = childX, y = childY;
-    if (hoistHost) walk.host.entryOrigin(slot, child, x, y);
+    if (hoistHost && hoisted) {
+      const auto projection = peach_paint::cssPaintProjection(child);
+      if (projection.host == slot) {
+        const auto p = peach_paint::projectedPlacement(child, projection);
+        if (!p.contains(px - childX, py - childY)) continue;
+        x += p.x;
+        y += p.y;
+      } else {
+        walk.host.entryOrigin(slot, child, x, y);
+      }
+    }
     const bool childInheritsNone = hoisted ? inheritsCssPointerNone(child) : inheritsNone;
     if (visit(walk, child, px, py, x, y, childInheritsNone, out)) return true;
   }
@@ -533,10 +543,11 @@ Explanation explain(Host& host, const Query& query, int hit, int target) {
   const Result local = local_point(host, target, query.x, query.y);
   if (local.slot < 0 || local.x < 0 || local.y < 0 || local.x > box[kWidth] || local.y > box[kHeight])
     return {kMissOutside, target};
+  int refused = -1;
   for (int at = target; at >= 0; at = ints(at)[kParent]) {
     const uint32_t flags = get(at).flags;
     const int display = peach_style_store::visualDisplay(at);
-    if ((flags & kHidden) || display == 1 ||
+    if ((flags & kHidden) || hiddenLayer(at) || display == 1 ||
         (query.minimumOpacity > 0 && !(doubles(at)[kOpacity] >= query.minimumOpacity)))
       return {kMissHidden, at};
     const int styled = peach_style_store::visualPointerEvents(at);
@@ -544,8 +555,9 @@ Explanation explain(Host& host, const Query& query, int hit, int target) {
     if (mode == kPointerNone || (at == target && mode == kPointerBoxNone) ||
         (at != target && mode == kPointerBoxOnly && display != 2) ||
         (at == target && ((flags & kCssPointerNone) ||
-                          (styled != int(kPointerAuto) && inheritsCssPointerNone(target)))))
-      return {kMissPointerEvents, at};
+                          (styled != int(kPointerAuto) && inheritsCssPointerNone(target))))) {
+      if (refused < 0) refused = at;
+    }
     if (flags & kPortalView) break;
   }
   for (int at = ints(target)[kParent]; at >= 0; at = ints(at)[kParent]) {
@@ -557,6 +569,13 @@ Explanation explain(Host& host, const Query& query, int hit, int target) {
         return {kMissClipped, at};
     }
     if (flags & kPortalView) break;
+  }
+  if (refused >= 0) {
+    // a visible label can pass the touch to its holder or to a control painted behind it.
+    int root = target;
+    while (ints(root)[kParent] >= 0) root = ints(root)[kParent];
+    if (hit >= 0 && peach_portals::paintsAbove(root, target, hit)) return {kReached, hit};
+    return {kMissPointerEvents, refused};
   }
   return hit >= 0 ? Explanation{kMissCovered, hit} : Explanation{kMissNothing, target};
 }
@@ -648,6 +667,10 @@ int nearest_press(int slot, uint32_t bit, uint32_t flags = 0) {
 
 bool has_uikit_raw_touch(int slot) {
   return nearest_press(slot, kPressUIKitRawTouch) >= 0;
+}
+
+bool delays_press(int slot) {
+  return nearest_press(slot, kPressDelaysHighlight) >= 0;
 }
 
 uint32_t touch_phases(int slot) {

@@ -66,7 +66,12 @@ func nodes(_ element: AXUIElement, _ depth: Int, _ output: inout [[String: Any]]
   let value = (attribute(element, kAXValueAttribute) as? String) ?? ""
   let id = (attribute(element, kAXIdentifierAttribute) as? String) ?? ""
   let role = (attribute(element, kAXRoleAttribute) as? String) ?? ""
-  let bounds = frame(element)
+  var bounds = frame(element)
+  // a text area is as tall as its text, and a tap needs the part its scroll area shows
+  if role == kAXTextAreaRole, let parent = attribute(element, kAXParentAttribute) {
+    let shown = bounds.intersection(frame(parent as! AXUIElement))
+    if !shown.isEmpty { bounds = shown }
+  }
   if !role.isEmpty {
     output.append([
       "role": role, "name": name.isEmpty ? value : name, "text": value.isEmpty ? name : value,
@@ -89,6 +94,12 @@ func postKey(_ code: CGKeyCode, flags: CGEventFlags = [], text: String = "") {
     }
     event.postToPid(pid)
   }
+}
+
+// events still on their way are lost when this process exits
+func waitForDelivery() {
+  let refresh = NSScreen.screens.map(\.maximumFramesPerSecond).filter { $0 > 0 }.min() ?? 60
+  Thread.sleep(forTimeInterval: 2 / Double(refresh))
 }
 
 func activateApp() {
@@ -141,12 +152,12 @@ case "tap":
     event.setIntegerValueField(.mouseEventClickState, value: 1)
     event.post(tap: .cgSessionEventTap)
   }
-  let refresh = NSScreen.screens.map(\.maximumFramesPerSecond).filter { $0 > 0 }.min() ?? 60
-  Thread.sleep(forTimeInterval: 2 / Double(refresh))
+  waitForDelivery()
 case "fill":
   postKey(0, flags: .maskCommand)
   postKey(51)
   if args.count == 4 && !args[3].isEmpty { postKey(0, text: args[3]) }
+  waitForDelivery()
 default:
   fail("unknown accessibility operation")
 }

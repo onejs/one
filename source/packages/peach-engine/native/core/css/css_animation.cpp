@@ -176,7 +176,7 @@ SharedValue mixedValue(const SharedValue& from, const SharedValue& to, double pr
   return mixed ? std::make_shared<const ValueTokens>(std::move(*mixed)) : to;
 }
 
-std::optional<double> timelineProgress(CssHost& host, int slot, const AnimationTimeline& timeline) {
+std::optional<TimelineProgress> timelineProgress(CssHost& host, int slot, const AnimationTimeline& timeline) {
   using namespace peach_scene;
   const bool view = timeline.source == AnimationTimeline::View;
   const bool horizontal = timeline.axis == AnimationTimeline::Inline || timeline.axis == AnimationTimeline::X;
@@ -202,7 +202,16 @@ std::optional<double> timelineProgress(CssHost& host, int slot, const AnimationT
   if (!std::isfinite(overflow) || overflow <= 0) return {};
   const double rawOffset = viewport[kScrollX + axis];
   const double offset = std::isfinite(rawOffset) ? std::clamp(rawOffset, 0.0, overflow) : 0.0;
-  if (!view) return offset / overflow;
+  const auto resolve = [&](int side, double extent, double fallback) {
+    const auto& value = timeline.offsets[side];
+    return value ? (*value)[0] + extent * (*value)[1] : fallback;
+  };
+  if (!view) {
+    const double start = resolve(0, overflow, 0), end = resolve(1, overflow, overflow);
+    // a reversed range has zero duration at its start. only the end of the scroll timeline is inclusive.
+    const double progress = end > start ? (offset - start) / (end - start) : (offset < start ? -1. : 1.);
+    return TimelineProgress{progress, offset == overflow && offset == std::max(start, end)};
+  }
   if (host.integers(slot)[kFlags] & kDisplayContents) return {};
 
   double origin = 0;
@@ -219,14 +228,14 @@ std::optional<double> timelineProgress(CssHost& host, int slot, const AnimationT
   const double port = viewport[kWidth + axis] - border[leading] - border[trailing];
   const auto padding = host.state.snapStyles.find(source);
   const auto inset = [&](int logical, int edge) {
-    if (const auto& value = timeline.insets[logical]) return (*value)[0] + port * (*value)[1];
-    if (padding == host.state.snapStyles.end()) return 0.0;
-    return padding->second.padding[edge] + port * padding->second.fraction[edge];
+    const double automatic = padding == host.state.snapStyles.end()
+        ? 0.0 : padding->second.padding[edge] + port * padding->second.fraction[edge];
+    return resolve(logical, port, automatic);
   };
   const double start = origin - (border[leading] + port - inset(1, trailing));
   const double end = origin + host.doubles(slot)[kWidth + axis] - (border[leading] + inset(0, leading));
-  return std::isfinite(start) && std::isfinite(end) && end > start
-      ? std::optional((offset - start) / (end - start)) : std::nullopt;
+  if (!std::isfinite(start) || !std::isfinite(end) || end <= start) return {};
+  return TimelineProgress{(offset - start) / (end - start), offset == end};
 }
 
 }  // namespace
@@ -944,10 +953,10 @@ double CssAnimations::sampleChannel(const Run& run, double time, std::vector<dou
   values[0] = interval > 0 && total > 0 ? timing.delay / total : 0;
   values[1] = iterations > 0 ? (1 - values[0]) / iterations : 0;
   values[2] = std::max(0.0, iterations);
-  values[4] = run.animation.fill | (*run.progress == 1 ? 2 : 0);
+  values[4] = run.animation.fill | (run.progress->atEnd ? 2 : 0);
   values[8] = 0;
   bool ignored = false;
-  return peach_motion::sampleLeaf(peach_motion::kCssKeyframes, values.data(), *run.progress, &ignored);
+  return peach_motion::sampleLeaf(peach_motion::kCssKeyframes, values.data(), run.progress->value, &ignored);
 }
 
 bool CssAnimations::sampleTransforms(NodeAnimations& node, double time, double width, double height) {
@@ -1019,9 +1028,6 @@ void CssAnimations::present(CssHost& host, int slot, NodeAnimations& next, const
       until = std::min(until, run.start + timing.delay + timing.duration * run.animation.iterations);
     return true;
   };
-  // a layer composes its translation, rotation and scale animations in that order, as css applies
-  // the translate, rotate and scale properties, so the node's transform plays on the layer when
-  // its functions come in that order with nothing else composed in.
   const auto transforms = [&](Channels& channels) {
     if (next.transformTracks.empty()) return false;
     std::array<TransformTrack*, kTransformProperties.size()> byGroup{};
@@ -1029,7 +1035,7 @@ void CssAnimations::present(CssHost& host, int slot, NodeAnimations& next, const
       if (byGroup[track.group] || !track.segments.empty() || !timed(next.runs[track.run])) return false;
       byGroup[track.group] = &track;
     }
-    int rank = 0;
+    LayerTransform layer;
     for (size_t group = 0; group < kTransformProperties.size(); ++group) {
       auto* track = byGroup[group];
       if (!track) {
@@ -1037,18 +1043,8 @@ void CssAnimations::present(CssHost& host, int slot, NodeAnimations& next, const
         continue;
       }
       for (size_t i = 0; i < track->entries.size(); ++i) {
-        const auto unit = track->entries[i].unit;
-        std::optional<peach_motion_property> property;
-        int order = 0;
-        if (unit == PEACH_TRANSFORM_TRANSLATE_X) property = PEACH_MOTION_TRANSLATE_X;
-        else if (unit == PEACH_TRANSFORM_TRANSLATE_Y) property = PEACH_MOTION_TRANSLATE_Y;
-        else if (unit == PEACH_TRANSFORM_ROTATE_Z) property = PEACH_MOTION_ROTATE_Z, order = 1;
-        else if (unit == PEACH_TRANSFORM_SCALE_X) property = PEACH_MOTION_SCALE_X, order = 2;
-        else if (unit == PEACH_TRANSFORM_SCALE_Y) property = PEACH_MOTION_SCALE_Y, order = 2;
-        if (!property || order < rank ||
-            std::ranges::any_of(channels, [&](const auto& channel) { return channel.first == *property; }))
-          return false;
-        rank = order;
+        const auto property = layer.append(track->entries[i].unit);
+        if (!property) return false;
         channels.push_back({*property, startsWith(next.runs[track->run], track->components[i])});
       }
     }

@@ -150,6 +150,15 @@
       "one/linux-runtime": [
         "../packages/one/src/platform/sdk/linuxRuntime.d.ts"
       ],
+      "one/windows/Windows.ApplicationModel.DataTransfer": [
+        "../packages/one/src/platform/sdk/windows/Windows.ApplicationModel.DataTransfer.d.ts"
+      ],
+      "one/windows/Windows.Storage.Pickers": [
+        "../packages/one/src/platform/sdk/windows/Windows.Storage.Pickers.d.ts"
+      ],
+      "one/windows/Windows.Storage": [
+        "../packages/one/src/platform/sdk/windows/Windows.Storage.d.ts"
+      ],
       "one/router": [
         "../packages/one/src/router/index.d.ts"
       ],

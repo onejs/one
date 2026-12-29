@@ -1523,8 +1523,11 @@ uint32_t paintUIMaterial(SkCanvas* canvas, SkSurface* surface, int damageId, dou
     const SkRect rect = SkRect::MakeXYWH(static_cast<float>(x), static_cast<float>(y),
                                          static_cast<float>(w), static_cast<float>(h));
     canvas->save();
+    const double shape = slot >= 0 ? doubles(slot)[kFillShape] : -1;
+    if (radius > 0 && shape >= 0) {
+        peach_box_clip(canvas, x, y, w, h, radius, radius, radius, radius, shape);
     // CanvasKit.RRectXY's twelve floats into SkRRect::setRectRadii
-    if (radius != 0 && !std::isnan(radius)) {
+    } else if (radius != 0 && !std::isnan(radius)) {
         const float r = static_cast<float>(radius);
         const SkVector radii[4] = {{r, r}, {r, r}, {r, r}, {r, r}};
         SkRRect rrect;
@@ -1808,6 +1811,20 @@ double peach_paint::cssBackdropBlur(int32_t slot) {
         for (const auto& op : record->ops)
             if (op.code == peach_filter_ops::kBlur) widest = std::max(widest, filterSigma(op, slot));
     return widest;
+}
+
+void peach_paint::appendCssBackdropFilters(int32_t slot, double item, std::vector<double>& words) {
+    const auto* record = cssFilterPaintRecord(slot, true);
+    if (!record) return;
+    for (const auto& op : record->ops) {
+        float matrix[20];
+        if (op.code == peach_filter_ops::kBlur) {
+            words.insert(words.end(), {item, 1.0, filterSigma(op, slot)});
+        } else if (peach_filter_ops::colorMatrix(op.in, matrix)) {
+            words.insert(words.end(), {item, 20.0});
+            words.insert(words.end(), matrix, matrix + 20);
+        }
+    }
 }
 
 double peach_paint::cssFilterBlur(int32_t slot) {

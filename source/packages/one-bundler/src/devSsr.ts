@@ -1,4 +1,4 @@
-import { realpathSync, statSync, watch, type FSWatcher } from 'node:fs'
+import { realpathSync, statSync, watch } from 'node:fs'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { projectRouteKey } from '@one/route-manifest'
@@ -11,7 +11,7 @@ import { environmentAliases } from './environmentAliases'
 import { environmentGuard } from './environmentGuard'
 import { decodeAssetPath } from './fileAssets'
 import { createFileChanges, createTreeChanges } from './fileChanges'
-import { removeRetrying } from './hostFiles'
+import { removeRetrying, watchFolder } from './hostFiles'
 import {
   basename,
   dirname,
@@ -134,7 +134,7 @@ export async function createDevSsr(options: {
   const watchedFiles = new Map<string, Set<string>>()
   const watchedDirectories = new Set<string>()
   // keep subscriptions through invalidation because restarting the macOS stream can drop queued events
-  const watchers = new Map<string, FSWatcher>()
+  const watchers = new Map<string, ReturnType<typeof watchFolder>>()
   let watching = false
   const contents = createFileChanges()
   function isRoutePath(path: string) {
@@ -437,8 +437,8 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
     if ((rootWatcher && underRoot(directory)) || watchers.has(directory)) return
     watchers.set(
       directory,
-      watch(directory, (event, filename) =>
-        handleDirectoryEvent(directory, event, filename?.toString() ?? null),
+      watchFolder(directory, (event, filename) =>
+        handleDirectoryEvent(directory, event, filename),
       ),
     )
   }

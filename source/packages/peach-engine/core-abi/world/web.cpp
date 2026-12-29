@@ -64,20 +64,30 @@ struct Object {
   }
 };
 
+bool sameBinding(const void* a, const void* b) {
+  return sameValue(peach_webgpu_ref(a), peach_webgpu_ref(b));
+}
+
 // importing the same browser object twice gives it two native handles.
 // resolve shared bindings once at asset load so draw passes can compare handles.
 void shareBindings(RenderAssets& assets) {
   const auto share = [](auto& binding, const auto& previous) {
-    if (binding && previous && sameValue(peach_webgpu_ref(binding.Get()), peach_webgpu_ref(previous.Get())))
+    if (binding && previous && sameBinding(binding.Get(), previous.Get()))
       binding = previous;
+  };
+  const auto sharePasses = [&](auto& material, const auto& previous) {
+    share(material.scene, previous.scene);
+    share(material.reflection, previous.reflection);
+    share(material.motion, previous.motion);
+    share(material.display, previous.display);
   };
   for (size_t i = 1; i < assets.meshes.size(); ++i)
     share(assets.meshes[i].attrs, assets.meshes[i - 1].attrs);
   for (size_t i = 1; i < assets.materials.size(); ++i) {
     auto& material = assets.materials[i];
     const auto& previous = assets.materials[i - 1];
-    share(material.scene, previous.scene);
-    share(material.reflection, previous.reflection);
+    sharePasses(material, previous);
+    if (material.skin && previous.skin) sharePasses(*material.skin, *previous.skin);
     for (size_t j = 0; j < material.shadowVariants.size(); ++j)
       share(material.shadowVariants[j], previous.shadowVariants[j]);
   }
@@ -229,6 +239,7 @@ EMSCRIPTEN_KEEPALIVE Player* peach_web_world_renderer(peach_world* world, const 
       !shaderLength || !resources(Object(input), render))
     return nullptr;
   render.directDraws = Object(input).get("directDraws").boolean();
+  render.sameBinding = sameBinding;
   shareBindings(render);
   const std::span<const uint32_t> renderIds(schema, schemaWords);
   const auto renderSchema = RenderSchema::fromIds(renderIds);
@@ -287,7 +298,8 @@ EMSCRIPTEN_KEEPALIVE int peach_web_world_assets(Player* player, Ref input) {
   if (!player->renderer || !assets(Object(input), render)) return PEACH_E_INVALID;
   shareBindings(render);
   player->renderer->updateResources(std::move(render));
-  player->dirty = true;
+  // the view requests a tick for asset changes. settings publish the updated
+  // pose, so a sleeping player needn't present the old one in between.
   return PEACH_OK;
 }
 

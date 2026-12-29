@@ -1,6 +1,7 @@
 import { createNativeSourceDriver } from '@one/runtime/android/native-source-driver'
 import { listenToDeviceService } from './deviceService'
 import { rethrowNativeError } from './nativeError'
+import type { SchemeSetting } from './color/schemeStore'
 
 type Reply<T> = { value: T } | { error: string }
 
@@ -14,6 +15,13 @@ declare global {
 }
 
 const driver = createNativeSourceDriver()
+
+let appearance: SchemeSetting | undefined
+export function setAndroidAppearance(setting: SchemeSetting) {
+  if (setting === appearance) return
+  callAndroidServiceSync('Appearance', setting)
+  appearance = setting
+}
 
 export function callAndroidService<Result>(
   service: string,

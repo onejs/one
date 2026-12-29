@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { usdHeaders } from '../../scripts/canvaskit-build-utils.ts'
 import {
   nativeSkiaInputPrefixes,
   nativeSkiaLayoutKey,
@@ -67,7 +68,7 @@ export async function coreModule(input: {
         join(tree, file),
       ),
     )
-    .filter((file) => /\.(h|hpp|cpp|c|inc|mm|m)$/.test(file) && !hosts.test(file))
+    .filter((file) => /\.(h|hh|hpp|cpp|c|inc|mm|m)$/.test(file) && !hosts.test(file))
     .sort()
   const place = (text: string, generated: string, root: string) => {
     let placed = replacePathPrefix(text, output, generated)
@@ -81,10 +82,11 @@ export async function coreModule(input: {
     normalizeSdk(
       replacePathPrefix(place(text, '<out>', '<repo>'), input.builderHome, '<builders>'),
     )
+  const headers = usdHeaders(join(repo, 'packages/peach-engine'))
   const neutral = new Map(
     input.requests.map((request) => [
       request.label,
-      JSON.stringify([request.source, ...request.args].map(neutralize)),
+      JSON.stringify([request.source, ...headers.inputs(request.args)].map(neutralize)),
     ]),
   )
   const toolchain = JSON.stringify([input.compiler, input.identity])
@@ -143,7 +145,9 @@ export async function coreModule(input: {
         input.requests.map(({ source, label, args }) => [
           label,
           JSON.stringify(
-            [source, ...args].map((text) => neutralize(normalizeSkia(text))),
+            [source, ...headers.inputs(args)].map((text) =>
+              neutralize(normalizeSkia(text)),
+            ),
           ),
         ]),
       )

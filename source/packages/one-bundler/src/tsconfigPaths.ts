@@ -5,9 +5,11 @@ import { dirname, isAbsolute, join, modulePath, resolve } from './hostPaths'
 interface TsConfigResult {
   path: string
   config: {
+    files?: string[]
     compilerOptions?: {
       baseUrl?: string
       paths?: Record<string, string[]>
+      types?: string[]
     }
   }
   pathsBaseUrl: string
@@ -68,6 +70,8 @@ interface MergedCompilerOptions {
   baseUrl?: string
   paths?: Record<string, string[]>
   pathsBaseDir?: string
+  files?: string[]
+  types?: string[]
 }
 
 function mergeConfig(
@@ -87,14 +91,26 @@ function mergeConfig(
     if (!parentPath) continue
     const parent = mergeConfig(parentPath, rootConfigDir, seen)
     if (parent.baseUrl !== undefined) merged.baseUrl = parent.baseUrl
+    if (parent.files) merged.files = parent.files
+    if (parent.types) merged.types = parent.types
     if (parent.paths !== undefined) {
       merged.paths = parent.paths
       merged.pathsBaseDir = parent.pathsBaseDir
     }
   }
 
+  if (Array.isArray(raw.files))
+    merged.files = raw.files
+      .filter((file): file is string => typeof file === 'string')
+      .map((file) =>
+        resolve(dirname(normalized), substituteConfigDir(file, rootConfigDir)),
+      )
   const compilerOptions = raw.compilerOptions
   if (isRecord(compilerOptions)) {
+    if (Array.isArray(compilerOptions.types))
+      merged.types = compilerOptions.types.filter(
+        (type): type is string => typeof type === 'string',
+      )
     const ownDir = dirname(normalized)
     if (typeof compilerOptions.baseUrl === 'string') {
       const substituted = substituteConfigDir(compilerOptions.baseUrl, rootConfigDir)
@@ -144,7 +160,9 @@ export function getTsconfig(
   return {
     path: configPath,
     config: {
+      ...(merged.files && { files: merged.files }),
       compilerOptions: {
+        ...(merged.types && { types: merged.types }),
         ...(merged.baseUrl !== undefined ? { baseUrl: merged.baseUrl } : {}),
         ...(merged.paths !== undefined ? { paths: merged.paths } : {}),
       },

@@ -22,6 +22,7 @@ struct Desktop::Presentation : std::enable_shared_from_this<Presentation> {
   uint64_t order = 0;
   int width = 0, height = 0;
   bool manual = false;
+  std::optional<std::pair<double, double>> press;
   std::optional<std::pair<double, double>> dialogPosition;
 
   Presentation(Desktop& desktop, peach_node anchor, uint32_t id, const PresentationSpec& spec)
@@ -55,8 +56,20 @@ struct Desktop::Presentation : std::enable_shared_from_this<Presentation> {
     desktop.requestFrame();
   }
 
-  void pointer(peach_pointer_phase phase, double x, double y) {
-    if (const auto origin = contentOrigin()) desktop.pointer(phase, origin->x + x, origin->y + y);
+  void pointer(GtkGestureClick* click, peach_pointer_phase phase, double x, double y) {
+    const auto origin = contentOrigin();
+    if (!origin || (phase == PEACH_POINTER_UP && !press)) return;
+    if (phase == PEACH_POINTER_DOWN) press.emplace(origin->x + x, origin->y + y);
+    else press.reset();
+    desktop.pointer(phase, origin->x + x, origin->y + y, 1,
+        gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(click)), content);
+  }
+
+  void cancelPress() {
+    if (!press) return;
+    const auto [x, y] = *press;
+    press.reset();
+    desktop.pointer(PEACH_POINTER_CANCEL, x, y);
   }
 
   std::optional<peach_rect> contentOrigin() const {
@@ -71,6 +84,7 @@ struct Desktop::Presentation : std::enable_shared_from_this<Presentation> {
     host = gtk_popover_new();
     gtk_widget_add_css_class(host, "one-core-popover");
     gtk_popover_set_autohide(GTK_POPOVER(host), FALSE);
+    gtk_popover_set_position(GTK_POPOVER(host), GTK_POS_BOTTOM);
     gtk_popover_set_has_arrow(GTK_POPOVER(host), FALSE);
     gtk_popover_set_child(GTK_POPOVER(host), canvas);
     gtk_widget_set_parent(host, desktop.canvas_);
@@ -79,11 +93,14 @@ struct Desktop::Presentation : std::enable_shared_from_this<Presentation> {
     }), this);
     auto* click = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), GDK_BUTTON_PRIMARY);
-    g_signal_connect(click, "pressed", G_CALLBACK(+[](GtkGestureClick*, int, double x, double y, Presentation* self) {
-      self->pointer(PEACH_POINTER_DOWN, x, y);
+    g_signal_connect(click, "pressed", G_CALLBACK(+[](GtkGestureClick* click, int, double x, double y, Presentation* self) {
+      self->pointer(click, PEACH_POINTER_DOWN, x, y);
     }), this);
-    g_signal_connect(click, "released", G_CALLBACK(+[](GtkGestureClick*, int, double x, double y, Presentation* self) {
-      self->pointer(PEACH_POINTER_UP, x, y);
+    g_signal_connect(click, "released", G_CALLBACK(+[](GtkGestureClick* click, int, double x, double y, Presentation* self) {
+      self->pointer(click, PEACH_POINTER_UP, x, y);
+    }), this);
+    g_signal_connect(click, "cancel", G_CALLBACK(+[](GtkGesture*, GdkEventSequence*, Presentation* self) {
+      self->cancelPress();
     }), this);
     gtk_widget_add_controller(canvas, GTK_EVENT_CONTROLLER(click));
 
@@ -100,7 +117,7 @@ struct Desktop::Presentation : std::enable_shared_from_this<Presentation> {
     const auto move = +[](GtkEventControllerMotion* controller,
         double x, double y, Presentation* self) {
       if (const auto origin = self->contentOrigin())
-        self->desktop.hover(controller, origin->x + x, origin->y + y);
+        self->desktop.hover(controller, origin->x + x, origin->y + y, self->content);
     };
     g_signal_connect(motion, "enter", G_CALLBACK(move), this);
     g_signal_connect(motion, "motion", G_CALLBACK(move), this);
@@ -141,6 +158,7 @@ struct Desktop::Presentation : std::enable_shared_from_this<Presentation> {
 
   void paintPopover(double time) {
     if (!open || width <= 0 || height <= 0) {
+      cancelPress();
       if (host && gtk_widget_get_visible(host)) {
         target.close();
         gtk_popover_popdown(GTK_POPOVER(host));
@@ -149,11 +167,10 @@ struct Desktop::Presentation : std::enable_shared_from_this<Presentation> {
     }
     if (!host) create();
     gtk_widget_set_size_request(canvas, width, height);
-    peach_element_geometry geometry{};
-    if (peach_node_read_geometry(desktop.core_, anchor, &geometry) != PEACH_OK) return;
-    const auto& rect = geometry.client_rect;
-    const GdkRectangle position{int(std::lround(rect.x)), int(std::lround(rect.y)),
-        std::max(1, int(std::lround(rect.width))), std::max(1, int(std::lround(rect.height)))};
+    // css has resolved side, alignment and offsets. point gtk at the popup's top edge.
+    const auto rect = contentOrigin();
+    if (!rect) return;
+    const GdkRectangle position{int(std::lround(rect->x)), int(std::lround(rect->y)) - 1, width, 1};
     GdkRectangle previous{};
     if (!gtk_popover_get_pointing_to(GTK_POPOVER(host), &previous) ||
         !gdk_rectangle_equal(&position, &previous))
@@ -235,15 +252,13 @@ void Desktop::bindPresentations() {
   retiredPresentations_.clear();
   for (const auto& entry : presentations_) {
     auto& presentation = *entry.second;
-    if (presentation.bound == presentation.open) continue;
-    const auto content = presentation.open ? presentation.content : PEACH_NODE_NONE;
-    if (peach_gpu_content(core_, surface_, presentation.id, content, 0) != PEACH_OK) continue;
-    if (presentation.open) {
-      using namespace peach_composite;
-      const double ops[] = {kOpParent, double(presentation.id), kNoParent, -1};
-      peach_gpu_content_commit(core_, surface_, ops, std::size(ops));
-    }
-    presentation.bound = presentation.open;
+    // the page never owns a presentation's pixels, including while it is dismissed
+    if (presentation.bound || !presentation.open) continue;
+    if (peach_gpu_content(core_, surface_, presentation.id, presentation.content, 0) != PEACH_OK) continue;
+    using namespace peach_composite;
+    const double ops[] = {kOpParent, double(presentation.id), kNoParent, -1};
+    peach_gpu_content_commit(core_, surface_, ops, std::size(ops));
+    presentation.bound = true;
   }
 }
 

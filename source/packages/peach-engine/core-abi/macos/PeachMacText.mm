@@ -21,6 +21,7 @@
 #include <vector>
 
 static NSString* const PeachMacBackgroundPillAttribute = @"PeachMacBackgroundPill";
+static NSString* const PeachMacFontSmoothingAttribute = @"PeachMacFontSmoothing";
 static NSString* const PeachMacPillEndKernAttribute = @"PeachMacPillEndKern";
 
 static NSString* const PeachMacSelectionFocusChanged = @"PeachMacSelectionFocusChanged";
@@ -384,6 +385,7 @@ NSAttributedString* buildAttributedText(peach_core* core, const peach_text_recor
                                                            blue:run.color[2] alpha:run.color[3]]
     } mutableCopy];
     if (std::isfinite(run.letter_spacing)) attributes[NSKernAttributeName] = @(run.letter_spacing);
+    if (run.font_smoothing) attributes[PeachMacFontSmoothingAttribute] = @(run.font_smoothing);
     if (run.background[3]) {
       NSColor* bg = [NSColor colorWithSRGBRed:run.background[0]
                                         green:run.background[1]
@@ -450,6 +452,29 @@ NSAttributedString* PeachMacAttributedText(peach_core* core, const peach_text_re
   return buildAttributedText(core, record, nullptr);
 }
 
+static void applyFontSmoothing(CGContextRef context, uint8_t smoothing) {
+  CGContextSetShouldAntialias(context, smoothing != PEACH_ENUM_WebkitFontSmoothing_none);
+  CGContextSetShouldSmoothFonts(context, smoothing == PEACH_ENUM_WebkitFontSmoothing_subpixel_antialiased);
+}
+
+@interface PeachMacLayoutManager : NSLayoutManager
+@end
+
+@implementation PeachMacLayoutManager
+- (void)showCGGlyphs:(const CGGlyph*)glyphs positions:(const CGPoint*)positions count:(NSInteger)count
+                font:(NSFont*)font textMatrix:(CGAffineTransform)matrix
+          attributes:(NSDictionary<NSAttributedStringKey, id>*)attributes inContext:(CGContextRef)context {
+  const uint8_t smoothing = [attributes[PeachMacFontSmoothingAttribute] unsignedCharValue];
+  if (smoothing) {
+    CGContextSaveGState(context);
+    applyFontSmoothing(context, smoothing);
+  }
+  [super showCGGlyphs:glyphs positions:positions count:count font:font textMatrix:matrix
+           attributes:attributes inContext:context];
+  if (smoothing) CGContextRestoreGState(context);
+}
+@end
+
 @interface PeachMacTextLayout : NSObject {
 @public
   NSTextStorage* _storage;
@@ -466,7 +491,7 @@ NSAttributedString* PeachMacAttributedText(peach_core* core, const peach_text_re
 - (void)ensureTextKit {
   if (_manager) return;
   _storage = [[NSTextStorage alloc] initWithAttributedString:_source ?: [NSAttributedString new]];
-  _manager = [NSLayoutManager new];
+  _manager = [PeachMacLayoutManager new];
   _manager.usesFontLeading = YES;
   _container = [[NSTextContainer alloc] initWithContainerSize:_size];
   _container.lineFragmentPadding = 0;
@@ -518,7 +543,7 @@ struct PeachMacMeasuredText {
         r.background_padding_x, number(r.letter_spacing), number(r.line_height), r.decoration,
         r.decoration_style, color(r.decoration_color), color(r.shadow_color), r.shadow_offset[0],
         r.shadow_offset[1], r.shadow_radius, r.transform, r.allow_font_scaling, r.dynamic_type_ramp,
-        r.font_size_specified, number(r.max_font_size_multiplier));
+        r.font_size_specified, r.font_smoothing, number(r.max_font_size_multiplier));
   }
 
   void supply(peach_text_layout& layout) const {
@@ -649,6 +674,7 @@ static void drawMacTextKitParagraph(PeachMacTextLayout* layout,
   std::array<float, 4> _inlineRGBA;
   std::optional<std::array<float, 4>> _selectionBgRGBA, _selectionFgRGBA;
   uint64_t _inlineRevision;
+  uint8_t _inlineSmoothing;
   BOOL _hasInline;
   __weak NSWindow* _selectionWindow;
   PeachMacTextLayoutRef _layout;
@@ -756,6 +782,7 @@ static void drawMacTextKitParagraph(PeachMacTextLayout* layout,
   std::vector<SkRect> nextSelectionRects;
   const auto* glyphs = peach_core_impl::painterInlineGlyphs(core, node.node, ink, nextDecorations, selection, nextSelectionRects, true);
   const auto* face = ink.face;
+  const uint8_t smoothing = face ? face->fontSmoothing : PEACH_ENUM_WebkitFontSmoothing_auto;
   const bool hasGlyphs = glyphs != nullptr;
   std::array<float, 4> nextRGBA{};
   if (hasGlyphs) {
@@ -780,7 +807,7 @@ static void drawMacTextKitParagraph(PeachMacTextLayout* layout,
       selection.background == _selectionBgRGBA && selection.color == _selectionFgRGBA &&
       sameDecorations &&
       ((!hasGlyphs && _inlineGlyphs.empty() && !_inlineColor) ||
-       (sameGlyphs && nextRGBA == _inlineRGBA));
+       (sameGlyphs && nextRGBA == _inlineRGBA && smoothing == _inlineSmoothing));
   if (unchanged) {
     [self observeSelectionInView:view];
     return;
@@ -790,6 +817,7 @@ static void drawMacTextKitParagraph(PeachMacTextLayout* layout,
   _hasInline = YES;
   _inlineRevision = hasGlyphs ? ink.revision : 0;
   _inlineRGBA = nextRGBA;
+  _inlineSmoothing = smoothing;
   _selectionBgRGBA = hasGlyphs ? selection.background : std::nullopt;
   _selectionFgRGBA = hasGlyphs ? selection.color : std::nullopt;
   _selectionBackground = _selectionBgRGBA
@@ -832,6 +860,7 @@ static void drawMacTextKitParagraph(PeachMacTextLayout* layout,
     drawInlineDecorations(context, _decorations, false);
     const auto draw = [&](NSColor* color) {
       CGContextSaveGState(context);
+      if (_inlineSmoothing) applyFontSmoothing(context, _inlineSmoothing);
       CGContextScaleCTM(context, 1, -1);
       CGContextSetFillColorWithColor(context, color.CGColor);
       CGPoint stackPositions[128];

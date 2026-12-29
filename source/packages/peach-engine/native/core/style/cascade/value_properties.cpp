@@ -774,6 +774,14 @@ constexpr struct {
   {"text-decoration-line", "line-through underline", "underline line-through"},
 };
 
+std::string lengthText(const LengthPair& value, bool nonNegative) {
+  if (!value.relative) return cssNumber(nonNegative ? std::max(0.0, value.points) : value.points) + "px";
+  if (value.points == 0)
+    return cssNumber(nonNegative ? std::max(0.0, value.percent) : value.percent) + "%";
+  return "calc(" + cssNumber(value.percent) + "% " + (value.points < 0 ? "- " : "+ ") +
+         cssNumber(std::abs(value.points)) + "px)";
+}
+
 std::string cssNumber(double value) {
   return peach_animation::numericText(value);
 }

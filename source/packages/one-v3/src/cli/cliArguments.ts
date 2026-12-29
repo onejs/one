@@ -1,5 +1,6 @@
 import { relative } from 'node:path'
 import { parseArgs } from 'node:util'
+import { testTargets } from '../testing/types'
 
 // `help` is the line one <command> --help prints for the flag; a command whose use of
 // a shared flag differs gives its own line under `help` in its definition
@@ -65,7 +66,7 @@ const flags = {
   app: {
     type: 'string',
     label: 'path',
-    help: 'An iOS or macOS .app, or an Android APK',
+    help: 'An iOS or macOS .app, Android APK, Linux launcher or Windows executable',
   },
   device: {
     type: 'string',
@@ -263,10 +264,10 @@ const commands = {
   dev: {
     description: 'Start development for web or a native target',
     options: ['root', 'port', 'target', 'device', 'provisioning-profile'],
-    labels: { target: 'ios-simulator|ios|macos|android' },
+    labels: { target: 'ios-simulator|ios|macos|android|windows' },
     help: {
       target:
-        'Open the app on an iPhone simulator, iPhone, Mac or Android device (default: web)',
+        'Open the app on an iPhone simulator, iPhone, Mac, Android device or Windows PC (default: web)',
       device: 'Simulator or paired iPhone UDID, or Android ADB serial',
       'provisioning-profile': 'Development provisioning profile for --target ios',
     },
@@ -350,9 +351,9 @@ const commands = {
       'bundle-id',
       'scheme',
     ],
-    labels: { target: 'headless|web|ios|macos|android|linux' },
+    labels: { target: testTargets.join('|') },
     help: {
-      target: 'headless (default), web, ios, macos, android or linux',
+      target: 'headless (default), web, ios, macos, android, linux or windows',
       runtime: 'An unpacked Stage runtime for headless runs',
     },
   },

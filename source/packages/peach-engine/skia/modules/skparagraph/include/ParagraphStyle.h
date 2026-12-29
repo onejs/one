@@ -84,6 +84,7 @@ struct ParagraphStyle {
                this->fTextDirection == rhs.fTextDirection && this->fTextAlign == rhs.fTextAlign &&
                this->fDefaultTextStyle == rhs.fDefaultTextStyle &&
                this->fReplaceTabCharacters == rhs.fReplaceTabCharacters &&
+               this->fTabInterval == rhs.fTabInterval && this->fTabStopCount == rhs.fTabStopCount &&
                this->fFakeMissingFontStyles == rhs.fFakeMissingFontStyles &&
                this->fRenderSoftHyphens == rhs.fRenderSoftHyphens &&
                this->fWordSpacingByCSSSpec == rhs.fWordSpacingByCSSSpec;
@@ -167,6 +168,13 @@ struct ParagraphStyle {
     bool getReplaceTabCharacters() const { return fReplaceTabCharacters; }
     void setReplaceTabCharacters(bool value) { fReplaceTabCharacters = value; }
 
+    // a tab reaches the next multiple of the interval, measured from the start of the hard
+    // line, and past the last stop starts a new line, or has no width in a one-line text.
+    // a zero interval leaves tabs to the font; a zero count never runs out of stops
+    SkScalar tabInterval() const { return fTabInterval; }
+    size_t tabStopCount() const { return fTabStopCount; }
+    void setTabStops(SkScalar interval, size_t count) { fTabInterval = interval; fTabStopCount = count; }
+
     bool getApplyRoundingHack() const { return fApplyRoundingHack; }
     void setApplyRoundingHack(bool value) { fApplyRoundingHack = value; }
 
@@ -202,6 +210,8 @@ private:
     SkScalar fTextKitBaselineOffset = 0;
     std::vector<SkScalar> fParagraphGaps;
     bool fReplaceTabCharacters;
+    SkScalar fTabInterval = 0;
+    size_t fTabStopCount = 0;
     bool fFakeMissingFontStyles;
     bool fApplyRoundingHack = true;
     bool fLetterSpacingByCSSSpec = false;

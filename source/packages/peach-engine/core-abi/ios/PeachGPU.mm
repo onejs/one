@@ -1,4 +1,5 @@
 #import "PeachGPU.h"
+#import "PeachLayerStyle.h"
 #import "PeachAccessibility.h"
 #import "PeachDiagnostics.h"
 #import "PeachLaunchScreen.h"
@@ -326,36 +327,6 @@ static wgpu::Instance makeInstance() {
   PeachGPUView* view = _views[@(node)];
   return view && view->shader != nullptr;
 }
-// the walks run for every changed layer, so they skip ARC retains on layers the tree already owns
-static BOOL PeachLayerMayAppearBehind(CALayer* dirty, CALayer* shader) {
-  if (!dirty || !shader || dirty == shader) return NO;
-  __unsafe_unretained CALayer* chain[64];
-  int depth = 0;
-  for (__unsafe_unretained CALayer* cur = shader; cur && depth < 64; cur = cur.superlayer) {
-    if (cur == dirty) return YES;
-    chain[depth++] = cur;
-  }
-  __unsafe_unretained CALayer* dirtyChild = nil;
-  for (__unsafe_unretained CALayer* cur = dirty; cur; cur = cur.superlayer) {
-    if (cur == shader) return NO;
-    for (int i = 0; i < depth; ++i) {
-      if (chain[i] == cur) {
-        if (i == 0 || !dirtyChild) return NO;
-        __unsafe_unretained CALayer* shaderChild = chain[i - 1];
-        const CGFloat dz = dirtyChild.zPosition;
-        const CGFloat sz = shaderChild.zPosition;
-        if (dz != sz) return dz < sz;
-        NSArray<CALayer*>* subs = cur.sublayers;
-        const NSUInteger di = [subs indexOfObjectIdenticalTo:dirtyChild];
-        const NSUInteger si = [subs indexOfObjectIdenticalTo:shaderChild];
-        return di != NSNotFound && si != NSNotFound && di < si;
-      }
-    }
-    dirtyChild = cur;
-  }
-  return NO;
-}
-
 static CGRect PeachVisibleShaderRect(UIView* view, UIWindow* window) {
   if (!window) return CGRectNull;
   for (UIView* ancestor = view; ancestor; ancestor = ancestor.superview)

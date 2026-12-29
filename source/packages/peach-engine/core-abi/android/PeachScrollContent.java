@@ -1,10 +1,9 @@
 package dev.peach.core;
 
 import android.content.Context;
-import android.widget.FrameLayout;
 
 // a css scroller's content: its box and what css hides past that, whatever the children's frames reach
-final class PeachScrollContent extends FrameLayout {
+final class PeachScrollContent extends dev.onejs.onenative.OneNativeBackdropGroup {
   private int across, down;
 
   PeachScrollContent(Context context) { super(context); }

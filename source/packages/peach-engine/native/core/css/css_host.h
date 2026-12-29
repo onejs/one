@@ -168,6 +168,7 @@ class CssHost : public DomTree {
   virtual void layoutChanged(int slot) = 0;
   virtual void layersChanged(int slot) = 0;
   virtual void setNativeColorScheme(int, std::optional<bool>, bool) {}
+  virtual void setPageColorScheme(std::optional<bool>, bool) {}
   virtual void hitSlopChanged(int slot, const std::array<double, 4>& slop) = 0;
   virtual void textFieldMetricsChanged(int slot) = 0;
   virtual void controlStyleChanged(int slot) = 0;

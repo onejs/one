@@ -146,7 +146,10 @@ extern "C" void peach_paint_build_ink(int slot);
 
 // a preview covers a cold scene until its decoder supplies the first live pixels.
 static void awaitLiveImage() {
-    if (prewarmSlice.surface && prewarmSlice.resumable) leavePrewarmUnfinished(true);
+    if (!prewarmSlice.surface || !prewarmSlice.resumable || prewarmStopped) return;
+    // keep the path to this leaf open, but finish preparing its siblings.
+    leavePrewarmUnfinished(false);
+    prewarmSlice.counts[5] = peach_render::kPrewarmWaitingForLiveImage;
 }
 
 static void demandImportedImage(int slot) {

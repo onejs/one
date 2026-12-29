@@ -3,7 +3,7 @@ import type { Context as android_content_Context } from 'one/android/android.con
 import type { Resources as android_content_res_Resources } from 'one/android/android.content.res'
 import type { Bitmap as android_graphics_Bitmap } from 'one/android/android.graphics'
 import type { Surface as android_view_Surface } from 'one/android/android.view'
-import type { Enum as java_lang_Enum, Object as java_lang_Object, RuntimeException as java_lang_RuntimeException } from 'one/android/java.lang'
+import type { Class as java_lang_Class, Enum as java_lang_Enum, Object as java_lang_Object, RuntimeException as java_lang_RuntimeException } from 'one/android/java.lang'
 import type { ByteBuffer as java_nio_ByteBuffer } from 'one/android/java.nio'
 type $Implement<T> = T | Partial<T>
 /** @since API 11 @deprecated */ export declare class Allocation extends BaseObj {
@@ -89,6 +89,9 @@ type $Implement<T> = T | Partial<T>
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Allocation_MipmapControl
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Allocation_MipmapControl[]
   static readonly MIPMAP_FULL: Allocation_MipmapControl
   static readonly MIPMAP_NONE: Allocation_MipmapControl
   static readonly MIPMAP_ON_SYNC_TO_TEXTURE: Allocation_MipmapControl
@@ -265,6 +268,9 @@ export declare const Allocation_OnBufferAvailableListener: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Element_DataKind
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Element_DataKind[]
   static readonly PIXEL_A: Element_DataKind
   static readonly PIXEL_DEPTH: Element_DataKind
   static readonly PIXEL_L: Element_DataKind
@@ -281,6 +287,9 @@ export declare const Allocation_OnBufferAvailableListener: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Element_DataType
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Element_DataType[]
   static readonly BOOLEAN: Element_DataType
   static readonly FLOAT_16: Element_DataType
   static readonly FLOAT_32: Element_DataType
@@ -550,6 +559,9 @@ export declare const Allocation_OnBufferAvailableListener: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : RenderScript_ContextType
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : RenderScript_ContextType[]
   static readonly DEBUG: RenderScript_ContextType
   static readonly NORMAL: RenderScript_ContextType
   static readonly PROFILE: RenderScript_ContextType
@@ -561,6 +573,9 @@ export declare const Allocation_OnBufferAvailableListener: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : RenderScript_Priority
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : RenderScript_Priority[]
   static readonly LOW: RenderScript_Priority
   static readonly NORMAL: RenderScript_Priority
 }
@@ -623,6 +638,9 @@ export declare const Allocation_OnBufferAvailableListener: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Sampler_Value
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Sampler_Value[]
   static readonly CLAMP: Sampler_Value
   static readonly LINEAR: Sampler_Value
   static readonly LINEAR_MIP_LINEAR: Sampler_Value
@@ -1066,6 +1084,9 @@ export declare const Allocation_OnBufferAvailableListener: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Type_CubemapFace
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Type_CubemapFace[]
   static readonly NEGATIVE_X: Type_CubemapFace
   static readonly NEGATIVE_Y: Type_CubemapFace
   static readonly NEGATIVE_Z: Type_CubemapFace

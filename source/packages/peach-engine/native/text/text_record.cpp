@@ -105,6 +105,7 @@ peach_text_run run(TextRecords& records, const Attributes& a, peach_node node, u
   r.allow_font_scaling = a.allowFontScaling;
   r.dynamic_type_ramp = a.dynamicTypeRamp;
   r.font_size_specified = a.fontSizeSpecified;
+  r.font_smoothing = a.fontSmoothing;
   r.max_font_size_multiplier = a.maxFontSizeMultiplier;
   return r;
 }

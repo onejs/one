@@ -454,6 +454,7 @@ CssTextPaint cssTextPaintFor(uint32_t field, bool textNode) {
     case PEACH_FIELD_color: case PEACH_FIELD_textFillColor:
       return textNode ? CssTextPaint::Tint : CssTextPaint::None;
     case PEACH_FIELD_textShadowColor: case PEACH_FIELD_textShadowOffset: case PEACH_FIELD_textShadowRadius:
+    case PEACH_FIELD_WebkitFontSmoothing:
       return textNode ? CssTextPaint::Face : CssTextPaint::None;
     default:
       return CssTextPaint::None;
@@ -1449,8 +1450,7 @@ HitResult hitWalk(peach_core* core, peach_style_store::SlotRecords<HitBounds>& h
     for (auto at = children.rbegin(); at != children.rend(); ++at) {
       const auto p = peach_paint::projectedPlacement(*at);
       const double localX = x + d[kScrollX], localY = y + d[kScrollY];
-      if (p.clips && (!onPlane || localX < p.left || localY < p.top || localX >= p.right || localY >= p.bottom))
-        continue;
+      if ((p.clips && !onPlane) || !p.contains(localX, localY)) continue;
       const auto hit = hitAt(*at, p.x, p.y);
       if (hit.slot < 0) continue;
       bool childrenAllowed = true;
@@ -1923,7 +1923,9 @@ static void calculateLayout(peach_core* core, bool placedLists) {
     if (paint) paintChanged(core, slot);
     if (paint || core->cold[slot].hasTransform) transformStyleLayout(core, slot);
     if (moved || changed) transformStyleScroll(core, slot);
-    if (moved || inlineText) layersChanged(core, slot);
+    // a wrapped inline box can move a line without moving its frame
+    if (moved || inlineText || (forced && (ints(core, slot)[kPaintBits] & (kPaintFill | kPaintBorder)) &&
+        peach_layout::inlineFragments(slot))) layersChanged(core, slot);
     if (moved && (core->cold[slot].observe & PEACH_CLOSURE_FRAME)) {
       peach_event value{PEACH_EVENT_FRAME_CHANGED, core->active->surface, handleOf(core, slot), core->active->time};
       value.data.frame = rect;
@@ -2153,6 +2155,10 @@ static std::unique_ptr<peach::input::PointerArena> makeInput(peach_core* core) {
 #else
           nullptr,
 #endif
+          [](void* user, int slot) {
+            const auto* css = cssScrollFor(static_cast<peach_core*>(user), slot);
+            return css && css->userAxes;
+          },
           [](void* user, int slot) {
             return (static_cast<peach_core*>(user)->cold[slot].observe & PEACH_CLOSURE_TOUCH_SLOP) != 0;
           }, inputHitSlop,
@@ -2774,6 +2780,11 @@ peach_wheel_result wheelScroll(peach_core* core, int hit, double dx, double dy, 
 
 extern "C" peach_wheel_result peach_input_wheel(peach_core* core, peach_surface surface, double x, double y,
     double dx, double dy, double time, uint32_t* held) {
+  return wheelInput(core, surface, PEACH_NODE_NONE, x, y, dx, dy, time, held);
+}
+
+peach_wheel_result peach_core_impl::wheelInput(peach_core* core, peach_surface surface, peach_node subtree,
+    double x, double y, double dx, double dy, double time, uint32_t* held) {
   if (!held) return PEACH_WHEEL_PASSED;
   const uint32_t inputMode = *held;
   *held = 0;
@@ -2787,7 +2798,7 @@ extern "C" peach_wheel_result peach_input_wheel(peach_core* core, peach_surface 
   if (!wantsGestureWheel && (magnify || (!core->active->wheelObservers && core->active->hostCssScroll)))
     return PEACH_WHEEL_PASSED;
   settleLayout(core);
-  const int root = slotOf(core, core->active->container);
+  const int root = surfaceSlot(core, subtree ? subtree : core->active->container);
   if (root < 0) return PEACH_WHEEL_PASSED;
   const auto gesture = [&] {
     if (!core->active->input->wheel(root, phase, {x, y, dx, dy, time, zoom})) return false;
@@ -3024,7 +3035,7 @@ static void updateCssPress(peach_core* core, peach_pointer_phase phase, const pe
   auto& pending = surface.cssPressPending;
   const auto press = std::ranges::find(pending, point.pointer, &Surface::CssPress::pointer);
   if (press == pending.end()) return;
-  if (phase == PEACH_POINTER_MOVE || (phase == PEACH_POINTER_UP && press->delayed)) {
+  if (phase == PEACH_POINTER_MOVE || (phase == PEACH_POINTER_UP && press->delay)) {
     const int target = surfaceSlot(core, press->target);
     if (target >= 0) {
       int hit = inputHit(core, root, point.x, point.y);
@@ -3083,7 +3094,9 @@ static peach_status inputPointers(peach_core* core, peach_surface surface, peach
     core->active->selection.press.reset();
   }
   const size_t before = core->events.size();
-  const auto status = core->active->input->pointers(root, phase, points, count, time,
+  // a separate window limits hit testing, but the path still reaches the document
+  const int container = subtree ? slotOf(core, core->active->container) : root;
+  const auto status = core->active->input->pointers(container, phase, points, count, time,
       hitSlots.empty() ? nullptr : hitSlots.data(), nativeViewTouches, delaysContentTouches);
 #ifndef __EMSCRIPTEN__
   if (status == PEACH_OK) worldPointers(core, root, phase, points, count, time, hitSlots);
@@ -3131,7 +3144,7 @@ static peach_status inputPointers(peach_core* core, peach_surface surface, peach
         // the active chain starts at the hit child, but crossing siblings stays within the tap target.
         const int target = core->active->input->tap_target(hit);
         pending.push_back({pointer, handleOf(core, hit), handleOf(core, target),
-          delaysContentTouches && delaysContentTouches[i] != 0});
+          delaysContentTouches ? delaysContentTouches[i] : uint8_t{0}});
       }
     }
   }
@@ -3195,7 +3208,10 @@ extern "C" peach_status peach_mount_input_view_touches(peach_core* core, peach_s
     if (!core->active->cssStyle) continue;
     const uint32_t pointer = points[i].pointer;
     if (phase == PEACH_TOUCH_BEGAN) {
-      peach_mount_input_highlight(core, surface, pointer, true);
+      // a control reports touches immediately, but only uikit knows when to highlight it in a scroll view.
+      const auto& pending = core->active->cssPressPending;
+      const auto press = std::ranges::find(pending, pointer, &Surface::CssPress::pointer);
+      if (press != pending.end() && press->delay != 2) peach_mount_input_highlight(core, surface, pointer, true);
     } else if (phase == PEACH_TOUCH_CANCELLED) {
       updateCssPress(core, PEACH_POINTER_CANCEL, points[i], -1, time);
     }
@@ -3205,6 +3221,11 @@ extern "C" peach_status peach_mount_input_view_touches(peach_core* core, peach_s
 }
 extern "C" peach_status peach_input_hover(peach_core* core, peach_surface surface, peach_hover_phase phase,
     uint32_t pointer, double x, double y, double time) {
+  return hoverInput(core, surface, phase, pointer, x, y, time, std::nullopt);
+}
+
+peach_status peach_core_impl::hoverInput(peach_core* core, peach_surface surface, peach_hover_phase phase,
+    uint32_t pointer, double x, double y, double time, std::optional<peach_node> target) {
   const SurfaceScope scope(core, surface);
   if (!scope || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(time) ||
       (phase != PEACH_HOVER_MOVE && phase != PEACH_HOVER_EXIT)) return PEACH_E_INVALID;
@@ -3212,7 +3233,7 @@ extern "C" peach_status peach_input_hover(peach_core* core, peach_surface surfac
   settleLayout(core);
   const int root = slotOf(core, core->active->container);
   const bool exit = phase == PEACH_HOVER_EXIT;
-  const int hit = exit ? -1 : inputHit(core, root, x, y);
+  const int hit = exit ? -1 : target ? surfaceSlot(core, *target) : inputHit(core, root, x, y);
   core->active->input->hover(root, exit, pointer, x, y, time, hit);
   core->active->hoverTarget = hit >= 0 ? handleOf(core, hit) : 0;
 #ifndef PEACH_NO_CSS_CASCADE
@@ -4122,13 +4143,18 @@ class ClosureCssHost final : public ClosureDomHost<CssHost> {
     cold.layoutDirty = true;
   }
   void layersChanged(int slot) override { peach_core_impl::layersChanged(core_, slot); }
+  static CssInterfaceStyle interfaceStyle(std::optional<bool> dark, bool followsSystem) {
+    using Style = CssInterfaceStyle;
+    if (!dark) return Style::Inherit;
+    if (followsSystem) return *dark ? Style::SystemDark : Style::SystemLight;
+    return *dark ? Style::Dark : Style::Light;
+  }
+  void setPageColorScheme(std::optional<bool> dark, bool followsSystem) override {
+    core_->active->pageStyle = interfaceStyle(dark, followsSystem);
+  }
   void setNativeColorScheme(int slot, std::optional<bool> dark, bool followsSystem) override {
     using Style = CssInterfaceStyle;
-    auto style = Style::Inherit;
-    if (dark) {
-      if (followsSystem) style = *dark ? Style::SystemDark : Style::SystemLight;
-      else style = *dark ? Style::Dark : Style::Light;
-    }
+    const auto style = interfaceStyle(dark, followsSystem);
     const auto previous = std::exchange(core_->cold[slot].cssInterfaceStyle, style);
     if (previous == style) return;
     if (previous >= Style::SystemLight && style >= Style::SystemLight) {

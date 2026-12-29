@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { frameworkFile } from '@one/bundler/framework-files'
-import { nativeAppInput } from '@one/native-engine/app-input'
 import { writeNativeAssets } from '../../../one-native-engine/src/nativeAssets'
 import {
   compileIOSAppImageTool,
@@ -13,6 +12,7 @@ import { linkAppleProgram } from '../apple/link'
 import {
   prepareBunProgram,
   prepareBunProgramAsync,
+  stageDevelopmentProgram,
   type PrepareBunProgramOptions,
 } from '../closure/bun-program'
 import { codesign, type MacRelease } from './distribute'
@@ -43,15 +43,8 @@ function macOSBunProgramOptions({
   keepNames = false,
 }: PrepareMacOSLinkOptions): PrepareBunProgramOptions {
   const development = developmentEntry !== undefined
-  const entry = developmentEntry ?? aot?.entry
-  if (!entry) throw new Error('macOS app needs an AoT graph')
-  // a development worker takes its body from the dev server, as on iOS
-  const developmentWorker = join(output, 'one-background-dev-worker.ts')
-  if (development)
-    cpSync(
-      nativeAppInput(join(import.meta.dirname, '../ios/one-background-dev-worker.ts')),
-      developmentWorker,
-    )
+  const program = development ? stageDevelopmentProgram(output, developmentEntry) : aot
+  if (!program) throw new Error('macOS app needs an AoT graph')
   return {
     engineObject,
     compiler: bunCompiler,
@@ -59,8 +52,8 @@ function macOSBunProgramOptions({
     sdkPath,
     aot: true,
     keepNames,
-    entry,
-    workerEntries: development ? [developmentWorker] : aot?.workerEntries,
+    entry: program.entry,
+    workerEntries: program.workerEntries,
     work: join(output, 'bun'),
     define: aot?.graph.define ?? {},
     tsconfig: development ? undefined : join(output, 'aot/tsconfig.json'),

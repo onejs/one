@@ -245,6 +245,7 @@ struct Controls::Field : Slot {
     }), this);
     focus = gtk_event_controller_focus_new();
     g_signal_connect(focus, "enter", G_CALLBACK(+[](GtkEventControllerFocus*, Field* self) {
+      self->owner.pendingFocus_ = PEACH_NODE_NONE;
       self->send("focus");
     }), this);
     g_signal_connect(focus, "leave", G_CALLBACK(+[](GtkEventControllerFocus*, Field* self) {
@@ -280,7 +281,8 @@ struct Controls::Field : Slot {
 
   void place(const peach_core_scene::ControlPlacement& next) {
     Slot::place(next);
-    if (next.opacity && pendingFocus) pendingFocus = !gtk_widget_grab_focus(control);
+    if (next.opacity && owner.pendingFocus_ == node && gtk_widget_grab_focus(control))
+      owner.pendingFocus_ = PEACH_NODE_NONE;
   }
 
   static std::string cssColor(const peach::desktop::FieldColor& color) {
@@ -312,8 +314,10 @@ struct Controls::Field : Slot {
     }
     if (style.size && std::isfinite(*style.size) && *style.size >= 0)
       css += "font-size:" + std::to_string(*style.size) + "px;";
-    if (const int weight = peach::desktop::parseCssFontWeight(style.weight))
-      css += "font-weight:" + std::to_string(weight) + ";";
+    if (style.weight > 0 && style.weight <= 1000)
+      css += "font-weight:" + std::to_string(style.weight) + ";";
+    if (style.italic) css += "font-style:italic;";
+    if (style.letterSpacing != 0) css += "letter-spacing:" + std::to_string(style.letterSpacing) + "px;";
     if (style.color) css += "color:" + cssColor(*style.color) + ";";
     if (style.caret) css += "caret-color:" + cssColor(*style.caret) + ";";
     std::string sheet = "* {" + css + "}";
@@ -456,7 +460,7 @@ struct Controls::Field : Slot {
   std::optional<uint64_t> styleGeneration;
   std::string appliedStyle;
   int eventCount = 0, domRevision = 0, maxLength = -1;
-  bool updating = false, pendingFocus = false, composing = false;
+  bool updating = false, composing = false;
   std::string submitBehavior;
   std::pair<int, int> lastSelection = {-1, -1};
 };
@@ -774,6 +778,7 @@ void Controls::attach(GtkFixed* layer, GtkWidget* canvas) {
 }
 
 void Controls::detach() {
+  pendingFocus_ = PEACH_NODE_NONE;
   fields_.clear();
   toggles_.clear();
   spinners_.clear();
@@ -785,14 +790,21 @@ void Controls::detach() {
   canvas_ = nullptr;
 }
 
-void Controls::removeInput(peach_node node) { fields_.erase(node); }
+void Controls::removeInput(peach_node node) {
+  if (pendingFocus_ == node) pendingFocus_ = PEACH_NODE_NONE;
+  fields_.erase(node);
+}
+
+void Controls::systemFontChanged() {
+  for (auto& [node, field] : fields_) field->styleGeneration.reset();
+}
 
 void Controls::configure(peach_node node, const Props& props) {
   auto& field = fields_[node];
   if (!field || bool(field->buffer) != props.multiline) {
     field.reset();
     field = std::make_unique<Field>(*this, node, props.multiline);
-    field->pendingFocus = props.autoFocus;
+    if (props.autoFocus) pendingFocus_ = node;
   }
   if (std::exchange(field->domRevision, props.domRevision) != props.domRevision) field->eventCount = 0;
   field->authoredStyle = props.style;
@@ -848,9 +860,9 @@ void Controls::command(peach_node node, std::string_view name, int count,
   if (entry == fields_.end()) return;
   auto& field = *entry->second;
   if (name == "focus") {
-    field.pendingFocus = !gtk_widget_grab_focus(field.control);
+    pendingFocus_ = field.placement.opacity && gtk_widget_grab_focus(field.control) ? PEACH_NODE_NONE : node;
   } else if (name == "blur") {
-    field.pendingFocus = false;
+    if (pendingFocus_ == node) pendingFocus_ = PEACH_NODE_NONE;
     if (auto* focus = gtk_root_get_focus(gtk_widget_get_root(canvas_));
         focus && (focus == field.control || gtk_widget_is_ancestor(focus, field.control)))
       gtk_widget_grab_focus(canvas_);

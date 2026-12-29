@@ -207,18 +207,14 @@ static NSDictionary* fieldLineAttributes(peach_core* core, peach_node node, NSDi
     [commands addObject:@[name, args]];
   }
 }
-- (NSView*)show:(NSView*)host node:(peach_node)node {
-  NSNumber* key = @(node);
-  _hosts[key] = host;
+- (NSDictionary*)attributesFor:(peach_node)node {
   const peach_text_record* record = nullptr;
   NSDictionary* attributes;
-  NSDictionary* props = _props[key];
-  if (props[@"domRevision"]) {
+  if (_props[@(node)][@"domRevision"]) {
     const auto style = peach::desktop::resolveFieldStyle(_core, node, {});
     const auto ink = style.color.value_or(peach::desktop::FieldColor{});
-    const int weight = peach::desktop::parseCssFontWeight(style.weight);
-    const bool italic = peach::desktop::computedCssValue(_core, node, "font-style") == "italic";
-    NSFont* font = macFont(@(style.family.c_str()), std::max(0.01, style.size.value_or(14)), weight ? weight : 400, italic);
+    NSFont* font = macFont(@(style.family.c_str()), std::max(0.01, style.size.value_or(14)),
+        style.weight ? style.weight : 400, style.italic);
     NSMutableParagraphStyle* paragraph = [NSMutableParagraphStyle new];
     if (style.align == "center") paragraph.alignment = NSTextAlignmentCenter;
     else if (style.align == "justify") paragraph.alignment = NSTextAlignmentJustified;
@@ -228,15 +224,31 @@ static NSDictionary* fieldLineAttributes(peach_core* core, peach_node node, NSDi
       const bool rtl = peach::desktop::computedCssValue(_core, node, "direction") == "rtl";
       paragraph.alignment = (style.align == "end") != rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
     }
-    attributes = @{NSFontAttributeName: font, NSParagraphStyleAttributeName: paragraph,
-        NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:ink.r green:ink.g blue:ink.b alpha:ink.a]};
+    NSMutableDictionary* field = [@{NSFontAttributeName: font, NSParagraphStyleAttributeName: paragraph,
+        NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:ink.r green:ink.g blue:ink.b alpha:ink.a]} mutableCopy];
+    if (style.letterSpacing) field[NSKernAttributeName] = @(style.letterSpacing);
+    attributes = field;
   } else if (peach_text_record_read(_core, node, &record) == PEACH_OK && record->run_count) {
     peach_text_record probe = *record;
     peach_text_run run = record->runs[0];
     probe.utf8 = " "; probe.len = 1; probe.runs = &run; probe.run_count = 1; run.start = 0; run.end = 1;
     attributes = [PeachMacAttributedText(_core, &probe) attributesAtIndex:0 effectiveRange:nil];
   } else attributes = @{NSFontAttributeName: [NSFont systemFontOfSize:14], NSForegroundColorAttributeName: NSColor.textColor};
-  attributes = fieldLineAttributes(_core, node, attributes);
+  return fieldLineAttributes(_core, node, attributes);
+}
+// a font, color or spacing change moves no layer, so the mount asks for these after the css changes
+- (void)restyle {
+  for (NSNumber* key in _hosts.allKeys) {
+    if (!_props[key][@"domRevision"]) continue;
+    const peach_node node = key.unsignedLongLongValue;
+    if (![[self attributesFor:node] isEqual:_attributes[key]]) [self show:_hosts[key] node:node];
+  }
+}
+- (NSView*)show:(NSView*)host node:(peach_node)node {
+  NSNumber* key = @(node);
+  _hosts[key] = host;
+  NSDictionary* props = _props[key];
+  NSDictionary* attributes = [self attributesFor:node];
   _attributes[key] = attributes;
   peach_element_geometry geometry{};
   peach_node_read_geometry(_core, node, &geometry);

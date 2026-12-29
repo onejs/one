@@ -10,7 +10,6 @@
 #include "node_props_record.h"
 #include "node_drive.h"
 #include "input/scroll_sticky.h"
-#include "input/scroll_scene.h"
 #include "input/hit_test.h"
 #include "../layout/style_record.h"
 #include "../paint/paint_values.h"

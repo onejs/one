@@ -14,6 +14,7 @@
 #endif
 #include <dawn/native/DawnNative.h>
 #include <webgpu/webgpu_cpp.h>
+#include "../native/JscHeldValues.h"
 #include "dawn_cache.h"
 #include <dirent.h>
 #include <fcntl.h>
@@ -1018,18 +1019,17 @@ FN(shaderGetCompilationInfo) {
       }
     }
     post([d, items = std::move(items)] {
-      std::vector<JSValueRef> arr;
-      arr.reserve(items.size());
+      peach::jsc::HeldValues arr(G, items.size());
       for (const auto& m : items) {
         JSObjectRef entry = JSObjectMake(G, nullptr, nullptr);
         set(G, entry, "message", jstr(G, m.text));
         set(G, entry, "type", jstr(G, m.type));
         set(G, entry, "lineNum", JSValueMakeNumber(G, (double)m.line));
         set(G, entry, "linePos", JSValueMakeNumber(G, (double)m.pos));
-        arr.push_back(entry);
+        arr.add(entry);
       }
       JSObjectRef out = JSObjectMake(G, nullptr, nullptr);
-      set(G, out, "messages", JSObjectMakeArray(G, arr.size(), arr.empty() ? nullptr : arr.data(), nullptr));
+      set(G, out, "messages", JSObjectMakeArray(G, arr.size(), arr.data(), nullptr));
       settle(d, true, out);
     });
   });

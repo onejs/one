@@ -34,6 +34,9 @@ type $Implement<T> = T | Partial<T>
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : AsyncTask_Status
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : AsyncTask_Status[]
   static readonly FINISHED: AsyncTask_Status
   static readonly PENDING: AsyncTask_Status
   static readonly RUNNING: AsyncTask_Status

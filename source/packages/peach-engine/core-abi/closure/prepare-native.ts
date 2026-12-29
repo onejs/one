@@ -14,7 +14,7 @@ import {
 import { availableParallelism } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { withKernelLock } from '../../../../scripts/lib/kernel-lock.ts'
+import { tryWithKernelLock, withKernelLock } from '../../../../scripts/lib/kernel-lock.ts'
 import {
   headR2Object,
   listR2Objects,
@@ -53,6 +53,7 @@ const source = nativeSkiaTree(target)
 const skia = process.env.PEACH_CLOSURE_SKIA ?? source.skia
 const keyed = !process.env.PEACH_CLOSURE_SKIA && !process.env.PEACH_CLOSURE_LIBS
 const libraries = process.env.PEACH_CLOSURE_LIBS ?? nativeSkiaLibraries(target)
+const lock = libraries + '.lock'
 const cacheBucket = 'soot-cf-demo-files'
 
 if (operation) {
@@ -72,7 +73,7 @@ if (operation) {
     await publishMissingArchive(key)
   }
 } else {
-  await withKernelLock(libraries + '.lock', async () => {
+  await withKernelLock(lock, async () => {
     if (keyed && existsSync(join(libraries, 'source-key'))) return
     const cacheKey = keyed ? optionalArchiveKey() : undefined
     if (cacheKey && (await fetchArchive(cacheKey, libraries))) return
@@ -102,7 +103,8 @@ async function publishMissingArchive(key: string) {
   // include the compiler and sdk in the producer's work directory so a warm
   // local build from another toolchain cannot be uploaded under this key.
   const output = join(dirname(libraries), '.publish', basename(key, '.tar.gz'))
-  await withKernelLock(libraries + '.lock', async () => {
+  const acquire = process.env.TM_WINDOW === 'heavy' ? tryWithKernelLock : withKernelLock
+  const result = await acquire(lock, async () => {
     if (await archivePublished(key)) {
       console.error(`prepare-native: found ${key}`)
     } else {
@@ -115,6 +117,10 @@ async function publishMissingArchive(key: string) {
     }
     rmSync(output, { recursive: true, force: true })
   })
+  if (result === null) {
+    console.log('prepare-native: Skia lock busy')
+    process.exitCode = 75
+  }
 }
 
 function build(output: string) {

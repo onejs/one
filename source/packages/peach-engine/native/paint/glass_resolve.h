@@ -246,15 +246,19 @@ void drawMagnifierLens(SkCanvas*, SkSurface*, double dpr, double now, double w, 
                        double radius, double bend);
 
 // the shapes a glass bridges with (glass-paint.ts LiquidGlassMerge), written to
-// out as bounds x y w h, centre x y, then per member x y w h radius earlier
-// folded. rects are x y w h radius each.
+// out as bounds x y w h, centre x y, then per member x y w h radius earlier role.
 constexpr int kMergeMembers = 8;
 constexpr int kMergeOutLength = 6 + kMergeMembers * 7;
 constexpr int kNoMerge = -1;
 constexpr int kMergeCrowded = -2;
+struct Surface {
+  std::array<double, 5> rect;
+  int material;
+  std::array<double, 4> tint;
+};
 // a container member's merge: the count written, kNoMerge, or kMergeCrowded
 // with out[0] holding how many surfaces were in reach
-int memberMerge(const double* rects, int count, int index, double spacing, double* out);
+int memberMerge(const std::vector<Surface>& members, int index, double spacing, double* out);
 // the surface rect (x y w h) and its folded rects form
 int foldedMerge(const double* rect, const double* folded, int count, double outset,
                 double* out);

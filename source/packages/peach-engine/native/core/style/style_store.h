@@ -225,7 +225,7 @@ struct GradientPaint {
   int sizeKeyword = 0;
   bool unitAngles = false;
   std::array<float, 4> bounds{};
-  bool symbolBounds = false;
+  bool symbolBounds = false, parentBounds = false;
   int meshRows = 0, meshColumns = 0;
   bool meshSmoothsColors = true, meshHasBackground = false, meshPerceptual = false;
   float meshBackground[4] = {};
@@ -252,6 +252,7 @@ enum StyleRecordFamilyBit : uint8_t {
   kStyleFamilyPresentedBorder = 1u << 5,
 };
 void markStyleRecordSlot(int slot, uint8_t bit);
+void unmarkStyleRecordSlot(int slot, uint8_t bit);
 uint8_t slotStyleFamilyMask(int slot);
 // clears the authored style and its family records; the node keeps its paint facts
 void resetAuthored(int slot);

@@ -96,13 +96,35 @@ void render_elements(RasterMaskHelper* helper, const ClipStack::ElementList& ele
     }
 }
 
+// fork: the shape key includes the rrect's device position. share its visible
+// texels across draws with different scissor rects on the same device.
+bool crop_inverse_rrect(const ClipStack::Element& element, const Rect& deviceBounds,
+                        SkIRect* visible, SkIRect* raster) {
+    if (element.fOp != SkClipOp::kDifference || !element.fShape.isRRect() ||
+        element.fLocalToDevice.type() != Transform::Type::kIdentity) {
+        return false;
+    }
+    const Rect bounds = element.fShape.bounds();
+    const Rect whole = bounds.makeOutset(1.f).makeRoundOut();
+    const Rect part = bounds.makeRoundOut().makeIntersect(deviceBounds);
+    if (part.isEmptyNegativeOrNaN() || any(whole.size() > 4096.f) ||
+        whole.area() <= 2.f * part.area()) {
+        return false;
+    }
+    *visible = part.asSkIRect();
+    *raster = whole.asSkIRect();
+    return true;
+}
+
 } // anonymous namespace
 
 sk_sp<TextureProxy> ClipAtlasManager::findOrCreateEntry(uint32_t stackRecordID,
                                                         const ClipStack::ElementList* elementList,
-                                                        SkIRect maskDeviceBounds,
+                                                        const Rect& deviceBounds,
+                                                        SkIRect* inOutBounds,
                                                         SkIPoint* outPos,
                                                         SkPoint* outShift) {
+    SkIRect& maskDeviceBounds = *inOutBounds;
     // For the ClipAtlas cache, we don't include the bounds in the key
     skgpu::UniqueKey maskKey;
     bool usesPathKey;
@@ -131,7 +153,9 @@ sk_sp<TextureProxy> ClipAtlasManager::findOrCreateEntry(uint32_t stackRecordID,
     // draw, so the op alone gives the coverage: a difference caches the inverse, which may be
     // sampled past its texture, where the clamped padding is fully covered
     auto& largeMasks = fRecorder->priv().atlasProvider()->largeMaskKeys();
-    if (elementList->size() == 1) {
+    SkIRect rasterBounds = maskDeviceBounds;
+    if (elementList->size() == 1 &&
+        !crop_inverse_rrect(*(*elementList)[0], deviceBounds, inOutBounds, &rasterBounds)) {
         const ClipStack::Element& element = *(*elementList)[0];
         const bool inverse = element.fOp == SkClipOp::kDifference;
         if (std::optional<WholeShapeMask> whole = FindOrCreateWholeShapeMask(
@@ -150,28 +174,46 @@ sk_sp<TextureProxy> ClipAtlasManager::findOrCreateEntry(uint32_t stackRecordID,
     // We need to include the bounds in the key when using the ProxyCache
     maskKey = GenerateClipMaskKey(stackRecordID, elementList, maskDeviceBounds,
                                   /*includeBounds=*/true, &keyBounds, &usesPathKey);
-    largeMasks.markUsed(fRecorder, maskKey);
+    *outPos = { kEntryPadding, kEntryPadding };
+    // charge the original whole mask so small edge strips don't retain more textures.
+    const bool cropped = rasterBounds != maskDeviceBounds;
+    const size_t texels = cropped ? SkToSizeT(rasterBounds.width()) * rasterBounds.height() : 0;
+    if (auto cached = largeMasks.markUsed(fRecorder, maskKey, texels)) {
+        return cached;
+    }
 
     const struct ClipDrawContext {
         const ClipStack::ElementList* fElementList;
-        SkIRect fMaskDeviceBounds;
-    } context = {elementList, maskDeviceBounds};
+        SkIRect fRaster;
+        SkIRect fVisible;
+    } context = {elementList, rasterBounds, maskDeviceBounds};
     sk_sp<TextureProxy> proxy = fRecorder->priv().proxyCache()->findOrCreateCachedProxy(
             fRecorder, maskKey, &context,
             [](const void* ctx) {
                 const ClipDrawContext* cdc = static_cast<const ClipDrawContext*>(ctx);
-                auto translate = -cdc->fMaskDeviceBounds.topLeft();
+                auto translate = -cdc->fRaster.topLeft();
                 auto [bm, helper] =
-                        RasterMaskHelper::Allocate(cdc->fMaskDeviceBounds.size(),
+                        RasterMaskHelper::Allocate(cdc->fRaster.size(),
                                                    translate,
                                                    kEntryPadding,
                                                    initial_alpha_for_elements(*cdc->fElementList));
 
                 render_elements(&helper, *cdc->fElementList);
                 bm.setImmutable();
+                if (cdc->fRaster != cdc->fVisible) {
+                    // clipping a curve before scan conversion changes antialiasing at the cut.
+                    SkBitmap subset;
+                    SkIRect rect = cdc->fVisible.makeOffset(translate);
+                    rect.fRight += 2 * kEntryPadding;
+                    rect.fBottom += 2 * kEntryPadding;
+                    SkAssertResult(bm.extractSubset(&subset, rect));
+                    return subset;
+                }
                 return bm;
-            }, {}, SkBackingFit::kApprox);
-    *outPos = { kEntryPadding, kEntryPadding };
+            }, {}, cropped ? SkBackingFit::kExact : SkBackingFit::kApprox);
+    if (cropped && proxy) {
+        largeMasks.hold(maskKey, proxy);
+    }
 
     return proxy;
 }

@@ -12,6 +12,7 @@
 #include <winrt/Microsoft.UI.Input.h>
 #include <winrt/Microsoft.UI.Xaml.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
+#include <winrt/Microsoft.UI.Xaml.Automation.Provider.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
 #include <winrt/Microsoft.Web.WebView2.Core.h>
 #include <winrt/Microsoft.UI.Xaml.Input.h>
@@ -184,9 +185,12 @@ static peach::desktop::FieldStyle parseAuthoredStyle(const Windows::Data::Json::
       const auto styleObj = raw.GetObject();
       if (const auto family = jsonString(styleObj, L"fontFamily")) style.family = to_string(*family);
       if (const auto align = jsonString(styleObj, L"textAlign")) style.align = to_string(*align);
-      if (const auto weight = jsonString(styleObj, L"fontWeight")) style.weight = to_string(*weight);
+      if (const auto weight = jsonString(styleObj, L"fontWeight"))
+        style.weight = peach::desktop::parseCssFontWeight(to_string(*weight));
       else if (const auto weightNum = jsonNumber(styleObj, L"fontWeight"))
-        style.weight = std::to_string(int(std::lround(*weightNum)));
+        style.weight = int(std::lround(*weightNum));
+      if (const auto slant = jsonString(styleObj, L"fontStyle")) style.italic = *slant == L"italic";
+      if (const auto spacing = jsonNumber(styleObj, L"letterSpacing")) style.letterSpacing = *spacing;
       if (const auto size = jsonNumber(styleObj, L"fontSize")) style.size = *size;
       if (const auto color = jsonArgb(styleObj, L"color")) style.color = *color;
       else if (const auto text = jsonString(styleObj, L"color")) style.colorText = to_string(*text);
@@ -1016,9 +1020,18 @@ void Controls::updateFieldStyle(peach_core* core, peach_node node, Control& cont
     else ctrl.ClearValue(Microsoft::UI::Xaml::Controls::Control::FontSizeProperty());
   }
   if (!previous || previous->weight != style.weight) {
-    if (const int weight = peach::desktop::parseCssFontWeight(style.weight))
-      ctrl.FontWeight(Windows::UI::Text::FontWeight{static_cast<uint16_t>(std::min(weight, 999))});
+    if (style.weight > 0 && style.weight <= 1000)
+      ctrl.FontWeight(Windows::UI::Text::FontWeight{static_cast<uint16_t>(std::min(style.weight, 999))});
     else ctrl.ClearValue(Microsoft::UI::Xaml::Controls::Control::FontWeightProperty());
+  }
+  if (!previous || previous->italic != style.italic) {
+    if (style.italic) ctrl.FontStyle(Windows::UI::Text::FontStyle::Italic);
+    else ctrl.ClearValue(Microsoft::UI::Xaml::Controls::Control::FontStyleProperty());
+  }
+  if (!previous || previous->letterSpacing != style.letterSpacing || previous->size != style.size) {
+    if (style.letterSpacing && ctrl.FontSize() > 0)
+      ctrl.CharacterSpacing(static_cast<int32_t>(std::lround(style.letterSpacing * 1000 / ctrl.FontSize())));
+    else ctrl.ClearValue(Microsoft::UI::Xaml::Controls::Control::CharacterSpacingProperty());
   }
   const auto resources = ctrl.Resources();
   bool resourcesChanged = false;
@@ -1116,6 +1129,31 @@ void Controls::layout(peach_core* core, peach_surface surface, float scale) {
         float(frame.x), float(frame.y), 0));
   }
   for (auto node : removed) remove(node);
+}
+
+void Controls::testInput(peach_node node, const std::optional<std::string>& value) {
+  const auto& control = controls_.at(node);
+  if (!control.visible() || !control.interactive()) throw std::runtime_error("the control is not visible");
+  const auto peer = Automation::Peers::FrameworkElementAutomationPeer::CreatePeerForElement(control.element);
+  if (!peer || !peer.IsEnabled()) throw std::runtime_error("the control is not enabled");
+  if (control.kind == L"text" || control.kind == L"password") {
+    if (value && control.kind == L"text" && control.element.as<TextBox>().IsReadOnly())
+      throw std::runtime_error("the field is read-only");
+    focus(node, true);
+    if (!value) return;
+    if (control.kind == L"text") control.element.as<TextBox>().Text(to_hstring(*value));
+    else control.element.as<PasswordBox>().Password(to_hstring(*value));
+    return;
+  }
+  if (value) throw std::runtime_error("the target is not an editable control");
+  using Automation::Peers::PatternInterface;
+  if (auto action = peer.GetPattern(PatternInterface::Invoke).try_as<Automation::Provider::IInvokeProvider>())
+    action.Invoke();
+  else if (auto toggle = peer.GetPattern(PatternInterface::Toggle).try_as<Automation::Provider::IToggleProvider>())
+    toggle.Toggle();
+  else if (auto selection = peer.GetPattern(PatternInterface::SelectionItem).try_as<Automation::Provider::ISelectionItemProvider>())
+    selection.Select();
+  else throw std::runtime_error("the control does not support a tap");
 }
 
 void Controls::focus(peach_node node, bool focused) {

@@ -175,6 +175,8 @@ struct FrameActivity {
 FrameActivity stepFrame(peach_core* core, double timeMs, double displayMs, bool splitLayout = false,
                         double* nextDueMs = nullptr);
 [[gnu::visibility("hidden")]]
+bool stepSwiftFrame(double timeMs);
+[[gnu::visibility("hidden")]]
 bool stepAfterLayout(peach_core* core, double timeMs);
 
 void retire(int slot);

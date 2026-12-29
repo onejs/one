@@ -1,9 +1,10 @@
+import { realpathSync } from 'node:fs'
 import { scanStylesheet, webSchemeColors } from './cssSyntax'
 import { frameworkModule } from './frameworkFiles'
 import { assetHash, hashedAssetDirectory } from './hashedAssets'
-import { leavesFolder } from './hostPaths'
-import { relative, resolve } from './hostPaths'
-import { clientStylesGlobal } from './webEntry'
+import { leavesFolder, modulePath, relative, resolve } from './hostPaths'
+import { virtualNamespace } from './types'
+import { clientRoutesGlobal } from './webEntry'
 import { routeBuildKey, type WebBootstrapPreloads } from './webServerContract'
 import type { WebClientAssets } from './types'
 import type { RouteManifest } from '@one/route-manifest'
@@ -13,11 +14,13 @@ const largeChunkBytes = 100_000
 
 export async function writeClientAssets({
   appDir,
+  clientId,
   outdir,
   artifacts,
   mapOutput,
   metafile: { inputs, outputs },
   manifest,
+  pageEntries,
   urlAssets,
   inlineLayoutCSS,
   extractedStyles,
@@ -26,11 +29,13 @@ export async function writeClientAssets({
   setupModule,
 }: {
   appDir: string
+  clientId: string
   outdir: string
   artifacts: BuildArtifact[]
   mapOutput: (value: unknown) => unknown
   metafile: BuildMetafile
   manifest: RouteManifest
+  pageEntries?: readonly string[]
   urlAssets: Map<string, Blob>
   inlineLayoutCSS?: boolean
   extractedStyles?: { path: string; code: string }
@@ -39,7 +44,9 @@ export async function writeClientAssets({
   setupModule?: string
 }) {
   const client = artifacts.find(
-    (item) => item.kind === 'entry-point' && item.path.endsWith('.js'),
+    (item) =>
+      item.path.endsWith('.js') &&
+      outputs[item.path]?.entryPoint === `${virtualNamespace}:${clientId}`,
   )
   if (!client) throw new Error('One build omitted the web client entry')
   const entry = client.path
@@ -103,13 +110,13 @@ export async function writeClientAssets({
     return preloads
   }
 
+  const outputByInput = new Map(
+    Object.entries(outputs).flatMap<[string, string]>(([path, { entryPoint }]) =>
+      entryPoint && path.endsWith('.js') ? [[entryPoint, path]] : [],
+    ),
+  )
   let bootstrapPreloads: WebBootstrapPreloads | undefined
   if (!headless) {
-    const outputByInput = new Map(
-      Object.entries(outputs).flatMap<[string, string]>(([path, { entryPoint }]) =>
-        entryPoint && path.endsWith('.js') ? [[entryPoint, path]] : [],
-      ),
-    )
     const preloadImport = (importer: string | undefined, specifier: string) => {
       const dependency =
         importer &&
@@ -147,12 +154,23 @@ export async function writeClientAssets({
     }
   }
 
-  for (const [path, output] of Object.entries(outputs)) {
-    if (!output.entryPoint || !path.endsWith('.js')) continue
-    const route = relative(appDir, resolve(output.entryPoint))
-    if (leavesFolder(route)) continue
-    const key = './' + route
-    routeEntries[key] = path
+  if (pageEntries) {
+    for (const file of pageEntries) {
+      const source = resolve(appDir, file)
+      // bun records a symlinked page under its real path, even outside the routes folder
+      const path =
+        outputByInput.get(relative(process.cwd(), source)) ??
+        outputByInput.get(relative(process.cwd(), modulePath(realpathSync(source))))
+      if (!path) throw new Error(`One build omitted the page module ${file}`)
+      routeEntries[file] = path
+    }
+  } else {
+    for (const [input, path] of outputByInput) {
+      const route = relative(appDir, resolve(input))
+      if (!leavesFolder(route)) routeEntries['./' + route] = path
+    }
+  }
+  for (const [key, path] of Object.entries(routeEntries)) {
     const styles = new Set<string>()
     const visited = new Set([entry])
     function collect(chunk: string) {
@@ -291,10 +309,13 @@ export async function writeClientAssets({
   }
   const bundleEntry = url(entry)
   let entryUrl = bundleEntry
-  if (!headless && Object.keys(stylesByRoute).length) {
-    // bun can hoist shared imports into its entry chunk, so keep that chunk's URL
-    const styles = JSON.stringify({ files: stylesByRoute, includes: combinedMembers })
-    const code = `${clientStylesGlobal}=${styles};await import(${JSON.stringify(bundleEntry)});`
+  if (pageEntries || (!headless && Object.keys(stylesByRoute).length)) {
+    // the loader is the only module that needs all the page URLs
+    const modules = pageEntries?.map(
+      (file) =>
+        `${JSON.stringify(file)}:()=>import(${JSON.stringify(url(routeEntries[file]))})`,
+    )
+    const code = `${clientRoutesGlobal}={modules:{${modules?.join(',') ?? ''}},files:${JSON.stringify(stylesByRoute)},includes:${JSON.stringify(combinedMembers)}};await import(${JSON.stringify(bundleEntry)});`
     const path = `/${hashedAssetDirectory}/client-${assetHash(code, 20)}.js`
     urlAssets.set(path, new Blob([code], { type: client.type }))
     entryUrl = basePath + path

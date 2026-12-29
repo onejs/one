@@ -38,7 +38,7 @@ class WorldViews {
   count = 0
   running = 0
   started = false
-  lastTickAt = 0
+  wokeAt?: number
   private lastFrame = -1
   private sim = 0
   readonly players = new Set<NativeScene>()
@@ -48,15 +48,17 @@ class WorldViews {
   // views can draw at different rates. drain all inputs before the first view steps the world.
   advance(world: World, time: number) {
     if (this.lastFrame === time) return this.sim
+    const previous = this.lastFrame
     this.lastFrame = time
     for (const player of this.players) {
       readNativePointers(world, player)
       this.readInput?.(() => player(14))
     }
     const start = performance.now()
-    const delta = Math.min(0.1, (start - this.lastTickAt) / 1000)
-    this.lastTickAt = start
-    world.advanceFrame(delta)
+    // callback latency varies with other work on the same display frame.
+    const elapsed = this.wokeAt === undefined ? time - previous : start - this.wokeAt
+    this.wokeAt = undefined
+    world.advanceFrame(Math.min(0.1, elapsed / 1000))
     this.sim = performance.now() - start
     return this.sim
   }
@@ -92,8 +94,6 @@ export function View({
 }: ViewProps) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [presented, setPresented] = useState(false)
-  const rendererRef = useRef<Renderer | null>(null)
-  const nativeSceneRef = useRef<NativeScene | null>(null)
   const cameraKey = Array.isArray(cameras) ? cameras.join(',') : String(cameras)
   const nativeCameraList = useMemo(() => {
     const ids = new Uint32Array(64)
@@ -158,7 +158,7 @@ export function View({
     ],
   )
   const qualityRef = useRef(resolvedQuality)
-  // browser draws share frameDue with the simulation. an independent native
+  // browser draws share the simulation deadline. an independent native
   // display link should draw capped scenes when each tick publishes settings.
   const drawOnDemand =
     present === 'on-demand' ||
@@ -183,7 +183,6 @@ export function View({
   useLayoutEffect(() => {
     nativeCameraListRef.current = nativeCameraList
     qualityRef.current = resolvedQuality
-    nativeSceneRef.current?.(10, drawOnDemand)
     world.requestRender()
   }, [world, nativeCameraList, resolvedQuality, present, drawOnDemand])
 
@@ -208,13 +207,6 @@ export function View({
         qualityRef.current,
         scaler?.scale,
       )
-      if (element.width !== sized.width) element.width = sized.width
-      if (element.height !== sized.height) element.height = sized.height
-      const resized =
-        backingRef.current.width !== sized.width ||
-        backingRef.current.height !== sized.height ||
-        backingRef.current.scene[0] !== sized.scene[0] ||
-        backingRef.current.scene[1] !== sized.scene[1]
       backingRef.current = {
         width: sized.width,
         height: sized.height,
@@ -223,14 +215,6 @@ export function View({
         logicalH: cssH,
         dpr: sized.dpr,
         renderScale: sized.renderScale,
-      }
-      if (resized && nativeSceneRef.current && rendererRef.current) {
-        nativeSceneRef.current(
-          0,
-          sized.width,
-          sized.height,
-          rendererRef.current.nativeTargets(...sized.scene),
-        )
       }
       world.requestRender()
     }
@@ -246,7 +230,8 @@ export function View({
     return () => observer.disconnect()
   }, [world, resolvedQuality])
 
-  useEffect(() => {
+  // stop ticks when the canvas leaves the tree, before its owner releases scene assets.
+  useLayoutEffect(() => {
     const detachAssets = attachWorldAssets(world)
     let views = mountedViews.get(world)
     if (!views) mountedViews.set(world, (views = new WorldViews()))
@@ -262,21 +247,20 @@ export function View({
     }
   }, [world])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = canvas.current
     const views = mountedViews.get(world)
     if (!element || !views) return
     setPresented(false)
-    const unwatchAssets = watchAssets(() => {
-      world.requestRender()
-      if (nativeSceneRef.current && rendererRef.current) {
-        nativeSceneRef.current(6, rendererRef.current.nativeAssets())
-      }
-    })
     let live = true
     const inputListeners = new AbortController()
     let frame: number | undefined
     let nativeScene: NativeScene | undefined
+    let renderer: Renderer | undefined
+    const unwatchAssets = watchAssets(() => {
+      world.requestRender()
+      if (nativeScene && renderer) nativeScene(6, renderer.nativeAssets())
+    })
     let unwatchWorld: (() => void) | undefined
     let unbindCameraReader: (() => void) | undefined
     const fail = (error: Error) => {
@@ -288,21 +272,31 @@ export function View({
     // onReady: unsettled, then settled after a tick, then fired on a frame drawn after it
     let readiness: 'waiting' | 'settled' | 'fired' = 'waiting'
 
-    // the simulation and the browser renderer get the same rAF timestamp.
-    // share one deadline and leave room for jitter without accumulating drift.
+    // a subframe can receive the same rAF timestamp twice. share one deadline
+    // but let the simulation and renderer each consume it only once per view.
     let lastFrame = -1
     let nextFrame = 0
     let due = false
-    const frameDue = (time: number) => {
-      if (time === lastFrame) return due
-      lastFrame = time
-      const rate = qualityRef.current.frameRate
-      const interval = rate === 'display' || readiness !== 'fired' ? 0 : 1000 / rate
-      due = !interval || time >= nextFrame - interval / 4
-      if (due) nextFrame = (time - nextFrame > interval / 4 ? time : nextFrame) + interval
-      return due
+    const frameGate = () => {
+      let seen = -1
+      return (time: number) => {
+        if (time === seen) return false
+        seen = time
+        if (time === lastFrame) return due
+        lastFrame = time
+        const rate = qualityRef.current.frameRate
+        const interval = rate === 'display' || readiness !== 'fired' ? 0 : 1000 / rate
+        due = !interval || time >= nextFrame - interval / 4
+        if (due)
+          nextFrame = (time - nextFrame > interval / 4 ? time : nextFrame) + interval
+        return due
+      }
     }
-    void Promise.all([prepareScene(element, world, frameDue), Renderer.requestDevice()])
+    const tickDue = frameGate()
+    void Promise.all([
+      prepareScene(element, world, frameGate()),
+      Renderer.requestDevice(),
+    ])
       .then(async ([mount, device]) => {
         if (!live) return
         if (!views.started) {
@@ -319,18 +313,39 @@ export function View({
           scene.dispose()
           throw error
         }
-        rendererRef.current = scene
+        renderer = scene
         scene.onError = fail
-        nativeScene = nativeSceneRef.current = player
+        nativeScene = player
         unbindCameraReader = bindSceneCameraReader(world, player)
         views.players.add(player)
         if (!views.readInput)
           views.readInput = sceneHooks.native?.(world, views.input.signal)
-        player(10, latest.current.drawOnDemand)
         const settingsBuf = new Float32Array(6)
         let labels = new Map<number, string>()
+        let applied: typeof backingRef.current | undefined
+        let demand: boolean | undefined
         const pushSettings = (acknowledged: boolean) => {
+          // resizing wakes the native player. apply the new targets with the pose
+          // so a paused view doesn't first draw the old pose at the new size.
           const backing = backingRef.current
+          if (demand !== latest.current.drawOnDemand) {
+            demand = latest.current.drawOnDemand
+            player(10, demand)
+          }
+          if (backing !== applied) {
+            const { width, height, scene: size } = backing
+            if (element.width !== width) element.width = width
+            if (element.height !== height) element.height = height
+            if (
+              !applied ||
+              width !== applied.width ||
+              height !== applied.height ||
+              size[0] !== applied.scene[0] ||
+              size[1] !== applied.scene[1]
+            )
+              player(0, width, height, scene.nativeTargets(...size))
+            applied = backing
+          }
           writeNativeSceneSettings(
             settingsBuf,
             world,
@@ -342,10 +357,6 @@ export function View({
           labels = updateSceneLabels(world, player, labels)
         }
         pushSettings(false)
-        const backing = backingRef.current
-        if (backing.width > 0 && backing.height > 0) {
-          player(0, backing.width, backing.height, scene.nativeTargets(...backing.scene))
-        }
         const reportFrames = (sim: number) => {
           const report = latest.current.onFrame
           const drawn = drawnRef.current
@@ -397,7 +408,7 @@ export function View({
         }
         const tick = (time = performance.now()) => {
           if (!live) return
-          if (!frameDue(time)) {
+          if (!tickDue(time)) {
             frame = requestAnimationFrame(tick)
             return
           }
@@ -406,7 +417,7 @@ export function View({
           const sim = views.advance(world, time)
           if (!live) return
           const requested = player(13)
-          if (requested && scene.requestNativeAssets(requested)) {
+          if (scene.requestNativeAssets(requested)) {
             syncAssetLifetimes()
             player(6, scene.nativeAssets())
           }
@@ -440,7 +451,7 @@ export function View({
         const wake = () => {
           if (!live || frame !== undefined) return
           player(11)
-          if (!views.running) views.lastTickAt = performance.now()
+          if (!views.running) views.wokeAt = performance.now()
           views.running++
           frame = requestAnimationFrame(tick)
         }
@@ -463,9 +474,7 @@ export function View({
         views.players.delete(nativeScene)
         nativeScene(3)
       }
-      nativeSceneRef.current = null
-      rendererRef.current?.dispose()
-      rendererRef.current = null
+      renderer?.dispose()
     }
     // only what the renderer builds in; size and shadow scale reach the live one,
     // so a dpr or render scale change keeps its picture instead of remounting

@@ -2,7 +2,7 @@
 import { effectsOf, inUniverse, type Bridge } from './bridge'
 import { loadGraph, type Fragment, type Graph, type Symbol } from './graph'
 import { outputValue } from './swiftEmission'
-import { appleSdkTargets } from './target'
+import { appleSdkTargets, type AppleSdkPlatform } from './target'
 import { parameterType, parseType, type SwiftType, TypeParseError } from './types'
 import type { Skipped } from './emit'
 
@@ -237,6 +237,35 @@ function asType(fragments: Fragment[], parameter: boolean): SwiftType | undefine
   }
 }
 
+// what a protocol in another framework can inherit from `module`: its requirements and
+// what its types inherit. a whole graph for one protocol costs gigabytes in SwiftUI, and
+// most frameworks inherit from Foundation
+type Inherited = Pick<Graph, 'symbols' | 'relationships'>
+const inherited = new Map<string, Inherited | null>()
+function inheritedGraph(module: string, platform: AppleSdkPlatform) {
+  const key = `${platform}/${module}`
+  const known = inherited.get(key)
+  if (known !== undefined) return known
+  const graph = loadGraph(module, platform)
+  const relationships =
+    graph?.relationships.filter(({ kind }) =>
+      ['inheritsFrom', 'conformsTo', 'requirementOf', 'optionalRequirementOf'].includes(
+        kind,
+      ),
+    ) ?? []
+  const requirements = new Set(
+    relationships
+      .filter(({ kind }) => kind.endsWith('equirementOf'))
+      .map(({ source }) => source),
+  )
+  const result = graph && {
+    relationships,
+    symbols: graph.symbols.filter((s) => requirements.has(s.identifier.precise)),
+  }
+  inherited.set(key, result)
+  return result
+}
+
 export function emitProtocols(
   graph: Graph,
   bridge: Bridge,
@@ -248,16 +277,10 @@ export function emitProtocols(
 ) {
   const { platform } = graph
   const { domain } = appleSdkTargets[platform]
-  const graphs = new Map([[graph.module, graph]])
   const imports = new Set<string>()
   let protocolImports = new Set<string>()
-  const getGraph = (module: string) => {
-    if (!graphs.has(module)) {
-      const loaded = loadGraph(module, platform)
-      if (loaded) graphs.set(module, loaded)
-    }
-    return graphs.get(module)
-  }
+  const getGraph = (module: string) =>
+    module === graph.module ? graph : inheritedGraph(module, platform)
   const qualify = (fragments: Fragment[]) =>
     fragments
       .map((f, i) => {
