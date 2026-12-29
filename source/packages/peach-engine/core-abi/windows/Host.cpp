@@ -755,6 +755,7 @@ struct HostPromise {
 };
 
 using Inspectable = winrt::Windows::Foundation::IInspectable;
+struct SdkObject { Inspectable value; };
 constexpr napi_type_tag sdkTag{0xa444d7310e104902ull, 0x9e407a126d049a2bull};
 
 napi_value sdkValue(napi_env env, bool value) { return boolean(env, value); }
@@ -766,10 +767,10 @@ napi_value sdkValue(napi_env env, const Inspectable& value) {
     napi_get_null(env, &result);
     return result;
   }
-  auto object = std::make_unique<Inspectable>(value);
+  auto object = std::make_unique<SdkObject>(SdkObject{value});
   if (napi_create_object(env, &result) != napi_ok || napi_type_tag_object(env, result, &sdkTag) != napi_ok ||
       napi_wrap(env, result, object.get(), [](napi_env, void* data, void*) {
-        delete static_cast<Inspectable*>(data);
+        delete static_cast<SdkObject*>(data);
       }, nullptr, nullptr) != napi_ok) return nullptr;
   object.release();
   return result;
@@ -781,7 +782,7 @@ template<class T> T sdkReceiver(const Call& call) {
   if (call.size < 2 || napi_check_object_type_tag(call.env, call.args[1], &sdkTag, &tagged) != napi_ok ||
       !tagged || napi_unwrap(call.env, call.args[1], &object) != napi_ok || !object)
     throw std::invalid_argument("Expected a Windows SDK object");
-  return static_cast<Inspectable*>(object)->as<T>();
+  return static_cast<SdkObject*>(object)->value.as<T>();
 }
 
 hstring sdkString(const Call& call, size_t index) {
