@@ -78,8 +78,13 @@ static BOOL pasteboardHasFileOrImage(NSPasteboard *pasteboard)
   return [super performDragOperation:sender];
 }
 
+- (void)undo:(id)sender { [self.undoManager undo]; }
+- (void)redo:(id)sender { [self.undoManager redo]; }
+
 // Plain NSTextView can disable Paste when the board only offers an attachment.
 - (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
+  if (item.action == @selector(undo:)) return self.undoManager.canUndo;
+  if (item.action == @selector(redo:)) return self.undoManager.canRedo;
   if (item.action == @selector(paste:) && self.isEditable &&
       [self.delegate respondsToSelector:@selector(textEditorInspectsPaste)] &&
       [(id<OneMacosTextOwner>)self.delegate textEditorInspectsPaste] &&
@@ -389,6 +394,13 @@ static NSRect OneMacosCenteredLine(NSRect rect, NSFont *font)
   BOOL _comingFromJS, _didAutoFocus;
   NSSize _lastContentSize;
   id _selectionObserver;
+  // AppKit stores undo ranges against text storage shared by single-line fields.
+  NSUndoManager *_textUndoManager;
+}
+- (NSUndoManager *)undoManager
+{
+  if (!_textUndoManager) _textUndoManager = [NSUndoManager new];
+  return _textUndoManager;
 }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return NO; }
@@ -467,6 +479,7 @@ static NSRect OneMacosCenteredLine(NSRect rect, NSFont *font)
   _field = nil;
   _scrollView = nil;
   _textView = nil;
+  [_textUndoManager removeAllActions];
 }
 
 #pragma mark - Text
@@ -514,6 +527,8 @@ static NSRect OneMacosCenteredLine(NSRect rect, NSFont *font)
   } else {
     _field.stringValue = text;
   }
+  [editor breakUndoCoalescing];
+  [_textUndoManager removeAllActions];
   _comingFromJS = NO;
   [self applyTextAttributes];
   [_textView setNeedsDisplay:YES];
