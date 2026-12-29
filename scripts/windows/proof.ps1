@@ -386,15 +386,23 @@ if ($App -eq 'installed') {
     } | Out-Null
   }
 
-  function Note-Action($Key, $Expected) {
+  function Note-Action($Target, $Expected) {
     Press-Control 'Note actions'
-    Wait-For $process 'the native actions menu' {
+    $first = Wait-For $process 'both entries in the native actions menu' {
       foreach ($owner in [Desktop]::VisibleWindows($process.Id)) {
         $item = Find-Element $owner 'Save a copy' ([Windows.Automation.ControlType]::MenuItem)
-        if ($item -and -not $item.Current.IsOffscreen) { return $item }
+        $next = Find-Element $owner 'Reopen copy' ([Windows.Automation.ControlType]::MenuItem)
+        if ($item -and $next -and -not $item.Current.IsOffscreen -and -not $next.Current.IsOffscreen) { return $item }
       }
-    } | Out-Null
-    [Windows.Forms.SendKeys]::SendWait("{$Key}{ENTER}")
+    }
+    Wait-For $process 'focus on Save a copy' { $first.Current.HasKeyboardFocus } | Out-Null
+    if ($Target -eq 'Reopen copy') {
+      [Windows.Forms.SendKeys]::SendWait('{DOWN}')
+      Wait-For $process 'keyboard selection of Reopen copy' {
+        [Windows.Automation.AutomationElement]::FocusedElement.Current.Name -eq 'Reopen copy'
+      } | Out-Null
+    }
+    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
     Wait-For $process $Expected { Find-Element $window $Expected } | Out-Null
   }
 
@@ -425,14 +433,14 @@ if ($App -eq 'installed') {
     Wait-For $process 'focus in the note' { (Find-Element $window 'Memo' ([Windows.Automation.ControlType]::Edit)).Current.HasKeyboardFocus } | Out-Null
     [Windows.Forms.SendKeys]::SendWait('^{END} edited')
     Wait-For $process 'the edit' { Find-Element $window 'Morning note edited' } | Out-Null
-    Note-Action 'HOME' 'Saved copy'
+    Note-Action 'Save a copy' 'Saved copy'
     Save-Window $window 'installed-note'
   }
 
   Measure-App 'reopen' 'One app' $Bundle {
     param($process, $window)
     Press-Control 'Open notes'
-    Note-Action 'END' 'Reopened copy'
+    Note-Action 'Reopen copy' 'Reopened copy'
     Wait-For $process 'the saved note on relaunch' { Find-Element $window 'Morning note edited' } | Out-Null
     Save-Window $window 'installed-reopened'
     Choose-Note
