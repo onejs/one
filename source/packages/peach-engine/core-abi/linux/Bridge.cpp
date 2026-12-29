@@ -805,10 +805,10 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
       style.family = optionalText(env, attribute("fontFamily")).value_or("");
       style.align = optionalText(env, attribute("textAlign")).value_or("");
       const auto weight = attribute("fontWeight");
-      style.weight = optionalText(env, weight).value_or("");
-      int32_t weightNumber;
-      if (weight && napi_get_value_int32(env, weight, &weightNumber) == napi_ok)
-        style.weight = std::to_string(weightNumber);
+      if (const auto value = optionalText(env, weight)) style.weight = peach::desktop::parseCssFontWeight(*value);
+      else if (weight) napi_get_value_int32(env, weight, &style.weight);
+      style.italic = optionalText(env, attribute("fontStyle")) == "italic";
+      if (const auto spacing = attribute("letterSpacing")) napi_get_value_double(env, spacing, &style.letterSpacing);
       double size;
       if (const auto value = attribute("fontSize"); napi_get_value_double(env, value, &size) == napi_ok)
         style.size = size;

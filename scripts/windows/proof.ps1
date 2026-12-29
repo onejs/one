@@ -27,6 +27,9 @@ public static class Desktop {
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extraInfo);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr wnd, uint flag);
+  [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr wnd);
   delegate bool EnumWindowsCallback(IntPtr hwnd, IntPtr data);
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsCallback callback, IntPtr data);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
@@ -189,7 +192,7 @@ function Assert-ControlBounds($Element, $MinimumHeight) {
 }
 
 if ($App -eq 'dev') {
-  $route = Join-Path $HostDirectory 'routes/index.tsx'
+  $route = Join-Path $HostDirectory 'routes/index.windows.tsx'
   $original = [IO.File]::ReadAllText($route)
   $stdout = Join-Path $Output 'dev-stdout.log'
   $stderr = Join-Path $Output 'dev-stderr.log'
@@ -351,6 +354,77 @@ if ($App -eq 'installed') {
       Start-Sleep -Milliseconds 700
       Save-Window $window 'installed-resized'
     }
+  }
+
+  function Press-Control($Name) {
+    $control = Wait-For $process $Name { Find-Element $window $Name }
+    Assert-ControlBounds $control 14
+    $bounds = $control.Current.BoundingRectangle
+    [Desktop]::Click(($bounds.X + $bounds.Width / 2), ($bounds.Y + $bounds.Height / 2))
+  }
+
+  function Choose-Note {
+    Press-Control 'Choose note'
+    Wait-For $process 'a foreground file picker owned by the app' {
+      $front = [Desktop]::GetForegroundWindow()
+      if ($front -ne [IntPtr]::Zero -and $front -ne $window -and
+          [Desktop]::GetAncestor($front, 3) -eq $window -and -not [Desktop]::IsWindowEnabled($window)) {
+        $editor = [Windows.Automation.AutomationElement]::FromHandle($front).FindFirst(
+          [Windows.Automation.TreeScope]::Descendants,
+          [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit))
+        if ($editor) { return $front }
+      }
+    } | Out-Null
+  }
+
+  function Note-Action($Key, $Expected) {
+    Press-Control 'Note actions'
+    Wait-For $process 'the native actions menu' {
+      foreach ($owner in [Desktop]::VisibleWindows($process.Id)) {
+        $item = Find-Element $owner 'Save a copy' ([Windows.Automation.ControlType]::MenuItem)
+        if ($item -and -not $item.Current.IsOffscreen) { return $item }
+      }
+    } | Out-Null
+    [Windows.Forms.SendKeys]::SendWait("{$Key}{ENTER}")
+    Wait-For $process $Expected { Find-Element $window $Expected } | Out-Null
+  }
+
+  Measure-App 'choose' 'One app' $Bundle {
+    param($process, $window)
+    Press-Control 'Open notes'
+    Set-Clipboard -Value 'Text from the Windows clipboard'
+    Press-Control 'Read clipboard'
+    Wait-For $process 'clipboard contents in Markdown' { Find-Element $window 'Text from the Windows clipboard' } | Out-Null
+    Choose-Note
+    Save-Screen 'installed-dialog'
+    [Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Wait-For $process 'cancellation and restored owner' {
+      [Desktop]::IsWindowEnabled($window) -and (Find-Element $window 'Canceled')
+    } | Out-Null
+    $path = Join-Path $env:RUNNER_TEMP 'morning.md'
+    [IO.File]::WriteAllText($path, 'Morning note')
+    Choose-Note
+    Set-Clipboard -Value $path
+    [Windows.Forms.SendKeys]::SendWait('%n^a^v{ENTER}')
+    Wait-For $process 'the chosen file name' { Find-Element $window 'Opened morning.md' } | Out-Null
+    Wait-For $process 'the chosen path' { Find-Element $window $path } | Out-Null
+    Wait-For $process 'the note in Markdown' { Find-Element $window 'Morning note' } | Out-Null
+    Press-Control 'Memo'
+    Wait-For $process 'focus in the note' { (Find-Element $window 'Memo' ([Windows.Automation.ControlType]::Edit)).Current.HasKeyboardFocus } | Out-Null
+    [Windows.Forms.SendKeys]::SendWait('^{END} edited')
+    Wait-For $process 'the edit' { Find-Element $window 'Morning note edited' } | Out-Null
+    Note-Action 'HOME' 'Saved copy'
+    Save-Window $window 'installed-note'
+  }
+
+  Measure-App 'reopen' 'One app' $Bundle {
+    param($process, $window)
+    Press-Control 'Open notes'
+    Note-Action 'END' 'Reopened copy'
+    Wait-For $process 'the saved note on relaunch' { Find-Element $window 'Morning note edited' } | Out-Null
+    Save-Window $window 'installed-reopened'
+    Choose-Note
+    # close the app while the WinRT picker is still open
   }
 }
 

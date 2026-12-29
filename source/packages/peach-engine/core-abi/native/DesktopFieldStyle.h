@@ -23,7 +23,9 @@ struct FieldColor {
 
 struct FieldStyle {
   std::string family;
-  std::string weight;
+  int weight = 0;
+  bool italic = false;
+  double letterSpacing = 0;
   std::string align;
   std::optional<double> size;
   std::optional<FieldColor> color;
@@ -61,8 +63,10 @@ inline FieldStyle resolveFieldStyle(peach_core* core, peach_node node, const Fie
   }
   peach_css_text_style resolved{};
   if (core && peach_node_css_text_style(core, node, &resolved)) {
-    style.family = computedCssValue(core, node, "font-family");
-    style.weight = computedCssValue(core, node, "font-weight");
+    style.family.assign(resolved.font_family ? resolved.font_family : "", resolved.font_family_size);
+    style.weight = static_cast<int>(std::round(resolved.font_weight));
+    style.italic = resolved.italic;
+    style.letterSpacing = resolved.letter_spacing;
     style.align = computedCssValue(core, node, "text-align");
     style.size = resolved.font_size;
     style.color = FieldColor{resolved.color[0], resolved.color[1], resolved.color[2], resolved.color[3]};

@@ -169,6 +169,15 @@
       "types": "./types/packages/one/src/platform/sdk/linuxRuntime.d.ts",
       "default": "./dist-lib/packages/one/src/platform/sdk/linuxRuntime.js"
     },
+    "./windows/Windows.ApplicationModel.DataTransfer": {
+      "types": "./types/packages/one/src/platform/sdk/windows/Windows.ApplicationModel.DataTransfer.d.ts"
+    },
+    "./windows/Windows.Storage.Pickers": {
+      "types": "./types/packages/one/src/platform/sdk/windows/Windows.Storage.Pickers.d.ts"
+    },
+    "./windows/Windows.Storage": {
+      "types": "./types/packages/one/src/platform/sdk/windows/Windows.Storage.d.ts"
+    },
     "./router": {
       "types": "./types/packages/one/src/router/index.d.ts",
       "default": "./dist-lib/packages/one/src/router/index.js"

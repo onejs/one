@@ -367,10 +367,11 @@ jobs:
           & $one create "$env:RUNNER_TEMP/app"
           Copy-Item "$env:RUNNER_TEMP/app/routes/index.tsx" "$env:RUNNER_TEMP/app/routes/counter.tsx"
           Copy-Item ../scripts/windows/app.one.test.ts "$env:RUNNER_TEMP/app/tests/home.one.test.ts"
-          Copy-Item ../scripts/windows/app-page.tsx "$env:RUNNER_TEMP/app/routes/index.tsx"
+          Copy-Item ../scripts/windows/app-page.tsx "$env:RUNNER_TEMP/app/routes/index.windows.tsx"
           Set-Location "$env:RUNNER_TEMP/app"
           "export default { app: { name: 'Installed App' }, native: { app: {} }, web: { defaultRenderMode: 'ssg' } }" | Set-Content one.config.ts
           & $one check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $one build --target windows
 
       - name: Test the installed Windows app

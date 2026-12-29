@@ -2323,6 +2323,17 @@ uint32_t peach_core_impl::cssTextStyle(CssHost& host, int slot,
   const auto* color = style.entry(StyleGroup::Inherited, PEACH_FIELD_color);
   const auto* size = style.entry(StyleGroup::Inherited, PEACH_FIELD_fontSize);
   output->font_size = size ? size->value[0] : style.text().fontSize;
+  const auto* family = style.entry(StyleGroup::Inherited, PEACH_FIELD_fontFamily);
+  const auto name = family ? peach_style_store::styleText(*family) : std::string_view{};
+  output->font_family = name.data();
+  output->font_family_size = name.size();
+  const auto* weight = style.entry(StyleGroup::Inherited, PEACH_FIELD_fontWeight);
+  const auto* spacing = style.entry(StyleGroup::Inherited, PEACH_FIELD_letterSpacing);
+  const auto* slant = style.entry(StyleGroup::Inherited, PEACH_FIELD_fontStyle);
+  output->font_weight = weight ? weight->value[0] : 400;
+  output->letter_spacing = spacing ? spacing->value[0] : 0;
+  output->italic = slant && slant->value[0] == PEACH_ENUM_fontStyle_italic;
+  output->rtl = style.text().rtl;
   const auto* align = style.entry(StyleGroup::Inherited, PEACH_FIELD_textAlign);
   output->text_align = align ? uint32_t(align->value[0]) : PEACH_ENUM_textAlign_start;
   if (output->text_align == PEACH_ENUM_textAlign_start || output->text_align == PEACH_ENUM_textAlign_end)

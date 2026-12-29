@@ -185,9 +185,12 @@ static peach::desktop::FieldStyle parseAuthoredStyle(const Windows::Data::Json::
       const auto styleObj = raw.GetObject();
       if (const auto family = jsonString(styleObj, L"fontFamily")) style.family = to_string(*family);
       if (const auto align = jsonString(styleObj, L"textAlign")) style.align = to_string(*align);
-      if (const auto weight = jsonString(styleObj, L"fontWeight")) style.weight = to_string(*weight);
+      if (const auto weight = jsonString(styleObj, L"fontWeight"))
+        style.weight = peach::desktop::parseCssFontWeight(to_string(*weight));
       else if (const auto weightNum = jsonNumber(styleObj, L"fontWeight"))
-        style.weight = std::to_string(int(std::lround(*weightNum)));
+        style.weight = int(std::lround(*weightNum));
+      if (const auto slant = jsonString(styleObj, L"fontStyle")) style.italic = *slant == L"italic";
+      if (const auto spacing = jsonNumber(styleObj, L"letterSpacing")) style.letterSpacing = *spacing;
       if (const auto size = jsonNumber(styleObj, L"fontSize")) style.size = *size;
       if (const auto color = jsonArgb(styleObj, L"color")) style.color = *color;
       else if (const auto text = jsonString(styleObj, L"color")) style.colorText = to_string(*text);
@@ -1017,9 +1020,18 @@ void Controls::updateFieldStyle(peach_core* core, peach_node node, Control& cont
     else ctrl.ClearValue(Microsoft::UI::Xaml::Controls::Control::FontSizeProperty());
   }
   if (!previous || previous->weight != style.weight) {
-    if (const int weight = peach::desktop::parseCssFontWeight(style.weight))
-      ctrl.FontWeight(Windows::UI::Text::FontWeight{static_cast<uint16_t>(std::min(weight, 999))});
+    if (style.weight > 0 && style.weight <= 1000)
+      ctrl.FontWeight(Windows::UI::Text::FontWeight{static_cast<uint16_t>(std::min(style.weight, 999))});
     else ctrl.ClearValue(Microsoft::UI::Xaml::Controls::Control::FontWeightProperty());
+  }
+  if (!previous || previous->italic != style.italic) {
+    if (style.italic) ctrl.FontStyle(Windows::UI::Text::FontStyle::Italic);
+    else ctrl.ClearValue(Microsoft::UI::Xaml::Controls::Control::FontStyleProperty());
+  }
+  if (!previous || previous->letterSpacing != style.letterSpacing || previous->size != style.size) {
+    if (style.letterSpacing && ctrl.FontSize() > 0)
+      ctrl.CharacterSpacing(static_cast<int32_t>(std::lround(style.letterSpacing * 1000 / ctrl.FontSize())));
+    else ctrl.ClearValue(Microsoft::UI::Xaml::Controls::Control::CharacterSpacingProperty());
   }
   const auto resources = ctrl.Resources();
   bool resourcesChanged = false;

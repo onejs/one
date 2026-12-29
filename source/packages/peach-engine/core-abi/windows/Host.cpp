@@ -4,12 +4,15 @@
 #include <delayimp.h>
 #include <node_api.h>
 #include <roapi.h>
+#include <shobjidl.h>
 #include <winrt/base.h>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.Numerics.h>
 #include <winrt/Windows.Graphics.h>
+#include <winrt/Windows.Storage.h>
+#include <winrt/Windows.Storage.Pickers.h>
 #include <winrt/Windows.UI.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Xaml.Interop.h>
@@ -406,6 +409,7 @@ class Host {
     return controls_.commandRole(role, perform);
   }
   peach_core* core() const { return core_; }
+  HWND hwnd() const { return hwnd_; }
   peach_surface surface() const { return surface_; }
   double now() const { return time_; }
   bool presented() const { return presented_; }
@@ -723,13 +727,15 @@ struct HostPromise {
   napi_env env;
   napi_deferred pending = nullptr;
 
-  void settle(std::optional<std::string_view> value = {}, bool failed = false) const {
+  template<class Convert> void finish(Convert convert, bool failed = false) const {
     if (!host || !pending) return;
     napi_handle_scope scope;
     if (napi_open_handle_scope(env, &scope) != napi_ok) return;
-    napi_value result;
-    if (value) result = text(env, *value);
-    else napi_get_undefined(env, &result);
+    napi_value result = convert();
+    if (!result) {
+      result = text(env, "Unable to return the Windows value");
+      failed = true;
+    }
     if (failed) {
       napi_value error;
       napi_create_error(env, nullptr, result, &error);
@@ -737,7 +743,78 @@ struct HostPromise {
     } else napi_resolve_deferred(env, pending, result);
     napi_close_handle_scope(env, scope);
   }
+
+  void settle(std::optional<std::string_view> value = {}, bool failed = false) const {
+    finish([&] {
+      if (value) return text(env, *value);
+      napi_value result;
+      napi_get_undefined(env, &result);
+      return result;
+    }, failed);
+  }
 };
+
+using Inspectable = winrt::Windows::Foundation::IInspectable;
+constexpr napi_type_tag sdkTag{0xa444d7310e104902ull, 0x9e407a126d049a2bull};
+
+napi_value sdkValue(napi_env env, bool value) { return boolean(env, value); }
+napi_value sdkValue(napi_env env, const hstring& value) { return text(env, to_string(value)); }
+
+napi_value sdkValue(napi_env env, const Inspectable& value) {
+  napi_value result;
+  if (!value) {
+    napi_get_null(env, &result);
+    return result;
+  }
+  auto object = std::make_unique<Inspectable>(value);
+  if (napi_create_object(env, &result) != napi_ok || napi_type_tag_object(env, result, &sdkTag) != napi_ok ||
+      napi_wrap(env, result, object.get(), [](napi_env, void* data, void*) {
+        delete static_cast<Inspectable*>(data);
+      }, nullptr, nullptr) != napi_ok) return nullptr;
+  object.release();
+  return result;
+}
+
+template<class T> T sdkReceiver(const Call& call) {
+  bool tagged = false;
+  void* object = nullptr;
+  if (call.size < 2 || napi_check_object_type_tag(call.env, call.args[1], &sdkTag, &tagged) != napi_ok ||
+      !tagged || napi_unwrap(call.env, call.args[1], &object) != napi_ok || !object)
+    throw std::invalid_argument("Expected a Windows SDK object");
+  return static_cast<Inspectable*>(object)->as<T>();
+}
+
+hstring sdkString(const Call& call, size_t index) {
+  napi_valuetype type;
+  if (index >= call.size || napi_typeof(call.env, call.args[index], &type) != napi_ok || type != napi_string)
+    throw std::invalid_argument("Expected a string");
+  return to_hstring(call.string(index));
+}
+
+template<class Operation> fire_and_forget awaitSdk(HostPromise promise, Operation operation) {
+  try {
+    auto value = co_await operation;
+    promise.finish([&] { return sdkValue(promise.env, value); });
+  } catch (const hresult_error& error) {
+    promise.settle(to_string(error.message()), true);
+  }
+}
+
+template<class Operation> napi_value sdkPromise(napi_env env, Operation operation) {
+  HostPromise promise{env};
+  napi_value result;
+  if (napi_create_promise(env, &promise.pending, &result) != napi_ok) return nullptr;
+  awaitSdk(promise, std::move(operation));
+  return result;
+}
+
+napi_value windowsSDK(const Call& call, std::string_view op, HWND window) {
+  const auto env = call.env;
+  napi_value result;
+  napi_get_undefined(env, &result);
+#include "WindowsSDK.inc"
+  throw std::invalid_argument("Unknown Windows SDK call");
+}
 
 fire_and_forget openLink(HostPromise promise, std::string url) {
   try {
@@ -818,6 +895,7 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
   if (op == "uiMeasure") return peach::napi::measure(env, host->core(), node);
   using namespace winrt::Windows::Data::Json;
   try {
+    if (op.starts_with("Windows.")) return windowsSDK(call, op, host->hwnd());
     if (op == "testSnapshot")
       return peach::napi::testSnapshot(env, host->core(), host->presented() ? host->surface() : 0);
     if (op == "testUnsettled")

@@ -312,8 +312,10 @@ struct Controls::Field : Slot {
     }
     if (style.size && std::isfinite(*style.size) && *style.size >= 0)
       css += "font-size:" + std::to_string(*style.size) + "px;";
-    if (const int weight = peach::desktop::parseCssFontWeight(style.weight))
-      css += "font-weight:" + std::to_string(weight) + ";";
+    if (style.weight > 0 && style.weight <= 1000)
+      css += "font-weight:" + std::to_string(style.weight) + ";";
+    if (style.italic) css += "font-style:italic;";
+    if (style.letterSpacing != 0) css += "letter-spacing:" + std::to_string(style.letterSpacing) + "px;";
     if (style.color) css += "color:" + cssColor(*style.color) + ";";
     if (style.caret) css += "caret-color:" + cssColor(*style.caret) + ";";
     std::string sheet = "* {" + css + "}";
