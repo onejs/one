@@ -357,9 +357,18 @@ if ($App -eq 'installed') {
   }
 
   function Press-Control($Name) {
-    $control = Wait-For $process $Name { Find-Element $window $Name }
+    $control = Wait-For $process "the visible $Name control" {
+      $element = Find-Element $window $Name
+      if (-not $element) { return }
+      $current = $element.Current
+      if ($current.IsEnabled -and -not $current.IsOffscreen -and -not $current.BoundingRectangle.IsEmpty) {
+        return $element
+      }
+    }
+    [Desktop]::DwmFlush() | Out-Null
     Assert-ControlBounds $control 14
     $bounds = $control.Current.BoundingRectangle
+    Write-Host "Clicking $Name in $bounds"
     [Desktop]::Click(($bounds.X + $bounds.Width / 2), ($bounds.Y + $bounds.Height / 2))
   }
 
@@ -392,9 +401,12 @@ if ($App -eq 'installed') {
   Measure-App 'choose' 'One app' $Bundle {
     param($process, $window)
     Press-Control 'Open notes'
-    Set-Clipboard -Value 'Text from the Windows clipboard'
-    Press-Control 'Read clipboard'
-    Wait-For $process 'clipboard contents in Markdown' { Find-Element $window 'Text from the Windows clipboard' } | Out-Null
+    Measure-Control 'SDK clipboard' {
+      Set-Clipboard -Value 'Text from the Windows clipboard'
+      Press-Control 'Read clipboard'
+      Wait-For $process 'clipboard contents in Markdown' { Find-Element $window 'Text from the Windows clipboard' } | Out-Null
+      Save-Window $window 'installed-clipboard'
+    }
     Choose-Note
     Save-Screen 'installed-dialog'
     [Windows.Forms.SendKeys]::SendWait('{ESC}')

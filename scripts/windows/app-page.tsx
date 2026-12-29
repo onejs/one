@@ -82,6 +82,7 @@ function Notes() {
   const [status, setStatus] = useState('Ready')
   async function paste() {
     try {
+      setStatus('Reading clipboard')
       const item = (held.current.clipboard = Clipboard.getContent())
       if (!item.contains(StandardDataFormats.text)) return setStatus('No clipboard text')
       setText(await item.getTextAsync())
@@ -92,6 +93,7 @@ function Notes() {
   }
   async function choose() {
     try {
+      setStatus('Choosing a note')
       const picker = (held.current.picker = new FileOpenPicker())
       picker.fileTypeFilter.append('.md')
       const file = (held.current.file = await picker.pickSingleFileAsync())
