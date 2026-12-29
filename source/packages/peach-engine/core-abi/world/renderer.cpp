@@ -6,11 +6,15 @@
 #include <cmath>
 #include <cstring>
 #include <numbers>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 
 namespace peach::world {
 namespace {
 constexpr uint32_t kFrameFloatCount = 196;
 constexpr uint32_t kClusterCount = 16 * 9 * 24;
+constexpr uint64_t kOcclusionTriangles = 1'000'000;
 
 Vec3 operator*(const Vec3& value, float scale) {
   return {value[0] * scale, value[1] * scale, value[2] * scale};
@@ -371,7 +375,7 @@ void Renderer::updateResources(RenderAssets next) {
   resources_.areaLights = next.areaLights;
   if (!next.skinned && skinBuffer_) releaseSkinBuffers();
   resources_.meshes = std::move(next.meshes);
-  resources_.materials = std::move(next.materials);
+  resources_.materials.swap(next.materials);
   resources_.outputs = std::move(next.outputs);
   resources_.luts = std::move(next.luts);
   if (next.ao.pipeline) resources_.ao = std::move(next.ao);
@@ -392,13 +396,13 @@ void Renderer::updateResources(RenderAssets next) {
     if (next.ocean.displacement.Get() != resources_.ocean.displacement.Get()) ++oceanEpoch_;
     resources_.ocean = std::move(next.ocean);
   }
-  rebuildBatchAssets();
+  rebuildBatchAssets(next.materials);
   lastTick_.reset();
   for (auto& map : sunMaps_) map.key = 0;
   previousTiles_.clear();
 }
 
-void Renderer::rebuildBatchAssets() {
+void Renderer::rebuildBatchAssets(std::span<const Material> previous) {
   meshBounds_.clear();
   materialFlags_.clear();
   hasParticles_ = false;
@@ -407,7 +411,7 @@ void Renderer::rebuildBatchAssets() {
     materialFlags_.push_back(material.flags);
     hasParticles_ |= bool(material.particles);
   }
-  rebuildMaterialBindings();
+  rebuildMaterialBindings(previous);
 }
 
 void Renderer::updateOutputs(std::vector<RenderOutput> outputs) {
@@ -840,7 +844,13 @@ void Renderer::ensureBatchCapacity(size_t count) {
   }
 }
 
-void Renderer::rebuildMaterialBindings() {
+void Renderer::rebuildMaterialBindings(std::span<const Material> previous) {
+  const auto same = [&](const auto& a, const auto& b) {
+    return a.Get() == b.Get() || (a && b && resources_.sameBinding && resources_.sameBinding(a.Get(), b.Get()));
+  };
+  const auto sameMap = [&](const Material::Map& a, const Material::Map& b) {
+    return !a.target && !b.target && same(a.buffer, b.buffer) && same(a.view, b.view) && same(a.sampler, b.sampler);
+  };
   const auto bindMaps = [&](std::span<const Material::Map> maps, std::span<wgpu::BindGroupEntry> entries,
       size_t index, uint32_t start) {
     for (const auto& map : maps) {
@@ -855,6 +865,18 @@ void Renderer::rebuildMaterialBindings() {
     return index;
   };
   for (auto& mat : resources_.materials) {
+    // a shader finishing inserts its material into the existing asset order.
+    // batch resizes, output changes and joint uploads pass no previous bindings.
+    if (!previous.empty() && previous.front().id == mat.id) {
+      const auto& old = previous.front();
+      previous = previous.subspan(1);
+      if (!mat.skin && !mat.levels && same(old.uniform, mat.uniform) && same(old.layout, mat.layout) &&
+          std::ranges::equal(old.maps, mat.maps, sameMap)) {
+        mat.shadowGroup = old.shadowGroup;
+        mat.batchGroup = old.batchGroup;
+        continue;
+      }
+    }
     std::array<wgpu::BindGroupEntry, 35> entries{{
       {.binding = 0, .buffer = resources_.batch, .size = 16},
       {.binding = 1, .buffer = mat.uniform},
@@ -1498,6 +1520,7 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
   } else if (batch.countState != Batch::kNoCount) pass.DrawIndexedIndirect(counts_[batch.countState].args, 0);
   else if (direct) pass.DrawIndexed(mesh.bounds.indexCount, count, 0, 0, compact ? batch.offset : 0);
   else pass.DrawIndexedIndirect(culler_.draws(view), index * sizeof(IndirectDraw));
+  ++state.draws;
 }
 
 [[gnu::noinline]] void Renderer::captureProbes(
@@ -1553,18 +1576,35 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
     probes_ = {};
     return;
   }
-  constexpr uint32_t layerCount = 6 * 4;
-  if (!probeAtlas_ || probeAtlas_.GetWidth() != size) {
-    if (probeAtlas_) probeAtlas_.Destroy();
+  const uint32_t layerCount = 6 * count;
+  const uint32_t layersHeld = probeAtlas_ && probeAtlas_.GetWidth() == size
+      ? probeAtlas_.GetDepthOrArrayLayers() : 0;
+  if (layersHeld < layerCount) {
     wgpu::TextureDescriptor desc;
     desc.size = {size, size, layerCount};
     desc.format = resources_.hdrFormat;
     desc.mipLevelCount = std::bit_width(size);
-    desc.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
-    probeAtlas_ = device.CreateTexture(&desc);
+    desc.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding |
+        wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::CopyDst;
+    auto atlas = device.CreateTexture(&desc);
+    // adding a neighbour must not recapture probes set to update once.
+    if (layersHeld) {
+      const auto encoder = device.CreateCommandEncoder();
+      for (uint32_t mip = 0; mip < desc.mipLevelCount; ++mip) {
+        const wgpu::TexelCopyTextureInfo from{.texture = probeAtlas_, .mipLevel = mip};
+        const wgpu::TexelCopyTextureInfo to{.texture = atlas, .mipLevel = mip};
+        const wgpu::Extent3D extent{size >> mip, size >> mip, layersHeld};
+        encoder.CopyTextureToTexture(&from, &to, &extent);
+      }
+      const auto command = encoder.Finish();
+      device.GetQueue().Submit(1, &command);
+    } else {
+      probes_ = {};
+    }
+    if (probeAtlas_) probeAtlas_.Destroy();
+    probeAtlas_ = std::move(atlas);
     const wgpu::TextureViewDescriptor view{.dimension = wgpu::TextureViewDimension::e2DArray};
     probeView_ = probeAtlas_.CreateView(&view);
-    probes_ = {};
   }
 
   constexpr float half = .70710678118f;
@@ -1927,6 +1967,11 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
             uint32_t(std::bit_ceil(batches_.candidates.size())));
         rebuildSceneBindings();
       }
+#if defined(__APPLE__) && TARGET_OS_IOS
+      // on metal the empty indirect draws cost more than clipping a short list.
+      // keep large lists and depth occlusion entirely on the gpu.
+      resources_.directDraws = batches_.candidates.size() <= 4096 && batches_.hideable < kOcclusionTriangles;
+#endif
       culler_.upload(batches_.candidates);
       updateBatchOffsets();
     }
@@ -2303,7 +2348,7 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
   const uint32_t offset = 0;
   pass.SetBindGroup(0, sceneBindings_[size_t(RenderPass::Main)], 1, &offset);
   pass.SetBindGroup(3, history.vertices);
-  BatchPass motion{pass, RenderPass::Main};
+  BatchPass motion{pass, RenderPass::Main, stats.draws};
   for (uint32_t index = 0; index < batches_.groups.size(); ++index) {
     const auto& batch = batches_.groups[index];
     if (!(batch.layers & view.layers)) continue;
@@ -2311,7 +2356,6 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
     const auto& pipeline = resources_.meshes[batch.mesh].skin ? material.skin->motion : material.motion;
     if (!pipeline) continue;
     drawBatch(motion, index, pipeline);
-    ++stats.draws;
   }
   pass.End();
   return target.input;
@@ -2699,7 +2743,7 @@ void Renderer::drawDisplayLayer(const wgpu::CommandEncoder& encoder, const View&
   pass.SetScissorRect(x, y, width, height);
   pass.SetBindGroup(0, sceneBindings_[size_t(RenderPass::Main)], 1, &offset);
   pass.SetBindGroup(2, lighting);
-  BatchPass layerPass{pass, RenderPass::Main};
+  BatchPass layerPass{pass, RenderPass::Main, stats.draws};
   for (const bool opaque : {true, false}) {
     for (uint32_t index = 0; index < batches_.groups.size(); ++index) {
       const auto& batch = batches_.groups[index];
@@ -2707,7 +2751,6 @@ void Renderer::drawDisplayLayer(const wgpu::CommandEncoder& encoder, const View&
       if (!material.flags.display || material.flags.opaque != opaque || !(batch.layers & camera.layers)) continue;
       drawBatch(layerPass, index, resources_.meshes[batch.mesh].skin ? material.skin->display : material.display);
       if (batch.direct) stats.instances += batch.drawn();
-      ++stats.draws;
     }
   }
   pass.End();
@@ -2737,14 +2780,13 @@ void Renderer::drawReflection(const wgpu::CommandEncoder& encoder, std::span<flo
   pass.Draw(3);
   ++stats.draws;
   pass.SetBindGroup(2, lighting);
-  BatchPass reflected{pass, RenderPass::Reflection};
+  BatchPass reflected{pass, RenderPass::Reflection, stats.draws};
   for (uint32_t index = 0; index < batches_.groups.size(); ++index) {
     const auto& batch = batches_.groups[index];
     const auto& material = resources_.materials[batch.material];
     const auto& pipeline = resources_.meshes[batch.mesh].skin ? material.skin->reflection : material.reflection;
     if (!pipeline || !(batch.layers & layers)) continue;
     drawBatch(reflected, index, pipeline);
-    ++stats.draws;
   }
   pass.End();
 }
@@ -2752,7 +2794,7 @@ void Renderer::drawReflection(const wgpu::CommandEncoder& encoder, std::span<flo
 // everything a camera with its own material sees, in one pass
 [[gnu::noinline]] void Renderer::drawCameraMaterial(
     const wgpu::RenderPassEncoder& pass, const View& camera, bool data, FrameStats& stats) {
-  BatchPass scene{pass, RenderPass::Main};
+  BatchPass scene{pass, RenderPass::Main, stats.draws};
   const bool survey = camera.material == kSurveyCamera;
   for (uint32_t index = 0; index < batches_.groups.size(); ++index) {
     const auto& batch = batches_.groups[index];
@@ -2768,7 +2810,6 @@ void Renderer::drawReflection(const wgpu::CommandEncoder& encoder, std::span<flo
     scene.material = &*material;
     drawBatch(scene, index, skinned ? material->skin->scene : material->scene);
     if (batch.direct) stats.instances += batch.drawn();
-    ++stats.draws;
   }
 }
 
@@ -2889,7 +2930,7 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
       });
   effectDepth |= display;
   // the test costs about as much as drawing 275k triangles, so it is for scenes with far more
-  const bool occlude = batches_.hideable >= 1'000'000 && !resources_.directDraws;
+  const bool occlude = batches_.hideable >= kOcclusionTriangles && !resources_.directDraws;
   // once, because a bundle from before this never answers and a missing asset rebuilds the batches
   if (occlude && !std::exchange(occlusionRequested_, true)) requestAsset(10);
   const bool occludes = occlude && resources_.occlusion.hide && !plain && !camera.target && !camera.material &&
@@ -3285,7 +3326,7 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
 
   const auto drawShadows = [&](const wgpu::RenderPassEncoder& pass, RenderPass view,
       uint32_t layers, uint32_t slot, const wgpu::RenderPipeline& fallback) {
-    BatchPass shadows{pass, view};
+    BatchPass shadows{pass, view, stats.draws};
     for (uint32_t index = 0; index < batches_.groups.size(); ++index) {
       const auto& batch = batches_.groups[index];
       if (!(batch.shadowLayers & layers)) continue;
@@ -3293,7 +3334,6 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
       const bool skinned = bool(resources_.meshes[batch.mesh].skin);
       const auto& variant = skinned ? material.skin->shadows[slot] : material.shadowVariants[slot];
       drawBatch(shadows, index, variant ? variant : fallback, bool(variant));
-      ++stats.draws;
     }
   };
 
@@ -3375,7 +3415,6 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
       }
       drawBatch(scene, index, resources_.meshes[batch.mesh].skin ? material.skin->scene : material.scene);
       if (batch.direct) stats.instances += batch.drawn();
-      ++stats.draws;
     }
   };
   const bool transientMsaa = targets.transientColor && bool(targets.scene);
@@ -3432,7 +3471,7 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
     }
     pass.SetBindGroup(0, sceneBindings_[size_t(RenderPass::Main)], 1, &mainFrameOffset);
     pass.SetBindGroup(2, lighting);
-    BatchPass scene{pass, RenderPass::Main};
+    BatchPass scene{pass, RenderPass::Main, stats.draws};
     if (camera.material) drawCameraMaterial(pass, camera, data, stats);
     else drawScene(scene, mode);
     if (!transparent && blended && !separateBlending) drawScene(scene, ScenePass::Blended);

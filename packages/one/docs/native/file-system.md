@@ -65,7 +65,10 @@ and hidden from the user. URIs look like `opfs://one/documents/`. Every
 operation runs in order, and a write resolves only once its stream closes.
 Only the classes' async methods work there. Sync methods, property reads
 such as `exists` and `size`, `create`, `delete`, `rename`, `list` and
-`Paths.bundle` throw; use the flat functions to create, list and delete.
+`Paths.bundle` throw. Use the flat functions to create, list and delete.
+
+For WebKit tests, use a persistent browser profile. In an ephemeral session,
+`navigator.storage.getDirectory()` can reject before One can open a file.
 
 ## API reference
 

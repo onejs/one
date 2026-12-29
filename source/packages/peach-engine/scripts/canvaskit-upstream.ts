@@ -19,6 +19,7 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { usdHeaders } from './canvaskit-build-utils.ts'
 
 export interface UpstreamSource {
   // `owner/name` on GitHub, or a gitiles repository url
@@ -216,11 +217,10 @@ export function upstreamUnits(
     }
   }
   // our replacements for upstream headers, found before upstream's own
-  const shims =
-    name === 'usd' ? [resolve(import.meta.dirname, '../native/peach/usd/shims')] : []
+  const shims = name === 'usd' ? [usdHeaders().flag] : []
   return manifest.libraries.flatMap((library) => {
     const flags = [
-      ...(library.language === 'c++' ? shims.map((include) => `-I${include}`) : []),
+      ...(library.language === 'c++' ? shims : []),
       ...library.includes.map((include) => `-I${path(include)}`),
       ...library.defines.map((define) => `-D${define}`),
       ...library.forceIncludes.flatMap((header) => ['-include', header]),

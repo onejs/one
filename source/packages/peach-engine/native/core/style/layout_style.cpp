@@ -213,6 +213,7 @@ constexpr SwiftParam kSwiftParams[] = {
     {field("safeAreaBarCount"), peach_swift::kSafeAreaBarCount},
     {field("safeAreaPadding"), peach_swift::kSafeAreaPadding},
     {field("calendarInset"), peach_swift::kCalendarInset},
+    {field("rightToLeft"), peach_swift::kRightToLeft},
     {field("positionX"), peach_swift::kPositionX},
     {field("positionY"), peach_swift::kPositionY},
     {field("zStackAlignX"), peach_swift::kZStackAlignX},
@@ -318,7 +319,7 @@ void setSwiftKey(SwiftStyle& s, const peach_style_entry* item, size_t span) {
   } else if (f == field("axis")) {
     param(kAxis, text == "horizontal" ? 1 : text == "both" ? 3 : 2);
   } else if (f == field("space")) {
-    param(kSpaceKind, text == "text" ? 1 : text == "plain" ? 3 : text == "listLabel" ? 4 : 2);
+    param(kSpaceKind, text == "text" ? 1 : text == "plain" ? 3 : text == "listLabel" ? 4 : text == "unbuilt" ? 5 : 2);
   } else if (f == field("boundsProposal")) {
     if (swiftNumber(entry) == 1) param(kBoundsProposal, 1);
   } else if (f == field("hostRow")) {

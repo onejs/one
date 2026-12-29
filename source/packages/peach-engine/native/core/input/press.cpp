@@ -128,12 +128,13 @@ bool node_pressed(int slot) {
       [slot](const Press& press) { return press.slot == slot && press.pressed; });
 }
 
-void accepted_tap(uint32_t pointer, Route route) {
+bool accept_delayed_tap(uint32_t pointer, Route route) {
   auto* press = find(pointer);
-  if (!press || press->route != route || !std::isfinite(press->press_in_at)) return;
+  if (!press || press->route != route || !std::isfinite(press->press_in_at)) return false;
   press->press_in_at = NAN;
   rippleFeedback(press->slot, pointer, true, press->x, press->y);
   rippleFeedback(press->slot, pointer, false, press->x, press->y);
+  return true;
 }
 
 void set_ripple_feedback_hook(RippleFeedbackFn hook) { rippleFeedbackHook = hook; }

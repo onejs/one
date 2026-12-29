@@ -210,31 +210,35 @@ public:
     }
 
     sk_sp<SkImage> draw(SkSurface* parent, SkImage* sharp, SkIRect crop, double sigma, double wide,
-                        double scale) {
+                        double scale, double ambientScale, bool dark) {
         sk_sp<SkImage> image = draw(parent, sharp, crop, sigma, scale);
         if (!image || !wide) return image;
         const double wideScale = std::min(scale, 2 / wide);
         const sk_sp<SkImage> tail = draw(parent, sharp, crop, wide, wideScale);
         if (!tail) return nullptr;
-        constexpr float ambientScale = 0.25f;
         const auto ambient = draw(parent, tail.get(), SkIRect::MakeSize(tail->dimensions()),
                                   2 / ambientScale, ambientScale);
         sk_sp<SkSurface> target = scratch(parent, image->width(), image->height());
         if (!ambient || !target) return nullptr;
-        // iOS 27 spreads chroma farther across a bright panel than across a dark one.
+        // iOS 27 spreads chroma farther as the backdrop approaches the panel's tint.
         static const auto panelBlend = [] {
             auto [effect, error] = SkRuntimeEffect::MakeForShader(SkString(R"(
 uniform shader narrow;
 uniform shader wide;
 uniform shader backdrop;
+uniform float dark;
 half4 main(float2 p) {
     half4 a = narrow.eval(p), b = wide.eval(p);
     half4 mean = (a + b) * 0.5;
     const half3 luma = half3(0.2126, 0.7152, 0.0722);
     half3 ambient = backdrop.eval(p).rgb;
-    half y = dot(ambient, luma);
-    half3 shift = mix(mix(a.rgb, b.rgb, 0.6), ambient, 0.4 * y * y) - mean.rgb;
-    mean.rgb += shift - dot(shift, luma);
+    half3 chroma = mean.rgb + (a.rgb - b.rgb) * (0.1 * half(dark) * dot(mean.rgb, luma));
+    half y = dot(mix(chroma, ambient, 0.18), luma) - half(dark);
+    chroma = mix(chroma, ambient, 0.38 * y * y);
+    half3 light = mix(b.rgb, a.rgb, 0.62 + 0.12 * half(dark));
+    half level = dot(mix(light, ambient, 0.02 + 0.09 * half(dark)), luma);
+    half gain = dark > 0.5 ? 1.0 - 0.15 * level : 0.93 + 0.07 * level;
+    mean.rgb = level + (chroma - dot(chroma, luma)) * gain;
     return clamp(mean, 0.0, mean.a);
 }
 )"));
@@ -251,7 +255,8 @@ half4 main(float2 p) {
         };
         SkPaint paint;
         paint.setBlendMode(SkBlendMode::kSrc);
-        paint.setShader(panelBlend->makeShader(nullptr, layers));
+        const float scheme = dark ? 1.f : 0.f;
+        paint.setShader(panelBlend->makeShader(SkData::MakeWithCopy(&scheme, sizeof(scheme)), layers));
         target->getCanvas()->drawPaint(paint);
         return peach_surface_snapshot::take(std::move(target));
     }
@@ -1428,12 +1433,39 @@ half4 main(float2 fragCoord) {
   float reflectMix = 0.0;
   half3 bgColor;
 )glassprogram"
-  // identity optics read the unrefracted backdrop once; the sharp share below
-  // still applies at the edge independently of lens strength.
+  // an inward fold reflects color from outside the panel across the refracted image.
 R"glassprogram(
-  if (iLensStrength == 0.0 && iChromaticAberration == 0.0 &&
+  const half3 LUMA709 = half3(0.2126, 0.7152, 0.0722);
+  half bendLight = 0.0;
+  bool inward = iRimFold.x < 0.0 && iRimFold.y > 0.0;
+  if (inward && distFromEdge < 36.0) {
+    float axis = abs(surfaceNormal.y);
+    float2 relative = (halfSize - localCoord) / max(halfSize, float2(1.0));
+    float2 tangent = float2(-surfaceNormal.y, surfaceNormal.x);
+    float along = dot(relative, tangent);
+    float edge = 1.0 - smoothstep(0.0, 14.0, distFromEdge);
+    float slide = along * abs(along) * (5.0 + 11.0 * lightScheme) * edge;
+    float2 shifted = pixelCoord + slide * (tangent.x * iLocalToPixelX + tangent.y * iLocalToPixelY);
+    bgColor = sampleBackdrop(shifted);
+    float band = iRimFold.y * (1.0 + 0.35 * lightScheme);
+    float2 offset = surfaceNormal.x * iLocalToPixelX + surfaceNormal.y * iLocalToPixelY;
+    if (distFromEdge < band) {
+      float t = distFromEdge / band;
+      float pull = iRimFold.x * (1.0 - sqrt(t * (2.0 - t)));
+      float side = (1.0 - axis) * (1.0 - (1.0 - lightScheme) * smoothstep(0.15, 0.7, dot(bgColor, LUMA709)));
+      float strength = 1.0 - 0.5 * side;
+      half3 folded = sampleBackdrop(shifted + pull * strength * offset);
+      half contrast = abs(dot(folded - bgColor, LUMA709));
+      bendLight = contrast * half(0.13 * axis * lightScheme * (1.0 - smoothstep(0.0, 0.65, t)));
+      bgColor = mix(bgColor, folded, half((iRimFold.z + t * (0.2 - 0.36 * lightScheme)) * strength));
+    }
+    half3 reflection = bg.eval(shifted + (36.0 + 36.0 * axis) * offset).rgb - bgColor;
+    half amount = lightScheme > 0.5 ? half(0.14) : half(0.2) * (1.0 - dot(bgColor, LUMA709));
+    bgColor += (reflection - dot(reflection, LUMA709)) * amount *
+        half(mix(0.5 * (1.0 - lightScheme), 1.0, axis) * (1.0 - smoothstep(0.0, 36.0, distFromEdge)));
+  } else if (inward || (iLensStrength == 0.0 && iChromaticAberration == 0.0 &&
       iRimFold.y == 0.0 && iReflectionPersistence == 0.0 &&
-      iRefractionSampleOffset == float2(0.0)) {
+      iRefractionSampleOffset == float2(0.0))) {
     bgColor = sampleBackdrop(pixelCoord);
   } else {
     float strength = iInteractionIntensity * refractionVisible * iLensStrength;
@@ -1582,7 +1614,6 @@ R"glassprogram(
       mix(half3(iDarkGlassColorDark.rgb), half3(iDarkGlassColor.rgb), half(schemeMix));
   float darkTintA = mix(iDarkGlassColorDark.a, iDarkGlassColor.a, schemeMix);
   const half3 LUMA = half3(0.299, 0.587, 0.114);
-  const half3 LUMA709 = half3(0.2126, 0.7152, 0.0722);
   half backdropLuma = dot(bgColor, LUMA);
   float brightBackdrop = smoothstep(0.82, 0.98, float(backdropLuma)) * iAdaptiveContrast;
   half3 finalColor = bgColor;
@@ -1609,6 +1640,13 @@ R"glassprogram(
   float2 rimProbePixel = pixelCoord +
     (surfaceNormal.x * iLocalToPixelX + surfaceNormal.y * iLocalToPixelY) * (6.0 * iPixelsPerPoint);
   half rimLuma = dot(bg.eval(rimProbePixel).rgb, LUMA709);
+  if (inward) {
+    half glint = max(rimLuma - curveLuma, half(0.0)) *
+        half(abs(surfaceNormal.x) * (1.0 - smoothstep(0.0, 1.5, distFromEdge)));
+    half shade = abs(curveLuma - rimLuma) *
+        half(0.045 * abs(surfaceNormal.y) * (1.0 - lightScheme) * (1.0 - smoothstep(0.0, 45.0, distFromEdge)));
+    finalColor += half3(bendLight + (0.14 + 0.16 * lightScheme) * glint - shade);
+  }
   half rimLevel = half(iBodyCurve.x) +
     rimLuma * (half(iBodyCurve.y) + rimLuma * (half(iBodyCurve.z) + rimLuma * half(iBodyCurve.w)));
   half curveRim = half(iBodyCurveRim.x) + rimLuma * half(iBodyCurveRim.y) + rimLevel * half(iBodyCurveRim.z) +

@@ -41,6 +41,7 @@ class Controls {
   ~Controls();
   void attach(GtkFixed* layer, GtkWidget* canvas);
   void detach();
+  void systemFontChanged();
   void configure(peach_node node, const Props& props);
   void removeInput(peach_node node);
   void command(peach_node node, std::string_view name, int count,
@@ -98,6 +99,7 @@ class Controls {
   };
   GtkFixed* layer_ = nullptr;
   GtkWidget* canvas_ = nullptr;
+  peach_node pendingFocus_ = PEACH_NODE_NONE;
   std::map<peach_node, std::unique_ptr<Field>> fields_;
   std::map<peach_node, std::unique_ptr<Toggle>> toggles_;
   std::map<peach_node, std::unique_ptr<Spinner>> spinners_;

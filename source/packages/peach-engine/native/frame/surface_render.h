@@ -110,6 +110,9 @@ struct SurfaceRendered {
   bool motion = false;
 };
 
+// prewarm result lane 5 distinguishes a missing source from work left in the walk.
+inline constexpr double kPrewarmWaitingForLiveImage = 2;
+
 const double* prewarmSurface(const SurfaceRender& frame, SkSurface* realize,
                              bool resumable, double reachX, double reachY,
                              double budgetMs, bool requireProgress,

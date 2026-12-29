@@ -31,6 +31,7 @@ import {
   oneLinkSetFile,
   oneServices,
 } from '../../../one-native-engine/src/serviceGraph'
+import { usdHeaders } from '../../scripts/canvaskit-build-utils'
 import { split } from '../../scripts/canvaskit-text-data'
 import {
   upstreamClientFlags,
@@ -60,16 +61,14 @@ import {
   sanitizerLinkFlags,
 } from '../build/cpp-checks'
 import { deferredNitroSources } from '../build/deferred-nitro'
+import { hashFileBytes } from '../build/file-hash'
 import { iosFleetObjects } from '../build/ios-fleet-objects'
 import {
   iosHostLinkVariants,
   iosHostSources,
   isIOSHostVariantFlag,
 } from '../build/ios-host-sources'
-import {
-  oneIosRuntimeSdkBindings,
-  oneIosSdkBindings,
-} from '../build/one-ios-sdk-bindings'
+import { oneRuntimeSdkBindings, oneIosSdkBindings } from '../build/one-ios-sdk-bindings'
 import { oneServiceSpecFiles, oneServicesModule } from '../build/one-services'
 import { posthogIOSModule, posthogResources } from '../build/posthog'
 import { storedModule } from '../build/store'
@@ -113,11 +112,20 @@ import {
   nativeSkiaAndroidNdk,
   nativeSkiaArguments,
   nativeSkiaInputPrefixes,
+  nativeSkiaLayoutKey,
   nativeSkiaLibraries,
   nativeSkiaTree,
   prepareNativeSkiaSource,
 } from './nativeSkia'
-import { createObjectCompiler, nativeBuildJobs } from './objectCompiler'
+import {
+  createObjectCompiler,
+  createSyntaxChecker,
+  nativeBuildJobs,
+  portablePaths,
+  readWasmLinkCache,
+  sharedClosureCacheDir,
+  writeWasmLinkCache,
+} from './objectCompiler'
 import { bundlePdfHost, pdfHostFlags, pdfHostSources } from './pdfium'
 import { skiaDrawingModules } from './skiaDrawingModules'
 import { writeSkiaICUSources } from './skiaICU'
@@ -640,24 +648,55 @@ if (
     prepareNativeSkiaSource(nativeTree)
     const externals = join(skia, 'third_party/externals')
     const dawn = join(externals, 'dawn')
-    run('python3', [
-      join(dawn, 'generator/dawn_json_generator.py'),
-      '--template-dir',
-      join(dawn, 'generator/templates'),
-      '--root-dir',
-      dawn,
-      '--output-dir',
-      output,
-      '--dawn-json',
-      join(dawn, 'src/dawn/dawn.json'),
-      '--targets',
-      'headers,cpp_headers',
-      '--jinja2-path',
-      join(externals, 'jinja2'),
-      '--markupsafe-path',
-      join(externals, 'markupsafe'),
-    ])
-    dawnInclude = join(output, 'include')
+    const dawnJsonPath = join(dawn, 'src/dawn/dawn.json')
+    const dawnKey = createHash('sha256')
+      .update(nativeTree.key)
+      .update('\0')
+      .update(readFileSync(dawnJsonPath))
+      .digest('hex')
+      .slice(0, 16)
+    const cachedDawnRoot = join(
+      sharedClosureCacheDir('peach-closure-dawn-headers'),
+      dawnKey,
+    )
+    const cachedDawnInclude = join(cachedDawnRoot, 'include')
+    if (
+      existsSync(join(cachedDawnRoot, '.ready')) &&
+      existsSync(join(cachedDawnInclude, 'dawn/webgpu.h'))
+    ) {
+      dawnInclude = cachedDawnInclude
+    } else {
+      run('python3', [
+        join(dawn, 'generator/dawn_json_generator.py'),
+        '--template-dir',
+        join(dawn, 'generator/templates'),
+        '--root-dir',
+        dawn,
+        '--output-dir',
+        output,
+        '--dawn-json',
+        dawnJsonPath,
+        '--targets',
+        'headers,cpp_headers',
+        '--jinja2-path',
+        join(externals, 'jinja2'),
+        '--markupsafe-path',
+        join(externals, 'markupsafe'),
+      ])
+      dawnInclude = join(output, 'include')
+      const stage = `${cachedDawnRoot}.${process.pid}.${Math.random().toString(36).slice(2)}`
+      try {
+        mkdirSync(dirname(cachedDawnRoot), { recursive: true })
+        cpSync(dawnInclude, join(stage, 'include'), {
+          recursive: true,
+          mode: fsConstants.COPYFILE_FICLONE,
+        })
+        writeFileSync(join(stage, '.ready'), dawnKey)
+        renameSync(stage, cachedDawnRoot)
+      } catch {
+        rmSync(stage, { recursive: true, force: true })
+      }
+    }
   } else run('bun', [join(here, 'prepare-native.ts'), mode === 'native' ? 'host' : mode])
 }
 const pathops = join(libraries, 'obj/src/pathops')
@@ -1100,7 +1139,7 @@ const flags = [
 ]
 const objects: string[] = []
 const nativeServiceLibraries: string[] = []
-let runtimeSdkBindings: Awaited<ReturnType<typeof oneIosRuntimeSdkBindings>> | undefined
+let runtimeSdkBindings: Awaited<ReturnType<typeof oneRuntimeSdkBindings>> | undefined
 let runtimeServiceInputs: Readonly<Record<string, readonly string[]>> = {}
 let runtimeGroupInputs: AppleRuntimeGroupInputs[] = []
 let runtimeCompileKit: AppleCompileKit | undefined
@@ -1111,14 +1150,21 @@ let held = 0
 const queued: (() => void)[] = []
 const children = new Set<ChildProcess>()
 const compileQueue: Parameters<ReturnType<typeof createObjectCompiler>>[] = []
-async function runSlot(command: string, args: string[]) {
+const isolatedQueue: Array<{
+  executable: string
+  source: string
+  target: string
+  sourceFlags: string[]
+  extraFlags: string[]
+}> = []
+async function runSlot(command: string, args: string[], cwd?: string) {
   if (held < slots) held++
   else await new Promise<void>((start) => queued.push(start))
   await new Promise<void>((done) => {
     const child = execFile(
       command,
       args,
-      { maxBuffer: 1 << 28 },
+      { maxBuffer: 1 << 28, ...(cwd ? { cwd } : {}) },
       (error, stdout, stderr) => {
         children.delete(child)
         process.stdout.write(stdout)
@@ -1192,15 +1238,52 @@ async function drainCompileQueue() {
   }
   let next = 0
   let built = 0
+  const isolatedCompilers = new Map<string, ReturnType<typeof createObjectCompiler>>()
+  const isolatedVersion = JSON.stringify([
+    version.stdout.split('\n')[0],
+    wasmTree && basename(wasmTree.root),
+    externalSkia,
+    process.env.PEACH_CLOSURE_LIBS,
+  ])
+  const getIsolatedCompiler = (executable: string) => {
+    let instance = isolatedCompilers.get(executable)
+    if (!instance) {
+      instance = createObjectCompiler({
+        output,
+        repo,
+        mode: `${mode}-isolated`,
+        compiler: executable,
+        version: isolatedVersion,
+        cwd: libraries,
+        portablePrefixes: [[libraries, '<wasm-libs>'], ...objectPortablePrefixes],
+        run: (command, args) => runSlot(command, args, libraries),
+      })
+      isolatedCompilers.set(executable, instance)
+    }
+    return instance
+  }
+  const totalTasks = compileQueue.length + isolatedQueue.length
   const worker = async () => {
-    while (next < compileQueue.length) {
+    while (next < totalTasks) {
       const index = next++
-      if (await compileObject(...compileQueue[index]!)) built++
+      if (index < compileQueue.length) {
+        if (await compileObject(...compileQueue[index]!)) built++
+      } else {
+        const entry = isolatedQueue[index - compileQueue.length]!
+        const isolatedCompile = getIsolatedCompiler(entry.executable)
+        if (
+          await isolatedCompile(
+            entry.source,
+            entry.target,
+            entry.sourceFlags,
+            entry.extraFlags,
+          )
+        )
+          built++
+      }
     }
   }
-  await Promise.all(
-    Array.from({ length: Math.min(slots, compileQueue.length) }, () => worker()),
-  )
+  await Promise.all(Array.from({ length: Math.min(slots, totalTasks) }, () => worker()))
   if (host.length)
     console.log(`Compiled ${built} of ${compileQueue.length} native host objects`)
   if (!restored) await fleet?.publish(host.map(([, object]) => basename(object)))
@@ -1336,23 +1419,24 @@ if (syntaxOnly) {
   unitKinds.set(join(dirname(here), 'core/calls.cpp'), 'engine')
   unitKinds.set(join(dirname(here), 'peach/core/scene_calls.cpp'), 'engine')
 
+  const coreAbiRoot = dirname(here)
+  const graphFiles: string[] = []
+  const walkCpp = (directory: string) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.name === 'third_party' || entry.name === '.git') continue
+      const full = join(directory, entry.name)
+      if (entry.isDirectory()) walkCpp(full)
+      else if (/\.(?:c|cc|cpp|h|hh|hpp|inc|inl)$/.test(entry.name)) graphFiles.push(full)
+    }
+  }
+  walkCpp(native)
+  walkCpp(yogaSourceRoot)
+  walkCpp(coreAbiRoot)
+
   let selected: string[]
   if (syntaxChanged.length === 0) {
     selected = [...unitKinds.keys()].sort()
   } else {
-    const coreAbiRoot = dirname(here)
-    const graphFiles: string[] = []
-    const walkCpp = (directory: string) => {
-      for (const entry of readdirSync(directory, { withFileTypes: true })) {
-        if (entry.name === 'third_party' || entry.name === '.git') continue
-        const full = join(directory, entry.name)
-        if (entry.isDirectory()) walkCpp(full)
-        else if (/\.(?:c|cc|cpp|h|hpp|inc|inl)$/.test(entry.name)) graphFiles.push(full)
-      }
-    }
-    walkCpp(native)
-    walkCpp(yogaSourceRoot)
-    walkCpp(coreAbiRoot)
     const knownFiles = new Set([
       ...graphFiles,
       ...syntaxChanged.map((rawPath) => resolve(repo, rawPath)),
@@ -1404,6 +1488,11 @@ if (syntaxOnly) {
         bfs.push(consumer)
       }
     }
+    // LightUSD includes our overrides through the pinned checkout outside this graph.
+    const overrides = usdHeaders().root + sep
+    if (syntaxChanged.some((file) => resolve(repo, file).startsWith(overrides))) {
+      for (const [file, kind] of unitKinds) if (kind === 'usd') visited.add(file)
+    }
     selected = [...visited].filter((file) => unitKinds.has(file)).sort()
   }
 
@@ -1425,7 +1514,7 @@ if (syntaxOnly) {
         !(flag === '-include' && args[index + 1] === join(here, 'prelude.h')) &&
         !(flag === join(here, 'prelude.h') && args[index - 1] === '-include'),
     )
-  const commands = selected.map((file) => {
+  const syntaxUnits: Array<{ source: string; args: string[] }> = selected.map((file) => {
     const kind = unitKinds.get(file)!
     const baseFlags =
       kind === 'rive'
@@ -1436,9 +1525,12 @@ if (syntaxOnly) {
             ? (pdfClientFlags ??= pdfHostFlags(native))
             : flags
     const checks = kind === 'yoga' ? [] : engineChecks
-    return file.endsWith('.c')
-      ? [...stripForC(baseFlags), '-x', 'c', '-std=gnu11', '-fsyntax-only', file]
-      : [...baseFlags, ...checks, '-fsyntax-only', file]
+    return {
+      source: file,
+      args: file.endsWith('.c')
+        ? [...stripForC(baseFlags), '-x', 'c', '-std=gnu11', '-fsyntax-only']
+        : [...baseFlags, ...checks, '-fsyntax-only'],
+    }
   })
   // the core abi builds compile these files without the swift tree
   for (const file of selected)
@@ -1446,17 +1538,52 @@ if (syntaxOnly) {
       /\.cpp$/.test(file) &&
       readFileSync(file, 'utf8').includes('PEACH_NO_SWIFT_LAYOUT')
     )
-      commands.push([
-        ...flags,
-        ...engineChecks,
-        '-DPEACH_CORE_ABI',
-        '-DPEACH_NO_SWIFT_LAYOUT',
-        '-fsyntax-only',
-        file,
-      ])
-  await Promise.all(commands.map((args) => runSlot(compiler, args)))
+      syntaxUnits.push({
+        source: file,
+        args: [
+          ...flags,
+          ...engineChecks,
+          '-DPEACH_CORE_ABI',
+          '-DPEACH_NO_SWIFT_LAYOUT',
+          '-fsyntax-only',
+        ],
+      })
+  const repoHeaderLayout = graphFiles
+    .filter((file) => /\.(?:h|hpp|inc|inl)$/.test(file))
+    .map((file) => relative(repo, file))
+    .sort()
+  const layoutDigest = createHash('sha256')
+    .update(nativeTree?.key ?? '')
+    .update('\0')
+    .update(nativeSkiaLayoutKey({ source: skia }))
+    .update('\0')
+    .update(repoHeaderLayout.join('\0'))
+    .digest('hex')
+  const checkSyntax = createSyntaxChecker({
+    output,
+    repo,
+    compiler,
+    version: version.stdout,
+    mode: `${mode}:${app}`,
+    layoutDigest,
+    portablePrefixes: [[dawnInclude, '<dawn-headers>'], ...objectPortablePrefixes],
+    run: runSlot,
+  })
+  let syntaxNext = 0
+  let syntaxCompiled = 0
+  const syntaxWorker = async () => {
+    while (syntaxNext < syntaxUnits.length) {
+      const index = syntaxNext++
+      const unit = syntaxUnits[index]!
+      if (await checkSyntax(unit.source, unit.args, join(output, `syntax-${index}.d`)))
+        syntaxCompiled++
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(slots, syntaxUnits.length) }, () => syntaxWorker()),
+  )
   console.log(
-    `native simulator --syntax-only: checked ${selected.length}/${unitKinds.size} units in ${((performance.now() - syntaxStarted) / 1000).toFixed(2)}s`,
+    `native simulator --syntax-only: checked ${selected.length}/${unitKinds.size} units (${syntaxCompiled} compiled, ${syntaxUnits.length - syntaxCompiled} cached) in ${((performance.now() - syntaxStarted) / 1000).toFixed(2)}s`,
   )
   process.exit(0)
 }
@@ -1932,10 +2059,11 @@ if (react) {
   reportIOSPhase('prepare One services and Swift controls', servicesStarted)
   const bindingsStarted = performance.now()
   if (runtimeOut) {
-    runtimeSdkBindings = await oneIosRuntimeSdkBindings(
+    runtimeSdkBindings = await oneRuntimeSdkBindings(
       toolchain,
       slots,
       nativeImports.oneSdkFrameworks,
+      output,
     )
   } else {
     const sdkBindings = await oneIosSdkBindings(
@@ -2843,16 +2971,21 @@ if (wasm && !light) {
           'obj/src/codec/jpeg_decode.SkJpegUtility.o',
         ]),
   ]
+  const commandsResult = spawnSync(
+    join(skia, 'third_party/ninja/ninja'),
+    ['-C', libraries, '-t', 'commands', ...isolatedObjects],
+    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+  )
+  if (commandsResult.status !== 0) throw new Error(commandsResult.stderr)
+  const commandLines = commandsResult.stdout.split('\n')
+  const commandByTarget = new Map<string, string>()
+  for (const line of commandLines) {
+    const marker = line.lastIndexOf(' -o ')
+    if (marker < 0 || !line.includes(' -c ')) continue
+    commandByTarget.set(line.slice(marker + 4), line)
+  }
   for (const original of isolatedObjects) {
-    const commands = spawnSync(
-      join(skia, 'third_party/ninja/ninja'),
-      ['-C', libraries, '-t', 'commands', original],
-      { encoding: 'utf8' },
-    )
-    if (commands.status !== 0) throw new Error(commands.stderr)
-    const command = commands.stdout
-      .split('\n')
-      .find((line) => line.includes(' -c ') && line.endsWith(' -o ' + original))
+    const command = commandByTarget.get(original)
     if (!command || /["']/.test(command)) throw new Error('unsupported compiler command')
     const argv = (command.match(/(?:\\.|[^\s])+/g) ?? []).map((word) =>
       word.replaceAll(/\\(.)/g, '$1'),
@@ -2861,46 +2994,50 @@ if (wasm && !light) {
     if (!executable) throw new Error('missing compiler')
     const target = join(output, 'isolated-' + original.split('/').at(-1))
     const args: string[] = []
+    let rawSource = ''
     for (let index = 0; index < argv.length; ++index) {
       if (argv[index] === '-MD') continue
       if (argv[index] === '-MF' || argv[index] === '-o') {
         index++
         continue
       }
-      args.push(argv[index])
+      if (argv[index] === '-c') {
+        rawSource = argv[++index] ?? ''
+        continue
+      }
+      args.push(argv[index]!)
     }
-    const result = spawnSync(
+    if (!rawSource) throw new Error(`missing source for ${original}`)
+    const sourceFlags = ['-I' + here, '-I' + includes, ...args]
+    const extraFlags = [
+      ...(rasterAbi &&
+      !stage &&
+      (original === pngCommonObject || sizeOptimizedObjects.includes(original))
+        ? ['-Oz']
+        : []),
+      ...(original === sharedZlibObject
+        ? [
+            '-DFT_CONFIG_OPTION_SYSTEM_ZLIB',
+            '-I' + join(skia, 'third_party/externals/zlib'),
+          ]
+        : []),
+      ...(original.endsWith('libskia.SkCodec.o')
+        ? [
+            '-USK_CODEC_DECODES_JPEG',
+            '-USK_CODEC_DECODES_WEBP',
+            '-USK_CODEC_DECODES_GIF',
+            '-USK_HAS_WUFFS_LIBRARY',
+          ]
+        : []),
+      '-sSUPPORT_LONGJMP=wasm',
+    ]
+    isolatedQueue.push({
       executable,
-      [
-        '-I' + here,
-        '-I' + includes,
-        ...args,
-        ...(rasterAbi &&
-        !stage &&
-        (original === pngCommonObject || sizeOptimizedObjects.includes(original))
-          ? ['-Oz']
-          : []),
-        ...(original === sharedZlibObject
-          ? [
-              '-DFT_CONFIG_OPTION_SYSTEM_ZLIB',
-              '-I' + join(skia, 'third_party/externals/zlib'),
-            ]
-          : []),
-        ...(original.endsWith('libskia.SkCodec.o')
-          ? [
-              '-USK_CODEC_DECODES_JPEG',
-              '-USK_CODEC_DECODES_WEBP',
-              '-USK_CODEC_DECODES_GIF',
-              '-USK_HAS_WUFFS_LIBRARY',
-            ]
-          : []),
-        '-sSUPPORT_LONGJMP=wasm',
-        '-o',
-        target,
-      ],
-      { cwd: libraries, stdio: 'inherit' },
-    )
-    if (result.status !== 0) process.exit(result.status ?? 1)
+      source: resolve(libraries, rawSource),
+      target,
+      sourceFlags,
+      extraFlags,
+    })
     objects.push(target)
   }
 }
@@ -3148,6 +3285,7 @@ if (compiled) {
   process.exit(0)
 }
 if (runtimeOut) {
+  if (!runtimeSdkBindings) throw new Error('A One runtime needs its SDK bindings')
   console.log(
     writeAppleRuntime(runtimeOut, {
       sdk,
@@ -3160,7 +3298,7 @@ if (runtimeOut) {
       inputs: [...nativeLinkInputs, ...iosReactFrameworks],
       services: nativeServices,
       sdkFrameworks: nativeImports.oneSdkFrameworks,
-      sdkSelection: runtimeSdkBindings,
+      ...runtimeSdkBindings,
       serviceInputs: runtimeServiceInputs,
       groupInputs: runtimeGroupInputs,
       compileKit: runtimeCompileKit,
@@ -3269,6 +3407,60 @@ const linkEnvironment = wasm
       EMCC_CORES: String(Math.min(slots, 16, Number(process.env.EMCC_CORES) || slots)),
     }
   : process.env
+const wasmOptBin = join(dirname(compiler), '../bin/wasm-opt')
+const wasmOptFlags = [
+  '--enable-simd',
+  '--enable-exception-handling',
+  '--enable-tail-call',
+  '--enable-bulk-memory',
+  '--enable-mutable-globals',
+  '--enable-sign-ext',
+  '--enable-nontrapping-float-to-int',
+  '--enable-reference-types',
+  '--enable-multivalue',
+  '--merge-similar-functions',
+  '-Oz',
+  '--converge',
+  '--strip-debug',
+  '--strip-producers',
+]
+let wasmLinkCacheKey: string | undefined
+let cachedWasmHit: { brotliBytes?: number } | null = null
+if (wasm && !bunProgram) {
+  const linkPortable = portablePaths([
+    [output, '<out>'],
+    [repo, '<repo>'],
+    [libraries, '<wasm-libs>'],
+    [skia, '<skia>'],
+  ])
+  const hash = createHash('sha256').update(
+    JSON.stringify([
+      1,
+      mode,
+      app,
+      wptTextHinting,
+      rasterAbi,
+      linkPortable.tokenize(compiler),
+      version.stdout.split('\n')[0] ?? version.stdout,
+      process.env.EMCC_CFLAGS,
+      process.env.EM_CONFIG,
+      process.env.EMCC_FORCE_STDLIBS,
+      process.versions.bun,
+      wasmTree ? basename(wasmTree.root) : (externalSkia ?? ''),
+      linkArgs.map(linkPortable.tokenize),
+      rasterAbi ? wasmOptFlags : [],
+    ]),
+  )
+  if (rasterAbi && existsSync(wasmOptBin))
+    hashFileBytes(hash.update('\0opt\0'), wasmOptBin)
+  for (const input of nativeLinkInputs) {
+    if (!statSync(input, { throwIfNoEntry: false })?.isFile()) continue
+    hash.update('\0').update(linkPortable.tokenize(input)).update('\0')
+    hashFileBytes(hash, input)
+  }
+  wasmLinkCacheKey = hash.digest('hex')
+  cachedWasmHit = readWasmLinkCache(wasmLinkCacheKey, binary)
+}
 if (bunProgram) {
   linkAppleProgram({
     sdk,
@@ -3278,39 +3470,24 @@ if (bunProgram) {
     program: bunProgram.program,
     binary: target,
   })
-} else run(compiler, linkArgs, linkEnvironment)
-if (rasterAbi) {
-  // optimize the linked standalone module without renaming its ABI.
-  const optimized = join(output, app + '.optimized.wasm')
-  run(
-    join(dirname(compiler), '../bin/wasm-opt'),
-    [
-      binary,
-      '--enable-simd',
-      '--enable-exception-handling',
-      '--enable-tail-call',
-      '--enable-bulk-memory',
-      '--enable-mutable-globals',
-      '--enable-sign-ext',
-      '--enable-nontrapping-float-to-int',
-      '--enable-reference-types',
-      '--enable-multivalue',
-      '--merge-similar-functions',
-      '-Oz',
-      '--converge',
-      '--strip-debug',
-      '--strip-producers',
-      '-o',
-      optimized,
-    ],
-    linkEnvironment,
-  )
-  renameSync(optimized, binary)
+} else if (!cachedWasmHit) {
+  run(compiler, linkArgs, linkEnvironment)
+  if (rasterAbi) {
+    // optimize the linked standalone module without renaming its ABI.
+    const optimized = join(output, app + '.optimized.wasm')
+    run(wasmOptBin, [binary, ...wasmOptFlags, '-o', optimized], linkEnvironment)
+    renameSync(optimized, binary)
+  }
 }
+let computedBinaryBrotli: number | undefined
 function checkBudget(path: string, budget: number, label: string) {
-  const brotli = brotliCompressSync(readFileSync(path), {
-    params: { [constants.BROTLI_PARAM_QUALITY]: 11 },
-  }).length
+  const brotli =
+    path === binary && cachedWasmHit?.brotliBytes !== undefined
+      ? cachedWasmHit.brotliBytes
+      : brotliCompressSync(readFileSync(path), {
+          params: { [constants.BROTLI_PARAM_QUALITY]: 11 },
+        }).length
+  if (path === binary) computedBinaryBrotli = brotli
   console.log(`${label} ${brotli} brotli bytes, budget ${budget}`)
   if (brotli > budget)
     throw new Error(
@@ -3320,6 +3497,14 @@ function checkBudget(path: string, budget: number, label: string) {
 if (wasm && ((app === 'abi' && !wptTextHinting) || light))
   checkBudget(binary, light ? TIER2_WASM_BROTLI : TIER3_WASM_BROTLI, `${app} wasm`)
 if (stage) checkBudget(binary, STAGE_WASM_BROTLI, 'stage wasm')
+if (
+  wasmLinkCacheKey &&
+  (!cachedWasmHit ||
+    (computedBinaryBrotli !== undefined && cachedWasmHit.brotliBytes === undefined))
+) {
+  const wasmSha256 = hashFileBytes(createHash('sha256'), binary).digest('hex')
+  writeWasmLinkCache(wasmLinkCacheKey, binary, wasmSha256, computedBinaryBrotli)
+}
 if (webgpu) {
   const dawnJson = join(skia, 'third_party/externals/dawn/src/dawn/dawn.json')
   const enums = browserWebGpuEnums(JSON.parse(readFileSync(dawnJson, 'utf8')))

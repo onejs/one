@@ -654,6 +654,9 @@ export declare class Character_UnicodeBlock extends Character_Subset {
   toString() : string
   static forName(scriptName: string) : Character_UnicodeScript
   static of(codePoint: number) : Character_UnicodeScript
+  static valueOf(name: string) : Character_UnicodeScript
+  static valueOf<T = any>(enumClass: Class<T>, name: string) : T
+  static values() : Character_UnicodeScript[]
   static readonly ADLAM: Character_UnicodeScript
   static readonly AHOM: Character_UnicodeScript
   static readonly ANATOLIAN_HIEROGLYPHS: Character_UnicodeScript
@@ -1574,6 +1577,9 @@ export declare class ProcessBuilder extends Object {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : ProcessBuilder_Redirect_Type
+  static valueOf<T = any>(enumClass: Class<T>, name: string) : T
+  static values() : ProcessBuilder_Redirect_Type[]
   static readonly APPEND: ProcessBuilder_Redirect_Type
   static readonly INHERIT: ProcessBuilder_Redirect_Type
   static readonly PIPE: ProcessBuilder_Redirect_Type
@@ -1760,6 +1766,9 @@ export declare class StackTraceElement extends Object {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : StackWalker_Option
+  static valueOf<T = any>(enumClass: Class<T>, name: string) : T
+  static values() : StackWalker_Option[]
   static readonly RETAIN_CLASS_REFERENCE: StackWalker_Option
   static readonly SHOW_HIDDEN_FRAMES: StackWalker_Option
   static readonly SHOW_REFLECT_FRAMES: StackWalker_Option
@@ -2196,6 +2205,9 @@ export declare class Thread_State extends Enum<Thread_State> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Thread_State
+  static valueOf<T = any>(enumClass: Class<T>, name: string) : T
+  static values() : Thread_State[]
   static readonly BLOCKED: Thread_State
   static readonly NEW: Thread_State
   static readonly RUNNABLE: Thread_State

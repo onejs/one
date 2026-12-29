@@ -6,6 +6,7 @@
 #import "PeachContainer.h"
 #import "PeachDiagnostics.h"
 #import "PeachDrawnRow.h"
+#import "PeachFonts.h"
 #import "PeachMenu.h"
 #import "PeachScroll.h"
 #import <CoreText/CoreText.h>
@@ -281,36 +282,6 @@ size_t attachmentFrames(PeachTextLayout* layout, peach_rect* frames, size_t cap)
     frames[attachment++] = {frame.origin.x, frame.origin.y, frame.size.width, frame.size.height};
   }];
   return attachment;
-}
-
-// RCTGetFontWeight: the weight a named font's suffix states, else its trait
-UIFontWeight namedWeight(UIFont* font) {
-  static NSArray<NSString*>* suffixes = @[@"normal", @"ultralight", @"extralight", @"thin", @"light",
-    @"regular", @"medium", @"semibold", @"demibold", @"extrabold", @"ultrabold", @"bold", @"heavy", @"black"];
-  static const UIFontWeight weights[] = {UIFontWeightRegular, UIFontWeightUltraLight, UIFontWeightUltraLight,
-    UIFontWeightThin, UIFontWeightLight, UIFontWeightRegular, UIFontWeightMedium, UIFontWeightSemibold,
-    UIFontWeightSemibold, UIFontWeightHeavy, UIFontWeightHeavy, UIFontWeightBold, UIFontWeightHeavy,
-    UIFontWeightBlack};
-  NSUInteger index = 0;
-  for (NSString* suffix in suffixes) {
-    const auto options = kCFCompareCaseInsensitive | kCFCompareAnchored | kCFCompareBackwards;
-    if (CFStringFind((__bridge CFStringRef)font.fontName, (__bridge CFStringRef)suffix, options).location != kCFNotFound)
-      return weights[index];
-    ++index;
-  }
-  NSDictionary* traits = (__bridge_transfer NSDictionary*)CTFontCopyTraits((__bridge CTFontRef)font);
-  return [traits[UIFontWeightTrait] doubleValue];
-}
-
-BOOL isItalic(UIFont* font) { return (font.fontDescriptor.symbolicTraits & UIFontDescriptorTraitItalic) != 0; }
-
-UIFont* systemFont(CGFloat size, UIFontWeight weight, BOOL italicStyle, BOOL condensed) {
-  UIFont* font = [UIFont systemFontOfSize:size weight:weight];
-  if (!italicStyle && !condensed) return font;
-  UIFontDescriptorSymbolicTraits traits = font.fontDescriptor.symbolicTraits;
-  if (italicStyle) traits |= UIFontDescriptorTraitItalic;
-  if (condensed) traits |= UIFontDescriptorTraitCondensed;
-  return [UIFont fontWithDescriptor:[font.fontDescriptor fontDescriptorWithSymbolicTraits:traits] size:size];
 }
 
 // RCTFontFeatures: fontVariant selects these AAT features, in bit order
@@ -755,50 +726,6 @@ std::unordered_map<peach_core*, __weak PeachText*>& iosTextRegistry() {
   return *registry;
 }
 
-NSDictionary<NSString*, UIFontDescriptorSystemDesign>* systemDesigns() {
-  static NSDictionary<NSString*, UIFontDescriptorSystemDesign>* designs = @{
-    @"system-ui": UIFontDescriptorSystemDesignDefault, @"ui-sans-serif": UIFontDescriptorSystemDesignDefault,
-    @"ui-serif": UIFontDescriptorSystemDesignSerif, @"ui-rounded": UIFontDescriptorSystemDesignRounded,
-    @"ui-monospace": UIFontDescriptorSystemDesignMonospaced};
-  return designs;
-}
-
-NSArray<NSString*>* splitFontFamilies(NSString* raw) {
-  if (!raw.length) return @[];
-  NSMutableArray<NSString*>* result = [NSMutableArray array];
-  NSCharacterSet* ws = NSCharacterSet.whitespaceAndNewlineCharacterSet;
-  const NSUInteger len = raw.length;
-  NSUInteger start = 0;
-  unichar quote = 0;
-  auto push = [&](NSUInteger end) {
-    NSString* part = [[raw substringWithRange:NSMakeRange(start, end - start)]
-      stringByTrimmingCharactersInSet:ws];
-    if (part.length >= 2) {
-      const unichar first = [part characterAtIndex:0];
-      const unichar last = [part characterAtIndex:part.length - 1];
-      if ((first == '\'' || first == '"') && first == last) {
-        part = [[part substringWithRange:NSMakeRange(1, part.length - 2)]
-          stringByTrimmingCharactersInSet:ws];
-      }
-    }
-    if (part.length) [result addObject:part];
-  };
-  for (NSUInteger i = 0; i < len; ++i) {
-    const unichar c = [raw characterAtIndex:i];
-    if (quote) {
-      if (c == '\\' && i + 1 < len) { ++i; continue; }
-      if (c == quote) quote = 0;
-    } else if (c == '\'' || c == '"') {
-      quote = c;
-    } else if (c == ',') {
-      push(i);
-      start = i + 1;
-    }
-  }
-  push(len);
-  return result;
-}
-
 using peach_core_impl::TextIntrinsicMeasurement;
 }  // namespace
 
@@ -1037,7 +964,7 @@ void PeachTextOutline(const peach_vector::VectorText& text, peach_vector::GlyphO
   NSString* family = [[NSString alloc] initWithBytes:text.family.data() length:text.family.size()
                                             encoding:NSUTF8StringEncoding];
   UIFont* font = family.length ? [UIFont fontWithName:family size:text.size] : nil;
-  if (!font) font = systemFont(text.size, PeachFontWeight(text.weight), text.italic, NO);
+  if (!font) font = PeachSystemFont(text.size, PeachFontWeight(text.weight), text.italic, NO);
   peach_vector::shapeAppleVectorText(text, font, output);
 }
 
@@ -1259,24 +1186,24 @@ struct ParagraphStyleKeyHash {
   const BOOL italicStyle = descriptor->italic != 0;
   static NSString* systemFamily = [UIFont systemFontOfSize:14].familyName;
   UIFont* font = nil;
-  NSArray<NSString*>* candidates = splitFontFamilies(family);
+  NSArray<NSString*>* candidates = PeachFontFamilies(family);
   if (!candidates.count) {
-    font = systemFont(size, weight, italicStyle, NO);
+    font = PeachSystemFont(size, weight, italicStyle, NO);
   } else {
     for (NSString* token in candidates) {
       _families[token] = @(descriptor->family);
-      UIFontDescriptorSystemDesign design = systemDesigns()[token.lowercaseString];
+      UIFontDescriptorSystemDesign design = PeachSystemFontDesigns()[token.lowercaseString];
       if (design) {
-        font = systemFont(size, weight, italicStyle, NO);
+        font = PeachSystemFont(size, weight, italicStyle, NO);
         font = [UIFont fontWithDescriptor:[font.fontDescriptor fontDescriptorWithDesign:design] size:size];
         break;
       }
       if ([token isEqualToString:systemFamily]) {
-        font = systemFont(size, weight, italicStyle, NO);
+        font = PeachSystemFont(size, weight, italicStyle, NO);
         break;
       }
       if ([token isEqualToString:@"SystemCondensed"]) {
-        font = systemFont(size, weight, italicStyle, YES);
+        font = PeachSystemFont(size, weight, italicStyle, YES);
         break;
       }
       NSArray<NSString*>* names = [UIFont fontNamesForFamilyName:token];
@@ -1288,26 +1215,17 @@ struct ParagraphStyleKeyHash {
         if (named) {
           names = [UIFont fontNamesForFamilyName:named.familyName];
           // fontWeight ?: RCTGetFontWeight(font): regular is 0, so it takes the named face's weight
-          if (wanted == UIFontWeightRegular) wanted = namedWeight(named);
+          if (wanted == UIFontWeightRegular) wanted = PeachNamedFontWeight(named);
         }
       }
       if (names.count) {
-        CGFloat closest = INFINITY;
-        for (NSString* name in names) {
-          UIFont* match = [UIFont fontWithName:name size:size];
-          if (isItalic(match) != italicStyle) continue;
-          const CGFloat candidate = namedWeight(match);
-          if (std::fabs(candidate - wanted) < std::fabs(closest - wanted)) {
-            font = match;
-            closest = candidate;
-          }
-        }
+        font = PeachMatchingFace(names, size, wanted, italicStyle);
         if (!font) font = named ?: [UIFont fontWithName:names[0] size:size];
         break;
       }
     }
     if (!font) {
-      font = systemFont(size, weight, italicStyle, NO);
+      font = PeachSystemFont(size, weight, italicStyle, NO);
       _missed.insert(descriptor->family);
     }
   }

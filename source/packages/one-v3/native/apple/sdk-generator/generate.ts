@@ -1,13 +1,25 @@
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { Bridge, buildIndex, collectFacts, type DeclarationInfo } from './bridge'
 import { cLinkageSwiftFlags, writeCLinkageModules } from './c-linkage'
-import { readSdkCacheRecord, sdkGeneratorRevision, writeSdkCacheRecord } from './cache'
-import { emitModule, frameworkFlag, type ModuleOutput } from './emit'
+import {
+  readSdkCacheRecord,
+  rememberSdkCheck,
+  sdkTableRevision,
+  writeSdkCacheRecord,
+} from './cache'
+import { emitModule, type ModuleOutput } from './emit'
 import {
   graphCacheDirs,
   graphCacheRevision,
@@ -18,7 +30,12 @@ import {
   type Symbol,
 } from './graph'
 import { checkInheritedInits } from './inherited-inits'
-import { appleSdkTargets, type AppleSdk, type AppleSdkPlatform } from './target'
+import {
+  appleSdkTargets,
+  frameworkFlag,
+  type AppleSdk,
+  type AppleSdkPlatform,
+} from './target'
 
 const run = promisify(execFile)
 export const RUNTIME = resolve(import.meta.dirname, '../ios/SDK/OneSDKRuntime.swift')
@@ -81,6 +98,25 @@ function oneModule(sdk: AppleSdk) {
   return module
 }
 
+// the exact compiler and sdk an answer holds for
+const toolchains = new Map<AppleSdk, string>()
+function toolchain(sdk: AppleSdk) {
+  let identity = toolchains.get(sdk)
+  if (!identity) {
+    const xcrun = (...args: string[]) =>
+      // runner-toolchain-platform: darwin
+      execFileSync('xcrun', args, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        windowsHide: true,
+      })
+    identity =
+      xcrun('swiftc', '--version') + xcrun('--sdk', sdk.sdk, '--show-sdk-build-version')
+    toolchains.set(sdk, identity)
+  }
+  return identity
+}
+
 // silgen and the mandatory passes reject what the typecheck admits, such as a
 // capturing closure passed as a c function pointer, so the check emits sil.
 // the device and simulator sdks each declare api the other lacks
@@ -90,57 +126,79 @@ export async function typecheck(
   frameworks: string[] = [],
   platform: AppleSdkPlatform = 'ios',
 ) {
+  const sources = files.map((file) => readFileSync(file, 'utf8'))
+  // the module maps and runtime every check compiles against
+  const linkage = join(import.meta.dirname, 'c-linkage.ts')
+  const against = [
+    existsSync(linkage) ? readFileSync(linkage, 'utf8') : sdkTableRevision(),
+    readFileSync(RUNTIME, 'utf8'),
+  ]
+  // an answer names files by position, since each run compiles in its own directory
+  const names = files.map((_, index) => `<source ${index}>`)
+  const renamed = (line: string, from: string[], to: string[]) =>
+    from.reduce((text, name, index) => text.replaceAll(name, to[index]!), line)
   const errors = await Promise.all(
     appleSdkTargets[platform].sdks.map(async (sdk) => {
-      try {
-        const dir = await oneModule(sdk)
-        await run(
-          'xcrun',
-          [
-            'swiftc',
-            '-emit-sil',
-            // only errors prune bindings. formatting the discarded warnings dominates UIKit.
-            '-suppress-warnings',
-            '-o',
-            '/dev/null',
-            ...target(sdk).args,
-            ...cLinkageSwiftFlags(
-              join(dir, 'CLinkage/module.modulemap'),
-              target(sdk).sdkRoot,
-            ),
-            '-I',
-            dir,
-            ...frameworks.flatMap((framework) => ['-D', frameworkFlag(framework)]),
-            ...files,
-          ],
-          { maxBuffer: 256 * 1024 * 1024 },
-        )
-        return []
-      } catch (error) {
-        const stderr =
-          error instanceof Error && 'stderr' in error
-            ? String(error.stderr)
-            : String(error)
-        const diagnostics = stderr
-          .split('\n')
-          .filter((line) => /^.*:\d+:\d+: error: /.test(line))
-        if (!diagnostics.length) {
-          const status =
-            error instanceof Error && 'signal' in error && error.signal
-              ? `signal ${error.signal}`
-              : error instanceof Error && 'code' in error
-                ? `exit ${error.code}`
-                : 'unknown status'
-          throw new Error(
-            `[one] ${sdk.sdk} Swift compiler failed (${status}):\n${stderr}`,
-            { cause: error },
-          )
-        }
-        return diagnostics
-      }
+      const flags = [
+        '-emit-sil',
+        // only errors prune bindings. formatting the discarded warnings dominates UIKit.
+        '-suppress-warnings',
+        ...target(sdk).args,
+        ...frameworks.flatMap((framework) => ['-D', frameworkFlag(framework)]),
+      ]
+      const answer = await rememberSdkCheck(
+        ['typecheck', toolchain(sdk), flags, against, sources],
+        async () =>
+          (await compileErrors(sdk, flags, files)).map((line) =>
+            renamed(line, files, names),
+          ),
+      )
+      return answer.map((line) => renamed(line, names, files))
     }),
   )
   return errors.flat()
+}
+
+async function compileErrors(sdk: AppleSdk, flags: string[], files: string[]) {
+  try {
+    const dir = await oneModule(sdk)
+    await run(
+      'xcrun',
+      [
+        'swiftc',
+        ...flags,
+        '-o',
+        '/dev/null',
+        ...cLinkageSwiftFlags(
+          join(dir, 'CLinkage/module.modulemap'),
+          target(sdk).sdkRoot,
+        ),
+        '-I',
+        dir,
+        ...files,
+      ],
+      { maxBuffer: 256 * 1024 * 1024 },
+    )
+    return []
+  } catch (error) {
+    const stderr =
+      error instanceof Error && 'stderr' in error ? String(error.stderr) : String(error)
+    const diagnostics = stderr
+      .split('\n')
+      .filter((line) => /^.*:\d+:\d+: error: /.test(line))
+    if (!diagnostics.length) {
+      const status =
+        error instanceof Error && 'signal' in error && error.signal
+          ? `signal ${error.signal}`
+          : error instanceof Error && 'code' in error
+            ? `exit ${error.code}`
+            : 'unknown status'
+      throw new Error(`[one] ${sdk.sdk} Swift compiler failed (${status}):\n${stderr}`, {
+        cause: error,
+      })
+    }
+    return diagnostics
+  }
 }
 
 function readPreparedCache(file: string) {
@@ -177,7 +235,7 @@ export function prepare(platform: AppleSdkPlatform = 'ios') {
   const locations = graphCacheDirs(platform)
   const graphRevision = graphCacheRevision(locations)
   const cacheKey = createHash('sha256')
-    .update(JSON.stringify([sdkGeneratorRevision(), graphRevision, modules]))
+    .update(JSON.stringify([sdkTableRevision(), graphRevision, modules]))
     .digest('hex')
   const dir = join(locations.root, 'prepared')
   const cacheFile = join(dir, `${locations.version}-${cacheKey}.json`)
@@ -323,6 +381,15 @@ export function rejected(swift: string, output: ModuleOutput, errors: string[]) 
 
 // every module importing the framework brings into scope
 async function importClosure(modules: string[], sdk: AppleSdk) {
+  return new Set(
+    await rememberSdkCheck(
+      ['imports', toolchain(sdk), target(sdk).sdkRoot, sdk.triple, modules],
+      () => scanImports(modules, sdk),
+    ),
+  )
+}
+
+async function scanImports(modules: string[], sdk: AppleSdk) {
   const dir = mkdtempSync(join(tmpdir(), 'one-sdk-imports-'))
   try {
     const source = join(dir, 'imports.swift')
@@ -341,10 +408,8 @@ async function importClosure(modules: string[], sdk: AppleSdk) {
       { maxBuffer: 256 * 1024 * 1024 },
     )
     const scan: { modules: Record<string, unknown>[] } = JSON.parse(stdout)
-    return new Set(
-      scan.modules.flatMap((item) =>
-        Object.values(item).filter((name): name is string => typeof name === 'string'),
-      ),
+    return scan.modules.flatMap((item) =>
+      Object.values(item).filter((name): name is string => typeof name === 'string'),
     )
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -382,7 +447,7 @@ export async function generateModule(
       if (learnImplementationDetails(errors, imports)) continue
       const found = rejected(output.swift, output, errors)
       if (!errors.length || pass === passes || !found.size)
-        return { output, errors, file, exclude, warm }
+        return { output, errors, file, exclude, warm, imports }
       for (const [key, reason] of found) exclude.set(key, reason)
     }
   }

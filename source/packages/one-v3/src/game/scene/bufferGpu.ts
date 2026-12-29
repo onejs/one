@@ -7,7 +7,11 @@ const buffers = /* @__PURE__ */ new WeakMap<GPUDevice, Map<number, GPUBuffer>>()
 function deviceBuffers(device: GPUDevice) {
   const byId = new Map<number, GPUBuffer>()
   buffers.set(device, byId)
-  const flush = (id: number) => void gpuBuffer(device, id)
+  const flush = (id: number, data?: ArrayBufferView, offset = 0) => {
+    const gpu = gpuBuffer(device, id)
+    if (gpu && data)
+      device.queue.writeBuffer(gpu, offset, data.buffer, data.byteOffset, data.byteLength)
+  }
   bufferGpu.flush = flush
   // an app can release a shared buffer after the last view has closed
   const unsubscribe = onAssetEvict(({ kind, id }) => {

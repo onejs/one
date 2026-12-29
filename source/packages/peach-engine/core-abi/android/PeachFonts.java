@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
 import java.net.URLConnection;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -20,7 +21,7 @@ import org.json.JSONObject;
 final class PeachFonts {
   // survives activity recreation without holding an activity reference
   static final class Registry {
-    private final Map<String, Typeface> families = new HashMap<>();
+    private final Map<String, ArrayList<Typeface>> families = new HashMap<>();
     private final Map<String, Typeface> resolved = new HashMap<>();
 
     synchronized boolean isLoaded(String family) {
@@ -31,7 +32,16 @@ final class PeachFonts {
       String key = (family == null ? "" : family) + '\0' + weight + (italic ? 'I' : 'N');
       Typeface cached = resolved.get(key);
       if (cached != null) return cached;
-      Typeface registered = families.get(family);
+      Typeface registered = null;
+      int best = Integer.MAX_VALUE;
+      ArrayList<Typeface> faces = families.get(family);
+      if (faces != null) for (Typeface face : faces) {
+        int distance = Math.abs(face.getWeight() - weight) + (face.isItalic() == italic ? 0 : 1000);
+        if (distance < best) {
+          registered = face;
+          best = distance;
+        }
+      }
       Typeface face = registered == null
           ? PeachText.systemTypeface(family, weight, italic)
           : PeachText.styledTypeface(registered, weight, italic);
@@ -40,7 +50,9 @@ final class PeachFonts {
     }
 
     synchronized void put(String family, Typeface typeface) {
-      families.put(family, typeface);
+      ArrayList<Typeface> faces = families.computeIfAbsent(family, ignored -> new ArrayList<>());
+      faces.removeIf(face -> face.getWeight() == typeface.getWeight() && face.isItalic() == typeface.isItalic());
+      faces.add(typeface);
       resolved.clear();
     }
   }
@@ -145,6 +157,30 @@ final class PeachFonts {
       return Typeface.createFromFile(cached);
     } finally {
       cached.delete();
+    }
+  }
+
+  void registerBundled() {
+    String[] fonts;
+    try {
+      fonts = activity.getAssets().list("fonts");
+    } catch (IOException failure) {
+      android.util.Log.w("One", "Could not list bundled fonts", failure);
+      return;
+    }
+    if (fonts == null) return;
+    for (String file : fonts) {
+      String lower = file.toLowerCase(java.util.Locale.ROOT);
+      if (!lower.endsWith(".ttf") && !lower.endsWith(".otf")) continue;
+      String path = "fonts/" + file;
+      try {
+        Typeface typeface = Typeface.createFromAsset(activity.getAssets(), path);
+        String name = activity.registerFontAsset(path);
+        if (name == null) throw new IOException("missing font family");
+        registry.put(name, typeface);
+      } catch (IOException | RuntimeException failure) {
+        android.util.Log.w("One", "Could not load " + path, failure);
+      }
     }
   }
 

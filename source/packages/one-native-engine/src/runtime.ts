@@ -97,15 +97,20 @@ export function createNativeRuntime(
     },
   })
 
+  // wrapping a hook-using arrow in its refresh signature loses the inferred name.
+  // trust compiler registrations, not the loader's automatic registration of every export.
+  const isComponent = (value: unknown) =>
+    refresh.isLikelyComponentType(value) ||
+    (typeof value === 'function' && loader.declared?.has(value))
   const signature = (id: string, exports: unknown): unknown[] | null => {
-    if (refresh.isLikelyComponentType(exports)) {
+    if (isComponent(exports)) {
       return [refresh.getFamilyByType(exports)]
     }
     const entries = namedExports(exports)
     const tokens: unknown[] = []
     let components = 0
     for (const [name, value] of entries.sort(([a], [b]) => a.localeCompare(b))) {
-      if (refresh.isLikelyComponentType(value)) {
+      if (isComponent(value)) {
         components++
         tokens.push(name, refresh.getFamilyByType(value))
       } else if (

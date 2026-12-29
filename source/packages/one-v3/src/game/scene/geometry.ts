@@ -25,7 +25,24 @@ function copy(source: MeshGeometry): MeshGeometry {
 
 type Rgb = readonly [number, number, number]
 type Paint = string | Rgb
-type Builder = { vertices: number[]; indices: number[] }
+type Builder = ReturnType<typeof builder>
+
+function builder(points: number, faces: number) {
+  return {
+    vertices: new Float32Array(9 * points),
+    indices: new Uint32Array(3 * faces),
+    nextVertex: 0,
+    nextIndex: 0,
+  }
+}
+
+function face(b: Builder, x: number, y: number, z: number) {
+  const i = b.nextIndex
+  b.indices[i] = x
+  b.indices[i + 1] = y
+  b.indices[i + 2] = z
+  b.nextIndex += 3
+}
 
 function rgb(paint: Paint): Rgb {
   if (typeof paint !== 'string') return paint
@@ -40,20 +57,41 @@ function radiusOf(v: Float32Array) {
   return Math.sqrt(squared)
 }
 
-function finish(builder: Builder): Geometry {
-  const vertices = new Float32Array(builder.vertices)
-  const indices = new Uint32Array(builder.indices)
+function finish({ vertices, indices }: Builder): Geometry {
   return { vertices, indices, radius: radiusOf(vertices) }
 }
 
 function vertex(b: Builder, p: Rgb, n: Rgb, c: Rgb) {
-  b.vertices.push(p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2])
-  return b.vertices.length / 9 - 1
+  return writeVertex(b, p[0], p[1], p[2], n[0], n[1], n[2], c)
+}
+
+function writeVertex(
+  b: Builder,
+  x: number,
+  y: number,
+  z: number,
+  nx: number,
+  ny: number,
+  nz: number,
+  c: Rgb,
+) {
+  const v = b.vertices,
+    i = b.nextVertex++,
+    at = i * 9
+  v[at] = x
+  v[at + 1] = y
+  v[at + 2] = z
+  v[at + 3] = nx
+  v[at + 4] = ny
+  v[at + 5] = nz
+  v[at + 6] = c[0]
+  v[at + 7] = c[1]
+  v[at + 8] = c[2]
+  return i
 }
 
 /** a flat-shaded quad from four corners in counter-clockwise order seen from outside */
 function quad(b: Builder, a: Rgb, b1: Rgb, c: Rgb, d: Rgb, paint: Rgb) {
-  // from the diagonals, so a quad with one collapsed edge (a cone's side) still gets its normal
   const n = cross(
     [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
     [d[0] - b1[0], d[1] - b1[1], d[2] - b1[2]],
@@ -62,7 +100,8 @@ function quad(b: Builder, a: Rgb, b1: Rgb, c: Rgb, d: Rgb, paint: Rgb) {
   vertex(b, b1, n, paint)
   vertex(b, c, n, paint)
   vertex(b, d, n, paint)
-  b.indices.push(i, i + 1, i + 2, i, i + 2, i + 3)
+  face(b, i, i + 1, i + 2)
+  face(b, i, i + 2, i + 3)
 }
 
 function triangle(b: Builder, a: Rgb, b1: Rgb, c: Rgb, paint: Rgb) {
@@ -70,7 +109,7 @@ function triangle(b: Builder, a: Rgb, b1: Rgb, c: Rgb, paint: Rgb) {
   const i = vertex(b, a, n, paint)
   vertex(b, b1, n, paint)
   vertex(b, c, n, paint)
-  b.indices.push(i, i + 1, i + 2)
+  face(b, i, i + 1, i + 2)
 }
 
 function normal(a: Rgb, b: Rgb, c: Rgb): Rgb {
@@ -109,10 +148,14 @@ export function prism({
   angle?: number
   smooth?: boolean
 }) {
-  const b: Builder = { vertices: [], indices: [] }
   const side = rgb(paint)
   const capPaint = rgb(cap)
   sides = Math.ceil(sides)
+  if (sides <= 0) return finish(builder(0, 0))
+  const caps = Number(radius > 0) + Number(top > 0)
+  // flat sides need four corners, or three when one end is a point.
+  const corners = smooth ? 2 : caps === 2 ? 4 : caps * 3
+  const b = builder(sides * corners + (sides + 1) * caps, 2 * sides * caps)
   const base: Rgb[] = [],
     lid: Rgb[] = []
   const length = Math.hypot(height, radius - top) || 1
@@ -136,18 +179,18 @@ export function prism({
     for (const p of ring) vertex(b, p, normal, capPaint)
     return center
   }
-  const low = radius > 0 && sides > 0 ? fan(base, 0, [0, -1, 0]) : -1
-  const high = top > 0 && sides > 0 ? fan(lid, height, [0, 1, 0]) : -1
+  const low = radius > 0 ? fan(base, 0, [0, -1, 0]) : -1
+  const high = top > 0 ? fan(lid, height, [0, 1, 0]) : -1
   for (let i = 0; i < sides; i++) {
     const j = (i + 1) % sides
     if (smooth) {
-      if (high >= 0) b.indices.push(i * 2, i * 2 + 1, j * 2 + 1)
-      if (low >= 0) b.indices.push(i * 2, j * 2 + 1, j * 2)
+      if (high >= 0) face(b, i * 2, i * 2 + 1, j * 2 + 1)
+      if (low >= 0) face(b, i * 2, j * 2 + 1, j * 2)
     } else if (high >= 0 && low >= 0) quad(b, base[i], lid[i], lid[j], base[j], side)
     else if (high >= 0) triangle(b, base[i], lid[i], lid[j], side)
     else if (low >= 0) triangle(b, base[i], lid[j], base[j], side)
-    if (high >= 0) b.indices.push(high, high + 1 + j, high + 1 + i)
-    if (low >= 0) b.indices.push(low, low + 1 + i, low + 1 + j)
+    if (high >= 0) face(b, high, high + 1 + j, high + 1 + i)
+    if (low >= 0) face(b, low, low + 1 + i, low + 1 + j)
   }
   return finish(b)
 }
@@ -159,7 +202,7 @@ export function box({
   size?: Rgb
   paint?: Paint
 }) {
-  const b: Builder = { vertices: [], indices: [] }
+  const b = builder(24, 12)
   const [x, y, z] = [size[0] / 2, size[1] / 2, size[2] / 2]
   const c = rgb(paint)
   const p = (sx: number, sy: number, sz: number): Rgb => [sx * x, sy * y, sz * z]
@@ -170,6 +213,16 @@ export function box({
   quad(b, p(-1, 1, 1), p(1, 1, 1), p(1, 1, -1), p(-1, 1, -1), c)
   quad(b, p(-1, -1, -1), p(1, -1, -1), p(1, -1, 1), p(-1, -1, 1), c)
   return finish(b)
+}
+
+function circle(n: number) {
+  const values = new Float64Array(2 * (n + 1))
+  for (let i = 0; i <= n; i++) {
+    const a = (i / n) * Math.PI * 2
+    values[i * 2] = Math.cos(a)
+    values[i * 2 + 1] = Math.sin(a)
+  }
+  return values
 }
 
 /** a uv sphere with smooth normals; `flat` facets it for a low-poly look */
@@ -188,24 +241,31 @@ export function sphere({
 }) {
   segments = Math.ceil(segments)
   rings = Math.ceil(rings)
-  const b: Builder = { vertices: [], indices: [] }
+  if (segments <= 0 || rings < 2) return finish(builder(0, 0))
+  const faces = 2 * segments * (rings - 1)
+  const b = builder(flat ? faces * 3 : segments * (rings - 1) + 2, faces)
   const c = rgb(paint)
-  const at = (i: number, j: number, scale = radius): Rgb => {
+  const ring = circle(segments)
+  const at = (i: number, j: number): Rgb => {
     const theta = (j / rings) * Math.PI
-    const phi = (i / segments) * Math.PI * 2
+    const r = Math.sin(theta)
     return [
-      Math.sin(theta) * Math.cos(phi) * scale,
-      Math.cos(theta) * scale,
-      Math.sin(theta) * Math.sin(phi) * scale,
+      r * ring[i * 2] * radius,
+      Math.cos(theta) * radius,
+      r * ring[i * 2 + 1] * radius,
     ]
   }
-  if (!flat && segments > 0 && rings > 1) {
+  if (!flat) {
     // each pole is one vertex. wrap the last face of every band to the first.
     for (let j = 0; j <= rings; j++) {
       const count = j === 0 || j === rings ? 1 : segments
+      const theta = (j / rings) * Math.PI
+      const y = Math.cos(theta),
+        r = Math.sin(theta)
       for (let i = 0; i < count; i++) {
-        const n = at(i, j, 1)
-        vertex(b, [n[0] * radius, n[1] * radius, n[2] * radius], n, c)
+        const x = r * ring[i * 2],
+          z = r * ring[i * 2 + 1]
+        writeVertex(b, x * radius, y * radius, z * radius, x, y, z, c)
       }
     }
   }
@@ -222,8 +282,8 @@ export function sphere({
       const next = (i + 1) % segments
       const right = j === 0 ? 0 : row - segments + next
       const below = j === rings - 1 ? row : row + i
-      if (j > 0) b.indices.push(row - segments + i, right, below)
-      if (j < rings - 1) b.indices.push(right, row + next, below)
+      if (j > 0) face(b, row - segments + i, right, below)
+      if (j < rings - 1) face(b, right, row + next, below)
     }
   return finish(b)
 }
@@ -243,23 +303,25 @@ export function torus({
 }) {
   segments = Math.ceil(segments)
   sides = Math.ceil(sides)
-  const b: Builder = { vertices: [], indices: [] }
+  if (segments <= 0 || sides <= 0) return finish(builder(0, 0))
+  const count = segments * sides
+  const b = builder(count, count * 2)
+  const ring = circle(sides)
   const c = rgb(paint)
   for (let i = 0; i < segments; i++) {
     const u = (i / segments) * Math.PI * 2
+    const x = Math.cos(u),
+      z = Math.sin(u)
     const row = i * sides
     const next = ((i + 1) % segments) * sides
     for (let j = 0; j < sides; j++) {
-      const v = (j / sides) * Math.PI * 2
-      const r = radius + tube * Math.cos(v)
-      vertex(
-        b,
-        [r * Math.cos(u), tube * Math.sin(v), r * Math.sin(u)],
-        [Math.cos(v) * Math.cos(u), Math.sin(v), Math.cos(v) * Math.sin(u)],
-        c,
-      )
+      const radial = ring[j * 2],
+        y = ring[j * 2 + 1]
+      const r = radius + tube * radial
+      writeVertex(b, r * x, tube * y, r * z, radial * x, y, radial * z, c)
       const k = (j + 1) % sides
-      b.indices.push(row + j, row + k, next + k, row + j, next + k, next + j)
+      face(b, row + j, row + k, next + k)
+      face(b, row + j, next + k, next + j)
     }
   }
   return finish(b)
@@ -275,21 +337,27 @@ export function plane({
   segments?: number
   paint?: Paint
 }) {
-  const b: Builder = { vertices: [], indices: [] }
+  segments = Math.max(1, Math.ceil(segments))
+  const b = builder((segments + 1) ** 2, 2 * segments ** 2)
   const c = rgb(paint)
   for (let j = 0; j <= segments; j++)
     for (let i = 0; i <= segments; i++)
-      vertex(
+      writeVertex(
         b,
-        [(i / segments - 0.5) * size, 0, (j / segments - 0.5) * size],
-        [0, 1, 0],
+        (i / segments - 0.5) * size,
+        0,
+        (j / segments - 0.5) * size,
+        0,
+        1,
+        0,
         c,
       )
   const row = segments + 1
   for (let j = 0; j < segments; j++)
     for (let i = 0; i < segments; i++) {
       const a = j * row + i
-      b.indices.push(a, a + row, a + row + 1, a, a + row + 1, a + 1)
+      face(b, a, a + row, a + row + 1)
+      face(b, a, a + row + 1, a + 1)
     }
   return finish(b)
 }

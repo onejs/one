@@ -105,6 +105,8 @@ void FontRegistry::configure(std::vector<NamedFontFace> ios, std::vector<NamedFo
     for (size_t i = 0; i < faces.size(); ++i) {
       std::string foldedFamily = fold(faces[i].family);
       byPs.try_emplace(fold(faces[i].postScript), PostScriptFace{i, foldedFamily});
+      // a leading = asks for this file, whatever weight comes with it
+      byPs.try_emplace("=" + fold(faces[i].postScript), PostScriptFace{i, foldedFamily});
       byFamily[std::move(foldedFamily)].push_back(i);
     }
   }
@@ -372,6 +374,7 @@ int FontRegistry::namedFace(const std::string& family, std::optional<double> wei
   const auto& faces = namedFaces(android);
   const auto key = fold(family);
   const auto psFound = faceByPostScript_[android].find(key);
+  if (key.starts_with('=')) return psFound == faceByPostScript_[android].end() ? -1 : static_cast<int>(psFound->second.index);
   const auto* named = psFound == faceByPostScript_[android].end() ? nullptr : &faces[psFound->second.index];
   static const std::string kMonospace = "monospace";
   const std::string& wanted = psFound != faceByPostScript_[android].end()
@@ -386,7 +389,7 @@ int FontRegistry::namedFace(const std::string& family, std::optional<double> wei
     int& match = faces[i].italic == matchItalic ? best : fallback;
     if (match < 0 || std::abs(faces[i].weight - matchWeight) < std::abs(faces[match].weight - matchWeight)) match = static_cast<int>(i);
   }
-  return best < 0 && android ? fallback : best;
+  return best < 0 ? fallback : best;
 }
 const RegisteredFontFace* FontRegistry::selectedAppFace(const std::string& family, double weight, bool italic,
     std::optional<double> namedWeight, std::optional<bool> namedItalic, bool android) const {
@@ -423,6 +426,7 @@ std::string FontRegistry::alias(const std::string& family) const {
 }
 bool FontRegistry::system(const std::string& family, bool android) const {
   if (family.empty() || family == "System" || family == (android ? "Roboto" : kSystem)) return true;
+  if (family.starts_with('=')) return false;
   ensureLookupCache();
   auto& cache = systemCache_[android ? 1 : 0];
   if (const auto cached = cache.find(family); cached != cache.end()) return cached->second;
@@ -480,6 +484,10 @@ std::vector<std::string> FontRegistry::resolve(const std::string& family, double
   if (primary == defaultName && needsVariant(variants,family,caseForms,android)) {
     if (registered(kVariant)) out.insert(out.begin(), kVariant);
     else families_->awaitingVariant = true;
+  }
+  if (!android && primary == "SF Mono") {
+    const int menlo = namedFace("Menlo", namedWeight.value_or(weight), namedItalic.value_or(italic), false);
+    if (menlo >= 0 && registered(faces[menlo].postScript)) append(out, faces[menlo].postScript);
   }
   append(out,defaultName);
   if (!android && defaultName != kSystem) append(out,kSystem);

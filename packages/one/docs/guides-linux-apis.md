@@ -46,6 +46,30 @@ file.query_info_async('standard::*', FileQueryInfoFlags.NONE, PRIORITY_DEFAULT, 
 
 Callbacks run on the main thread, where your JavaScript runs.
 
+## D-Bus handlers
+
+Pass functions to `DBusConnection.register_object` or `register_object_with_closures2` to answer calls and read or write properties. Pass `null` for a handler you don't use. This example assumes the interface declares a `Ping` method with no output.
+
+```ts
+const id = connection.register_object(
+  '/dev/example',
+  face,
+  (_bus, _sender, _path, _iface, method, _args, invocation) => {
+    if (method === 'Ping') invocation.return_value(null)
+    else invocation.return_dbus_error('dev.example.UnknownMethod', method)
+  },
+  null,
+  null,
+)
+
+// when the service stops
+connection.unregister_object(id)
+```
+
+Reply exactly once, either immediately or after asynchronous work. Catch errors and call `return_dbus_error` so the caller gets a reply. A property getter returns a `GLib.Variant` or `null` on failure. A setter returns `true` on success. Both run synchronously.
+
+`bus_own_name`, `bus_watch_name` and their `_on_connection` variants also accept functions. The connection can be `null` in a name-lost or name-vanished handler after a disconnect.
+
 ## Availability
 
 Classes and functions resolve when you first use them, so a member your user's libraries lack throws only when you reach it, and `Gst.init(null)` can run before you use GStreamer types. Enumerations and constants come from the generated bindings; ask the library for its running version, such as `Gtk.get_minor_version()`. Keep `one/linux/*` imports in `.linux.tsx` files so other platforms never load them.

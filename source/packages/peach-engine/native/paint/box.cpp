@@ -2706,3 +2706,8 @@ void peach_box::clipContinuousDifference(SkCanvas* canvas, double x, double y, d
     clipContinuousBox(canvas, x, y, w, h, {radii[0], radii[1], radii[2], radii[3]}, 1,
                       SkClipOp::kDifference);
 }
+
+extern "C" void peach_box_clear_shadow_masks() {
+    gShadowMasks.clear();
+    gShadowMaskBytes = 0;
+}

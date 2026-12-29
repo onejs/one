@@ -16,6 +16,7 @@ export function createModuleLoader(
   const definitions = new Map<string, ModuleDefinition>()
   const loaded = new Map<string, LoadedModule>()
   const pendingRefresh = new Map<string, LoadedModule>()
+  const declared = refresh && new WeakSet<object>()
   let evaluationDepth = 0
 
   const requireModule = (id: string, parent?: string): unknown => {
@@ -44,7 +45,12 @@ export function createModuleLoader(
           record.module,
           record.module.exports,
           requireDependency,
-          refresh ? (type, name) => refresh.register(type, `${id} ${name}`) : undefined,
+          refresh && declared
+            ? (type, name) => {
+                if (typeof type === 'function') declared.add(type)
+                refresh.register(type, `${id} ${name}`)
+              }
+            : undefined,
           refresh?.createSignatureFunctionForTransform,
           id,
           id.slice(0, id.lastIndexOf('/')),
@@ -130,6 +136,7 @@ export function createModuleLoader(
   return {
     definitions,
     loaded,
+    declared,
     require: requireModule,
     start(modules: ModuleDefinition[], entry: string) {
       for (const definition of modules) definitions.set(definition.id, definition)

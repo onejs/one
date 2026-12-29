@@ -1,4 +1,4 @@
-import { release } from '../assets'
+import { hold, release } from '../assets'
 import {
   aim,
   cross3,
@@ -231,6 +231,12 @@ function multiply(a: number[], b: number[]): number[] {
   return out
 }
 
+function sameBasis(a: number[], b: number[]) {
+  if (a === b) return true
+  for (let i = 0; i < 12; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
 /** reads a glTF binary (.glb) into parts; pass `{ nodes: true, attribute }` to retain node ancestry and custom vertex attributes */
 export function glb(data: ArrayBuffer): ModelViewerPart[]
 export function glb(data: ArrayBuffer, options: GlbOptions): GlbPart[]
@@ -242,7 +248,8 @@ export function glb(
   const parts: GlbPart[] = []
   const visit = (index: number, parent: number[], ancestry: GlbNode[]) => {
     const node = gltf.nodes[index]
-    const world = multiply(parent, local(node))
+    const transform = local(node)
+    const world = parent === identity ? transform : multiply(parent, transform)
     const nextAncestry: GlbNode[] = [
       ...ancestry,
       { name: node.name ?? null, extras: node.extras },
@@ -395,12 +402,15 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
     return result
   }
 
-  const read = (index: number) => {
+  const decode = <T extends Float32Array | Uint32Array>(
+    index: number,
+    Output: new (length: number) => T,
+  ) => {
     const accessor = accessors[index]
     const component = components[accessor?.componentType]
     const width = widths[accessor?.type]
     if (!component || !width) throw new Error('unsupported glTF accessor')
-    const out = new Float32Array(accessor.count * width)
+    const out = new Output(accessor.count * width)
     const scale = accessor.normalized && component.max ? 1 / component.max : 1
     const elements = (
       type: (typeof components)[number],
@@ -462,12 +472,9 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
     }
   }
 
-  const part = (
-    primitive: Primitive,
-    m: number[],
-    nodes: readonly GlbNode[],
-    skin?: Geometry['skin'],
-  ) => {
+  const read = (index: number) => decode(index, Float32Array)
+
+  const bake = (primitive: Primitive, m: number[], skin?: Geometry['skin']) => {
     if ((primitive.mode ?? 4) !== 4)
       throw new Error('only triangle glTF primitives are supported')
     const world = read(primitive.attributes.POSITION).values
@@ -504,7 +511,7 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
     const indices =
       primitive.indices === undefined
         ? Uint32Array.from({ length: count }, (_, i) => i)
-        : new Uint32Array(read(primitive.indices).values)
+        : decode(primitive.indices, Uint32Array).values
     const source =
       primitive.material === undefined ? undefined : gltf.materials?.[primitive.material]
     const material = materialOf(primitive.material, source)
@@ -529,17 +536,22 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
       m[2] * m[4] - m[0] * m[6],
       m[0] * m[5] - m[1] * m[4],
     ]
-    const center = [0, 0, 0]
+    // keep the offset out of float32 vertex storage, even for distant nodes.
+    let cx = 0,
+      cy = 0,
+      cz = 0
     for (let i = 0; i < world.length; i += 3) {
       const x = world[i],
         y = world[i + 1],
         z = world[i + 2]
-      for (let axis = 0; axis < 3; axis++) {
-        world[i + axis] = m[axis] * x + m[4 + axis] * y + m[8 + axis] * z + m[12 + axis]
-        if (!skin) center[axis] += world[i + axis]
-      }
+      world[i] = m[0] * x + m[4] * y + m[8] * z
+      world[i + 1] = m[1] * x + m[5] * y + m[9] * z
+      world[i + 2] = m[2] * x + m[6] * y + m[10] * z
+      cx += world[i]
+      cy += world[i + 1]
+      cz += world[i + 2]
     }
-    if (count) for (let axis = 0; axis < 3; axis++) center[axis] /= count
+    const center = count && !skin ? [cx / count, cy / count, cz / count] : [0, 0, 0]
     const faceNormals = normals ? undefined : new Float32Array(count * 3)
     if (faceNormals)
       for (let i = 0; i < indices.length; i += 3) {
@@ -567,8 +579,9 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
     let squared = 0
     for (let i = 0; i < count; i++) {
       const o = i * 9
-      for (let axis = 0; axis < 3; axis++)
-        vertices[o + axis] = world[i * 3 + axis] - center[axis]
+      vertices[o] = world[i * 3] - center[0]
+      vertices[o + 1] = world[i * 3 + 1] - center[1]
+      vertices[o + 2] = world[i * 3 + 2] - center[2]
       const x = vertices[o],
         y = vertices[o + 1],
         z = vertices[o + 2]
@@ -590,9 +603,13 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
       vertices[o + 3] = nx * inverse
       vertices[o + 4] = ny * inverse
       vertices[o + 5] = nz * inverse
-      for (let k = 0; k < 3; k++)
-        vertices[o + 6 + k] = colors ? colors.values[i * colors.width + k] : 1
-      if (alpha && colors) alpha[i] = colors.values[i * 4 + 3]
+      if (colors) {
+        const c = i * colors.width
+        vertices[o + 6] = colors.values[c]
+        vertices[o + 7] = colors.values[c + 1]
+        vertices[o + 8] = colors.values[c + 2]
+        if (alpha) alpha[i] = colors.values[c + 3]
+      } else vertices[o + 6] = vertices[o + 7] = vertices[o + 8] = 1
     }
     const determinant = m[0] * n[0] + m[4] * n[3] + m[8] * n[6]
     if (determinant < 0)
@@ -605,18 +622,39 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
       asset,
     )
     held.push(mesh)
+    return { mesh, center, m, material: material.id, materialName: source?.name }
+  }
+
+  // one basis per rigid primitive. each part keeps its own hold and offset.
+  const rigid = new Map<Primitive, ReturnType<typeof bake>>()
+  const part = (
+    primitive: Primitive,
+    m: number[],
+    nodes: readonly GlbNode[],
+    skin?: Geometry['skin'],
+  ) => {
+    let data = skin ? undefined : rigid.get(primitive)
+    if (!data || !sameBasis(data.m, m)) {
+      data = bake(primitive, m, skin)
+      if (!skin) rigid.set(primitive, data)
+    } else {
+      hold(data.mesh)
+      held.push(data.mesh)
+    }
+    const { mesh, material, materialName, center } = data
     return {
       mesh,
-      position: [center[0], center[1], center[2]],
-      material: material.id,
+      material,
+      materialName,
       nodes,
-      materialName: source?.name,
+      position: [center[0] + m[12], center[1] + m[13], center[2] + m[14]],
     } satisfies GlbPart
   }
 
-  const children = new Set(gltf.nodes.flatMap((node) => node.children ?? []))
-  const roots =
-    gltf.scenes?.[gltf.scene ?? 0]?.nodes ??
-    gltf.nodes.flatMap((_, i) => (children.has(i) ? [] : [i]))
+  let roots = gltf.scenes?.[gltf.scene ?? 0]?.nodes
+  if (!roots) {
+    const children = new Set(gltf.nodes.flatMap((node) => node.children ?? []))
+    roots = gltf.nodes.flatMap((_, i) => (children.has(i) ? [] : [i]))
+  }
   return { gltf, part, roots, read, held }
 }

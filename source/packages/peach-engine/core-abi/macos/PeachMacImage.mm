@@ -1,4 +1,5 @@
 #import "PeachMacImage.h"
+#import "../apple/PeachURLAddress.h"
 #include "../paint/svg_images.h"
 #import <ImageIO/ImageIO.h>
 #include <cmath>
@@ -179,12 +180,7 @@ NSString* decodeCacheKey(NSString* address, double maxPixels) {
   return self;
 }
 - (NSMutableURLRequest*)request:(NSString*)address headers:(NSDictionary*)headers {
-  // foundation treats a data url's fragment as part of the encoded bytes.
-  if ([address rangeOfString:@"data:" options:NSAnchoredSearch | NSCaseInsensitiveSearch].location == 0) {
-    const NSRange fragment = [address rangeOfString:@"#"];
-    if (fragment.location != NSNotFound) address = [address substringToIndex:fragment.location];
-  }
-  NSURL* url = [address hasPrefix:@"/"] ? [NSURL fileURLWithPath:address] : [NSURL URLWithString:address relativeToURL:NSBundle.mainBundle.resourceURL];
+  NSURL* url = [address hasPrefix:@"/"] ? [NSURL fileURLWithPath:address] : [NSURL URLWithString:PeachURLAddress(address) relativeToURL:NSBundle.mainBundle.resourceURL];
   if (!url) return nil;
   NSMutableURLRequest* request = [NSMutableURLRequest requestWithURL:url];
   request.allHTTPHeaderFields = headers;

@@ -214,6 +214,16 @@ inline bool policyReadsBackdrop(int slot, bool includeRecordedGlass = true) {
         (includeRecordedGlass && peach_glass_recorded(slot));
 }
 
+// a color matrix that also says what it leaves where nothing is under it: a group can hold it, and
+// cast its shadow, without a copy of what is behind the group
+inline bool policyInkStandsAlone(int slot) {
+    const auto& backdrop = peach_style_store::backdropRecord(slot);
+    const auto& effect = peach_style_store::effectRecord(slot);
+    return backdrop.matrix && backdrop.matrixCoverage[3] > 1.5 && !backdrop.legacy && !backdrop.plus &&
+           !backdrop.warpReadsBackdrop() && peach_style_store::backdropSigma(slot) <= 0 &&
+           !effect.glass && !effect.tenantBlur;
+}
+
 inline bool policySourceLive(const PaintValue& source) {
     const auto& uri = source.kind == kString ? source :
         source.get("uri").kind != kUndefined && source.get("uri").kind != kNull ? source.get("uri") : source.get("default");
@@ -240,26 +250,27 @@ int policyMirrorSource(int slot);
 
 inline bool policyContainsBackdrop(int slot, bool capturedContent,
                                    bool includeLiveImages, std::vector<uint32_t>& stamps, uint32_t stamp,
-                                   bool* sawMirror = nullptr) {
+                                   bool* sawMirror = nullptr, bool standingInk = true) {
     using namespace peach_scene;
     if (slot < 0) return false;
     if (size_t(slot) >= stamps.size()) stamps.resize(size_t(slot) + 1, 0);
     if (stamps[size_t(slot)] == stamp) return false;
     stamps[size_t(slot)] = stamp;
     if (capturedContent && policyNumber(slot, kOpacity) == 0) return false;
-    if (policySamplesItself(slot, capturedContent, true, includeLiveImages)) return true;
+    if ((standingInk || !policyInkStandsAlone(slot)) &&
+        policySamplesItself(slot, capturedContent, true, includeLiveImages)) return true;
     for (int child = policyInteger(slot, kFirstChild); child >= 0; child = policyInteger(child, kNextSibling))
         if (!policyRawText(child) &&
-            policyContainsBackdrop(child, capturedContent, includeLiveImages, stamps, stamp, sawMirror)) return true;
+            policyContainsBackdrop(child, capturedContent, includeLiveImages, stamps, stamp, sawMirror, standingInk)) return true;
     const int source = policyMirrorSource(slot);
     if (source < 0) return false;
     if (sawMirror) *sawMirror = true;
     for (int at = policyParent(slot); at >= 0; at = policyParent(at)) if (at == source) return false;
-    return policyContainsBackdrop(source, capturedContent, includeLiveImages, stamps, stamp, sawMirror);
+    return policyContainsBackdrop(source, capturedContent, includeLiveImages, stamps, stamp, sawMirror, standingInk);
 }
 
 inline bool policySamplesBackdrop(int slot, bool capturedContent = false, bool* sawMirror = nullptr,
-                                  bool includeLiveImages = true) {
+                                  bool includeLiveImages = true, bool standingInk = true) {
     static std::vector<uint32_t> stamps;
     static uint32_t stamp = 0;
     if (++stamp == 0) {
@@ -267,7 +278,12 @@ inline bool policySamplesBackdrop(int slot, bool capturedContent = false, bool* 
         stamp = 1;
     }
     return policyAdaptiveGlass(slot) >= 0 ||
-           policyContainsBackdrop(slot, capturedContent, includeLiveImages, stamps, stamp, sawMirror);
+           policyContainsBackdrop(slot, capturedContent, includeLiveImages, stamps, stamp, sawMirror, standingInk);
+}
+
+// whether what a caster holds keeps its shadow from following the shapes in it
+inline bool policyShadowNeedsBox(int slot, bool capturedContent) {
+    return policySamplesBackdrop(slot, capturedContent, nullptr, true, false);
 }
 
 inline bool policyTextInputSubtree(int slot) {

@@ -798,6 +798,10 @@ static void profileTap(UITouch* touch) {
   _headless = NO;
   PeachHoldLaunchScreen(window);
   [self attachDevMenuGestures];
+  // a page with its own scheme hides the device's changes from this controller
+  __weak PeachReactViewController* follower = self;
+  [window registerForTraitChanges:@[UITraitUserInterfaceStyle.class]
+    withHandler:^(id<UITraitEnvironment> environment, UITraitCollection* previous) { [follower layoutChanged]; }];
 #if TARGET_OS_SIMULATOR
   __weak PeachReactViewController* owner = self;
   _testSession = [[PeachSimulatorTestSession alloc] initWithWindow:window pendingWork:^NSString*(BOOL images) {
@@ -1094,7 +1098,8 @@ static void profileTap(UITouch* touch) {
   _titlebarArea = titlebar;
   if (titlebarChanged) [_runtime setTitlebarArea:_titlebarArea];
   const auto scale = window.screen.scale;
-  const bool dark = viewport.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+  // the page's own scheme overrides this controller, so the device's comes from the window
+  const bool dark = window.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
   const BOOL colorChanged = [self updatePlatformTraits:viewport.traitCollection];
   if (!colorChanged && _device.width == size.width && _device.height == size.height && _device.scale == scale &&
       _device.safe_top == safe.top && _device.safe_right == safe.right &&
@@ -1423,9 +1428,9 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
     .user = (__bridge void*)self,
     .displayNowMs = [] { return CACurrentMediaTime() * 1000; },
     .schedulerSliceMs = 2,
-    .schedulerFrameClock = [](double* nowSec, double* targetSec, double* intervalSec) {
-      *nowSec = CACurrentMediaTime();
-      return PeachDiagnosticFrameDeadline(targetSec, intervalSec);
+    .schedulerFrameClock = [](peach::runtime::FrameDeadline& frame) {
+      frame.nowSec = CACurrentMediaTime();
+      return PeachDiagnosticFrameDeadline(&frame.targetSec, &frame.intervalSec);
     },
     .armFrame = [](void* user, double delayMs) {
       [(__bridge PeachReactViewController*)user armDisplayLink:!std::isnan(delayMs)];
@@ -1528,6 +1533,7 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
   _running = YES;
   [_runtime tick:CACurrentMediaTime() * 1000];
   if (_headless || !_runtime.surface) return;
+  [self followPageStyle];
   if ([_mount update:_runtime.core surface:_runtime.surface reason:"initial app mount"] != PEACH_OK)
     [NSException raise:NSInternalInconsistencyException format:@"the core could not mount the app"];
   [self settleInitialSafeArea];
@@ -1613,9 +1619,20 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
   }
 }
 
+// the window behind the page, its bars and presented screens take the page's own color-scheme
+- (void)followPageStyle {
+  const UIUserInterfaceStyle style = _runtime.pageStyle;
+  if (_portals || self.overrideUserInterfaceStyle == style) return;
+  self.overrideUserInterfaceStyle = style;
+  [_runtime pageStyleChanged:style];
+  [_runtime flushReactWork];
+  [_runtime flushFrame:CACurrentMediaTime() * 1000];
+}
+
 - (void)mountFrame:(const char*)reason {
   // Headless tasks can schedule a frame before the React root creates a surface.
   if (!_runtime.surface) return;
+  [self followPageStyle];
   if (!_contentAppeared || [_mount needsUpdateForCore:_runtime.core surface:_runtime.surface]) {
     [self runMount:reason];
   } else {

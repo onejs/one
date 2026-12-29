@@ -1535,7 +1535,11 @@ extern "C" void peach_transform_translate(
   double x = 0.0;
   double y = 0.0;
   for (const auto& op : rec.ops) {
-    if (op.keyKind == kTKeyTranslateX) {
+    if (op.keyKind == kTKeyMatrix && op.matrixValid) {
+      const int origin = op.matrixLen == 16 ? 12 : 4;
+      x += op.matrixVals[origin];
+      y += op.matrixVals[origin + 1];
+    } else if (op.keyKind == kTKeyTranslateX) {
       if (op.isPercent && std::isfinite(op.num)) {
         const double v = (op.num / 100.0) * width;
         if (std::isfinite(v)) x += v;

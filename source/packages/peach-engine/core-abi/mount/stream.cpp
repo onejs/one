@@ -43,7 +43,9 @@ using namespace peach_composite;
 using namespace peach_core_impl;
 
 #if defined(__APPLE__)
-bool peach_core_impl::layersNeedInputView(peach_core* core, int slot) {
+bool peach_core_impl::layersNeedView(peach_core* core, int slot) {
+  // descendants take a scheme from the nearest view, so the box that changes it needs one
+  if (mountInterfaceStyle(core, slot, layerParent(core, slot)) != PEACH_MOUNT_INTERFACE_UNSPECIFIED) return true;
   if (peach_style_store::visualVisibility(slot) != PEACH_ENUM_visibility_visible) return false;
   if (core->cold[slot].observe & PEACH_CLOSURE_TOUCH) return true;
 #ifndef PEACH_NO_CSS_CASCADE
@@ -154,7 +156,7 @@ struct Entry {
   bool projected = false;
 #if defined(__APPLE__)
   bool preservesDepth = false;
-  bool needsInputView = false;
+  bool needsView = false;
 #endif
   bool nativeCullWindow = false;
   uint32_t parent = kRootLayer;
@@ -246,6 +248,8 @@ void peach_core_impl::scrollNodeValues(peach_core* core, int slot, double node, 
     const auto presentation = cssStyleScrollPresentation(core, slot);
     const auto bounce = presentation.bounceAxes & axes;
     flags = (axes & 1 ? kScrollCssUserX : 0) | (axes & 2 ? kScrollCssUserY : 0);
+    if (scroll[kScrollContentWidth] > viewport[peach_scene::kWidth] && rightToLeft(core, slot))
+      flags |= kScrollRtl;
     flags |= (snap & 1 ? kScrollCssSnapX : 0) | (snap & 2 ? kScrollCssSnapY : 0);
     flags |= (bounce & 1 ? kScrollCssBounceX : 0) | (bounce & 2 ? kScrollCssBounceY : 0);
     if (!presentation.showsIndicators) flags |= kScrollCssHideIndicators;
@@ -367,8 +371,15 @@ struct peach_core_impl::LayerStream {
     } else if (flags & kTransformUnbounded) {
       return;
     }
-    const int parent = i[kParent];
+    int parent = i[kParent];
     if (parent >= 0 && !(flags & kPortalView)) {
+      const auto projection = peach_paint::cssPaintProjection(slot);
+      if (projection.host >= 0 && projection.containing >= 0 && projection.containing != parent) {
+        const auto placement = peach_paint::projectedPlacement(slot, projection);
+        out.x += placement.x;
+        out.y += placement.y;
+        parent = projection.host;
+      }
       const auto& ancestor = origin(core, parent);
       if (!ancestor.axisAligned) return;
       const auto* p = core->table->doubles(parent);
@@ -528,18 +539,27 @@ struct peach_core_impl::LayerStream {
   double reclaimOutset(peach_core* core) const {
     return core->active->device.personality == PEACH_PERSONALITY_IOS ? 1.5 : 3;
   }
-  // android mounts by dom ancestry. an absolute box can paint above the
-  // scroller that still clips its view. a viewport-fixed box escapes it.
+  // a positioned box escapes the overflow clips below its containing block.
   bool outsideScroller(peach_core* core, int slot) {
-    if (cssPosition(core, slot) == PEACH_ENUM_position_fixed) return false;
     const int parent = visibilityStates[slot].parent;
+    const auto projection = peach_paint::cssPaintProjection(slot);
+    bool withinContaining = projection.containing < 0, escaped = false;
     for (int at = core->table->integers(slot)[kParent]; at >= 0 && at != parent;
          at = core->table->integers(at)[kParent]) {
+      withinContaining |= at == projection.containing;
       if (mountScrollViewport(core, at, projectPeers)) {
         const auto& bounds = extent(core, slot);
         if (bounds.full) return false;
         const double outset = entries[slot].emitted ? reclaimOutset(core) : 1;
-        if (!intersects(bounds, scrollWindow(core, at, outset))) return true;
+        if (withinContaining) {
+          if (!intersects(bounds, scrollWindow(core, at, outset))) return true;
+        } else if (!escaped) {
+          // an offscreen absolute label must not pin its entire row in the native view tree.
+          const auto& device = core->active->device;
+          if (!intersects(bounds, {-device.width * outset, -device.height * outset,
+                device.width * (1 + outset), device.height * (1 + outset), false, false})) return true;
+          escaped = true;
+        }
       }
       if (facts(core->table->handle(at))) break;
     }
@@ -1444,7 +1464,11 @@ struct peach_core_impl::LayerStream {
     }
     if (!blendedBackground && (paintBits & kPaintGradient)) painterGradientPaint(core, slot, paint);
     boxShadows(true);
-    if ((paintBits & kPaintBorder) && !painterBorderImagePaint(core, slot, paint)) {
+    if ((paintBits & kPaintBorder) && !painterBorderImagePaint(core, slot, paint)
+#if defined(__APPLE__)
+        && !painterInlineBorder(core, slot, paint)
+#endif
+    ) {
       paint.insert(paint.end(), {kPaintBorderItem, 21});
       for (int side = 0; side < 4; ++side) paint.push_back(d[kBorderWidths + side] * scale);
       for (int channel = 0; channel < 16; ++channel) paint.push_back(f[kBorderColors + channel]);
@@ -1486,12 +1510,11 @@ struct peach_core_impl::LayerStream {
       for (size_t point = 0; point < line.count; ++point)
         paint.insert(paint.end(), {line.points[point].x * scale, line.points[point].y * scale});
     }
-    if (core->table->slot(slot).kind == PEACH_NODE_BOX && i[kFirstChild] < 0 &&
-        paint.size() == 6 && paint[0] == kPaintFillItem)
-      painterFilterFill(core, slot, paint);
+    [[maybe_unused]] const bool filteredFill = core->table->slot(slot).kind == PEACH_NODE_BOX &&
+        i[kFirstChild] < 0 && paint.size() == 6 && paint[0] == kPaintFillItem &&
+        painterFilterFill(core, slot, paint);
 #if defined(__APPLE__)
-    if (ownVisible && peach_paint::cssHasForegroundFilter(slot) && !peach_paint::cssHasBackdropFilter(slot) &&
-        (paint.size() < 8 || paint[6] != kPaintFilterFillItem)) {
+    if (ownVisible && peach_paint::cssHasForegroundFilter(slot) && !peach_paint::cssHasBackdropFilter(slot) && !filteredFill) {
       const auto kind = core->table->slot(slot).kind;
       if (kind == PEACH_NODE_BOX || (kind == PEACH_NODE_IMAGE && resourceOf(core, imageShown(core, slot)))) {
         paintReadsStamp = true;
@@ -1551,16 +1574,16 @@ struct peach_core_impl::LayerStream {
     const auto clip = placement.clips
         ? std::optional{std::array{placement.left, placement.top, placement.right, placement.bottom}}
         : std::nullopt;
-    bool inputViewChanged = false;
+    bool needsViewChanged = false;
 #if defined(__APPLE__)
     const auto nodeKind = core->table->slot(slot).kind;
     if (ios && (nodeKind == PEACH_NODE_BOX || nodeKind == PEACH_NODE_IMAGE))
-      inputViewChanged = std::exchange(entry.needsInputView, layersNeedInputView(core, slot)) != entry.needsInputView;
+      needsViewChanged = std::exchange(entry.needsView, layersNeedView(core, slot)) != entry.needsView;
 #endif
     // metadata can change without pixels; replay a field so native mounts read it.
     const bool projected = peach_paint::cssPaintParent(slot) >= 0;
     if (!fresh && (entry.hit != hit || entry.interfaceStyle != interfaceStyle ||
-                   accessibilityChanged || inputViewChanged || offsetChanged ||
+                   accessibilityChanged || needsViewChanged || offsetChanged ||
                    projected != entry.projected || clip != record.projectedClip ||
                    (!placementChanged && clip && ops.size() == firstOp)))
       ops.insert(ops.end(), {kOpSet, double(layer(slot)), peach_composite::kWidth, fields[peach_composite::kWidth]});

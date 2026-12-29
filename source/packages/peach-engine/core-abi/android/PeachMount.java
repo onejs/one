@@ -10,6 +10,7 @@ import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
@@ -176,6 +177,7 @@ public final class PeachMount {
     private boolean repeat;
     private Paint tilePaint;
     private Matrix tileMatrix;
+    private final RectF clip = new RectF();
     private float placeX, placeY, placeWidth, placeHeight;
 
     PictureView(Context context) {
@@ -196,11 +198,17 @@ public final class PeachMount {
       fit();
     }
 
-    void place(float x, float y, float width, float height) {
-      placeX = x;
-      placeY = y;
-      placeWidth = width;
-      placeHeight = height;
+    void place(float[] rects, float density, int width, int height) {
+      placeX = rects[0] * density;
+      placeY = rects[1] * density;
+      placeWidth = rects[2] * density;
+      placeHeight = rects[3] * density;
+      float left = rects[4] * density, top = rects[5] * density;
+      float right = width - rects[6] * density, bottom = height - rects[7] * density;
+      if (clip.left != left || clip.top != top || clip.right != right || clip.bottom != bottom) {
+        clip.set(left, top, right, bottom);
+        invalidate();
+      }
       fit();
     }
 
@@ -221,9 +229,8 @@ public final class PeachMount {
     @Override protected void onDraw(Canvas canvas) {
       Drawable drawable = getDrawable();
       if (!repeat || !(drawable instanceof BitmapDrawable)) {
-        // object-fit: cover places the image past its box, which no container clips
         int saved = canvas.save();
-        canvas.clipRect(0, 0, getWidth(), getHeight());
+        canvas.clipRect(clip);
         super.onDraw(canvas);
         canvas.restoreToCount(saved);
         return;
@@ -241,11 +248,11 @@ public final class PeachMount {
       tileMatrix.preScale((float) picture.getIntrinsicWidth() / bitmap.getWidth(),
                           (float) picture.getIntrinsicHeight() / bitmap.getHeight());
       tilePaint.getShader().setLocalMatrix(tileMatrix);
-      canvas.drawRect(0, 0, getWidth(), getHeight(), tilePaint);
+      canvas.drawRect(clip, tilePaint);
     }
   }
 
-  private static final class Box extends FrameLayout implements PeachBackground.Content {
+  private static final class Box extends dev.onejs.onenative.OneNativeBackdropGroup implements PeachBackground.Content {
     final PeachContentClip clip = new PeachContentClip(this);
 
     Box(Context context) { super(context); }
@@ -560,6 +567,7 @@ public final class PeachMount {
     double backgroundWidth, backgroundHeight;
     float blurSigma;
     PeachBackground background;
+    dev.onejs.onenative.OneNativeBackdrop backdrop;
     ViewFeedback systemButton;
     int systemButtonRevision;
     int scrollShift, appliedScrollShift;
@@ -905,7 +913,7 @@ public final class PeachMount {
   // the native side keeps what each node last published and sends only changed nodes
   private long published = createPublished();
   private final MutableLongList touched = new MutableLongList();
-  private boolean partialPublish, needsFullPublish;
+  private boolean needsFullPublish;
   private final long[] publishedState = new long[9];
   private Context darkContext, lightContext;
   private boolean publishedStateValid;
@@ -917,6 +925,7 @@ public final class PeachMount {
   private boolean accessibilityEnabled;
   private PeachText.ParagraphRenderer paragraphRenderer;
   private DisplayMetrics metrics;
+  private final PeachText.TypefaceResolver typefaces;
   private final Matrix transformMatrix = new Matrix();
 
   PeachMount(FrameLayout root, IntFunction<PeachImageLoader.Picture> images,
@@ -927,6 +936,7 @@ public final class PeachMount {
                     PeachEditText.EventListener inputEvents,
                     PeachEditText.EventListener containerEvents) {
     this.root = root;
+    typefaces = ((PeachActivity) root.getContext()).typefaceResolver();
     scrollSteps = new PeachScrollSteps(((PeachActivity) root.getContext())::requestFrame);
     this.images = images;
     this.imageLoader = imageLoader;
@@ -979,7 +989,6 @@ public final class PeachMount {
     viewTypesChanged = false;
     publishedSurface = surface;
     staleHandles.clear();
-    partialPublish = canDiff;
     needsFullPublish = false;
     long[] pinned = pinnedDirty ? collectKeys(pinnedRegistries()) : null;
     long[] directParents = pinnedDirty ? collectKeys(directChildParentRegistries()) : null;
@@ -990,11 +999,9 @@ public final class PeachMount {
       // a replaced view lost the children this pass did not send
       revision++;
       staleHandles.clear();
-      partialPublish = false;
       status = publish(core, surface, accessibility, publishedState, false, true, null,
           null, null, drawnScopes, published);
     }
-    partialPublish = false;
     if (status == MOUNT_UNCHANGED) {
       revision--;
     } else if (status == MOUNT_PARTIAL) {
@@ -1247,13 +1254,11 @@ public final class PeachMount {
     }
   }
 
-  private Context appearanceContext(int interfaceStyle) {
+  Context appearanceContext(int interfaceStyle) {
     Context activity = root.getContext();
     if (interfaceStyle == INTERFACE_INHERIT) return activity;
+    // a fixed scheme must outlive changes to the activity's night mode
     boolean dark = interfaceStyle == INTERFACE_DARK;
-    boolean activityDark = (activity.getResources().getConfiguration().uiMode
-        & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-    if (dark == activityDark) return activity;
     Context existing = dark ? darkContext : lightContext;
     if (existing != null) return existing;
     ContextThemeWrapper context = new ContextThemeWrapper(activity, 0) {
@@ -1886,6 +1891,8 @@ public final class PeachMount {
     if (followedScroll != null && followedScroll.handle == node) return;
     Node mounted = nodes.get(node);
     if (mounted == null) return;
+    // layout can clamp the old offset before pre-draw applies the page's new one
+    if (mounted.cssScroll != 0 && mounted.pendingInitialScroll && mounted.view.isInLayout()) return;
     if (mounted.sideways != null) {
       x = mounted.sideways.getScrollX();
       y = mounted.view.getScrollY();
@@ -2731,12 +2738,13 @@ public final class PeachMount {
                     int accessibility, boolean accessibilityChanged, int interfaceStyle,
                     double x, double y, double width, double height, float opacity,
                     int background, int foreground, float fontSize, int fontWeight, boolean clips,
-                    int image, boolean pixelated, boolean imageRepeat, double imageX, double imageY,
-                    double imageWidth, double imageHeight, float[] transform, long backgroundRevision,
+                    int image, boolean pixelated, boolean imageRepeat, float[] imageRects,
+                    float[] transform, long backgroundRevision,
                     double scrollShift, double scrollAnchorThreshold,
                     double scrollX, double scrollY, long inlineTextRevision, float[] radii,
                     float outlineWidth, float outlineOffset, int outlineColor, int outlineStyle,
-                    boolean drawn, boolean hidden, double contentWidth, double contentHeight, int index) {
+                    boolean drawn, boolean hidden, double contentWidth, double contentHeight, int index,
+                    boolean partialPublish) {
     // a replaced view has none of its unchanged children to place this one among, and a full pass follows
     if (partialPublish && needsFullPublish) return;
     boolean css = cssScroll != 0;
@@ -2965,6 +2973,15 @@ public final class PeachMount {
       node.backgroundWidth = width;
       node.backgroundHeight = height;
     }
+    if (node.background != null && node.background.backdropEffect != null) {
+      if (node.backdrop == null) node.backdrop = new dev.onejs.onenative.OneNativeBackdrop(view);
+      node.backdrop.setEffect(node.background.backdropEffect);
+      node.background.backdrop = node.backdrop;
+    } else if (node.backdrop != null) {
+      node.backdrop.close();
+      node.backdrop = null;
+      if (node.background != null) node.background.backdrop = null;
+    }
     if (node.background != null) {
       node.background.setColor(background);
       if (node.background.setRadii(radii, metrics.density) && (clips || view instanceof PictureView))
@@ -3074,15 +3091,17 @@ public final class PeachMount {
         label.setTextColor(foreground);
         float fontPixels = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, fontSize, metrics);
         label.setTextSize(TypedValue.COMPLEX_UNIT_PX, (float) Math.ceil(fontPixels));
-        label.setTypeface(fieldTypeface(paragraph, fontWeight));
-        if (node.paragraph != null) field.applyParagraph(node.paragraph, metrics.density);
-        if (field.isDOMInput()) applyDOMField(field, handle);
+        if (!field.isDOMInput() || !applyDOMField(field, handle)) {
+          label.setTypeface(fieldTypeface(paragraph, fontWeight));
+          if (node.paragraph != null) field.applyParagraph(node.paragraph, metrics.density);
+        }
       } else if (label instanceof PeachDOMPicker) {
         label.setTextColor(foreground);
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSize);
-        label.setTypeface(fieldTypeface(paragraph, fontWeight));
-        applyDOMField(label, handle);
+        if (!applyDOMField(label, handle)) label.setTypeface(fieldTypeface(paragraph, fontWeight));
       } else if (paragraph != null) paragraph.apply(label, metrics.density, true);
+    } else if (view instanceof PeachDOMRangeInput) {
+      view.setLayoutDirection(rangeRTL(core, handle) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
     } else if (view instanceof PeachVector) {
       ((PeachVector) view).update(core, handle, pixelWidth, pixelHeight, metrics.density);
     } else if (view instanceof PictureView) {
@@ -3096,12 +3115,12 @@ public final class PeachMount {
         picture.invalidate();
       }
       float density = metrics.density;
-      if (drawable != null) picture.place((float) (imageX * density), (float) (imageY * density),
-          (float) (imageWidth * density), (float) (imageHeight * density));
+      if (drawable != null) picture.place(imageRects, density, pixelWidth, pixelHeight);
+      float imageWidth = image == 0 ? 0 : imageRects[2], imageHeight = image == 0 ? 0 : imageRects[3];
       boolean placed = drawable != null && imageWidth > 0 && imageHeight > 0 && !imageRepeat
           && (Math.ceil(imageWidth * density) != drawable.width || Math.ceil(imageHeight * density) != drawable.height);
       long svg = placed ? PeachVector.resourceSvg(core, image) : 0;
-      float svgWidth = svg == 0 ? 0 : (float) imageWidth, svgHeight = svg == 0 ? 0 : (float) imageHeight;
+      float svgWidth = svg == 0 ? 0 : imageWidth, svgHeight = svg == 0 ? 0 : imageHeight;
       if (node.image == image && node.svgWidth == svgWidth && node.svgHeight == svgHeight) {
         if (svg != 0) PeachVector.releaseSvg(svg);
       } else {
@@ -3165,11 +3184,25 @@ public final class PeachMount {
     node.drawn.position(scrollX(node), node.view.getScrollY());
   }
 
+  private static native boolean rangeRTL(long core, long node);
   private final int[] domField = new int[6];
-  private static native boolean readDOMField(long core, long node, float density, int[] field);
+  private final float[] domFont = new float[3];
+  private static native String[] readDOMField(long core, long node, float density, int[] field, float[] font);
 
-  private void applyDOMField(TextView view, long handle) {
-    if (!readDOMField(core, handle, metrics.density, domField)) return;
+  private boolean applyDOMField(TextView view, long handle) {
+    String[] families = readDOMField(core, handle, metrics.density, domField, domFont);
+    if (families == null) return false;
+    int weight = Math.round(domFont[0]);
+    boolean italic = domFont[1] != 0;
+    Typeface fallback = typefaces.resolve(null, weight, italic);
+    Typeface face = fallback;
+    for (String family : families) {
+      if ("system-ui".equals(family) || "sans-serif".equals(family)) break;
+      face = typefaces.resolve(family, weight, italic);
+      if (!fallback.equals(face)) break;
+    }
+    if (view.getTypeface() != face) view.setTypeface(face);
+    if (view.getLetterSpacing() != domFont[2]) view.setLetterSpacing(domFont[2]);
     if (view.getPaddingLeft() != domField[0] || view.getPaddingTop() != domField[1]
         || view.getPaddingRight() != domField[2] || view.getPaddingBottom() != domField[3])
       view.setPadding(domField[0], domField[1], domField[2], domField[3]);
@@ -3177,6 +3210,7 @@ public final class PeachMount {
     if (view.getGravity() != gravity) view.setGravity(gravity);
     int justify = domField[5] != 0 ? Layout.JUSTIFICATION_MODE_INTER_WORD : Layout.JUSTIFICATION_MODE_NONE;
     if (view.getJustificationMode() != justify) view.setJustificationMode(justify);
+    return true;
   }
 
   private PeachText.Paragraph readParagraph(Node node, long handle) {

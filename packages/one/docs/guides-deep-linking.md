@@ -43,6 +43,24 @@ Opening `myapp://settings/profile` or `https://example.com/app/settings/profile`
 - A `scheme` such as `'myapp'` matches `myapp://` and `myapp:///`.
 - A prefix matches only at a path boundary: the whole URL, or the prefix followed by `/`, `?` or `#`. When several match, the longest wins.
 
+## Links your app handles itself
+
+Some links bring people back from another app, such as the end of a sign-in, and shouldn't open a screen. List their paths in `router.linking.exclude`:
+
+```ts fileName=one.config.ts
+import type { OneProjectOptions } from 'one'
+
+export default {
+  router: {
+    linking: {
+      exclude: ['/signed-in'],
+    },
+  },
+} satisfies OneProjectOptions
+```
+
+`myapp://signed-in?result=ok` now leaves the current screen open. Your code still receives the link from `One.Linking.subscribe(fn)`, or from `One.Linking.initialURL()` when the link launched the app, which then opens its usual first screen. Each entry starts with `/` and matches that whole path, whatever its query or fragment.
+
 ## Platform setup and testing
 
 - **Web**: URLs are already routes, so the web ignores `router.linking`.

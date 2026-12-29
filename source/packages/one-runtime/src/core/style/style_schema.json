@@ -536,6 +536,11 @@
   "justifySelf": { "kind": "string", "default": "auto" },
   "order": { "kind": "number", "default": 0 },
   "textFillColor": { "kind": "color" },
+  "WebkitFontSmoothing": {
+    "kind": "enum",
+    "members": ["auto", "none", "antialiased", "subpixel-antialiased"],
+    "default": "auto"
+  },
   "_dynamicTypeRamp": {
     "kind": "enum",
     "members": [

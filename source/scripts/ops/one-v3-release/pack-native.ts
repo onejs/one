@@ -39,12 +39,20 @@ import {
   nativeTargetSlices,
   oneRuntimePackageName,
 } from '../../../packages/one-native-engine/src/nativeRelease'
+import { sdkGeneratorRevision } from '../../../packages/one-v3/native/apple/sdk-generator/cache'
 import { compileLinuxVMLauncher } from '../../../packages/peach-engine/core-abi/android/linux-vm/kernel'
 import { androidRuntimeManifest } from '../../../packages/peach-engine/core-abi/android/runtime'
 import {
   appleRuntimeManifest,
   readCoreABI,
+  readSDKRuntimeSource,
+  readSDKSourceFile,
 } from '../../../packages/peach-engine/core-abi/apple/runtime'
+import {
+  sdkGeneratorDirectory,
+  sdkRuntimeFile,
+  typedSdkFrameworks,
+} from '../../../packages/peach-engine/core-abi/build/one-sdk'
 import {
   linuxRuntimeManifest,
   linuxRuntimePackageName,
@@ -108,7 +116,15 @@ const frameworkExports = z.record(
   z.string(),
   z.union([z.string(), z.record(z.string(), z.string())]),
 )
-const nativeConditions = ['ios', 'macos', 'linux', 'windows', 'react-native', 'one-stage']
+const nativeConditions = [
+  'ios',
+  'macos',
+  'android',
+  'linux',
+  'windows',
+  'react-native',
+  'one-stage',
+]
 
 // the framework files each public entry can resolve to on a native platform
 function nativeExportTargets(exports: z.infer<typeof frameworkExports>) {
@@ -175,7 +191,7 @@ async function manifest(directory: string) {
 }
 
 // what ships is compiled: no C, C++, Objective-C, Java, Kotlin or Swift source and no source maps
-const sourceFile = /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|m|mm|java|kts?|swift|map)$/i
+const sourceFile = /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|m|mm|java|kts?|swift|map|zst)$/i
 const headerFile = /\.(?:h|hh|hpp|hxx)$/i
 // the stock Swift an app's widget and share extensions compile with, public in onejs/one
 const extensionSourceDirectories = [
@@ -186,11 +202,16 @@ const extensionSourceDirectories = [
 
 // an Apple runtime's compile kit is the interface app-owned native modules compile
 // against, so its headers ship; implementation source never does
-function auditEntries(archive: string, entries: readonly string[]) {
+function auditEntries(
+  archive: string,
+  entries: readonly string[],
+  publicSources: ReadonlySet<string> = new Set(),
+) {
   const sources = entries.filter(
     (entry) =>
       isEngineSourcePath(entry) ||
-      (sourceFile.test(entry) &&
+      (!publicSources.has(entry) &&
+        sourceFile.test(entry) &&
         !(entry.startsWith('package/kit/') && headerFile.test(entry)) &&
         !extensionSourceDirectories.some((directory) =>
           entry.startsWith(`package/${directory}/`),
@@ -229,12 +250,11 @@ async function packRuntime(
   source: string,
   platform: { name: string; os?: string[]; cpu?: string[] },
   files: string[],
+  publicSources: readonly string[] = [],
 ) {
   const { version } = await manifest(join(packages, 'one-v3'))
-  auditEntries(
-    platform.name,
-    files.map((file) => 'package/' + file),
-  )
+  const entries = (names: readonly string[]) => names.map((file) => 'package/' + file)
+  auditEntries(platform.name, entries(files), new Set(entries(publicSources)))
   await mkdir(output, { recursive: true })
   const stage = await mkdtemp(join(output, '.runtime-'))
   try {
@@ -607,9 +627,11 @@ export function frameworkModule(path) { return Bun.resolveSync(nativeCompilerPat
   return inputs
 }
 
+const iosSdkFacades = 'packages/one-v3/native/apple/sdk/dist/esm/ios'
+
 export async function packNativeToolchain(
   output: string,
-  sdkFrameworks: readonly string[],
+  sdkFrameworks: readonly string[] = typedSdkFrameworks('ios'),
 ) {
   const { buildReactNativePressability } =
     await import('../../build/react-native-pressability')
@@ -793,7 +815,7 @@ async function assembleCompilerPackage(
     'packages/one-v3/src/jsx-dev-runtime.ts',
     'packages/one-v3/src/router/nativeHost.native.tsx',
     'packages/one-v3/src/devMenu/DevMenuOverlay.ios.tsx',
-    'packages/one-v3/src/router/appleUIAppearance.css',
+    'packages/one-v3/src/router/mobileAppearance.css',
     'packages/one-v3/src/router/appleUIEntry.native.tsx',
     'packages/one-v3/src/router/nativeOwnedEntry.tsx',
     'packages/one-v3/src/router/macUIEntry.native.tsx',
@@ -803,18 +825,16 @@ async function assembleCompilerPackage(
     'packages/one-runtime/src/ios/stack-header-contexts.ts',
     'packages/one-runtime/src/one/native-stylesheets.tsx',
     'packages/one-runtime/src/web/react-dom.ts',
+    engine + '/web/stylesheet-assets.ts',
     engine + '/native/desktop-keyboard.ts',
     engine + '/macos/layout.tsx',
   ])
     add(join(repo, file))
-  const sdkFacades = 'packages/one-v3/native/apple/sdk/dist/esm/ios'
   const androidSdkModules = 'packages/one-v3/native/android/sdk/modules'
   const linuxGIModules = 'packages/one-v3/native/linux/gir/modules'
   for (const framework of sdkFrameworks) {
-    if (!/^\w+$/.test(framework))
-      throw new Error('Invalid iOS SDK framework: ' + framework)
-    add(join(repo, sdkFacades, framework + '.mjs'))
-    const directory = sdkFacades + '/' + framework
+    add(join(repo, iosSdkFacades, framework + '.mjs'))
+    const directory = iosSdkFacades + '/' + framework
     if (existsSync(join(repo, directory))) await addFiles(directory, '**/*.mjs')
   }
 
@@ -834,7 +854,7 @@ async function assembleCompilerPackage(
   for (const target of nativeExportTargets(frameworkExports.parse(framework.exports)))
     candidates(join(packages, 'one-v3', target))
 
-  const facadeRoot = join(repo, sdkFacades) + '/'
+  const facadeRoot = join(repo, iosSdkFacades) + '/'
   const androidModuleRoot = join(repo, androidSdkModules) + '/'
   const linuxModuleRoot = join(repo, linuxGIModules) + '/'
   const frameworkSourceRoot = join(repo, 'packages/one-v3/src') + '/'
@@ -1007,9 +1027,6 @@ async function assembleCompilerPackage(
         .filter((file) => file.endsWith('.swift'))
         .map((file) => directory + '/' + file),
     ),
-    ...sdkFrameworks.map(
-      (framework) => 'packages/one-v3/native/apple/sdk/ios-types/' + framework + '.d.ts',
-    ),
     'packages/one-v3/package.json',
   ]) {
     const file = join(stage, packedCompilerPath(asset))
@@ -1024,6 +1041,16 @@ async function assembleCompilerPackage(
         }),
       )
     } else await copyFile(join(repo, asset), file)
+  }
+  // sdk selection reads member types, never the doc comments that are half of each file
+  const sdkTypes = 'packages/one-v3/native/apple/sdk/ios-types'
+  await mkdir(join(stage, sdkTypes), { recursive: true })
+  for (const framework of sdkFrameworks) {
+    const types = await readFile(join(repo, sdkTypes, framework + '.d.ts'), 'utf8')
+    await writeFile(
+      join(stage, sdkTypes, framework + '.d.ts'),
+      types.replace(/^[ \t]*\/\*\*[\s\S]*?\*\/\n/gm, ''),
+    )
   }
   await cp(
     join(repo, 'packages/one-native-engine/typed'),
@@ -1182,14 +1209,7 @@ export async function packNative(
     new Set(linuxSlices.map(({ manifest }) => manifest.arch)).size !== linuxSlices.length
   )
     throw new Error('Provide one Linux runtime slice per architecture')
-  const sdkFrameworks = [
-    ...new Set(
-      slices.flatMap(({ manifest }) =>
-        manifest.sdk === 'macosx' ? [] : manifest.sdkFrameworks,
-      ),
-    ),
-  ]
-  const compiler = await packNativeToolchain(output, sdkFrameworks)
+  const compiler = await packNativeToolchain(output)
   const runtimes: string[] = []
   for (const { path } of slices) runtimes.push(await packAppleRuntime(output, path))
   for (const { path } of androidSlices)
@@ -1274,6 +1294,41 @@ export async function packLinuxRuntime(output: string, path: string) {
   )
 }
 
+// an Apple runtime ships Swift generated for Apple's SDK, for installed builds to compile.
+// each compressed file must hold only what this commit's public generator wrote
+function publicSDKSources(
+  path: string,
+  runtime: ReturnType<typeof appleRuntimeManifest>,
+) {
+  const fileName = ({ file }: { file: number }) => {
+    const name = runtime.files[file]?.name
+    if (!name) throw new Error('Invalid One runtime file reference')
+    return name
+  }
+  const revision = sdkGeneratorRevision()
+  const sources = Object.entries(runtime.sdkSources).map(([framework, reference]) => {
+    const name = fileName(reference)
+    const source = readSDKSourceFile(join(path, name))
+    if (
+      source.generator !== sdkGeneratorDirectory ||
+      source.revision !== revision ||
+      source.parts.some(
+        (part) =>
+          part.framework !== framework || !part.name.startsWith(`OneSDK_${framework}_`),
+      )
+    )
+      throw new Error(`${name} does not come from ${sdkGeneratorDirectory}`)
+    return name
+  })
+  const runtimeName = fileName(runtime.sdkRuntimeSource)
+  if (
+    readSDKRuntimeSource(join(path, runtimeName)) !==
+    readFileSync(join(repo, sdkRuntimeFile), 'utf8')
+  )
+    throw new Error(`${runtimeName} differs from ${sdkRuntimeFile}`)
+  return [...sources, runtimeName]
+}
+
 export async function packAppleRuntime(output: string, path: string) {
   const runtime = appleRuntimeManifest(path)
   return packRuntime(
@@ -1289,6 +1344,7 @@ export async function packAppleRuntime(output: string, path: string) {
       ...runtime.files.map(({ name }) => name),
       ...(runtime.compileKit?.files.map((file) => join('kit', file.path)) ?? []),
     ],
+    publicSDKSources(path, runtime),
   )
 }
 

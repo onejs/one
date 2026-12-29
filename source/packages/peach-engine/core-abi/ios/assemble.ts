@@ -3,19 +3,16 @@ import {
   copyFileSync,
   cpSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { nativeAppInput } from '@one/native-engine/app-input'
 import { writeNativeAssets } from '../../../one-native-engine/src/nativeAssets'
 import * as iosShell from '../../../one-v3/src/build/ios/iosAppShell'
 import { iosBundleImages } from '../../../one-v3/src/build/ios/iosPurposeStrings'
 import { iosAppFonts } from '../build/app-inputs'
-import { prepareBunProgram } from '../closure/bun-program'
+import { prepareBunProgram, stageDevelopmentProgram } from '../closure/bun-program'
 import { triangleShader } from './shaders'
 import type { generateIOSApp } from '../../../one-v3/src/build/iosApp'
 import type { OneNativeApp } from '@one/bundler/project-options'
@@ -36,24 +33,16 @@ export function prepareIOSDevProgram({
   globals: string
   inspect?: boolean
 }) {
-  const entry = join(output, 'source-entry.js')
-  const worker = join(output, 'one-background-dev-worker.ts')
-  copyFileSync(
-    nativeAppInput(join(import.meta.dirname, 'one-background-dev-worker.ts')),
-    worker,
-  )
   const debuggerSetup = inspect
     ? "import { open, url } from 'node:inspector'\nopen(0, '127.0.0.1')\nconsole.log('ONE DEBUGGER ENDPOINT', url())\n"
     : ''
-  writeFileSync(entry, debuggerSetup + 'import ' + JSON.stringify(globals) + '\n')
   return prepareBunProgram({
     engineObject,
     compiler,
     sdk,
     aot: !inspect,
-    entry,
+    ...stageDevelopmentProgram(output, globals, debuggerSetup),
     define: {},
-    workerEntries: [worker],
     work: join(output, 'bun-program'),
   })
 }
@@ -163,7 +152,7 @@ export async function finishIOSApp({
       bundle,
       output,
     })
-    iosShell.installIOSAppDeferredFrameworks(deferredFrameworks, bundle, output)
+    iosShell.installIOSAppDeferredFrameworks(deferredFrameworks, bundle, output, sdk)
     for (const framework of ['Bun', 'BunCompat']) {
       rmSync(join(bundle, 'Frameworks', framework + '.framework'), {
         recursive: true,
@@ -204,6 +193,7 @@ export async function finishIOSApp({
   iosShell.buildIOSWidgetExtension({
     app: manifest,
     bundle,
+    output,
     sdk,
     sdkPath,
     deploymentTarget: iosDeploymentTarget,
@@ -229,32 +219,15 @@ export async function finishIOSApp({
   })
   if (target && compiled) {
     if (!compiledFrames || !aot) throw new Error('the iOS app has no compiled frames')
-    const name = basename(bundle) + '.dSYM'
-    const staging = mkdtempSync(join(output, 'dsym-'))
-    try {
-      const dsym = join(staging, name)
-      execFileSync('xcrun', ['dsymutil', target, '-o', dsym], { stdio: 'inherit' })
-      const uuids = execFileSync('xcrun', ['dwarfdump', '--uuid', target, dsym], {
-        encoding: 'utf8',
-      })
-      const [image, symbols, ...extra] = uuids.match(/^UUID: [A-F0-9-]+/gim) ?? []
-      if (!image || image !== symbols || extra.length)
-        throw new Error(`iOS app dSYM UUID mismatch: ${uuids}`)
-      imageUUID = image.slice('UUID: '.length)
-      const debug = iosShell.iosAppDebugFiles(output, imageUUID)
-      const maps = readFileSync(join(dirname(aot.entry), 'aot-source-maps.json'), 'utf8')
-      writeFileSync(
-        debug.maps,
-        `{"imageUUID":${JSON.stringify(imageUUID)},"compiledFrames":${JSON.stringify(compiledFrames)},"maps":${maps}}\n`,
-      )
-      rmSync(debug.symbols, { recursive: true, force: true })
-      renameSync(dsym, debug.symbols)
-      // a device build may ship, and its crash reports need these files later
-      if (sdk === 'iphonesimulator') iosShell.pruneIOSAppDebugFiles(output, imageUUID)
-      execFileSync('xcrun', ['strip', '-S', '-x', target], { stdio: 'inherit' })
-    } finally {
-      rmSync(staging, { recursive: true, force: true })
-    }
+    imageUUID = iosShell.saveIOSSymbols(target, output)
+    const debug = iosShell.iosAppDebugFiles(output, imageUUID)
+    const maps = readFileSync(join(dirname(aot.entry), 'aot-source-maps.json'), 'utf8')
+    writeFileSync(
+      debug.maps,
+      `{"imageUUID":${JSON.stringify(imageUUID)},"compiledFrames":${JSON.stringify(compiledFrames)},"maps":${maps}}\n`,
+    )
+    // a device build may ship, and its crash reports need these files later
+    if (sdk === 'iphonesimulator') iosShell.pruneIOSAppDebugFiles(output, imageUUID)
   }
   iosShell.signIOSApp({
     bundle,

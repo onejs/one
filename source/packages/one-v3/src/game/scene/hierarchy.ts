@@ -5,7 +5,7 @@ import {
   type Vec3Tuple,
   type Vec4Tuple,
 } from '../math'
-import { Not, Parent, Schedule, system, type World } from '../world'
+import { hasComponentAt, Not, Parent, Schedule, system, type World } from '../world'
 import {
   GlobalTransform,
   Hidden,
@@ -37,6 +37,10 @@ export const propagateHierarchy = system(
     const checkHidden = world.count(Hidden) > 0 || world.count(InheritedHidden) > 0
     if (!dense.length && !checkHidden) return
 
+    // attach missing poses before taking column views, since add hooks can grow the world.
+    const missing = world.dense(Transform, Not(GlobalTransform))
+    while (missing.length) world.add(world.idOf(missing[0]), GlobalTransform())
+
     if (visited.length < world.capacity) {
       visited = new Uint32Array(world.capacity)
       hiddenVisited = new Uint32Array(world.capacity)
@@ -51,19 +55,21 @@ export const propagateHierarchy = system(
     }
     const stamp = visitStamp
 
-    const syncHidden = (slot: number, id: number): boolean => {
+    const { ids, mask } = world.entityColumns()
+    const parents = world.count(Parent) ? world.columns(Parent, 'read').entity : undefined
+    const parentOf = (slot: number) =>
+      parents && hasComponentAt(mask, slot, Parent.id) ? parents[slot] : 0
+    const syncHidden = (slot: number, parentId?: number): boolean => {
       if (hiddenVisited[slot] === stamp) return hiddenAt[slot] === stamp
       hiddenVisited[slot] = stamp
-      const parentId = world.parent(id)
+      const parent = parentId ?? parentOf(slot)
       const parentHidden =
-        parentId !== 0 &&
-        world.alive(parentId) &&
-        syncHidden(parentId & 0xfffff, parentId)
-      const hidden = world.has(id, Hidden) || parentHidden
+        parent !== 0 && world.alive(parent) && syncHidden(parent & 0xfffff)
+      const hidden = hasComponentAt(mask, slot, Hidden.id) || parentHidden
       if (hidden) hiddenAt[slot] = stamp
-      const hadInherited = world.has(id, InheritedHidden)
-      if (hidden && !hadInherited) world.add(id, InheritedHidden())
-      else if (!hidden && hadInherited) world.remove(id, InheritedHidden)
+      const hadInherited = hasComponentAt(mask, slot, InheritedHidden.id)
+      if (hidden && !hadInherited) world.add(ids[slot], InheritedHidden())
+      else if (!hidden && hadInherited) world.remove(ids[slot], InheritedHidden)
       return hidden
     }
 
@@ -72,10 +78,6 @@ export const propagateHierarchy = system(
       const localPos = localCols.position
       const localRot = localCols.rotation
       const localScale = localCols.scale
-
-      // ensure GlobalTransform exists on every Transform entity
-      const missing = world.dense(Transform, Not(GlobalTransform))
-      while (missing.length) world.add(world.idOf(missing[0]), GlobalTransform())
 
       const globalCols = world.columns(GlobalTransform, 'read')
       const gPos = globalCols.position
@@ -86,12 +88,11 @@ export const propagateHierarchy = system(
       const row = world.row(0, 0)
       const pose = row.get(GlobalTransform)
 
-      const resolve = (slot: number, id: number) => {
-        if (visited[slot] === stamp) return
+      const resolve = (slot: number) => {
         visited[slot] = stamp
         const p3 = slot * 3
         const r4 = slot * 4
-        const parentId = world.parent(id)
+        const parentId = parentOf(slot)
         let px = localPos[p3]
         let py = localPos[p3 + 1]
         let pz = localPos[p3 + 2]
@@ -104,7 +105,7 @@ export const propagateHierarchy = system(
         let sz = localScale[p3 + 2]
         if (parentId && world.has(parentId, Transform)) {
           const pSlot = parentId & 0xfffff
-          if (visited[pSlot] !== stamp) resolve(pSlot, parentId)
+          if (visited[pSlot] !== stamp) resolve(pSlot)
           const pp3 = pSlot * 3
           const pr4 = pSlot * 4
           const psx = gScale[pp3],
@@ -129,7 +130,7 @@ export const propagateHierarchy = system(
         }
 
         row.index = slot
-        row.id = id
+        row.id = ids[slot]
         if (gPos[p3] !== px || gPos[p3 + 1] !== py || gPos[p3 + 2] !== pz)
           pose.position.set(px, py, pz)
         if (
@@ -142,12 +143,12 @@ export const propagateHierarchy = system(
         if (gScale[p3] !== sx || gScale[p3 + 1] !== sy || gScale[p3 + 2] !== sz)
           pose.scale.set(sx, sy, sz)
 
-        if (checkHidden) syncHidden(slot, id)
+        if (checkHidden) syncHidden(slot, parentId)
       }
 
       for (let i = 0; i < dense.length; i++) {
         const slot = dense[i]
-        resolve(slot, world.idOf(slot))
+        if (visited[slot] !== stamp) resolve(slot)
       }
     }
 
@@ -155,12 +156,12 @@ export const propagateHierarchy = system(
       const parented = world.dense(Parent, Not(Transform))
       for (let i = 0; i < parented.length; i++) {
         const slot = parented[i]
-        syncHidden(slot, world.idOf(slot))
+        syncHidden(slot)
       }
       const lingering = world.dense(InheritedHidden, Not(Transform))
       for (let i = 0; i < lingering.length; i++) {
         const slot = lingering[i]
-        syncHidden(slot, world.idOf(slot))
+        syncHidden(slot)
       }
     }
   },

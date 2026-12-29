@@ -19,6 +19,7 @@ inline CGRect PeachPaddingBox(CGRect box, const double* widths) {
 void PeachSetIosProjectedPath(CALayer* host, CGPathRef path);
 bool PeachUpdateLayerFill(CALayer* layer, const std::vector<double>& paint, CGFloat scale);
 void PeachResetLayerStyle(CALayer* layer);
+BOOL PeachLayerMayAppearBehind(CALayer* dirty, CALayer* shader, bool includeAncestor = true);
 BOOL PeachApplyCssBackdrop(CALayer* layer, peach_core* core, int slot, CGRect screenPixels,
                            peach_paint::CssBackdropCache& cache);
 BOOL PeachApplyCssForeground(CALayer* layer, peach_core* core, int slot, CGFloat scale, PeachGPU* gpu,

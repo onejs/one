@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { fstatSync, realpathSync } from 'node:fs'
 import { availableParallelism, cpus } from 'node:os'
 import { resolve } from 'node:path'
+import { isMainThread } from 'node:worker_threads'
 import { LINUX_CORES_PER_BROWSER } from '../../packages/one-native-engine/src/chromium-admission'
 import { terminateProcessGroup } from '../../packages/one-native-engine/src/process-group'
 import {
@@ -11,6 +12,7 @@ import {
   windowAdmission,
   type WindowAdmission,
 } from '../../packages/peachsim/src/admitted-mac-build'
+import { isRecord } from '../../src/helpers/objectGuards'
 import { factoryWavePreparationHeld } from './factory-wave-slots'
 export { teamMachineInstalled, windowAdmission, type WindowAdmission }
 export type HeavyAdmission = WindowAdmission
@@ -152,11 +154,10 @@ export function resumeHeavyCommand(
   return next.status ?? 1
 }
 
-// for a command whose remaining work runs elsewhere. a window that a wider script holds
-// still covers what that script runs next.
-export function releaseOwnHeavyWindow(): void {
+// a window taken by a wider script still covers what that script runs next.
+export function releaseOwnWindow(kind: 'heavy' | 'quiet'): void {
   const admission = nativeWindowAdmission()
-  if (admission?.kind === 'heavy' && admission.own) releaseHeavyWindow()
+  if (admission?.kind === kind && admission.own) releaseHeavyWindow()
 }
 
 export function releaseOwnedHeavyCoreGrant(scriptFile: string): boolean {
@@ -249,6 +250,26 @@ export function localHeavyCommand(
   ]
 }
 
+export function hostQuietLendingMaxSeconds(): number | undefined {
+  if (!teamMachineInstalled()) return undefined
+  const policy = spawnSync('tm', ['machine', 'policy', '--json'], {
+    encoding: 'utf8',
+    timeout: 5000,
+  })
+  if (policy.status !== 0 || !policy.stdout) return undefined
+  try {
+    const parsed: unknown = JSON.parse(policy.stdout)
+    const lending = isRecord(parsed) ? parsed.quiet_lending : undefined
+    const maxMs = isRecord(lending) ? lending.max_ms : undefined
+    if (typeof maxMs === 'number' && Number.isFinite(maxMs) && maxMs > 0) {
+      return Math.max(1, Math.floor(maxMs / 1000))
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
 // ensures fan-out proof commands hold an explicit heavy-window core grant on
 // both Linux and macOS (including Linux build scopes where heavyAdmission() is
 // non-null with cores: null). returns the granted core count, or null in CI or
@@ -292,10 +313,17 @@ export function ensureHeavyCoreGrant(
   if (options?.priority !== undefined)
     tmArgs.push('--param', `priority=${options.priority}`)
   tmArgs.push('--', process.execPath, ...runtimeArgs, scriptFile, ...args)
+  // stdio: 'inherit' inside a Worker writes to the parent process's OS fds,
+  // bypassing worker.stdout/stderr and dropping all child output.
   const admitted = spawnSync('tm', tmArgs, {
-    stdio: 'inherit',
+    stdio: isMainThread ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+    ...(isMainThread ? {} : { maxBuffer: 64 * 1024 * 1024 }),
     env: { ...process.env, PEACH_HEAVY_GRANT_REEXEC: scriptFile },
   })
+  if (!isMainThread) {
+    if (admitted.stdout?.length) process.stdout.write(admitted.stdout)
+    if (admitted.stderr?.length) process.stderr.write(admitted.stderr)
+  }
   if (admitted.error) throw admitted.error
   process.exit(admitted.status ?? 1)
 }

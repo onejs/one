@@ -161,13 +161,17 @@ export function resolveNativeAppIconArtwork(
         ? resolveReference(entry.CFBundleIconName)
         : resolveReference(defaultName)
     const catalogs = name
-      ? resources.filter(
-          (file) =>
-            file === `${name}.appiconset/Contents.json` ||
-            file.endsWith(`/${name}.appiconset/Contents.json`),
-        )
+      ? resources
+          .filter(
+            (file) =>
+              file === `${name}.appiconset/Contents.json` ||
+              file.endsWith(`/${name}.appiconset/Contents.json`),
+          )
+          .sort()
       : []
-    const populatedCatalogs: { file: string; scale: number; size: number }[][] = []
+    const candidates: { file: string; scale: number; size: number }[] = []
+    // actool warns on duplicate app icon sets of the same name and compiles
+    // the lexicographically first populated catalog path.
     for (const catalog of catalogs) {
       const catalogCandidates: { file: string; scale: number; size: number }[] = []
       const text = readText(catalog)
@@ -190,13 +194,12 @@ export function resolveNativeAppIconArtwork(
             catalogCandidates.push({ file, scale, size })
         }
       }
-      if (catalogCandidates.length > 0) populatedCatalogs.push(catalogCandidates)
+      if (catalogCandidates.length > 0) {
+        candidates.push(...catalogCandidates)
+        break
+      }
     }
-    if (populatedCatalogs.length > 1)
-      throw new Error(`native app icon catalog ${name} is ambiguous`)
-    const candidates: { file: string; scale: number; size: number }[] = []
-    if (populatedCatalogs.length === 1) {
-      candidates.push(...populatedCatalogs[0]!)
+    if (candidates.length > 0) {
       // iphone home artwork is the 60pt rendition; universal/marketing artwork
       // supplies an original raster when a modern single-image catalog omits it.
       const home = candidates.filter((image) => image.size === 60)
@@ -238,9 +241,9 @@ export function resolveNativeAppIconArtwork(
       )
       for (const file of resources) {
         const match =
-          /(?:^|\/)([^/]+?)(?:@([23])x)?\.(png|jpe?g|webp|heic|heif|pdf)$/i.exec(file)
-        if (!match || match[1] !== base) continue
-        candidates.push({ file, scale: Number(match[2] ?? 1), size: 60 })
+          /(?:^|\/)(([^/]+?)(?:@([23])x)?)\.(?:png|jpe?g|webp|heic|heif|pdf)$/i.exec(file)
+        if (!match || (match[1] !== base && match[2] !== base)) continue
+        candidates.push({ file, scale: Number(match[3] ?? 1), size: 60 })
       }
     }
     return candidates

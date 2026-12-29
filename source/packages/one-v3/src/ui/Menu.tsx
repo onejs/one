@@ -358,6 +358,12 @@ export function Trigger({
           event.preventDefault()
           return
         }
+        // WebKit light-dismisses before click even on a <button popovertarget>; block reopen
+        if (pressesOnOpenMenu.delete(event.currentTarget)) {
+          event.preventDefault()
+          if (menu.open) menu.close('trigger-press', event)
+          return
+        }
         // a sheet has no popover for the button to toggle
         if (menu.sheet) {
           if (!disabled)
@@ -366,7 +372,7 @@ export function Trigger({
         }
         // only a <button> invokes its popovertarget, so a rendered span or div opens itself
         if (!(event.currentTarget instanceof HTMLButtonElement)) {
-          if (!pressesOnOpenMenu.delete(event.currentTarget) && !disabled && !menu.open)
+          if (!disabled && !menu.open)
             menu.show('trigger-press', event, event.detail === 0 ? 'first' : 'popup')
           return
         }
@@ -397,7 +403,7 @@ export function Trigger({
 export function Popup({
   id,
   side,
-  align = 'start',
+  align,
   sideOffset,
   alignOffset,
   collisionPadding,
@@ -536,14 +542,13 @@ export function Popup({
                 ? 'inline-start'
                 : 'inline-end'
               : 'bottom'),
-          align,
+          align: align ?? (menu.nested && parent?.side === 'top' ? 'end' : 'start'),
           sideOffset: sideOffset ?? (menu.nested ? 0 : 4),
           alignOffset,
           collisionPadding,
         }),
-        // a long menu opens on the roomier side of its trigger and scrolls there;
-        // a submenu stays beside its row and scrolls within the room below it
-        positionTryOrder: menu.nested ? undefined : 'most-height',
+        // open on the roomier side (for both root menus and submenus near the bottom edge)
+        positionTryOrder: 'most-height',
         maxHeight: menu.nested
           ? `calc(100% - ${2 * ((collisionPadding ?? 5) + Math.abs(alignOffset ?? 0)) + 16}px)`
           : `calc(100% - ${(sideOffset ?? 4) + 8}px)`,
@@ -719,7 +724,12 @@ function useItemBehavior(
       },
       onBlur: () => setHighlighted(false),
       onPointerMove: (event: PointerEvent<HTMLElement>) => {
-        if (disabled || document.activeElement === element.current) return
+        if (
+          disabled ||
+          event.pointerType === 'touch' ||
+          document.activeElement === element.current
+        )
+          return
         const { clientX, clientY, timeStamp } = event
         const mouse = event.pointerType === 'mouse'
         if (menu.submenu.aiming(clientX, clientY, timeStamp, () => pointerFocus(mouse)))
@@ -865,7 +875,11 @@ export function SubmenuTrigger({
     parent,
     disabled,
     triggerRef,
-    (event) => menu.show('trigger-press', event, menu.sheet ? 'popup' : 'none'),
+    (event) => {
+      if (pressesOnOpenMenu.delete(event.currentTarget))
+        menu.close('trigger-press', event)
+      else menu.show('trigger-press', event, menu.sheet ? 'popup' : 'none')
+    },
     id ?? menu.triggerId,
     hoverOpen,
   )
@@ -887,6 +901,12 @@ export function SubmenuTrigger({
       'aria-controls': menu.popupId,
       'data-label': label,
       style: { anchorName: menu.anchorName },
+      onPointerDown: (event: PointerEvent<HTMLElement>) => {
+        // a second tap closes the submenu. a mouse had it open by hovering, so its press keeps it
+        if (menu.open && event.pointerType !== 'mouse')
+          pressesOnOpenMenu.add(event.currentTarget)
+        else pressesOnOpenMenu.delete(event.currentTarget)
+      },
       onPointerEnter: (event: PointerEvent<HTMLElement>) => {
         if (menu.open) parent.submenu.land()
         // a finger opens a submenu by its tap alone: resting would open it mid-press

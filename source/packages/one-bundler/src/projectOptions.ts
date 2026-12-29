@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { discoverProjectRoutes, type ProjectRoutes } from '@one/route-manifest/project'
+import { frameworkModule } from './frameworkFiles'
 import { basename, join, modulePath, resolve } from './hostPaths'
 import type { environmentGuard } from './environmentGuard'
 import type { NativeAppIcon, NativeAppManifest } from './nativeAppManifest'
@@ -143,7 +144,7 @@ export interface OneProjectOptions {
   router?: {
     root?: string
     ignoredRouteFiles?: readonly string[]
-    linking?: { scheme?: string | string[]; prefixes?: string[] }
+    linking?: { scheme?: string | string[]; prefixes?: string[]; exclude?: string[] }
     restore?: boolean
     experimental?: { typedRoutesGeneration?: false | 'type' | 'runtime' }
   }
@@ -355,6 +356,7 @@ export function loadProjectRoutes(
 ): Promise<ProjectRoutes> {
   return discoverProjectRoutes(
     root,
+    frameworkModule('packages/one-route-manifest/src/config'),
     override ?? options.routesDirectory ?? options.router?.root,
   )
 }

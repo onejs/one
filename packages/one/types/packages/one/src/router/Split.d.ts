@@ -17,6 +17,7 @@ export interface SplitProps extends LayoutNavigatorProps<StackScreenOptions> {
     preferredCompactColumn?: Column;
 }
 export type SplitHostProps = ScreenSet & SplitControls & {
+    stagedCard?: ScreenEntry;
     sidebar: ScreenEntry[];
     focusedSidebar: ScreenEntry | undefined;
     content: ScreenEntry | undefined;
@@ -24,6 +25,7 @@ export type SplitHostProps = ScreenSet & SplitControls & {
     compactColumn: Column;
     sidebarWidth: SplitProps['sidebarWidth'];
     preferredCompactColumn: Column;
+    controlsColumns: boolean;
     dismissTo(key: string, completedNatively?: boolean): void;
 };
 export declare const SplitHostContext: import("react").Context<ComponentType<SplitProps>>;

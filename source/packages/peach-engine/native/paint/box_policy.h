@@ -55,10 +55,10 @@ inline BoxPlan planBoxPaint(int slot) {
             ((boxShadow && !plan.gradient && !store::borderFillVisible(slot) &&
               !paintHasRadius(slot) && (policyChild(slot) || policyKind(slot,"image"))) ||
              (plan.legacyShadow && !shadowPath))) {
-            if (policySamplesBackdrop(slot,true)) {
+            if (policyShadowNeedsBox(slot,true)) {
                 if (plan.ownClip) plan.legacyShadow = false;
                 else if (plan.legacyShadow) paintShadowSilhouette(slot,plan.silhouette);
-            } else if (!policySamplesBackdrop(slot)) {
+            } else if (!policyShadowNeedsBox(slot,false)) {
                 plan.contentShadow = true;
                 plan.clippedShadow = plan.ownClip;
             } else if (plan.ownClip) plan.legacyShadow = false;

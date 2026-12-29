@@ -1052,6 +1052,9 @@ public:
         accumulators_.erase(id);
         glows_.erase(id);
     }
+    void dropAllBases() {
+        for (auto& [_, accumulator] : accumulators_) accumulator.dropBases();
+    }
     AmbientGlow& glowAt(int id) {
         const auto found = glows_.find(id);
         if (found == glows_.end()) peach_fatal("ambient glow used after its context was disposed");

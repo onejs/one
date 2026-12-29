@@ -1,10 +1,9 @@
-import { prefetchTargets } from './linkPrefetch'
-import type { Location } from './navigation'
+import { prefetchTargets, type PrefetchTarget } from './linkPrefetch'
 
 export function observePrefetchLinks(
   mode: 'viewport' | 'intent',
-  target: (link: HTMLElement) => Location | undefined,
-  prefetch: (location: Location | undefined) => void,
+  target: (link: HTMLElement) => PrefetchTarget | undefined,
+  prefetch: (link: PrefetchTarget | undefined) => void,
   listener: AddEventListenerOptions,
   initialPointer?: PointerEvent,
 ) {
@@ -32,7 +31,7 @@ export function observePrefetchLinks(
     movementY,
     direction,
   }: PointerIntent) {
-    let candidate: Location | undefined
+    let candidate: PrefetchTarget | undefined
     let closest = 500
     for (const [link, rect] of visible) {
       const x = rect.left + rect.width / 2 - clientX
@@ -41,9 +40,9 @@ export function observePrefetchLinks(
       const across = Math.abs(x * movementY - y * movementX) / direction
       const score = along + 5 * across
       if (along <= 0 || across > 30 + rect.height / 2 || score >= closest) continue
-      const location = target(link)
-      if (!location) continue
-      candidate = location
+      const next = target(link)
+      if (!next) continue
+      candidate = next
       closest = score
     }
     if (candidate) prefetch(candidate)

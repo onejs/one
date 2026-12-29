@@ -9,10 +9,15 @@ import android.os.CancellationSignal;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.KeyProperties;
+import android.util.AtomicFile;
 import android.util.Base64;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.security.KeyStore;
+import java.security.MessageDigest;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.BiConsumer;
@@ -29,6 +34,7 @@ final class PeachSecureStore {
   private final PeachActivity activity;
   private final ExecutorService queue = Executors.newSingleThreadExecutor();
   private CancellationSignal authentication;
+  private boolean requesting;
   private boolean closed;
 
   PeachSecureStore(PeachActivity activity) {
@@ -59,7 +65,7 @@ final class PeachSecureStore {
     return entry instanceof KeyStore.SecretKeyEntry ? ((KeyStore.SecretKeyEntry) entry).getSecretKey() : null;
   }
 
-  private static SecretKey newKey(String alias, boolean authenticated) throws Exception {
+  private static SecretKey newKey(String alias, int auth, boolean protectedItem) throws Exception {
     KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
     KeyGenParameterSpec.Builder options = new KeyGenParameterSpec.Builder(alias,
         KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
@@ -67,12 +73,13 @@ final class PeachSecureStore {
         .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
         .setKeySize(256)
         .setRandomizedEncryptionRequired(true);
-    if (authenticated) {
+    if (auth != 0) {
       options.setUserAuthenticationRequired(true);
-      options.setInvalidatedByBiometricEnrollment(true);
+      options.setInvalidatedByBiometricEnrollment(auth == KeyProperties.AUTH_BIOMETRIC_STRONG);
       if (Build.VERSION.SDK_INT >= 30)
-        options.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG);
+        options.setUserAuthenticationParameters(0, auth);
     }
+    if (protectedItem) options.setUnlockedDeviceRequired(true);
     generator.init(options.build());
     return generator.generateKey();
   }
@@ -81,12 +88,13 @@ final class PeachSecureStore {
     String alias = alias(options, authenticated);
     KeyStore store = keyStore();
     SecretKey key = existing(store, alias);
+    int auth = authenticated ? KeyProperties.AUTH_BIOMETRIC_STRONG : 0;
     Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
     try {
-      cipher.init(Cipher.ENCRYPT_MODE, key == null ? newKey(alias, authenticated) : key);
+      cipher.init(Cipher.ENCRYPT_MODE, key == null ? newKey(alias, auth, false) : key);
     } catch (KeyPermanentlyInvalidatedException invalidated) {
       store.deleteEntry(alias);
-      cipher.init(Cipher.ENCRYPT_MODE, newKey(alias, authenticated));
+      cipher.init(Cipher.ENCRYPT_MODE, newKey(alias, auth, false));
     }
     return cipher;
   }
@@ -103,6 +111,10 @@ final class PeachSecureStore {
       if (authenticated) return null;
       throw new IllegalStateException("keystore key is missing");
     }
+    return decryptor(bytes, key);
+  }
+
+  private static Cipher decryptor(byte[] bytes, SecretKey key) throws Exception {
     Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
     cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, bytes, 0, IV_BYTES));
     return cipher;
@@ -112,14 +124,18 @@ final class PeachSecureStore {
     return new String(cipher.doFinal(bytes, IV_BYTES, bytes.length - IV_BYTES), StandardCharsets.UTF_8);
   }
 
-  private synchronized void write(Cipher cipher, String key, String value, JSONObject options,
-      boolean authenticated) throws Exception {
+  private static byte[] seal(Cipher cipher, String value) throws Exception {
     byte[] encrypted = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
     byte[] iv = cipher.getIV();
     byte[] bytes = new byte[iv.length + encrypted.length];
     System.arraycopy(iv, 0, bytes, 0, iv.length);
     System.arraycopy(encrypted, 0, bytes, iv.length, encrypted.length);
-    String blob = Base64.encodeToString(bytes, Base64.NO_WRAP);
+    return bytes;
+  }
+
+  private synchronized void write(Cipher cipher, String key, String value, JSONObject options,
+      boolean authenticated) throws Exception {
+    String blob = Base64.encodeToString(seal(cipher, value), Base64.NO_WRAP);
     if (!preferences(options, authenticated).edit().putString(key, blob).commit() ||
         !preferences(options, !authenticated).edit().remove(key).commit())
       throw new IOException("could not commit the encrypted value");
@@ -241,51 +257,192 @@ final class PeachSecureStore {
     });
   }
 
+  private static String protectedError(String method, String code, String detail) {
+    return "E_PROTECTED_STORE_" + code + ": ProtectedStore." + method + ": " + detail;
+  }
+
+  void protectedCall(String method, JSONObject options, BiConsumer<String, String> reply) {
+    queue.execute(() -> {
+      try {
+        protectedItem(method, options, reply);
+      } catch (Exception failure) {
+        reply.accept(null, protectedError(method, method.equals("getItem") ? "GET" : "WRITE",
+            failure.getMessage()));
+      }
+    });
+  }
+
+  private void protectedItem(String method, JSONObject options, BiConsumer<String, String> reply)
+      throws Exception {
+    boolean create = method.equals("createItem");
+    boolean update = method.equals("updateItem");
+    boolean delete = method.equals("deleteItem");
+    String policy = options.optString("policy");
+    boolean credentials = policy.equals("userPresence");
+    Object key = options.opt("key");
+    Object title = create ? "Save protected item" : options.opt("reason");
+    Object value = options.opt("value");
+    if (!(key instanceof String) || ((String) key).trim().isEmpty() ||
+        !(title instanceof String) || ((String) title).trim().isEmpty() ||
+        (!credentials && !policy.equals("biometryCurrentSet")) ||
+        ((create || update) && !(value instanceof String)) ||
+        (!create && !update && !delete && !method.equals("getItem"))) {
+      reply.accept(null, protectedError(method, "INPUT", "invalid key, policy, reason or value"));
+      return;
+    }
+    if (requesting) {
+      reply.accept(null, protectedError(method, "AUTH", "another authentication is in progress"));
+      return;
+    }
+    byte[] id = MessageDigest.getInstance("SHA-256").digest(((String) key).getBytes(StandardCharsets.UTF_8));
+    String prefix = "One.ProtectedStore." + Base64.encodeToString(id,
+        Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING) + ".";
+    String alias = prefix + policy;
+    File directory = activity.getNoBackupFilesDir();
+    File file = new File(directory, alias);
+    File other = new File(directory, prefix + (credentials ? "biometryCurrentSet" : "userPresence"));
+    if (create && (file.exists() || other.exists())) {
+      reply.accept(null, protectedError(method, "EXISTS", "key already exists"));
+      return;
+    }
+    if (other.exists()) {
+      reply.accept(null, protectedError(method, "POLICY", "policy does not match the item"));
+      return;
+    }
+    if (!create && !file.exists()) {
+      if (update) reply.accept(null, protectedError(method, "NOT_FOUND", "key is missing"));
+      else reply.accept("null", null);
+      return;
+    }
+
+    KeyStore store = keyStore();
+    AtomicFile data = new AtomicFile(file);
+    byte[] bytes = create || update ? null : data.readFully();
+    Cipher cipher;
+    try {
+      int auth = KeyProperties.AUTH_BIOMETRIC_STRONG;
+      if (credentials) auth |= KeyProperties.AUTH_DEVICE_CREDENTIAL;
+      SecretKey secret = create ? newKey(alias, auth, true) : existing(store, alias);
+      if (secret == null) throw new KeyPermanentlyInvalidatedException();
+      if (create || update) {
+        cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, secret);
+      } else cipher = decryptor(bytes, secret);
+    } catch (KeyPermanentlyInvalidatedException invalidated) {
+      if (delete) {
+        store.deleteEntry(alias);
+        Files.delete(file.toPath());
+        reply.accept("null", null);
+      } else reply.accept(null, protectedError(method, "AUTH", "key has been invalidated"));
+      return;
+    } catch (java.security.GeneralSecurityException failure) {
+      reply.accept(null, protectedError(method, "AUTH", failure.getMessage()));
+      return;
+    }
+
+    prompt((String) title, credentials, cipher, (unlocked, cancelled, detail) -> {
+      try {
+        if (unlocked == null) {
+          if (create) store.deleteEntry(alias);
+          reply.accept(null, protectedError(method, cancelled ? "CANCELLED" : "AUTH", detail));
+          return;
+        }
+        if (create || update) {
+          byte[] sealed = seal(unlocked, (String) value);
+          FileOutputStream output = data.startWrite();
+          try {
+            output.write(sealed);
+            data.finishWrite(output);
+          } catch (IOException failure) {
+            data.failWrite(output);
+            throw failure;
+          }
+        } else if (delete) {
+          unlocked.doFinal(bytes, IV_BYTES, bytes.length - IV_BYTES);
+          store.deleteEntry(alias);
+          Files.delete(file.toPath());
+        } else {
+          reply.accept(JSONObject.quote(open(unlocked, bytes)), null);
+          return;
+        }
+        reply.accept("null", null);
+      } catch (Exception failure) {
+        reply.accept(null, protectedError(method, method.equals("getItem") ? "GET" : "WRITE",
+            failure.getMessage()));
+      }
+    });
+  }
+
   private interface Unlock {
     String finish(Cipher cipher) throws Exception;
   }
 
   private void authenticate(String method, JSONObject options, Cipher cipher, Unlock unlock,
       BiConsumer<String, String> reply) {
+    String title = options.optString("authenticationPrompt", "Authenticate to access this item");
+    prompt(title, false, cipher, (unlocked, cancelled, detail) -> {
+      if (unlocked == null) {
+        reply.accept(null, error(method, "", detail));
+        return;
+      }
+      try {
+        reply.accept(unlock.finish(unlocked), null);
+      } catch (Exception failure) {
+        reply.accept(null, error(method, "", failure.getMessage()));
+      }
+    });
+  }
+
+  private interface PromptResult {
+    void complete(Cipher cipher, boolean cancelled, String detail);
+  }
+
+  private void prompt(String title, boolean credentials, Cipher cipher, PromptResult result) {
+    if (requesting) {
+      result.complete(null, false, "another authentication is in progress");
+      return;
+    }
+    requesting = true;
     activity.runOnUiThread(() -> {
-      if (closed || activity.isFinishing() || Build.VERSION.SDK_INT < 28) {
-        reply.accept(null, error(method, "", "no foreground biometric prompt is available"));
-        return;
-      }
-      if (authentication != null) {
-        reply.accept(null, error(method, "", "another authentication is in progress"));
-        return;
-      }
+      if (closed) return;
       CancellationSignal signal = new CancellationSignal();
       authentication = signal;
-      try {
-        BiometricPrompt.Builder prompt = new BiometricPrompt.Builder(activity)
-            .setTitle(options.optString("authenticationPrompt", "Authenticate to access this item"))
-            .setNegativeButton("Cancel", activity::runOnUiThread, (dialog, which) -> signal.cancel());
-        if (Build.VERSION.SDK_INT >= 30)
-          prompt.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG);
-        prompt.build().authenticate(new BiometricPrompt.CryptoObject(cipher), signal, activity::runOnUiThread,
-            new BiometricPrompt.AuthenticationCallback() {
-              @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
-                authentication = null;
-                if (closed) return;
-                queue.execute(() -> {
-                  try {
-                    reply.accept(unlock.finish(result.getCryptoObject().getCipher()), null);
-                  } catch (Exception failure) {
-                    reply.accept(null, error(method, "", failure.getMessage()));
-                  }
-                });
-              }
+      class Callback extends BiometricPrompt.AuthenticationCallback {
+        void finish(Cipher unlocked, boolean cancelled, String detail) {
+          if (authentication != signal || closed) return;
+          authentication = null;
+          queue.execute(() -> {
+            requesting = false;
+            result.complete(unlocked, cancelled, detail);
+          });
+        }
 
-              @Override public void onAuthenticationError(int code, CharSequence message) {
-                authentication = null;
-                reply.accept(null, error(method, "", message.toString()));
-              }
-            });
+        @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult response) {
+          BiometricPrompt.CryptoObject crypto = response.getCryptoObject();
+          finish(crypto == null ? null : crypto.getCipher(), false, "missing authenticated cipher");
+        }
+
+        @Override public void onAuthenticationError(int code, CharSequence message) {
+          finish(null, code == BiometricPrompt.BIOMETRIC_ERROR_CANCELED ||
+              code == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, message.toString());
+        }
+      }
+      Callback callback = new Callback();
+      if (activity.isFinishing() || activity.isDestroyed()) {
+        callback.finish(null, false, "no foreground biometric prompt is available");
+        return;
+      }
+      try {
+        BiometricPrompt.Builder prompt = new BiometricPrompt.Builder(activity).setTitle(title);
+        int methods = BiometricManager.Authenticators.BIOMETRIC_STRONG;
+        if (credentials) methods |= BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+        else prompt.setNegativeButton(activity.getString(android.R.string.cancel), activity::runOnUiThread,
+            (dialog, which) -> callback.finish(null, true, "cancelled"));
+        if (Build.VERSION.SDK_INT >= 30) prompt.setAllowedAuthenticators(methods);
+        prompt.build().authenticate(new BiometricPrompt.CryptoObject(cipher), signal,
+            activity::runOnUiThread, callback);
       } catch (RuntimeException failure) {
-        authentication = null;
-        reply.accept(null, error(method, "", failure.getMessage()));
+        callback.finish(null, false, failure.getMessage());
       }
     });
   }

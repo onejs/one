@@ -4,7 +4,7 @@ import type { SQLiteClosable as android_database_sqlite_SQLiteClosable, SQLiteDa
 import type { Uri as android_net_Uri } from "./android.net.js"
 import type { Bundle as android_os_Bundle, Handler as android_os_Handler, Parcel as android_os_Parcel, ParcelFileDescriptor as android_os_ParcelFileDescriptor, Parcelable_Creator as android_os_Parcelable_Creator } from "./android.os.js"
 import type { Closeable as java_io_Closeable, PrintStream as java_io_PrintStream } from "./java.io.js"
-import type { Enum as java_lang_Enum, Exception as java_lang_Exception, IndexOutOfBoundsException as java_lang_IndexOutOfBoundsException, Iterable as java_lang_Iterable, Object as java_lang_Object, RuntimeException as java_lang_RuntimeException, StringBuilder as java_lang_StringBuilder, Throwable as java_lang_Throwable } from "./java.lang.js"
+import type { Class as java_lang_Class, Enum as java_lang_Enum, Exception as java_lang_Exception, IndexOutOfBoundsException as java_lang_IndexOutOfBoundsException, Iterable as java_lang_Iterable, Object as java_lang_Object, RuntimeException as java_lang_RuntimeException, StringBuilder as java_lang_StringBuilder, Throwable as java_lang_Throwable } from "./java.lang.js"
 import type { Collection as java_util_Collection, Iterator as java_util_Iterator, List as java_util_List, Spliterator as java_util_Spliterator } from "./java.util.js"
 import type { Consumer as java_util_function_Consumer } from "./java.util.function.js"
 type $Implement<T> = T | Partial<T>
@@ -303,6 +303,9 @@ export declare class CursorJoiner_Result extends java_lang_Enum<CursorJoiner_Res
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : CursorJoiner_Result
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : CursorJoiner_Result[]
   static readonly BOTH: CursorJoiner_Result
   static readonly LEFT: CursorJoiner_Result
   static readonly RIGHT: CursorJoiner_Result

@@ -81,6 +81,7 @@ struct PointerSample {
   bool systemGesturesPossible = false;
   uint8_t gesture = 0;
   bool hasPointerType = false;
+  uint16_t buttons = 0;
   std::string pointerType;
   bool hasStylus = false;
   StylusData stylus;
@@ -104,6 +105,9 @@ struct ShellRegionRecord {
   std::vector<PointerSample> samples;
   PointerSample finalSample;
 };
+
+// a non-precise mouse wheel. magnification has its own high-bit tag and phase.
+constexpr uint32_t kWheelDiscrete = 1u;
 
 struct WheelRecord {
   std::string surfaceId;
@@ -129,7 +133,8 @@ inline void encodeSample(std::vector<double>& out, const PointerSample& sample) 
   // tri-state modifiers, system gesture gate, recognizer disposition, then the routed hit and place
   out.push_back(double((sample.altKey + 1) | (sample.shiftKey + 1) << 2 |
                        int(sample.systemGesturesPossible) << 4 | sample.gesture << 5 |
-                       int(sample.hitNode != 0) << 8 | int(sample.place.has_value()) << 9));
+                       int(sample.hitNode != 0) << 8 | int(sample.place.has_value()) << 9 |
+                       int(sample.buttons) << 10));
   if (sample.hitNode) {
     out.push_back(double(uint32_t(sample.hitNode)));
     out.push_back(double(uint32_t(sample.hitNode >> 32)));
@@ -234,6 +239,7 @@ class Decoder {
     out.shiftKey = int8_t((keys >> 2 & 3) - 1);
     out.systemGesturesPossible = keys >> 4 & 1;
     out.gesture = (keys >> 5) & 7;
+    out.buttons = uint16_t(keys >> 10);
     out.hitNode = 0;
     if (keys & (1 << 8)) {
       const double low = number(), high = number();

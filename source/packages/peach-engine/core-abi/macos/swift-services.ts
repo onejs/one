@@ -85,6 +85,7 @@ export async function buildMacSwiftServices(
   run: (command: string, args: string[]) => Promise<void>,
   sdkFrameworks: string[],
   sdkSelection: SdkLinkSelection | undefined,
+  separateSdkBindings: boolean,
   simulators: boolean,
 ) {
   const platformImplementations = new Map<string, OneSwiftImplementation>()
@@ -171,7 +172,9 @@ export async function buildMacSwiftServices(
     headers,
   )
   writeFileSync(join(output, 'One-Swift.h'), '#include "' + inputs.umbrellaHeader + '"\n')
-  const sdk = await oneSdkInputs(sdkFrameworks, sdkSelection, 'macos')
+  const sdk = separateSdkBindings
+    ? null
+    : await oneSdkInputs(sdkFrameworks, sdkSelection, 'macos')
   const bindings = sdk
     ? [
         await swiftModule(
@@ -198,7 +201,6 @@ export async function buildMacSwiftServices(
     objects: [nitro, controls, ...bindings],
     sources: inputs.sources,
     flags: inputs.flags,
-    sdkFacades: sdk?.facades,
   }
 }
 
@@ -212,6 +214,7 @@ export async function buildMacOneServices({
   excludeSwiftServices = [],
   sdkFrameworks = [],
   sdkSelection,
+  separateSdkBindings = false,
   simulators = false,
 }: {
   repo: string
@@ -223,6 +226,8 @@ export async function buildMacOneServices({
   excludeSwiftServices?: readonly string[]
   sdkFrameworks?: string[]
   sdkSelection?: SdkLinkSelection
+  /** a runtime slice ships the bindings as parts an installed build selects from */
+  separateSdkBindings?: boolean
   /** the app imports packages/one-runtime/src/macos/simulators.ts, whose views reach it as AppKit handles */
   simulators?: boolean
 }) {
@@ -264,13 +269,13 @@ export async function buildMacOneServices({
         run,
         sdkFrameworks,
         sdkSelection,
+        separateSdkBindings,
         simulators,
       )
     : undefined
   if (swift) objects.push(...swift.objects)
   return {
     objects,
-    sdkFacades: swift?.sdkFacades,
     runtimeSources: macNitroRuntimeSources,
     nitroSources: nitro.sources,
     swiftSources: swift?.sources ?? [],

@@ -197,7 +197,7 @@ export function compose(
       sourceArchiveSha,
       icuDatSha,
       fullControl,
-      recipe: recipeSha(emcc),
+      recipe: recipeSha(emcc, ['canvaskit-text-data.ts', 'canvaskit-build-utils.ts']),
       nativeFlags,
       nativeInputs,
       rbbiSha,

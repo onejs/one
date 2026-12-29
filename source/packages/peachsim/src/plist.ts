@@ -278,6 +278,12 @@ function renderValue(value: unknown, indent: string): string | null {
     }
     return `${indent}<real>${value}</real>`
   }
+  if (typeof value === 'bigint') return `${indent}<integer>${value}</integer>`
+  if (value instanceof PlutilReal) {
+    const real = value.value
+    const text = Math.abs(real) >= 1e17 ? real.toExponential() : String(real)
+    return `${indent}<real>${text}</real>`
+  }
   if (value instanceof Date) {
     return `${indent}<date>${value.toISOString().replace(/\.\d{3}Z$/, 'Z')}</date>`
   }
@@ -307,6 +313,10 @@ function renderValue(value: unknown, indent: string): string | null {
 }
 
 export function buildPlist(value: PlistValue): string {
+  return plistDocument(value)
+}
+
+function plistDocument(value: unknown): string {
   const body = renderValue(value, '  ')
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -480,21 +490,109 @@ function evaluateXmlXpath(source: string, rawExpr: string): string[] {
   return current.map((c) => nodeText(c.node))
 }
 
+// plutil keeps `1.0` a float and every integer exact, so its numbers are bigints and these.
+class PlutilReal {
+  constructor(readonly value: number) {}
+}
+
 // plutil tells xml, json and openstep text apart by their contents.
-function parsePlutilInput(source: string): PlistValue {
-  if (/^\s*</.test(source)) return parsePlist(source)
+function parsePlutilInput(source: string): unknown {
+  if (/^\s*</.test(source))
+    return parseXmlPlist(source, {
+      onInteger: (raw) => BigInt(raw),
+      onReal: (raw) => new PlutilReal(Number.parseFloat(raw)),
+    })
   try {
-    return JSON.parse(source)
+    return JSON.parse(source, (_key, value: unknown, context?: { source?: string }) => {
+      if (typeof value !== 'number') return value
+      const raw = context?.source ?? String(value)
+      return /[.eE]/.test(raw) ? new PlutilReal(value) : BigInt(raw)
+    })
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error
     return parseOpenStepPlist(source)
   }
 }
 
-/** `plutil -convert xml1|json [-r] [-o output] [--] file`, with `-` for the standard streams. */
+function plutilType(value: unknown): string {
+  if (Array.isArray(value)) return 'array'
+  if (typeof value === 'string') return 'string'
+  if (typeof value === 'boolean') return 'bool'
+  if (typeof value === 'bigint') return 'integer'
+  if (value instanceof PlutilReal) return 'float'
+  if (value instanceof Date) return 'date'
+  return Buffer.isBuffer(value) ? 'data' : 'dictionary'
+}
+
+// `raw` prints a scalar as text, an array's length and a dictionary's keys (RAN: macOS 27.2).
+function plutilRaw(value: unknown): string {
+  if (Array.isArray(value)) return String(value.length)
+  if (value instanceof PlutilReal)
+    return Math.abs(value.value) < 1e21
+      ? value.value.toFixed(6)
+      : `${BigInt(value.value)}.000000`
+  if (value instanceof Date) return value.toISOString().replace(/\.\d+Z$/, 'Z')
+  if (Buffer.isBuffer(value)) return value.toString('base64')
+  return typeof value === 'object' && value
+    ? Object.keys(value).sort().join('\n')
+    : String(value)
+}
+
+function plutilJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(plutilJson).join(',')}]`
+  if (typeof value === 'bigint') return String(value)
+  if (value instanceof PlutilReal) return JSON.stringify(value.value)
+  if (value instanceof Date || Buffer.isBuffer(value))
+    throw new Error('Invalid object in plist for JSON format')
+  if (typeof value === 'object' && value)
+    return `{${Object.entries(value)
+      .map(([key, entry]) => `${JSON.stringify(key)}:${plutilJson(entry)}`)
+      .join(',')}}`
+  return JSON.stringify(value)
+}
+
+function plutilEntry(root: unknown, keyPath: string): unknown {
+  let entry = root
+  for (const key of keyPath
+    .split(/(?<!\\)\./)
+    .map((part) => part.replaceAll('\\.', '.'))) {
+    if (Array.isArray(entry)) entry = /^\d+$/.test(key) ? entry[Number(key)] : undefined
+    else if (typeof entry === 'object' && entry && plutilType(entry) === 'dictionary')
+      entry = Object.entries(entry).find(([name]) => name === key)?.[1]
+    else entry = undefined
+  }
+  if (entry === undefined || entry === null)
+    throw new Error(
+      `Could not extract value, error: No value at that key path or invalid key path: ${keyPath}`,
+    )
+  return entry
+}
+
+const holdsNull = (value: unknown): boolean =>
+  value === null ||
+  (/^(?:array|dictionary)$/.test(plutilType(value)) &&
+    Object.values(Object(value)).some(holdsNull))
+
+function plutilText(value: unknown, format: string, newline: boolean): string {
+  if (format === 'raw') return plutilRaw(value) + (newline ? '\n' : '')
+  if (format === 'xml1') {
+    if (holdsNull(value))
+      throw new Error('Invalid object in plist for property list format')
+    return plistDocument(value)
+  }
+  if (!/^(?:array|dictionary)$/.test(plutilType(value)))
+    throw new Error('Invalid object in plist for JSON format')
+  return plutilJson(value)
+}
+
+/** `plutil -convert xml1|json` and `plutil -extract keypath raw|xml1|json [-expect type] [-n]`,
+ *  each `[-r] [-o output] [--] file`, with `-` for the standard streams. */
 export function runPlutil(args: readonly string[], read: (file: string) => string) {
   let format: string | undefined
   let output: string | undefined
+  let keyPath: string | undefined
+  let expected: string | undefined
+  let newline = true
   let index = 0
   for (; args[index]?.startsWith('-') && args[index] !== '-'; index++) {
     const flag = args[index]
@@ -503,17 +601,43 @@ export function runPlutil(args: readonly string[], read: (file: string) => strin
       break
     }
     if (flag === '-convert') format = args[++index]
+    else if (flag === '-extract') {
+      keyPath = args[++index]
+      format = args[++index]
+    } else if (flag === '-expect') expected = args[++index]
+    else if (flag === '-n') newline = false
     else if (flag === '-o') output = args[++index]
     else if (flag !== '-r') throw new Error(`unsupported plutil option ${flag}`)
   }
   const [file, ...rest] = args.slice(index)
-  if ((format !== 'xml1' && format !== 'json') || !file || rest.length > 0)
+  const raw = keyPath !== undefined && format === 'raw'
+  if (
+    !format ||
+    (format !== 'xml1' && format !== 'json' && !raw) ||
+    !file ||
+    rest.length > 0
+  )
     throw new Error(`unsupported plutil command ${args.join(' ')}`)
-  const value = parsePlutilInput(read(file))
-  return {
-    file,
-    output,
-    text: format === 'json' ? JSON.stringify(value) : buildPlist(value),
+  try {
+    const root = parsePlutilInput(read(file))
+    const value = keyPath === undefined ? root : plutilEntry(root, keyPath)
+    if (expected !== undefined && plutilType(value) !== expected)
+      throw new Error(
+        `Value at [${keyPath}] expected to be ${expected} but is ${plutilType(value)}`.replace(
+          /\bbool\b/g,
+          'boolean',
+        ),
+      )
+    // raw never rewrites its input.
+    return {
+      file,
+      output: raw ? (output ?? '-') : output,
+      text: plutilText(value, format, newline),
+    }
+  } catch (error) {
+    throw new Error(`${file}: ${error instanceof Error ? error.message : error}`, {
+      cause: error,
+    })
   }
 }
 

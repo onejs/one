@@ -94,12 +94,6 @@ bool fontUsesPlatform(ValueView value, bool parentUsesPlatform, bool rootUsesPla
 constexpr unsigned smallCapsBit = 1u << 1;
 constexpr unsigned numericVariantBits = (15u << 2) | (3u << 26) | (3u << 28);
 
-std::optional<unsigned> fontVariantCaps(ValueView value) {
-  if (word(value, "normal") || word(value, "initial")) return 0;
-  if (word(value, "small-caps")) return smallCapsBit;
-  return {};
-}
-
 struct FontShorthand {
   double size;
   ValueView family;
@@ -130,8 +124,8 @@ std::optional<FontShorthand> fontShorthand(ValueView value, const LengthContext&
     if (word(term, "normal")) continue;
     if ((word(term, "italic") || word(term, "oblique")) && font.style.empty()) {
       font.style = term;
-    } else if (auto caps = fontVariantCaps(term); !font.variant && caps == smallCapsBit) {
-      font.variant = *caps;
+    } else if (!font.variant && word(term, "small-caps")) {
+      font.variant = smallCapsBit;
     } else if (!font.weight) {
       font.weight = fontWeight(term, inheritedWeight);
       if (!font.weight) return {};
@@ -2103,25 +2097,19 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
       }
       continue;
     }
-    if (name == "font-variant" || name == "font-variant-caps") {
-      const unsigned mask = name == "font-variant" ? ~0u : smallCapsBit;
-      if (word(value, "inherit") || word(value, "unset")) setVariant(parentVariant & mask, mask);
-      else if (const auto caps = fontVariantCaps(value)) {
-        accepted_ = true;
-        setVariant(*caps, mask);
-      }
-      continue;
-    }
-    if (name == "font-variant-numeric") {
+    if (name == "font-variant" || name == "font-variant-caps" || name == "font-variant-numeric") {
+      const unsigned mask = name == "font-variant" ? ~0u
+          : name == "font-variant-caps" ? smallCapsBit : numericVariantBits;
       if (word(value, "inherit") || word(value, "unset")) {
         accepted_ = true;
-        setVariant(parentVariant & numericVariantBits, numericVariantBits);
+        setVariant(parentVariant & mask, mask);
       } else if (word(value, "normal") || word(value, "initial")) {
         accepted_ = true;
-        setVariant(0, numericVariantBits);
+        setVariant(0, mask);
       } else {
         struct Variant { std::string_view keyword; unsigned bit, group; };
         constexpr Variant variants[]{
+          {"small-caps", smallCapsBit, smallCapsBit},
           {"oldstyle-nums", 1u << 2, (1u << 2) | (1u << 3)},
           {"lining-nums", 1u << 3, (1u << 2) | (1u << 3)},
           {"tabular-nums", 1u << 4, (1u << 4) | (1u << 5)},
@@ -2134,7 +2122,7 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
         for (auto part : valueTerms(value)) {
           const auto match = std::find_if(std::begin(variants), std::end(variants),
             [part](const Variant& item) { return word(part, item.keyword); });
-          if (match == std::end(variants) || (bits & match->group)) {
+          if (match == std::end(variants) || !(mask & match->bit) || (bits & match->group)) {
             bits = 0;
             break;
           }
@@ -2142,7 +2130,7 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
         }
         if (bits) {
           accepted_ = true;
-          setVariant(bits, numericVariantBits);
+          setVariant(bits, mask);
         }
       }
       continue;
@@ -2239,7 +2227,7 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
           name == "text-transform" || name == "border-collapse" || name == "border-spacing" ||
           name == "caption-side" || name == "list-style-type" ||
           name == "list-style-position" || name == "font-variation-settings" ||
-          name == "image-rendering") fromParent(*property);
+          name == "image-rendering" || name == "-webkit-font-smoothing") fromParent(*property);
     } else if (word(value, "initial") && (name == "caption-side" || name == "border-spacing" || name == "border-collapse"))
       records.erase(Group::Inherited, property->field);
     else if (word(value, "initial") && name == "text-align") setKeyword(name, "start");
@@ -2247,7 +2235,8 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
     else if (word(value, "initial") && name == "text-transform") setKeyword(name, "none");
     else if (word(value, "initial") && name == "list-style-type") setKeyword(name, "disc");
     else if (word(value, "initial") && name == "list-style-position") setKeyword(name, "outside");
-    else if (word(value, "initial") && name == "image-rendering") setKeyword(name, "auto");
+    else if (word(value, "initial") && (name == "image-rendering" || name == "-webkit-font-smoothing"))
+      setKeyword(name, "auto");
     else if (word(value, "initial") && name == "font-variation-settings")
       records.erase(Group::Inherited, property->field);
     else accepted_ |= set(name, value, decl.authored->inlineNumber);

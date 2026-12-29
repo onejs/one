@@ -400,9 +400,10 @@ void hslToRgb(double hDeg, double s01, double l01, float outRgb[3]) {
 }
 
 std::array<double, 3> srgbToOklab(const float rgba[3]) {
-  const double lr = linearFromSrgb(rgba[0]);
-  const double lg = linearFromSrgb(rgba[1]);
-  const double lb = linearFromSrgb(rgba[2]);
+  return linearToOklab(linearFromSrgb(rgba[0]), linearFromSrgb(rgba[1]), linearFromSrgb(rgba[2]));
+}
+
+std::array<double, 3> linearToOklab(double lr, double lg, double lb) {
   double l = std::cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
   double m = std::cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
   double s = std::cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);

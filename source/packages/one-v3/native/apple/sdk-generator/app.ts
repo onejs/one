@@ -11,16 +11,14 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { generation } from '../sdk-generation.json'
 import { cLinkageSwiftFlags, writeCLinkageModules } from './c-linkage'
-import { readSdkCacheRecord, sdkGeneratorRevision, writeSdkCacheRecord } from './cache'
+import { readSdkCacheRecord, sdkTableRevision, writeSdkCacheRecord } from './cache'
 import {
   emitModule,
   entryUsrs,
-  frameworkFlag,
   type EmitOptions,
   type Entry,
   type ModuleOutput,
 } from './emit'
-import { emitProtocols } from './emit-protocols'
 import { emitFacade } from './emit-ts'
 import {
   generateModule,
@@ -38,7 +36,7 @@ import {
   sdkPath,
   sdkVersion,
 } from './graph'
-import { appleSdkTargets, type AppleSdkPlatform } from './target'
+import { appleSdkTargets, frameworkFlag, type AppleSdkPlatform } from './target'
 
 // native consumers compiling cached tables need the same import policy as
 // the pod. write support into their build directory, never into the sdk cache.
@@ -60,7 +58,7 @@ function cacheDir(platform: AppleSdkPlatform) {
     // the swift a table compiles to, which changes without changing the wire
     .update('gated-frameworks')
     .update(platform)
-    .update(sdkGeneratorRevision())
+    .update(sdkTableRevision())
     .digest('hex')
     .slice(0, 16)
   const dir = join(homedir(), '.cache', 'one', 'sdk-bindings', `${version}-${cacheKey}`)
@@ -69,11 +67,13 @@ function cacheDir(platform: AppleSdkPlatform) {
 }
 
 // `modules` names the frameworks declaring the types every app's entries pass
-type Cached = {
+export type Cached = {
   entries: Omit<Entry, 'swift'>[]
   skipped: ModuleOutput['skipped']
   modules: string[]
   exclusions: [string, string][]
+  // modules the compiler wants imported through a public parent, with that parent
+  imports: [string, string][]
   warm?: string[]
 }
 
@@ -82,132 +82,13 @@ export type SdkLinkSelection = {
   protocols: ReadonlySet<string>
 }
 
-type SdkNativeLinkPart = {
-  name: string
-  framework: string
-  source?: string
-} & (
-  | { table: string; ids: number[]; requires: string[]; types: string[] }
-  | { protocol: string }
-  | { typesOnly: true }
-)
-
-export async function generateAppSdkLinkParts(frameworks: string[], log = console.info) {
-  const cache = sdkCache('ios')
-  const { bridge, symbols, imports } = await cache.ready()
-  const prepared = new Map<
-    string,
-    { graph: NonNullable<ReturnType<typeof loadGraph>>; cached: Cached }
-  >()
-  const parts: SdkNativeLinkPart[] = []
-  const available = new Set(frameworks)
-  const support = new Set(frameworks)
-  const prepareModule = async (framework: string) => {
-    const previous = prepared.get(framework)
-    if (previous) return previous
-    const cached = await cache.table(framework, log)
-    const graph = loadGraph(framework, 'ios')
-    if (!graph) throw new Error('[one] missing linkable SDK graph for ' + framework)
-    const result = { graph, cached }
-    prepared.set(framework, result)
-    return result
-  }
-  for (const framework of frameworks) {
-    const { graph, cached } = await prepareModule(framework)
-    const groups = new Map<
-      string,
-      { ids: number[]; types: string[]; requires: string[] }
-    >()
-    const cold = new Set(cached.entries.flatMap(({ requires }) => requires ?? []))
-    for (const entry of cached.entries) {
-      const requires = (entry.requires ?? []).toSorted()
-      const types = [
-        ...new Set(
-          entryUsrs(entry).flatMap((usr) => bridge.index.get(usr)?.module ?? []),
-        ),
-      ]
-        .filter(
-          (module) =>
-            module !== framework && cache.known.has(module) && !cold.has(module),
-        )
-        .sort()
-      const key = JSON.stringify([types, requires])
-      const group = groups.get(key)
-      if (group) group.ids.push(entry.id)
-      else groups.set(key, { ids: [entry.id], types, requires })
-    }
-    const exclude = new Map(cached.exclusions)
-    for (const [index, group] of [...groups.values()].entries()) {
-      const nativeName = `${framework}_Part${index}`
-      const table = `${cache.tableName(framework)}_Part${index}`
-      const name = `OneSDK_${nativeName}.swift`
-      if (group.requires.some((module) => !available.has(module))) {
-        parts.push({ ...group, framework, table, name })
-        continue
-      }
-      const output = emitModule(graph, bridge, symbols, exclude, {
-        table,
-        nativeName,
-        omitConformances: true,
-        entryIds: new Set(group.ids),
-        protocolUsrs: new Set(),
-        warm: new Set([...cache.known].filter((name) => !cold.has(name))),
-      })
-      if (output.entries.length !== group.ids.length)
-        throw new Error(
-          '[one] linkable SDK entries differ from the manifest for ' + framework,
-        )
-      parts.push({
-        ...group,
-        framework,
-        table,
-        name,
-        source: withImports(output.swift, imports),
-      })
-      for (const module of group.types) support.add(module)
-    }
-    log(`[one] ${framework}: ${groups.size} linkable SDK entry groups`)
-  }
-  for (const framework of support) {
-    const { graph, cached } = await prepareModule(framework)
-    const exclude = new Map(cached.exclusions)
-    const output = emitModule(graph, bridge, symbols, exclude, {
-      table: `${cache.tableName(framework)}_Types`,
-      nativeName: `${framework}_Types`,
-      conformancesOnly: true,
-      entryIds: new Set(),
-      protocolUsrs: new Set(),
-    })
-    parts.push({
-      framework,
-      typesOnly: true,
-      name: `OneSDK_${framework}_Types.swift`,
-      source: withImports(output.swift, imports),
-    })
-    const factoryParts = new Map<string, { source: string; modules: string[] }>()
-    emitProtocols(graph, bridge, symbols, exclude, [], undefined, factoryParts)
-    for (const [index, [protocol, { source, modules }]] of [...factoryParts].entries()) {
-      const header = [...new Set(['Foundation', 'One', framework, ...modules])]
-        .map((module) => `import ${module}`)
-        .join('\n')
-      parts.push({
-        framework,
-        protocol,
-        name: `OneSDK_${framework}_Factory${index}.swift`,
-        source: withImports(header + '\n\n' + source + '\n', imports),
-      })
-    }
-  }
-  return parts
-}
-
 // one generation per framework writes its swift table, its typescript facade
 // and a manifest. the facade calls the table by entry id, so both always come
 // from the same generation. a process shares one cache, so frameworks loaded
 // together share the sdk index and each generates once.
 const caches = new Map<AppleSdkPlatform, ReturnType<typeof openCache>>()
 
-function sdkCache(platform: AppleSdkPlatform) {
+export function sdkCache(platform: AppleSdkPlatform) {
   let cache = caches.get(platform)
   if (!cache) {
     cache = openCache(platform)
@@ -245,7 +126,7 @@ function openCache(platform: AppleSdkPlatform) {
   const generate = async (
     module: string,
     log: (message: string) => void,
-  ): Promise<Cached> => {
+  ): Promise<void> => {
     if (!known.has(module)) {
       throw new Error(
         `[one] one/${platform}/${module} names no framework in the ${domain} ${sdkVersion(platform)} SDK`,
@@ -291,6 +172,7 @@ function openCache(platform: AppleSdkPlatform) {
           skipped,
           modules: [...modules].sort(),
           exclusions: [...result.exclude],
+          imports: [...result.imports],
           warm: result.warm && [...result.warm].sort(),
         }
         writeFileSync(
@@ -314,21 +196,41 @@ function openCache(platform: AppleSdkPlatform) {
         rmSync(work, { recursive: true, force: true })
       }
     }
+  }
+  const generated = new Map<string, Promise<void>>()
+  const ensure = (module: string, log: (message: string) => void) => {
+    let done = generated.get(module)
+    if (!done) generated.set(module, (done = generate(module, log)))
+    return done
+  }
+  // the manifests of a whole sdk pass a gigabyte, so a caller walking it keeps none
+  const read = async (
+    module: string,
+    log: (message: string) => void,
+  ): Promise<Cached> => {
+    await ensure(module, log)
     return JSON.parse(readFileSync(manifest(module), 'utf8'))
   }
   const tables = new Map<string, Promise<Cached>>()
   const table = (module: string, log: (message: string) => void) => {
-    if (!tables.has(module)) tables.set(module, generate(module, log))
-    return tables.get(module)!
+    let cached = tables.get(module)
+    if (!cached) tables.set(module, (cached = read(module, log)))
+    return cached
+  }
+  // a cached table compiled nothing here, so what its compile learned comes with it
+  const readyFor = async (cached: Cached) => {
+    const result = await ready()
+    for (const [from, to] of cached.imports) result.imports.set(from, to)
+    return result
   }
 
   // a framework the tables only pass values of contributes its conformances,
   // less those the compiler rejected for its table
   const types = async (module: string, log: (message: string) => void) => {
     if (existsSync(typesFile(module))) return
-    const { exclusions } = await table(module, log)
-    const { bridge, symbols, imports } = await ready()
-    const exclude = new Map(exclusions)
+    const cached = await table(module, log)
+    const { bridge, symbols, imports } = await readyFor(cached)
+    const exclude = new Map(cached.exclusions)
     const emitTypes = () =>
       withImports(
         emitModule(loadGraph(module, platform)!, bridge, symbols, exclude, {
@@ -372,7 +274,7 @@ function openCache(platform: AppleSdkPlatform) {
     // wasi retries reconstruct the emitted swift before mapping diagnostics.
     const key = createHash('sha256')
       .update(JSON.stringify([ordered, [...protocols].sort()]))
-      .update(sdkGeneratorRevision())
+      .update(sdkTableRevision())
       .update(JSON.stringify(cached))
       .digest('hex')
     const file = join(cache, `OneSDK_${module}.${key}.swift`)
@@ -393,7 +295,12 @@ function openCache(platform: AppleSdkPlatform) {
         return { file, modules: saved }
       }
     }
-    const { bridge, symbols, imports, graphRevision: preparedRevision } = await ready()
+    const {
+      bridge,
+      symbols,
+      imports,
+      graphRevision: preparedRevision,
+    } = await readyFor(cached)
     const cold = new Set(cached.entries.flatMap(({ requires }) => requires ?? []))
     const dependencies = new Set(
       entries.flatMap((entry) =>
@@ -442,8 +349,11 @@ function openCache(platform: AppleSdkPlatform) {
   }
 
   return {
+    dir: cache,
     known,
     ready,
+    ensure,
+    read,
     table,
     types,
     selectedTable,
@@ -457,7 +367,7 @@ function openCache(platform: AppleSdkPlatform) {
 
 export async function readSdkFacade(module: string, platform: AppleSdkPlatform) {
   const cache = sdkCache(platform)
-  await cache.table(module, console.info)
+  await cache.ensure(module, console.info)
   return readFileSync(cache.facadeFile(module), 'utf8')
 }
 

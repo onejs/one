@@ -397,7 +397,7 @@ struct GlassStateFacts {
 
 struct GlassContainerFacts {
     double frame = -1, version = 0;
-    bool morph = false, emptyDraw = false, merged = false, initialized = false;
+    bool morph = false, emptyDraw = false, merged = false, mixed = false, initialized = false;
     GlassStateFacts state, previous;
 };
 

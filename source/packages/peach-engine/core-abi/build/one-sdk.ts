@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -16,7 +17,7 @@ import {
   writeSdkNativeSupport,
   type SdkLinkSelection,
 } from '../../../one-v3/native/apple/sdk-generator/app'
-import { sdkGeneratorRevision } from '../../../one-v3/native/apple/sdk-generator/cache'
+import { sdkTableRevision } from '../../../one-v3/native/apple/sdk-generator/cache'
 import { sdkVersion } from '../../../one-v3/native/apple/sdk-generator/graph'
 import { builderArchive } from '../../scripts/builder-archive'
 import type { AppleSdkPlatform } from '../../../one-v3/native/apple/sdk-generator/target'
@@ -54,12 +55,7 @@ export function oneSdkControlsCacheKey(
     : null
   return createHash('sha256')
     .update(
-      JSON.stringify([
-        generation,
-        sdkGeneratorRevision(),
-        frameworks,
-        normalizedSelection,
-      ]),
+      JSON.stringify([generation, sdkTableRevision(), frameworks, normalizedSelection]),
     )
     .digest('hex')
 }
@@ -108,7 +104,22 @@ export async function oneSdkInputs(
   }
 }
 
-// the one/ios frameworks a One release ships
+const sdkRoot = join(import.meta.dirname, '../../../one-v3/native/apple/sdk')
+
+// both public in onejs/one, relative to the repository
+export const sdkGeneratorDirectory = 'packages/one-v3/native/apple/sdk-generator'
+export const sdkRuntimeFile = 'packages/one-v3/native/apple/ios/SDK/OneSDKRuntime.swift'
+
+// every framework an app can import, by the declarations One publishes
+export function typedSdkFrameworks(platform: AppleSdkPlatform) {
+  return readdirSync(join(sdkRoot, platform + '-types'))
+    .filter((name) => name.endsWith('.d.ts'))
+    .map((name) => name.slice(0, -'.d.ts'.length))
+    .sort()
+}
+
+// the one/ios frameworks a One release precompiles. the other typed ones ship as Swift
+// that an installed build compiles when an app imports them
 export const iosSdkFrameworks = [
   'AppTrackingTransparency',
   'Contacts',

@@ -191,6 +191,8 @@ struct InlineSource final : peach_inline::Source {
     face.textTransform = static_cast<uint8_t>(text.textTransform);
     face.fontVariant = text.fontVariant;
     face.lineHeight = text.lineHeight;
+    if (core->active->device.personality == PEACH_PERSONALITY_ANDROID)
+      face.deviceScale = core->active->device.scale;
     face.letterSpacing = text.letterSpacing;
     face.clips = core->table->integers(slot)[peach_scene::kFlags] & peach_scene::kOverflowClip;
     face.ellipsizes = text.ellipsizes && face.clips &&
@@ -387,8 +389,11 @@ struct peach_core_impl::Painter {
   std::unordered_set<int> cssBlendSlots;
   std::unordered_set<int> cssBlendContexts;
   std::unordered_set<int> nextCssBlendContexts;
-#if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS) || defined(__ANDROID__) || defined(SK_BUILD_FOR_WIN)
+#if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS) || defined(__ANDROID__) || defined(SK_BUILD_FOR_WIN) || defined(__linux__)
   sk_sp<SkFontMgr> platformFonts;
+#endif
+#if defined(__linux__) && !defined(__ANDROID__)
+  peach::desktop::FontFamilies<std::string> linuxFonts;
 #endif
   sk_sp<SkFontMgr> customFonts;
 #if defined(SK_BUILD_FOR_IOS) || defined(SK_BUILD_FOR_MAC) || defined(__ANDROID__)
@@ -477,6 +482,9 @@ sk_sp<FontCollection> makeFonts(Painter& painter, const SurfacePaint* surface = 
   if (painter.platformFonts)
     fonts->setDefaultFontManager(painter.platformFonts, peach::desktop::windowsFonts.system.data());
   else
+#elif defined(__linux__)
+  if (painter.platformFonts) fonts->setDefaultFontManager(painter.platformFonts, painter.linuxFonts.system.c_str());
+  else
 #endif
     fonts->disableFontFallback();
   return fonts;
@@ -556,8 +564,8 @@ TextStyle runStyle(peach_core* core, const peach_text_run& run, bool androidPlac
   // android draws with the families its layout resolved; the catalog holds only loaded fonts,
   // so its first would stand in for the system font
   constexpr bool platformFamilies = true;
-#elif defined(SK_BUILD_FOR_WIN)
-  // windows resolves system faces through DirectWrite; the catalog holds only loaded fonts
+#elif defined(SK_BUILD_FOR_WIN) || defined(__linux__)
+  // desktop platform managers resolve installed faces; the catalog holds only loaded fonts
   const bool platformFamilies = painter.platformFonts != nullptr || androidPlacement;
 #else
   const bool platformFamilies = androidPlacement;
@@ -701,6 +709,7 @@ std::string_view InlineSource::platformFamily(const peach::css::FontFamilyName& 
 #elif defined(SK_BUILD_FOR_WIN)
   if (core->painter->platformFonts) return peach::desktop::windowsFonts.resolve(family);
 #elif defined(__linux__) && !defined(__ANDROID__)
+  if (core->painter->platformFonts) return core->painter->linuxFonts.resolve(family);
   if (core->active->device.personality == PEACH_PERSONALITY_NONE)
     return peach::desktop::linuxFonts(systemFamily()).resolve(family);
 #endif
@@ -714,6 +723,8 @@ std::string_view InlineSource::systemFamily() const {
   if (core->painter->platformFonts) return "sans-serif";
 #elif defined(SK_BUILD_FOR_WIN)
   if (core->painter->platformFonts) return peach::desktop::windowsFonts.system;
+#elif defined(__linux__)
+  if (core->painter->platformFonts) return core->painter->linuxFonts.system;
 #endif
   const auto& catalog = core->painter->catalog;
   return catalog ? catalog->systemFamily() : std::string_view{};
@@ -777,11 +788,34 @@ namespace peach_core_impl {
 #if defined(__ANDROID__)
 static peach_text::ShapeAndPlaceParagraph shapeAndPlaceSkia;
 
+std::string painterFontAsset(peach_core* core, const std::string& path) {
+  auto data = androidAsset(path);
+  if (!data) return {};
+  auto& painter = *core->painter;
+  return painter.catalog->add(painter.platformFonts->makeFromData(std::move(data)));
+}
+
 void painterUseAndroidFonts(peach_core* core) {
   core->painter->platformFonts = androidFonts();
   core->painter->shapeAndPlace = shapeAndPlaceSkia;
   core->painter->nativeInlineGlyphs = true;
   updateFonts(core);
+}
+#elif defined(__linux__)
+void painterUseLinuxFonts(peach_core* core, sk_sp<SkFontMgr> manager, const char* system) {
+  // skparagraph enumerates the whole family, so resolve aliases in fontconfig preference order first
+  const auto preferred = [&](const char* name) -> std::string {
+    auto face = manager->matchFamilyStyle(name, SkFontStyle());
+    if (!face) return name;
+    SkString family;
+    face->getFamilyName(&family);
+    return {family.c_str(), family.size()};
+  };
+  auto& painter = *core->painter;
+  painter.linuxFonts = {preferred(system), preferred("sans-serif"), preferred("serif"), preferred("monospace")};
+  painter.platformFonts = std::move(manager);
+  updateFonts(core);
+  relayoutAfterFontChange(core);
 }
 #endif
 #if defined(SK_BUILD_FOR_IOS)
@@ -1207,7 +1241,6 @@ void painterRetire(peach_core* core, int slot) {
     facts.canvasOutline = false;
   }
   peach_paint::setCanvasProps(slot, {});
-  peach_paint::css_clip::shapes.erase(slot);
   releasePaintResources(core, slot, core->painter->maskResources);
   releasePaintResources(core, slot, core->painter->backgroundResources);
   releaseBorderImage(core, slot);
@@ -1226,9 +1259,8 @@ void painterRetire(peach_core* core, int slot) {
 #endif
 }
 void observeCssPaintInsets(int slot) {
-  const auto& shapes = peach_paint::css_clip::shapes;
-  const auto shape = shapes.find(slot);
-  const int geometry = shape == shapes.end() ? 0 : shape->second.box;
+  const auto* shape = peach_paint::css_clip::parsedShape(slot);
+  const int geometry = shape ? shape->box : 0;
   peach_layout::observeMarginBox(slot, geometry == 3);
   bool observe = peach_style_store::gradientNeedsContentInsets(slot) ||
       geometry == 1 || geometry == 2;
@@ -1277,9 +1309,7 @@ void painterStyle(peach_core* core, int slot, const peach_style_entry& entry, si
     flushPainterStyles(slot, *pending);
   }
   if (entry.field == PEACH_FIELD_clipPath) {
-    peach_paint::ensurePaintCapacity(capacity(core));
-    peach_paint::paintNodeFacts[slot].cssClip = peach_paint::css_clip::set(
-        slot, std::string(peach_style_store::styleText(entry)));
+    peach_style_store::applyStyleEntries(slot, &entry, count);
     observeCssPaintInsets(slot);
     peach_paint::retainedChanged(slot);
     return;
@@ -1407,10 +1437,11 @@ void painterStyle(peach_core* core, int slot, const peach_style_entry& entry, si
 bool painterClipContains(int slot, const double* lanes, double x, double y) {
   if (!peach_paint::nodeFacts(slot).cssClip) return true;
   namespace clip = peach_paint::css_clip;
-  const auto& shape = clip::shapes.at(slot);
+  auto* shape = clip::parsedShape(slot);
+  if (!shape) return true;
   const float width = lanes[peach_scene::kWidth], height = lanes[peach_scene::kHeight];
-  if (shape.legacy && !clip::legacyRect(shape, width, height).contains(x, y)) return false;
-  return shape.type == 'n' || clip::resolve(slot, width, height, lanes + peach_scene::kRadii).contains(x, y);
+  if (shape->legacy && !clip::legacyRect(*shape, width, height).contains(x, y)) return false;
+  return shape->type == 'n' || clip::resolve(*shape, slot, width, height, lanes + peach_scene::kRadii).contains(x, y);
 }
 void painterStyleLayout(peach_core* core, int slot) {
   buildNodeShadows(core, slot);
@@ -2187,11 +2218,11 @@ static bool appendLayerGradient(std::vector<double>& paint, const peach_style_st
   if (!insets.empty()) paint.insert(paint.end(), insets.begin(), insets.end());
   return true;
 }
-void painterFilterFill(peach_core* core, int slot, std::vector<double>& paint) {
+bool painterFilterFill(peach_core* core, int slot, std::vector<double>& paint) {
   float color[4];
   double shadow[6]{};
   if (!peach_paint::cssFilterSolidFill(slot, core->table->floats(slot) + peach_scene::kFill, color, shadow))
-    return;
+    return false;
   const bool castsShadow = shadow[5] > 0 && color[3] > 0;
   paint.insert(paint.end(), {peach_composite::kPaintFilterFillItem, castsShadow ? 10.0 : 4.0,
                             color[0], color[1], color[2], color[3]});
@@ -2199,6 +2230,7 @@ void painterFilterFill(peach_core* core, int slot, std::vector<double>& paint) {
     const auto scale = core->active->device.scale;
     paint.insert(paint.end(), {shadow[0] * scale, shadow[1] * scale, shadow[2], shadow[3], shadow[4], shadow[5]});
   }
+  return true;
 }
 void painterGradientPaint(peach_core* core, int slot, std::vector<double>& paint) {
   const auto* geometry = core->table->doubles(slot);
@@ -2319,25 +2351,75 @@ void painterBackgroundTextPaint(peach_core* core, int slot, std::vector<double>&
   appendLayerPaintPath(paint, peach_composite::kPaintBackgroundTextClipItem,
       background->textClip.makeOffset(-scroll[0], -scroll[1]), core->active->device.scale);
 }
-// a css inline box that wraps fills only its line fragments, rounded where the
-// box starts and ends, so its frame never covers the text beside it
-bool painterInlineFillClip(peach_core* core, int slot, std::vector<double>& paint) {
-  const auto* pieces = peach_layout::inlineBoxPainted(slot) ? peach_layout::inlineFragments(slot) : nullptr;
-  if (!pieces || pieces->size() < 2) return false;
+// a css inline box that wraps, one piece per line, rounded and closed where the box starts and
+// ends. with border widths, only the ring they cover
+static SkPath inlinePieces(peach_core* core, int slot, const double* border) {
+  const auto* pieces = peach_layout::inlineFragments(slot);
+  if (!pieces || pieces->size() < 2) return {};
+  const double scale = core->active->device.scale;
+  const auto snap = [scale](double value) { return float(std::round(value * scale) / scale); };
   const auto* r = core->table->doubles(slot) + peach_scene::kRadii;
+  const bool rtl = peach_layout::rightToLeft(slot);
   SkPathBuilder path;
   for (size_t at = 0; at < pieces->size(); ++at) {
     const auto& piece = (*pieces)[at];
     const bool first = at == 0, last = at + 1 == pieces->size();
-    const SkVector radii[4]{{float(first ? r[0] : 0), float(first ? r[0] : 0)},
-                            {float(last ? r[1] : 0), float(last ? r[1] : 0)},
-                            {float(last ? r[2] : 0), float(last ? r[2] : 0)},
-                            {float(first ? r[3] : 0), float(first ? r[3] : 0)}};
+    const bool left = rtl ? last : first, right = rtl ? first : last;
+    const float corners[4]{float(left ? r[0] : 0), float(right ? r[1] : 0), float(right ? r[2] : 0), float(left ? r[3] : 0)};
+    const SkRect box = SkRect::MakeLTRB(snap(piece.x), snap(piece.y), snap(piece.x + piece.width), snap(piece.y + piece.height));
+    SkVector radii[4];
+    for (int corner = 0; corner < 4; ++corner) radii[corner] = {corners[corner], corners[corner]};
     SkRRect line;
-    line.setRectRadii(SkRect::MakeXYWH(piece.x, piece.y, piece.width, piece.height), radii);
+    line.setRectRadii(box, radii);
     path.addRRect(line);
+    if (!border) continue;
+    const float widths[4]{float(border[0]), float(right ? border[1] : 0), float(border[2]), float(left ? border[3] : 0)};
+    const SkRect inside = SkRect::MakeLTRB(box.fLeft + widths[3], box.fTop + widths[0], box.fRight - widths[1], box.fBottom - widths[2]);
+    if (inside.isEmpty()) continue;
+    for (int corner = 0; corner < 4; ++corner)
+      radii[corner] = {std::max(0.f, corners[corner] - widths[corner == 0 || corner == 3 ? 3 : 1]),
+                       std::max(0.f, corners[corner] - widths[corner < 2 ? 0 : 2])};
+    line.setRectRadii(inside, radii);
+    path.addRRect(line, SkPathDirection::kCCW);
   }
-  appendLayerPaintPath(paint, peach_composite::kPaintBackgroundTextClipItem, path.detach(), core->active->device.scale);
+  return path.detach();
+}
+// its fill, so the box's frame never covers the text beside it
+bool painterInlineFillClip(peach_core* core, int slot, std::vector<double>& paint) {
+  const SkPath path = peach_layout::inlineBoxPainted(slot) ? inlinePieces(core, slot, nullptr) : SkPath();
+  if (path.isEmpty()) return false;
+  appendLayerPaintPath(paint, peach_composite::kPaintBackgroundTextClipItem, path, core->active->device.scale);
+  return true;
+}
+// its solid border in one color. other borders still go around the whole box
+bool painterInlineBorder(peach_core* core, int slot, std::vector<double>& paint) {
+  using namespace peach_scene;
+  if (core->table->slot(slot).kind == PEACH_NODE_TEXT ||
+      ((core->table->integers(slot)[kPaintBits] >> kPaintBorderStyleShift) & kPaintBorderStyleMask)) return false;
+  const auto* widths = core->table->doubles(slot) + kBorderWidths;
+  const auto* colors = core->table->floats(slot) + kBorderColors;
+  const float* color = nullptr;
+  for (int side = 0; side < 4; ++side) {
+    if (widths[side] <= 0) continue;
+    const float* own = colors + side * 4;
+    if (color && !std::equal(own, own + 4, color)) return false;
+    color = own;
+  }
+  if (!color) return false;
+  const SkPath path = inlinePieces(core, slot, widths);
+  if (path.isEmpty()) return false;
+#if defined(__ANDROID__)
+  // PeachBackground.java draws the path itself
+  const size_t at = paint.size();
+  appendLayerPaintPath(paint, peach_composite::PaintKind(peach_composite::kPaintBorderItem | peach_composite::kPaintGlyphClipped),
+      path, core->active->device.scale);
+  paint[at + 1] += 4;
+  paint.insert(paint.begin() + at + 2, color, color + 4);
+#else
+  appendLayerPaintPath(paint, peach_composite::kPaintBackgroundTextClipItem, path, core->active->device.scale);
+  paint.insert(paint.end(), {double(peach_composite::kPaintFillItem | peach_composite::kPaintGlyphClipped), 4,
+      color[0], color[1], color[2], color[3]});
+#endif
   return true;
 }
 void painterLayerMasks(peach_core* core, int slot, std::vector<double>& paint) {
@@ -2348,28 +2430,29 @@ void painterLayerMasks(peach_core* core, int slot, std::vector<double>& paint) {
   const float width = lanes[peach_scene::kWidth], height = lanes[peach_scene::kHeight];
   const double scale = core->active->device.scale;
   const auto append = [&](const SkPath& path) { appendLayerPaintPath(paint, kPaintClipPathItem, path, scale); };
-  if (peach_paint::nodeFacts(slot).cssClip) {
-    const auto& shape = clip::shapes.at(slot);
-    if (shape.legacy) {
-      const auto rect = clip::legacyRect(shape, width, height);
+  if (auto* shape = clip::parsedShape(slot)) {
+    if (shape->legacy) {
+      const auto rect = clip::legacyRect(*shape, width, height);
       append(rect.isEmpty() ? SkPath() : SkPath::Rect(rect));
     }
-    if (shape.type != 'n') append(clip::resolve(slot, width, height, lanes + peach_scene::kRadii));
+    if (shape->type != 'n') append(clip::resolve(*shape, slot, width, height, lanes + peach_scene::kRadii));
   }
   namespace style = peach_style_store;
   if (!peach_paint::nodeFacts(slot).gradientMask || width <= 0 || height <= 0) return;
-#if !defined(SK_BUILD_FOR_IOS)
-  paint.insert(paint.end(), {kPaintRasterMaskItem, 2, double(slot), lanes[peach_scene::kSelfGen]});
-  return;
-#endif
-  const size_t count = style::gradientMaskCount(slot);
   const size_t first = paint.size();
   const auto raster = [&] {
     paint.resize(first);
     paint.insert(paint.end(), {kPaintRasterMaskItem, 2, double(slot), lanes[peach_scene::kSelfGen]});
   };
+#if !defined(SK_BUILD_FOR_IOS) && !defined(__ANDROID__)
+  return raster();
+#endif
   const auto& resources = core->painter->maskResources;
   const auto images = resources.find(slot);
+#if defined(__ANDROID__)
+  if (images != resources.end()) return raster();
+#endif
+  const size_t count = style::gradientMaskCount(slot);
   double content[4]{}, border[4]{};
   bool readInsets = false;
   const auto box = [&](int geometry) {
@@ -2402,6 +2485,11 @@ void painterLayerMasks(peach_core* core, int slot, std::vector<double>& paint) {
       paint.insert(paint.end(), {kPaintGradientMaskItem, 1, double(op)});
       continue;
     }
+#if defined(__ANDROID__)
+    // compose view-sized shaders directly. a tiled mask would require a draw per tile.
+    if (maskClip != SkRect::MakeWH(width, height) || tiles.firstX != 0 || tiles.firstY != 0 ||
+        tiles.tileW != width || tiles.tileH != height) return raster();
+#endif
     const double prefix[]{double(op), maskClip.left() * scale, maskClip.top() * scale,
         maskClip.width() * scale, maskClip.height() * scale};
     if (image) {
@@ -2792,12 +2880,12 @@ static sk_sp<SkData> cssFontFile(const CssFontSource& source) {
   // a release sheet names the font's file in the package instead of holding its bytes
   constexpr std::string_view prefix = "one-asset:";
   const std::string_view text(reinterpret_cast<const char*>(source.bytes.data()), source.bytes.size());
-  if (text.starts_with(prefix)) return androidAsset(text.substr(prefix.size()));
+  if (text.starts_with(prefix)) return androidAsset("one-native-assets/" + std::string(text.substr(prefix.size())));
 #endif
   return peach_paint::cssFontData(source);
 }
 static sk_sp<SkFontMgr> fontDecoder(Painter& painter) {
-#if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS) || defined(__ANDROID__) || defined(SK_BUILD_FOR_WIN)
+#if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS) || defined(__ANDROID__) || defined(SK_BUILD_FOR_WIN) || defined(__linux__)
   if (painter.platformFonts) return painter.platformFonts;
 #endif
   if (!painter.customFonts) painter.customFonts = SkFontMgr_New_Custom_Empty();
@@ -3664,7 +3752,7 @@ extern "C" peach_status peach_closure_font(peach_core* core, peach_atom family, 
   auto& painter = *core->painter;
   const auto manager = fontDecoder(painter);
   if (!painter.catalog) painter.catalog = std::make_unique<peach_text::FontCatalog>();
-  if (!painter.catalog->add(manager->makeFromData(SkData::MakeWithCopy(bytes, len)), std::string_view(name, length)))
+  if (painter.catalog->add(manager->makeFromData(SkData::MakeWithCopy(bytes, len)), std::string_view(name, length)).empty())
     return PEACH_E_INVALID;
   updateFonts(core);
   relayoutAfterFontChange(core);

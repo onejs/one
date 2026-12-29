@@ -171,6 +171,9 @@ export declare class CodeSource extends java_lang_Object {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : CryptoPrimitive
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : CryptoPrimitive[]
   static readonly BLOCK_CIPHER: CryptoPrimitive
   static readonly KEY_AGREEMENT: CryptoPrimitive
   static readonly KEY_ENCAPSULATION: CryptoPrimitive
@@ -244,6 +247,9 @@ export declare const DomainCombiner: {
   supportsPredictionResistance() : boolean
   supportsReseeding() : boolean
   toString() : string
+  static valueOf(name: string) : DrbgParameters_Capability
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : DrbgParameters_Capability[]
   static readonly NONE: DrbgParameters_Capability
   static readonly PR_AND_RESEED: DrbgParameters_Capability
   static readonly RESEED_ONLY: DrbgParameters_Capability
@@ -415,6 +421,9 @@ export declare class KeyRep_Type extends java_lang_Enum<KeyRep_Type> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : KeyRep_Type
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : KeyRep_Type[]
   static readonly PRIVATE: KeyRep_Type
   static readonly PUBLIC: KeyRep_Type
   static readonly SECRET: KeyRep_Type

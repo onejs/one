@@ -3,7 +3,7 @@ import type { DhcpInfo as android_net_DhcpInfo, IpConfiguration as android_net_I
 import type { PasspointConfiguration as android_net_wifi_hotspot2_PasspointConfiguration } from 'one/android/android.net.wifi.hotspot2'
 import type { Bundle as android_os_Bundle, Handler as android_os_Handler, Parcel as android_os_Parcel, ParcelUuid as android_os_ParcelUuid, Parcelable_Creator as android_os_Parcelable_Creator, PatternMatcher as android_os_PatternMatcher, WorkSource as android_os_WorkSource } from 'one/android/android.os'
 import type { SparseIntArray as android_util_SparseIntArray } from 'one/android/android.util'
-import type { Enum as java_lang_Enum, Object as java_lang_Object, Runnable as java_lang_Runnable } from 'one/android/java.lang'
+import type { Class as java_lang_Class, Enum as java_lang_Enum, Object as java_lang_Object, Runnable as java_lang_Runnable } from 'one/android/java.lang'
 import type { InetAddress as java_net_InetAddress } from 'one/android/java.net'
 import type { ByteBuffer as java_nio_ByteBuffer } from 'one/android/java.nio'
 import type { PrivateKey as java_security_PrivateKey } from 'one/android/java.security'
@@ -186,6 +186,9 @@ export declare class SupplicantState extends java_lang_Enum<SupplicantState> {
   toString() : string
   writeToParcel(dest: android_os_Parcel, flags: number) : void
   static isValidState(state: SupplicantState) : boolean
+  static valueOf(name: string) : SupplicantState
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : SupplicantState[]
   static readonly ASSOCIATED: SupplicantState
   static readonly ASSOCIATING: SupplicantState
   static readonly AUTHENTICATING: SupplicantState

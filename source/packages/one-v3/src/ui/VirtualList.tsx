@@ -865,7 +865,7 @@ function BrowserList<T>({
           view.scrollTop = max
           scrollTop = max
         }
-      } else if (old && (followEnd || scrollTop >= old.top)) {
+      } else if (old && (followEnd || (scrollTop > 0 && scrollTop >= old.top))) {
         // an end-following list grows above the reader, so it keeps the first
         // visible row in place even while the header is in view.
         const pendingOffset = correction?.applied === scrollTop ? correction : null

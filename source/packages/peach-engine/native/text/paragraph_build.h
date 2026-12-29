@@ -41,7 +41,7 @@ struct ParagraphInputs {
     // the lines painted: the text's own limit, or the lines a short swiftui box holds
     int numberOfLines = 0, swiftLines = 0;
     Ellipsis ellipsize = Ellipsis::tail;
-    bool pushOut = false, hyphenate = false, allowsTightening = false;
+    bool wrapsClippedLine = false, pushOut = false, hyphenate = false, allowsTightening = false;
     std::string hyphenationLocale;
     double hyphenationFactor = 0;
     bool hasNestedText = false, attributed = false, clipToHostBounds = false;

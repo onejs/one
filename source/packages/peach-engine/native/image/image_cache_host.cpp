@@ -83,6 +83,8 @@ extern "C" int peach_host_edit_boundary(peach_node node, int mutation, int inval
 extern "C" uint32_t peach_paint_intern(const char* bytes, int length);
 
 namespace peach::composite {
+// hosts without a compositor own no captures; apple's linker rejects a missing weak symbol
+__attribute__((weak)) std::pair<uint32_t, int> webViewFrameOwner(int) { return {}; }
 __attribute__((weak)) void damageWebViewOwner(std::string_view surfaceId, int generation, int slot);
 }  // namespace peach::composite
 
@@ -641,7 +643,6 @@ WebViewPixelPool& webviewPixelPool() {
 std::unordered_map<int, WebViewFrameKey> webview_watch_keys;
 std::unordered_multimap<WebViewFrameKey, int, WebViewFrameKeyHash, WebViewFrameKeyEq> webview_watchers;
 std::unordered_map<WebViewFrameKey, WebViewFrameEntry, WebViewFrameKeyHash, WebViewFrameKeyEq> webview_frames;
-std::vector<std::pair<uint32_t, int>> webview_owner_stack;
 
 void dirty_webview_watchers(const WebViewFrameKey& key, std::string_view surfaceId) {
 #ifndef PEACH_GUEST
@@ -1570,27 +1571,12 @@ EMSCRIPTEN_KEEPALIVE const uint8_t* peach_image_prepare_svg(const uint8_t* bytes
 }  // extern "C"
 
 namespace peach_image {
-void pushWebViewFrameOwner(uint32_t surfaceAtom, int generation) {
-  webview_owner_stack.emplace_back(surfaceAtom, generation);
-}
-
-void popWebViewFrameOwner() {
-  if (!webview_owner_stack.empty()) webview_owner_stack.pop_back();
-}
-
-static bool currentWebViewKey(std::string_view instance, WebViewFrameKeyRef& out) {
-  if (webview_owner_stack.empty()) return false;
-  const auto [surfaceAtom, generation] = webview_owner_stack.back();
-  if (surfaceAtom == 0) return false;
-  out = WebViewFrameKeyRef{surfaceAtom, generation, instance};
-  return true;
-}
-
 bool readWebViewFrame(int slot, SkImage** outImage, double* outWidth, double* outHeight) {
   const auto& instance = peach_paint::nodeProps(slot).get("__peachNativeSurfaceId");
   if (instance.kind != peach_paint::kString) return false;
-  WebViewFrameKeyRef keyRef;
-  if (!currentWebViewKey(instance.text, keyRef)) return false;
+  const auto [surfaceAtom, generation] = peach::composite::webViewFrameOwner(slot);
+  if (!surfaceAtom) return false;
+  const WebViewFrameKeyRef keyRef{surfaceAtom, generation, instance.text};
   const auto existing = webview_watch_keys.find(slot);
   if (existing == webview_watch_keys.end() ||
       existing->second.surface_atom != keyRef.surface_atom ||
@@ -1748,8 +1734,8 @@ class DisplayP3Pixels final : public SkImageGenerator {
 
 sk_sp<SkImage> sharedPixelRaster(const peach_pixel_surface::Pin& pixels) {
   using namespace peach_pixel_surface;
+  if (pixels.image && !pixels.image->isTextureBacked()) return sk_ref_sp(pixels.image.get());
   const auto* data = pixels.localData();
-  if (pixels.image && (data || !makeImage)) return sk_ref_sp(pixels.image.get());
   const auto& source = pixels.pixels();
   const bool opaque = source.flags & kOpaque;
   const bool displayP3 = source.flags & kDisplayP3;

@@ -143,7 +143,7 @@ Scene.quality.low | .medium | .high | .ultra
 Scene.quality.forDevice(): Quality
 ```
 
-`dynamicScale` lowers the render resolution, down to `min`, while drawn frames take longer than `frameMs`, and raises it again up to `max` (default `1`) when there is room. It helps when the graphics card is the limit. `{ min: 0.5, frameMs: 17 }` aims for 60 frames per second.
+`dynamicScale` lowers the render resolution, down to `min`, while drawn frames take longer than `frameMs`, and raises it again up to `max` (default `1`) when there is room. It helps when the graphics card is the limit. When a smaller image draws no sooner, something else is slow, so it goes back to the larger one. `{ min: 0.5, frameMs: 17 }` aims for 60 frames per second.
 
 `antialias: 'taa'` smooths edges with the frames before, and replaces `msaa`. With a `renderScale`, `pixelBudget` or `dynamicScale` that renders below the display's resolution, it rebuilds the image at the full resolution, so `renderScale: 0.5` draws a quarter of the pixels and still looks close to the full size. Without it, a smaller image is stretched. A `Scene.target` is never resized or smoothed.
 

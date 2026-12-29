@@ -49,6 +49,7 @@ export interface SplitProps extends LayoutNavigatorProps<StackScreenOptions> {
 
 export type SplitHostProps = ScreenSet &
   SplitControls & {
+    stagedCard?: ScreenEntry
     sidebar: ScreenEntry[]
     focusedSidebar: ScreenEntry | undefined
     content: ScreenEntry | undefined
@@ -56,6 +57,8 @@ export type SplitHostProps = ScreenSet &
     compactColumn: Column
     sidebarWidth: SplitProps['sidebarWidth']
     preferredCompactColumn: Column
+    /** the app sets which columns show, so it draws its own button for that. */
+    controlsColumns: boolean
     dismissTo(key: string, completedNatively?: boolean): void
   }
 
@@ -160,6 +163,7 @@ export function LayoutSplit(
   } = props
   const {
     value,
+    stagedCard,
     config,
     frames,
     layout,
@@ -384,7 +388,14 @@ export function LayoutSplit(
       focused: screens.find((screen) => screen.key === focused.key) ?? focused,
     }
     return {
-      split: { screens: navigator.screens, focused: navigator.focused, ...controls },
+      split: {
+        ...navigator,
+        ...controls,
+        stagedCard:
+          collapsed && stagedCard && columnOf(stagedCard.name) === 'detail'
+            ? wrapColumn(stagedCard, 'detail')
+            : undefined,
+      },
       controls,
       navigator,
       all,
@@ -409,6 +420,7 @@ export function LayoutSplit(
     }
   }, [
     value,
+    stagedCard,
     layout,
     scope,
     frames,
@@ -460,6 +472,7 @@ export function LayoutSplit(
             compactColumn={compactColumn}
             sidebarWidth={props.sidebarWidth}
             preferredCompactColumn={preferredCompactColumn}
+            controlsColumns={controlled !== undefined}
             dismissTo={dismissTo}
           />
         </NavigatorScreensContext>

@@ -1,4 +1,4 @@
-import{mkdtemp as D,rm as U}from"node:fs/promises";import{connect as F}from"node:net";import{tmpdir as _}from"node:os";import{join as c,resolve as R}from"node:path";import{framePerformance as W}from"../../../one/src/testing/performance.js";import{appleRole as V,command as u,cpuTimeMs as x,record as z,string as h,waitForWindow as B,whenSettled as $}from"./transport.js";var K=String.raw`
+import{mkdtemp as G,rm as F}from"node:fs/promises";import{connect as U}from"node:net";import{tmpdir as _}from"node:os";import{join as c,resolve as R}from"node:path";import{framePerformance as W}from"../../../one/src/testing/performance.js";import{appleRole as V,command as u,cpuTimeMs as O,record as z,string as h,waitForWindow as B,whenSettled as $}from"./transport.js";var K=String.raw`
 import AppKit
 import ApplicationServices
 
@@ -49,7 +49,12 @@ func nodes(_ element: AXUIElement, _ depth: Int, _ output: inout [[String: Any]]
   let value = (attribute(element, kAXValueAttribute) as? String) ?? ""
   let id = (attribute(element, kAXIdentifierAttribute) as? String) ?? ""
   let role = (attribute(element, kAXRoleAttribute) as? String) ?? ""
-  let bounds = frame(element)
+  var bounds = frame(element)
+  // a text area is as tall as its text, and a tap needs the part its scroll area shows
+  if role == kAXTextAreaRole, let parent = attribute(element, kAXParentAttribute) {
+    let shown = bounds.intersection(frame(parent as! AXUIElement))
+    if !shown.isEmpty { bounds = shown }
+  }
   if !role.isEmpty {
     output.append([
       "role": role, "name": name.isEmpty ? value : name, "text": value.isEmpty ? name : value,
@@ -72,6 +77,12 @@ func postKey(_ code: CGKeyCode, flags: CGEventFlags = [], text: String = "") {
     }
     event.postToPid(pid)
   }
+}
+
+// events still on their way are lost when this process exits
+func waitForDelivery() {
+  let refresh = NSScreen.screens.map(\.maximumFramesPerSecond).filter { $0 > 0 }.min() ?? 60
+  Thread.sleep(forTimeInterval: 2 / Double(refresh))
 }
 
 func activateApp() {
@@ -124,16 +135,16 @@ case "tap":
     event.setIntegerValueField(.mouseEventClickState, value: 1)
     event.post(tap: .cgSessionEventTap)
   }
-  let refresh = NSScreen.screens.map(\.maximumFramesPerSecond).filter { $0 > 0 }.min() ?? 60
-  Thread.sleep(forTimeInterval: 2 / Double(refresh))
+  waitForDelivery()
 case "fill":
   postKey(0, flags: .maskCommand)
   postKey(51)
   if args.count == 4 && !args[3].isEmpty { postKey(0, text: args[3]) }
+  waitForDelivery()
 default:
   fail("unknown accessibility operation")
 }
-`;async function I(t,n){let i=F(t);try{i.setTimeout(5e3,()=>i.destroy(new Error("The macOS app is not answering"))),i.write(n+`
+`;async function I(t,n){let i=U(t);try{i.setTimeout(5e3,()=>i.destroy(new Error("The macOS app is not answering"))),i.write(n+`
 `);let r="";for await(let a of i.setEncoding("utf8"))if(r+=a,r.endsWith(`
-`))return r.trim();throw new Error("The macOS app closed its test socket")}finally{i.destroy()}}function N(t){if(!Array.isArray(t))throw new Error("macOS returned an invalid accessibility tree");return t.map(n=>{if(!z(n))throw new Error("macOS returned an invalid accessibility node");let{x:i,y:r,width:a,height:d}=n;if(typeof i!="number"||typeof r!="number"||typeof a!="number"||typeof d!="number")throw new Error("macOS returned invalid accessibility bounds");return{id:h(n.id),role:V(h(n.role)),name:h(n.name),text:h(n.text),content:h(n.content),x:i,y:r,width:a,height:d}})}async function M(t,n){let i=c(t,"Contents/Info.plist"),r=await u("plutil",["-extract","CFBundleExecutable","raw",i]);if(!r||r.includes("/"))throw new Error("Invalid macOS app executable");if(n&&await u("plutil",["-extract","CFBundleIdentifier","raw",i])!==n)throw new Error("--bundle-id does not match the macOS app");return[c(t,"Contents/MacOS",r),"-ApplePersistenceIgnoreState","YES"]}async function Q(t,n=process.env){if(!t.app)throw new Error("The macOS target requires --app <application bundle>");let i=R(t.app),r=await M(i,t.bundleId),a=await D(c(_(),"one-test-macos-")),d=()=>U(a,{recursive:!0,force:!0}),g=c(a,"accessibility"),X=c(a,"accessibility.swift");try{await Bun.write(X,K),await u("xcrun",["swiftc",X,"-o",g]),await u(g,["preflight"])}catch(p){throw await d(),p}let b=async p=>N(JSON.parse(await u(g,[String(p),"tree"])));return{close:d,snapshot:b,async open(p){let S=p.path??"/";if(S!=="/"&&!t.scheme)throw new Error("Native paths require --scheme");let v=c(a,"frames"),y=c(a,"input.sock"),E={...n,ONE_TEST_INPUT:y};t.fps&&(await Bun.write(v,""),E.ONE_TEST_FRAMES=v),p.appearance&&(E.ONE_TEST_APPEARANCE=p.appearance);let o=Bun.spawn(r,{env:E,stdout:"ignore",stderr:"inherit",windowsHide:!0}),A=(...m)=>u(g,[String(o.pid),...m]),k=async()=>{o.exitCode===null&&o.kill(),await o.exited};try{await B(()=>b(o.pid),`macOS app PID ${o.pid}`);let m=async()=>{let[e,l]=await Promise.all([b(o.pid),I(y,"identified")]),f=new Set(e.map(w=>w.id));return[...e,...N(JSON.parse(l)).filter(w=>!f.has(w.id))]};await A("activate"),S!=="/"&&await u("open",["-a",i,`${t.scheme}://${S}`]);let G=performance.now(),P=t.fps?await x(o.pid):0,T=async e=>{await A("tap",String(e.x+e.width/2),String(e.y+e.height/2))};return{pid:o.pid,snapshot:m,tap:T,settle:e=>$(()=>I(y,"unsettled"),e),async screenshot(e){let l=await I(y,`screenshot ${e}`);if(l!=="ok")throw new Error(`macOS screenshot failed: ${l}`)},async press(e){await A("press",e)},close:k,async fill(e,l){await T(e),await A("fill",l)},performance:t.fps?async()=>{let e=performance.now()-G,l=await x(o.pid),f=(await Bun.file(v).text()).trim().split(`
-`).map(s=>s.split(" ").map(Number)),w=f.slice(1).map(([s],C)=>s-f[C][0]),O=f.map(([,s])=>s).filter(s=>s>0).sort((s,C)=>s-C);return W(w,O[Math.floor(O.length/2)],l-P,e)}:void 0}}catch(m){throw await k(),m}}}}export{Q as macosTarget,M as macosTestCommand};
+`))return r.trim();throw new Error("The macOS app closed its test socket")}finally{i.destroy()}}function N(t){if(!Array.isArray(t))throw new Error("macOS returned an invalid accessibility tree");return t.map(n=>{if(!z(n))throw new Error("macOS returned an invalid accessibility node");let{x:i,y:r,width:a,height:d}=n;if(typeof i!="number"||typeof r!="number"||typeof a!="number"||typeof d!="number")throw new Error("macOS returned invalid accessibility bounds");return{id:h(n.id),role:V(h(n.role)),name:h(n.name),text:h(n.text),content:h(n.content),x:i,y:r,width:a,height:d}})}async function M(t,n){let i=c(t,"Contents/Info.plist"),r=await u("plutil",["-extract","CFBundleExecutable","raw",i]);if(!r||r.includes("/"))throw new Error("Invalid macOS app executable");if(n&&await u("plutil",["-extract","CFBundleIdentifier","raw",i])!==n)throw new Error("--bundle-id does not match the macOS app");return[c(t,"Contents/MacOS",r),"-ApplePersistenceIgnoreState","YES"]}async function Q(t,n=process.env){if(!t.app)throw new Error("The macOS target requires --app <application bundle>");let i=R(t.app),r=await M(i,t.bundleId),a=await G(c(_(),"one-test-macos-")),d=()=>F(a,{recursive:!0,force:!0}),y=c(a,"accessibility"),X=c(a,"accessibility.swift");try{await Bun.write(X,K),await u("xcrun",["swiftc",X,"-o",y]),await u(y,["preflight"])}catch(p){throw await d(),p}let b=async p=>N(JSON.parse(await u(y,[String(p),"tree"])));return{close:d,snapshot:b,async open(p){let S=p.path??"/";if(S!=="/"&&!t.scheme)throw new Error("Native paths require --scheme");let v=c(a,"frames"),A=c(a,"input.sock"),E={...n,ONE_TEST_INPUT:A};t.fps&&(await Bun.write(v,""),E.ONE_TEST_FRAMES=v),p.appearance&&(E.ONE_TEST_APPEARANCE=p.appearance);let s=Bun.spawn(r,{env:E,stdout:"ignore",stderr:"inherit",windowsHide:!0}),g=(...m)=>u(y,[String(s.pid),...m]),k=async()=>{s.exitCode===null&&s.kill(),await s.exited};try{await B(()=>b(s.pid),`macOS app PID ${s.pid}`);let m=async()=>{let[e,l]=await Promise.all([b(s.pid),I(A,"identified")]),f=new Set(e.map(w=>w.id));return[...e,...N(JSON.parse(l)).filter(w=>!f.has(w.id))]};await g("activate"),S!=="/"&&await u("open",["-a",i,`${t.scheme}://${S}`]);let P=performance.now(),D=t.fps?await O(s.pid):0,T=async e=>{await g("tap",String(e.x+e.width/2),String(e.y+e.height/2))};return{pid:s.pid,snapshot:m,tap:T,settle:e=>$(()=>I(A,"unsettled"),e),async screenshot(e){let l=await I(A,`screenshot ${e}`);if(l!=="ok")throw new Error(`macOS screenshot failed: ${l}`)},async press(e){await g("press",e)},close:k,async fill(e,l){await T(e),await g("fill",l)},performance:t.fps?async()=>{let e=performance.now()-P,l=await O(s.pid),f=(await Bun.file(v).text()).trim().split(`
+`).map(o=>o.split(" ").map(Number)),w=f.slice(1).map(([o],C)=>o-f[C][0]),x=f.map(([,o])=>o).filter(o=>o>0).sort((o,C)=>o-C);return W(w,x[Math.floor(x.length/2)],l-D,e)}:void 0}}catch(m){throw await k(),m}}}}export{Q as macosTarget,M as macosTestCommand};

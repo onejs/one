@@ -150,6 +150,24 @@ function lookup(name: string, ns: string) {
   return declarations.get(name.includes('.') ? name : ns + '.' + name)
 }
 
+// gio's closure versions of property accessors omit the GError argument.
+const dbusHandlers = new Map([
+  ['method_call_closure', 'DBusInterfaceMethodCallFunc'],
+  [
+    'get_property_closure',
+    '((connection: DBusConnection, sender: string | null, path: string, iface: string, name: string) => GLib_Variant | null)',
+  ],
+  [
+    'set_property_closure',
+    '((connection: DBusConnection, sender: string | null, path: string, iface: string, name: string, value: GLib_Variant) => boolean)',
+  ],
+  ['bus_acquired_closure', 'BusAcquiredCallback'],
+  ['name_acquired_closure', 'BusNameAcquiredCallback'],
+  ['name_lost_closure', 'BusNameLostCallback'],
+  ['name_appeared_closure', 'BusNameAppearedCallback'],
+  ['name_vanished_closure', 'BusNameVanishedCallback'],
+])
+
 const numbers = new Set([
   'gint',
   'guint',
@@ -327,8 +345,18 @@ class ModuleWriter {
       const type = this.type(param, direction === 'in' ? 'parameter' : 'result', ns)
       if (direction !== 'out') {
         const name = reserved.has(param.name) ? param.name + '_' : param.name
-        const optional = param.nullable === '1' || param['allow-none'] === '1'
-        inputs.push(`${name}: ${type}${optional ? ' | null' : ''}`)
+        const handler =
+          ns === 'Gio' && type === 'GObject_Closure' && dbusHandlers.get(name)
+        const optional =
+          param.nullable === '1' ||
+          param['allow-none'] === '1' ||
+          (ns === 'Gio' &&
+            name === 'connection' &&
+            (callable.name === 'BusNameLostCallback' ||
+              callable.name === 'BusNameVanishedCallback'))
+        inputs.push(
+          `${name}: ${type}${handler ? ' | ' + handler : ''}${optional ? ' | null' : ''}`,
+        )
       }
       if (direction !== 'in') outputs.push(type)
     })

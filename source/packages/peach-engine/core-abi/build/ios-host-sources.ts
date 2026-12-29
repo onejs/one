@@ -21,6 +21,7 @@ export function iosHostSources(options: IOSHostSourcesOptions) {
   const { plainIOS, hasOneKeyboard } = options
   const sources = [
     'PeachMount',
+    'PeachContainerHosts',
     'PeachNativeHandles',
     'PeachReservedRegions',
     'PeachSheet',
@@ -40,6 +41,7 @@ export function iosHostSources(options: IOSHostSourcesOptions) {
     ...(hasOneKeyboard ? ['PeachKeyboardViews'] : []),
     'PeachSystemBars',
     'PeachAccessibility',
+    'PeachFonts',
     'PeachText',
     'PeachTextSelection',
     'PeachFontLoader',
@@ -102,7 +104,9 @@ export function iosHostSources(options: IOSHostSourcesOptions) {
       ...(source === 'PeachPager' || source === 'PeachEffects' || source === 'PeachJSC'
         ? ['-I' + options.oneHeaders]
         : []),
-      ...(source === 'PeachMount' && hasOneKeyboard ? ['-DPEACH_ONE_KEYBOARD=1'] : []),
+      ...(source === 'PeachContainerHosts' && hasOneKeyboard
+        ? ['-DPEACH_ONE_KEYBOARD=1']
+        : []),
       ...(source === 'PeachJSC' && options.markdown ? ['-DPEACH_NATIVE_MARKDOWN=1'] : []),
       ...(source === 'PeachJSC' && plainIOS && options.sqliteIncludeDir
         ? ['-DPEACH_NATIVE_SQLITE=1', '-I' + options.sqliteIncludeDir]

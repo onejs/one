@@ -46,8 +46,6 @@ std::string scopeIdForUri(std::string_view uri);
 std::string originalAssetUri(std::string_view uri);
 
 bool readWebViewFrame(int slot, SkImage** outImage, double* outWidth, double* outHeight);
-void pushWebViewFrameOwner(uint32_t surfaceAtom, int generation);
-void popWebViewFrameOwner();
 bool publishWebViewPixelSurface(uint32_t surfaceAtom, std::string_view surfaceId,
                                 int generation, std::string_view instance,
                                 const peach_pixel_surface::Pin* pixels,

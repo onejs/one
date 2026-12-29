@@ -1,22 +1,29 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
   existsSync,
+  mkdirSync,
   readFileSync,
   readdirSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { isBunEmbedded } from '@one/bundler/bun-process'
 
-let revision: string | undefined
-export function sdkGeneratorRevision(): string {
-  if (revision) return revision
+const revisions = new Map<boolean, string>()
+export const sdkGeneratorRevision = () => revisionOf(true)
+// link parts are cut from finished tables, so an edit to them keeps every table
+export const sdkTableRevision = () => revisionOf(false)
+
+function revisionOf(linkParts: boolean): string {
+  const known = revisions.get(linkParts)
+  if (known) return known
   const hash = createHash('sha256')
   if (existsSync(join(import.meta.dirname, 'emit.ts'))) {
     for (const name of readdirSync(import.meta.dirname)
-      .filter((name) => name.endsWith('.ts'))
+      .filter((name) => name.endsWith('.ts') && (linkParts || name !== 'link-parts.ts'))
       .sort()) {
       hash
         .update(name)
@@ -28,7 +35,8 @@ export function sdkGeneratorRevision(): string {
     const entry = isBunEmbedded(Bun.main) ? process.execPath : Bun.main
     hash.update(readFileSync(entry))
   }
-  revision = hash.digest('hex')
+  const revision = hash.digest('hex')
+  revisions.set(linkParts, revision)
   return revision
 }
 
@@ -43,6 +51,27 @@ export function readSdkCacheRecord(file: string): unknown {
       return null
     throw error
   }
+}
+
+// what the compiler said about exact inputs, so a generator edit compiles only the
+// frameworks whose swift it changed. a failure without an answer is not kept
+export async function rememberSdkCheck(
+  inputs: unknown,
+  check: () => Promise<string[]>,
+): Promise<string[]> {
+  const dir = join(homedir(), '.cache', 'one', 'sdk-checks')
+  const key = createHash('sha256').update(JSON.stringify(inputs)).digest('hex')
+  const file = join(dir, key + '.json')
+  const saved = readSdkCacheRecord(file)
+  if (
+    Array.isArray(saved) &&
+    saved.every((item): item is string => typeof item === 'string')
+  )
+    return saved
+  const result = await check()
+  mkdirSync(dir, { recursive: true })
+  writeSdkCacheRecord(file, result)
+  return result
 }
 
 export function writeSdkCacheRecord(file: string, value: unknown): void {

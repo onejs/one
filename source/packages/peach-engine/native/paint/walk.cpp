@@ -1,5 +1,6 @@
 #include "walk_internal.h"
 #include "../image/image_cache.h"
+#include "include/core/SkRegion.h"
 #include "src/core/SkResourceCache.h"
 
 #include <tuple>
@@ -497,11 +498,60 @@ struct BackdropInkLayer {
     sk_sp<SkShader> ink;
     SkM44 matrix;
 };
+
+// iOS stripe captures put the 4pt grabber's sampling strip at 14pt high.
+// choose one polarity, then average the clamped inks with a roughly half-width
+// gaussian. the coprime stride distributes the taps vertically too.
+sk_sp<SkShader> adaptivePlusInk(SkCanvas* canvas, const SkRect& box,
+                               const peach_style_store::BackdropRecord& style) {
+    auto backdrop = glassPrograms.captureBackdrop(canvas, box.makeOutset(0, 1.25f * box.height()));
+    if (!backdrop || box.isEmpty()) return nullptr;
+    static const auto effect = [] {
+        auto [made, error] = SkRuntimeEffect::MakeForShader(SkString(R"(
+uniform shader backdrop;
+uniform float3 darker;
+uniform float3 lighter;
+uniform float split;
+uniform float4 strip;
+half4 main(float2 p) {
+    float3 total = float3(0), low = float3(0), high = float3(0);
+    float weight = 0;
+    for (int i = 0; i < 30; ++i) {
+        float t = (float(i) + 0.5) / 30.0;
+        float2 q = strip.xy + (float2(t, fract(t * 11.0)) - 0.5) * strip.zw;
+        float3 d = float3(backdrop.eval(q).rgb);
+        total += d;
+        float dx = (p.x - q.x) / strip.z;
+        float w = exp(-2.2 * dx * dx);
+        low += w * max(float3(0), d + darker - 1);
+        high += w * min(float3(1), d + lighter);
+        weight += w;
+    }
+    float luma = dot(total, float3(0.2126, 0.7152, 0.0722));
+    return half4(half3((luma > split * 30 ? low : high) / weight), 1);
+})"));
+        if (!made) peach_fatal(error.c_str());
+        return made;
+    }();
+    const auto colors = style.plusUniforms(peach_paint::policyContext.dark);
+    float u[11];
+    std::copy(colors.begin(), colors.end(), u);
+    u[7] = box.centerX();
+    u[8] = box.centerY();
+    u[9] = box.width();
+    u[10] = box.height() * 3.5f;
+    SkRuntimeEffect::ChildPtr child[] = {std::move(backdrop)};
+    return effect->makeShader(SkData::MakeWithCopy(u, sizeof(u)), child);
+}
+
 bool openBackdropInkLayer(SkCanvas* canvas, SkBlender* blender, const SkRect* bounds,
+                          const peach_style_store::BackdropRecord& style, const SkRect& box,
                           BackdropInkLayer& layer) {
-    if (!glassPrograms.capturing()) return false;
-    layer.ink = backdropMatrixShader(canvas, blender,
-                                     bounds ? *bounds : canvas->getLocalClipBounds());
+    if (style.plusColors == peach_style_store::kAdaptivePlusVibrancy)
+        layer.ink = adaptivePlusInk(canvas, box, style);
+    else if (glassPrograms.capturing())
+        layer.ink = backdropMatrixShader(canvas, blender,
+                                         bounds ? *bounds : canvas->getLocalClipBounds());
     if (!layer.ink) return false;
     layer.matrix = canvas->getLocalToDevice();
     canvas->saveLayer(bounds, nullptr);
@@ -564,7 +614,19 @@ half4 main(half4 src, half4 dst) {
 half3 d = dst.a > 0 ? dst.rgb / dst.a : half3(0);
 half3 v = clamp(half3(matrix * float3(d) + bias), half3(0), half3(1));
 half weight = half(clamp(dot(coverage, float4(float3(d), 1)), 0, 1));
-return half4(mix(dst.rgb, v * dst.a, weight * src.a), dst.a);
+half4 result = half4(mix(dst.rgb, v * dst.a, weight * src.a), dst.a);
+if (coverage.w > 1.5) {
+  float3 rows = matrix * float3(1);
+  float share = dot(rows, float3(1)) / 3;
+  float3 ink = bias;
+  if (coverage.w > 2.5) {
+    ink += rows;
+    share = min(share, min(ink.r, min(ink.g, ink.b)));
+    ink -= share;
+  }
+  result += half4(float4(ink, 1 - share)) * src.a * (1 - dst.a);
+}
+return result;
 })",
         R"(half4 main(half4 src, half4 dst) {
 half3 lit = dst.a > 0 ? (src.a - 2 * src.rgb) * dst.rgb * dst.rgb / dst.a + 2 * src.rgb * dst.rgb : half3(0);
@@ -1389,14 +1451,17 @@ bool simpleGradientMaskShader(const Walk& walk, int slot, double childX, double 
     return true;
 }
 
-bool simpleVariableBlurChild(const Walk& walk, int slot, double pathGen) {
+// masked content needs a single leaf at full opacity. when gathering the
+// sampling outset, plain tint boxes and groups of these blurs are also safe.
+bool simpleVariableBlurChild(const Walk& walk, int slot, double pathGen, double* outset = nullptr) {
     const int32_t* i = ints(slot);
     const double* d = doubles(slot);
-    if (i[kPaintKind] != kKindBox || i[kFirstChild] >= 0 || peach_text_input::isField(slot))
+    if (i[kPaintKind] != kKindBox || peach_text_input::isField(slot))
         return false;
     const double stamp = paintClassificationStamp(d);
     if (stamp < d[kSubGen] || stamp < pathGen || stamp < walk.floor) return false;
-    if (d[kOpacity] < 1 || d[kZoomScale] != 0 ||
+    if ((!outset && (i[kFirstChild] >= 0 || d[kOpacity] < 1)) ||
+        (outset && (i[kFlags] & kPresentedBox)) || d[kZoomScale] != 0 ||
         (i[kFlags] & (kTransform | kTransformStyle | kHoisted | kHoistHost | kMaskSlot |
                       kPortalView | kPortalHost | kSourceLayerProjection | kStickyHeader |
                       kDisplayContents | kSwiftUIOpacity)) ||
@@ -1406,8 +1471,9 @@ bool simpleVariableBlurChild(const Walk& walk, int slot, double pathGen) {
     const int forbidden = kPaintGradient | kPaintBorder | kPaintShadow |
                           kPaintOutline | kPaintGlass | kPaintBlendLayer | kPaintMixBlend |
                           kPaintClip;
-    if ((bits & (kPaintMaterial | forbidden)) != kPaintMaterial) return false;
-    if ((bits & kPaintFill) && floats(slot)[kFill + 3] > 0.001f) return false;
+    if (bits & forbidden) return false;
+    if (!outset && (!(bits & kPaintMaterial) ||
+                    ((bits & kPaintFill) && floats(slot)[kFill + 3] > 0.001f))) return false;
     if (peach_paint::nodeFacts(slot).gradientMask || peach_paint::nodeFacts(slot).cssClip ||
         peach_paint::nodeFacts(slot).cssBlendIsolation || glassEdge(slot) ||
         androidRipple(slot) || androidSwitch(slot) || peach_activity_indicator::hasPaint(slot) ||
@@ -1420,12 +1486,28 @@ bool simpleVariableBlurChild(const Walk& walk, int slot, double pathGen) {
     if ((slot < static_cast<int>(fadingEdges.size()) && fadingEdges[slot].edges) ||
         drawsIndicatorInWalk(slot))
         return false;
+    if (!(bits & kPaintMaterial)) {
+        if (bits & ~(kPaintFill | kPaintAntialias | kPaintFold | kPaintLayer | kPaintSizeFree |
+                     kPaintCaRounded)) return false;
+        const double childGen = std::max(pathGen, doubles(slot)[kSelfGen]);
+        for (int child = ints(slot)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling])
+            if (!simpleVariableBlurChild(walk, child, childGen, outset)) return false;
+        return true;
+    }
+    if (ints(slot)[kFirstChild] >= 0) return false;
     const MaterialRecord* mat = materialRecord(slot);
     if (!mat) return false;
     const MaterialRecord& m = *mat;
-    return !m.cssBackdrop && !m.captureOnly && (m.flags & kMaterialVariable) &&
-           !(m.flags & (kMaterialCapture | kMaterialBlur)) &&
-           variableBlurs.find(slot) != variableBlurs.end();
+    if (m.cssBackdrop || m.captureOnly || !(m.flags & kMaterialVariable) ||
+        (m.flags & (kMaterialCapture | kMaterialBlur))) return false;
+    const auto blur = variableBlurs.find(slot);
+    if (blur == variableBlurs.end()) return false;
+    // paintVariableBlur snaps outward to the panel grid. normal fill doubles its step.
+    if (outset) {
+        if (!(blur->second.factor > 0)) return false;
+        *outset = std::max(*outset, 2 * blur->second.factor + 1);
+    }
+    return true;
 }
 
 bool simpleDirectMaskedChild(const Walk& walk, int slot, double pathGen) {
@@ -1952,7 +2034,7 @@ bool restsOnPixels(const Walk& walk, const SkMatrix& total) {
 std::vector<int> containedGlass;
 
 bool drawGlassBox(Walk& walk, int slot, double x, double y, double w, double h,
-                  double pathGen) {
+                  double pathGen, std::unique_ptr<peach_uikit_glass::HighlightLayer>* highlight = nullptr) {
     SkCanvas* canvas = walk.canvas;
     // the backdrop image belongs to the compositor, so the producer's
     // portable program cannot bind it.
@@ -1962,7 +2044,7 @@ bool drawGlassBox(Walk& walk, int slot, double x, double y, double w, double h,
          peach_paint::policyStyle(slot, "_liquidGlassSdf").truthy()))
         peach_glass_author::author(slot);
     const peach_glass::Key key = glassKey(walk, slot, x, y, w, h, pathGen);
-    const bool glass = glassPrograms.draw(canvas, slot, key, walk.flags & kWalkMaskedContent);
+    const bool glass = glassPrograms.draw(canvas, slot, key, walk.flags & kWalkMaskedContent, highlight);
     if (glassPrograms.lastMoved() && !glassPrograms.lastMovedDev().isEmpty()) {
         const SkRect& r = glassPrograms.lastMovedDev();
         canvas->save();
@@ -1973,7 +2055,7 @@ bool drawGlassBox(Walk& walk, int slot, double x, double y, double w, double h,
     return glass;
 }
 
-// the glass views under `parent` in paint order, each under its own transform, clip and opacity
+// uikit draws the glass in the container's space. intervening views clip their content only.
 template <typename Draw>
 void eachContainedGlass(Walk& walk, int parent, double originX, double originY, double pathGen,
                         const Draw& draw) {
@@ -2005,38 +2087,33 @@ void eachContainedGlass(Walk& walk, int parent, double originX, double originY, 
         if (effect.glass) {
             draw(slot, x, y, w, h, generation);
             // authoring a glass can move the tables
-            i = ints(slot);
             d = doubles(slot);
-        }
-        if (i[kPaintBits] & kPaintClip) {
-            const double* r = d + kRadii;
-            SkVector corners[4];
-            for (int corner = 0; corner < 4; ++corner)
-                corners[corner].set(static_cast<float>(r[corner]), static_cast<float>(r[corner]));
-            SkRRect shape;
-            shape.setRectRadii(SkRect::MakeXYWH(x, y, w, h), corners);
-            walk.canvas->clipRRect(shape, true);
         }
         eachContainedGlass(walk, slot, x - d[kScrollX], y - d[kScrollY], generation, draw);
     }
     order.resize(base);
 }
 
-// uikit draws every glass view in a container, nested ones included, over what lies behind the
-// container and under all of their content (RAN iOS 27.0, UIGlassContainerEffect)
+// each material reads the same backdrop. uikit also draws all the glass below the content.
 void walkGlassContainer(Walk& walk, int slot, double childX, double childY, double txOffX,
                         double txOffY, const Clip* clip, double pathGen) {
     walk.unrecorded++;
+    const bool uiKit = peach_style_store::effectRecord(slot).containerUiKit;
     const size_t base = containedGlass.size();
     SkRect region = SkRect::MakeEmpty();
     eachContainedGlass(walk, slot, childX, childY, pathGen,
                        [&](int glass, double x, double y, double w, double h, double) {
-        containedGlass.push_back(glass);
+        if (uiKit) containedGlass.push_back(glass);
         const float pad = static_cast<float>(peach_style_store::effectRecord(glass).glassPadding + 48);
         region.join(walk.canvas->getTotalMatrix().mapRect(
                 SkRect::MakeXYWH(x, y, w, h).makeOutset(pad, pad)));
     });
     auto outer = glassPrograms.holdBackdrop(region.roundOut());
+    if (!uiKit) {
+        walkChildren(walk, slot, childX, childY, txOffX, txOffY, clip, pathGen);
+        glassPrograms.restoreBackdrop(std::move(outer));
+        return;
+    }
     eachContainedGlass(walk, slot, childX, childY, pathGen,
                        [&](int glass, double x, double y, double w, double h, double generation) {
         drawGlassBox(walk, glass, x, y, w, h, generation);
@@ -2116,10 +2193,9 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     const bool cssBackdrop = mat && mat->cssBackdrop;
     const bool gradientMask = !capturingBackdrop && peach_paint::nodeFacts(slot).gradientMask &&
                               !drawsWireframe();
-    const bool clipDiff = peach_style_store::effectRecord(slot).clipDifference && !drawsWireframe();
-    const bool cssClip =
-        (!capturingBackdrop && peach_paint::nodeFacts(slot).cssClip && !drawsWireframe()) ||
-        clipDiff;
+    const bool cssClip = peach_paint::nodeFacts(slot).cssClip && !drawsWireframe() &&
+        (!capturingBackdrop || std::holds_alternative<peach_style_store::ClipDifference>(
+            peach_style_store::effectRecord(slot).clipPath));
     const bool fold = !filterOpacity && !distributed && (bits & kPaintFold) && opacity < 1;
     // a shared material copy walks hosted content at the copy's origin, outside
     // the source layer's retained chunks.
@@ -2139,7 +2215,8 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
             if (outer) glassPrograms.leaveLayer(std::move(*outer));
         }
     } groupGlass;
-    const auto openOpacityLayer = [&](double x, double y, double w, double h, bool transform = false) {
+    const auto openOpacityLayer = [&](double x, double y, double w, double h, bool transform = false,
+                                      bool clipBlur = false) {
         double bounds[4];
         const int bounded = layerBounds(walk, slot, x, y, w, h, transform, bounds);
         const bool seeded = cssBackdrop || peach_style_store::backdropSubtreeReads(slot) ||
@@ -2150,6 +2227,28 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         const SkRect rect = SkRect::MakeLTRB(
                 static_cast<float>(bounds[0]), static_cast<float>(bounds[1]),
                 static_cast<float>(bounds[2]), static_cast<float>(bounds[3]));
+        const int saveCount = canvas->getSaveCount();
+#if PEACH_CPU_GLASS_RASTER
+        // skia ignores saveLayer bounds with an initialized backdrop and a custom
+        // blender. outside the sampled group the blend mixes identical pixels.
+        if (clipBlur && seeded && bounded && !rect.isEmpty() && !drawsWireframe() &&
+            !(walk.flags & kWalkRecording)) {
+            const SkMatrix matrix = canvas->getTotalMatrix();
+            const auto* device = SkCanvasPriv::TopDevice(canvas);
+            double outset = 0;
+            if (matrix.isScaleTranslate() && matrix.getScaleX() > 0 && matrix.getScaleY() > 0 &&
+                device->isPixelAlignedToGlobal() &&
+                (device->imageInfo().colorType() == kRGBA_8888_SkColorType ||
+                 device->imageInfo().colorType() == kRGBA_F16_SkColorType) &&
+                simpleVariableBlurChild(walk, slot, pathGen, &outset) && outset > 0) {
+                const auto area = matrix.mapRect(rect).makeOutset(outset, outset);
+                if (area.isFinite() && !area.roundOut().contains(canvas->getDeviceClipBounds())) {
+                    canvas->save();
+                    canvas->clipRegion(SkRegion(area.roundOut()));
+                }
+            }
+        }
+#endif
         SkPaint paint;
         if (seeded) peach_backdrop::opacityPaint(paint, opacity);
         else paint.setAlphaf(opacity);
@@ -2160,6 +2259,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
                                         peach_uikit_glass::backdropF16Flag(canvas)
                               : 0));
         if (seeded) groupGlass.enter(canvas, true, from);
+        return saveCount;
     };
     double x, y, w, h;
     // an empty box can paint an outline, cast a spread shadow, or contain unclipped paint
@@ -2270,7 +2370,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     // layer, and any in a pass no host layer holds in
     const bool glassContainer = !prewarm && !walk.sourceShared && !drawsWireframe() &&
             !(walk.flags & kWalkBackdropMask) && !(walk.flags & kWalkMaskedContent) &&
-            peach_style_store::effectRecord(slot).containerUiKit;
+            peach_paint::sharesGlassBackdrop(slot);
     bool liveHost =
             host && !prewarm &&
             (i[kFirstChild] < 0 || glassContainer ||
@@ -2370,16 +2470,18 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     const bool backdropOpacity = backdropBeforeContent && !distributed && opacity < 1;
     const auto clipPath = [&] {
         if (!cssClip) return;
-        if (clipDiff) {
-            const double* b = peach_style_store::effectRecord(slot).clipDifferenceBox;
+        auto& path = peach_style_store::effectRecord(slot).clipPath;
+        if (const auto* box = std::get_if<peach_style_store::ClipDifference>(&path)) {
+            const auto& b = *box;
             peach_box::clipContinuousDifference(
                 canvas, x + b[0], y + b[1], b[2], b[3], {b[4], b[5], b[6], b[7]});
             return;
         }
         namespace clip = peach_paint::css_clip;
-        const auto& shape = clip::shapes.at(slot);
-        if (shape.legacy) canvas->clipRect(clip::legacyRect(shape, w, h).makeOffset(x, y));
-        if (shape.type != 'n') canvas->clipPath(clip::resolve(slot, w, h, d + kRadii)
+        auto* shape = clip::parsedShape(slot);
+        if (!shape) return;
+        if (shape->legacy) canvas->clipRect(clip::legacyRect(*shape, w, h).makeOffset(x, y));
+        if (shape->type != 'n') canvas->clipPath(clip::resolve(*shape, slot, w, h, d + kRadii)
             .makeOffset(x, y), SkClipOp::kIntersect, true);
     };
     if (backdropOpacity) openOpacityLayer(x, y, w, h, transformed);
@@ -2465,9 +2567,11 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
             const bool recording = (walk.flags & kWalkRecording) != 0;
             const bool isMatrixSlot = slot < static_cast<int>(slotBackdropMatrix.size()) &&
                                       slotBackdropMatrix[slot] && !recording;
-            if (isMatrixSlot || (!recording && peach_style_store::backdropRecord(slot).plus)) {
+            const auto& backdrop = peach_style_store::backdropRecord(slot);
+            if (!recording && (isMatrixSlot || backdrop.plus)) {
                 blendInked = openBackdropInkLayer(canvas, slotBlender(slot),
-                                                  (bounded & 1) ? &rect : nullptr, blendInk);
+                                                  (bounded & 1) ? &rect : nullptr, backdrop,
+                                                  SkRect::MakeXYWH(x, y, w, h), blendInk);
                 if (!blendInked && isMatrixSlot && (bounded & 1)) {
                     SkIRect need;
                     if (auto backdrop = glassPrograms.captureMatrixBackdrop(canvas, rect, need)) {
@@ -2742,8 +2846,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
                           (singlePathSubtree(walk, slot, pathGen) ||
                            foldableBackdropOpacity(walk, slot, pathGen));
     if (pathFold) walk.pathAlpha *= static_cast<float>(opacity);
-    const bool layer = layeredOpacity && !pathFold;
-    if (layer) openOpacityLayer(x, y, w, h);
+    const int layer = layeredOpacity && !pathFold ? openOpacityLayer(x, y, w, h, false, true) : 0;
 
     // a material tint multiplies a fill that is the one paint of its node, and
     // the finished subtree of any other in a layer (or direct color-filter pass
@@ -2951,6 +3054,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     const bool postOwnOpacity = ownOpacity && !foldSwiftUIFill && postHasPaint && !tintOpacity;
     if (postOwnOpacity) canvas->saveLayerAlphaf(boundedOpacity ? &opacityBounds : nullptr, walk.swiftUIOpacity);
     bool glass = false;
+    std::unique_ptr<peach_uikit_glass::HighlightLayer> glassHighlight;
     // a replaying container poses its members' glass each frame, and paints out
     // the ids it removed in its own glass when it has one
     // 1 a member, 2 a container, 3 a container holding only removed ids
@@ -3029,7 +3133,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         }
     } else if (glassBox) {
         walk.unrecorded++;
-        glass = drawGlassBox(walk, slot, x, y, w, h, childPathGen);
+        glass = drawGlassBox(walk, slot, x, y, w, h, childPathGen, &glassHighlight);
     }
     if (glassBox && glassMorph == 1 && glassExtent[2] > 0)
         glassAnimationDamage(walk, canvas, x + glassExtent[0], y + glassExtent[1], glassExtent[2],
@@ -3399,7 +3503,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         }
         if (contentLayer) canvas->restoreToCount(contentLayer);
         tintLayer.close(canvas);
-        if (layer) canvas->restore();
+        if (layer) canvas->restoreToCount(layer);
         if (filterLayer) canvas->restore();
         if (filterDevice) canvas->restore();
         if (filterClip) canvas->restore();
@@ -3662,6 +3766,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     if (drawsIndicatorInWalk(slot))
         drawIndicator(canvas, slot, x, y, w, h);
     if (glassMorph > 1) drawGlassContainerContent(walk, slot, x, y);
+    if (glassHighlight) canvas->drawRect(glassHighlight->bounds, glassHighlight->paint);
     if (glowOverClip) canvas->restore();
     if (!wireframe && !(walk.flags & kWalkPrewarm) && w > 0 && h > 0) {
         const auto* appearance = peach_core_scene::controllerAppearanceAt(slot);
@@ -4384,6 +4489,11 @@ bool outsideDamage(const Walk& walk, const SkMatrix& m, double x, double y,
 // that makes no surface draws the picture
 bool backingDraw(Walk& walk, int slot, const sk_sp<SkPicture>& picture, const SkRect& localBounds,
                  double x, double y) {
+    if (walk.viewRight > 0 && walk.viewBottom > 0 && localBounds.isFinite() &&
+        !localBounds.isEmpty() &&
+        static_cast<double>(localBounds.width()) * localBounds.height() >
+                peach_paint::kMaxSingleBackingScreens * walk.viewRight * walk.viewBottom)
+        return false;
     bool rastered = false;
     const Backing* backing = backings.raster(walk.canvas, picture, localBounds, walk.dpr,
                                             hosts.params.maxSidePx, motionMaxBytes, walk.frameMs, rastered);
@@ -6973,6 +7083,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_paint_backings_clear(SkCanvas* canvas
         glassMaterial.clear();
         variableBlur.clear();
         peach_uikit_glass::SdfDisplacementDraw::clearCache();
+        damages.dropAllBases();
+        peach_box_clear_shadow_masks();
+        clearRimShadowImages();
     }
     const uintptr_t targetId = reinterpret_cast<uintptr_t>(canvas);
     releaseScrollBackings(targetId);
@@ -7389,7 +7502,7 @@ extern "C" void peach_paint_flush_memo(int active) {
 
 int buildBoxPaint(int slot) {
     using namespace peach_scene;
-    const bool dark = policyContext.dark;
+    const bool dark = policyGlassDark(slot);
     const double w = policyNumber(slot,kWidth), h = policyNumber(slot,kHeight);
     const auto* sfPtr = findStyleFacts(slot);
     const auto* derived = peach_style_store::authoredDerivedStyles(slot);

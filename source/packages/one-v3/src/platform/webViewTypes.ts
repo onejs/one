@@ -1,5 +1,7 @@
 import type { CSSProperties, Ref } from 'react'
 
+export const focusDOMInput = Symbol()
+
 export type WebViewNavigation = {
   url: string
   title?: string

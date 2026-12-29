@@ -6,17 +6,24 @@ import type { AppRuntime } from './routeRoot'
 // a link, or any other control that names the route it opens, as a tab bar item does
 export const prefetchTargets = 'a[href],[data-one-prefetch]'
 
-function localHref(link: HTMLElement) {
+export type PrefetchTarget = {
+  href: string
+  location: Location
+  mode: 'code' | 'prefetch'
+}
+
+function localHref(link: HTMLElement, hint: string | undefined) {
   if (
     (link instanceof HTMLAnchorElement &&
       ((link.target && link.target !== '_self') ||
         link.hasAttribute('download') ||
         link.relList.contains('external'))) ||
     link.getAttribute('aria-disabled') === 'true' ||
-    link.dataset.onePrefetch === ''
+    hint === ''
   )
     return
-  const href = link.dataset.onePrefetch ?? link.getAttribute('href')
+  const href =
+    hint && hint !== 'code' ? hint : link.dataset.oneLink || link.getAttribute('href')
   if (!href || (!href.startsWith('/') && !href.startsWith(window.location.origin))) return
   const url = new URL(href, window.location.href)
   if (url.origin === window.location.origin)
@@ -25,26 +32,36 @@ function localHref(link: HTMLElement) {
 
 export function connectLinkPrefetch(
   navigation: NavigationSession,
-  runtime: Pick<AppRuntime, 'loaders' | 'preload'>,
+  runtime: Pick<AppRuntime, 'loaders' | 'modules' | 'preload'>,
   mode = 'intent',
 ) {
   if (mode === 'false') return () => {}
   const controller = new AbortController()
   const listener = { passive: true, signal: controller.signal }
-  const targets = new WeakMap<HTMLElement, { href: string; location?: Location }>()
+  const targets = new WeakMap<HTMLElement, PrefetchTarget>()
+  const browser: Navigator & { connection?: { saveData?: boolean } } = navigator
   function target(link: HTMLElement) {
-    const href = localHref(link)
+    const hint = link.dataset.onePrefetch
+    const code = hint === 'code'
+    if (code && browser.connection?.saveData) return
+    const href = localHref(link, hint)
     if (!href) return
     let resolved = targets.get(link)
-    if (resolved?.href !== href) {
-      resolved = { href, location: navigation.resolve(href) }
+    const mode = code ? 'code' : 'prefetch'
+    if (resolved?.href !== href || resolved.mode !== mode) {
+      const location = navigation.resolve(href)
+      if (!location?.match) return
+      resolved = { href, location, mode }
       targets.set(link, resolved)
     }
-    const location = resolved.location
-    if (location?.match && !runtime.loaders.isPrepared(location)) return location
+    const { location } = resolved
+    if (code) {
+      if (location.match && runtime.modules.getPreloaded(location.match.route)) return
+    } else if (runtime.loaders.isPrepared(location)) return
+    return resolved
   }
-  function prefetch(location: Location | undefined) {
-    if (location) void runtime.preload(location, false).catch(() => {})
+  function prefetch(link: PrefetchTarget | undefined) {
+    if (link) void runtime.preload(link.location, link.mode).catch(() => {})
   }
   if (mode !== 'viewport') {
     // a touch reaches mouseover only as it lifts, so a press starts preparing at touch down

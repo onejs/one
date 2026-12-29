@@ -68,6 +68,9 @@ struct PeachTableWindowReport;
 - (double)nextTask;
 - (void)setDevice:(peach_device)device;
 - (void)setTitlebarArea:(peach_rect)area;
+// the page's own color-scheme, unspecified while it follows the device
+- (UIUserInterfaceStyle)pageStyle;
+- (void)pageStyleChanged:(UIUserInterfaceStyle)style;
 - (void)contentSizeChanged;
 - (NSDictionary*)commands;
 - (BOOL)runCommand:(NSString*)identifier;

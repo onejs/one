@@ -558,6 +558,9 @@ export declare class LocalSocketAddress_Namespace extends java_lang_Enum<LocalSo
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : LocalSocketAddress_Namespace
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : LocalSocketAddress_Namespace[]
   static readonly ABSTRACT: LocalSocketAddress_Namespace
   static readonly FILESYSTEM: LocalSocketAddress_Namespace
   static readonly RESERVED: LocalSocketAddress_Namespace
@@ -714,6 +717,9 @@ export declare class MailTo extends java_lang_Object {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : NetworkInfo_DetailedState
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : NetworkInfo_DetailedState[]
   static readonly AUTHENTICATING: NetworkInfo_DetailedState
   static readonly BLOCKED: NetworkInfo_DetailedState
   static readonly CAPTIVE_PORTAL_CHECK: NetworkInfo_DetailedState
@@ -735,6 +741,9 @@ export declare class MailTo extends java_lang_Object {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : NetworkInfo_State
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : NetworkInfo_State[]
   static readonly CONNECTED: NetworkInfo_State
   static readonly CONNECTING: NetworkInfo_State
   static readonly DISCONNECTED: NetworkInfo_State

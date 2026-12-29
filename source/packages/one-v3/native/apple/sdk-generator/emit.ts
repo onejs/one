@@ -27,7 +27,7 @@ import {
   swiftPropertyType,
   swiftType,
 } from './swiftEmission'
-import { appleSdkTargets, type AppleSdkPlatform } from './target'
+import { appleSdkTargets, frameworkFlag, type AppleSdkPlatform } from './target'
 import {
   parameterDefaults,
   parameterType,
@@ -359,17 +359,20 @@ export function emitModule(
   bridge: Bridge,
   all: Map<string, Symbol>,
   exclude = new Map<string, string>(),
-  {
-    conformancesOnly = false,
-    omitConformances = false,
-    table = graph.module,
-    nativeName = graph.module,
-    entryIds,
-    protocolUsrs,
-    unlinked,
-    warm,
-  }: EmitOptions = {},
-): ModuleOutput {
+  { unlinked, ...options }: EmitOptions = {},
+) {
+  return moduleEmitter(graph, bridge, all, exclude, unlinked)(options)
+}
+
+// walks a framework once. each call of the result renders the entries it selects, so a
+// framework split into many tables costs one walk
+export function moduleEmitter(
+  graph: Graph,
+  bridge: Bridge,
+  all: Map<string, Symbol>,
+  exclude: Map<string, string>,
+  unlinked?: ReadonlySet<string>,
+) {
   const { platform } = graph
   const { domain } = appleSdkTargets[platform]
   const byUsr = new Map(graph.symbols.map((s) => [s.identifier.precise, s]))
@@ -1483,99 +1486,120 @@ export function emitModule(
 
   entries.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
   assignEntryIds(entries)
-  const selectedEntries =
-    entryIds === undefined ? entries : entries.filter((entry) => entryIds.has(entry.id))
-  // swift needs a second import to pass a type the framework's own import does
-  // not bring, and that framework is one the app launches without. its entries
-  // compile only into an app that asks for it.
-  const cold = warm
-    ? [...imports].filter((m) => m !== graph.module && m !== 'Foundation' && !warm.has(m))
-    : []
-  if (cold.length)
-    for (const entry of selectedEntries) {
-      const modules = new Set(
-        entryUsrs(entry).map((usr) => bridge.index.get(usr)?.module),
-      )
-      const requires = cold.filter((m) => modules.has(m))
-      if (requires.length) entry.requires = requires
-    }
-  // the table opens the receiver as the owner's protocol, whose extension
-  // holds the member bodies with the owner's generic parameters in scope
-  const openings = [...opened].flatMap(([ownerUsr, { info, value, bodies }]) => {
-    const selectedBodies = [...bodies].filter(
-      ([entry]) => entryIds === undefined || entryIds.has(entry.id),
-    )
-    if (!selectedBodies.length) return []
-    const protocol = `OneSDKOpen_${nativeName}_${info.path.join('_').replace(/\W/g, '_')}`
-    // a member writing a value receiver goes through a mutating requirement,
-    // and the table writes the opened value back to the handle
-    const method = ({ isAsync }: Entry, mutates: boolean) =>
-      `${mutates ? 'Mutate' : ''}${isAsync ? 'Async' : mutates ? '' : 'Sync'}`
-    // framework tables share one native module and can extend the same owner.
-    // scope witnesses as well as protocols so each table keeps its own bodies.
-    const witness = (name: string) => `oneSDK${name}_${nativeName}`
-    const signature = (name: string, conforming: boolean) =>
-      `${name.startsWith('Mutate') && (value || !conforming) ? 'mutating ' : ''}func ${witness(name)}(_ id: Int64, _ c: OneSDKCall) ${name.endsWith('Async') ? 'async ' : ''}throws -> Any`
-    const names = ['Sync', 'Async', 'Mutate', 'MutateAsync']
-    const methods = names.map((name) => {
-      const cases = selectedBodies
-        .filter(([entry, { mutates }]) => method(entry, mutates) === name)
-        .sort(([a], [b]) => a.id - b.id)
-        .map(([entry, { body }]) =>
-          gate(entry, `    case ${entry.id}: ${body}`, platform),
+  return emit
+
+  function emit({
+    conformancesOnly = false,
+    omitConformances = false,
+    table = graph.module,
+    nativeName = graph.module,
+    entryIds,
+    protocolUsrs,
+    warm,
+  }: Omit<EmitOptions, 'unlinked'> = {}): ModuleOutput {
+    // rendering writes to entries, so each render has its own
+    const copies = new Map<Entry, Entry>()
+    for (const entry of entries)
+      if (entryIds === undefined || entryIds.has(entry.id))
+        copies.set(entry, { ...entry })
+    const selectedEntries = [...copies.values()]
+    const omitted = [...skipped]
+    // swift needs a second import to pass a type the framework's own import does
+    // not bring, and that framework is one the app launches without. its entries
+    // compile only into an app that asks for it.
+    const cold = warm
+      ? [...imports].filter(
+          (m) => m !== graph.module && m !== 'Foundation' && !warm.has(m),
         )
-      return `  ${signature(name, true)} {
+      : []
+    if (cold.length)
+      for (const entry of selectedEntries) {
+        const modules = new Set(
+          entryUsrs(entry).map((usr) => bridge.index.get(usr)?.module),
+        )
+        const requires = cold.filter((m) => modules.has(m))
+        if (requires.length) entry.requires = requires
+      }
+    // the table opens the receiver as the owner's protocol, whose extension
+    // holds the member bodies with the owner's generic parameters in scope
+    const openings = [...opened].flatMap(([ownerUsr, { info, value, bodies }]) => {
+      const selectedBodies = [...bodies].flatMap(
+        ([entry, body]): [Entry, typeof body][] => {
+          const copy = copies.get(entry)
+          return copy ? [[copy, body]] : []
+        },
+      )
+      if (!selectedBodies.length) return []
+      const protocol = `OneSDKOpen_${nativeName}_${info.path.join('_').replace(/\W/g, '_')}`
+      // a member writing a value receiver goes through a mutating requirement,
+      // and the table writes the opened value back to the handle
+      const method = ({ isAsync }: Entry, mutates: boolean) =>
+        `${mutates ? 'Mutate' : ''}${isAsync ? 'Async' : mutates ? '' : 'Sync'}`
+      // framework tables share one native module and can extend the same owner.
+      // scope witnesses as well as protocols so each table keeps its own bodies.
+      const witness = (name: string) => `oneSDK${name}_${nativeName}`
+      const signature = (name: string, conforming: boolean) =>
+        `${name.startsWith('Mutate') && (value || !conforming) ? 'mutating ' : ''}func ${witness(name)}(_ id: Int64, _ c: OneSDKCall) ${name.endsWith('Async') ? 'async ' : ''}throws -> Any`
+      const names = ['Sync', 'Async', 'Mutate', 'MutateAsync']
+      const methods = names.map((name) => {
+        const cases = selectedBodies
+          .filter(([entry, { mutates }]) => method(entry, mutates) === name)
+          .sort(([a], [b]) => a.id - b.id)
+          .map(([entry, { body }]) =>
+            gate(entry, `    case ${entry.id}: ${body}`, platform),
+          )
+        return `  ${signature(name, true)} {
     switch id {
 ${cases.map((line) => `${line}\n`).join('')}    default: throw OneSDKError.unknownSymbol("${graph.module}.\\(id)")
     }
   }`
-    })
-    for (const [entry, { mutates }] of selectedBodies) {
-      const call = `try ${entry.isAsync ? 'await ' : ''}o.${witness(method(entry, mutates))}(${entry.id}, c)`
-      entry.swift = mutates
-        ? `var o: any ${protocol} = try c.receiver(); let r = ${call}; c.setReceiver(o); return r`
-        : `let o: any ${protocol} = try c.receiver(); return ${call}`
-    }
-    const version = availableFrom(ownerUsr, [])
-    return `// open ${ownerUsr}
+      })
+      for (const [entry, { mutates }] of selectedBodies) {
+        const call = `try ${entry.isAsync ? 'await ' : ''}o.${witness(method(entry, mutates))}(${entry.id}, c)`
+        entry.swift = mutates
+          ? `var o: any ${protocol} = try c.receiver(); let r = ${call}; c.setReceiver(o); return r`
+          : `let o: any ${protocol} = try c.receiver(); return ${call}`
+      }
+      const version = availableFrom(ownerUsr, [])
+      return `// open ${ownerUsr}
 protocol ${protocol} {
 ${names.map((name) => `  ${signature(name, false)}`).join('\n')}
 }
 ${needsCheck(version, platform) ? `@available(${domain} ${version}, *)\n` : ''}extension ${info.module}.${info.path.map(quote).join('.')}: ${protocol} {
 ${methods.join('\n')}
 }`
-  })
-  // public getters can await main; key-path observation already runs on that actor.
-  // decided here, while swift bodies exist; app manifests keep only the kind
-  for (const e of selectedEntries) {
-    if (
-      e.kind !== 'get' ||
-      e.isAsync ||
-      e.receiver?.k !== 'named' ||
-      !e.swift.includes(observedGetter(e))
-    )
-      continue
-    if (e.usr.startsWith('c:objc(')) e.observation = 'kvo'
-    else if (bridge.index.get(e.receiver.usr ?? '')?.conformsTo?.includes(OBSERVABLE))
-      e.observation = 'tracking'
-  }
-  const classNames = new Map<string, string>()
-  if (!conformancesOnly) {
-    const classUSR = 'c:objc(cs)'
-    for (const entry of selectedEntries) {
-      for (const usr of [entry.owner, ...entryUsrs(entry)]) {
-        if (!usr?.startsWith(classUSR)) continue
-        const info = bridge.index.get(usr)
-        if (info)
-          classNames.set(
-            `${info.module}.${info.path.join('.')}`,
-            usr.slice(classUSR.length),
-          )
+    })
+    // public getters can await main; key-path observation already runs on that actor.
+    // decided here, while swift bodies exist; app manifests keep only the kind
+    for (const e of selectedEntries) {
+      if (
+        e.kind !== 'get' ||
+        e.isAsync ||
+        e.receiver?.k !== 'named' ||
+        !e.swift.includes(observedGetter(e))
+      )
+        continue
+      if (e.usr.startsWith('c:objc(')) e.observation = 'kvo'
+      else if (bridge.index.get(e.receiver.usr ?? '')?.conformsTo?.includes(OBSERVABLE))
+        e.observation = 'tracking'
+    }
+    const classNames = new Map<string, string>()
+    if (!conformancesOnly) {
+      const classUSR = 'c:objc(cs)'
+      for (const entry of selectedEntries) {
+        for (const usr of [entry.owner, ...entryUsrs(entry)]) {
+          if (!usr?.startsWith(classUSR)) continue
+          const info = bridge.index.get(usr)
+          if (info)
+            classNames.set(
+              `${info.module}.${info.path.join('.')}`,
+              usr.slice(classUSR.length),
+            )
+        }
       }
     }
-  }
-  const registerClassNames = classNames.size
-    ? `#if arch(wasm32) || arch(wasm64)
+    const registerClassNames = classNames.size
+      ? `#if arch(wasm32) || arch(wasm64)
   func registerClassNames() {
     OneSDKTables.registerClassNames([
 ${[...classNames].map(([swift, objc]) => `      ${JSON.stringify(swift)}: ${JSON.stringify(objc)},`).join('\n')}
@@ -1583,59 +1607,59 @@ ${[...classNames].map(([swift, objc]) => `      ${JSON.stringify(swift)}: ${JSON
   }
 #endif
 `
-    : ''
-  const swift = renderSwift(
-    graph.module,
-    nativeName,
-    platform,
-    table,
-    [...imports].sort(),
-    cold,
-    conformancesOnly ? [] : selectedEntries,
-    [
-      ...(omitConformances ? [] : conformances),
-      ...(conformancesOnly ? [] : openings),
-    ].sort(),
-    registerClassNames,
-    bridge.index,
-    overrides,
-    () => emitProtocols(graph, bridge, all, exclude, skipped, protocolUsrs),
-  )
-  const body = swift.replace(/^import \S+\n/gm, '').replace(registerClassNames, '')
-  const mentions = (text: string, module: string) =>
-    new RegExp(`\\b${module}\\.`).test(text) ||
-    [...(importedNames.get(module) ?? [])].some((name) =>
-      new RegExp(`\\b${name}\\b`).test(text),
+      : ''
+    const swift = renderSwift(
+      graph.module,
+      nativeName,
+      platform,
+      table,
+      [...imports].sort(),
+      cold,
+      conformancesOnly ? [] : selectedEntries,
+      [
+        ...(omitConformances ? [] : conformances),
+        ...(conformancesOnly ? [] : openings),
+      ].sort(),
+      registerClassNames,
+      bridge.index,
+      overrides,
+      () => emitProtocols(graph, bridge, all, exclude, omitted, protocolUsrs),
     )
-  if (warm && cold.length) {
-    // a framework named outside the gated entries is one every app compiles
-    const always = body.replace(/^#if ONE_SDK_.*\n[\s\S]*?^#endif\n/gm, '')
-    const needed = cold.filter((m) => mentions(always, m))
-    if (needed.length)
-      return emitModule(graph, bridge, all, exclude, {
-        conformancesOnly,
-        omitConformances,
-        table,
-        nativeName,
-        entryIds,
-        protocolUsrs,
-        unlinked,
-        warm: new Set([...warm, ...needed]),
-      })
-  }
-  return {
-    module: graph.module,
-    entries: selectedEntries,
-    skipped,
-    gated: cold,
-    swift: swift.replace(/^import (\S+)\n/gm, (line, module) =>
-      module === 'Foundation' ||
-      module === 'One' ||
-      moduleImports.includes(module) ||
-      mentions(body, module)
-        ? line
-        : '',
-    ),
+    const body = swift.replace(/^import \S+\n/gm, '').replace(registerClassNames, '')
+    const mentions = (text: string, module: string) =>
+      new RegExp(`\\b${module}\\.`).test(text) ||
+      [...(importedNames.get(module) ?? [])].some((name) =>
+        new RegExp(`\\b${name}\\b`).test(text),
+      )
+    if (warm && cold.length) {
+      // a framework named outside the gated entries is one every app compiles
+      const always = body.replace(/^#if ONE_SDK_.*\n[\s\S]*?^#endif\n/gm, '')
+      const needed = cold.filter((m) => mentions(always, m))
+      if (needed.length)
+        return emit({
+          conformancesOnly,
+          omitConformances,
+          table,
+          nativeName,
+          entryIds,
+          protocolUsrs,
+          warm: new Set([...warm, ...needed]),
+        })
+    }
+    return {
+      module: graph.module,
+      entries: selectedEntries,
+      skipped: omitted,
+      gated: cold,
+      swift: swift.replace(/^import (\S+)\n/gm, (line, module) =>
+        module === 'Foundation' ||
+        module === 'One' ||
+        moduleImports.includes(module) ||
+        mentions(body, module)
+          ? line
+          : '',
+      ),
+    }
   }
 }
 
@@ -1729,9 +1753,6 @@ ${indent}}`
 // delegate setter fill one slot. out parameters take no argument.
 const argumentNames = (e: Entry) =>
   e.kind === 'set' ? [e.name] : e.params.filter((p) => !p.out).map((p) => p.name)
-
-// the compilation condition an app build sets for each framework it asks for
-export const frameworkFlag = (module: string) => `ONE_SDK_${module.replaceAll('.', '_')}`
 
 const gate = (e: Entry, line: string, platform: AppleSdkPlatform) =>
   e.requires

@@ -189,7 +189,7 @@ struct GradientLayer {
   bool meshSmoothsColors = true;
   bool meshPerceptual = false;
   std::array<float, 4> bounds{};
-  bool symbolBounds = false;
+  bool symbolBounds = false, parentBounds = false;
   bool meshHasBg = false;
   float meshBgLight[4]{0, 0, 0, 0};
   float meshBgDark[4]{0, 0, 0, 0};
@@ -852,11 +852,51 @@ void mixOklab(const double a[4], const double b[4], double f, float outRgba[4]) 
   outRgba[3] = static_cast<float>(std::round(alpha * 1000.0) / 1000.0);
 }
 
+void colorAtPremul(const std::vector<ResolvedStop>& stops, double t, float out[4]);
+
+// SwiftUI draws two straight pieces between stops whose middle is much lighter mixed in linear light than
+// in oklab, and the exact oklab curve between the rest. a piece never aims below the last lightness that
+// shows, so a black end stays black for a moment (RAN, iOS 27.0: 40 pairs, translucent ones among them)
+struct PerceptualSpan {
+  std::array<double, 4> from, to;
+  std::vector<ResolvedStop> pieces;
+
+  PerceptualSpan(const std::array<double, 4>& a, const std::array<double, 4>& b) : from(a), to(b) {
+    constexpr double kStraight = 0.1, kDarkest = 0.04;
+    if (a[3] <= 0 || b[3] <= 0) return;
+    const auto at = [&](double fraction) {
+      ResolvedStop stop;
+      stop.t = fraction;
+      mixOklab(a.data(), b.data(), fraction, stop.rgba);
+      return stop;
+    };
+    const double la = a[0] / a[3], lb = b[0] / b[3], alpha = a[3] + b[3];
+    const auto low = at(0), high = at(1);
+    double linear[3];
+    for (int c = 0; c < 3; ++c)
+      linear[c] = (linearFromSrgb(low.rgba[c]) * a[3] + linearFromSrgb(high.rgba[c]) * b[3]) / alpha;
+    if (linearToOklab(linear[0], linear[1], linear[2])[0] - (a[0] + b[0]) / alpha <= kStraight) return;
+    pieces.push_back(low);
+    if (la < kDarkest) pieces.push_back(at((kDarkest - la) / (lb - la)));
+    pieces.push_back(at(0.5));
+    if (lb < kDarkest) pieces.push_back(at((la - kDarkest) / (la - lb)));
+    pieces.push_back(high);
+  }
+
+  void color(double fraction, float out[4]) const {
+    if (pieces.empty()) mixOklab(from.data(), to.data(), fraction, out);
+    else colorAtPremul(pieces, fraction, out);
+  }
+};
+
 std::vector<ResolvedStop> samplePerceptualStops(const std::vector<ResolvedStop>& stops) {
   ++perceptualRamps;
   constexpr int sampleCount = 256;
   std::vector<std::array<double, 4>> perceptual(stops.size());
   for (size_t i = 0; i < stops.size(); ++i) toOklab(stops[i].rgba, false, perceptual[i].data());
+
+  std::vector<PerceptualSpan> spans;
+  for (size_t i = 0; i + 1 < stops.size(); ++i) spans.emplace_back(perceptual[i], perceptual[i + 1]);
 
   std::vector<ResolvedStop> sampled;
   size_t before = 0;
@@ -866,7 +906,7 @@ std::vector<ResolvedStop> samplePerceptualStops(const std::vector<ResolvedStop>&
     ResolvedStop sample = stops[before];
     if (before + 1 < stops.size() && position > stops[before].t) {
       const double fraction = (position - stops[before].t) / (stops[before + 1].t - stops[before].t);
-      mixOklab(perceptual[before].data(), perceptual[before + 1].data(), fraction, sample.rgba);
+      spans[before].color(fraction, sample.rgba);
     }
     sample.t = position;
     const size_t size = sampled.size();
@@ -1905,6 +1945,7 @@ bool appendLayer(GradientSlotRecord& rec, const StyleValue& item, bool caGradien
   const auto setBounds = [&](GradientLayer& layer) {
     const auto& bounds = item.get(field("bounds"));
     layer.symbolBounds = bounds.is("symbol");
+    layer.parentBounds = bounds.is("parent");
     if (bounds.kind != StyleValue::kArray || bounds.items.size() != 4) return;
     for (const auto& v : bounds.items) if (!v.finite()) return;
     for (int i = 0; i < 4; ++i) layer.bounds[i] = bounds.items[i].number;
@@ -2799,6 +2840,7 @@ static GradientPaint resolveGradientPaint(const GradientLayer& l, bool dark, dou
   paint.meshPerceptual = l.meshPerceptual;
   paint.bounds = l.bounds;
   paint.symbolBounds = l.symbolBounds;
+  paint.parentBounds = l.parentBounds;
   paint.meshHasBackground = l.meshHasBg;
   const float* background = dark ? l.meshBgDark : l.meshBgLight;
   for (int c = 0; c < 4; ++c) {

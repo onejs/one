@@ -38,7 +38,7 @@ const DEFAULT: CSSProperties = {
 
 // ::placeholder and ::selection take no inline style, so one shared rule
 // reads the colors from custom properties on each field.
-const PSEUDO_RULES = `[data-one-text-input]::placeholder{color:var(--one-placeholder, #6b7280)}[data-one-text-input]::selection{background-color:var(--one-selection)}`
+const PSEUDO_RULES = `[data-one-text-input]::placeholder{color:var(--one-placeholder, #6b7280)}[data-one-text-input="selection"]::selection{background-color:var(--one-selection)}`
 
 export function TextInput({
   ref,
@@ -140,7 +140,7 @@ export function TextInput({
 
   const shared = {
     ref: innerRef,
-    'data-one-text-input': '',
+    'data-one-text-input': selectionColor == null ? '' : 'selection',
     ...viewAttributes(props),
     value: text,
     placeholder,

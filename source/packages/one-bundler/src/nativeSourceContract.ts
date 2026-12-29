@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
   existsSync,
+  mkdirSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -23,7 +24,6 @@ import {
   frameworkGeneratedHeader,
   linkedSwiftRouteBindings,
   NON_SOURCE_DIRS,
-  swiftPackageDirectories,
   swiftPackageId,
 } from './swiftPackageId'
 
@@ -1921,6 +1921,7 @@ export function writeNativeSourceDeclaration(
 export function writeSwiftPackageArtifacts(
   packageDir: string,
   linkedPlatform?: 'ios' | 'macos',
+  appRoot?: string,
 ): SwiftPackageArtifacts {
   const linkedBindings =
     linkedPlatform && linkedSwiftRouteBindings(packageDir, linkedPlatform)
@@ -1957,6 +1958,11 @@ export function writeSwiftPackageArtifacts(
     const json = `${JSON.stringify({ generatedBy: 'one typegen', packageId, hash, files, modules, views, defaultViewFiles }, null, 2)}\n`
     writeGeneratedFile(glue, portable.glue)
     writeGeneratedFile(descriptor, json)
+    if (appRoot) {
+      const imports = join(appRoot, '.one', 'swift-packages')
+      mkdirSync(imports, { recursive: true })
+      writeGeneratedFile(join(imports, packageId), relative(appRoot, packageDir))
+    }
   } else if (
     existsSync(descriptor) &&
     readFileSync(descriptor, 'utf8').includes('"generatedBy": "one typegen"')

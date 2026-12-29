@@ -5,8 +5,6 @@
 export { EdgeFade } from './EdgeFade'
 export type * from './types'
 export { Icon } from '../ui/Icon'
-export { Image } from '../ui/Image'
-export type { ImageProps } from '../ui/imageTypes'
 export type { IconColorRole, IconElements, IconProps } from '../ui/Icon'
 export { Map } from '../ui/Map'
 export { PictureInPicture } from '../ui/PictureInPicture'

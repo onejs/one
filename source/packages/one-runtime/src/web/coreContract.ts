@@ -9,7 +9,7 @@ import {
 } from '../../../one-v3/src/platform/gesture/codes'
 import { codeOf, PeachError, PeachStatus } from '../globals/core-status'
 import type {
-  PeachGestureEvent,
+  PeachGestureEvent as GestureEventRecord,
   PeachRecognizer,
   PointerPhase,
   RecognizerDesc,
@@ -34,12 +34,13 @@ export type {
   HitSlop,
   LongPressConfig,
   PanConfig,
-  PeachGestureEvent,
   PeachRecognizer,
   RecognizerDesc,
   RecognizerGroup,
   TapConfig,
 } from '../../../one-v3/src/platform/gesture/gestureContract'
+
+export type PeachGestureEvent = GestureEventRecord & { modifiers?: number }
 
 export const NodeKind = {
   box: 0,
@@ -202,6 +203,15 @@ export type PeachHostKey = {
   isComposing: boolean
 }
 // peach_core_focus.h
+export function modifierKeys(flags = 0) {
+  return {
+    shiftKey: (flags & 1) !== 0,
+    ctrlKey: (flags & 2) !== 0,
+    altKey: (flags & 4) !== 0,
+    metaKey: (flags & 8) !== 0,
+  }
+}
+
 export const FocusOrigin = {
   script: 0,
   pointer: 1,
@@ -274,6 +284,7 @@ export type PeachTouchEvent = EventBase &
     phase: TouchPhase
     pointer: number
     focusPress?: number
+    modifiers?: number
   }
 // wheel input at a DOM target; held names the scroll waiting on wheelResolve
 export type PeachWheelEvent = EventBase & {

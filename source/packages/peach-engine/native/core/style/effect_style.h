@@ -8,16 +8,20 @@
 
 #include <array>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 struct peach_style_entry;
-namespace peach_paint { struct PaintStyleFacts; }
+namespace peach_paint { struct PaintStyleFacts; struct PaintValue; }
+namespace peach_paint::css_clip { struct Shape; }
 
 namespace peach_style_store {
 bool hasAuthoredMetalEffects();
 
+uint32_t appendFilterStyle(std::vector<peach_style_entry>& entries, const peach_paint::PaintValue& filter);
 uint32_t stageEffectStyle(int slot, const peach_paint::PaintStyleFacts& style, bool initial = false);
 bool effectStyleOwns(uint32_t field);
 bool effectStyleValid(const peach_style_entry* entry, size_t count);
@@ -53,6 +57,8 @@ struct MetalProgram {
   std::vector<MetalArgument> arguments;
 };
 
+using ClipDifference = std::array<double, 8>;
+
 struct EffectRecord {
   bool glassEdge = false, tenantBlur = false, androidRipple = false, androidSwitch = false;
   std::vector<peach_filter_ops::Recipe> filterOps;
@@ -75,9 +81,11 @@ struct EffectRecord {
   // a UIGlassContainerEffect draws all its glass under all its content
   bool containerUiKit = false;
   bool numericText = false;
-  // continuous-corner box excluded from the node's clip (x, y, w, h, tl, tr, br, bl)
-  bool clipDifference = false;
-  double clipDifferenceBox[8] = {};
+  // paint resolves a text clip once. a continuous-corner exclusion keeps its inline box.
+  mutable std::variant<std::monostate, ClipDifference, std::string,
+                       std::shared_ptr<peach_paint::css_clip::Shape>> clipPath;
+  bool clips() const { return !std::holds_alternative<std::monostate>(clipPath); }
+  const ClipDifference* clipDifference() const { return std::get_if<ClipDifference>(&clipPath); }
 };
 const EffectRecord& effectRecord(int slot);
 

@@ -4,6 +4,10 @@ import { dirname, join, resolve } from 'node:path'
 import { enumMembers, isStyleKey } from '@one/runtime/core/style/schema'
 import { EVENT_CLASSES, REACT_PROPS } from '@one/runtime/web/dom-events'
 import { parseSync, Visitor } from '../../../packages/one-bundler/src/oxc'
+import {
+  nativeSubpaths,
+  nativeVariant,
+} from '../../../packages/one-v3/src/build/subpaths'
 import { htmlTags } from '../../../packages/peach-engine/core-abi/web/dom-html'
 import {
   collectLoadedRepoFiles,
@@ -192,15 +196,80 @@ export function generateCapabilities(check = false) {
       }
     return names
   }
-  const targetExports = {
-    ios: exportsOf(app + 'app.platform.ios.ts'),
-    android: exportsOf(app + 'app.ui.android.ts'),
-    macos: exportsOf(app + 'app.ui.macos.ts'),
-    linux: exportsOf(app + 'app.ui.linux.ts'),
-    windows: exportsOf(app + 'app.ui.windows.ts'),
+  // One is a namespace on ios and an object assembled from shared services elsewhere.
+  function services(path: string, name = 'One') {
+    const names = new Set<string>()
+    const imports = new Map<string, string>()
+    parse(path, {
+      ImportDeclaration(node) {
+        for (const specifier of node.specifiers)
+          imports.set(specifier.local.name, node.source.value)
+      },
+      VariableDeclarator({ id, init }) {
+        if (id.type !== 'Identifier' || id.name !== name) return
+        const factory =
+          init?.type === 'CallExpression' &&
+          init.callee.type === 'ParenthesizedExpression'
+            ? init.callee.expression
+            : undefined
+        const value = factory?.type === 'ArrowFunctionExpression' ? factory.body : init
+        const object = value?.type === 'CallExpression' ? value.arguments[0] : value
+        if (object?.type !== 'ObjectExpression')
+          throw new Error(`expected ${name} in ${path}`)
+        for (const member of object.properties) {
+          if (member.type === 'Property' && member.key.type === 'Identifier')
+            names.add(member.key.name)
+          else if (
+            member.type === 'SpreadElement' &&
+            member.argument.type === 'Identifier'
+          ) {
+            const key = member.argument.name
+            const source = imports.get(key)
+            if (!source) throw new Error(`unknown service group ${key} in ${path}`)
+            for (const entry of services(join(dirname(path), source + '.ts'), key))
+              names.add(entry)
+          } else throw new Error(`unknown member of ${name} in ${path}`)
+        }
+      },
+    })
+    if (!names.size) throw new Error(`no members of ${name} in ${path}`)
+    return names
   }
-  // the names every app can import, as env/app.d.ts types them
-  const publicExports = exportsOf('packages/one-v3/src/index.tsx')
+  const platform = 'packages/one-v3/src/platform/'
+  function appExports(target: Parameters<typeof nativeVariant>[0] | 'web') {
+    const path =
+      target === 'web'
+        ? 'packages/one-v3/src/index.tsx'
+        : app + (target === 'ios' ? 'app.platform.ios.ts' : `app.ui.${target}.ts`)
+    const names = new Set(exportsOf(path))
+    const members =
+      target === 'ios'
+        ? exportsOf(platform + 'oneNamespace.ios.ts')
+        : services(target === 'web' ? platform + 'namespace.web.ts' : path)
+    for (const name of members) if (/^[A-Z]/.test(name)) names.add('One.' + name)
+    // one check can run before a native runtime is chosen. only flag a control absent from both.
+    const ui =
+      target === 'web'
+        ? ['src/ui/index.ts']
+        : [true, false].map(
+            (plain) => nativeSubpaths(nativeVariant(target, plain))['one/ui'],
+          )
+    for (const file of ui)
+      for (const name of exportsOf('packages/one-v3/' + file)) names.add('UI.' + name)
+    return names
+  }
+  const targetExports = {
+    ios: appExports('ios'),
+    android: appExports('android'),
+    macos: appExports('macos'),
+    linux: appExports('linux'),
+    windows: appExports('windows'),
+  }
+  const publicExports = appExports('web')
+  const desktopLinking = services(platform + 'linking.desktop.ts', 'Linking')
+  const missingLinks = [...services(platform + 'linking.web.ts', 'Linking')]
+    .filter((method) => !desktopLinking.has(method))
+    .map((method) => 'One.Linking.' + method)
 
   const hostLoop = read(engine + 'core-abi/native/PeachHostLoop.cpp')
   const hostAttach = /^void attach\(Loop\* loop\) \{([\s\S]+?)^\}/m.exec(hostLoop)
@@ -251,6 +320,7 @@ export function generateCapabilities(check = false) {
     table(computed, /string_view transforms\[\]\{([^}]+)\}/),
     table(computed, /std::array<BorderSide, 4> sides\{\{([\s\S]+?)\}\};/),
     table(animation, /string_view properties\[\] = \{([^}]+)\}/),
+    table(animation, /string_view rangeNames\[\]\{([^}]+)\}/),
     table(background, /backgroundProperties\{([^}]+)\}/),
     table(background, /maskProperties\{([^}]+)\}/),
   ])
@@ -342,7 +412,10 @@ export function generateCapabilities(check = false) {
     missingExports: Object.fromEntries(
       Object.entries(targetExports).map(([target, names]) => [
         target,
-        sorted([...publicExports].filter((name) => !names.has(name))),
+        sorted([
+          ...[...publicExports].filter((name) => !names.has(name)),
+          ...(target === 'linux' || target === 'windows' ? missingLinks : []),
+        ]),
       ]),
     ),
     atRules: sorted(

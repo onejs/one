@@ -63,6 +63,32 @@ export function readLocalNativeModules(
   return names
 }
 
+// these pods supply only fonts. the CLI links them as assets in app-fonts.ts.
+export const FONT_ONLY_PACKAGES: ReadonlySet<string> = new Set([
+  '@react-native-vector-icons/ant-design',
+  '@react-native-vector-icons/entypo',
+  '@react-native-vector-icons/evil-icons',
+  '@react-native-vector-icons/feather',
+  '@react-native-vector-icons/fontawesome',
+  '@react-native-vector-icons/fontawesome-free-brands',
+  '@react-native-vector-icons/fontawesome-free-regular',
+  '@react-native-vector-icons/fontawesome-free-solid',
+  '@react-native-vector-icons/fontawesome5',
+  '@react-native-vector-icons/fontawesome5-pro',
+  '@react-native-vector-icons/fontawesome6',
+  '@react-native-vector-icons/fontello',
+  '@react-native-vector-icons/fontisto',
+  '@react-native-vector-icons/foundation',
+  '@react-native-vector-icons/icomoon',
+  '@react-native-vector-icons/ionicons',
+  '@react-native-vector-icons/lucide',
+  '@react-native-vector-icons/material-design-icons',
+  '@react-native-vector-icons/material-icons',
+  '@react-native-vector-icons/octicons',
+  '@react-native-vector-icons/simple-line-icons',
+  '@react-native-vector-icons/zocial',
+])
+
 // the packages of an uploaded bundle's install that iOS autolinking links. the
 // other entries also name config plugins and Android-only packages.
 export const IOS_PACKAGES_KEY = '@peach/ios-packages'
@@ -73,7 +99,7 @@ export function readIosPackages(versions: PackageVersions | null | undefined): s
   const names: unknown = JSON.parse(wire)
   if (!Array.isArray(names) || !names.every((name) => typeof name === 'string'))
     throw new Error('invalid iOS packages')
-  return names
+  return names.filter((name) => !FONT_ONLY_PACKAGES.has(name))
 }
 
 /** the reserved keys of an install record, which name no package. */
@@ -186,6 +212,21 @@ export function readNativeBootFailure(message: string): NativeBootFailure | null
     return { kind: 'unpublished', packages, queued: key === 'queued' }
   }
   return null
+}
+
+// an app without some of its native code may still run, so its launch continues and the
+// error it stops on names what it lacks. viewers read the names back from that text.
+const UNBUILT_PACKAGES = 'This app opened without native code for '
+
+export function unbuiltPackagesHint(names: readonly string[]): string {
+  return `${UNBUILT_PACKAGES}${names.join(', ')}.`
+}
+
+export function readUnbuiltPackages(message: string): string[] {
+  const at = message.indexOf(UNBUILT_PACKAGES)
+  if (at < 0) return []
+  const line = message.slice(at + UNBUILT_PACKAGES.length).split('\n')[0]!
+  return line.replace(/\.$/, '').split(', ').filter(Boolean)
 }
 
 export function detachPackageVersionsFooter(source: string): {

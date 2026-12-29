@@ -63,7 +63,8 @@ struct Strut {
 struct ParagraphStyle {
     bool disableHinting = false, disableSubpixel = false, coreTextGlyphs = false,
          coreTextHorizontalPhases = false, deferOverlongWords = false,
-         replaceTabCharacters = false, applyRoundingHack = true, attachmentsMayGrow = false;
+         replaceTabCharacters = false, applyRoundingHack = true, attachmentsMayGrow = false,
+         platformTabStops = true;
     float localBaselineScale = 0, advanceRoundingScale = 0, textKitBaselineOffset = 0;
     std::vector<float> textKitLineHeights, paragraphGaps;
     std::string ellipsis;
@@ -81,7 +82,8 @@ public:
         word((style.disableHinting ? 1 : 0) | (style.disableSubpixel ? 2 : 0) |
              (style.coreTextGlyphs ? 4 : 0) | (style.coreTextHorizontalPhases ? 8 : 0) |
              (style.deferOverlongWords ? 16 : 0) | (style.replaceTabCharacters ? 32 : 0) |
-             (style.applyRoundingHack ? 64 : 0) | (style.attachmentsMayGrow ? 128 : 0));
+             (style.applyRoundingHack ? 64 : 0) | (style.attachmentsMayGrow ? 128 : 0) |
+             (style.platformTabStops ? 256 : 0));
         scalar(style.localBaselineScale);
         scalar(style.advanceRoundingScale);
         scalar(style.textKitBaselineOffset);

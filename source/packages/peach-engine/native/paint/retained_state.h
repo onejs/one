@@ -8,6 +8,10 @@
 
 namespace peach_paint {
 
+// a non-striped offscreen backing holds its box whole while the paint walk clips
+// to the viewport; past this many screens, direct replay beats offscreen memory.
+constexpr double kMaxSingleBackingScreens = 2.0;
+
 // destination pixels keep their backdrop key in the retained record. they
 // cannot share the local-space picture store's transform-independent identity.
 struct DestinationPixels {

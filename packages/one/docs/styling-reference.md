@@ -58,6 +58,8 @@ On the web, One writes CSS for Chrome and Edge 111, Firefox 114, Safari 16.4 and
 | Gradients | `linear-gradient()`, `radial-gradient()`, `conic-gradient()`, and their `repeating-` forms, interpolated in `srgb`, `oklab`, `oklch`, or `hsl`. |
 | Filters | Every standard filter function, plus `url()` with a quoted URL. |
 | Transforms | Every 2D and 3D transform function. |
+| Scroll animations | On `scroll()`, use `animation-range` with a start and optional end, or set each end separately. Use `normal`, lengths, percentages or `calc()`. For example, `animation-range: 0 64px` finishes at 64 pixels. Declare the range after `animation`, which resets it. Named ranges and ranges on `view()` are unsupported. |
+| Font smoothing | On macOS, `-webkit-font-smoothing` affects text drawn by One, including nested spans. `auto` keeps Apple’s default. `antialiased` draws lighter text. System controls keep their own rendering. |
 | `env()` | `safe-area-inset-*` and `keyboard-inset-*`. |
 | Media features | `width` `height` `aspect-ratio` `orientation` `resolution` `prefers-color-scheme` `prefers-reduced-motion` `prefers-contrast` `hover` `pointer` `any-hover` `any-pointer`. Media lengths accept `px`, `em`, `rem`, and physical units (not viewport units). `print` never matches. |
 | At-rules | `@layer`, `@media`, `@container` (size and `style()` queries), `@supports` (including `selector()`), `@starting-style`, `@property`, `@keyframes`, and `@font-face`. Nested rules inside a style rule can be `@media`, `@container`, `@supports`, or `@starting-style`. |
@@ -122,6 +124,7 @@ On the web, One writes CSS for Chrome and Edge 111, Firefox 114, Safari 16.4 and
 
 `-webkit-background-clip` `-webkit-box-orient` `-webkit-line-clamp` `-webkit-text-fill-color` `font` `font-family` `font-size` `font-variant` `font-variant-caps` `font-variant-numeric` `font-variation-settings` `font-weight` `initial-letter` `letter-spacing` `line-clamp` `line-height` `text-decoration` `text-decoration-color` `text-decoration-thickness` `text-indent` `text-size-adjust` `text-underline-offset` `text-wrap` `text-wrap-mode` `vertical-align` `word-spacing`
 
+- `-webkit-font-smoothing`: auto, none, antialiased, subpixel-antialiased
 - `direction`: inherit, ltr, rtl
 - `font-style`: normal, italic, oblique
 - `hyphens`: manual, none
@@ -137,7 +140,7 @@ On the web, One writes CSS for Chrome and Edge 111, Firefox 114, Safari 16.4 and
 
 ### Motion
 
-`animation` `animation-delay` `animation-direction` `animation-duration` `animation-fill-mode` `animation-iteration-count` `animation-name` `animation-play-state` `animation-timeline` `animation-timing-function` `perspective` `perspective-origin` `rotate` `scale` `transform` `transform-origin` `transition` `transition-behavior` `transition-delay` `transition-duration` `transition-property` `transition-timing-function` `translate` `view-transition-name`
+`animation` `animation-delay` `animation-direction` `animation-duration` `animation-fill-mode` `animation-iteration-count` `animation-name` `animation-play-state` `animation-range` `animation-range-end` `animation-range-start` `animation-timeline` `animation-timing-function` `perspective` `perspective-origin` `rotate` `scale` `transform` `transform-origin` `transition` `transition-behavior` `transition-delay` `transition-duration` `transition-property` `transition-timing-function` `translate` `view-transition-name`
 
 - `backface-visibility`: visible, hidden
 - `transform-box`: content-box, border-box, fill-box, stroke-box, view-box
@@ -188,7 +191,7 @@ Combinators: descendant (space), `>`, `+`, `~`, and nesting with `&`.
 
 Common properties the native engine does not read. `one check` reports them in shared code, so keep them in `*.web.css` or `*.web.tsx`.
 
-`font-feature-settings` `font-stretch` `font-kerning` `tab-size` `writing-mode` `scroll-behavior` `scrollbar-color` `scrollbar-gutter` `resize` `zoom` `columns` `column-count` `quotes` `text-rendering` `text-underline-position` `text-decoration-skip-ink` `white-space-collapse` `border-image-source` `offset-path` `paint-order` `scroll-timeline` `view-timeline` `animation-range` `interpolate-size`
+`font-feature-settings` `font-stretch` `font-kerning` `tab-size` `writing-mode` `scroll-behavior` `scrollbar-color` `scrollbar-gutter` `resize` `zoom` `columns` `column-count` `quotes` `text-rendering` `text-underline-position` `text-decoration-skip-ink` `white-space-collapse` `border-image-source` `offset-path` `paint-order` `scroll-timeline` `view-timeline` `interpolate-size`
 
 ## Native-only names
 

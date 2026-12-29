@@ -78,8 +78,13 @@ static BOOL pasteboardHasFileOrImage(NSPasteboard *pasteboard)
   return [super performDragOperation:sender];
 }
 
+- (void)undo:(id)sender { [self.undoManager undo]; }
+- (void)redo:(id)sender { [self.undoManager redo]; }
+
 // Plain NSTextView can disable Paste when the board only offers an attachment.
 - (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
+  if (item.action == @selector(undo:)) return self.undoManager.canUndo;
+  if (item.action == @selector(redo:)) return self.undoManager.canRedo;
   if (item.action == @selector(paste:) && self.isEditable &&
       [self.delegate respondsToSelector:@selector(textEditorInspectsPaste)] &&
       [(id<OneMacosTextOwner>)self.delegate textEditorInspectsPaste] &&
@@ -189,6 +194,14 @@ static NSRect OneMacosCenteredLine(NSRect rect, NSFont *font)
   return OneMacosCenteredLine([super drawingRectForBounds:rect], self.font);
 }
 
+// single line mode joins pasted lines, but it draws a named font on the system font's baseline
+- (void)drawInteriorWithFrame:(NSRect)rect inView:(NSView *)view
+{
+  self.usesSingleLineMode = NO;
+  [super drawInteriorWithFrame:rect inView:view];
+  self.usesSingleLineMode = YES;
+}
+
 - (void)editWithFrame:(NSRect)rect inView:(NSView *)view editor:(NSText *)editor delegate:(id)delegate event:(NSEvent *)event
 {
   [super editWithFrame:OneMacosCenteredLine(rect, self.font) inView:view editor:editor delegate:delegate event:event];
@@ -204,6 +217,14 @@ static NSRect OneMacosCenteredLine(NSRect rect, NSFont *font)
 - (NSRect)drawingRectForBounds:(NSRect)rect
 {
   return OneMacosCenteredLine([super drawingRectForBounds:rect], self.font);
+}
+
+// single line mode joins pasted lines, but it draws a named font on the system font's baseline
+- (void)drawInteriorWithFrame:(NSRect)rect inView:(NSView *)view
+{
+  self.usesSingleLineMode = NO;
+  [super drawInteriorWithFrame:rect inView:view];
+  self.usesSingleLineMode = YES;
 }
 
 - (void)editWithFrame:(NSRect)rect inView:(NSView *)view editor:(NSText *)editor delegate:(id)delegate event:(NSEvent *)event
@@ -389,7 +410,10 @@ static NSRect OneMacosCenteredLine(NSRect rect, NSFont *font)
   BOOL _comingFromJS, _didAutoFocus;
   NSSize _lastContentSize;
   id _selectionObserver;
+  // single-line fields share one editor, so each input keeps its own history
+  NSUndoManager* _undoManager;
 }
+- (NSUndoManager*)undoManager { return _undoManager ?: (_undoManager = [NSUndoManager new]); }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return NO; }
 - (NSString*)text { return [self currentText]; }
@@ -467,6 +491,7 @@ static NSRect OneMacosCenteredLine(NSRect rect, NSFont *font)
   _field = nil;
   _scrollView = nil;
   _textView = nil;
+  [_undoManager removeAllActions];
 }
 
 #pragma mark - Text
@@ -514,6 +539,9 @@ static NSRect OneMacosCenteredLine(NSRect rect, NSFont *font)
   } else {
     _field.stringValue = text;
   }
+  // recorded ranges point into the text that was replaced
+  [editor breakUndoCoalescing];
+  [_undoManager removeAllActions];
   _comingFromJS = NO;
   [self applyTextAttributes];
   [_textView setNeedsDisplay:YES];
@@ -552,6 +580,7 @@ static NSRect OneMacosCenteredLine(NSRect rect, NSFont *font)
 - (void)textEditorDidFocus {
   NSTextView* editor = [self activeEditor];
   [self applySpelling:editor];
+  if (_field) [self applyFieldSpacing:editor];
   if (editor && !_selectionObserver) {
     __weak OneMacosTextInputHostView* weak = self;
     _selectionObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSTextViewDidChangeSelectionNotification object:editor queue:nil usingBlock:^(NSNotification*) { [weak selectionDidChange]; }];
@@ -560,6 +589,7 @@ static NSRect OneMacosCenteredLine(NSRect rect, NSFont *font)
 }
 - (void)textEditorDidBlur {
   if (_selectionObserver) { [NSNotificationCenter.defaultCenter removeObserver:_selectionObserver]; _selectionObserver = nil; }
+  if (_field) [self applyFieldSpacing:nil];
   [self emit:@"endEditing"]; [self emit:@"blur"];
 }
 - (void)selectionDidChange { if (!_comingFromJS) [self emit:@"selectionChange"]; }
@@ -631,12 +661,36 @@ static NSRect OneMacosCenteredLine(NSRect rect, NSFont *font)
   }
   return NO;
 }
+- (void)applyFieldSpacing:(NSTextView*)editor {
+  NSNumber* kern = _attributes[NSKernAttributeName];
+  NSAttributedString* current = editor ? editor.textStorage : _field.attributedStringValue;
+  if (!kern && !editor.typingAttributes[NSKernAttributeName] &&
+      (!current.length || ![current attribute:NSKernAttributeName atIndex:0 effectiveRange:nullptr])) return;
+  if (editor) {
+    NSMutableDictionary* attributes = [editor.typingAttributes mutableCopy];
+    attributes[NSKernAttributeName] = kern;
+    editor.typingAttributes = attributes;
+    NSRange range = NSMakeRange(0, editor.textStorage.length);
+    if (kern) [editor.textStorage addAttribute:NSKernAttributeName value:kern range:range];
+    else [editor.textStorage removeAttribute:NSKernAttributeName range:range];
+  } else if (!kern) {
+    _field.stringValue = current.string;
+  } else if (current.length) {
+    NSMutableParagraphStyle* paragraph = [NSMutableParagraphStyle new];
+    paragraph.alignment = _field.alignment;
+    paragraph.lineBreakMode = NSLineBreakByClipping;
+    _field.attributedStringValue = [[NSAttributedString alloc] initWithString:current.string attributes:@{
+      NSFontAttributeName: _field.font, NSForegroundColorAttributeName: _field.textColor,
+      NSKernAttributeName: kern, NSParagraphStyleAttributeName: paragraph}];
+  }
+}
 - (void)applyTextAttributes {
   NSDictionary* typing = _attributes;
   // a single-line placeholder takes only what the field gives its value, so the two sit on one line
   NSMutableDictionary* placeholderAttributes = _textView ? [typing mutableCopy] : [NSMutableDictionary dictionary];
   if (!_textView) {
     if (typing[NSFontAttributeName]) placeholderAttributes[NSFontAttributeName] = typing[NSFontAttributeName];
+    if (typing[NSKernAttributeName]) placeholderAttributes[NSKernAttributeName] = typing[NSKernAttributeName];
     NSMutableParagraphStyle* alignment = [NSMutableParagraphStyle new];
     NSParagraphStyle* paragraph = typing[NSParagraphStyleAttributeName];
     alignment.alignment = paragraph ? paragraph.alignment : NSTextAlignmentNatural;
@@ -654,6 +708,7 @@ static NSRect OneMacosCenteredLine(NSRect rect, NSFont *font)
     NSParagraphStyle* paragraph = typing[NSParagraphStyleAttributeName];
     _field.alignment = paragraph ? paragraph.alignment : NSTextAlignmentNatural;
     _field.placeholderAttributedString = placeholder;
+    [self applyFieldSpacing:[self activeEditor]];
   }
 }
 - (BOOL)textEditorInspectsPaste {

@@ -1,11 +1,10 @@
-import { Head, Slot } from 'one'
+import { Slot } from 'one'
 
 export default function Layout() {
   return (
     <>
-      <Head>
-        <title>My One app</title>
-      </Head>
+      <title>My One app</title>
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
       <Slot />
     </>
   )

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "peach_core.h"
+#include "containers/scroll_record.h"
 #include "services/service_value.h"
 #include <array>
 #include <optional>
@@ -71,10 +72,8 @@ void removeReservedRegionsObserver(peach_node node);
 peach_node softTopScrollWithin(peach_node body);
 // whether a scroll view asked for the soft style on its bottom edge
 bool softBottomEdge(peach_node scroll);
-// whether a shown One stack route inside body asks for a soft edge
-enum class RouteEdge : uint32_t { Top = 1, Bottom = 2 };
-void setRouteScrollEdges(peach_node node, uint32_t softEdges);
-bool softRouteWithin(peach_node body, RouteEdge edge);
+void setRouteScrollEdges(peach_node node, uint32_t edges);
+uint32_t routeScrollEdges(peach_node scroll);
 // whether a node shows, painted inside body
 bool shownWithin(peach_node node, peach_node body);
 void onDeviceChanged(peach_surface surface);

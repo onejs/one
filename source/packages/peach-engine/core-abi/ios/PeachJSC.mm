@@ -301,6 +301,7 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   uint64_t _tableWindowGeneration;
   std::unordered_map<peach_node, UIEdgeInsets> _pendingScrollInsets;
   peach_rect _titlebarArea;
+  UIUserInterfaceStyle _pageStyle;
   NSDictionary* _commands;
   PeachPasskeys* _passkeys;
   JSGlobalContextRef _context;
@@ -2385,6 +2386,8 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   return @{@"window": metrics(windowSize), @"screen": metrics(screen.bounds.size),
     @"contentSizeCategory": @(index), @"isIPhoneX_deprecated": @(safe.top > 20),
     @"dark": @(traits.userInterfaceStyle == UIUserInterfaceStyleDark),
+    @"pageScheme": _pageStyle == UIUserInterfaceStyleDark ? @"dark"
+        : _pageStyle == UIUserInterfaceStyleLight ? @"light" : NSNull.null,
     @"reducedMotion": @(UIAccessibilityIsReduceMotionEnabled()),
     @"safeAreaCornerRadius": @(window ? PeachConcentricCornerRadius(window) : 0),
     @"cornerRadii": cornerRadii,
@@ -2461,6 +2464,20 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   if (_surface)
     if (const auto status = peach_surface_set_device(_core, _surface, &device); status != PEACH_OK)
       [self report:@"the core could not update the app window" status:status];
+  [self contentSizeChanged];
+}
+
+- (UIUserInterfaceStyle)pageStyle {
+  const peach_core_impl::SurfaceScope scope(_core, _surface);
+  if (!scope) return UIUserInterfaceStyleUnspecified;
+  using Style = peach_core_impl::CssInterfaceStyle;
+  const auto style = _core->active->pageStyle;
+  return style == Style::Dark ? UIUserInterfaceStyleDark
+      : style == Style::Light ? UIUserInterfaceStyleLight : UIUserInterfaceStyleUnspecified;
+}
+
+- (void)pageStyleChanged:(UIUserInterfaceStyle)style {
+  _pageStyle = style;
   [self contentSizeChanged];
 }
 

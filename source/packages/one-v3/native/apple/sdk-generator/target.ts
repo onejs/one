@@ -26,3 +26,6 @@ export const appleSdkTargets = {
 
 export type AppleSdkPlatform = keyof typeof appleSdkTargets
 export type AppleSdk = (typeof appleSdkTargets)[AppleSdkPlatform]['sdks'][number]
+
+// the compilation condition an app build sets for each framework it asks for
+export const frameworkFlag = (module: string) => `ONE_SDK_${module.replaceAll('.', '_')}`

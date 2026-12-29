@@ -119,6 +119,7 @@ typedef struct peach_text_run {
   uint32_t allow_font_scaling;
   uint8_t dynamic_type_ramp;
   uint8_t font_size_specified;
+  uint8_t font_smoothing;
   double max_font_size_multiplier;
 } peach_text_run;
 

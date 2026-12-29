@@ -1,3 +1,4 @@
+import './mobileAppearance.css'
 import { AndroidStack } from '@one/runtime/android/native-stack'
 import { nativeCssColor } from '@one/runtime/ios/native-color'
 import { PictureInPictureHost } from '../platform/ui/PictureInPicture.plain.android'

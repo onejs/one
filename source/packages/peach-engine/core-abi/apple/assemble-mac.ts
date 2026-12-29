@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { copyFileSync, cpSync, mkdirSync, rmSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
@@ -14,6 +15,7 @@ import {
   macSwiftPackageSources,
 } from '../macos/swift-packages'
 import { appleNitroModules } from '../native/nitro-build'
+import { linkInstalledSdkSelection } from './sdk-selection-link'
 import { buildAppleSwiftPMDependencies, buildMacSwiftPMDepsDylib } from './swiftpm-deps'
 import type { readAppleRuntime } from './runtime'
 
@@ -113,6 +115,25 @@ export async function assembleInstalledMacApp({
   const sharedLinkFlags = appPackages.linkFlags.filter(
     (flag) => !isAbsolute(flag) || !claimed.has(flag),
   )
+  // a development app keeps every precompiled framework, so importing one needs no rebuild
+  const sdkLink = await linkInstalledSdkSelection({
+    runtime,
+    frameworks: devURL
+      ? [...new Set([...runtime.sdkFrameworks, ...graph.oneSdkFrameworks])]
+      : graph.oneSdkFrameworks,
+    selection: devURL ? undefined : graph.oneSdkSelection,
+    output,
+    toolchain: {
+      sdk: 'macosx',
+      sdkPath: runtime.sdkPath,
+      target: 'arm64-apple-macos' + runtime.deploymentTarget,
+      optimizeSwift: !devURL,
+      debugLines: false,
+      async run(command, args) {
+        execFileSync(command, args, { stdio: 'inherit' })
+      },
+    },
+  })
   const packageOutput = join(output, 'swift-packages')
   mkdirSync(packageOutput, { recursive: true })
   // the host dlopens the package host by this name
@@ -202,6 +223,8 @@ export async function assembleInstalledMacApp({
       ...runtime.groupInputs.flatMap(({ requires, inputs, otherwise }) =>
         requires.every((name) => linkSet.has(name)) ? inputs : otherwise,
       ),
+      ...new Set(sdkLink.inputs),
+      ...sdkLink.generated,
       ...nitroInputs,
     ],
     dylibs: [

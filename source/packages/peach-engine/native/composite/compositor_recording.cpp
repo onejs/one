@@ -1,5 +1,6 @@
 #ifndef PEACH_GUEST
 #include "compositor_recording.h"
+#include "../animation/animation_clock.h"
 #include "../core/value_codec.h"
 #include "../core/hot_ops.h"
 
@@ -1607,6 +1608,7 @@ EMSCRIPTEN_KEEPALIVE void peach_rec_profile_reset(double demandEpoch, double scr
   p.inputMessages = 0;
   p.lastInputMessages = 0;
   p.scrollDragStarts.clear();
+  peach::animation::takeShellDragStartMs();
   p.lastDemandEpoch = demandEpoch;
   p.hasPrevious = false;
   p.prevEngineDemandAfter = false;

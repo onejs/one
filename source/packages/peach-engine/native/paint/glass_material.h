@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <cstring>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -72,16 +73,19 @@ uniform float2 groupInfo[9];
 )";
 constexpr const char* kGroupSdf = R"(
 const float sdfSlope = 1e6;
-float4 groupField(float2 p) {
+struct GroupSample { float3 sdf; bool owned; float tintEdge; };
+GroupSample groupField(float2 p, bool tint) {
   float distance = 0;
   float2 gradient = float2(0);
   float nearest = 1e30;
   float owner = -1;
+  bool localTint = false;
   for (int i = 0; i < 9; i++) {
     if (float(i) >= groupCount) break;
     float3 member = continuousShapeSdf(p - groupRect[i].xy, groupRect[i].zw,
                                       groupInfo[i].x);
-    if (groupInfo[i].y < 0.5 && member.x < nearest) {
+    localTint = localTint || groupInfo[i].y < 0;
+    if ((tint ? groupInfo[i].y == 0 : groupInfo[i].y <= 0) && member.x < nearest) {
       nearest = member.x;
       owner = float(i);
     }
@@ -97,10 +101,12 @@ float4 groupField(float2 p) {
     }
   }
   float magnitude = max(length(gradient), 0.05);
-  return float4(distance / magnitude, gradient / magnitude, owner == groupOwner ? 1 : 0);
+  float3 sdf = float3(distance, gradient) / magnitude;
+  GroupSample joint = GroupSample(sdf, owner == groupOwner, localTint ? nearest : sdf.x);
+  return joint;
 }
 float3 shapeSdf(float2 p) {
-  return groupField(p + center).xyz;
+  return groupField(p + center, false).sdf;
 }
 )";
 
@@ -471,7 +477,8 @@ R"(
 // the tint layer's coverage: the gradient effect's alpha over distance (1 up
 // to the edge, then a cubic-bezier ease to 0 at 10pt) inside the shape
 // dilated by the fill offset
-constexpr const char* kTint = R"(
+inline std::string tintShader(bool group = false) {
+    std::string shader = R"(
 uniform float fillOffset;
 float bezier(float x) {
 )"
@@ -488,9 +495,20 @@ R"(
   return 3 * mt * mt * t * 0.00663 + 3 * mt * t * t * 0.99115 + t * t * t;
 }
 half4 main(float2 p) {
+)";
+    // only a change of tint introduces an inner edge.
+    shader += group ? R"(
+  GroupSample field = groupField(p, true);
+  if (!field.owned) return half4(0);
+  float3 s = field.sdf;
+  float d = field.tintEdge;
+)" : R"(
   float3 s = shapeSdf(p - center);
+  float d = s.x;
+)";
+    return shader + R"(
   float fw = (abs(s.y) + abs(s.z)) * px;
-  float ga = s.x <= 0 ? 1 : (s.x >= 10 ? 0 : 1 - bezier(s.x / 10));
+  float ga = d <= 0 ? 1 : (d >= 10 ? 0 : 1 - bezier(d / 10));
   float k = ga * clamp(0.5 - (s.x + fillOffset) / max(fw, 1e-4), 0, 1);
 )"
   // keep coverage below skia's source-alpha clamp; the blender restores it.
@@ -498,6 +516,7 @@ R"(
   return half4(k * 0.25);
 }
 )";
+}
 
 // sdf_diffuse_kf_highlight: key and fill bands with their diffuse copies
 constexpr const char* kHighlight = R"(
@@ -1053,7 +1072,7 @@ inline const Effects& effects() {
                                 "const bool normalizeEdges = false;\n" + kApplyScrim +
                                 kPyramidSampling + kMaterialBody,
                         false),
-                compile(shape + kTint, false),
+                compile(shape + tintShader(), false),
                 compile(shape + kHighlight, false),
                 compile(kVibrant, true),
                 compile(std::string(kMaterialHead) + kVariableBlurUniforms +
@@ -1087,7 +1106,7 @@ inline const Effects& popoverEffects() {
                                 kScrimUniform + kContinuousSdf + kPopoverShapeSdf + kPopoverSdf +
                                 "const bool normalizeEdges = false;\n" + kApplyScrim +
                                 kPyramidSampling + kMaterialBody, false),
-                compile(shape + kTint, false),
+                compile(shape + tintShader(), false),
                 compile(shape + kHighlight, false),
                 base.vibrant,
                 base.variableBlur,
@@ -1119,7 +1138,7 @@ inline const Effects& cornerEffects() {
                                 kScrimUniform + kContinuousSdf + kShapeSdf +
                                 "const bool normalizeEdges = false;\n" + kApplyScrim +
                                 kPyramidSampling + kMaterialBody, false),
-                compile(shape + kTint, false),
+                compile(shape + tintShader(), false),
                 compile(shape + kHighlight, false),
                 base.vibrant,
                 base.variableBlur,
@@ -1142,16 +1161,16 @@ inline const Effects& cornerEffects() {
 inline Effects makeGroupEffects(bool sampledField) {
     const Effects& base = effects();
     std::string sampled = kGroupSdf;
-    const std::string result = "return float4(distance / magnitude, gradient / magnitude, owner == groupOwner ? 1 : 0);";
+    const std::string result = "return joint;";
     const auto at = sampled.find(result);
     if (at == std::string::npos) peach_fatal("sampled material has no field result");
     if (sampledField) sampled.replace(at, result.size(), R"(
-  if (groupSpacing > 0) return float4(distance / magnitude, gradient / magnitude, owner == groupOwner ? 1 : 0);
+  if (groupSpacing > 0) return joint;
   half4 value = bodyField.eval(p);
-  if (value.a < 0.5) return float4(10000, 1, 0, owner == groupOwner ? 1 : 0);
+  if (value.a < 0.5) return GroupSample(float3(10000, 1, 0), joint.owned, 10000);
   float2 normal = float2(value.g, value.b);
   normal /= max(length(normal), 1e-6);
-  return float4(value.r / value.a, normal, owner == groupOwner ? 1 : 0);
+  return GroupSample(float3(value.r / value.a, normal), joint.owned, value.r / value.a);
 )");
     const std::string shape = std::string(kShapeUniforms) + kGroupUniforms +
                               kContinuousSdf + (sampledField ? "uniform shader bodyField;\n" : "") + sampled;
@@ -1160,8 +1179,8 @@ inline Effects makeGroupEffects(bool sampledField) {
         const auto at = body.find(old);
         if (at == std::string::npos) peach_fatal("group material body has no shape sample");
         body.replace(at, old.size(),
-                "float4 field = groupField(p); if (field.w < 0.5) return half4(0); "
-                "float3 s = field.xyz;");
+                "GroupSample field = groupField(p, false); if (!field.owned) return half4(0); "
+                "float3 s = field.sdf;");
         return body;
     };
     Effects fx{
@@ -1172,7 +1191,7 @@ inline Effects makeGroupEffects(bool sampledField) {
                             kMaterialUniforms + kScrimUniform + kContinuousSdf + (sampledField ? "uniform shader bodyField;\n" : "") + sampled +
                             "const bool normalizeEdges = false;\n" + kApplyScrim + kPyramidSampling +
                             owned(kMaterialBody), false),
-            compile(shape + owned(kTint), false),
+            compile(shape + tintShader(true), false),
             compile(shape + owned(kHighlight), false),
             base.vibrant,
             base.variableBlur,
@@ -1241,16 +1260,20 @@ inline SkRect rectAt(const double* in) {
                             static_cast<float>(in[2]), static_cast<float>(in[3]));
 }
 
-// one layer's shader composited through the vibrant blender over the layers'
-// rect
-inline bool vibrantLayer(SkCanvas* canvas, const Effects& fx, sk_sp<SkShader> shader,
-                         const double* blender, int blenderCount, const SkRect& rect) {
+inline bool vibrantPaint(SkPaint& paint, const Effects& fx, sk_sp<SkShader> shader,
+                         const double* blender, int blenderCount) {
     if (!shader) return false;
     sk_sp<SkBlender> blend = fx.vibrant->makeBlender(floats(blender, blenderCount));
     if (!blend) return false;
-    SkPaint paint;
     paint.setShader(std::move(shader));
     paint.setBlender(std::move(blend));
+    return true;
+}
+
+inline bool vibrantLayer(SkCanvas* canvas, const Effects& fx, sk_sp<SkShader> shader,
+                         const double* blender, int blenderCount, const SkRect& rect) {
+    SkPaint paint;
+    if (!vibrantPaint(paint, fx, std::move(shader), blender, blenderCount)) return false;
     canvas->drawRect(rect, paint);
     return true;
 }
@@ -1275,9 +1298,22 @@ inline Pyramid capturePyramid(SkSurface* parent, sk_sp<SkShader> source, const d
         capture = halved;
     }
     SkRuntimeEffect::ChildPtr captureChild[] = {source};
-    sk_sp<SkImage> level0 = drawInto(
-            parent, w0, h0,
-            fx.capture->makeShader(floats(capture, 4), captureChild));
+    sk_sp<SkShader> first;
+#if PEACH_CPU_GLASS_RASTER
+    // the decal source is a linear image. for a grid-aligned 2x2 block the four
+    // taps land at pixel centers, so one bilinear read gives their exact mean.
+    if (source && tileMode == SkTileMode::kDecal && capture[0] == 0 && capture[1] == 0 &&
+        capture[2] == 2 && capture[3] == 0.5) {
+        SkMatrix local;
+        const auto* image = source->isAImage(&local, nullptr);
+        if (image && local.isIdentity() && image->colorType() == kRGBA_F16_SkColorType &&
+            image->alphaType() == kPremul_SkAlphaType &&
+            (!image->colorSpace() || image->colorSpace()->isSRGB()))
+            first = source->makeWithLocalMatrix(SkMatrix::Scale(0.5f, 0.5f));
+    }
+#endif
+    if (!first) first = fx.capture->makeShader(floats(capture, 4), captureChild);
+    sk_sp<SkImage> level0 = drawInto(parent, w0, h0, std::move(first));
     if (!level0) return {};
 
     // retain the full pyramid's rects, atlas size and lod clamp. only tail
@@ -1394,8 +1430,8 @@ public:
         uint32_t generation = 0;
         SkColor4f scrim = {0, 0, 0, 0};
         std::vector<Shared> pyramids;
-        // refraction blurs of the whole base, by sigma, wide sigma and scale
-        std::vector<std::pair<std::array<double, 3>, sk_sp<SkImage>>> blurs;
+        // refraction blurs of the whole base, by radii, scales and appearance
+        std::vector<std::pair<std::array<double, 5>, sk_sp<SkImage>>> blurs;
     };
 
     void frame() { active_ = -1; }
@@ -1788,9 +1824,28 @@ public:
                                     std::max(buildStep, (buildNeedW + buildStep - 1) & ~(buildStep - 1)));
             const int bh = std::min(buildMaxH,
                                     std::max(buildStep, (buildNeedH + buildStep - 1) & ~(buildStep - 1)));
-            Pyramid built;
+            CachedPyramid next{parent, imageId, capture, bw, bh, buildDepth, {}};
+            auto& built = next.pyramid;
 #if PEACH_CPU_GLASS_RASTER
-            const bool rasterBuilt = raster_eval::capturePyramidRaster(
+            // a newly snapped image has a fresh id even when every sampled byte
+            // is unchanged. retain the original id-based history for siblings.
+            SkPixmap pixels;
+            if (backdrop->peekPixels(&pixels) &&
+                pixels.info().computeMinByteSize() <= raster_eval::BlurRaster::kImageBytes) {
+                for (auto it = pyramids_.rbegin(); it != pyramids_.rend(); ++it) {
+                    if (it->parent != parent || it->width != bw || it->height != bh ||
+                        it->sampledDepth != buildDepth || it->capture != capture ||
+                        !it->raster.matches(pixels)) continue;
+                    built = it->pyramid;
+                    next.raster = std::move(it->raster);
+                    break;
+                }
+                if (!next.raster.source)
+                    next.raster.source = SkImages::RasterFromPixmapCopy(pixels);
+            }
+            if (pyramids_.size() >= raster_eval::BlurRaster::kHistory)
+                pyramids_[pyramids_.size() - raster_eval::BlurRaster::kHistory].raster = {};
+            const bool rasterBuilt = built.level0 || raster_eval::capturePyramidRaster(
                     parent, backdrop, capture.data(), bw, bh, buildDepth, SkTileMode::kDecal, built);
 #else
             constexpr bool rasterBuilt = false;
@@ -1804,7 +1859,7 @@ public:
             }
             if (!built.level0 || !built.atlas) return false;
             if (pyramids_.size() >= 16) pyramids_.erase(pyramids_.begin());
-            pyramids_.push_back({parent, imageId, capture, bw, bh, buildDepth, std::move(built)});
+            pyramids_.push_back(std::move(next));
             found = std::prev(pyramids_.end());
         }
         const Pyramid& pyramid = found->pyramid;
@@ -1829,7 +1884,7 @@ public:
 #if PEACH_CPU_GLASS_RASTER
         if (maskImage &&
             raster_eval::drawVariableBlurRaster(canvas, parent, pyramid, maskImage, uniforms,
-                                                rectAt(in_ + 6), alpha)) {
+                                                rectAt(in_ + 6), alpha, found->raster)) {
             return true;
         }
 #endif
@@ -1852,14 +1907,41 @@ private:
         std::array<double, 4> capture;
         int width, height, sampledDepth;
         Pyramid pyramid;
+#if PEACH_CPU_GLASS_RASTER
+        raster_eval::BlurRaster raster{};
+#endif
     };
     double in_[47] = {};
     std::vector<CachedPyramid> pyramids_;
 };
 
+struct HighlightLayer {
+    SkRect bounds;
+    SkPaint paint;
+};
+
 class GlassMaterial {
 public:
     double* input() { return in_; }
+    // CR-a69de09a. draw the popover's key light over its content, leaving
+    // the arrow and the backdrop underneath. split before either cache lookup.
+    std::unique_ptr<HighlightLayer> takePopoverHighlight() {
+        double* counts = in_ + kInCounts;
+        if (!in_[kInShapeArrow] || in_[kInGrouped] || !counts[3]) return {};
+        const Effects& fx = popoverEffects();
+        const int size = static_cast<int>(counts[3]);
+        double* values = in_ + kInValues + static_cast<int>(counts[0] + counts[1] + counts[2]);
+        auto layer = std::make_unique<HighlightLayer>();
+        layer->bounds = rectAt(in_ + kInLayerRect);
+        if (!fx.highlight || !fx.vibrant ||
+            !vibrantPaint(layer->paint, fx, fx.highlight->makeShader(floats(values, size), nullptr, 0),
+                          values + size, static_cast<int>(counts[4]))) return {};
+        const int glow = static_cast<int>(in_[kInGlowCount]);
+        const int tail = static_cast<int>(in_[kInOuterCount]) + (glow ? glow + 18 : 0);
+        if (tail) std::memmove(values, values + size + static_cast<int>(counts[4]), tail * sizeof(double));
+        counts[3] = counts[4] = 0;
+        return layer;
+    }
     bool moving() const { return moving_; }
     double lastLocalReachPt() const { return lastLocalReachPt_; }
     void frame() {
@@ -2157,7 +2239,13 @@ public:
             const double* hlVals = tintVals + counts[1] + counts[2];
             const bool hasTint = in[kInTint] != 0 && counts[1] >= 1 && counts[2] == 18;
             const bool hasHl = counts[3] >= 15 && counts[4] == 18;
-            const bool fuse = backdropIsDst && (hasTint || hasHl) && fx.fusedMaterial;
+            bool localTint = false;
+            if (hasTint && in[kInGrouped] == 1) {
+                const int count = static_cast<int>(paramAt(off.groupCount));
+                for (int i = 0; i < count; ++i)
+                    localTint |= paramAt(off.groupInfo, i * 2 + 1) < 0;
+            }
+            const bool fuse = !localTint && backdropIsDst && (hasTint || hasHl) && fx.fusedMaterial;
             const SkPMColor4f scrim = level ? level->scrim.premul() : SkPMColor4f{0, 0, 0, 0};
             const size_t baseSize = static_cast<size_t>(kMaxLevels * 4 + 1 + counts[0]);
             materialBuf_.resize(fuse ? baseSize + 71 : baseSize + 4);
@@ -2251,7 +2339,7 @@ public:
                         in[kInGrouped] != 0,
                         in[kInShapeCorners] != 0,
                         fuse,
-                        hasTint,
+                        hasTint, localTint,
                         hasTint ? tintVals[counts[1] - 1] : 0.0,
                         hasTint ? tintVals + counts[1] : nullptr,
                         hasHl,

@@ -2,15 +2,17 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
 import { availableParallelism, homedir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { delimiter, dirname, join, posix, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import {
   downloadVerifiedFile,
@@ -34,7 +36,57 @@ const publicPrebuilts: Record<string, string | undefined> = pins
 
 const run = promisify(execFile)
 const archiveSuffix = '.tar.gz'
+const INLINE_TAR_MAX_BYTES = 8 * 1024 * 1024
 type BuilderPlatform = 'macos' | 'android' | 'linux'
+
+// avoid spawning tar + pigz thread pools for small plain-file cache publishes;
+// falls back to tar for large (>8 MiB), symlinked, executable, or Node-host archives.
+export async function packSmallTarGzInMemory(
+  directory: string,
+  files: readonly string[],
+): Promise<Buffer | undefined> {
+  if (typeof Bun === 'undefined' || typeof Bun.Archive !== 'function') return undefined
+  const root = resolve(directory)
+  const entries: Record<string, Buffer> = {}
+  let totalBytes = 0
+  let count = 0
+
+  const visit = (fullPath: string, relPosix: string): boolean => {
+    const st = lstatSync(fullPath)
+    if (st.isDirectory()) {
+      const children = readdirSync(fullPath).sort()
+      if (children.length === 0 && relPosix && relPosix !== '.') return false
+      for (const entry of children) {
+        const childRel = relPosix && relPosix !== '.' ? `${relPosix}/${entry}` : entry
+        if (!visit(join(fullPath, entry), childRel)) return false
+      }
+      return true
+    }
+    if (!st.isFile() || (st.mode & 0o111) !== 0) return false
+    totalBytes += st.size
+    if (totalBytes > INLINE_TAR_MAX_BYTES) return false
+    if (relPosix in entries) return true
+    const content = readFileSync(fullPath)
+    if (content.length !== st.size) return false
+    entries[relPosix] = content
+    count++
+    return true
+  }
+
+  for (const file of files) {
+    const full = resolve(root, file)
+    if (full !== root && !full.startsWith(root + sep)) return undefined
+    const rel =
+      full === root
+        ? '.'
+        : posix.normalize(full.slice(root.length + 1).replaceAll('\\', '/'))
+    if (rel === '..' || rel.startsWith('../')) return undefined
+    if (!visit(full, rel)) return undefined
+  }
+  if (count === 0) return undefined
+  const archive = new Bun.Archive(entries, { compress: 'gzip', level: 1 })
+  return Buffer.from(await archive.bytes())
+}
 
 export function gzipCompressProgram(level: 1 | 6 = 1, maxThreads = 8): string {
   const pathEnv = process.env.PATH ?? ''
@@ -96,7 +148,10 @@ export function builderArchive(
   const pinned = publicPrebuilts[object]
   if (!fleet && !pinned) return undefined
   const readObject =
-    component === 'swift-framework-products' ? readR2ObjectParallel : readR2Object
+    component === 'swift-framework-products' ||
+    component === 'swift-distribution-steps-v2'
+      ? readR2ObjectParallel
+      : readR2Object
   const read = async () => {
     const staged = inputs && join(inputs, filename)
     const bytes =
@@ -203,27 +258,31 @@ export function builderArchive(
       console.error(`[build-cache] restored ${component} ${key.slice(0, 16)}`)
       return true
     },
-    async publish(directory: string, files: readonly string[]) {
+    async publish(directory: string, files: readonly string[], maxThreads = 8) {
       if (builderR2ReadOnly()) return false
-      const stage = mkdtempSync(join(dirname(directory), '.fleet-publish-'))
+      let stage: string | undefined
       try {
-        const file = join(stage, 'archive.tar.gz')
-        await run(
-          'tar',
-          [
-            `--use-compress-program=${gzipCompressProgram()}`,
-            '-cf',
-            file,
-            '-C',
-            directory,
-            '--',
-            ...files,
-          ],
-          {
-            env: { ...process.env, COPYFILE_DISABLE: '1' },
-          },
-        )
-        const bytes = readFileSync(file)
+        let bytes = await packSmallTarGzInMemory(directory, files)
+        if (!bytes) {
+          stage = mkdtempSync(join(dirname(directory), '.fleet-publish-'))
+          const file = join(stage, 'archive.tar.gz')
+          await run(
+            'tar',
+            [
+              `--use-compress-program=${gzipCompressProgram(1, maxThreads)}`,
+              '-cf',
+              file,
+              '-C',
+              directory,
+              '--',
+              ...files,
+            ],
+            {
+              env: { ...process.env, COPYFILE_DISABLE: '1' },
+            },
+          )
+          bytes = readFileSync(file)
+        }
         await uploadToR2(
           object,
           Buffer.concat([digest(bytes), bytes]),
@@ -238,7 +297,7 @@ export function builderArchive(
         if (!(error instanceof R2PreconditionFailed)) throw error
         return false
       } finally {
-        rmSync(stage, { recursive: true, force: true })
+        if (stage) rmSync(stage, { recursive: true, force: true })
       }
     },
   }

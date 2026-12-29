@@ -35,6 +35,9 @@ export declare class ElementType extends java_lang_Enum<ElementType> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : ElementType
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : ElementType[]
   static readonly ANNOTATION_TYPE: ElementType
   static readonly CONSTRUCTOR: ElementType
   static readonly FIELD: ElementType
@@ -83,6 +86,9 @@ export declare class RetentionPolicy extends java_lang_Enum<RetentionPolicy> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : RetentionPolicy
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : RetentionPolicy[]
   static readonly CLASS: RetentionPolicy
   static readonly RUNTIME: RetentionPolicy
   static readonly SOURCE: RetentionPolicy

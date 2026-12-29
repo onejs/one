@@ -60,6 +60,8 @@ struct Host {
   void (*scroll_animation_ended)(void* user, int slot, double time) = nullptr;
   // the slot's own touch-action bits
   uint8_t (*touch_action)(void* user, int slot) = nullptr;
+  // whether a finger can scroll this css box, so a box that only clips answers no
+  bool (*css_user_scrolls)(void* user, int slot) = nullptr;
   // the observer's moves inside the slop arrive as PEACH_TOUCH_MOVED_IN_SLOP
   bool (*holds_touch_slop)(void* user, int slot) = nullptr;
   const double* (*css_hit_slop)(void* user, int slot) = nullptr;
@@ -156,8 +158,8 @@ class PointerArena {
     else if (!own_taps_.empty()) own_taps_.erase(slot);
   }
   const std::vector<int>* tracked_pointers(int tag) const { return arbitration_.tracked_pointers(tag); }
-  bool track_pending_rightward_pans(uint32_t pointer, std::vector<int>& tags) const {
-    return inspect_drag(pointer, &tags);
+  bool track_pending_back_pans(uint32_t pointer, bool leftward, std::vector<int>& tags) const {
+    return inspect_drag(pointer, &tags, leftward);
   }
   bool pans_failed(std::span<const int> tags) const;
   bool native_gesture_blocked(int slot) const;
@@ -169,7 +171,7 @@ class PointerArena {
   double next_frame(double now) const;
 
  private:
-  bool inspect_drag(uint32_t pointer, std::vector<int>* pending) const;
+  bool inspect_drag(uint32_t pointer, std::vector<int>* pending, bool leftward = false) const;
   struct Hit {
     // the hit node, then its ancestors
     std::vector<int> path;

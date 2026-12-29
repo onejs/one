@@ -7,7 +7,7 @@ import type { Uri as android_net_Uri } from 'one/android/android.net'
 import type { Handler as android_os_Handler, Message as android_os_Message, Parcel as android_os_Parcel, Parcelable_Creator as android_os_Parcelable_Creator } from 'one/android/android.os'
 import type { AttributeSet as android_util_AttributeSet, DisplayMetrics as android_util_DisplayMetrics, TypedValue as android_util_TypedValue } from 'one/android/android.util'
 import type { InputStream as java_io_InputStream } from 'one/android/java.io'
-import type { Enum as java_lang_Enum, Object as java_lang_Object, Runnable as java_lang_Runnable } from 'one/android/java.lang'
+import type { Class as java_lang_Class, Enum as java_lang_Enum, Object as java_lang_Object, Runnable as java_lang_Runnable } from 'one/android/java.lang'
 import type { XmlPullParser as org_xmlpull_v1_XmlPullParser } from 'one/android/org.xmlpull.v1'
 type $Implement<T> = T | Partial<T>
 /** @since API 26 */ export declare class AdaptiveIconDrawable extends Drawable {
@@ -665,6 +665,9 @@ export declare class GradientDrawable_Orientation extends java_lang_Enum<Gradien
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : GradientDrawable_Orientation
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : GradientDrawable_Orientation[]
   static readonly BL_TR: GradientDrawable_Orientation
   static readonly BOTTOM_TOP: GradientDrawable_Orientation
   static readonly BR_TL: GradientDrawable_Orientation

@@ -89,6 +89,14 @@ double content_inset(const PaintValue& insets, const char* key) {
   return std::isfinite(resolved) ? resolved : 0;
 }
 
+CollapseBand indicatorTitleBand(const NodeRecord& scroll) {
+  const auto& config = scroll.scrollConfig;
+  if (config.size() <= kScrollCollapseEnd || config[kScrollHasCollapseBand]) return {};
+  if (scroll.scrollController) return scroll.scrollController->indicatorTitleBand();
+  const double start = config[kScrollCollapseStart], end = config[kScrollCollapseEnd];
+  return start < end && end < 0 ? CollapseBand{start, end} : CollapseBand{};
+}
+
 struct Track {
   bool horizontal;
   double content, viewport, offset, start, range;
@@ -127,6 +135,12 @@ Track track_for(int slot, int platform) {
     const double cfgTrail = scroll->scrollConfig[horizontal ? 37 : 35];
     if (std::isfinite(cfgLead)) leadInset = cfgLead;
     if (std::isfinite(cfgTrail)) trailInset = cfgTrail;
+  }
+  if (!horizontal && scroll) {
+    const auto title = indicatorTitleBand(*scroll);
+    // content padding belongs to the scroll range, outside the bar's travel.
+    if (title.end < 0)
+      leadInset -= large_title_inset_reduction(leadInset, -leadInset, title.end - title.start - leadInset, offset);
   }
   double values[]{content, viewport, leadInset, trailInset, offset, double(platform)};
   if (!horizontal) {
@@ -179,9 +193,11 @@ std::array<double, 3> extent_for(int slot, bool horizontal, bool rtl, double mar
     if (!horizontal && adjust && viewport < 0) {
       if (const auto* scroll = table.record(table.handle(slot));
           scroll && scroll->scrollConfig.size() > 37) {
+        const auto title = indicatorTitleBand(*scroll);
+        const double inset = title.end < 0 ? -title.end : scroll->scrollConfig[kScrollInsetTop];
         if (!(uint32_t(scroll->scrollConfig[kScrollRecordOptions]) & kScrollReservedTitle) &&
-            std::isfinite(scroll->scrollConfig[34]) && scroll->scrollConfig[34] > 0)
-          input[3] = std::max(input[3], scroll->scrollConfig[34]);
+            std::isfinite(inset) && inset > 0)
+          input[3] = std::max(input[3], inset);
         if (std::isfinite(scroll->scrollConfig[35]) && scroll->scrollConfig[35] > 0)
           input[5] = std::max(input[5], scroll->scrollConfig[35]);
       }

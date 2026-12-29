@@ -5,9 +5,10 @@
 
 namespace peach::desktop {
 
+template<class Name = std::string_view>
 struct FontFamilies {
-  std::string_view system, sans, serif, monospace;
-  std::string_view uiSerif = serif, uiMonospace = monospace, uiRounded = system;
+  Name system, sans, serif, monospace;
+  Name uiSerif = serif, uiMonospace = monospace, uiRounded = system;
 
   std::string_view resolve(const css::FontFamilyName& family) const {
     const auto& name = family.name;
@@ -25,11 +26,11 @@ struct FontFamilies {
   }
 };
 
-inline constexpr FontFamilies windowsFonts{"Segoe UI", "Arial", "Times New Roman", "Consolas"};
-inline constexpr FontFamilies macFonts{".AppleSystemUIFont", "Arial", "Times New Roman", "Menlo",
+inline constexpr FontFamilies<> windowsFonts{"Segoe UI", "Arial", "Times New Roman", "Consolas"};
+inline constexpr FontFamilies<> macFonts{".AppleSystemUIFont", "Arial", "Times New Roman", "Menlo",
     ".AppleSystemUIFontSerif", ".AppleSystemUIFontMonospaced", ".AppleSystemUIFontRounded"};
 
-inline FontFamilies linuxFonts(std::string_view system) {
+inline FontFamilies<> linuxFonts(std::string_view system) {
   return {system, "sans-serif", "serif", "monospace"};
 }
 

@@ -1,6 +1,8 @@
 import { NativeSystemSlider } from '@one/runtime/ios/native-swift-ui'
 import {
+  Children,
   createContext,
+  isValidElement,
   use,
   useMemo,
   useState,
@@ -12,6 +14,7 @@ import { SkinContext } from '../skin/context'
 import { FieldContext, useFieldControl } from './fieldContext'
 import {
   controlAttributes,
+  hasCustomParts,
   hasSkinRole,
   renderPart,
   stateAttributes,
@@ -63,10 +66,22 @@ export function Root(props: SliderRootProps<SliderValue>) {
   if (
     Array.isArray(value) ||
     props.orientation === 'vertical' ||
-    hasSkinRole(props.children, skin, props.skin ?? 'slider')
+    hasSkinRole(props.children, skin, props.skin ?? 'slider') ||
+    drawsParts(props.children)
   )
     return <Parts.Root {...props} value={value} onValueChange={change} />
   return <SystemRoot {...props} value={value} onValueChange={change} />
+}
+
+// true when the app styles or replaces what the system draws inside a Control
+function drawsParts(node: ReactNode): boolean {
+  return Children.toArray(node).some(
+    (child) =>
+      isValidElement<PartProps<SliderState>>(child) &&
+      (child.type === Control
+        ? hasCustomParts(child.props.children, [Track, Indicator, Thumb])
+        : drawsParts(child.props.children)),
+  )
 }
 
 // the system slider takes a single value and reports changes during a drag.

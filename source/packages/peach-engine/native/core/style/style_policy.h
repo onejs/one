@@ -220,8 +220,14 @@ inline Value filters(const Value& value) {
     while (const auto width = spaceAt(text, cursor)) cursor += width;
     if (cursor == text.size() || text[cursor] != '(') continue;
     const size_t open = ++cursor;
-    cursor = text.find(')', open);
-    if (cursor == std::string::npos) break;
+    // drop-shadow can carry a color function with its own parentheses.
+    size_t depth = 1;
+    while (cursor < text.size()) {
+      if (text[cursor] == '(') ++depth;
+      if (text[cursor] == ')' && --depth == 0) break;
+      ++cursor;
+    }
+    if (cursor == text.size()) break;
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
     auto parsed = filterCall(name, trim(text.substr(open, cursor-open)));
     if (parsed.defined()) result.items.push_back(std::move(parsed));

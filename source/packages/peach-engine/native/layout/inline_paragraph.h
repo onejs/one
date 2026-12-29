@@ -35,7 +35,7 @@ class InlineParagraph {
   virtual RangeBoxes getRectsForRange(unsigned start, unsigned end) = 0;
   virtual std::vector<skia::textlayout::TextBox> getRectsForPlaceholders() = 0;
   virtual void visit(const skia::textlayout::Paragraph::Visitor&) = 0;
-  virtual std::optional<TruncatedLine> truncate(size_t, size_t, double) { return {}; }
+  virtual std::optional<TruncatedLine> truncate(size_t, size_t, double, bool) { return {}; }
   virtual std::unique_ptr<InlineParagraph> copyForLayout() { return {}; }
   virtual void detachLayoutForWorker(bool = false) {}
 };

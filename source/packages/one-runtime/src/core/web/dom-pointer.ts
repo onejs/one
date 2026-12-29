@@ -6,6 +6,7 @@
 // uncancelable. its hit test picks each event's element.
 
 import {
+  modifierKeys,
   TouchPhase,
   type PeachNode,
   type PeachRect,
@@ -146,6 +147,7 @@ export class DOMPointers<Node extends DOMPathNode> {
   private readonly afterRelease: (() => void)[] = []
   private released: { touchPrevented: boolean; downPrevented: boolean } | undefined
   private hoverTarget: Node | undefined
+  private modifiers = 0
 
   constructor(
     private readonly host: PointerHost<Node>,
@@ -159,7 +161,8 @@ export class DOMPointers<Node extends DOMPathNode> {
   // a mouse or trackpad moving with no button down over `target`, or off the
   // surface: the pointer's boundary events, then the mouse's, then
   // pointermove and mousemove
-  hover(target: Node | undefined, x: number, y: number, timeMs: number) {
+  hover(target: Node | undefined, x: number, y: number, timeMs: number, modifiers = 0) {
+    this.modifiers = modifiers
     const pointer = (type: string, related?: Node) => {
       const boundary = type.endsWith('enter') || type.endsWith('leave')
       return new PointerEvent(type, {
@@ -216,6 +219,7 @@ export class DOMPointers<Node extends DOMPathNode> {
     timeMs: number,
     secondary: boolean,
   ) {
+    this.modifiers = 0
     const stream = this.streams.values().next().value
     const event = new PointerEvent('contextmenu', {
       bubbles: true,
@@ -233,6 +237,7 @@ export class DOMPointers<Node extends DOMPathNode> {
   }
 
   touch(event: PeachTouchEvent) {
+    this.modifiers = event.modifiers ?? 0
     const { pointer, surfaceX: x, surfaceY: y, timeMs } = event
     const mouse = this.pointerType === 'mouse'
     if (event.phase === TouchPhase.began) {
@@ -358,8 +363,10 @@ export class DOMPointers<Node extends DOMPathNode> {
     y: number,
     timeMs: number,
     click: (detail: number) => Node,
+    modifiers = 0,
   ) {
     const run = () => {
+      this.modifiers = modifiers
       const released = this.released
       this.released = undefined
       if (released?.touchPrevented) return
@@ -648,7 +655,8 @@ export class DOMPointers<Node extends DOMPathNode> {
   }
 
   private position(x: number, y: number) {
-    return { clientX: x, clientY: y, screenX: x, screenY: y }
+    const point = { clientX: x, clientY: y, screenX: x, screenY: y }
+    return this.modifiers ? { ...point, ...modifierKeys(this.modifiers) } : point
   }
 
   private prepare(event: MouseEvent | TouchEvent, target: Node, timeMs: number) {

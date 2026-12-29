@@ -39,6 +39,24 @@ uint32_t alternateUnit(uint32_t unit) {
 
 }  // namespace
 
+// a layer applies translation, rotation and scale in that order, once per axis.
+std::optional<peach_motion_property> LayerTransform::append(uint32_t unit) {
+  peach_motion_property property;
+  int order = 0;
+  switch (unit) {
+    case PEACH_TRANSFORM_TRANSLATE_X: property = PEACH_MOTION_TRANSLATE_X; break;
+    case PEACH_TRANSFORM_TRANSLATE_Y: property = PEACH_MOTION_TRANSLATE_Y; break;
+    case PEACH_TRANSFORM_ROTATE_Z: property = PEACH_MOTION_ROTATE_Z; order = 1; break;
+    case PEACH_TRANSFORM_SCALE_X: property = PEACH_MOTION_SCALE_X; order = 2; break;
+    case PEACH_TRANSFORM_SCALE_Y: property = PEACH_MOTION_SCALE_Y; order = 2; break;
+    default: return {};
+  }
+  if (order < rank || (channels & (1u << property))) return {};
+  rank = order;
+  channels |= 1u << property;
+  return property;
+}
+
 bool sameTransforms(const std::shared_ptr<const peach::css::Records>& a,
                     const std::shared_ptr<const peach::css::Records>& b) {
   if (a == b) return true;

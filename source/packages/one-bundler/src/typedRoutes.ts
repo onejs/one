@@ -20,7 +20,6 @@ const allPlatforms = [
 type Options = {
   root: string
   projectRoutes: ProjectRoutes
-  platform?: RoutePlatform
   router?: {
     ignoredRouteFiles?: readonly string[]
     experimental?: { typedRoutesGeneration?: false | 'type' | 'runtime' }
@@ -52,8 +51,7 @@ function createTypedRoutes(options: Options, watch = false) {
     changedFiles = new Set()
     const fullScan = rediscover || !manifests
     if (rediscover || !manifests) {
-      const targetPlatforms = options.platform ? [options.platform] : allPlatforms
-      manifests = targetPlatforms.map(
+      manifests = allPlatforms.map(
         (platform) =>
           options.projectRoutes.scan({
             ignored: options.router?.ignoredRouteFiles,

@@ -1,9 +1,9 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { WebView } from '../platform/WebView'
+import { focusDOMInput, type WebViewHandle } from '../platform/webViewTypes'
 import { DOMNativeBridge, serializeProps } from './nativeBridge'
 import { DOM_PROTOCOL_VERSION } from './protocol'
 import { DOMBridgeError, serializeError } from './serialize'
-import type { WebViewHandle } from '../platform/webViewTypes'
 import type { DOMProps, DOMValue } from './types'
 
 // a release embeds the built page; development loads it from the dev server
@@ -25,6 +25,15 @@ else Object.defineProperty(window, 'oneWebView', { configurable: true, set(bridg
   flush(bridge)
 } })
 const send = (raw) => queued ? queued.push(raw) : window.oneWebView.postMessage(raw)
+// android can keep the same activeElement while another native view owns focus.
+if (${process.env.ONE_PLATFORM === 'android'}) {
+  const focus = HTMLElement.prototype.focus
+  HTMLElement.prototype.focus = function(...args) {
+    focus.apply(this, args)
+    if (listeners.size && this.matches(':read-write') && this.getRootNode().activeElement === this && !document.hasFocus())
+      send(JSON.stringify({ version: ${DOM_PROTOCOL_VERSION}, epoch: bootstrap.epoch, type: 'focus' }))
+  }
+}
 // a module that throws while evaluating still reaches the host
 const early = (error, fallback) => {
   let failure = { name: 'Error', message: fallback }
@@ -88,7 +97,7 @@ export function createDOMComponent(entryId: string, page: DOMPage) {
     ref,
     ...props
   }: Record<string, unknown> & { dom?: DOMProps; ref?: Ref<Handle | null> }) {
-    const web = useRef<WebViewHandle>(null)
+    const web = useRef<WebViewHandle & { [focusDOMInput]?(): void }>(null)
     const options = useRef(dom)
     const bridge = useRef<DOMNativeBridge>(null)
     const [current, setCurrent] = useState<DOMDocument>()
@@ -118,6 +127,8 @@ export function createDOMComponent(entryId: string, page: DOMPage) {
               )
             } else if (message.type === 'size') {
               setHeight(message.height)
+            } else if (message.type === 'focus') {
+              web.current?.[focusDOMInput]?.()
             } else if (message.type === 'error') {
               reportDOMError(
                 entryId,

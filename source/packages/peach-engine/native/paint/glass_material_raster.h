@@ -6,7 +6,7 @@
 
 // cpu raster fast paths for the iOS 27 liquid glass shaders in glass_material.h.
 // evaluates the exact same math as kCapture, kDownsample, kVariableBlurBody,
-// kMaterialBody, kFusedMaterialBody, kTint, kHighlight, kInteractionGlow and
+// kMaterialBody, kFusedMaterialBody, tintShader, kHighlight, kInteractionGlow and
 // kVibrant directly in compiled c++ against raster SkPixmaps, avoiding skia's
 // SkRasterPipeline bytecode interpreter on headless/cpu surfaces.
 
@@ -304,7 +304,7 @@ struct ShapeEvaluator {
     int groupOwner = 0;
     struct Member {
         float cx, cy;
-        bool folded;
+        float role;
         ContinuousShape shape;
     };
     Member group[9];
@@ -364,20 +364,25 @@ struct ShapeEvaluator {
         for (int i = 0; i < groupCount; ++i) {
             group[i].cx = groupRect[i * 4 + 0];
             group[i].cy = groupRect[i * 4 + 1];
-            group[i].folded = groupInfo[i * 2 + 1] >= 0.5f;
+            group[i].role = groupInfo[i * 2 + 1];
             group[i].shape.init(groupRect[i * 4 + 2], groupRect[i * 4 + 3], groupInfo[i * 2 + 0]);
         }
     }
 
-    inline Vec4 evalGroup(float px, float py) const {
+    inline Vec4 evalGroup(float px, float py, float* tintDistance = nullptr) const {
         float distance = 0.0f;
         float gx = 0.0f, gy = 0.0f;
         float nearest = 1e30f;
-        int owner = -1;
+        int owner = -1, tintOwner = -1;
+        float tint = 1e30f;
         for (int i = 0; i < groupCount; ++i) {
             const Member& m = group[i];
             const Vec3 mem = m.shape.eval(px - m.cx, py - m.cy);
-            if (!m.folded && mem.x < nearest) {
+            if (tintDistance && m.role == 0 && mem.x < tint) {
+                tint = mem.x;
+                tintOwner = i;
+            }
+            if (m.role <= 0 && mem.x < nearest) {
                 nearest = mem.x;
                 owner = i;
             }
@@ -398,6 +403,7 @@ struct ShapeEvaluator {
                 gy = mixf(mem.z, gy, t);
             }
         }
+        if (tintDistance) *tintDistance = tintOwner == groupOwner ? tint : 1e30f;
         if (field.addr()) {
             const auto s = sampleField(px, py);
             return {s.x, s.y, s.z, owner == groupOwner ? 1.0f : 0.0f};
@@ -875,10 +881,31 @@ inline bool buildLevelPyramidRaster(SkSurface* parent, const SkImage* base, doub
 
 // --- Fast path #2: kVariableBlurBody ---
 
+// retain only owned raster pixels, never the device or a view into its backing.
+// each recent pyramid can hold one source and one unblended result.
+struct BlurRaster {
+    static constexpr size_t kHistory = 4;
+    static constexpr size_t kImageBytes = peach_glass::kConstrainedBackdropBytes / (2 * kHistory);
+    sk_sp<SkImage> source, result;
+    SkIRect bounds{};
+    SkMatrix total;
+    uint32_t mask = 0;
+    double inputs[37]{};
+
+    bool matches(const SkPixmap& pixels) const {
+        SkPixmap saved;
+        if (!source || !source->peekPixels(&saved) || saved.info() != pixels.info()) return false;
+        const size_t bytes = pixels.info().minRowBytes();
+        for (int y = 0; y < pixels.height(); ++y)
+            if (std::memcmp(saved.addr(0, y), pixels.addr(0, y), bytes)) return false;
+        return true;
+    }
+};
+
 inline bool drawVariableBlurRaster(SkCanvas* canvas, SkSurface* parent,
                                    const peach_glass::GlassPyramid& pyramid,
                                    const SkImage* maskImage, const double* uniforms,
-                                   const SkRect& localRect, float alpha) {
+                                   const SkRect& localRect, float alpha, BlurRaster& raster) {
     if (!canvas || !parent || !maskImage || !isRgba8PremulSrgb(parent->imageInfo())) return false;
     const SkMatrix total = canvas->getTotalMatrix();
     if (!total.isScaleTranslate() || !(total.getScaleX() > 0.0f) || !(total.getScaleY() > 0.0f))
@@ -902,6 +929,23 @@ inline bool drawVariableBlurRaster(SkCanvas* canvas, SkSurface* parent,
         bounds.isEmpty())
         return true;
 
+    // the destination, coverage and opacity can change on every frame.
+    const auto draw = [&](const sk_sp<SkImage>& image) {
+        SkPaint paint;
+        if (alpha < 1.0f) paint.setAlphaf(alpha);
+        canvas->save();
+        canvas->resetMatrix();
+        canvas->drawImage(image, static_cast<float>(bounds.left()), static_cast<float>(bounds.top()),
+                          SkSamplingOptions(), &paint);
+        canvas->restore();
+        return true;
+    };
+    constexpr size_t kBase = peach_glass_input::kMaxLevels * 4 + 1;
+    if (raster.result && raster.bounds == bounds && raster.total == total &&
+        raster.mask == maskImage->uniqueID() &&
+        !std::memcmp(raster.inputs, uniforms + kBase, sizeof(raster.inputs)))
+        return draw(raster.result);
+
     for (int i = 0; i < 12; ++i) {
         sampler.lv[i][0] = static_cast<float>(uniforms[i * 4 + 0]);
         sampler.lv[i][1] = static_cast<float>(uniforms[i * 4 + 1]);
@@ -912,7 +956,6 @@ inline bool drawVariableBlurRaster(SkCanvas* canvas, SkSurface* parent,
     sampler.normalizeEdges = true;
     sampler.level0Decal = true;
 
-    constexpr size_t kBase = 49;
     const float uvA0 = static_cast<float>(uniforms[kBase + 0]);
     const float uvA1 = static_cast<float>(uniforms[kBase + 1]);
     const float uvA2 = static_cast<float>(uniforms[kBase + 2]);
@@ -1208,14 +1251,14 @@ inline bool drawVariableBlurRaster(SkCanvas* canvas, SkSurface* parent,
                               parent->imageInfo().refColorSpace()),
             std::move(data), static_cast<size_t>(bw) * 4);
     if (!img) return false;
-    SkPaint paint;
-    if (alpha < 1.0f) paint.setAlphaf(alpha);
-    canvas->save();
-    canvas->resetMatrix();
-    canvas->drawImage(img, static_cast<float>(bounds.left()), static_cast<float>(bounds.top()),
-                      SkSamplingOptions(), &paint);
-    canvas->restore();
-    return true;
+    if (raster.source && img->imageInfo().computeMinByteSize() <= BlurRaster::kImageBytes) {
+        raster.bounds = bounds;
+        raster.total = total;
+        raster.mask = maskImage->uniqueID();
+        std::memcpy(raster.inputs, uniforms + kBase, sizeof(raster.inputs));
+        raster.result = img;
+    }
+    return draw(img);
 }
 
 // --- Fast path #3: GlassMaterial::draw (fused & unfused material + tint + highlight + glow) ---
@@ -1250,7 +1293,7 @@ struct GlassDrawArgs {
     bool grouped;
     bool hasCorners;
     bool fuse;
-    bool hasTint;
+    bool hasTint, localTint;
     double tintFillOffset;
     const double* tintVibrant;
     bool hasHl;
@@ -1605,8 +1648,8 @@ inline bool drawGlassMaterialRaster(SkCanvas* canvas, SkSurface* parent, const G
     const float glowOpacity = args.hasGlow ? static_cast<float>(args.glowOpacity) : 0.0f;
     if (args.hasGlow) glowVib.load(args.glowVibrant);
 
-    auto evalKt = [&](float d, float fw) -> float {
-        const float ga = d <= 0.0f ? 1.0f : (d >= 10.0f ? 0.0f : 1.0f - evalTintBezier(d * 0.1f));
+    auto evalKt = [&](float d, float fw, float edge) -> float {
+        const float ga = edge <= 0.0f ? 1.0f : (edge >= 10.0f ? 0.0f : 1.0f - evalTintBezier(edge * 0.1f));
         if (ga <= 0.0f) return 0.0f;
         return ga * clampf(0.5f - (d + tintFillOffset) / std::max(fw, 1e-4f), 0.0f, 1.0f);
     };
@@ -1684,7 +1727,7 @@ inline bool drawGlassMaterialRaster(SkCanvas* canvas, SkSurface* parent, const G
                     continue;
                 }
                 const float fw = (std::fabs(nx) + std::fabs(ny)) * pxUniform;
-                const float kt = (args.hasTint && inLay) ? evalKt(d, fw) : 0.0f;
+                const float kt = (args.hasTint && inLay) ? evalKt(d, fw, d) : 0.0f;
                 const float kh = (args.hasHl && inLay) ? evalKh(d, nx, ny, fw) : 0.0f;
 
                 Vec4 o = {0, 0, 0, 0};
@@ -1791,8 +1834,10 @@ inline bool drawGlassMaterialRaster(SkCanvas* canvas, SkSurface* parent, const G
             uint32_t* outRow = pixels + static_cast<size_t>(iy - layBounds.top()) * bw;
             for (int i = 0; i < bw; ++i, px += invSx) {
                 const uint32_t rawDst = dstRow[i];
-                const auto [d, nx, ny, owns] = shape.eval(px, py);
-                if (owns < 0.5f) {
+                float tintEdge = 0;
+                const auto [d, nx, ny, owns] = args.localTint ? shape.evalGroup(px, py, &tintEdge)
+                                                             : shape.eval(px, py);
+                if (owns < 0.5f && !args.localTint) {
                     outRow[i] = rawDst;
                     continue;
                 }
@@ -1800,7 +1845,7 @@ inline bool drawGlassMaterialRaster(SkCanvas* canvas, SkSurface* parent, const G
                 Vec4 dd = unpackRGBA(rawDst);
                 bool changed = false;
                 if (runTint) {
-                    const float kt = evalKt(d, fw);
+                    const float kt = evalKt(d, fw, args.localTint ? tintEdge : d);
                     if (kt > 0.0f) {
                         const Vec4 vv = tintVib.eval(dd, kt);
                         const float inv = 1.0f - vv.w;
@@ -1811,7 +1856,7 @@ inline bool drawGlassMaterialRaster(SkCanvas* canvas, SkSurface* parent, const G
                         changed = true;
                     }
                 }
-                if (runHl) {
+                if (runHl && owns > 0.5f) {
                     const float kh = evalKh(d, nx, ny, fw);
                     if (kh > 0.0f) {
                         const Vec4 vv = hlVib.eval(dd, kh);
@@ -1823,7 +1868,7 @@ inline bool drawGlassMaterialRaster(SkCanvas* canvas, SkSurface* parent, const G
                         changed = true;
                     }
                 }
-                if (runGlow) {
+                if (runGlow && owns > 0.5f) {
                     const float cov = clampf(0.5f - d / std::max(fw, 1e-4f), 0.0f, 1.0f);
                     const float kg = clampf(cov * glowOpacity, 0.0f, 4.0f);
                     if (kg > 0.0f) {

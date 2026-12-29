@@ -56,7 +56,7 @@ bool borderStyleValid(const peach_style_entry* entries, size_t count);
 void borderStyleSet(DerivedStyleRecords* styles, const peach_style_entry& entry);
 // resolves the slot's edges, corners and side colors after its entries
 void borderStyleResolve(DerivedStyleRecords* styles);
-void presentBorderCorners(int slot, std::span<const peach_style_entry> entries);
+void presentBorderStyle(int slot, std::span<const peach_style_entry> entries);
 void retireBorderPresentation(int slot);
 bool stageBorderStyle(int slot, const peach_paint::PaintStyleFacts& style, unsigned sampleFlags = 0);
 void yogaBorderWidths(int slot, double widths[5]);

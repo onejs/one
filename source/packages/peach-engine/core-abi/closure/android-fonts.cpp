@@ -219,10 +219,15 @@ sk_sp<SkFontMgr> androidFonts() {
 
 static AAssetManager* packageAssets = nullptr;
 void useAndroidAssets(AAssetManager* assets) { packageAssets = assets; }
-sk_sp<SkData> androidAsset(std::string_view name) {
-  auto* asset = AAssetManager_open(packageAssets, ("one-native-assets/" + std::string(name)).c_str(), AASSET_MODE_BUFFER);
+sk_sp<SkData> androidAsset(const std::string& path) {
+  auto* asset = AAssetManager_open(packageAssets, path.c_str(), AASSET_MODE_BUFFER);
   if (!asset) return nullptr;
-  return SkData::MakeWithProc(AAsset_getBuffer(asset), AAsset_getLength(asset),
+  const void* bytes = AAsset_getBuffer(asset);
+  if (!bytes) {
+    AAsset_close(asset);
+    return nullptr;
+  }
+  return SkData::MakeWithProc(bytes, AAsset_getLength(asset),
       [](const void*, void* file) { AAsset_close(static_cast<AAsset*>(file)); }, asset);
 }
 }

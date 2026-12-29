@@ -40,10 +40,10 @@ struct peach_service_value {
   bool defined() const { return kind != PEACH_SERVICE_UNDEFINED; }
   std::string_view rawBytes() const {
     if (raw && resource && resource->user) {
-      const auto* buf = static_cast<const std::string*>(resource->user);
+      const auto* buf = static_cast<const char*>(resource->user);
       const size_t off = static_cast<size_t>(event_id >> 32);
       const size_t len = static_cast<size_t>(event_id & 0xffffffffu);
-      return std::string_view(buf->data() + off, len);
+      return std::string_view(buf + off, len);
     }
     return text;
   }

@@ -28,7 +28,7 @@ export type LinkProps<T extends string | object = string> = Omit<
   asChild?: boolean
   replace?: boolean
   push?: boolean
-  prefetch?: boolean
+  prefetch?: boolean | 'code'
   scroll?: boolean
   mask?: Href
   // id of the Zoom.Source this link opens from
@@ -37,9 +37,6 @@ export type LinkProps<T extends string | object = string> = Omit<
   disabled?: boolean
   'data-testid'?: string
 }
-
-// lets the server document's early-tap catcher find a Link (serverDocument.tsx)
-const LINK_MARKER = { 'data-one-link': '' }
 
 function handlesClick(event: MouseEvent<HTMLAnchorElement>, target?: string) {
   return (
@@ -163,16 +160,19 @@ function LinkComponent<T extends string | object>({
     child?.props.style && style
       ? { ...child.props.style, ...style }
       : (style ?? child?.props.style)
+  // before hydration the browser sees only the mask in href. keep the route for both taps and prefetch.
+  const marker = { 'data-one-link': mask ? withBasePath(path) : '' }
   const anchorProps: ComponentPropsWithRef<'a'> = {
     ...definedProps,
     ...(mergedClassName && { className: mergedClassName }),
     ...(mergedStyle !== undefined && { style: mergedStyle }),
     href: visibleHref,
     target: linkTarget,
-    ...LINK_MARKER,
+    ...marker,
     ...(disabled && { 'aria-disabled': true }),
-    ...(prefetch === false && { 'data-one-prefetch': '' }),
-    ...(mask && prefetch !== false && { 'data-one-prefetch': withBasePath(path) }),
+    ...((prefetch === false || prefetch === 'code') && {
+      'data-one-prefetch': prefetch || '',
+    }),
     onClick: handleClick,
     onMouseEnter:
       child?.props.onMouseEnter || onMouseEnter

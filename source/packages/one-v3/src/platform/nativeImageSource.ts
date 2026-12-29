@@ -41,6 +41,20 @@ export function resolveImageURL(raw: string) {
   return raw
 }
 
+// skip quoted text outside url(), including generated content that mentions a path
+const CSS_URL =
+  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?<![\w-])url\(\s*(?:"(\/[^"]*)"|'(\/[^']*)'|(\/[^\s()'"]*))\s*\)/gi
+
+export function resolveStyleURLs(value: string) {
+  if (!value.includes('/') || !value.includes('(')) return value
+  return value.replace(CSS_URL, (token, double, single, bare) => {
+    const raw = double ?? single ?? bare
+    if (!raw) return token
+    const url = resolveImageURL(raw)
+    return url === raw ? token : 'url(' + JSON.stringify(url) + ')'
+  })
+}
+
 export function nativeImageSource(source: string | { uri: string }) {
   if (typeof source === 'string') return { uri: resolveImageURL(source) }
   const uri = resolveImageURL(source.uri)

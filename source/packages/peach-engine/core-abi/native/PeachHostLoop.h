@@ -30,6 +30,7 @@
 // implementation; a host does not change for them.
 
 #include "PeachHostFrameClock.h"
+#include "../../native/frame/frame_policy.h"
 
 #include <JavaScriptCore/JavaScript.h>
 #include <cmath>
@@ -73,7 +74,7 @@ struct LoopHost {
   // Date.now on a host clock (loopUseHostClock), in ms since the epoch
   double (*dateNowMs)() = nullptr;
   double schedulerSliceMs = 16;
-  bool (*schedulerFrameClock)(double* nowSec, double* targetSec, double* intervalSec) = nullptr;
+  runtime::Scheduler::FrameClock schedulerFrameClock = nullptr;
   // schedules the display callback after delayMs; NaN disarms it
   void (*armFrame)(void* user, double delayMs) = nullptr;
   // for non-mac hosts: calls loopRuntimeTurn on the app thread after delayMs; +inf cancels
@@ -116,7 +117,7 @@ bool loopAnimating(Loop* loop);
 // a schedulerFrameClock for a host that gives loopFrame its display's refresh interval: the time of the next frame, a
 // moment from now while react waits for one that is late or under way. false while react need not end its turn for one.
 // app thread
-bool loopNextFrame(Loop* loop, double* nowSec, double* targetSec, double* intervalSec);
+bool loopNextFrame(Loop* loop, runtime::FrameDeadline& frame);
 
 // the display link may supply its refresh interval, which remains valid across missed ticks, and when the display is to
 // show the frame's picture

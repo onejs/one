@@ -17,6 +17,7 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { nativeAppInput } from '@one/native-engine/app-input'
 import { jsonArray, jsonCount, jsonObject, jsonString } from '@one/native-engine/json'
 import {
   formatAotCoverage,
@@ -350,6 +351,23 @@ export function reuseBunProgram({
     program,
     stamp: createBunStamper({ work, compiler, template, compiled, aot, symbols }),
   }
+}
+
+// a development server supplies the body, but the embedded engine still needs the worker entry.
+export function stageDevelopmentWorker(directory: string) {
+  const worker = join(directory, 'one-background-dev-worker.ts')
+  copyFileSync(
+    nativeAppInput(join(import.meta.dirname, '../ios/one-background-dev-worker.ts')),
+    worker,
+  )
+  return worker
+}
+
+// bun resolves embedded workers relative to the main entry, even when the host lives in the repo.
+export function stageDevelopmentProgram(directory: string, globals: string, setup = '') {
+  const entry = join(directory, 'source-entry.js')
+  writeFileSync(entry, setup + 'import ' + JSON.stringify(globals) + '\n')
+  return { entry, workerEntries: [stageDevelopmentWorker(directory)] }
 }
 
 export type PrepareBunProgramOptions = {

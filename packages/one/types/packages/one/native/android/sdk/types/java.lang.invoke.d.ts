@@ -282,6 +282,9 @@ export declare const TypeDescriptor_OfMethod: {
   methodName() : string
   toString() : string
   static valueFromMethodName(methodName: string) : VarHandle_AccessMode
+  static valueOf(name: string) : VarHandle_AccessMode
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : VarHandle_AccessMode[]
   static readonly COMPARE_AND_EXCHANGE: VarHandle_AccessMode
   static readonly COMPARE_AND_EXCHANGE_ACQUIRE: VarHandle_AccessMode
   static readonly COMPARE_AND_EXCHANGE_RELEASE: VarHandle_AccessMode

@@ -16,25 +16,27 @@ function literal(text: string): number {
 
 // preserve token boundaries and line numbers, including inside nested WGSL comments.
 function withoutComments(code: string): string {
-  let depth = 0
-  let start = 0
+  const leading = /\/\/[^\r\n]*|\/\*/g
+  const block = /\/\*|\*\/|\n/g
   let result = ''
-  for (let i = 0; i < code.length; i++) {
-    if (!depth && code.startsWith('//', i)) {
-      result += code.slice(start, i)
-      while (i < code.length && code[i] !== '\n' && code[i] !== '\r') i++
-      start = i
-    } else if (code.startsWith('/*', i)) {
-      if (depth === 0) result += code.slice(start, i) + ' '
-      depth++
-      i++
-    } else if (depth && code.startsWith('*/', i)) {
-      i++
-      depth--
-      if (depth === 0) start = i + 1
-    } else if (depth && code[i] === '\n') result += '\n'
+  let start = 0
+  for (let match; (match = leading.exec(code));) {
+    result += code.slice(start, match.index)
+    if (match[0] === '/*') {
+      result += ' '
+      block.lastIndex = leading.lastIndex
+      let depth = 1
+      while (depth) {
+        const token = block.exec(code)?.[0]
+        if (!token) return code
+        if (token === '\n') result += '\n'
+        else depth += token === '/*' ? 1 : -1
+      }
+      leading.lastIndex = block.lastIndex
+    }
+    start = leading.lastIndex
   }
-  return depth ? code : result + code.slice(start)
+  return result + code.slice(start)
 }
 
 // the closing brace that balances the one just before `open`
@@ -81,6 +83,8 @@ function counterValues(
 }
 
 function unrollOnce(code: string, budget: number): string | null {
+  let result = ''
+  let start = 0
   for (const match of code.matchAll(header)) {
     const [whole, name, type, startText, compared, compare, limitText, stepped, step] =
       match
@@ -105,9 +109,10 @@ function unrollOnce(code: string, budget: number): string | null {
     const passes = values.map(
       (value) => `{ let ${name}: ${kind} = ${value}${suffix};${body}}`,
     )
-    return code.slice(0, match.index) + passes.join('\n') + code.slice(close + 1)
+    result += code.slice(start, match.index) + passes.join('\n')
+    start = close + 1
   }
-  return null
+  return start ? result + code.slice(start) : null
 }
 
 export function unrollLoops(code: string): string {

@@ -137,7 +137,8 @@ bool backdropStyleValid(const peach_style_entry& entry) {
   if (entry.field == kPlus) {
     if (entry.unit != PEACH_STYLE_NUMBERS || entry.value[0] != 17) return false;
     const double* values = styleNumbers(entry);
-    if (values[0] < 0 || values[0] > 3 || std::floor(values[0]) != values[0]) return false;
+    if (values[0] < 0 || values[0] > kAdaptivePlusVibrancy || std::floor(values[0]) != values[0])
+      return false;
     for (int i = 1; i < 17; ++i) if (!std::isfinite(values[i])) return false;
     return true;
   }

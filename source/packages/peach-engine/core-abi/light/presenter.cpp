@@ -18,9 +18,10 @@ void peach_core_impl::painterGradient(peach_core*, int, const peach_style_entry&
 void peach_core_impl::painterGradientPaint(peach_core*, int, std::vector<double>&) {}
 void peach_core_impl::painterBackgroundTextPaint(peach_core*, int, std::vector<double>&) {}
 bool peach_core_impl::painterInlineFillClip(peach_core*, int, std::vector<double>&) { return false; }
+bool peach_core_impl::painterInlineBorder(peach_core*, int, std::vector<double>&) { return false; }
 bool peach_core_impl::painterBorderImagePaint(peach_core*, int, std::vector<double>&) { return false; }
 void peach_core_impl::painterBackgroundScroll(int, const std::array<double, 2>&) {}
-void peach_core_impl::painterFilterFill(peach_core*, int, std::vector<double>&) {}
+bool peach_core_impl::painterFilterFill(peach_core*, int, std::vector<double>&) { return false; }
 
 struct peach_core_impl::Painter {
   std::map<peach_surface, std::vector<peach_light_item>> displays;

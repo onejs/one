@@ -31,6 +31,7 @@ const INSPECTION_TIMEOUT_MS = 10_000
 const FREEZE_GUARD_NAME = 'process-freeze-guard'
 
 export type OwnedProcessOptions = Omit<SpawnOptions, 'detached' | 'shell' | 'stdio'>
+export type OwnedProcessOutput = 'pipe' | 'ignore' | 'inherit' | number
 
 const ownedProcessGroups = new WeakSet<ChildProcess>()
 // swiftc creates separate groups for its frontends. freeze parents before
@@ -63,13 +64,13 @@ export function spawnOwnedProcessGroup(
 export function spawnOwnedProcessGroup(
   command: string,
   args: readonly string[],
-  options: OwnedProcessOptions & { output: [number | 'inherit', 'inherit'] },
+  options: OwnedProcessOptions & { output: [OwnedProcessOutput, OwnedProcessOutput] },
   register?: (child: ChildProcess) => void,
 ): ChildProcess
 export function spawnOwnedProcessGroup(
   command: string,
   args: readonly string[],
-  options: OwnedProcessOptions & { output?: [number | 'inherit', 'inherit'] },
+  options: OwnedProcessOptions & { output?: [OwnedProcessOutput, OwnedProcessOutput] },
   register?: (child: ChildProcess) => void,
 ): ChildProcess {
   const { output, ...launch } = options

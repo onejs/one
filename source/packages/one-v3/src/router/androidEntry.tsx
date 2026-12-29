@@ -1,5 +1,7 @@
 import { androidLinking as Linking } from '@one/runtime/android/navigation'
 import { androidSceneReady, startAndroidRoot } from '@one/runtime/android/root'
+import { setAndroidAppearance } from '../platform/androidService'
+import { getUserScheme } from '../platform/color/scheme.ui.android'
 import { prepareNativeInitialRoute } from './initialRoute'
 import { nativeRouteHref, type OneLinkingConfig } from './nativeLinks'
 import { nativeLoaderTransport } from './nativeLoader'
@@ -68,4 +70,6 @@ export async function startAndroidApp(
 
   const app = <Root routes={routes} runtime={runtime} connect={connect} isClient />
   startAndroidRoot(wrap(Wrapper ? <Wrapper>{app}</Wrapper> : app), scene)
+  // android keeps even a temporary override across launches. restore after providers mount.
+  setAndroidAppearance(getUserScheme().setting)
 }

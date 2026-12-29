@@ -951,8 +951,8 @@ id foundationValue(JSContextRef context, JSValueRef value) {
 - (id)callGlobal:(const char*)name arguments:(NSArray*)arguments {
   auto function = [self function:name on:JSContextGetGlobalObject(_context)];
   if (!function) return nil;
-  std::vector<JSValueRef> args;
-  for (id item in arguments) args.push_back(nativeValue(_context, item));
+  peach::jsc::HeldValues args(_context, arguments.count);
+  for (id item in arguments) args.add(nativeValue(_context, item));
   JSValueRef exception = nullptr;
   auto result = JSObjectCallAsFunction(_context, function, nullptr, args.size(), args.data(), &exception);
   if (exception) { [self report:exception]; return nil; }

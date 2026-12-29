@@ -46,6 +46,8 @@ peach_status stageMaskPlacement(peach_txn* txn, peach_node node, MaskRole role,
                                 bool swiftUIOpacity = false, bool viewMask = false);
 peach_status stageTextTraits(peach_txn* txn, uint32_t scope, peach_node node,
                              std::span<const uint8_t> payload);
+// text a control drew at its own size, which the device text size leaves alone
+peach_status stageFixedTextSize(peach_txn* txn, peach_node node);
 peach_status stageGeometryEffect(peach_txn* txn, uint32_t scope, peach_node node,
                                  std::span<const uint8_t> payload,
                                  const std::unordered_set<uint64_t>& released);

@@ -29,6 +29,7 @@ final class PeachHost {
   private PeachActivity activity;
   private PeachFileSystem fileSystem;
   private final PeachFonts.Registry fonts = new PeachFonts.Registry();
+  final PeachScreenOrientation screenOrientation = new PeachScreenOrientation(this::emit);
   private boolean started;
 
   private PeachHost(Context context) {
@@ -96,6 +97,10 @@ final class PeachHost {
         switch (service) {
           case "@one/BackgroundTasks": PeachBackgroundTasks.call(context, method, options, reply); break;
           case "@one/FileSystem": fileSystem().call(method, options, reply); break;
+          case "@one/ScreenOrientation": screenOrientation.call(method, options, reply); break;
+          case "@one/ProtectedStore":
+            reply.accept(null, "E_PROTECTED_STORE_AUTH: ProtectedStore requires an active window");
+            break;
           default:
             reply.accept(null, "E_NATIVE_SOURCE: " + service.substring(5)
                 + " needs the app's window, which a background run does not open");

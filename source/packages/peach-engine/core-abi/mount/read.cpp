@@ -98,9 +98,10 @@ void visitNode(peach_core* core, int slot, int parent, const MountWalk& walk, co
   const bool hasGradient = (i[kPaintBits] & kPaintGradient) && peach_style_store::gradientLayerCount(slot);
   const bool hasBorder = (i[kPaintBits] & kPaintBorder) != 0;
   const bool hasShadows = !shadowStyleBoxes(core->shadowStyles, core, slot).empty();
-  const double blur = peach_paint::cssFilterBlur(slot);
+  bool blurred = peach_paint::cssFilterBlur(slot) > 0;
   const bool hasClipOrMask = peach_paint::nodeFacts(slot).cssClip || peach_paint::nodeFacts(slot).gradientMask;
 #if defined(__ANDROID__)
+  blurred = blurred || peach_paint::cssHasBackdropFilter(slot);
   const auto borderImagePos = peach_paint::cssBorderImagePosition(slot);
   const bool hasBorderImage =
       borderImagePos != peach_paint::cssBorderImages.end() && borderImagePos->slot == slot;
@@ -117,7 +118,7 @@ void visitNode(peach_core* core, int slot, int parent, const MountWalk& walk, co
   const auto fillInsets = (i[kPaintBits] & clippedFill) == clippedFill && !hasInlineFragments
       ? layersFillInsets(core, slot) : std::nullopt;
   const bool ownVisible = peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_visible;
-  if (hasClipOrMask || blur > 0 ||
+  if (hasClipOrMask || blurred ||
       (ownVisible && (hasGradient || hasBorder || hasShadows || hasBorderImage || hasBackgroundClip ||
                       fillInsets || hasInlineFragments))) {
     if (hasInlineFragments) {
@@ -134,7 +135,7 @@ void visitNode(peach_core* core, int slot, int parent, const MountWalk& walk, co
         mix(std::bit_cast<uint64_t>(piece.height + 0.0));
       }
       node.background_revision = (hash & ~(uint64_t{1} << 63)) | (uint64_t{1} << 62);
-    } else if ((hasBorder || fillInsets) && !hasGradient && !hasShadows && blur <= 0 && !hasClipOrMask &&
+    } else if ((hasBorder || fillInsets) && !hasGradient && !hasShadows && !blurred && !hasClipOrMask &&
         !hasBorderImage && !hasBackgroundClip) {
       // the color itself travels separately and can animate without rebuilding the drawable
       uint64_t hash = 14695981039346656037ull;
@@ -265,11 +266,17 @@ std::optional<peach_core_scene::ControlPlacement> peach::measureControl(
 
 extern "C" peach_node peach_mount_scroll_at(peach_core* core, peach_surface surface, double x, double y,
     uint32_t horizontal, double* offset, double* viewport, double* extent) {
+  return scrollAt(core, surface, PEACH_NODE_NONE, x, y, horizontal, offset, viewport, extent);
+}
+
+peach_node peach_core_impl::scrollAt(peach_core* core, peach_surface surface, peach_node subtree,
+    double x, double y, uint32_t horizontal, double* offset, double* viewport, double* extent) {
   if (!core || !offset || !viewport || !extent) return PEACH_NODE_NONE;
   const SurfaceScope scope(core, surface);
   if (!scope) return PEACH_NODE_NONE;
-  const auto hit = peach_mount_hit_test(core, surface, x, y);
-  for (int slot = slotOf(core, hit); slot >= 0; slot = core->table->integers(slot)[kParent]) {
+  const auto hit = peach_mount_hit_test_in_root(core, surface, subtree, x, y);
+  const int root = subtree ? slotOf(core, subtree) : -1;
+  for (int slot = slotOf(core, hit); slot >= 0; slot = slot == root ? -1 : core->table->integers(slot)[kParent]) {
     if (!(userScroll(core, slot, true).axes & (horizontal ? 1 : 2))) continue;
     const auto* geometry = core->table->doubles(slot);
     *viewport = geometry[horizontal ? kWidth : kHeight];

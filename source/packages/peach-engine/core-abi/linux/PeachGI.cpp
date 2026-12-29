@@ -8,6 +8,7 @@
 #include <cstring>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -153,13 +154,14 @@ std::vector<napi_value> arguments(napi_env env, napi_callback_info info, napi_va
   return values;
 }
 
-napi_value invoke(napi_env env, GIFunctionInfo* info, void* instance, size_t count, napi_value* values);
+napi_value invoke(napi_env env, GIFunctionInfo* info, Wrapped* instance, size_t count, napi_value* values);
 napi_value connect(napi_env env, Wrapped* self, size_t count, napi_value* values);
 napi_value toJS(napi_env env, GITypeInfo* type, GIArgument* argument, GITransfer transfer, gssize length);
 bool fromJS(napi_env env, napi_value value, GITypeInfo* type, GITransfer transfer, bool nullable, GIArgument* out,
             Cleanup& cleanup, Failure& failure, gsize* length = nullptr, GIScopeType scope = GI_SCOPE_TYPE_CALL,
             void** closure = nullptr);
-napi_value fromGValue(napi_env env, const GValue* value);
+napi_value fromGValue(napi_env env, const GValue* value, bool takeObject = false);
+GClosure* jsClosure(napi_env env, napi_value function, bool takeInvocation = false);
 bool toGValue(napi_env env, napi_value value, GValue* out, Failure& failure);
 
 // ---- classes
@@ -214,14 +216,14 @@ napi_value callEntry(napi_env env, napi_callback_info callback) {
   }
   if (!(gi_function_info_get_flags(entry->info) & GI_FUNCTION_IS_METHOD))
     return invoke(env, entry->info, nullptr, values.size(), values.data());
-  if (instance) return invoke(env, entry->info, instance->pointer, values.size(), values.data());
+  if (instance) return invoke(env, entry->info, instance, values.size(), values.data());
   // a method read from its class takes the instance first
   instance = values.empty() ? nullptr : unwrap(env, values[0]);
   if (!instance) {
     napi_throw_type_error(env, nullptr, "this method needs an instance");
     return nullptr;
   }
-  return invoke(env, entry->info, instance->pointer, values.size() - 1, values.data() + 1);
+  return invoke(env, entry->info, instance, values.size() - 1, values.data() + 1);
 }
 
 napi_value getAccessor(napi_env env, napi_callback_info callback) {
@@ -916,7 +918,7 @@ bool fromJS(napi_env env, napi_value value, GITypeInfo* type, GITransfer transfe
 
 // ---- GValue
 
-napi_value fromGValue(napi_env env, const GValue* value) {
+napi_value fromGValue(napi_env env, const GValue* value, bool takeObject) {
   const auto type = G_VALUE_TYPE(value);
   switch (G_TYPE_FUNDAMENTAL(type)) {
     case G_TYPE_BOOLEAN: return boolean(env, g_value_get_boolean(value));
@@ -936,7 +938,7 @@ napi_value fromGValue(napi_env env, const GValue* value) {
     case G_TYPE_OBJECT:
     case G_TYPE_INTERFACE: {
       const auto object = g_value_get_object(value);
-      return object ? wrapObject(env, G_OBJECT(object), false) : null(env);
+      return object ? wrapObject(env, G_OBJECT(object), takeObject) : null(env);
     }
     case G_TYPE_BOXED:
     case G_TYPE_VARIANT: {
@@ -990,8 +992,13 @@ bool toGValue(napi_env env, napi_value value, GValue* out, Failure& failure) {
       const auto wrapped = unwrap(env, value);
       const auto pointer = wrapped ? wrapped->pointer : nullptr;
       if (G_TYPE_FUNDAMENTAL(type) == G_TYPE_BOXED) g_value_set_boxed(out, pointer);
-      else if (G_TYPE_FUNDAMENTAL(type) == G_TYPE_VARIANT) g_value_set_variant(out, static_cast<GVariant*>(pointer));
-      else g_value_set_object(out, pointer);
+      else if (G_TYPE_FUNDAMENTAL(type) == G_TYPE_VARIANT) {
+        if (!missing(env, value) && (!wrapped || wrapped->gtype != G_TYPE_VARIANT)) {
+          failure.message = "a GLib.Variant is required";
+          return false;
+        }
+        g_value_set_variant(out, static_cast<GVariant*>(pointer));
+      } else g_value_set_object(out, pointer);
       break;
     }
     default:
@@ -1010,9 +1017,30 @@ struct ArgState {
   bool hidden = false;
   GIArgument value{};
   GIArgument storage{};
+
+  bool needsBuffer() const {
+    // glib 2.90 also marks numeric outputs caller-allocated. storage already holds the number.
+    return direction == GI_DIRECTION_OUT && gi_arg_info_is_caller_allocates(arg) &&
+           !isNumeric(gi_type_info_get_tag(type));
+  }
 };
 
-napi_value invoke(napi_env env, GIFunctionInfo* info, void* instance, size_t count, napi_value* values) {
+GClosure* dbusHandler(napi_env env, napi_value value, GIFunctionInfo* info, GIArgInfo* arg) {
+  const auto* name = gi_base_info_get_name(GI_BASE_INFO(arg));
+  if (!name || !std::string_view(name).ends_with("_closure")) return nullptr;
+  napi_valuetype kind;
+  if (napi_typeof(env, value, &kind) != napi_ok || kind != napi_function) return nullptr;
+  const std::string_view symbol = gi_function_info_get_symbol(info);
+  const bool legacy = symbol == "g_dbus_connection_register_object_with_closures";
+  if (!legacy && symbol != "g_dbus_connection_register_object_with_closures2" &&
+      symbol != "g_bus_own_name_with_closures" && symbol != "g_bus_own_name_on_connection_with_closures" &&
+      symbol != "g_bus_watch_name_with_closures" && symbol != "g_bus_watch_name_on_connection_with_closures")
+    return nullptr;
+  // only the original registration transfers its invocation reference to the handler.
+  return jsClosure(env, value, legacy && std::string_view(name) == "method_call_closure");
+}
+
+napi_value invoke(napi_env env, GIFunctionInfo* info, Wrapped* instance, size_t count, napi_value* values) {
   const auto callable = GI_CALLABLE_INFO(info);
   const auto n = guint(gi_callable_info_get_n_args(callable));
   std::vector<ArgState> args(n);
@@ -1050,6 +1078,15 @@ napi_value invoke(napi_env env, GIFunctionInfo* info, void* instance, size_t cou
     if (state.hidden || state.direction == GI_DIRECTION_OUT) continue;
     const auto value = index < count ? values[index] : undefined(env);
     index++;
+    if (gi_type_info_get_tag(state.type) == GI_TYPE_TAG_INTERFACE) {
+      if (auto* handler = dbusHandler(env, value, info, state.arg)) {
+        g_closure_ref(handler);
+        g_closure_sink(handler);
+        state.value.v_pointer = handler;
+        cleanup.push_back([handler] { g_closure_unref(handler); });
+        continue;
+      }
+    }
     gsize length = 0;
     void* closure = nullptr;
     Failure failure;
@@ -1071,7 +1108,9 @@ napi_value invoke(napi_env env, GIFunctionInfo* info, void* instance, size_t cou
   std::vector<GIArgument> in, out;
   if (instance) {
     GIArgument self{};
-    self.v_pointer = instance;
+    self.v_pointer = instance->pointer;
+    if (instance->isObject && gi_callable_info_get_instance_ownership_transfer(callable) == GI_TRANSFER_EVERYTHING)
+      g_object_ref(self.v_pointer);
     in.push_back(self);
   }
   for (auto& state : args) {
@@ -1081,7 +1120,7 @@ napi_value invoke(napi_env env, GIFunctionInfo* info, void* instance, size_t cou
     }
     if (state.direction == GI_DIRECTION_INOUT) state.storage = state.value;
     GIArgument pointer{};
-    if (state.direction == GI_DIRECTION_OUT && gi_arg_info_is_caller_allocates(state.arg)) {
+    if (state.needsBuffer()) {
       const auto size = inlineSize(state.type);
       state.storage.v_pointer = g_malloc0(size ? size : sizeof(GIArgument));
       pointer.v_pointer = state.storage.v_pointer;
@@ -1113,7 +1152,7 @@ napi_value invoke(napi_env env, GIFunctionInfo* info, void* instance, size_t cou
     if (lengthIndex(state.type, &other))
       length = gssize(numberOf(args[other].direction == GI_DIRECTION_IN ? &args[other].value : &args[other].storage,
                                gi_type_info_get_tag(args[other].type)));
-    if (state.direction == GI_DIRECTION_OUT && gi_arg_info_is_caller_allocates(state.arg)) {
+    if (state.needsBuffer()) {
       const auto interface = gi_type_info_get_interface(state.type);
       results.push_back(wrapBoxed(env, state.storage.v_pointer, interface, true));
       if (interface) gi_base_info_unref(interface);
@@ -1136,6 +1175,7 @@ struct SignalClosure {
   GClosure closure;
   napi_env env;
   napi_ref function;
+  bool takeInvocation;
 };
 
 void marshalSignal(GClosure* closure, GValue* result, guint count, const GValue* values, gpointer, gpointer) {
@@ -1144,16 +1184,30 @@ void marshalSignal(GClosure* closure, GValue* result, guint count, const GValue*
   napi_handle_scope scope;
   napi_open_handle_scope(env, &scope);
   std::vector<napi_value> arguments;
-  for (guint i = 0; i < count; i++) arguments.push_back(fromGValue(env, &values[i]));
+  for (guint i = 0; i < count; i++)
+    arguments.push_back(fromGValue(env, &values[i], signal->takeInvocation && i == 6));
   napi_value function, returned = nullptr;
   napi_get_reference_value(env, signal->function, &function);
   if (napi_call_function(env, undefined(env), function, arguments.size(), arguments.data(), &returned) != napi_ok) {
     report(env);
   } else if (result && G_IS_VALUE(result)) {
     Failure failure;
-    toGValue(env, returned, result, failure);
+    if (!toGValue(env, returned, result, failure)) std::fprintf(stderr, "%s\n", failure.message.c_str());
   }
   napi_close_handle_scope(env, scope);
+}
+
+GClosure* jsClosure(napi_env env, napi_value function, bool takeInvocation) {
+  auto* closure = reinterpret_cast<SignalClosure*>(g_closure_new_simple(sizeof(SignalClosure), nullptr));
+  closure->env = env;
+  closure->takeInvocation = takeInvocation;
+  napi_create_reference(env, function, 1, &closure->function);
+  g_closure_set_marshal(&closure->closure, marshalSignal);
+  g_closure_add_finalize_notifier(&closure->closure, nullptr, [](gpointer, GClosure* closure) {
+    auto* signal = reinterpret_cast<SignalClosure*>(closure);
+    napi_delete_reference(signal->env, signal->function);
+  });
+  return &closure->closure;
 }
 
 napi_value connect(napi_env env, Wrapped* self, size_t count, napi_value* values) {
@@ -1173,15 +1227,7 @@ napi_value connect(napi_env env, Wrapped* self, size_t count, napi_value* values
     napi_throw_error(env, nullptr, ("no signal " + name + " on " + g_type_name(self->gtype)).c_str());
     return nullptr;
   }
-  auto* closure = reinterpret_cast<SignalClosure*>(g_closure_new_simple(sizeof(SignalClosure), nullptr));
-  closure->env = env;
-  napi_create_reference(env, values[1], 1, &closure->function);
-  g_closure_set_marshal(&closure->closure, marshalSignal);
-  g_closure_add_finalize_notifier(&closure->closure, nullptr, [](gpointer, GClosure* closure) {
-    auto* signal = reinterpret_cast<SignalClosure*>(closure);
-    napi_delete_reference(signal->env, signal->function);
-  });
-  return number(env, double(g_signal_connect_closure_by_id(self->pointer, id, detail, &closure->closure, FALSE)));
+  return number(env, double(g_signal_connect_closure_by_id(self->pointer, id, detail, jsClosure(env, values[1]), FALSE)));
 }
 
 // ---- namespace members

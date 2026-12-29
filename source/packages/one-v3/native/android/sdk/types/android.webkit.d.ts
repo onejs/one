@@ -19,7 +19,7 @@ import type { TranslationCapability as android_view_translation_TranslationCapab
 import type { AbsoluteLayout as android_widget_AbsoluteLayout } from 'one/android/android.widget'
 import type { OnBackInvokedDispatcher as android_window_OnBackInvokedDispatcher } from 'one/android/android.window'
 import type { InputStream as java_io_InputStream, OutputStream as java_io_OutputStream } from 'one/android/java.io'
-import type { CharSequence as java_lang_CharSequence, ClassLoader as java_lang_ClassLoader, Enum as java_lang_Enum, Object as java_lang_Object, Runnable as java_lang_Runnable } from 'one/android/java.lang'
+import type { CharSequence as java_lang_CharSequence, Class as java_lang_Class, ClassLoader as java_lang_ClassLoader, Enum as java_lang_Enum, Object as java_lang_Object, Runnable as java_lang_Runnable } from 'one/android/java.lang'
 import type { Principal as java_security_Principal, PrivateKey as java_security_PrivateKey } from 'one/android/java.security'
 import type { X509Certificate as java_security_cert_X509Certificate } from 'one/android/java.security.cert'
 import type { ArrayList as java_util_ArrayList, Collection as java_util_Collection, List as java_util_List, Map as java_util_Map, Set as java_util_Set } from 'one/android/java.util'
@@ -50,6 +50,9 @@ type $Implement<T> = T | Partial<T>
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : ConsoleMessage_MessageLevel
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : ConsoleMessage_MessageLevel[]
   static readonly DEBUG: ConsoleMessage_MessageLevel
   static readonly ERROR: ConsoleMessage_MessageLevel
   static readonly LOG: ConsoleMessage_MessageLevel
@@ -511,6 +514,9 @@ export declare class WebSettings_LayoutAlgorithm extends java_lang_Enum<WebSetti
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : WebSettings_LayoutAlgorithm
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : WebSettings_LayoutAlgorithm[]
   static readonly NARROW_COLUMNS: WebSettings_LayoutAlgorithm
   static readonly NORMAL: WebSettings_LayoutAlgorithm
   static readonly SINGLE_COLUMN: WebSettings_LayoutAlgorithm
@@ -523,6 +529,9 @@ export declare class WebSettings_LayoutAlgorithm extends java_lang_Enum<WebSetti
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : WebSettings_PluginState
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : WebSettings_PluginState[]
   static readonly OFF: WebSettings_PluginState
   static readonly ON: WebSettings_PluginState
   static readonly ON_DEMAND: WebSettings_PluginState
@@ -534,6 +543,9 @@ export declare class WebSettings_RenderPriority extends java_lang_Enum<WebSettin
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : WebSettings_RenderPriority
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : WebSettings_RenderPriority[]
   static readonly HIGH: WebSettings_RenderPriority
   static readonly LOW: WebSettings_RenderPriority
   static readonly NORMAL: WebSettings_RenderPriority
@@ -545,6 +557,9 @@ export declare class WebSettings_RenderPriority extends java_lang_Enum<WebSettin
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : WebSettings_TextSize
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : WebSettings_TextSize[]
   static readonly LARGER: WebSettings_TextSize
   static readonly LARGEST: WebSettings_TextSize
   static readonly NORMAL: WebSettings_TextSize
@@ -558,6 +573,9 @@ export declare class WebSettings_RenderPriority extends java_lang_Enum<WebSettin
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : WebSettings_ZoomDensity
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : WebSettings_ZoomDensity[]
   static readonly CLOSE: WebSettings_ZoomDensity
   static readonly FAR: WebSettings_ZoomDensity
   static readonly MEDIUM: WebSettings_ZoomDensity

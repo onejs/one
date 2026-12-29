@@ -897,6 +897,7 @@ export function buildIOSAppIntentsMetadata({
 export function buildIOSWidgetExtension({
   app,
   bundle,
+  output,
   sdk,
   sdkPath,
   deploymentTarget,
@@ -904,6 +905,7 @@ export function buildIOSWidgetExtension({
 }: {
   app?: NativeAppManifest
   bundle: string
+  output: string
   sdk: string
   sdkPath: string
   deploymentTarget: string
@@ -938,7 +940,7 @@ export function buildIOSWidgetExtension({
     '_NSExtensionMain',
     ...(simulator
       ? simulatorEntitlementLinkFlags(sources.work, bundleId, [widgets.appGroup])
-      : []),
+      : ['-g']),
     '-module-name',
     'OneWidgets',
     ...sources.extensionSources,
@@ -970,6 +972,7 @@ export function buildIOSWidgetExtension({
         ],
         { stdio: 'inherit', windowsHide: true },
       )
+      if (!simulator) saveIOSSymbols(join(staging, 'OneWidgets'), output)
       compileAppIntentsMetadata({
         module: 'OneWidgets',
         sdk,
@@ -1091,7 +1094,9 @@ export function buildIOSShareExtension({
     '-e',
     '-Xlinker',
     '_NSExtensionMain',
-    ...(simulator ? simulatorEntitlementLinkFlags(work, bundleId, [share.appGroup]) : []),
+    ...(simulator
+      ? simulatorEntitlementLinkFlags(work, bundleId, [share.appGroup])
+      : ['-g']),
     '-module-name',
     executable,
     ...sources,
@@ -1107,6 +1112,7 @@ export function buildIOSShareExtension({
       stdio: 'inherit',
       windowsHide: true,
     })
+    if (!simulator) saveIOSSymbols(join(staging, executable), output)
   })
   writePlist(join(extension, 'Info.plist'), {
     CFBundleDevelopmentRegion: 'en',
@@ -1413,8 +1419,10 @@ export function installIOSAppDeferredFrameworks(
   sources: string[],
   bundle: string,
   output: string,
+  sdk: string,
 ) {
-  const key = createHash('sha256')
+  const key = createHash('sha256').update(sdk)
+  key.update(readFileSync(frameworkFile('packages/one-v3/src/build/ios/iosAppShell.ts')))
   for (const source of sources) {
     key.update(basename(source))
     hashDirectory(key, source, true)
@@ -1427,6 +1435,8 @@ export function installIOSAppDeferredFrameworks(
       for (const source of sources) {
         const target = join(staging, basename(source))
         cpSync(source, target, { recursive: true, verbatimSymlinks: true })
+        if (sdk === 'iphoneos')
+          saveIOSSymbols(join(target, basename(source, '.framework')), output)
         // runner-toolchain-platform: darwin
         execFileSync('codesign', ['-f', '-s', '-', target], { windowsHide: true })
       }
@@ -2062,6 +2072,33 @@ export function iosAppDebugFiles(output: string, imageUUID: string) {
     maps: join(output, `OneJavaScriptSourceMaps-${imageUUID}.json`),
     symbols: join(output, `OneNativeSymbols-${imageUUID}.dSYM`),
   }
+}
+
+// saves a linked binary's symbols under its image uuid, then strips the binary
+export function saveIOSSymbols(binary: string, output: string) {
+  const dsym = binary + '.dSYM'
+  const uuids = (path: string) =>
+    // runner-toolchain-platform: darwin
+    execFileSync('xcrun', ['dwarfdump', '--uuid', path], { encoding: 'utf8' })
+      .match(/^UUID: [A-F0-9-]+ \(\w+\)/gm)
+      ?.sort()
+      .join('\n')
+  const image = uuids(binary)
+  const uuid = image?.match(/^UUID: ([A-F0-9-]+) \(arm64\)$/m)?.[1]
+  const matches = () => existsSync(dsym) && uuids(dsym) === image
+  // swiftc writes the dSYM itself, since it deletes the objects dsymutil would read
+  if (!matches()) {
+    rmSync(dsym, { recursive: true, force: true })
+    // runner-toolchain-platform: darwin
+    execFileSync('xcrun', ['dsymutil', binary, '-o', dsym], { stdio: 'inherit' })
+  }
+  if (!uuid || !matches()) throw new Error(`${basename(binary)} does not match its dSYM`)
+  const { symbols } = iosAppDebugFiles(output, uuid)
+  rmSync(symbols, { recursive: true, force: true })
+  renameSync(dsym, symbols)
+  // runner-toolchain-platform: darwin
+  execFileSync('xcrun', ['strip', '-S', '-x', binary], { stdio: 'inherit' })
+  return uuid
 }
 
 // every simulator link has an image uuid of its own and leaves some 60 MB here. a profile

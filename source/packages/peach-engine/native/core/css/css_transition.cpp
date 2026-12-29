@@ -3,11 +3,13 @@
 #ifndef PEACH_NO_CSS_CASCADE
 
 #include "css_host.h"
+#include "../../animation/kernel.h"
 #include "../../animation/motion.h"
 #include "css_filter_motion.h"
 #include "../style/peach_core_closure_fields.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace peach_core_impl {
@@ -350,14 +352,68 @@ bool CssTransitions::updateTransforms(CssHost& host, int slot, double time, cons
     tween.sample(time, width, height);
     active = true;
   }
-  const bool changed = active || old != transforms_.end();
+  if (!active && old == transforms_.end()) return false;
+  // the layer must own the whole transform. keep compositions with static
+  // components or other animations on the frame sampler.
+  size_t groups = 0;
+  for (size_t i = 0; i < next.size(); ++i)
+    if (next[i] || !transformEntries(after.transforms[i]).empty()) ++groups;
+  const bool eligible = groups == 1 && !after.animations;
+  for (size_t i = 0; i < next.size(); ++i) {
+    if (next[i]) {
+      if (eligible && next[i]->presented) continue;
+      next[i]->pending = eligible;
+      next[i]->presented = 0;
+    }
+    if (old != transforms_.end() && old->second[i]) old->second[i]->stop(host, slot);
+  }
   if (active) transforms_.insert_or_assign(slot, std::move(next));
   else if (old != transforms_.end()) transforms_.erase(old);
-  return changed;
+  return true;
 }
 
 void CssTransitions::TransformTween::sample(double time, double width, double height) {
   interpolation.sample(sampled, window.progress(time), width, height);
+}
+
+void CssTransitions::TransformTween::stop(CssHost& host, int slot) {
+  pending = false;
+  while (presented) {
+    const auto property = static_cast<peach_motion_property>(std::countr_zero(presented));
+    host.presentMotion(slot, property, nullptr, nullptr, 0);
+    presented &= presented - 1;
+  }
+}
+
+void CssTransitions::TransformTween::present(CssHost& host, int slot) {
+  pending = false;
+  const auto& timing = window.timing;
+  if (interpolation.direct != interpolation.from.size() || interpolation.direct != interpolation.to.size() ||
+      timing.duration <= 0 || timing.curve.stepped || !timing.curve.linear.empty() ||
+      !host.canPresentCssLayerMotion()) return;
+  LayerTransform layer;
+  for (size_t i = 0; i < interpolation.direct; ++i) {
+    const auto& from = interpolation.from[i];
+    const auto property = layer.append(from.unit);
+    const auto& curve = timing.curve.values;
+    const double values[peach_motion::kLeafParams]{
+      window.anchor, from.value[0], interpolation.to[i].value[0], timing.duration,
+      curve[0], curve[1], curve[2], curve[3], 0,
+    };
+    const peach_kernel_instruction leaf{peach_kernel_ir::kLeaf, peach_motion::kTimed, 0, peach_kernel_ir::kTime, 0};
+    const peach_kernel kernel{&leaf, 1, values, std::size(values)};
+    const uint32_t output = 0;
+    if (!property || !host.presentMotion(slot, *property, &kernel, &output, 1)) {
+      stop(host, slot);
+      return;
+    }
+    presented = layer.channels;
+  }
+}
+
+void CssTransitions::stopPresentation(CssHost& host, int slot) {
+  if (const auto it = transforms_.find(slot); it != transforms_.end())
+    for (auto& group : it->second) if (group) group->stop(host, slot);
 }
 
 std::optional<TransformRecords> CssTransitions::transforms(int slot, size_t group) const {
@@ -576,6 +632,7 @@ bool CssTransitions::cancel(CssHost& host, int slot, bool& layout, bool& transfo
     slots_.erase(it);
     if (!records.empty()) host.apply(slot, records, layout, transform);
   }
+  stopPresentation(host, slot);
   const bool hadTransform = !transforms_.empty() && transforms_.erase(slot) > 0;
   if (const auto it = filters_.find(slot); it != filters_.end()) {
     records.clear();
@@ -624,10 +681,16 @@ bool CssTransitions::advance(CssHost& host, double time, std::vector<int>& trans
     for (auto& group : groups) {
       if (!group) continue;
       if (group->window.runs(time)) {
+        if (group->presented && !host.canPresentCssLayerMotion()) group->stop(host, slot);
+        if (group->pending && group->window.clock.settled()) group->present(host, slot);
+        // layout, hit testing and script reads need the current position even while the layer animates.
         const auto* box = host.doubles(slot);
         group->sample(time, box[peach_scene::kWidth], box[peach_scene::kHeight]);
         active = true;
-      } else group.reset();
+      } else {
+        group->stop(host, slot);
+        group.reset();
+      }
     }
     if (active) ++it;
     else it = transforms_.erase(it);

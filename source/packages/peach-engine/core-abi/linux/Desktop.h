@@ -17,7 +17,6 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace peach::linux_host {
@@ -42,7 +41,6 @@ class DesktopApplication {
   void disconnectRuntime();
   const Runtime* runtime = nullptr;
   void resourceReady(peach_resource, std::span<const uint8_t> bytes);
-  void ensureSystemFonts(GtkWidget* widget);
   size_t takeActionGroup() { return ++actionGroups_; }
   GtkApplication* gtk() const { return app_ ? GTK_APPLICATION(app_) : nullptr; }
   peach_core* core() const { return core_; }
@@ -54,6 +52,7 @@ class DesktopApplication {
 
  private:
   void resourceFrame();
+  void updateSystemFonts();
 
   AdwApplication* app_ = nullptr;
   GtkCssProvider* style_ = nullptr;
@@ -66,7 +65,6 @@ class DesktopApplication {
   guint tick_ = 0;
   bool frameArmed_ = false;
   std::unordered_map<peach_surface, Desktop*> surfaces_;
-  std::unordered_set<std::string> loadedFonts_;
 };
 
 class Desktop {
@@ -155,9 +153,10 @@ class Desktop {
   void queueWindowUpdate();
   void updateWindow();
   void installInput();
-  void hover(GtkEventControllerMotion* controller, double x, double y);
+  void hover(GtkEventControllerMotion* controller, double x, double y, peach_node root = 0);
   void leave(GtkWidget* canvas);
-  void pointer(peach_pointer_phase phase, double x, double y, uint32_t id = 1);
+  void pointer(peach_pointer_phase phase, double x, double y, uint32_t id = 1,
+      GdkEvent* event = nullptr, peach_node root = PEACH_NODE_NONE);
   static bool canvasPoint(GtkWidget* canvas, GdkEvent* event, graphene_point_t* local);
   bool wheel(GdkEvent* event, double x, double y, peach_node popover = PEACH_NODE_NONE);
   void touchScroll(GdkEvent* event);

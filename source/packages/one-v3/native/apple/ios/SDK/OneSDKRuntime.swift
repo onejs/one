@@ -1265,7 +1265,7 @@ public extension OneSDKTable {
 }
 #endif
 
-#if os(iOS)
+#if os(iOS) || os(macOS)
 @objc(OneInstalledSDKSelection) protocol OneInstalledSDKSelection: NSObjectProtocol {
   init()
   var framework: NSString { get }
@@ -1334,7 +1334,7 @@ public enum OneSDKTables {
   private static func instantiate(_ module: String) throws -> OneSDKTable {
     let type: AnyClass? = NSClassFromString("OneSDKTable_\(module)")
     if let type = type as? OneSDKTable.Type { return type.init() }
-    #if os(iOS)
+    #if os(iOS) || os(macOS)
     if let type = type as? OneInstalledSDKSelection.Type { return OneInstalledSDKTable(type.init()) }
     #endif
     throw OneSDKError.unsupported("\(module) (not linked into this app; rebuild after importing it)")

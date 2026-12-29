@@ -207,13 +207,10 @@ static NSDictionary* fieldLineAttributes(peach_core* core, peach_node node, NSDi
     [commands addObject:@[name, args]];
   }
 }
-- (NSView*)show:(NSView*)host node:(peach_node)node {
-  NSNumber* key = @(node);
-  _hosts[key] = host;
+- (NSDictionary*)attributesFor:(peach_node)node {
   const peach_text_record* record = nullptr;
   NSDictionary* attributes;
-  NSDictionary* props = _props[key];
-  if (props[@"domRevision"]) {
+  if (_props[@(node)][@"domRevision"]) {
     const auto style = peach::desktop::resolveFieldStyle(_core, node, {});
     const auto ink = style.color.value_or(peach::desktop::FieldColor{});
     NSFont* font = macFont(@(style.family.c_str()), std::max(0.01, style.size.value_or(14)),
@@ -237,7 +234,21 @@ static NSDictionary* fieldLineAttributes(peach_core* core, peach_node node, NSDi
     probe.utf8 = " "; probe.len = 1; probe.runs = &run; probe.run_count = 1; run.start = 0; run.end = 1;
     attributes = [PeachMacAttributedText(_core, &probe) attributesAtIndex:0 effectiveRange:nil];
   } else attributes = @{NSFontAttributeName: [NSFont systemFontOfSize:14], NSForegroundColorAttributeName: NSColor.textColor};
-  attributes = fieldLineAttributes(_core, node, attributes);
+  return fieldLineAttributes(_core, node, attributes);
+}
+// a font, color or spacing change moves no layer, so the mount asks for these after the css changes
+- (void)restyle {
+  for (NSNumber* key in _hosts.allKeys) {
+    if (!_props[key][@"domRevision"]) continue;
+    const peach_node node = key.unsignedLongLongValue;
+    if (![[self attributesFor:node] isEqual:_attributes[key]]) [self show:_hosts[key] node:node];
+  }
+}
+- (NSView*)show:(NSView*)host node:(peach_node)node {
+  NSNumber* key = @(node);
+  _hosts[key] = host;
+  NSDictionary* props = _props[key];
+  NSDictionary* attributes = [self attributesFor:node];
   _attributes[key] = attributes;
   peach_element_geometry geometry{};
   peach_node_read_geometry(_core, node, &geometry);

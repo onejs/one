@@ -1,4 +1,11 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import { bunExecutable, bunEnvironment } from '@one/bundler/bun-process'
 import { scanStylesheet } from '@one/bundler/css-syntax'
@@ -12,6 +19,7 @@ import {
   nativePublicWarning,
 } from '@one/bundler/project-options'
 import { reactCompiler } from '@one/bundler/react-compiler'
+import { createPathsMatcher, getTsconfig } from '@one/bundler/tsconfig-paths'
 import { writeTypedRoutes } from '@one/bundler/typed-routes'
 import {
   checkSources,
@@ -42,7 +50,7 @@ function canResolvePackage(root: string, specifier: string) {
   }
 }
 
-function filesAt(root: string) {
+function filesAt(root: string, declarations: string[]) {
   const files: string[] = []
   function visit(directory: string) {
     for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
@@ -54,7 +62,9 @@ function filesAt(root: string) {
         !nestedProjectFiles.some((config) => existsSync(join(root, path, config)))
       )
         visit(path)
-      if (entry.isFile() && isCheckFile(path)) files.push(path)
+      if (!entry.isFile()) continue
+      if (/\.d\.[cm]?ts$/.test(path)) declarations.push(join(root, path))
+      else if (isCheckFile(path)) files.push(path)
     }
   }
   visit('')
@@ -80,8 +90,13 @@ function targetOf(target = 'all'): Target | 'all' {
   }
 }
 
-async function readTypeDiagnostics(root: string, target: Target | 'all') {
-  const diagnostics: Diagnostic[] = []
+type Sources = Awaited<ReturnType<typeof checkProjectSources>>
+
+async function readTypeDiagnostics(
+  root: string,
+  target: Target | 'all',
+  sources: (errors: Diagnostic[]) => Promise<Sources | undefined>,
+) {
   const app = join(root, 'tsconfig.json')
   const web = join(root, 'tsconfig.web.json')
   const configs =
@@ -93,7 +108,8 @@ async function readTypeDiagnostics(root: string, target: Target | 'all') {
   const tsgo = Bun.which('tsgo', { PATH: join(root, 'node_modules/.bin') })
   const tsc = Bun.which('tsc', { PATH: join(root, 'node_modules/.bin') })
   const compiler = tsgo ?? tsc
-  for (const config of configs) {
+  const read = async (config: string) => {
+    const diagnostics: Diagnostic[] = []
     if (!existsSync(config)) {
       diagnostics.push({
         code: 'typescript-project',
@@ -104,7 +120,7 @@ async function readTypeDiagnostics(root: string, target: Target | 'all') {
         message: 'TypeScript project is missing.',
         hint: 'Create a tsconfig.json extending ./.one/types/tsconfig/app.json, or use --no-types for source checks.',
       })
-      continue
+      return diagnostics
     }
     const command = compiler
       ? [compiler, '--noEmit', '--pretty', 'false', '-p', config]
@@ -122,8 +138,7 @@ async function readTypeDiagnostics(root: string, target: Target | 'all') {
       Bun.readableStreamToArrayBuffer(checker.stderr),
     ])
     const { exitCode } = checker
-    if (exitCode === 0) continue
-    const start = diagnostics.length
+    if (exitCode === 0) return diagnostics
     let parsedAny = false
     const outputText = (
       Buffer.from(stdout).toString() + Buffer.from(stderr).toString()
@@ -159,7 +174,7 @@ async function readTypeDiagnostics(root: string, target: Target | 'all') {
       }
       diagnostics.push(last)
     }
-    if (diagnostics.length === start && !parsedAny)
+    if (!parsedAny)
       diagnostics.push({
         code: 'typescript',
         severity: 'error',
@@ -168,6 +183,75 @@ async function readTypeDiagnostics(root: string, target: Target | 'all') {
         column: 1,
         message: outputText || `Type checker exited with code ${exitCode}.`,
       })
+    return diagnostics
+  }
+  const diagnostics: Diagnostic[] = []
+  for (const config of configs) {
+    const errors = await read(config)
+    const checked = config === app ? await sources(errors) : undefined
+    for (const error of errors)
+      if (!checked?.domOnly.has(error.file)) diagnostics.push(error)
+    // typescript applies the same globals to a whole program.
+    if (!checked?.domFiles.size || configs.includes(web)) continue
+    const project = checked.tsconfig?.config
+    const files = (project?.files ?? [])
+      .filter((file) => /\.d\.[cm]?ts$/.test(file))
+      .map((file) => file.replace(/\/env\/(?:native|universal)\.d\.ts$/, '/env/web.d.ts'))
+    files.push(...checked.declarations)
+    const types = project?.compilerOptions?.types?.map((type) =>
+      type === 'one/env/universal' || type === 'one/env/native' ? 'one/env/web' : type,
+    )
+    for (const file of checked.domFiles)
+      if (/\.[cm]?tsx?$/.test(file)) files.push(join(root, file))
+    if (!files.length) continue
+    const directory = join(root, '.one')
+    // the browser config lives below the app, so keep paths relative to the
+    // original project even when its aliases use typescript's configDir.
+    const paths = project?.compilerOptions?.paths
+    const base = checked.tsconfig?.pathsBaseUrl ?? root
+    mkdirSync(directory, { recursive: true })
+    const browser = join(directory, 'dom-' + crypto.randomUUID() + '.json')
+    writeFileSync(
+      browser,
+      JSON.stringify({
+        extends: '../tsconfig.json',
+        compilerOptions: {
+          lib: ['ESNext', 'DOM', 'DOM.Iterable'],
+          jsxImportSource: 'react',
+          moduleSuffixes: ['.web', ''],
+          incremental: false,
+          composite: false,
+          paths:
+            paths &&
+            Object.fromEntries(
+              Object.entries(paths).map(([name, targets]) => [
+                name,
+                targets.map((path) => resolve(base, path)),
+              ]),
+            ),
+          types,
+        },
+        files: [...new Set(files)],
+        include: [],
+      }),
+    )
+    try {
+      const shared = new Set(
+        diagnostics
+          .filter((d) => checked.domFiles.has(d.file))
+          .map((d) => JSON.stringify(d)),
+      )
+      for (const error of await read(browser)) {
+        if (error.file === relative(root, browser)) error.file = 'tsconfig.json'
+        if (
+          (checked.domFiles.has(error.file) || error.file === 'tsconfig.json') &&
+          !shared.has(JSON.stringify(error))
+        )
+          diagnostics.push(error)
+      }
+    } finally {
+      unlinkSync(browser)
+    }
   }
   return diagnostics
 }
@@ -181,6 +265,7 @@ export type CheckResult = {
 async function checkProjectSources(
   options: Omit<Options, 'format'>,
   target: Target | 'all',
+  routes: string,
   document: string | undefined,
   oneOptions: Awaited<ReturnType<typeof loadOneOptions>>,
   compilerTarget: Exclude<Target, 'shared' | 'native'> | undefined,
@@ -205,8 +290,15 @@ async function checkProjectSources(
           },
         ).transform
       : undefined
-  return checkSources({
-    files: filesAt(root),
+  const tsconfig = getTsconfig(root)
+  const match = tsconfig && createPathsMatcher(tsconfig)
+  const declarations: string[] = []
+  const result = await checkSources({
+    files: filesAt(root, declarations),
+    matchPaths: match
+      ? (name) => match(name).map((path) => nameAt(root, path))
+      : undefined,
+    routes,
     target: target === 'all' && oneOptions.native === false ? 'web' : target,
     document,
     hasTypegpu: canResolvePackage(root, 'typegpu'),
@@ -237,6 +329,7 @@ async function checkProjectSources(
           }
         : undefined,
   })
+  return { ...result, tsconfig, declarations }
 }
 
 export async function checkProject(
@@ -263,12 +356,18 @@ export async function checkProject(
     ? nameAt(root, resolve(projectRoutes.directory, manifest.document))
     : undefined
   const check = () =>
-    checkProjectSources(options, target, document, oneOptions, compilerTarget)
+    checkProjectSources(
+      options,
+      target,
+      nameAt(root, projectRoutes.directory),
+      document,
+      oneOptions,
+      compilerTarget,
+    )
   const declareRoutes = () =>
     writeTypedRoutes({
       root,
       projectRoutes,
-      platform: target === 'all' || target === 'shared' ? undefined : platform,
       router: { ignoredRouteFiles: oneOptions.router?.ignoredRouteFiles },
       app: oneOptions.app,
     })
@@ -280,18 +379,15 @@ export async function checkProject(
   } else if (options.fix || options.reactCompiler) {
     sources = await check()
     await declareRoutes()
-    types = await readTypeDiagnostics(root, target)
+    types = await readTypeDiagnostics(root, target, async () => sources)
   } else {
     // the compiler needs the route declarations before it can overlap the source checks
     await declareRoutes()
-    const [typeResult, sourceResult] = await Promise.allSettled([
-      readTypeDiagnostics(root, target),
-      check(),
+    const pending = Promise.resolve().then(check)
+    ;[types, sources] = await Promise.all([
+      readTypeDiagnostics(root, target, () => pending),
+      pending,
     ])
-    if (sourceResult.status === 'rejected') throw sourceResult.reason
-    if (typeResult.status === 'rejected') throw typeResult.reason
-    sources = sourceResult.value
-    types = typeResult.value
   }
   const { fixed, diagnostics } = sources
   for (const diagnostic of types) diagnostics.push(diagnostic)
@@ -323,21 +419,33 @@ export async function checkProject(
 // a property or export that does not exist reads as undefined at runtime, so a
 // native release build emits nothing while the type checker reports one
 const MISSING_MEMBER = new Set(['TS2339', 'TS2551', 'TS2305', 'TS2724', 'TS2614'])
+const missingMember = ({ code, file }: Diagnostic) =>
+  MISSING_MEMBER.has(code) && isCheckFile(file)
 
 export async function missingMembers(
   root: string,
   target: 'ios' | 'android' | 'macos' | 'linux' | 'windows',
 ) {
   const oneOptions = await loadOneOptions(root)
+  const projectRoutes = await loadProjectRoutes(root, oneOptions)
   await writeTypedRoutes({
     root,
-    projectRoutes: await loadProjectRoutes(root, oneOptions),
-    platform: target,
+    projectRoutes,
     router: { ignoredRouteFiles: oneOptions.router?.ignoredRouteFiles },
     app: oneOptions.app,
   })
-  const diagnostics = await readTypeDiagnostics(root, target)
-  return diagnostics.filter(({ code }) => MISSING_MEMBER.has(code))
+  const diagnostics = await readTypeDiagnostics(root, target, async (errors) => {
+    if (errors.some(missingMember))
+      return checkProjectSources(
+        { root },
+        target,
+        nameAt(root, projectRoutes.directory),
+        undefined,
+        oneOptions,
+        undefined,
+      )
+  })
+  return diagnostics.filter(missingMember)
 }
 
 export async function runCheck(options: Options) {

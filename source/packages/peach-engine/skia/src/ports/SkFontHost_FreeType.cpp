@@ -2297,6 +2297,31 @@ static bool is_single_woff2(SkStreamAsset* stream) {
            std::memcmp(bytes + 4, "ttcf", 4);
 }
 
+// freetype rebuilds a woff2's glyf table but lists it at the length the file gave. when the rebuilt
+// one is longer the last glyph draws nothing, so the length comes from the end of loca.
+static void correct_glyf_length(uint8_t* font, size_t size) {
+    const auto read = [&](size_t at, int bytes) -> size_t {
+        size_t value = 0;
+        if (at > size || size - at < static_cast<size_t>(bytes)) return 0;
+        for (int i = 0; i < bytes; ++i) value = value << 8 | font[at + i];
+        return value;
+    };
+    size_t head = 0, loca = 0, locaLength = 0, glyf = 0, glyfEntry = 0;
+    for (size_t i = 0, count = read(4, 2); i < count; ++i) {
+        const size_t entry = 12 + 16 * i, offset = read(entry + 8, 4);
+        switch (read(entry, 4)) {
+            case SkSetFourByteTag('h', 'e', 'a', 'd'): head = offset; break;
+            case SkSetFourByteTag('l', 'o', 'c', 'a'): loca = offset; locaLength = read(entry + 12, 4); break;
+            case SkSetFourByteTag('g', 'l', 'y', 'f'): glyf = offset; glyfEntry = entry; break;
+        }
+    }
+    if (!head || !loca || !glyf || locaLength < 4) return;
+    const size_t end = loca + locaLength;
+    const size_t length = read(head + 50, 2) ? read(end - 4, 4) : read(end - 2, 2) * 2;
+    if (length <= read(glyfEntry + 12, 4) || glyf > size || length > size - glyf) return;
+    for (int i = 0; i < 4; ++i) font[glyfEntry + 12 + i] = length >> (24 - 8 * i);
+}
+
 static sk_sp<SkData> extract_decoded_woff2(FT_Face face, SkStreamAsset* stream) {
     if (!face || face->num_faces != 1 || !is_single_woff2(stream)) {
         return nullptr;
@@ -2308,6 +2333,7 @@ static sk_sp<SkData> extract_decoded_woff2(FT_Face face, SkStreamAsset* stream) 
         auto data = SkData::MakeUninitialized(length);
         if (!FT_Load_Sfnt_Table(face, 0, 0,
                                 static_cast<FT_Byte*>(data->writable_data()), &length)) {
+            correct_glyf_length(static_cast<uint8_t*>(data->writable_data()), length);
             return data;
         }
     }

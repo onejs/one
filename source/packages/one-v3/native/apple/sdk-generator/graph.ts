@@ -4,11 +4,13 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
-  readFileSync,
+  readSync,
   renameSync,
   rmSync,
   statSync,
@@ -298,6 +300,7 @@ export function loadGraph(
   )
   if (!files.length) return null
   const dropped = new Set<string>()
+  const slim = slimmer()
   const graph: Graph = { module, platform, symbols: [], relationships: [] }
   for (const file of files) {
     const deviceFile = deviceDir && join(deviceDir, file)
@@ -310,7 +313,7 @@ export function loadGraph(
         if (deviceIds.size && !deviceIds.has(symbol.identifier.precise)) {
           dropped.add(symbol.identifier.precise)
         } else {
-          graph.symbols.push(symbol)
+          graph.symbols.push(slim(symbol))
         }
       },
       (relationship) => graph.relationships.push(relationship),
@@ -325,73 +328,126 @@ export function loadGraph(
   return graph
 }
 
-// symbol graphs can exceed hundreds of megabytes. parse one array member at a
-// time so the device graph never expands into an entire second object tree.
+// symbol graphs can exceed hundreds of megabytes. read a file in chunks and parse one
+// array member at a time, so neither the text nor a second object tree is ever whole.
+const CHUNK = 4 * 1024 * 1024
 function readGraphFile(
   file: string,
   symbol: (value: Symbol) => void,
   relationship?: (value: Relationship) => void,
 ) {
-  const json = readFileSync(file, 'utf8')
-  const tokens = /[{}\[\]"\\]/g
-  let depth = 0
-  let quoted = false
-  let seenSymbols = false
-  let token: RegExpExecArray | null
-  while ((token = tokens.exec(json))) {
-    const char = token[0]
-    if (quoted) {
-      if (char === '\\') tokens.lastIndex++
-      else if (char === '"') quoted = false
-    } else if (char === '"') {
-      const array =
-        depth === 1 && /^"(symbols|relationships)"\s*:\s*\[/.exec(json.slice(token.index))
-      if (!array) {
-        quoted = true
-        continue
-      }
-      if (array[1] === 'symbols') seenSymbols = true
-      let at = token.index + array[0].length
-      for (;;) {
-        while (/\s/.test(json[at] ?? '')) at++
-        if (json[at] === ']') break
-        if (json[at] !== '{')
-          throw new SyntaxError(`Invalid symbol graph array in ${file}`)
-        const start = at
-        tokens.lastIndex = at
-        let objectDepth = 0
-        let inString = false
-        while ((token = tokens.exec(json))) {
-          if (inString) {
-            if (token[0] === '\\') tokens.lastIndex++
-            else if (token[0] === '"') inString = false
-          } else if (token[0] === '"') inString = true
-          else if (token[0] === '{') objectDepth++
-          else if (token[0] === '}' && --objectDepth === 0) break
+  const fd = openSync(file, 'r')
+  try {
+    let bytes = Buffer.alloc(0)
+    let depth = 0
+    let quoted = false
+    let escaped = false
+    // where the object or top-level key being read starts
+    let start = -1
+    let key = ''
+    let array = ''
+    let seenSymbols = false
+    for (;;) {
+      const chunk = Buffer.allocUnsafe(CHUNK)
+      const size = readSync(fd, chunk, 0, CHUNK, null)
+      if (!size) break
+      const rest = start < 0 ? bytes.subarray(bytes.length) : bytes.subarray(start)
+      if (start >= 0) start = 0
+      bytes = Buffer.concat([rest, chunk.subarray(0, size)])
+      for (let at = rest.length; at < bytes.length; at++) {
+        const char = bytes[at]
+        if (quoted) {
+          if (escaped) escaped = false
+          else if (char === 0x5c) escaped = true
+          else if (char === 0x22) {
+            quoted = false
+            if (depth === 1) {
+              key = bytes.toString('utf8', start + 1, at)
+              start = -1
+            }
+          }
+          continue
         }
-        if (!token) throw new SyntaxError(`Unterminated symbol graph array in ${file}`)
-        if (array[1] === 'symbols')
-          symbol(JSON.parse(json.slice(start, tokens.lastIndex)))
-        else if (relationship)
-          relationship(JSON.parse(json.slice(start, tokens.lastIndex)))
-        at = tokens.lastIndex
-        while (/\s/.test(json[at] ?? '')) at++
-        if (json[at] === ']') break
-        if (json[at++] !== ',')
+        if (char === 0x20 || char === 0x0a || char === 0x0d || char === 0x09) continue
+        if (depth === 0 && char !== 0x7b)
+          throw new SyntaxError(`Incomplete symbol graph in ${file}`)
+        if (array && depth === 2 && char !== 0x7b && char !== 0x5d && char !== 0x2c)
           throw new SyntaxError(`Invalid symbol graph array in ${file}`)
+        if (char === 0x22) {
+          quoted = true
+          if (depth === 1) start = at
+        } else if (char === 0x7b || char === 0x5b) {
+          if (depth === 1 && char === 0x5b && /^(symbols|relationships)$/.test(key)) {
+            array = key
+            if (key === 'symbols') seenSymbols = true
+          } else if (depth === 2 && array) start = at
+          depth++
+        } else if (char === 0x7d || char === 0x5d) {
+          depth--
+          if (depth === 1) array = ''
+          else if (depth === 2 && array) {
+            const text = () => bytes.toString('utf8', start, at + 1)
+            if (array === 'symbols') symbol(JSON.parse(text()))
+            else relationship?.(JSON.parse(text()))
+            start = -1
+          }
+        }
       }
-      tokens.lastIndex = at + 1
-    } else if (char === '{' || char === '[') depth++
-    else if (char === '}' || char === ']') depth--
+    }
+    if (depth !== 0 || quoted || !seenSymbols)
+      throw new SyntaxError(`Incomplete symbol graph in ${file}`)
+  } finally {
+    closeSync(fd)
   }
-  if (
-    depth !== 0 ||
-    quoted ||
-    !seenSymbols ||
-    !/^\s*\{/.test(json) ||
-    !/\}\s*$/.test(json)
-  ) {
-    throw new SyntaxError(`Incomplete symbol graph in ${file}`)
+}
+
+// keeps what `Symbol` declares. a graph also carries documentation and two more copies of
+// each declaration, and repeats the same few spellings and ids in every fragment
+function slimmer() {
+  const texts = new Map<string, string>()
+  const shared = (text: string) => {
+    const known = texts.get(text)
+    if (known !== undefined) return known
+    texts.set(text, text)
+    return text
+  }
+  const fragments = (list: Fragment[]) =>
+    list.map(({ kind, spelling, preciseIdentifier }): Fragment => {
+      const fragment = { kind: shared(kind), spelling: shared(spelling) }
+      return preciseIdentifier === undefined
+        ? fragment
+        : { ...fragment, preciseIdentifier: shared(preciseIdentifier) }
+    })
+  return (symbol: Symbol): Symbol => {
+    const { functionSignature: signature, declarationFragments, location } = symbol
+    return {
+      kind: { identifier: shared(symbol.kind.identifier) },
+      identifier: { precise: symbol.identifier.precise },
+      pathComponents: symbol.pathComponents.map(shared),
+      names: { title: shared(symbol.names.title) },
+      accessLevel: shared(symbol.accessLevel),
+      ...(declarationFragments && {
+        declarationFragments: fragments(declarationFragments),
+      }),
+      ...(signature && {
+        functionSignature: {
+          ...(signature.parameters && {
+            parameters: signature.parameters.map(
+              ({ name, internalName, declarationFragments }) => ({
+                name: shared(name),
+                ...(internalName !== undefined && { internalName: shared(internalName) }),
+                declarationFragments: fragments(declarationFragments),
+              }),
+            ),
+          }),
+          ...(signature.returns && { returns: fragments(signature.returns) }),
+        },
+      }),
+      ...(symbol.availability && { availability: symbol.availability }),
+      ...(symbol.swiftGenerics && { swiftGenerics: symbol.swiftGenerics }),
+      ...(symbol.swiftExtension && { swiftExtension: symbol.swiftExtension }),
+      ...(location && { location: { uri: shared(location.uri) } }),
+    }
   }
 }
 

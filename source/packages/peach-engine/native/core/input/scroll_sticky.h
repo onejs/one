@@ -6,10 +6,21 @@
 #include <memory>
 #include <limits>
 #include <optional>
+#include <span>
+#include <vector>
 namespace peach::scroll {
 inline constexpr double kRefreshHiddenHeight = 5;
 struct ControllerFrame { double x = 0, y = 0, width = 0, height = 0; };
 struct ControllerAnchor { uint64_t identity = 0; ControllerFrame frame; };
+
+struct CollapseBand;
+struct SceneController {
+  virtual ~SceneController() = default;
+  virtual void retire() = 0;
+  virtual CollapseBand indicatorTitleBand() const = 0;
+  virtual std::span<const double> publishedConfig(std::span<const double> config,
+                                                  std::vector<double>& scratch) const = 0;
+};
 
 struct ChromeState {
   std::unique_ptr<ControllerAnchor> visible_anchor;

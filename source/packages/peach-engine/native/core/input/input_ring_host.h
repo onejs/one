@@ -33,9 +33,13 @@ struct OverflowRecord {
   std::vector<double> payload;
 };
 
-// drain shared-memory ring and spill-ordered overflow records for `handle`;
-// returns a bitmask of kStatus* flags.
-int drain(int handle, double now_ms, bool sample_mouse = false);
+struct DrainResult {
+  int status;
+  double frame_time_ms;
+};
+
+// drain the shared-memory ring and spill-ordered overflow records.
+DrainResult drain(int handle, double now_ms, bool sample_mouse = false);
 void wake_pointer_commit();
 
 // enqueue a spill record fenced at the ring's current port_applied cursor.

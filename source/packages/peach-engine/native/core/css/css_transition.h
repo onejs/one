@@ -35,6 +35,7 @@ public:
     if (!shadows_.empty()) shadows_.erase(slot);
   }
   bool cancel(CssHost&, int slot, bool& layout, bool& transform);
+  void stopPresentation(CssHost&, int slot);
   void motions(int slot, std::vector<CssMotion>&) const;
   void times(int slot, double time, std::vector<double>&) const;
   void overlaySampled(int slot, double time, peach::css::Records&) const;
@@ -71,8 +72,12 @@ private:
     std::shared_ptr<const peach::css::Records> target, reverseStart;
     Window window;
     peach::css::Records sampled;
+    bool pending = false;
+    uint16_t presented = 0;
 
     void sample(double time, double width, double height);
+    void present(CssHost&, int slot);
+    void stop(CssHost&, int slot);
   };
   struct FilterTween {
     std::string from, target, reverseStart;

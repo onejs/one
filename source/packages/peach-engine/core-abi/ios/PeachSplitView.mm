@@ -19,7 +19,7 @@ static std::optional<UISplitViewControllerColumn> splitColumn(uint8_t column) {
   }
 }
 
-@interface PeachSplitScreen : UIViewController <PeachScrollScreen>
+@interface PeachSplitScreen : UIViewController <PeachScrollScreen, PeachSplitColumn>
 @property(nonatomic, copy) void (^emit)(NSString*, NSDictionary*);
 @property(nonatomic, copy) void (^place)(CGRect);
 @property(nonatomic, weak) UIView* splitView;
@@ -29,6 +29,7 @@ static std::optional<UISplitViewControllerColumn> splitColumn(uint8_t column) {
 
 @implementation PeachSplitScreen {
   CGRect _frame;
+  UIBarButtonItemGroup* _hideGroup;
 }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; self.emit(@"onWillAppear", @{}); }
 - (void)viewDidAppear:(BOOL)animated { [super viewDidAppear:animated]; self.emit(@"onDidAppear", @{}); [self publishFrame]; }
@@ -38,11 +39,46 @@ static std::optional<UISplitViewControllerColumn> splitColumn(uint8_t column) {
   [super viewDidLayoutSubviews];
   if (self.columnView != self.view) {
     // a tiled secondary can extend under the sidebar, with the divider represented by its safe area.
+    // the far edge is the window's, where a stack draws its own bar and safe area.
     const UIEdgeInsets safe = self.view.safeAreaInsets;
-    const CGRect frame = UIEdgeInsetsInsetRect(self.view.bounds, UIEdgeInsetsMake(0, safe.left, 0, safe.right));
+    const BOOL sidebarLeft = (self.splitViewController.primaryEdge == UISplitViewControllerPrimaryEdgeLeading) ==
+        (self.view.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionLeftToRight);
+    const CGRect frame = UIEdgeInsetsInsetRect(self.view.bounds,
+        UIEdgeInsetsMake(0, sidebarLeft ? safe.left : 0, 0, sidebarLeft ? 0 : safe.right));
     if (!CGRectEqualToRect(self.columnView.frame, frame)) self.columnView.frame = frame;
   }
+  [self pinHideButton];
   [self publishFrame];
+}
+// uikit draws the sidebar's hide button on the column's own bar, which a nested stack's bar replaces
+- (void)pinHideButton {
+  UINavigationController* stack = nil;
+  for (UIViewController* child in self.childViewControllers)
+    if ([child isKindOfClass:UINavigationController.class]) stack = (UINavigationController*)child;
+  UINavigationItem* item = stack.viewControllers.firstObject.navigationItem;
+  UISplitViewController* split = self.splitViewController;
+  if (!item || [split viewControllerForColumn:UISplitViewControllerColumnPrimary] != self.navigationController) return;
+  const BOOL shows = !split.collapsed && split.displayModeButtonVisibility != UISplitViewControllerDisplayModeButtonVisibilityNever;
+  if (shows && !_hideGroup) {
+    __weak UISplitViewController* weakSplit = split;
+    UIAction* hide = [UIAction actionWithTitle:@"Hide Sidebar" image:[UIImage systemImageNamed:@"sidebar.leading"]
+      identifier:nil handler:^(UIAction*) { [weakSplit hideColumn:UISplitViewControllerColumnPrimary]; }];
+    _hideGroup = [UIBarButtonItemGroup fixedGroupWithRepresentativeItem:nil
+      items:@[[[UIBarButtonItem alloc] initWithPrimaryAction:hide]]];
+  }
+  UIBarButtonItemGroup* group = shows ? _hideGroup : nil;
+  if (item.pinnedTrailingGroup != group) item.pinnedTrailingGroup = group;
+}
+- (void)addChildViewController:(UIViewController*)child {
+  [super addChildViewController:child];
+  if ([child isKindOfClass:UINavigationController.class])
+    [self.navigationController setNavigationBarHidden:YES animated:NO];
+}
+- (UIBarButtonItem*)sidebarToggle {
+  UISplitViewController* split = self.splitViewController;
+  return split.showsSecondaryOnlyButton &&
+      [split viewControllerForColumn:UISplitViewControllerColumnSecondary] == self.navigationController
+    ? split.displayModeButtonItem : nil;
 }
 - (void)publishFrame {
   if (!self.viewIfLoaded.window || !self.splitView) return;
@@ -104,6 +140,7 @@ static void widths(UISplitViewController* split, const SplitView& next, const Sp
 
 @implementation PeachSplitView {
   PeachSplitController* _controller;
+  NSArray<UIViewController*>* _columns;
   NSMutableArray<NSNumber*>* _children;
   NSDictionary<NSNumber*, UINavigationController*>* _screens;
   std::optional<SplitView> _spec;
@@ -221,7 +258,11 @@ static void widths(UISplitViewController* split, const SplitView& next, const Sp
   _screens = screens;
   const BOOL first = !_controller.parentViewController;
   if (first) [self applyAppearance];
-  if (![_controller.viewControllers isEqualToArray:ordered]) _controller.viewControllers = ordered;
+  // a collapsed split reports one column, and setting its columns again drops the one it shows
+  if (![_columns isEqualToArray:ordered]) {
+    _columns = ordered;
+    _controller.viewControllers = ordered;
+  }
   if (@available(iOS 26.0, *)) {
     UIViewController* previous = [_controller viewControllerForColumn:UISplitViewControllerColumnInspector];
     if (previous != inspector)
@@ -285,6 +326,7 @@ static void widths(UISplitViewController* split, const SplitView& next, const Sp
   _controller.delegate = nil;
   PeachDetachController(_controller);
   _controller = nil;
+  _columns = nil;
   _screens = nil;
 }
 - (void)dealloc { [self detach]; }

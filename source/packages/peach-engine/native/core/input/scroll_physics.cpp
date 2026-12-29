@@ -416,7 +416,7 @@ MomentumState reaim_ios_momentum(const MomentumState& state, double target) {
 
 bool needs_settle(const MomentumConfig& config, double offset) {
   if (offset < config.min || offset > config.max) return config.allows_overscroll;
-  if (config.collapse_band && offset > config.collapse_band->start && offset < config.collapse_band->end) return true;
+  if (config.collapse_band && config.collapse_band->contains(offset)) return true;
   if (const auto snap = configuredSnapTarget(offset, 0, offset, config, false)) {
     return std::fabs(*snap - offset) >= kSpringPositionEpsilon;
   }
@@ -426,8 +426,21 @@ bool needs_settle(const MomentumConfig& config, double offset) {
   return std::fabs(clamp(page * config.page_size, config.min, config.max) - offset) >= kSpringPositionEpsilon;
 }
 
-MomentumStep advance_spring(const MomentumState& state, double dt_ms, double target, double stiffness,
-                            double damping) {
+// deceleration catches up after a missed display update (CR-08b3a6c9).
+// integrate one display period at a time so springs and stop tests see the usual steps.
+template <typename Advance>
+static MomentumStep advance_frames(const MomentumState& state, double dt_ms, Advance advance) {
+  if (state.driver.kind != Physics::Kind::ios_exponential) return advance(state, dt_ms);
+  const double period = ios_momentum_period();
+  if (dt_ms <= period) return advance(state, dt_ms);
+  auto next = advance(state, period);
+  for (int frame = 1; frame * period < dt_ms && !next.done; ++frame)
+    next = advance(next.state, jmin(period, dt_ms - frame * period));
+  return next;
+}
+
+static MomentumStep spring_step(const MomentumState& state, double dt_ms, double target, double stiffness,
+                                double damping) {
   const double dtS = dt_ms / 1000;
   const double displacement = state.offset - target;
   const double force = -stiffness * displacement - damping * state.velocity;
@@ -448,6 +461,13 @@ MomentumStep advance_spring(const MomentumState& state, double dt_ms, double tar
   return result;
 }
 
+MomentumStep advance_spring(const MomentumState& state, double dt_ms, double target, double stiffness,
+                            double damping) {
+  return advance_frames(state, dt_ms, [&](const MomentumState& current, double dt) {
+    return spring_step(current, dt, target, stiffness, damping);
+  });
+}
+
 MomentumStep advance_momentum(const MomentumState& state, double dt_ms, const MomentumConfig& config) {
   if (settlesByIosPaging(state, config)) return advanceIosPaging(state, dt_ms, config);
   const bool ios = state.driver.kind == Physics::Kind::ios_exponential;
@@ -464,9 +484,10 @@ MomentumStep advance_momentum(const MomentumState& state, double dt_ms, const Mo
     return advance_spring(bouncing, dt_ms, target, kAndroidEdgeStiffness, kAndroidEdgeDamping);
   }
 
-  const auto& band = config.collapse_band;
+  std::optional<CollapseBand> band = config.collapse_band;
   const bool startsBandSettle = !state.snap_omega && !state.snap_target && state.velocity == 0 && band &&
-                                state.offset > band->start && state.offset < band->end;
+                                band->contains(state.offset);
+  if (startsBandSettle) band = band->around(state.offset);
   const bool toBandEnd = startsBandSettle && state.offset - band->start > (band->end - band->start) / 2;
   if (startsBandSettle && ios) {
     return advance_momentum(reaim_ios_momentum(state, toBandEnd ? band->end : band->start), dt_ms, config);
@@ -508,7 +529,8 @@ MomentumStep advance_momentum(const MomentumState& state, double dt_ms, const Mo
 
   if (ios && !state.snap_target && state.velocity != 0 && band) {
     const double projected = projected_offset(state);
-    if (projected > band->start && projected < band->end) {
+    if (band->contains(projected)) {
+      band = band->around(projected);
       const double target = projected - band->start > (band->end - band->start) / 2 ? band->end : band->start;
       return advance_momentum(reaim_ios_momentum(state, target), dt_ms, config);
     }
@@ -612,15 +634,9 @@ MomentumStep advance_momentum(const MomentumState& state, double dt_ms, const Mo
 }
 
 MomentumStep advance_momentum_frames(const MomentumState& state, double dt_ms, const MomentumConfig& config) {
-  const double period = ios_momentum_period();
-  if (state.driver.kind != Physics::Kind::ios_exponential || dt_ms <= period)
-    return advance_momentum(state, dt_ms, config);
-
-  // the stop test belongs to each simulated update during catch-up
-  auto next = advance_momentum(state, period, config);
-  for (int frame = 1; frame * period < dt_ms && !next.done; ++frame)
-    next = advance_momentum(next.state, jmin(period, dt_ms - frame * period), config);
-  return next;
+  return advance_frames(state, dt_ms, [&](const MomentumState& current, double dt) {
+    return advance_momentum(current, dt, config);
+  });
 }
 
 std::optional<double> resting_offset(const MomentumState& state, const MomentumConfig& config) {
@@ -954,7 +970,7 @@ ReleaseVelocity ScrollPersonality::release_velocity(const std::vector<VelocitySa
   return {release, release};
 }
 
-constexpr double kMaxMomentumStepMs = 64;
+constexpr double kMaxAndroidMomentumStepMs = 64;
 
 // free coasting advances on display boundaries. rubber-band return starts at
 // lift, so a partial interval already moves the content on the first refresh.
@@ -966,18 +982,9 @@ double ScrollPersonality::display_elapsed(double elapsed_ms) const {
 
 double ScrollPersonality::momentum_frame_duration(double elapsed_ms, double& lag_ms, bool edge) const {
   if (elapsed_ms <= 0) return 0;
-  if (android()) return jmin(elapsed_ms, kMaxMomentumStepMs);
-  const double owed = elapsed_ms + lag_ms;
-  if (edge) {
-    lag_ms = owed < 1 ? owed : 0;
-    return owed < 1 ? 0 : jmin(owed, kMaxMomentumStepMs);
-  }
-  const double elapsed = display_elapsed(owed);
-  if (elapsed > kMaxMomentumStepMs) {
-    const double period = ios_momentum_period();
-    lag_ms = 0;
-    return std::floor(kMaxMomentumStepMs / period) * period;
-  }
+  if (android()) return jmin(elapsed_ms, kMaxAndroidMomentumStepMs);
+  const double owed = jmin(elapsed_ms + lag_ms, kRestingLimitMs);
+  const double elapsed = edge ? (owed < 1 ? 0 : owed) : display_elapsed(owed);
   lag_ms = owed - elapsed;
   return elapsed;
 }

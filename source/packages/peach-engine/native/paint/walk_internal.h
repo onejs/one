@@ -337,6 +337,7 @@ int peach_box_android_switch(SkCanvas* canvas, double x, double y, double w, dou
                              double position, double density, int checked, int rtl, float trackR,
                              float trackG, float trackB, float trackA, float thumbR,
                              float thumbG, float thumbB, float thumbA);
+void peach_box_clear_shadow_masks();
 }
 
 extern "C" void peach_paint_classify(int slot);
@@ -2625,6 +2626,7 @@ void clearFrameTables();
 void clearBackdropStreaks();
 void clearRetainedPaints();
 void clearRetainedOverview(RetainedPaint& record, SkCanvas* canvas);
+void clearRimShadowImages();
 
 }  // namespace peach_walk
 

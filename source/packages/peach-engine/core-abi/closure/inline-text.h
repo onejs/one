@@ -6,6 +6,9 @@
 #include "../core/css.h"
 #include "include/core/SkColor.h"
 #include "include/core/SkRect.h"
+#if defined(__linux__) && !defined(__ANDROID__)
+#include "include/core/SkFontMgr.h"
+#endif
 #if defined(SK_BUILD_FOR_IOS) || defined(SK_BUILD_FOR_MAC)
 #include <CoreText/CoreText.h>
 #endif
@@ -23,6 +26,9 @@ void painterUseCoreText(peach_core* core);
 void painterPrepareCoreText();
 // the host draws inline text from painterInlineGlyphs rather than recorded pictures
 void painterHostDrawsInlineGlyphs(peach_core* core);
+#if defined(__linux__) && !defined(__ANDROID__)
+void painterUseLinuxFonts(peach_core* core, sk_sp<SkFontMgr> manager, const char* system);
+#endif
 #if defined(SK_BUILD_FOR_IOS) || defined(SK_BUILD_FOR_MAC)
 void painterCoreTextFontRegistered(peach_core* core, CTFontRef face, const char* name);
 #endif

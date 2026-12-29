@@ -45,13 +45,6 @@ std::pair<double, double> uikitCoefficients(double response, double dampingRatio
 inline constexpr double kFluidStepsPerSecond = 300;
 inline constexpr double kFluidStepSeconds = 1 / kFluidStepsPerSecond;
 
-inline void stepFluid(double target, double stiffnessPerMass, double dampingPerMass,
-                      double& value, double& velocity) {
-#pragma STDC FP_CONTRACT OFF
-  value += velocity * kFluidStepSeconds;
-  velocity += (stiffnessPerMass * (target - value) - dampingPerMass * velocity) * kFluidStepSeconds;
-}
-
 // an in-process uikit spring ends on the first tick where
 // hypot(displacement, damping / stiffness * velocity) falls below its
 // property's epsilon, and presents its target at rest
@@ -143,6 +136,25 @@ inline std::pair<double, double> formSheetSpring(double offset, double velocity,
   const double slowPart = slowAmplitude * std::exp(slow * t);
   const double fastPart = (offset - slowAmplitude) * std::exp(fast * t);
   return {slowPart + fastPart, slow * slowPart + fast * fastPart};
+}
+
+inline double stepFluid(double target, double stiffnessPerMass, double dampingPerMass,
+                        double& value, double& velocity) {
+#pragma STDC FP_CONTRACT OFF
+  constexpr double step = kFluidStepSeconds;
+  // the position-first update is stable only while k*h² + 2*c*h < 4.
+  // solve that interval exactly when a fast spring exceeds the fixed tick rate.
+  if ((stiffnessPerMass * step + 2 * dampingPerMass) * step >= 4) {
+    const auto [offset, speed] = formSheetSpring(value - target, velocity, 1000 * step,
+                                                 stiffnessPerMass, dampingPerMass);
+    value = target + offset;
+    velocity = speed;
+    return -stiffnessPerMass * offset - dampingPerMass * speed;
+  }
+  value += velocity * step;
+  const double acceleration = stiffnessPerMass * (target - value) - dampingPerMass * velocity;
+  velocity += acceleration * step;
+  return acceleration;
 }
 
 // the epoch after which a form sheet settle's sample stays at rest, NaN when it

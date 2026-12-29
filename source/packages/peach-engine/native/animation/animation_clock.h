@@ -25,6 +25,8 @@ struct AppKeyboard {
 };
 AppKeyboard appKeyboard(uint32_t surface);
 void publishAppKeyboard(uint32_t surface, AppKeyboard keyboard);
+double takeShellDragStartMs();
+void publishShellDragStart(double pointerMs);
 }
 
 extern "C" {
@@ -74,8 +76,10 @@ uint32_t peach_frame_has_demand(void);
 uint64_t peach_frame_number(void);
 double peach_frame_time_ms(void);
 double peach_frame_next_due_ms(void);
-double peach_frame_status_backdrop();
-void peach_frame_publish_status_backdrop(double luminance);
+// luma behind the clock and behind the icons, NaN until sampled
+struct peach_status_backdrop { float clock, icons; };
+peach_status_backdrop peach_frame_status_backdrop();
+void peach_frame_publish_status_backdrop(peach_status_backdrop luminance);
 // Coherent seqlock read of (N, T) from the shared FrameRecord.
 // Returns 1 when a frame (N > 0) has been published, 0 before frame 1.
 int32_t peach_frame_snapshot(uint64_t* out_frame_number, double* out_display_time_ms);

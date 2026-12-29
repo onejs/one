@@ -108,6 +108,8 @@ public:
     // removes the masks drawn by neither the recording being built nor the previous one, except
     // the most recently drawn whole-shape masks that fit kRetainedTexels
     void compact(Recorder*);
+    // drops all cached whole-shape masks and proxy-cache entries on idle GPU trim
+    void freeGpuResources(Recorder*);
 
     // fork: the whole mask a shape last rasterized, by the shape's own key, which a draw of the
     // shape under a nearby 2x2 samples scaled while the shape moves

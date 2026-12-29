@@ -112,19 +112,15 @@ bool validLayer(const Value& layer) {
       layer.items[0].number < layer.items[1].number;
 }
 bool privateMipRange(const Value& v, bool allowViewRange = false) {
-  const auto& levels = v.get("mipLevelCount");
-  if (!v.has("mipLevelCount")) return !v.has("mipLevel") && !v.has("viewMipLevelCount");
-  const auto& level = v.get("mipLevel");
-  if (v.has("viewMipLevelCount")) {
-    if (!allowViewRange || !v.has("mipLevel") || v.has("storageWrite")) return false;
-    const auto& viewLevels = v.get("viewMipLevelCount");
-    if (!positive(viewLevels) || !nonnegative(level) || level.number + viewLevels.number > levels.number)
-      return false;
-  }
-  return positive(levels) && levels.number <= 32 &&
-      std::ldexp(1.0, int(levels.number) - 1) <= std::max(v.get("width").number, v.get("height").number) &&
-      (!v.has("mipLevel") || (nonnegative(level) && level.number < levels.number)) &&
-      (!v.has("storageWrite") || v.has("mipLevel"));
+  const auto& levels = v["mipLevelCount"];
+  const auto& level = v["mipLevel"];
+  const auto& range = v["viewMipLevelCount"];
+  if (!levels.defined()) return !level.defined() && !range.defined();
+  if (!positive(levels) || levels.number > 32 ||
+      std::ldexp(1.0, int(levels.number) - 1) > std::max(v["width"].number, v["height"].number)) return false;
+  if (!level.defined()) return !range.defined();
+  if (!nonnegative(level) || level.number >= levels.number) return false;
+  return !range.defined() || (allowViewRange && positive(range) && level.number + range.number <= levels.number);
 }
 double mipDimension(const Value& texture, const char* key) {
   return std::max(1.0, std::floor(std::ldexp(texture.get(key).number, -int(texture.get("mipLevel").number))));
@@ -135,22 +131,26 @@ bool texture(const Value& v, double limit, bool registration = false) {
   const auto& format = v.get("format");
   const auto& layers = v.get("arrayLength");
   const auto& levels = v.get("mipLevelCount");
+  const bool arrayed = layers.defined(), cube = v.has("cube");
+  const bool storage = v.has("storageWrite"), gpu = v.has("privateTexture");
+  const bool attached = v.has("attachment"), hasLevels = levels.defined();
   const bool volume = v.has("depth");
-  if (volume && (!positive(v.get("depth")) || v.has("arrayLength") || v.has("cube") || v.has("generateMipmaps"))) return false;
-  const bool layered = v.has("arrayLength") || v.has("cube");
-  if ((volume || layered) && (v.has("attachment") || (v.has("storageWrite") && !v.has("privateTexture")))) return false;
-  if (v.has("depthLayer") && !v.has("privateTexture")) return false;
-  if (v.has("arrayLength") && !positive(layers)) return false;
-  if (v.has("cube") && (!isTrue(v.get("cube")) || v.get("width").number != v.get("height").number)) return false;
-  if (v.has("storageWrite") && (!isTrue(v.get("storageWrite")) || !colorFormat(format))) return false;
-  if (v.has("srgbView") && (!v.has("privateTexture") || !isTrue(v.get("srgbView")) ||
-      v.has("storageWrite") || format.text != "rgba8unorm")) return false;
-  if (v.has("privateTexture"))
-    return positive(v.get("privateTexture")) && (!volume || (colorFormat(format) && !v.has("mipLevelCount"))) && !v.has("attachment") && privateMipRange(v, true) &&
+  if (volume && (!positive(v.get("depth")) || arrayed || cube || v.has("generateMipmaps"))) return false;
+  const bool layered = arrayed || cube;
+  if ((volume || layered) && (attached || (storage && !gpu))) return false;
+  if (v.has("depthLayer") && !gpu) return false;
+  if (arrayed && !positive(layers)) return false;
+  if (cube && (!isTrue(v.get("cube")) || v.get("width").number != v.get("height").number)) return false;
+  if (storage && (!isTrue(v.get("storageWrite")) || !colorFormat(format))) return false;
+  if (v.has("srgbView") && (!gpu || !isTrue(v.get("srgbView")) ||
+      storage || format.text != "rgba8unorm")) return false;
+  const double slices = (cube ? 6 : 1) * (arrayed ? layers.number : 1);
+  if (gpu)
+    return positive(v.get("privateTexture")) && (!volume || (colorFormat(format) && !hasLevels)) && !attached && privateMipRange(v, true) &&
         (colorFormat(format) || oneOf(format, {"depth16unorm", "depth32float", "depth32float-stencil8"})) &&
-        validDepthLayer(v, (v.has("cube") ? 6 : 1) * (v.has("arrayLength") ? layers.number : 1)) && bytes.empty();
-  if (v.has("mipLevel") || v.has("viewMipLevelCount") || (v.has("mipLevelCount") &&
-      (v.has("attachment") || v.has("storageWrite") || !positive(levels) || levels.number > 32))) return false;
+        validDepthLayer(v, slices) && bytes.empty();
+  if (v.has("mipLevel") || v.has("viewMipLevelCount") || (hasLevels &&
+      (attached || storage || !positive(levels) || levels.number > 32))) return false;
   double width = v.get("width").number, height = v.get("height").number;
   double depth = volume ? v.get("depth").number : 1;
   const auto layout = metalTexelLayout(format.text);
@@ -166,18 +166,17 @@ bool texture(const Value& v, double limit, bool registration = false) {
     depth = std::max(1.0, std::floor(depth / 2));
     size += levelBytes();
   }
-  const double slices = (v.has("cube") ? 6 : 1) * (v.has("arrayLength") ? layers.number : 1);
   size *= slices;
   if (v.has("generateMipmaps"))
     return registration && isTrue(v.get("generateMipmaps")) && levels.number > 1 &&
-        !v.has("cube") && !v.has("arrayLength") && rgba8OrBgra8Unorm(format) &&
+        !cube && !arrayed && rgba8OrBgra8Unorm(format) &&
         size <= limit && binaryMatchesSize(v.get("bytes"), v.get("width").number * v.get("height").number * 4);
-  if (v.has("storageWrite"))
+  if (storage)
     return nonnegative(v.get("attachment")) && size <= limit &&
         (bytes.empty() || binaryMatchesSize(v.get("bytes"), size));
   if (v.has("format") && !layout.compressed() &&
       (format.text == "rgba8unorm" || !sampledColorFormat(format))) return false;
-  return size <= limit && (v.has("attachment")
+  return size <= limit && (attached
       ? !v.has("format") && nonnegative(v.get("attachment")) && bytes.empty()
       : binaryMatchesSize(v.get("bytes"), size));
 }
@@ -269,27 +268,46 @@ double bytes(const Value& v) {
 bool validSwizzle(const Value& v) {
   return text(v) && v.text.size() == 4 && v.text.find_first_not_of("rgba01") == std::string::npos;
 }
+bool gpuAddressPair(const Value& v) {
+  return v.kind == PEACH_SERVICE_ARRAY && v.items.size() == 2 &&
+      nonnegative(v.items[0]) && v.items[0].number <= 4294967295.0 &&
+      nonnegative(v.items[1]) && v.items[1].number <= 4294967295.0;
+}
+bool residentBuffersList(const Value& v) {
+  if (v.kind != PEACH_SERVICE_ARRAY || v.items.size() > 4096) return false;
+  for (const auto& item : v.items) {
+    if (!object(item)) return false;
+    if (!nonnegative(item.get("renderBuffer")) || item.get("renderBuffer").number > 65535) return false;
+    if (item.has("offset") && !nonnegative(item.get("offset"))) return false;
+    if (item.has("size") && !positive(item.get("size"))) return false;
+    if (item.has("gpuAddress") && !gpuAddressPair(item.get("gpuAddress"))) return false;
+    if (item.has("writable") && !isTrue(item.get("writable"))) return false;
+  }
+  return true;
+}
 bool bindings(const Value& v, double limit, size_t renderTextures = 0, double* outBytes = nullptr,
               bool rejectAttachmentTex = false) {
   if (!object(v)) return false;
-  const Value *pBuffers = nullptr, *pTextures = nullptr, *pSamplers = nullptr;
+  const Value *pBuffers = nullptr, *pTextures = nullptr, *pSamplers = nullptr, *pResident = nullptr;
   for (size_t i = 0; i < v.keys.size(); ++i) {
     const std::string_view k = v.keys[i];
     if (k == "buffers") pBuffers = &v.items[i];
     else if (k == "textures") pTextures = &v.items[i];
     else if (k == "samplers") pSamplers = &v.items[i];
+    else if (k == "residentBuffers") pResident = &v.items[i];
   }
   if (!pBuffers || !pTextures || !pSamplers ||
       pBuffers->kind != PEACH_SERVICE_ARRAY || pTextures->kind != PEACH_SERVICE_ARRAY ||
       pSamplers->kind != PEACH_SERVICE_ARRAY ||
       pBuffers->items.size() > kMetalBufferBindings ||
       pTextures->items.size() > kMetalTextureSlots || pSamplers->items.size() > 31) return false;
+  if (pResident && !residentBuffersList(*pResident)) return false;
   double totalBytes = 0;
   if (!pBuffers->items.empty()) {
     std::bitset<kMetalBufferBindings> slots;
     for (const auto& item : pBuffers->items) {
       if (!object(item)) return false;
-      const Value *idx = nullptr, *rb = nullptr, *off = nullptr, *sz = nullptr, *b = nullptr;
+      const Value *idx = nullptr, *rb = nullptr, *off = nullptr, *sz = nullptr, *b = nullptr, *addr = nullptr;
       for (size_t i = 0; i < item.keys.size(); ++i) {
         const std::string_view k = item.keys[i];
         if (k == "index") idx = &item.items[i];
@@ -297,8 +315,10 @@ bool bindings(const Value& v, double limit, size_t renderTextures = 0, double* o
         else if (k == "offset") off = &item.items[i];
         else if (k == "size") sz = &item.items[i];
         else if (k == "bytes") b = &item.items[i];
+        else if (k == "gpuAddress") addr = &item.items[i];
       }
       if (!idx || !nonnegative(*idx)) return false;
+      if (addr && !gpuAddressPair(*addr)) return false;
       if (rb) {
         if (idx->number >= (sz ? kMetalBufferBindings : 31) ||
             (sz && !positive(*sz)) || !nonnegative(*rb) || rb->number > 65535 ||
@@ -451,12 +471,31 @@ bool depthOnly(const Value& v) {
   return isTrue(v.get("depthOnly")) && !v.has("additionalColors") &&
       !v.has("colorFormat") && !v.has("colorWriteMask") && !v.has("blend");
 }
+bool tessellationField(const Value& v) {
+  return object(v) && boundedInteger(v.get("location"), 0, 30) &&
+      boundedInteger(v.get("bufferIndex"), 0, 30) &&
+      nonnegative(v.get("offset")) && v.get("offset").number <= 65536 &&
+      boundedInteger(v.get("stride"), 1, 65536) &&
+      text(v.get("format")) && !v.get("format").text.empty();
+}
 bool pipeline(const Value& v) {
-  return object(v) && boundedInteger(v.get("id"), 1, INT32_MAX) &&
-      (!v.has("fragmentLibraryId") || boundedInteger(v.get("fragmentLibraryId"), 1, INT32_MAX)) &&
-      (!v.has("vertexLayouts") || vertexLayouts(v.get("vertexLayouts"))) &&
-      text(v.get("vertex")) && !v.get("vertex").text.empty() &&
-      (!v.has("depthOnly") || (depthOnly(v) && !pipelineDepthFormat(v).empty())) &&
+  const bool isMesh = v.has("mesh");
+  if (!object(v) || !boundedInteger(v.get("id"), 1, INT32_MAX)) return false;
+  if (v.has("fragmentLibraryId") && !boundedInteger(v.get("fragmentLibraryId"), 1, INT32_MAX)) return false;
+  if (isMesh) {
+    if (!text(v.get("mesh")) || v.get("mesh").text.empty() || v.has("vertex") || v.has("vertexLayouts")) return false;
+    if (v.has("object") && (!text(v.get("object")) || v.get("object").text.empty())) return false;
+    if (v.has("objectLibraryId") && (!v.has("object") || !boundedInteger(v.get("objectLibraryId"), 1, INT32_MAX))) return false;
+    if (v.has("meshLibraryId") && !boundedInteger(v.get("meshLibraryId"), 1, INT32_MAX)) return false;
+    if (v.has("payloadMemoryLength") && !boundedInteger(v.get("payloadMemoryLength"), 0, 32768)) return false;
+    if (v.has("maxTotalThreadgroupsPerMeshGrid") && !boundedInteger(v.get("maxTotalThreadgroupsPerMeshGrid"), 1, 65536)) return false;
+  } else {
+    if (v.has("object") || v.has("objectLibraryId") || v.has("meshLibraryId") ||
+        v.has("payloadMemoryLength") || v.has("maxTotalThreadgroupsPerMeshGrid")) return false;
+    if ((v.has("vertexLayouts") && !vertexLayouts(v.get("vertexLayouts"))) ||
+        !text(v.get("vertex")) || v.get("vertex").text.empty()) return false;
+  }
+  return (!v.has("depthOnly") || (depthOnly(v) && !pipelineDepthFormat(v).empty())) &&
       (v.has("fragment")
         ? text(v.get("fragment")) && !v.get("fragment").text.empty()
         : !pipelineDepthFormat(v).empty() && !v.has("fragmentLibraryId") && !v.has("fragmentConstants")) &&
@@ -467,7 +506,19 @@ bool pipeline(const Value& v) {
       (!v.has("samples") || boundedInteger(v.get("samples"), 4, 4)) &&
       (!v.has("alphaToCoverage") || (isTrue(v.get("alphaToCoverage")) && v.has("samples") && !v.has("depthOnly"))) &&
       (!v.has("depth32float") || (!v.has("depthStencilFormat") && isTrue(v.get("depth32float")))) &&
-      (!v.has("depthStencilFormat") || depthStencilFormat(v.get("depthStencilFormat")));
+      (!v.has("depthStencilFormat") || depthStencilFormat(v.get("depthStencilFormat"))) &&
+      (!v.has("tessellationPartitionMode") || (!isMesh && oneOf(v.get("tessellationPartitionMode"), {"pow2", "integer", "fractionalOdd", "fractionalEven"}))) &&
+      (!v.has("tessellationFactorStepFunction") || (!isMesh && oneOf(v.get("tessellationFactorStepFunction"), {"constant", "perPatch", "perInstance", "perPatchAndPerInstance"}))) &&
+      (!v.has("tessellationOutputWindingOrder") || (!isMesh && oneOf(v.get("tessellationOutputWindingOrder"), {"clockwise", "counterClockwise"}))) &&
+      (!v.has("tessellationControlPointIndexType") || (!isMesh && oneOf(v.get("tessellationControlPointIndexType"), {"none", "uint16", "uint32"}))) &&
+      (!v.has("maxTessellationFactor") || (!isMesh && boundedInteger(v.get("maxTessellationFactor"), 1, 64))) &&
+      (!v.has("tessellationFactorScaleEnabled") || (!isMesh && isTrue(v.get("tessellationFactorScaleEnabled")))) &&
+      (!v.has("tessellationPatchFields") || (!isMesh && v.get("tessellationPatchFields").kind == PEACH_SERVICE_ARRAY &&
+        v.get("tessellationPatchFields").items.size() <= 32 &&
+        std::all_of(v.get("tessellationPatchFields").items.begin(), v.get("tessellationPatchFields").items.end(), tessellationField))) &&
+      (!v.has("tessellationControlPointFields") || (!isMesh && v.get("tessellationControlPointFields").kind == PEACH_SERVICE_ARRAY &&
+        v.get("tessellationControlPointFields").items.size() <= 32 &&
+        std::all_of(v.get("tessellationControlPointFields").items.begin(), v.get("tessellationControlPointFields").items.end(), tessellationField)));
 }
 bool scissorRect(const Value& v, double width, double height) {
   if (!tuple(v, 4) || !std::all_of(v.items.begin(), v.items.end(), nonnegative)) return false;
@@ -478,7 +529,7 @@ bool viewport(const Value& v) {
   if (!tuple(v, 6)) return false;
   for (const auto& item : v.items)
     if (!number(item) || !std::isfinite(static_cast<float>(item.number))) return false;
-  return v.items[2].number >= 0 && v.items[3].number >= 0 && v.items[4].number <= v.items[5].number &&
+  return v.items[2].number >= 0 && v.items[3].number >= 0 &&
       std::isfinite(static_cast<float>(v.items[5].number - v.items[4].number));
 }
 bool indirectArgs(const Value& v, double minBytes) {
@@ -506,12 +557,62 @@ bool indices(const Value& v, double count, bool point, bool indirect = false) {
   }
   return !v.has("offset") && binaryPayload(v.get("bytes")) && binaryByteLength(v.get("bytes")) == count * width;
 }
+bool patchesDraw(const Value& v) {
+  if (!object(v)) return false;
+  if (!boundedInteger(v.get("controlPointCount"), 0, 32) ||
+      !boundedInteger(v.get("patchStart"), 0, UINT32_MAX) ||
+      !boundedInteger(v.get("patchCount"), 1, 65536) ||
+      !boundedInteger(v.get("factorBuffer"), 0, 65535) ||
+      !boundedInteger(v.get("factorOffset"), 0, kMaxMetalResourceBytes) ||
+      (static_cast<uint64_t>(v.get("factorOffset").number) & 1u) != 0) return false;
+  if (v.has("factorInstanceStride") &&
+      (!boundedInteger(v.get("factorInstanceStride"), 0, kMaxMetalResourceBytes) ||
+       (static_cast<uint64_t>(v.get("factorInstanceStride").number) & 1u) != 0)) return false;
+  if (v.has("factorScale") && (!number(v.get("factorScale")) || v.get("factorScale").number <= 0.0)) return false;
+  if (v.has("patchIndexBuffer") && !boundedInteger(v.get("patchIndexBuffer"), 0, 65535)) return false;
+  if (v.has("patchIndexOffset") &&
+      (!boundedInteger(v.get("patchIndexOffset"), 0, kMaxMetalResourceBytes) ||
+       (static_cast<uint64_t>(v.get("patchIndexOffset").number) & 3u) != 0)) return false;
+  if (v.has("controlPointIndexBuffer") && !boundedInteger(v.get("controlPointIndexBuffer"), 0, 65535)) return false;
+  if (v.has("controlPointIndexOffset") &&
+      (!boundedInteger(v.get("controlPointIndexOffset"), 0, kMaxMetalResourceBytes) ||
+       (static_cast<uint64_t>(v.get("controlPointIndexOffset").number) & 1u) != 0)) return false;
+  if (v.has("patchInBuffer") && !boundedInteger(v.get("patchInBuffer"), 0, 65535)) return false;
+  if (v.has("patchInOffset") &&
+      (!boundedInteger(v.get("patchInOffset"), 0, kMaxMetalResourceBytes) ||
+       (static_cast<uint64_t>(v.get("patchInOffset").number) & 3u) != 0)) return false;
+  if (v.has("cpInBuffer") && !boundedInteger(v.get("cpInBuffer"), 0, 65535)) return false;
+  if (v.has("cpInOffset") &&
+      (!boundedInteger(v.get("cpInOffset"), 0, kMaxMetalResourceBytes) ||
+       (static_cast<uint64_t>(v.get("cpInOffset").number) & 3u) != 0)) return false;
+  return true;
+}
+bool meshDraw(const Value& v, double limit, size_t renderTextures, double* outBytes, bool rejectAttachmentTex) {
+  if (!object(v)) return false;
+  if (!dimensions(v.get("meshThreadgroup"))) return false;
+  if (v.has("objectThreadgroup") && !dimensions(v.get("objectThreadgroup"))) return false;
+  const int gridModes = (v.has("threadgroups") ? 1 : 0) + (v.has("threads") ? 1 : 0) + (v.has("indirect") ? 1 : 0);
+  if (gridModes != 1) return false;
+  if (v.has("threadgroups") && !dimensions(v.get("threadgroups"))) return false;
+  if (v.has("threads") && !dimensions(v.get("threads"))) return false;
+  if (v.has("indirect") && !indirectArgs(v.get("indirect"), 12)) return false;
+  if (v.has("object") && !bindings(v.get("object"), limit, renderTextures, outBytes, rejectAttachmentTex)) return false;
+  if (v.has("objectThreadgroupMemory")) {
+    const auto& mem = v.get("objectThreadgroupMemory");
+    if (mem.kind != PEACH_SERVICE_ARRAY || mem.items.size() > 31) return false;
+    for (const auto& entry : mem.items)
+      if (!boundedInteger(entry, 0, 32768) || (static_cast<uint64_t>(entry.number) & 15u) != 0) return false;
+  }
+  if (v.has("payloadMemoryLength") && !boundedInteger(v.get("payloadMemoryLength"), 0, 32768)) return false;
+  if (v.has("maxTotalThreadgroupsPerMeshGrid") && !boundedInteger(v.get("maxTotalThreadgroupsPerMeshGrid"), 1, 65536)) return false;
+  return true;
+}
 struct DrawFields {
-  const Value *vertex = nullptr, *fragment = nullptr, *indirect = nullptr, *indices = nullptr;
+  const Value *vertex = nullptr, *fragment = nullptr, *indirect = nullptr, *indices = nullptr, *patches = nullptr, *mesh = nullptr;
   const Value *topology = nullptr, *start = nullptr, *count = nullptr, *instances = nullptr;
-  const Value *firstInstance = nullptr, *pipeline = nullptr, *viewport = nullptr, *raster = nullptr;
+  const Value *firstInstance = nullptr, *pipeline = nullptr, *viewport = nullptr, *viewports = nullptr, *raster = nullptr;
   const Value *stencil = nullptr, *stencilRef = nullptr, *blendColor = nullptr, *depthBias = nullptr;
-  const Value *depth = nullptr, *visOffset = nullptr, *visCounting = nullptr, *scissor = nullptr;
+  const Value *depth = nullptr, *visOffset = nullptr, *visCounting = nullptr, *scissor = nullptr, *scissors = nullptr;
 };
 DrawFields scanDraw(const Value& v) {
   DrawFields f;
@@ -535,11 +636,16 @@ DrawFields scanDraw(const Value& v) {
         else if (k == "indices") f.indices = val;
         else if (k == "indirect") f.indirect = val;
         break;
-      case 'p': if (k == "pipeline") f.pipeline = val; break;
+      case 'm': if (k == "mesh") f.mesh = val; break;
+      case 'p':
+        if (k == "pipeline") f.pipeline = val;
+        else if (k == "patches") f.patches = val;
+        break;
       case 'r': if (k == "rasterization") f.raster = val; break;
       case 's':
         if (k == "start") f.start = val;
         else if (k == "scissor") f.scissor = val;
+        else if (k == "scissors") f.scissors = val;
         else if (k == "stencil") f.stencil = val;
         else if (k == "stencilReference") f.stencilRef = val;
         break;
@@ -547,6 +653,7 @@ DrawFields scanDraw(const Value& v) {
       case 'v':
         if (k == "vertex") f.vertex = val;
         else if (k == "viewport") f.viewport = val;
+        else if (k == "viewports") f.viewports = val;
         else if (k == "visibilityOffset") f.visOffset = val;
         else if (k == "visibilityCounting") f.visCounting = val;
         break;
@@ -559,12 +666,24 @@ bool draw(const Value& v, const DrawFields& f, double limit, size_t renderTextur
   if (!object(v) || !f.vertex || !f.fragment ||
       !bindings(*f.vertex, limit, renderTextures, outBytes, rejectAttachmentTex) ||
       !bindings(*f.fragment, limit, renderTextures, outBytes, rejectAttachmentTex)) return false;
-  for (const auto& t : f.vertex->get("textures").items)
-    if (t.has("storageWrite")) return false;
   const bool indirect = f.indirect != nullptr;
   const bool indexed = f.indices != nullptr;
+  const bool hasPatches = f.patches != nullptr;
+  const bool hasMesh = f.mesh != nullptr;
+  if (!hasMesh) {
+    for (const auto& t : f.vertex->get("textures").items)
+      if (t.has("storageWrite")) return false;
+  }
   const std::string_view topoText = f.topology ? std::string_view(f.topology->text) : std::string_view{};
-  if (indirect) {
+  if (hasMesh) {
+    if (!meshDraw(*f.mesh, limit, renderTextures, outBytes, rejectAttachmentTex) ||
+        hasPatches || indirect || indexed || f.topology || f.start || f.count || f.instances || f.firstInstance)
+      return false;
+  } else if (hasPatches) {
+    if (!patchesDraw(*f.patches) || indirect || indexed || f.topology ||
+        !f.instances || !boundedInteger(*f.instances, 1, UINT32_MAX) ||
+        (f.firstInstance && !boundedInteger(*f.firstInstance, 0, UINT32_MAX))) return false;
+  } else if (indirect) {
     if (!indirectArgs(*f.indirect, indexed ? 20 : 16) ||
         f.start || f.count || f.instances || f.firstInstance ||
         topoText == "point" ||
@@ -582,6 +701,9 @@ bool draw(const Value& v, const DrawFields& f, double limit, size_t renderTextur
         (!indirect && oneOf(*f.topology, {"point"}) &&
          f.count->number * f.instances->number <= UINT32_MAX)) &&
       (!f.viewport || viewport(*f.viewport)) &&
+      (!f.viewports || (!f.viewport && f.viewports->kind == PEACH_SERVICE_ARRAY &&
+        !f.viewports->items.empty() && f.viewports->items.size() <= 16 &&
+        std::all_of(f.viewports->items.begin(), f.viewports->items.end(), viewport))) &&
       (!f.raster || (object(*f.raster) && oneOf(f.raster->get("frontFace"), {"cw", "ccw"}) &&
         oneOf(f.raster->get("cullMode"), {"none", "front", "back"}) &&
         (!f.raster->has("wireframe") || ((!f.topology || topoText == "triangle-strip") &&
@@ -715,6 +837,10 @@ bool renderPass(const Value& v, double limit, size_t renderTextures, bool binary
     const auto f = scanDraw(item);
     if (!draw(item, f, limit, renderTextures, &payload, rejectAttachmentTex) ||
         (f.scissor && !scissorRect(*f.scissor, width, height)) ||
+        (f.scissors && (f.scissor || f.scissors->kind != PEACH_SERVICE_ARRAY ||
+          f.scissors->items.empty() || f.scissors->items.size() > 16 ||
+          !std::all_of(f.scissors->items.begin(), f.scissors->items.end(),
+                       [&](const Value& r) { return scissorRect(r, width, height); }))) ||
         ((f.depth || f.depthBias) && !hasDepth) ||
         ((f.stencil || f.stencilRef) && !hasStencil) ||
         (f.visOffset && !hasVisBuf) ||
@@ -785,21 +911,47 @@ bool imageFilterStage(const Value& v) {
         (texture.has("id") ? privateTexture(texture) && privateMipRange(texture) : renderTexture(texture));
   };
   if (!image(source) || !image(dest) || v.get("clamp").kind != PEACH_SERVICE_BOOLEAN || !object(filter)) return false;
+  if (v.has("offset")) {
+    const auto& off = v.get("offset");
+    if (!tuple(off, 2) || !boundedInteger(off.items[0], -1000000000, 1000000000) ||
+        !boundedInteger(off.items[1], -1000000000, 1000000000)) return false;
+  }
+  if (v.has("clipRect") &&
+      !scissorRect(v.get("clipRect"), mipDimension(dest, "width"), mipDimension(dest, "height")))
+    return false;
   if (oneOf(filter.get("kind"), {"gaussian"}))
-    return number(filter.get("sigma")) && filter.get("sigma").number >= 0 &&
-        mipDimension(source, "width") == mipDimension(dest, "width") &&
-        mipDimension(source, "height") == mipDimension(dest, "height");
+    return number(filter.get("sigma")) && filter.get("sigma").number >= 0;
+  if (oneOf(filter.get("kind"), {"box", "tent"})) {
+    const auto& k = filter.get("kernel");
+    return tuple(k, 2) && boundedInteger(k.items[0], 1, 4095) && boundedInteger(k.items[1], 1, 4095) &&
+        (static_cast<int>(k.items[0].number) & 1) == 1 && (static_cast<int>(k.items[1].number) & 1) == 1;
+  }
   const auto pair = [](const Value& value) {
     return tuple(value, 2) && number(value.items[0]) && number(value.items[1]);
   };
-  return oneOf(filter.get("kind"), {"lanczos", "bilinear"}) && pair(filter.get("scale")) &&
+  const bool lanczos = oneOf(filter.get("kind"), {"lanczos"});
+  const bool bilinear = oneOf(filter.get("kind"), {"bilinear"});
+  if (filter.has("averageNeighbors") && (!bilinear || !isTrue(filter.get("averageNeighbors")))) return false;
+  if (lanczos && v.has("offset")) return false;
+  return (lanczos || bilinear) && pair(filter.get("scale")) &&
       filter.get("scale").items[0].number > 0 && filter.get("scale").items[1].number > 0 &&
       pair(filter.get("translation"));
+}
+bool stageInBuffer(const Value& v) {
+  if (!object(v)) return false;
+  if (v.has("renderBuffer")) {
+    return boundedInteger(v.get("renderBuffer"), 0, 65535) &&
+        (!v.has("offset") || (boundedInteger(v.get("offset"), 0, kMaxMetalResourceBytes) &&
+                              (static_cast<uint64_t>(v.get("offset").number) & 3u) == 0)) &&
+        (!v.has("size") || positive(v.get("size")));
+  }
+  return binaryPayload(v.get("bytes")) && binaryByteLength(v.get("bytes")) <= kMaxMetalResourceBytes;
 }
 bool computeStage(const Value& v, double limit, size_t renderTextures = 0, bool allowIndirect = false) {
   const bool indirect = v.has("indirect");
   return positive(v.get("id")) && text(v.get("function")) && !v.get("function").text.empty() &&
       bindings(v, limit, renderTextures) && dimensions(v.get("threadgroup")) &&
+      (!v.has("stageIn") || stageInBuffer(v.get("stageIn"))) &&
       (indirect ? (allowIndirect && !v.has("threads") && indirectArgs(v.get("indirect"), 12))
                 : dimensions(v.get("threads")));
 }
@@ -1093,8 +1245,15 @@ bool operation(const Value& v) {
       for (size_t i = 0; i < buffers.items.size(); ++i) {
         const auto& entry = buffers.items[i];
         if (!object(entry) || !nonnegative(entry.get("index")) || entry.get("index").number != i) return false;
+        if (entry.has("gpuAddress") && !gpuAddressPair(entry.get("gpuAddress"))) return false;
         if (entry.has("privateBuffer")) {
           if (!positive(entry.get("privateBuffer")) || entry.has("bytes") || entry.has("zeroFill")) return false;
+          if (entry.has("dirty")) {
+            if (!binaryPayload(entry.get("dirty"))) return false;
+            remaining -= binaryByteLength(entry.get("dirty"));
+          }
+          if (entry.has("writable") && !isTrue(entry.get("writable"))) return false;
+          if (entry.has("readbackOffset") && !nonnegative(entry.get("readbackOffset"))) return false;
           continue;
         }
         if (!indexedBytes(entry)) return false;
@@ -1159,6 +1318,11 @@ bool operation(const Value& v) {
     return texture.has("attachment");
   });
 }
+WireResult success(Value result) {
+  auto reply = Value::object();
+  reply.set("ok", true).set("result", std::move(result));
+  return {std::move(reply)};
+}
 WireResult response(const Value& v) {
   if (!object(v)) return {{}, "Malformed Metal host response"};
   const auto& ok = v.get("ok");
@@ -1167,28 +1331,28 @@ WireResult response(const Value& v) {
   const auto& result = v.get("result");
   if (!object(result)) return {{}, "Malformed Metal host result"};
   const auto& kind = result.get("kind");
+  if (!text(kind)) return {{}, "Malformed Metal host result"};
   if (result.has("colorFormat") && !colorFormat(result.get("colorFormat"))) return {{}, "Malformed Metal render color format"};
-  if (oneOf(kind, {"released"})) return {record({{"ok", true}, {"result", record({{"kind", kind}})}})};
-  if (oneOf(kind, {"privateTexture", "presented"}) && positive(result.get("id")))
-    return {record({{"ok", true}, {"result", record({{"kind", kind}, {"id", result.get("id")}})}})};
+  auto ready = Value::object();
+  ready.set("kind", kind);
+  if (kind.text == "released") return success(std::move(ready));
+  if (oneOf(kind, {"privateTexture", "presented"}) && positive(result["id"])) {
+    ready.set("id", result["id"]);
+    return success(std::move(ready));
+  }
   if (result.has("attachmentConfigApplied") && !isTrue(result.get("attachmentConfigApplied")))
     return {{}, "Malformed Metal attachment configuration acknowledgement"};
-  const auto functions = [&] {
-    return readMetalMetadata(record({
-        {"version", 4.0},
-        {"shader", record({{"vertexEntry", Value::null()}, {"fragmentEntry", Value::null()},
-                           {"computeEntry", Value::null()}})},
-        {"functions", result.get("functions")},
-        {"bindings", result.has("bindings") ? result.get("bindings") : Value::array()},
-    }));
-  };
-  if (oneOf(kind, {"pipeline"})) {
-    auto ready = record({{"kind", kind}});
-    if (result.has("functions")) {
-      auto metadata = functions();
-      if (metadata.failed()) return metadata;
-      ready.set("functions", metadata.value.get("functions"));
-      if (result.has("bindings")) ready.set("bindings", metadata.value.get("bindings"));
+  if (kind.text == "library" || kind.text == "pipeline") {
+    const bool library = kind.text == "library";
+    if (library && (!positive(result["id"]) || !result.has("functions"))) return {{}, "Malformed Metal host result"};
+    if (library || result.has("functions")) {
+      if (!validMetalReflection(result, false)) return {{}, kMalformedMetalMetadata};
+      ready.set("functions", result["functions"]);
+      if (library) {
+        ready.set("id", result["id"]);
+        return success(std::move(ready));
+      }
+      if (result.has("bindings")) ready.set("bindings", result["bindings"]);
     }
     if (result.has("computeLimits")) {
       const auto& limits = result.get("computeLimits");
@@ -1204,13 +1368,7 @@ WireResult response(const Value& v) {
       if (!isTrue(result.get("blendApplied"))) return {{}, "Malformed Metal blend acknowledgement"};
       ready.set("blendApplied", result.get("blendApplied"));
     }
-    return {record({{"ok", true}, {"result", std::move(ready)}})};
-  }
-  if (oneOf(kind, {"library"}) && positive(result.get("id")) && result.has("functions")) {
-    auto metadata = functions();
-    if (metadata.failed()) return metadata;
-    return {record({{"ok", true}, {"result", record({{"kind", kind}, {"id", result.get("id")},
-        {"functions", metadata.value.get("functions")}})}})};
+    return success(std::move(ready));
   }
   const auto& buffers = result.get("buffers");
   const auto& textures = result.get("textures");
@@ -1219,23 +1377,22 @@ WireResult response(const Value& v) {
   };
   const auto responseTexture = [](const Value& item) { return hole(item) || indexedBytes(item); };
   if (oneOf(kind, {"completed"}) && buffers.kind == PEACH_SERVICE_ARRAY && std::all_of(buffers.items.begin(), buffers.items.end(), responseResource) && (!result.has("textures") || (textures.kind == PEACH_SERVICE_ARRAY && std::all_of(textures.items.begin(), textures.items.end(), responseTexture)))) {
-    auto completed = record({{"kind", kind}});
     for (const auto key : {"scissorApplied", "rasterizationApplied", "pipelineSwitchApplied",
          "indexedDrawsApplied", "renderBatchApplied", "privateTexturesApplied", "coreImageStagesApplied", "blitStagesApplied", "imageFilterStagesApplied", "computeStagesApplied",
          "attachmentConfigApplied"}) {
       if (!result.has(key)) continue;
       const auto& applied = result.get(key);
       if (!isTrue(applied)) return {{}, "Malformed Metal command acknowledgement"};
-      completed.set(key, applied);
+      ready.set(key, applied);
     }
-    if (result.has("colorFormat")) completed.set("colorFormat", result.get("colorFormat"));
+    if (result.has("colorFormat")) ready.set("colorFormat", result.get("colorFormat"));
     for (auto key : {"buffers", "textures"}) {
       if (!result.has(key)) continue;
       auto values = Value::array();
       for (const auto& item : result.get(key).items) values.items.push_back(hole(item) ? item : record({{"index", item.get("index")}, {"bytes", item.get("bytes")}}));
-      completed.set(key, std::move(values));
+      ready.set(key, std::move(values));
     }
-    return {record({{"ok", true}, {"result", std::move(completed)}})};
+    return success(std::move(ready));
   }
   return {{}, "Malformed Metal host result"};
 }

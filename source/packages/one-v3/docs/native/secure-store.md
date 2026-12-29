@@ -6,14 +6,13 @@ description: Encrypted string storage in the Apple Keychain and under an Android
 `One.SecureStore` keeps small secrets: session tokens, refresh tokens, API
 keys. On iOS and macOS each value is a Keychain item; on Android each value
 is encrypted with AES-256-GCM under a key that lives in the Android Keystore
-and never leaves the device. On web every call rejects. Linux has no
-implementation: `One.SecureStore` is missing there.
+and never leaves the device. On web every call rejects. Linux and Windows
+have no `One.SecureStore`.
 
 Use it for anything you would not want in a plain file. Set
 `requireAuthentication` for biometric protection. For explicit per-operation
-policies including device passcode authentication, use
-[Protected Store](protected-store.md); for ordinary settings, use
-[Storage](storage.md).
+policies including device passcode authentication on iOS or macOS, use
+[Protected Store](protected-store.md). For ordinary settings, use [Storage](storage.md).
 
 ## Usage
 

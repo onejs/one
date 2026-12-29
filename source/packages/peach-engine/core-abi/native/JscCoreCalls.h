@@ -2,6 +2,7 @@
 
 #include "../core/calls.h"
 #include "../../native/core/utf.h"
+#include "JscHeldValues.h"
 
 #include <JavaScriptCore/JavaScript.h>
 
@@ -193,9 +194,8 @@ inline bool invokeHeld(JSContextRef context, const CoreValue& function, std::spa
                        CoreValue& result, JSValueRef* exception) {
   const auto callable = heldFunction(function);
   if (!callable) return false;
-  std::vector<JSValueRef> values;
-  values.reserve(args.size());
-  for (const auto& arg : args) values.push_back(jsValue(context, arg, exception));
+  HeldValues values(context, args.size());
+  for (const auto& arg : args) values.add(jsValue(context, arg, exception));
   if (*exception) return false;
   const auto reply = JSObjectCallAsFunction(context, callable, nullptr, values.size(), values.data(), exception);
   if (*exception || !reply) return false;

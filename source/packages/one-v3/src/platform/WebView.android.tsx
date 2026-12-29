@@ -8,13 +8,14 @@ import { PeachInstance } from '@one/runtime/web/react-client'
 import { useImperativeHandle, useLayoutEffect, useRef } from 'react'
 import {
   dispatchWebViewEvent,
+  focusDOMInput,
   nativeWebViewSource,
   postMessageScript,
   webViewEventOptions,
   type WebViewProps,
 } from './webViewTypes'
 
-type Command = 'goBack' | 'goForward' | 'reload' | 'injectJavaScript'
+type Command = 'goBack' | 'goForward' | 'reload' | 'injectJavaScript' | 'focusInput'
 
 declare global {
   function __peachCall(
@@ -47,6 +48,7 @@ export function WebView({ source, script, style, id, ref, ...callbacks }: WebVie
       goBack: () => command('goBack'),
       goForward: () => command('goForward'),
       reload: () => command('reload'),
+      [focusDOMInput]: () => command('focusInput'),
       evaluate,
       postMessage: (data) => evaluate(postMessageScript(data)),
     }

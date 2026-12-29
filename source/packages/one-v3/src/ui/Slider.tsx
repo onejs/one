@@ -299,6 +299,8 @@ export function Control(props: PartProps<SliderState>): ReactElement {
     pointer: number
     index: number
     offset: number
+    x: number
+    y: number
     moved: boolean
     start: readonly number[]
     values: readonly number[]
@@ -314,6 +316,22 @@ export function Control(props: PartProps<SliderState>): ReactElement {
   // the drag the press with this pointer started; another finger is ignored
   const dragOf = (event: ReactPointerEvent<HTMLElement>) =>
     drag.current?.pointer === event.pointerId ? drag.current : null
+  const follow = (
+    current: NonNullable<typeof drag.current>,
+    event: ReactPointerEvent<HTMLElement>,
+  ) => {
+    const at = read(event.currentTarget, event)
+    if (at === undefined) return
+    current.x = event.clientX
+    current.y = event.clientY
+    current.moved = true
+    current.values = slider.move(
+      current.index,
+      at + current.offset,
+      'drag',
+      event.nativeEvent,
+    )
+  }
   const NativeSlider = systemControls.Slider
   if (
     NativeSlider &&
@@ -371,6 +389,8 @@ export function Control(props: PartProps<SliderState>): ReactElement {
             pointer: event.pointerId,
             index,
             offset,
+            x: event.clientX,
+            y: event.clientY,
             moved: false,
             start: state.values,
             values: state.values,
@@ -386,20 +406,14 @@ export function Control(props: PartProps<SliderState>): ReactElement {
         },
         onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
           const current = dragOf(event)
-          if (!current) return
-          const at = read(event.currentTarget, event)
-          if (at === undefined) return
-          current.moved = true
-          current.values = slider.move(
-            current.index,
-            at + current.offset,
-            'drag',
-            event.nativeEvent,
-          )
+          if (current) follow(current, event)
         },
         onPointerUp: (event: ReactPointerEvent<HTMLElement>) => {
           const current = dragOf(event)
           if (!current) return
+          // uikit folds the last movement into the lift
+          if (event.clientX !== current.x || event.clientY !== current.y)
+            follow(current, event)
           drag.current = null
           slider.setDragging(false)
           // a press that left every value where it was commits nothing

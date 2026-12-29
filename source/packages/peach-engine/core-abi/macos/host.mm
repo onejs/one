@@ -1560,14 +1560,11 @@ static void noteMacFrameDeadline(double targetSec, double intervalSec) {
   }
 }
 
-static bool readMacFrameDeadline(double* nowSec, double* targetSec, double* intervalSec) {
-  *nowSec = CACurrentMediaTime();
-  const double target = latestMacFrameTargetSec.load(std::memory_order_relaxed);
-  const double interval = latestMacFrameIntervalSec.load(std::memory_order_relaxed);
-  if (!(target > 0) || !(interval > 0)) return false;
-  if (targetSec) *targetSec = target;
-  if (intervalSec) *intervalSec = interval;
-  return true;
+static bool readMacFrameDeadline(peach::runtime::FrameDeadline& frame) {
+  frame.nowSec = CACurrentMediaTime();
+  frame.targetSec = latestMacFrameTargetSec.load(std::memory_order_relaxed);
+  frame.intervalSec = latestMacFrameIntervalSec.load(std::memory_order_relaxed);
+  return frame.targetSec > 0 && frame.intervalSec > 0;
 }
 
 - (void)frame:(CADisplayLink*)display {

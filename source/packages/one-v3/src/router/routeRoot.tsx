@@ -38,7 +38,7 @@ export interface AppRuntime {
   manifest: RouteManifest
   hydrateLayoutFirst: boolean
   onLayoutBoundary?: () => void
-  preload(location: Location, injectCSS?: boolean): Promise<string | undefined>
+  preload(location: Location, mode?: 'prefetch' | 'code'): Promise<string | undefined>
   refetch(location: Location): Promise<void>
 }
 
@@ -152,10 +152,16 @@ export function createManifestRuntime(
 ): RenderRuntime {
   const modules = routeModules ?? new RouteModuleCache(routes)
   const loaders = new LoaderStore(modules, loaderTransport)
-  async function preload(location: Location, injectCSS = true) {
+  async function preload(location: Location, mode?: 'prefetch' | 'code') {
+    if (mode === 'code') {
+      const route = location.match?.route
+      if (route)
+        await Promise.all([modules.preload(route, true), prepareRoute?.(location, true)])
+      return
+    }
     const [redirect] = await Promise.all([
       loaders.prepare(location, false, 'prefetch'),
-      prepareRoute?.(location, !injectCSS),
+      prepareRoute?.(location, mode === 'prefetch'),
     ])
     return redirect
   }

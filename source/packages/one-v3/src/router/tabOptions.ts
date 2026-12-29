@@ -75,6 +75,8 @@ export interface TabsScreenOptions extends Pick<UIKitStackOptions, TabStackOptio
   header?: ScreenHeader<TabsScreenOptions>
   tabBarActiveTintColor?: ColorValue
   tabBarInactiveTintColor?: ColorValue
+  /** Android. The color of the pill behind the selected tab's icon. */
+  tabBarActiveIndicatorColor?: ColorValue
   tabBarItemLabelVisibilityMode?: 'auto' | 'selected' | 'labeled' | 'unlabeled'
   tabBarLabelStyle?: Pick<
     TextStyle,

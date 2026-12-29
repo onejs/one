@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -158,14 +159,15 @@ function tryRestoreWorldCache(
 }
 
 function storeWorldCache(
-  cacheRoot: string,
-  cacheDir: string,
+  variants: string,
   key: string,
   deps: Record<string, string>,
   area: string,
 ): void {
-  mkdirSync(cacheRoot, { recursive: true })
-  const stage = mkdtempSync(join(cacheRoot, '.stage-'))
+  // transitive headers outside the source tree are known only after compilation.
+  const cacheDir = join(variants, sha(JSON.stringify(deps)))
+  mkdirSync(variants, { recursive: true })
+  const stage = mkdtempSync(join(dirname(variants), '.stage-'))
   try {
     const artifacts: Record<string, string> = {}
     for (const [, , file] of worldWasmArtifacts) {
@@ -212,7 +214,11 @@ export async function buildWorldWasm(
   const cacheKey = sha(
     JSON.stringify({
       version: 'world-wasm-v1',
-      recipe: recipeSha(emcc),
+      recipe: recipeSha(emcc, [
+        'canvaskit-world-build.ts',
+        'canvaskit-build-utils.ts',
+        'canvaskit-wasm-guard.ts',
+      ]),
       binding: contentSha(binding),
       worldHeader: contentSha(join(resolvedEngine, 'core-abi/peach_core_world.h')),
       worldDir: hashDirectoryEntries(join(resolvedEngine, 'core-abi/world')),
@@ -221,9 +227,19 @@ export async function buildWorldWasm(
       artifacts: worldWasmArtifacts,
     }),
   ).slice(0, 32)
-  const cacheRoot = worldCacheRoot()
-  const cacheDir = join(cacheRoot, cacheKey)
-  if (tryRestoreWorldCache(cacheDir, cacheKey, resolvedEngine, resolvedPort, area)) {
+  const variants = join(worldCacheRoot(), cacheKey)
+  if (
+    existsSync(variants) &&
+    readdirSync(variants).some((name) =>
+      tryRestoreWorldCache(
+        join(variants, name),
+        cacheKey,
+        resolvedEngine,
+        resolvedPort,
+        area,
+      ),
+    )
+  ) {
     console.log(
       `CanvasKit phase: world wasm restored from cache (${Math.round(performance.now() - started)}ms)`,
     )
@@ -374,7 +390,7 @@ export async function buildWorldWasm(
   }
   if (Object.keys(deps).length === 0)
     throw new Error('world wasm compile recorded zero engine/port dependencies')
-  storeWorldCache(cacheRoot, cacheDir, cacheKey, deps, area)
+  storeWorldCache(variants, cacheKey, deps, area)
   console.log(
     `CanvasKit phase: world wasm built and cached (${((performance.now() - started) / 1000).toFixed(1)}s, ${Object.keys(deps).length} deps)`,
   )

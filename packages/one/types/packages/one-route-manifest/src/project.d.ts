@@ -9,7 +9,7 @@ type RouteSource = {
 };
 export declare function discoverRouteSource(root: string, explicitDirectory?: string): RouteSource;
 export type ProjectRoutes = Awaited<ReturnType<typeof discoverProjectRoutes>>;
-export declare function discoverProjectRoutes(root: string, explicitDirectory?: string): Promise<{
+export declare function discoverProjectRoutes(root: string, helpers: string, explicitDirectory?: string): Promise<{
     kind: 'config';
     directory: string;
     file: string;

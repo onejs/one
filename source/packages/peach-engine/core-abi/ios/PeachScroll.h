@@ -49,6 +49,14 @@ static inline BOOL PeachScrollKeepsOffsetOnResize(UIScrollView* scroll) {
 - (void)clearGestureHold;
 @end
 
+// the inset that lets uikit scroll to negative x isn't part of a css gesture's origin.
+static inline UIEdgeInsets PeachGestureScrollInsets(UIScrollView* scroll) {
+  UIEdgeInsets inset = scroll.adjustedContentInset;
+  if ([scroll isKindOfClass:PeachScrollView.class] && ((PeachScrollView*)scroll).cssScroll)
+    inset.left -= scroll.contentInset.left;
+  return inset;
+}
+
 @interface PeachScrollScope : NSObject <PeachContainer>
 @end
 

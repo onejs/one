@@ -115,12 +115,23 @@ export function createAndroidTabsHost({
                       tabBarBackgroundColor: resolveColor(tabBarStyle?.backgroundColor),
                       tabBarItemLabelVisibilityMode:
                         options.tabBarItemLabelVisibilityMode,
+                      tabBarItemActiveIndicatorColor: resolveColor(
+                        options.tabBarActiveIndicatorColor,
+                      ),
                       normal: {
+                        tabBarItemTitleFontColor: resolveColor(
+                          options.tabBarInactiveTintColor ??
+                            options.tabBarLabelStyle?.color,
+                        ),
                         tabBarItemIconColor: resolveColor(
                           options.tabBarInactiveTintColor,
                         ),
                       },
                       selected: {
+                        tabBarItemTitleFontColor: resolveColor(
+                          options.tabBarActiveTintColor ??
+                            options.tabBarLabelStyle?.color,
+                        ),
                         tabBarItemIconColor: resolveColor(options.tabBarActiveTintColor),
                       },
                     }}

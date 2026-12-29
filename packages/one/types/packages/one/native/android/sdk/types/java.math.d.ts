@@ -181,8 +181,10 @@ export declare class RoundingMode extends java_lang_Enum<RoundingMode> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : RoundingMode
   static valueOf(rm: number) : RoundingMode
   static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : RoundingMode[]
   static readonly CEILING: RoundingMode
   static readonly DOWN: RoundingMode
   static readonly FLOOR: RoundingMode

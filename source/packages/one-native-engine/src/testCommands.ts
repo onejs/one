@@ -154,10 +154,11 @@ function auditPaths(pages: PageRoute[], routeMap: Record<string, string>) {
     }
   }
   const longestRoute = Math.max(0, ...routes.map(({ segments }) => segments.length))
-  return routes.map((route) => {
-    const dynamic = route.segments.some((segment) => 'optional' in segment)
-    const generated = dynamic ? staticSamples.get(route) : undefined
-    if (generated !== undefined) return { route, path: generated }
+  return routes.flatMap((route) => {
+    if (route.mode === 'ssg' && route.segments.some((segment) => 'optional' in segment)) {
+      const path = staticSamples.get(route)
+      return path === undefined ? [] : { route, path }
+    }
     const makePath = (grouped: boolean, catchAllLength: number) =>
       '/' +
       route.segments

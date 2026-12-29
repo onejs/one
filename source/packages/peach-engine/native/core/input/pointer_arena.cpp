@@ -448,13 +448,14 @@ bool PointerArena::css_scroll_container(int slot) const {
 uint8_t PointerArena::effective_touch_action(const std::vector<int>& path) const {
   uint8_t action = touch_action::kAuto;
   if (!host_.touch_action) return action;
-  // a scroll container lifts its ancestors' pan restrictions, as chromium's style adjuster does.
+  // a box a finger scrolls lifts its ancestors' pan restrictions, as chromium's style adjuster does.
   bool inside_scroller = false;
   for (const int slot : path) {
     uint8_t own = host_.touch_action(host_.user, slot);
     if (inside_scroller) own |= touch_action::kPan;
     action &= own;
-    inside_scroller |= css_scroll_container(slot) || host_.scrolls(host_.user, slot);
+    inside_scroller |= (host_.css_user_scrolls && host_.css_user_scrolls(host_.user, slot)) ||
+        host_.scrolls(host_.user, slot);
   }
   return action;
 }
@@ -473,7 +474,7 @@ void PointerArena::retained_slots(std::vector<int>& slots) const {
   slots.erase(std::unique(slots.begin(), slots.end()), slots.end());
 }
 
-bool PointerArena::inspect_drag(uint32_t pointer, std::vector<int>* pending) const {
+bool PointerArena::inspect_drag(uint32_t pointer, std::vector<int>* pending, bool leftward) const {
   const auto stream = std::ranges::find_if(streams_, [pointer](const Stream& item) {
     return item.live && item.pointer == pointer;
   });
@@ -488,7 +489,7 @@ bool PointerArena::inspect_drag(uint32_t pointer, std::vector<int>* pending) con
     const int state = recognizers_.visible(tag);
     if (pending) {
       if (state != gesture::kBegan || config->kind != gesture::Kind::kPan ||
-          !std::isfinite(config->active_offset_x[1])) continue;
+          !std::isfinite(config->active_offset_x[leftward ? 0 : 1])) continue;
     } else if (state != gesture::kActive && !(two_touch && state == gesture::kBegan)) continue;
     const auto* pointers = arbitration_.tracked_pointers(tag);
     if (!pointers || std::ranges::find(*pointers, int(pointer)) == pointers->end()) continue;

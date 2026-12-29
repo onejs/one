@@ -15,6 +15,12 @@ namespace peach_core_impl {
 
 class CssHost;
 
+struct TimelineProgress {
+  double value;
+  bool atEnd;
+  bool operator==(const TimelineProgress&) const = default;
+};
+
 class CssAnimations {
 public:
   peach::css::Records update(CssHost&, peach::css::Node, double time,
@@ -26,6 +32,10 @@ public:
   std::span<const peach_style_entry> sampledPaint(int slot, uint32_t field) const;
   std::optional<std::string_view> sampledClip(int slot) const;
   std::optional<TransformRecords> transforms(int slot, size_t group) const;
+  bool animatesTransform(int slot) const {
+    const auto it = slots_.find(slot);
+    return it != slots_.end() && !it->second.transformTracks.empty();
+  }
   uint8_t filters(int slot) const;
   bool active() const { return !active_.empty(); }
   bool ending(double time) const;
@@ -72,7 +82,7 @@ private:
     double start;
     std::optional<double> pause;
     CssMotionClock clock;
-    std::optional<double> progress;
+    std::optional<TimelineProgress> progress;
     Program* program = nullptr;
     bool settled() const { return program || pause || clock.settled(); }
   };

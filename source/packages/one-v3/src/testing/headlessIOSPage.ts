@@ -200,6 +200,7 @@ export function registerHeadlessIOS(
               case 'markdownPrefetch':
               case 'imagePrefetch':
               case 'container':
+              case 'swiftView':
               case 'scrollInsetAdjustment':
               case 'flashScrollIndicators':
               case 'holdLaunchScreen':

@@ -238,9 +238,9 @@ class Arena {
   // trackpad wheel pan and pinch/magnify routed through the shared arena; returns true if consumed
   bool wants_wheel() const;
   bool wheel(const std::vector<int>& path, WheelPhase phase, const WheelEvent& event);
-  void end_wheel(bool success, double now);
+  void end_wheel(bool success, double now, bool snap_to_target = true);
   // fires the timers due by now in deadline order; now is the caller's clock, which may step back
-  void advance(double now);
+  void advance(double now, bool advance_wheel = true);
   // the earliest timer deadline, NaN when none is armed
   double next_deadline() const;
   // react-native-gesture-handler setGestureState; manual_pointers, when not
@@ -324,7 +324,7 @@ class Arena {
   void emit_update(const Event& event);
   void wheel_fire(Recognizer& r);
   void tick_wheel(double now);
-  void finish_wheel(int& active_tag, bool success, double now);
+  void finish_wheel(int& active_tag, bool success, double now, bool snap_to_target = true);
   void emit_wheel(Recognizer& r, int state, int old_state, double vx, double vy, bool update);
 
   // arbitration: events wait in events_ under ids while the arbitrator

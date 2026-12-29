@@ -120,7 +120,7 @@ function isDev() {
   )
 }
 
-export function scheduleNotify() {
+function scheduleNotify() {
   if (!changeListeners.size || notifyPending) return
   notifyPending = true
   queueMicrotask(() => {
@@ -212,17 +212,13 @@ export class AssetStore<T> {
   ): number {
     const poolId = options.pool ?? 0
     if (!pools[poolId]) throw new RangeError(`unknown asset pool ${poolId}`)
+    const lazy = isLoaderFn(dataOrLoader)
+    const cpu = lazy ? 0 : this.measure(dataOrLoader)
     const previous = freeIds.pop()
     const slot = previous === undefined ? records.length : previous & slotMask
     const generation = previous === undefined ? 1 : ((previous >>> genShift) % maxGen) + 1
     const id = (slot | (generation << genShift)) >>> 0
-    let loader: (() => Promise<T>) | undefined
-    let cpu = 0
-    if (isLoaderFn(dataOrLoader)) loader = dataOrLoader
-    else {
-      this.values.set(id, dataOrLoader)
-      cpu = this.measure(dataOrLoader)
-    }
+    if (!lazy) this.values.set(id, dataOrLoader)
     const record: AssetRecord = {
       slot,
       generation,
@@ -231,8 +227,8 @@ export class AssetStore<T> {
       pool: poolId,
       fallback: options.fallback ?? 0,
       label: options.label ?? `${this.kind}#${slot}`,
-      state: loader ? 'evicted' : 'ready',
-      holds: loader ? 0 : 1,
+      state: lazy ? 'evicted' : 'ready',
+      holds: lazy ? 0 : 1,
       uses: 0,
       cpu,
       gpu: 0,
@@ -246,7 +242,7 @@ export class AssetStore<T> {
       version: 1,
       forEachDependency: options.forEachDependency,
     }
-    if (loader) {
+    if (lazy) {
       // evicting a loader keeps its handle, so two requests can finish out of order
       let latest = 0
       record.load = async () => {
@@ -255,7 +251,7 @@ export class AssetStore<T> {
         record.state = 'loading'
         record.error = undefined
         try {
-          const value = await loader()
+          const value = await dataOrLoader()
           if (!current()) return options.onDrop?.(value)
           record.cpu = this.measure(value)
           this.values.set(id, value)

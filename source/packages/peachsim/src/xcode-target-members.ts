@@ -179,7 +179,7 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
     join: (base: string, own: string) => string,
     visit: (
       file: string,
-      kind: 'source' | 'header' | 'resource',
+      kind: 'source' | 'header' | 'resource' | 'archive',
       bundleName?: string,
       visibility?: 'Public' | 'Private',
       sourceType?: string,
@@ -188,9 +188,11 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
   ): void => {
     const target = objects[targetId]
     if (!isDict(target)) return
+    let links = false
     for (const phaseId of list(target.buildPhases)) {
       const phase = objects[phaseId]
       if (!isDict(phase)) continue
+      if (phase.isa === 'PBXFrameworksBuildPhase') links = true
       if (phase.isa !== 'PBXSourcesBuildPhase' && phase.isa !== 'PBXResourcesBuildPhase')
         continue
       for (const buildFileId of list(phase.files)) {
@@ -255,6 +257,7 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
       if (folder === null) continue
       const prefix = folder === '' ? '' : `${folder.replace(/\/$/, '')}/`
       const exceptions = new Set<string>()
+      const otherPlatforms: string[] = []
       // a synchronized header is a project header unless its exception set publishes it.
       const published = new Map<string, 'Public' | 'Private'>()
       for (const exceptionId of list(group.exceptions)) {
@@ -262,6 +265,14 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
         if (!isDict(exception) || exception.target !== targetId) continue
         for (const relative of list(exception.membershipExceptions))
           exceptions.add(relative)
+        if (isDict(exception.platformFiltersByRelativePath)) {
+          for (const [relative, platformFilters] of Object.entries(
+            exception.platformFiltersByRelativePath,
+          )) {
+            if (!xcodeBuildFileBuildsForIos({ platformFilters }))
+              otherPlatforms.push(relative)
+          }
+        }
         for (const relative of list(exception.privateHeaders))
           published.set(relative, 'Private')
         for (const relative of list(exception.publicHeaders))
@@ -292,6 +303,7 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
         )
         if (
           owned.has(groupId) === excepted ||
+          otherPlatforms.some((other) => matchesSynchronizedException(relative, other)) ||
           NEVER_MEMBER.test(relative) ||
           DOCUMENTATION_CATALOG.test(relative) ||
           !include(file)
@@ -313,6 +325,20 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
           visit(file, 'source', undefined, undefined, type)
         } else {
           const segments = relative.split('/')
+          if (
+            links &&
+            (type === 'archive.ar' || (!type && file.endsWith('.a'))) &&
+            !segments.some(
+              (part) =>
+                BUNDLE_DIR.test(part) ||
+                COMPILED_MODEL.test(part) ||
+                /\.(?:xcframework|framework|app|appex)$/.test(part),
+            ) &&
+            !list(group.explicitFolders).some((dir) => relative.startsWith(dir + '/'))
+          ) {
+            visit(file, 'archive')
+            continue
+          }
           const model = segments.findIndex((segment) => COMPILED_MODEL.test(segment))
           visit(file, 'resource', model < 0 ? undefined : segments.slice(model).join('/'))
         }

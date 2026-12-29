@@ -1977,7 +1977,8 @@ Clip ClipStack::visitClipStackForDraw(const Transform& localToDevice,
         SkIRect iMaskBounds = cs.outerBounds().makeRoundOut().asSkIRect();
         sk_sp<TextureProxy> proxy = clipAtlas->findOrCreateEntry(cs.genID(),
                                                                  outEffectiveElements,
-                                                                 iMaskBounds,
+                                                                 deviceBounds,
+                                                                 &iMaskBounds,
                                                                  &atlasClip->fOutPos,
                                                                  &atlasClip->fShift);
         if (proxy) {

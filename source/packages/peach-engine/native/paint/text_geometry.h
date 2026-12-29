@@ -41,9 +41,10 @@ inline void resolveTextGeometry(int slot, uintptr_t pointer, bool attributed, do
     // skparagraph reports a negative longest line for empty text. selection places its caret.
     if (!attributed && longest >= 0) {
         double lineWidth = data[kLayoutWidth];
+        // a rasterized line centers its whole tracked advance on the surface.
         if (flags & kCoreText)
             lineWidth = std::max(0.0, ordinary->getMaxIntrinsicWidth() -
-                    ((flags & kText) ? data[kKern] : 0));
+                    ((flags & kText) && !(flags & kBacking) ? data[kKern] : 0));
         else if (flags & kClipLine) lineWidth = longest;
         if (((flags & (kCoreText | kClipLine)) || lineWidth < width) &&
                 !leadingClip)

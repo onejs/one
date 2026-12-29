@@ -325,6 +325,68 @@ void normalize(std::u16string& value, uint32_t flags) {
 bool highSurrogate(char16_t unit) { return unit >= 0xd800 && unit <= 0xdbff; }
 bool lowSurrogate(char16_t unit) { return unit >= 0xdc00 && unit <= 0xdfff; }
 
+bool isSpaceUnit(char16_t unit) {
+  return unit == u' ' || unit == u'\t' || unit == u'\n' || unit == u'\r' || unit == u'\u00a0';
+}
+
+bool isWordUnit(char16_t unit) {
+  return (unit >= u'a' && unit <= u'z') || (unit >= u'A' && unit <= u'Z') ||
+         (unit >= u'0' && unit <= u'9') || unit == u'_' || unit >= 0x80;
+}
+
+uint32_t stepLeft(const std::u16string& value, uint32_t pos) {
+  if (!pos) return 0;
+  --pos;
+  if (pos && lowSurrogate(value[pos]) && highSurrogate(value[pos - 1])) --pos;
+  return pos;
+}
+
+uint32_t stepRight(const std::u16string& value, uint32_t pos) {
+  const auto length = static_cast<uint32_t>(value.size());
+  if (pos >= length) return length;
+  if (highSurrogate(value[pos]) && pos + 1 < length && lowSurrogate(value[pos + 1])) return pos + 2;
+  return pos + 1;
+}
+
+uint32_t clampSurrogate(const std::u16string& value, uint32_t pos) {
+  const auto length = static_cast<uint32_t>(value.size());
+  if (pos >= length) return length;
+  if (pos && lowSurrogate(value[pos]) && highSurrogate(value[pos - 1])) return pos - 1;
+  return pos;
+}
+
+uint32_t stepWord(const std::u16string& value, uint32_t pos, bool forward) {
+  const auto length = static_cast<uint32_t>(value.size());
+  if (forward) {
+    while (pos < length && isSpaceUnit(value[pos])) pos = stepRight(value, pos);
+    if (pos >= length) return length;
+    const bool word = isWordUnit(value[pos]);
+    while (pos < length && !isSpaceUnit(value[pos]) && isWordUnit(value[pos]) == word)
+      pos = stepRight(value, pos);
+    return pos;
+  }
+  while (pos > 0 && isSpaceUnit(value[stepLeft(value, pos)])) pos = stepLeft(value, pos);
+  if (!pos) return 0;
+  const bool word = isWordUnit(value[stepLeft(value, pos)]);
+  while (pos > 0) {
+    const uint32_t prev = stepLeft(value, pos);
+    if (isSpaceUnit(value[prev]) || isWordUnit(value[prev]) != word) break;
+    pos = prev;
+  }
+  return pos;
+}
+
+uint32_t lineStart(const std::u16string& value, uint32_t pos) {
+  while (pos > 0 && value[pos - 1] != u'\n') --pos;
+  return pos;
+}
+
+uint32_t lineEnd(const std::u16string& value, uint32_t pos) {
+  const auto length = static_cast<uint32_t>(value.size());
+  while (pos < length && value[pos] != u'\n') ++pos;
+  return pos;
+}
+
 void select(FocusHost& host, peach_node node, DOMText& field, uint32_t start, uint32_t end,
             uint32_t direction) {
   if (field.start == start && field.end == end && field.direction == direction) return;
@@ -684,7 +746,7 @@ void peach_core_impl::inputKey(FocusHost& host, const peach_key_event& key, uint
     *handled = 1;
     return;
   }
-  if (!command && !modifier(key, PEACH_KEY_HOST_TEXT) && !host.hostScroll() &&
+  if (!modifier(key, PEACH_KEY_HOST_TEXT) && !host.hostScroll() &&
       domTextKey(host, current, key)) {
     *handled = 1;
     return;
@@ -880,43 +942,127 @@ bool peach_core_impl::domTextKey(FocusHost& host, int slot, const peach_key_even
   if (found == host.fields.end()) return false;
   auto& field = found->second;
   uint32_t start = field.start, end = field.end;
+  const auto length = static_cast<uint32_t>(field.value.size());
   const auto node = host.handle(slot);
   const std::string_view name(key.key, key.key_len);
-  if (name == "Escape" && host.device().personality == PEACH_PERSONALITY_IOS &&
+  const bool shift = modifier(key, PEACH_KEY_SHIFT);
+  const bool alt = modifier(key, PEACH_KEY_ALT);
+  const bool mod = modifier(key, PEACH_KEY_META) || modifier(key, PEACH_KEY_CONTROL);
+  const bool anyCommand = mod || alt;
+  const bool selectable = (field.flags & PEACH_DOM_TEXT_SELECTABLE) != 0;
+  const bool multiline = (field.flags & PEACH_DOM_TEXT_MULTILINE) != 0;
+  if (!anyCommand && name == "Escape" && host.device().personality == PEACH_PERSONALITY_IOS &&
       !(field.flags & (PEACH_DOM_TEXT_DISABLED | PEACH_DOM_TEXT_READ_ONLY))) {
     move(host, -1, PEACH_FOCUS_ORIGIN_KEYBOARD, false);
     return true;
   }
-  if ((field.flags & PEACH_DOM_TEXT_SELECTABLE) && !(field.flags & PEACH_DOM_TEXT_MULTILINE) &&
-      (name == "Home" || name == "End")) {
-    const auto caret = name == "Home" ? 0u : static_cast<uint32_t>(field.value.size());
-    const auto anchor = !(key.modifiers & PEACH_KEY_SHIFT) ? caret : field.direction == 2 ? end : start;
-    select(host, node, field, std::min(anchor, caret), std::max(anchor, caret),
-           anchor == caret ? 0 : caret < anchor ? 2 : 1);
+  const auto clearDesiredX = [&]() {
+    field.desiredArrowX = std::numeric_limits<double>::quiet_NaN();
+  };
+  if (selectable && mod && !alt && (name == "a" || name == "A")) {
+    clearDesiredX();
+    select(host, node, field, 0u, length, length ? 1u : 0u);
     return true;
   }
-  if (name == "Enter" && (field.flags & PEACH_DOM_TEXT_MULTILINE)) {
+  if (selectable &&
+      (name == "ArrowLeft" || name == "ArrowRight" || name == "ArrowUp" ||
+       name == "ArrowDown" || name == "Home" || name == "End")) {
+    const uint32_t caret = start != end && field.direction == 2 ? start : end;
+    const uint32_t anchor = start != end ? (field.direction == 2 ? end : start) : start;
+    uint32_t next = caret;
+    const auto visualEdge = [&](uint32_t from, bool toEnd) -> uint32_t {
+      if (const auto hit = host.fieldVisualLineEdge(slot, from, toEnd))
+        return std::min(*hit, length);
+      return toEnd ? lineEnd(field.value, from) : lineStart(field.value, from);
+    };
+    if (name == "ArrowLeft") {
+      clearDesiredX();
+      if (!shift && !anyCommand && start != end) next = start;
+      else if (mod) next = visualEdge(caret, false);
+      else if (alt) next = stepWord(field.value, caret, false);
+      else next = stepLeft(field.value, caret);
+    } else if (name == "ArrowRight") {
+      clearDesiredX();
+      if (!shift && !anyCommand && start != end) next = end;
+      else if (mod) next = visualEdge(caret, true);
+      else if (alt) next = stepWord(field.value, caret, true);
+      else next = stepRight(field.value, caret);
+    } else if (name == "Home") {
+      clearDesiredX();
+      next = (mod || !multiline) ? 0u : visualEdge(caret, false);
+    } else if (name == "End") {
+      clearDesiredX();
+      next = (mod || !multiline) ? length : visualEdge(caret, true);
+    } else if (name == "ArrowUp") {
+      if (mod || !multiline) {
+        clearDesiredX();
+        next = 0u;
+      } else {
+        const uint32_t from = !shift && start != end ? start : caret;
+        if (const auto hit = host.fieldVerticalCaret(slot, from, true, field.desiredArrowX)) {
+          next = std::min(*hit, length);
+        } else {
+          const uint32_t ls = lineStart(field.value, from);
+          if (ls == 0u) next = 0u;
+          else {
+            const uint32_t col = from - ls;
+            const uint32_t prevEnd = ls - 1u;
+            const uint32_t prevStart = lineStart(field.value, prevEnd);
+            next = clampSurrogate(field.value, std::min(prevEnd, prevStart + col));
+          }
+        }
+      }
+    } else if (name == "ArrowDown") {
+      if (mod || !multiline) {
+        clearDesiredX();
+        next = length;
+      } else {
+        const uint32_t from = !shift && start != end ? end : caret;
+        if (const auto hit = host.fieldVerticalCaret(slot, from, false, field.desiredArrowX)) {
+          next = std::min(*hit, length);
+        } else {
+          const uint32_t le = lineEnd(field.value, from);
+          if (le >= length) next = length;
+          else {
+            const uint32_t col = from - lineStart(field.value, from);
+            const uint32_t nextStart = le + 1u;
+            const uint32_t nextEnd = lineEnd(field.value, nextStart);
+            next = clampSurrogate(field.value, std::min(nextEnd, nextStart + col));
+          }
+        }
+      }
+    }
+    if (shift) {
+      select(host, node, field, std::min(anchor, next), std::max(anchor, next),
+             anchor == next ? 0u : next < anchor ? 2u : 1u);
+    } else {
+      select(host, node, field, next, next, 0u);
+    }
+    return true;
+  }
+  if (!anyCommand && name == "Enter" && multiline) {
+    clearDesiredX();
     edit(host, node, start, end, PEACH_DOM_EDIT_NEWLINE, {});
     return true;
   }
-  if (name == "Backspace" || name == "Delete") {
+  if (!mod && (name == "Backspace" || name == "Delete")) {
+    clearDesiredX();
     if (name == "Backspace") {
-      if (start == end && start && lowSurrogate(field.value[--start]) && start &&
-          highSurrogate(field.value[start - 1]))
-        --start;
+      if (start == end && start)
+        start = alt ? stepWord(field.value, start, false) : stepLeft(field.value, start);
       edit(host, node, start, end, PEACH_DOM_EDIT_BACKSPACE, {});
     } else {
-      if (start == end && end < field.value.size() && highSurrogate(field.value[end++]) &&
-          end < field.value.size() && lowSurrogate(field.value[end]))
-        ++end;
+      if (start == end && end < length)
+        end = alt ? stepWord(field.value, end, true) : stepRight(field.value, end);
       edit(host, node, start, end, PEACH_DOM_EDIT_DELETE, {});
     }
     return true;
   }
-  if (name.empty() || name.size() > 4) return false;
+  if (anyCommand || name.empty() || name.size() > 4) return false;
   const auto first = static_cast<uint8_t>(name.front());
   const size_t units = first < 0x80 ? 1 : first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4;
   if (name.size() != units || first < 0x20 || first == 0x7f) return false;
+  clearDesiredX();
   edit(host, node, start, end, PEACH_DOM_EDIT_INSERT, peach::utf16(name));
   return true;
 }

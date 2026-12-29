@@ -1,4 +1,5 @@
 :root {
+  /* pages default to light. opt into both schemes so controls follow the device. */
   color-scheme: light dark;
 }
 

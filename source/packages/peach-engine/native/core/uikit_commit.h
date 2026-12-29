@@ -77,7 +77,7 @@ struct Animation {
   uint32_t styleField;
   AnimationCurve curve;
   double delaySeconds, durationSeconds;
-  double parameters[4]; // x1,y1,x2,y2 or mass,stiffness,damping,initial velocity (zero for a fluid spring)
+  double parameters[4]; // x1,y1,x2,y2 or mass,stiffness,damping,initial velocity (playback speed for fluid, 0 = 1x)
 };
 struct RepeatAnimation {
   Animation base;
@@ -126,7 +126,7 @@ static_assert(sizeof(Bitmap) == 16 && sizeof(BitmapRelease) == 8 && sizeof(Bitma
 
 struct TouchSample {
   uint32_t id;
-  uint32_t reserved = 0;
+  uint32_t device = 0; // low two bits: 0 direct, 2 mouse, 3 pen. upper bits: pressed mouse buttons.
   double x, y;
 };
 
@@ -139,13 +139,15 @@ struct PanSample {
 enum class Input : uint32_t {
   touch, pan, beginDrag, scroll, endDrag, rest, zoom, editor, momentumBegin, scrollToTop, action,
   scrollPhaseChange, accessibilityEnabled, devicePose, keyboardPresentation = 14,
-  flushTouchMoves = 17, geometryChanges, scrollTarget, hitTest,
+  flushTouchMoves = 17, geometryChanges, scrollTarget, hitTest, clipboard = 21, wheel,
 };
 static_assert(static_cast<uint32_t>(Input::action) == 10);
 static_assert(static_cast<uint32_t>(Input::accessibilityEnabled) == 12);
 static_assert(static_cast<uint32_t>(Input::devicePose) == 13);
 static_assert(static_cast<uint32_t>(Input::keyboardPresentation) == 14);
 static_assert(static_cast<uint32_t>(Input::flushTouchMoves) == 17);
+static_assert(static_cast<uint32_t>(Input::clipboard) == 21);
+static_assert(static_cast<uint32_t>(Input::wheel) == 22);
 inline constexpr uint32_t kBatchTouchMovePhase = (1u << 31) | 1u;
 inline constexpr uint32_t kAccessibilityLabelsOnly = 1;
 inline constexpr uint32_t kBatchScrollMovePhase = 1u << 31;
@@ -156,6 +158,8 @@ inline constexpr uint32_t kScrollTookTouchPhase = 4;
 inline constexpr uint32_t kTouchCapabilitiesQuery = 1;
 inline constexpr int32_t kTouchCapabilitiesWithSystemGesture = 2;
 inline constexpr int32_t kTouchCapabilitiesWithFrameScrollDefer = 3;
+inline constexpr int32_t kTouchCapabilitiesWithDevice = 4;
+inline constexpr int32_t kTouchCapabilitiesWithWheel = 5;
 
 struct InputHeader {
   uint32_t version, operation, root, phase;
@@ -174,6 +178,7 @@ static_assert(sizeof(KeyboardPresentation) == 80);
 // clear uses replace's response and calls the field's clear action.
 enum class EditorInput : uint32_t { replace, read, select, focus, blur, submit, clear };
 bool ownsEditor(peach_node node);
+void setClipboardText(peach_node node, std::string_view utf8);
 
 peach_node inputRoot(int hitSlot);
 uint32_t inputScope(peach_node node);
@@ -229,6 +234,15 @@ int32_t input(peach_node node, Input operation, uint32_t phase, std::span<std::b
               bool permitBatch = false);
 void touch(peach_node node, uint32_t phase, double timestamp, std::span<const TouchSample> samples,
            peach_node* hitControl = nullptr, bool permitBatch = true);
+// a gesture can remove its hit view while the final event still belongs to its root.
+struct WheelInput {
+  uint32_t scope = 0, root = 0;
+  uint64_t reference = 0;
+  enum Result { ignored, admitted, consumed };
+  bool bind(peach_node receiver);
+  Result send(peach_node receiver, peach_node scroll, uint32_t phase, double timeMs,
+              double x = 0, double y = 0, double dx = 0, double dy = 0, bool discrete = false);
+};
 bool deferTouchMoves(bool defer);
 void flushDeferredTouchMoves();
 bool flushTouchMovesBeforeHit();

@@ -147,6 +147,11 @@ const registry: ComponentInfo[] = []
 export const maskWords = 8
 const entityLimit = 1 << 20
 
+/** @internal component membership for a known entity slot */
+export function hasComponentAt(mask: Uint32Array, index: number, id: number) {
+  return (mask[index * maskWords + (id >>> 5)] & (1 << (id & 31))) !== 0
+}
+
 export interface DataComponent<S extends Fields = Fields> {
   (init?: Init<S>): Bundle
   readonly kind: 'data'
@@ -362,9 +367,21 @@ export function event<T>(_fields?: Fields): Message<T> {
   return makeMessage('event')
 }
 
-// native batches discover render components. gameplay components can reference
-// assets before any drawable needs them.
-export const referencedAsset = event<number>()
+// notify mounted renderers before their first draw, without queuing a game
+// event for every mesh and material in a prefab.
+const assetListeners = new WeakMap<World, Set<(id: number) => void>>()
+
+export function watchAssetReferences(world: World, listen: (id: number) => void) {
+  let set = assetListeners.get(world)
+  if (!set) assetListeners.set(world, (set = new Set()))
+  set.add(listen)
+  return () => void set.delete(listen)
+}
+
+function referenceAsset(world: World, id: number) {
+  const listeners = assetListeners.get(world)
+  if (listeners) for (const listen of listeners) listen(id)
+}
 
 // schedules, sets, systems, plugins
 
@@ -603,8 +620,7 @@ function cursorPrototype(info: Extract<ComponentInfo, { kind: 'data' }>) {
               this.s.changedTick[this.r.index] = this.w.changeEpoch
               this.s.shared?.[key].mark(this.r.index)
               if (this.s.info.render) this.w.requestRender()
-              else if (field.type === 'asset' && encoded)
-                this.w.emit(referencedAsset, encoded)
+              if (field.type === 'asset' && encoded) referenceAsset(this.w, encoded)
               if (info.id === Parent.id && key === 'entity') {
                 this.w.syncParentLink(this.r.id, prev, encoded)
               }
@@ -675,11 +691,8 @@ class Query {
     this.position = new Int32Array(capacity).fill(-1)
   }
   matches(mask: Uint32Array, index: number) {
-    const base = index * maskWords
-    for (const id of this.withIds)
-      if (!(mask[base + (id >>> 5)] & (1 << (id & 31)))) return false
-    for (const id of this.withoutIds)
-      if (mask[base + (id >>> 5)] & (1 << (id & 31))) return false
+    for (const id of this.withIds) if (!hasComponentAt(mask, index, id)) return false
+    for (const id of this.withoutIds) if (hasComponentAt(mask, index, id)) return false
     return true
   }
   update(mask: Uint32Array, index: number) {
@@ -797,7 +810,9 @@ export class World {
   private free: number[] = []
   private high = 0
   private stores = new Map<number, Store>()
-  private queries = new Map<string, Query>()
+  private jsColumns: unknown[][] = []
+  private queries = new Map<string | number, Query>()
+  private queriesByComponent: Query[][] = []
   private changed = new Set<number>()
   private watchers = new Map<number, Set<() => void>>()
   private commands: (() => void)[] = []
@@ -1098,10 +1113,12 @@ export class World {
     if (!this.alive(id)) return
     const index = id & 0xfffff
     const b = typeof bundle === 'function' ? bundle() : bundle
-    const had = this.hasMask(index, b.id)
+    const had = hasComponentAt(this.mask, index, b.id)
     this.attach(index, id, b)
-    this.refresh(index)
-    if (!had) this.fireAddHooks(b.id, id)
+    if (!had) {
+      this.refresh(index, b.id)
+      this.fireAddHooks(b.id, id)
+    }
     this.touch()
   }
 
@@ -1116,14 +1133,7 @@ export class World {
   }
 
   has(id: number, comp: AnyComponent) {
-    return this.alive(id) && this.hasMask(id & 0xfffff, comp.id)
-  }
-
-  private hasMask(index: number, componentId: number) {
-    return (
-      (this.mask[index * maskWords + (componentId >>> 5)] & (1 << (componentId & 31))) !==
-      0
-    )
+    return this.alive(id) && hasComponentAt(this.mask, id & 0xfffff, comp.id)
   }
 
   // hierarchy
@@ -1261,7 +1271,7 @@ export class World {
   private attach(index: number, entityId: number, bundle: Bundle) {
     const info = registry[bundle.id]
     const store = this.storeOf(info)
-    const alreadyHad = this.hasMask(index, info.id)
+    const alreadyHad = hasComponentAt(this.mask, index, info.id)
     if (store.kind === 'js') {
       store.values[index] = bundle.value
     } else {
@@ -1277,8 +1287,7 @@ export class World {
         else if (Array.isArray(value))
           for (let i = 0; i < width; i++) column[index * width + i] = value[i] ?? 0
         if (store.info.render) store.shared?.[key].mark(index)
-        else if (field.type === 'asset' && column[index])
-          this.emit(referencedAsset, column[index])
+        if (field.type === 'asset' && column[index]) referenceAsset(this, column[index])
         if (store.previous) {
           const previous = store.previous[key]
           for (let i = 0; i < width; i++)
@@ -1300,14 +1309,14 @@ export class World {
     while (this.removals.length) {
       const componentId = this.removals.pop()!
       const index = this.removals.pop()!
-      if (!this.hasMask(index, componentId)) continue
+      if (!hasComponentAt(this.mask, index, componentId)) continue
       const id = this.idOf(index)
       this.mask[index * maskWords + (componentId >>> 5)] &= ~(1 << (componentId & 31))
       this.sharedMask?.mark(index)
       const store = this.stores.get(componentId)
       if (store?.kind === 'js') store.values[index] = undefined
       if (store?.kind === 'data' && store.info.render) this.requestRender()
-      this.refresh(index)
+      this.refresh(index, componentId)
       this.fireRemoveHooks(componentId, id)
     }
     while (this.pending.length) {
@@ -1330,8 +1339,7 @@ export class World {
         this.entityIds[index] = 0
         this.sharedIds?.mark(index)
       }
-      for (const store of this.stores.values())
-        if (store.kind === 'js') store.values[index] = undefined
+      for (const values of this.jsColumns) values[index] = undefined
       this.refresh(index)
       this.dying[index] = 0
       this.live[index] = 0
@@ -1343,8 +1351,13 @@ export class World {
     this.touch()
   }
 
-  private refresh(index: number) {
-    for (const query of this.queries.values()) query.update(this.mask, index)
+  private refresh(index: number, componentId?: number) {
+    if (componentId === undefined) {
+      for (const query of this.queries.values()) query.update(this.mask, index)
+    } else {
+      const queries = this.queriesByComponent[componentId]
+      if (queries) for (const query of queries) query.update(this.mask, index)
+    }
   }
 
   private grow(capacity: number) {
@@ -1405,6 +1418,7 @@ export class World {
         addedTick: new Uint32Array(this.capacity),
         changedTick: new Uint32Array(this.capacity),
       }
+      this.jsColumns.push(store.values)
     } else {
       const columns: Record<string, Column> = {}
       const shared: Record<string, SharedColumn> | undefined = this.storage
@@ -1471,16 +1485,19 @@ export class World {
     }
   }
 
-  private singleQuery(compId: number) {
-    const key = `${compId}|`
-    let query = this.queries.get(key)
-    if (!query) {
-      query = new Query([compId], [], this.capacity)
-      for (let index = 0; index < this.high; index++)
-        if (this.live[index] && !this.dying[index]) query.update(this.mask, index)
-      this.queries.set(key, query)
-    }
+  private registerQuery(key: string | number, withIds: number[], withoutIds: number[]) {
+    const query = new Query(withIds, withoutIds, this.capacity)
+    for (let index = 0; index < this.high; index++)
+      if (this.live[index] && !this.dying[index]) query.update(this.mask, index)
+    this.queries.set(key, query)
+    // adding or removing a component affects both positive and negative matches.
+    for (const id of new Set([...withIds, ...withoutIds]))
+      (this.queriesByComponent[id] ??= []).push(query)
     return query
+  }
+
+  private singleQuery(id: number) {
+    return this.queries.get(id) ?? this.registerQuery(id, [id], [])
   }
 
   /** the component's typed arrays, indexed by entity index times field width; no copy */
@@ -1548,23 +1565,18 @@ export class World {
   }
 
   private queryFor(terms: (AnyComponent | Without)[]) {
+    if (terms.length === 1 && 'id' in terms[0]) return this.singleQuery(terms[0].id)
     const withIds: number[] = []
     const withoutIds: number[] = []
     for (const term of terms) {
       if ('not' in term) withoutIds.push(term.not)
       else if (!withIds.includes(term.id)) withIds.push(term.id)
     }
+    if (withIds.length === 1 && !withoutIds.length) return this.singleQuery(withIds[0])
     withIds.sort((a, b) => a - b)
     withoutIds.sort((a, b) => a - b)
     const key = `${withIds.join(',')}|${withoutIds.join(',')}`
-    let query = this.queries.get(key)
-    if (!query) {
-      query = new Query(withIds, withoutIds, this.capacity)
-      for (let index = 0; index < this.high; index++)
-        if (this.live[index] && !this.dying[index]) query.update(this.mask, index)
-      this.queries.set(key, query)
-    }
-    return query
+    return this.queries.get(key) ?? this.registerQuery(key, withIds, withoutIds)
   }
 
   // resources & states
@@ -2019,7 +2031,7 @@ export class World {
     const components: Record<string, Record<string, unknown>> = {}
     for (const store of this.stores.values()) {
       if (store.kind !== 'data') continue
-      if (!this.hasMask(slot, store.info.id)) continue
+      if (!hasComponentAt(this.mask, slot, store.info.id)) continue
       const data: Record<string, unknown> = {}
       for (const key in store.info.fields) {
         const field = store.info.fields[key]

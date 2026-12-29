@@ -235,6 +235,8 @@ struct Reader {
         const float localScale = scalar(), advanceScale = scalar();
         style.setLocalBaselineScale(localScale);
         style.setAdvanceRoundingScale(advanceScale);
+        // ios has twelve stops 28pt apart; android has one every 20 physical pixels
+        if (flags & 256) advanceScale > 0 ? style.setTabStops(20 / advanceScale, 0) : style.setTabStops(28, 12);
         if (record) { record->localBaselineScale = localScale; record->advanceRoundingScale = advanceScale; }
         const float baseline = scalar();
         const uint32_t lines = count();
@@ -293,6 +295,7 @@ struct Reader {
             record->replaceTabCharacters = flags & 32;
             record->applyRoundingHack = flags & 64;
             record->attachmentsMayGrow = flags & 128;
+            record->platformTabStops = flags & 256;
         }
         style.setStrutStyle(std::move(strut));
         return style;

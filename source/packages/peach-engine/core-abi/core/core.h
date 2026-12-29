@@ -14,6 +14,7 @@
 #include "../../native/core/txn.h"
 #include "../../native/core/list/list.h"
 #include "../../native/core/peach_core_text.h"
+#include "../../native/core/peach_core_gesture.h"
 #include "css.h"
 #include "../../native/core/dom/focus.h"
 #include "../../native/core/dom/accessibility.h"
@@ -220,6 +221,8 @@ struct Surface {
   peach_device device{};
   // whether content overlays the keyboard, as navigator.virtualKeyboard.overlaysContent asks
   bool keyboardOverlaysContent = false;
+  // the root element's color-scheme, which the window behind the page takes too
+  CssInterfaceStyle pageStyle = CssInterfaceStyle::Inherit;
   std::array<double, 4> titlebarArea{};
   peach_surface surface = 0;
   peach_node container = 0;
@@ -282,7 +285,7 @@ struct Surface {
     uint32_t pointer;
     peach_node hit;
     peach_node target;
-    bool delayed;
+    uint8_t delay;
     double releaseAt = std::numeric_limits<double>::infinity();
   };
   std::vector<CssPress> cssPressPending;
@@ -412,6 +415,12 @@ struct CorePhaseScope {
 void queueCssTextPaint(peach_core* core, int slot, CssTextPaint paint);
 peach_status fail(peach_core* core, peach_status status, const char* message);
 int slotOf(peach_core* core, peach_node handle);
+peach_status hoverInput(peach_core*, peach_surface, peach_hover_phase, uint32_t pointer,
+    double x, double y, double time, std::optional<peach_node> target);
+peach_wheel_result wheelInput(peach_core*, peach_surface, peach_node subtree,
+    double x, double y, double dx, double dy, double time, uint32_t* held);
+peach_node scrollAt(peach_core*, peach_surface, peach_node subtree, double x, double y,
+    uint32_t horizontal, double* offset, double* viewport, double* extent);
 peach_surface nodeSurface(peach_core* core, peach_node handle);
 // normalized rgba in unit 0
 bool validColor(const peach_closure_style_entry& entry);
@@ -595,11 +604,12 @@ void painterGradient(peach_core* core, int slot, const peach_style_entry& entry,
 void painterGradientPaint(peach_core* core, int slot, std::vector<double>& paint);
 void painterBackgroundTextPaint(peach_core* core, int slot, std::vector<double>& paint);
 bool painterInlineFillClip(peach_core* core, int slot, std::vector<double>& paint);
+bool painterInlineBorder(peach_core* core, int slot, std::vector<double>& paint);
 bool painterBorderImagePaint(peach_core* core, int slot, std::vector<double>& paint);
 #if defined(__APPLE__) || defined(__ANDROID__)
 void painterLayerMasks(peach_core* core, int slot, std::vector<double>& paint);
 #endif
-void painterFilterFill(peach_core* core, int slot, std::vector<double>& paint);
+bool painterFilterFill(peach_core* core, int slot, std::vector<double>& paint);
 // an image node's resource, style, box or fade changed
 void painterImage(peach_core* core, int slot);
 // the host decoded a loading resource; rgba holds width * height

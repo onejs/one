@@ -60,17 +60,23 @@ export function discoverRouteSource(
 
 export type ProjectRoutes = Awaited<ReturnType<typeof discoverProjectRoutes>>
 
-export async function discoverProjectRoutes(root: string, explicitDirectory?: string) {
+// `helpers` is the file behind `one/routes`, which a compiled `one` finds among its embedded files
+export async function discoverProjectRoutes(
+  root: string,
+  helpers: string,
+  explicitDirectory?: string,
+) {
   root = resolve(root)
   const source = discoverRouteSource(root, explicitDirectory)
-  let config = source.kind === 'config' ? await loadRouteConfig(source.file) : undefined
+  let config =
+    source.kind === 'config' ? await loadRouteConfig(source.file, helpers) : undefined
   const routerRoot = relative(root, source.directory) || '.'
   return {
     ...source,
     routerRoot,
     async reload(changed: string | undefined) {
       if (source.kind !== 'config' || (changed && changed !== source.file)) return false
-      config = await loadRouteConfig(source.file)
+      config = await loadRouteConfig(source.file, helpers)
       return true
     },
     watches(file: string) {
@@ -115,7 +121,7 @@ export async function discoverProjectRoutes(root: string, explicitDirectory?: st
   }
 }
 
-async function loadRouteConfig(file: string): Promise<RouteConfig> {
+async function loadRouteConfig(file: string, helpers: string): Promise<RouteConfig> {
   const result = await Bun.build({
     entrypoints: [file],
     target: 'bun',
@@ -124,9 +130,7 @@ async function loadRouteConfig(file: string): Promise<RouteConfig> {
       {
         name: 'one:route-config',
         setup(build) {
-          build.onResolve({ filter: /^one(?:\/routes)?$/ }, () => ({
-            path: Bun.resolveSync('./config', import.meta.dir),
-          }))
+          build.onResolve({ filter: /^one(?:\/routes)?$/ }, () => ({ path: helpers }))
           // a Windows path, the entry's included, starts with its drive, not `/`
           build.onResolve({ filter: /^(?![./]|node:|bun:)/ }, ({ path, importer }) =>
             isAbsolute(path)

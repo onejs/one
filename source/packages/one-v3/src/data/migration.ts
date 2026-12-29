@@ -1,8 +1,13 @@
 import {
   changedColumn,
+  changesMain,
   droppedTable,
   parseApplicationMigrationStatement,
+  renamedTable,
+  requireBreakpoints,
   sqliteMigrationSql,
+  statements,
+  withoutNotes,
 } from './migrationStatements'
 import { createTable, identifier, snapshot } from './sql'
 import type { DataSchema } from './schema'
@@ -42,9 +47,9 @@ export type ApplicationMigration = {
 type Seed = Record<string, readonly Row[]> | ((driver: Driver) => Awaitable<void>)
 
 type Operation = { sql: string; params?: Scalar[]; read?: boolean; migration?: string }
-type Work = Generator<
+type Work<Result = void> = Generator<
   Operation | ((driver: Driver) => Awaitable<void>),
-  void,
+  Result,
   readonly Row[]
 >
 
@@ -76,20 +81,26 @@ function thenable<T>(result: T | PromiseLike<T>): result is PromiseLike<T> {
   )
 }
 
-function runStatement(driver: Driver, operation: Operation) {
-  const { sql, params, migration } = operation
-  if (!migration) return driver.exec(sql, params)
+function migrationFailure(migration: string, error: unknown) {
+  return new Error(
+    `applying migration ${migration} failed: ${error instanceof Error ? error.message : String(error)}`,
+    { cause: error },
+  )
+}
+
+function runStatement<T>(
+  migration: string | undefined,
+  run: () => Awaitable<T>,
+): Awaitable<T> {
+  if (!migration) return run()
   const failure = (error: unknown): never => {
-    throw new Error(
-      `applying migration ${migration} failed: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    )
+    throw migrationFailure(migration, error)
   }
   try {
-    const result = driver.exec(sql, params)
+    const result = run()
     return thenable(result) ? Promise.resolve(result).catch(failure) : result
   } catch (error) {
-    failure(error)
+    return failure(error)
   }
 }
 
@@ -112,7 +123,9 @@ function execute(driver: Driver, work: Work, requireSync = false): void | Promis
       const result =
         typeof operation === 'function'
           ? operation(driver)
-          : runStatement(driver, operation)
+          : runStatement(operation.migration, () =>
+              driver.exec(operation.sql, operation.params),
+            )
       if (thenable(result)) {
         if (requireSync) {
           void Promise.resolve(result).catch(() => {})
@@ -147,7 +160,7 @@ async function transaction(db: Database, work: Work, suspendForeignKeys = false)
   try {
     if ('sql' in db) {
       const foreignKeys = () =>
-        db.sql.exec('PRAGMA foreign_keys').toArray()[0]?.foreign_keys
+        Number(db.sql.exec('PRAGMA foreign_keys').toArray()[0]?.foreign_keys)
       const suspend = suspendForeignKeys && foreignKeys() === 1
       if (suspend) db.sql.exec('PRAGMA foreign_keys = OFF').toArray()
       try {
@@ -168,15 +181,13 @@ async function transaction(db: Database, work: Work, suspendForeignKeys = false)
       }
     }
 
-    const foreignKeys =
-      suspendForeignKeys &&
-      (await driver.query('PRAGMA foreign_keys'))[0]?.foreign_keys === 1
+    // a driver can return integers as bigint
+    const enforced = async () =>
+      Number((await driver.query('PRAGMA foreign_keys'))[0]?.foreign_keys)
+    const foreignKeys = suspendForeignKeys && (await enforced()) === 1
     if (foreignKeys) await driver.exec('PRAGMA foreign_keys = OFF')
     try {
-      if (
-        foreignKeys &&
-        (await driver.query('PRAGMA foreign_keys'))[0]?.foreign_keys !== 0
-      ) {
+      if (foreignKeys && (await enforced()) !== 0) {
         throw new Error('could not suspend SQLite foreign keys before migration')
       }
       await driver.exec('BEGIN IMMEDIATE')
@@ -197,9 +208,145 @@ async function transaction(db: Database, work: Work, suspendForeignKeys = false)
 }
 
 const breakpoint = '--> statement-breakpoint'
-const foreignKeyPragma = /^PRAGMA\s+foreign_keys\s*=/i
+const foreignKeyPragma = /^PRAGMA\s+foreign_keys\s*=\s*\w+[\s;]*$/i
 const normalType = (value: unknown) =>
   String(value).trim().toLowerCase().replaceAll(/\s+/g, ' ')
+
+// table_info leaves generated columns out, so a guard on one would read as missing.
+// hidden = 1 is a virtual table's internal column.
+function* liveColumn(table: string, column: string, main = false): Work<Row | undefined> {
+  const [row] = yield {
+    sql: `SELECT name, type FROM pragma_table_xinfo(?1${main ? ", 'main'" : ''}) WHERE name = ?2 COLLATE NOCASE AND hidden <> 1`,
+    params: [table, column],
+    read: true,
+  }
+  return row
+}
+
+// sqlite folds ascii case, but lime sync checks a guard's spelling exactly.
+// reject a different spelling during replay before the two can disagree.
+function* guardColumn(
+  table: string,
+  column: string,
+  main?: boolean,
+): Work<Row | undefined> {
+  const row = yield* liveColumn(table, column, main)
+  if (row && row.name !== column)
+    throw new Error(
+      `migration guard for ${table}.${column} must use ${table}.${row.name}`,
+    )
+  return row
+}
+
+// a drop while foreign keys are on runs its cascades, and those leave no violation
+// for foreign_key_check. they stay on inside a caller's transaction, where sqlite
+// ignores the pragma, and in a migrate.ts whose migration.sql drops nothing.
+function* checkDrop(table: string): Work {
+  const references = yield {
+    sql: `SELECT child.name AS child, json_group_array(fk."from") AS columns
+           FROM sqlite_schema AS child, pragma_foreign_key_list(child.name, 'main') AS fk
+          WHERE (SELECT foreign_keys FROM pragma_foreign_keys)
+            AND child.type = 'table' AND child.name <> ?1 COLLATE NOCASE
+            AND fk."table" = ?1 COLLATE NOCASE
+            AND fk.on_delete IN ('CASCADE', 'SET NULL', 'SET DEFAULT')
+            AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1 COLLATE NOCASE)
+          GROUP BY child.name, fk.id`,
+    params: [table],
+    read: true,
+  }
+  for (const { child, columns } of references) {
+    const key: string[] = JSON.parse(String(columns))
+    const linked = key.map((column) => `${identifier(column)} IS NOT NULL`).join(' AND ')
+    const rows = yield {
+      sql: `SELECT 1 FROM main.${identifier(String(child))} WHERE ${linked} LIMIT 1`,
+      read: true,
+    }
+    if (rows.length)
+      throw new Error(
+        `dropping ${table} would change rows in ${child}. Drop it in migration.sql and run that with migrate(), which turns foreign keys off and checks them`,
+      )
+  }
+}
+
+// by name and table: sqlite moves an index along when its table is renamed.
+type SyncIndexes = Map<string, { sql: string; table: string; columns: string }>
+
+// keeps child rows and sync indexes through a table or column drop, or a table rename.
+function* beforeChange(sql: string, syncIndexes: SyncIndexes): Work {
+  const dropped = droppedTable(sql)
+  if (dropped === null)
+    throw new Error(
+      'DROP TABLE outside main cannot preserve foreign keys and sync indexes',
+    )
+  if (dropped) yield* checkDrop(dropped)
+  const changed = changedColumn(sql)
+  const table =
+    dropped ?? renamedTable(sql) ?? (changed?.drop ? changed.table : undefined)
+  if (table === undefined) return
+  const column = changed?.drop ? changed.column : undefined
+  const indexes = yield {
+    sql: `SELECT indexes.name, indexes.sql,
+        (SELECT json_group_array(name) FROM pragma_index_info(indexes.name, 'main')) AS columns
+      FROM sqlite_schema AS indexes
+      WHERE indexes.type = 'index' AND indexes.tbl_name = ?1 COLLATE NOCASE
+        AND indexes.name GLOB '_*_sync_*'${
+          column !== undefined
+            ? " AND EXISTS (SELECT 1 FROM pragma_index_info(indexes.name, 'main') WHERE name = ?2 COLLATE NOCASE)"
+            : ''
+        }`,
+    params: column !== undefined ? [table, column] : [table],
+    read: true,
+  }
+  for (const index of indexes) {
+    if (
+      typeof index.name !== 'string' ||
+      typeof index.sql !== 'string' ||
+      typeof index.columns !== 'string' ||
+      !/^_[A-Za-z0-9]+_sync_/.test(index.name)
+    )
+      continue
+    syncIndexes.set(`${index.name} ${table}`, {
+      sql: index.sql,
+      table,
+      columns: index.columns,
+    })
+    if (column !== undefined) yield { sql: `DROP INDEX main.${identifier(index.name)}` }
+  }
+}
+
+function migrationDriver(driver: Driver, syncIndexes: SyncIndexes): Driver {
+  function checked<T>(sql: string, send: (part: string) => Awaitable<T>, split = false) {
+    if (!/\b(?:DROP|RENAME)\b/i.test(sql)) return send(sql)
+    let start = 0
+    function* prepare(): Work {
+      let offset = 0
+      for (const statement of statements(sql)) {
+        if (
+          droppedTable(statement) !== undefined ||
+          renamedTable(statement) ||
+          changedColumn(statement)?.drop
+        ) {
+          // an earlier statement can add a reference or rename the table being dropped.
+          const prefix = sql.slice(start, offset)
+          if (withoutNotes(prefix)) {
+            if (!split) throw new Error('run each table change in its own exec')
+            yield { sql: prefix }
+          }
+          start = offset
+          yield* beforeChange(statement, syncIndexes)
+        }
+        offset += statement.length + 1
+      }
+    }
+    const ready = execute(driver, prepare())
+    return ready ? ready.then(() => send(sql.slice(start))) : send(sql.slice(start))
+  }
+  return {
+    query: (sql, params) => checked(sql, (part) => driver.query(part, params)),
+    exec: (sql, params) =>
+      checked(sql, (part) => driver.exec(part, params), !params?.length),
+  }
+}
 
 function* apply(
   migrations: readonly ApplicationMigration[],
@@ -216,13 +363,9 @@ function* apply(
     (yield { sql: `SELECT name FROM ${ledger}`, read: true }).map((row) => row.name),
   )
   const pending: string[] = []
-  const syncIndexes = new Map<string, { sql: string; table: string }>()
-  for (const migration of migrations) {
-    if (applied.has(migration.name)) continue
-    if (
-      !migration.replaces?.length ||
-      !migration.replaces.every((name) => applied.has(name))
-    ) {
+  const syncIndexes: SyncIndexes = new Map()
+  function* change(migration: ApplicationMigration): Work {
+    try {
       for (const source of migration.sql.split(breakpoint)) {
         const statement = parseApplicationMigrationStatement(source)
         const {
@@ -232,13 +375,10 @@ function* apply(
           skipIfColumnExists,
           skipIfColumnMissing,
         } = statement
-        if (!sql || (ownsForeignKeys && foreignKeyPragma.test(sql))) continue
-        if (
-          !sql
-            .split('\n')
-            .some((line) => line.trim() && !line.trimStart().startsWith('--'))
-        )
-          continue
+        const guard = skipIfColumnExists ?? skipIfColumnMissing
+        requireBreakpoints(sql, Boolean(guard ?? migrateIfColumnType))
+        const body = withoutNotes(sql)
+        if (!body || (ownsForeignKeys && foreignKeyPragma.test(body))) continue
         if (
           skipIfTableMissing &&
           !(yield {
@@ -247,74 +387,64 @@ function* apply(
           }).length
         )
           continue
+        const changed = changedColumn(sql)
+        const main = changesMain(sql)
         if (migrateIfColumnType) {
           const { table, column, declaredType } = migrateIfColumnType
-          const rows = yield {
-            sql: `PRAGMA table_info(${identifier(table)})`,
-            read: true,
-          }
-          if (
-            !rows.some(
-              (row) =>
-                row.name === column && normalType(row.type) === normalType(declaredType),
-            )
-          )
-            continue
+          const actual = yield* guardColumn(table, column, main)
+          if (!actual || normalType(actual.type) !== normalType(declaredType)) continue
         }
-        const changed = changedColumn(sql)
-        const condition = skipIfColumnExists ?? skipIfColumnMissing ?? changed
+        const condition = guard ?? changed
         if (condition) {
-          const rows = yield {
-            sql: `PRAGMA table_info(${identifier(condition.table)})`,
-            read: true,
-          }
-          const hasColumn = rows.some((row) => row.name === condition.column)
+          const hasColumn = yield* (guard ? guardColumn : liveColumn)(
+            condition.table,
+            condition.column,
+            main,
+          )
           if (
             skipIfColumnMissing || (!skipIfColumnExists && changed?.drop)
               ? !hasColumn
-              : hasColumn
+              : hasColumn?.name === condition.column
           )
             continue
         }
-        const dropped = droppedTable(sql)
-        const affectedTable = dropped ?? (changed?.drop ? changed.table : undefined)
-        if (affectedTable) {
-          const column = changed?.drop ? changed.column : undefined
-          const indexes = yield {
-            sql: `SELECT indexes.name, indexes.sql FROM sqlite_schema AS indexes
-              WHERE indexes.type = 'index' AND indexes.tbl_name = ?1
-                AND indexes.name GLOB '_*_sync_*'${
-                  column
-                    ? ' AND EXISTS (SELECT 1 FROM pragma_index_info(indexes.name) WHERE name = ?2)'
-                    : ''
-                }`,
-            params: column ? [affectedTable, column] : [affectedTable],
-            read: true,
-          }
-          for (const index of indexes) {
-            if (
-              typeof index.name !== 'string' ||
-              typeof index.sql !== 'string' ||
-              !/^_[A-Za-z0-9]+_sync_/.test(index.name)
-            )
-              continue
-            syncIndexes.set(index.name, { sql: index.sql, table: affectedTable })
-            if (column) yield { sql: `DROP INDEX ${identifier(index.name)}` }
-          }
-        }
+        yield* beforeChange(sql, syncIndexes)
         yield { sql: sqliteMigrationSql(sql), migration: migration.name }
       }
-      if (migration.migrate) yield migration.migrate
+    } catch (error) {
+      throw migrationFailure(migration.name, error)
     }
+    const { migrate } = migration
+    if (migrate)
+      yield (driver) =>
+        runStatement(migration.name, () => migrate(migrationDriver(driver, syncIndexes)))
+  }
+  for (const migration of migrations) {
+    if (applied.has(migration.name)) continue
+    if (
+      !migration.replaces?.length ||
+      !migration.replaces.every((name) => applied.has(name))
+    )
+      yield* change(migration)
     applied.add(migration.name)
     pending.push(migration.name)
   }
   for (const index of syncIndexes.values()) {
-    if (
-      !(yield { sql: `PRAGMA table_info(${identifier(index.table)})`, read: true }).length
-    )
-      continue
-    yield { sql: sqliteMigrationSql(index.sql) }
+    // a table or column dropped for good takes its index with it.
+    const [gone] = yield {
+      sql: `SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM pragma_table_info(?1, 'main'))
+        OR EXISTS (SELECT 1 FROM json_each(?2) AS indexed WHERE indexed.value IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM pragma_table_xinfo(?1, 'main') WHERE name = indexed.value COLLATE NOCASE))`,
+      params: [index.table, index.columns],
+      read: true,
+    }
+    if (gone) continue
+    yield {
+      sql: sqliteMigrationSql(index.sql).replace(
+        /^(CREATE (?:UNIQUE )?INDEX IF NOT EXISTS )/i,
+        '$1main.',
+      ),
+    }
   }
   if (validate) yield validate
   for (const name of pending) {
@@ -376,7 +506,10 @@ export async function migrate(
   const suspendForeignKeys = migrations.some((migration) =>
     migration.sql
       .split(breakpoint)
-      .some((source) => droppedTable(parseApplicationMigrationStatement(source).sql)),
+      .some(
+        (source) =>
+          droppedTable(parseApplicationMigrationStatement(source).sql) !== undefined,
+      ),
   )
   const work = apply(
     [...migrations].sort((a, b) => a.name.localeCompare(b.name)),

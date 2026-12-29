@@ -14,7 +14,7 @@ export interface AppRuntime {
     manifest: RouteManifest;
     hydrateLayoutFirst: boolean;
     onLayoutBoundary?: () => void;
-    preload(location: Location, injectCSS?: boolean): Promise<string | undefined>;
+    preload(location: Location, mode?: 'prefetch' | 'code'): Promise<string | undefined>;
     refetch(location: Location): Promise<void>;
 }
 type RenderRuntime = Omit<AppRuntime, 'navigation'> & {

@@ -18,6 +18,7 @@ import {
   type StackAppearance,
   type StackChrome,
 } from '@one/runtime/ios/uikit-stack'
+import { observeStyleViewport, pageScheme } from '@one/runtime/native/style-viewport'
 import { NativeView } from '@one/runtime/native/view'
 import { hasPendingViewTransitionUpdate } from '@one/runtime/web/dom-view-transition'
 import {
@@ -822,6 +823,7 @@ function UIKitTabsHost({
 function UIKitSplitHost({
   collapsed,
   screens,
+  stagedCard,
   sidebar,
   focusedSidebar,
   content,
@@ -829,7 +831,7 @@ function UIKitSplitHost({
   dismissTo,
   sidebarWidth,
   columnVisibility,
-  preferredCompactColumn,
+  controlsColumns,
   setColumnVisibility,
 }: SplitHostProps) {
   const nested = useContext(NestedTabStackContext)
@@ -846,28 +848,15 @@ function UIKitSplitHost({
     nested &&
     scope.depth === nested.tabDepth &&
     scope.chain[scope.depth]?.file === nested.tabLayoutFile
-  const adopted = ownsTab ? nested.adoptedScreens : emptyAdoptedScreens
-  if (collapsed) {
-    const compact = [...screens, ...adopted]
-    return (
-      <UIKitStackHost
-        screens={compact}
-        stagedCard={ownsTab ? nested.stagedCard : undefined}
-        focused={compact.at(-1)!}
-        dismissTo={(key, completedNatively) => {
-          if (adopted.length) nested?.dismissAdopted(key, completedNatively)
-          else dismissTo(key, completedNatively)
-        }}
-      />
-    )
-  }
-
-  const compactColumn =
-    preferredCompactColumn === 'sidebar'
-      ? 'primary'
-      : preferredCompactColumn === 'content' && content
-        ? 'supplementary'
-        : 'secondary'
+  const adopted = ownsTab && collapsed ? nested.adoptedScreens : emptyAdoptedScreens
+  const prepared = ownsTab ? (nested.stagedCard ?? stagedCard) : stagedCard
+  // collapsed, every column's screens stack in the sidebar's column, so folding and
+  // resizing keep the sidebar mounted.
+  const primary = collapsed
+    ? [...screens, ...adopted]
+    : focusedSidebar
+      ? [focusedSidebar]
+      : []
   const mode =
     columnVisibility === 'detailOnly'
       ? 'secondaryOnly'
@@ -881,8 +870,8 @@ function UIKitSplitHost({
       preferredSplitBehavior="tile"
       preferredDisplayMode={mode}
       primaryBackgroundStyle="sidebar"
-      showSecondaryToggleButton
-      topColumnForCollapsing={compactColumn}
+      showSecondaryToggleButton={!controlsColumns}
+      topColumnForCollapsing="primary"
       columnMetrics={{
         ...(sidebarWidth?.min !== undefined && {
           minimumPrimaryColumnWidth: sidebarWidth.min,
@@ -896,7 +885,7 @@ function UIKitSplitHost({
       }}
       onDisplayModeWillChange={({ nativeEvent }) => {
         const next = nativeEvent.nextDisplayMode
-        if (next === mode) return
+        if (collapsed || next === mode) return
         if (next === 'secondaryOnly') setColumnVisibility('detailOnly')
         else if (
           next === 'twoBesideSecondary' ||
@@ -909,13 +898,25 @@ function UIKitSplitHost({
       }}
     >
       <RNSSplitScreen>
-        {focusedSidebar && (
+        {!collapsed && focusedSidebar && sidebar.length > 1 ? (
           <NavigatorScreens screens={sidebar} focused={focusedSidebar} inactive="pause" />
+        ) : (
+          primary.length > 0 && (
+            <UIKitStackHost
+              screens={primary}
+              stagedCard={collapsed ? prepared : undefined}
+              focused={primary.at(-1)!}
+              dismissTo={(key, completedNatively) => {
+                if (adopted.length) nested?.dismissAdopted(key, completedNatively)
+                else dismissTo(key, completedNatively)
+              }}
+            />
+          )
         )}
       </RNSSplitScreen>
-      {content && <RNSSplitScreen>{content.element}</RNSSplitScreen>}
+      {content && <RNSSplitScreen>{collapsed ? null : content.element}</RNSSplitScreen>}
       <RNSSplitScreen insetToHorizontalSafeArea>
-        {detail.length > 0 && (
+        {!collapsed && detail.length > 0 && (
           <UIKitStackHost
             screens={detail}
             focused={detail.at(-1)!}
@@ -943,10 +944,8 @@ function scheduleNavigation(update: () => void, immediate = false) {
   }
 }
 
-export function UIKitRoot({
-  scheme,
-  ...props
-}: RootProps & { scheme: 'light' | 'dark' }) {
+export function UIKitRoot(props: RootProps) {
+  const scheme = useSyncExternalStore(observeStyleViewport, pageScheme, pageScheme)
   return (
     <ColorSchemeContext value={scheme}>
       <TabStackAdoptionEnabledContext value={true}>

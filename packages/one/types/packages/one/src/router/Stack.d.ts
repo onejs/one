@@ -124,6 +124,7 @@ export declare function useStackLayout(props: LayoutNavigatorProps): {
         screens: ScreenEntry[];
         focused: ScreenEntry;
     } | undefined;
+    stagedCard: ScreenEntry | undefined;
     config: {
         screens: Map<string, Pick<ScreenProps<ScreenOptions>, "getId" | "initialParams" | "listeners" | "onNativeHandle" | "options">>;
         denied: Map<string, NavigationTarget | undefined>;

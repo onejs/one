@@ -15,6 +15,8 @@ constexpr std::string_view properties[] = {
 };
 constexpr std::string_view directions[]{"normal", "reverse", "alternate", "alternate-reverse"};
 constexpr std::string_view fills[]{"none", "backwards", "forwards", "both"};
+constexpr std::string_view rangeNames[]{"animation-range-start", "animation-range-end", "animation-range"};
+enum RangeField { Start, End, Both };
 
 std::string_view identifier(ValueView value) {
   if (value.size() != 1 || value.data()->kind != Kind::Ident) return {};
@@ -55,23 +57,24 @@ std::optional<AnimationTimeline> parseTimeline(ValueView value, const LengthCont
     } else if (const int source = keywordIndex(sources, term); !view && !hasSource && source >= 0) {
       result.source = static_cast<AnimationTimeline::Source>(AnimationTimeline::Nearest + source);
       hasSource = true;
-    } else if (view && !endedInsets && insets < result.insets.size()) {
+    } else if (view && !endedInsets && insets < result.offsets.size()) {
       if (!cssEqual(term, "auto")) {
         const auto length = lengthPair(arg, lengths, reads);
         if (!length) return {};
-        result.insets[insets] = std::array{length->points, length->percent / 100};
+        result.offsets[insets] = std::array{length->points, length->percent / 100};
       }
       ++insets;
     } else return {};
   }
-  if (insets == 1) result.insets[1] = result.insets[0];
+  if (insets == 1) result.offsets[1] = result.offsets[0];
   return result;
 }
 
 }  // namespace
 
 bool animationProperty(std::string_view name) {
-  return name == "animation" || std::ranges::find(properties, name) != std::end(properties);
+  return name == "animation" || std::ranges::find(properties, name) != std::end(properties) ||
+         std::ranges::find(rangeNames, name) != std::end(rangeNames);
 }
 
 bool AnimationList::read(StyleAnimation& animation, Field field, ValueView value) {
@@ -125,10 +128,33 @@ bool AnimationList::apply(std::string_view property, ValueView value, const Leng
                           uint32_t& reads) {
   const bool shorthand = property == "animation";
   const int index = shorthand ? -1 : keywordIndex(properties, property);
-  if (!shorthand && index < 0) return false;
   value = trimValue(value);
   const auto initial = identifier(value);
   const bool reset = cssEqual(initial, "initial") || cssEqual(initial, "unset");
+  if (!shorthand && index < 0) {
+    const int range = keywordIndex(rangeNames, property);
+    if (range < 0) return false;
+    decltype(ranges_) parsed;
+    for (;;) {
+      const auto end = valueSeparator(value, Kind::Comma);
+      const auto terms = valueTerms(trimValue(value.first(end)));
+      if (terms.empty() || terms.size() > (range == Both ? 2u : 1u)) return false;
+      for (int side : {Start, End}) {
+        if (range != Both && range != side) continue;
+        auto& offset = parsed[side].emplace_back();
+        if (reset || (range == Both && side == End && terms.size() == 1)) continue;
+        const auto term = terms[range == Both ? side : 0];
+        if (cssEqual(identifier(term), "normal")) continue;
+        offset = lengthPair(term, lengths, reads);
+        if (!offset) return false;
+      }
+      if (end == value.size()) break;
+      value = value.subspan(end + 1);
+    }
+    for (int side : {Start, End})
+      if (!parsed[side].empty()) ranges_[side] = std::move(parsed[side]);
+    return true;
+  }
   std::vector<StyleAnimation> items;
   for (;;) {
     const auto end = valueSeparator(value, Kind::Comma);
@@ -163,6 +189,7 @@ bool AnimationList::apply(std::string_view property, ValueView value, const Leng
   if (shorthand) {
     shorthand_ = std::move(items);
     for (auto& list : longhands_) list.clear();
+    for (auto& list : ranges_) list.clear();
   } else longhands_[index] = std::move(items);
   return true;
 }
@@ -173,7 +200,15 @@ void AnimationList::inherit(std::string_view property, const AnimationList* pare
     return;
   }
   const int index = keywordIndex(properties, property);
-  if (index < 0) return;
+  if (index < 0) {
+    const int range = keywordIndex(rangeNames, property);
+    for (int side : {Start, End}) {
+      if (range != Both && range != side) continue;
+      if (parent) ranges_[side] = parent->ranges_[side];
+      else ranges_[side].clear();
+    }
+    return;
+  }
   if (parent) {
     const auto& authored = parent->longhands_[index];
     longhands_[index] = authored.empty() ? parent->shorthand_ : authored;
@@ -192,16 +227,45 @@ std::vector<StyleAnimation> AnimationList::assemble() const {
       const auto& list = longhands_[field].empty() ? shorthand_ : longhands_[field];
       return list.empty() ? defaults : list[at % list.size()];
     };
+    auto timeline = read(Timeline).timeline;
+    if (timeline.source > AnimationTimeline::Disabled && timeline.source != AnimationTimeline::View) {
+      for (int side : {Start, End}) {
+        const auto& list = ranges_[side];
+        if (!list.empty()) {
+          if (const auto& length = list[at % list.size()])
+            timeline.offsets[side] = std::array{length->points, length->percent / 100};
+        }
+      }
+    }
     animations.push_back({
       names[at].name, {read(Duration).timing.duration, read(Delay).timing.delay, read(Curve).timing.curve},
       read(Iterations).iterations, read(Direction).direction, read(Fill).fill, read(PlayState).paused,
-      read(Timeline).timeline,
+      timeline,
     });
   }
   return animations;
 }
 
 std::optional<std::string> AnimationList::computed(std::string_view property) const {
+  if (const int range = keywordIndex(rangeNames, property); range >= 0) {
+    const auto count = [&](int side) { return std::max<size_t>(1, ranges_[side].size()); };
+    if (range == Both && count(Start) != count(End)) return "";
+    std::string out;
+    for (size_t i = 0; i < count(range == End ? End : Start); ++i) {
+      if (i) out += ", ";
+      for (int side : {Start, End}) {
+        if (range != Both && range != side) continue;
+        const auto& list = ranges_[side];
+        const auto part = list.empty() || !list[i] ? "normal" : lengthText(*list[i], false);
+        if (range == Both && side == End) {
+          if (part == "normal" || part == "100%") continue;
+          out += ' ';
+        }
+        out += part;
+      }
+    }
+    return out;
+  }
   const int index = keywordIndex(properties, property);
   if (index < 0 || index == Timeline) return {};
   const auto& list = longhands_[index].empty() ? shorthand_ : longhands_[index];
@@ -232,6 +296,7 @@ std::optional<std::string> computedAnimationProperty(const AnimationList* list, 
     {"animation-timing-function", "ease"}, {"animation-iteration-count", "1"},
     {"animation-direction", "normal"}, {"animation-fill-mode", "none"},
     {"animation-play-state", "running"},
+    {"animation-range", "normal"}, {"animation-range-start", "normal"}, {"animation-range-end", "normal"},
   };
   for (const auto& [name, initial] : defaults) {
     if (property != name) continue;

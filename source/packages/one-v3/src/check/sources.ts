@@ -85,29 +85,39 @@ function applyFixes(source: string, fixes: Fix[]) {
   return source
 }
 
-// the checked module a relative import names, from files keyed `/`-separated
-export function findModule(
-  lookup: (path: string) => ModuleInfo | undefined,
+// the checked module an import names, from files keyed `/`-separated
+export function findModule<T>(
+  lookup: (path: string) => T | undefined,
   from: string,
   specifier: string,
   target: Target | 'all',
+  matchPaths?: (name: string) => string[],
 ) {
-  if (!specifier.startsWith('.')) return
-  const path = join(dirname(from), specifier)
-  for (const candidate of [path, path.replace(/\.[cm]?jsx?$/, ''), join(path, 'index')]) {
-    const direct = lookup(candidate)
-    if (direct) return direct
-    const platform =
-      platformOf(from) ?? (target !== 'all' && target !== 'shared' ? target : undefined)
-    for (const suffix of [
-      ...(platform ? platformSuffixes(platform).map((value) => '.' + value) : []),
-      '',
-    ])
-      for (const extension of ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx']) {
-        const resolved = lookup(candidate + suffix + extension)
-        if (resolved) return resolved
-      }
-  }
+  const paths = specifier.startsWith('.')
+    ? [join(dirname(from), specifier)]
+    : (matchPaths?.(specifier) ?? [])
+  for (const path of paths)
+    for (const candidate of [
+      path,
+      path.replace(/\.[cm]?jsx?$/, ''),
+      join(path, 'index'),
+    ]) {
+      const direct = lookup(candidate)
+      if (direct) return direct
+      const platform =
+        target === 'web'
+          ? 'web'
+          : (platformOf(from) ??
+            (target !== 'all' && target !== 'shared' ? target : undefined))
+      for (const suffix of [
+        ...(platform ? platformSuffixes(platform).map((value) => '.' + value) : []),
+        '',
+      ])
+        for (const extension of ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx']) {
+          const resolved = lookup(candidate + suffix + extension)
+          if (resolved) return resolved
+        }
+    }
 }
 
 export function isCheckFile(file: string) {
@@ -145,6 +155,8 @@ export function checkSourceDiff(
 
 export async function checkSources(options: {
   files: string[]
+  routes?: string
+  matchPaths?: (name: string) => string[]
   paths?: readonly string[]
   read: (file: string) => string
   parsers: SourceParsers
@@ -157,6 +169,7 @@ export async function checkSources(options: {
   const { files, read, parsers, target = 'all', document } = options
   const diagnostics: Diagnostic[] = []
   const modules = new Map<string, ModuleInfo>()
+  const domFiles = new Set<string>()
   const reports = new Map<string, Report>()
   let fixed = 0
   const variantStems = new Set(
@@ -218,6 +231,7 @@ export async function checkSources(options: {
     }
     if (module) {
       modules.set(file, module)
+      if (module.dom) domFiles.add(file)
       reports.set(file, report)
       if (options.compile && module.boundary !== 'server')
         await options.compile(file, source, report)
@@ -239,6 +253,69 @@ export async function checkSources(options: {
     }
     return modules.get(path)
   }
+  const domOnly = new Set<string>()
+  if (domFiles.size && !options.paths) {
+    // an app import of a dom entry gets the native proxy. helpers imported
+    // independently by both the app and the page must pass both checks.
+    const available = new Set(files)
+    function follow(queue: Set<string>, platform: Target | 'all') {
+      const pathOf = (path: string) =>
+        modules.has(path) ||
+        (platform === 'web' && available.has(path) && sourceFile.test(path))
+          ? path
+          : undefined
+      for (const file of queue) {
+        if (!modules.has(file)) {
+          const source = read(file)
+          const report = reportFor(file, source, diagnostics)
+          const info = checkJavaScript(
+            file,
+            source,
+            'web',
+            report,
+            fileTarget(file),
+            parsers,
+          )
+          if (!info) continue
+          modules.set(file, info)
+          reports.set(file, report)
+        }
+        for (const { name } of modules.get(file)!.imports) {
+          const next = findModule(pathOf, file, name, platform, options.matchPaths)
+          if (next && !modules.get(next)?.dom) queue.add(next)
+        }
+      }
+    }
+    follow(domFiles, 'web')
+    const app = new Set<string>()
+    for (const file of modules.keys())
+      if (!domFiles.has(file) || file.startsWith((options.routes ?? 'routes') + '/'))
+        app.add(file)
+    follow(app, target)
+    const helpers = new Set<string>()
+    for (const file of domFiles) {
+      if (app.has(file)) continue
+      domOnly.add(file)
+      if (modules.get(file)?.browser === false) helpers.add(file)
+    }
+    if (helpers.size) {
+      for (let i = diagnostics.length - 1; i >= 0; i--) {
+        const { file, code } = diagnostics[i]!
+        if (helpers.has(file) && code !== 'react-compiler') diagnostics.splice(i, 1)
+      }
+      for (const file of helpers) {
+        const info = checkJavaScript(
+          file,
+          read(file),
+          'web',
+          reports.get(file),
+          fileTarget(file),
+          parsers,
+        )
+        if (info) modules.set(file, info)
+      }
+    }
+  }
   for (const [file, report] of reports) {
     const origin = modules.get(file)!
     for (const edge of origin.imports) {
@@ -257,12 +334,18 @@ export async function checkSources(options: {
         file,
         origin,
         edge,
-        findModule(lookup, file, edge.name, target),
+        findModule(
+          lookup,
+          file,
+          edge.name,
+          origin.browser ? 'web' : target,
+          options.matchPaths,
+        ),
         target,
         report,
       )
     }
   }
 
-  return { fixed, diagnostics }
+  return { fixed, diagnostics, domFiles, domOnly }
 }

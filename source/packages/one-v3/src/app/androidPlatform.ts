@@ -33,12 +33,14 @@ import { Passkeys } from '../platform/passkeys/host'
 import { PhotoLibrary } from '../platform/photo-library/plain.android'
 import { Print } from '../platform/print/plain.android'
 import { Profiler } from '../platform/profiler/index.ts'
+import { ProtectedStore } from '../platform/protected-store/index.native'
 import { Purchases } from '../platform/purchases/plain.android'
 import { QuickActions } from '../platform/quick-actions/plain.android'
 import {
   ScreenCapture,
   usePreventScreenCapture,
 } from '../platform/screen-capture/plain.android'
+import { ScreenOrientation } from '../platform/screen-orientation/plain.android'
 import { SecureStore } from '../platform/secure-store/plain.android'
 import { ShareTarget } from '../platform/share-target/plain.android'
 import { Share } from '../platform/share/index.native'
@@ -137,9 +139,11 @@ export const androidServices = /* @__PURE__ */ Object.freeze({
   openShare,
   Print,
   Profiler,
+  ProtectedStore,
   Purchases,
   QuickActions,
   ScreenCapture,
+  ScreenOrientation,
   SecureStore,
   ShareTarget,
   Speech,

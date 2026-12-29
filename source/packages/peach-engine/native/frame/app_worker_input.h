@@ -35,6 +35,7 @@ struct TenantDrainReceipt {
   bool woke_scroll = false;
   bool woke_frame = false;
   bool discrete = false;
+  double frame_time_ms = 0;
 };
 
 struct TenantPointerSample {

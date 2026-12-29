@@ -31,8 +31,10 @@ export const bufferStore = /* @__PURE__ */ new AssetStore<BufferAsset>(
   true,
 )
 
-/** set by the GPU side once a buffer is uploaded; sends queued writes and reads */
-export const bufferGpu: { flush?: (id: number) => void } = {}
+/** drain earlier operations before submitting an optional immediate write */
+export const bufferGpu: {
+  flush?: (id: number, data?: ArrayBufferView, offset?: number) => void
+} = {}
 
 function snapshot(data: ArrayBufferView) {
   const size = data.byteLength
@@ -89,6 +91,11 @@ export function writeBuffer(id: number, data: ArrayBufferView, offset = 0) {
     throw new RangeError(
       'Scene.writeBuffer must start and end on four-byte boundaries or end at the buffer limit',
     )
+  // WebGPU snapshots the source on submission. only deferred and padded writes need a copy.
+  if (bufferGpu.flush && data.byteLength % 4 === 0) {
+    bufferGpu.flush(id, data, start)
+    return
+  }
   value.pending.push({ offset: start, data: snapshot(data) })
   bufferGpu.flush?.(id)
 }

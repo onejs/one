@@ -32,7 +32,7 @@ one dev [options]
 
   --root <directory>             Project root (default: current directory)
   --port <port>                  Port to listen on
-  --target <target>              Open the app on an iPhone simulator, iPhone, Mac or Android device (default: web)
+  --target <target>              Open the app on an iPhone simulator, iPhone, Mac, Android device or Windows PC (default: web)
   --device <device>              Simulator or paired iPhone UDID, or Android ADB serial
   --provisioning-profile <file>  Development provisioning profile for --target ios
 ```
@@ -72,7 +72,7 @@ Run `*.one.test.ts` suites authored with `one/test`. See [Testing, verification,
 one test [files...] [options]
 
   --root <directory>        Project root (default: current directory)
-  --target <target>         headless (default), web, ios, macos, android or linux
+  --target <target>         headless (default), web, ios, macos, android, linux or windows
   --platform <ios>          With the headless target, test the iOS bundle
   --runtime <directory>     An unpacked Stage runtime for headless runs
   --trace                   Capture commit traces (headless target)
@@ -80,7 +80,7 @@ one test [files...] [options]
   --fps                     Record frame rate, p95 frame time and CPU
   --json                    Print results as JSON
   --url <url>               Test a web server that is already running (web target)
-  --app <path>              An iOS or macOS .app, or an Android APK
+  --app <path>              An iOS or macOS .app, Android APK, Linux launcher or Windows executable
   --device <device>         iOS simulator UDID or Android ADB serial
   --bundle-id <identifier>  Installed bundle or application ID
   --scheme <scheme>         App URL scheme, for deep links

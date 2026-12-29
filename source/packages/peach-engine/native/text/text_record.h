@@ -54,6 +54,7 @@ struct Attributes {
   double maxFontSizeMultiplier = NAN;
   uint8_t dynamicTypeRamp = 0;
   bool fontSizeSpecified = false;
+  uint8_t fontSmoothing = 0;
 };
 
 class TextSlots {

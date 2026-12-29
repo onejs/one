@@ -65,6 +65,12 @@ enum class SnapAlignment { start, center, end, css };
 
 struct CollapseBand {
   double start = 0, end = 0;
+  // a stop between the two, where a search field is closed and the large title still open
+  std::optional<double> middle = std::nullopt;
+  CollapseBand around(double offset) const {
+    return !middle ? *this : offset < *middle ? CollapseBand{start, *middle} : CollapseBand{*middle, end};
+  }
+  bool contains(double offset) const { return offset > start && offset < end && offset != middle; }
 };
 
 struct MomentumConfig {

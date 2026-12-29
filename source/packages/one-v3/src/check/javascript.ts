@@ -226,21 +226,23 @@ function child(node: unknown): node is Node {
 
 type Scope = {
   parent?: Scope
-  bindings: Set<string>
+  bindings: Map<string, Node | undefined>
   functionScope: boolean
 }
-type BrowserAccess = {
+type Access = {
   name: string
   root: string
   scope: Scope
   node: Node
   parents: readonly Node[]
+  target?: Target | 'all'
+  platforms?: ReadonlySet<string>
 }
 
 function binds(node: Node | null | undefined, scope: Scope) {
   switch (node?.type) {
     case 'Identifier':
-      scope.bindings.add(node.name)
+      scope.bindings.set(node.name, undefined)
       break
     case 'AssignmentPattern':
       binds(node.left, scope)
@@ -275,15 +277,38 @@ function expressionPath(node: Node): string | undefined {
   if (owner && member) return `${owner}.${member}`
 }
 
-function guard(test: Node, yes: boolean, access: BrowserAccess): boolean {
+function readsPlatform(path: string | undefined, access: Access) {
+  return (
+    path === 'process.env.ONE_PLATFORM' ||
+    path === 'import.meta.env.ONE_PLATFORM' ||
+    (!access.target && path === 'One.platform') ||
+    (path &&
+      access.platforms?.has(path) &&
+      !bindingScope(access.scope, path.split('.')[0]!)?.parent) ||
+    path === 'Platform.OS'
+  )
+}
+
+function guard(test: Node, yes: boolean, access: Access): boolean {
   if (yes && expressionPath(test) === access.name) return true
+  if (test.type === 'Identifier') {
+    const scope = bindingScope(access.scope, test.name)
+    const value = scope?.bindings.get(test.name)
+    return (
+      !!scope &&
+      !!value &&
+      value.end <= test.start &&
+      guard(value, yes, { ...access, scope })
+    )
+  }
   if (test.type === 'UnaryExpression' && test.operator === '!')
     return guard(test.argument, !yes, access)
-  if (test.type === 'LogicalExpression')
-    return (
-      ((yes && test.operator === '&&') || (!yes && test.operator === '||')) &&
-      (guard(test.left, yes, access) || guard(test.right, yes, access))
-    )
+  if (test.type === 'LogicalExpression' && test.operator !== '??') {
+    const left = guard(test.left, yes, access)
+    return (test.operator === '&&') === yes
+      ? left || guard(test.right, yes, access)
+      : left && guard(test.right, yes, access)
+  }
   if (test.type !== 'BinaryExpression') return false
   if (test.operator === 'in' && yes)
     return expressionPath(test.right) + '.' + nameOf(test.left) === access.name
@@ -295,14 +320,16 @@ function guard(test: Node, yes: boolean, access: BrowserAccess): boolean {
   const value = right.type === 'Literal' ? right.value : undefined
   const path = expressionPath(left)
   if (
-    yes === equal &&
-    value === 'web' &&
-    (path === 'process.env.ONE_PLATFORM' ||
-      path === 'import.meta.env.ONE_PLATFORM' ||
-      path === 'One.platform' ||
-      path === 'Platform.OS')
+    access.target &&
+    path === access.name &&
+    ((value === null && (test.operator === '!=' || test.operator === '==')) ||
+      expressionPath(right) === 'undefined')
   )
-    return true
+    return yes === unequal
+  if (typeof value === 'string' && readsPlatform(path, access))
+    return access.target
+      ? (yes === equal) !== (value === access.target)
+      : yes === equal && value === 'web'
   if (left.type !== 'UnaryExpression' || left.operator !== 'typeof') return false
   if (expressionPath(left.argument) !== access.name) return false
   return value === 'undefined'
@@ -310,11 +337,56 @@ function guard(test: Node, yes: boolean, access: BrowserAccess): boolean {
     : typeof value === 'string' && yes === equal
 }
 
-function isGuarded(access: BrowserAccess) {
+function isGuarded(access: Access) {
   let branch = access.node
   for (const parent of access.parents) {
-    if (parent.type === 'UnaryExpression' && parent.operator === 'typeof') return true
     if (
+      access.target &&
+      parent.type === 'SwitchStatement' &&
+      branch.type === 'SwitchCase' &&
+      readsPlatform(expressionPath(parent.discriminant), access)
+    ) {
+      // an earlier case may fall through into the one containing the call
+      let reachable = false
+      for (const item of parent.cases) {
+        if (item.test?.type !== 'Literal' || item.test.value === access.target)
+          reachable = true
+        if (item === branch) {
+          if (!reachable) return true
+          break
+        }
+        const end = item.consequent.at(-1)?.type
+        if (
+          end === 'BreakStatement' ||
+          end === 'ReturnStatement' ||
+          end === 'ThrowStatement'
+        )
+          reachable = false
+      }
+    }
+    if (access.target && parent.type === 'BlockStatement') {
+      for (const statement of parent.body) {
+        if (statement === branch) break
+        if (statement.type !== 'IfStatement') continue
+        const exit =
+          statement.consequent.type === 'BlockStatement'
+            ? statement.consequent.body.at(-1)
+            : statement.consequent
+        if (
+          (exit?.type === 'ReturnStatement' || exit?.type === 'ThrowStatement') &&
+          guard(statement.test, false, access)
+        )
+          return true
+      }
+    }
+    if (
+      !access.target &&
+      parent.type === 'UnaryExpression' &&
+      parent.operator === 'typeof'
+    )
+      return true
+    if (
+      !access.target &&
       parent.type === 'IfStatement' &&
       parent.test === branch &&
       guard(branch, true, access)
@@ -358,6 +430,7 @@ type ImportEdge = {
 export type ModuleInfo = {
   platform?: FileTarget
   browser: boolean
+  dom: boolean
   boundary: 'server' | 'client' | 'shared' | 'island'
   imports: ImportEdge[]
 }
@@ -388,7 +461,8 @@ export function checkJavaScript(
         : [],
     ),
   )
-  const browser = platform === 'web' || directives.has('use dom') || target === 'web'
+  const dom = directives.has('use dom')
+  const browser = platform === 'web' || dom || target === 'web'
   const api = apiFile.test(file)
   const imports = module.staticImports.filter(
     ({ entries }) => !entries.length || entries.some((entry) => !entry.isType),
@@ -406,7 +480,7 @@ export function checkJavaScript(
         : directives.has('use client')
           ? 'island'
           : 'shared'
-  if (!emit) return { platform, browser, boundary, imports: [] }
+  if (!emit) return { platform, browser, dom, boundary, imports: [] }
   const report = emit
   const shared = platform === undefined
   const checkStyle = (node: Node) => {
@@ -504,38 +578,53 @@ export function checkJavaScript(
     const uses = references?.get(name)
     if (uses && !bindingScope(scope, name)?.parent) return uses
   }
-  const missingImports: { name: string; local: string; start: number }[] = []
+  const missingImports: { name: string; source: string; local: string; start: number }[] =
+    []
+  const host = browser
+    ? 'web'
+    : platform && platform !== 'desktop' && platform !== 'native'
+      ? platform
+      : target
+  const missing = missingExports[host]
   const styleNames = new Set<string>()
   const styleNamespaces = new Set<string>()
   const valueNames = new Set<string>()
   const oneNames = new Set<string>()
+  const uiNames = new Set<string>()
+  const platforms = new Set<string>()
   for (const statement of program.body) {
     if (
       statement.type !== 'ImportDeclaration' ||
-      !/^one(?:\/style)?$/.test(statement.source.value)
+      !/^one(?:\/(?:style|ui))?$/.test(statement.source.value) ||
+      statement.importKind === 'type'
     )
       continue
     for (const entry of statement.specifiers) {
+      if (entry.type === 'ImportSpecifier' && entry.importKind === 'type') continue
+      const source = statement.source.value
       const imported = entry.type === 'ImportSpecifier' && nameOf(entry.imported)
       if (
         imported &&
-        entry.type === 'ImportSpecifier' &&
-        entry.importKind !== 'type' &&
-        statement.importKind !== 'type' &&
-        statement.source.value === 'one' &&
-        missingExports[target]?.includes(imported)
+        source !== 'one/style' &&
+        missing?.includes(source === 'one/ui' ? 'UI.' + imported : imported)
       )
         missingImports.push({
           name: imported,
+          source,
           local: entry.local.name,
           start: entry.start,
         })
-      if (entry.type === 'ImportSpecifier' && nameOf(entry.imported) === 'style')
-        styleNames.add(entry.local.name)
-      if (entry.type === 'ImportSpecifier' && nameOf(entry.imported) === 'Values')
-        valueNames.add(entry.local.name)
-      if (entry.type === 'ImportSpecifier' && nameOf(entry.imported) === 'One')
+      if (source === 'one/ui') {
+        if (entry.type === 'ImportNamespaceSpecifier') uiNames.add(entry.local.name)
+        continue
+      }
+      if (imported === 'style') styleNames.add(entry.local.name)
+      if (imported === 'Values') valueNames.add(entry.local.name)
+      if (imported === 'platform') platforms.add(entry.local.name)
+      if (imported === 'One') {
         oneNames.add(entry.local.name)
+        platforms.add(entry.local.name + '.platform')
+      }
       if (entry.type === 'ImportNamespaceSpecifier') styleNamespaces.add(entry.local.name)
     }
   }
@@ -555,7 +644,7 @@ export function checkJavaScript(
     const name = memberName(node.callee)
     return name && valueFactories.has(name) ? name : undefined
   }
-  const access: BrowserAccess[] = []
+  const access: Access[] = []
   const stateSetters = new Map<Node, Set<string>>()
   const parents: Node[] = []
   const strict = !browser && boundary !== 'server'
@@ -576,7 +665,7 @@ export function checkJavaScript(
       case 'FunctionExpression':
       case 'ArrowFunctionExpression': {
         if (node.type === 'FunctionDeclaration') binds(node.id, scope)
-        scope = { parent: scope, bindings: new Set(), functionScope: true }
+        scope = { parent: scope, bindings: new Map(), functionScope: true }
         if (node.type === 'FunctionExpression') binds(node.id, scope)
         for (const param of node.params) binds(param, scope)
         break
@@ -586,7 +675,7 @@ export function checkJavaScript(
       case 'ForOfStatement':
       case 'ForInStatement':
       case 'CatchClause':
-        scope = { parent: scope, bindings: new Set(), functionScope: false }
+        scope = { parent: scope, bindings: new Map(), functionScope: false }
         if (node.type === 'CatchClause') binds(node.param, scope)
         break
       case 'ClassDeclaration':
@@ -600,7 +689,9 @@ export function checkJavaScript(
         const fn = parents[at]
         const inRender = !!fn && rendersEachTime(fn, parents[at - 1])
         for (const binding of node.declarations) {
-          binds(binding.id, owner)
+          if (node.kind === 'const' && binding.id.type === 'Identifier')
+            owner.bindings.set(binding.id.name, binding.init ?? undefined)
+          else binds(binding.id, owner)
           if (
             inRender &&
             binding.id.type === 'ArrayPattern' &&
@@ -635,9 +726,28 @@ export function checkJavaScript(
         break
       case 'JSXOpeningElement': {
         const tag = node.name.type === 'JSXIdentifier' ? node.name.name : ''
-        if (references) {
+        if (references || (uiNames.size && missing)) {
           let component = node.name
-          while (component.type === 'JSXMemberExpression') component = component.object
+          while (component.type === 'JSXMemberExpression') {
+            const { object, property } = component
+            if (
+              strict &&
+              usage !== 'server' &&
+              object.type === 'JSXIdentifier' &&
+              uiNames.has(object.name) &&
+              missing?.includes('UI.' + property.name)
+            )
+              access.push({
+                name: object.name + '.' + property.name,
+                root: object.name,
+                target: host,
+                platforms,
+                node: component,
+                scope,
+                parents: [...parents].reverse(),
+              })
+            component = object
+          }
           if (component.type === 'JSXIdentifier' && (!tag || /^[A-Z]/.test(tag)))
             importUses(component.name, scope)?.add(
               usage === 'server' ? 'component' : usage,
@@ -832,6 +942,36 @@ export function checkJavaScript(
         if (!strict || usage === 'server') break
         const name = memberName(node)
         if (!name) break
+        // feature checks can read missing services and methods safely.
+        if (
+          missing &&
+          (oneNames.size || uiNames.size) &&
+          ((parent?.type === 'MemberExpression' && parent.object === node) ||
+            (parent?.type === 'CallExpression' && parent.callee === node)) &&
+          !parent.optional
+        ) {
+          const path = expressionPath(node)
+          if (path) {
+            const root = path.slice(0, path.indexOf('.'))
+            const source = oneNames.has(root)
+              ? 'One'
+              : uiNames.has(root)
+                ? 'UI'
+                : undefined
+            if (source && missing.includes(source + path.slice(root.length))) {
+              access.push({
+                name: path,
+                root,
+                target: host,
+                platforms,
+                node,
+                scope,
+                parents: [...parents].reverse(),
+              })
+              break
+            }
+          }
+        }
         const documentMember = browserDocument.has(name)
         const windowMember = browserGlobals.has(name) || browserWindow.has(name)
         if (!documentMember && !windowMember) break
@@ -879,24 +1019,34 @@ export function checkJavaScript(
     }
     parents.pop()
   }
-  walk(program, { bindings: new Set(), functionScope: true }, boundary)
-  for (const read of access)
-    if (!bindingScope(read.scope, read.root) && !isGuarded(read))
+  walk(program, { bindings: new Map(), functionScope: true }, boundary)
+  for (const read of access) {
+    const binding = bindingScope(read.scope, read.root)
+    if (read.target) {
+      if (!binding?.parent && !isGuarded(read))
+        report(
+          'platform-export',
+          read.node.start,
+          `"${read.name}" is unavailable on ${read.target}.`,
+          'Guard this use or move it into a file for a platform that has it.',
+        )
+    } else if (!binding && !isGuarded(read))
       report(
         'browser-global',
         read.node.start,
         `"${read.name}" is unavailable in shared code.`,
         'Use a web-only module or guard the call with process.env.ONE_PLATFORM === "web".',
       )
+  }
 
   const serverOnly = (uses?: Set<Usage>) =>
     uses?.size && [...uses].every((use) => use === 'server' || use === 'component')
-  for (const { name, local, start } of missingImports) {
+  for (const { name, source, local, start } of missingImports) {
     if (boundary === 'server' || serverOnly(references?.get(local))) continue
     report(
       'platform-export',
       start,
-      `"${name}" from one is unavailable on ${target}.`,
+      `"${name}" from ${source} is unavailable on ${host}.`,
       'Move the import into a file for the platforms that have it.',
     )
   }
@@ -917,6 +1067,14 @@ export function checkJavaScript(
       else if (usages.has('component')) edge.serverUse = 'component'
       if (serverOnly(usages)) edge.scope = 'server'
     }
+    const sdk = /^one\/(ios|macos|android|linux|windows)\//.exec(edge.name)?.[1]
+    if (sdk && edge.scope !== 'server' && (missing || host === 'web') && sdk !== host)
+      report(
+        'platform-export',
+        edge.start,
+        `"${edge.name}" requires ${sdk} and is unavailable on ${host}.`,
+        `Move the import into a .${sdk} file.`,
+      )
     edges.push(edge)
   }
 
@@ -945,7 +1103,7 @@ export function checkJavaScript(
       }
     }
   }
-  return { platform, browser, boundary, imports: edges }
+  return { platform, browser, dom, boundary, imports: edges }
 }
 
 export function checkImport(

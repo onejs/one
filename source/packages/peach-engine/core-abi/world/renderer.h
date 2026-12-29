@@ -285,6 +285,7 @@ struct RenderResources : RenderAssets {
   uint32_t atlasSize = 2048;
   bool sunShadow16 = false;
   wgpu::TextureFormat hdrFormat = wgpu::TextureFormat::RGBA16Float;
+  bool (*sameBinding)(const void*, const void*) = nullptr;
 };
 
 class Renderer {
@@ -341,8 +342,8 @@ class Renderer {
       const Matrix& projection, core::Vec2 jitter, FrameStats& stats);
   void captureMotion();
   void ensureBatchCapacity(size_t count);
-  void rebuildBatchAssets();
-  void rebuildMaterialBindings();
+  void rebuildBatchAssets(std::span<const Material> previous = {});
+  void rebuildMaterialBindings(std::span<const Material> previous = {});
   void uploadSkins(const Tick& tick);
   void ensureLighting(uint32_t lightCount, uint32_t tileCount);
   void collectAreaLights(const Ticks& ticks, uint32_t layers, float alpha);
@@ -409,6 +410,7 @@ class Renderer {
   struct BatchPass {
     const wgpu::RenderPassEncoder& encoder;
     RenderPass view;
+    uint32_t& draws;
     WGPURenderPipeline pipeline = nullptr;
     const Mesh* mesh = nullptr;
     WGPUBindGroup group = nullptr;

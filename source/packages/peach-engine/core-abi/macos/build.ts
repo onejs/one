@@ -32,6 +32,7 @@ import {
   sanitizerCompileFlags,
   sanitizerLinkFlags,
 } from '../build/cpp-checks'
+import { macRuntimeFacades, oneRuntimeSdkBindings } from '../build/one-ios-sdk-bindings'
 import { nativeSkiaLibraries, nativeSkiaTree } from '../closure/nativeSkia'
 import { createObjectCompiler, nativeBuildJobs } from '../closure/objectCompiler'
 import { writeSkiaICUSources } from '../closure/skiaICU'
@@ -324,6 +325,7 @@ const macServicesPromise = buildMacOneServices({
   run: runAsync,
   sdkFrameworks,
   sdkSelection: nativeGraph?.oneSdkSelection,
+  separateSdkBindings: runtimeOut !== undefined,
   excludeSwiftServices: [
     ...(swiftPackageHost ? ['OneNativeModules'] : []),
     // only Peach.app's window shows these; a Mac app has its own Browser and ImagePicker
@@ -333,6 +335,25 @@ const macServicesPromise = buildMacOneServices({
   simulators: nativeGraph?.simulators,
 })
 if (runtimeOut) await macServicesPromise
+const runtimeSdk = runtimeOut
+  ? {
+      ...(await oneRuntimeSdkBindings(
+        {
+          sdk: 'macosx',
+          sdkPath: sdk,
+          target: 'arm64-apple-macos' + deploymentTarget,
+          optimizeSwift: true,
+          debugLines: false,
+          run: runAsync,
+        },
+        nativeBuildJobs(),
+        sdkFrameworks,
+        output,
+        'macos',
+      )),
+      sdkFacades: await macRuntimeFacades(output),
+    }
+  : undefined
 const linksMarkdown = runtimeOut !== undefined || nativeGraph?.markdown === true
 const markdown = join(output, 'markdown')
 const markdownPromise = linksMarkdown
@@ -675,6 +696,7 @@ const inputs = [
   ].flatMap((name) => ['-framework', name]),
 ]
 if (artifact.runtime !== undefined) {
+  if (!runtimeSdk) throw new Error('A One runtime needs its SDK bindings')
   console.log(
     writeAppleRuntime(artifact.runtime, {
       sdk: 'macosx',
@@ -687,7 +709,7 @@ if (artifact.runtime !== undefined) {
       inputs,
       services: oneServices,
       sdkFrameworks,
-      sdkFacades: macServices.sdkFacades,
+      ...runtimeSdk,
       features: ['nativeModules', 'markdown', 'drawing', 'Swift route roots'],
       compileKit: {
         directory: swiftPackageKit,

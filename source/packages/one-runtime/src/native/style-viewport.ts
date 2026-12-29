@@ -6,6 +6,8 @@ export type DeviceMetrics = {
   fontScale?: number
   contentSizeCategory: number
   dark: boolean
+  // the page's own color-scheme, null while it follows the device
+  pageScheme?: 'light' | 'dark' | null
   reducedMotion?: boolean
   highContrast?: boolean
   isIPhoneX_deprecated: boolean
@@ -23,15 +25,19 @@ const listeners = new Set<() => void>()
 const metricsListeners = new Set<(metrics: DeviceMetrics) => void>()
 let reducedMotion: boolean | undefined
 let highContrast: boolean | undefined
+let ownScheme: 'light' | 'dark' | null = null
 
 globalThis.peachDeviceMetricsChanged = (metrics) => {
+  const nextScheme = metrics.pageScheme ?? null
   const styleViewportChanged =
     peachDevice.dark !== metrics.dark ||
     peachDevice.width !== metrics.window.width ||
     peachDevice.height !== metrics.window.height ||
     peachDevice.scale !== metrics.window.scale ||
+    ownScheme !== nextScheme ||
     reducedMotion !== metrics.reducedMotion ||
     highContrast !== metrics.highContrast
+  ownScheme = nextScheme
   reducedMotion = metrics.reducedMotion
   highContrast = metrics.highContrast
   Object.assign(peachDevice, {
@@ -58,6 +64,11 @@ export function setStyleScheme(dark: boolean) {
 export function styleViewport(): StyleViewport {
   const { width, height, scale, dark } = globalThis.peachDevice
   return { width, height, scale, dark }
+}
+
+// the scheme the page is drawn in
+export function pageScheme() {
+  return ownScheme ?? (globalThis.peachDevice.dark ? 'dark' : 'light')
 }
 
 export function observeStyleViewport(change: () => void): () => void {

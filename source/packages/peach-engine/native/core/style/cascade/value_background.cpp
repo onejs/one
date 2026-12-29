@@ -89,14 +89,6 @@ bool repeat(std::string_view value) {
          value == "repeat-y" || value == "round" || value == "space";
 }
 
-std::string lengthText(const LengthPair& value, bool nonNegative) {
-  if (!value.relative) return cssNumber(nonNegative ? std::max(0.0, value.points) : value.points) + "px";
-  if (value.points == 0)
-    return cssNumber(nonNegative ? std::max(0.0, value.percent) : value.percent) + "%";
-  return "calc(" + cssNumber(value.percent) + "% " + (value.points < 0 ? "- " : "+ ") +
-         cssNumber(std::abs(value.points)) + "px)";
-}
-
 bool hasPositionComparison(std::span<const ValueView> terms) {
   for (const auto term : terms)
     for (const auto& token : term)

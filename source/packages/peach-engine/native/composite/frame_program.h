@@ -57,6 +57,8 @@ R"(
   color: vec4f,
   inkPoint: vec4f,
   inkTransfer: vec4f,
+  cutRect: vec4f,
+  cutRadii: vec4f,
 }
 @group(0) @binding(0) var<uniform> quad: Quad;
 @group(0) @binding(1) var backing: texture_2d<f32>;
@@ -128,6 +130,15 @@ fn erf(x: f32) -> f32 {
   return s * y;
 }
 
+fn applyCut(pos: vec2f, color: vec4f) -> vec4f {
+  if (quad.cutRect.z <= 0.0) { return color; }
+  let cHalf = quad.cutRect.zw * 0.5;
+  let cp = pos - (quad.cutRect.xy + cHalf);
+  let cPair = select(quad.cutRadii.wz, quad.cutRadii.xy, cp.y < 0.0);
+  let cR = min(select(cPair.y, cPair.x, cp.x < 0.0), min(cHalf.x, cHalf.y));
+  return color * clamp(0.5 + continuousSdf(cp, cHalf, cR), 0.0, 1.0);
+}
+
 @fragment fn fragmentMain(in: Varyings) -> @location(0) vec4f {
 )"
   // a group samples its offscreen where the fragment lands; a backing samples its source rectangle
@@ -155,7 +166,7 @@ R"(
     // independent edges retain full coverage at a pixel-aligned square corner
 R"(
     let edge = clamp(min(dMin, dMax) / pixel + vec2f(0.5), vec2f(0.0), vec2f(1.0));
-    return texel * (quad.opacity * edge.x * edge.y);
+    return applyCut(in.position.xy, texel * (quad.opacity * edge.x * edge.y));
   }
   let halfSize = quad.size * 0.5;
   let p = in.local - halfSize;
@@ -172,10 +183,10 @@ R"(
   }
   if (quad.shadow > 0.5) {
     let alpha = select(step(d, 0.0), 0.5 * (1.0 - erf(d / (quad.sigma * 1.4142135))), quad.sigma > 0.0);
-    return quad.color * (alpha * quad.opacity);
+    return applyCut(in.position.xy, quad.color * (alpha * quad.opacity));
   }
   let coverage = clamp(0.5 - d / max(length(vec2f(dpdx(d), dpdy(d))), 1e-4), 0.0, 1.0);
-  return texel * (quad.opacity * coverage);
+  return applyCut(in.position.xy, texel * (quad.opacity * coverage));
 }
 )";
 
@@ -282,7 +293,9 @@ fn f(t: f32) -> f32 {
 )";
 
 // a color matrix group's recolor: what is under the group, unpremultiplied, through the matrix,
-// mixed in by the group's coverage, keeping what is under it's alpha. where what is under it is no
+// mixed in by the group's coverage, keeping what is under it's alpha. a coverage weight of 2 (dark)
+// or 3 (light) is ink that nothing may be under yet: it leaves its color, and lets through the share
+// of a later backdrop its matrix keeps. where what is under it is no
 // lighter than alt.w, alt's biases stand in for the rows' own
 constexpr const char* kColorMatrixShader = R"(
 struct Matrix {
@@ -305,6 +318,28 @@ struct Matrix {
   let at = vec2i(position.xy);
   let dst = textureLoad(under, at, 0);
   let src = textureLoad(coverage, at, 0);
+  if (m.alt.w > 0.0 && m.alt.w < 1.0) {
+    // adaptive plus uses the coverage parameters for the sampled strip.
+    let darker = vec3f(m.r.w, m.g.w, m.b.w);
+    var total = vec3f(0.0);
+    var low = vec3f(0.0);
+    var high = vec3f(0.0);
+    var sum = 0.0;
+    for (var i = 0; i < 30; i++) {
+      let t = (f32(i) + 0.5) / 30.0;
+      let q = m.weight.xy + (vec2f(t, fract(t * 11.0)) - vec2f(0.5)) * m.weight.zw;
+      let c = textureLoad(under, vec2i(q), 0).rgb;
+      total += c;
+      let dx = (position.x - q.x) / m.weight.z;
+      let w = exp(-2.2 * dx * dx);
+      low += w * max(vec3f(0.0), c + darker);
+      high += w * min(vec3f(1.0), c + m.alt.xyz);
+      sum += w;
+    }
+    let luma = dot(total, vec3f(0.2126, 0.7152, 0.0722));
+    let ink = select(high, low, luma > m.alt.w * 30.0) / sum;
+    return vec4f(mix(dst.rgb, ink * dst.a, src.a), dst.a);
+  }
   let d = select(vec3f(0.0), dst.rgb / dst.a, dst.a > 0.0);
   let bias = select(vec3f(m.r.w, m.g.w, m.b.w), m.alt.xyz,
                     dot(d, vec3f(0.2126, 0.7152, 0.0722)) <= m.alt.w);
@@ -312,7 +347,19 @@ struct Matrix {
                 vec3f(1.0));
   let weight = clamp(dot(m.weight, vec4f(d, 1.0)), 0.0, 1.0);
   let factor = select(weight * src.a, 1.0, m.alt.w < -1.5);
-  return vec4f(mix(dst.rgb, v * dst.a, factor), dst.a);
+  var result = vec4f(mix(dst.rgb, v * dst.a, factor), dst.a);
+  if (m.weight.w > 1.5) {
+    let rows = vec3f(dot(m.r.xyz, vec3f(1.0)), dot(m.g.xyz, vec3f(1.0)), dot(m.b.xyz, vec3f(1.0)));
+    var share = dot(rows, vec3f(1.0)) / 3.0;
+    var ink = vec3f(m.r.w, m.g.w, m.b.w);
+    if (m.weight.w > 2.5) {
+      ink += rows;
+      share = min(share, min(ink.r, min(ink.g, ink.b)));
+      ink -= share;
+    }
+    result += vec4f(ink, 1.0 - share) * src.a * (1.0 - dst.a);
+  }
+  return result;
 }
 )";
 
@@ -329,8 +376,10 @@ struct QuadUniforms {
   float color[4];
   float inkPoint[4];
   float inkTransfer[4];
+  float cutRect[4];
+  float cutRadii[4];
 };
-static_assert(sizeof(QuadUniforms) == 192, "the shader's Quad");
+static_assert(sizeof(QuadUniforms) == 224, "the shader's Quad");
 constexpr uint64_t kQuadStride = 256;
 
 // the layer's layer-pixel to clip-space matrix on a width by height surface
@@ -454,6 +503,7 @@ class FrameProgram {
     // a group takes an offscreen the size of the surface where it or a group in it draws glass, a
     // displacement or a color matrix, whose programs read and write surface-sized targets
     whole_.assign(layers.size(), false);
+    noClipPass_.assign(layers.size(), false);
     std::vector<size_t> open;
     for (size_t i = 0; i < layers.size(); i++) {
       const double kind = layers[i].fields[kKind], effect = layers[i].fields[kTexture];
@@ -465,6 +515,8 @@ class FrameProgram {
           (kind == kGroupLayer && (effect == kDisplacementGroup || effect == kUIMaterialGroup ||
                                    effect == kBackdropFilterGroup || recolors(effect))))
         for (size_t group : open) whole_[group] = true;
+      if (kind == kGroupLayer && (effect == kDisplacementGroup || recolors(effect)))
+        for (size_t group : open) noClipPass_[group] = true;
     }
     spaceWidth_ = width;
     spaceHeight_ = height;
@@ -716,6 +768,7 @@ class FrameProgram {
     uint32_t uniforms;
     // non-null to read directly from this view instead of copying target into under_
     WGPUTextureView sourceView = nullptr;
+    std::array<uint32_t, 4> sourceRect{};
   };
   struct DisplacementOp {
     size_t row;
@@ -782,10 +835,17 @@ class FrameProgram {
     bool used = false;
   };
 
+  struct Cut {
+    float rect[4] = {};
+    float radii[4] = {};
+    bool active() const { return rect[2] > 0.0f && rect[3] > 0.0f; }
+  };
+
   // the rows from `at` up to `end` (or their group's end) into `target`, as passes in ops_;
   // `scissor` is in surface pixels
   void build(const std::vector<Layer>& layers, const std::vector<WGPUTextureView>& textures, size_t& at,
-             size_t end, const Target& target, bool clear, const std::array<uint32_t, 4>& scissor) {
+             size_t end, const Target& target, bool clear, const std::array<uint32_t, 4>& scissor,
+             const Cut& cut = {}) {
     const std::array<uint32_t, 4> own = local(target, scissor);
     Op current{target.view, clear, false, {own[0], own[1], own[2], own[3]}, {}};
     const size_t firstOp = ops_.size();
@@ -799,9 +859,9 @@ class FrameProgram {
       const double kind = layer.fields[kKind];
       if (kind == kGroupEnd) break;
       if (kind == kBackingLayer && textures[at]) {
-        quad(current, layer, textures[at], target, false);
+        quad(current, layer, textures[at], target, false, 0, 0, cut);
       } else if (kind == kMaterialLayer) {
-        material(current, at, target, scissor);
+        material(current, at, target, scissor, cut);
       } else if (kind == kGroupLayer) {
         const double effect = layer.fields[kTexture];
         if (effect == kBlurGroup && layer.fields[kEffectParams] <= 0.0 &&
@@ -812,8 +872,31 @@ class FrameProgram {
           const bool passClear = current.clear && current.draws.empty();
           if (passClear) current.clear = false;
           else flush();
-          build(layers, textures, at, end, target, passClear, scissor);
+          build(layers, textures, at, end, target, passClear, scissor, cut);
           continue;
+        }
+        if (effect == kClipDifferenceGroup && !cut.active() && !noClipPass_[at] &&
+            (!whole_[at] || !target.reads || target.reads == target.view)) {
+          std::array<uint32_t, 4> childScissor{};
+          Cut childCut{};
+          if (passthroughClipDifferenceGroup(layer, scissor, target, childScissor, childCut)) {
+            ++at;
+            if (childScissor[2] == 0 || childScissor[3] == 0) {
+              int depth = 1;
+              while (at < end && depth > 0) {
+                const double k = layers[at].fields[kKind];
+                if (k == kGroupLayer) ++depth;
+                else if (k == kGroupEnd) { --depth; if (depth == 0) break; }
+                ++at;
+              }
+              continue;
+            }
+            const bool passClear = current.clear && current.draws.empty() && childScissor == scissor;
+            if (passClear) current.clear = false;
+            else flush();
+            build(layers, textures, at, end, target, passClear, childScissor, childCut);
+            continue;
+          }
         }
         if (effect == kPlainGroup && (!whole_[at] || !target.reads || target.reads == target.view)) {
           Layer plainQuad = layer;
@@ -843,7 +926,7 @@ class FrameProgram {
             const bool passClear = current.clear && current.draws.empty() && childScissor == scissor;
             if (passClear) current.clear = false;
             else flush();
-            build(layers, textures, at, end, target, passClear, childScissor);
+            build(layers, textures, at, end, target, passClear, childScissor, cut);
             continue;
           }
         }
@@ -852,7 +935,8 @@ class FrameProgram {
         if (whole_[at] || ops_.size() != firstOp) flush();
         // a color matrix or displacement reads its target wherever it draws
         if (target.seed >= 0 && effect != kPlainGroup && effect != kMaskGroup && effect != kBlurGroup &&
-            effect != kSurfaceGroup && effect != kBackdropFilterGroup && effect != kUIMaterialGroup)
+            effect != kSurfaceGroup && effect != kBackdropFilterGroup && effect != kUIMaterialGroup &&
+            effect != kClipDifferenceGroup)
           seeds_[target.seed].whole = true;
         if (effect == kBackdropFilterGroup) {
           const size_t group = at++;
@@ -901,7 +985,7 @@ class FrameProgram {
             }
             if (hasMatrix && !matrixBefore) runMatrix();
             quad(current, layers[group], cur->view, target, true,
-                 static_cast<double>(target.x) - cur->x, static_cast<double>(target.y) - cur->y);
+                 static_cast<double>(target.x) - cur->x, static_cast<double>(target.y) - cur->y, cut);
             release(content);
             release(spare);
           }
@@ -953,7 +1037,8 @@ class FrameProgram {
           seeds_.push_back({ops_.size(), target.seed, content.width, content.height});
           // its quad reads its bounds; a shadow or another effect reads past them
           const double* own = layers[group].fields;
-          if ((effect == kPlainGroup || effect == kMaskGroup) && own[kShadowSigma] <= 0 && own[kShadowColor + 3] <= 0) {
+          if ((effect == kPlainGroup || effect == kMaskGroup || effect == kClipDifferenceGroup) &&
+              own[kShadowSigma] <= 0 && own[kShadowColor + 3] <= 0) {
             const std::array<uint32_t, 4> drawn = local(content, bounds);
             sample(content.seed, {static_cast<int>(drawn[0]), static_cast<int>(drawn[1]),
                                   static_cast<int>(drawn[0] + drawn[2]), static_cast<int>(drawn[1] + drawn[3])});
@@ -974,7 +1059,13 @@ class FrameProgram {
           spaceWidth_ = bounds[2];
           spaceHeight_ = bounds[3];
         }
-        build(layers, textures, at, end, content, !seeded, bounds);
+        Cut innerCut{};
+        Cut outCut = cut;
+        if (effect == kClipDifferenceGroup) {
+          if (cut.active()) computeClipDifferenceCut(layers[group], content, innerCut);
+          else computeClipDifferenceCut(layers[group], target, outCut);
+        }
+        build(layers, textures, at, end, content, !seeded, bounds, innerCut);
         spaceWidth_ = outerWidth;
         spaceHeight_ = outerHeight;
         const std::array<uint32_t, 4> area = local(content, bounds);
@@ -995,7 +1086,7 @@ class FrameProgram {
           backing.fields[kSource] = backing.fields[kSource + 1] = 0;
           backing.fields[kSource + 2] = content.width;
           backing.fields[kSource + 3] = content.height;
-          quad(current, backing, content.view, target, false);
+          quad(current, backing, content.view, target, false, 0, 0, outCut);
         } else if (effect == kMaskGroup) {
           // a mask not yet rastered keeps nothing
           if (masked && textures[mask]) {
@@ -1004,18 +1095,18 @@ class FrameProgram {
             quad(keep, layers[mask], textures[mask], content, false);
             ops_.push_back(std::move(keep));
             quad(current, layers[group], content.view, target, true, static_cast<double>(target.x) - content.x,
-                 static_cast<double>(target.y) - content.y);
+                 static_cast<double>(target.y) - content.y, outCut);
           }
         } else if (effect == kUIMaterialGroup) {
           quad(current, layers[group], spare.view, target, true, static_cast<double>(target.x) - spare.x,
-               static_cast<double>(target.y) - spare.y);
+               static_cast<double>(target.y) - spare.y, outCut);
         } else if (effect == kDisplacementGroup) {
           displacement(current, group, content.texture, target, scissor);
         } else if (recolors(effect)) {
           colorMatrix(current, group, content, spare, target.texture, target.view, scissor, bounds);
         } else {
           quad(current, groupQuad, content.view, target, true, static_cast<double>(target.x) - content.x,
-               static_cast<double>(target.y) - content.y);
+               static_cast<double>(target.y) - content.y, outCut);
         }
         release(content);
         if (spared) release(spare);
@@ -1097,10 +1188,14 @@ class FrameProgram {
   // into `target`; a screen read samples where the fragment lands, `shiftX` and `shiftY` from
   // the target's pixels to the texture's
   void quad(Op& op, const Layer& layer, WGPUTextureView texture, const Target& target, bool screen,
-            double shiftX = 0, double shiftY = 0) {
+            double shiftX = 0, double shiftY = 0, const Cut& cut = {}) {
     const double* f = layer.fields;
     if (f[kOpacity] <= 0 && f[kShadowSigma] <= 0 && f[kShadowColor + 3] <= 0) return;
     QuadUniforms u = {};
+    for (int k = 0; k < 4; k++) {
+      u.cutRect[k] = cut.rect[k];
+      u.cutRadii[k] = cut.radii[k];
+    }
     double clip[16];
     layerToClip(layer, target.width, target.height, clip, target.x, target.y);
     for (int k = 0; k < 16; k++) u.matrix[k] = static_cast<float>(clip[k]);
@@ -1251,7 +1346,8 @@ class FrameProgram {
   // a material row: what is drawn so far, then its glass over what its target reads, then, below
   // full opacity, the glass's scratch layer at its opacity as the walk's seeded material layer
   // composites
-  void material(Op& current, size_t row, const Target& into, const std::array<uint32_t, 4>& scissor) {
+  void material(Op& current, size_t row, const Target& into, const std::array<uint32_t, 4>& scissor,
+                const Cut& cut = {}) {
     const WGPUTexture texture = into.texture;
     const WGPUTextureView target = into.view;
     const Layer& layer = (*layers_)[row];
@@ -1292,6 +1388,10 @@ class FrameProgram {
     if (!glass_.area(*m.material, layer.fields, m.affine, m.clip, m.width, m.height, m.area, &halo,
                      &depth))
       return;
+    if (cut.active() && m.area[2] > cut.rect[0] && m.area[0] < cut.rect[0] + cut.rect[2] &&
+        m.area[3] > cut.rect[1] && m.area[1] < cut.rect[1] + cut.rect[3]) {
+      m.layered = true;
+    }
     // share one full-screen blur pyramid across non-overlapping uikit glasses over the same
     // underTexture whenever nothing drawn since that pyramid's capture enters this glass's support
     if (m.material->variable.empty()) {
@@ -1363,7 +1463,7 @@ class FrameProgram {
     over.fields[kMatrix + 13] = area[1];
     over.fields[kWidth] = area[2] - area[0];
     over.fields[kHeight] = area[3] - area[1];
-    quad(current, over, glass_.layer(m.width, m.height), into, true);
+    quad(current, over, glass_.layer(m.width, m.height), into, true, 0, 0, cut);
   }
 
   // a color matrix group: what is drawn so far, the group's coverage through its shape and opacity
@@ -1384,6 +1484,7 @@ class FrameProgram {
     quad(mask, layer, content.view, spare, true);
     ops_.push_back(std::move(mask));
     float uniforms[20] = {};
+    std::array<uint32_t, 4> strip{};
     if (layer.fields[kTexture] == kPlusVibrancyGroup) {
       for (int c = 0; c < 3; c++) {
         uniforms[c * 5] = 1;
@@ -1392,6 +1493,18 @@ class FrameProgram {
       }
       uniforms[15] = static_cast<float>(layer.fields[kRecolor + 6]);
       uniforms[19] = 1;
+      if (uniforms[15] > 0 && uniforms[15] < 1) {
+        const auto box = groupBounds(layer, 0);
+        const uint32_t pad = (box[3] * 5 + 3) / 4;
+        const uint32_t top = box[1] - std::min(box[1], pad);
+        const uint32_t bottom = std::min(spaceHeight_, box[1] + box[3] + pad);
+        const uint32_t left = std::min(rl, box[0]), start = std::min(rt, top);
+        strip = {left, start, std::max(rr, box[0] + box[2]) - left, std::max(rb, bottom) - start};
+        uniforms[16] = box[0] + box[2] * 0.5f;
+        uniforms[17] = (top + bottom) * 0.5f;
+        uniforms[18] = std::max(box[2], 1u);
+        uniforms[19] = bottom - top;
+      }
     } else {
       for (int k = 0; k < 12; k++) uniforms[k] = static_cast<float>(layer.fields[kRecolor + k]);
       uniforms[15] = -1;
@@ -1399,7 +1512,7 @@ class FrameProgram {
     }
     Op recolor{target, false, false, {rl, rt, rr - rl, rb - rt}, {}};
     recolor.colorMatrix = static_cast<int>(colorMatrixOps_.size());
-    colorMatrixOps_.push_back({texture, spare.view, stage(uniforms, sizeof(uniforms))});
+    colorMatrixOps_.push_back({texture, spare.view, stage(uniforms, sizeof(uniforms)), nullptr, strip});
     ops_.push_back(std::move(recolor));
     current = Op{target, false, false, {scissor[0], scissor[1], scissor[2], scissor[3]}, {}};
   }
@@ -1696,8 +1809,9 @@ class FrameProgram {
     WGPUTextureView underView = c.sourceView;
     if (!underView) {
       // a surface larger than the frame recolors past the frame's edge
-      const uint32_t needWidth = std::max(offscreenWidth_, op.scissor[0] + op.scissor[2]);
-      const uint32_t needHeight = std::max(offscreenHeight_, op.scissor[1] + op.scissor[3]);
+      const auto* area = c.sourceRect[2] ? c.sourceRect.data() : op.scissor;
+      const uint32_t needWidth = std::max(offscreenWidth_, area[0] + area[2]);
+      const uint32_t needHeight = std::max(offscreenHeight_, area[1] + area[3]);
       if (under_.texture && (underWidth_ < needWidth || underHeight_ < needHeight)) {
         forget(under_.view);
         procs_.textureViewRelease(under_.view);
@@ -1716,11 +1830,11 @@ class FrameProgram {
       }
       WGPUTexelCopyTextureInfo source = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
       source.texture = c.target;
-      source.origin = {op.scissor[0], op.scissor[1], 0};
+      source.origin = {area[0], area[1], 0};
       WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
       destination.texture = under_.texture;
       destination.origin = source.origin;
-      WGPUExtent3D extent = {op.scissor[2], op.scissor[3], 1};
+      WGPUExtent3D extent = {area[2], area[3], 1};
       procs_.commandEncoderCopyTextureToTexture(encoder, &source, &destination, &extent);
       underView = under_.view;
     }
@@ -1866,6 +1980,66 @@ class FrameProgram {
     staging_.resize(offset + kQuadStride, 0);
     std::memcpy(staging_.data() + offset, data, size);
     return offset;
+  }
+
+  bool computeClipDifferenceCut(const Layer& layer, const Target& target, Cut& out) const {
+    const double* f = layer.fields;
+    const double* m = f + kMatrix;
+    const double s = f[kScale];
+    if (m[1] != 0.0 || m[4] != 0.0 || m[3] != 0.0 || m[7] != 0.0 || m[15] != 1.0) return false;
+    const double sx = m[0] * s, sy = m[5] * s;
+    if (!(sx > 0.0 && sy > 0.0) || std::fabs(sx - sy) >= 1e-3) return false;
+    const double ew = f[kEffectParams + 2], eh = f[kEffectParams + 3];
+    if (!(ew > 0.0 && eh > 0.0)) return false;
+    const double ax = f[kAnchorX], ay = f[kAnchorY];
+    const double l = m[12] + m[0] * (ax - s * ax) + f[kTranslateX];
+    const double t = m[13] + m[5] * (ay - s * ay) + f[kTranslateY];
+    out.rect[0] = static_cast<float>(l + sx * f[kEffectParams] - target.x);
+    out.rect[1] = static_cast<float>(t + sy * f[kEffectParams + 1] - target.y);
+    out.rect[2] = static_cast<float>(sx * ew);
+    out.rect[3] = static_cast<float>(sy * eh);
+    for (int i = 0; i < 4; ++i) out.radii[i] = static_cast<float>(sx * std::max(0.0, f[kRecolor + i]));
+    return true;
+  }
+
+  bool passthroughClipDifferenceGroup(const Layer& layer, const std::array<uint32_t, 4>& scissor,
+                                      const Target& target, std::array<uint32_t, 4>& outScissor,
+                                      Cut& outCut) const {
+    const double* f = layer.fields;
+    if (f[kOpacity] != 1.0) return false;
+    if (f[kShadowSigma] != 0.0 || f[kShadowColor + 3] != 0.0) return false;
+    if (f[kRadius] != 0.0 || f[kCornerRadii] != 0.0 || f[kCornerRadii + 1] != 0.0 ||
+        f[kCornerRadii + 2] != 0.0)
+      return false;
+    if (!computeClipDifferenceCut(layer, target, outCut)) return false;
+    const double* m = f + kMatrix;
+    const double s = f[kScale], sx = m[0] * s, sy = m[5] * s;
+    const double ax = f[kAnchorX], ay = f[kAnchorY];
+    const double l = m[12] + m[0] * (ax - s * ax) + f[kTranslateX];
+    const double t = m[13] + m[5] * (ay - s * ay) + f[kTranslateY];
+    const double r = l + sx * f[kWidth];
+    const double b = t + sy * f[kHeight];
+    const double sl = scissor[0], st = scissor[1];
+    const double sr = sl + scissor[2], sb = st + scissor[3];
+    const auto aligned = [](double v, double lo, double hi) {
+      return v <= lo || v >= hi || std::fabs(v - std::round(v)) < 1e-3;
+    };
+    if (!aligned(l, sl, sr) || !aligned(t, st, sb) || !aligned(b, st, sb)) return false;
+    const double cx = outCut.rect[0] + target.x;
+    const double cy = outCut.rect[1] + target.y;
+    const double cw = outCut.rect[2], ch = outCut.rect[3];
+    const double leftReach = std::max(outCut.radii[0], outCut.radii[3]);
+    const bool rightCoveredByCut =
+        cx + leftReach <= r + 1e-3 && cx + cw >= std::ceil(r) - 1e-3 &&
+        cy <= t + 1e-3 && cy + ch >= b - 1e-3;
+    if (!aligned(r, sl, sr) && !rightCoveredByCut) return false;
+    const double cl = std::clamp(std::round(l), sl, sr);
+    const double ct = std::clamp(std::round(t), st, sb);
+    const double cr = std::clamp(rightCoveredByCut ? std::ceil(r) : std::round(r), cl, sr);
+    const double cb = std::clamp(std::round(b), ct, sb);
+    outScissor = {static_cast<uint32_t>(cl), static_cast<uint32_t>(ct),
+                  static_cast<uint32_t>(cr - cl), static_cast<uint32_t>(cb - ct)};
+    return true;
   }
 
   // an opaque axis-aligned rectangular plain group with integer edges draws directly into its target
@@ -2056,6 +2230,7 @@ class FrameProgram {
   static constexpr int kPoolIdleEncodes = 1800;
   // the groups this encode draws into a surface-sized offscreen, by row
   std::vector<bool> whole_;
+  std::vector<bool> noClipPass_;
   std::vector<Seed> seeds_;
   // the capture material ops this frame by material id, which variable blurs name as their group
   std::unordered_map<uint32_t, size_t> captureRows_;

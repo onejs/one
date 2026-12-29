@@ -134,7 +134,7 @@ bool classificationCurrent(const Walk& walk, int slot, double pathGen) {
     const double stamp = paintClassificationStamp(d);
     return peach_paint::nodeFacts(slot).classifiedDark == bool(static_cast<int64_t>(walk.paintEpoch) & 1) &&
         stamp >= d[box ? kSelfGen : kSubGen] && stamp >= pathGen && stamp >= walk.floor &&
-        !(peach_paint::shadowBackdropWatched(slot) && peach_paint::policySamplesBackdrop(slot, true));
+        !(peach_paint::shadowBackdropWatched(slot) && peach_paint::policyShadowNeedsBox(slot, true));
 }
 
 static const OverviewCache* retainedOverview(int slot, int flags) {

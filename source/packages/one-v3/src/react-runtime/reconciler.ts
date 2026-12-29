@@ -1045,11 +1045,7 @@ class RuntimeRoot<I, C, H> {
     ) {
       if (!this.#defaultFramePending) {
         this.#defaultFramePending = true
-        this.defaultUpdateSchedule(() => {
-          this.#defaultFramePending = false
-          this.#addLane(Default, false, false)
-          this.#scheduleConcurrent()
-        })
+        this.defaultUpdateSchedule(this.#endDefaultWait)
       }
       return
     }
@@ -1133,6 +1129,13 @@ class RuntimeRoot<I, C, H> {
     this.#release()
   }
 
+  #endDefaultWait = () => {
+    if (!this.#defaultFramePending) return
+    this.#defaultFramePending = false
+    this.#addLane(Default, false, false)
+    this.#scheduleConcurrent()
+  }
+
   #scheduleConcurrent() {
     this.#cancel ??= this.options.scheduler.schedule(this.#runConcurrent)
   }
@@ -1165,14 +1168,19 @@ class RuntimeRoot<I, C, H> {
   }
 
   // as in react, a default update does not interrupt a transition, but for one nobody sees
+  #transitionFirst(): boolean {
+    const pass = this.#work
+    return (
+      this.#transitionNext ||
+      (pass?.lane === Transition && !pass.unseen && !this.#invalidated)
+    )
+  }
+
   #nextLane(): Lane | 0 {
     const lanes = this.#lanes
     if (lanes & Store) return Store
-    const pass = this.#work
-    const transitionFirst =
-      this.#transitionNext ||
-      (pass?.lane === Transition && !pass.unseen && !this.#invalidated)
-    if (lanes & Default && !(lanes & Transition && transitionFirst)) return Default
+    if (lanes & Default && !(lanes & Transition && this.#transitionFirst()))
+      return Default
     return lanes & Transition ? Transition : 0
   }
 
@@ -1206,6 +1214,9 @@ class RuntimeRoot<I, C, H> {
     let committed: Fiber<I, C, H>
     try {
       if (this.#lanes & Urgent) this.flushUrgent()
+      // a default update waiting for its frame goes now, so a transition neither passes it nor waits
+      if (this.#lanes & Transition && !this.#unseenOnly && !this.#transitionFirst())
+        this.#endDefaultWait()
       if (this.#storeFrame === 'due' && !this.#storesWait()) {
         this.#storeFrame = null
         this.#scheduleStores(Store)

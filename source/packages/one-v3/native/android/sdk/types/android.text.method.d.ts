@@ -6,7 +6,7 @@ import type { Editable as android_text_Editable, Layout as android_text_Layout, 
 import type { ActionMode as android_view_ActionMode, ActionMode_Callback as android_view_ActionMode_Callback, ContextMenu as android_view_ContextMenu, ContextMenu_ContextMenuInfo as android_view_ContextMenu_ContextMenuInfo, KeyEvent as android_view_KeyEvent, KeyboardShortcutGroup as android_view_KeyboardShortcutGroup, Menu as android_view_Menu, MenuItem as android_view_MenuItem, MotionEvent as android_view_MotionEvent, SearchEvent as android_view_SearchEvent, View as android_view_View, WindowManager_LayoutParams as android_view_WindowManager_LayoutParams } from 'one/android/android.view'
 import type { AccessibilityEvent as android_view_accessibility_AccessibilityEvent } from 'one/android/android.view.accessibility'
 import type { AdapterView as android_widget_AdapterView, TextView as android_widget_TextView } from 'one/android/android.widget'
-import type { CharSequence as java_lang_CharSequence, Enum as java_lang_Enum, Object as java_lang_Object } from 'one/android/java.lang'
+import type { CharSequence as java_lang_CharSequence, Class as java_lang_Class, Enum as java_lang_Enum, Object as java_lang_Object } from 'one/android/java.lang'
 import type { List as java_util_List, Locale as java_util_Locale } from 'one/android/java.util'
 type $Implement<T> = T | Partial<T>
 export declare class ArrowKeyMovementMethod extends BaseMovementMethod {
@@ -362,6 +362,9 @@ export declare class TextKeyListener_Capitalize extends java_lang_Enum<TextKeyLi
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : TextKeyListener_Capitalize
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : TextKeyListener_Capitalize[]
   static readonly CHARACTERS: TextKeyListener_Capitalize
   static readonly NONE: TextKeyListener_Capitalize
   static readonly SENTENCES: TextKeyListener_Capitalize

@@ -583,7 +583,7 @@ static NSIndexSet* PeachMovedTableRows(NSArray<NSString*>* previous, NSArray<NSS
     if (!attached) {
       owner->_windowAttachPending = NO;
       [owner endInterruptedScroll];
-      [owner prepareDetachedReturn];
+      [owner prepareDetachedReturnKeepingRasters:NO];
     } else if (!owner->_mounting && !owner->_navigationViewportPrepared) {
       owner->_windowAttachPending = YES;
       // defer off UIKit's didMoveToWindow walk so navigation transitions never flush
@@ -992,7 +992,7 @@ static NSIndexSet* PeachMovedTableRows(NSArray<NSString*>* previous, NSArray<NSS
   }
 }
 
-- (void)prepareDetachedReturn {
+- (void)prepareDetachedReturnKeepingRasters:(BOOL)keep {
   if (_coveringCoordinator || _table.window ||
       (!_navigationSelectionPending && _mountedRows.empty() && !_retainedRowsHost.subviews.count)) return;
   __weak PeachTableList* weakSelf = self;
@@ -1000,8 +1000,13 @@ static NSIndexSet* PeachMovedTableRows(NSArray<NSString*>* previous, NSArray<NSS
     PeachTableList* owner = weakSelf;
     if (!owner || !owner->_table || owner->_table.window) return;
     if ([owner prepareNavigationSelection]) [owner updateRange];
-    [owner discardDetachedRowsFrom:0 deferRemaining:40];
+    if (keep) [owner->_retainedRowsHost releaseParkedRows];
+    else [owner discardDetachedRowsFrom:0 deferRemaining:40];
   });
+}
+
+- (void)discardDetachedRowsInRoute:(UIView*)route {
+  if ([_table isDescendantOfView:route]) [self discardDetachedRowsFrom:0 deferRemaining:40];
 }
 
 - (void)releaseParkedRowsInRoute:(UIView*)route {
@@ -1019,7 +1024,8 @@ static NSIndexSet* PeachMovedTableRows(NSArray<NSString*>* previous, NSArray<NSS
     PeachTableList* owner = weakSelf;
     if (!owner || owner->_coveringCoordinator != covering) return;
     owner->_coveringCoordinator = nil;
-    if (!context.isCancelled) [owner prepareDetachedReturn];
+    // navigation owns raster lifetime for the covered route, including its rows outside the layer tree.
+    if (!context.isCancelled) [owner prepareDetachedReturnKeepingRasters:YES];
   }]) _coveringCoordinator = coordinator;
 }
 
@@ -1150,12 +1156,16 @@ static NSIndexSet* PeachMovedTableRows(NSArray<NSString*>* previous, NSArray<NSS
   }];
   for (size_t start = 0; start < departing.size();) {
     const auto& row = departing[start];
+    NSNumber* index = [self indexForKey:keys[row.row]];
+    if (index && [self visibleCellAtRow:index.integerValue]) {
+      ++start;
+      continue;
+    }
     UIView* host = [[UIView alloc] init];
     host.userInteractionEnabled = NO;
     host.accessibilityElementsHidden = YES;
-    if (NSNumber* index = [self indexForKey:keys[row.row]]) {
+    if (index) {
       ++start;
-      if ([self visibleCellAtRow:index.integerValue]) continue;
       NSIndexPath* path = [NSIndexPath indexPathForRow:index.integerValue inSection:0];
       const CGFloat y = CGRectGetMinY(row.frame) + scrolled;
       const CGFloat travel = std::clamp(CGRectGetMinY([_table rectForRowAtIndexPath:path]) - y, -reach, reach);
@@ -1232,18 +1242,6 @@ static NSIndexSet* PeachMovedTableRows(NSArray<NSString*>* previous, NSArray<NSS
   for (NSIndexPath* path in reflow ? [_table indexPathsForRowsInRect:nearViewport] : nil) {
     if (path.row < (NSInteger)_mountedKeys.count)
       oldFrames[_mountedKeys[path.row]] = [NSValue valueWithCGRect:[_table rectForRowAtIndexPath:path]];
-  }
-  NSArray<NSString*>* departingKeys = _mountedKeys;
-  std::vector<PeachDepartingRow> departing;
-  if (reflow && _keysDirty) {
-    NSSet<NSString*>* kept = [NSSet setWithArray:_keys];
-    const BOOL grows = _keys.count > _mountedKeys.count;
-    for (NSIndexPath* path in _table.indexPathsForVisibleRows) {
-      if (path.row >= (NSInteger)_mountedKeys.count) continue;
-      if (!grows && [kept containsObject:_mountedKeys[path.row]]) continue;
-      UIView* picture = [[_table cellForRowAtIndexPath:path].contentView snapshotViewAfterScreenUpdates:NO];
-      if (picture) departing.push_back({picture, path.row, [_table rectForRowAtIndexPath:path]});
-    }
   }
   const BOOL anchors = peach_core_impl::cssStyleScrollPresentation(_core, slot).overflowAnchor;
   const BOOL preserveOffset = !_commandScrolling && !anchors && _hasMountedTable;
@@ -1461,6 +1459,34 @@ static NSIndexSet* PeachMovedTableRows(NSArray<NSString*>* previous, NSArray<NSS
         continue;
       visibleHeightChanged = YES;
       break;
+    }
+  }
+
+  NSArray<NSString*>* departingKeys = _mountedKeys;
+  std::vector<PeachDepartingRow> departing;
+  if (reflow && _keysDirty) {
+    const BOOL grows = _keys.count > _mountedKeys.count;
+    // snapshotting crosses into the render server. rows that still fit below
+    // the scroll anchor after measurement animate on their own cells.
+    NSNumber* anchor = [self indexForKey:anchorKey];
+    NSRange staying = NSMakeRange(anchor.unsignedIntegerValue, 0);
+    const UIEdgeInsets inset = _table.adjustedContentInset;
+    if (grows && (followTop || anchor) && inset.top >= 0 && inset.bottom >= 0) {
+      CGFloat y = followTop ? CGRectGetHeight(_table.tableHeaderView.frame) + inset.top : anchorPosition;
+      while (NSMaxRange(staying) < _keys.count) {
+        const CGFloat height = [self heightForRow:NSMaxRange(staying)];
+        if (height <= 0 || y + height > CGRectGetHeight(_table.bounds)) break;
+        if (y < 0) ++staying.location;
+        else ++staying.length;
+        y += height;
+      }
+    }
+    for (NSIndexPath* path in _table.indexPathsForVisibleRows) {
+      if (path.row >= (NSInteger)_mountedKeys.count) continue;
+      NSNumber* index = [self indexForKey:_mountedKeys[path.row]];
+      if (index && (!grows || NSLocationInRange(index.unsignedIntegerValue, staying))) continue;
+      UIView* picture = [[_table cellForRowAtIndexPath:path].contentView snapshotViewAfterScreenUpdates:NO];
+      if (picture) departing.push_back({picture, path.row, [_table rectForRowAtIndexPath:path]});
     }
   }
 
@@ -2343,6 +2369,12 @@ void PeachReleaseParkedTableRowsInView(UIView* route) {
   if (!route) return;
   for (PeachTableList* list in PeachTableList.activeTables.allObjects) {
     [list releaseParkedRowsInRoute:route];
+  }
+}
+
+void PeachDiscardDetachedTableRowsInView(UIView* route) {
+  for (PeachTableList* list in PeachTableList.activeTables.allObjects) {
+    [list discardDetachedRowsInRoute:route];
   }
 }
 

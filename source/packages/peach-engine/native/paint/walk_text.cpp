@@ -38,7 +38,12 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
     const bool input = (geometryFlags & text::kInput) && owner >= 0;
     const bool inputPadding = input && (geometryFlags & text::kInputPadding);
     const bool inlineField = input && owner == slot;
-    const double selectionY = contentY + (inlineField ? g[text::kOffsetY] : 0);
+    double inlineScrollY = inlineField && std::isfinite(doubles(slot)[kScrollY]) ? doubles(slot)[kScrollY] : 0.0;
+    if (inlineField && inlineScrollY != 0.0) {
+        const double textHeight = rich ? rich->height() : record.paragraph->getHeight();
+        inlineScrollY = std::clamp(inlineScrollY, 0.0, std::max(0.0, textHeight - g[text::kHeight]));
+    }
+    const double selectionY = contentY + (inlineField ? g[text::kOffsetY] - inlineScrollY : 0);
     using peach_text_input::PaintStage;
     const auto selection = [&](PaintStage stage, uint32_t options = 0) {
         // the empty caret aligns in the field, independently of the placeholder glyphs
@@ -47,18 +52,28 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
         const double selectionX = placeholder ? contentX - g[text::kClipOffset] : contentX;
         peach_text_input::paintTextInput(stage, slot, canvas, selectionX, selectionY, walkDpr, options);
     };
-    if (!rich) selection(PaintStage::highlight);
-    x += record.padLeft;
-    y += record.padTop;
     const auto button = inlineField && peach_text_input::clearButton
         ? peach_text_input::clearButton(slot) : peach_text_input::ClearButton{};
-    const bool clips = record.clip || inputPadding || button.paint;
+    const bool clips = record.clip || inputPadding || button.paint || inlineScrollY > 0;
+    if (!rich) {
+        if (inlineField && clips) {
+            canvas->save();
+            canvas->clipRect(SkRect::MakeLTRB(boxX, contentY - 1, boxX + record.boxWidth, contentY + g[text::kHeight] + 2),
+                             SkClipOp::kIntersect, false);
+            selection(PaintStage::highlight);
+            canvas->restore();
+        } else {
+            selection(PaintStage::highlight);
+        }
+    }
+    x += record.padLeft;
+    y += record.padTop;
     if (clips) {
         double left = x, top = y, width = record.maxWidth, height = record.contentHeight;
         if (input) {
             const bool host = geometryFlags & text::kHostClip;
-            left = boxX + g[text::kPadLeft] + doubles(owner)[kScrollX] - (host ? g[text::kPadLeft] : 0);
-            top = contentY + doubles(owner)[kScrollY];
+            left = boxX + g[text::kPadLeft] + (inlineField ? 0.0 : doubles(owner)[kScrollX]) - (host ? g[text::kPadLeft] : 0);
+            top = contentY + (inlineField ? 0.0 : doubles(owner)[kScrollY]);
             height = g[text::kFittedHeight];
             if (inputPadding) {
                 top += record.inputPadTop - (owner == slot ? 0 : doubles(slot)[kY]);
@@ -76,7 +91,7 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
         canvas->clipRect(SkRect::MakeLTRB(left, top, left + width, top + height), SkClipOp::kIntersect, false);
     }
     const double originX = x + record.clipOffset + record.offsetX;
-    const double originY = y + record.offsetY;
+    const double originY = y + record.offsetY - inlineScrollY;
     if (geometryFlags & text::kSwiftPlaceholder) {
         if (record.underlay) {
             SkAutoCanvasRestore restore(canvas, true);
@@ -116,7 +131,8 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
             record.numericOffsetX, record.numericOffsetY, g[text::kHeight], record.dpr);
 #endif
     if (!numeric) {
-        if (record.backing) {
+        const bool useBacking = record.backing && inlineScrollY == 0.0;
+        if (useBacking) {
             // sample in backing coordinates so a fractional translation keeps the same phase across the line.
             const auto& image = record.backing->image;
             const double dpr = std::isfinite(record.dpr) && record.dpr > 0 ? record.dpr : 1.0;
@@ -134,7 +150,7 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
             if (rich) rich->draw(canvas, originX, baselineY, pendingDeviceScale);
             else paintParagraph(canvas, record, originX, baselineY, static_cast<float>(pendingDeviceScale));
         }
-        if (record.overlay && !record.backing) {
+        if (record.overlay && !useBacking) {
             canvas->save();
             canvas->translate(originX, originY);
             canvas->drawPicture(record.overlay);
@@ -150,7 +166,17 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
     if (button.paint) button.paint(canvas, boxX + button.centerX, boxY + button.centerY, button.font);
     selection(PaintStage::handles,
               inlineField && paintFieldSelection(slot) != slot ? 0 : peach_text_input::textHandlesOnly);
-    if (!(flags & 7)) selection(PaintStage::caret);
+    if (!(flags & 7)) {
+        if (inlineField && clips) {
+            canvas->save();
+            canvas->clipRect(SkRect::MakeLTRB(boxX, contentY - 1, boxX + record.boxWidth, contentY + g[text::kHeight] + 2),
+                             SkClipOp::kIntersect, false);
+            selection(PaintStage::caret);
+            canvas->restore();
+        } else {
+            selection(PaintStage::caret);
+        }
+    }
 }
 
 // an ios field paints its text's selection handles over its children, outside its clip
@@ -160,10 +186,15 @@ void drawFieldHandles(SkCanvas* canvas, int slot, double x, double y, double dpr
     namespace text = peach_text_paint;
     const double* d = doubles(slot);
     const double* g = rec->geometry;
+    double scrollY = peach_text_input::isField(slot) && std::isfinite(d[kScrollY]) ? d[kScrollY] : 0.0;
+    if (scrollY != 0.0 && (rec->attributed || rec->paragraph)) {
+        const double textHeight = rec->attributed ? rec->attributed->height() : rec->paragraph->getHeight();
+        scrollY = std::clamp(scrollY, 0.0, std::max(0.0, textHeight - g[text::kHeight]));
+    }
     peach_text_input::paintTextInput(
             peach_text_input::PaintStage::handles, slot, canvas,
             x + d[kX] + g[text::kPadLeft] + g[text::kClipOffset] + g[text::kShiftX],
-            y + d[kY] + g[text::kPadTop] + (peach_text_input::isField(slot) ? g[text::kOffsetY] : 0), dpr);
+            y + d[kY] + g[text::kPadTop] + (peach_text_input::isField(slot) ? g[text::kOffsetY] - scrollY : 0), dpr);
 }
 
 // the node's own matrix under the canvas's, at its painted origin

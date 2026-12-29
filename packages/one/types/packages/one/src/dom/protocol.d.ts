@@ -39,6 +39,8 @@ export type DOMMessage = Envelope & ({
     type: 'handle';
     methods: string[];
 } | {
+    type: 'focus';
+} | {
     type: 'size';
     width: number;
     height: number;

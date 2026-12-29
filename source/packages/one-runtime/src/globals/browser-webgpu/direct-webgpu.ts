@@ -71,17 +71,139 @@ function browserWebGpuClasses(): DirectWebGpuClasses | undefined {
   }
 }
 
-// webkit frees a destroyed texture's metal memory when its js wrappers are collected, and the
-// wrappers are too small to start a collection. an unused buffer as large as the textures
-// waiting on it counts toward the next one. small textures still occupy metal tile pages, so
-// count at least 64 KB per texture, and let trim flush a nudge once wgpuTextureRelease runs.
-const COLLECTED_TEXTURE_BYTES = 32 * 1024 * 1024
-const TRIM_COLLECT_BYTES = 128 * 1024 * 1024
+// webkit frees a destroyed texture's metal memory when its js wrappers are collected.
+// JSC's Heap::collectIfNecessaryOrDefer skips GC when lastOversized / bytesAllocatedThisCycle > 1/3
+// (oversizedAllocationThreshold = 64 KiB) and Heap::addReference checks GC before didAllocate.
+// flush any pending full GC with a tiny buffer on stack ([B, K, K]), trigger an eden GC with B
+// on the C++ stack ([B, K, B]) so remainingHeapSize drops below 1/3 and sets shouldDoFullCollection,
+// drop B on return, and flush the full GC with K on stack ([K, K]) so maxHeapSize resets cleanly
+// with zero physical pages faulted.
 const MIN_COLLECTED_TEXTURE_BYTES = 64 * 1024
-function destroyAndCollect(destroy: (texture: GPUTexture) => void) {
+const AUTO_COLLECT_BYTES = 48 * 1024 * 1024
+const AUTO_COLLECT_DEBOUNCE_MS = 150
+const AUTO_COLLECT_COOLDOWN_MS = 1500
+const DESKTOP_TRIM_BYTES = [1024 * 1024 * 1024, 1024 * 1024 * 1024] as const
+const CONSTRAINED_TRIM_BYTES = [256 * 1024 * 1024, 512 * 1024 * 1024] as const
+const TRIM_TRIGGER_BYTES = 128 * 1024
+const TRIM_ESCALATION_MS = 80
+function pulseBuffer(bytes: number): boolean {
+  try {
+    return new ArrayBuffer(bytes).byteLength !== 0
+  } catch {
+    return false
+  }
+}
+export function pulseWebKitFullCollection(pulseBytes: number): boolean {
+  return (
+    pulseBuffer(pulseBytes) &&
+    pulseBuffer(TRIM_TRIGGER_BYTES) &&
+    pulseBuffer(TRIM_TRIGGER_BYTES) &&
+    pulseBuffer(pulseBytes) &&
+    pulseBuffer(TRIM_TRIGGER_BYTES) &&
+    pulseBuffer(pulseBytes) &&
+    pulseBuffer(TRIM_TRIGGER_BYTES) &&
+    pulseBuffer(TRIM_TRIGGER_BYTES)
+  )
+}
+function destroyAndCollect(
+  create: (device: GPUDevice, descriptor: GPUTextureDescriptor) => GPUTexture,
+  destroy: (texture: GPUTexture) => void,
+  desktopHeap: boolean,
+) {
   let waiting = 0
   let destroyedSinceCollect = false
+  let nextTextureSeq = 0
+  let nextCanaryGen = 0
+  let activeCanaryGen = 0
+  let activeCanarySeq = Infinity
+  let activePumpId = 0
+  let lastCollectAt = 0
+  let escalationTimer: ReturnType<typeof setTimeout> | undefined
+  let autoCollectTimer: ReturnType<typeof setTimeout> | undefined
+  const textureAge = new WeakMap<GPUTexture, number>()
+  const canaryToken = {}
+  const pulseSizes = desktopHeap ? DESKTOP_TRIM_BYTES : CONSTRAINED_TRIM_BYTES
+  const cancelPending = () => {
+    activePumpId++
+    if (autoCollectTimer !== undefined) {
+      clearTimeout(autoCollectTimer)
+      autoCollectTimer = undefined
+    }
+    if (escalationTimer !== undefined) {
+      clearTimeout(escalationTimer)
+      escalationTimer = undefined
+      if (activeCanaryGen !== 0) destroyedSinceCollect = true
+    }
+  }
+  const canaryRegistry =
+    typeof FinalizationRegistry === 'function'
+      ? new FinalizationRegistry<number>((gen) => {
+          if (gen !== activeCanaryGen) return
+          const duringEscalation = escalationTimer !== undefined
+          activeCanaryGen = 0
+          activeCanarySeq = Infinity
+          if (!duringEscalation) {
+            waiting = 0
+            destroyedSinceCollect = false
+          }
+          cancelPending()
+          if (waiting >= AUTO_COLLECT_BYTES) scheduleAutoCollect()
+        })
+      : null
+  const collectPending = () => {
+    cancelPending()
+    if (!destroyedSinceCollect) return
+    waiting = 0
+    destroyedSinceCollect = false
+    lastCollectAt = Date.now()
+    if (!canaryRegistry || activeCanaryGen === 0) {
+      pulseWebKitFullCollection(pulseSizes[0])
+      return
+    }
+    const pumpId = ++activePumpId
+    let attempt = 0
+    const pump = () => {
+      escalationTimer = undefined
+      if (pumpId !== activePumpId || activeCanaryGen === 0) {
+        if (waiting >= AUTO_COLLECT_BYTES) scheduleAutoCollect()
+        return
+      }
+      if (attempt >= pulseSizes.length) {
+        if (waiting >= AUTO_COLLECT_BYTES) scheduleAutoCollect()
+        return
+      }
+      const pulseBytes = pulseSizes[attempt++]!
+      if (!pulseWebKitFullCollection(pulseBytes)) return
+      if (pumpId !== activePumpId || activeCanaryGen === 0) {
+        if (waiting >= AUTO_COLLECT_BYTES) scheduleAutoCollect()
+        return
+      }
+      if (attempt >= pulseSizes.length) {
+        if (waiting >= AUTO_COLLECT_BYTES) scheduleAutoCollect()
+        return
+      }
+      escalationTimer = setTimeout(pump, TRIM_ESCALATION_MS)
+    }
+    pump()
+  }
+  const scheduleAutoCollect = () => {
+    if (autoCollectTimer !== undefined || escalationTimer !== undefined) return
+    const delay = Math.max(
+      AUTO_COLLECT_DEBOUNCE_MS,
+      AUTO_COLLECT_COOLDOWN_MS - (Date.now() - lastCollectAt),
+    )
+    autoCollectTimer = setTimeout(() => {
+      autoCollectTimer = undefined
+      if (waiting >= AUTO_COLLECT_BYTES) collectPending()
+    }, delay)
+  }
   return {
+    cancelPending,
+    create(device: GPUDevice, descriptor: GPUTextureDescriptor) {
+      const texture = create(device, descriptor)
+      textureAge.set(texture, ++nextTextureSeq)
+      return texture
+    },
     destroy(texture: GPUTexture) {
       const bytes =
         texture.width *
@@ -91,17 +213,20 @@ function destroyAndCollect(destroy: (texture: GPUTexture) => void) {
         (texture.format.startsWith('rgba16') ? 8 : 4)
       waiting += Math.max(MIN_COLLECTED_TEXTURE_BYTES, bytes)
       destroyedSinceCollect = true
+      const seq = textureAge.get(texture) ?? ++nextTextureSeq
+      textureAge.delete(texture)
+      // track the oldest uncollected destroyed texture so an eden collection of a
+      // newly created scratch texture never masquerades as an old-space sweep.
+      if (canaryRegistry && (activeCanaryGen === 0 || seq < activeCanarySeq)) {
+        if (activeCanaryGen !== 0) canaryRegistry.unregister(canaryToken)
+        activeCanaryGen = ++nextCanaryGen
+        activeCanarySeq = seq
+        canaryRegistry.register(texture, activeCanaryGen, canaryToken)
+      }
       destroy(texture)
-      if (waiting < COLLECTED_TEXTURE_BYTES) return
-      new ArrayBuffer(waiting)
-      waiting = 0
+      if (waiting >= AUTO_COLLECT_BYTES) scheduleAutoCollect()
     },
-    collectPending() {
-      if (!destroyedSinceCollect) return
-      new ArrayBuffer(Math.max(waiting, TRIM_COLLECT_BYTES))
-      waiting = 0
-      destroyedSinceCollect = false
-    },
+    collectPending,
   }
 }
 
@@ -109,6 +234,7 @@ function destroyAndCollect(destroy: (texture: GPUTexture) => void) {
 // target goes to the next request for the same kind instead, blank as a new texture is.
 const REUSED_TEXTURE_BYTES = 1024 * 1024
 const KEPT_TEXTURE_BYTES = 48 * 1024 * 1024
+const CONSTRAINED_KEPT_TEXTURE_BYTES = 24 * 1024 * 1024
 const KEPT_OF_A_KIND = 2
 const KEPT_MS = 2000
 const RENDER_ATTACHMENT = 0x10
@@ -116,6 +242,7 @@ const TRANSIENT_ATTACHMENT = 0x20
 function reuseRenderTargets(
   create: (device: GPUDevice, descriptor: GPUTextureDescriptor) => GPUTexture,
   destroy: (texture: GPUTexture) => void,
+  maxKeptBytes = KEPT_TEXTURE_BYTES,
 ) {
   // late releases from a previous device must never enter the current pool.
   let reusable = new WeakSet<GPUDevice | GPUTexture>()
@@ -176,7 +303,7 @@ function reuseRenderTargets(
     },
     destroy(texture: GPUTexture) {
       const bytes = bytesOf(texture)
-      if (!reusable.delete(texture) || keptBytes + bytes > KEPT_TEXTURE_BYTES) {
+      if (!reusable.delete(texture) || keptBytes + bytes > maxKeptBytes) {
         destroy(texture)
         return
       }
@@ -199,7 +326,7 @@ export function prepareDirectWebGpu(
   enums: WebGpuEnums,
   classes?: DirectWebGpuClasses,
   useCanvasPrototype = true,
-  reuseTextures = false,
+  reuseTextures: boolean | 'constrained' = false,
 ) {
   const formats = enums['texture format']
   if (!formats) throw new Error('missing WebGPU texture format table')
@@ -303,12 +430,20 @@ export function prepareDirectWebGpu(
       }
   const tex = proto(webGpu?.GPUTexture)
   const webkit = /AppleWebKit(?!.*Chrom)/.test(globalThis.navigator?.userAgent ?? '')
-  const collector = webkit ? destroyAndCollect(tex('destroy')) : null
+  const desktopHeap = reuseTextures === true
+  const collector = webkit
+    ? destroyAndCollect(createNewTexture, tex('destroy'), desktopHeap)
+    : null
+  const createTrackedTexture = collector ? collector.create : createNewTexture
   const destroyNow = collector ? collector.destroy : tex('destroy')
   const textures =
-    webkit && reuseTextures
-      ? reuseRenderTargets(createNewTexture, destroyNow)
-      : { create: createNewTexture, destroy: destroyNow, release: () => {} }
+    webkit && reuseTextures !== false
+      ? reuseRenderTargets(
+          createTrackedTexture,
+          destroyNow,
+          desktopHeap ? KEPT_TEXTURE_BYTES : CONSTRAINED_KEPT_TEXTURE_BYTES,
+        )
+      : { create: createTrackedTexture, destroy: destroyNow, release: () => {} }
   const queue = proto(webGpu?.GPUQueue)
   const buf = proto(webGpu?.GPUBuffer)
   const enc = proto(webGpu?.GPUCommandEncoder)
@@ -490,11 +625,21 @@ export function prepareDirectWebGpu(
       })
     },
   }
+  let trimTimer: ReturnType<typeof setTimeout> | undefined
   return {
     imports: { peachWebGpu: imports },
-    trimTextures() {
+    trimTextures(active = true) {
+      clearTimeout(trimTimer)
+      trimTimer = undefined
+      collector?.cancelPending()
+      if (!active) return
       textures.release()
-      if (collector) setTimeout(() => collector.collectPending(), 0)
+      if (collector) {
+        trimTimer = setTimeout(() => {
+          trimTimer = undefined
+          collector.collectPending()
+        }, 0)
+      }
     },
     initialize(exports: WebAssembly.Exports, synchronous = false) {
       const {

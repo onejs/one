@@ -1,6 +1,5 @@
 #pragma once
 #include "../peach_core_scroll.h"
-#include "../../layout/swift_layout.h"
 #include "scroll_physics.h"
 #include "scroll_sticky.h"
 #include <array>
@@ -10,6 +9,11 @@
 #include <span>
 #include <string>
 #include <vector>
+
+namespace peach_swift {
+struct Insets;
+struct Padding;
+}
 
 namespace peach::scroll {
 constexpr uint32_t kScrollOffsetDispositionMask = 3;
@@ -25,6 +29,9 @@ constexpr uint32_t kScrollListRow = 1u << 4;
 constexpr uint32_t kScrollIgnoresStatusBar = 1u << 5;
 // the scroll declares a hard top edge effect, which a bar draws even without a title
 constexpr uint32_t kScrollHardTopEdge = 1u << 6;
+constexpr uint32_t kScrollImmediateTouches = 1u << 8;
+constexpr uint32_t kScrollBlockDiscreteWheel = 1u << 9;
+constexpr uint32_t kScrollBlockContinuousWheel = 1u << 10;
 constexpr uint32_t kScrollIndicatorMask =
     PEACH_SCROLL_NO_HORIZONTAL_INDICATOR | PEACH_SCROLL_NO_VERTICAL_INDICATOR;
 enum KeyboardDismissMode : uint32_t {
@@ -37,7 +44,12 @@ enum ScrollConfigWord : size_t {
   kScrollBounce = 6,
   kScrollRefreshDecoration = 18,
   kScrollJsHostFlags = 21,
+  kScrollInsetTop = 34,
+  kScrollAutomaticTop = 38,
   kScrollSnapAlignment = 46,
+  kScrollHasCollapseBand = 51,
+  kScrollCollapseStart = 52,
+  kScrollCollapseEnd = 53,
   kScrollSnapCount = 54,
   kScrollRefreshBaseTopInset = 55,
   kScrollRefreshProgressViewOffset = 56,
@@ -54,12 +66,6 @@ struct ControllerState {
   // controller values, transport address, worker flags and cumulative content shift
   double lanes[kCaughtByTouchAt + 1] = {};
   bool moved = false;
-};
-struct SceneController {
-  virtual ~SceneController() = default;
-  virtual void retire() = 0;
-  virtual std::span<const double> publishedConfig(std::span<const double> config,
-                                                  std::vector<double>& scratch) const = 0;
 };
 struct SceneDragCandidate {
   DragCandidate drag;
@@ -82,7 +88,8 @@ ControllerState* const* controllerStateAddresses(size_t capacity);
 void configureController(int slot, const double* values, size_t count);
 void setNavigationInsets(peach_node node, double top, double bottom, bool reservedTitle = false,
                          double largeTitleHeight = 0);
-void setLargeTitle(peach_node node, double height, double topGap);
+void setLargeTitle(peach_node node, double height, double topGap, double barInset, double opensPast = 0,
+                   double searchRow = 0);
 void setControllerBottomInset(peach_node node, double bottom);
 bool stageSwiftLayoutInsets(int slot, peach_swift::Insets insets);
 bool swiftLayoutInsetsChanged(const SceneController& controller);

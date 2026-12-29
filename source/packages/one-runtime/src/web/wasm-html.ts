@@ -6,6 +6,7 @@ import { utf8 } from './client'
 import {
   AccessibilityFlag,
   AccessibilityRelations,
+  modifierKeys,
   type AccessibilityDetails,
 } from './coreContract'
 import { decodeNativeText } from './wasm-memory'
@@ -460,10 +461,7 @@ export function attachWasmFocus<T extends PeachCore>(host: T) {
       type: v.getUint32(pointer, true) ? 'keyup' : 'keydown',
       key: text(16),
       code: text(24),
-      shiftKey: (modifiers & 1) !== 0,
-      ctrlKey: (modifiers & 2) !== 0,
-      altKey: (modifiers & 4) !== 0,
-      metaKey: (modifiers & 8) !== 0,
+      ...modifierKeys(modifiers),
       repeat: v.getUint32(pointer + 8, true) !== 0,
       isComposing: v.getUint32(pointer + 12, true) !== 0,
     }

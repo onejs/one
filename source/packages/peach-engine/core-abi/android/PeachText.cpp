@@ -7,6 +7,8 @@
 #include "../peach_core_accessibility.h"
 #include "../peach_core_css.h"
 #include "../peach_core_dom_text.h"
+#include "../../native/core/style/cascade/value_tokens.h"
+#include "../../native/core/utf.h"
 #include "peach_core_closure_fields.h"
 #include <algorithm>
 #include "include/core/SkData.h"
@@ -374,6 +376,10 @@ peach_status peachAndroidTextInstall(peach_core* core, JNIEnv* env, jobject acti
   }
   // the core already points at static &shaper; re-registering fails once a root is set
   if (installed) return PEACH_OK;
+  const auto activityType = env->GetObjectClass(activity);
+  env->CallVoidMethod(activity, env->GetMethodID(activityType, "registerBundledFonts", "()V"));
+  env->DeleteLocalRef(activityType);
+  if (env->ExceptionCheck()) return PEACH_E_HOST;
   const peach_text_shaper callbacks{
     &shaper,
     [](void* user, const peach_text_record* record, double width, peach_measure_mode widthMode,
@@ -612,23 +618,40 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_dev_peach_core_PeachText_selection
   return result;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachMount_readDOMField(
-    JNIEnv* env, jclass, jlong handle, jlong node, jfloat density, jintArray target) {
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachMount_rangeRTL(
+    JNIEnv*, jclass, jlong handle, jlong node) {
+  peach_css_text_style style;
+  return peach_node_css_text_style(reinterpret_cast<peach_core*>(handle), node, &style) && style.rtl;
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL Java_dev_peach_core_PeachMount_readDOMField(
+    JNIEnv* env, jclass, jlong handle, jlong node, jfloat density, jintArray target, jfloatArray font) {
   peach_element_geometry geometry{};
   if (peach_node_read_geometry(reinterpret_cast<peach_core*>(handle), node, &geometry) != PEACH_OK)
-    return JNI_FALSE;
+    return nullptr;
   const auto& box = geometry.content_box;
   const auto pixels = [density](double value) {
     return static_cast<jint>(std::lround(std::max(0.0, value) * density));
   };
   peach_css_text_style style{};
-  if (!peach_node_css_text_style(reinterpret_cast<peach_core*>(handle), node, &style)) return JNI_FALSE;
+  if (!peach_node_css_text_style(reinterpret_cast<peach_core*>(handle), node, &style)) return nullptr;
   const jint field[] = {pixels(box.x), pixels(box.y),
       pixels(geometry.offset_rect.width - box.x - box.width),
       pixels(geometry.offset_rect.height - box.y - box.height),
       horizontalGravity(style.text_align), style.text_align == PEACH_ENUM_textAlign_justify};
   env->SetIntArrayRegion(target, 0, std::size(field), field);
-  return JNI_TRUE;
+  const jfloat typography[] = {float(style.font_weight), float(style.italic),
+      float(style.font_size > 0 ? style.letter_spacing / style.font_size : 0)};
+  env->SetFloatArrayRegion(font, 0, std::size(typography), typography);
+  const auto families = peach::css::fontFamilyNames({style.font_family, style.font_family_size});
+  auto names = env->NewObjectArray(families.size(), env->FindClass("java/lang/String"), nullptr);
+  for (size_t i = 0; i < families.size(); ++i) {
+    const auto text = peach::utf16(families[i].name);
+    const auto family = env->NewString(reinterpret_cast<const jchar*>(text.data()), text.size());
+    env->SetObjectArrayElement(names, i, family);
+    env->DeleteLocalRef(family);
+  }
+  return names;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachDrawnSurface_hiddenContent(

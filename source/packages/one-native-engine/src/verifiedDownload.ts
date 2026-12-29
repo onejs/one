@@ -325,6 +325,8 @@ export interface VerifiedTarball {
   prepare?(dir: string): Promise<void>
   // throws unless the unpacked tree, at the staging dir it is passed, may land
   verify?(dir: string): void | Promise<void>
+  // check again under the lock before downloading, and before exchanging a damaged tree
+  repair?: { intact(): boolean; exchange(staged: string): void }
   extractZip?(archive: string, dir: string): Promise<void>
   // leading path components to drop, as `tar --strip-components`
   stripComponents?: number
@@ -346,6 +348,7 @@ export async function installVerifiedTarball(tarball: VerifiedTarball): Promise<
   await withRuntimeInstallLock(
     destDir,
     async () => {
+      if (tarball.repair?.intact()) return
       if (!presentAtStart && fs.existsSync(path.join(destDir, installedMarker))) {
         await tarball.verify?.(destDir)
         return
@@ -448,6 +451,10 @@ async function installVerifiedTarballLocked(
       // aside would pull files out from under them: keep it.
       if (!presentAtStart && fs.existsSync(path.join(destDir, installedMarker))) {
         await tarball.verify?.(destDir)
+        return
+      }
+      if (tarball.repair) {
+        if (!tarball.repair.intact()) tarball.repair.exchange(tmpDir)
         return
       }
       // replace the existing tree (a forced reinstall, or a broken one) by moving

@@ -126,6 +126,7 @@ constexpr uint32_t kPressUIKitPanHosted = 1u << 19;
 constexpr uint32_t kPressUIKitRawTouch = 1u << 20;
 // a scroll view's bounces={false}, which a pan above it reads to tell whether it can take the drag
 constexpr uint32_t kPressBouncesDisabled = 1u << 21;
+constexpr uint32_t kPressDelaysHighlight = 1u << 22;
 
 struct Record {
   uint32_t flags = 0;
@@ -213,7 +214,7 @@ Result test(Host& host, int root, const Query& query);
 // why a touch at the query's point reaches `target` or not, given the slot the
 // walk returned for it: the cause and the view it names
 enum Miss : int {
-  kReached = 0,         // the hit is the target or inside it (the hit)
+  kReached = 0,         // the hit reaches the target or receives its pass-through touch (the hit)
   kMissCovered = 1,     // another view takes the touch (that view)
   kMissNotLaidOut = 2,  // the target has no area (the target)
   kMissOutside = 3,     // the point is outside the target's box (the target)
@@ -270,6 +271,7 @@ struct PointerTargets {
   int swipe = -1;
 };
 int press_target(int slot);
+bool delays_press(int slot);
 PointerTargets pointer_targets(int slot);
 // the touch phases handlers on the path from `slot` up to a native window take
 uint32_t touch_phases(int slot);

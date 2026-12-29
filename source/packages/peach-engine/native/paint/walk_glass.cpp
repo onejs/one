@@ -58,8 +58,7 @@ void paintGlassEdge(SkCanvas* canvas, double dpr, double deviceScale, double x, 
     canvas->restore();
 }
 
-// a hosted portal's glass parent is its destination; an intervening glass
-// surface keeps its descendants out of the enclosing container
+// a hosted portal belongs to its destination. uikit also groups nested glass.
 int nearestGlassContainer(int slot) {
     const auto parent = [](int node) {
         if (kClientPaintWalk && (ints(node)[kFlags] & kPortalView)) {
@@ -68,10 +67,11 @@ int nearestGlassContainer(int slot) {
         }
         return ints(node)[kParent];
     };
+    bool nested = false;
     for (int ancestor = parent(slot); ancestor >= 0; ancestor = parent(ancestor)) {
         const auto& record = peach_style_store::effectRecord(ancestor);
-        if (record.container) return ancestor;
-        if (record.glass) break;
+        if (record.container) return nested && !record.containerUiKit ? -1 : ancestor;
+        nested |= record.glass;
     }
     return -1;
 }
@@ -251,6 +251,7 @@ extern "C" void peach_paint_glass_author(int slot, int morph, int flags) {
     record.morph = morph != 0;
     record.emptyDraw = (flags & 1) != 0;
     record.merged = (flags & 2) != 0;
+    record.mixed = (flags & 4) != 0;
     const double* input = paintStyleInput.data();
     peach_glass_container::author(slot, record.morph, record.emptyDraw,
                                   static_cast<int>(input[0]), static_cast<int>(input[1]),
@@ -310,6 +311,7 @@ double* glassContainerMembers(int container) {
         const auto* key = styleFacts(slot).key(paintField(field));
         return key && (key->flags & kKeyTruthy);
     };
+    const bool uiKit = peach_style_store::effectRecord(container).containerUiKit;
     std::vector<double> members(3, 0);
     for (int at = container; at >= 0; at = ints(at)[kParent]) {
         members[0] += doubles(at)[kX];
@@ -334,7 +336,8 @@ double* glassContainerMembers(int container) {
             peach_transform_translate(child, width, height);
             const double tx = translateX + peach_style_store::outputBuffer()[0];
             const double ty = translateY + peach_style_store::outputBuffer()[1];
-            if (truthy(child, "_liquidGlass")) {
+            const bool glass = truthy(child, "_liquidGlass");
+            if (glass) {
                 const auto& config = policyStyle(child, "_liquidGlass");
                 const auto& corners = config.get("cornerRadii");
                 const auto& corner = config.get("cornerRadius");
@@ -349,7 +352,8 @@ double* glassContainerMembers(int container) {
                 members.insert(members.end(), {static_cast<double>(child), x, y, width, height,
                                                radius, tx, ty});
                 ++members[2];
-            } else if (!truthy(child, "_glassContainer")) {
+            }
+            if ((uiKit || !glass) && !truthy(child, "_glassContainer")) {
                 visit(visit, child, x, y, tx, ty);
                 if (nodeFacts(child).kind == paintField("portal-host"))
                     if (const auto* portals = hostedPortalViews(child))

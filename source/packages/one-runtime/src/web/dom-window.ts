@@ -141,7 +141,7 @@ export const document = new DOMDocument()
 // name, and a property access its camel case or dashed name
 export function getComputedStyle(element: ElementGeometry) {
   const read = (property: string) =>
-    element.container.core.computedValue?.(element.node, property) ?? ''
+    element.container.core.computedValue?.(element.styleNode(property), property) ?? ''
   const declaration = { getPropertyValue: read, getPropertyPriority: () => '' }
   return new Proxy(declaration, {
     get(target, key, receiver) {

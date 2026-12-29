@@ -2,7 +2,7 @@
 import type { PendingIntent as android_app_PendingIntent } from "./android.app.js"
 import type { Bundle as android_os_Bundle } from "./android.os.js"
 import type { CellLocation as android_telephony_CellLocation } from "./android.telephony.js"
-import type { CharSequence as java_lang_CharSequence, Enum as java_lang_Enum, Object as java_lang_Object } from "./java.lang.js"
+import type { CharSequence as java_lang_CharSequence, Class as java_lang_Class, Enum as java_lang_Enum, Object as java_lang_Object } from "./java.lang.js"
 import type { ArrayList as java_util_ArrayList } from "./java.util.js"
 type $Implement<T> = T | Partial<T>
 /** @deprecated */ export declare class GsmCellLocation extends android_telephony_CellLocation {
@@ -83,6 +83,9 @@ type $Implement<T> = T | Partial<T>
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : SmsMessage_MessageClass
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : SmsMessage_MessageClass[]
   static readonly CLASS_0: SmsMessage_MessageClass
   static readonly CLASS_1: SmsMessage_MessageClass
   static readonly CLASS_2: SmsMessage_MessageClass

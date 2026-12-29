@@ -43,7 +43,7 @@ export async function readIosNativeIdentity(
     const plist = parsePlistBytes(await readFile(join(directory, 'Info.plist')))
     const identity = readNativeAppIdentityFromInfoPlistDictionary(plist)
     if (!identity) throw new Error('One iOS app metadata has no native identity')
-    if (alternates.length) {
+    if (app.icon || alternates.length) {
       const images = (source: string) => [
         { uri: assetUrl(resolve(root, source)), scale: 1 },
       ]

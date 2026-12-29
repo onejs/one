@@ -21,6 +21,10 @@ ${temporalFrameWGSL}
 fn toLuma(c: vec4f) -> vec4f {
   return vec4f(dot(c.rgb, vec3f(0.25, 0.5, 0.25)), dot(c.rgb, vec3f(0.5, 0.0, -0.5)), dot(c.rgb, vec3f(-0.25, 0.5, -0.25)), c.a);
 }
+// adjacent cameras share the history textures. bilinear taps stay inside this viewport.
+fn historyPixel(at: vec2f) -> vec2f {
+  return clamp(at, temporal.region.xy + 0.5, temporal.region.xy + temporal.region.zw - 0.5);
+}
 fn colorAt(pixel: vec2i) -> vec4f {
   let low = vec2i(frame.region.xy);
   let inside = clamp(pixel, low, low + vec2i(frame.region.zw) - 1);
@@ -102,7 +106,7 @@ fn moved(pixel: vec2i, depthValue: f32) -> vec2f {
   var expectedSquare = vec4f(0.0);
   for (var i = 0; i < 9; i++) {
     let away = vec2f(vec2i(i % 3, i / 3) - 1) * scale;
-    let guess = toLuma(textureSampleLevel(history, linearSampler, (prior + away) / temporal.size.zw, 0.0));
+    let guess = toLuma(textureSampleLevel(history, linearSampler, historyPixel(prior + away) / temporal.size.zw, 0.0));
     wrong += colors[i] - guess;
     expected += guess;
     expectedSquare += guess * guess;
@@ -112,7 +116,7 @@ fn moved(pixel: vec2i, depthValue: f32) -> vec2f {
   let worst = max(max(abs(miss.x), abs(miss.y)), max(abs(miss.z), abs(miss.w)));
   // a sample that misses a thin line is wrong one way and then the other. a change stays on one side
   // and a large miss is something new, which counts at once
-  let before = textureSampleLevel(gathered, linearSampler, prior / temporal.size.zw, 0.0).g;
+  let before = textureSampleLevel(gathered, linearSampler, historyPixel(prior) / temporal.size.zw, 0.0).g;
   let drift = select(mix(before, clamp(miss.x, -2.0, 2.0), 0.25), 2.0, worst > 2.5);
   return Survey(vec4f(shift, min(worst, 2.0), drift), around);
 }
@@ -147,9 +151,10 @@ fn historyAt(at: vec2f) -> vec4f {
   let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
   let w3 = f * f * (-0.5 + 0.5 * f);
   let w12 = w1 + w2;
-  let a = (middle - 1.0) / size;
-  let b = (middle + w2 / w12) / size;
-  let c = (middle + 2.0) / size;
+  let last = temporal.region.xy + temporal.region.zw - 0.5;
+  let a = max(middle - 1.0, temporal.region.xy + 0.5) / size;
+  let b = min(middle + w2 / w12, last) / size;
+  let c = min(middle + 2.0, last) / size;
   let sum =
     textureSampleLevel(history, linearSampler, vec2f(b.x, a.y), 0.0) * (w12.x * w0.y) +
     textureSampleLevel(history, linearSampler, vec2f(a.x, b.y), 0.0) * (w0.x * w12.y) +
@@ -161,7 +166,7 @@ fn historyAt(at: vec2f) -> vec4f {
   var least = textureLoad(history, corner, 0);
   var most = least;
   for (var i = 1; i < 4; i++) {
-    let texel = textureLoad(history, min(corner + vec2i(i & 1, i >> 1), vec2i(size) - 1), 0);
+    let texel = textureLoad(history, min(corner + vec2i(i & 1, i >> 1), vec2i(last)), 0);
     least = min(least, texel);
     most = max(most, texel);
   }
@@ -192,9 +197,10 @@ const sharpness = 4.5;
       old = toLuma(textureLoad(history, vec2i(at.xy), 0));
       samples = min(textureLoad(gathered, vec2i(at.xy), 0).r, share * mix(6.0, 128.0, steady));
     } else {
-      old = toLuma(historyAt(prior));
+      let inside = historyPixel(prior);
+      old = toLuma(historyAt(inside));
       // a jump lands on whatever was drawn there, so it is soon forgotten
-      samples = min(textureSampleLevel(gathered, linearSampler, prior / temporal.size.zw, 0.0).r,
+      samples = min(textureSampleLevel(gathered, linearSampler, inside / temporal.size.zw, 0.0).r,
         share * mix(mix(mix(6.0, 128.0, steady), mix(6.0, 20.0, steady), saturate(speed)), 2.0, saturate(speed / (0.06 * temporal.region.w))));
     }
     let off = abs(old.xyz - near.xyz) / max(near.w, 0.004);

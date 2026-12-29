@@ -497,6 +497,14 @@ using namespace peach_composite;
     std::max(frame.size.height, values[kScrollContentHeight]));
   const CGPoint correction = [self takeContentShift:values];
   if (!CGSizeEqualToSize(self.contentSize, size)) self.contentSize = size;
+  // css scrollLeft in rtl ranges from -overflow to zero. shift both ends together.
+  const CGFloat overflow = (_cssAxes & kScrollRtl) ? size.width - frame.size.width : 0;
+  UIEdgeInsets inset = self.contentInset;
+  if (inset.left != overflow || inset.right != -overflow) {
+    inset.left = overflow;
+    inset.right = -overflow;
+    self.contentInset = inset;
+  }
   if (!CGPointEqualToPoint(self.contentOffset, offset)) {
     _last.x += correction.x;
     _last.y += correction.y;
@@ -659,7 +667,7 @@ using namespace peach_composite;
 - (void)scrollViewWillEndDragging:(UIScrollView*)scrollView withVelocity:(CGPoint)velocity
               targetContentOffset:(inout CGPoint*)target {
   if (_gestureHoldX || _gestureHoldY) {
-    const UIEdgeInsets inset = self.adjustedContentInset;
+    const UIEdgeInsets inset = PeachGestureScrollInsets(self);
     if (_gestureHoldX) target->x = _gestureHoldTargetX - inset.left;
     if (_gestureHoldY) target->y = _gestureHoldTargetY - inset.top;
     _dragEndVelocity = CGPointZero;

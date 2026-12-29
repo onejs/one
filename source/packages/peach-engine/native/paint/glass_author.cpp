@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -333,13 +334,28 @@ struct Rect {
     double x = 0, y = 0, width = 0, height = 0, radius = 0;
 };
 
-std::optional<Merge> memberMerge(const std::vector<Rect>& members, int index, double spacing,
+using Surface = peach_glass_resolve::Surface;
+
+Surface mergeSurface(const Rect& box, const PaintValue& glass, std::span<const double> native) {
+    Surface surface{{box.x, box.y, box.width, box.height, box.radius}, -1, {}};
+    if (!native.empty()) {
+        const double code = native[fieldOffset(Field::Material)];
+        if (std::isfinite(code)) surface.material = static_cast<int>(code);
+        const auto* tint = native.data() + fieldOffset(Field::GlassBodyTint);
+        if (tint[3] > 0) std::copy_n(tint, 4, surface.tint.begin());
+    } else {
+        surface.material = materialCode(peach_paint::paintField(glass.get("material").text.c_str()));
+        const auto& tint = glass.get("glassBodyTint").elements;
+        if (tint.size() == 4 && number(tint[3]) > 0)
+            for (int c = 0; c < 4; ++c) surface.tint[c] = number(tint[c]);
+    }
+    return surface;
+}
+
+std::optional<Merge> memberMerge(const std::vector<Surface>& members, int index, double spacing,
                                  double containerId) {
-    std::vector<double> rects;
-    for (const auto& r : members) rects.insert(rects.end(), {r.x, r.y, r.width, r.height, r.radius});
     Merge merge;
-    const int count = peach_glass_resolve::memberMerge(rects.data(), members.size(), index,
-                                                       spacing, merge.out);
+    const int count = peach_glass_resolve::memberMerge(members, index, spacing, merge.out);
     if (count == peach_glass_resolve::kMergeCrowded) {
         const std::string message = "glass container has " + idText(merge.out[0]) +
                                     " surfaces within its " + idText(spacing) +
@@ -601,8 +617,9 @@ struct Member {
     double id = -1, revision = 0, width = 0, height = 0;
 };
 struct Collected {
-    double frame = -1, spacing = 0;
+    double frame = -1;
     std::vector<Member> members;
+    std::unordered_map<int, Merge> merges;
     std::unordered_map<int, Rect> unions;
 };
 double containerFrame = 0, containerTime = 0;
@@ -799,8 +816,24 @@ const std::vector<Member>& containerMembers(int container) {
         extent[2] = right - left;
         extent[3] = bottom - top;
     }
-    std::vector<Rect> mergeRects;
-    for (const auto& member : members) mergeRects.push_back(member.box);
+    cache.merges.clear();
+    std::vector<Surface> surfaces;
+    if (members.size() > 1) {
+        surfaces.reserve(members.size());
+        for (const auto& member : members) {
+            if (member.slot < 0) break;
+            surfaces.push_back(mergeSurface(member.box, peach_paint::policyStyle(member.slot, "_liquidGlass"),
+                                            peach_core_scene::controllerGlass(member.slot)));
+        }
+        for (size_t i = 0; i < ghosts.size(); ++i)
+            if (ghostIndex[i] >= 0)
+                surfaces.push_back(mergeSurface(ghostBoxes[i].box, *ghosts[i]->material, ghosts[i]->native));
+        for (size_t i = 0; i < members.size(); ++i) {
+            if (members[i].slot < 0) continue;
+            if (auto merge = memberMerge(surfaces, i, spacing, containerId))
+                cache.merges.emplace(members[i].slot, std::move(*merge));
+        }
+    }
     if (poses) {
         if (found.empty() && !ghosts.empty()) {
             EmptyDraw draw;
@@ -835,7 +868,7 @@ const std::vector<Member>& containerMembers(int container) {
                          box.radius, ghosts[i]->material,
                          ghostIndex[i] < 0
                              ? std::nullopt
-                             : memberMerge(mergeRects, ghostIndex[i], spacing, containerId),
+                             : memberMerge(surfaces, ghostIndex[i], spacing, containerId),
                          ghosts[i]->opacity, ghosts[i]->native});
                 }
             draw.extent[0] = extent[0] - originX;
@@ -870,17 +903,13 @@ const std::vector<Member>& containerMembers(int container) {
                        pose.fold ? pose.foldOpacity : 1});
     record.insert(record.end(), extent, extent + 4);
     paintInputRecord() = std::move(record);
-    bool anyMerged = false;
-    if (mergeRects.size() > 1 && spacing > 0) {
-        for (size_t i = 0; i < mergeRects.size() && !anyMerged; ++i) {
-            if (memberMerge(mergeRects, static_cast<int>(i), spacing, containerId).has_value())
-                anyMerged = true;
-        }
-    }
+    const bool mixed = std::any_of(surfaces.begin(), surfaces.end(), [&](const auto& surface) {
+        return surface.material != surfaces[0].material;
+    });
     peach_paint_glass_author(container, poses ? 1 : 0,
-                             (emptyDraws.count(container) ? 1 : 0) | (anyMerged ? 2 : 0));
+                             (emptyDraws.count(container) ? 1 : 0) |
+                             (cache.merges.empty() ? 0 : 2) | (mixed ? 4 : 0));
     cache.frame = containerFrame;
-    cache.spacing = spacing;
     cache.members = std::move(members);
     return cache.members;
 }
@@ -1101,23 +1130,17 @@ void authorAt(int slot, double x, double y) {
     int containerTag;
     const int containerSlot = glassContainerOwner(slot, &containerTag);
     if (containerSlot >= 0) {
-        const auto& members = containerMembers(containerSlot);
-        const auto& unions = collected.at(containerSlot).unions;
-        if (auto it = unions.find(slot); it != unions.end()) {
+        containerMembers(containerSlot);
+        const auto& container = collected.at(containerSlot);
+        if (auto it = container.unions.find(slot); it != container.unions.end()) {
             if (it->second.width <= 0 || it->second.height <= 0) {
                 publishEmptyProgram(slot, v.id(), traits, x, y);
                 return;
             }
             unionRect = it->second;
         }
-        std::vector<Rect> rects;
-        int index = -1;
-        for (size_t i = 0; i < members.size(); ++i) {
-            rects.push_back(members[i].box);
-            if (index < 0 && members[i].slot == slot) index = i;
-        }
-        containerMerge = memberMerge(rects, index, collected[containerSlot].spacing,
-                                     containerTag);
+        if (auto it = container.merges.find(slot); it != container.merges.end())
+            containerMerge = it->second;
     }
     const double flattening = peach_paint::coveredGlassFlattening(slot, number(v["now"]));
     Record config = configRecord(glass);

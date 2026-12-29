@@ -3444,6 +3444,9 @@ export declare const ViewDebug_FlagToString: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : ViewDebug_HierarchyTraceType
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : ViewDebug_HierarchyTraceType[]
   static readonly BUILD_CACHE: ViewDebug_HierarchyTraceType
   static readonly DRAW: ViewDebug_HierarchyTraceType
   static readonly INVALIDATE: ViewDebug_HierarchyTraceType
@@ -3467,6 +3470,9 @@ export declare const ViewDebug_IntToString: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : ViewDebug_RecyclerTraceType
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : ViewDebug_RecyclerTraceType[]
   static readonly BIND_VIEW: ViewDebug_RecyclerTraceType
   static readonly MOVE_FROM_ACTIVE_TO_SCRAP_HEAP: ViewDebug_RecyclerTraceType
   static readonly MOVE_TO_SCRAP_HEAP: ViewDebug_RecyclerTraceType

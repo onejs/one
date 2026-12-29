@@ -690,7 +690,7 @@ bool loopAnimating(Loop* loop) {
   return loop->frameDelay == 0;
 }
 
-bool loopNextFrame(Loop* loop, double* nowSec, double* targetSec, double* intervalSec) {
+bool loopNextFrame(Loop* loop, runtime::FrameDeadline& frame) {
   const double interval = loop->displayIntervalMs;
   const bool underWay = std::isnan(loop->lastFrameEndMs), scrolled = underWay && loop->scrolled;
   if (!(interval > 0) || (!scrolled && !loopAnimating(loop))) return false;
@@ -705,9 +705,8 @@ bool loopNextFrame(Loop* loop, double* nowSec, double* targetSec, double* interv
   // new work can enter the frame under way, except one that shows a scroll, whose new rows are still out of view.
   // a render that began before it goes on once it is out
   if (late || scrolled || (underWay && rendering(loop))) next = now + 1;
-  *nowSec = now / 1000;
-  *targetSec = next / 1000;
-  *intervalSec = interval / 1000;
+  // a timer between frames can use the commit margin until the next display callback is due.
+  frame = {now / 1000, next / 1000, interval / 1000, !underWay && !late};
   return true;
 }
 

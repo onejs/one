@@ -134,10 +134,16 @@ enum GroupEffect : int {
   kUIMaterialGroup = 6,
   kSurfaceGroup = 7,  // app pixels composed before their surface transform
   kBackdropFilterGroup = 8,  // cabackdroplayer cropped blur and/or color matrix
+  // excludes a continuous-corner rounded rect in layer pixels: x, y, w, h at kEffectParams,
+  // corner radii tl, tr, br, bl at kRecolor
+  kClipDifferenceGroup = 9,
 };
 inline bool recolors(double effect) { return effect == kColorMatrixGroup || effect == kPlusVibrancyGroup; }
 // a group that starts as what is under it, which its rows or its effect then read
-inline bool seeds(double effect) { return effect == kPlainGroup || effect == kMaskGroup || effect == kUIMaterialGroup; }
+inline bool seeds(double effect) {
+  return effect == kPlainGroup || effect == kMaskGroup || effect == kUIMaterialGroup ||
+         effect == kClipDifferenceGroup;
+}
 constexpr int kEffectParams = 24;
 constexpr int kSurfaceBackdrop = kEffectParams + 1;
 enum SurfaceBackdrop { kNoBackdrop, kSharedHome, kCoveredHome };

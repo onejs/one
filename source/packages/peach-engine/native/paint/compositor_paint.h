@@ -13,7 +13,7 @@ inline double layerShadowReach(int slot) {
         for (const double value : path) if (!std::isfinite(value)) return NAN;
     if (!(store::shadowCastsFromPath(slot,policyContext.dark) || store::borderSquircle(slot) ||
           (styleFacts(slot).policyBits & (kPolicyLiquidGlass | kPolicyTenantBlur)) ||
-          policySamplesBackdrop(slot,true))) return NAN;
+          policyShadowNeedsBox(slot,true))) return NAN;
     const double overhang = pathed == 2 ? std::max({0.0,-path[0],-path[1],
         path[0] + path[2] - policyNumber(slot,peach_scene::kWidth),
         path[1] + path[3] - policyNumber(slot,peach_scene::kHeight)}) : 0;

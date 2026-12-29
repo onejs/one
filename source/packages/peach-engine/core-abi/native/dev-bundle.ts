@@ -11,13 +11,11 @@ export function startDevBundle(
     if (loading) return
     loading = true
     try {
-      const response = await fetchBundle(bundleURL).catch(() => undefined)
-      if (!response) {
-        error(
+      const response = await fetchBundle(bundleURL).catch(() => {
+        throw new Error(
           `Can't reach one dev at ${new URL(bundleURL).host}. Start one dev, then reload.`,
         )
-        return
-      }
+      })
       const code = await response.text()
       if (!response.ok)
         throw new Error(code || `Bundle request failed (${response.status})`)

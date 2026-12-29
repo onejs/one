@@ -132,6 +132,16 @@ export const NativeSheet = forwardRef<PeachInstance, NativeSheetProps>(
   },
 )
 
+const CONTENT_FILL = {
+  position: 'absolute',
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0,
+  display: 'flex',
+  flexDirection: 'column',
+} as const
+
 export const NativeSheetContent = forwardRef<PeachInstance, ViewProps>(
   function NativeSheetContent(props, ref) {
     const content = useContext(Content)
@@ -170,7 +180,8 @@ export const NativeSheetContent = forwardRef<PeachInstance, ViewProps>(
           },
         ]}
       >
-        <div style={{ display: 'contents', pointerEvents: 'auto' }}>
+        {/* sized like the sheet: the system reports no safe area inside a box without one. */}
+        <div style={{ ...CONTENT_FILL, pointerEvents: 'auto' }}>
           <Box
             ref={children}
             rnStyle={{ flex: 1 }}

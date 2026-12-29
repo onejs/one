@@ -51,6 +51,7 @@ export function readEvents(
           phase,
           pointer: u(60),
           focusPress: u(64),
+          modifiers: u(68),
         })
     } else if (type === EventType.wheel) {
       events.push({
@@ -136,6 +137,7 @@ export function readEvents(
           oldState,
           pointers: u(40),
           pointerInside: (insideFlags & 1) !== 0,
+          modifiers: (insideFlags >>> 3) & 15,
           source,
           x: f(48),
           y: f(56),

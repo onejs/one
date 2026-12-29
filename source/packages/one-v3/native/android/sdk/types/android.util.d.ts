@@ -410,6 +410,9 @@ export declare const DumpableContainer: {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : JsonToken
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : JsonToken[]
   static readonly BEGIN_ARRAY: JsonToken
   static readonly BEGIN_OBJECT: JsonToken
   static readonly BOOLEAN: JsonToken
@@ -891,6 +894,9 @@ export declare class Xml_Encoding extends java_lang_Enum<Xml_Encoding> {
   equals(obj: unknown) : boolean
   hashCode() : number
   toString() : string
+  static valueOf(name: string) : Xml_Encoding
+  static valueOf<T = any>(enumClass: java_lang_Class<T>, name: string) : T
+  static values() : Xml_Encoding[]
   static readonly ISO_8859_1: Xml_Encoding
   static readonly US_ASCII: Xml_Encoding
   static readonly UTF_16: Xml_Encoding

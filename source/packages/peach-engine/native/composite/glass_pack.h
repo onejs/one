@@ -476,7 +476,7 @@ UIKitPack packUIKit(const double* v, double x, double y, double w, double h, con
               1.0 / toward(0.4, 0.5) - 2.0, sidebar ? -0.5 : -(hlHeight),
               keyboard ? (keyboardPad ? -0.25 : -0.3)
                        : toward((home || threeX) ? -0.3 : -0.25, ((home || threeX) ? -0.3 : -0.25) * 0.75),
-              1.0, keyboard || sidebar ? 0.0 : 1.0, 1.0});
+              1.0, keyboardPad || sidebar ? 0.0 : 1.0, 1.0});
     }
 
     const auto tintStart = next;

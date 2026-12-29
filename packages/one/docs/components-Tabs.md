@@ -47,6 +47,21 @@ On web and in the Mac sidebar the icon renders in place, in `color`. The native 
 
 `tabBarIcon` also takes an image descriptor, such as `{ type: 'sfSymbol', name: 'house' }`, or a function of `{ color, size, focused }` that returns an icon element or a descriptor.
 
+### Tab colors
+
+`tabBarActiveTintColor` and `tabBarInactiveTintColor` color the icon and label of the selected tab and of the others. Android also draws a pill behind the selected icon, which `tabBarActiveIndicatorColor` colors. Without it the pill takes a color from the phone's wallpaper on Android 12 and later:
+
+```tsx
+<Tabs
+  screenOptions={{
+    tabBarStyle: { backgroundColor: '#121212' },
+    tabBarActiveTintColor: '#ffffff',
+    tabBarInactiveTintColor: '#a0a0a0',
+    tabBarActiveIndicatorColor: '#2a2a2a',
+  }}
+/>
+```
+
 ### Action tabs
 
 A tab with `action` pushes that href when pressed and never becomes the selected tab. It needs no route file:

@@ -48,7 +48,7 @@ const relocatableArguments = new Set([
   '-Wl,-rpath,@executable_path/Frameworks',
   '-Wl,-rpath,@executable_path/../Frameworks',
 ])
-const runtimeFormat = 5
+const runtimeFormat = 6
 const isXcodeVersion = jsonPattern(/^\d+(?:\.\d+)+$/)
 const isRuntimeSDK = jsonOneOf(['iphoneos', 'iphonesimulator', 'macosx'])
 const isFrameworkName = jsonPattern(/^[A-Za-z_]\w*$/)
@@ -56,7 +56,7 @@ type FileReference = { file: number; prefix?: typeof orderFileFlag }
 type LinkInput = string | FileReference
 type SDKSelectionPart<T> = { framework: string; inputs: T[] } & (
   | { table: string; ids: number[]; requires: string[]; types: string[] }
-  | { protocol: string }
+  | { protocol: string; types: string[] }
   | { typesOnly: true }
 )
 type AppleToolchain = { xcode: string; sdk: string; clang: string; swift: string }
@@ -84,6 +84,9 @@ type AppleRuntimeManifest = {
   sdkFrameworks: string[]
   sdkFacades?: Record<string, FileReference>
   sdkSelection: SDKSelectionPart<FileReference>[]
+  // the parts an installed build compiles, zstd JSON by framework
+  sdkSources: Record<string, FileReference>
+  sdkRuntimeSource: FileReference
   serviceInputs: Record<string, LinkInput[]>
   groupInputs: AppleRuntimeGroupInputs<LinkInput>[]
   features: string[]
@@ -133,7 +136,7 @@ function isSDKSelectionPart<T>(isInput: (value: unknown) => value is T) {
       jsonArray(value.ids, isInteger) &&
       isStrings(value.requires) &&
       isStrings(value.types)) ||
-      jsonString(value.protocol) ||
+      (jsonString(value.protocol) && isStrings(value.types)) ||
       value.typesOnly === true)
 }
 // app-owned Swift and Nitro sources compile against these interfaces, never One's sources
@@ -187,6 +190,8 @@ function isManifest(value: unknown): value is AppleRuntimeManifest {
     isStrings(value.sdkFrameworks) &&
     (value.sdkFacades === undefined || jsonRecord(value.sdkFacades, isFileReference)) &&
     jsonArray(value.sdkSelection, isSDKSelectionPart(isFileReference)) &&
+    jsonRecord(value.sdkSources, isFileReference) &&
+    isFileReference(value.sdkRuntimeSource) &&
     jsonRecord(value.serviceInputs, (inputs): inputs is LinkInput[] =>
       jsonArray(inputs, isLinkInput),
     ) &&
@@ -198,7 +203,44 @@ function isManifest(value: unknown): value is AppleRuntimeManifest {
   )
 }
 
-export type IOSRuntimeSDKSelectionPart = SDKSelectionPart<string>
+export type RuntimeSDKSelectionPart = SDKSelectionPart<string>
+export type RuntimeSDKSource = SDKSelectionPart<string> & { name: string; source: string }
+const isRuntimeSDKPart = isSDKSelectionPart(jsonString)
+const isRuntimeSDKSource = (value: unknown): value is RuntimeSDKSource =>
+  jsonObject(value) &&
+  jsonString(value.name) &&
+  jsonString(value.source) &&
+  isRuntimeSDKPart(value)
+
+// generated Swift ships compressed, with the generator that wrote it so a release can
+// trace it to One's public source
+type RuntimeSDKSourceFile = {
+  generator: string
+  revision: string
+  parts: RuntimeSDKSource[]
+}
+export function readSDKSourceFile(path: string): RuntimeSDKSourceFile {
+  const file = unpackSDKSource(path)
+  if (
+    !jsonObject(file) ||
+    !jsonString(file.generator) ||
+    !isSha256(file.revision) ||
+    !jsonArray(file.parts, isRuntimeSDKSource)
+  )
+    throw new Error('Invalid One runtime SDK source: ' + basename(path))
+  return { generator: file.generator, revision: file.revision, parts: file.parts }
+}
+export function readSDKRuntimeSource(path: string) {
+  const source = unpackSDKSource(path)
+  if (!jsonString(source)) throw new Error('Invalid One SDK runtime source')
+  return source
+}
+
+export const packSDKSource = (value: unknown) =>
+  Bun.zstdCompressSync(JSON.stringify(value), { level: 19 })
+const unpackSDKSource = (path: string): unknown =>
+  JSON.parse(new TextDecoder().decode(Bun.zstdDecompressSync(readFileSync(path))))
+
 type RuntimeFiles = {
   compiler: string
   engineObject: string
@@ -206,7 +248,9 @@ type RuntimeFiles = {
   imageTool?: string
   inputs: readonly string[]
   sdkFacades?: ReadonlyMap<string, string>
-  sdkSelection?: IOSRuntimeSDKSelectionPart[]
+  sdkSelection: RuntimeSDKSelectionPart[]
+  sdkSources: ReadonlyMap<string, string>
+  sdkRuntimeSource: string
   serviceInputs?: Readonly<Record<string, readonly string[]>>
   groupInputs?: readonly AppleRuntimeGroupInputs[]
   compileKit?: AppleCompileKit
@@ -296,10 +340,14 @@ export function writeAppleRuntime(
         Object.fromEntries(
           Array.from(runtime.sdkFacades, ([name, file]) => [name, saveFile(file)]),
         ),
-      sdkSelection: (runtime.sdkSelection ?? []).map(({ inputs, ...part }) => ({
+      sdkSelection: runtime.sdkSelection.map(({ inputs, ...part }) => ({
         ...part,
         inputs: inputs.map((path) => saveFile(path)),
       })),
+      sdkSources: Object.fromEntries(
+        Array.from(runtime.sdkSources, ([name, file]) => [name, saveFile(file)]),
+      ),
+      sdkRuntimeSource: saveFile(runtime.sdkRuntimeSource),
       serviceInputs: Object.fromEntries(
         Object.entries(runtime.serviceInputs ?? {}).map(([name, files]) => [
           name,
@@ -524,6 +572,11 @@ export function readAppleRuntime(directory: string, sdk: AppleSDK, abi: string) 
       ...part,
       inputs: inputs.map(path),
     })),
+    sdkSourceParts(framework: string): RuntimeSDKSource[] {
+      const file = manifest.sdkSources[framework]
+      return file ? readSDKSourceFile(path(file)).parts : []
+    },
+    sdkRuntimeSource: () => readSDKRuntimeSource(path(manifest.sdkRuntimeSource)),
     serviceInputs: new Map(
       Object.entries(manifest.serviceInputs).map(([name, files]) => [
         name,

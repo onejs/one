@@ -29,8 +29,8 @@ typedef void (^PeachContainerEmit)(NSString* event, NSDictionary* payload);
 @property(nonatomic, readonly) BOOL staysInFrame;
 // drop the mounted views while the live core node still owns the configuration
 - (void)unmount;
-- (BOOL)applyTextStyleWithFontSize:(CGFloat)fontSize color:(UIColor*)color
-                           caret:(UIColor*)caret placeholder:(UIColor*)placeholder alignment:(NSTextAlignment)alignment;
+@property(nonatomic, readonly) BOOL usesCSSTextStyle;
+- (BOOL)applyCSSTextStyle:(const peach_css_text_style&)style;
 - (void)command:(NSString*)name payload:(NSDictionary*)payload;
 // whether a control out of sight can take this record once it comes near: nobody is in it, the
 // system fills nothing in, and what the record changes neither sizes it nor moves the focus
@@ -66,6 +66,11 @@ typedef void (^PeachContainerEmit)(NSString* event, NSDictionary* payload);
 @end
 
 @protocol PeachScrollScreen <NSObject>
+@end
+
+// a split view column whose content is a stack: the stack's bar is the column's bar
+@protocol PeachSplitColumn <NSObject>
+@property(nonatomic, readonly) UIBarButtonItem* sidebarToggle;
 @end
 
 static inline UIViewController* PeachContainingController(UIView* view) {
@@ -182,71 +187,7 @@ inline void PeachClearBarFontCache() {
   [PeachBarFontCache() removeAllObjects];
 }
 
-inline UIFont* PeachResolveBarFont(NSString* familyList, CGFloat size, UIFontWeight weight) {
-  if (!familyList.length || [familyList isEqualToString:@"System"])
-    return [UIFont systemFontOfSize:size weight:weight];
-  NSCache<NSString*, UIFont*>* cache = PeachBarFontCache();
-  static NSDictionary<NSString*, UIFontDescriptorSystemDesign>* designs = nil;
-  static dispatch_once_t onceToken;
-  dispatch_once(&onceToken, ^{
-    designs = @{
-      @"ui-serif": UIFontDescriptorSystemDesignSerif,
-      @"serif": UIFontDescriptorSystemDesignSerif,
-      @"ui-rounded": UIFontDescriptorSystemDesignRounded,
-      @"rounded": UIFontDescriptorSystemDesignRounded,
-      @"ui-monospace": UIFontDescriptorSystemDesignMonospaced,
-      @"monospace": UIFontDescriptorSystemDesignMonospaced,
-    };
-  });
-  NSString* key = [NSString stringWithFormat:@"%@|%.3f|%.4f", familyList, size, weight];
-  if (UIFont* cached = [cache objectForKey:key]) return cached;
-  UIFont* resolved = nil;
-  NSCharacterSet* trim = [NSCharacterSet whitespaceAndNewlineCharacterSet];
-  NSCharacterSet* quotes = [NSCharacterSet characterSetWithCharactersInString:@"\"'"];
-  for (NSString* part in [familyList componentsSeparatedByString:@","]) {
-    NSString* token = [[part stringByTrimmingCharactersInSet:trim] stringByTrimmingCharactersInSet:quotes];
-    token = [token stringByTrimmingCharactersInSet:trim];
-    if (!token.length) continue;
-    NSString* lower = token.lowercaseString;
-    if ([lower isEqualToString:@"-apple-system"] || [lower isEqualToString:@"system-ui"] ||
-        [lower isEqualToString:@"ui-sans-serif"] || [lower isEqualToString:@"sans-serif"] ||
-        [lower isEqualToString:@"blinkmacsystemfont"] || [lower isEqualToString:@"system"]) {
-      resolved = [UIFont systemFontOfSize:size weight:weight];
-      break;
-    }
-    if (UIFontDescriptorSystemDesign design = designs[lower]) {
-      UIFont* base = [UIFont systemFontOfSize:size weight:weight];
-      UIFontDescriptor* designed = [base.fontDescriptor fontDescriptorWithDesign:design];
-      resolved = designed ? [UIFont fontWithDescriptor:designed size:size] : base;
-      break;
-    }
-    if (NSArray<NSString*>* names = [UIFont fontNamesForFamilyName:token]; names.count) {
-      UIFont* best = nil;
-      CGFloat bestDelta = INFINITY;
-      for (NSString* name in names) {
-        UIFont* candidate = [UIFont fontWithName:name size:size];
-        if (!candidate) continue;
-        NSDictionary* traits = candidate.fontDescriptor.fontAttributes[UIFontDescriptorTraitsAttribute];
-        if (([traits[UIFontSymbolicTrait] unsignedIntValue] & UIFontDescriptorTraitItalic) != 0) continue;
-        const CGFloat candidateWeight = [traits[UIFontWeightTrait] doubleValue];
-        const CGFloat delta = fabs(candidateWeight - weight);
-        if (delta < bestDelta) {
-          best = candidate;
-          bestDelta = delta;
-        }
-      }
-      resolved = best ?: [UIFont fontWithName:names[0] size:size];
-      break;
-    }
-    if (UIFont* named = [UIFont fontWithName:token size:size]) {
-      resolved = named;
-      break;
-    }
-  }
-  if (!resolved) resolved = [UIFont systemFontOfSize:size weight:weight];
-  [cache setObject:resolved forKey:key];
-  return resolved;
-}
+UIFont* PeachResolveBarFont(NSString* familyList, CGFloat size, UIFontWeight weight, BOOL italic = NO);
 
 static inline peach_container::BarTextStyle PeachResolveBarTextStyle(
     peach_core* core, peach_node routeNode, const peach_container::BarTextStyle& authored) {
@@ -307,6 +248,22 @@ static inline NSDictionary* PeachBarTitleAttributes(const peach_container::BarTe
 
 static inline BOOL PeachSameNavigationValue(id current, id next) {
   return current == next || [current isEqual:next];
+}
+
+static inline void PeachApplyBackVisibility(UINavigationItem* item, const peach_container::StackHeader& header) {
+  const BOOL supplement = header.backVisible.value_or(false);
+  const BOOL hide = header.backVisible && !supplement;
+  if (item.hidesBackButton != hide) item.hidesBackButton = hide;
+  if (item.leftItemsSupplementBackButton != supplement) item.leftItemsSupplementBackButton = supplement;
+}
+
+static inline void PeachApplyBackTitle(UINavigationItem* previous, const peach_container::StackHeader& header) {
+  NSString* title = PeachRecordString(header.backTitle);
+  if (!PeachSameNavigationValue(previous.backButtonTitle, title)) previous.backButtonTitle = title;
+  const auto mode = header.backButtonDisplayMode == "minimal" ? UINavigationItemBackButtonDisplayModeMinimal :
+    header.backButtonDisplayMode == "generic" ? UINavigationItemBackButtonDisplayModeGeneric :
+    UINavigationItemBackButtonDisplayModeDefault;
+  if (previous.backButtonDisplayMode != mode) previous.backButtonDisplayMode = mode;
 }
 
 static inline UINavigationBarAppearance* PeachNativeHeaderAppearance(UINavigationBarAppearance* base,

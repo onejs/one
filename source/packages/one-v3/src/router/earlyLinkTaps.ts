@@ -44,7 +44,7 @@ export function earlyLinkTaps(
     "var a=e.target&&e.target.closest&&e.target.closest('a[data-one-link]');" +
     'if(failed||!a||e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||' +
     "a.hasAttribute('download')||(a.target&&a.target!=='_self'))return;" +
-    'e.preventDefault();var go=globalThis.__oneFollowLink;' +
+    "e.preventDefault();if(a.getAttribute('aria-disabled')==='true')return;var go=globalThis.__oneFollowLink;" +
     'if(go)go(a);else globalThis.__onePendingLink=a});' +
     'if(location.search.includes(q)){var u=new URL(location.href);' +
     "u.search=u.search.slice(1).split('&').filter(function(p){return !p.startsWith(q)}).join('&');" +

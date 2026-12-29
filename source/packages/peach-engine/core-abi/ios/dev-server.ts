@@ -97,7 +97,6 @@ async function prepareCoreDev(options: CoreDevOptions & { daemonPort?: boolean }
       const types = watchTypedRoutes({
         root,
         projectRoutes,
-        platform: options.platform,
         router: app.options.router,
         app: app.options.app,
         onFiles(files) {

@@ -41,7 +41,8 @@ public:
 
     sk_sp<TextureProxy> findOrCreateEntry(uint32_t stackRecordID,
                                           const ClipStack::ElementList*,
-                                          SkIRect maskDeviceBounds,
+                                          const Rect& deviceBounds,
+                                          SkIRect* inOutBounds,
                                           SkIPoint* outPos,
                                           SkPoint* outShift);
 

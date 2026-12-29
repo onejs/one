@@ -101,6 +101,7 @@ struct ClockRuntimeState {
   std::atomic<uint64_t> local_status_backdrop{0};
   std::atomic<uint64_t> local_keyboard_shown[2]{};
   std::atomic<uint64_t> local_ui_input{0};
+  std::atomic<uint64_t> local_shell_drag_start{0};
   FrameRecord* bound_record = nullptr;
   FrameRecordTableRelay table_relay{};
   DisplayClockMemory display_clock{};
@@ -720,16 +721,18 @@ EMSCRIPTEN_KEEPALIVE void peach_frame_answer(uint32_t producer_id, uint64_t fram
   peach::animation::signalProducerProgress();
 }
 
-double peach_frame_status_backdrop() {
+peach_status_backdrop peach_frame_status_backdrop() {
   auto& state = peach::animation::clockState();
   const auto bits = state.frLoadU64(peach::animation::kStatusBackdropOffset, state.local_status_backdrop);
-  return bits ? peach::animation::FrameRecord::bitsToDouble(bits) - 1 : NAN;
+  if (!bits) return {NAN, NAN};
+  const auto value = std::bit_cast<peach_status_backdrop>(bits);
+  return {value.clock - 1, value.icons - 1};
 }
 
-void peach_frame_publish_status_backdrop(double luminance) {
+void peach_frame_publish_status_backdrop(peach_status_backdrop luminance) {
   auto& state = peach::animation::clockState();
-  const uint64_t bits = std::isfinite(luminance)
-      ? peach::animation::FrameRecord::doubleToBits(1 + luminance) : 0;
+  const uint64_t bits = std::isfinite(luminance.clock) && std::isfinite(luminance.icons)
+      ? std::bit_cast<uint64_t>(peach_status_backdrop{1 + luminance.clock, 1 + luminance.icons}) : 0;
   if (bits == state.frLoadU64(peach::animation::kStatusBackdropOffset, state.local_status_backdrop)) return;
   state.frStoreU64(peach::animation::kStatusBackdropOffset, state.local_status_backdrop, bits);
   peach_frame_request(peach::animation::kDemandShellChrome);
@@ -750,6 +753,22 @@ void peach::animation::publishAppKeyboard(uint32_t surface, AppKeyboard keyboard
   auto& state = peach::animation::clockState();
   state.frStoreU64(kKeyboardShownOffset + (surface - 1) * 8, state.local_keyboard_shown[surface - 1],
                    std::bit_cast<uint64_t>(keyboard));
+}
+
+double peach::animation::takeShellDragStartMs() {
+  auto& state = clockState();
+  const auto& relay = state.table_relay;
+  if (!relay.bound()) return FrameRecord::bitsToDouble(state.local_shell_drag_start.exchange(0));
+  const int32_t offset = state.fieldOffset(kShellDragStartOffset);
+  const int64_t start = relay.load_i64(offset);
+  // leave a newer gesture arriving during the read for the next frame.
+  if (start) relay.cmpxchg_i64(offset, start, 0);
+  return FrameRecord::bitsToDouble(start);
+}
+
+void peach::animation::publishShellDragStart(double pointerMs) {
+  auto& state = clockState();
+  state.frStoreU64(kShellDragStartOffset, state.local_shell_drag_start, FrameRecord::doubleToBits(pointerMs));
 }
 
 extern "C" {

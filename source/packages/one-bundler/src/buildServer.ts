@@ -212,7 +212,7 @@ export async function buildServer(
     const rendererEntry = needsRenderer
       ? `import {createServerApp as createRenderer} from ${JSON.stringify(renderer)};
 const routes={${importMap(routes)}};
-const createServerApp=()=>createRenderer({routes,manifest:info.manifest,routerRoot:${JSON.stringify(routerRoot)},flags:${JSON.stringify(options.flags)},linking:${JSON.stringify(options.oneOptions.router?.linking)},getSetupPromise});`
+const createServerApp=()=>createRenderer({routes,manifest:info.manifest,cacheKey:info.constants.CACHE_KEY,routerRoot:${JSON.stringify(routerRoot)},flags:${JSON.stringify(options.flags)},linking:${JSON.stringify(options.oneOptions.router?.linking)},getSetupPromise});`
       : ''
     return `${rendererEntry}
 const pages={${importMap(pages.map((path) => [path, path]))}};
@@ -375,6 +375,7 @@ const getSetupPromise=${setupPromise};
           client,
           route,
           options.oneOptions.web?.skewProtection !== false,
+          options.cacheKey,
         )
         staticPaths.add(output)
         if (compressHtml) spaHtml.set(output, html)
