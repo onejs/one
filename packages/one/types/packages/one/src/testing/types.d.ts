@@ -1,4 +1,5 @@
-export type TestTarget = 'headless' | 'web' | 'ios' | 'macos' | 'android' | 'linux';
+export declare const testTargets: readonly ['headless', 'web', 'ios', 'macos', 'android', 'linux', 'windows'];
+export type TestTarget = (typeof testTargets)[number];
 export type OpenOptions = {
     path?: string;
     width?: number;
