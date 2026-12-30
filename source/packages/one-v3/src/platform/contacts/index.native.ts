@@ -1,3 +1,4 @@
+import { ContactsNotFoundError, ContactsPermissionError } from '../errors'
 import { rethrowNativeError } from '../nativeError'
 import { contactsNative as native } from './backend'
 import type {
@@ -55,6 +56,8 @@ function deleteContact(identifier: string): Promise<void> {
 }
 
 export const Contacts = Object.freeze({
+  PermissionError: ContactsPermissionError,
+  NotFoundError: ContactsNotFoundError,
   getPermissionStatus,
   requestPermission,
   pickContact,

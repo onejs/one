@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -9,6 +10,30 @@
 #include <vector>
 
 namespace peach_text {
+// bit order in the native style and paragraph masks
+inline constexpr std::string_view kFontVariantNames[] = {
+    "small-caps", "oldstyle-nums", "lining-nums", "tabular-nums", "proportional-nums",
+    "cv09", "c2sc", "sups", "subs", "ordn", "sinf"};
+inline constexpr std::string_view kFontVariantTags[] = {
+    "smcp", "onum", "lnum", "tnum", "pnum", "cv09", "c2sc", "sups", "subs", "ordn", "sinf"};
+static_assert(std::size(kFontVariantNames) == std::size(kFontVariantTags));
+
+constexpr uint32_t featureTag(std::string_view text) {
+  uint32_t tag = 0;
+  for (const unsigned char c : text) tag = (tag << 8) | c;
+  return tag;
+}
+
+// substitutions in the lazy system companion (scripts/build/sf-pro-font.py --extras)
+constexpr bool needsVariantOverGraded(uint32_t tag) {
+  return tag == featureTag("c2sc") || tag == featureTag("sups") ||
+         tag == featureTag("subs") || tag == featureTag("ordn");
+}
+constexpr bool usesVariantFace(uint32_t tag) {
+  return needsVariantOverGraded(tag) || tag == featureTag("smcp") || tag == featureTag("tnum") ||
+         tag == featureTag("pnum") || tag == featureTag("case");
+}
+
 using FontCurve = std::vector<std::array<double, 2>>;
 struct FontVariation { std::string axis; double value; };
 struct FontDesignAxis { std::string axis; FontCurve values; };

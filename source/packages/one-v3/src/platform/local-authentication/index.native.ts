@@ -1,3 +1,8 @@
+import {
+  LocalAuthenticationLockoutError,
+  LocalAuthenticationNotEnrolledError,
+  LocalAuthenticationPasscodeNotSetError,
+} from '../errors'
 import { rethrowNativeError } from '../nativeError'
 import { localAuthenticationNative as native } from './backend'
 import type { LocalAuthenticationStatus } from './contracts'
@@ -16,4 +21,10 @@ function evaluatePolicy(reason: string): Promise<boolean> {
   return native().evaluatePolicy(reason).catch(rethrowNativeError)
 }
 
-export const LocalAuthentication = Object.freeze({ canEvaluatePolicy, evaluatePolicy })
+export const LocalAuthentication = Object.freeze({
+  LockoutError: LocalAuthenticationLockoutError,
+  NotEnrolledError: LocalAuthenticationNotEnrolledError,
+  PasscodeNotSetError: LocalAuthenticationPasscodeNotSetError,
+  canEvaluatePolicy,
+  evaluatePolicy,
+})

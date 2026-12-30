@@ -45,12 +45,24 @@ export type TextureBinding = {
   readonly texture: number
 }
 
+/** an external image or surface WebGPU can copy straight into a 2D texture */
+export type TextureExternalImage =
+  | ImageBitmap
+  | HTMLCanvasElement
+  | OffscreenCanvas
+  | HTMLVideoElement
+
 /** an address or the bytes of an image or KTX2 file, or an image already read */
 export type TextureSource =
   | string
   | Uint8Array<ArrayBuffer>
-  | ImageBitmap
+  | TextureExternalImage
   | { width: number; height: number; depth?: number; data?: ArrayBufferView<ArrayBuffer> }
+
+/** pixels or a live image surface written into an existing 2D Scene.texture */
+export type TextureWriteSource =
+  | TextureExternalImage
+  | { width: number; height: number; data: ArrayBufferView<ArrayBuffer> }
 
 export type TextureOptions = {
   kind?: TextureKind
@@ -110,16 +122,64 @@ export function isImageBitmap(value: unknown): value is ImageBitmap {
   )
 }
 
+export function isExternalImage(value: unknown): value is TextureExternalImage {
+  if (typeof value !== 'object' || value === null || 'data' in value || 'levels' in value)
+    return false
+  if ('videoWidth' in value && 'videoHeight' in value) return true
+  if (!('width' in value && 'height' in value)) return false
+  if ('close' in value && typeof value.close === 'function') return true
+  if ('getContext' in value && typeof value.getContext === 'function') return true
+  return false
+}
+
+export function textureDimensions(
+  source: Exclude<TextureSource, string | Uint8Array> | BlockImage,
+): { width: number; height: number } {
+  if ('videoWidth' in source && 'videoHeight' in source) {
+    return { width: source.videoWidth, height: source.videoHeight }
+  }
+  return { width: source.width, height: source.height }
+}
+
+/** notify active GPU texture caches when writeTexture updates a texture asset */
+export const textureGpu = {
+  flush: new Set<(id: number, source: TextureWriteSource) => void>(),
+}
+
 export const textureStore = /* @__PURE__ */ new AssetStore<TextureAsset>(
   'texture',
-  ({ source }) =>
-    'levels' in source
-      ? source.levels.reduce((bytes, level) => bytes + level.byteLength, 0)
-      : 'data' in source && source.data
-        ? source.data.byteLength
-        : source.width * source.height * 4,
+  ({ source }) => {
+    if ('levels' in source)
+      return source.levels.reduce((bytes, level) => bytes + level.byteLength, 0)
+    if ('data' in source && source.data) return source.data.byteLength
+    const { width, height } = textureDimensions(source)
+    return width * height * 4
+  },
   true,
 )
+
+function validateTextureSource(
+  image: TextureAsset['source'],
+  options: TextureOptions,
+  caller = 'Scene.texture',
+): void {
+  const { kind, format } = options
+  const { width, height } = textureDimensions(image)
+  const depth = 'depth' in image ? (image.depth ?? 1) : 1
+  if (
+    ![width, height, depth].every((value) => Number.isSafeInteger(value) && value > 0) ||
+    (kind === 'cube' ? width !== height || depth !== 6 : kind !== '3d' && depth !== 1) ||
+    ((kind === '3d' || format === 'r32uint') && isExternalImage(image)) ||
+    ('data' in image &&
+      image.data &&
+      image.data.byteLength !==
+        width * height * depth * texelBytes[format ?? 'rgba8unorm'])
+  ) {
+    throw new RangeError(
+      `${caller} needs tightly packed pixels matching its dimensions and format`,
+    )
+  }
+}
 
 export function texture(
   source: TextureSource | (() => Promise<TextureSource>),
@@ -132,25 +192,7 @@ export function texture(
       'Scene.texture with a format is a linear 2d or 3d texture without mipmaps',
     )
   const prepare = (image: TextureAsset['source']): TextureAsset => {
-    const { width, height } = image
-    const depth = 'depth' in image ? (image.depth ?? 1) : 1
-    if (
-      ![width, height, depth].every(
-        (value) => Number.isSafeInteger(value) && value > 0,
-      ) ||
-      (kind === 'cube'
-        ? width !== height || depth !== 6
-        : kind !== '3d' && depth !== 1) ||
-      ((kind === '3d' || format === 'r32uint') && isImageBitmap(image)) ||
-      ('data' in image &&
-        image.data &&
-        image.data.byteLength !==
-          width * height * depth * texelBytes[format ?? 'rgba8unorm'])
-    ) {
-      throw new RangeError(
-        'Scene.texture needs tightly packed pixels matching its dimensions and format',
-      )
-    }
+    validateTextureSource(image, layout)
     return { source: image, options: layout }
   }
   if (typeof source === 'object' && !(source instanceof Uint8Array))
@@ -165,4 +207,15 @@ export function texture(
       throw new Error(`Scene.texture could not fetch ${image} (${response.status})`)
     return prepare(await decodeTexture(new Uint8Array(await response.arrayBuffer())))
   }, asset)
+}
+
+/** writes fresh pixels or a live canvas/video/ImageBitmap into an existing 2D Scene.texture */
+export function writeTexture(id: number, source: TextureWriteSource): void {
+  const asset = textureStore.get(id)
+  if (!asset) throw new RangeError('Scene.writeTexture requires a loaded texture asset')
+  if ('levels' in asset.source || (asset.options.kind ?? '2d') !== '2d')
+    throw new TypeError('Scene.writeTexture writes uncompressed 2d textures only')
+  validateTextureSource(source, asset.options, 'Scene.writeTexture')
+  asset.source = source
+  for (const flush of textureGpu.flush) flush(id, source)
 }

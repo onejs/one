@@ -109,7 +109,7 @@ it only from a Restore Purchases button.
 | `getUnfinishedTransactions()` | Transactions not yet finished |
 | `finishTransaction(id, { consume? })` | When the store has finished it |
 | `addTransactionListener(onUpdate)` | A function that removes it, at once |
-| `sync()` | When the App Store sync ends |
+| `sync()` | `{ status }`, `synced` or `cancelled` |
 | `showManageSubscriptions()` | When the system subscription sheet closes |
 
 `accountToken` is an optional UUID that StoreKit stores with the purchase
@@ -216,7 +216,12 @@ JavaScript numbers cannot always hold exactly.
 | E_PURCHASE_FAILED | The purchase failed |
 | E_PURCHASE_UNVERIFIED | A transaction failed verification |
 | E_PURCHASE_NOT_UNFINISHED | No unfinished transaction has that ID |
-| E_PURCHASE_SYNC | The restore failed or was cancelled |
+| E_PURCHASE_CONNECTION | The store could not be reached |
+| E_PURCHASE_SYNC | The restore failed |
+
+A store that could not be reached throws `One.Purchases.ConnectionError`, so
+you can offer a retry. Every other failure is a `One.Error` with one of these
+codes. See [errors](../native.md#errors).
 
 ## Platform differences
 
@@ -297,18 +302,21 @@ import { One } from 'one'
 async function restore(
   unlock: (productIds: string[]) => void,
   onEmpty: () => void,
+  onOffline: () => void,
 ) {
   try {
-    await One.Purchases.sync()
-  } catch {
-    return
+    const { status } = await One.Purchases.sync()
+    if (status === 'cancelled') return
+    const owned = await One.Purchases.getCurrentEntitlements()
+    unlock(owned.map((transaction) => transaction.productId))
+    if (owned.length === 0) onEmpty()
+  } catch (error) {
+    if (!(error instanceof One.Purchases.ConnectionError)) throw error
+    onOffline()
   }
-  const owned = await One.Purchases.getCurrentEntitlements()
-  unlock(owned.map((transaction) => transaction.productId))
-  if (owned.length === 0) onEmpty()
 }
 ```
 
-`sync` rejects when people cancel the sign in, so the function stops
-quietly. Reading entitlements afterward picks up purchases made on other
+`sync` resolves `cancelled` when people close the sign in, so the function
+stops quietly. Without a connection it calls `onOffline`. Reading entitlements afterward picks up purchases made on other
 devices.

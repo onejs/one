@@ -42,7 +42,10 @@ class HybridOnePurchases : HybridOnePurchasesSpec(), LifecycleEventListener {
     override fun getUnfinishedTransactions() = call { getUnfinishedTransactions().map { it.native() }.toTypedArray() }
     override fun finishTransaction(transactionId: String, consume: Boolean?) =
         call { finishTransaction(transactionId, consume == true) }
-    override fun sync() = call { sync() }
+    override fun sync() = call {
+        sync()
+        false
+    }
     override fun showManageSubscriptions() = call { showManageSubscriptions() }
 
     override fun addTransactionListener(onUpdate: (PurchaseUpdate) -> Unit) = billing.listen {

@@ -1,6 +1,5 @@
-import{recordOf as y}from"../assets.js";import{materialStore as u}from"./components.js";var w=4294967295,f=`
+import{environmentSkyWGSL as h}from"./environmentGpu.js";var n=`
 const probeColumns = 16u;
-const probeFace = 16u;
 
 struct ProbeVolume {
   centerFirst: vec4f,
@@ -9,17 +8,15 @@ struct ProbeVolume {
 }
 struct Probes {
   volumes: array<ProbeVolume, 4>,
-  // the first probe to update, how many, and one over the camera's exposure
-  update: vec4f,
-  // the sun's view over the volumes: right and half its width, up, forward and its depth, eye
-  sunRight: vec4f,
-  sunUp: vec4f,
-  sunForward: vec4f,
-  sunEye: vec4f,
+  first: f32,
+  volumeCount: f32,
+  inverseExposure: f32,
+  span: f32,
+  grids: array<vec4f, 4>,
 }
 
 fn probeOctahedral(n: vec3f) -> vec2f {
-  let p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+  let p = n.xy / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
   let folded = (1.0 - abs(p.yx)) * select(vec2f(-1.0), vec2f(1.0), p >= vec2f(0.0));
   return select(folded, p, n.z >= 0.0);
 }
@@ -31,11 +28,16 @@ fn probeRay(p: vec2f) -> vec3f {
 fn probeTile(probe: u32) -> vec2u {
   return vec2u(probe % probeColumns, probe / probeColumns);
 }
-`,v=`
-fn bouncedLight(world: vec3f, n: vec3f) -> vec4f {
+`,s=`
+struct Indirect { diffuse: vec4f, glossy: vec4f, coverage: f32 }
+fn bouncedLight(world: vec3f, n: vec3f, mirror: vec4f) -> Indirect {
+  var glossy = vec4f(0.0);
   var sum = vec3f(0.0);
   var covered = 0.0;
-  for (var v = 0u; v < 4u; v++) {
+  var sky = 0.0;
+  let volumes = u32(probes.volumeCount);
+  for (var v = 0u; v < volumes; v++) {
+    if (covered >= 1.0) { break; }
     let volume = probes.volumes[v];
     let counts = volume.countsGain.xyz;
     if (counts.x <= 0.0) { continue; }
@@ -44,125 +46,239 @@ fn bouncedLight(world: vec3f, n: vec3f) -> vec4f {
     let share = (1.0 - smoothstep(0.0, max(0.0001, volume.extentBlend.w), outside)) * (1.0 - covered);
     if (share <= 0.0) { continue; }
     let cell = 2.0 * extent / counts;
+    let halfVoxel = max(extent.x, max(extent.y, extent.z)) / probes.span;
     let low = volume.centerFirst.xyz - extent;
     let at = world + n * (0.08 * min(cell.x, min(cell.y, cell.z)));
     let p = clamp((at - low) / cell - 0.5, vec3f(0.0), counts - 1.0);
     let base = min(floor(p), max(counts - 2.0, vec3f(0.0)));
     let f = p - base;
-    let tiles = vec2f(textureDimensions(probeIrradiance)) / 8.0;
-    var light = vec3f(0.0);
+    let texel = 8.0 / vec2f(textureDimensions(probeIrradiance));
+    var light = vec4f(0.0);
     var weights = 0.0;
-    for (var i = 0u; i < 8u; i++) {
-      let o = vec3f(f32(i & 1u), f32((i >> 1u) & 1u), f32(i >> 2u));
-      let q = min(base + o, counts - 1.0);
+    var reflected = vec4f(0.0);
+    var targetOffset = vec3f(0.0);
+    if (mirror.w > 0.0) {
+      let signRay = select(vec3f(-1.0), vec3f(1.0), mirror.xyz >= vec3f(0.0));
+      let edge = (extent - (at - volume.centerFirst.xyz) * signRay) / max(abs(mirror.xyz), vec3f(1e-5));
+      targetOffset = mirror.xyz * max(min(edge.x, min(edge.y, edge.z)), min(cell.x, cell.z));
+    }
+    // split the cell along its long diagonal. four probes suffice inside each tetrahedron.
+    let x = vec3f(1.0, 0.0, 0.0);
+    let y = x.zxy;
+    let z = x.yzx;
+    let top = select(select(z, y, f.y >= f.z), x, f.x >= max(f.y, f.z));
+    let bottom = select(select(x, y, f.y <= f.x), z, f.z <= min(f.x, f.y));
+    let hi = dot(f, top);
+    let lo = dot(f, bottom);
+    let mid = dot(f, 1.0 - top - bottom);
+    let corner = array<vec3f, 4>(vec3f(0.0), top, 1.0 - bottom, vec3f(1.0));
+    let bary = vec4f(1.0 - hi, hi - mid, mid - lo, lo);
+    let taps = 4u;
+    let lobe = 0.5 + probeOctahedral(n) * 0.375;
+    for (var i = 0u; i < taps; i++) {
+      let q = min(base + corner[i], counts - 1.0);
       let tile = vec2f(probeTile(u32(volume.centerFirst.w + q.x + counts.x * (q.y + counts.y * q.z))));
       let offset = at - (low + (q + 0.5) * cell);
       let dist = length(offset);
       let along = offset / max(dist, 1e-4);
-      let near = mix(1.0 - f, f, o);
-      let wrap = (1.0 - dot(along, n)) * 0.5;
-      var w = max(near.x * near.y * near.z, 1e-4) * (wrap * wrap + 0.002);
-      let reach = textureSampleLevel(probeDistance, probeSampler, (tile + 0.5 + probeOctahedral(along) * 0.4375) / tiles, 0.0).xy;
-      if (dist > reach.x) {
-        let variance = max(reach.y - reach.x * reach.x, 0.002);
-        let past = dist - reach.x;
-        let seen = saturate((variance / (variance + past * past) - 0.2) * 1.25);
-        w *= max(seen * seen * seen, 1e-6);
+      let facing = dot(along, n);
+      let wrap = (1.0 - facing) * 0.5;
+      var w = bary[i] * (wrap * wrap + 0.002);
+      let step = texel * vec2f(0.5, 1.0);
+      let depth = textureSampleLevel(probeDistance, probeSampler, (tile + 0.5 + probeOctahedral(along) * 0.4375) * step, 0.0);
+      if (dist * depth.w > depth.x) {
+        let reach = depth.xy / depth.w;
+        let variance = max(reach.y - reach.x * reach.x, halfVoxel * halfVoxel / 3.0);
+        // a voxel hit lies on its front face. project half a voxel onto the ray
+        // so a receiver grazing its own plane does not shadow itself.
+        let past = max(0.0, dist - reach.x - halfVoxel / max(abs(facing), 0.2));
+        let seen = variance / (variance + past * past);
+        w *= max(mix(1.0, seen, depth.w), 1e-6);
       }
-      light += textureSampleLevel(probeIrradiance, probeSampler, (tile + 0.5 + probeOctahedral(n) * 0.375) / tiles, 0.0).rgb * w;
+      light += textureSampleLevel(probeIrradiance, probeSampler, (tile + lobe) * texel, 0.0) * w;
+      if (mirror.w > 0.0) {
+        let uv = (tile + 0.5 + probeOctahedral(offset + targetOffset) * 0.4375) * step;
+        reflected += textureSampleLevel(probeDistance, probeSampler, uv + vec2f(0.5, 0.0), 0.0) * w;
+      }
       weights += w;
     }
-    sum += light / weights * volume.countsGain.w * share;
+    sum += light.rgb / weights * volume.countsGain.w * share;
+    sky += light.a / weights * share;
+    glossy += reflected * (share / weights) * vec4f(vec3f(volume.countsGain.w), 1.0);
     covered += share;
   }
-  return vec4f(sum, covered);
+  return Indirect(vec4f(sum, saturate(covered - sky)), glossy, covered);
 }
-`,F=`
-${f}
+`,S=`
+${n}
 @group(2) @binding(8) var<uniform> probes: Probes;
 @group(2) @binding(9) var probeIrradiance: texture_2d<f32>;
 @group(2) @binding(10) var probeDistance: texture_2d<f32>;
-${v.replaceAll("probeSampler","environmentSampler")}
-`,s=`
-${f}
+${s.replaceAll("probeSampler","environmentSampler")}
+`,c=`
+${n}
+struct ProbeSample {
+  coefficients: array<vec4f, 9>,
+  rays: array<vec2u, 256>,
+}
 @group(0) @binding(0) var<uniform> probes: Probes;
-@group(0) @binding(1) var probeSurfaces: texture_2d<u32>;
+@group(0) @binding(1) var<storage, read> field: array<u32>;
 @group(0) @binding(2) var probeIrradiance: texture_2d<f32>;
 @group(0) @binding(3) var probeDistance: texture_2d<f32>;
 @group(0) @binding(4) var probeSampler: sampler;
-@group(0) @binding(5) var<storage, read_write> probeLight: array<vec4f>;
-@group(0) @binding(6) var probeSun: texture_depth_2d;
-${v}
+@group(0) @binding(5) var<storage, read_write> probeLight: array<ProbeSample>;
+`,w=`
+${c}
+${s}
+${h(!0).replaceAll("frame.","scene_frame.").replaceAll("environmentSampler","probeSampler")}
+@group(1) @binding(0) var<uniform> environment: EnvironmentFrame;
+@group(1) @binding(1) var skyFaces: texture_cube<f32>;
 
-// one tap is enough: a probe averages hundreds of these. past the sun's view everything is lit
-fn sunlit(world: vec3f, n: vec3f) -> bool {
-  let texel = 2.0 * probes.sunRight.w / f32(textureDimensions(probeSun).x);
-  let offset = world + n * (1.5 * texel) - probes.sunEye.xyz;
-  let at = vec2f(dot(offset, probes.sunRight.xyz), -dot(offset, probes.sunUp.xyz)) / probes.sunRight.w * 0.5 + 0.5;
-  if (any(at < vec2f(0.0)) || any(at >= vec2f(1.0))) { return true; }
-  let near = textureLoad(probeSun, vec2u(at * vec2f(textureDimensions(probeSun))), 0);
-  return dot(offset, probes.sunForward.xyz) - texel <= near * probes.sunForward.w;
+fn daylight(d: vec3f) -> vec3f {
+  let horizon = scene_frame.skyHorizon.rgb;
+  let ground = sqrt(saturate(-d.y));
+  let sky = smoothstep(0.0, 0.68, d.y);
+  let gradient = horizon + ground * (scene_frame.skyGround.rgb - horizon)
+    + sky * (scene_frame.skyZenith.rgb - horizon);
+  return environmentSky(d, gradient, 0.0) * scene_frame.displayParams.x * scene_frame.displayParams.y;
 }
 
-struct Texel { ray: vec3f, solid: f32, at: vec2u }
+struct Grid { size: vec3i, first: u32, center: vec3f, scale: f32 }
+struct Hit { surface: u32, distance: f32 }
 
-// the faces as the reflection probe orientations draw them
-fn faceTexel(probe: u32, i: u32) -> Texel {
-  let face = i / (probeFace * probeFace);
-  let xy = vec2u(i % probeFace, (i / probeFace) % probeFace);
-  let uv = (vec2f(xy) + 0.5) / f32(probeFace) * 2.0 - 1.0;
-  var ray: vec3f;
-  switch face {
-    case 0u: { ray = vec3f(1.0, -uv.y, uv.x); }
-    case 1u: { ray = vec3f(-1.0, -uv.y, -uv.x); }
-    case 2u: { ray = vec3f(-uv.x, 1.0, uv.y); }
-    case 3u: { ray = vec3f(-uv.x, -1.0, -uv.y); }
-    case 4u: { ray = vec3f(-uv.x, -uv.y, 1.0); }
-    default: { ray = vec3f(uv.x, -uv.y, -1.0); }
+fn voxel(grid: Grid, cell: vec3i) -> u32 {
+  let index = cell.x + grid.size.x * (cell.y + grid.size.y * cell.z);
+  return field[grid.first + u32(index)];
+}
+
+// a moving surface can cross a lattice point. seek the nearest clear cell
+// within the probe's own region, without relocating its neighbours.
+fn relocate(grid: Grid, point: vec3f, radius: vec3f) -> vec3f {
+  let start = (point - grid.center) * grid.scale + vec3f(grid.size) * 0.5;
+  let base = vec3i(floor(start));
+  if (voxel(grid, base) == 0u) { return vec3f(0.0); }
+  var best = vec3f(0.0);
+  var cost = 1e6;
+  for (var i = 0u; i < 6u; i++) {
+    let axis = i / 2u;
+    var dir = vec3i(0);
+    dir[axis] = select(-1, 1, (i & 1u) == 0u);
+    for (var j = 1; f32(j) <= radius[axis] * grid.scale; j++) {
+      let cell = base + dir * j;
+      if (voxel(grid, cell) != 0u) { continue; }
+      let delta = vec3f(cell) + 0.5 - start;
+      let score = dot(delta, delta) + select(4.0, 0.0, voxel(grid, cell + dir) == 0u);
+      if (score < cost) { best = delta; cost = score; }
+      break;
+    }
   }
-  let tile = probeTile(probe) * vec2u(probeFace * 6u, probeFace);
-  return Texel(normalize(ray), pow(1.0 + dot(uv, uv), -1.5), tile + vec2u(face * probeFace, 0u) + xy);
+  return best / grid.scale;
 }
 
-fn probeCenter(probe: u32) -> vec3f {
-  for (var v = 0u; v < 4u; v++) {
-    let volume = probes.volumes[v];
-    let n = vec3u(volume.countsGain.xyz);
-    let first = u32(volume.centerFirst.w);
-    if (probe < first || probe >= first + n.x * n.y * n.z) { continue; }
-    let i = probe - first;
-    let q = vec3f(f32(i % n.x), f32((i / n.x) % n.y), f32(i / (n.x * n.y)));
-    return volume.centerFirst.xyz + (2.0 * (q + 0.5) / volume.countsGain.xyz - 1.0) * volume.extentBlend.xyz;
+// walk successive cell boundaries. a ray leaving the field sees the sky.
+fn trace(grid: Grid, world: vec3f, dir: vec3f, limit: f32) -> Hit {
+  let start = (world - grid.center) * grid.scale + vec3f(grid.size) * 0.5;
+  let positive = dir >= vec3f(0.0);
+  let axis = select(vec3i(-1), vec3i(1), positive);
+  let stride = 1.0 / max(abs(dir), vec3f(1e-6));
+  var crossing = abs(select(vec3f(0.0), vec3f(1.0), positive) - fract(start)) * stride;
+  var cell = vec3i(floor(start));
+  var t = 0.0;
+  let end = limit * grid.scale;
+  while (all(cell >= vec3i(0)) && all(cell < grid.size) && t < end) {
+    let hit = voxel(grid, cell);
+    if (hit != 0u) { return Hit(hit, max(0.001, t / grid.scale)); }
+    t = min(crossing.x, min(crossing.y, crossing.z));
+    let advance = crossing <= vec3f(t);
+    cell += select(vec3i(0), axis, advance);
+    crossing += select(vec3f(0.0), stride, advance);
   }
-  return vec3f(0.0);
+  return Hit(0u, 200.0);
 }
 
-const texels = 6u * probeFace * probeFace;
-var<workgroup> parts: array<array<vec3f, 9>, 64>;
+fn radiance(grid: Grid, center: vec3f, d: vec3f, hit: Hit) -> vec3f {
+  let word = hit.surface;
+  let tint = vec3f((vec3u(word) >> vec3u(0u, 5u, 10u)) & vec3u(31u)) / 31.0;
+  let color = tint * tint;
+  let power = (word >> 25u) & 63u;
+  if (power > 0u) { return color * exp2(f32(power) * 0.25 - 8.0) * probes.inverseExposure; }
+  let oct = vec2f((vec2u(word) >> vec2u(15u, 20u)) & vec2u(31u));
+  let normal = probeRay(oct * (2.0 / 31.0) - 1.0);
+  let n = select(normal, -normal, dot(normal, d) > 0.0);
+  let world = center + d * hit.distance;
+  let previous = bouncedLight(world, n, vec4f(0.0)).diffuse;
+  let hemi = mix(scene_frame.skyGround.rgb, scene_frame.skyZenith.rgb, n.y * 0.5 + 0.5);
+  var light = previous.rgb + (1.0 - previous.a) * scene_frame.ambient.rgb * scene_frame.ambient.w
+    * select(vec3f(1.0), hemi, scene_frame.viewportParams.w > 0.5);
+  let origin = world + n * (0.78 / grid.scale);
+  let suns = u32(scene_frame.renderParams.z);
+  for (var l = 0u; l < scene_lightCount(); l++) {
+    if (l < suns) {
+      let sun = scene_frame.dirLights[l];
+      let axis = sun.dirIlluminance.xyz;
+      let nl = dot(axis, n);
+      if (nl <= 0.0) { continue; }
+      if (l == 0u && scene_frame.sunShadowParams.x > 0.0 && trace(grid, origin, axis, 200.0).surface != 0u) { continue; }
+      light += sun.colorAngular.rgb * (sun.dirIlluminance.w * nl);
+    } else {
+      let lamp = scene_light(l, world);
+      let nl = dot(lamp.direction, n);
+      if (nl <= 0.0 || !any(lamp.color > vec3f(0.0))) { continue; }
+      let delta = scene_lights[l - suns].posRange.xyz - origin;
+      let reach = length(delta);
+      if (trace(grid, origin, delta / max(0.001, reach), reach).surface == 0u) {
+        light += lamp.color * nl;
+      }
+    }
+  }
+  return color * light / 3.14159265;
+}
+
+var<workgroup> displacement: vec3f;
+var<workgroup> parts: array<array<vec4f, 9>, 64>;
 
 @compute @workgroup_size(64) fn relight(
   @builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
-  let probe = u32(probes.update.x) + group.x;
-  let center = probeCenter(probe);
-  var c: array<vec3f, 9>;
-  for (var i = lane; i < texels; i += 64u) {
-    let texel = faceTexel(probe, i);
-    let hit = textureLoad(probeSurfaces, texel.at, 0);
-    let dist = f32(hit.z) / 4096.0;
-    if (dist <= 0.0) { continue; }
-    let d = texel.ray;
-    let world = center + d * dist;
-    let n = probeRay(unpack2x16snorm(hit.y));
-    var lux = bouncedLight(world, n).rgb;
-    for (var l = 0u; l < scene_lightCount(); l++) {
-      let sample = scene_light(l, world);
-      var lit = sample.shadow;
-      if (l == 0u && probes.sunEye.w > 0.0) { lit = f32(sunlit(world, n)); }
-      lux += sample.color * (lit * max(dot(n, sample.direction), 0.0));
+  let probe = u32(probes.first) + group.x;
+  let volumes = u32(probes.volumeCount);
+  var v = 0u;
+  for (; v < volumes; v++) {
+    let volume = probes.volumes[v];
+    let first = u32(volume.centerFirst.w);
+    let n = vec3u(volume.countsGain.xyz);
+    if (probe >= first && probe < first + n.x * n.y * n.z) { break; }
+  }
+  if (v == volumes) { return; }
+  let volume = probes.volumes[v];
+  let dims = probes.grids[v];
+  let extent = volume.extentBlend.xyz;
+  let grid = Grid(vec3i(dims.xyz), u32(dims.w), volume.centerFirst.xyz, probes.span * 0.5 / max(extent.x, max(extent.y, extent.z)));
+  let i = probe - u32(volume.centerFirst.w);
+  let n = vec3u(volume.countsGain.xyz);
+  let q = vec3f(f32(i % n.x), f32((i / n.x) % n.y), f32(i / (n.x * n.y)));
+  let point = grid.center + (2.0 * (q + 0.5) / volume.countsGain.xyz - 1.0) * extent;
+  if (lane == 0u) { displacement = relocate(grid, point, extent / volume.countsGain.xyz); }
+  workgroupBarrier();
+  let center = point + displacement;
+  var c: array<vec4f, 9>;
+  for (var j = lane; j < 256u; j += 64u) {
+    let uv = (vec2f(vec2u(j % 16u, j / 16u)) + 0.5) * 0.125 - 1.0;
+    let d = probeRay(uv);
+    let hit = trace(grid, center, d, 200.0);
+    let jacobian = dot(abs(d), vec3f(1.0));
+    let weight = jacobian * jacobian * jacobian / 64.0;
+    // integrate sky visibility with the same directional basis as the indirect light.
+    var incident = vec3f(0.0);
+    var light = vec4f(0.0, 0.0, 0.0, weight / 3.14159265);
+    if (hit.surface != 0u) {
+      incident = min(radiance(grid, center, d, hit), vec3f(64512.0));
+      light = vec4f(incident * weight, 0.0);
+    } else if (scene_frame.displayParams.y > 0.0) {
+      light = vec4f(daylight(d) * weight, light.a);
     }
-    let glow = unpack4x8unorm(hit.w);
-    let light = (unpack4x8unorm(hit.x).rgb * lux / 3.14159265
-      + glow.rgb * (exp2(glow.a * 16.0) - 1.0) * probes.update.z) * texel.solid;
+    // visibility moments are relative to the unchanged interpolation lattice.
+    let dist = select(hit.distance, clamp(hit.distance + dot(displacement, d), 0.001, 199.875), hit.surface != 0u);
+    probeLight[probe].rays[j] = vec2u(pack2x16float(incident.rg), pack2x16float(vec2f(incident.b, dist)));
     c[0] += light * 0.282095;
     c[1] += light * 0.488603 * d.y;
     c[2] += light * 0.488603 * d.z;
@@ -176,16 +292,15 @@ var<workgroup> parts: array<array<vec3f, 9>, 64>;
   parts[lane] = c;
   workgroupBarrier();
   if (lane >= 9u) { return; }
-  var sum = vec3f(0.0);
-  for (var i = 0u; i < 64u; i++) { sum += parts[i][lane]; }
-  // each texel covers 4 / face^2 of a unit cube face
-  probeLight[probe * 9u + lane] = vec4f(sum * 4.0 / f32(probeFace * probeFace), 0.0);
+  var sum = vec4f(0.0);
+  for (var j = 0u; j < 64u; j++) { sum += parts[j][lane]; }
+  probeLight[probe].coefficients[lane] = sum;
 }
 `,z=`
 @group(1) @binding(0) var resolved: texture_storage_2d<rgba16float, write>;
+@group(1) @binding(1) var moments: texture_storage_2d<rgba16float, write>;
 
 fn tileRay(at: vec2u, size: u32) -> vec3f {
-  // the border repeats the texel the octahedral map folds onto
   var p = (vec2f(at) + 0.5 - f32(size) * 0.5) / (f32(size) * 0.5 - 1.0);
   if (abs(p.x) > 1.0) { p = vec2f(sign(p.x) * 2.0 - p.x, -p.y); }
   if (abs(p.y) > 1.0) { p = vec2f(-p.x, sign(p.y) * 2.0 - p.y); }
@@ -194,44 +309,73 @@ fn tileRay(at: vec2u, size: u32) -> vec3f {
 
 @compute @workgroup_size(8, 8) fn resolveLight(
   @builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) at: vec3u) {
-  let probe = u32(probes.update.x) + group.x;
+  let probe = u32(probes.first) + group.x;
   let n = tileRay(at.xy, 8u);
-  let s = probe * 9u;
-  let lux = 3.141593 * 0.282095 * probeLight[s].rgb
-    + 2.094395 * 0.488603 * (n.y * probeLight[s + 1u].rgb + n.z * probeLight[s + 2u].rgb + n.x * probeLight[s + 3u].rgb)
-    + 0.785398 * (1.092548 * (n.x * n.y * probeLight[s + 4u].rgb + n.y * n.z * probeLight[s + 5u].rgb + n.x * n.z * probeLight[s + 7u].rgb)
-      + 0.315392 * (3.0 * n.z * n.z - 1.0) * probeLight[s + 6u].rgb + 0.546274 * (n.x * n.x - n.y * n.y) * probeLight[s + 8u].rgb);
-  textureStore(resolved, probeTile(probe) * 8u + at.xy, vec4f(max(lux, vec3f(0.0)), 1.0));
-}
-
-@compute @workgroup_size(16, 16) fn resolveDistance(
-  @builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) at: vec3u) {
-  let probe = u32(probes.update.x) + group.x;
-  let ray = tileRay(at.xy, 16u);
-  var sum = vec3f(0.0);
-  for (var i = 0u; i < texels; i++) {
-    let texel = faceTexel(probe, i);
-    let near = max(dot(texel.ray, ray), 0.0);
-    if (near < 0.9) { continue; }
-    let stored = f32(textureLoad(probeSurfaces, texel.at, 0).z) / 4096.0;
-    // half floats hold the square of this
-    let dist = select(200.0, min(stored, 200.0), stored > 0.0);
-    sum += vec3f(dist, dist * dist, 1.0) * (pow(near, 120.0) * texel.solid);
+  let c = probeLight[probe].coefficients;
+  let lux = 3.141593 * 0.282095 * c[0]
+    + 2.094395 * 0.488603 * (n.y * c[1] + n.z * c[2] + n.x * c[3])
+    + 0.785398 * (1.092548 * (n.x * n.y * c[4] + n.y * n.z * c[5] + n.x * n.z * c[7])
+      + 0.315392 * (3.0 * n.z * n.z - 1.0) * c[6] + 0.546274 * (n.x * n.x - n.y * n.y) * c[8]);
+  let tile = probeTile(probe);
+  textureStore(resolved, tile * 8u + at.xy, vec4f(clamp(lux.rgb, vec3f(0.0), vec3f(64512.0)), saturate(lux.a)));
+  for (var j = 0u; j < 4u; j++) {
+    let pixel = at.xy * 2u + vec2u(j % 2u, j / 2u);
+    let uv = (probeOctahedral(tileRay(pixel, 16u)) + 1.0) * 8.0 - 0.5;
+    let base = vec2i(floor(uv));
+    let f = fract(uv);
+    var sum = vec2f(0.0);
+    var reflection = vec4f(0.0);
+    for (var k = 0u; k < 4u; k++) {
+      let corner = vec2i(i32(k % 2u), i32(k / 2u));
+      let p = clamp(base + corner, vec2i(0), vec2i(15));
+      let packed = probeLight[probe].rays[p.x + p.y * 16];
+      let ray = vec4f(unpack2x16float(packed.x), unpack2x16float(packed.y));
+      let dist = ray.w;
+      let w = mix(1.0 - f, f, vec2f(corner));
+      // condition both moments on hits. even a tiny fraction of sky would
+      // otherwise pull a near wall's mean distance out to the far plane.
+      let hit = select(0.0, 1.0, dist < 200.0);
+      sum += vec2f(dist, dist * dist) * (hit * w.x * w.y);
+      reflection += vec4f(ray.rgb, hit) * w.x * w.y;
+    }
+    // both halves share the same folded border. misses keep the distant environment.
+    textureStore(moments, tile * 16u + pixel, vec4f(sum, 0.0, reflection.w));
+    textureStore(moments, tile * 16u + pixel + vec2u(probeColumns * 16u, 0u), reflection);
   }
-  textureStore(resolved, probeTile(probe) * 16u + at.xy, vec4f(sum.xy / max(sum.z, 1e-6), 0.0, 1.0));
 }
-`;function L(i){let e=i;for(let n of["unlitMain","litMain"]){let r=e.indexOf(`@fragment fn ${n}(`);if(r<0)throw new Error(`the material shader has no ${n}`);e=e.replace(`@fragment fn ${n}(`,`fn ${n}Color(`);let t=e.indexOf(") -> @location(0) vec4f",r),o=e.slice(r,t).replace("@builtin(front_facing) ","");e=e.slice(0,r)+o+e.slice(t).replace("@location(0) ","")}return`${e}
-fn survey(in: VertexOut, front: bool, lit: bool) -> vec4u {
-  let toEye = eyePosition() - in.world;
-  let surf = evalSurface(in, normalize(in.normal) * select(-1.0, 1.0, front), normalize(toEye), vec2f(0.5));
+`,k=`
+struct Capture {
+  centerScale: vec4f,
+  sizeAxis: vec4f,
+}
+@group(3) @binding(0) var<uniform> capture: Capture;
+@group(3) @binding(1) var<storage, read_write> voxels: array<atomic<u32>>;
+
+fn deposit(in: VertexOut, lit: bool) -> u32 {
+  let screen = in.clip.xy / max(vec2f(frame.clusterParams.w, frame.viewportParams.x), vec2f(1.0));
+  let surf = evalSurface(in, normalize(in.normal), normalize(eyePosition() - in.world), screen);
   if (alphaMask && surf.color.a < matUniform.emissive.w) { discard; }
+  let size = capture.sizeAxis.xyz;
+  let pos = (in.world - capture.centerScale.xyz) * capture.centerScale.w + size * 0.5;
+  if (any(pos < vec3f(0.0)) || any(pos >= size)) { discard; }
+  let cell = vec3u(pos);
+  let index = cell.x + u32(size.x) * (cell.y + u32(size.y) * cell.z);
   let glow = select(surf.color.rgb, surf.emissive + surf.color.rgb * in.emissive, lit);
   let peak = max(glow.r, max(glow.g, glow.b));
-  let diffuse = select(vec3f(0.0), surf.color.rgb * (1.0 - surf.metalness), lit);
-  return vec4u(pack4x8unorm(vec4f(diffuse, 1.0)), pack2x16snorm(probeOctahedral(normalize(surf.normal))),
-    // whole units: metal hands a bitcast float here the normal's bits
-    u32(length(toEye) * 4096.0), pack4x8unorm(vec4f(glow / max(peak, 1e-6), log2(peak + 1.0) / 16.0)));
+  let diffuse = surf.color.rgb * (1.0 - surf.metalness) * surf.occlusion;
+  let emitter = peak >= 0.005;
+  let light = select(diffuse, glow / max(peak, 1e-6), emitter);
+  let power = select(0u, u32(clamp(round(log2(max(peak, 1e-6)) * 4.0 + 32.0), 1.0, 63.0)), emitter);
+  let rgb = vec3u(round(sqrt(saturate(light)) * 31.0));
+  let n = surf.normal;
+  let p = n.xy / max(1e-6, dot(abs(n), vec3f(1.0)));
+  let folded = (1.0 - abs(p.yx)) * select(vec2f(-1.0), vec2f(1.0), p >= vec2f(0.0));
+  let oct = vec2u(round((select(folded, p, n.z >= 0.0) + 1.0) * 15.5));
+  let word = rgb.r | (rgb.g << 5u) | (rgb.b << 10u) | (oct.x << 15u) | (oct.y << 20u)
+    | (power << 25u) | 0x80000000u;
+  atomicMax(&voxels[index], word);
+  return 0u;
 }
-@fragment fn unlitMain(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4u { return survey(in, front, false); }
-@fragment fn litMain(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4u { return survey(in, front, true); }
-`}var p=class i{constructor(e){this.pipelines=e}surveys=new Map;static async create(e,n){let{code:r}=n.withLights(s),t=GPUShaderStage.COMPUTE,o=e.createBindGroupLayout({entries:[{binding:0,visibility:t,buffer:{}},{binding:1,visibility:t,texture:{sampleType:"uint"}},{binding:2,visibility:t,texture:{}},{binding:3,visibility:t,texture:{}},{binding:4,visibility:t,sampler:{}},{binding:5,visibility:t,buffer:{type:"storage"}},{binding:6,visibility:t,texture:{sampleType:"depth"}}]}),a=e.createBindGroupLayout({entries:[{binding:0,visibility:t,storageTexture:{format:"rgba16float"}}]}),c=e.createShaderModule({label:"light probes resolve",code:s.slice(0,s.indexOf("var<workgroup> parts"))+z}),l=(g,m,h)=>e.createComputePipelineAsync({layout:e.createPipelineLayout({bindGroupLayouts:h}),compute:{module:g,entryPoint:m}}),[b,d,x]=await Promise.all([l(e.createShaderModule({label:"light probes relight",code:r}),"relight",[o,...n.groupsWithLights(e,void 0,!0)]),l(c,"resolveLight",[o,a]),l(c,"resolveDistance",[o,a])]);return new i({input:o,output:a,relight:b,light:d,distance:x})}materials(e){let n=[];for(let r of Array.from(e)){let t=y(r)?.kind==="material"&&u.get(r);if(!t||t.cameraMaterial||t.liquid||t.volume||t.alpha!=="opaque"&&t.alpha!=="mask"||t.transmission)continue;let o=this.surveys.get(r);(!o||!u.get(o))&&(o=u.register({...t,cameraMaterial:{source:r,format:"rgba32uint",code:L}},{forEachDependency:a=>a(r)}),this.surveys.set(r,o)),e.add(o),n.push({camera:w,target:0,place:r,material:o})}return n}};export{p as LightProbesGpu,F as materialProbesWGSL,w as surveyCamera};
+@fragment fn captureUnlit(in: VertexOut) -> @location(0) u32 { return deposit(in, false); }
+@fragment fn captureLit(in: VertexOut) -> @location(0) u32 { return deposit(in, true); }
+`,o=class u{constructor(e){this.pipelines=e}survey=k;static async create(e,i){let{code:f}=i.withLights(w),t=GPUShaderStage.COMPUTE,r=e.createBindGroupLayout({entries:[{binding:0,visibility:t,buffer:{}},{binding:1,visibility:t,buffer:{type:"read-only-storage"}},{binding:2,visibility:t,texture:{}},{binding:3,visibility:t,texture:{}},{binding:4,visibility:t,sampler:{}},{binding:5,visibility:t,buffer:{type:"storage"}}]}),d=e.createBindGroupLayout({entries:[{binding:0,visibility:t,buffer:{}},{binding:1,visibility:t,texture:{viewDimension:"cube"}}]}),l=e.createBindGroupLayout({entries:[{binding:0,visibility:t,storageTexture:{format:"rgba16float"}},{binding:1,visibility:t,storageTexture:{format:"rgba16float"}}]}),v=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{}},{binding:1,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"storage"}}]}),p=e.createShaderModule({label:"light probes resolve",code:c+z}),a=(x,b,y)=>e.createComputePipelineAsync({layout:e.createPipelineLayout({bindGroupLayouts:y}),compute:{module:x,entryPoint:b}}),[g,m]=await Promise.all([a(e.createShaderModule({label:"light probes relight",code:f}),"relight",[r,...i.groupsWithLights(e,d,!0)]),a(p,"resolveLight",[r,l])]);return new u({input:r,output:l,capture:v,relight:g,light:m})}};export{o as LightProbesGpu,S as materialProbesWGSL};

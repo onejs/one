@@ -59,9 +59,11 @@ export type { RenderTargetOptions } from './scene/renderTarget'
 export type { PresentMode, ViewProps } from './scene/react'
 export type {
   TextureBinding,
+  TextureExternalImage,
   TextureOptions,
   TextureSlot,
   TextureSource,
+  TextureWriteSource,
 } from './scene/texture'
 export type {
   AlphaMode,
@@ -70,6 +72,7 @@ export type {
   MaterialUpdate,
   PickableInit,
 } from './scene/components'
+export type { DecalOptions } from './scene/materials'
 export type {
   Bundle,
   Cursor,

@@ -1,5 +1,6 @@
 import { androidLinking as Linking } from '@one/runtime/android/navigation'
 import { androidSceneReady, startAndroidRoot } from '@one/runtime/android/root'
+import { onReactRenderError } from '@one/runtime/web/react-client'
 import { setAndroidAppearance } from '../platform/androidService'
 import { getUserScheme } from '../platform/color/scheme.ui.android'
 import { prepareNativeInitialRoute } from './initialRoute'
@@ -29,6 +30,9 @@ export async function startAndroidApp(
   connectBack: (navigation: Navigation) => () => void = (navigation) =>
     connectSystemBack(navigation).remove,
 ) {
+  onReactRenderError((_, caught) => {
+    if (!caught) globalThis.__oneAndroidUpdates?.startupFailed()
+  })
   const scene = await androidSceneReady(plain)
   const url = await Linking.initialURL()
   const runtime = createRouterRuntime({

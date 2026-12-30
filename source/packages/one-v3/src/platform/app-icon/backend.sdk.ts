@@ -1,10 +1,12 @@
 import { Bundle } from 'one/ios/Foundation/Bundle'
 import { UIApplication } from 'one/ios/UIKit/UIApplication'
+import { oneError, type OneError } from '../errors'
+import type { OneErrorCode } from '../errorCodes'
 
 let changing = false
 
-function failure(code: string, detail: string): Error {
-  return Object.assign(new Error(`AppIcon.setIcon: ${detail}`), { code })
+function failure(code: OneErrorCode, detail: string): OneError {
+  return oneError(code, `AppIcon.setIcon: ${detail}`)
 }
 
 const backend = {

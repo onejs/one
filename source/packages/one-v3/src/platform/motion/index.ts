@@ -1,3 +1,4 @@
+import { MotionPermissionError, type OneError, oneError } from '../errors'
 import { validateListener } from './validate'
 import type {
   MotionAvailability,
@@ -24,7 +25,7 @@ const listeners = new Set<{
   intervalMs: number
   last: number
   onReading: (reading: MotionReading) => void
-  onError: (code: string, message: string) => void
+  onError: (error: OneError) => void
 }>()
 let observing = false
 let attitude: MotionVector | undefined
@@ -119,6 +120,7 @@ function observe(): void {
   window.addEventListener('deviceorientation', orient)
 }
 export const Motion = Object.freeze({
+  PermissionError: MotionPermissionError,
   getAvailability: (): MotionAvailability => {
     if (typeof window === 'undefined' || !window.DeviceMotionEvent)
       return { ...emptyAvailability }
@@ -129,12 +131,14 @@ export const Motion = Object.freeze({
     sensor: MotionSensor,
     intervalMs: number,
     onReading: (reading: MotionReading) => void,
-    onError: (code: string, message: string) => void,
+    onError: (error: OneError) => void,
   ): (() => void) => {
     validateListener(sensor, intervalMs, onReading, onError)
     if (typeof window === 'undefined') return () => {}
     if (sensor === 'magnetometer' || !window.DeviceMotionEvent) {
-      onError('E_MOTION_UNAVAILABLE', 'Motion.addListener: sensor is unavailable')
+      onError(
+        oneError('E_MOTION_UNAVAILABLE', 'Motion.addListener: sensor is unavailable'),
+      )
       return () => {}
     }
     observe()
@@ -148,7 +152,7 @@ export const Motion = Object.freeze({
       const fail = (message: string) => {
         if (!listeners.delete(listener)) return
         if (!listeners.size) stopObserving()
-        onError('E_MOTION_PERMISSION', message)
+        onError(oneError('E_MOTION_PERMISSION', message))
       }
       try {
         const requested: unknown = constructor.requestPermission()

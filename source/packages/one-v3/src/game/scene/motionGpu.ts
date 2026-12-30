@@ -3,13 +3,14 @@ import { viewPointWGSL } from './screenDepth'
 import { unrollLoops } from './unrollLoops'
 import { billboardBit, entityIndexMask } from './visibility'
 import type { EffectGpu } from './effectGpu'
+import type { ResolvedQuality } from './quality'
 
 // published engines have no jitter in this uniform, and only 'taa' moves the camera by it
 const motionFrameWGSL = (jittered: boolean) => /* wgsl */ `
 struct MotionFrame { previousViewProjection: mat4x4f, ${jittered ? 'jitter: vec4f' : ''} }
 fn cameraJitter() -> vec2f { return ${jittered ? 'motion.jitter.xy' : 'vec2f(0.0)'}; }`
 
-const motionVertexWGSL = (jittered: boolean) => /* wgsl */ `
+const motionVertexWGSL = (jittered: boolean, samples: number) => /* wgsl */ `
 ${motionFrameWGSL(jittered)}
 @group(3) @binding(0) var<uniform> motion: MotionFrame;
 @group(3) @binding(1) var<storage, read> previousPose: array<f32>;
@@ -52,14 +53,15 @@ struct MotionVertex {
 }
 
 // the movement itself, because a half float holds a position to a quarter of a pixel only
-@fragment fn motionVector(in: MotionVertex) -> @location(0) vec4f {
-  if (in.previousClip.w <= 0.00001) { return vec4f(0.0); }
+@fragment fn motionVector(in: MotionVertex${samples > 1 ? ', @builtin(sample_index) sampleId: u32' : ''}) -> @location(0) vec4f {
+  if (in.previousClip.w <= 0.00001) { return vec4f(0.0, 0.0, 0.0, 1.0); }
   let shift = in.previousClip.xy / in.previousClip.w - in.steadyClip.xy / in.steadyClip.w;
-  return vec4f(clamp(shift, vec2f(-4.0), vec2f(4.0)), 1.0, 1.0);
+  // alpha clears to one. the resolve averages one distinct bit per moving sample.
+  return vec4f(clamp(shift, vec2f(-4.0), vec2f(4.0)), 1.0, ${samples > 1 ? '1.0 + f32(1u << sampleId)' : '1.0'});
 }
 `
 
-const motionBlurWGSL = (jittered: boolean) => /* wgsl */ `
+const motionBlurWGSL = (jittered: boolean, samples: number) => /* wgsl */ `
 ${motionFrameWGSL(jittered)}
 @group(1) @binding(0) var<uniform> motion: MotionFrame;
 @group(1) @binding(1) var movement: texture_2d<f32>;
@@ -70,23 +72,44 @@ fn boundedPixel(pixel: vec2f) -> vec2i {
   return vec2i(clamp(pixel, frame.region.xy, frame.region.xy + frame.region.zw - 1.0));
 }
 
+fn cameraShift(ndc: vec2f, depthValue: f32) -> vec2f {
+  let z = vec4f(frame.eye.w, frame.right.w, frame.up.w, frame.forward.w);
+  let view = viewPoint(ndc, depthValue, frame.timeWeight, z, frame.params.z > 0.0);
+  let world = frame.eye.xyz + view.x * frame.right.xyz + view.y * frame.up.xyz + view.z * frame.forward.xyz;
+  let clip = motion.previousViewProjection * vec4f(world, 1.0);
+  if (clip.w <= 0.00001) { return vec2f(0.0); }
+  return clip.xy / clip.w + cameraJitter() - ndc;
+}
+
 fn motionVectorAt(pixel: vec2f, depthValue: f32) -> vec2f {
   let hit = textureLoad(movement, boundedPixel(pixel), 0);
   let viewport = frame.region.zw;
   let uv = (pixel - frame.region.xy) / viewport;
   let ndc = uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
-  var previousNdc = ndc;
-  if (hit.z > 0.0) {
-    previousNdc = ndc + hit.xy / hit.z;
-  } else {
-    let z = vec4f(frame.eye.w, frame.right.w, frame.up.w, frame.forward.w);
-    let view = viewPoint(ndc, depthValue, frame.timeWeight, z, frame.params.z > 0.0);
-    let world = frame.eye.xyz + view.x * frame.right.xyz + view.y * frame.up.xyz + view.z * frame.forward.xyz;
-    let clip = motion.previousViewProjection * vec4f(world, 1.0);
-    if (clip.w <= 0.00001) { return vec2f(0.0); }
-    previousNdc = clip.xy / clip.w + cameraJitter();
+  var shift = hit.xy;
+  if (hit.z < 1.0) {
+    ${
+      samples > 1
+        ? `
+    let mask = u32((hit.w - 1.0) * 4.0);
+    let at = boundedPixel(pixel);
+    let depths = vec4f(depthValue, textureLoad(depth, at, 1), textureLoad(depth, at, 2), textureLoad(depth, at, 3));
+    if (all(depths == depths.xxxx)) {
+      shift += (1.0 - hit.z) * cameraShift(ndc, depthValue);
+    } else {
+      var coverage = hit.z;
+      for (var i = 0u; i < 4u; i++) {
+        if ((mask & (1u << i)) == 0u && depths[i] < 1.0) {
+          shift += 0.25 * cameraShift(ndc, depths[i]);
+          coverage += 0.25;
+        }
+      }
+      shift /= max(coverage, 0.25);
+    }`
+        : 'shift = cameraShift(ndc, depthValue);'
+    }
   }
-  let velocity = (previousNdc - ndc) * viewport * vec2f(0.5, -0.5) * frame.params.w;
+  let velocity = shift * viewport * vec2f(0.5, -0.5) * frame.params.w;
   let limit = min(32.0, 0.06 * min(viewport.x, viewport.y));
   return velocity * min(1.0, limit / max(length(velocity), 0.001));
 }
@@ -119,8 +142,9 @@ fn motionVectorAt(pixel: vec2f, depthValue: f32) -> vec2f {
 export async function motionGpu(
   device: GPUDevice,
   effects: EffectGpu,
-  jittered: boolean,
+  quality: ResolvedQuality,
 ) {
+  const jittered = quality.antialias === 'taa'
   const vertices = device.createBindGroupLayout({
     entries: [
       { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform' } },
@@ -147,7 +171,11 @@ export async function motionGpu(
       },
     ],
   })
-  const blur = await effects.postPipeline('motionBlur', motionBlurWGSL(jittered), [input])
+  const blur = await effects.postPipeline(
+    'motionBlur',
+    motionBlurWGSL(jittered, quality.msaa),
+    [input],
+  )
   return {
     blur,
     input,
@@ -161,7 +189,7 @@ export async function motionGpu(
       samples: number,
     ): GPURenderPipelineDescriptor {
       const module = device.createShaderModule({
-        code: unrollLoops(code + motionVertexWGSL(jittered)),
+        code: unrollLoops(code + motionVertexWGSL(jittered, samples)),
       })
       return {
         layout: device.createPipelineLayout({

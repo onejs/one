@@ -35,6 +35,7 @@ final class HybridOneAudio: HybridOneAudioSpec {
     case rate
     case equalizer
     case replaced
+    case unavailable
 
     var errorDescription: String? {
       switch self {
@@ -52,6 +53,7 @@ final class HybridOneAudio: HybridOneAudioSpec {
       case .rate: return "the playback rate must be within 0 to 2"
       case .equalizer: return "expected ten equalizer band gains"
       case .replaced: return "playback was replaced before it was ready"
+      case .unavailable: return "live microphone audio is available on iOS, Android and web"
       }
     }
   }
@@ -64,6 +66,12 @@ final class HybridOneAudio: HybridOneAudioSpec {
   private var playerStatusObservation: NSKeyValueObservation?
   private var itemStatusObservation: NSKeyValueObservation?
   private var recorder: AVAudioRecorder?
+  #if !os(macOS)
+  private var microphone: OneMicrophone?
+  // the last one, which can still hold samples after it stops
+  private let heardLock = NSLock()
+  private var heard: OneMicrophone?
+  #endif
   private var interruptionListeners: [UUID: (AudioInterruptionEvent) -> Void] = [:]
   private var interruptionObserver: NSObjectProtocol?
   #if os(macOS)
@@ -160,7 +168,13 @@ final class HybridOneAudio: HybridOneAudioSpec {
     managedIdsLock.unlock()
     let targets = remoteTargets
     let center = nowPlayingCenter
+    #if !os(macOS)
+    let microphone = microphone
+    #endif
     Self.queue.async {
+      #if !os(macOS)
+      microphone?.stop()
+      #endif
       for managed in managedPlayers.values {
         if let observer = managed.endObserver {
           NotificationCenter.default.removeObserver(observer)
@@ -375,6 +389,9 @@ final class HybridOneAudio: HybridOneAudioSpec {
         Self.deactivateSession(recording: false)
       }
       guard self.player == nil && self.recorder == nil else { throw Problem.busy }
+      #if !os(macOS)
+      guard self.microphone == nil else { throw Problem.busy }
+      #endif
       let files = FileManager.default
       let directory = files.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("one-native-audio", isDirectory: true)
@@ -383,9 +400,7 @@ final class HybridOneAudio: HybridOneAudioSpec {
       do {
         #if !os(macOS)
         self.playbackSessionActive = false
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
-        try session.setActive(true)
+        try Self.activateRecordingSession()
         #endif
         let settings: [String: Any] = [
           AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
@@ -444,6 +459,67 @@ final class HybridOneAudio: HybridOneAudioSpec {
       return AudioRecordingResult(uri: uri, durationMs: durationMs, size: size)
     }
   }
+
+  func startMicrophone(
+    onReady: @escaping () -> Void, onEnd: @escaping (MicrophoneEndReason) -> Void
+  ) throws -> Promise<Void> {
+    perform("startMicrophone") {
+      #if os(macOS)
+      throw Problem.unavailable
+      #else
+      guard Self.hasMicrophonePurpose() else { throw Problem.manifest }
+      guard Self.permissionStatus() == .granted else { throw Problem.permission }
+      guard self.recorder == nil && self.microphone == nil else { throw Problem.busy }
+      let microphone = OneMicrophone(queue: Self.queue, onReady: onReady, onEnd: onEnd)
+      self.microphone = microphone
+      do {
+        try Self.activateRecordingSession()
+        try microphone.start()
+      } catch {
+        self.closeMicrophone()
+        throw error
+      }
+      self.heardLock.lock()
+      self.heard = microphone
+      self.heardLock.unlock()
+      #endif
+    }
+  }
+
+  func readMicrophone() throws -> MicrophoneRead {
+    #if os(macOS)
+    throw Self.failure("startMicrophone", Problem.unavailable)
+    #else
+    heardLock.lock()
+    let heard = heard
+    heardLock.unlock()
+    guard let heard else {
+      return MicrophoneRead(
+        samples: try ArrayBuffer.copy(data: Data()), sampleRate: 0, dropped: 0)
+    }
+    return try heard.read()
+    #endif
+  }
+
+  func stopMicrophone() throws -> Promise<Void> {
+    perform("stopMicrophone") {
+      #if !os(macOS)
+      self.closeMicrophone()
+      #endif
+    }
+  }
+
+  #if !os(macOS)
+  private func closeMicrophone() {
+    guard let microphone else { return }
+    microphone.stop()
+    self.microphone = nil
+    playbackSessionActive = false
+    let isPlaying = ([player] + managedPlayers.values.map { $0.player })
+      .contains { $0.map { $0.timeControlStatus != .paused } ?? false }
+    if isPlaying { try? ensurePlaybackSession() } else { Self.deactivateSession(recording: true) }
+  }
+  #endif
 
   func addInterruptionListener(
     onEvent: @escaping (AudioInterruptionEvent) -> Void
@@ -682,6 +758,8 @@ final class HybridOneAudio: HybridOneAudioSpec {
 
   private func ensurePlaybackSession() throws {
     #if !os(macOS)
+    // playing beside a live microphone uses its session
+    if microphone != nil { return }
     let session = AVAudioSession.sharedInstance()
     if !playbackSessionActive || session.category != .playback || session.mode != .default {
       try session.setCategory(.playback, mode: .default)
@@ -898,6 +976,7 @@ final class HybridOneAudio: HybridOneAudioSpec {
       player?.pause()
       if player != nil { playbackPaused = true }
       recorder?.pause()
+      microphone?.interrupt()
       for managed in managedPlayers.values {
         managed.player.pause()
         managed.paused = true
@@ -1211,6 +1290,14 @@ final class HybridOneAudio: HybridOneAudioSpec {
     return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
+  #if !os(macOS)
+  private static func activateRecordingSession() throws {
+    let session = AVAudioSession.sharedInstance()
+    try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+    try session.setActive(true)
+  }
+  #endif
+
   private static func deactivateSession(recording: Bool) {
     #if !os(macOS)
     let category: AVAudioSession.Category = recording ? .playAndRecord : .playback
@@ -1236,6 +1323,7 @@ final class HybridOneAudio: HybridOneAudioSpec {
     case Problem.unknownPlayer: code = "E_AUDIO_STATE"
     case Problem.rate: code = "E_AUDIO_RATE"
     case Problem.replaced: code = "E_AUDIO_STATE"
+    case Problem.unavailable: code = "E_AUDIO_UNAVAILABLE"
     default: code = "E_AUDIO_FAILED"
     }
     return oneNativeError(code, "Audio.\(verb): \(error.localizedDescription)")

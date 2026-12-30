@@ -1181,7 +1181,9 @@ export function shouldRetryUnsandboxed(
   if (opts.platform !== 'linux') return false
   if (opts.env.PEACH_CHROMIUM_SANDBOX === '0' || opts.env.PEACH_CHROMIUM_SANDBOX === '1')
     return false
-  if (!/No usable sandbox/i.test(errMessage)) return false
+  // chrome has no sandbox at all for root, a container's usual account.
+  if (!/No usable sandbox|Running as root without --no-sandbox/i.test(errMessage))
+    return false
   // a container or a github-hosted runner vm is thrown away after the job.
   return (
     opts.exists('/.dockerenv') ||

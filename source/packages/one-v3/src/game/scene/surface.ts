@@ -22,6 +22,7 @@ export const SurfaceInput = d.struct({
   world: d.vec3f,
   local: d.vec3f,
   normal: d.vec3f,
+  geometricNormal: d.vec3f,
   view: d.vec3f,
   uv: d.vec2f,
   custom: d.vec4f,

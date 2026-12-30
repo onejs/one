@@ -230,6 +230,246 @@ export function withoutWasmDebugNames(bytes: Buffer): Buffer {
   return Buffer.concat([...pieces, bytes.subarray(offset)])
 }
 
+export const SIGNATURE_MISMATCH_PREFIX = 'signature_mismatch:'
+const WASM_I32 = 0x7f
+const WASM_I64 = 0x7e
+
+function isWasmInt(type: number): boolean {
+  return type === WASM_I32 || type === WASM_I64
+}
+
+// images without a linking section can name a function several times. only
+// an export identifies the external definition when a local has the same name.
+function signatureTargets(bytes: Buffer, sections: ReturnType<typeof wasmSections>) {
+  const nameSection = sections.find(
+    (section) =>
+      section.id === 0 &&
+      readWasmSection(bytes, section.start, section.end).name() === 'name',
+  )
+  if (
+    !nameSection ||
+    bytes
+      .subarray(nameSection.start, nameSection.end)
+      .indexOf(SIGNATURE_MISMATCH_PREFIX) < 0
+  )
+    return null
+
+  const nameReader = readWasmSection(bytes, nameSection.start, nameSection.end)
+  nameReader.name()
+  const nameToFunc = new Map<string, number | undefined>()
+  const mismatches: { stubIdx: number; targetName: string }[] = []
+  while (!nameReader.done()) {
+    const subId = nameReader.byte()
+    const subSize = nameReader.number()
+    const subStart = nameReader.position()
+    nameReader.skip(subSize)
+    if (subId !== 1) continue
+    const sub = readWasmSection(bytes, subStart, subStart + subSize)
+    const count = sub.number()
+    for (let i = 0; i < count; i++) {
+      const idx = sub.number()
+      const name = sub.name()
+      if (name.startsWith(SIGNATURE_MISMATCH_PREFIX)) {
+        mismatches.push({
+          stubIdx: idx,
+          targetName: name.slice(SIGNATURE_MISMATCH_PREFIX.length),
+        })
+      } else {
+        nameToFunc.set(name, nameToFunc.has(name) ? undefined : idx)
+      }
+    }
+  }
+  if (!mismatches.length) return null
+  const exports = sections.find((s) => s.id === 7)
+  if (exports) {
+    const r = readWasmSection(bytes, exports.start, exports.end)
+    for (let n = r.number(); n > 0; n--) {
+      const name = r.name()
+      const kind = r.byte()
+      const index = r.number()
+      if (kind === 0) nameToFunc.set(name, index)
+    }
+  }
+  const targets = new Map<number, number>()
+  for (const { stubIdx, targetName } of mismatches) {
+    const index = nameToFunc.get(targetName)
+    if (index !== undefined) targets.set(stubIdx, index)
+  }
+  return targets
+}
+
+/** forward wasm-ld traps for arm64 integer width differences and discarded results. */
+export function repairWasmSignatureMismatches(
+  bytes: Buffer,
+  linkedTargets?: ReadonlyMap<number, number>,
+): Buffer | null {
+  const sections = wasmSections(bytes)
+  const targets = linkedTargets ?? signatureTargets(bytes, sections)
+  if (!targets?.size) return null
+
+  const typeSection = sections.find((s) => s.id === 1)
+  const importSection = sections.find((s) => s.id === 2)
+  const funcSection = sections.find((s) => s.id === 3)
+  const codeSection = sections.find((s) => s.id === 10)
+  if (!typeSection || !funcSection || !codeSection) return null
+
+  const types: { params: number[]; results: number[] }[] = []
+  {
+    const r = readWasmSection(bytes, typeSection.start, typeSection.end)
+    const count = r.number()
+    for (let i = 0; i < count; i++) {
+      if (r.byte() !== 0x60) return null
+      const pCount = r.number()
+      const params: number[] = []
+      for (let p = 0; p < pCount; p++) params.push(r.byte())
+      const rCount = r.number()
+      const results: number[] = []
+      for (let res = 0; res < rCount; res++) results.push(r.byte())
+      types.push({ params, results })
+    }
+  }
+
+  const funcTypeIndices: number[] = []
+  if (importSection) {
+    const r = readWasmSection(bytes, importSection.start, importSection.end)
+    const count = r.number()
+    for (let i = 0; i < count; i++) {
+      r.name()
+      r.name()
+      const kind = r.byte()
+      if (kind === 0x00) {
+        funcTypeIndices.push(r.number())
+      } else if (kind === 0x01) {
+        r.byte()
+        const flags = r.byte()
+        r.number()
+        if (flags & 1) r.number()
+      } else if (kind === 0x02) {
+        const flags = r.byte()
+        r.number()
+        if (flags & 1) r.number()
+      } else if (kind === 0x03) {
+        r.byte()
+        r.byte()
+      } else if (kind === 0x04) {
+        r.byte()
+        r.number()
+      } else {
+        return null
+      }
+    }
+  }
+  const numImportedFuncs = funcTypeIndices.length
+  {
+    const r = readWasmSection(bytes, funcSection.start, funcSection.end)
+    const count = r.number()
+    for (let i = 0; i < count; i++) funcTypeIndices.push(r.number())
+  }
+
+  const codeReader = readWasmSection(bytes, codeSection.start, codeSection.end)
+  const codeCount = codeReader.number()
+  const bodies: { entryStart: number; bodyStart: number; end: number }[] = []
+  for (let i = 0; i < codeCount; i++) {
+    const entryStart = codeReader.position()
+    const bodySize = codeReader.number()
+    const bodyStart = codeReader.position()
+    codeReader.skip(bodySize)
+    bodies.push({ entryStart, bodyStart, end: bodyStart + bodySize })
+  }
+
+  const replacements = new Map<number, Buffer>()
+  for (const [stubIdx, targetIdx] of targets) {
+    const defIdx = stubIdx - numImportedFuncs
+    if (defIdx < 0 || defIdx >= bodies.length || targetIdx === stubIdx) continue
+    const entry = bodies[defIdx]!
+    // only replace wasm-ld's exact synthetic unreachable stub: 0 locals, unreachable, end
+    if (
+      entry.end - entry.bodyStart !== 3 ||
+      bytes[entry.bodyStart] !== 0x00 ||
+      bytes[entry.bodyStart + 1] !== 0x00 ||
+      bytes[entry.bodyStart + 2] !== 0x0b
+    )
+      continue
+    const callerTypeIdx = funcTypeIndices[stubIdx]
+    const calleeTypeIdx = funcTypeIndices[targetIdx]
+    if (callerTypeIdx === undefined || calleeTypeIdx === undefined) continue
+    const caller = types[callerTypeIdx]
+    const callee = types[calleeTypeIdx]
+    if (!caller || !callee) continue
+    if (caller.params.length < callee.params.length) continue
+    let paramsOk = true
+    for (let i = 0; i < callee.params.length; i++) {
+      const cp = caller.params[i]!
+      const tp = callee.params[i]!
+      if (cp !== tp && !(isWasmInt(cp) && isWasmInt(tp))) {
+        paramsOk = false
+        break
+      }
+    }
+    if (!paramsOk) continue
+    const sameResults =
+      caller.results.length === callee.results.length &&
+      caller.results.every((r, i) => r === callee.results[i])
+    const dropResult = caller.results.length === 0 && callee.results.length === 1
+    const intResult =
+      caller.results.length === 1 &&
+      callee.results.length === 1 &&
+      isWasmInt(caller.results[0]!) &&
+      isWasmInt(callee.results[0]!)
+    if (!sameResults && !dropResult && !intResult) continue
+
+    const body: number[] = [0x00]
+    for (let i = 0; i < callee.params.length; i++) {
+      body.push(0x20, ...encodeWasmNumber(i))
+      // writing an arm64 W register clears the upper half of its X register.
+      if (caller.params[i] === WASM_I32 && callee.params[i] === WASM_I64) body.push(0xad)
+      else if (caller.params[i] === WASM_I64 && callee.params[i] === WASM_I32)
+        body.push(0xa7)
+    }
+    body.push(0x10, ...encodeWasmNumber(targetIdx))
+    if (dropResult) body.push(0x1a)
+    else if (
+      !sameResults &&
+      caller.results[0] === WASM_I64 &&
+      callee.results[0] === WASM_I32
+    )
+      body.push(0xad)
+    else if (
+      !sameResults &&
+      caller.results[0] === WASM_I32 &&
+      callee.results[0] === WASM_I64
+    )
+      body.push(0xa7)
+    body.push(0x0b)
+    replacements.set(defIdx, Buffer.from([...encodeWasmNumber(body.length), ...body]))
+  }
+  if (replacements.size === 0) return null
+
+  const codeParts: Buffer[] = [Buffer.from(encodeWasmNumber(codeCount))]
+  let runStart = bodies[0]!.entryStart
+  for (let i = 0; i < bodies.length; i++) {
+    const replacement = replacements.get(i)
+    if (!replacement) continue
+    const entry = bodies[i]!
+    if (runStart < entry.entryStart)
+      codeParts.push(bytes.subarray(runStart, entry.entryStart))
+    codeParts.push(replacement)
+    runStart = entry.end
+  }
+  if (runStart < codeSection.end)
+    codeParts.push(bytes.subarray(runStart, codeSection.end))
+  const newCodePayload = Buffer.concat(codeParts)
+  const newCodeSection = Buffer.concat([
+    Buffer.from([10, ...encodeWasmNumber(newCodePayload.length)]),
+    newCodePayload,
+  ])
+  return Buffer.concat([
+    bytes.subarray(0, codeSection.offset),
+    newCodeSection,
+    bytes.subarray(codeSection.end),
+  ])
+}
+
 export function readWasmImportSection(buf: Uint8Array, rawBuf: Buffer, start: number) {
   let cur = start
   const readU = () => {

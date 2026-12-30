@@ -1,6 +1,7 @@
 import { instanceForTag } from '@one/runtime/native/tags'
 import { callAndroidService } from '../androidService'
 import { listenToDeviceService } from '../deviceService'
+import { oneError } from '../errors'
 import { createScreenCapture, type ScreenCaptureDriver } from './nativeScreenCapture'
 import type { ScreenCaptureState } from './contracts'
 
@@ -32,9 +33,10 @@ const driver: ScreenCaptureDriver = {
     const node = instanceForTag(tag)?.node
     if (node === undefined)
       return Promise.reject(
-        Object.assign(new Error('ScreenCapture.captureView: view is not mounted'), {
-          code: 'E_SCREEN_CAPTURE_VIEW',
-        }),
+        oneError(
+          'E_SCREEN_CAPTURE_VIEW',
+          'ScreenCapture.captureView: view is not mounted',
+        ),
       )
     return call('captureView', { node })
   },

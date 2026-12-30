@@ -52,8 +52,6 @@ constexpr uint32_t kDrawsFill = 1u << 19;
 constexpr uint32_t kSwiftUILayout = 1u << 20;
 constexpr uint32_t kSwiftUIFrame = 1u << 21;
 constexpr uint32_t kPaintedBox = 1u << 22;
-// a sticky header wrapper
-constexpr uint32_t kSticky = 1u << 23;
 // contentShape: the kind in three bits; a path's svg data is in the record
 constexpr uint32_t kShapeShift = 24;
 constexpr uint32_t kShapeMask = 7;

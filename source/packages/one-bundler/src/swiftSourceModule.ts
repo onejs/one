@@ -57,7 +57,7 @@ export function renderSwiftPackageModule(
   const artifacts = writeSwiftPackageArtifacts(
     packageDir,
     linkedSwiftRoutes ? platform : undefined,
-    root,
+    { root, platform },
   )
   // sibling contract edits change this hash and require a native rebuild; stale js fails closed.
   const hash = artifacts.hash

@@ -1,4 +1,4 @@
-import{unrollLoops as G}from"./unrollLoops.js";var U="rgba16float",A=64512;function D(a,e){return e&&a.features.has("rg11b10ufloat-renderable")?"rg11b10ufloat":U}var T=`
+import{unrollLoops as S}from"./unrollLoops.js";var G="rgba16float",k=64512;function D(i,e){return e&&i.features.has("rg11b10ufloat-renderable")?"rg11b10ufloat":G}var U=`
 struct PostUniform {
   threshold: f32,
   knee: f32,
@@ -48,30 +48,89 @@ fn inRegion(uv: vec2f) -> bool {
   return all(uv >= post.region.xy) && all(uv < post.region.xy + post.region.zw);
 }
 
+fn clampRegion(uv: vec2f, margin: vec2f) -> vec2f {
+  let lo = post.region.xy + margin;
+  let hi = max(lo, post.region.xy + post.region.zw - margin);
+  return clamp(uv, lo, hi);
+}
+
+fn karisWeight(rgb: vec3f) -> f32 {
+  let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
+  return 1.0 / (1.0 + luma);
+}
+
+// 13-tap Jimenez downsample with Karis 5-quad firefly suppression on first extract
 @fragment fn extract(in: Screen) -> @location(0) vec4f {
   if (!inRegion(in.uv)) { return vec4f(0.0); }
-  let pixel = (1.4 * post.bloomRadius) / vec2f(textureDimensions(scene));
-  var glow = vec3f(0.0);
-  for (var y = -1; y <= 1; y++) {
-    for (var x = -1; x <= 1; x++) {
-      let weight = f32((2 - abs(x)) * (2 - abs(y))) / 16.0;
-      let uv = in.uv + pixel * vec2f(f32(x), f32(y));
-      if (inRegion(uv)) { glow += bright(textureSampleLevel(scene, linearSampler, uv, 0.0).rgb) * weight; }
-    }
-  }
+  let texel = 1.0 / vec2f(textureDimensions(scene));
+  let step = texel * max(0.5, post.bloomRadius);
+  let margin = texel * 0.5;
+  let a = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0, -2.0) * step, margin), 0.0).rgb);
+  let b = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0, -2.0) * step, margin), 0.0).rgb);
+  let c = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0, -2.0) * step, margin), 0.0).rgb);
+  let d = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0, -1.0) * step, margin), 0.0).rgb);
+  let e = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0, -1.0) * step, margin), 0.0).rgb);
+  let f = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0,  0.0) * step, margin), 0.0).rgb);
+  let g = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv, margin), 0.0).rgb);
+  let h = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0,  0.0) * step, margin), 0.0).rgb);
+  let i = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0,  1.0) * step, margin), 0.0).rgb);
+  let j = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0,  1.0) * step, margin), 0.0).rgb);
+  let k = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0,  2.0) * step, margin), 0.0).rgb);
+  let l = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0,  2.0) * step, margin), 0.0).rgb);
+  let m = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0,  2.0) * step, margin), 0.0).rgb);
+
+  let q0 = (d + e + i + j) * 0.25;
+  let q1 = (a + b + f + g) * 0.25;
+  let q2 = (b + c + g + h) * 0.25;
+  let q3 = (f + g + k + l) * 0.25;
+  let q4 = (g + h + l + m) * 0.25;
+  let w0 = 0.5 * karisWeight(q0);
+  let w1 = 0.125 * karisWeight(q1);
+  let w2 = 0.125 * karisWeight(q2);
+  let w3 = 0.125 * karisWeight(q3);
+  let w4 = 0.125 * karisWeight(q4);
+  let glow = (q0 * w0 + q1 * w1 + q2 * w2 + q3 * w3 + q4 * w4) / max(w0 + w1 + w2 + w3 + w4, 1e-5);
   return vec4f(glow, 1.0);
 }
 
+// 13-tap Jimenez progressive downsample
 @fragment fn spread(in: Screen) -> @location(0) vec4f {
-  let pixel = (1.7 * post.bloomRadius) / vec2f(textureDimensions(scene));
-  var glow = vec3f(0.0);
-  for (var y = -1; y <= 1; y++) {
-    for (var x = -1; x <= 1; x++) {
-      let weight = f32((2 - abs(x)) * (2 - abs(y))) / 16.0;
-      glow += textureSampleLevel(scene, linearSampler, in.uv + pixel * vec2f(f32(x), f32(y)), 0.0).rgb * weight;
-    }
-  }
+  let texel = 1.0 / vec2f(textureDimensions(scene));
+  let step = texel * max(0.5, post.bloomRadius);
+  let margin = texel * 0.5;
+  let a = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0, -2.0) * step, margin), 0.0).rgb;
+  let b = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0, -2.0) * step, margin), 0.0).rgb;
+  let c = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0, -2.0) * step, margin), 0.0).rgb;
+  let d = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0, -1.0) * step, margin), 0.0).rgb;
+  let e = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0, -1.0) * step, margin), 0.0).rgb;
+  let f = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0,  0.0) * step, margin), 0.0).rgb;
+  let g = textureSampleLevel(scene, linearSampler, clampRegion(in.uv, margin), 0.0).rgb;
+  let h = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0,  0.0) * step, margin), 0.0).rgb;
+  let i = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0,  1.0) * step, margin), 0.0).rgb;
+  let j = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0,  1.0) * step, margin), 0.0).rgb;
+  let k = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0,  2.0) * step, margin), 0.0).rgb;
+  let l = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0,  2.0) * step, margin), 0.0).rgb;
+  let m = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0,  2.0) * step, margin), 0.0).rgb;
+  let glow = (d + e + i + j) * 0.125 + (a + c + k + m) * 0.03125 + (b + f + h + l) * 0.0625 + g * 0.125;
   return vec4f(glow, 1.0);
+}
+
+// 9-tap Jimenez tent upsample, additively blended onto the next finer mip level
+@fragment fn upsample(in: Screen) -> @location(0) vec4f {
+  let texel = 1.0 / vec2f(textureDimensions(scene));
+  let step = texel * (1.15 * max(0.5, post.bloomRadius));
+  let margin = texel * 0.5;
+  let a = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0, -1.0) * step, margin), 0.0).rgb;
+  let b = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0, -1.0) * step, margin), 0.0).rgb;
+  let c = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0, -1.0) * step, margin), 0.0).rgb;
+  let d = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0,  0.0) * step, margin), 0.0).rgb;
+  let e = textureSampleLevel(scene, linearSampler, clampRegion(in.uv, margin), 0.0).rgb;
+  let f = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0,  0.0) * step, margin), 0.0).rgb;
+  let g = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0,  1.0) * step, margin), 0.0).rgb;
+  let h = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0,  1.0) * step, margin), 0.0).rgb;
+  let i = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0,  1.0) * step, margin), 0.0).rgb;
+  let tent = (a + c + g + i) * 0.0625 + (b + d + f + h) * 0.125 + e * 0.25;
+  return vec4f(tent * 0.85, 1.0);
 }
 
 fn tonemapAces(x: vec3f) -> vec3f {
@@ -130,9 +189,9 @@ fn tonemap(rgb: vec3f, curve: u32) -> vec3f {
 
 fn bloomAt(uv: vec2f) -> vec3f {
   if (post.bloomEnabled != 0u && post.bloomIntensity > 0.0 && inRegion(uv)) {
-    let tight = textureSampleLevel(nearGlow, linearSampler, uv, 0.0).rgb;
-    let wide = textureSampleLevel(farGlow, linearSampler, uv, 0.0).rgb;
-    return (tight * 0.45 + wide * 0.55) * post.bloomIntensity;
+    // 5-mip pyramid with 0.85 upsample decay sums to (1 - 0.85^5) / (1 - 0.85) = 3.7086
+    let pyramid = textureSampleLevel(nearGlow, linearSampler, uv, 0.0).rgb;
+    return pyramid * (post.bloomIntensity * 0.26964);
   }
   return vec3f(0.0);
 }
@@ -182,4 +241,4 @@ fn finishDisplay(rgb: vec3f, uv: vec2f, pixel: vec2f) -> vec3f {
   if (strength <= 0.0) { return vec4f(0.0); }
   return vec4f(finishDisplay(displayColor(sample.rgb, in.uv, strength), in.uv, in.position.xy) * strength, alpha);
 }
-`,h=new WeakMap;function w(a){let e=h.get(a);if(e)return e;let t=a.createShaderModule({label:"scene post",code:G(T)}),o=a.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}},{binding:1,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},{binding:4,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}}]}),r=a.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}},{binding:1,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},{binding:2,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}},{binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}},{binding:4,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}}]}),i=a.createPipelineLayout({bindGroupLayouts:[o]}),n=a.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{viewDimension:"3d"}},{binding:1,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}}]}),s=a.createPipelineLayout({bindGroupLayouts:[r,n]}),u=a.createSampler({magFilter:"linear",minFilter:"linear"}),c=a.createTexture({dimension:"3d",size:[1,1,1],format:"rgba8unorm",usage:GPUTextureUsage.TEXTURE_BINDING}),f=a.createBindGroup({layout:n,entries:[{binding:0,resource:c.createView()},{binding:1,resource:u}]}),m=D(a,!0),g=l=>a.createRenderPipelineAsync({label:`post:${l}`,layout:i,vertex:{module:t,entryPoint:"fullscreen"},fragment:{module:t,entryPoint:l,targets:[{format:m}]}}),p={module:t,filterLayout:o,compositeLayout:r,lutLayout:n,filterPipelineLayout:i,compositePipelineLayout:s,sampler:u,emptyLut:c,neutralLut:f,bloomFormat:m,extract:g("extract"),spread:g("spread"),customModules:new Map,pipelines:new d};return h.set(a,p),p}var d=class{groups=new WeakMap;load(e,t,o=this){let r=this.groups.get(o);r||(r=new Map,this.groups.set(o,r));let i=r.get(e);return i||(i=t().catch(n=>{throw r.delete(e),n}),r.set(e,i)),i}};function y(a,e,t,o){return w(a).pipelines.load(e,()=>a.createRenderPipelineAsync(t()),o)}var P=class a{constructor(e,t,o,r,i,n){this.device=e;this.extract=o;this.spread=r;this.composite=i;this.cache=t,this.filterLayout=t.filterLayout,this.compositeLayout=t.compositeLayout,this.lutLayout=t.lutLayout,this.sampler=t.sampler,this.neutralLut=t.neutralLut,this.sceneFormat=n,this.bloomFormat=t.bloomFormat,this.uniformBuffer=e.createBuffer({size:144,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST})}uniformBuffer;cache;filterLayout;compositeLayout;lutLayout;sampler;neutralLut;sceneFormat;bloomFormat;static async create(e,t,o=U){let r=w(e),[i,n,s]=await Promise.all([r.extract,r.spread,y(e,`composite/${t}`,()=>({label:"post:composite",layout:r.compositePipelineLayout,vertex:{module:r.module,entryPoint:"fullscreen"},fragment:{module:r.module,entryPoint:"composite",targets:[{format:t}]}}))]);return new a(e,r,i,n,s,o)}get uniform(){return this.uniformBuffer}lutGroup(e,t){return this.device.createBindGroup({layout:this.lutLayout,entries:[{binding:0,resource:e},{binding:1,resource:t}]})}pipelineDescriptor(e,t,o,r=!1){let i=this.cache.customModules.get(o);return i||(i=this.device.createShaderModule({code:G(T+o)}),this.cache.customModules.set(o,i)),{layout:r?this.cache.filterPipelineLayout:this.cache.compositePipelineLayout,vertex:{module:i,entryPoint:"fullscreen"},fragment:{module:i,entryPoint:t,targets:[{format:e}]}}}createPipeline(e,t,o,r=!1){return this.device.createRenderPipeline(this.pipelineDescriptor(e,t,o,r))}createPipelineAsync(e,t,o,r=!1){let i=`${e}\0${t}\0${r?1:0}\0${o}`;return y(this.device,i,()=>this.pipelineDescriptor(e,t,o,r))}filterGroup(e){return this.device.createBindGroup({layout:this.filterLayout,entries:[{binding:0,resource:e},{binding:1,resource:this.sampler},{binding:4,resource:{buffer:this.uniformBuffer}}]})}createTargets(e,t,o,r=this.composite){let i=(v,F,M,E=0)=>this.device.createTexture({label:F,size:[Math.max(1,Math.ceil(e*v)),Math.max(1,Math.ceil(t*v))],format:M,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING|E}),n=i(1,"scene hdr",this.sceneFormat,GPUTextureUsage.COPY_SRC),s=i(.25,"bloom near",this.bloomFormat),u=i(.125,"bloom far",this.bloomFormat),c=n.createView(),f=s.createView(),m=u.createView(),g=typeof GPUTextureUsage<"u"?Reflect.get(GPUTextureUsage,"TRANSIENT_ATTACHMENT"):0,p=typeof g=="number"?g:0,l=o>1?this.device.createTexture({size:[e,t],sampleCount:o,format:this.sceneFormat,usage:GPUTextureUsage.RENDER_ATTACHMENT|p}):void 0,x=this.device.createTexture({size:[e,t],sampleCount:o,format:"depth32float",usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING}),b=this.sceneFormat==="rg11b10ufloat"?4:8,L=this.bloomFormat==="rg11b10ufloat"?4:8,S=b*n.width*n.height+L*(s.width*s.height+u.width*u.height)+4*e*t*o+(l&&!p?b*e*t*o:0),R=[{pipeline:this.extract,bindings:this.filterGroup(c),target:f},{pipeline:this.spread,bindings:this.filterGroup(f),target:m},{pipeline:r,bindings:this.device.createBindGroup({layout:this.compositeLayout,entries:[{binding:0,resource:c},{binding:1,resource:this.sampler},{binding:2,resource:f},{binding:3,resource:m},{binding:4,resource:{buffer:this.uniformBuffer}}]})}];return{native:{color:l?.createView()??c,depth:x.createView(),scene:l?c:void 0,hdr:n,transientColor:!!(l&&p),bloom:R},bytes:S,dispose(){for(let v of[n,s,u,l,x])v?.destroy()}}}dispose(){this.uniformBuffer.destroy()}};export{d as PostPipelines,P as PostStack,y as cachedPostPipeline,U as hdrFormat,A as maxHdr,D as resolveHdrFormat};
+`,h=new WeakMap;function L(i){let e=h.get(i);if(e)return e;let t=i.createShaderModule({label:"scene post",code:S(U)}),a=i.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}},{binding:1,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},{binding:4,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}}]}),r=i.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}},{binding:1,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},{binding:2,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}},{binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}},{binding:4,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}}]}),n=i.createPipelineLayout({bindGroupLayouts:[a]}),o=i.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{viewDimension:"3d"}},{binding:1,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}}]}),s=i.createPipelineLayout({bindGroupLayouts:[r,o]}),p=i.createSampler({magFilter:"linear",minFilter:"linear"}),c=i.createTexture({dimension:"3d",size:[1,1,1],format:"rgba8unorm",usage:GPUTextureUsage.TEXTURE_BINDING}),d=i.createBindGroup({layout:o,entries:[{binding:0,resource:c.createView()},{binding:1,resource:p}]}),v=D(i,!0),g=(f,x=!1)=>i.createRenderPipelineAsync({label:`post:${f}`,layout:n,vertex:{module:t,entryPoint:"fullscreen"},fragment:{module:t,entryPoint:f,targets:[{format:v,blend:x?{color:{srcFactor:"one",dstFactor:"one"},alpha:{srcFactor:"zero",dstFactor:"one"}}:void 0}]}}),u={module:t,filterLayout:a,compositeLayout:r,lutLayout:o,filterPipelineLayout:n,compositePipelineLayout:s,sampler:p,emptyLut:c,neutralLut:d,bloomFormat:v,extract:g("extract"),spread:g("spread"),upsample:g("upsample",!0),customModules:new Map,pipelines:new b};return h.set(i,u),u}var b=class{groups=new WeakMap;load(e,t,a=this){let r=this.groups.get(a);r||(r=new Map,this.groups.set(a,r));let n=r.get(e);return n||(n=t().catch(o=>{throw r.delete(e),o}),r.set(e,n)),n}};function P(i,e,t,a){return L(i).pipelines.load(e,()=>i.createRenderPipelineAsync(t()),a)}var y=class i{constructor(e,t,a,r,n,o,s){this.device=e;this.extract=a;this.spread=r;this.upsample=n;this.composite=o;this.cache=t,this.filterLayout=t.filterLayout,this.compositeLayout=t.compositeLayout,this.lutLayout=t.lutLayout,this.sampler=t.sampler,this.neutralLut=t.neutralLut,this.sceneFormat=s,this.bloomFormat=t.bloomFormat,this.uniformBuffer=e.createBuffer({size:144,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST})}uniformBuffer;cache;filterLayout;compositeLayout;lutLayout;sampler;neutralLut;sceneFormat;bloomFormat;static async create(e,t,a=G){let r=L(e),[n,o,s,p]=await Promise.all([r.extract,r.spread,r.upsample,P(e,`composite/${t}`,()=>({label:"post:composite",layout:r.compositePipelineLayout,vertex:{module:r.module,entryPoint:"fullscreen"},fragment:{module:r.module,entryPoint:"composite",targets:[{format:t}]}}))]);return new i(e,r,n,o,s,p,a)}get uniform(){return this.uniformBuffer}lutGroup(e,t){return this.device.createBindGroup({layout:this.lutLayout,entries:[{binding:0,resource:e},{binding:1,resource:t}]})}pipelineDescriptor(e,t,a,r=!1){let n=this.cache.customModules.get(a);return n||(n=this.device.createShaderModule({code:S(U+a)}),this.cache.customModules.set(a,n)),{layout:r?this.cache.filterPipelineLayout:this.cache.compositePipelineLayout,vertex:{module:n,entryPoint:"fullscreen"},fragment:{module:n,entryPoint:t,targets:[{format:e}]}}}createPipeline(e,t,a,r=!1){return this.device.createRenderPipeline(this.pipelineDescriptor(e,t,a,r))}createPipelineAsync(e,t,a,r=!1){let n=`${e}\0${t}\0${r?1:0}\0${a}`;return P(this.device,n,()=>this.pipelineDescriptor(e,t,a,r))}filterGroup(e){return this.device.createBindGroup({layout:this.filterLayout,entries:[{binding:0,resource:e},{binding:1,resource:this.sampler},{binding:4,resource:{buffer:this.uniformBuffer}}]})}createTargets(e,t,a,r=this.composite){let n=(l,m,M,E=0)=>this.device.createTexture({label:m,size:[Math.max(1,Math.ceil(e*l)),Math.max(1,Math.ceil(t*l))],format:M,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING|E}),o=n(1,"scene hdr",this.sceneFormat,GPUTextureUsage.COPY_SRC),s=[.5,.25,.125,.0625,.03125].map((l,m)=>n(l,`bloom mip ${m}`,this.bloomFormat)),p=o.createView(),c=s.map(l=>l.createView()),d=c.map(l=>this.filterGroup(l)),v=typeof GPUTextureUsage<"u"?Reflect.get(GPUTextureUsage,"TRANSIENT_ATTACHMENT"):0,g=typeof v=="number"?v:0,u=a>1?this.device.createTexture({size:[e,t],sampleCount:a,format:this.sceneFormat,usage:GPUTextureUsage.RENDER_ATTACHMENT|g}):void 0,f=this.device.createTexture({size:[e,t],sampleCount:a,format:"depth32float",usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING}),x=this.sceneFormat==="rg11b10ufloat"?4:8,R=this.bloomFormat==="rg11b10ufloat"?4:8,T=s.reduce((l,m)=>l+m.width*m.height,0),w=x*o.width*o.height+R*T+4*e*t*a+(u&&!g?x*e*t*a:0),F=[{pipeline:this.extract,bindings:this.filterGroup(p),target:c[0]},...c.slice(1).map((l,m)=>({pipeline:this.spread,bindings:d[m],target:l})),...[3,2,1,0].map(l=>({pipeline:this.upsample,bindings:d[l+1],target:c[l],load:!0})),{pipeline:r,bindings:this.device.createBindGroup({layout:this.compositeLayout,entries:[{binding:0,resource:p},{binding:1,resource:this.sampler},{binding:2,resource:c[0]},{binding:3,resource:c[1]},{binding:4,resource:{buffer:this.uniformBuffer}}]})}];return{native:{color:u?.createView()??p,depth:f.createView(),scene:u?p:void 0,hdr:o,transientColor:!!(u&&g),bloom:F},bytes:w,dispose(){for(let l of[o,...s,u,f])l?.destroy()}}}dispose(){this.uniformBuffer.destroy()}};export{b as PostPipelines,y as PostStack,P as cachedPostPipeline,G as hdrFormat,k as maxHdr,D as resolveHdrFormat};

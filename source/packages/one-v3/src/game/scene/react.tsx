@@ -259,7 +259,7 @@ export function View({
     let renderer: Renderer | undefined
     const unwatchAssets = watchAssets(() => {
       world.requestRender()
-      if (nativeScene && renderer) nativeScene(6, renderer.nativeAssets())
+      if (nativeScene) renderer?.publishAssets(nativeScene)
     })
     let unwatchWorld: (() => void) | undefined
     let unbindCameraReader: (() => void) | undefined
@@ -343,7 +343,7 @@ export function View({
               size[0] !== applied.scene[0] ||
               size[1] !== applied.scene[1]
             )
-              player(0, width, height, scene.nativeTargets(...size))
+              scene.publishTargets(player, width, height, size)
             applied = backing
           }
           writeNativeSceneSettings(
@@ -419,7 +419,7 @@ export function View({
           const requested = player(13)
           if (scene.requestNativeAssets(requested)) {
             syncAssetLifetimes()
-            player(6, scene.nativeAssets())
+            scene.publishAssets(player)
           }
           pushSettings(true)
           reportFrames(sim)

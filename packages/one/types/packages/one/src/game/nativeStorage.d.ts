@@ -10,6 +10,7 @@ export interface ColumnView<T extends ArrayBufferView> {
 }
 export type WorldFeature = 0 | 1 | 2 | 3 | 4;
 export interface NativeWorld {
+    readonly index16?: boolean;
     (op: Op.AddColumn, component: number, field: number, stride: number, flags: number): number;
     <T extends ArrayBufferView>(op: Op.Column, column: number, type: ColumnView<T>): ArrayBuffer | T;
     (op: Op.Grow, capacity: number): void;

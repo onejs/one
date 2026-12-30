@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 export const read = (path: string) => readFileSync(path, 'utf8')
 // resolve the canonical ~/builders root across Antigravity profile homes
@@ -192,20 +192,27 @@ function readCompileRecord(path: string) {
   }
 }
 
-// depfiles cannot name a new local header that takes precedence over a pinned one.
+export const isNativeHeader = (file: string) => /\.(?:h|hh|hpp|inc|inl)$/.test(file)
+
+// quoted includes search beside the client before the shims and the pinned headers.
 export function usdHeaders(engine = resolve(import.meta.dirname, '..')) {
-  const root = join(engine, 'native/peach/usd/shims')
+  const client = join(engine, 'native/peach/usd')
+  const root = join(client, 'shims')
   const flag = '-I' + root
-  let names: string[] | undefined
+  let names: string | undefined
   return {
     root,
     flag,
     inputs(args: string[]) {
       if (!args.includes(flag)) return args
-      names ??= existsSync(root)
-        ? readdirSync(root, { recursive: true, encoding: 'utf8' }).sort()
-        : []
-      return [...args, JSON.stringify(names)]
+      names ??= JSON.stringify(
+        existsSync(client)
+          ? readdirSync(client, { recursive: true, encoding: 'utf8' })
+              .filter((file) => file.startsWith('shims' + sep) || isNativeHeader(file))
+              .sort()
+          : [],
+      )
+      return [...args, names]
     },
   }
 }

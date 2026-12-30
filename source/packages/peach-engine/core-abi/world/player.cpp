@@ -83,8 +83,7 @@ struct Player {
     const auto started = std::chrono::steady_clock::now();
     const auto result = renderer->draw(ticks, *settings, targets, texture, started, interaction);
     if (!result) return running;
-    interaction.publish(ticks, result->views);
-    interaction.presented(result->primaryPose);
+    interaction.publish(ticks, *result);
     host.present(node, device, texture);
     dirty = false;
     lastRenderedTick = ticks.current->number;

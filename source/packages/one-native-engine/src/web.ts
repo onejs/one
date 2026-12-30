@@ -435,6 +435,7 @@ export async function createWebDevServer(options: {
       plugins: rendering.serverPlugins,
       renderer: rendering.renderer,
       beforeBuild: engine.waitForUpdates,
+      pendingRequests: () => server.pendingRequests,
       onUpdate(_affected, routes) {
         if (routes.refetch.length || routes.reload.length) {
           const message = JSON.stringify({

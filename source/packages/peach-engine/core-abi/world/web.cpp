@@ -176,8 +176,7 @@ struct Player {
     const auto texture = wgpu::Texture::Acquire(peach_webgpu_canvas_texture(context.get()));
     const auto result = renderer->draw(ticks, *settings, target, texture, started, interaction);
     if (!result) return running;
-    interaction.publish(ticks, result->views);
-    interaction.presented(result->primaryPose);
+    interaction.publish(ticks, *result);
     auto requested = renderer->takeAssetRequests();
     if (!requested.empty()) assetRequests = std::move(requested);
     if (port) {

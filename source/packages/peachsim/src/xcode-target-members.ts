@@ -298,6 +298,14 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
       for (const file of members) {
         if (packagePrefixes.some((pkg) => file.startsWith(pkg))) continue
         const relative = file.slice(prefix.length)
+        const relativeSegments = relative.split('/')
+        const bundleSegment = relativeSegments.findIndex((segment) =>
+          BUNDLE_DIR.test(segment),
+        )
+        const filterPath =
+          bundleSegment >= 0
+            ? join(folder, relativeSegments.slice(0, bundleSegment + 1).join('/'))
+            : file
         const excepted = [...exceptions].some((exception) =>
           matchesSynchronizedException(relative, exception),
         )
@@ -306,7 +314,7 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
           otherPlatforms.some((other) => matchesSynchronizedException(relative, other)) ||
           NEVER_MEMBER.test(relative) ||
           DOCUMENTATION_CATALOG.test(relative) ||
-          !include(file)
+          !include(filterPath)
         )
           continue
         const type =

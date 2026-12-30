@@ -13,5 +13,7 @@
 @end
 
 BOOL PeachSimulatorTestActive(UIView* view);
+// what `one test` launched this app with, nil in an app without diagnostics
+NSString* PeachSimulatorTestValue(NSString* name);
 void PeachSimulatorTestMenu(UIView* view, NSArray<UIMenuElement*>* items);
 #endif

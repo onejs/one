@@ -41,9 +41,11 @@ peach_status stageMaskComposition(peach_txn* txn, uint32_t scope, peach_node nod
                                   std::span<const uint8_t> payload);
 enum class MaskRole : uint32_t { none, maskedView, maskSlot };
 void applyMaskPlacement(peach_node node, MaskRole role, bool viewMask = false,
-                        std::optional<bool> swiftUIOpacity = std::nullopt);
+                        std::optional<bool> swiftUIOpacity = std::nullopt, bool pinsHeader = false,
+                        bool pinsUnderBar = false);
 peach_status stageMaskPlacement(peach_txn* txn, peach_node node, MaskRole role,
-                                bool swiftUIOpacity = false, bool viewMask = false);
+                                bool swiftUIOpacity = false, bool viewMask = false,
+                                bool pinsHeader = false, bool pinsUnderBar = false);
 peach_status stageTextTraits(peach_txn* txn, uint32_t scope, peach_node node,
                              std::span<const uint8_t> payload);
 // text a control drew at its own size, which the device text size leaves alone

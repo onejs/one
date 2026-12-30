@@ -1,5 +1,6 @@
 import { callAndroidService } from '../androidService'
 import { listenToDeviceService } from '../deviceService'
+import { MotionPermissionError, OneError, oneError } from '../errors'
 import { validateListener } from './validate'
 import type {
   MotionAvailability,
@@ -48,7 +49,7 @@ function addListener(
   sensor: MotionSensor,
   intervalMs: number,
   onReading: (reading: MotionReading) => void,
-  onError: (code: string, message: string) => void,
+  onError: (error: OneError) => void,
 ): () => void {
   validateListener(sensor, intervalMs, onReading, onError)
   const id = ++nextListener
@@ -75,11 +76,14 @@ function addListener(
     if (!active) return
     active = false
     stop()
-    const code =
-      error instanceof Error && 'code' in error && typeof error.code === 'string'
-        ? error.code
-        : 'E_MOTION_STREAM'
-    onError(code, error instanceof Error ? error.message : String(error))
+    onError(
+      error instanceof OneError
+        ? error
+        : oneError(
+            'E_MOTION_STREAM',
+            error instanceof Error ? error.message : String(error),
+          ),
+    )
   })
   return () => {
     if (!active) return
@@ -92,4 +96,8 @@ function addListener(
   }
 }
 
-export const Motion = Object.freeze({ getAvailability, addListener })
+export const Motion = Object.freeze({
+  PermissionError: MotionPermissionError,
+  getAvailability,
+  addListener,
+})

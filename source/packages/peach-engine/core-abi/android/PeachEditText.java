@@ -37,6 +37,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -844,11 +845,12 @@ final class PeachEditText extends EditText implements PeachBackground.Content {
       case "url": return text | InputType.TYPE_TEXT_VARIATION_URI;
       case "visible-password": return text | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
     }
-    switch (props.optString("autoCapitalize")) {
+    switch (props.optString("autoCapitalize").toLowerCase(Locale.ROOT)) {
+      case "none":
+      case "off": return text;
       case "characters": return text | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS;
       case "words": return text | InputType.TYPE_TEXT_FLAG_CAP_WORDS;
-      case "sentences": return text | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
-      default: return text;
+      default: return text | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
     }
   }
 

@@ -9,6 +9,7 @@ import { URLResourceKey } from 'one/ios/Foundation/URLResourceKey'
 import { UIApplication } from 'one/ios/UIKit/UIApplication'
 import { UIDocumentPickerViewController } from 'one/ios/UIKit/UIDocumentPickerViewController'
 import { UTType } from 'one/ios/UniformTypeIdentifiers/UTType'
+import { oneError, type OneError } from '../errors'
 import { SDKHandle } from '../sdk/wire'
 import type { DocumentPickerNativeResult } from '../specs/OneDocumentPicker.nitro'
 import type { ResolvedDocumentPickerOptions } from './options'
@@ -16,10 +17,8 @@ import type { DocumentPickerAsset } from './types'
 
 let busy = false
 
-function failure(detail: string): Error {
-  return Object.assign(new Error(`DocumentPicker.getDocument: ${detail}`), {
-    code: 'E_DOCUMENT_PICKER_FAILED',
-  })
+function failure(detail: string): OneError {
+  return oneError('E_DOCUMENT_PICKER_FAILED', `DocumentPicker.getDocument: ${detail}`)
 }
 
 function contentType(mime: string): UTType {

@@ -1,3 +1,9 @@
+import {
+  LocationPermissionError,
+  LocationUnavailableError,
+  type OneError,
+  oneError,
+} from '../errors'
 import { validateCallback } from '../validateCallback'
 import { Location as unavailable } from './unavailable'
 import { assertIdentifier, assertRegion, assertRegionListener } from './validation'
@@ -17,7 +23,6 @@ export type {
   RegionCenter,
   RegionState,
 }
-type LocationWatchError = Error & { code: string }
 export interface RegionSubscription {
   remove(): void
 }
@@ -57,15 +62,20 @@ function position(value: GeolocationPosition): LocationPosition {
     timestamp: value.timestamp,
   }
 }
-function failure(error: GeolocationPositionError): LocationWatchError {
+function failure(error: GeolocationPositionError): OneError {
   if (error.code === 1) permission = 'denied'
-  return Object.assign(new Error(error.message), {
-    code: error.code === 1 ? 'E_LOCATION_PERMISSION' : 'E_LOCATION_UNAVAILABLE',
-  })
+  return oneError(
+    error.code === 1 ? 'E_LOCATION_PERMISSION' : 'E_LOCATION_UNAVAILABLE',
+    error.message,
+  )
 }
 async function current(): Promise<LocationPosition> {
-  if (typeof window === 'undefined' || !navigator.geolocation)
-    return unavailable.getCurrentPosition()
+  if (typeof window === 'undefined') return unavailable.getCurrentPosition()
+  if (!navigator.geolocation)
+    throw oneError(
+      'E_LOCATION_UNAVAILABLE',
+      'Location.getCurrentPosition: this browser has no location service',
+    )
   await observe()
   return new Promise((resolve, reject) =>
     navigator.geolocation.getCurrentPosition(
@@ -76,6 +86,8 @@ async function current(): Promise<LocationPosition> {
   )
 }
 export const Location = Object.freeze({
+  PermissionError: LocationPermissionError,
+  UnavailableError: LocationUnavailableError,
   getPermissionStatus: (): LocationPermissionStatus => {
     if (typeof window === 'undefined' || !navigator.geolocation) return 'denied'
     void observe()
@@ -86,20 +98,14 @@ export const Location = Object.freeze({
     try {
       await current()
     } catch (error) {
-      if (
-        !error ||
-        typeof error !== 'object' ||
-        !('code' in error) ||
-        error.code !== 'E_LOCATION_PERMISSION'
-      )
-        throw error
+      if (!(error instanceof LocationPermissionError)) throw error
     }
     return permission
   },
   getCurrentPosition: current,
   watchPosition: (
     onPosition: (value: LocationPosition) => void,
-    onError: (error: LocationWatchError) => void,
+    onError: (error: OneError) => void,
     options: { background?: boolean } = {},
   ): (() => void) => {
     if (typeof window === 'undefined')
@@ -108,9 +114,9 @@ export const Location = Object.freeze({
     validateCallback(onError, 'Location.watchPosition: onError must be a function')
     if (options.background || !navigator.geolocation) {
       onError(
-        Object.assign(
-          new Error('Location.watchPosition: background location is unavailable on web'),
-          { code: 'E_LOCATION_UNAVAILABLE' },
+        oneError(
+          'E_LOCATION_UNAVAILABLE',
+          'Location.watchPosition: background location is unavailable on web',
         ),
       )
       return () => {}

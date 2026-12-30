@@ -3,7 +3,7 @@ import { join, modulePath, resolve } from './hostPaths'
 // the toolchain finds the framework's own files only through these two functions, so
 // a packed compiler or a single executable swaps this module instead of every caller.
 // paths are repo-relative: `packages/one-v3/src/router/web`.
-const root = resolve(import.meta.dir, '../../..')
+const root = resolve(import.meta.dirname, '../../..')
 
 // a file named with its extension, such as an asset or a Swift source
 export function frameworkFile(path: string) {

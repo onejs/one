@@ -1,4 +1,5 @@
 import { callAndroidService } from '../androidService'
+import { BrowserBlockedError } from '../errors'
 import {
   assertAuthOptions,
   assertBrowserUrl,
@@ -41,6 +42,7 @@ function mayLaunchUrl(url: string, browserPackage?: string): Promise<boolean> {
 }
 
 export const Browser = Object.freeze({
+  BlockedError: BrowserBlockedError,
   open,
   openAuthSession,
   mayLaunchUrl,

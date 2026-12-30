@@ -1,3 +1,4 @@
+import { oneError, type OneError } from '../errors'
 import {
   CharacterSet,
   Data,
@@ -8,13 +9,10 @@ import {
   NSString,
   NSUTF8StringEncoding,
 } from './sdk'
+import type { OneErrorCode } from '../errorCodes'
 
-function failure(code: string, message: string): Error {
-  return Object.assign(new Error(message), { code })
-}
-
-function unavailable(): Error {
-  return failure(
+function unavailable(): OneError {
+  return oneError(
     'E_DEVICE_ATTESTATION_UNAVAILABLE',
     'App Attest is unavailable on this device',
   )
@@ -48,15 +46,20 @@ function validatedHash(keyId: string, hashBase64: string): ArrayBuffer | null {
   return hash
 }
 
-async function result<T>(code: string, pending: Promise<T>): Promise<T> {
+async function result<T>(code: OneErrorCode, pending: Promise<T>): Promise<T> {
   try {
     return await pending
   } catch (error) {
-    throw failure(code, error instanceof Error ? error.message : String(error))
+    throw oneError(code, error instanceof Error ? error.message : String(error), {
+      cause: error,
+    })
   }
 }
 
-async function dataResult(code: string, pending: Promise<ArrayBuffer>): Promise<string> {
+async function dataResult(
+  code: OneErrorCode,
+  pending: Promise<ArrayBuffer>,
+): Promise<string> {
   return NSData.initData(await result(code, pending)).base64EncodedString()
 }
 
@@ -75,7 +78,7 @@ const backend = {
   async attestKey(keyId: string, clientDataHashBase64: string): Promise<string> {
     const hash = validatedHash(keyId, clientDataHashBase64)
     if (!hash)
-      throw failure(
+      throw oneError(
         'E_DEVICE_ATTESTATION_INPUT',
         'attestKey requires a key identifier and a base64 SHA-256 client data hash',
       )
@@ -86,7 +89,7 @@ const backend = {
   async generateAssertion(keyId: string, clientDataHashBase64: string): Promise<string> {
     const hash = validatedHash(keyId, clientDataHashBase64)
     if (!hash)
-      throw failure(
+      throw oneError(
         'E_DEVICE_ATTESTATION_INPUT',
         'generateAssertion requires a key identifier and a base64 SHA-256 client data hash',
       )
@@ -100,7 +103,7 @@ const backend = {
   async generateDeviceToken(): Promise<string> {
     const device = DCDevice.current
     if (!device.isSupported) {
-      throw failure(
+      throw oneError(
         'E_DEVICE_ATTESTATION_UNAVAILABLE',
         'DeviceCheck is unavailable on this device',
       )

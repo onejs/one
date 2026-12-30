@@ -1066,7 +1066,7 @@ struct Runtime {
     set(context, JSContextGetGlobalObject(context), "peachDevice", state);
   }
 
-  bool start(bool hasHingeSensor, float hingeAngle) {
+  bool start(bool hasHingeSensor, float hingeAngle, jstring testScript = nullptr) {
     static const char* const argv[] = {"one", nullptr};
     context = peach::createBunContext(1, argv);
     if (!context) {
@@ -1277,6 +1277,12 @@ struct Runtime {
     peach::world::libraries::install<ktx2>(context);
     peach::installSchedulerPolicy(context);
     JSValueRef error = nullptr;
+    if (testScript) {
+      const auto script = JSValueToStringCopy(context, jsString(env, context, testScript), nullptr);
+      JSEvaluateScript(context, script, nullptr, nullptr, 1, &error);
+      JSStringRelease(script);
+      if (error) reportException(std::exchange(error, nullptr));
+    }
     const int status = host::loopRunEntry(loop.get(), &error);
     if (error) reportException(error);
     if (status && !error) __android_log_print(ANDROID_LOG_ERROR, "One", "Bun entry failed with status %d", status);
@@ -2504,7 +2510,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     JNIEnv* env, jobject activity, jfloat width, jfloat height, jfloat windowHeight, jfloat density,
     jfloat top, jfloat right, jfloat windowSafeBottom, jfloat left, jboolean dark, jfloat fontScale,
     jboolean hasHingeSensor, jfloat hingeAngle, jboolean resumed, jboolean focused,
-    jboolean reducedMotion, jboolean highContrast, jstring cacheDirectory) {
+    jboolean reducedMotion, jboolean highContrast, jstring cacheDirectory, jstring testScript) {
   runtime.env = env;
   const bool activityChanged = !env->IsSameObject(runtime.activity, activity);
   if (activityChanged) {
@@ -2729,7 +2735,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
   runtime.appState(resumed);
   runtime.appFocus(focused);
   if (!runtime.context) {
-    if (!runtime.start(hasHingeSensor, hingeAngle)) {
+    if (!runtime.start(hasHingeSensor, hingeAngle, testScript)) {
       env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "One runtime startup failed");
       return;
     }

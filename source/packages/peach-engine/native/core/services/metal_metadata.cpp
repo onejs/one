@@ -136,7 +136,7 @@ bool bdaMetadata(const Value& v) {
   const auto& tg = v["tableGroup"], &tb = v["tableBinding"];
   const auto& hg = v["heapGroup"], &hb = v["heapBinding"];
   return index(tg) && tg.number == 1 && index(tb) && tb.number == 48 &&
-      index(hg) && hg.number == 1 && index(hb) && hb.number == 49 &&
+      ((!hg.defined() && !hb.defined()) || (index(hg) && hg.number == 1 && index(hb) && hb.number == 49)) &&
       every(v["directBuffers"], index, 32) &&
       (!v.has("fragmentDirectBuffers") || every(v["fragmentDirectBuffers"], index, 32));
 }
@@ -199,6 +199,47 @@ bool meshMetadata(const Value& v) {
        !index(v["payloadBytes"]))) return false;
   return true;
 }
+bool msArrayEntry(const Value& v) {
+  return object(v) && index(v["index"]) && index(v["slot"]) && v["slot"].number < 32 &&
+      index(v["group"]) && v["group"].number <= 2 && index(v["binding"]);
+}
+bool msArrayMetadata(const Value& v) {
+  return object(v) && index(v["group"]) && v["group"].number == 1 &&
+      index(v["binding"]) && v["binding"].number == 58 &&
+      every(v["textures"], msArrayEntry, 32);
+}
+bool atomicTextureEntry(const Value& v) {
+  return object(v) && index(v["index"]) && index(v["slot"]) && v["slot"].number < 8 &&
+      index(v["group"]) && v["group"].number <= 2 && index(v["binding"]);
+}
+bool atomicTexturesMetadata(const Value& v) {
+  return object(v) && index(v["group"]) && v["group"].number == 1 &&
+      index(v["binding"]) && v["binding"].number == 59 &&
+      every(v["textures"], atomicTextureEntry, 8);
+}
+bool samplerCompareMetadata(const Value& v) {
+  return object(v) && index(v["group"]) && v["group"].number == 1 &&
+      index(v["binding"]) && v["binding"].number == 60;
+}
+bool accelStructEntry(const Value& v) {
+  return object(v) && index(v["index"]) && index(v["group"]) && v["group"].number <= 2 &&
+      index(v["binding"]);
+}
+bool accelerationStructuresMetadata(const Value& v) {
+  return every(v, accelStructEntry, 16);
+}
+bool tensorSlot(const Value& v) {
+  return object(v) && index(v["index"]) && v["index"].number < 31 && index(v["slot"]) && v["slot"].number < 8;
+}
+bool tensorsMetadata(const Value& v) {
+  return object(v) && index(v["group"]) && v["group"].number == 1 &&
+      index(v["binding"]) && (v["binding"].number == 65 || v["binding"].number == 66) &&
+      every(v["slots"], tensorSlot, 8);
+}
+bool amplificationMetadata(const Value& v) {
+  return object(v) && index(v["group"]) && v["group"].number == 1 &&
+      index(v["binding"]) && v["binding"].number == 67;
+}
 }
 bool validMetalReflection(const Value& value, bool requireBindings) {
   return every(value["functions"], function) &&
@@ -214,6 +255,24 @@ WireResult readMetalMetadata(const Value& value) {
   if (value.has("tessellation") && !tessMetadata(value["tessellation"])) return {{}, kMalformedMetalMetadata};
   if (value.has("object") && !objectMetadata(value["object"])) return {{}, kMalformedMetalMetadata};
   if (value.has("mesh") && !meshMetadata(value["mesh"])) return {{}, kMalformedMetalMetadata};
+  if (value.has("msArray") && !msArrayMetadata(value["msArray"])) return {{}, kMalformedMetalMetadata};
+  if (value.has("fragmentMsArray") && !msArrayMetadata(value["fragmentMsArray"])) return {{}, kMalformedMetalMetadata};
+  if (value.has("atomicTextures") && !atomicTexturesMetadata(value["atomicTextures"])) return {{}, kMalformedMetalMetadata};
+  if (value.has("fragmentAtomicTextures") && !atomicTexturesMetadata(value["fragmentAtomicTextures"]))
+    return {{}, kMalformedMetalMetadata};
+  if (value.has("samplerCompare") && !samplerCompareMetadata(value["samplerCompare"])) return {{}, kMalformedMetalMetadata};
+  if (value.has("fragmentSamplerCompare") && !samplerCompareMetadata(value["fragmentSamplerCompare"]))
+    return {{}, kMalformedMetalMetadata};
+  if (value.has("accelerationStructures") && !accelerationStructuresMetadata(value["accelerationStructures"]))
+    return {{}, kMalformedMetalMetadata};
+  if (value.has("fragmentAccelerationStructures") && !accelerationStructuresMetadata(value["fragmentAccelerationStructures"]))
+    return {{}, kMalformedMetalMetadata};
+  for (auto key : {"tensors", "fragmentTensors"})
+    if (value.has(key) && !tensorsMetadata(value[key])) return {{}, kMalformedMetalMetadata};
+  if (value.has("amplificationId") && !amplificationMetadata(value["amplificationId"]))
+    return {{}, kMalformedMetalMetadata};
+  for (auto key : {"visibleFunctions", "intersectionFunctions"})
+    if (value.has(key) && !every(value[key], text)) return {{}, kMalformedMetalMetadata};
   auto entries = Value::object();
   for (auto key : {"vertexEntry", "fragmentEntry", "computeEntry"}) {
     const auto& entry = shader[key];
@@ -223,7 +282,11 @@ WireResult readMetalMetadata(const Value& value) {
   auto metadata = Value::object();
   metadata.set("version", 4.0).set("shader", std::move(entries));
   for (auto key : {"functions", "bindings"}) metadata.set(key, value[key]);
-  for (auto key : {"bda", "stageIn", "tessellation", "object", "mesh"}) {
+  for (auto key : {"bda", "stageIn", "tessellation", "object", "mesh",
+                   "msArray", "fragmentMsArray", "atomicTextures", "fragmentAtomicTextures",
+                   "samplerCompare", "fragmentSamplerCompare",
+                   "accelerationStructures", "fragmentAccelerationStructures",
+                   "tensors", "fragmentTensors", "amplificationId", "visibleFunctions", "intersectionFunctions"}) {
     if (value.has(key)) metadata.set(key, value[key]);
   }
   return {std::move(metadata)};

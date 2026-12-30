@@ -1,3 +1,4 @@
+import { oneError } from '../errors'
 import type { FileDirectories, FileEncoding, FileEntry, FileInfo } from './contracts'
 
 export type { FileDirectories, FileEncoding, FileEntry, FileInfo }
@@ -134,7 +135,7 @@ export async function transfer(
     throw new Error('FileSystem: overlapping paths')
   const source = await entry(from)
   if ((await info(toUri)).exists)
-    throw new Error('FileSystem: destination already exists')
+    throw oneError('E_FILE_EXISTS', 'FileSystem: destination already exists')
   const destination = await parent(to)
   try {
     await copyEntry(source, destination, to.at(-1)!)
@@ -145,12 +146,23 @@ export async function transfer(
   if (move) await (await parent(from)).removeEntry(from.at(-1)!, { recursive: true })
 }
 
+function fail(error: unknown): never {
+  if (error instanceof DOMException) {
+    const options = { cause: error }
+    if (error.name === 'NotFoundError')
+      throw oneError('E_FILE_NOT_FOUND', `FileSystem: ${error.message}`, options)
+    if (error.name === 'NotAllowedError' || error.name === 'NoModificationAllowedError')
+      throw oneError('E_FILE_PERMISSION', `FileSystem: ${error.message}`, options)
+  }
+  throw error
+}
+
 // opfs mutations share the native serial ordering, including queries queued
 // behind a write and competing copy destinations.
 let tail: Promise<unknown> = Promise.resolve()
 
 export function serial<T>(work: () => Promise<T>): Promise<T> {
-  const next = tail.then(work)
+  const next = tail.then(work).catch(fail)
   tail = next.catch(() => {})
   return next
 }

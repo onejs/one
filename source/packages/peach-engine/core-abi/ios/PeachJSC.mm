@@ -49,6 +49,7 @@ void PeachInstallWorldLibraries(JSContextRef);
 #import "PeachKeyboard.h"
 #import "PeachGPU.h"
 #import "PeachLaunchScreen.h"
+#import "PeachSimulatorTestSession.h"
 #import "PeachSystemBars.h"
 #import "PeachMenu.h"
 #import "PeachPlatform.h"
@@ -524,7 +525,12 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   // the loop installs requestAnimationFrame and Bun's wake before the app's entry runs
   _loop = peach::host::loopCreate(_context, _loopHost);
   _timeOriginMs = peach::host::loopTimeOriginMs(_loop);
-  return [self prepare:device publishDevice:publish];
+  if (![self prepare:device publishDevice:publish]) return NO;
+#if TARGET_OS_SIMULATOR
+  NSString* script = PeachSimulatorTestValue(@"ONE_SIMULATOR_TEST_SCRIPT");
+  if (script) return [self evaluate:script sourceURL:@"peach://test.js"];
+#endif
+  return YES;
 }
 
 - (BOOL)startCompiledWithDevice:(peach_device)device {
@@ -1512,6 +1518,9 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   }
   else if (op == "moduleUpdateFailed") {
     [OneV3Updates moduleUpdateFailed];
+  }
+  else if (op == "startupFailed") {
+    if ([OneV3Updates trialFailed] && self.onReload) self.onReload();
   }
   else if (op == "firstRouteRendered") {
     [OneV3Updates markLaunchSuccessful];

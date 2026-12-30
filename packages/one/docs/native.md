@@ -287,6 +287,39 @@ export async function rankMatches(items: { id: string; text: string }[], query: 
 
 Parameters and return values must be serializable (`structuredClone`), and the body may reference only local variables, parameters, worker globals (`fetch`, `crypto`, `URL`, `TextEncoder`, etc.), and static imports from worker-safe modules. See [Background Computation](native/background-computation.md) for the full compiler rules and concurrency patterns with `startTransition`.
 
+## Errors
+
+One's own APIs throw a `One.Error`, which has a typed `code` and, when the system gave an original error, a `cause`. Failures an app usually handles have a class of their own on the API that throws them, so check them with `instanceof`.
+
+```ts fileName=lib/restore.ts
+import { One } from 'one'
+
+export async function restore() {
+  try {
+    const { status } = await One.Purchases.sync()
+    return status
+  } catch (error) {
+    if (error instanceof One.Purchases.ConnectionError) return 'offline'
+    if (error instanceof One.Error) console.error(error.code, error.message)
+    throw error
+  }
+}
+```
+
+| API | Classes |
+| --- | --- |
+| `One.Audio` | `PermissionError`, `BusyError` |
+| `One.Browser` | `BlockedError` |
+| `One.Contacts`, `One.PhotoLibrary` | `PermissionError`, `NotFoundError` |
+| `One.FileSystem` | `NotFoundError`, `ExistsError`, `PermissionError` |
+| `One.ImagePicker`, `One.Motion`, `One.Notifications` | `PermissionError` |
+| `One.LocalAuthentication` | `LockoutError`, `NotEnrolledError`, `PasscodeNotSetError` |
+| `One.Location` | `PermissionError`, `UnavailableError` |
+| `One.ProtectedStore` | `CancelledError`, `AuthenticationError`, `NotFoundError`, `ExistsError` |
+| `One.Purchases` | `ConnectionError` |
+
+Closing a picker, a sign in or a purchase sheet is an answer, not a failure. Those calls resolve and say so in what they return, such as `status: 'cancelled'`.
+
 ## Uncaught errors
 
 On iOS and Android, an error a handler, timer or promise leaves uncaught reaches `globalThis` as it does in a browser. Errors arrive as an `error` event, an `ErrorEvent` whose `error` holds what was thrown. Unhandled rejections arrive as an `unhandledrejection` event, a `PromiseRejectionEvent` with `promise` and `reason`. So `globalThis.addEventListener('error', …)` reports crashes from every platform, and crash reporters that listen for these events work unchanged. Calling `preventDefault()` keeps the error out of the device log.

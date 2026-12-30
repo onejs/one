@@ -1,3 +1,4 @@
+import { oneError, type OneError } from '../errors'
 import { rethrowNativeError } from '../nativeError'
 import { assertStagedListener, parseUpdateManifest } from './validate'
 import type {
@@ -13,10 +14,10 @@ import type {
   UpdatesStagedSubscription,
 } from './types'
 
-function disabledError(verb: string): Error {
-  return Object.assign(
-    new Error(`Updates.${verb}: updates are disabled in this build.`),
-    { code: 'E_UPDATES_DISABLED' },
+function disabledError(verb: string): OneError {
+  return oneError(
+    'E_UPDATES_DISABLED',
+    `Updates.${verb}: updates are disabled in this build.`,
   )
 }
 
@@ -25,11 +26,12 @@ export type UpdatesDriver = Omit<
   OneUpdates,
   '__type' | 'name' | 'toString' | 'equals' | 'dispose'
 >
+export type AndroidUpdatesDriver = UpdatesDriver & { startupFailed(): void }
 
 declare global {
   // installed by the compiled Android boot; an update's own JavaScript reads it
   // eslint-disable-next-line no-var
-  var __oneAndroidUpdates: UpdatesDriver | undefined
+  var __oneAndroidUpdates: AndroidUpdatesDriver | undefined
 }
 
 // native sets manifestJson exactly when an update is available.

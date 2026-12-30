@@ -1,3 +1,4 @@
+import { BrowserBlockedError } from '../errors'
 import { rethrowNativeError } from '../nativeError'
 import { createNativeService, prepareNativeService } from '../serviceDriver.native'
 import {
@@ -87,6 +88,7 @@ function mayLaunchUrl(url: string, browserPackage?: string): Promise<boolean> {
 }
 
 export const Browser = Object.freeze({
+  BlockedError: BrowserBlockedError,
   open,
   dismiss,
   openAuthSession,

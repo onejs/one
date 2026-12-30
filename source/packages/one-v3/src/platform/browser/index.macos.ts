@@ -1,9 +1,11 @@
+import { BrowserBlockedError } from '../errors'
 import { Linking } from '../linking.macos'
 import { unavailableOnMac } from '../nativeError'
 import { assertBrowserUrl, assertOpenOptions } from './validate'
 import type { Browser as BrowserApi } from './index.ts'
 
 export const Browser: typeof BrowserApi = Object.freeze<typeof BrowserApi>({
+  BlockedError: BrowserBlockedError,
   async open(url, options = {}) {
     assertBrowserUrl(url, 'Browser.open')
     assertOpenOptions(options, 'Browser.open')

@@ -127,7 +127,12 @@ inline JSValueRef create(JSContextRef context, JSObjectRef function, JSObjectRef
   peach_world* world = nullptr;
   const auto status = peach_world_create(core, PEACH_NODE_NONE, nullptr, 0, uint32_t(capacity), &world);
   if (status != PEACH_OK) return failure(context, exception, status);
-  return JSObjectMake(context, worldClass(), world);
+  auto object = JSObjectMake(context, worldClass(), world);
+  auto key = JSStringCreateWithUTF8CString("index16");
+  JSObjectSetProperty(context, object, key, JSValueMakeBoolean(context, true),
+      kJSPropertyAttributeReadOnly | kJSPropertyAttributeDontDelete, exception);
+  JSStringRelease(key);
+  return object;
 }
 
 inline JSObjectRef install(JSContextRef context, peach_core* core) {

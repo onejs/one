@@ -1031,6 +1031,21 @@ struct GraphiteDeviceContext {
         return shared->caps()->makeGraphicsPipelineKey(pipeline, *pass);
     }
 
+    sk_sp<skgpu::graphite::GraphicsPipeline> readyPipeline(
+            const uint8_t* bytes, size_t size, skgpu::graphite::RenderPassDesc* pass) {
+        auto key = this->pipelineKey(bytes, size, pass);
+        if (!key.isValid()) return nullptr;
+        auto* shared = context->priv().sharedContext();
+        auto pipeline = shared->globalCache()->findGraphicsPipeline(
+                key, skgpu::graphite::PipelineCreationFlags::kForPrecompilation);
+        if (!pipeline || pipeline->isAsyncCompilationPending() ||
+            !static_cast<skgpu::graphite::DawnGraphicsPipeline*>(pipeline.get())
+                     ->dawnRenderPipeline()) {
+            return nullptr;
+        }
+        return pipeline;
+    }
+
     // a zero-count draw reaches WebKit's lazy Metal pipeline state creation
     // without rasterizing. the records select the exact cached Dawn pipelines
     // created by precompilePipelines, never a shader descriptor rebuilt in JS.
@@ -1048,7 +1063,6 @@ struct GraphiteDeviceContext {
         uint32_t count = 0;
         memcpy(&count, cursor, sizeof(count));
         cursor += sizeof(count);
-        auto* shared = context->priv().sharedContext();
         for (uint32_t index = 0; index < count; ++index) {
             if (static_cast<size_t>(end - cursor) < sizeof(uint32_t)) {
                 return -1;
@@ -1060,16 +1074,9 @@ struct GraphiteDeviceContext {
                 return -1;
             }
             skgpu::graphite::RenderPassDesc passDesc;
-            auto key = this->pipelineKey(cursor, size, &passDesc);
-            if (!key.isValid()) return -1;
+            auto pipeline = this->readyPipeline(cursor, size, &passDesc);
+            if (!pipeline) return -1;
             cursor += size;
-            auto pipeline = shared->globalCache()->findGraphicsPipeline(
-                    key, skgpu::graphite::PipelineCreationFlags::kForPrecompilation);
-            if (!pipeline || pipeline->isAsyncCompilationPending() ||
-                !static_cast<skgpu::graphite::DawnGraphicsPipeline*>(pipeline.get())
-                         ->dawnRenderPipeline()) {
-                return -1;
-            }
             records.push_back({std::move(pipeline), passDesc});
         }
         if (cursor != end) {
@@ -2276,6 +2283,12 @@ static GraphiteDeviceContext* makeGraphiteDeviceContext(
         }).release();
     };
     return deviceContext.release();
+}
+
+bool peachGraphitePipelineReady(const uint8_t* bytes, size_t size) {
+    if (!gFrameDevice || !gFrameDevice->context) return false;
+    skgpu::graphite::RenderPassDesc pass;
+    return gFrameDevice->readyPipeline(bytes, size, &pass) != nullptr;
 }
 
 // a captured pass includes load and store ops. only dawn knows which ones

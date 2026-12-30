@@ -218,8 +218,10 @@ take files, folders, or strings: `join`, `dirname`, `basename`, `extname`,
 or `Truncate`; write-only modes create a missing file. `digest` takes
 `'MD5'`, `'SHA-1'`, `'SHA-256'`, `'SHA-384'`, or `'SHA-512'`.
 
-Failures reject with an error `code`: `E_FILE_URI`, `E_FILE_ENCODING`,
-`E_FILE_NOT_FOUND`, `E_FILE_EXISTS`, `E_FILE_PERMISSION`, or `E_FILE_FAILED`.
+A missing file throws `One.FileSystem.NotFoundError`, a taken destination
+`One.FileSystem.ExistsError`, and a read-only place
+`One.FileSystem.PermissionError`. Other failures on iOS and Android are a
+`One.Error` with the `code` `E_FILE_URI`, `E_FILE_ENCODING` or `E_FILE_FAILED`.
 
 ## Platform differences
 
@@ -230,7 +232,6 @@ Failures reject with an error `code`: `E_FILE_URI`, `E_FILE_ENCODING`,
 | Class sync members and properties | Yes | Yes | Throw |
 | App bundle | Read-only | Read-only APK assets | Throws |
 | MD5 digest | Yes | Yes | Rejects |
-| Errors | Error codes | Error codes | Browser error names |
 
 ## Limits and gotchas
 

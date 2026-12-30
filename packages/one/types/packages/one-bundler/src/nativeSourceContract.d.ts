@@ -109,7 +109,10 @@ export declare function swiftPodManifest(file: string, source: string): {
 };
 export declare function swiftPackageCompileFlags(packageDir: string): string[];
 export declare function writeNativeSourceDeclaration(file: string, source?: string): NativeSourceContract;
-export declare function writeSwiftPackageArtifacts(packageDir: string, linkedPlatform?: 'ios' | 'macos', appRoot?: string): SwiftPackageArtifacts;
+export declare function writeSwiftPackageArtifacts(packageDir: string, linkedPlatform?: 'ios' | 'macos', appImport?: {
+    root: string;
+    platform: 'ios' | 'macos';
+}): SwiftPackageArtifacts;
 export declare function renderSwiftSourceGlue(packageId: string, contracts: NativeSourceContract[], linkedViews?: boolean): {
     hash: string;
     source: string;

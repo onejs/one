@@ -391,6 +391,11 @@ export namespace DOM {
     onscrollend: ((this: Element, event: globalThis.Event) => unknown) | null
     readonly tagName: string
     readonly children: List<Element>
+    readonly childElementCount: number
+    readonly firstElementChild: Element | null
+    readonly lastElementChild: Element | null
+    readonly previousElementSibling: Element | null
+    readonly nextElementSibling: Element | null
     readonly style: InlineStyle
     readonly dataset: Record<string, string | undefined>
     readonly classList: TokenList

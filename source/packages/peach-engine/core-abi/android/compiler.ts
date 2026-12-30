@@ -12,7 +12,8 @@ export function androidCompilerCommand(
   emulator: string | undefined,
 ): [string, ...string[]] {
   return emulator
-    ? [emulator, '-L', sysroot, bun]
+    ? // a third faster than qemu's default, which emulates every newer extension
+      [emulator, '-cpu', 'cortex-a76', '-L', sysroot, bun]
     : [
         '/usr/bin/env',
         'LD_LIBRARY_PATH=' + posix.join(sysroot, 'system/lib64'),

@@ -258,6 +258,14 @@ const SkRect& textInk(TextRecord& record) {
     return record.ink;
 }
 
+const SkRect& textLetters(TextRecord& record) {
+    if (!record.lettered) {
+        record.letters = measureTextInk(record, true);
+        record.lettered = true;
+    }
+    return record.letters;
+}
+
 
 bool translatedPresentationLayer(int flags, const double* values) {
     return (flags & kPresentationLayerTransform) && (flags & kTransform) &&
@@ -601,7 +609,7 @@ extern "C" void peach_paint_text_record(
             }
         }
     }
-    record.inked = false;
+    record.inked = record.lettered = false;
 }
 
 extern "C" int peach_scene_node_valid(uint64_t node);

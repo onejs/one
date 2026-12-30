@@ -61,30 +61,89 @@ fn inRegion(uv: vec2f) -> bool {
   return all(uv >= post.region.xy) && all(uv < post.region.xy + post.region.zw);
 }
 
+fn clampRegion(uv: vec2f, margin: vec2f) -> vec2f {
+  let lo = post.region.xy + margin;
+  let hi = max(lo, post.region.xy + post.region.zw - margin);
+  return clamp(uv, lo, hi);
+}
+
+fn karisWeight(rgb: vec3f) -> f32 {
+  let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
+  return 1.0 / (1.0 + luma);
+}
+
+// 13-tap Jimenez downsample with Karis 5-quad firefly suppression on first extract
 @fragment fn extract(in: Screen) -> @location(0) vec4f {
   if (!inRegion(in.uv)) { return vec4f(0.0); }
-  let pixel = (1.4 * post.bloomRadius) / vec2f(textureDimensions(scene));
-  var glow = vec3f(0.0);
-  for (var y = -1; y <= 1; y++) {
-    for (var x = -1; x <= 1; x++) {
-      let weight = f32((2 - abs(x)) * (2 - abs(y))) / 16.0;
-      let uv = in.uv + pixel * vec2f(f32(x), f32(y));
-      if (inRegion(uv)) { glow += bright(textureSampleLevel(scene, linearSampler, uv, 0.0).rgb) * weight; }
-    }
-  }
+  let texel = 1.0 / vec2f(textureDimensions(scene));
+  let step = texel * max(0.5, post.bloomRadius);
+  let margin = texel * 0.5;
+  let a = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0, -2.0) * step, margin), 0.0).rgb);
+  let b = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0, -2.0) * step, margin), 0.0).rgb);
+  let c = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0, -2.0) * step, margin), 0.0).rgb);
+  let d = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0, -1.0) * step, margin), 0.0).rgb);
+  let e = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0, -1.0) * step, margin), 0.0).rgb);
+  let f = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0,  0.0) * step, margin), 0.0).rgb);
+  let g = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv, margin), 0.0).rgb);
+  let h = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0,  0.0) * step, margin), 0.0).rgb);
+  let i = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0,  1.0) * step, margin), 0.0).rgb);
+  let j = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0,  1.0) * step, margin), 0.0).rgb);
+  let k = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0,  2.0) * step, margin), 0.0).rgb);
+  let l = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0,  2.0) * step, margin), 0.0).rgb);
+  let m = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0,  2.0) * step, margin), 0.0).rgb);
+
+  let q0 = (d + e + i + j) * 0.25;
+  let q1 = (a + b + f + g) * 0.25;
+  let q2 = (b + c + g + h) * 0.25;
+  let q3 = (f + g + k + l) * 0.25;
+  let q4 = (g + h + l + m) * 0.25;
+  let w0 = 0.5 * karisWeight(q0);
+  let w1 = 0.125 * karisWeight(q1);
+  let w2 = 0.125 * karisWeight(q2);
+  let w3 = 0.125 * karisWeight(q3);
+  let w4 = 0.125 * karisWeight(q4);
+  let glow = (q0 * w0 + q1 * w1 + q2 * w2 + q3 * w3 + q4 * w4) / max(w0 + w1 + w2 + w3 + w4, 1e-5);
   return vec4f(glow, 1.0);
 }
 
+// 13-tap Jimenez progressive downsample
 @fragment fn spread(in: Screen) -> @location(0) vec4f {
-  let pixel = (1.7 * post.bloomRadius) / vec2f(textureDimensions(scene));
-  var glow = vec3f(0.0);
-  for (var y = -1; y <= 1; y++) {
-    for (var x = -1; x <= 1; x++) {
-      let weight = f32((2 - abs(x)) * (2 - abs(y))) / 16.0;
-      glow += textureSampleLevel(scene, linearSampler, in.uv + pixel * vec2f(f32(x), f32(y)), 0.0).rgb * weight;
-    }
-  }
+  let texel = 1.0 / vec2f(textureDimensions(scene));
+  let step = texel * max(0.5, post.bloomRadius);
+  let margin = texel * 0.5;
+  let a = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0, -2.0) * step, margin), 0.0).rgb;
+  let b = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0, -2.0) * step, margin), 0.0).rgb;
+  let c = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0, -2.0) * step, margin), 0.0).rgb;
+  let d = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0, -1.0) * step, margin), 0.0).rgb;
+  let e = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0, -1.0) * step, margin), 0.0).rgb;
+  let f = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0,  0.0) * step, margin), 0.0).rgb;
+  let g = textureSampleLevel(scene, linearSampler, clampRegion(in.uv, margin), 0.0).rgb;
+  let h = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0,  0.0) * step, margin), 0.0).rgb;
+  let i = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0,  1.0) * step, margin), 0.0).rgb;
+  let j = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0,  1.0) * step, margin), 0.0).rgb;
+  let k = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0,  2.0) * step, margin), 0.0).rgb;
+  let l = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0,  2.0) * step, margin), 0.0).rgb;
+  let m = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0,  2.0) * step, margin), 0.0).rgb;
+  let glow = (d + e + i + j) * 0.125 + (a + c + k + m) * 0.03125 + (b + f + h + l) * 0.0625 + g * 0.125;
   return vec4f(glow, 1.0);
+}
+
+// 9-tap Jimenez tent upsample, additively blended onto the next finer mip level
+@fragment fn upsample(in: Screen) -> @location(0) vec4f {
+  let texel = 1.0 / vec2f(textureDimensions(scene));
+  let step = texel * (1.15 * max(0.5, post.bloomRadius));
+  let margin = texel * 0.5;
+  let a = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0, -1.0) * step, margin), 0.0).rgb;
+  let b = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0, -1.0) * step, margin), 0.0).rgb;
+  let c = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0, -1.0) * step, margin), 0.0).rgb;
+  let d = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0,  0.0) * step, margin), 0.0).rgb;
+  let e = textureSampleLevel(scene, linearSampler, clampRegion(in.uv, margin), 0.0).rgb;
+  let f = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0,  0.0) * step, margin), 0.0).rgb;
+  let g = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0,  1.0) * step, margin), 0.0).rgb;
+  let h = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0,  1.0) * step, margin), 0.0).rgb;
+  let i = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0,  1.0) * step, margin), 0.0).rgb;
+  let tent = (a + c + g + i) * 0.0625 + (b + d + f + h) * 0.125 + e * 0.25;
+  return vec4f(tent * 0.85, 1.0);
 }
 
 fn tonemapAces(x: vec3f) -> vec3f {
@@ -143,9 +202,9 @@ fn tonemap(rgb: vec3f, curve: u32) -> vec3f {
 
 fn bloomAt(uv: vec2f) -> vec3f {
   if (post.bloomEnabled != 0u && post.bloomIntensity > 0.0 && inRegion(uv)) {
-    let tight = textureSampleLevel(nearGlow, linearSampler, uv, 0.0).rgb;
-    let wide = textureSampleLevel(farGlow, linearSampler, uv, 0.0).rgb;
-    return (tight * 0.45 + wide * 0.55) * post.bloomIntensity;
+    // 5-mip pyramid with 0.85 upsample decay sums to (1 - 0.85^5) / (1 - 0.85) = 3.7086
+    let pyramid = textureSampleLevel(nearGlow, linearSampler, uv, 0.0).rgb;
+    return pyramid * (post.bloomIntensity * 0.26964);
   }
   return vec3f(0.0);
 }
@@ -201,6 +260,7 @@ export type PostPass = {
   pipeline: GPURenderPipeline
   bindings: GPUBindGroup
   target?: GPUTextureView
+  load?: boolean
 }
 
 type PostDeviceCache = {
@@ -216,6 +276,7 @@ type PostDeviceCache = {
   bloomFormat: GPUTextureFormat
   extract: Promise<GPURenderPipeline>
   spread: Promise<GPURenderPipeline>
+  upsample: Promise<GPURenderPipeline>
   customModules: Map<string, GPUShaderModule>
   pipelines: PostPipelines
 }
@@ -304,12 +365,26 @@ function getPostDeviceCache(device: GPUDevice): PostDeviceCache {
     ],
   })
   const bloomFormat = resolveHdrFormat(device, true)
-  const makeBase = (entryPoint: string) =>
+  const makeBase = (entryPoint: string, additive = false) =>
     device.createRenderPipelineAsync({
       label: `post:${entryPoint}`,
       layout: filterPipelineLayout,
       vertex: { module, entryPoint: 'fullscreen' },
-      fragment: { module, entryPoint, targets: [{ format: bloomFormat }] },
+      fragment: {
+        module,
+        entryPoint,
+        targets: [
+          {
+            format: bloomFormat,
+            blend: additive
+              ? {
+                  color: { srcFactor: 'one', dstFactor: 'one' },
+                  alpha: { srcFactor: 'zero', dstFactor: 'one' },
+                }
+              : undefined,
+          },
+        ],
+      },
     })
   const cache: PostDeviceCache = {
     module,
@@ -324,6 +399,7 @@ function getPostDeviceCache(device: GPUDevice): PostDeviceCache {
     bloomFormat,
     extract: makeBase('extract'),
     spread: makeBase('spread'),
+    upsample: makeBase('upsample', true),
     customModules: new Map(),
     pipelines: new PostPipelines(),
   }
@@ -383,9 +459,10 @@ export class PostStack {
     sceneFormat: GPUTextureFormat = hdrFormat,
   ) {
     const cache = getPostDeviceCache(device)
-    const [extract, spread, composite] = await Promise.all([
+    const [extract, spread, upsample, composite] = await Promise.all([
       cache.extract,
       cache.spread,
+      cache.upsample,
       cachedPostPipeline(device, `composite/${output}`, () => ({
         label: 'post:composite',
         layout: cache.compositePipelineLayout,
@@ -397,7 +474,7 @@ export class PostStack {
         },
       })),
     ])
-    return new PostStack(device, cache, extract, spread, composite, sceneFormat)
+    return new PostStack(device, cache, extract, spread, upsample, composite, sceneFormat)
   }
 
   private constructor(
@@ -405,6 +482,7 @@ export class PostStack {
     cache: PostDeviceCache,
     private readonly extract: GPURenderPipeline,
     private readonly spread: GPURenderPipeline,
+    private readonly upsample: GPURenderPipeline,
     private readonly composite: GPURenderPipeline,
     sceneFormat: GPUTextureFormat,
   ) {
@@ -508,11 +586,12 @@ export class PostStack {
           GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | usage,
       })
     const scene = make(1, 'scene hdr', this.sceneFormat, GPUTextureUsage.COPY_SRC)
-    const near = make(0.25, 'bloom near', this.bloomFormat)
-    const far = make(0.125, 'bloom far', this.bloomFormat)
+    const mips = [0.5, 0.25, 0.125, 0.0625, 0.03125].map((scale, index) =>
+      make(scale, `bloom mip ${index}`, this.bloomFormat),
+    )
     const sceneView = scene.createView()
-    const nearView = near.createView()
-    const farView = far.createView()
+    const mipViews = mips.map((mip) => mip.createView())
+    const mipGroups = mipViews.map((view) => this.filterGroup(view))
     const transientRaw: unknown =
       typeof GPUTextureUsage !== 'undefined'
         ? Reflect.get(GPUTextureUsage, 'TRANSIENT_ATTACHMENT')
@@ -536,14 +615,29 @@ export class PostStack {
 
     const sceneBpp = this.sceneFormat === 'rg11b10ufloat' ? 4 : 8
     const bloomBpp = this.bloomFormat === 'rg11b10ufloat' ? 4 : 8
+    const bloomPixels = mips.reduce((sum, mip) => sum + mip.width * mip.height, 0)
     const bytes =
       sceneBpp * scene.width * scene.height +
-      bloomBpp * (near.width * near.height + far.width * far.height) +
+      bloomBpp * bloomPixels +
       4 * width * height * sampleCount +
       (color && !transientUsage ? sceneBpp * width * height * sampleCount : 0)
     const bloom: PostPass[] = [
-      { pipeline: this.extract, bindings: this.filterGroup(sceneView), target: nearView },
-      { pipeline: this.spread, bindings: this.filterGroup(nearView), target: farView },
+      {
+        pipeline: this.extract,
+        bindings: this.filterGroup(sceneView),
+        target: mipViews[0],
+      },
+      ...mipViews.slice(1).map((target, index) => ({
+        pipeline: this.spread,
+        bindings: mipGroups[index]!,
+        target,
+      })),
+      ...[3, 2, 1, 0].map((index) => ({
+        pipeline: this.upsample,
+        bindings: mipGroups[index + 1]!,
+        target: mipViews[index]!,
+        load: true,
+      })),
       {
         pipeline: composite,
         bindings: this.device.createBindGroup({
@@ -551,8 +645,8 @@ export class PostStack {
           entries: [
             { binding: 0, resource: sceneView },
             { binding: 1, resource: this.sampler },
-            { binding: 2, resource: nearView },
-            { binding: 3, resource: farView },
+            { binding: 2, resource: mipViews[0]! },
+            { binding: 3, resource: mipViews[1]! },
             { binding: 4, resource: { buffer: this.uniformBuffer } },
           ],
         }),
@@ -569,7 +663,7 @@ export class PostStack {
       },
       bytes,
       dispose() {
-        for (const texture of [scene, near, far, color, depth]) texture?.destroy()
+        for (const texture of [scene, ...mips, color, depth]) texture?.destroy()
       },
     }
   }

@@ -97,7 +97,7 @@ class PlayBilling(
         }
     }
 
-    private suspend fun connect(operation: String) = connection.withLock {
+    private suspend fun connect(operation: String, code: String) = connection.withLock {
         if (!connected) {
             val result = suspendCancellableCoroutine { continuation ->
                 client.startConnection(object : BillingClientStateListener {
@@ -105,7 +105,7 @@ class PlayBilling(
                     override fun onBillingServiceDisconnected() {}
                 })
             }
-            requireOk(result, "E_PURCHASE_CONNECTION", operation)
+            requireOk(result, code, operation)
             connected = true
         }
     }
@@ -279,7 +279,7 @@ class PlayBilling(
         }
 
     private suspend fun queryOwned(operation: String, code: String): List<Owned> {
-        connect(operation)
+        connect(operation, code)
         return productTypes.flatMap { type ->
             val params = QueryPurchasesParams.newBuilder().setProductType(type).build()
             val (result, purchases) = suspendCancellableCoroutine { continuation ->
@@ -294,7 +294,7 @@ class PlayBilling(
     }
 
     private suspend fun queryOffers(ids: List<String>, operation: String, code: String): Map<String, Offer> {
-        connect(operation)
+        connect(operation, code)
         return productTypes.flatMap { type ->
             val products = ids.map {
                 QueryProductDetailsParams.Product.newBuilder().setProductId(it).setProductType(type).build()
@@ -359,9 +359,14 @@ class PlayBilling(
         )
 
     private fun requireOk(result: BillingResult, code: String, operation: String) {
-        if (result.responseCode != BillingResponseCode.OK) {
-            throw problem(code, operation, "Play Billing ${result.responseCode}: ${result.debugMessage}")
+        val failure = when (result.responseCode) {
+            BillingResponseCode.OK -> return
+            BillingResponseCode.SERVICE_DISCONNECTED,
+            BillingResponseCode.SERVICE_UNAVAILABLE,
+            BillingResponseCode.NETWORK_ERROR -> "E_PURCHASE_CONNECTION"
+            else -> code
         }
+        throw problem(failure, operation, "Play Billing ${result.responseCode}: ${result.debugMessage}")
     }
 
     private fun problem(code: String, operation: String, message: String) =

@@ -12,6 +12,7 @@ import { AppState } from '../platform/desktopServices'
 import { DeviceAttestation } from '../platform/device-attestation/plain.apple'
 import { Device } from '../platform/device/index.native'
 import { DocumentPicker } from '../platform/document-picker/index.native'
+import { OneError } from '../platform/errors'
 import { FileSystem } from '../platform/file-system/index.plain.ios'
 import { Haptics } from '../platform/haptics/index.macos'
 import { ImagePicker } from '../platform/image-picker/plain.macos'
@@ -127,6 +128,7 @@ export const One = Object.freeze({
   Device,
   DeviceAttestation,
   DocumentPicker,
+  Error: OneError,
   FileSystem,
   Haptics,
   ImagePicker,

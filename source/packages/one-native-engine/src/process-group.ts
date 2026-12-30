@@ -22,6 +22,9 @@ import { readProcessTable, windowsProcessLines } from './process-table.ts'
 
 const GRACEFUL_TIMEOUT_MS = 3_000
 const FORCED_EXIT_TIMEOUT_MS = 1_000
+// a killed process still finishes its pending disk writes before it exits, which
+// takes many seconds on a builder whose drives are stalled.
+const KILLED_EXIT_TIMEOUT_MS = 60_000
 // confirming exit scans the whole host table, which a busy builder cannot read in
 // the forced-exit window. an unfinished scan would report a gone group as alive.
 const EXIT_SCAN_TIMEOUT_MS = 10_000
@@ -527,7 +530,7 @@ export async function terminateProcessGroup(
     } catch {}
   }
   signalProcessGroup(child, 'SIGKILL')
-  const gone = await waitForExit(pids, child.pid, FORCED_EXIT_TIMEOUT_MS)
+  const gone = await waitForExit(pids, child.pid, KILLED_EXIT_TIMEOUT_MS)
   if (!gone) {
     const survivors = new Error(
       `process group ${child.pid} exit could not be confirmed after SIGKILL`,

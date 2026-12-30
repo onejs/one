@@ -101,7 +101,7 @@ class MetricsTable {
                             double descent);
   bool lookupDrawing(std::string_view name, unsigned symbolScale, unsigned weight,
                      Drawing& out) const;
-  // returns 1 when found, 0 when absent, -1 malformed scale/weight, -2 unmeasured custom variant
+  // returns 1 when found, 0 when absent (including unauthored custom scale), -1 malformed scale/weight
   int lookupImage(std::string_view name, unsigned symbolScale, unsigned weight, double pointSize,
                   double displayScale, Image& out) const;
   bool lookupSystemImage(std::string_view name, unsigned symbolScale, unsigned weight,
@@ -116,7 +116,7 @@ class MetricsTable {
   };
   struct CustomSymbol {
     std::array<CustomVariant, 27> variants{};
-    uint8_t partialKind = 0;  // 0 none/full, 1 single, 2 three
+    uint8_t partialKind = 0;  // 0 multi/full, 1 single
   };
   int32_t lookupRow(std::string_view name) const;
   std::vector<uint8_t> bytes_;

@@ -1,3 +1,9 @@
+import {
+  LocalAuthenticationLockoutError,
+  LocalAuthenticationNotEnrolledError,
+  LocalAuthenticationPasscodeNotSetError,
+  nativeOneError,
+} from '../errors'
 import type { LocalAuthenticationStatus } from './contracts'
 
 declare global {
@@ -10,12 +16,13 @@ declare global {
 }
 
 function failure(code: string, message: string) {
-  return Object.assign(new Error(`LocalAuthentication.evaluatePolicy: ${message}`), {
-    code,
-  })
+  return nativeOneError(code, `LocalAuthentication.evaluatePolicy: ${message}`)
 }
 
 export const LocalAuthentication = Object.freeze({
+  LockoutError: LocalAuthenticationLockoutError,
+  NotEnrolledError: LocalAuthenticationNotEnrolledError,
+  PasscodeNotSetError: LocalAuthenticationPasscodeNotSetError,
   canEvaluatePolicy: () => __peachCall('localAuthenticationStatus'),
   async evaluatePolicy(reason: string): Promise<boolean> {
     if (!reason.trim()) throw failure('E_LOCAL_AUTH_REASON', 'reason is required')

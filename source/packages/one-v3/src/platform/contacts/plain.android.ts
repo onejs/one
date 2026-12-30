@@ -1,4 +1,5 @@
 import { callAndroidService, callAndroidServiceSync } from '../androidService'
+import { ContactsNotFoundError, ContactsPermissionError } from '../errors'
 import type {
   ContactChanges,
   ContactInfo,
@@ -12,6 +13,8 @@ const call = <Result>(method: string, options?: object) =>
   callAndroidService<Result>('Contacts', method, options)
 
 export const Contacts = Object.freeze({
+  PermissionError: ContactsPermissionError,
+  NotFoundError: ContactsNotFoundError,
   getPermissionStatus: (): ContactsPermissionStatus =>
     callAndroidServiceSync('Contacts', 'getPermissionStatus'),
   requestPermission: () => call<ContactsPermissionStatus>('requestPermission'),

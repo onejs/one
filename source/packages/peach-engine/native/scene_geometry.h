@@ -81,8 +81,34 @@ inline bool projectedBounds(const double m[9], double x, double y, double w, dou
     return true;
 }
 
+// the scroll view a section header pins in, the offset it starts at and how far it can travel. it stops at the bar's
+// edge until the next header or the end of its stack pushes it out (RAN, iOS 27.0)
+struct StickySection { int scroll = -1; double start = 0, travel = 0; };
+inline StickySection stickySection(int slot) {
+    const int stack = geometryInts(slot)[kParent];
+    if (stack < 0) return {};
+    const double y = geometryDoubles(slot)[kY], height = geometryDoubles(slot)[kHeight];
+    int next = geometryInts(slot)[kNextSibling];
+    while (next >= 0 && !(geometryInts(next)[kFlags] & kStickyHeader)) next = geometryInts(next)[kNextSibling];
+    const double end = next >= 0 ? geometryDoubles(next)[kY] : geometryDoubles(stack)[kHeight];
+    double top = y;
+    for (int at = stack; at >= 0; at = geometryInts(at)[kParent]) {
+        if (geometryInts(at)[kFlags] & kVerticalScroll)
+            return {at, top - geometryDoubles(slot)[kStickyHidden], maximum(0, end - height - y)};
+        top += geometryDoubles(at)[kY];
+    }
+    return {};
+}
+inline double stickySectionTranslateY(const StickySection& section, double offset) {
+    return section.scroll < 0 ? 0 : maximum(0, minimum(offset - section.start, section.travel));
+}
+
 // a later header pushes the pinned header out of the viewport.
 inline double stickyTranslateY(int slot) {
+    if (geometryInts(slot)[kFlags] & kStickySection) {
+        const auto section = stickySection(slot);
+        return stickySectionTranslateY(section, section.scroll < 0 ? 0 : geometryDoubles(section.scroll)[kScrollY]);
+    }
     const int content = geometryInts(slot)[kParent];
     const int scroll = content >= 0 ? geometryInts(content)[kParent] : -1;
     if (scroll < 0 || !(geometryInts(scroll)[kFlags] & kVerticalScroll)) return 0;

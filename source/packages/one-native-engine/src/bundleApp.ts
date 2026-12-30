@@ -93,7 +93,8 @@ function coreAppBundleOptions({
     entry: resolve(entry),
     platform,
     bun,
-    cacheDir: join(output, 'bundle-cache'),
+    // typescript skips a folder named with a dot, so a project's check never reads generated sources
+    cacheDir: join(output, '.bundle-cache'),
     assetUrl,
     dependencyRoot,
     ...compiler,

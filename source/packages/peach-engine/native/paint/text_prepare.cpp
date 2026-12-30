@@ -567,23 +567,27 @@ std::array<double,15> geometryInputs(int slot, const ParagraphInputs& inputs, do
             inputs.letterSpacing,double(paragraphAlignment(style.textAlign, direction)),0,0,0,0,0};
 }
 
-sk_sp<SkPicture> placeholderUnderlay(const BuiltParagraph& built, const ParagraphInputs& inputs) {
+sk_sp<SkPicture> placeholderUnderlay(const BuiltParagraph& built, const ParagraphInputs& inputs, double width) {
     std::vector<skia::textlayout::LineMetrics> lines;
     if (built.attributed) lines = built.attributed->lines();
     else built.paragraph->getLineMetrics(lines);
-    // swiftui fills the cap-height box of every shaped placeholder line.
+    // swiftui fills the cap-height box of every shaped placeholder line, to the full width where the text goes on.
     const auto& ink = inputs.style.color;
     SkPaint paint;
     paint.setColor4f({ink.r, ink.g, ink.b, ink.a * 0.16f});
     paint.setAntiAlias(true);
     const double capHeight = inputs.fontSize * sf::kCapHeightRatio;
+    const bool cut = !built.text.empty() && built.text.back() == 0x2026;
     std::vector<SkRRect> bars;
     bars.reserve(lines.size());
     SkRect bounds = SkRect::MakeEmpty();
     for (const auto& line : lines) {
         if (line.fWidth <= 0) continue;
-        const auto rect = SkRect::MakeXYWH(line.fLeft, line.fBaseline - capHeight,
-                                          line.fWidth, capHeight);
+        const bool goesOn = &line != &lines.back() || cut;
+        const bool full = goesOn && width > line.fWidth;
+        const double baseline = std::round((line.fBaseline + inputs.offsetY) * inputs.rasterScale) / inputs.rasterScale;
+        const auto rect = SkRect::MakeXYWH(full ? 0 : line.fLeft, baseline - capHeight,
+                                          full ? width : line.fWidth, capHeight);
         const float radius = std::min(capHeight * 0.194, line.fWidth / 2);
         bars.push_back(SkRRect::MakeRectXY(rect, radius, radius));
         bounds.join(rect);
@@ -720,7 +724,7 @@ bool Plan::prepare(int slot, double dpr, double boxWidth) {
         markerParagraph = pointer(); markerKey = inputs.key; requestedMarkers.clear();
     }
     if (inputs.swiftPlaceholder) {
-        built.underlay = placeholderUnderlay(built, inputs);
+        built.underlay = placeholderUnderlay(built, inputs, width);
         built.lineShifts.clear();
         return true;
     }

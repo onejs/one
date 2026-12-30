@@ -8,11 +8,10 @@ import UIKit
 // lower the latency, and it blocks the main thread while the haptic engine starts.
 final class HybridOneHaptics: HybridOneHapticsSpec {
   @MainActor private static let selectionGenerator = UISelectionFeedbackGenerator()
-  @MainActor private static let lightGenerator = UIImpactFeedbackGenerator(style: .light)
-  @MainActor private static let mediumGenerator = UIImpactFeedbackGenerator(style: .medium)
-  @MainActor private static let heavyGenerator = UIImpactFeedbackGenerator(style: .heavy)
-  @MainActor private static let softGenerator = UIImpactFeedbackGenerator(style: .soft)
-  @MainActor private static let rigidGenerator = UIImpactFeedbackGenerator(style: .rigid)
+  // keep all styles on one lazy code path. a dictionary can load hash witnesses mid-frame.
+  @MainActor private static var impacts = [UIImpactFeedbackGenerator?](
+    repeating: nil, count: UIImpactFeedbackGenerator.FeedbackStyle.rigid.rawValue + 1
+  )
   @MainActor private static let notificationGenerator = UINotificationFeedbackGenerator()
 
   #if targetEnvironment(simulator)
@@ -44,13 +43,20 @@ final class HybridOneHaptics: HybridOneHapticsSpec {
 
   func impact(style: HapticImpact) throws {
     Self.onMain {
-      let generator: UIImpactFeedbackGenerator
+      let feedback: UIImpactFeedbackGenerator.FeedbackStyle
       switch style {
-      case .light: generator = Self.lightGenerator
-      case .medium: generator = Self.mediumGenerator
-      case .heavy: generator = Self.heavyGenerator
-      case .soft: generator = Self.softGenerator
-      case .rigid: generator = Self.rigidGenerator
+      case .light: feedback = .light
+      case .medium: feedback = .medium
+      case .heavy: feedback = .heavy
+      case .soft: feedback = .soft
+      case .rigid: feedback = .rigid
+      }
+      let generator: UIImpactFeedbackGenerator
+      if let cached = Self.impacts[feedback.rawValue] {
+        generator = cached
+      } else {
+        generator = UIImpactFeedbackGenerator(style: feedback)
+        Self.impacts[feedback.rawValue] = generator
       }
       generator.impactOccurred()
       #if targetEnvironment(simulator)

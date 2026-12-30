@@ -16,6 +16,11 @@ constexpr uint32_t kFrameFloatCount = 196;
 constexpr uint32_t kClusterCount = 16 * 9 * 24;
 constexpr uint64_t kOcclusionTriangles = 1'000'000;
 
+void submit(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder) {
+  const auto command = encoder.Finish();
+  queue.Submit(1, &command);
+}
+
 Vec3 operator*(const Vec3& value, float scale) {
   return {value[0] * scale, value[1] * scale, value[2] * scale};
 }
@@ -211,6 +216,11 @@ core::VolumeInput readLookComponents(const Tick& tick, const RenderSchema& schem
     out.flags |= 8192u;
     out.values.motionBlur = value(schema.motionBlur, 0);
   }
+  if (present(mask, schema.ssr, i)) {
+    out.flags |= 16384u;
+    out.values.ssr = {value(schema.ssr, 0), value(schema.ssr, 1), value(schema.ssr, 2), value(schema.ssr, 3)};
+    out.values.ssrSteps = float(word(column(tick, schema.ssr, 4), i));
+  }
   return out;
 }
 
@@ -380,6 +390,7 @@ void Renderer::updateResources(RenderAssets next) {
   resources_.luts = std::move(next.luts);
   if (next.ao.pipeline) resources_.ao = std::move(next.ao);
   if (next.volumetricFog.pipeline) resources_.volumetricFog = std::move(next.volumetricFog);
+  if (next.ssr.layout) resources_.ssr = std::move(next.ssr);
   resources_.effects = std::move(next.effects);
   resources_.computes = std::move(next.computes);
   resources_.cameraMaterials = std::move(next.cameraMaterials);
@@ -396,6 +407,7 @@ void Renderer::updateResources(RenderAssets next) {
     if (next.ocean.displacement.Get() != resources_.ocean.displacement.Get()) ++oceanEpoch_;
     resources_.ocean = std::move(next.ocean);
   }
+  ++surfaceRevision_;
   rebuildBatchAssets(next.materials);
   lastTick_.reset();
   for (auto& map : sunMaps_) map.key = 0;
@@ -458,10 +470,8 @@ void Renderer::rebuildShadowBindings(ShadowMap& map) {
   map.bindings = resources_.device.CreateBindGroup(&desc);
 }
 
-// the camera material that draws a probe's surroundings, as lightProbesGpu.ts names it
-constexpr uint32_t kSurveyCamera = UINT32_MAX;
-constexpr uint32_t kProbeColumns = 16, kProbeFace = 16, kMaxProbes = 1024, kProbeSun = 512;
-// four volumes, what to update, and the sun's view of them
+constexpr uint32_t kProbeColumns = 16, kMaxProbes = 1024, kGridSpan = 80, kGridPad = 8;
+// four volumes, the probes to relight and each volume's grid shape and offset
 using ProbeFrame = std::array<core::Vec4, 17>;
 
 struct Renderer::ProbeVolumes {
@@ -469,28 +479,32 @@ struct Renderer::ProbeVolumes {
     uint32_t entity = 0, first = 0, count = 0, layers = 0, lit = 0;
     core::Vec3 counts{}, center{}, extent{};
     float blend = 0, intensity = 0;
-    uint64_t key = 0;
-    // the next probe to capture, and how many are out of date
-    uint32_t cursor = 0, pending = 0;
+    uint64_t key = 0, captured = 0;
+    uint32_t start = 0, cells = 0;
+    core::Vec3 size{};
+    float scale = 0;
     bool ready = false;
   };
   std::array<Volume, 4> list{};
-  uint32_t total = 0, cursor = 0, relit = 0;
-  uint64_t sunKey = 0;
-  std::array<core::Vec4, 4> sun{};
-  wgpu::Texture surfaces, irradiance, distance, face, depth, sunDepth;
-  wgpu::TextureView irradianceView, distanceView, faceView, depthView, sunView;
-  wgpu::Buffer light, update;
-  wgpu::BindGroup input, lightInput, distanceInput, lightOutput, distanceOutput;
+  uint32_t total = 0, cursor = 0, relit = 0, axis = 0, active = 0;
+  uint64_t capturing = 0;
+  bool initialize = false;
+  wgpu::TextureView irradianceView, distanceView, color;
+  wgpu::Buffer field, scratch, grid, light, update;
+  wgpu::BindGroup input, lightInput, output, capture, sky;
+  wgpu::TextureView skyView;
 
   [[gnu::always_inline]] void frame(ProbeFrame& out, uint32_t layers, bool shown) const {
+    out[12].w = float(kGridSpan);
     for (size_t i = 0; i < list.size(); ++i) {
       const auto& v = list[i];
-      if (!v.count || (shown && (!v.ready || !(v.lit & layers)))) continue;
+      if (!v.ready || !(v.lit & layers)) continue;
       out[i * 3] = {v.center.x, v.center.y, v.center.z, float(v.first)};
       out[i * 3 + 1] = {v.extent.x, v.extent.y, v.extent.z, v.blend};
       // light bounces between probes at full strength, or a high intensity would feed itself
       out[i * 3 + 2] = {v.counts.x, v.counts.y, v.counts.z, shown ? v.intensity : 1.f};
+      out[13 + i] = {v.size.x, v.size.y, v.size.z, float(v.start)};
+      out[12].y = float(i + 1);
     }
   }
 };
@@ -562,7 +576,7 @@ struct Renderer::ProbeVolumes {
   auto irradiance = environment.emptyVolume, distance = environment.emptyVolume;
   if (environment.volumes) {
     ProbeFrame volumes{};
-    if (volumes_ && camera.material != kSurveyCamera) {
+    if (volumes_) {
       irradiance = volumes_->irradianceView;
       distance = volumes_->distanceView;
       volumes_->frame(volumes, camera.layers, true);
@@ -752,7 +766,7 @@ void Renderer::ensureReflection(const RenderTargets& targets, uint32_t width, ui
   }
 }
 
-uint64_t Renderer::casterKey(const Ticks& ticks, uint32_t layers, float alpha, const Vec3& eye) const {
+uint64_t Renderer::casterKey(const Ticks& ticks, uint32_t layers, float alpha, const Vec3& eye, bool surfaces) const {
   const auto& now = *ticks.current;
   const auto& old = *ticks.previous;
   const auto comp = column(now, schema_.globalTransform, 0) ? schema_.globalTransform : schema_.transform;
@@ -785,11 +799,29 @@ uint64_t Renderer::casterKey(const Ticks& ticks, uint32_t layers, float alpha, c
     field(rotations, oldRotations, 4);
     field(scales, oldScales, 3);
   };
+  // a color change can alter bounced light without moving a shadow caster.
+  const auto pass = surfaces ? RenderPass::Reflection : RenderPass::Atlas;
+  const auto tint = surfaces ? column(now, schema_.model, 2) : nullptr;
+  const auto glow = surfaces ? column(now, schema_.model, 3) : nullptr;
+  const auto custom = surfaces ? column(now, schema_.model, 4) : nullptr;
+  if (surfaces) mix(surfaceRevision_);
   for (const auto& entry : batches_.candidates) {
-    if ((entry.layers & layers) && (entry.passes & (1u << uint32_t(RenderPass::Atlas))))
-      mixTransform(entry.instance, batches_.groups[entry.batch].mesh);
+    if (!(entry.layers & layers) || !(entry.passes & (1u << uint32_t(pass)))) continue;
+    const auto& batch = batches_.groups[entry.batch];
+    mixTransform(entry.instance, batch.mesh);
+    if (surfaces) {
+      const auto row = entry.instance & 0xfffff;
+      mix(batch.material);
+      mix(word(glow, row));
+      for (unsigned lane = 0; lane < 4; ++lane) {
+        mix(word(tint, row, lane));
+        mix(word(custom, row, lane));
+      }
+    }
   }
-  for (const auto& batch : batches_.groups) if (batch.direct && (batch.shadowLayers & layers)) {
+  for (const auto& batch : batches_.groups) {
+    if (!batch.direct || !((surfaces ? batch.layers : batch.shadowLayers) & layers)) continue;
+    if (surfaces && !materialFlags_[batch.material].opaque) continue;
     mixTransform(batch.offset, batch.mesh);
     mix(batch.material);
     mix(batch.count);
@@ -956,11 +988,11 @@ constexpr uint32_t kEffectFrameBytes = 208;
     const wgpu::BindGroupDescriptor desc{.layout = layout, .entryCount = entries.size(), .entries = entries.begin()};
     return device.CreateBindGroup(&desc);
   };
-  if (!scratch.filters[1]) {
+  if (!scratch.filters[1] && targets.bloom.size() >= 2) {
     const auto filter = post.canvas.GetBindGroupLayout(0);
     const auto composite = post.grade.GetBindGroupLayout(0);
-    scratch.filters[0] = targets.bloom[0].bindings;
-    scratch.composites[0] = targets.bloom[2].bindings;
+    scratch.filters[0] = targets.bloom.front().bindings;
+    scratch.composites[0] = targets.bloom.back().bindings;
     for (size_t i = 1; i < sources; ++i) {
       const wgpu::BindGroupEntry source{.binding = 0, .textureView = scratch.sources[i]};
       const wgpu::BindGroupEntry sampler{.binding = 1, .sampler = resources_.reflectionSampler};
@@ -1174,10 +1206,7 @@ void Renderer::requestKernels(const Tick& now, uint32_t camera) {
   } else requestKernels(now, 0);
   // kernels first, so a count they wrote this frame is the one drawn
   bindCounts(now, &encoder);
-  if (encoder) {
-    const auto command = encoder.Finish();
-    resources_.device.GetQueue().Submit(1, &command);
-  }
+  if (encoder) submit(resources_.device.GetQueue(), encoder);
 }
 
 void Renderer::bindCounts(const Tick& now, wgpu::CommandEncoder* encoder) {
@@ -1475,8 +1504,7 @@ void Renderer::bindCounts(const Tick& now, wgpu::CommandEncoder* encoder) {
   }
   if (!encoder) return;
   pass.End();
-  const auto command = encoder.Finish();
-  queue.Submit(1, &command);
+  submit(queue, encoder);
 }
 
 void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPipeline& pipeline, bool materialShadow) const {
@@ -1509,7 +1537,7 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
     pass.SetVertexBuffer(0, mesh.vertices);
     if (!state.mesh || state.mesh->attrs.Get() != mesh.attrs.Get()) pass.SetVertexBuffer(1, mesh.attrs);
     if (skinned) pass.SetVertexBuffer(2, mesh.skin);
-    pass.SetIndexBuffer(mesh.indices, wgpu::IndexFormat::Uint32);
+    pass.SetIndexBuffer(mesh.indices, mesh.indexFormat);
     state.mesh = &mesh;
   }
   if (batch.level != UINT32_MAX) {
@@ -1596,8 +1624,7 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
         const wgpu::Extent3D extent{size >> mip, size >> mip, layersHeld};
         encoder.CopyTextureToTexture(&from, &to, &extent);
       }
-      const auto command = encoder.Finish();
-      device.GetQueue().Submit(1, &command);
+      submit(device.GetQueue(), encoder);
     } else {
       probes_ = {};
     }
@@ -1652,8 +1679,8 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
       if (environment.samples > 1) targets.scene = output;
       else targets.color = output;
       const Camera pose{fromCore(probe.center), orientations[face], std::numbers::pi_v<float> * .5f, .05f, far, {}};
-      drawCamera(ticks, settings, targets, output, probe.size, probe.size, view,
-          alpha, time, true, true, 0, pose, 0, {}, stats);
+      submit(device.GetQueue(), drawCamera(ticks, settings, targets, output, probe.size, probe.size, view,
+          alpha, time, true, true, 0, pose, 0, {}, stats));
     }
     if (probeColorTex) probeColorTex.Destroy();
     if (probeDepthTex) probeDepthTex.Destroy();
@@ -1677,8 +1704,7 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
         ++stats.draws;
       }
     }
-    const auto command = encoder.Finish();
-    device.GetQueue().Submit(1, &command);
+    submit(device.GetQueue(), encoder);
   }
   for (uint32_t i = count; i < probes_.size(); ++i) probes_[i] = {};
 }
@@ -1713,7 +1739,7 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
     volume.blend = std::max(0.f, scalar(field(2), row));
     volume.lit = present(mask, schema_.layers, row) ? word(entityLayers, row) : 1u;
     const auto mode = word(field(4), row);
-    volume.key = mode == 1 ? casterKey(ticks, volume.layers, alpha, fromCore(volume.center)) : mode + 1;
+    volume.key = mode == 1 ? casterKey(ticks, volume.layers, alpha, fromCore(volume.center), true) : mode + 1;
     total += volume.count;
     found[count++] = volume;
   }
@@ -1725,193 +1751,128 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
     requestAsset(9);
     return;
   }
-  if (!volumes_ || volumes_->total != total) {
+  // trace through every layer of the scene, including surfaces hidden from a camera.
+  // the volume owns a compact grid. all volumes share the projection scratch space.
+  uint32_t cells = 0, largest = 0;
+  for (auto& volume : found) {
+    if (!volume.count) continue;
+    const auto [x, y, z] = volume.extent;
+    volume.scale = (.5f * kGridSpan) / std::max({x, y, z});
+    const auto width = [&](float radius) {
+      return std::min(float(kGridSpan), std::ceil(2 * radius * volume.scale)) + kGridPad;
+    };
+    volume.size = {width(x), width(y), width(z)};
+    volume.start = cells;
+    volume.cells = uint32_t(volume.size.x * volume.size.y * volume.size.z);
+    cells += volume.cells;
+    largest = std::max(largest, volume.cells);
+  }
+  constexpr uint32_t pixels = 2 * (kGridSpan + kGridPad);
+  if (!volumes_ || volumes_->total != total || volumes_->field.GetSize() < 4u * cells ||
+      volumes_->scratch.GetSize() < 4u * largest) {
     volumes_ = {new ProbeVolumes, [](ProbeVolumes* old) { delete old; }};
     auto& p = *volumes_;
     p.total = total;
     const uint32_t rows = (total + kProbeColumns - 1) / kProbeColumns;
-    const auto texture = [&](uint32_t width, uint32_t height, wgpu::TextureFormat format, wgpu::TextureUsage usage) {
+    const auto view = [&](uint32_t width, uint32_t height, wgpu::TextureFormat format, wgpu::TextureUsage usage) {
       const wgpu::TextureDescriptor desc{.usage = usage, .size = {width, height, 1}, .format = format};
-      return device.CreateTexture(&desc);
+      return device.CreateTexture(&desc).CreateView();
     };
     using Usage = wgpu::TextureUsage;
     using Format = wgpu::TextureFormat;
-    p.surfaces = texture(kProbeColumns * 6 * kProbeFace, rows * kProbeFace, Format::RGBA32Uint, Usage::TextureBinding | Usage::CopyDst);
-    p.irradiance = texture(kProbeColumns * 8, rows * 8, Format::RGBA16Float, Usage::TextureBinding | Usage::StorageBinding);
-    p.distance = texture(kProbeColumns * 16, rows * 16, Format::RGBA16Float, Usage::TextureBinding | Usage::StorageBinding);
-    p.face = texture(6 * kProbeFace, kProbeFace, Format::RGBA32Uint, Usage::RenderAttachment | Usage::CopySrc);
-    p.depth = texture(6 * kProbeFace, kProbeFace, Format::Depth32Float, Usage::RenderAttachment);
-    p.sunDepth = texture(kProbeSun, kProbeSun, Format::Depth32Float, Usage::RenderAttachment | Usage::TextureBinding);
-    p.sunView = p.sunDepth.CreateView();
-    p.irradianceView = p.irradiance.CreateView();
-    p.distanceView = p.distance.CreateView();
-    p.faceView = p.face.CreateView();
-    p.depthView = p.depth.CreateView();
-    const auto surfaces = p.surfaces.CreateView();
+    const auto sampled = Usage::TextureBinding | Usage::StorageBinding;
+    p.irradianceView = view(kProbeColumns * 8, rows * 8, Format::RGBA16Float, sampled);
+    p.distanceView = view(kProbeColumns * 32, rows * 16, Format::RGBA16Float, sampled);
+    p.color = view(pixels, pixels, Format::R8Uint, Usage::RenderAttachment);
     const auto buffer = [&](uint64_t size, wgpu::BufferUsage usage) {
       const wgpu::BufferDescriptor desc{.usage = usage, .size = size};
       return device.CreateBuffer(&desc);
     };
-    p.light = buffer(uint64_t(total) * 9 * sizeof(core::Vec4), wgpu::BufferUsage::Storage);
-    p.update = buffer(sizeof(ProbeFrame), wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst);
-    // a kernel that writes one of these textures is bound the other in its place
-    const auto input = [&](const wgpu::TextureView& irradiance, const wgpu::TextureView& distance) {
-      const wgpu::BindGroupEntry entries[] = {
-          {.binding = 0, .buffer = p.update}, {.binding = 1, .textureView = surfaces},
-          {.binding = 2, .textureView = irradiance}, {.binding = 3, .textureView = distance},
+    using Access = wgpu::BufferUsage;
+    p.field = buffer(cells * 4u, Access::Storage | Access::CopyDst);
+    p.scratch = buffer(largest * 4u, Access::Storage | Access::CopyDst | Access::CopySrc);
+    p.grid = buffer(2 * sizeof(core::Vec4), Access::Uniform | Access::CopyDst);
+    // nine spherical harmonics and 16 x 16 packed radiance and hit distances per probe
+    p.light = buffer(total * (9 * sizeof(core::Vec4) + 256 * sizeof(uint64_t)), Access::Storage);
+    p.update = buffer(sizeof(ProbeFrame), Access::Uniform | Access::CopyDst);
+    const auto group = [&](const wgpu::BindGroupLayout& layout, std::initializer_list<wgpu::BindGroupEntry> entries) {
+      const wgpu::BindGroupDescriptor desc{.layout = layout, .entryCount = entries.size(), .entries = entries.begin()};
+      return device.CreateBindGroup(&desc);
+    };
+    p.capture = group(pipelines.capture, {{.binding = 0, .buffer = p.grid}, {.binding = 1, .buffer = p.scratch}});
+    const auto input = [&](bool resolve) {
+      const auto& empty = resources_.environment.emptyVolume;
+      return group(pipelines.input, {
+          {.binding = 0, .buffer = p.update}, {.binding = 1, .buffer = p.field},
+          {.binding = 2, .textureView = resolve ? empty : p.irradianceView},
+          {.binding = 3, .textureView = resolve ? empty : p.distanceView},
           {.binding = 4, .sampler = resources_.environment.sampler}, {.binding = 5, .buffer = p.light},
-          {.binding = 6, .textureView = p.sunView},
-      };
-      const wgpu::BindGroupDescriptor desc{.layout = pipelines.input, .entryCount = std::size(entries), .entries = entries};
-      return device.CreateBindGroup(&desc);
+      });
     };
-    const auto output = [&](const wgpu::TextureView& view) {
-      const wgpu::BindGroupEntry entry{.binding = 0, .textureView = view};
-      const wgpu::BindGroupDescriptor desc{.layout = pipelines.output, .entryCount = 1, .entries = &entry};
-      return device.CreateBindGroup(&desc);
-    };
-    p.input = input(p.irradianceView, p.distanceView);
-    p.lightInput = input(p.distanceView, p.distanceView);
-    p.distanceInput = input(p.irradianceView, p.irradianceView);
-    p.lightOutput = output(p.irradianceView);
-    p.distanceOutput = output(p.distanceView);
+    p.input = input(false);
+    p.lightInput = input(true);
+    p.output = group(pipelines.output, {{.binding = 0, .textureView = p.irradianceView},
+        {.binding = 1, .textureView = p.distanceView}});
   }
   auto& p = *volumes_;
-  bool filling = false;
-  for (uint32_t i = 0; i < p.list.size(); ++i) {
-    const auto old = p.list[i];
-    auto& volume = p.list[i] = found[i];
-    if (!volume.count) continue;
-    const auto same = [](const core::Vec3& a, const core::Vec3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
-    if (old.entity == volume.entity && old.first == volume.first && same(old.counts, volume.counts) &&
-        same(old.center, volume.center) && same(old.extent, volume.extent)) {
-      volume.cursor = old.cursor;
-      volume.pending = old.pending;
+  const auto same = [](const core::Vec3& a, const core::Vec3& b) {
+    return a.x == b.x && a.y == b.y && a.z == b.z;
+  };
+  for (uint32_t i = 0; i < found.size(); ++i) {
+    auto& volume = found[i];
+    const auto& old = p.list[i];
+    if (volume.count && old.entity == volume.entity && old.first == volume.first && old.start == volume.start &&
+        old.layers == volume.layers && same(old.counts, volume.counts) && same(old.center, volume.center) &&
+        same(old.extent, volume.extent)) {
+      volume.captured = old.captured;
       volume.ready = old.ready;
+    } else if (i == p.active) {
+      p.axis = 0;
     }
-    if (old.key != volume.key || !volume.ready && !volume.pending || (volume.key == 1 && !volume.pending))
-      volume.pending = volume.count;
-    filling |= !volume.ready;
   }
-
-  constexpr float half = .70710678118f;
-  constexpr std::array<std::array<float, 4>, 6> orientations{{
-      {0, half, 0, half}, {0, -half, 0, half}, {-half, 0, 0, half}, {half, 0, 0, half},
-      {0, 0, 0, 1}, {0, 1, 0, 0},
+  p.list = found;
+  if (!p.axis) {
+    for (uint32_t i = 0; i < count; ++i) {
+      p.active %= count;
+      const auto& volume = p.list[p.active];
+      if (!volume.ready || volume.captured != volume.key || volume.key == 1) break;
+      if (i + 1 == count) return;
+      ++p.active;
+    }
+  }
+  auto& volume = p.list[p.active];
+  // one orthographic projection per update. never expose a partially rebuilt grid.
+  if (!p.axis) p.capturing = volume.key;
+  const auto center = fromCore(volume.center);
+  const std::array<core::Vec4, 2> grid{{
+      {center[0], center[1], center[2], volume.scale},
+      {volume.size.x, volume.size.y, volume.size.z, float(p.axis)},
   }};
+  queue.WriteBuffer(p.grid, 0, grid.data(), sizeof(grid));
+  constexpr float half = .70710678118f;
+  constexpr std::array<std::array<float, 4>, 3> orientations{{
+      {0, half, 0, half}, {-half, 0, 0, half}, {0, 0, 0, 1},
+  }};
+  const float span = (kGridSpan + kGridPad) / volume.scale;
+  Vec3 eye = center;
+  eye[p.axis] -= .5f * span;
+  const Camera pose{eye, orientations[p.axis], 0.f, 0.f, span, {}};
+  auto view = View{volume.entity, volume.entity & 0xfffff, 1};
+  view.layers = volume.layers;
+  view.clear = 1;
+  view.survey = true;
   RenderTargets targets;
-  targets.color = p.faceView;
-  targets.depth = p.depthView;
+  targets.color = p.color;
   targets.linear = targets.data = true;
-  // a surface whose capture variant is still compiling would be missing from every probe
-  const bool compiled = std::ranges::all_of(batches_.groups, [&](const auto& batch) {
-    const auto& source = resources_.materials[batch.material];
-    if (!source.flags.opaque) return true;
-    const auto use = std::ranges::find_if(resources_.cameraMaterials, [&](const CameraMaterial& item) {
-      return item.camera == kSurveyCamera && item.place == source.id;
-    });
-    return use != resources_.cameraMaterials.end() &&
-        std::ranges::find(resources_.materials, use->material, &Material::id) != resources_.materials.end();
-  });
-  // the camera's cascades leave most of a volume uncovered, so it keeps its own view from the sun
-  uint32_t sun = 0;
-  while (sun < tick.extent && !(present(mask, schema_.directionalLight, sun) && present(mask, schema_.transform, sun) &&
-      !present(mask, schema_.hidden, sun) && !present(mask, schema_.inheritedHidden, sun))) ++sun;
-  if (sun == tick.extent || !present(mask, schema_.shadow, sun)) {
-    p.sun = {};
-    p.sunKey = 0;
-  } else if (compiled) {
-    const auto rotation = readInterpolatedPose(ticks, schema_, sun, alpha).rotation;
-    Vec3 low{INFINITY, INFINITY, INFINITY}, high{-INFINITY, -INFINITY, -INFINITY};
-    uint32_t casters = 0;
-    uint64_t key = 1;
-    for (const auto& volume : p.list) {
-      if (!volume.count) continue;
-      const Vec3 center = fromCore(volume.center), extent = fromCore(volume.extent);
-      for (size_t axis = 0; axis < 3; ++axis) {
-        low[axis] = std::min(low[axis], center[axis] - extent[axis]);
-        high[axis] = std::max(high[axis], center[axis] + extent[axis]);
-      }
-      casters |= volume.layers;
-    }
-    casters &= word(column(tick, schema_.shadow, 5), sun);
-    // a volume that captures once still follows shadows that move
-    key ^= casterKey(ticks, casters, alpha, low);
-    for (float v : {low[0], low[1], low[2], high[0], high[1], high[2], rotation.x, rotation.y, rotation.z, rotation.w})
-      key = hashFloat(key, v);
-    if (key != p.sunKey) {
-      p.sunKey = key;
-      const float dx = high[0] - low[0], dy = high[1] - low[1], dz = high[2] - low[2];
-      // half again as wide as the volumes, for the surfaces their outer probes see past them
-      const float radius = .75f * std::sqrt(dx * dx + dy * dy + dz * dz);
-      // casters this far toward the sun still shade the volumes
-      constexpr float reach = 300.f;
-      const auto axis = [&](const core::Vec3& local) { return rotateByQuat(local, rotation); };
-      const auto right = axis({-1, 0, 0}), up = axis({0, 1, 0}), forward = axis({0, 0, 1});
-      const float back = radius + reach, depth = 2 * radius + reach;
-      const Vec3 eye{(low[0] + high[0]) * .5f - forward.x * back, (low[1] + high[1]) * .5f - forward.y * back,
-          (low[2] + high[2]) * .5f - forward.z * back};
-      p.sun = {{{right.x, right.y, right.z, radius}, {up.x, up.y, up.z, 0}, {forward.x, forward.y, forward.z, depth},
-          {eye[0], eye[1], eye[2], 1}}};
-      const wgpu::TextureDescriptor desc{.usage = wgpu::TextureUsage::RenderAttachment,
-          .size = {kProbeSun, kProbeSun, 1}, .format = wgpu::TextureFormat::RGBA32Uint};
-      auto color = device.CreateTexture(&desc);
-      RenderTargets view;
-      view.color = color.CreateView();
-      view.depth = p.sunView;
-      view.linear = view.data = true;
-      auto from = View{word(ids, sun), sun, 1};
-      from.layers = casters;
-      from.clear = 1;
-      from.material = kSurveyCamera;
-      const Camera pose{eye, {rotation.x, rotation.y, rotation.z, rotation.w}, 0.f, 0.f, depth, {}};
-      drawCamera(ticks, settings, view, view.color, kProbeSun, kProbeSun, from, alpha, time, true, true, 1,
-          pose, 2 * radius, {}, stats);
-      color.Destroy();
-    }
-  }
-  // filling a new volume may take a few milliseconds a frame, keeping one current may not
-  uint32_t budget = !compiled ? 0 : filling ? 4 : 1;
-  for (auto& volume : p.list) for (; budget && volume.pending; --budget) {
-    const uint32_t nx = uint32_t(volume.counts.x), ny = uint32_t(volume.counts.y), at = volume.cursor;
-    const auto place = [](uint32_t index, float counts, float center, float extent) {
-      return center + (2.f * (float(index) + .5f) / counts - 1.f) * extent;
-    };
-    const Vec3 eye{place(at % nx, volume.counts.x, volume.center.x, volume.extent.x),
-        place(at / nx % ny, volume.counts.y, volume.center.y, volume.extent.y),
-        place(at / (nx * ny), volume.counts.z, volume.center.z, volume.extent.z)};
-    auto view = View{volume.entity, volume.entity & 0xfffff, 1};
-    view.layers = volume.layers;
-    view.clear = 1;
-    view.clearColor = {0, 0, 0, 0};
-    view.material = kSurveyCamera;
-    for (uint32_t face = 0; face < 6; ++face) {
-      // the hundredth keeps the pixel it truncates to exact
-      view.viewport = {(float(face) + .01f) / 6.f, 0, 1.01f / 6.f, 1};
-      const Camera pose{eye, orientations[face], std::numbers::pi_v<float> * .5f, .02f, 200.f, {}};
-      drawCamera(ticks, settings, targets, p.faceView, 6 * kProbeFace, kProbeFace, view,
-          alpha, time, face == 0, face == 5, 1, pose, 0, {}, stats);
-    }
-    const uint32_t probe = volume.first + at, tx = probe % kProbeColumns, ty = probe / kProbeColumns;
-    ProbeFrame values{};
-    values[12] = {float(probe), 1, 1, 0};
-    queue.WriteBuffer(p.update, 0, values.data(), sizeof(values));
-    const auto encoder = device.CreateCommandEncoder();
-    const wgpu::TexelCopyTextureInfo source{.texture = p.face};
-    const wgpu::TexelCopyTextureInfo target{.texture = p.surfaces, .origin = {tx * 6 * kProbeFace, ty * kProbeFace, 0}};
-    const wgpu::Extent3D size{6 * kProbeFace, kProbeFace, 1};
-    encoder.CopyTextureToTexture(&source, &target, &size);
-    const auto pass = encoder.BeginComputePass();
-    pass.SetPipeline(pipelines.distance);
-    pass.SetBindGroup(0, p.distanceInput);
-    pass.SetBindGroup(1, p.distanceOutput);
-    pass.DispatchWorkgroups(1);
-    pass.End();
-    const auto command = encoder.Finish();
-    queue.Submit(1, &command);
-    volume.cursor = (at + 1) % volume.count;
-    if (!--volume.pending) volume.ready = true;
-  }
+  targets.depthRetained = false;
+  submit(resources_.device.GetQueue(), drawCamera(ticks, settings, targets, p.color, pixels, pixels, view,
+      alpha, time, true, true, 1, pose, span, {}, stats));
+  if (++p.axis < 3) return;
+  p.initialize |= !volume.ready;
+  volume.ready = true;
+  volume.captured = p.capturing;
+  p.axis = 0;
+  p.active = (p.active + 1) % count;
 }
 
 [[gnu::noinline]] void Renderer::relightProbes(
@@ -1920,21 +1881,33 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
   const auto& pipelines = resources_.environment.probes;
   if (p.relit == frameIndex_ || !pipelines.relight) return;
   p.relit = frameIndex_;
-  const uint32_t first = p.cursor, count = std::min(std::max(16u, (p.total + 3) / 4), p.total - first);
+  if (p.skyView.Get() != boundSky_.Get()) {
+    const wgpu::BindGroupEntry entries[] = {
+      {.binding = 0, .buffer = environmentFrame_}, {.binding = 1, .textureView = boundSky_},
+    };
+    const wgpu::BindGroupDescriptor desc{.layout = pipelines.relight.GetBindGroupLayout(1),
+        .entryCount = std::size(entries), .entries = entries};
+    p.sky = resources_.device.CreateBindGroup(&desc);
+    p.skyView = boundSky_;
+  }
+  const uint32_t first = p.initialize ? 0u : p.cursor;
+  const uint32_t count = p.initialize ? p.total : std::min(std::max(16u, (p.total + 3) / 4), p.total - first);
+  p.initialize = false;
   p.cursor = (first + count) % p.total;
   ProbeFrame values{};
   p.frame(values, UINT32_MAX, false);
-  values[12] = {float(first), float(count), inverseExposure, 0};
-  std::ranges::copy(p.sun, values.begin() + 13);
+  values[12].x = float(first);
+  values[12].z = inverseExposure;
   resources_.device.GetQueue().WriteBuffer(p.update, 0, values.data(), sizeof(values));
   const auto pass = encoder.BeginComputePass();
   pass.SetPipeline(pipelines.relight);
   pass.SetBindGroup(0, p.input);
+  pass.SetBindGroup(1, p.sky);
   pass.SetBindGroup(2, bindLights(shadow, pipelines.relight.GetBindGroupLayout(2)));
   pass.DispatchWorkgroups(count);
   pass.SetPipeline(pipelines.light);
   pass.SetBindGroup(0, p.lightInput);
-  pass.SetBindGroup(1, p.lightOutput);
+  pass.SetBindGroup(1, p.output);
   pass.DispatchWorkgroups(count);
   pass.End();
 }
@@ -2060,6 +2033,7 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
     environmentRequested_ = true;
   }
   const auto output = target.CreateView();
+  wgpu::CommandEncoder pending;
   for (size_t i = 0; i < cameras_.size(); ++i) {
     const auto& camera = cameras_[i];
     const auto* offscreen = camera.target ? findOutput(camera.target) : nullptr;
@@ -2100,12 +2074,23 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
     }
     if (!camera.target && cameraFrames_.empty())
       projection = interaction.predict(ticks, projection, camera.entity, settings.speed, time);
-    drawCamera(ticks, settings, offscreen ? offscreen->targets : targets,
+    // submit before the next camera rewrites the shared frame uniforms.
+    if (pending) submit(queue, pending);
+    pending = drawCamera(ticks, settings, offscreen ? offscreen->targets : targets,
         offscreen ? offscreen->output : output, offscreen ? offscreen->width : targets.hdr.GetWidth(),
         offscreen ? offscreen->height : targets.hdr.GetHeight(), camera,
         alpha, gameTime, first == here, last, first->clear, projection, orthoHeight, clip, stats);
   }
-  if (motion_ && motion_->seen == frameIndex_) captureMotion();
+  if (pending) {
+    // every camera reads the same previous pose. save this frame's pose with the last camera.
+    if (motion_ && motion_->seen == frameIndex_) {
+      const auto& poses = culler_.transforms();
+      const auto bytes = poses.GetSize();
+      pending.CopyBufferToBuffer(poses, 0, motion_->previous, 0, bytes);
+      pending.CopyBufferToBuffer(motion_->ids, 0, motion_->previous, bytes, motion_->ids.GetSize());
+    }
+    submit(queue, pending);
+  }
   if (settling_) --settling_;
   stats.views = cameraFrames_;
   return stats;
@@ -2157,7 +2142,8 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
     const FullscreenPass& effect, const wgpu::TextureView& output, FrameStats& stats,
     const wgpu::BindGroup& extra = {}, const std::array<uint32_t, 4>* scissor = nullptr) {
   if (!effect.pipeline) return;
-  const auto pass = beginColor(encoder, effect.target ? effect.target : output, {}, {}, {.loadColor = scissor != nullptr});
+  const auto pass = beginColor(encoder, effect.target ? effect.target : output, {}, {},
+      {.loadColor = effect.load || scissor != nullptr});
   pass.SetPipeline(effect.pipeline);
   pass.SetBindGroup(0, effect.bindings);
   if (extra) pass.SetBindGroup(1, extra);
@@ -2171,7 +2157,7 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
     const RenderTargets& targets, const wgpu::TextureView& resolve, const wgpu::Texture& source,
     const std::array<uint32_t, 4>& viewport, bool keep, bool ao, bool fog, bool resolved,
     const CameraFrame& camera, const core::Mat4& projection, const core::ResolvedLook& look,
-    float time, float exposure, const wgpu::BindGroup& shadows, FrameStats& stats) {
+    float time, float exposure, core::Vec4 sun, const wgpu::BindGroup& shadows, FrameStats& stats) {
   const auto [x, y, width, height] = viewport;
   const core::Vec4 xy{projection.m[0], projection.m[5], projection.m[8], projection.m[9]};
   const core::Vec4 z{projection.m[2], projection.m[6], projection.m[10], projection.m[14]};
@@ -2186,7 +2172,9 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
       };
       group = resources_.device.CreateBindGroup(&desc);
     }
-    resources_.device.GetQueue().WriteBuffer(overlay.uniform, 0, uniforms, sizeof(uniforms));
+    // the pipeline owns the length of its uniform block. sun direction follows fog.
+    resources_.device.GetQueue().WriteBuffer(overlay.uniform, 0, uniforms,
+        std::min<uint64_t>(sizeof(uniforms), overlay.uniform.GetSize()));
   };
   const auto drawOverlay = [&](const wgpu::RenderPassEncoder& pass, const DepthOverlay& overlay,
       const wgpu::BindGroup& group, uint32_t slot) {
@@ -2211,9 +2199,57 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
         {ex, ey, ez, time}, {rx, ry, rz, look.ao.x}, {ux, uy, uz, look.ao.y},
         {fx, fy, fz, camera.orthoHeight},
         {look.fogColor.x * exposure, look.fogColor.y * exposure, look.fogColor.z * exposure, look.fogNear},
-        {look.fogFar, look.fogDensity, look.fogHeight, look.fogFalloff},
+        {look.fogFar, look.fogDensity, look.fogHeight, look.fogFalloff}, sun,
     };
-    prepareOverlay(resources_.ao, uniforms, targets.aoBindings, 0);
+    if (resources_.ao.halfPipeline) {
+      if (!targets.aoTarget) {
+        auto& half = *(targets.aoTarget = std::make_unique<AoTarget>());
+        const uint32_t halfW = std::max(1u, (targets.hdr.GetWidth() + 1u) / 2u);
+        const uint32_t halfH = std::max(1u, (targets.hdr.GetHeight() + 1u) / 2u);
+        wgpu::TextureDescriptor desc;
+        desc.size = {halfW, halfH, 1};
+        desc.format = wgpu::TextureFormat::RG16Float;
+        desc.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
+        half.texture = resources_.device.CreateTexture(&desc);
+        half.view = half.texture.CreateView();
+        const wgpu::BindGroupEntry halfEntries[] = {
+            {.binding = 0, .textureView = targets.depth}, {.binding = 1, .buffer = resources_.ao.uniform},
+        };
+        const wgpu::BindGroupDescriptor halfDesc{
+            .layout = resources_.ao.halfPipeline.GetBindGroupLayout(0),
+            .entryCount = std::size(halfEntries),
+            .entries = halfEntries,
+        };
+        half.halfGroup = resources_.device.CreateBindGroup(&halfDesc);
+        const wgpu::BindGroupEntry fullEntries[] = {
+            {.binding = 0, .textureView = targets.depth},
+            {.binding = 1, .buffer = resources_.ao.uniform},
+            {.binding = 2, .textureView = half.view},
+        };
+        const wgpu::BindGroupDescriptor fullDesc{
+            .layout = resources_.ao.pipeline.GetBindGroupLayout(0),
+            .entryCount = std::size(fullEntries),
+            .entries = fullEntries,
+        };
+        targets.aoBindings = resources_.device.CreateBindGroup(&fullDesc);
+      }
+      resources_.device.GetQueue().WriteBuffer(resources_.ao.uniform, 0, uniforms,
+          std::min<uint64_t>(sizeof(uniforms), resources_.ao.uniform.GetSize()));
+      const uint32_t hx = x / 2u;
+      const uint32_t hy = y / 2u;
+      const uint32_t hw = std::max(1u, (x + width + 1u) / 2u - hx);
+      const uint32_t hh = std::max(1u, (y + height + 1u) / 2u - hy);
+      const auto halfPass = beginColor(encoder, targets.aoTarget->view, {}, {},
+          {.loadColor = false, .keepColor = true});
+      halfPass.SetScissorRect(hx, hy, hw, hh);
+      halfPass.SetPipeline(resources_.ao.halfPipeline);
+      halfPass.SetBindGroup(0, targets.aoTarget->halfGroup);
+      halfPass.Draw(3);
+      ++stats.draws;
+      halfPass.End();
+    } else {
+      prepareOverlay(resources_.ao, uniforms, targets.aoBindings, 0);
+    }
   }
   if (fog) {
     const auto [density, anisotropy, steps] = look.volumetricFog;
@@ -2257,6 +2293,152 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
   }
 }
 
+[[gnu::noinline]] wgpu::BindGroup Renderer::prepareSsr(const RenderTargets& targets,
+    const View& camera, const core::ResolvedLook& look, bool enabled) {
+  if (!enabled || !targets.ssrTarget || !targets.ssrTarget->hasHistory ||
+      targets.ssrTarget->cameraEntity != camera.entity) {
+    return resources_.ssr.emptyGroup;
+  }
+  const auto& ssr = *targets.ssrTarget;
+  struct SsrUniform {
+    core::Mat4 prevViewProj;
+    core::Vec4 prevForward;
+    core::Vec4 prevEye;
+    core::Vec4 params;
+    core::Vec4 meta;
+    core::Vec4 region;
+  } data{
+      ssr.prevViewProj,
+      {ssr.prevForward.x, ssr.prevForward.y, ssr.prevForward.z, ssr.prevOrtho},
+      {ssr.prevEye.x, ssr.prevEye.y, ssr.prevEye.z, 1.f},
+      {std::clamp(look.ssr.x, 0.f, 1.f), std::max(0.5f, look.ssr.y),
+          std::max(0.02f, look.ssr.z), std::clamp(look.ssr.w, 0.05f, 1.f)},
+      {std::clamp(look.ssrSteps, 4.f, 32.f), float(ssr.mipCount > 1 ? ssr.mipCount - 1 : 0), 0.f, 0.f},
+      ssr.prevRegion,
+  };
+  resources_.device.GetQueue().WriteBuffer(resources_.ssr.frameUniform, 0, &data, sizeof(data));
+  return ssr.readGroup;
+}
+
+[[gnu::noinline]] void Renderer::captureSsr(const wgpu::CommandEncoder& encoder,
+    const RenderTargets& targets, const View& camera, const std::array<uint32_t, 4>& viewport,
+    const CameraFrame& frame, const core::Mat4& projection, const core::Mat4& viewProj,
+    FrameStats& stats) {
+  const uint32_t fullW = targets.hdr.GetWidth();
+  const uint32_t fullH = targets.hdr.GetHeight();
+  const uint32_t halfW = std::max(1u, (fullW + 1u) / 2u);
+  const uint32_t halfH = std::max(1u, (fullH + 1u) / 2u);
+  if (!targets.ssrTarget) {
+    auto& ssr = *(targets.ssrTarget = std::make_unique<SsrTarget>());
+    uint32_t mips = 1;
+    uint32_t dim = std::min(halfW, halfH);
+    while (mips < 3 && dim >= 4) { dim >>= 1; ++mips; }
+    ssr.mipCount = mips;
+    wgpu::TextureDescriptor colorDesc;
+    colorDesc.size = {halfW, halfH, 1};
+    colorDesc.mipLevelCount = mips;
+    colorDesc.format = targets.hdr.GetFormat();
+    colorDesc.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
+    ssr.color = resources_.device.CreateTexture(&colorDesc);
+    ssr.colorView = ssr.color.CreateView();
+    for (uint32_t m = 0; m < mips; ++m) {
+      wgpu::TextureViewDescriptor vd;
+      vd.baseMipLevel = m;
+      vd.mipLevelCount = 1;
+      ssr.mipViews[m] = ssr.color.CreateView(&vd);
+    }
+    wgpu::TextureDescriptor depthDesc;
+    depthDesc.size = {halfW, halfH, 1};
+    depthDesc.format = wgpu::TextureFormat::R16Float;
+    depthDesc.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
+    ssr.depth = resources_.device.CreateTexture(&depthDesc);
+    ssr.depthView = ssr.depth.CreateView();
+    const wgpu::TextureView& hdrView = targets.scene ? targets.scene : targets.color;
+    const wgpu::BindGroupEntry capEntries[] = {
+        {.binding = 0, .textureView = hdrView},
+        {.binding = 1, .textureView = targets.depth},
+        {.binding = 2, .buffer = resources_.ssr.captureUniform},
+    };
+    const wgpu::BindGroupDescriptor capDesc{
+        .layout = resources_.ssr.capture.GetBindGroupLayout(0),
+        .entryCount = std::size(capEntries),
+        .entries = capEntries,
+    };
+    ssr.captureGroup = resources_.device.CreateBindGroup(&capDesc);
+    for (uint32_t m = 0; m + 1 < mips; ++m) {
+      const wgpu::BindGroupEntry mipEntries[] = {
+          {.binding = 0, .textureView = ssr.mipViews[m]},
+          {.binding = 1, .sampler = resources_.ssr.sampler},
+      };
+      const wgpu::BindGroupDescriptor mipDesc{
+          .layout = resources_.ssr.mip.GetBindGroupLayout(0),
+          .entryCount = std::size(mipEntries),
+          .entries = mipEntries,
+      };
+      ssr.mipGroups[m] = resources_.device.CreateBindGroup(&mipDesc);
+    }
+    const wgpu::BindGroupEntry readEntries[] = {
+        {.binding = 2, .textureView = ssr.colorView},
+        {.binding = 3, .textureView = ssr.depthView},
+        {.binding = 4, .sampler = resources_.ssr.sampler},
+        {.binding = 5, .buffer = resources_.ssr.frameUniform},
+    };
+    const wgpu::BindGroupDescriptor readDesc{
+        .layout = resources_.ssr.layout,
+        .entryCount = std::size(readEntries),
+        .entries = readEntries,
+    };
+    ssr.readGroup = resources_.device.CreateBindGroup(&readDesc);
+  }
+  auto& ssr = *targets.ssrTarget;
+  const auto [vx, vy, vw, vh] = viewport;
+  const core::Vec4 capUniforms[] = {
+      {float(vx), float(vy), float(vw), float(vh)},
+      {projection.m[0], projection.m[5], projection.m[8], projection.m[9]},
+      {projection.m[2], projection.m[6], projection.m[10], projection.m[14]},
+      {frame.orthoHeight, 0.f, 0.f, 0.f},
+  };
+  resources_.device.GetQueue().WriteBuffer(
+      resources_.ssr.captureUniform, 0, capUniforms, sizeof(capUniforms));
+  const uint32_t hx = vx / 2u;
+  const uint32_t hy = vy / 2u;
+  const uint32_t hw = std::max(1u, (vx + vw + 1u) / 2u - hx);
+  const uint32_t hh = std::max(1u, (vy + vh + 1u) / 2u - hy);
+  std::array<wgpu::RenderPassColorAttachment, 2> colors{};
+  colors[0].view = ssr.mipViews[0];
+  colors[0].loadOp = wgpu::LoadOp::Clear;
+  colors[0].storeOp = wgpu::StoreOp::Store;
+  colors[1].view = ssr.depthView;
+  colors[1].loadOp = wgpu::LoadOp::Clear;
+  colors[1].storeOp = wgpu::StoreOp::Store;
+  wgpu::RenderPassDescriptor rp{};
+  rp.colorAttachmentCount = 2;
+  rp.colorAttachments = colors.data();
+  const auto pass = encoder.BeginRenderPass(&rp);
+  pass.SetScissorRect(hx, hy, hw, hh);
+  pass.SetPipeline(resources_.ssr.capture);
+  pass.SetBindGroup(0, ssr.captureGroup);
+  pass.Draw(3);
+  ++stats.draws;
+  pass.End();
+  for (uint32_t m = 0; m + 1 < ssr.mipCount; ++m) {
+    const auto mipPass = beginColor(encoder, ssr.mipViews[m + 1], {}, {},
+        {.loadColor = false, .keepColor = true});
+    mipPass.SetPipeline(resources_.ssr.mip);
+    mipPass.SetBindGroup(0, ssr.mipGroups[m]);
+    mipPass.Draw(3);
+    ++stats.draws;
+    mipPass.End();
+  }
+  ssr.prevViewProj = viewProj;
+  ssr.prevEye = toCore(frame.eye);
+  ssr.prevForward = toCore(frame.forward);
+  ssr.prevOrtho = frame.orthoHeight;
+  ssr.prevRegion = {float(vx) / fullW, float(vy) / fullH, float(vw) / fullW, float(vh) / fullH};
+  ssr.cameraEntity = camera.entity;
+  ssr.hasHistory = true;
+}
+
 // inlined into each on-demand module that draws a layer
 [[gnu::always_inline]] static inline wgpu::TextureView createLayer(const wgpu::Device& device, const RenderTargets& targets,
     wgpu::TextureFormat format, LayerTargets& layer) {
@@ -2279,8 +2461,9 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
 }
 
 [[gnu::noinline]] wgpu::BindGroup Renderer::encodeMotion(const wgpu::CommandEncoder& encoder,
-    const Tick& tick, const RenderTargets& targets, const View& view, const std::array<uint32_t, 4>& viewport,
-    const Matrix& projection, core::Vec2 jitter, FrameStats& stats) {
+    const Ticks& ticks, const RenderTargets& targets, const View& view, const std::array<uint32_t, 4>& viewport,
+    const CameraFrame& frame, core::Vec2 jitter, FrameStats& stats) {
+  const auto& tick = *ticks.current;
   const auto& device = resources_.device;
   const auto& post = resources_.effectPost;
   struct MotionFrame {
@@ -2314,6 +2497,30 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
     history.tick.reset();
   }
   const auto queue = device.GetQueue();
+  if (history.seen != frameIndex_) {
+    // a stationary surface gets the camera's velocity from depth. both interpolated
+    // poses must be stationary, including the last step after a model stops.
+    const auto& old = *ticks.previous;
+    const bool adjacent = history.tick == old.number || history.tick == tick.number;
+    history.stationary.resize(tick.extent);
+    for (auto& bits : history.stationary) bits = adjacent ? (bits & 1u) << 1u : 0;
+    history.moving.assign(batches_.groups.size(), 0);
+    const auto component = column(tick, schema_.globalTransform, 0) ? schema_.globalTransform : schema_.transform;
+    const auto p = column(tick, component, 0), r = column(tick, component, 1), s = column(tick, component, 2);
+    const auto p0 = column(old, component, 0), r0 = column(old, component, 1), s0 = column(old, component, 2);
+    for (const auto& item : batches_.candidates) {
+      const uint32_t row = item.instance & 0xfffff;
+      const auto same = [row](const Column* a, const Column* b) {
+        if (!a || !b || a->layout.stride != b->layout.stride) return false;
+        const size_t size = a->layout.stride, start = row * size;
+        return start + size <= std::min(a->bytes.size(), b->bytes.size()) &&
+            !std::memcmp(a->bytes.data() + start, b->bytes.data() + start, size);
+      };
+      auto& bits = history.stationary[row];
+      if (!(item.instance & kFresh) && same(p, p0) && same(r, r0) && same(s, s0)) bits |= 1;
+      if (item.passes && bits != 3) history.moving[item.batch] = 1;
+    }
+  }
   if (history.tick != tick.number) {
     if (const auto ids = column(tick, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_ID))
       queue.WriteBuffer(history.ids, 0, ids->bytes.data(), std::min<uint64_t>(ids->bytes.size(), idBytes));
@@ -2323,7 +2530,7 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
   auto current = std::ranges::find(history.cameras, view.entity, &MotionHistory::Camera::entity);
   if (current == history.cameras.end()) current = std::ranges::min_element(history.cameras, {}, &MotionHistory::Camera::frame);
   const auto previous = *current;
-  *current = {view.entity, view.target, frameIndex_, view.viewport, projection};
+  *current = {view.entity, view.target, frameIndex_, view.viewport, frame.projection};
   if (!targets.motionTargets) {
     auto& target = *(targets.motionTargets = std::make_unique<LayerTargets>());
     const auto sample = createLayer(device, targets, wgpu::TextureFormat::RGBA16Float, target);
@@ -2352,6 +2559,8 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
   for (uint32_t index = 0; index < batches_.groups.size(); ++index) {
     const auto& batch = batches_.groups[index];
     if (!(batch.layers & view.layers)) continue;
+    if (frame.orthoHeight <= 0.f &&
+        (batch.direct ? history.stationary[batch.offset & 0xfffff] == 3 : !history.moving[index])) continue;
     const auto& material = resources_.materials[batch.material];
     const auto& pipeline = resources_.meshes[batch.mesh].skin ? material.skin->motion : material.motion;
     if (!pipeline) continue;
@@ -2371,17 +2580,6 @@ const LayerTargets& Renderer::displayTargets(const RenderTargets& targets) {
       .entryCount = 1, .entries = &entry};
   target.input = device.CreateBindGroup(&input);
   return target;
-}
-
-[[gnu::noinline]] void Renderer::captureMotion() {
-  const auto& poses = culler_.transforms();
-  const auto poseBytes = poses.GetSize();
-  const auto& history = *motion_;
-  const auto encoder = resources_.device.CreateCommandEncoder();
-  encoder.CopyBufferToBuffer(poses, 0, history.previous, 0, poseBytes);
-  encoder.CopyBufferToBuffer(history.ids, 0, history.previous, poseBytes, history.ids.GetSize());
-  const auto command = encoder.Finish();
-  resources_.device.GetQueue().Submit(1, &command);
 }
 
 [[gnu::noinline]] void Renderer::effectFrame(core::Vec4 (&out)[7], const EffectUse& effect,
@@ -2635,12 +2833,13 @@ static void lensFrame(core::Vec4 (&out)[7], const core::Vec4& params, const std:
     survey.input = device.CreateBindGroup(&input);
   }
   const auto& survey = *targets.surveyTargets;
+  const bool full = view.viewport == std::array<float, 4>{0, 0, 1, 1};
   const auto draw = [&](const wgpu::RenderPipeline& pipeline, const std::array<wgpu::TextureView, 2>& views,
       const wgpu::BindGroup& first, const wgpu::BindGroup& second, const std::array<uint32_t, 4>& area) {
     std::array<wgpu::RenderPassColorAttachment, 2> colors;
     for (size_t i = 0; i < 2; ++i) {
       colors[i].view = views[i];
-      colors[i].loadOp = wgpu::LoadOp::Load;
+      colors[i].loadOp = full ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load;
       colors[i].storeOp = wgpu::StoreOp::Store;
     }
     wgpu::RenderPassDescriptor descriptor;
@@ -2651,7 +2850,7 @@ static void lensFrame(core::Vec4 (&out)[7], const core::Vec4& params, const std:
     pass.SetBindGroup(0, targets.effectTargets->inputs[source], 1, &offset);
     pass.SetBindGroup(1, first);
     pass.SetBindGroup(2, second);
-    pass.SetScissorRect(area[0], area[1], area[2], area[3]);
+    if (!full) pass.SetScissorRect(area[0], area[1], area[2], area[3]);
     pass.Draw(3);
     pass.End();
     ++stats.draws;
@@ -2706,13 +2905,14 @@ static void lensFrame(core::Vec4 (&out)[7], const core::Vec4& params, const std:
     }
   };
   applyEffects(false);
-  if (bloom) {
-    auto extract = targets.bloom[0];
+  if (bloom && targets.bloom.size() >= 2) {
+    auto extract = targets.bloom.front();
     if (source) extract.bindings = effectTargets.filters[source];
     fullscreen(extract);
-    fullscreen(targets.bloom[1]);
+    for (size_t i = 1; i + 1 < targets.bloom.size(); ++i) fullscreen(targets.bloom[i]);
   }
-  auto composite = targets.bloom[2];
+  if (targets.bloom.empty()) return source;
+  auto composite = targets.bloom.back();
   if (source) composite.bindings = effectTargets.composites[source];
   if (displayEffect || temporal) {
     const auto& post = resources_.effectPost;
@@ -2795,13 +2995,12 @@ void Renderer::drawReflection(const wgpu::CommandEncoder& encoder, std::span<flo
 [[gnu::noinline]] void Renderer::drawCameraMaterial(
     const wgpu::RenderPassEncoder& pass, const View& camera, bool data, FrameStats& stats) {
   BatchPass scene{pass, RenderPass::Main, stats.draws};
-  const bool survey = camera.material == kSurveyCamera;
   for (uint32_t index = 0; index < batches_.groups.size(); ++index) {
     const auto& batch = batches_.groups[index];
     if (!(batch.layers & camera.layers)) continue;
-    const uint32_t place = batch.direct || survey ? resources_.materials[batch.material].id : 0;
+    const uint32_t place = batch.direct ? resources_.materials[batch.material].id : 0;
     const auto use = std::ranges::find_if(resources_.cameraMaterials, [&](const CameraMaterial& item) {
-      return item.camera == camera.material && item.place == place && item.target == (data && !survey ? camera.target : 0);
+      return item.camera == camera.material && item.place == place && item.target == (data ? camera.target : 0);
     });
     if (use == resources_.cameraMaterials.end()) continue;
     const auto material = std::ranges::find(resources_.materials, use->material, &Material::id);
@@ -2813,7 +3012,7 @@ void Renderer::drawReflection(const wgpu::CommandEncoder& encoder, std::span<flo
   }
 }
 
-void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, const RenderTargets& targets,
+wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, const RenderTargets& targets,
     const wgpu::TextureView& output, uint32_t width, uint32_t height, const View& camera,
     float alpha, float gameTime, bool first, bool last, uint32_t firstClear, Camera pose, float orthoHeight,
     const core::Vec4& clip, FrameStats& stats) {
@@ -2896,6 +3095,9 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
   const bool wantsVolumetricFog = !plain && look.volumetricFog.x > 0.f;
   const bool fog = wantsVolumetricFog && resources_.volumetricFog.pipeline;
   if (wantsVolumetricFog && !fog) requestAsset(4);
+  const bool wantsSsr = !plain && !camera.material && look.ssr.x > 0.f;
+  const bool ssr = wantsSsr && resources_.ssr.layout;
+  if (wantsSsr && !ssr) requestAsset(11);
   effectsScratch_.clear();
   uint32_t effects = 0;
   if (!plain && resources_.effectPost.input) {
@@ -2922,7 +3124,7 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
   const bool wantsMotion = !plain && look.motionBlur > 0.f;
   const bool motionReady = temporal || (wantsMotion && resources_.effectPost.motionBlur);
   if (wantsMotion && !motionReady) requestAsset(6);
-  effectDepth |= depthOfField.y > 0.f || motionReady;
+  effectDepth |= depthOfField.y > 0.f || motionReady || ssr;
   // tonemapped: false materials on a camera that draws to the View go to the display layer
   const bool display = !plain && !camera.material && !camera.target && resources_.displayLayer &&
       std::ranges::any_of(batches_.groups, [&](const auto& batch) {
@@ -3284,7 +3486,7 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
     queue.WriteBuffer(resources_.postUniform, 0, &pu, sizeof(pu));
   }
 
-  const auto encoder = resources_.device.CreateCommandEncoder();
+  auto encoder = resources_.device.CreateCommandEncoder();
 
   // GPU frustum light clustering compute pass
   if (localLightCount) {
@@ -3401,6 +3603,9 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
   // keep MSAA attachments on-tile unless an intervening pass samples color or depth.
   const bool overlay = ao || fog;
   const bool separateBlending = blended && (liquid || overlay || kernels || opaqueEffects);
+  const wgpu::BindGroup ssrGroup = !camera.survey && resources_.ssr.layout
+      ? prepareSsr(targets, camera, look, ssr)
+      : wgpu::BindGroup{};
   const auto drawScene = [&](BatchPass& scene, ScenePass mode) {
     for (uint32_t index = 0; index < batches_.groups.size(); ++index) {
       const auto& batch = batches_.groups[index];
@@ -3409,11 +3614,17 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
       if (material.flags.opaque != (mode == ScenePass::Opaque) || (display && material.flags.display) ||
           (mode == ScenePass::Liquid && !material.flags.liquid) ||
           (mode == ScenePass::AfterLiquid && material.flags.liquid)) continue;
+      const bool skinned = bool(resources_.meshes[batch.mesh].skin);
+      const auto& pipeline = camera.survey ? (skinned ? material.skin->survey : material.survey)
+                                           : (skinned ? material.skin->scene : material.scene);
+      if (!pipeline) continue;
       if (material.flags.liquid) {
         const auto& lt = *targets.liquidTarget;
         scene.encoder.SetBindGroup(3, material.flags.ocean ? lt.oceanBindings : lt.liquidBindings);
+      } else if (material.flags.ssr && ssrGroup) {
+        scene.encoder.SetBindGroup(3, ssrGroup);
       }
-      drawBatch(scene, index, resources_.meshes[batch.mesh].skin ? material.skin->scene : material.scene);
+      drawBatch(scene, index, pipeline);
       if (batch.direct) stats.instances += batch.drawn();
     }
   };
@@ -3472,9 +3683,15 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
     pass.SetBindGroup(0, sceneBindings_[size_t(RenderPass::Main)], 1, &mainFrameOffset);
     pass.SetBindGroup(2, lighting);
     BatchPass scene{pass, RenderPass::Main, stats.draws};
-    if (camera.material) drawCameraMaterial(pass, camera, data, stats);
-    else drawScene(scene, mode);
-    if (!transparent && blended && !separateBlending) drawScene(scene, ScenePass::Blended);
+    if (camera.survey) {
+      pass.SetBindGroup(3, volumes_->capture);
+      drawScene(scene, ScenePass::Opaque);
+    } else if (camera.material) {
+      drawCameraMaterial(pass, camera, data, stats);
+    } else {
+      drawScene(scene, mode);
+      if (!transparent && blended && !separateBlending) drawScene(scene, ScenePass::Blended);
+    }
     pass.End();
   };
   const bool splitBlending = liquid && blendedDepthWrites;
@@ -3482,6 +3699,10 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
   const auto opaqueResolve = liquid && targets.scene && !opaqueEffects ? lt->liquidView :
       (separateBlending && !transientMsaa && !resolvedOverlay && !(kernels & KernelColor))
           ? wgpu::TextureView{} : targets.scene;
+  if (camera.survey && !volumes_->axis) {
+    const auto& p = *volumes_;
+    encoder.ClearBuffer(p.scratch, 0, p.list[p.active].cells * 4u);
+  }
   scenePass(ScenePass::Opaque,
       (overlay && !transientMsaa && !resolvedOverlay) ? wgpu::TextureView{} : opaqueResolve,
       separateBlending || overlay);
@@ -3489,16 +3710,20 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
   if (occludes && (separateBlending || !blendedDepthWrites))
     captureOccluders(encoder, targets, camera, viewport, cameraFrame.projection, toCore(eye));
   if (plain) {
+    if (camera.survey && volumes_->axis == 2) {
+      const auto& p = *volumes_;
+      const auto& volume = p.list[p.active];
+      encoder.CopyBufferToBuffer(p.scratch, 0, p.field, volume.start * 4u, volume.cells * 4u);
+    }
     for (const auto& mip : targets.mips) drawFullscreen(encoder, mip, output, stats);
-    const auto command = encoder.Finish();
-    queue.Submit(1, &command);
-    return;
+    return encoder;
   }
   const auto& opaqueColor = opaqueResolve ? opaqueResolve : targets.color;
   const auto drawOverlays = [&](bool ao, bool fog) {
     if (ao || fog) drawDepthOverlays(encoder, targets, resolvedOverlay ? opaqueColor : opaqueResolve,
         liquid ? lt->liquid : targets.hdr,
         viewport, blended || retain, ao, fog, resolvedOverlay, cameraFrame, projMat, look, gameTime, f[184],
+        {f[148], f[149], f[150], sun ? .62f * f[151] / std::max(f[151] + f[51], .001f) : 0.f},
         shadow->bindings, stats);
   };
   const bool staged = kernels || opaqueEffects;
@@ -3540,14 +3765,16 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
     ++stats.draws;
   }
 
-  const auto motion = motionReady ? encodeMotion(encoder, now, targets, camera, viewport, cameraFrame.projection, jitter, stats) : wgpu::BindGroup{};
+  if (ssr) captureSsr(encoder, targets, camera, viewport, cameraFrame, projMat, viewProjMat, stats);
+  const auto motion = motionReady ? encodeMotion(encoder, ticks, targets, camera, viewport, cameraFrame, jitter, stats) : wgpu::BindGroup{};
   const bool bloom = look.bloomEnabled && look.bloomIntensity > 0.f;
   if (!temporal && effectsScratch_.empty() && depthOfField.y <= 0.f && !motion) {
-    if (bloom) {
-      drawFullscreen(encoder, targets.bloom[0], output, stats);
-      drawFullscreen(encoder, targets.bloom[1], output, stats);
+    if (bloom && targets.bloom.size() >= 2) {
+      for (size_t i = 0; i + 1 < targets.bloom.size(); ++i)
+        drawFullscreen(encoder, targets.bloom[i], output, stats);
     }
-    drawFullscreen(encoder, targets.bloom[2], output, stats, lut, first ? nullptr : &viewport);
+    if (!targets.bloom.empty())
+      drawFullscreen(encoder, targets.bloom.back(), output, stats, lut, first ? nullptr : &viewport);
   } else {
     const uint32_t graded = drawEffects(encoder, targets, output, viewport, !first, camera.target != 0, temporal,
         bloom, effects & EffectDisplay, gameTime, cameraFrame, projMat, depthOfField, look.motionBlur, motion, lut, *shadow, stats);
@@ -3560,8 +3787,7 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
   for (const auto& mip : targets.mips) drawFullscreen(encoder, mip, output, stats);
   if (display && !temporal) drawDisplayLayer(encoder, camera, targets, output, viewport, retain, lighting, stats);
 
-  const auto command = encoder.Finish();
-  queue.Submit(1, &command);
+  return encoder;
 }
 
 }

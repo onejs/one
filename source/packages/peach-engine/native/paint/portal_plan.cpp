@@ -761,7 +761,8 @@ void paintPortals(const RootPlan* plan, int root, int parent, const Visit& visit
 }
 
 bool paintsAbove(int root, int first, int second) {
-    const auto* plan = paintPlan(root);
+    const auto& clocks = peach_core_scene::sceneSlots().clocks;
+    const auto* plan = &planned(root, clocks[0], clocks[3], clocks[5]);
     const auto path = [&](int slot) {
         std::vector<int> result;
         for (int at = slot; at >= 0; at = paintParent(plan, root, at)) result.push_back(at);
@@ -786,7 +787,8 @@ bool paintsAbove(int root, int first, int second) {
         });
         return found;
     };
-    return rank(*branches.first) > rank(*branches.second);
+    const int firstRank = rank(*branches.first), secondRank = rank(*branches.second);
+    return firstRank >= 0 && secondRank >= 0 && firstRank > secondRank;
 }
 
 extern "C" double peach_node_clock(int column, double delta);

@@ -133,12 +133,12 @@ one build [options]
   --outdir <directory>           Output directory (default: dist, or .one/native/<target>)
   --base-path <path>             URL path prefix for web assets and routes
   --runtime <directory>          An unpacked native runtime instead of the pinned one
-  --signing-identity <name>      macOS code signing identity (default: ad hoc)
+  --signing-identity <name>      macOS code signing identity (default: ad hoc), or a Windows signing certificate
   --provisioning-profile <file>  macOS provisioning profile to embed
   --entitlements <plist>         macOS entitlements file
-  --version <version>            macOS or Android release version, MAJOR.MINOR.PATCH
+  --version <version>            macOS, Android or Windows release version, MAJOR.MINOR.PATCH
   --build-number <number>        macOS or Android release build number
-  --update-feed <url>            macOS release update feed, an HTTPS URL ending in appcast.xml
+  --update-feed <url>            macOS or Windows update feed, an HTTPS URL ending in appcast.xml or .appinstaller
   --signing-key <file>           Android release keystore; also writes a signed app.aab
   --package-only                 Stop a macOS release after the signed disk image
 ```

@@ -965,6 +965,9 @@ struct TextRecord {
     // first walk that records ink after the record was set
     bool inked = false;
     SkRect ink = SkRect::MakeEmpty();
+    // the drawn glyphs alone, without the font's own line metrics
+    bool lettered = false;
+    SkRect letters = SkRect::MakeEmpty();
 };
 
 // an image's draw as javascript resolved it at its last paint (image_paint.h)
@@ -979,6 +982,7 @@ struct PictureRecord {
     bool live = false;
     bool contentsOnly = false;
     bool inlineTextRaster = false;
+    bool localContent = false;
     double boxWidth = 0, boxHeight = 0;
     sk_sp<SkPicture> picture;
     double fontGeneration = -1;
@@ -990,7 +994,7 @@ struct PictureRecord {
     double dpr = 0;
     // saved PEACH_SCENE_SVG_PICTURE revision this record decoded from (0 if locally built)
     uint64_t leafRevision = 0;
-    bool localContent = false;
+    SkPoint anchorOrigin = {NAN, NAN};
     // a leaf its native owner paints at the box instead, over `bounds` from
     // the box origin (peach/animation/lottie_view.inc)
     void (*painter)(void* owner, SkCanvas* canvas, double x, double y) = nullptr;
@@ -1548,11 +1552,12 @@ InkExtent placePaintExtent(const IntrinsicPaintExtent& record, int slot,
                            double x, double y, double w, double h, bool skipPortalViews,
                            bool subtree, bool transform, bool includeChildren,
                            double ancestors = NAN, bool applyFilter = true,
-                           bool skipPromoted = false);
+                           bool skipPromoted = false, bool letters = false);
 InkExtent computePaintExtent(int slot, double x, double y, double w, double h,
                              bool skipPortalViews, bool subtree, bool transform = true,
                              bool includeChildren = true, double ancestors = NAN,
-                             bool applyFilter = true, bool skipPromoted = false);
+                             bool applyFilter = true, bool skipPromoted = false,
+                             bool letters = false);
 InkExtent paintExtent(int slot, double x, double y, double w, double h,
                       bool skipPortalViews, bool subtree, double ancestors = NAN);
 int layerBounds(const Walk& walk, int slot, double x, double y, double w, double h,
@@ -2251,6 +2256,7 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
 void drawFieldHandles(SkCanvas* canvas, int slot, double x, double y, double dpr);
 // `drawn` leaves out the room the font reserves for letters this text does not have
 SkRect measureTextInk(const TextRecord& record, bool drawn = false);
+const SkRect& textLetters(TextRecord& record);
 const SkRect& textInk(TextRecord& record);
 int textLayoutOrigin(int slot, double& x, double& y, bool& transformed);
 bool textCurrent(int slot, double dpr, double fontGeneration, int flags);
@@ -2431,6 +2437,14 @@ sk_sp<peach_recorded::WalkDrawable> makeRetainedDraw(std::shared_ptr<RetainedPai
 sk_sp<peach_recorded::WalkDrawable> makeLiveRetainedDraw(const Walk& walk, int slot, double x,
                                                          double y, double tx, double ty,
                                                          double pathGen);
+inline peach_paint::CanvasNoteScale canvasAncestorScale(int slot) {
+    for (int p = ints(slot)[kParent]; p >= 0; p = ints(p)[kParent]) {
+        const auto scale = peach_paint::nodeFacts(p).noteScale;
+        if (scale != peach_paint::CanvasNoteScale::none) return scale;
+    }
+    return peach_paint::CanvasNoteScale::none;
+}
+
 inline double walkCameraScale(Walk& walk, int slot) {
     const int parent = ints(slot)[kParent];
     if (parent >= 0 && parent == walk.lastCameraParent) return walk.lastCameraScale;

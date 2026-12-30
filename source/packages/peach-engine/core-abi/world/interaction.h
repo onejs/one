@@ -21,7 +21,7 @@ class Interaction final : public peach::hit::WorldTarget {
   void activate(uint32_t entity, double width, double height, double time) override;
   std::optional<hit::WorldHit> pick(double x, double y) const override;
   std::vector<hit::WorldElement> elements() const override;
-  void publish(Ticks ticks, std::span<const CameraFrame> cameras);
+  void publish(Ticks ticks, const FrameStats& frame);
   std::optional<std::array<float, 40>> snapshot(uint32_t camera) const;
   void labels(std::map<uint32_t, std::string> labels);
   std::vector<double> drain();
@@ -30,7 +30,6 @@ class Interaction final : public peach::hit::WorldTarget {
   Camera predict(const Ticks& ticks, Camera camera, uint32_t entity, double speed,
       OrbitMotion::Clock::time_point now);
   std::optional<Camera> presented() const;
-  void presented(Camera camera);
   bool hasCameraMotion() const;
   bool hasPendingInput() const;
   void setOnInput(std::function<void()> callback);

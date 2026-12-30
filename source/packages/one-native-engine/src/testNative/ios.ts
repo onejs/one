@@ -7,7 +7,14 @@ import { xcodeUiEnv } from '../xcodeUiEnv'
 import { nativeTestConnection } from './connection'
 import { iosTestInput } from './iosInput'
 import { recordSimulator } from './recorder'
-import { command, cpuTimeMs, record, settleTimeout, string } from './transport'
+import {
+  command,
+  cpuTimeMs,
+  fetchStubScript,
+  record,
+  settleTimeout,
+  string,
+} from './transport'
 import type {
   NativeState,
   OpenOptions,
@@ -216,7 +223,7 @@ export async function iosTarget(config: NativeOptions) {
   }
   if (!bundle) throw new Error('The iOS target requires --app or --bundle-id')
   const bundleId = bundle
-  async function launch() {
+  async function launch(script: string | undefined) {
     const connection = nativeTestConnection('iOS')
     let running = false
     async function close() {
@@ -240,14 +247,25 @@ export async function iosTarget(config: NativeOptions) {
         'xcrun',
         ['simctl', 'launch', '--terminate-running-process', device, bundleId],
         undefined,
-        { ...uiEnv, SIMCTL_CHILD_ONE_SIMULATOR_TEST_URL: connection.url },
+        {
+          ...uiEnv,
+          SIMCTL_CHILD_ONE_SIMULATOR_TEST_URL: connection.url,
+          SIMCTL_CHILD_ONE_SIMULATOR_TEST_SCRIPT: script,
+        },
       )
       running = true
       const pid = Number(/:\s*(\d+)\s*$/.exec(output)?.[1])
       if (!Number.isSafeInteger(pid) || pid <= 0)
         throw new Error('Could not read the simulator app PID')
       await connection.ready()
-      return { pid, connection, close }
+      if (script) {
+        const state = await connection.request('state')
+        if (!record(state) || !state.ranScript)
+          throw new Error(
+            `${bundleId} cannot take fetch responses. Build it with this version of One`,
+          )
+      }
+      return { pid, connection, close, script }
     } catch (error) {
       await close()
       throw error
@@ -285,8 +303,10 @@ export async function iosTarget(config: NativeOptions) {
         }
       }
       try {
+        const script = options.fetch && fetchStubScript(options.fetch)
+        if (active && active.script !== script) await closeApp()
         const starting = !active
-        const app = (active ??= await launch())
+        const app = (active ??= await launch(script))
         let completedTouches = 0
         const inputCounts = async (): Promise<number[]> => {
           const counts = await app.connection.request('inputCounts')

@@ -56,8 +56,9 @@ struct RenderSchema {
   uint32_t areaLight = 0, volumetricFog = 0, depthOfField = 0, motionBlur = 0;
   uint32_t compute = 0;
   uint32_t lightProbes = 0;
+  uint32_t ssr = 0;
 
-  static constexpr size_t words = 48;
+  static constexpr size_t words = 49;
   // published bundles keep sending the schema they were built with. words are only ever
   // appended. a bundle that stops short has none of the later components, and words past the
   // ones this engine knows are ignored.
@@ -70,7 +71,7 @@ struct RenderSchema {
         ids[10], ids[11], ids[12], ids[13], ids[14], ids[15], ids[16], ids[17], ids[18], ids[19],
         ids[20], ids[21], ids[22], ids[23], ids[24], ids[25], ids[26], ids[27], ids[28], ids[29],
         ids[30], ids[31], ids[32], ids[33], ids[34], ids[35], ids[36], ids[37], ids[38],
-        ids[39], ids[40], ids[41], ids[42], ids[43], ids[44], ids[45], ids[46], ids[47],
+        ids[39], ids[40], ids[41], ids[42], ids[43], ids[44], ids[45], ids[46], ids[47], ids[48],
     };
   }
 };
@@ -101,6 +102,7 @@ struct MaterialFlags {
   // tonemapped: false, drawn into the display layer after post
   bool display = false;
   bool levels = false;
+  bool ssr = false;
 };
 
 struct Batch {
@@ -146,13 +148,12 @@ struct SceneBatches {
   const CameraBatches& forLayers(uint32_t layers);
 
  private:
-  struct Pair {
-    uint32_t count = 0;
-    uint32_t batch = 0;
-    uint32_t next = 0;
+  struct MaterialList {
+    uint32_t first = UINT32_MAX;
+    std::vector<Batch> direct;
   };
-  std::vector<Pair> pairs_;
-  std::vector<Batch> direct_;
+  std::vector<MaterialList> byMaterial_;
+  std::vector<uint32_t> byMesh_;
   struct AssetIndex {
     struct Slot {
       uint32_t id = 0, index = UINT32_MAX;
@@ -162,10 +163,9 @@ struct SceneBatches {
   };
   AssetIndex meshIndex_, materialIndex_;
   struct Level {
-    uint32_t row;
-    Pair* pair;
-    uint32_t sizes;
+    uint32_t row, mesh, material, sizes, next;
     float radius;
+    uint32_t batch = 0;
   };
   std::vector<Level> models_;
   size_t modelCount_ = 0;

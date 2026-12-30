@@ -451,14 +451,14 @@ bool FontRegistry::system(const std::string& family, bool android) const {
 }
 std::vector<std::string> fontVariantFeatures(const std::vector<std::string>& variants) {
   std::vector<std::string> out;
-  constexpr std::pair<const char*, const char*> features[] = {{"small-caps","smcp"},{"c2sc","c2sc"},{"oldstyle-nums","onum"},{"lining-nums","lnum"},{"tabular-nums","tnum"},{"proportional-nums","pnum"}};
-  for (const auto& variant : variants) for (const auto& [key,value] : features) if (variant == key) append(out,value);
+  for (const auto& variant : variants) for (size_t i = 0; i < std::size(kFontVariantNames); ++i)
+    if (variant == kFontVariantNames[i]) append(out, std::string(kFontVariantTags[i]));
   return out;
 }
 bool FontRegistry::needsVariant(const std::vector<std::string>& variants, const std::string& family, bool caseForms, bool android) const {
   if (android || !system(family,android)) return false;
   if (caseForms) return true;
-  for (const auto& tag : fontVariantFeatures(variants)) if (tag == "smcp" || tag == "c2sc" || tag == "tnum" || tag == "pnum") return true;
+  for (const auto& tag : fontVariantFeatures(variants)) if (usesVariantFace(featureTag(tag))) return true;
   return false;
 }
 std::vector<std::string> FontRegistry::resolve(const std::string& family, double weight, bool italic,

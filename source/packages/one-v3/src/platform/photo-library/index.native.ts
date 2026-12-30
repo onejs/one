@@ -1,3 +1,4 @@
+import { PhotoLibraryNotFoundError, PhotoLibraryPermissionError } from '../errors'
 import { rethrowNativeError } from '../nativeError'
 import {
   createNativeService,
@@ -159,6 +160,8 @@ function saveVideo(uri: string): Promise<string> {
 }
 
 const nativePhotoLibrary = Object.freeze({
+  PermissionError: PhotoLibraryPermissionError,
+  NotFoundError: PhotoLibraryNotFoundError,
   getAddPermissionStatus,
   requestAddPermission,
   getReadPermissionStatus,

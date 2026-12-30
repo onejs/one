@@ -36,6 +36,7 @@ export {
   DepthOfField,
   MotionBlur,
   PlanarReflection,
+  ScreenSpaceReflections,
   Pickable,
   PointerBackground,
   PointerTarget,
@@ -48,6 +49,9 @@ export {
 export { flyControls, followCamera } from './scene/controls'
 export * as geometry from './scene/geometry'
 export * as materials from './scene/materials'
+export { Decal, decalMesh } from './scene/materials'
+export * as motion from './scene/motion'
+export * as shading from './scene/shading'
 export { glb } from './scene/glb'
 export { globalTransform, relativeTo } from './scene/hierarchy'
 export { defaults, orbitControls, Pointer, project, ray } from './scene/input'
@@ -62,7 +66,7 @@ export {
   VertexOutput,
 } from './scene/surface'
 export { aim, color, kelvin, lookAt, turn } from './math'
-export { texture, textureSlot } from './scene/texture'
+export { texture, textureSlot, writeTexture } from './scene/texture'
 export { Instance, prefab } from './scene/prefab'
 export { renderTarget } from './scene/renderTarget'
 export { effect, Effect } from './scene/effects'

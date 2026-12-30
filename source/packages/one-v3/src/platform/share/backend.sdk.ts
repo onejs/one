@@ -9,16 +9,21 @@ import { NSString } from 'one/ios/Foundation/NSString'
 import { NSURL } from 'one/ios/Foundation/NSURL'
 import { UIActivityViewController } from 'one/ios/UIKit/UIActivityViewController'
 import { UIApplication } from 'one/ios/UIKit/UIApplication'
+import { oneError, type OneError } from '../errors'
+import type { OneErrorCode } from '../errorCodes'
 import type { ShareItem, ShareResult } from './contracts'
 
 let busy = false
 
-function failure(code: string, detail: string): Error {
-  return Object.assign(new Error(`Share.share: ${detail}`), { code: `E_SHARE_${code}` })
+function failure(
+  code: Extract<OneErrorCode, `E_SHARE_${string}`>,
+  detail: string,
+): OneError {
+  return oneError(code, `Share.share: ${detail}`)
 }
 
 function values(items: ShareItem[]): unknown[] {
-  if (!items.length) throw failure('ITEMS', 'at least one item is required')
+  if (!items.length) throw failure('E_SHARE_ITEMS', 'at least one item is required')
   return items.map((item) => {
     if (item.type === 'text') {
       if (
@@ -26,7 +31,7 @@ function values(items: ShareItem[]): unknown[] {
           CharacterSet.whitespacesAndNewlines,
         )
       ) {
-        throw failure('ITEMS', 'text cannot be empty')
+        throw failure('E_SHARE_ITEMS', 'text cannot be empty')
       }
       return item.value
     }
@@ -40,19 +45,19 @@ function values(items: ShareItem[]): unknown[] {
           url.query !== null ||
           url.fragment !== null)
     ) {
-      throw failure('URL', 'the item needs an absolute URL of its declared type')
+      throw failure('E_SHARE_URL', 'the item needs an absolute URL of its declared type')
     }
     if (item.type === 'url') return url
     const file = FileManager.default.fileExistsAtPathIsDirectory(url.path ?? '')
     if (!file.$ret || file.$out.isDirectory) {
-      throw failure('FILE', 'the file does not exist or is a directory')
+      throw failure('E_SHARE_FILE', 'the file does not exist or is a directory')
     }
     return NSURL.initString(url.standardized!)
   })
 }
 
 async function share(items: ShareItem[]): Promise<ShareResult> {
-  if (busy) throw failure('BUSY', 'a share sheet is already open')
+  if (busy) throw failure('E_SHARE_BUSY', 'a share sheet is already open')
   busy = true
   try {
     const activityItems = values(items)
@@ -74,7 +79,10 @@ async function share(items: ShareItem[]): Promise<ShareResult> {
       (await presenter.isBeingPresented) ||
       (await presenter.transitionCoordinator) !== null
     ) {
-      throw failure('PRESENTATION', 'there is no active view controller to present from')
+      throw failure(
+        'E_SHARE_PRESENTATION',
+        'there is no active view controller to present from',
+      )
     }
     const controller =
       await UIActivityViewController.initActivityItemsApplicationActivities(activityItems)
@@ -113,7 +121,12 @@ async function share(items: ShareItem[]): Promise<ShareResult> {
               controller.dismiss(true, done).catch(failed)
             })
             if (error)
-              reject(failure('FAILED', new NSError(error.$handle).localizedDescription))
+              reject(
+                failure(
+                  'E_SHARE_FAILED',
+                  new NSError(error.$handle).localizedDescription,
+                ),
+              )
             else resolve({ completed, activityType: activityType ?? undefined })
           })().catch(reject)
         })

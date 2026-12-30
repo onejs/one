@@ -273,17 +273,14 @@ fn groupField(p: vec2f, tint: bool) -> GroupSample {
 fn shapeSdf(p: vec2f) -> vec3f { return groupField(p + center, false).sdf; }
 )";
 
+// lvl reads lv, the first uniforms after the geometry, where it lies: a variable index into the
+// private copy keeps the whole array in memory for every fragment
 constexpr const char* kPyramidSampling = R"(
 fn lvl(i: f32, uv: vec2f) -> vec4f {
   if (i < 0.5) { return sampleA(uv * lv[0].zw); }
-  for (var k = 1; k < 12; k++) {
-    if (f32(k) == i) {
-      let r = lv[k];
-      let c = uv * r.zw;
-      return sampleB(clamp(c, vec2f(0.5), r.zw - vec2f(0.5)) + r.xy);
-    }
-  }
-  return vec4f(0.0);
+  let r = ub[8u + u32(i)];
+  let c = uv * r.zw;
+  return sampleB(clamp(c, vec2f(0.5), r.zw - vec2f(0.5)) + r.xy);
 }
 fn mip(uv: vec2f, lod0: f32) -> vec4f {
   let lod = clamp(lod0, 0.0, levels - 1.0);

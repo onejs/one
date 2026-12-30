@@ -70,6 +70,8 @@ struct ResolvedLook {
   Vec3 volumetricFog;
   Vec2 depthOfField;
   float motionBlur;
+  Vec4 ssr;
+  float ssrSteps;
 };
 
 struct VolumeInput {

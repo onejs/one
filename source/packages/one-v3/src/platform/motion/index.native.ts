@@ -1,3 +1,4 @@
+import { MotionPermissionError, type OneError, nativeOneError } from '../errors'
 import { createNativeService } from '../serviceDriver.native'
 import { validateListener } from './validate'
 import type { OneMotion } from '../specs/OneMotion.nitro'
@@ -25,10 +26,16 @@ function addListener(
   sensor: MotionSensor,
   intervalMs: number,
   onReading: (reading: MotionReading) => void,
-  onError: (code: string, message: string) => void,
+  onError: (error: OneError) => void,
 ): () => void {
   validateListener(sensor, intervalMs, onReading, onError)
-  return native().addListener(sensor, intervalMs, onReading, onError)
+  return native().addListener(sensor, intervalMs, onReading, (code, message) =>
+    onError(nativeOneError(code, message)),
+  )
 }
 
-export const Motion = Object.freeze({ getAvailability, addListener })
+export const Motion = Object.freeze({
+  PermissionError: MotionPermissionError,
+  getAvailability,
+  addListener,
+})

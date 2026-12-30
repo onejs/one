@@ -1,3 +1,4 @@
+import { oneError, type OneError } from '../errors'
 import { callSDKMethodAsync } from '../sdk/wire'
 import {
   Bundle,
@@ -11,6 +12,7 @@ import {
   NSString,
   type EKCalendarItem,
 } from './sdk'
+import type { OneErrorCode } from '../errorCodes'
 import type {
   CalendarEvent,
   CalendarEventChanges,
@@ -44,10 +46,8 @@ const finiteTime = (value: number) =>
 const whole = (value: number, maximum: number) =>
   Number.isInteger(value) && value >= 1 && value <= maximum
 
-function failure(code: string, operation: string, detail: string): Error {
-  return Object.assign(new Error(`Calendar.${operation}: ${detail}`), {
-    code: `E_${code}`,
-  })
+function failure(code: OneErrorCode, operation: string, detail: string): OneError {
+  return oneError(code, `Calendar.${operation}: ${detail}`)
 }
 
 function detail(error: unknown): string {
@@ -67,7 +67,7 @@ function access(operation: string, reminders = false, needsAccess = true): void 
     ? 'NSRemindersFullAccessUsageDescription'
     : 'NSCalendarsFullAccessUsageDescription'
   const usage = Bundle.main.object(key)
-  const prefix = reminders ? 'REMINDERS' : 'CALENDAR'
+  const prefix = reminders ? 'E_REMINDERS' : 'E_CALENDAR'
   if (typeof usage !== 'string' || !trim(usage)) {
     throw failure(
       `${prefix}_MANIFEST`,
@@ -101,7 +101,7 @@ function request(reminders: boolean): Promise<CalendarPermissionStatus> {
       const current = status()
       if (current !== 'notDetermined') return current
       throw failure(
-        `${reminders ? 'REMINDERS' : 'CALENDAR'}_PERMISSION`,
+        `E_${reminders ? 'REMINDERS' : 'CALENDAR'}_PERMISSION`,
         operation,
         detail(error),
       )
@@ -190,7 +190,7 @@ async function list(
       !whole(limit, 500)
     ) {
       throw failure(
-        'CALENDAR_INPUT',
+        'E_CALENDAR_INPUT',
         'list',
         'use a range up to 366 days and a limit from 1 to 500',
       )
@@ -221,7 +221,7 @@ async function create(input: CalendarEventInput): Promise<string> {
       input.endMs <= input.startMs
     ) {
       throw failure(
-        'CALENDAR_INPUT',
+        'E_CALENDAR_INPUT',
         'create',
         'title and increasing finite times are required',
       )
@@ -231,13 +231,17 @@ async function create(input: CalendarEventInput): Promise<string> {
       : undefined
     if (rule === null)
       throw failure(
-        'CALENDAR_INPUT',
+        'E_CALENDAR_INPUT',
         'create',
         'recurrence needs a whole-number interval and one valid end',
       )
     const calendar = store().defaultCalendarForNewEvents
     if (!calendar)
-      throw failure('CALENDAR_UNAVAILABLE', 'create', 'no writable calendar is available')
+      throw failure(
+        'E_CALENDAR_UNAVAILABLE',
+        'create',
+        'no writable calendar is available',
+      )
     const event = EKEvent.init(store())
     event.calendar = calendar
     event.title = title
@@ -248,11 +252,11 @@ async function create(input: CalendarEventInput): Promise<string> {
     try {
       await callSDKMethodAsync(store(), 'saveSpanCommit', event, 'thisEvent', true)
     } catch (error) {
-      throw failure('CALENDAR_SAVE', 'create', detail(error))
+      throw failure('E_CALENDAR_SAVE', 'create', detail(error))
     }
     const identifier = event.eventIdentifier
     if (identifier === null)
-      throw failure('CALENDAR_SAVE', 'create', 'saved event has no identifier')
+      throw failure('E_CALENDAR_SAVE', 'create', 'saved event has no identifier')
     return identifier
   })
 }
@@ -276,22 +280,22 @@ async function update(
       ].every((value) => value === undefined)
     ) {
       throw failure(
-        'CALENDAR_INPUT',
+        'E_CALENDAR_INPUT',
         'update',
         'an event and at least one change are required',
       )
     }
     const event = await occurrence(identifier, originalStartMs)
     if (!event)
-      throw failure('CALENDAR_NOT_FOUND', 'update', 'event occurrence was not found')
+      throw failure('E_CALENDAR_NOT_FOUND', 'update', 'event occurrence was not found')
     const startMs = changes.startMs ?? event.startDate!.getTime()
     const endMs = changes.endMs ?? event.endDate!.getTime()
     if (!finiteTime(startMs) || !finiteTime(endMs) || endMs <= startMs) {
-      throw failure('CALENDAR_INPUT', 'update', 'increasing finite times are required')
+      throw failure('E_CALENDAR_INPUT', 'update', 'increasing finite times are required')
     }
     if (changes.title !== undefined) {
       const title = trim(changes.title)
-      if (!title) throw failure('CALENDAR_INPUT', 'update', 'title cannot be empty')
+      if (!title) throw failure('E_CALENDAR_INPUT', 'update', 'title cannot be empty')
       event.title = title
     }
     event.startDate = new Date(startMs)
@@ -301,10 +305,11 @@ async function update(
     try {
       await callSDKMethodAsync(store(), 'saveSpanCommit', event, 'thisEvent', true)
     } catch (error) {
-      throw failure('CALENDAR_SAVE', 'update', detail(error))
+      throw failure('E_CALENDAR_SAVE', 'update', detail(error))
     }
     const result = info(event)
-    if (!result) throw failure('CALENDAR_SAVE', 'update', 'saved event has no identifier')
+    if (!result)
+      throw failure('E_CALENDAR_SAVE', 'update', 'saved event has no identifier')
     return result
   })
 }
@@ -314,17 +319,17 @@ async function remove(identifier: string, startMs: number): Promise<void> {
     access('delete')
     if (!trim(identifier) || !finiteTime(startMs))
       throw failure(
-        'CALENDAR_INPUT',
+        'E_CALENDAR_INPUT',
         'delete',
         'identifier and finite start time are required',
       )
     const event = await occurrence(identifier, startMs)
     if (!event)
-      throw failure('CALENDAR_NOT_FOUND', 'delete', 'event occurrence was not found')
+      throw failure('E_CALENDAR_NOT_FOUND', 'delete', 'event occurrence was not found')
     try {
       await callSDKMethodAsync(store(), 'removeSpanCommit', event, 'thisEvent', true)
     } catch (error) {
-      throw failure('CALENDAR_DELETE', 'delete', detail(error))
+      throw failure('E_CALENDAR_DELETE', 'delete', detail(error))
     }
   })
 }
@@ -356,7 +361,7 @@ async function listReminders(
     access('listReminders', true)
     if (!whole(limit, 500))
       throw failure(
-        'REMINDERS_INPUT',
+        'E_REMINDERS_INPUT',
         'listReminders',
         'use a whole-number limit from 1 to 500',
       )
@@ -395,7 +400,7 @@ async function createReminder(input: ReminderInput): Promise<string> {
     const title = trim(input.title)
     if (!title || (input.dueMs !== undefined && !finiteTime(input.dueMs))) {
       throw failure(
-        'REMINDERS_INPUT',
+        'E_REMINDERS_INPUT',
         'createReminder',
         'use a non-empty title and finite due time when supplied',
       )
@@ -406,14 +411,14 @@ async function createReminder(input: ReminderInput): Promise<string> {
         : undefined
     if (input.recurrence && !rule)
       throw failure(
-        'REMINDERS_INPUT',
+        'E_REMINDERS_INPUT',
         'createReminder',
         'recurrence needs a due time and a valid rule',
       )
     const calendar = store().defaultCalendarForNewReminders()
     if (!calendar)
       throw failure(
-        'REMINDERS_UNAVAILABLE',
+        'E_REMINDERS_UNAVAILABLE',
         'createReminder',
         'no writable reminders list is available',
       )
@@ -429,7 +434,7 @@ async function createReminder(input: ReminderInput): Promise<string> {
     try {
       await callSDKMethodAsync(store(), 'saveCommit', reminder, true)
     } catch (error) {
-      throw failure('REMINDERS_SAVE', 'createReminder', detail(error))
+      throw failure('E_REMINDERS_SAVE', 'createReminder', detail(error))
     }
     return reminder.calendarItemIdentifier
   })
@@ -438,10 +443,10 @@ async function createReminder(input: ReminderInput): Promise<string> {
 async function findReminder(identifier: string, operation: string): Promise<EKReminder> {
   access(operation, true)
   if (!trim(identifier))
-    throw failure('REMINDERS_INPUT', operation, 'identifier is required')
+    throw failure('E_REMINDERS_INPUT', operation, 'identifier is required')
   const item = await callSDKMethodAsync(store(), 'calendarItem', identifier)
   if (!(item instanceof EKReminder))
-    throw failure('REMINDERS_NOT_FOUND', operation, 'reminder was not found')
+    throw failure('E_REMINDERS_NOT_FOUND', operation, 'reminder was not found')
   return item
 }
 
@@ -455,7 +460,7 @@ async function setReminderCompleted(
     try {
       await callSDKMethodAsync(store(), 'saveCommit', reminder, true)
     } catch (error) {
-      throw failure('REMINDERS_SAVE', 'setReminderCompleted', detail(error))
+      throw failure('E_REMINDERS_SAVE', 'setReminderCompleted', detail(error))
     }
   })
 }
@@ -466,7 +471,7 @@ async function removeReminder(identifier: string): Promise<void> {
     try {
       await callSDKMethodAsync(store(), 'removeCommit', reminder, true)
     } catch (error) {
-      throw failure('REMINDERS_DELETE', 'deleteReminder', detail(error))
+      throw failure('E_REMINDERS_DELETE', 'deleteReminder', detail(error))
     }
   })
 }

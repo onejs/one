@@ -18,6 +18,7 @@ struct ClosureHost {
     return peach_core_impl::SurfaceScope(core, surface);
   }
   static void deferLayout(peach_txn* txn) { txn->deferLayout = true; }
+  static void seen(peach_core* core) { ++core->css.seen; }
   static bool commitDetached(peach_txn* txn) { return peach_core_impl::txnCommitDetached(txn); }
   static peach_status retainDetached(peach_txn* txn, peach_node node) {
     return txn->txn.retainControllerRoot(node);

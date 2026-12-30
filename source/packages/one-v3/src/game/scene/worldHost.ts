@@ -252,6 +252,7 @@ export function createWorldHost(
       }
       throw new PeachError(PeachStatus.invalid, 'world-v1 call')
     }
+    call.index16 = true
     worlds.set(call, owner)
     finalWorld.register(call, owner)
     return call

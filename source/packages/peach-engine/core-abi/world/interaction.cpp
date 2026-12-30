@@ -283,13 +283,17 @@ std::vector<hit::WorldElement> Interaction::elements() const {
   return result;
 }
 
-void Interaction::publish(Ticks ticks, std::span<const CameraFrame> cameras) {
+void Interaction::publish(Ticks ticks, const FrameStats& frame) {
+  // offscreen passes leave the last displayed scene and its input coordinates intact
+  const auto cameras = frame.views;
+  if (cameras.empty()) return;
   std::function<void()> notify;
   {
     const std::lock_guard guard(lock_);
     ticks_ = std::move(ticks);
     cameras_.assign(cameras.begin(), cameras.end());
     camera_ = cameras.front();
+    presented_ = frame.primaryPose;
     if (const auto& tick = ticks_.current; tick && camera_.entity) {
       const auto ids = column(*tick, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_ID);
       std::erase_if(snapshots_, [&](const auto& old) {
@@ -390,11 +394,6 @@ Camera Interaction::predict(const Ticks& ticks, Camera camera, uint32_t entity, 
 std::optional<Camera> Interaction::presented() const {
   const std::lock_guard guard(lock_);
   return presented_;
-}
-
-void Interaction::presented(Camera camera) {
-  const std::lock_guard guard(lock_);
-  presented_ = camera;
 }
 
 }

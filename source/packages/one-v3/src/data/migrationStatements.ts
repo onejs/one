@@ -97,30 +97,61 @@ export function* statements(sql: string) {
   yield sql.slice(start)
 }
 
-function tableStatement(sql: string, verb: 'ALTER' | 'DROP') {
+function tableStatement(sql: string, expected?: 'ALTER' | 'DROP') {
   const tokens = syntax(sql)
   const next = () => tokens.next().value
-  let first = next()
-  while (first === ';') first = next()
-  if (first?.toUpperCase() !== verb || next()?.toUpperCase() !== 'TABLE') return
-
+  let verb = next()?.toUpperCase()
+  while (verb === ';') verb = next()?.toUpperCase()
+  if (expected && verb !== expected) return
+  // skip CTE bodies, which can read a different schema from the write.
+  if (verb === 'WITH') {
+    let depth = 0
+    let previous: string | undefined
+    for (let token = next(); token; token = next()) {
+      if (token === '(') depth++
+      else if (token === ')') depth--
+      // the write follows the last body. a name may itself be REPLACE.
+      else if (
+        !depth &&
+        previous === ')' &&
+        /^(?:SELECT|INSERT|REPLACE|UPDATE|DELETE)$/i.test(token)
+      ) {
+        verb = token.toUpperCase()
+        break
+      }
+      previous = token
+    }
+  }
   let name = next()
-  if (verb === 'DROP' && name?.toUpperCase() === 'IF') {
-    if (next()?.toUpperCase() !== 'EXISTS') return
+  if (verb === 'ALTER' || verb === 'DROP') {
+    if (name?.toUpperCase() !== 'TABLE') return
     name = next()
+    if (verb === 'DROP' && name?.toUpperCase() === 'IF') {
+      if (next()?.toUpperCase() !== 'EXISTS') return
+      name = next()
+    }
+  } else if (verb && /^(UPDATE|INSERT|DELETE|REPLACE)$/.test(verb)) {
+    if (name?.toUpperCase() === 'OR') {
+      next()
+      name = next()
+    }
+    if (verb !== 'UPDATE') {
+      if (name?.toUpperCase() !== (verb === 'DELETE' ? 'FROM' : 'INTO')) return
+      name = next()
+    }
+  } else {
+    return
   }
   let operation = next()
-  const main = operation === '.'
-  if (main && name) {
-    const schema = unquote(name).toLowerCase()
-    // a temp table has no sync index and no child rows to keep
-    if (schema === 'temp') return
-    if (schema !== 'main') return null
+  const schema = operation === '.' && name ? unquote(name).toLowerCase() : undefined
+  if (schema !== undefined) {
+    if (schema === 'temp' && verb !== 'DROP') return
+    if (schema !== 'main' && schema !== 'temp') return null
     name = next()
     operation = next()
   }
   if (name)
-    return { table: unquote(name), main, operation: operation?.toUpperCase(), next }
+    return { table: unquote(name), schema, operation: operation?.toUpperCase(), next }
 }
 
 export function changedColumn(sql: string) {
@@ -132,15 +163,14 @@ export function changedColumn(sql: string) {
     return {
       table: change.table,
       // an unqualified name reaches a temp table first, as sqlite resolves it
-      main: change.main,
+      main: change.schema === 'main',
       column: unquote(column),
       drop: change.operation === 'DROP',
     }
 }
 
 export function droppedTable(sql: string) {
-  const change = tableStatement(sql, 'DROP')
-  return change && change.table
+  return tableStatement(sql, 'DROP')
 }
 
 export function renamedTable(sql: string) {
@@ -149,9 +179,10 @@ export function renamedTable(sql: string) {
     return change.table
 }
 
-// whether a table change names main, so its guard must not read a temp table
-export function changesMain(sql: string) {
-  return Boolean((tableStatement(sql, 'ALTER') ?? tableStatement(sql, 'DROP'))?.main)
+// qualify only a guard on the write target. a source table resolves independently.
+export function changesMain(sql: string, table: string) {
+  const target = tableStatement(sql)
+  return target?.schema === 'main' && target.table.toLowerCase() === table.toLowerCase()
 }
 
 // the runner skips, reserves indexes and checks foreign keys per statement. a

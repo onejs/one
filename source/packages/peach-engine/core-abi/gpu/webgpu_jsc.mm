@@ -1722,18 +1722,32 @@ JSClassRef nativeBitmapClass() {
 
 #endif
 
-static void writeExternalPixels(wgpu::Queue& queue, const uint8_t* data, uint32_t srcW, uint32_t srcH,
-    wgpu::Origin3D so, bool flipY, bool srcOpaque, const wgpu::TexelCopyTextureInfo& dst,
-    bool bgra, bool premultiplied, wgpu::Extent3D size) {
+static void writeExternalPixels(wgpu::Queue& queue, const uint8_t* data, uint32_t srcW,
+    wgpu::Origin3D so, bool flipY, wgpu::AlphaMode alpha, const wgpu::TexelCopyTextureInfo& dst,
+    bool premultiplied, wgpu::Extent3D size) {
+  auto format = dst.texture.GetFormat();
+  bool bgra = format == TF::BGRA8Unorm || format == TF::BGRA8UnormSrgb;
+  wgpu::TexelCopyBufferLayout layout{};
+  layout.rowsPerImage = size.height;
+  if (!flipY && !bgra && alpha == (premultiplied ? wgpu::AlphaMode::Premultiplied : wgpu::AlphaMode::Unpremultiplied)) {
+    layout.bytesPerRow = srcW * 4;
+    size_t start = (size_t)so.y * srcW + so.x;
+    size_t count = (size_t)(size.height - 1) * srcW + size.width;
+    queue.WriteTexture(&dst, data + start * 4, count * 4, &layout, &size);
+    return;
+  }
   std::vector<uint8_t> out((size_t)size.width * size.height * 4);
   for (uint32_t y = 0; y < size.height; y++) {
     uint32_t sy = flipY ? so.y + size.height - 1 - y : so.y + y;
-    if (sy >= srcH) break;
     const uint8_t* row = data + ((size_t)sy * srcW + so.x) * 4;
     uint8_t* o = out.data() + (size_t)y * size.width * 4;
     for (uint32_t x = 0; x < size.width; x++) {
-      uint8_t r = row[x * 4], g = row[x * 4 + 1], b = row[x * 4 + 2], a = srcOpaque ? 255 : row[x * 4 + 3];
-      if (!srcOpaque && !premultiplied && a && a != 255) {
+      uint8_t r = row[x * 4], g = row[x * 4 + 1], b = row[x * 4 + 2], a = alpha == wgpu::AlphaMode::Opaque ? 255 : row[x * 4 + 3];
+      if (alpha == wgpu::AlphaMode::Unpremultiplied && premultiplied) {
+        r = (r * a + 127) / 255;
+        g = (g * a + 127) / 255;
+        b = (b * a + 127) / 255;
+      } else if (alpha == wgpu::AlphaMode::Premultiplied && !premultiplied && a && a != 255) {
         r = (uint8_t)std::min(255, r * 255 / a);
         g = (uint8_t)std::min(255, g * 255 / a);
         b = (uint8_t)std::min(255, b * 255 / a);
@@ -1741,13 +1755,11 @@ static void writeExternalPixels(wgpu::Queue& queue, const uint8_t* data, uint32_
       o[x * 4] = bgra ? b : r; o[x * 4 + 1] = g; o[x * 4 + 2] = bgra ? r : b; o[x * 4 + 3] = a;
     }
   }
-  wgpu::TexelCopyBufferLayout layout{};
-  layout.bytesPerRow = size.width * 4; layout.rowsPerImage = size.height;
+  layout.bytesPerRow = size.width * 4;
   queue.WriteTexture(&dst, out.data(), out.size(), &layout, &size);
 }
 
-// the host's ImageBitmap carries decoded rgba8 premultiplied rows in __pixels, or a native frame in
-// __surface (IOSurface on Apple, native pixel buffer on Android)
+// ImageData.data holds straight rgba8. ImageBitmap carries premultiplied rows in __pixels or a native frame.
 FN(queueCopyExternalImageToTexture) {
   auto* q = SELF_AS(QueueObj);
   JSValueRef src = ARG(0), dstDesc = ARG(1);
@@ -1788,31 +1800,45 @@ FN(queueCopyExternalImageToTexture) {
     endSurfaceAccess(access);
     return U(c);
   }
-#else
+#endif
+  wgpu::Origin3D so = origin(c, get(c, src, "origin"));
+  bool flipY = boolean(c, get(c, src, "flipY"));
+  wgpu::TexelCopyTextureInfo dst = texCopy(c, dstDesc);
+  bool premultiplied = boolean(c, get(c, dstDesc, "premultipliedAlpha"));
+  wgpu::Extent3D size = extent(c, ARG(2));
+  const uint8_t* data;
+  uint32_t srcW, srcH;
+  wgpu::AlphaMode alpha;
+#ifndef __APPLE__
   if (!undef(c, surfaceVal) && JSValueIsObjectOfClass(c, surfaceVal, nativeBitmapClass())) {
     auto* nb = (NativeBitmap*)JSObjectGetPrivate((JSObjectRef)surfaceVal);
     if (!nb || nb->rgba.empty()) return throwErr(c, exc, "copyExternalImageToTexture: ImageBitmap is closed");
-    wgpu::TexelCopyTextureInfo dst = texCopy(c, dstDesc);
-    auto* tex = asObj<TextureObj>(c, get(c, dstDesc, "texture"));
-    bool bgra = tex->format == TF::BGRA8Unorm || tex->format == TF::BGRA8UnormSrgb;
-    writeExternalPixels(q->queue, nb->rgba.data(), nb->width, nb->height,
-      origin(c, get(c, src, "origin")), boolean(c, get(c, src, "flipY")), nb->opaque,
-      dst, bgra, boolean(c, get(c, dstDesc, "premultipliedAlpha")), extent(c, ARG(2)));
-    return U(c);
-  }
+    data = nb->rgba.data();
+    srcW = nb->width;
+    srcH = nb->height;
+    alpha = nb->opaque ? wgpu::AlphaMode::Opaque : wgpu::AlphaMode::Premultiplied;
+  } else
 #endif
-  JSValueRef px = get(c, bitmap, "__pixels");
-  if (undef(c, px)) return throwErr(c, exc, "copyExternalImageToTexture: source has no decoded pixels");
-  size_t bytes, elem;
-  uint8_t* data = bytesOf(c, px, &bytes, &elem);
-  uint32_t srcW = (uint32_t)num(c, get(c, bitmap, "width"));
-  uint32_t srcH = srcW ? (uint32_t)(bytes / 4 / srcW) : 0;
-  wgpu::TexelCopyTextureInfo dst = texCopy(c, dstDesc);
-  auto* tex = asObj<TextureObj>(c, get(c, dstDesc, "texture"));
-  bool bgra = tex->format == TF::BGRA8Unorm || tex->format == TF::BGRA8UnormSrgb;
-  writeExternalPixels(q->queue, data, srcW, srcH,
-    origin(c, get(c, src, "origin")), boolean(c, get(c, src, "flipY")), false,
-    dst, bgra, boolean(c, get(c, dstDesc, "premultipliedAlpha")), extent(c, ARG(2)));
+  {
+    JSValueRef px = get(c, bitmap, "__pixels");
+    alpha = wgpu::AlphaMode::Premultiplied;
+    if (undef(c, px)) {
+      px = get(c, bitmap, "data");
+      if (JSValueGetTypedArrayType(c, px, nullptr) != kJSTypedArrayTypeUint8ClampedArray)
+        return throwErr(c, exc, "copyExternalImageToTexture: source has no decoded pixels");
+      alpha = wgpu::AlphaMode::Unpremultiplied;
+    }
+    srcW = (uint32_t)num(c, get(c, bitmap, "width"));
+    srcH = (uint32_t)num(c, get(c, bitmap, "height"));
+    size_t bytes, elem;
+    data = bytesOf(c, px, &bytes, &elem);
+    if (!data || bytes % 4 || (uint64_t)srcW * srcH != bytes / 4)
+      return throwErr(c, exc, "copyExternalImageToTexture: invalid pixel buffer");
+  }
+  if (size.depthOrArrayLayers > 1 || (uint64_t)so.x + size.width > srcW || (uint64_t)so.y + size.height > srcH)
+    return throwErr(c, exc, "copyExternalImageToTexture: source rectangle is out of bounds");
+  if (size.width && size.height && size.depthOrArrayLayers)
+    writeExternalPixels(q->queue, data, srcW, so, flipY, alpha, dst, premultiplied, size);
   return U(c);
 }
 FN(queueOnSubmittedWorkDone) {

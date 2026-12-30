@@ -1,7 +1,10 @@
+import { AudioBusyError, AudioPermissionError, oneError } from '../errors'
 import { validateCallback } from '../validateCallback'
+import { openMicrophone } from './microphone'
 import { addRemoteListener, claimNowPlaying, releaseNowPlaying } from './nowPlaying'
 import { AudioPlayer, createPlayer } from './player'
 import { Audio as unavailable } from './unavailable'
+import { microphoneSource } from './webMicrophone'
 import type {
   AudioPlaybackStatus,
   AudioPlayOptions,
@@ -10,6 +13,8 @@ import type {
   AudioRecordingStatus,
   AudioNowPlayingInfo,
   AudioRemoteCommandEvent,
+  Microphone,
+  MicrophoneOptions,
 } from './contracts'
 export type { PitchCorrectionQuality } from './contracts'
 export type * from './types'
@@ -33,6 +38,7 @@ type RecordingSession = {
   error?: Error
 }
 let recording: RecordingSession | undefined
+let streaming = false
 
 async function getRecordingPermissionStatus(): Promise<AudioRecordingPermission> {
   if (typeof window === 'undefined' || !navigator.mediaDevices?.getUserMedia)
@@ -55,9 +61,9 @@ async function microphone(): Promise<MediaStream> {
     permission = 'granted'
     return stream
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'NotAllowedError')
-      permission = 'denied'
-    throw error
+    if (!(error instanceof DOMException && error.name === 'NotAllowedError')) throw error
+    permission = 'denied'
+    throw oneError('E_AUDIO_PERMISSION', `Audio: ${error.message}`, { cause: error })
   }
 }
 async function requestRecordingPermission(): Promise<AudioRecordingPermission> {
@@ -67,7 +73,7 @@ async function requestRecordingPermission(): Promise<AudioRecordingPermission> {
     const stream = await microphone()
     stream.getTracks().forEach((track) => track.stop())
   } catch (error) {
-    if (!(error instanceof DOMException) || error.name !== 'NotAllowedError') throw error
+    if (!(error instanceof AudioPermissionError)) throw error
   }
   return permission
 }
@@ -206,12 +212,14 @@ function prepareAt(
   })
 }
 export const Audio = Object.freeze({
+  PermissionError: AudioPermissionError,
+  BusyError: AudioBusyError,
   getRecordingPermissionStatus,
   requestRecordingPermission,
   play: async (uri: string, options?: AudioPlayOptions): Promise<AudioPlaybackStatus> => {
     if (typeof window === 'undefined') return unavailable.play(uri, options)
     if (openingRecording || recording)
-      throw new Error('Audio.play: stop the current recording first')
+      throw oneError('E_AUDIO_BUSY', 'Audio.play: stop the current recording first')
     const url = new URL(uri, document.baseURI)
     if (!['https:', 'http:', 'blob:', 'data:'].includes(url.protocol))
       throw new Error('Audio.play: invalid browser audio URI')
@@ -325,8 +333,11 @@ export const Audio = Object.freeze({
   startRecording: async (): Promise<AudioRecordingStatus> => {
     if (typeof window === 'undefined') return unavailable.startRecording()
     if (player?.ended || player?.error || playbackError) clearPlayer()
-    if (player || recording || openingRecording)
-      throw new Error('Audio.startRecording: stop the current audio operation first')
+    if (player || recording || openingRecording || streaming)
+      throw oneError(
+        'E_AUDIO_BUSY',
+        'Audio.startRecording: stop the current audio operation first',
+      )
     if (!window.MediaRecorder)
       throw new Error('Audio.startRecording: MediaRecorder is unavailable')
     openingRecording = true
@@ -362,6 +373,34 @@ export const Audio = Object.freeze({
     } finally {
       openingRecording = false
     }
+  },
+  startMicrophone: async (options: MicrophoneOptions): Promise<Microphone> => {
+    if (typeof window === 'undefined') return unavailable.startMicrophone(options)
+    const source = microphoneSource(microphone)
+    return openMicrophone(
+      {
+        async start(onReady, onEnd) {
+          if (recording || openingRecording || streaming)
+            throw oneError(
+              'E_AUDIO_BUSY',
+              'Audio.startMicrophone: the microphone is already in use',
+            )
+          streaming = true
+          try {
+            await source.start(onReady, onEnd)
+          } catch (error) {
+            streaming = false
+            throw error
+          }
+        },
+        read: source.read,
+        stop: () =>
+          source.stop().finally(() => {
+            streaming = false
+          }),
+      },
+      options,
+    )
   },
   getRecordingStatus: async (): Promise<AudioRecordingStatus> => recordingStatus(),
   pauseRecording: async (): Promise<AudioRecordingStatus> =>

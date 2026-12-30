@@ -1,3 +1,4 @@
+import { oneError } from '../errors'
 import { appIsActive, ATTrackingManager, Bundle, trackingUsage } from './sdk'
 import type { AppTrackingPermissionStatus } from './contracts'
 
@@ -11,18 +12,17 @@ function status(): AppTrackingPermissionStatus {
 async function request(): Promise<AppTrackingPermissionStatus> {
   const usage = Bundle.main.object('NSUserTrackingUsageDescription')
   if (typeof usage !== 'string' || !usage.trim()) {
-    throw Object.assign(new Error(`AppTracking.requestPermission: ${trackingUsage}`), {
-      code: 'E_APP_TRACKING_MANIFEST',
-    })
+    throw oneError(
+      'E_APP_TRACKING_MANIFEST',
+      `AppTracking.requestPermission: ${trackingUsage}`,
+    )
   }
   const current = status()
   if (current !== 'notDetermined') return current
   if (!(await appIsActive())) {
-    throw Object.assign(
-      new Error('AppTracking.requestPermission: request while the app is active'),
-      {
-        code: 'E_APP_TRACKING_INACTIVE',
-      },
+    throw oneError(
+      'E_APP_TRACKING_INACTIVE',
+      'AppTracking.requestPermission: request while the app is active',
     )
   }
   return ATTrackingManager.requestTrackingAuthorization()

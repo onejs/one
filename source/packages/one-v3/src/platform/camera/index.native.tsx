@@ -8,6 +8,7 @@ import {
   useState,
   type Ref,
 } from 'react'
+import { nativeOneError, oneError } from '../errors'
 import NativeCamera, { Commands } from '../specs/OneNativeCameraNativeComponent.native'
 import { nativeViewProps } from '../viewAttributes'
 import { checkFrameWidth, processorWorker } from './frameProcessor'
@@ -61,14 +62,10 @@ function allocateRequestId() {
   return nextRequestId++
 }
 
-function codedError(code: string, message: string) {
-  return Object.assign(new Error(message), { code })
-}
-
 // native failures arrive as "<code>: <message>", the same form nitro rejects with.
 function nativeError(value: string) {
   const coded = /^((?:E|ERR)_[A-Z0-9_]+): ([\s\S]*)$/.exec(value)
-  return coded ? codedError(coded[1], coded[2]) : new Error(value)
+  return coded ? nativeOneError(coded[1], coded[2]) : new Error(value)
 }
 
 function cameraState(value: string): CameraState {
@@ -210,7 +207,7 @@ export function Camera<Result = unknown>({
   useEffect(() => {
     const requests = pending.current
     return () => {
-      const error = codedError('E_CAMERA_UNMOUNTED', 'Camera unmounted during capture')
+      const error = oneError('E_CAMERA_UNMOUNTED', 'Camera unmounted during capture')
       for (const request of requests.values()) request.reject(error)
       requests.clear()
       const current = take.current
@@ -235,7 +232,7 @@ export function Camera<Result = unknown>({
           return Promise.reject(new TypeError('takePicture base64 must be a boolean'))
         const view = nativeRef.current
         if (!view)
-          return Promise.reject(codedError('E_CAMERA_UNMOUNTED', 'Camera is not mounted'))
+          return Promise.reject(oneError('E_CAMERA_UNMOUNTED', 'Camera is not mounted'))
         const requestId = allocateRequestId()
         return new Promise<CameraCapturedPicture>((resolve, reject) => {
           pending.current.set(requestId, { resolve, reject, base64 })
@@ -247,10 +244,10 @@ export function Camera<Result = unknown>({
         if (typeof audio !== 'boolean')
           return Promise.reject(new TypeError('startRecording audio must be a boolean'))
         if (!view)
-          return Promise.reject(codedError('E_CAMERA_UNMOUNTED', 'Camera is not mounted'))
+          return Promise.reject(oneError('E_CAMERA_UNMOUNTED', 'Camera is not mounted'))
         if (take.current && !take.current.done)
           return Promise.reject(
-            codedError('E_CAMERA_RECORD', 'Camera is already recording'),
+            oneError('E_CAMERA_RECORD', 'Camera is already recording'),
           )
         const id = allocateRequestId()
         let finish!: NonNullable<typeof take.current>['finish']
@@ -275,9 +272,9 @@ export function Camera<Result = unknown>({
         const view = nativeRef.current
         const current = take.current
         if (!view)
-          return Promise.reject(codedError('E_CAMERA_UNMOUNTED', 'Camera is not mounted'))
+          return Promise.reject(oneError('E_CAMERA_UNMOUNTED', 'Camera is not mounted'))
         if (!current)
-          return Promise.reject(codedError('E_CAMERA_RECORD', 'Camera is not recording'))
+          return Promise.reject(oneError('E_CAMERA_RECORD', 'Camera is not recording'))
         if (!current.done) Commands.stopRecording(view, current.id)
         return current.finished
       },

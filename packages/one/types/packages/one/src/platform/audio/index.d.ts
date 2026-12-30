@@ -1,11 +1,14 @@
+import { AudioBusyError, AudioPermissionError } from "../errors.js";
 import { AudioPlayer, createPlayer } from "./player.js";
-import type { AudioPlaybackStatus, AudioPlayOptions, AudioRecordingPermission, AudioRecordingResult, AudioRecordingStatus, AudioNowPlayingInfo, AudioRemoteCommandEvent } from "./contracts.js";
+import type { AudioPlaybackStatus, AudioPlayOptions, AudioRecordingPermission, AudioRecordingResult, AudioRecordingStatus, AudioNowPlayingInfo, AudioRemoteCommandEvent, Microphone, MicrophoneOptions } from "./contracts.js";
 export type { PitchCorrectionQuality } from "./contracts.js";
 export type * from "./types.js";
 export type * from "./unavailable.js";
 declare function getRecordingPermissionStatus(): Promise<AudioRecordingPermission>;
 declare function requestRecordingPermission(): Promise<AudioRecordingPermission>;
 export declare const Audio: Readonly<{
+    PermissionError: typeof AudioPermissionError;
+    BusyError: typeof AudioBusyError;
     getRecordingPermissionStatus: typeof getRecordingPermissionStatus;
     requestRecordingPermission: typeof requestRecordingPermission;
     play: (uri: string, options?: AudioPlayOptions) => Promise<AudioPlaybackStatus>;
@@ -15,6 +18,7 @@ export declare const Audio: Readonly<{
     seek: (positionMs: number) => Promise<AudioPlaybackStatus>;
     stop: () => Promise<void>;
     startRecording: () => Promise<AudioRecordingStatus>;
+    startMicrophone: (options: MicrophoneOptions) => Promise<Microphone>;
     getRecordingStatus: () => Promise<AudioRecordingStatus>;
     pauseRecording: () => Promise<AudioRecordingStatus>;
     resumeRecording: () => Promise<AudioRecordingStatus>;

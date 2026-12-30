@@ -60,10 +60,11 @@ constexpr size_t kStats = 256;
   JSObjectRef _inputWake;
   BOOL _displaying;
   BOOL _onDemand;
+  CFTimeInterval _queuedAt;
   std::atomic<bool> _paused;
   std::atomic<bool> _dirty, _settling;
   std::atomic<bool> _wakeOnStats;
-  uint64_t _lastRenderedTick;
+  std::atomic<uint64_t> _lastRenderedTick;
   std::atomic<double> _pendingFrameTime;
   uint32_t _width, _height, _configuredWidth, _configuredHeight;
   std::mutex _publication;
@@ -96,7 +97,7 @@ constexpr size_t kStats = 256;
   _context = context;
   _paused.store(false, std::memory_order_relaxed);
   _dirty.store(true, std::memory_order_relaxed);
-  _lastRenderedTick = UINT64_MAX;
+  _lastRenderedTick.store(UINT64_MAX, std::memory_order_relaxed);
   _pendingFrameTime.store(0, std::memory_order_relaxed);
   __weak PeachWorldPlayer* weakSelf = self;
   _interaction->setOnInput([weakSelf]() {
@@ -157,13 +158,16 @@ constexpr size_t kStats = 256;
 
 - (BOOL)queueFrameAt:(CFTimeInterval)time {
   if (!_displaying || !_pan.view.window) return NO;
+  // the post-mount pass also picks up worlds that just joined the window.
+  if (_queuedAt == time) return YES;
   if (_onDemand || _paused.load(std::memory_order_relaxed)) {
     const auto ticks = readTicks(_world);
-    const bool newTick = ticks.current && ticks.current->number != _lastRenderedTick;
+    const bool newTick = ticks.current && ticks.current->number != _lastRenderedTick.load(std::memory_order_relaxed);
     const bool cameraMoving = _interaction && _interaction->hasCameraMotion();
     if (!newTick && !cameraMoving && !_dirty.load(std::memory_order_relaxed) &&
         !_settling.load(std::memory_order_relaxed)) return NO;
   }
+  _queuedAt = time;
   if (_pendingFrameTime.exchange(time, std::memory_order_relaxed) == 0)
     [self performSelector:@selector(renderPendingFrame) onThread:compositor() withObject:nil waitUntilDone:NO];
   return YES;
@@ -207,8 +211,7 @@ constexpr size_t kStats = 256;
     }
     if (!maybeSettings) return;
     const auto& settings = *maybeSettings;
-    const bool newTick = ticks.current->number != _lastRenderedTick;
-    _lastRenderedTick = ticks.current->number;
+    const bool newTick = ticks.current->number != _lastRenderedTick.exchange(ticks.current->number, std::memory_order_relaxed);
     if (_dirty.exchange(false, std::memory_order_relaxed) || newTick || _interaction->hasCameraMotion())
       _renderer->wake();
     const auto sample = std::chrono::steady_clock::now() +
@@ -235,8 +238,7 @@ constexpr size_t kStats = 256;
     const auto stats = _renderer->draw(ticks, settings, _targets, frame.texture, sample, *_interaction);
     _settling.store(_renderer->settling(), std::memory_order_relaxed);
     if (!stats || _surface.Present() != wgpu::Status::Success) return;
-    _interaction->publish(ticks, stats->views);
-    _interaction->presented(stats->primaryPose);
+    _interaction->publish(ticks, *stats);
     const auto encode = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     const double interval = _last ? (displayTime - _last) * 1000 : 0;
     _last = displayTime;

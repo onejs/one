@@ -1,1 +1,1 @@
-function e(){return Promise.reject(Object.assign(new Error("DocumentPicker.getDirectory needs a macOS build"),{code:"E_DOCUMENT_PICKER_UNAVAILABLE"}))}export{e as getDirectory};
+import{oneError as e}from"../errors.js";function t(){return Promise.reject(e("E_DOCUMENT_PICKER_UNAVAILABLE","DocumentPicker.getDirectory needs a macOS build"))}export{t as getDirectory};

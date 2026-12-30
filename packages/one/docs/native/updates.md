@@ -50,7 +50,7 @@ export function useDownloadUpdates() {
 | Ed25519 + SHA-256 verification | `check()` and `fetch()` verify the detached Ed25519 signature over the exact manifest bytes against the binary's embedded public key, check that `runtimeVersion` and `bundleIdentifier` match, and verify every downloaded file's SHA-256 hash before staging. A `404` or older/mismatched manifest resolves `{ type: 'none' }`. |
 | Module updates | A binary whose embedded contract matches the signed manifest’s `modules.contract` loads changed modules over the compiled app. Other compatible binaries load the whole-app launch asset. |
 | Reload | On iOS `One.Updates.reload()` destroys and recreates the embedded Bun runtime in the same process and boots the newest staged update. On Android it restarts the app process, which boots the newest staged update. |
-| Automatic rollback | One confirms a trial update after its first route renders. If the process exits first, the next cold launch selects a previous proven update or the embedded binary. |
+| Automatic rollback | One confirms a trial update after its first route renders. If it throws before that, the app reloads at once into the previous proven update or the embedded binary. If the process exits first, the next cold launch does the same. |
 | Retention | After a healthy launch, One keeps the active update, the previous fallback candidate, and the newest staged update, pruning older files automatically. |
 | Disabled builds | In debug builds or builds compiled without `updates.url` and `ONE_UPDATES_PUBLIC_KEY`, `isEnabled` is `false` and `check()`, `fetch()`, and `reload()` reject with `E_UPDATES_DISABLED`. |
 

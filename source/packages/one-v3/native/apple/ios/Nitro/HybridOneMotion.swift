@@ -45,7 +45,7 @@ final class HybridOneMotion: HybridOneMotionSpec {
         return
       }
       guard self.isAvailable(sensor) else {
-        onError("E_MOTION_UNAVAILABLE", "Motion.addListener: \(sensor) is unavailable on this device")
+        onError("E_MOTION_UNAVAILABLE", "Motion.addListener: \(sensor.stringValue) is unavailable on this device")
         return
       }
       self.listeners[id] = Listener(

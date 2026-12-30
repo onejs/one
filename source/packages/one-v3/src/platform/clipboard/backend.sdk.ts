@@ -7,6 +7,7 @@ import { NSUTF8StringEncoding } from 'one/ios/Foundation/NSUTF8StringEncoding'
 import { URL } from 'one/ios/Foundation/URL'
 import { UIImage } from 'one/ios/UIKit/UIImage'
 import { UIPasteboard } from 'one/ios/UIKit/UIPasteboard'
+import { oneError } from '../errors'
 import type { OneClipboard } from '../specs/OneClipboard.nitro'
 import type { ClipboardSnapshot } from '@one/runtime/web/dom-clipboard'
 import type { SDKHandle } from 'one/ios-runtime'
@@ -91,9 +92,7 @@ const backend = {
       : null
     const image = data ? UIImage.initData(data) : null
     if (!image) {
-      throw Object.assign(new Error('Clipboard.setImage: not decodable image data'), {
-        code: 'E_CLIPBOARD_SET',
-      })
+      throw oneError('E_CLIPBOARD_SET', 'Clipboard.setImage: not decodable image data')
     }
     UIPasteboard.general.image = image
   },

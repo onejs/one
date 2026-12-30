@@ -13,6 +13,7 @@ export interface ColumnView<T extends ArrayBufferView> {
 export type WorldFeature = 0 | 1 | 2 | 3 | 4
 
 export interface NativeWorld {
+  readonly index16?: boolean
   (
     op: Op.AddColumn,
     component: number,

@@ -1,24 +1,4 @@
-import{recordOf as s}from"../assets.js";var u=`
-struct ProbeRegion {
-  centerGain: vec4f,
-  extentBlend: vec4f,
-  levels: vec4f,
-}
-
-struct EnvironmentFrame {
-  skybox: vec4f,
-  rayleigh: vec4f,
-  mie: vec4f,
-  ozone: vec4f,
-  ground: vec4f,
-  probes: array<ProbeRegion, 4>,
-}
-
-@group(2) @binding(4) var<uniform> environment: EnvironmentFrame;
-@group(2) @binding(5) var skyFaces: texture_cube<f32>;
-@group(2) @binding(6) var probeFaces: texture_2d_array<f32>;
-@group(2) @binding(7) var environmentSampler: sampler;
-
+import{recordOf as c}from"../assets.js";import{cachedPostPipeline as y}from"./post.js";var d=`
 fn atmosphere(ray: vec3f) -> vec3f {
   let radius = environment.mie.z;
   let height = environment.mie.w;
@@ -62,13 +42,28 @@ fn atmosphere(ray: vec3f) -> vec3f {
   let ground = environment.ground.rgb * exp(-extinction) * max(0.05, dot(normalize(eye), sun));
   return max(vec3f(0.0), (scatter * 17.0 + select(vec3f(0.0), ground, hitsGround)) * tint * exposure);
 }
+`,p=a=>`
+struct ProbeRegion {
+  centerGain: vec4f,
+  extentBlend: vec4f,
+  levels: vec4f,
+}
+
+struct EnvironmentFrame {
+  skybox: vec4f,
+  rayleigh: vec4f,
+  mie: vec4f,
+  ozone: vec4f,
+  ground: vec4f,
+  probes: array<ProbeRegion, 4>,
+}
+
+${a?d:""}
 
 fn environmentSky(ray: vec3f, background: vec3f, spread: f32) -> vec3f {
   var rgb = background;
   let sky = environment.skybox;
-  if (sky.w < 1.0 && environment.rayleigh.w > 0.0) {
-    rgb = mix(rgb, atmosphere(ray), environment.rayleigh.w);
-  }
+  ${a?"if (sky.w < 1.0 && environment.rayleigh.w > 0.0) { rgb = mix(rgb, atmosphere(ray), environment.rayleigh.w); }":""}
   if (sky.w > 0.0) {
     let d = vec3f(sky.x * ray.x - sky.y * ray.z, ray.y, sky.y * ray.x + sky.x * ray.z);
     let lod = clamp(spread / 1.3, 0.0, 1.0) * f32(textureNumLevels(skyFaces) - 1u);
@@ -77,6 +72,7 @@ fn environmentSky(ray: vec3f, background: vec3f, spread: f32) -> vec3f {
   return rgb;
 }
 
+`,f=`
 fn probeCoordinates(d: vec3f) -> vec3f {
   let a = abs(d);
   var face: f32;
@@ -116,7 +112,15 @@ fn probeLight(world: vec3f, ray: vec3f, spread: f32) -> vec4f {
   }
   return vec4f(sampled / max(1e-5, total), min(1.0, total));
 }
-`,m=`
+`,v=(a,e)=>`
+${p(a)}
+@group(2) @binding(4) var<uniform> environment: EnvironmentFrame;
+@group(2) @binding(5) var skyFaces: texture_cube<f32>;
+@group(2) @binding(6) var probeFaces: texture_2d_array<f32>;
+@group(2) @binding(7) var environmentSampler: sampler;
+
+${e?f:"fn probeLight(world: vec3f, ray: vec3f, spread: f32) -> vec4f { return vec4f(0.0); }"}
+`,x=`
 struct Vertex { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var linearSampler: sampler;
@@ -127,4 +131,4 @@ struct Vertex { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 @fragment fn fragment(in: Vertex) -> @location(0) vec4f {
   return textureSampleLevel(source, linearSampler, in.uv, 0.0);
 }
-`,a=class o{shader=u;layout;emptyLayout;sampler;emptySky;emptyProbe;emptyVolume;mip;textureIds=new Set;neutral;static async create(e,i,r,n="rgba16float"){let t=e.createShaderModule({code:m}),l=await e.createRenderPipelineAsync({layout:"auto",vertex:{module:t,entryPoint:"vertex"},fragment:{module:t,entryPoint:"fragment",targets:[{format:n}]}});return new o(e,i,r,l)}constructor(e,i,r,n){let t=GPUShaderStage.FRAGMENT;this.layout=e.createBindGroupLayout({entries:[...i,{binding:4,visibility:t,buffer:{type:"uniform",minBindingSize:272}},{binding:5,visibility:t,texture:{viewDimension:"cube"}},{binding:6,visibility:t,texture:{viewDimension:"2d-array"}},{binding:7,visibility:t,sampler:{type:"filtering"}},...r?[{binding:8,visibility:t,buffer:{minBindingSize:272}},{binding:9,visibility:t,texture:{}},{binding:10,visibility:t,texture:{}}]:[]]}),this.emptyLayout=e.createBindGroupLayout({entries:[]}),this.sampler=e.createSampler({minFilter:"linear",magFilter:"linear",mipmapFilter:"linear"}),this.neutral=e.createTexture({size:[1,1,6],format:"rgba8unorm",usage:GPUTextureUsage.TEXTURE_BINDING}),this.emptySky=this.neutral.createView({dimension:"cube"}),this.emptyProbe=this.neutral.createView({dimension:"2d-array"}),r&&(this.emptyVolume=this.neutral.createView({dimension:"2d",arrayLayerCount:1})),this.mip=n}assets(e){let i=[];if(e)for(let r of this.textureIds)s(r)?.state==="ready"&&i.push({id:r,view:e.get({id:r,kind:"cube",srgb:!0}).view});return{layout:this.layout,sampler:this.sampler,emptySky:this.emptySky,emptyProbe:this.emptyProbe,emptyVolume:this.emptyVolume,mip:this.mip,cubes:i}}};export{a as EnvironmentGpu,u as environmentWGSL};
+`,u=new WeakMap,m=class a{shader;layout;emptyLayout;sampler;emptySky;emptyProbe;emptyVolume;mip;textureIds=new Set;neutral;static async create(e,o,t,l,s,n="rgba16float"){let i=await y(e,`environment/mip/${n}`,()=>{let r=e.createShaderModule({code:x});return{layout:"auto",vertex:{module:r,entryPoint:"vertex"},fragment:{module:r,entryPoint:"fragment",targets:[{format:n}]}}});return new a(e,o,t,i,v(l,s))}constructor(e,o,t,l,s){this.shader=s;let n=u.get(e);n||u.set(e,n=new Map);let i=n.get(t);if(!i){let r=GPUShaderStage.FRAGMENT;i={layout:e.createBindGroupLayout({entries:[...o,{binding:4,visibility:r,buffer:{type:"uniform",minBindingSize:272}},{binding:5,visibility:r,texture:{viewDimension:"cube"}},{binding:6,visibility:r,texture:{viewDimension:"2d-array"}},{binding:7,visibility:r,sampler:{type:"filtering"}},...t?[{binding:8,visibility:r,buffer:{minBindingSize:272}},{binding:9,visibility:r,texture:{}},{binding:10,visibility:r,texture:{}}]:[]]}),empty:e.createBindGroupLayout({entries:[]})},n.set(t,i)}this.layout=i.layout,this.emptyLayout=i.empty,this.sampler=e.createSampler({minFilter:"linear",magFilter:"linear",mipmapFilter:"linear"}),this.neutral=e.createTexture({size:[1,1,6],format:"rgba8unorm",usage:GPUTextureUsage.TEXTURE_BINDING}),this.emptySky=this.neutral.createView({dimension:"cube"}),this.emptyProbe=this.neutral.createView({dimension:"2d-array"}),t&&(this.emptyVolume=this.neutral.createView({dimension:"2d",arrayLayerCount:1})),this.mip=l}assets(e){let o=[];if(e)for(let t of this.textureIds)c(t)?.state==="ready"&&o.push({id:t,view:e.get({id:t,kind:"cube",srgb:!0}).view});return{layout:this.layout,sampler:this.sampler,emptySky:this.emptySky,emptyProbe:this.emptyProbe,emptyVolume:this.emptyVolume,mip:this.mip,cubes:o}}};export{m as EnvironmentGpu,p as environmentSkyWGSL};

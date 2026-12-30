@@ -86,7 +86,7 @@ const flags = {
   'signing-identity': {
     type: 'string',
     label: 'name',
-    help: 'macOS code signing identity (default: ad hoc)',
+    help: 'macOS code signing identity (default: ad hoc), or a Windows signing certificate',
   },
   'provisioning-profile': {
     type: 'string',
@@ -97,7 +97,7 @@ const flags = {
   version: {
     type: 'string',
     label: 'version',
-    help: 'macOS or Android release version, MAJOR.MINOR.PATCH',
+    help: 'macOS, Android or Windows release version, MAJOR.MINOR.PATCH',
   },
   'build-number': {
     type: 'string',
@@ -107,7 +107,7 @@ const flags = {
   'update-feed': {
     type: 'string',
     label: 'url',
-    help: 'macOS release update feed, an HTTPS URL ending in appcast.xml',
+    help: 'macOS or Windows update feed, an HTTPS URL ending in appcast.xml or .appinstaller',
   },
   'package-only': {
     type: 'boolean',
@@ -238,6 +238,8 @@ export const macBuildFlags = [
 ] as const
 
 export const androidBuildFlags = ['version', 'build-number', 'signing-key'] as const
+
+export const windowsBuildFlags = ['signing-identity', 'version', 'update-feed'] as const
 
 type Flag = keyof typeof flags
 type Definition = {

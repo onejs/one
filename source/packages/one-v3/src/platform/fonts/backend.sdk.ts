@@ -1,3 +1,4 @@
+import { oneError, type OneError } from '../errors'
 import { SDKHandle } from '../sdk/wire'
 import {
   classifyScheme,
@@ -31,8 +32,11 @@ import type { OneFonts } from '../specs/OneFonts.nitro'
 // file, register it for the process, then check the name. only the observed
 // schemes ship: file:// is used as is, http(s):// is downloaded to
 // Caches/one-fonts/<sha256 of url>.<ext>.
-function fontsError(code: string, detail: string): Error {
-  return Object.assign(new Error(`Fonts.load: ${detail}`), { code: `E_FONTS_${code}` })
+function fontsError(
+  code: 'DOWNLOAD' | 'NAME' | 'REGISTER' | 'URI',
+  detail: string,
+): OneError {
+  return oneError(`E_FONTS_${code}`, `Fonts.load: ${detail}`)
 }
 
 // synchronous and live, so it is also true for embedded and system fonts:

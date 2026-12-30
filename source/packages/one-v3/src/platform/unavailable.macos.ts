@@ -1,3 +1,13 @@
+import {
+  ContactsNotFoundError,
+  ContactsPermissionError,
+  LocationPermissionError,
+  LocationUnavailableError,
+  MotionPermissionError,
+  PhotoLibraryNotFoundError,
+  PhotoLibraryPermissionError,
+  PurchaseConnectionError,
+} from './errors'
 import { unavailableOnMac } from './nativeError'
 import { activityContentState } from './widgets/view'
 import type { ContactsPermissionStatus } from './contacts/types'
@@ -42,6 +52,8 @@ export const Barometer = Object.freeze({
 })
 
 export const Contacts = Object.freeze({
+  PermissionError: ContactsPermissionError,
+  NotFoundError: ContactsNotFoundError,
   getPermissionStatus: (): ContactsPermissionStatus => 'denied',
   requestPermission: reject('Contacts.requestPermission'),
   pickContact: reject('Contacts.pickContact'),
@@ -62,6 +74,8 @@ export const LightSensor = Object.freeze({
 })
 
 export const Location = Object.freeze({
+  PermissionError: LocationPermissionError,
+  UnavailableError: LocationUnavailableError,
   getPermissionStatus: (): LocationPermissionStatus => 'denied',
   requestWhenInUsePermission: reject('Location.requestWhenInUsePermission'),
   requestAlwaysAuthorization: reject('Location.requestAlwaysAuthorization'),
@@ -85,6 +99,7 @@ export const MapServices = Object.freeze({
 })
 
 export const Motion = Object.freeze({
+  PermissionError: MotionPermissionError,
   getAvailability: () => ({
     accelerometer: false,
     gyroscope: false,
@@ -105,6 +120,8 @@ export const Pedometer = Object.freeze({
 })
 
 export const PhotoLibrary = Object.freeze({
+  PermissionError: PhotoLibraryPermissionError,
+  NotFoundError: PhotoLibraryNotFoundError,
   getAddPermissionStatus: (): PhotoLibraryPermissionStatus => 'denied',
   getReadPermissionStatus: (): PhotoLibraryPermissionStatus => 'denied',
   requestAddPermission: reject('PhotoLibrary.requestAddPermission'),
@@ -133,6 +150,7 @@ export const PhotoLibrary = Object.freeze({
 })
 
 export const Purchases = Object.freeze({
+  ConnectionError: PurchaseConnectionError,
   getProducts: reject('Purchases.getProducts'),
   purchase: reject('Purchases.purchase'),
   getCurrentEntitlements: reject('Purchases.getCurrentEntitlements'),

@@ -376,7 +376,7 @@ async function installVerifiedTarballLocked(
   const staging = fs.mkdtempSync(path.join(parent, stagingPrefix))
   const archivePath = localPath ?? path.join(staging, 'archive')
   const { pathname } = new URL(url)
-  const zip = pathname.endsWith('.zip')
+  const zip = tarball.extractZip !== undefined || pathname.endsWith('.zip')
   // each try unpacks as it downloads, into a directory of its own.
   const unpackings: TarballUnpacking[] = []
   const follower = {

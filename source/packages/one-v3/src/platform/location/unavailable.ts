@@ -1,3 +1,8 @@
+import {
+  LocationPermissionError,
+  LocationUnavailableError,
+  type OneError,
+} from '../errors'
 import { missingNativeBuild } from '../nativeError'
 import { assertIdentifier, assertRegion, assertRegionListener } from './validation'
 import type {
@@ -17,12 +22,13 @@ export type {
   RegionCenter,
   RegionState,
 }
-type LocationWatchError = Error & { code: string }
 export interface RegionSubscription {
   remove(): void
 }
 
 export const Location = Object.freeze({
+  PermissionError: LocationPermissionError,
+  UnavailableError: LocationUnavailableError,
   getPermissionStatus: (): LocationPermissionStatus => 'denied',
   requestWhenInUsePermission: (): Promise<LocationPermissionStatus> =>
     Promise.resolve('denied'),
@@ -33,7 +39,7 @@ export const Location = Object.freeze({
   watchPosition:
     (
       _onPosition: (position: LocationPosition) => void,
-      _onError: (error: LocationWatchError) => void,
+      _onError: (error: OneError) => void,
       _options: { background?: boolean } = {},
     ): (() => void) =>
     () => {},

@@ -62,6 +62,7 @@ export const CommitOp = {
   domListen: opCode('domListen'),
   remove: opCode('remove'),
   activityVisibility: opCode('activityVisibility'),
+  seen: opCode('seen'),
 }
 
 const templateOp = /* @__PURE__ */ opCode('instantiateTemplate')
@@ -396,6 +397,13 @@ export class Commit {
   setRoot(node: PeachNode) {
     this.append(CommitOp.root, node)
   }
+  // elements of earlier commits have styles to start a transition from
+  seen() {
+    this.append(CommitOp.seen)
+  }
+  get creates() {
+    return this.nodes > 0
+  }
   commit() {
     this.lastContainer = undefined
     if (this.responders.length) {
@@ -578,6 +586,7 @@ function replayCommit(
           txn.removeRecognizer(handle(row[1]!, row[2]!, recognizers))
           break
         case CommitOp.clearResponders:
+        case CommitOp.seen:
           break
         case CommitOp.resource:
           break

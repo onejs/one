@@ -55,7 +55,7 @@ const worldFeatureFunctions = {
   environment:
     /(peach::world::environmentAssets<|^peach::world::Renderer::(?:bindEnvironment|captureProbes|updateLightProbes|relightProbes)\\28)/,
   lighting:
-    /^peach::world::Renderer::(?:collectAreaLights|drawDepthOverlays|hideOccluded|captureOccluders)\\28/,
+    /^peach::world::Renderer::(?:collectAreaLights|drawDepthOverlays|hideOccluded|captureOccluders|prepareSsr|captureSsr)\\28/,
 }
 export const worldFeatures = [
   'animation',
@@ -363,6 +363,8 @@ export async function buildWorldWasm(
     '--no-inline=*Renderer::relightProbes*',
     '--no-inline=*Renderer::collectAreaLights*',
     '--no-inline=*Renderer::drawDepthOverlays*',
+    '--no-inline=*Renderer::prepareSsr*',
+    '--no-inline=*Renderer::captureSsr*',
     '-Oz',
     '--merge-similar-functions',
     '--converge',

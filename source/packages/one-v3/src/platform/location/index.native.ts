@@ -1,3 +1,9 @@
+import {
+  LocationPermissionError,
+  LocationUnavailableError,
+  type OneError,
+  nativeOneError,
+} from '../errors'
 import { rethrowNativeError } from '../nativeError'
 import { createNativeService } from '../serviceDriver.native'
 import { assertIdentifier, assertRegion, assertRegionListener } from './validation'
@@ -47,11 +53,9 @@ function getCurrentPosition(): Promise<LocationPosition> {
   return native().getCurrentPosition().catch(rethrowNativeError)
 }
 
-type LocationWatchError = Error & { code: string }
-
 function watchPosition(
   onPosition: (position: LocationPosition) => void,
-  onError: (error: LocationWatchError) => void,
+  onError: (error: OneError) => void,
   options: { background?: boolean } = {},
 ): () => void {
   let active = true
@@ -60,7 +64,7 @@ function watchPosition(
       if (active) onPosition(position)
     },
     (code, message) => {
-      if (active) onError(Object.assign(new Error(message), { code }))
+      if (active) onError(nativeOneError(code, message))
     },
     options.background === true,
   )
@@ -122,6 +126,8 @@ function addDidExitRegionListener(
 }
 
 export const Location = Object.freeze({
+  PermissionError: LocationPermissionError,
+  UnavailableError: LocationUnavailableError,
   getPermissionStatus,
   requestWhenInUsePermission,
   requestAlwaysAuthorization,
