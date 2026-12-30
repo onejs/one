@@ -157,7 +157,7 @@ function Measure-App($Name, $Title, $Bundle, [scriptblock]$Exercise) {
     Write-Host "Closing the $Title window"
     if (-not [Desktop]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) -or
         -not $process.WaitForExit(10000) -or $process.ExitCode -ne 0) {
-      throw 'One did not stop cleanly when its window closed'
+      throw "One did not stop cleanly when its window closed (exit $($process.ExitCode))"
     }
   } catch {
     $failures.Add("$Name failed. $($_.Exception.Message)")

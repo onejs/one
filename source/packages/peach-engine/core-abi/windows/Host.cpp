@@ -135,6 +135,8 @@ class Host {
  public:
   explicit Host(napi_env env) : env_(env) {}
   ~Host() {
+    // WinUI still reports the pointer leaving while it shuts down, after the core is gone
+    surface_ = 0;
     if (events_) napi_delete_reference(env_, std::exchange(events_, nullptr));
     virtualViews_.clear();
     accessibility_.close();
