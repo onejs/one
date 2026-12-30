@@ -74,9 +74,11 @@ private:
     peach::css::Records sampled;
     bool pending = false;
     uint16_t presented = 0;
+    // the box a presented percentage was resolved against
+    std::optional<std::array<double, 2>> presentedBox;
 
     void sample(double time, double width, double height);
-    void present(CssHost&, int slot);
+    void present(CssHost&, int slot, double width, double height);
     void stop(CssHost&, int slot);
   };
   struct FilterTween {

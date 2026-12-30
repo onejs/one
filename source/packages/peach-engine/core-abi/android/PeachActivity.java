@@ -1220,6 +1220,7 @@ public class PeachActivity extends PeachActivityBase {
     if (PeachStack.transitions > 0) left.add("a screen transition");
     writer.println("one-unsettled: " + String.join(", ", left));
     writer.println("one-ran-script: " + (testScript() != null));
+    writer.println("one-density: " + getResources().getDisplayMetrics().density);
   }
 
   private boolean finishDisplayFrame(double displayTime) {

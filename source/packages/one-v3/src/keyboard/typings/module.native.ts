@@ -1,5 +1,3 @@
-import type { TextInputProps } from '../../platform/universal/TextInput/textInputTypes'
-
 export type KeyboardSubscription = { remove(): void }
 
 // Event module declarations
@@ -18,7 +16,21 @@ export type KeyboardEventData = {
   /** Tag of the focused `TextInput`. */
   target: number
   /** `keyboardType` property from focused `TextInput`. */
-  type: NonNullable<TextInputProps['keyboardType']>
+  type:
+    | 'default'
+    | 'email-address'
+    | 'numeric'
+    | 'phone-pad'
+    | 'number-pad'
+    | 'decimal-pad'
+    | 'url'
+    | 'ascii-capable'
+    | 'numbers-and-punctuation'
+    | 'name-phone-pad'
+    | 'twitter'
+    | 'web-search'
+    | 'ascii-capable-number-pad'
+    | 'visible-password'
   /** Keyboard appearance. Can be one of `dark` or `light`. */
   appearance: 'dark' | 'light'
 }

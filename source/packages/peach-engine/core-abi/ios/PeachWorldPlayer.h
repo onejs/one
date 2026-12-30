@@ -6,6 +6,13 @@
 @interface PeachWorldPan : UIPanGestureRecognizer
 @end
 
+// dawn waits for a drawable with its device locked, which stalls every other thread's gpu calls.
+// the compositor waits here first and dawn takes the one it got.
+@interface PeachWorldLayer : CAMetalLayer
+- (void)awaitDrawable;
+- (void)dropDrawable;
+@end
+
 @interface PeachWorldPlayer : NSObject
 - (BOOL)queueFrameAt:(CFTimeInterval)time;
 - (void)stop;

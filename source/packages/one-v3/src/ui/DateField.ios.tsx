@@ -15,11 +15,11 @@ import { changeDetails } from './primitives/changeDetails'
 export type { DateFieldProps, DateFieldType } from './dateFieldTypes'
 export type { InputState as DateFieldState } from './inputTypes'
 
-const COMPONENTS = {
+const COMPONENTS: Record<DateFieldType, 'date' | 'hourAndMinute' | 'dateAndTime'> = {
   date: 'date',
   time: 'hourAndMinute',
   'datetime-local': 'dateAndTime',
-} satisfies Record<DateFieldType, string>
+}
 
 const EARLIEST = new Date(-8.64e15)
 const LATEST = new Date(8.64e15)

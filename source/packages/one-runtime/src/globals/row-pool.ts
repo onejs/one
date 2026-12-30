@@ -14,7 +14,7 @@ export type PlannedRow = {
 
 export type RowPool = {
   plan(
-    indices: readonly number[],
+    indices: ArrayLike<number>,
     getKey: (index: number) => string | undefined,
     getType: (index: number) => string,
     isPinned: (index: number) => boolean,

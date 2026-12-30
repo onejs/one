@@ -89,6 +89,8 @@ export interface NativeScene extends WorldInput {
   (op: 12, camera: number): Float32Array
   (op: 13): Uint32Array | undefined
   (op: 14): Float32Array
+  (op: 16, enabled: boolean): void
+  (op: 17): Float32Array
 }
 
 // a native host that reads no pointers itself, so the page forwards the canvas's pointer events

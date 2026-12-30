@@ -114,7 +114,7 @@ public:
     void ensureTextBlobCachePopulated();
 
     void createEllipsis(SkScalar maxWidth, const SkString& ellipsis, bool ltr);
-    void createSoftHyphen();
+    void createSoftHyphen(SkScalar maxWidth = SK_ScalarInfinity);
 
     // For testing internal structures
     void scanStyles(StyleType style, const RunStyleVisitor& visitor);

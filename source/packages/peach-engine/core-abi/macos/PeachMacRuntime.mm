@@ -1808,7 +1808,8 @@ id foundationValue(JSContextRef context, JSValueRef value) {
 #if PEACH_NATIVE_DRAWING
   } else if ([op isEqualToString:@"drawingAPI"]) {
     auto& runtime = static_cast<peach::JscRuntime&>([self nativeRuntime]);
-    facebook::jsi::Value api(peach::drawingAPI(runtime, _device.scale));
+    facebook::jsi::Value api(peach::drawingAPI(runtime, _device.scale,
+        [core = _core] { return peach_core_impl::painterAppFonts(core); }));
     *jsResult = runtime.ref(api);
   } else if ([op isEqualToString:@"drawingAttach"]) {
     [_mount nativeView:node(1) view:peach::drawingView()];

@@ -21,6 +21,8 @@ Import `{ Popover, Tooltip, Toast }` from `one/ui`. On the web they render in th
 
 On the web a popup that doesn't fit on its `side` flips to the opposite side and stays `collisionPadding` (5 px by default) inside the viewport. Set `flip={false}` on `Popover.Popup` to keep the requested side regardless.
 
+A `Popover.Trigger` drawn as a link with `render={<Link href="/docs" />}` follows the link when pressed. Add `openOnHover` to open its popup on hover.
+
 ## Toast notifications
 
 Wrap the app or a layout in `UI.Toast.Provider`, render the stack in `UI.Toast.Viewport`, and call `UI.Toast.useToastManager()` from any component inside to add or update a toast:

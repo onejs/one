@@ -232,6 +232,7 @@ struct Reader {
         style.setReplaceTabCharacters(flags & 32);
         style.setApplyRoundingHack(flags & 64);
         style.setAttachmentsMayGrow(flags & 128);
+        style.setRenderSoftHyphens(flags & 512);
         const float localScale = scalar(), advanceScale = scalar();
         style.setLocalBaselineScale(localScale);
         style.setAdvanceRoundingScale(advanceScale);
@@ -296,6 +297,7 @@ struct Reader {
             record->applyRoundingHack = flags & 64;
             record->attachmentsMayGrow = flags & 128;
             record->platformTabStops = flags & 256;
+            record->renderSoftHyphens = flags & 512;
         }
         style.setStrutStyle(std::move(strut));
         return style;

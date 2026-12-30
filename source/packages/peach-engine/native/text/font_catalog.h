@@ -43,6 +43,9 @@ class FontCatalog {
   std::string_view systemFamily() const { const Face* face = systemFace(); return face ? std::string_view(face->family) : std::string_view(); }
   bool empty() const { return faces_.empty(); }
   sk_sp<skia::textlayout::TypefaceFontProvider> provider() const { return provider_; }
+  void registerFaces(skia::textlayout::TypefaceFontProvider& fonts) const {
+    for (const auto& face : faces_) fonts.registerTypeface(face.typeface, SkString(face.family.c_str()));
+  }
   // family is the request's fontFamily ("" or "System" for the system font).
   // weight is 100 to 900; axes are explicit fontVariationSettings; features are
   // the run's OpenType feature tags.

@@ -1,4 +1,4 @@
-import{recordOf as c}from"../assets.js";import{cachedPostPipeline as y}from"./post.js";var d=`
+import{recordOf as c}from"../assets.js";import{cachedPostPipeline as d}from"./post.js";var y=`
 fn atmosphere(ray: vec3f) -> vec3f {
   let radius = environment.mie.z;
   let height = environment.mie.w;
@@ -17,30 +17,46 @@ fn atmosphere(ray: vec3f) -> vec3f {
   let exposure = select(1.0, dl.dirIlluminance.w / 27000.0, hasSun);
   let mu = dot(ray, sun);
   let g = environment.mie.y;
+  let g2 = g * g;
   let phaseR = 0.0596831 * (1.0 + mu * mu);
-  let phaseM = 0.0795775 * (1.0 - g * g) / pow(max(.001, 1.0 + g * g - 2.0 * g * mu), 1.5);
+  let denom = max(.001, 1.0 + g2 - 2.0 * g * mu);
+  let phaseM = 0.0795775 * (1.0 - g2) / (denom * sqrt(denom));
   let betaR = environment.rayleigh.rgb;
   let betaM = vec3f(environment.mie.x);
   let betaO = environment.ozone.rgb;
-  let step = max(0.0, travel) / 8.0;
+  let step = max(0.0, travel) * 0.125;
+  let invHeight = 1.0 / height;
+  let sunR = betaR * (height * .1);
+  let sunM = betaM * (height * .015);
+  let sunO = betaO * (height * .14);
+  let scatR = betaR * phaseR;
+  let scatM = betaM * phaseM;
+  let rayStep = ray * step;
+  var p = eye + rayStep * 0.5;
   var extinction = vec3f(0.0);
   var scatter = vec3f(0.0);
   for (var i = 0u; i < 8u; i++) {
-    let p = eye + ray * ((f32(i) + 0.5) * step);
-    let h = max(0.0, length(p) - radius);
-    let rayleigh = exp(-h / (height * .1));
-    let mie = exp(-h / (height * .015));
-    let ozone = exp(-abs(h / height - .3) * 7.0);
-    let beta = betaR * rayleigh + betaM * mie + betaO * ozone;
-    let sunAngle = dot(normalize(p), sun);
-    let airMass = 1.0 / max(.095, sunAngle);
-    let toSun = exp(-(betaR * rayleigh * .1 + betaM * mie * .015 + betaO * ozone * .14) * height * airMass);
-    extinction += beta * step;
-    let day = smoothstep(-.10, .035, sunAngle);
-    scatter += exp(-extinction) * toSun * (betaR * rayleigh * phaseR + betaM * mie * phaseM) * day * step;
+    let p2 = dot(p, p);
+    let invP = inverseSqrt(p2);
+    let hNorm = max(0.0, p2 * invP - radius) * invHeight;
+    let rayleigh = exp(hNorm * -10.0);
+    let mie = exp(hNorm * (-1.0 / .015));
+    let ozone = exp(-abs(hNorm - .3) * 7.0);
+    extinction += (betaR * rayleigh + betaM * mie + betaO * ozone) * step;
+    let sunAngle = dot(p, sun) * invP;
+    if (sunAngle > -.10) {
+      let airMass = 1.0 / max(.095, sunAngle);
+      let optical = extinction + (sunR * rayleigh + sunM * mie + sunO * ozone) * airMass;
+      let day = smoothstep(-.10, .035, sunAngle);
+      scatter += exp(-optical) * (scatR * rayleigh + scatM * mie) * day;
+    }
+    p += rayStep;
   }
-  let ground = environment.ground.rgb * exp(-extinction) * max(0.05, dot(normalize(eye), sun));
-  return max(vec3f(0.0), (scatter * 17.0 + select(vec3f(0.0), ground, hitsGround)) * tint * exposure);
+  var total = scatter * (17.0 * step);
+  if (hitsGround) {
+    total += environment.ground.rgb * exp(-extinction) * max(0.05, dot(normalize(eye), sun));
+  }
+  return max(vec3f(0.0), total * tint * exposure);
 }
 `,p=a=>`
 struct ProbeRegion {
@@ -58,7 +74,7 @@ struct EnvironmentFrame {
   probes: array<ProbeRegion, 4>,
 }
 
-${a?d:""}
+${a?y:""}
 
 fn environmentSky(ray: vec3f, background: vec3f, spread: f32) -> vec3f {
   var rgb = background;
@@ -72,7 +88,7 @@ fn environmentSky(ray: vec3f, background: vec3f, spread: f32) -> vec3f {
   return rgb;
 }
 
-`,f=`
+`,v=`
 fn probeCoordinates(d: vec3f) -> vec3f {
   let a = abs(d);
   var face: f32;
@@ -98,8 +114,12 @@ fn probeLight(world: vec3f, ray: vec3f, spread: f32) -> vec4f {
     if (probe.centerGain.w <= 0.0) { continue; }
     let position = world - probe.centerGain.xyz;
     let extent = probe.extentBlend.xyz;
-    let outside = length(max(abs(position) - extent, vec3f(0.0)));
-    let weight = 1.0 - smoothstep(0.0, max(.0001, probe.extentBlend.w), outside);
+    let over = max(abs(position) - extent, vec3f(0.0));
+    let overSq = dot(over, over);
+    let blend = max(.0001, probe.extentBlend.w);
+    if (overSq >= blend * blend) { continue; }
+    let fade = select(smoothstep(0.0, blend, sqrt(overSq)), 0.0, overSq <= 0.0);
+    let weight = 1.0 - fade;
     if (weight <= 0.0) { continue; }
     let reciprocal = select(vec3f(-1.0), vec3f(1.0), ray >= vec3f(0.0)) / max(abs(ray), vec3f(1e-5));
     let edge = (select(-extent, extent, ray >= vec3f(0.0)) - position) * reciprocal;
@@ -112,15 +132,15 @@ fn probeLight(world: vec3f, ray: vec3f, spread: f32) -> vec4f {
   }
   return vec4f(sampled / max(1e-5, total), min(1.0, total));
 }
-`,v=(a,e)=>`
+`,f=(a,e)=>`
 ${p(a)}
 @group(2) @binding(4) var<uniform> environment: EnvironmentFrame;
 @group(2) @binding(5) var skyFaces: texture_cube<f32>;
 @group(2) @binding(6) var probeFaces: texture_2d_array<f32>;
 @group(2) @binding(7) var environmentSampler: sampler;
 
-${e?f:"fn probeLight(world: vec3f, ray: vec3f, spread: f32) -> vec4f { return vec4f(0.0); }"}
-`,x=`
+${e?v:"fn probeLight(world: vec3f, ray: vec3f, spread: f32) -> vec4f { return vec4f(0.0); }"}
+`,b=`
 struct Vertex { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var linearSampler: sampler;
@@ -131,4 +151,4 @@ struct Vertex { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 @fragment fn fragment(in: Vertex) -> @location(0) vec4f {
   return textureSampleLevel(source, linearSampler, in.uv, 0.0);
 }
-`,u=new WeakMap,m=class a{shader;layout;emptyLayout;sampler;emptySky;emptyProbe;emptyVolume;mip;textureIds=new Set;neutral;static async create(e,o,t,l,s,n="rgba16float"){let i=await y(e,`environment/mip/${n}`,()=>{let r=e.createShaderModule({code:x});return{layout:"auto",vertex:{module:r,entryPoint:"vertex"},fragment:{module:r,entryPoint:"fragment",targets:[{format:n}]}}});return new a(e,o,t,i,v(l,s))}constructor(e,o,t,l,s){this.shader=s;let n=u.get(e);n||u.set(e,n=new Map);let i=n.get(t);if(!i){let r=GPUShaderStage.FRAGMENT;i={layout:e.createBindGroupLayout({entries:[...o,{binding:4,visibility:r,buffer:{type:"uniform",minBindingSize:272}},{binding:5,visibility:r,texture:{viewDimension:"cube"}},{binding:6,visibility:r,texture:{viewDimension:"2d-array"}},{binding:7,visibility:r,sampler:{type:"filtering"}},...t?[{binding:8,visibility:r,buffer:{minBindingSize:272}},{binding:9,visibility:r,texture:{}},{binding:10,visibility:r,texture:{}}]:[]]}),empty:e.createBindGroupLayout({entries:[]})},n.set(t,i)}this.layout=i.layout,this.emptyLayout=i.empty,this.sampler=e.createSampler({minFilter:"linear",magFilter:"linear",mipmapFilter:"linear"}),this.neutral=e.createTexture({size:[1,1,6],format:"rgba8unorm",usage:GPUTextureUsage.TEXTURE_BINDING}),this.emptySky=this.neutral.createView({dimension:"cube"}),this.emptyProbe=this.neutral.createView({dimension:"2d-array"}),t&&(this.emptyVolume=this.neutral.createView({dimension:"2d",arrayLayerCount:1})),this.mip=l}assets(e){let o=[];if(e)for(let t of this.textureIds)c(t)?.state==="ready"&&o.push({id:t,view:e.get({id:t,kind:"cube",srgb:!0}).view});return{layout:this.layout,sampler:this.sampler,emptySky:this.emptySky,emptyProbe:this.emptyProbe,emptyVolume:this.emptyVolume,mip:this.mip,cubes:o}}};export{m as EnvironmentGpu,p as environmentSkyWGSL};
+`,u=new WeakMap,m=class a{shader;layout;emptyLayout;sampler;emptySky;emptyProbe;emptyVolume;mip;textureIds=new Set;neutral;static async create(e,o,t,l,s,n="rgba16float"){let i=await d(e,`environment/mip/${n}`,()=>{let r=e.createShaderModule({code:b});return{layout:"auto",vertex:{module:r,entryPoint:"vertex"},fragment:{module:r,entryPoint:"fragment",targets:[{format:n}]}}});return new a(e,o,t,i,f(l,s))}constructor(e,o,t,l,s){this.shader=s;let n=u.get(e);n||u.set(e,n=new Map);let i=n.get(t);if(!i){let r=GPUShaderStage.FRAGMENT;i={layout:e.createBindGroupLayout({entries:[...o,{binding:4,visibility:r,buffer:{type:"uniform",minBindingSize:272}},{binding:5,visibility:r,texture:{viewDimension:"cube"}},{binding:6,visibility:r,texture:{viewDimension:"2d-array"}},{binding:7,visibility:r,sampler:{type:"filtering"}},...t?[{binding:8,visibility:r,buffer:{minBindingSize:272}},{binding:9,visibility:r,texture:{}},{binding:10,visibility:r,texture:{}}]:[]]}),empty:e.createBindGroupLayout({entries:[]})},n.set(t,i)}this.layout=i.layout,this.emptyLayout=i.empty,this.sampler=e.createSampler({minFilter:"linear",magFilter:"linear",mipmapFilter:"linear"}),this.neutral=e.createTexture({size:[1,1,6],format:"rgba8unorm",usage:GPUTextureUsage.TEXTURE_BINDING}),this.emptySky=this.neutral.createView({dimension:"cube"}),this.emptyProbe=this.neutral.createView({dimension:"2d-array"}),t&&(this.emptyVolume=this.neutral.createView({dimension:"2d",arrayLayerCount:1})),this.mip=l}assets(e){let o=[];if(e)for(let t of this.textureIds)c(t)?.state==="ready"&&o.push({id:t,view:e.get({id:t,kind:"cube",srgb:!0}).view});return{layout:this.layout,sampler:this.sampler,emptySky:this.emptySky,emptyProbe:this.emptyProbe,emptyVolume:this.emptyVolume,mip:this.mip,cubes:o}}};export{m as EnvironmentGpu,p as environmentSkyWGSL};

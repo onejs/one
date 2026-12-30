@@ -74,7 +74,16 @@ type EventListener = (event: { nativeEvent: ContainerEvent['payload'] }) => void
 
 export const NativeComposeNode = forwardRef<
   PeachInstance,
-  ViewProps & { nodeType: string }
+  ViewProps & {
+    nodeType: string
+    composeStyle?: object
+    intrinsicWidth?: boolean
+    intrinsicHeight?: boolean
+    materialColorScheme?: object
+    onNativeComposeNodeContentSizeChange?(event: {
+      nativeEvent: { width: number; height: number }
+    }): void
+  }
 >(function NativeComposeNode({ children, style, pointerEvents, ...props }, ref) {
   const controller = useRef<{ send(spec: object): void }>(null)
   const listeners = useRef(new Map<string, EventListener>())

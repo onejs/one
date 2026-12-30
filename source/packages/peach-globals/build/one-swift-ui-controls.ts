@@ -353,7 +353,7 @@ function respectsProposedHeight(one: string, name: string) {
   )
 }
 
-// a layout as comma-separated spec strings decoded by PeachSwiftUILayout at startup
+// a layout as comma-separated spec strings PeachSwiftUILayout decodes when a control is asked for
 function layoutSpec(commands: readonly string[], props: readonly SwiftUIProp[]) {
   for (const command of commands) {
     if (command.includes(',') || command.includes(':'))
@@ -499,7 +499,7 @@ export function swiftUIControls(
     layout,
   }: (typeof controls)[number]) => {
     const spec = layoutSpec(commands, layout.props)
-    const line = `  PeachSwiftUIAddControl(values, @"${name}", ${viewClass}.class, configure${name}, ${header ? 'YES' : 'NO'}, ${commands.length ? `command${name}` : 'NULL'}, ${spec.commands}, ${spec.props}, ${layout.fill ? 'YES' : 'NO'}, ${measuresHeight ? 'YES' : 'NO'}, ${respectsProposedHeight ? 'YES' : 'NO'});`
+    const line = `    {"${name}", [] { return ${viewClass}.class; }, ${spec.commands}, ${spec.props}, ${layout.fill}, configure${name}, ${commands.length ? `command${name}` : 'nullptr'}, ${Boolean(header)}, ${Boolean(measuresHeight)}, ${Boolean(respectsProposedHeight)}},`
     return guard ? [`#if ${guard}`, line, '#endif'] : [line]
   }
   const includes = (items: typeof controls) =>
@@ -532,10 +532,11 @@ export function swiftUIControls(
         '#include "PeachSwiftUIControls.h"',
         ...includes(controls),
         ...controls.flatMap(({ body }) => [...body, '']),
-        `extern "C" NSDictionary<NSString*, NSArray*>* ${symbol}() {`,
-        '  NSMutableDictionary* values = [NSMutableDictionary new];',
+        `extern "C" const PeachSwiftUIControlEntry* ${symbol}() {`,
+        '  static constexpr PeachSwiftUIControlEntry entries[] = {',
         ...controls.flatMap(entry),
-        '  return values;',
+        '    {}};',
+        '  return entries;',
         '}',
         '',
       ].join('\n'),
@@ -549,6 +550,7 @@ export function swiftUIControls(
     '#include "OneNativeSyncBridge.h"',
     '#include <cmath>',
     '#include <cstring>',
+    '#include <initializer_list>',
     '#include <optional>',
     ...includes(base),
     '',
@@ -556,6 +558,19 @@ export function swiftUIControls(
     'typedef void (*PeachSwiftUIConfigure)(UIView*, const peach_container::SwiftUIHeader&, peach_container::Reader,',
     '  const peach_container::Reader*, NSDictionary*, PeachSwiftUIEmit);',
     'typedef void (*PeachSwiftUICommand)(UIView*, NSString*, NSArray*);',
+    '// a control or container this host links. every table is static data ending in an entry with no name',
+    'struct PeachSwiftUIControlEntry {',
+    '  const char* name;',
+    '  Class (*view)();',
+    '  const char* commands;',
+    '  const char* props;',
+    '  bool fill;',
+    '  PeachSwiftUIConfigure configure;',
+    '  PeachSwiftUICommand command;',
+    '  bool nativeLayout;',
+    '  bool measuresHeight;',
+    '  bool respectsProposedHeight;',
+    '};',
     '',
     'static inline NSString* PeachSwiftUIString(id value) { return [value isKindOfClass:NSString.class] ? value : @""; }',
     'static inline NSString* PeachSwiftUIText(peach_container::Reader& in) {',
@@ -620,16 +635,6 @@ export function swiftUIControls(
     '  }',
     '  return @{@"fill": @(fill), @"commands": commandList, @"props": propList};',
     '}',
-    '__attribute__((noinline, unused)) static void PeachSwiftUIAddControl(',
-    '  NSMutableDictionary* values, NSString* name, Class viewClass, PeachSwiftUIConfigure configure,',
-    '  BOOL nativeLayout, PeachSwiftUICommand command, const char* commands, const char* props, BOOL fill, BOOL measuresHeight, BOOL respectsProposedHeight) {',
-    '  values[name] = @[viewClass, [NSValue valueWithPointer:(void*)configure], @(nativeLayout),',
-    '    [NSValue valueWithPointer:(void*)command], PeachSwiftUILayout(commands, props, fill), @(measuresHeight), @(respectsProposedHeight)];',
-    '}',
-    '__attribute__((noinline, unused)) static void PeachSwiftUIAddContainer(',
-    '  NSMutableDictionary* values, NSString* name, Class viewClass, const char* props, BOOL fill) {',
-    '  values[name] = @[viewClass, PeachSwiftUILayout("", props, fill)];',
-    '}',
     '',
     ...styleReader(one),
     '',
@@ -643,38 +648,32 @@ export function swiftUIControls(
     ...(linkGroups.length ? ['#if !defined(PEACH_SWIFTUI_GROUP_PART)'] : []),
     ...base.flatMap(({ body }) => [...body, '']),
     ...linkGroups.map(
-      ({ symbol }) => `extern "C" NSDictionary<NSString*, NSArray*>* ${symbol}();`,
+      ({ symbol }) => `extern "C" const PeachSwiftUIControlEntry* ${symbol}();`,
     ),
     ...(linkGroups.length
       ? [
-          'extern "C" NSDictionary<NSString*, NSArray*>* PeachSwiftUIEmptyControls() { return @{}; }',
+          'extern "C" const PeachSwiftUIControlEntry* PeachSwiftUIEmptyControls() {',
+          '  static constexpr PeachSwiftUIControlEntry entries[] = {{}};',
+          '  return entries;',
+          '}',
         ]
       : []),
-    'static NSDictionary<NSString*, NSArray*>* PeachSwiftUIControls() {',
-    '  static NSDictionary* controls = [] {',
-    '    NSMutableDictionary* values = [NSMutableDictionary new];',
+    'static const PeachSwiftUIControlEntry* PeachSwiftUIControlNamed(NSString* name) {',
+    '  static constexpr PeachSwiftUIControlEntry entries[] = {',
     ...base.flatMap(entry),
-    ...linkGroups.map(
-      ({ symbol }) => `    [values addEntriesFromDictionary:${symbol}()];`,
-    ),
-    '    return values;',
-    '  }();',
-    '  return controls;',
-    '}',
-    ...(linkGroups.length ? ['#endif'] : []),
-    '',
-    "// each container's view and its layout",
-    'static NSDictionary<NSString*, NSArray*>* PeachSwiftUIContainers() {',
-    '  static NSDictionary* containers = [] {',
-    '    NSMutableDictionary* values = [NSMutableDictionary new];',
     ...hosted.map(({ name, layout }) => {
       const spec = layoutSpec([], layout.props)
-      return `    PeachSwiftUIAddContainer(values, @"${name}", ${containers[name]}.class, ${spec.props}, ${layout.fill ? 'YES' : 'NO'});`
+      return `    {"${name}", [] { return ${containers[name]}.class; }, "", ${spec.props}, ${layout.fill}},`
     }),
-    '    return values;',
-    '  }();',
-    '  return containers;',
+    '    {}};',
+    '  const char* wanted = name.UTF8String;',
+    '  if (!wanted) return nullptr;',
+    `  for (const PeachSwiftUIControlEntry* table : {${['entries + 0', ...linkGroups.map(({ symbol }) => `${symbol}()`)].join(', ')}})`,
+    '    for (auto* entry = table; entry->name; ++entry)',
+    '      if (!strcmp(entry->name, wanted)) return entry;',
+    '  return nullptr;',
     '}',
+    ...(linkGroups.length ? ['#endif'] : []),
     '',
   ].join('\n')
   const viewClasses = activeControls

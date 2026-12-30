@@ -110,7 +110,7 @@ function textEditor(
   if (props.multiple) attributes.multiple = ''
   if (domDisabled(instance)) attributes.disabled = ''
   if (instance.readOnly) attributes.readonly = ''
-  if (instance.maxLength >= 0) attributes.maxlength = String(instance.maxLength)
+  if (Number(props.maxLength) >= 0) attributes.maxlength = String(props.maxLength)
   for (const [name, value] of Object.entries({
     placeholder: props.placeholder,
     inputmode: instance.inputMode || undefined,

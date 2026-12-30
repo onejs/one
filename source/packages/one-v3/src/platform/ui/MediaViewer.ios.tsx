@@ -19,7 +19,7 @@ const thumbnail = oneStyle({
 })
 
 function Thumbnail({ index, children, style, ...props }: MediaViewerThumbnailProps) {
-  const node = useRef<PeachInstance>(null)
+  const node = useRef<HTMLButtonElement>(null)
   const { identifier, open } = useMediaViewerThumbnail(index, node)
   return (
     <NativeZoomSource identifier={identifier} style={[{ display: 'flex' }, style]}>

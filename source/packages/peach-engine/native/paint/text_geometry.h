@@ -1,4 +1,5 @@
 #pragma once
+#include "../core/style/layout_style.h"
 #include "../core/style/style_store.h"
 #include "../scene_table.h"
 #include "../layout/layout.h"
@@ -60,11 +61,19 @@ inline void resolveTextGeometry(int slot, uintptr_t pointer, bool attributed, do
     data[kShiftX] = data[kShiftY] = 0;
     if ((flags & kCoreGlyphs) && (flags & (kCoreText | kSwiftUI))) {
         if (!(flags & kCoreText) || !(flags & kBacking)) {
+            const double dpr = data[kDpr];
             for (int at = slot; at >= 0; at = integers[at * peach_scene::kI32Stride + peach_scene::kParent]) {
-                // align swiftui glyphs on the backing grid before an ancestor transforms it.
-                if ((flags & kSwiftUI) && at != slot &&
-                        (integers[at * peach_scene::kI32Stride + peach_scene::kFlags] & peach_scene::kTransform) &&
+                // align swiftui glyphs on the backing grid before an ancestor transforms or fractionally positions it.
+                if ((flags & kSwiftUI) && at != slot) {
+                    if ((integers[at * peach_scene::kI32Stride + peach_scene::kFlags] & peach_scene::kTransform) &&
                         peach_style_store::transformSamplesTextBacking(at, true)) break;
+                    if (dpr > 0 && peach_style_store::layoutStyleFlag(
+                            at, peach_style_store::field("_uikitPresentationFrame"))) {
+                        const double px = doubles[at * peach_scene::kF64Stride + peach_scene::kX] * dpr;
+                        const double py = doubles[at * peach_scene::kF64Stride + peach_scene::kY] * dpr;
+                        if (std::abs(px - std::round(px)) > 1e-3 || std::abs(py - std::round(py)) > 1e-3) break;
+                    }
+                }
                 x += doubles[at * peach_scene::kF64Stride + peach_scene::kX];
                 y += doubles[at * peach_scene::kF64Stride + peach_scene::kY];
             }

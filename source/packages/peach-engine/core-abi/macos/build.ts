@@ -551,7 +551,6 @@ const portablePrefixes: Array<[string, string]> = [
   [oneNativeSources.apple, '<one-native>'],
 ]
 if (drawingSource) portablePrefixes.push([drawingSource, '<drawing>'])
-if (release?.sparkle) portablePrefixes.push([release.sparkle.dir, '<sparkle>'])
 const compileHostObject = createObjectCompiler({
   output,
   repo,
@@ -579,7 +578,6 @@ const tailHostFlags = [
   '-DPEACH_NATIVE_VIDEO=' + Number(linksVideo),
   ...(drawingSource ? ['-I' + drawingSource] : []),
   '-DPEACH_WEBGPU_HOST_LAYERS=1',
-  ...(release?.sparkle ? ['-DONE_SPARKLE=1', '-F' + release.sparkle.dir] : []),
   ...(modules?.flags ?? []),
   ...includes.map((path) => '-I' + path),
 ]

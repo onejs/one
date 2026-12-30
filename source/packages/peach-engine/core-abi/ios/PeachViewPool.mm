@@ -37,6 +37,8 @@ BOOL PeachIsHitView(UIView* view) {
 }
 - (BOOL)canBecomeFocused { return self.canFocus && self.canFocus(self.peachNode); }
 - (NSString*)accessibilityLabel { return self.accessibilityName ? self.accessibilityName() : super.accessibilityLabel; }
+// Detox reads an element's words from text, as it does a UILabel's
+- (NSString*)text { return self.hitLifetime ? PeachAccessibilityText(self.hitCore, self.peachNode) : nil; }
 - (NSString*)accessibilityHint { return self.accessibilityDescription ? self.accessibilityDescription() : super.accessibilityHint; }
 - (id)accessibilityContainer { return PeachAccessibilityContainer(self, super.accessibilityContainer); }
 - (NSArray*)accessibilityElements {

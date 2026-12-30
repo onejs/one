@@ -978,12 +978,13 @@ extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachAccessibility_read
     const std::vector<jlong> labelsAsLongs(handles.begin(), handles.end());
     env->SetLongArrayRegion(labels, 0, labelsAsLongs.size(), labelsAsLongs.data());
   }
-  const auto grid = env->NewIntArray(8);
+  const auto grid = env->NewIntArray(9);
   if (grid) {
     const jint values[] = {record.row_count, record.column_count, static_cast<jint>(record.row_index),
         static_cast<jint>(record.column_index), static_cast<jint>(record.pressed),
-        static_cast<jint>(record.level), static_cast<jint>(record.position_in_set), record.set_size};
-    env->SetIntArrayRegion(grid, 0, 8, values);
+        static_cast<jint>(record.level), static_cast<jint>(record.position_in_set), record.set_size,
+        static_cast<jint>(record.required_state)};
+    env->SetIntArrayRegion(grid, 0, 9, values);
   }
   const peach_core_impl::SurfaceScope scope(core, static_cast<peach_node>(node));
   const jboolean focused = scope && core->active->focus.handle == static_cast<peach_node>(node);

@@ -222,9 +222,10 @@ export function unbuiltPackagesHint(names: readonly string[]): string {
   return `${UNBUILT_PACKAGES}${names.join(', ')}.`
 }
 
+// the hint follows an error that is about something else (withUnbuiltPackages)
 export function readUnbuiltPackages(message: string): string[] {
   const at = message.indexOf(UNBUILT_PACKAGES)
-  if (at < 0) return []
+  if (at < 0 || message.slice(0, at).includes('\n\n')) return []
   const line = message.slice(at + UNBUILT_PACKAGES.length).split('\n')[0]!
   return line.replace(/\.$/, '').split(', ').filter(Boolean)
 }

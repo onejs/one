@@ -475,8 +475,11 @@ void writeGeometry(const Entry& entry) {
     rounded = rounded || d[kRadii + side] > 0.001;
     for (int c = 0; c < 4; c++) uniformColor = uniformColor && colors[4 * side + c] == colors[c];
   }
+  const bool swiftBorder = peach_paint::nodeFacts(entry.slot).swiftLayout ||
+      peach_style_store::layoutSwiftStyle(entry.slot).present ||
+      (ints[kPaintBits] & kPaintSwiftUIFrame) != 0;
   const bool caBorder = circular && uniformWidth && uniformColor &&
-      (entry.geometryFlags & 8) != 0 && (d[kBorderWidths] == 0 || clips || colors[3] == 0);
+      (entry.geometryFlags & 8) != 0 && (d[kBorderWidths] == 0 || clips || swiftBorder || colors[3] == 0);
   const bool squircle = (entry.geometryFlags & 4) != 0;
   const bool continuous = (entry.geometryFlags & 2) != 0;
   d[kFillShape] = squircle ? entry.smoothing : continuous && circular ? 1 : -1;

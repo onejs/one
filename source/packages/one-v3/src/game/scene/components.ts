@@ -886,7 +886,7 @@ function applyMaterial<T extends Partial<MaterialUpdate>>(mat: T, values: Partia
       current.every((item, i) => Object.is(item, value[i]))
     )
       continue
-    mat[key] = value
+    Object.assign(mat, { [key]: value })
     changed = true
   }
   return changed

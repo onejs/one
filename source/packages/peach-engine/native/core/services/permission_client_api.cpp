@@ -33,7 +33,7 @@ extern "C" Value* peach_permission_client_sync(peach_permission_client* client, 
   auto owner = client->value; const auto args = input ? *input : Value();
   Reply result;
   switch (operation) {
-    case PEACH_SETTINGS_READ_STATUS: result = owner->readStatus(args.get("appId").text, args.get("kind").text); break;
+    case PEACH_SETTINGS_READ_STATUS: result = owner->readStatus(args.get("appId").text, args.get("kind").text, args.get("notificationSettings").truthy()); break;
     case PEACH_SETTINGS_INITIAL_ROUTE: result = owner->initialRoute(); break;
     case PEACH_SETTINGS_OPEN_ROUTE: result = owner->openRoute(args); break;
     case PEACH_SETTINGS_ROUTE_EVENT: result = owner->routeEvent(args); break;

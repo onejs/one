@@ -2097,6 +2097,7 @@ static bool outsideParagraphClip(CALayer* layer) {
 @end
 
 @interface PeachParagraphAccessibilityElement : UIAccessibilityElement <AXCustomContentProvider>
+@property(nonatomic, copy) NSString* text;
 @property(nonatomic, copy) NSArray<AXCustomContent*>* accessibilityCustomContent;
 @property(nonatomic, copy) AXCustomContentReturnBlock accessibilityCustomContentBlock;
 @end
@@ -2443,7 +2444,11 @@ static bool outsideParagraphClip(CALayer* layer) {
   if (!_element) {
     _element = [[PeachParagraphAccessibilityElement alloc] initWithAccessibilityContainer:self];
   }
-  _element.accessibilityLabel = self.accessibilityLabel ?: (_inlineText ?: [_layout plainString]);
+  NSString* words = _inlineText ?: [_layout plainString];
+  // the box around it answers for its words
+  UIView* box = self.superview;
+  _element.text = [box isKindOfClass:PeachBoxView.class] && static_cast<PeachBoxView*>(box).text ? nil : words;
+  _element.accessibilityLabel = self.accessibilityLabel ?: words;
   _element.accessibilityTraits = self.accessibilityTraits | UIAccessibilityTraitStaticText;
   _element.accessibilityHint = self.accessibilityHint;
   _element.accessibilityValue = self.accessibilityValue;

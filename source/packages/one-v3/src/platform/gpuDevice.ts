@@ -15,6 +15,7 @@ export function gpuDevice(gpu: GPU) {
           'rg11b10ufloat-renderable',
           'texture-compression-astc',
           'texture-compression-bc',
+          'timestamp-query',
         ] as const
       ).filter((feature) => adapter.features.has(feature))
       const device = await adapter.requestDevice(

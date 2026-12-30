@@ -82,17 +82,36 @@ inline bool projectedBounds(const double m[9], double x, double y, double w, dou
 }
 
 // the scroll view a section header pins in, the offset it starts at and how far it can travel. it stops at the bar's
-// edge until the next header or the end of its stack pushes it out (RAN, iOS 27.0)
+// edge until its section's footer, the next header or the end of its stack pushes it out (RAN, iOS 27.0). a footer mirrors it: it rests
+// on the bottom edge while its place is below, travels up and has a negative travel
 struct StickySection { int scroll = -1; double start = 0, travel = 0; };
+inline bool stickyFooter(int slot) {
+    return (geometryInts(slot)[kFlags] & kStickySection) && geometryDoubles(slot)[kStickyHidden] >= kStickyFooter / 2;
+}
+inline bool stickyStill(int slot) {
+    return (geometryInts(slot)[kFlags] & kStickySection) && geometryDoubles(slot)[kStickyHidden] == kStickyStill;
+}
 inline StickySection stickySection(int slot) {
     const int stack = geometryInts(slot)[kParent];
     if (stack < 0) return {};
     const double y = geometryDoubles(slot)[kY], height = geometryDoubles(slot)[kHeight];
-    int next = geometryInts(slot)[kNextSibling];
-    while (next >= 0 && !(geometryInts(next)[kFlags] & kStickyHeader)) next = geometryInts(next)[kNextSibling];
-    const double end = next >= 0 ? geometryDoubles(next)[kY] : geometryDoubles(stack)[kHeight];
+    if (stickyStill(slot)) return {};
+    const bool footer = stickyFooter(slot);
+    double end = 0;
+    if (footer) {
+        // it stops under its section's header, or the section before
+        for (int at = geometryInts(stack)[kFirstChild]; at >= 0 && at != slot; at = geometryInts(at)[kNextSibling])
+            if (geometryInts(at)[kFlags] & kStickyHeader) end = geometryDoubles(at)[kY] + geometryDoubles(at)[kHeight];
+    } else {
+        int next = geometryInts(slot)[kNextSibling];
+        while (next >= 0 && !(geometryInts(next)[kFlags] & kStickyHeader)) next = geometryInts(next)[kNextSibling];
+        end = next >= 0 ? geometryDoubles(next)[kY] : geometryDoubles(stack)[kHeight];
+    }
     double top = y;
     for (int at = stack; at >= 0; at = geometryInts(at)[kParent]) {
+        if ((geometryInts(at)[kFlags] & kVerticalScroll) && footer)
+            return {at, top + height + geometryDoubles(slot)[kStickyHidden] - kStickyFooter - geometryDoubles(at)[kHeight],
+                minimum(0, end - y)};
         if (geometryInts(at)[kFlags] & kVerticalScroll)
             return {at, top - geometryDoubles(slot)[kStickyHidden], maximum(0, end - height - y)};
         top += geometryDoubles(at)[kY];
@@ -100,7 +119,9 @@ inline StickySection stickySection(int slot) {
     return {};
 }
 inline double stickySectionTranslateY(const StickySection& section, double offset) {
-    return section.scroll < 0 ? 0 : maximum(0, minimum(offset - section.start, section.travel));
+    if (section.scroll < 0) return 0;
+    const double moved = offset - section.start;
+    return section.travel < 0 ? minimum(0, maximum(moved, section.travel)) : maximum(0, minimum(moved, section.travel));
 }
 
 // a later header pushes the pinned header out of the viewport.

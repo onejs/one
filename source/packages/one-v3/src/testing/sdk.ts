@@ -89,8 +89,15 @@ export async function open(options: OpenOptions | string = {}): Promise<TestApp>
   }
   function interactions() {
     if (!driver.interactions)
-      throw new Error(`The ${target} target does not support iOS test interactions`)
+      throw new Error(
+        `The ${target} target has no touch gestures. Run one test with --target ios or android, or with --platform ios`,
+      )
     return driver.interactions
+  }
+  function iosOnly(name: string) {
+    return new Error(
+      `The ${target} target does not support app.${name}(). Run one test with --target ios or --platform ios`,
+    )
   }
   function pointResolver() {
     const rects = new Map<Locator, Promise<TestRect>>()
@@ -211,10 +218,12 @@ export async function open(options: OpenOptions | string = {}): Promise<TestApp>
       ])
     },
     async native(testId) {
-      return interactions().native(testId)
+      if (!driver.interactions?.native) throw iosOnly('native')
+      return driver.interactions.native(testId)
     },
     async events() {
-      return interactions().events()
+      if (!driver.interactions?.events) throw iosOnly('events')
+      return driver.interactions.events()
     },
   }
 }

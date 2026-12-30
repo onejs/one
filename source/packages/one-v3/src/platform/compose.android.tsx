@@ -582,7 +582,7 @@ function ComposeNode({
                 minWidth: intrinsicWidth ? content?.width : undefined,
                 height: intrinsicHeight ? content?.height : composeHeight,
               },
-              rootStyle,
+              style,
             ]
       }
     >

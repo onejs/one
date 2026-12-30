@@ -55,13 +55,14 @@ function AppKitSplitHost(props: SplitHostProps) {
       actions,
     ) ?? []
   // the sidebar's right items hold its trailing edge, across from the window controls
+  const gap: MacToolbarItem = { kind: 'flexibleSpace' }
   const items: MacToolbarItem[] = [
     ...(headerItems(
       options?.unstable_headerLeftItems?.(headerContext),
       'sidebar.left',
       actions,
     ) ?? []),
-    ...(right.length ? [{ kind: 'flexibleSpace' }, ...right] : []),
+    ...(right.length ? [gap, ...right] : []),
   ]
   return (
     <MacSplitContainer

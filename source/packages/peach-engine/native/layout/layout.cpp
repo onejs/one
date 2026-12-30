@@ -1937,6 +1937,21 @@ struct MatchSource {
 };
 using MatchSources = std::unordered_map<std::string, MatchSource>;
 std::unordered_map<int32_t, MatchSources> gMatchSources;
+struct MatchFollower {
+  std::string key;
+  MatchFrame start, presented;
+  bool flying = false;
+};
+std::unordered_map<int32_t, MatchFollower> gMatchFollowers;
+// the matched views each departing view still moves, by the departing view's slot
+std::unordered_map<int32_t, std::vector<int32_t>> gDepartingMatches;
+// swiftui stacks draw no layer of their own, so moving one moves its children within the host
+bool layerlessSwift(int32_t slot) {
+  using namespace peach_swift;
+  const uint8_t kind = gSwift.read(slot).kind;
+  return kind == kHStack || kind == kVStack || kind == kZStack || kind == kGrid || kind == kGridRow ||
+      kind == kViewThatFits || kind == kFitCandidate || kind == kCustom || kind == kGeometryReader;
+}
 struct SwiftRootInsets {
   peach_swift::Insets insets{};
   peach_swift::Insets band{};
@@ -2077,7 +2092,7 @@ class YogaSwiftTree final : public peach_swift::Tree {
   }
   peach_swift::ListWindow listWindow(int32_t slot) override {
     peach_device device = peach_core_scene::sceneDevice();
-    bool inOpenDuoSheet = false;
+    bool inOpenDuoSheet = false, calendarInOneHost = false;
 #ifndef PEACH_CORE_ABI
     const auto* table = peach_core_txn::sceneNodeTable();
     const auto handle = table->handle(slot);
@@ -2085,8 +2100,14 @@ class YogaSwiftTree final : public peach_swift::Tree {
     if (surface) peach::one::surfaceDevice(surface, &device);
     auto fn = peach_layout::controllerHooks().nativeSheetIsOpenDuoFor;
     inOpenDuoSheet = fn && fn(handle);
+    if (gSwift.read(slot).kind == peach_swift::kMultiDatePicker) {
+      auto& scene = peach_core_scene::sceneSlots();
+      for (int parent = slot; parent >= 0 && !calendarInOneHost; parent = scene.integers(parent)[peach_scene::kParent])
+        calendarInOneHost = peach::one::isMeasuredLeaf(parent);
+    }
 #endif
-    return {device.width, device.scale, device.safe_left, device.safe_right, inOpenDuoSheet, device.duo_pose};
+    return {device.width, device.scale, device.safe_left, device.safe_right, inOpenDuoSheet, device.duo_pose,
+            calendarInOneHost};
   }
   uint8_t kind(int32_t slot) override {
     const uint8_t kind = gSwift.read(slot).kind;
@@ -2436,12 +2457,39 @@ class YogaSwiftTree final : public peach_swift::Tree {
 };
 
 // a follower keeps its slot in the parent stack. only the child inside the
-// modifier takes the shared proposal and moves to the source's anchor.
+// modifier takes the shared proposal and moves to the source's anchor. a view
+// that is leaving follows the view that replaced it.
 void placeMatchedChildren(YogaSwiftTree& tree, YGNodeRef root, int32_t rootSlot) {
-  const auto frame = [root](int32_t slot, MatchFrame& out) {
+  const auto departing = [root](int32_t slot) {
+    int32_t found = -1;
+    for (auto node = gNodes[slot]; node && node != root; node = YGNodeGetOwner(node))
+      if (gBindings[slotOf(node)].retainFrame) found = slotOf(node);
+    return found;
+  };
+  const bool presenting = !gTransitionRoots.empty() && peach_swift_animation::presentsLayout();
+  const auto frame = [root, presenting](int32_t slot, MatchFrame& out, int32_t retained = -1) {
     auto node = gNodes[slot];
     out.width = YGNodeLayoutGetWidth(node);
     out.height = YGNodeLayoutGetHeight(node);
+    if (retained >= 0) {
+      const auto* own = peach_scene::scene_doubles + slot * peach_scene::kF64Stride;
+      out.width = own[2];
+      out.height = own[3];
+    }
+    // a departing view keeps its published place in the host, and an inserted one is already at its
+    // destination there while the stacks around them move
+    int32_t still = retained;
+    for (auto at = node; presenting && still < 0 && at && at != root; at = YGNodeGetOwner(at))
+      if (gTransitionRoots.contains(slotOf(at))) still = slotOf(at);
+    for (bool below = true; still >= 0 && node && node != root; node = YGNodeGetOwner(node)) {
+      const int32_t at = slotOf(node);
+      if (!below && !layerlessSwift(at)) break;
+      if (at == still) below = false;
+      const auto* published = peach_scene::scene_doubles + at * peach_scene::kF64Stride;
+      const bool laidOut = below && retained < 0;
+      out.x += laidOut ? YGNodeLayoutGetLeft(node) : published[0];
+      out.y += laidOut ? YGNodeLayoutGetTop(node) : published[1];
+    }
     for (; node && node != root; node = YGNodeGetOwner(node)) {
       out.x += YGNodeLayoutGetLeft(node);
       out.y += YGNodeLayoutGetTop(node);
@@ -2471,11 +2519,29 @@ void placeMatchedChildren(YogaSwiftTree& tree, YGNodeRef root, int32_t rootSlot)
   }
   prior = std::move(sources);
   for (const auto& [slot, match] : gSwiftMatches) {
-    MatchFrame own;
-    if (!frame(slot, own) || tree.childCount(slot) != 1) continue;
     const auto found = prior.find(match.key);
     if (found == prior.end()) continue;
-    const MatchFrame& source = found->second.presented;
+    MatchFrame own;
+    const int32_t retained = departing(slot);
+    if (!frame(slot, own, retained) || tree.childCount(slot) != 1) continue;
+    MatchFrame source = found->second.presented;
+    // a follower given another key flies there from where it was drawn
+    if (!match.source) {
+      auto& follower = gMatchFollowers.try_emplace(slot, MatchFollower{match.key, source, source}).first->second;
+      if (follower.key != match.key) {
+        follower.key = match.key;
+        follower.start = follower.presented;
+        follower.flying = true;
+      }
+      if (match.progress == 1) follower.flying = false;
+      if (follower.flying) {
+        source.x = std::lerp(follower.start.x, source.x, match.progress);
+        source.y = std::lerp(follower.start.y, source.y, match.progress);
+        source.width = std::lerp(follower.start.width, source.width, match.progress);
+        source.height = std::lerp(follower.start.height, source.height, match.progress);
+      }
+      follower.presented = source;
+    }
     peach_swift::Size size = match.size ? peach_swift::Size{source.width, source.height}
                                        : peach_swift::Size{own.width, own.height};
     const double x = match.position ? source.x - own.x - size.width * match.x : 0;
@@ -2489,6 +2555,10 @@ void placeMatchedChildren(YogaSwiftTree& tree, YGNodeRef root, int32_t rootSlot)
     tree.place(child, x, y, size, proposal, {});
     if (!peach_swift::hostLaysOutChildren(tree.kind(child)))
       peach_swift::placeChildren(tree, child, size, proposal);
+    if (retained >= 0) {
+      gDepartingMatches[retained].push_back(child);
+      forceSubtree(gNodes[child]);
+    }
   }
 }
 
@@ -6027,18 +6097,20 @@ bool presentSwiftLayout(int32_t slot, std::shared_ptr<const peach_swift::Present
   return false;
 }
 
-double updateSwiftCalendarInset(int32_t slot, double previous) {
+SwiftCalendarOffer swiftCalendarOffer(int32_t slot, const SwiftCalendarOffer& previous) {
 #ifndef PEACH_NO_SWIFT_LAYOUT
   if (holdsNode(slot) && gSwift.read(slot).kind == peach_swift::kMultiDatePicker) {
-    const double bottom = gSwift.read(slot).cache.placed.inherited.bottom;
-    if (previous != bottom) {
+    const auto& placed = gSwift.read(slot).cache.placed;
+    const double height = placed.proposal.height;
+    const SwiftCalendarOffer offer{placed.inherited.bottom, std::isfinite(height) ? height : 0};
+    if (previous.bottom != offer.bottom) {
       markDirty(slot, kDirtyStyle);
       invalidateMeasurement(slot);
     }
-    return bottom;
+    return offer;
   }
 #endif
-  return 0;
+  return {};
 }
 
 void swiftScrollInsetsChanged(int32_t slot) {
@@ -6324,6 +6396,8 @@ void peach_layout_node_free(int32_t slot) {
   gSwiftNodes.erase(slot);
   gSwiftMatches.erase(slot);
   gMatchSources.erase(slot);
+  gDepartingMatches.erase(slot);
+  gMatchFollowers.erase(slot);
   gSwiftRootInsets.erase(slot);
   gSwift.erase(slot);
 #endif
@@ -7558,6 +7632,18 @@ static void preserveCenteredSwiftTextWidth(YGNodeRef node, const TextMeasure& me
   x = (parentWidth - width) / 2;
 }
 
+#ifndef PEACH_NO_SWIFT_LAYOUT
+// whether this view or one inside it was on screen before. moving a view into a new stack rebuilds
+// its layout node, so the scene's record answers
+static bool holdsPlacedView(const facebook::yoga::Node* node) {
+  auto* table = peach_core_txn::sceneNodeTable();
+  const int32_t slot = slotOf(node);
+  const auto* record = table->record(table->handle(slot));
+  return (record && record->lastLayout(peach_scene::scene_doubles + slot * peach_scene::kF64Stride)) ||
+      std::ranges::any_of(node->getChildren(), holdsPlacedView);
+}
+#endif
+
 // walks the tree under root in pre-order and records every node whose layout
 // the engine must read: fresh and forced nodes and those Yoga gave a new
 // layout. a node inside a display:none subtree reads as zero, which is the
@@ -7596,15 +7682,11 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
   gReadingBack = true;
   gWalk.push_back({root, 0, false, false});
   bool entering = true;
-  // swiftui stacks draw no layer of their own, so moving one moves its children within the host
   const auto layerless = []([[maybe_unused]] int32_t slot) {
 #ifdef PEACH_NO_SWIFT_LAYOUT
     return false;
 #else
-    using namespace peach_swift;
-    const uint8_t kind = gSwift.read(slot).kind;
-    return kind == kHStack || kind == kVStack || kind == kZStack || kind == kGrid || kind == kGridRow ||
-        kind == kViewThatFits || kind == kFitCandidate || kind == kCustom || kind == kGeometryReader;
+    return layerlessSwift(slot);
 #endif
   };
   while (!gWalk.empty()) {
@@ -7622,8 +7704,14 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
         }
         clearReadbackFlags(slot, node);
         gFlags[slot] &= static_cast<uint8_t>(~kPendingReadback);
-        gWalk.pop_back();
         entering = false;
+#ifndef PEACH_NO_SWIFT_LAYOUT
+        if (gDepartingMatches.contains(slot)) {
+          frame.dx = frame.dy = 0;
+          continue;
+        }
+#endif
+        gWalk.pop_back();
         continue;
       }
       [[maybe_unused]] const double dx = frame.dx, dy = frame.dy;
@@ -7666,9 +7754,13 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
         const double* old = scene_doubles + slot * kF64Stride;
 #ifndef PEACH_NO_SWIFT_LAYOUT
         if (model) {
-          frame.inserted = !binding.hasFrame;
-          if (frame.inserted && !frame.hidden && gWalk.size() > 1 &&
-              !gWalk[gWalk.size() - 2].inserted && gSwiftNodes.contains(slot)) {
+          const bool outermost = gWalk.size() > 1 && !gWalk[gWalk.size() - 2].inserted;
+          // a new stack around a view already on screen moves with it, and only the views added inside
+          // start at their destination (RAN iOS 27.0: a bar given a background and a row as the
+          // keyboard rises). a returning exit is held already, whatever it contains
+          frame.inserted = !binding.hasFrame &&
+              !(outermost && !gTransitionRoots.contains(slot) && holdsPlacedView(node));
+          if (frame.inserted && !frame.hidden && outermost && gSwiftNodes.contains(slot)) {
             gTransitionRoots.insert(slot);
           } else if (!frame.inserted && (gFlags[slot] & kForced) && gTransitionRoots.contains(slot)) {
             // compare on the device grid. undoing a stack's fractional translation
@@ -7753,9 +7845,24 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
         frame.wrote = true;
       }
     }
-    const auto& children = node->getChildren();
     facebook::yoga::Node* next = nullptr;
-    while (frame.next < children.size()) {
+#ifndef PEACH_NO_SWIFT_LAYOUT
+    if (gBindings[slot].retainFrame) {
+      const auto& matches = gDepartingMatches.at(slot);
+      while (!next && frame.next < matches.size()) {
+        const int32_t match = matches[frame.next++];
+        if (peach_layout::holdsNode(match)) next = facebook::yoga::resolveRef(gNodes[match]);
+      }
+      if (next) {
+        gWalk.push_back({next, 0, false, false});
+        entering = true;
+        continue;
+      }
+      gDepartingMatches.erase(slot);
+    }
+#endif
+    const auto& children = node->getChildren();
+    while (!gBindings[slot].retainFrame && frame.next < children.size()) {
       auto* child = children[frame.next++];
       if (!(gFlags[slotOf(child)] & kPendingReadback) && !child->getHasNewLayout()) continue;
       next = child;

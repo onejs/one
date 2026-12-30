@@ -34,6 +34,10 @@ import UIKit
       controllers[key] = host
       return host
     }()
-    return controller.sizeThatFits(in: CGSize(width: width, height: height))
+    let size = controller.sizeThatFits(in: CGSize(width: width, height: height))
+    // ios sizes a paste button only once it has been in a window, so a copy outside one stays empty.
+    // the mounted content is at least as wide as it needs, and answers that when offered no width.
+    guard size.height == 0, let mounted = view?.subviews.first else { return size }
+    return mounted.sizeThatFits(CGSize(width: 0, height: height))
   }
 }

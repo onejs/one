@@ -1,6 +1,8 @@
 export const fogWGSL = /* wgsl */ `
 fn fogAmount(ray: vec3f, eye: vec3f, near: f32, fog: vec4f, time: f32) -> f32 {
-  let distance = length(ray);
+  let distSq = dot(ray, ray);
+  if (fog.y <= 0.0 && near > 0.0 && fog.x > near && distSq <= near * near) { return 0.0; }
+  let distance = sqrt(distSq);
   let distant = smoothstep(near, fog.x, distance);
   if (fog.y <= 0.0) { return distant; }
   var opticalDepth = 0.0;

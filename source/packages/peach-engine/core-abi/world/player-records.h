@@ -288,6 +288,7 @@ bool resources(const Object& input, RenderResources& out) {
   out.maxCascades = std::clamp(input.get("maxCascades").number(), 1u, 4u);
   out.atlasSize = std::clamp(input.get("atlasSize").number(), 512u, 8192u);
   out.sunShadow16 = input.get("sunShadow16").boolean();
+  out.resolvedDepth = input.get("resolvedDepth").boolean();
   out.hdrFormat = input.get("hdr11").boolean()
       ? wgpu::TextureFormat::RG11B10Ufloat
       : wgpu::TextureFormat::RGBA16Float;

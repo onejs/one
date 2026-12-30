@@ -447,6 +447,25 @@ void peach_paint_commit_import_damage(int batch, int id, bool full) {
     damageBatch(3, batch, id, 0, 0, 0, 0, 0);
 }
 
+void peach_paint_reveal_damage(int id, uint64_t node) {
+    auto& revealing = damages.at(id).revealing;
+    if (std::ranges::find(revealing, node) == revealing.end()) revealing.push_back(node);
+}
+
+bool peach_paint_revealing(int id, uint64_t node) {
+    return id > 0 && std::ranges::count(damages.at(id).revealing, node);
+}
+
+// a node a layer took before its first paint never draws into the base
+static void settleRevealing(int id) {
+    std::vector<int> drawn;
+    for (const auto node : std::exchange(damages.at(id).revealing, {})) {
+        const int slot = peach_core_scene::sceneSlots().resolve(node);
+        if (slot >= 0 && !(peach_paint::nodeFacts(slot).flags & peach_paint::kNodePromoted)) drawn.push_back(slot);
+    }
+    if (!drawn.empty()) peach_paint_commit_import_damage(peach_paint_import_damage(0, std::move(drawn)), id, false);
+}
+
 // a pending glass record in first-damage order, for frame diagnostics
 extern "C" EMSCRIPTEN_KEEPALIVE int peach_damage_glass_read(int id, int index) {
     const auto& contents = damages.at(id).glassContents;
@@ -574,6 +593,7 @@ void peach_damage::appendCounterStats(std::string& out) {
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_begin(int id, double width, double height,
                                                         double dpr, double threshold,
                                                         int forced, int root, double paintFloor) {
+    settleRevealing(id);
     peach_damage::Accumulator& a = damages.at(id);
     const bool rasterFull =
             root >= 0 && !forced && prepareRasterTransformFullRedraw(root, paintFloor);

@@ -525,6 +525,12 @@ export type DataStore = {
   shared?: Record<string, SharedColumn>
   previous?: Record<string, Column>
   columnAccess?: 'read' | 'write'
+  columnExposed: boolean
+  changeSeq: number
+  dirtySlots?: number[]
+  dirtyEpoch?: Uint32Array
+  dirtyGen: number
+  dirtyOverflow: boolean
   addedTick: Uint32Array
   changedTick: Uint32Array
 }
@@ -533,9 +539,20 @@ type Store =
   | {
       kind: 'js'
       values: unknown[]
+      changeSeq: number
       addedTick: Uint32Array
       changedTick: Uint32Array
     }
+
+function markDirtySlot(store: DataStore, index: number) {
+  const slots = store.dirtySlots
+  if (!slots || store.dirtyOverflow) return
+  const epoch = store.dirtyEpoch!
+  const gen = store.dirtyGen
+  if (epoch[index] === gen) return
+  epoch[index] = gen
+  slots.push(index)
+}
 
 class VecCursor {
   constructor(
@@ -549,43 +566,70 @@ class VecCursor {
     return this.store.columns[this.key][this.row.index * this.width]
   }
   set x(v: number) {
-    this.store.columns[this.key][this.row.index * this.width] = v
-    this.mark()
+    const column = this.store.columns[this.key]
+    const at = this.row.index * this.width
+    const prev = column[at]
+    column[at] = v
+    if (column[at] !== prev) this.mark()
   }
   get y() {
     return this.store.columns[this.key][this.row.index * this.width + 1]
   }
   set y(v: number) {
-    this.store.columns[this.key][this.row.index * this.width + 1] = v
-    this.mark()
+    const column = this.store.columns[this.key]
+    const at = this.row.index * this.width + 1
+    const prev = column[at]
+    column[at] = v
+    if (column[at] !== prev) this.mark()
   }
   get z() {
     return this.store.columns[this.key][this.row.index * this.width + 2]
   }
   set z(v: number) {
-    this.store.columns[this.key][this.row.index * this.width + 2] = v
-    this.mark()
+    const column = this.store.columns[this.key]
+    const at = this.row.index * this.width + 2
+    const prev = column[at]
+    column[at] = v
+    if (column[at] !== prev) this.mark()
   }
   get w() {
     return this.store.columns[this.key][this.row.index * this.width + 3]
   }
   set w(v: number) {
-    this.store.columns[this.key][this.row.index * this.width + 3] = v
-    this.mark()
+    const column = this.store.columns[this.key]
+    const at = this.row.index * this.width + 3
+    const prev = column[at]
+    column[at] = v
+    if (column[at] !== prev) this.mark()
   }
   set(x: number, y: number, z = 0, w = 0) {
     const column = this.store.columns[this.key]
     const at = this.row.index * this.width
+    const p0 = column[at]
+    const p1 = column[at + 1]
     column[at] = x
     column[at + 1] = y
-    if (this.width > 2) column[at + 2] = z
-    if (this.width > 3) column[at + 3] = w
-    this.mark()
+    let changed = column[at] !== p0 || column[at + 1] !== p1
+    if (this.width > 2) {
+      const p2 = column[at + 2]
+      column[at + 2] = z
+      if (column[at + 2] !== p2) changed = true
+      if (this.width > 3) {
+        const p3 = column[at + 3]
+        column[at + 3] = w
+        if (column[at + 3] !== p3) changed = true
+      }
+    }
+    if (changed) this.mark()
   }
   private mark() {
-    this.store.changedTick[this.row.index] = this.world.changeEpoch
-    this.store.shared?.[this.key].mark(this.row.index)
-    if (this.store.info.render) this.world.requestRender()
+    const index = this.row.index
+    const store = this.store
+    store.changedTick[index] = this.world.changeEpoch
+    store.changeSeq++
+    markDirtySlot(store, index)
+    store.shared?.[this.key].mark(index)
+    if (store.info.render) this.world.requestRender()
   }
 }
 
@@ -618,9 +662,14 @@ function cursorPrototype(info: Extract<ComponentInfo, { kind: 'data' }>) {
               if (prev === encoded) return
               this.s.columns[key][this.r.index] = encoded
               this.s.changedTick[this.r.index] = this.w.changeEpoch
+              this.s.changeSeq++
+              markDirtySlot(this.s, this.r.index)
               this.s.shared?.[key].mark(this.r.index)
               if (this.s.info.render) this.w.requestRender()
-              if (field.type === 'asset' && encoded) referenceAsset(this.w, encoded)
+              if (field.type === 'asset') {
+                this.w.assetRefEpoch++
+                if (encoded) referenceAsset(this.w, encoded)
+              }
               if (info.id === Parent.id && key === 'entity') {
                 this.w.syncParentLink(this.r.id, prev, encoded)
               }
@@ -799,6 +848,10 @@ export class World {
   version = 0
   /** monotonically increasing change-detection epoch (1-based) */
   changeEpoch = 1
+  /** @internal bumped on any change to entity asset references */
+  assetRefEpoch = 0
+  /** @internal true once any asset-bearing component column is exposed for raw writes */
+  assetColumnsExposed = false
   dying: Uint8Array
   private live: Uint8Array
   private generation: Uint16Array
@@ -810,6 +863,7 @@ export class World {
   private free: number[] = []
   private high = 0
   private stores = new Map<number, Store>()
+  private assetStores: DataStore[] = []
   private jsColumns: unknown[][] = []
   private queries = new Map<string | number, Query>()
   private queriesByComponent: Query[][] = []
@@ -1105,6 +1159,7 @@ export class World {
     this.childLists.delete(id)
     const index = id & 0xfffff
     this.dying[index] = 1
+    this.assetRefEpoch++
     this.pending.push(index)
     if (!this.stepping) this.flush()
   }
@@ -1297,10 +1352,13 @@ export class World {
       if (info.id === Parent.id) {
         this.syncParentLink(entityId, oldParent, store.columns.entity[index] >>> 0)
       }
+      if (store.info.assetKeys.length) this.assetRefEpoch++
       if (store.info.render) this.requestRender()
+      markDirtySlot(store, index)
     }
     if (!alreadyHad) store.addedTick[index] = this.changeEpoch
     store.changedTick[index] = this.changeEpoch
+    store.changeSeq++
     this.mask[index * maskWords + (info.id >>> 5)] |= 1 << (info.id & 31)
     this.sharedMask?.mark(index)
   }
@@ -1314,8 +1372,16 @@ export class World {
       this.mask[index * maskWords + (componentId >>> 5)] &= ~(1 << (componentId & 31))
       this.sharedMask?.mark(index)
       const store = this.stores.get(componentId)
-      if (store?.kind === 'js') store.values[index] = undefined
-      if (store?.kind === 'data' && store.info.render) this.requestRender()
+      if (store) {
+        store.changedTick[index] = this.changeEpoch
+        store.changeSeq++
+        if (store.kind === 'js') store.values[index] = undefined
+        else {
+          markDirtySlot(store, index)
+          if (store.info.assetKeys.length) this.assetRefEpoch++
+          if (store.info.render) this.requestRender()
+        }
+      }
       this.refresh(index, componentId)
       this.fireRemoveHooks(componentId, id)
     }
@@ -1329,6 +1395,15 @@ export class World {
           const lsb = bits & -bits
           const bit = 31 - Math.clz32(lsb)
           const compId = (w << 5) | bit
+          const store = this.stores.get(compId)
+          if (store) {
+            store.changedTick[index] = this.changeEpoch
+            store.changeSeq++
+            if (store.kind === 'data') {
+              markDirtySlot(store, index)
+              if (store.info.assetKeys.length) this.assetRefEpoch++
+            }
+          }
           this.fireRemoveHooks(compId, id)
           bits ^= lsb
         }
@@ -1389,6 +1464,11 @@ export class World {
       nextChanged.set(store.changedTick)
       store.changedTick = nextChanged
       if (store.kind === 'js') continue
+      if (store.dirtyEpoch) {
+        const nextDirty = new Uint32Array(capacity)
+        nextDirty.set(store.dirtyEpoch)
+        store.dirtyEpoch = nextDirty
+      }
       for (const key in store.columns) {
         const kind = store.info.fields[key].type
         store.columns[key] =
@@ -1415,6 +1495,7 @@ export class World {
       store = {
         kind: 'js',
         values: [],
+        changeSeq: 0,
         addedTick: new Uint32Array(this.capacity),
         changedTick: new Uint32Array(this.capacity),
       }
@@ -1443,11 +1524,32 @@ export class World {
         info,
         columns,
         shared,
+        columnExposed: false,
+        changeSeq: 0,
+        dirtyGen: 0,
+        dirtyOverflow: false,
         addedTick: new Uint32Array(this.capacity),
         changedTick: new Uint32Array(this.capacity),
       }
     }
     this.stores.set(info.id, store)
+    if (store.kind === 'data' && store.info.assetKeys.length) this.assetStores.push(store)
+    return store
+  }
+
+  /** @internal */
+  storeState(comp: AnyComponent) {
+    return this.stores.get(comp.id)
+  }
+
+  /** @internal enables per-slot dirty lists for a component store */
+  trackDirty(comp: DataComponent): DataStore {
+    const store = this.dataStore(comp.id)
+    if (!store.dirtySlots) {
+      store.dirtySlots = []
+      store.dirtyEpoch = new Uint32Array(this.capacity)
+      store.dirtyGen = 1
+    }
     return store
   }
 
@@ -1468,13 +1570,15 @@ export class World {
 
   /** @internal collects all active asset handles referenced by any `World.asset` column */
   forEachReferencedAsset(visit: (assetId: number) => void) {
-    for (const store of this.stores.values()) {
-      if (store.kind !== 'data' || !store.info.assetKeys.length) continue
+    const stores = this.assetStores
+    for (let s = 0; s < stores.length; s++) {
+      const store = stores[s]!
       const dense = this.singleQuery(store.info.id).dense
       const len = dense.length
       if (!len) continue
-      for (const key of store.info.assetKeys) {
-        const col = store.columns[key]
+      const keys = store.info.assetKeys
+      for (let k = 0; k < keys.length; k++) {
+        const col = store.columns[keys[k]!]
         for (let i = 0; i < len; i++) {
           const index = dense[i]
           if (this.dying[index]) continue
@@ -1506,9 +1610,17 @@ export class World {
     const { columns, info, shared } = store
     if (!isColumns(columns, comp))
       throw new Error(`${registry[comp.id].name} columns do not match its fields`)
-    if (access !== 'read' && info.render && shared)
-      for (const column of Object.values(shared)) column.exposed = true
-    if (access !== 'read' && info.render) this.requestRender()
+    if (access !== 'read') {
+      store.columnExposed = true
+      store.changeSeq++
+      if (info.assetKeys.length) {
+        this.assetColumnsExposed = true
+        this.assetRefEpoch++
+      }
+      if (info.render && shared)
+        for (const column of Object.values(shared)) column.exposed = true
+      if (info.render) this.requestRender()
+    }
     if (!this.storage && info.render)
       store.columnAccess = access === 'read' ? (store.columnAccess ?? access) : 'write'
     return columns
@@ -1566,6 +1678,25 @@ export class World {
 
   private queryFor(terms: (AnyComponent | Without)[]) {
     if (terms.length === 1 && 'id' in terms[0]) return this.singleQuery(terms[0].id)
+    if (terms.length === 2) {
+      const a = terms[0]!
+      const b = terms[1]!
+      if ('id' in a && 'not' in b) {
+        const key = -(a.id * 65536 + b.not + 1)
+        return this.queries.get(key) ?? this.registerQuery(key, [a.id], [b.not])
+      }
+      if ('not' in a && 'id' in b) {
+        const key = -(b.id * 65536 + a.not + 1)
+        return this.queries.get(key) ?? this.registerQuery(key, [b.id], [a.not])
+      }
+      if ('id' in a && 'id' in b) {
+        if (a.id === b.id) return this.singleQuery(a.id)
+        const lo = a.id < b.id ? a.id : b.id
+        const hi = a.id < b.id ? b.id : a.id
+        const key = 65536 + lo * 65536 + hi
+        return this.queries.get(key) ?? this.registerQuery(key, [lo, hi], [])
+      }
+    }
     const withIds: number[] = []
     const withoutIds: number[] = []
     for (const term of terms) {
@@ -2155,6 +2286,7 @@ function columnFor(kind: FieldKind, buffer: ArrayBuffer): Column {
       : new Float32Array(buffer)
 }
 
+function resize<T extends Column>(column: T, length: number): T
 function resize(column: Column, length: number): Column {
   const next =
     column instanceof Int32Array

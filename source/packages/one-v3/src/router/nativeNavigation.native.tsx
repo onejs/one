@@ -1,6 +1,6 @@
 import { flattenStyleObject } from '@one/runtime/globals/flatten-style'
 import { useHeaderHeight as readHeaderHeight } from '@one/runtime/ios/stack-header-contexts'
-import { Text } from '@one/runtime/react-native/Text'
+import { Text, type PressEvent } from '@one/runtime/react-native/Text'
 import { cloneElement, isValidElement, useCallback } from 'react'
 import { nativeViewProps, type WebViewProps } from '../platform/viewAttributes'
 import { useRouter } from './hooks'
@@ -29,7 +29,7 @@ export function useLinkTo({
 }) {
   const { navigation } = useAppRuntime()
   const onClick = useCallback(
-    (event?: GestureResponderEvent) => {
+    (event?: PressEvent) => {
       if (event?.defaultPrevented) return
       const change = replace ? navigation.replace : navigation.push
       void change(href, mask ? { mask: { href: mask } } : undefined).catch(console.error)
@@ -39,25 +39,11 @@ export function useLinkTo({
   return { href: displayHref(mask ?? href), role: 'link' as const, onClick }
 }
 
-type GestureResponderEvent = {
-  defaultPrevented?: boolean
-  preventDefault(): void
-  stopPropagation(): void
-  nativeEvent: {
-    pageX: number
-    pageY: number
-    locationX: number
-    locationY: number
-    timestamp: number
-    identifier: number
-  }
-}
-
 type LinkPress = Omit<WebViewProps<ViewProps>, 'style'> & {
   style?: StyleProp<TextStyle>
   disabled?: boolean
-  onClick?(event: GestureResponderEvent): void
-  onLongPress?(event: GestureResponderEvent): void
+  onClick?(event: PressEvent): void
+  onLongPress?(event: PressEvent): void
 }
 export type LinkProps<T extends string | object = string> = Omit<LinkPress, 'href'> & {
   href: Href<T>
@@ -96,7 +82,7 @@ function NativeLink<T extends string | object>({
   const press: LinkPress['onClick'] = (event) => {
     child?.props.onPress?.(event)
     onClick?.(event)
-    if (!event?.defaultPrevented) void change(target).catch(console.error)
+    if (!event.defaultPrevented) void change(target).catch(console.error)
   }
   if (asChild) {
     if (!child) throw new Error('One Link asChild expects one element')

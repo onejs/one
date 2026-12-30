@@ -21,30 +21,46 @@ fn atmosphere(ray: vec3f) -> vec3f {
   let exposure = select(1.0, dl.dirIlluminance.w / 27000.0, hasSun);
   let mu = dot(ray, sun);
   let g = environment.mie.y;
+  let g2 = g * g;
   let phaseR = 0.0596831 * (1.0 + mu * mu);
-  let phaseM = 0.0795775 * (1.0 - g * g) / pow(max(.001, 1.0 + g * g - 2.0 * g * mu), 1.5);
+  let denom = max(.001, 1.0 + g2 - 2.0 * g * mu);
+  let phaseM = 0.0795775 * (1.0 - g2) / (denom * sqrt(denom));
   let betaR = environment.rayleigh.rgb;
   let betaM = vec3f(environment.mie.x);
   let betaO = environment.ozone.rgb;
-  let step = max(0.0, travel) / 8.0;
+  let step = max(0.0, travel) * 0.125;
+  let invHeight = 1.0 / height;
+  let sunR = betaR * (height * .1);
+  let sunM = betaM * (height * .015);
+  let sunO = betaO * (height * .14);
+  let scatR = betaR * phaseR;
+  let scatM = betaM * phaseM;
+  let rayStep = ray * step;
+  var p = eye + rayStep * 0.5;
   var extinction = vec3f(0.0);
   var scatter = vec3f(0.0);
   for (var i = 0u; i < 8u; i++) {
-    let p = eye + ray * ((f32(i) + 0.5) * step);
-    let h = max(0.0, length(p) - radius);
-    let rayleigh = exp(-h / (height * .1));
-    let mie = exp(-h / (height * .015));
-    let ozone = exp(-abs(h / height - .3) * 7.0);
-    let beta = betaR * rayleigh + betaM * mie + betaO * ozone;
-    let sunAngle = dot(normalize(p), sun);
-    let airMass = 1.0 / max(.095, sunAngle);
-    let toSun = exp(-(betaR * rayleigh * .1 + betaM * mie * .015 + betaO * ozone * .14) * height * airMass);
-    extinction += beta * step;
-    let day = smoothstep(-.10, .035, sunAngle);
-    scatter += exp(-extinction) * toSun * (betaR * rayleigh * phaseR + betaM * mie * phaseM) * day * step;
+    let p2 = dot(p, p);
+    let invP = inverseSqrt(p2);
+    let hNorm = max(0.0, p2 * invP - radius) * invHeight;
+    let rayleigh = exp(hNorm * -10.0);
+    let mie = exp(hNorm * (-1.0 / .015));
+    let ozone = exp(-abs(hNorm - .3) * 7.0);
+    extinction += (betaR * rayleigh + betaM * mie + betaO * ozone) * step;
+    let sunAngle = dot(p, sun) * invP;
+    if (sunAngle > -.10) {
+      let airMass = 1.0 / max(.095, sunAngle);
+      let optical = extinction + (sunR * rayleigh + sunM * mie + sunO * ozone) * airMass;
+      let day = smoothstep(-.10, .035, sunAngle);
+      scatter += exp(-optical) * (scatR * rayleigh + scatM * mie) * day;
+    }
+    p += rayStep;
   }
-  let ground = environment.ground.rgb * exp(-extinction) * max(0.05, dot(normalize(eye), sun));
-  return max(vec3f(0.0), (scatter * 17.0 + select(vec3f(0.0), ground, hitsGround)) * tint * exposure);
+  var total = scatter * (17.0 * step);
+  if (hitsGround) {
+    total += environment.ground.rgb * exp(-extinction) * max(0.05, dot(normalize(eye), sun));
+  }
+  return max(vec3f(0.0), total * tint * exposure);
 }
 `
 
@@ -106,8 +122,12 @@ fn probeLight(world: vec3f, ray: vec3f, spread: f32) -> vec4f {
     if (probe.centerGain.w <= 0.0) { continue; }
     let position = world - probe.centerGain.xyz;
     let extent = probe.extentBlend.xyz;
-    let outside = length(max(abs(position) - extent, vec3f(0.0)));
-    let weight = 1.0 - smoothstep(0.0, max(.0001, probe.extentBlend.w), outside);
+    let over = max(abs(position) - extent, vec3f(0.0));
+    let overSq = dot(over, over);
+    let blend = max(.0001, probe.extentBlend.w);
+    if (overSq >= blend * blend) { continue; }
+    let fade = select(smoothstep(0.0, blend, sqrt(overSq)), 0.0, overSq <= 0.0);
+    let weight = 1.0 - fade;
     if (weight <= 0.0) { continue; }
     let reciprocal = select(vec3f(-1.0), vec3f(1.0), ray >= vec3f(0.0)) / max(abs(ray), vec3f(1e-5));
     let edge = (select(-extent, extent, ray >= vec3f(0.0)) - position) * reciprocal;

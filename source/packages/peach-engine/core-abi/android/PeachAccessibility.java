@@ -42,6 +42,7 @@ final class PeachAccessibility extends View.AccessibilityDelegate {
     final long[] labels;
     // [0..3]: aria-rowcount, aria-colcount (-1 unknown), aria-rowindex, aria-colindex (0 none)
     // [4..7]: aria-pressed (1 false, 2 true, 3 mixed), aria-level, aria-posinset, aria-setsize
+    // [8]: required (0 unset, 1 false, 2 true)
     final int[] grid;
     final int scroll;
     // the node holds the page's focus
@@ -95,23 +96,27 @@ final class PeachAccessibility extends View.AccessibilityDelegate {
   @Override public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfo info) {
     super.onInitializeAccessibilityNodeInfo(view, info);
     // the platform node clips to every parent, even one that draws overflowing children.
-    // keep the visible part of the view, including transparent fields over drawn cells.
+    // keep the visible part of the view, including transparent fields over drawn cells. a view
+    // clipped to nothing, such as visually hidden text, collapses onto the clip's edge and stays
+    // reachable, as in a drawn scroller.
     Rect bounds = new Rect();
     if (view.isShown() && view.getWindowVisibility() == View.VISIBLE && view.getGlobalVisibleRect(bounds)) {
-      for (ViewParent at = view.getParent(); at instanceof View; at = at.getParent()) {
+      boolean visible = true;
+      Rect clip = new Rect();
+      for (ViewParent at = view.getParent(); visible && at instanceof View; at = at.getParent()) {
         View parent = (View) at;
         if (!parent.getClipToOutline()) continue;
-        Rect clip = new Rect();
-        if (!parent.getGlobalVisibleRect(clip) || !bounds.intersect(clip)) {
-          bounds.setEmpty();
-          break;
-        }
+        visible = parent.getGlobalVisibleRect(clip);
+        bounds.left = Math.min(Math.max(bounds.left, clip.left), clip.right);
+        bounds.top = Math.min(Math.max(bounds.top, clip.top), clip.bottom);
+        bounds.right = Math.max(Math.min(bounds.right, clip.right), bounds.left);
+        bounds.bottom = Math.max(Math.min(bounds.bottom, clip.bottom), bounds.top);
       }
       int[] origin = new int[2];
       view.getRootView().getLocationOnScreen(origin);
       bounds.offset(origin[0], origin[1]);
       info.setBoundsInScreen(bounds);
-      info.setVisibleToUser(!bounds.isEmpty());
+      info.setVisibleToUser(visible);
     }
     Description description = read(core.getAsLong(), node);
     if (description == null) return;
@@ -167,6 +172,7 @@ final class PeachAccessibility extends View.AccessibilityDelegate {
       if (state != null) info.setStateDescription(state.toString());
     }
     if ((flags & DISABLED) != 0) info.setEnabled(false);
+    if (Build.VERSION.SDK_INT >= 36) info.setFieldRequired(grid[8] == 2);
     if ((flags & SELECTED) != 0) info.setSelected(true);
     if (description.focused) {
       info.setFocusable(true);

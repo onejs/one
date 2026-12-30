@@ -1,6 +1,7 @@
-import { useMemo, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { MenubarContext, type MenubarContextValue } from './menuContext'
 import { renderPart, stateAttributes } from './parts'
+import { AIM_REST_MS, createTimer, type aimAt } from './primitives/hoverBridge'
 import { listIndex } from './primitives/listNavigation'
 import { documentOrder, RovingContext, useRovingGroup } from './primitives/roving'
 import type { MenubarProps } from './menuTypes'
@@ -23,6 +24,9 @@ export function Menubar({
     () => new Map<string, Parameters<MenubarContextValue['register']>[1]>(),
   )
   const openId = useRef<string | undefined>(undefined)
+  const heading = useRef<ReturnType<typeof aimAt> | undefined>(undefined)
+  const [rest] = useState(createTimer)
+  useEffect(() => rest.cancel, [rest])
   const bar = useMemo<MenubarContextValue>(
     () => ({
       orientation,
@@ -34,6 +38,8 @@ export function Menubar({
         }
       },
       opened: (triggerId, open) => {
+        heading.current = undefined
+        rest.cancel()
         if (open) openId.current = triggerId
         else if (openId.current === triggerId) openId.current = undefined
         setHasSubmenuOpen(openId.current !== undefined)
@@ -48,8 +54,20 @@ export function Menubar({
           target?.getAttribute('aria-disabled') === 'true'
         )
           return
-        menus.get(from)?.close('trigger-hover', event)
-        menus.get(triggerId)?.show('trigger-hover', event, 'popup')
+        const open = () => {
+          menus.get(from)?.close('trigger-hover', event)
+          menus.get(triggerId)?.show('trigger-hover', event, 'popup')
+        }
+        // a trigger crossed on the way into the open menu opens only if the pointer rests on it
+        if (heading.current?.(event.clientX, event.clientY)) {
+          rest.start(open, AIM_REST_MS)
+          return
+        }
+        open()
+      },
+      leave: (aim) => {
+        rest.cancel()
+        if (aim) heading.current = aim
       },
       step: (triggerId, by, event) => {
         if (disabled) return
@@ -75,7 +93,7 @@ export function Menubar({
           menus.get(to.id)?.show('list-navigation', event, 'first')
       },
     }),
-    [orientation, disabled, loopFocus, menus],
+    [orientation, disabled, loopFocus, menus, rest],
   )
   const state = { orientation, hasSubmenuOpen }
   return (

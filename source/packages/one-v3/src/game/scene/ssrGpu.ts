@@ -27,59 +27,91 @@ fn ssrProject(point: vec4f) -> vec4f {
   return vec4f(clip.xy * vec2f(0.5, -0.5) + 0.5 * clip.w, depth, clip.w);
 }
 
-fn traceSsr(world: vec3f, reflDir: vec3f, normal: vec3f, view: vec3f, roughness: f32, pixel: vec2f) -> vec4f {
+struct SsrHit {
+  uv: vec2f,
+  dist: f32,
+  towardCam: f32,
+}
+
+fn traceSsrHit(world: vec3f, reflDir: vec3f, normal: vec3f, view: vec3f, roughness: f32, pixel: vec2f) -> SsrHit {
   let maxRough = ssrFrame.params.w;
   if (ssrFrame.prevEye.w <= 0.0 || ssrFrame.params.x <= 0.0 || roughness >= maxRough) {
-    return vec4f(0.0);
+    return SsrHit(vec2f(0.0), -1.0, 0.0);
   }
   let towardCam = dot(reflDir, view);
-  if (towardCam > 0.85) { return vec4f(0.0); }
+  if (towardCam > 0.85) { return SsrHit(vec2f(0.0), -1.0, 0.0); }
   let steps = u32(clamp(ssrFrame.limits.x, 4.0, 32.0));
   let maxDist = ssrFrame.params.y;
   let baseThickness = ssrFrame.params.z;
   let start = ssrProject(vec4f(world + normal * 0.018, 1.0));
   let ray = ssrProject(vec4f(reflDir, 0.0));
   if (start.w <= 0.001 || any(start.xy < vec2f(0.0)) || any(start.xy > vec2f(start.w))) {
-    return vec4f(0.0);
+    return SsrHit(vec2f(0.0), -1.0, 0.0);
   }
   // a narrow specular lobe cannot hide a full step of noise.
   let jitter = 0.625 + (ssrIgn(floor(pixel)) - 0.5) * min(0.75, 4.0 * roughness * roughness);
   let step = 1.0 / f32(steps);
+  let distScale = maxDist * step * step;
+  let firstDist = distScale * jitter * jitter;
+  let loN = start.xy - 0.001 * start.w;
+  let loD = ray.xy - 0.001 * ray.w;
+  let hiN = 0.999 * start.w - start.xy;
+  let hiD = 0.999 * ray.w - ray.xy;
+  if (
+    start.w + ray.w * firstDist <= 0.001 ||
+    any(loN + loD * firstDist <= vec2f(0.0)) ||
+    any(hiN + hiD * firstDist <= vec2f(0.0))
+  ) {
+    return SsrHit(vec2f(0.0), -1.0, 0.0);
+  }
+  // all five screen/near bounds are linear in dist, so clip once before marching.
+  var maxRayDist = maxDist + 1.0;
+  if (ray.w < 0.0) { maxRayDist = min(maxRayDist, (0.001 - start.w) / ray.w); }
+  if (loD.x < 0.0) { maxRayDist = min(maxRayDist, -loN.x / loD.x); }
+  if (loD.y < 0.0) { maxRayDist = min(maxRayDist, -loN.y / loD.y); }
+  if (hiD.x < 0.0) { maxRayDist = min(maxRayDist, -hiN.x / hiD.x); }
+  if (hiD.y < 0.0) { maxRayDist = min(maxRayDist, -hiN.y / hiD.y); }
+  let startReg = start.xy * ssrFrame.region.zw + start.w * ssrFrame.region.xy;
+  let rayReg = ray.xy * ssrFrame.region.zw + ray.w * ssrFrame.region.xy;
+  let startZ = start.z;
+  let startW = start.w;
+  let rayZ = ray.z;
+  let rayW = ray.w;
+  let posRayZ = max(0.0, rayZ);
+  let isOrtho = ssrFrame.prevForward.w > 0.0;
   var prevDist = 0.0;
   var previous = vec2f(0.0);
   var hitDist = -1.0;
   var hit = vec2f(0.0);
 
   for (var i = 0u; i < steps; i++) {
-    let t = (f32(i) + jitter) * step;
-    let dist = maxDist * t * t;
-    let p = start + ray * dist;
-    let uv = p.xy / max(p.w, 0.001);
-    if (p.w <= 0.001 || any(uv <= vec2f(0.001)) || any(uv >= vec2f(0.999))) { break; }
-    let sceneDepth = textureSampleLevel(ssrDepth, ssrSampler, ssrFrame.region.xy + uv * ssrFrame.region.zw, 0.0).r;
-    let diff = p.z - sceneDepth;
+    let t = f32(i) + jitter;
+    let dist = distScale * t * t;
+    if (dist >= maxRayDist) { break; }
+    let pw = startW + rayW * dist;
+    let pz = startZ + rayZ * dist;
+    let sceneDepth = textureSampleLevel(ssrDepth, ssrSampler, (startReg + rayReg * dist) / pw, 0.0).r;
+    let diff = pz - sceneDepth;
     let slab = baseThickness + dist * 0.045;
-    let current = vec2f(diff, select(sceneDepth, 1.0, ssrFrame.prevForward.w > 0.0));
-    if (sceneDepth > 0.0 && diff > 0.0 && (previous.x < 0.0 || diff < slab + (dist - prevDist) * max(0.0, ray.z))) {
+    let current = vec2f(diff, select(sceneDepth, 1.0, isOrtho));
+    if (sceneDepth > 0.0 && diff > 0.0 && (previous.x < 0.0 || diff < slab + (dist - prevDist) * posRayZ)) {
       var lo = prevDist;
       var hi = dist;
       var front = previous;
       var back = current;
-      hit = uv;
       for (var b = 0u; b < 3u; b++) {
         // on a plane the depth error is linear in ray distance after division
         // by scene depth in perspective, or directly in orthographic views.
         let a = -front.x * back.y;
         let weight = select(0.5, a / max(a + back.x * front.y, 1e-7), a > 0.0);
         let mid = mix(lo, hi, weight);
-        let mp = start + ray * mid;
-        let mUv = mp.xy / mp.w;
-        let mDepth = textureSampleLevel(ssrDepth, ssrSampler, ssrFrame.region.xy + mUv * ssrFrame.region.zw, 0.0).r;
-        let sample = vec2f(mp.z - mDepth, select(mDepth, 1.0, ssrFrame.prevForward.w > 0.0));
+        let mpw = startW + rayW * mid;
+        let mpz = startZ + rayZ * mid;
+        let mDepth = textureSampleLevel(ssrDepth, ssrSampler, (startReg + rayReg * mid) / mpw, 0.0).r;
+        let sample = vec2f(mpz - mDepth, select(mDepth, 1.0, isOrtho));
         if (mDepth > 0.0 && sample.x >= -0.001 * mDepth) {
           hi = mid;
           back = sample;
-          hit = mUv;
           if (sample.x <= 0.001 * mDepth) { break; }
         } else {
           lo = mid;
@@ -91,9 +123,12 @@ fn traceSsr(world: vec3f, reflDir: vec3f, normal: vec3f, view: vec3f, roughness:
       let thickness = min(slab, hi * 0.25);
       if (abs(back.x) < thickness) {
         // filtered depth can put a surface between two disjoint silhouettes.
-        let coord = (ssrFrame.region.xy + hit * ssrFrame.region.zw) * vec2f(textureDimensions(ssrDepth));
-        let nearest = textureLoad(ssrDepth, vec2i(coord), 0).r;
-        if (nearest > 0.0 && abs(nearest - (start.z + hi * ray.z)) < 1.25 * thickness) { hitDist = hi; }
+        let hitUv = (startReg + rayReg * hi) / (startW + rayW * hi);
+        let nearest = textureLoad(ssrDepth, vec2i(hitUv * vec2f(textureDimensions(ssrDepth))), 0).r;
+        if (nearest > 0.0 && abs(nearest - (startZ + hi * rayZ)) < 1.25 * thickness) {
+          hitDist = hi;
+          hit = (hitUv - ssrFrame.region.xy) / ssrFrame.region.zw;
+        }
         break;
       }
     }
@@ -101,17 +136,27 @@ fn traceSsr(world: vec3f, reflDir: vec3f, normal: vec3f, view: vec3f, roughness:
     prevDist = dist;
   }
 
-  if (hitDist < 0.0) { return vec4f(0.0); }
-  let hitUv = ssrFrame.region.xy + hit * ssrFrame.region.zw;
-  let edge = min(hit, 1.0 - hit);
+  return SsrHit(hit, hitDist, towardCam);
+}
+
+fn shadeSsrHit(hit: SsrHit, roughness: f32) -> vec4f {
+  let maxRough = ssrFrame.params.w;
+  if (hit.dist < 0.0 || roughness >= maxRough) { return vec4f(0.0); }
+  let maxDist = ssrFrame.params.y;
+  let hitUv = ssrFrame.region.xy + hit.uv * ssrFrame.region.zw;
+  let edge = min(hit.uv, 1.0 - hit.uv);
   let edgeFade = smoothstep(0.0, 0.09, min(edge.x, edge.y));
-  let distFade = 1.0 - smoothstep(maxDist * 0.65, maxDist, hitDist);
+  let distFade = 1.0 - smoothstep(maxDist * 0.65, maxDist, hit.dist);
   let roughFade = 1.0 - smoothstep(maxRough * 0.6, maxRough, roughness);
-  let camFade = 1.0 - smoothstep(0.55, 0.85, towardCam);
-  let mip = clamp(roughness * (0.9 + hitDist * 0.14) * ssrFrame.limits.y, 0.0, ssrFrame.limits.y);
+  let camFade = 1.0 - smoothstep(0.55, 0.85, hit.towardCam);
+  let mip = clamp(roughness * (0.9 + hit.dist * 0.14) * ssrFrame.limits.y, 0.0, ssrFrame.limits.y);
   let color = textureSampleLevel(ssrColor, ssrSampler, hitUv, mip).rgb;
   let alpha = clamp(edgeFade * distFade * roughFade * camFade * ssrFrame.params.x, 0.0, 1.0);
   return vec4f(color, alpha);
+}
+
+fn traceSsr(world: vec3f, reflDir: vec3f, normal: vec3f, view: vec3f, roughness: f32, pixel: vec2f) -> vec4f {
+  return shadeSsrHit(traceSsrHit(world, reflDir, normal, view, roughness, pixel), roughness);
 }
 `
 

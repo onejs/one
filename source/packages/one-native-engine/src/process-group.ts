@@ -21,6 +21,10 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { readProcessTable, windowsProcessLines } from './process-table.ts'
 
 const GRACEFUL_TIMEOUT_MS = 3_000
+
+// as in one-bundler's hostFiles.ts. CI jobs check this file out without that one
+const errorCode = (error: unknown) =>
+  typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
 const FORCED_EXIT_TIMEOUT_MS = 1_000
 // a killed process still finishes its pending disk writes before it exits, which
 // takes many seconds on a builder whose drives are stalled.
@@ -148,14 +152,12 @@ export function listProcessChildren(parents: number[], timeoutMs = 10_000): numb
           try {
             lists.push(readFileSync(`${tasks}/${thread}/children`, 'utf8'))
           } catch (error) {
-            if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
-              throw error
+            if (errorCode(error) !== 'ENOENT') throw error
           }
         }
       } catch (error) {
         // an exiting parent or thread has no remaining children to inspect.
-        if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
-          throw error
+        if (errorCode(error) !== 'ENOENT') throw error
       }
     }
     children = lists.join(' ')
@@ -311,7 +313,7 @@ function processesHaveExited(pids: number[], pgid: number): boolean {
       process.kill(target, 0)
       return true
     } catch (error) {
-      return !(error instanceof Error && 'code' in error && error.code === 'ESRCH')
+      return errorCode(error) !== 'ESRCH'
     }
   })
   if (!mayExist) return true
@@ -339,7 +341,7 @@ export function killOrphanedProcessGroup(pgid: number, memberPid: number): boole
     process.kill(-pgid, 'SIGKILL')
     return true
   } catch (error) {
-    const code = error instanceof Error && 'code' in error ? error.code : undefined
+    const code = errorCode(error)
     if (code === 'ESRCH') return true
     if (code !== 'EPERM') throw error
   }
@@ -348,7 +350,7 @@ export function killOrphanedProcessGroup(pgid: number, memberPid: number): boole
   try {
     status = readFileSync(`/proc/${memberPid}/status`, 'utf8')
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return true
+    if (errorCode(error) === 'ENOENT') return true
     throw error
   }
   const uid = Number(/^Uid:\s+(\d+)/m.exec(status)?.[1])

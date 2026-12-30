@@ -230,6 +230,19 @@ export type DataStore = {
     shared?: Record<string, SharedColumn>;
     previous?: Record<string, Column>;
     columnAccess?: 'read' | 'write';
+    columnExposed: boolean;
+    changeSeq: number;
+    dirtySlots?: number[];
+    dirtyEpoch?: Uint32Array;
+    dirtyGen: number;
+    dirtyOverflow: boolean;
+    addedTick: Uint32Array;
+    changedTick: Uint32Array;
+};
+type Store = DataStore | {
+    kind: 'js';
+    values: unknown[];
+    changeSeq: number;
     addedTick: Uint32Array;
     changedTick: Uint32Array;
 };
@@ -270,6 +283,8 @@ export declare class World {
     private pausedValue;
     version: number;
     changeEpoch: number;
+    assetRefEpoch: number;
+    assetColumnsExposed: boolean;
     dying: Uint8Array;
     private live;
     private generation;
@@ -281,6 +296,7 @@ export declare class World {
     private free;
     private high;
     private stores;
+    private assetStores;
     private jsColumns;
     private queries;
     private queriesByComponent;
@@ -362,6 +378,8 @@ export declare class World {
     private refresh;
     private grow;
     private storeOf;
+    storeState(comp: AnyComponent): Store | undefined;
+    trackDirty(comp: DataComponent): DataStore;
     dataStore(id: number): DataStore;
     jsValues(id: number): unknown[];
     forEachReferencedAsset(visit: (assetId: number) => void): void;

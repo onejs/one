@@ -72,48 +72,51 @@ core::Vec4 readQuat(const Column* col, uint32_t i) {
   return len > 1e-6f ? core::Vec4{x / len, y / len, z / len, w / len} : core::Vec4{0, 0, 0, 1};
 }
 
+bool entityVisible(const Column* mask, const RenderSchema& schema, uint32_t component, uint32_t row,
+    bool needTransform = true) {
+  return present(mask, component, row) && (!needTransform || present(mask, schema.transform, row)) &&
+      !present(mask, schema.hidden, row) && !present(mask, schema.inheritedHidden, row);
+}
+
 core::Pose readInterpolatedPose(const Ticks& ticks, const RenderSchema& schema, uint32_t index,
     float alpha) {
   const auto& now = *ticks.current;
   const auto& before = *ticks.previous;
   const auto mask = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_MASK);
-  const auto prevMask = column(before, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_MASK);
-  const auto ids = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_ID);
-  const auto prevIds = column(before, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_ID);
-
   const uint32_t comp = present(mask, schema.globalTransform, index) ? schema.globalTransform : schema.transform;
   const auto curPos = column(now, comp, 0);
   const auto curRot = column(now, comp, 1);
   const auto curScale = column(now, comp, 2);
-  const bool fresh = word(ids, index) != word(prevIds, index) || !present(prevMask, comp, index);
-  const float blend = fresh ? 1.f : alpha;
+  core::Pose pose{toCore(readVec3(curPos, index)), readQuat(curRot, index), toCore(readVec3(curScale, index))};
+  const auto dirty = [&](const Column* col) { return col && index >= col->dirty.first && index < col->dirty.end; };
+  if (alpha >= 1.f || &now == &before || (!dirty(curPos) && !dirty(curRot) && !dirty(curScale))) return pose;
+  const auto ids = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_ID);
+  const auto prevIds = column(before, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_ID);
+  const auto prevMask = column(before, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_MASK);
+  if (word(ids, index) != word(prevIds, index) || !present(prevMask, comp, index)) return pose;
   const auto prevPos = column(before, comp, 0);
   const auto prevRot = column(before, comp, 1);
   const auto prevScale = column(before, comp, 2);
-
-  core::Pose pose{};
   pose.position = {
-      std::lerp(scalar(prevPos, index, 0), scalar(curPos, index, 0), blend),
-      std::lerp(scalar(prevPos, index, 1), scalar(curPos, index, 1), blend),
-      std::lerp(scalar(prevPos, index, 2), scalar(curPos, index, 2), blend),
+      std::lerp(scalar(prevPos, index, 0), pose.position.x, alpha),
+      std::lerp(scalar(prevPos, index, 1), pose.position.y, alpha),
+      std::lerp(scalar(prevPos, index, 2), pose.position.z, alpha),
   };
   core::Vec4 q0 = readQuat(prevRot, index);
-  core::Vec4 q1 = readQuat(curRot, index);
-  if (q0.x * q1.x + q0.y * q1.y + q0.z * q1.z + q0.w * q1.w < 0.f) {
-    q0 = {-q0.x, -q0.y, -q0.z, -q0.w};
-  }
+  const auto& q1 = pose.rotation;
+  if (q0.x * q1.x + q0.y * q1.y + q0.z * q1.z + q0.w * q1.w < 0.f) q0 = {-q0.x, -q0.y, -q0.z, -q0.w};
   const core::Vec4 q{
-      std::lerp(q0.x, q1.x, blend),
-      std::lerp(q0.y, q1.y, blend),
-      std::lerp(q0.z, q1.z, blend),
-      std::lerp(q0.w, q1.w, blend),
+      std::lerp(q0.x, q1.x, alpha),
+      std::lerp(q0.y, q1.y, alpha),
+      std::lerp(q0.z, q1.z, alpha),
+      std::lerp(q0.w, q1.w, alpha),
   };
   const float ql = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
   pose.rotation = ql > 1e-6f ? core::Vec4{q.x / ql, q.y / ql, q.z / ql, q.w / ql} : core::Vec4{0, 0, 0, 1};
   pose.scale = {
-      std::lerp(scalar(prevScale, index, 0), scalar(curScale, index, 0), blend),
-      std::lerp(scalar(prevScale, index, 1), scalar(curScale, index, 1), blend),
-      std::lerp(scalar(prevScale, index, 2), scalar(curScale, index, 2), blend),
+      std::lerp(scalar(prevScale, index, 0), pose.scale.x, alpha),
+      std::lerp(scalar(prevScale, index, 1), pose.scale.y, alpha),
+      std::lerp(scalar(prevScale, index, 2), pose.scale.z, alpha),
   };
   return pose;
 }
@@ -246,14 +249,66 @@ struct AttachmentOps {
   bool readDepth = false;
 };
 
+constexpr std::array<const char*, size_t(PassKind::Count)> kPassNames{
+    "world.cull",
+    "world.clusters",
+    "world.levels",
+    "world.ocean",
+    "world.particles",
+    "world.compute",
+    "world.probes",
+    "world.env.mip",
+    "world.occlusion.hide",
+    "world.occlusion.capture",
+    "world.shadow",
+    "world.atlas",
+    "world.reflect",
+    "world.opaque",
+    "world.survey",
+    "world.liquid",
+    "world.blended",
+    "world.ao.half",
+    "world.ao",
+    "world.fog",
+    "world.ao+fog",
+    "world.effect.opaque",
+    "world.restore",
+    "world.ssr.capture",
+    "world.ssr.mip",
+    "world.motion",
+    "world.motion.blur",
+    "world.dof",
+    "world.effect.hdr",
+    "world.effect.display",
+    "world.bloom.extract",
+    "world.bloom.down",
+    "world.bloom.up",
+    "world.composite",
+    "world.grade",
+    "world.present",
+    "world.mip",
+    "world.display",
+    "world.display.over",
+    "world.taa.survey",
+    "world.taa.resolve",
+    "world.taa.present",
+    "world.depth.resolve",
+};
+
+constexpr const char* passName(PassKind kind) {
+  return kPassNames[size_t(kind)];
+}
+
 wgpu::RenderPassEncoder beginColor(const wgpu::CommandEncoder& encoder, const wgpu::TextureView& color,
     const wgpu::TextureView& resolved, const wgpu::TextureView& depth, AttachmentOps ops = {},
-    wgpu::Color clear = {0, 0, 0, 1}) {
+    wgpu::Color clear = {0, 0, 0, 1}, PassKind kind = PassKind::Opaque,
+    const wgpu::PassTimestampWrites* timestamps = nullptr) {
   wgpu::RenderPassColorAttachment attachment;
   attachment.view = color;
   attachment.resolveTarget = resolved;
   attachment.loadOp = ops.loadColor ? wgpu::LoadOp::Load : wgpu::LoadOp::Clear;
-  attachment.storeOp = ops.keepColor || !resolved ? wgpu::StoreOp::Store : wgpu::StoreOp::Discard;
+  attachment.storeOp = kind == PassKind::Survey || (!ops.keepColor && resolved)
+      ? wgpu::StoreOp::Discard : wgpu::StoreOp::Store;
   attachment.clearValue = clear;
   wgpu::RenderPassDepthStencilAttachment depthAttachment;
   depthAttachment.view = depth;
@@ -264,11 +319,202 @@ wgpu::RenderPassEncoder beginColor(const wgpu::CommandEncoder& encoder, const wg
     depthAttachment.depthStoreOp = ops.keepDepth ? wgpu::StoreOp::Store : wgpu::StoreOp::Discard;
   }
   wgpu::RenderPassDescriptor descriptor;
+  descriptor.label = passName(kind);
   descriptor.colorAttachmentCount = 1;
   descriptor.colorAttachments = &attachment;
   descriptor.depthStencilAttachment = depth ? &depthAttachment : nullptr;
+  descriptor.timestampWrites = timestamps;
   return encoder.BeginRenderPass(&descriptor);
 }
+}
+
+[[gnu::noinline]] const wgpu::PassTimestampWrites* Renderer::beginPass(PassKind kind, const uint32_t* draws) {
+  if (!profiler_ || profiler_->currentCount >= PassProfiler::kMaxPasses) return nullptr;
+  const uint32_t slot = profiler_->currentCount++;
+  profiler_->current[slot] = {float(uint32_t(kind)), -1.f, 0.f, 0.f};
+  profiler_->activeSlot = slot;
+  profiler_->activeDraws = draws;
+  profiler_->activeStartDraws = draws ? *draws : 0;
+  profiler_->activeStart = std::chrono::steady_clock::now();
+  if (!profiler_->hasTimestamps) return nullptr;
+  const auto& ring = profiler_->slots[profiler_->cursor];
+  if (ring.flag || ring.count || profiler_->cursor == profiler_->pendingResolve) return nullptr;
+  const uint32_t base = profiler_->cursor * PassProfiler::kMaxPasses * 2 + slot * 2;
+  profiler_->wroteTimestamps = true;
+  profiler_->activeWrites = {
+      .querySet = profiler_->queries,
+      .beginningOfPassWriteIndex = base,
+      .endOfPassWriteIndex = base + 1,
+  };
+  return &profiler_->activeWrites;
+}
+
+[[gnu::noinline]] void Renderer::endPass() {
+  if (!profiler_ || profiler_->activeSlot >= profiler_->currentCount) return;
+  auto& entry = profiler_->current[profiler_->activeSlot];
+  entry.cpuMs = std::chrono::duration<float, std::milli>(
+      std::chrono::steady_clock::now() - profiler_->activeStart).count();
+  if (profiler_->activeDraws) entry.draws = float(*profiler_->activeDraws - profiler_->activeStartDraws);
+  profiler_->activeSlot = UINT32_MAX;
+}
+
+void Renderer::setProfiling(bool enabled) {
+  if (!enabled) {
+    if (profiler_) {
+      if (profiler_->queries) profiler_->queries.Destroy();
+      if (profiler_->resolve) profiler_->resolve.Destroy();
+#ifndef __EMSCRIPTEN__
+      for (auto& slot : profiler_->slots) {
+        if (slot.flag && (slot.flag->bits.fetch_or(1u, std::memory_order_acq_rel) & 2u)) delete slot.flag;
+        if (slot.readback) slot.readback.Destroy();
+      }
+#else
+      for (auto& slot : profiler_->slots) if (slot.readback) slot.readback.Destroy();
+#endif
+      profiler_.reset();
+    }
+    return;
+  }
+  if (profiler_) return;
+  auto next = std::make_unique<PassProfiler>();
+  next->hasTimestamps = resources_.device.HasFeature(wgpu::FeatureName::TimestampQuery);
+  if (next->hasTimestamps) {
+    const uint32_t queryCount = PassProfiler::kMaxPasses * 2;
+    const uint64_t bytes = uint64_t(queryCount) * sizeof(uint64_t);
+    wgpu::QuerySetDescriptor qd{};
+    qd.type = wgpu::QueryType::Timestamp;
+    qd.count = queryCount * uint32_t(next->slots.size());
+    next->queries = resources_.device.CreateQuerySet(&qd);
+    wgpu::BufferDescriptor resolveDesc{};
+    resolveDesc.size = bytes;
+    resolveDesc.usage = wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc;
+    next->resolve = resources_.device.CreateBuffer(&resolveDesc);
+    wgpu::BufferDescriptor readDesc{};
+    readDesc.size = bytes;
+    readDesc.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead;
+    for (auto& slot : next->slots) slot.readback = resources_.device.CreateBuffer(&readDesc);
+  }
+  profiler_ = std::move(next);
+}
+
+std::span<const PassTiming> Renderer::profile() const {
+  return profiler_ ? std::span<const PassTiming>(profiler_->last.data(), profiler_->lastCount)
+                   : std::span<const PassTiming>{};
+}
+
+[[gnu::noinline]] wgpu::ComputePassEncoder Renderer::beginCompute(
+    const wgpu::CommandEncoder& encoder, PassKind kind) {
+  wgpu::ComputePassDescriptor desc{};
+  desc.label = passName(kind);
+  desc.timestampWrites = beginPass(kind);
+  return encoder.BeginComputePass(&desc);
+}
+
+static void applyPassTimestamps(PassTiming* pending, const uint64_t* stamps, uint32_t count) {
+  // tile-based GPUs begin vertex work for later passes while earlier fragment passes still drain;
+  // clamping each pass start to the prior completion avoids charging earlier passes to later ones.
+  uint64_t highWater = 0;
+  for (uint32_t i = 0; i < count; ++i) {
+    const uint64_t t0 = stamps[i * 2], t1 = stamps[i * 2 + 1];
+    if (t1 >= t0) {
+      const uint64_t start = std::max(t0, highWater);
+      pending[i].gpuMs = t1 > start ? float(double(t1 - start) * 1e-6) : 0.f;
+      if (t1 > highWater) highWater = t1;
+    }
+  }
+}
+
+[[gnu::noinline]] void Renderer::completeProfileSlot(uint32_t idx, bool ok) {
+  if (!profiler_ || idx >= profiler_->slots.size()) return;
+  auto& slot = profiler_->slots[idx];
+  if (ok) {
+    applyPassTimestamps(slot.pending.data(), slot.stamps.data(), slot.count);
+    profiler_->last = slot.pending;
+    profiler_->lastCount = slot.count;
+  }
+  slot.count = 0;
+}
+
+[[gnu::noinline]] void Renderer::pollProfile() {
+  if (!profiler_) return;
+#ifndef __EMSCRIPTEN__
+  for (const auto& slot : profiler_->slots) {
+    if (slot.flag && !(slot.flag->bits.load(std::memory_order_acquire) & 2u)) {
+      resources_.device.Tick();
+      break;
+    }
+  }
+  for (auto& slot : profiler_->slots) {
+    if (!slot.flag) continue;
+    const uint32_t bits = slot.flag->bits.load(std::memory_order_acquire);
+    if (!(bits & 2u)) continue;
+    if (bits & 4u) {
+      const auto* stamps = static_cast<const uint64_t*>(
+          slot.readback.GetConstMappedRange(0, uint64_t(slot.count) * 16));
+      if (stamps) applyPassTimestamps(slot.pending.data(), stamps, slot.count);
+      slot.readback.Unmap();
+      profiler_->last = slot.pending;
+      profiler_->lastCount = slot.count;
+    }
+    delete slot.flag;
+    slot.flag = nullptr;
+    slot.count = 0;
+  }
+#endif
+  profiler_->currentCount = 0;
+  profiler_->pendingSlot = UINT32_MAX;
+  profiler_->wroteTimestamps = false;
+}
+
+[[gnu::noinline]] void Renderer::finishProfile(const wgpu::CommandEncoder& encoder) {
+  if (!profiler_) return;
+  if (!profiler_->hasTimestamps) {
+    if (profiler_->currentCount) {
+      profiler_->last = profiler_->current;
+      profiler_->lastCount = profiler_->currentCount;
+    }
+    return;
+  }
+  // resolve the prior frame's settled query slice at the end of this frame's command buffer
+  // so trailing Metal fragment passes finish without MTLSharedEvent serialization stalls.
+  if (profiler_->pendingResolve != UINT32_MAX) {
+    const uint32_t r = std::exchange(profiler_->pendingResolve, UINT32_MAX);
+    auto& rSlot = profiler_->slots[r];
+    encoder.ResolveQuerySet(profiler_->queries, r * PassProfiler::kMaxPasses * 2, rSlot.count * 2,
+        profiler_->resolve, 0);
+    encoder.CopyBufferToBuffer(profiler_->resolve, 0, rSlot.readback, 0, uint64_t(rSlot.count) * 16);
+    profiler_->pendingSlot = r;
+  }
+  if (profiler_->wroteTimestamps && profiler_->currentCount) {
+    const uint32_t w = profiler_->cursor;
+    auto& wSlot = profiler_->slots[w];
+    wSlot.pending = profiler_->current;
+    wSlot.count = profiler_->currentCount;
+    profiler_->pendingResolve = w;
+    profiler_->cursor = (w + 1u) % uint32_t(profiler_->slots.size());
+    profiler_->wroteTimestamps = false;
+  }
+}
+
+[[gnu::noinline]] void Renderer::submitProfile() {
+  if (!profiler_ || profiler_->pendingSlot == UINT32_MAX) return;
+  const uint32_t idx = std::exchange(profiler_->pendingSlot, UINT32_MAX);
+  auto& slot = profiler_->slots[idx];
+  const uint32_t count = slot.count;
+  if (resources_.readTimestamps) {
+    resources_.readTimestamps(slot.readback.Get(), count * 16, slot.stamps.data(),
+        resources_.timestampContext, idx);
+  }
+#ifndef __EMSCRIPTEN__
+  else {
+    auto* flag = (slot.flag = new PassProfiler::MapFlag{});
+    slot.readback.MapAsync(wgpu::MapMode::Read, 0, uint64_t(count) * 16, wgpu::CallbackMode::AllowSpontaneous,
+        [flag](wgpu::MapAsyncStatus status, wgpu::StringView) {
+          const uint32_t add = 2u | (status == wgpu::MapAsyncStatus::Success ? 4u : 0u);
+          if (flag->bits.fetch_or(add, std::memory_order_acq_rel) & 1u) delete flag;
+        });
+  }
+#endif
 }
 
 Renderer::Renderer(RenderResources resources, RenderSchema schema, wgpu::StringView shader)
@@ -277,9 +523,46 @@ Renderer::Renderer(RenderResources resources, RenderSchema schema, wgpu::StringV
 }
 
 Renderer::~Renderer() {
+  setProfiling(false);
   for (auto& map : sunMaps_) if (map.texture) map.texture.Destroy();
   if (atlasTexture_) atlasTexture_.Destroy();
   if (probeAtlas_) probeAtlas_.Destroy();
+}
+
+[[gnu::noinline]] static wgpu::RenderPipeline fullscreenCopyPipeline(const wgpu::Device& device,
+    wgpu::BindGroupLayout& bgl, const char* code, wgpu::TextureFormat colorFormat,
+    bool withDepth, bool depthWrite, uint32_t samples) {
+  if (!bgl) {
+    wgpu::BindGroupLayoutEntry entry;
+    entry.binding = 0;
+    entry.visibility = wgpu::ShaderStage::Fragment;
+    entry.texture.sampleType = depthWrite ? wgpu::TextureSampleType::Depth : wgpu::TextureSampleType::Float;
+    entry.texture.viewDimension = wgpu::TextureViewDimension::e2D;
+    entry.texture.multisampled = depthWrite;
+    wgpu::BindGroupLayoutDescriptor bglDesc{.entryCount = 1, .entries = &entry};
+    bgl = device.CreateBindGroupLayout(&bglDesc);
+  }
+  wgpu::PipelineLayoutDescriptor pld{.bindGroupLayoutCount = 1, .bindGroupLayouts = &bgl};
+  const auto layout = device.CreatePipelineLayout(&pld);
+  wgpu::ShaderSourceWGSL wgsl;
+  wgsl.code = code;
+  wgpu::ShaderModuleDescriptor smd;
+  smd.nextInChain = &wgsl;
+  const auto module = device.CreateShaderModule(&smd);
+  wgpu::ColorTargetState target{.format = colorFormat};
+  wgpu::FragmentState frag{.module = module, .entryPoint = "f",
+      .targetCount = depthWrite ? 0u : 1u, .targets = depthWrite ? nullptr : &target};
+  wgpu::DepthStencilState depth{.format = wgpu::TextureFormat::Depth32Float,
+      .depthWriteEnabled = depthWrite ? wgpu::OptionalBool::True : wgpu::OptionalBool::False,
+      .depthCompare = wgpu::CompareFunction::Always};
+  wgpu::RenderPipelineDescriptor desc;
+  desc.layout = layout;
+  desc.vertex.module = module;
+  desc.vertex.entryPoint = "v";
+  desc.fragment = &frag;
+  desc.depthStencil = withDepth ? &depth : nullptr;
+  desc.multisample.count = samples;
+  return device.CreateRenderPipeline(&desc);
 }
 
 const wgpu::RenderPipeline& Renderer::ensureRestorePipeline(
@@ -287,55 +570,12 @@ const wgpu::RenderPipeline& Renderer::ensureRestorePipeline(
   const size_t idx = format == wgpu::TextureFormat::RG11B10Ufloat ? 1u : 0u;
   auto& slot = (withDepth ? restoreColor_ : restoreColorNoDepth_)[idx];
   if (slot) return slot;
-  if (!restoreLayout_) {
-    wgpu::BindGroupLayoutEntry entry;
-    entry.binding = 0;
-    entry.visibility = wgpu::ShaderStage::Fragment;
-    entry.texture.sampleType = wgpu::TextureSampleType::Float;
-    entry.texture.viewDimension = wgpu::TextureViewDimension::e2D;
-    wgpu::BindGroupLayoutDescriptor bgl;
-    bgl.entryCount = 1;
-    bgl.entries = &entry;
-    restoreLayout_ = resources_.device.CreateBindGroupLayout(&bgl);
-  }
-  wgpu::PipelineLayoutDescriptor pld;
-  pld.bindGroupLayoutCount = 1;
-  pld.bindGroupLayouts = &restoreLayout_;
-  const auto layout = resources_.device.CreatePipelineLayout(&pld);
-  static constexpr const char kRestoreShader[] = R"(
-@group(0) @binding(0) var restoreSource: texture_2d<f32>;
-@vertex fn restoreVertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-  let p = array(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0))[i];
-  return vec4f(p, 0.0, 1.0);
-}
-@fragment fn restoreFragment(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  return textureLoad(restoreSource, vec2i(pos.xy), 0);
-}
-)";
-  wgpu::ShaderSourceWGSL wgsl;
-  wgsl.code = kRestoreShader;
-  wgpu::ShaderModuleDescriptor smd;
-  smd.nextInChain = &wgsl;
-  const auto module = resources_.device.CreateShaderModule(&smd);
-  wgpu::ColorTargetState target;
-  target.format = format;
-  wgpu::FragmentState frag;
-  frag.module = module;
-  frag.entryPoint = "restoreFragment";
-  frag.targetCount = 1;
-  frag.targets = &target;
-  wgpu::DepthStencilState depth;
-  depth.format = wgpu::TextureFormat::Depth32Float;
-  depth.depthWriteEnabled = wgpu::OptionalBool::False;
-  depth.depthCompare = wgpu::CompareFunction::Always;
-  wgpu::RenderPipelineDescriptor desc;
-  desc.layout = layout;
-  desc.vertex.module = module;
-  desc.vertex.entryPoint = "restoreVertex";
-  desc.fragment = &frag;
-  desc.depthStencil = withDepth ? &depth : nullptr;
-  desc.multisample.count = 4;
-  slot = resources_.device.CreateRenderPipeline(&desc);
+  static constexpr const char kRestoreShader[] =
+      "@group(0)@binding(0)var s:texture_2d<f32>;"
+      "@vertex fn v(@builtin(vertex_index)i:u32)->@builtin(position)vec4f{"
+      "return vec4f(f32((i<<1u)&2u)*2.-1.,f32(i&2u)*2.-1.,0.,1.);}"
+      "@fragment fn f(@builtin(position)p:vec4f)->@location(0)vec4f{return textureLoad(s,vec2i(p.xy),0);}";
+  slot = fullscreenCopyPipeline(resources_.device, restoreLayout_, kRestoreShader, format, withDepth, false, 4);
   return slot;
 }
 
@@ -372,6 +612,67 @@ RestoreTarget& Renderer::copyToRestoreScratch(
   const wgpu::Extent3D size{width, height, 1};
   encoder.CopyTextureToTexture(&src, &dst, &size);
   return *slot;
+}
+
+[[gnu::noinline]] void Renderer::ensureDepthResolvePipeline() {
+  if (depthResolvePipeline_) return;
+  static constexpr const char kDepthResolveShader[] =
+      "@group(0)@binding(0)var s:texture_depth_multisampled_2d;"
+      "@vertex fn v(@builtin(vertex_index)i:u32)->@builtin(position)vec4f{"
+      "return vec4f(f32((i<<1u)&2u)*2.-1.,f32(i&2u)*2.-1.,0.,1.);}"
+      "@fragment fn f(@builtin(position)p:vec4f)->@builtin(frag_depth)f32{return textureLoad(s,vec2i(p.xy),0);}";
+  depthResolvePipeline_ = fullscreenCopyPipeline(resources_.device, depthResolveLayout_,
+      kDepthResolveShader, wgpu::TextureFormat::Undefined, true, true, 1);
+}
+
+[[gnu::noinline]] const wgpu::TextureView& Renderer::resolvedDepthView(const RenderTargets& targets) {
+  if (!resources_.resolvedDepth || !targets.scene || !targets.hdr) return targets.depth;
+  const uint32_t width = targets.hdr.GetWidth();
+  const uint32_t height = targets.hdr.GetHeight();
+  if (!targets.depthResolved || targets.depthResolved->width != width ||
+      targets.depthResolved->height != height ||
+      targets.depthResolved->source.Get() != targets.depth.Get()) {
+    ensureDepthResolvePipeline();
+    auto& dr = *(targets.depthResolved = std::make_unique<DepthResolveTarget>());
+    dr.texture = depthTexture(resources_.device, width, height);
+    dr.view = dr.texture.CreateView();
+    dr.source = targets.depth;
+    dr.width = width;
+    dr.height = height;
+    const wgpu::BindGroupEntry entry{.binding = 0, .textureView = targets.depth};
+    const wgpu::BindGroupDescriptor desc{
+        .layout = depthResolveLayout_, .entryCount = 1, .entries = &entry};
+    dr.group = resources_.device.CreateBindGroup(&desc);
+    targets.aoBindings = nullptr;
+    targets.fogBindings = nullptr;
+    targets.aoTarget.reset();
+    targets.ssrTarget.reset();
+  }
+  return targets.depthResolved->view;
+}
+
+[[gnu::noinline]] void Renderer::resolveDepth(const wgpu::CommandEncoder& encoder,
+    const RenderTargets& targets, const std::array<uint32_t, 4>& viewport, bool load, FrameStats& stats) {
+  if (!resources_.resolvedDepth || !targets.scene || !targets.hdr) return;
+  resolvedDepthView(targets);
+  const auto& dr = *targets.depthResolved;
+  wgpu::RenderPassDepthStencilAttachment depthAttachment;
+  depthAttachment.view = dr.view;
+  depthAttachment.depthClearValue = 1.f;
+  depthAttachment.depthLoadOp = load ? wgpu::LoadOp::Load : wgpu::LoadOp::Clear;
+  depthAttachment.depthStoreOp = wgpu::StoreOp::Store;
+  wgpu::RenderPassDescriptor descriptor{};
+  descriptor.label = passName(PassKind::DepthResolve);
+  descriptor.depthStencilAttachment = &depthAttachment;
+  descriptor.timestampWrites = beginPass(PassKind::DepthResolve, &stats.draws);
+  const auto pass = encoder.BeginRenderPass(&descriptor);
+  pass.SetScissorRect(viewport[0], viewport[1], viewport[2], viewport[3]);
+  pass.SetPipeline(depthResolvePipeline_);
+  pass.SetBindGroup(0, dr.group);
+  pass.Draw(3);
+  ++stats.draws;
+  pass.End();
+  endPass();
 }
 
 void Renderer::releaseSkinBuffers() {
@@ -470,7 +771,7 @@ void Renderer::rebuildShadowBindings(ShadowMap& map) {
   map.bindings = resources_.device.CreateBindGroup(&desc);
 }
 
-constexpr uint32_t kProbeColumns = 16, kMaxProbes = 1024, kGridSpan = 80, kGridPad = 8;
+constexpr uint32_t kProbeColumns = 16, kMaxProbes = 1024, kGridSpan = 80, kGridPad = 8, kGridRest = 9;
 // four volumes, the probes to relight and each volume's grid shape and offset
 using ProbeFrame = std::array<core::Vec4, 17>;
 
@@ -480,7 +781,7 @@ struct Renderer::ProbeVolumes {
     core::Vec3 counts{}, center{}, extent{};
     float blend = 0, intensity = 0;
     uint64_t key = 0, captured = 0;
-    uint32_t start = 0, cells = 0;
+    uint32_t start = 0, cells = 0, update = 0, rest = 0;
     core::Vec3 size{};
     float scale = 0;
     bool ready = false;
@@ -689,9 +990,7 @@ void Renderer::ensureLighting(uint32_t lightCount, uint32_t tileCount) {
   const auto sides = column(now, type, 3);
   const auto masks = column(now, type, 4);
   for (uint32_t i = 0; i < now.extent; ++i) {
-    if (!present(mask, type, i) || !present(mask, schema_.transform, i) ||
-        present(mask, schema_.hidden, i) || present(mask, schema_.inheritedHidden, i) ||
-        !(word(masks, i) & layers)) continue;
+    if (!entityVisible(mask, schema_, type, i) || !(word(masks, i) & layers)) continue;
     const auto pose = readInterpolatedPose(ticks, schema_, i, alpha);
     const auto [x, y, z] = pose.position;
     const auto [qx, qy, qz, qw] = pose.rotation;
@@ -732,7 +1031,9 @@ void Renderer::ensureReflection(const RenderTargets& targets, uint32_t width, ui
     lt.reflectionHeight = rh;
     lt.opaqueDepth = nullptr;
   }
-  if (!liquid || (lt.opaqueDepth.Get() == targets.depth.Get() && lt.oceanEpoch == oceanEpoch_))
+  if (!liquid) return;
+  const auto& depthView = resolvedDepthView(targets);
+  if (lt.opaqueDepth.Get() == depthView.Get() && lt.oceanEpoch == oceanEpoch_)
     return;
   if (!lt.liquid || lt.liquid.GetWidth() != width || lt.liquid.GetHeight() != height) {
     targets.effectTargets.reset();
@@ -743,13 +1044,13 @@ void Renderer::ensureReflection(const RenderTargets& targets, uint32_t width, ui
     lt.liquidView = lt.liquid.CreateView();
     lt.restoreGroup = nullptr;
   }
-  lt.opaqueDepth = targets.depth;
+  lt.opaqueDepth = depthView;
   lt.oceanEpoch = oceanEpoch_;
   const wgpu::BindGroupEntry entries[] = {
     {.binding = 0, .textureView = lt.reflectionColor},
     {.binding = 1, .sampler = resources_.reflectionSampler},
     {.binding = 2, .textureView = lt.liquidView},
-    {.binding = 3, .textureView = targets.depth},
+    {.binding = 3, .textureView = depthView},
     {.binding = 4, .textureView = resources_.ocean.displacement},
     {.binding = 5, .textureView = resources_.ocean.differential},
     {.binding = 6, .sampler = resources_.ocean.sampler},
@@ -776,21 +1077,23 @@ uint64_t Renderer::casterKey(const Ticks& ticks, uint32_t layers, float alpha, c
   uint64_t key = 14695981039346656037ull;
   const auto mix = [&](uint32_t bits) { key = (key ^ bits) * 1099511628211ull; };
   bool billboard = false;
+  const uint32_t alphaBits = std::bit_cast<uint32_t>(alpha);
   const auto mixTransform = [&](uint32_t entry, uint32_t mesh) {
     const auto row = entry & 0xfffff;
     mix(word(ids, row));
     mix(mesh);
     if (row < skinHashes_.size() && skinHashes_[row]) mix(skinHashes_[row]);
     billboard = billboard || (entry & 0x80000000u);
+    const bool interp = alpha != 1.f && !(entry & kFresh);
     const auto field = [&](const Column* current, const Column* previous, uint32_t width) {
       for (uint32_t lane = 0; lane < width; ++lane) {
         const uint32_t bits = word(current, row, lane);
         mix(bits);
-        if (alpha != 1.f && !(entry & kFresh)) {
+        if (interp) {
           const uint32_t prev = word(previous, row, lane);
           if (prev != bits) {
             mix(prev);
-            mix(std::bit_cast<uint32_t>(alpha));
+            mix(alphaBits);
           }
         }
       }
@@ -1010,10 +1313,12 @@ constexpr uint32_t kEffectFrameBytes = 208;
     desc.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
     effectUniforms_ = device.CreateBuffer(&desc);
   }
-  if (scratch.uniforms.Get() != effectUniforms_.Get()) {
+  const auto& depthView = resolvedDepthView(targets);
+  if (scratch.uniforms.Get() != effectUniforms_.Get() || scratch.depth.Get() != depthView.Get()) {
     scratch.uniforms = effectUniforms_;
+    scratch.depth = depthView;
     const auto input = [&](const wgpu::TextureView& source) {
-      return bind(post.input, {{.binding = 0, .textureView = source}, {.binding = 1, .textureView = targets.depth},
+      return bind(post.input, {{.binding = 0, .textureView = source}, {.binding = 1, .textureView = depthView},
           {.binding = 2, .buffer = scratch.uniforms, .size = kEffectFrameBytes}});
     };
     for (size_t i = 0; i < sources; ++i) scratch.inputs[i] = input(scratch.sources[i]);
@@ -1088,7 +1393,7 @@ void Renderer::updateBatchOffsets() {
   const float dt = oceanTime_ < 0 ? 1.f / 60.f : std::clamp(time - oceanTime_, 0.f, .15f);
   const float clock[4] = {time, dt, 0, 0};
   resources_.device.GetQueue().WriteBuffer(ocean.clock, 0, clock, sizeof(clock));
-  const auto compute = encoder.BeginComputePass();
+  const auto compute = beginCompute(encoder, PassKind::Ocean);
   for (size_t i = 0; i < ocean.passes.size(); ++i) {
     const auto& pass = ocean.passes[i];
     compute.SetPipeline(pass.pipeline);
@@ -1096,6 +1401,7 @@ void Renderer::updateBatchOffsets() {
     compute.DispatchWorkgroups(pass.groups[0], pass.groups[1], pass.groups[2]);
   }
   compute.End();
+  endPass();
   oceanTime_ = time;
   foam_ ^= 1;
 }
@@ -1180,8 +1486,7 @@ void Renderer::requestKernels(const Tick& now, uint32_t camera) {
   const auto stages = column(now, schema_.compute, 5);
   const auto cameras = column(now, schema_.compute, 6);
   for (uint32_t row = 0; row < now.extent; ++row) {
-    if (!present(mask, schema_.compute, row) || present(mask, schema_.hidden, row) ||
-        present(mask, schema_.inheritedHidden, row) || bool(word(stages, row)) != bool(camera)) continue;
+    if (!entityVisible(mask, schema_, schema_.compute, row, false) || bool(word(stages, row)) != bool(camera)) continue;
     const uint32_t id = word(ids, row), chosen = word(cameras, row);
     if (!id || (camera && chosen && chosen != camera)) continue;
     if (std::ranges::find(resources_.computes, id, &ComputeAsset::id) == resources_.computes.end())
@@ -1287,7 +1592,7 @@ void Renderer::bindCounts(const Tick& now, wgpu::CommandEncoder* encoder) {
 // every camera sorts the same lists again, and its own draws are submitted before the next one does
 [[gnu::noinline]] void Renderer::encodeLevels(const wgpu::CommandEncoder& encoder) {
   const auto queue = resources_.device.GetQueue();
-  const auto pass = encoder.BeginComputePass();
+  const auto pass = beginCompute(encoder, PassKind::Levels);
   for (size_t first = 0; first < batches_.groups.size(); ++first) {
     const auto& batch = batches_.groups[first];
     if (batch.level != 0) continue;
@@ -1318,6 +1623,7 @@ void Renderer::bindCounts(const Tick& now, wgpu::CommandEncoder* encoder) {
     pass.DispatchWorkgroups(std::min(groups, 65535u), (groups + 65534) / 65535);
   }
   pass.End();
+  endPass();
 }
 
 // lists the kernels that run this frame before any camera, or inside `camera`, and what they read
@@ -1330,8 +1636,7 @@ void Renderer::bindCounts(const Tick& now, wgpu::CommandEncoder* encoder) {
   const auto entities = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_ID);
   uint32_t reads = 0;
   for (uint32_t row = 0; row < now.extent; ++row) {
-    if (!present(mask, schema_.compute, row) || present(mask, schema_.hidden, row) ||
-        present(mask, schema_.inheritedHidden, row) || bool(word(stages, row)) != bool(camera)) continue;
+    if (!entityVisible(mask, schema_, schema_.compute, row, false) || bool(word(stages, row)) != bool(camera)) continue;
     const uint32_t id = word(ids, row), every = word(everies, row), entity = word(entities, row);
     const uint32_t chosen = word(cameras, row);
     if (!id || (camera && chosen && chosen != camera)) continue;
@@ -1434,7 +1739,7 @@ void Renderer::bindCounts(const Tick& now, wgpu::CommandEncoder* encoder) {
       const wgpu::BufferDescriptor desc{.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst, .size = 96};
       slot.frame = resources_.device.CreateBuffer(&desc);
     }
-    const auto depth = asset.depth ? stage->targets.depth : wgpu::TextureView{};
+    const auto depth = asset.depth ? resolvedDepthView(stage->targets) : wgpu::TextureView{};
     const auto color = asset.color ? stage->color : wgpu::TextureView{};
     if (slot.pipeline != asset.pipeline.Get() || slot.depth.Get() != depth.Get() || slot.color.Get() != color.Get()) {
       wgpu::BindGroupEntry entries[4]{{.binding = 0, .buffer = slot.frame}};
@@ -1465,7 +1770,7 @@ void Renderer::bindCounts(const Tick& now, wgpu::CommandEncoder* encoder) {
         {pose.position.x, pose.position.y, pose.position.z, 0.f}, pose.rotation,
         {pose.scale.x, pose.scale.y, pose.scale.z, 0.f}};
     queue.WriteBuffer(slot.frame, 0, &data, sizeof(data));
-    const auto pass = encoder.BeginComputePass();
+    const auto pass = beginCompute(encoder, PassKind::Compute);
     pass.SetPipeline(asset.pipeline);
     pass.SetBindGroup(0, slot.group);
     if (asset.bindings) pass.SetBindGroup(1, asset.bindings);
@@ -1474,6 +1779,7 @@ void Renderer::bindCounts(const Tick& now, wgpu::CommandEncoder* encoder) {
     pass.DispatchWorkgroups((count[0] + group[0] - 1) / group[0], (count[1] + group[1] - 1) / group[1],
         (count[2] + group[2] - 1) / group[2]);
     pass.End();
+    endPass();
     if (use.once) slot = {slot.entity, slot.camera, slot.kernel};
   }
 }
@@ -1488,7 +1794,7 @@ void Renderer::bindCounts(const Tick& now, wgpu::CommandEncoder* encoder) {
     if (time == state.time) continue;
     if (!encoder) {
       encoder = resources_.device.CreateCommandEncoder();
-      pass = encoder.BeginComputePass();
+      pass = beginCompute(encoder, PassKind::Particles);
     }
     const auto pose = readInterpolatedPose(ticks, schema_, state.entity & 0xfffff, alpha);
     const struct {
@@ -1504,10 +1810,12 @@ void Renderer::bindCounts(const Tick& now, wgpu::CommandEncoder* encoder) {
   }
   if (!encoder) return;
   pass.End();
+  endPass();
   submit(queue, encoder);
 }
 
-void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPipeline& pipeline, bool materialShadow) const {
+void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPipeline& pipeline,
+    bool materialShadow, const wgpu::BindGroup* group3) const {
   const auto& pass = state.encoder;
   const auto view = state.view;
   const auto& batch = batches_.groups[index];
@@ -1524,6 +1832,11 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
   if (state.pipeline != pipeline.Get()) {
     pass.SetPipeline(pipeline);
     state.pipeline = pipeline.Get();
+    state.group3 = nullptr;
+  }
+  if (group3 && *group3 && state.group3 != group3->Get()) {
+    pass.SetBindGroup(3, *group3);
+    state.group3 = group3->Get();
   }
   const bool skinned = bool(mesh.skin);
   const bool material = materialShadow || view == RenderPass::Main || view == RenderPass::Reflection;
@@ -1535,10 +1848,13 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
   }
   if (state.mesh != &mesh) {
     pass.SetVertexBuffer(0, mesh.vertices);
-    if (!state.mesh || state.mesh->attrs.Get() != mesh.attrs.Get()) pass.SetVertexBuffer(1, mesh.attrs);
     if (skinned) pass.SetVertexBuffer(2, mesh.skin);
     pass.SetIndexBuffer(mesh.indices, mesh.indexFormat);
     state.mesh = &mesh;
+  }
+  if ((material || skinned || batch.level != UINT32_MAX) && state.attrs != mesh.attrs.Get()) {
+    pass.SetVertexBuffer(1, mesh.attrs);
+    state.attrs = mesh.attrs.Get();
   }
   if (batch.level != UINT32_MAX) {
     const auto& sorted = levels_[batch.levelState];
@@ -1571,8 +1887,7 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
   std::array<ProbeState, 4> visible{};
   uint32_t count = 0, size = 0;
   for (uint32_t row = 0; row < tick.extent && count < visible.size(); ++row) {
-    if (!present(mask, schema_.reflectionProbe, row) || !present(mask, schema_.transform, row) ||
-        present(mask, schema_.hidden, row) || present(mask, schema_.inheritedHidden, row)) continue;
+    if (!entityVisible(mask, schema_, schema_.reflectionProbe, row)) continue;
     const float intensity = scalar(intensities, row);
     const uint32_t visibleLayers = word(layers, row);
     if (!(intensity > 0.f) || !visibleLayers) continue;
@@ -1695,13 +2010,15 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
         };
         const wgpu::BindGroupDescriptor bindings{.layout = layout, .entryCount = 2, .entries = entries};
         auto output = viewAt(layer, mip);
-        const auto pass = beginColor(encoder, output, {}, {});
+        const auto pass = beginColor(encoder, output, {}, {}, {}, {0, 0, 0, 1}, PassKind::EnvMip,
+            beginPass(PassKind::EnvMip, &stats.draws));
         pass.SetPipeline(environment.mip);
         pass.SetBindGroup(0, device.CreateBindGroup(&bindings));
         pass.Draw(3);
         pass.End();
         source = std::move(output);
         ++stats.draws;
+        endPass();
       }
     }
     submit(device.GetQueue(), encoder);
@@ -1738,8 +2055,7 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
     volume.extent = {std::max(.001f, x), std::max(.001f, y), std::max(.001f, z)};
     volume.blend = std::max(0.f, scalar(field(2), row));
     volume.lit = present(mask, schema_.layers, row) ? word(entityLayers, row) : 1u;
-    const auto mode = word(field(4), row);
-    volume.key = mode == 1 ? casterKey(ticks, volume.layers, alpha, fromCore(volume.center), true) : mode + 1;
+    volume.update = word(field(4), row);
     total += volume.count;
     found[count++] = volume;
   }
@@ -1763,7 +2079,10 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
     };
     volume.size = {width(x), width(y), width(z)};
     volume.start = cells;
-    volume.cells = uint32_t(volume.size.x * volume.size.y * volume.size.z);
+    // append a 4x4x4 64-bit occupancy bitmask tail for hierarchical probe ray traversal
+    const auto bricks = [](float n) { return (uint32_t(n) + 3u) >> 2u; };
+    volume.cells = uint32_t(volume.size.x * volume.size.y * volume.size.z) +
+        bricks(volume.size.x) * bricks(volume.size.y) * bricks(volume.size.z) * 2u;
     cells += volume.cells;
     largest = std::max(largest, volume.cells);
   }
@@ -1826,6 +2145,7 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
         same(old.extent, volume.extent)) {
       volume.captured = old.captured;
       volume.ready = old.ready;
+      volume.rest = old.rest ? old.rest - 1 : 0;
     } else if (i == p.active) {
       p.axis = 0;
     }
@@ -1834,8 +2154,12 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
   if (!p.axis) {
     for (uint32_t i = 0; i < count; ++i) {
       p.active %= count;
-      const auto& volume = p.list[p.active];
-      if (!volume.ready || volume.captured != volume.key || volume.key == 1) break;
+      auto& volume = p.list[p.active];
+      if (!volume.rest) {
+        volume.key = volume.update == 1
+            ? casterKey(ticks, volume.layers, alpha, fromCore(volume.center), true) : volume.update + 1;
+        if (!volume.ready || volume.captured != volume.key || !volume.update) break;
+      }
       if (i + 1 == count) return;
       ++p.active;
     }
@@ -1853,10 +2177,14 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
   constexpr std::array<std::array<float, 4>, 3> orientations{{
       {0, half, 0, half}, {-half, 0, 0, half}, {0, 0, 0, 1},
   }};
-  const float span = (kGridSpan + kGridPad) / volume.scale;
+  const std::array<float, 3> dims{volume.size.x, volume.size.y, volume.size.z};
+  const uint32_t vw = std::clamp(uint32_t(2.f * dims[p.axis == 0 ? 2 : 0]), 1u, pixels);
+  const uint32_t vh = std::clamp(uint32_t(2.f * dims[p.axis == 1 ? 2 : 1]), 1u, pixels);
+  const float orthoH = float(vh) / (2.f * volume.scale);
+  const float depthSpan = dims[p.axis] / volume.scale;
   Vec3 eye = center;
-  eye[p.axis] -= .5f * span;
-  const Camera pose{eye, orientations[p.axis], 0.f, 0.f, span, {}};
+  eye[p.axis] -= .5f * depthSpan;
+  const Camera pose{eye, orientations[p.axis], 0.f, 0.f, depthSpan, {}};
   auto view = View{volume.entity, volume.entity & 0xfffff, 1};
   view.layers = volume.layers;
   view.clear = 1;
@@ -1865,12 +2193,14 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
   targets.color = p.color;
   targets.linear = targets.data = true;
   targets.depthRetained = false;
-  submit(resources_.device.GetQueue(), drawCamera(ticks, settings, targets, p.color, pixels, pixels, view,
-      alpha, time, true, true, 1, pose, span, {}, stats));
+  submit(resources_.device.GetQueue(), drawCamera(ticks, settings, targets, p.color, vw, vh, view,
+      alpha, time, true, true, 1, pose, orthoH, {}, stats));
   if (++p.axis < 3) return;
   p.initialize |= !volume.ready;
   volume.ready = true;
   volume.captured = p.capturing;
+  // surfaces in motion are drawn into the grid a few times a second. light on them follows every frame.
+  if (volume.update == 1) volume.rest = kGridRest;
   p.axis = 0;
   p.active = (p.active + 1) % count;
 }
@@ -1899,7 +2229,7 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
   values[12].x = float(first);
   values[12].z = inverseExposure;
   resources_.device.GetQueue().WriteBuffer(p.update, 0, values.data(), sizeof(values));
-  const auto pass = encoder.BeginComputePass();
+  const auto pass = beginCompute(encoder, PassKind::Probes);
   pass.SetPipeline(pipelines.relight);
   pass.SetBindGroup(0, p.input);
   pass.SetBindGroup(1, p.sky);
@@ -1910,12 +2240,14 @@ void Renderer::drawBatch(BatchPass& state, uint32_t index, const wgpu::RenderPip
   pass.SetBindGroup(1, p.output);
   pass.DispatchWorkgroups(count);
   pass.End();
+  endPass();
 }
 
 std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings& settings,
     const RenderTargets& targets, const wgpu::Texture& target,
     std::chrono::steady_clock::time_point time, Interaction& interaction) {
   if (!ticks.current || !target) return {};
+  pollProfile();
   display_ = {target.GetWidth(), target.GetHeight()};
   const auto& now = *ticks.current;
   const auto queue = resources_.device.GetQueue();
@@ -2012,12 +2344,13 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
   }
 
   volumesScratch_.clear();
-  for (uint32_t row = 0; row < now.extent; ++row) {
-    if (present(mask, schema_.volume, row) && !present(mask, schema_.hidden, row) &&
-        !present(mask, schema_.inheritedHidden, row)) {
-      auto volume = readLookComponents(now, schema_, mask, row);
-      if (volume.shape) volume.pose = readInterpolatedPose(ticks, schema_, row, alpha);
-      volumesScratch_.push_back(volume);
+  if (mask && column(now, schema_.volume, 0)) {
+    for (uint32_t row = 0; row < now.extent; ++row) {
+      if (entityVisible(mask, schema_, schema_.volume, row, false)) {
+        auto volume = readLookComponents(now, schema_, mask, row);
+        if (volume.shape) volume.pose = readInterpolatedPose(ticks, schema_, row, alpha);
+        volumesScratch_.push_back(volume);
+      }
     }
   }
 
@@ -2089,7 +2422,9 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
       pending.CopyBufferToBuffer(poses, 0, motion_->previous, 0, bytes);
       pending.CopyBufferToBuffer(motion_->ids, 0, motion_->previous, bytes, motion_->ids.GetSize());
     }
+    finishProfile(pending);
     submit(queue, pending);
+    submitProfile();
   }
   if (settling_) --settling_;
   stats.views = cameraFrames_;
@@ -2107,8 +2442,7 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
     const auto weights = column(now, schema_.effect, 3);
     const auto params = column(now, schema_.effect, 4);
     for (uint32_t row = 0; row < now.extent; ++row) {
-      if (!present(mask, schema_.effect, row) || present(mask, schema_.hidden, row) ||
-          present(mask, schema_.inheritedHidden, row)) continue;
+      if (!entityVisible(mask, schema_, schema_.effect, row, false)) continue;
       const uint32_t id = word(effectIds, row), chosenCamera = word(cameras, row);
       if (!id || (chosenCamera && chosenCamera != camera.entity)) continue;
       if (!chosenCamera && row != camera.row && (present(mask, schema_.perspectiveCamera, row) ||
@@ -2138,12 +2472,12 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
   return uses;
 }
 
-[[gnu::noinline]] static void drawFullscreen(const wgpu::CommandEncoder& encoder,
-    const FullscreenPass& effect, const wgpu::TextureView& output, FrameStats& stats,
-    const wgpu::BindGroup& extra = {}, const std::array<uint32_t, 4>* scissor = nullptr) {
+[[gnu::noinline]] void Renderer::drawFullscreen(const wgpu::CommandEncoder& encoder,
+    const FullscreenPass& effect, const wgpu::TextureView& output, FrameStats& stats, PassKind kind,
+    const wgpu::BindGroup& extra, const std::array<uint32_t, 4>* scissor) {
   if (!effect.pipeline) return;
   const auto pass = beginColor(encoder, effect.target ? effect.target : output, {}, {},
-      {.loadColor = effect.load || scissor != nullptr});
+      {.loadColor = effect.load || scissor != nullptr}, {0, 0, 0, 1}, kind, beginPass(kind, &stats.draws));
   pass.SetPipeline(effect.pipeline);
   pass.SetBindGroup(0, effect.bindings);
   if (extra) pass.SetBindGroup(1, extra);
@@ -2151,6 +2485,7 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
   pass.Draw(3);
   ++stats.draws;
   pass.End();
+  endPass();
 }
 
 [[gnu::noinline]] void Renderer::drawDepthOverlays(const wgpu::CommandEncoder& encoder,
@@ -2159,13 +2494,14 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
     const CameraFrame& camera, const core::Mat4& projection, const core::ResolvedLook& look,
     float time, float exposure, core::Vec4 sun, const wgpu::BindGroup& shadows, FrameStats& stats) {
   const auto [x, y, width, height] = viewport;
+  const auto& depthView = resolvedDepthView(targets);
   const core::Vec4 xy{projection.m[0], projection.m[5], projection.m[8], projection.m[9]};
   const core::Vec4 z{projection.m[2], projection.m[6], projection.m[10], projection.m[14]};
   const auto prepareOverlay = [&](const DepthOverlay& overlay, const auto& uniforms,
       wgpu::BindGroup& group, uint32_t slot) {
     if (!group) {
       const wgpu::BindGroupEntry entries[] = {
-          {.binding = 0, .textureView = targets.depth}, {.binding = 1, .buffer = overlay.uniform},
+          {.binding = 0, .textureView = depthView}, {.binding = 1, .buffer = overlay.uniform},
       };
       const wgpu::BindGroupDescriptor desc{
           .layout = overlay.pipeline.GetBindGroupLayout(slot), .entryCount = std::size(entries), .entries = entries,
@@ -2213,7 +2549,7 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
         half.texture = resources_.device.CreateTexture(&desc);
         half.view = half.texture.CreateView();
         const wgpu::BindGroupEntry halfEntries[] = {
-            {.binding = 0, .textureView = targets.depth}, {.binding = 1, .buffer = resources_.ao.uniform},
+            {.binding = 0, .textureView = depthView}, {.binding = 1, .buffer = resources_.ao.uniform},
         };
         const wgpu::BindGroupDescriptor halfDesc{
             .layout = resources_.ao.halfPipeline.GetBindGroupLayout(0),
@@ -2222,7 +2558,7 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
         };
         half.halfGroup = resources_.device.CreateBindGroup(&halfDesc);
         const wgpu::BindGroupEntry fullEntries[] = {
-            {.binding = 0, .textureView = targets.depth},
+            {.binding = 0, .textureView = depthView},
             {.binding = 1, .buffer = resources_.ao.uniform},
             {.binding = 2, .textureView = half.view},
         };
@@ -2240,13 +2576,15 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
       const uint32_t hw = std::max(1u, (x + width + 1u) / 2u - hx);
       const uint32_t hh = std::max(1u, (y + height + 1u) / 2u - hy);
       const auto halfPass = beginColor(encoder, targets.aoTarget->view, {}, {},
-          {.loadColor = false, .keepColor = true});
+          {.loadColor = false, .keepColor = true}, {0, 0, 0, 1}, PassKind::AoHalf,
+          beginPass(PassKind::AoHalf, &stats.draws));
       halfPass.SetScissorRect(hx, hy, hw, hh);
       halfPass.SetPipeline(resources_.ao.halfPipeline);
       halfPass.SetBindGroup(0, targets.aoTarget->halfGroup);
       halfPass.Draw(3);
       ++stats.draws;
       halfPass.End();
+      endPass();
     } else {
       prepareOverlay(resources_.ao, uniforms, targets.aoBindings, 0);
     }
@@ -2257,11 +2595,14 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
         {density, std::clamp(anisotropy, -.95f, .95f), std::clamp(std::round(steps), 1.f, 64.f), 0.f}};
     prepareOverlay(resources_.volumetricFog, uniforms, targets.fogBindings, 3);
   }
+  const PassKind overlayKind = ao && fog ? PassKind::AoFog : ao ? PassKind::Ao : PassKind::Fog;
   if (resolved) {
-    const auto pass = beginColor(encoder, resolve, {}, {}, {.loadColor = true, .keepColor = true});
+    const auto pass = beginColor(encoder, resolve, {}, {}, {.loadColor = true, .keepColor = true},
+        {0, 0, 0, 1}, overlayKind, beginPass(overlayKind, &stats.draws));
     if (ao) drawOverlay(pass, resources_.ao, targets.aoBindings, 0);
     if (fog) drawOverlay(pass, resources_.volumetricFog, targets.fogBindings, 3);
     pass.End();
+    endPass();
     return;
   }
   if (targets.transientColor && targets.scene) {
@@ -2269,7 +2610,8 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
     auto& scratch = copyToRestoreScratch(encoder, targets, source);
     const auto& group = restoreBindings(scratch.group, scratch.view);
     const auto pass = beginColor(encoder, targets.color, resolve, {},
-        {.loadColor = false, .keepColor = false});
+        {.loadColor = false, .keepColor = false}, {0, 0, 0, 1}, overlayKind,
+        beginPass(overlayKind, &stats.draws));
     pass.SetPipeline(pipeline);
     pass.SetBindGroup(0, group);
     pass.Draw(3);
@@ -2277,19 +2619,24 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
     if (ao) drawOverlay(pass, resources_.ao, targets.aoBindings, 0);
     if (fog) drawOverlay(pass, resources_.volumetricFog, targets.fogBindings, 3);
     pass.End();
+    endPass();
     return;
   }
   if (ao) {
     const auto pass = beginColor(encoder, targets.color, fog ? wgpu::TextureView{} : resolve, {},
-        {.loadColor = true, .keepColor = keep});
+        {.loadColor = true, .keepColor = keep}, {0, 0, 0, 1}, PassKind::Ao,
+        beginPass(PassKind::Ao, &stats.draws));
     drawOverlay(pass, resources_.ao, targets.aoBindings, 0);
     pass.End();
+    endPass();
   }
   if (fog) {
     const auto pass = beginColor(encoder, targets.color, resolve, {},
-        {.loadColor = true, .keepColor = keep});
+        {.loadColor = true, .keepColor = keep}, {0, 0, 0, 1}, PassKind::Fog,
+        beginPass(PassKind::Fog, &stats.draws));
     drawOverlay(pass, resources_.volumetricFog, targets.fogBindings, 3);
     pass.End();
+    endPass();
   }
 }
 
@@ -2356,7 +2703,7 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
     const wgpu::TextureView& hdrView = targets.scene ? targets.scene : targets.color;
     const wgpu::BindGroupEntry capEntries[] = {
         {.binding = 0, .textureView = hdrView},
-        {.binding = 1, .textureView = targets.depth},
+        {.binding = 1, .textureView = resolvedDepthView(targets)},
         {.binding = 2, .buffer = resources_.ssr.captureUniform},
     };
     const wgpu::BindGroupDescriptor capDesc{
@@ -2412,8 +2759,10 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
   colors[1].loadOp = wgpu::LoadOp::Clear;
   colors[1].storeOp = wgpu::StoreOp::Store;
   wgpu::RenderPassDescriptor rp{};
+  rp.label = passName(PassKind::SsrCapture);
   rp.colorAttachmentCount = 2;
   rp.colorAttachments = colors.data();
+  rp.timestampWrites = beginPass(PassKind::SsrCapture, &stats.draws);
   const auto pass = encoder.BeginRenderPass(&rp);
   pass.SetScissorRect(hx, hy, hw, hh);
   pass.SetPipeline(resources_.ssr.capture);
@@ -2421,14 +2770,17 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
   pass.Draw(3);
   ++stats.draws;
   pass.End();
+  endPass();
   for (uint32_t m = 0; m + 1 < ssr.mipCount; ++m) {
     const auto mipPass = beginColor(encoder, ssr.mipViews[m + 1], {}, {},
-        {.loadColor = false, .keepColor = true});
+        {.loadColor = false, .keepColor = true}, {0, 0, 0, 1}, PassKind::SsrMip,
+        beginPass(PassKind::SsrMip, &stats.draws));
     mipPass.SetPipeline(resources_.ssr.mip);
     mipPass.SetBindGroup(0, ssr.mipGroups[m]);
     mipPass.Draw(3);
     ++stats.draws;
     mipPass.End();
+    endPass();
   }
   ssr.prevViewProj = viewProj;
   ssr.prevEye = toCore(frame.eye);
@@ -2506,24 +2858,72 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
     for (auto& bits : history.stationary) bits = adjacent ? (bits & 1u) << 1u : 0;
     history.moving.assign(batches_.groups.size(), 0);
     const auto component = column(tick, schema_.globalTransform, 0) ? schema_.globalTransform : schema_.transform;
-    const auto p = column(tick, component, 0), r = column(tick, component, 1), s = column(tick, component, 2);
-    const auto p0 = column(old, component, 0), r0 = column(old, component, 1), s0 = column(old, component, 2);
+    struct MotionCol {
+      const uint8_t* a = nullptr;
+      const uint8_t* b = nullptr;
+      size_t stride = 0, limit = 0;
+      uint32_t d0 = 0, d1 = 0;
+      bool dirtySafe = false;
+      static MotionCol from(const Column* cur, const Column* prev) {
+        if (!cur || !prev || cur->layout.stride != prev->layout.stride) return {};
+        return {cur->bytes.data(), prev->bytes.data(), cur->layout.stride,
+            std::min(cur->bytes.size(), prev->bytes.size()), cur->dirty.first, cur->dirty.end,
+            cur == prev || cur->bytes.size() == prev->bytes.size()};
+      }
+      bool same(uint32_t row) const {
+        if (!a) return false;
+        const size_t start = size_t(row) * stride;
+        if (start + stride > limit) return false;
+        if (dirtySafe && (row < d0 || row >= d1)) return true;
+        if ((stride & 3) == 0) {
+          for (size_t off = 0; off < stride; off += 4) {
+            uint32_t wa, wb;
+            std::memcpy(&wa, a + start + off, 4);
+            std::memcpy(&wb, b + start + off, 4);
+            if (wa != wb) return false;
+          }
+          return true;
+        }
+        return !std::memcmp(a + start, b + start, stride);
+      }
+    };
+    const auto p = MotionCol::from(column(tick, component, 0), column(old, component, 0));
+    const auto r = MotionCol::from(column(tick, component, 1), column(old, component, 1));
+    const auto s = MotionCol::from(column(tick, component, 2), column(old, component, 2));
     for (const auto& item : batches_.candidates) {
       const uint32_t row = item.instance & 0xfffff;
-      const auto same = [row](const Column* a, const Column* b) {
-        if (!a || !b || a->layout.stride != b->layout.stride) return false;
-        const size_t size = a->layout.stride, start = row * size;
-        return start + size <= std::min(a->bytes.size(), b->bytes.size()) &&
-            !std::memcmp(a->bytes.data() + start, b->bytes.data() + start, size);
-      };
       auto& bits = history.stationary[row];
-      if (!(item.instance & kFresh) && same(p, p0) && same(r, r0) && same(s, s0)) bits |= 1;
+      if (!(item.instance & kFresh) && p.same(row) && r.same(row) && s.same(row)) bits |= 1;
       if (item.passes && bits != 3) history.moving[item.batch] = 1;
     }
   }
   if (history.tick != tick.number) {
-    if (const auto ids = column(tick, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_ID))
-      queue.WriteBuffer(history.ids, 0, ids->bytes.data(), std::min<uint64_t>(ids->bytes.size(), idBytes));
+    if (const auto ids = column(tick, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_ID)) {
+      const size_t count = std::min<size_t>(ids->bytes.size(), size_t(idBytes)) / sizeof(uint32_t);
+      const auto mask = column(tick, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_MASK);
+      size_t first = 0, end = count;
+      if (history.tick == ticks.previous->number && history.visibleIds.size() == count) {
+        Range dirty = ids->dirty;
+        if (mask) dirty.merge(mask->dirty);
+        first = std::min<size_t>(dirty.first, count);
+        end = std::min<size_t>(dirty.end, count);
+      } else {
+        history.visibleIds.resize(count);
+      }
+      if (first < end) {
+        std::memcpy(history.visibleIds.data() + first, ids->bytes.data() + first * sizeof(uint32_t),
+            (end - first) * sizeof(uint32_t));
+        if (mask) {
+          for (size_t row = first; row < end; ++row) {
+            if (present(mask, schema_.hidden, uint32_t(row)) ||
+                present(mask, schema_.inheritedHidden, uint32_t(row)))
+              history.visibleIds[row] = 0;
+          }
+        }
+        queue.WriteBuffer(history.ids, uint64_t(first) * sizeof(uint32_t),
+            history.visibleIds.data() + first, (end - first) * sizeof(uint32_t));
+      }
+    }
     history.tick = tick.number;
   }
   history.seen = frameIndex_;
@@ -2548,7 +2948,8 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
   std::memcpy(motionFrame.previous.data(), previous.projection.data(), sizeof(previous.projection));
   queue.WriteBuffer(history.projection, 0, &motionFrame, sizeof(motionFrame));
   const auto& target = *targets.motionTargets;
-  const auto pass = beginColor(encoder, target.color, target.resolve, targets.depth, {.readDepth = true});
+  const auto pass = beginColor(encoder, target.color, target.resolve, targets.depth, {.readDepth = true},
+      {0, 0, 0, 1}, PassKind::Motion, beginPass(PassKind::Motion, &stats.draws));
   const auto [x, y, width, height] = viewport;
   pass.SetViewport(x, y, width, height, 0, 1);
   pass.SetScissorRect(x, y, width, height);
@@ -2567,6 +2968,7 @@ std::optional<FrameStats> Renderer::draw(const Ticks& ticks, const SceneSettings
     drawBatch(motion, index, pipeline);
   }
   pass.End();
+  endPass();
   return target.input;
 }
 
@@ -2620,7 +3022,8 @@ const LayerTargets& Renderer::displayTargets(const RenderTargets& targets) {
     const uint32_t offset = (i + 2) * 256;
     effectFrame(data.values, effect, viewport, frame, projection, time);
     queue.WriteBuffer(effectUniforms_, offset, &data, sizeof(data));
-    const auto pass = beginColor(encoder, color, {}, {});
+    const auto pass = beginColor(encoder, color, {}, {}, {}, {0, 0, 0, 1}, PassKind::EffectOpaque,
+        beginPass(PassKind::EffectOpaque, &stats.draws));
     pass.SetPipeline(effect.asset->pipeline);
     pass.SetBindGroup(0, scratch.opaque, 1, &offset);
     if (effect.asset->assets) pass.SetBindGroup(1, effect.asset->assets);
@@ -2629,6 +3032,7 @@ const LayerTargets& Renderer::displayTargets(const RenderTargets& targets) {
     pass.Draw(3);
     pass.End();
     ++stats.draws;
+    endPass();
   }
 }
 
@@ -2673,11 +3077,12 @@ constexpr uint64_t kCaptureFrame = 256;
   const auto& pipeline = resources_.occlusion.hide;
   const wgpu::BindGroupDescriptor desc{.layout = pipeline.GetBindGroupLayout(0),
       .entryCount = std::size(entries), .entries = entries};
-  const auto pass = encoder.BeginComputePass();
+  const auto pass = beginCompute(encoder, PassKind::OcclusionHide);
   pass.SetPipeline(pipeline);
   pass.SetBindGroup(0, resources_.device.CreateBindGroup(&desc));
   pass.DispatchWorkgroups((culler_.candidateCount() + 63) / 64);
   pass.End();
+  endPass();
 }
 
 [[gnu::noinline]] void Renderer::captureOccluders(const wgpu::CommandEncoder& encoder, const RenderTargets& targets,
@@ -2697,11 +3102,12 @@ constexpr uint64_t kCaptureFrame = 256;
   if (!next.frames) next.frames = buffer(512, wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst);
   const bool resized = !next.farthest || next.farthest.GetSize() != size;
   if (resized) next.farthest = buffer(size, wgpu::BufferUsage::Storage);
-  if (resized || next.depth.Get() != targets.depth.Get()) {
-    next.depth = targets.depth;
+  const auto& depthView = resolvedDepthView(targets);
+  if (resized || next.depth.Get() != depthView.Get()) {
+    next.depth = depthView;
     const wgpu::BindGroupEntry entries[] = {
         {.binding = 0, .buffer = next.frames, .offset = kCaptureFrame, .size = sizeof(OcclusionFrame)},
-        {.binding = 1, .textureView = targets.depth}, {.binding = 2, .buffer = next.farthest}};
+        {.binding = 1, .textureView = depthView}, {.binding = 2, .buffer = next.farthest}};
     const wgpu::BindGroupDescriptor desc{.layout = resources_.occlusion.cells.GetBindGroupLayout(0),
         .entryCount = std::size(entries), .entries = entries};
     next.capture = device.CreateBindGroup(&desc);
@@ -2716,13 +3122,14 @@ constexpr uint64_t kCaptureFrame = 256;
   const OcclusionFrame frame{
       .region = {float(region[0]), float(region[1]), float(region[2]), float(region[3])}, .cells = cells};
   device.GetQueue().WriteBuffer(next.frames, kCaptureFrame, &frame, sizeof(frame));
-  const auto pass = encoder.BeginComputePass();
+  const auto pass = beginCompute(encoder, PassKind::OcclusionCapture);
   pass.SetBindGroup(0, next.capture);
   pass.SetPipeline(resources_.occlusion.cells);
   pass.DispatchWorkgroups(across(cells[0], 8), across(cells[1], 8));
   pass.SetPipeline(resources_.occlusion.gather);
   pass.DispatchWorkgroups(across(cells[0], 64), across(cells[1], 64));
   pass.End();
+  endPass();
 }
 
 // what an effect needs to turn depth back into world positions
@@ -2834,7 +3241,8 @@ static void lensFrame(core::Vec4 (&out)[7], const core::Vec4& params, const std:
   }
   const auto& survey = *targets.surveyTargets;
   const bool full = view.viewport == std::array<float, 4>{0, 0, 1, 1};
-  const auto draw = [&](const wgpu::RenderPipeline& pipeline, const std::array<wgpu::TextureView, 2>& views,
+  const auto draw = [&](PassKind kind, const wgpu::RenderPipeline& pipeline,
+      const std::array<wgpu::TextureView, 2>& views,
       const wgpu::BindGroup& first, const wgpu::BindGroup& second, const std::array<uint32_t, 4>& area) {
     std::array<wgpu::RenderPassColorAttachment, 2> colors;
     for (size_t i = 0; i < 2; ++i) {
@@ -2843,8 +3251,10 @@ static void lensFrame(core::Vec4 (&out)[7], const core::Vec4& params, const std:
       colors[i].storeOp = wgpu::StoreOp::Store;
     }
     wgpu::RenderPassDescriptor descriptor;
+    descriptor.label = passName(kind);
     descriptor.colorAttachmentCount = colors.size();
     descriptor.colorAttachments = colors.data();
+    descriptor.timestampWrites = beginPass(kind, &stats.draws);
     const auto pass = encoder.BeginRenderPass(&descriptor);
     pass.SetPipeline(pipeline);
     pass.SetBindGroup(0, targets.effectTargets->inputs[source], 1, &offset);
@@ -2854,12 +3264,13 @@ static void lensFrame(core::Vec4 (&out)[7], const core::Vec4& params, const std:
     pass.Draw(3);
     pass.End();
     ++stats.draws;
+    endPass();
   };
   const auto& before = history.inputs[history.at ^ 1];
-  draw(post.temporalSurvey, {survey.color, survey.resolve}, targets.motionTargets->input, before, viewport);
-  draw(post.temporalResolve, history.views[history.at], before, survey.input, region);
-  drawFullscreen(encoder, {post.temporalPresent, history.inputs[history.at], {}}, output, stats, {},
-      load ? &region : nullptr);
+  draw(PassKind::TaaSurvey, post.temporalSurvey, {survey.color, survey.resolve}, targets.motionTargets->input, before, viewport);
+  draw(PassKind::TaaResolve, post.temporalResolve, history.views[history.at], before, survey.input, region);
+  drawFullscreen(encoder, {post.temporalPresent, history.inputs[history.at], {}}, output, stats,
+      PassKind::TaaPresent, {}, load ? &region : nullptr);
 }
 
 [[gnu::noinline]] uint32_t Renderer::drawEffects(const wgpu::CommandEncoder& encoder,
@@ -2870,16 +3281,18 @@ static void lensFrame(core::Vec4 (&out)[7], const core::Vec4& params, const std:
     const wgpu::BindGroup& lut, const ShadowMap& shadow, FrameStats& stats) {
   auto& effectTargets = ensureEffectTargets(targets);
   const auto queue = resources_.device.GetQueue();
-  const auto fullscreen = [&](const FullscreenPass& effect, bool final = false, const wgpu::BindGroup& extra = {}) {
-    drawFullscreen(encoder, effect, output, stats, extra, final && load ? &viewport : nullptr);
+  const auto fullscreen = [&](PassKind kind, const FullscreenPass& effect, bool final = false,
+      const wgpu::BindGroup& extra = {}) {
+    drawFullscreen(encoder, effect, output, stats, kind, extra, final && load ? &viewport : nullptr);
   };
   uint32_t source = 0;
   const auto alternate = [&] { return source == 1 ? (targets.scene ? 0u : 2u) : 1u; };
-  const auto drawEffect = [&](const wgpu::RenderPipeline& pipeline, uint32_t offset,
+  const auto drawEffect = [&](PassKind kind, const wgpu::RenderPipeline& pipeline, uint32_t offset,
       const core::Vec4 (&values)[7], const wgpu::BindGroup& assets = {}, bool lights = false) {
     queue.WriteBuffer(effectUniforms_, offset, values, sizeof(values));
     const uint32_t next = alternate();
-    const auto pass = beginColor(encoder, effectTargets.sources[next], {}, {});
+    const auto pass = beginColor(encoder, effectTargets.sources[next], {}, {}, {}, {0, 0, 0, 1},
+        kind, beginPass(kind, &stats.draws));
     pass.SetPipeline(pipeline);
     pass.SetBindGroup(0, effectTargets.inputs[source], 1, &offset);
     if (assets) pass.SetBindGroup(1, assets);
@@ -2888,12 +3301,13 @@ static void lensFrame(core::Vec4 (&out)[7], const core::Vec4& params, const std:
     pass.End();
     source = next;
     ++stats.draws;
+    endPass();
   };
   if (depthOfField.y > 0.f || motionBlur > 0.f) {
     core::Vec4 values[7];
     lensFrame(values, {depthOfField.x, depthOfField.y, frame.orthoHeight, motionBlur}, viewport, frame, projection);
-    if (motion && motionBlur > 0.f) drawEffect(resources_.effectPost.motionBlur, 0, values, motion);
-    if (depthOfField.y > 0.f) drawEffect(resources_.effectPost.depthOfField, 256, values);
+    if (motion && motionBlur > 0.f) drawEffect(PassKind::MotionBlur, resources_.effectPost.motionBlur, 0, values, motion);
+    if (depthOfField.y > 0.f) drawEffect(PassKind::DepthOfField, resources_.effectPost.depthOfField, 256, values);
   }
   const auto applyEffects = [&](bool display) {
     for (uint32_t i = 0; i < effectsScratch_.size(); ++i) {
@@ -2901,15 +3315,19 @@ static void lensFrame(core::Vec4 (&out)[7], const core::Vec4& params, const std:
       if (effect.asset->opaque || effect.asset->display != display) continue;
       core::Vec4 values[7];
       effectFrame(values, effect, viewport, frame, projection, gameTime);
-      drawEffect(effect.asset->pipeline, (i + 2) * 256, values, effect.asset->assets, effect.asset->lights);
+      drawEffect(display ? PassKind::EffectDisplay : PassKind::EffectHdr, effect.asset->pipeline,
+          (i + 2) * 256, values, effect.asset->assets, effect.asset->lights);
     }
   };
   applyEffects(false);
   if (bloom && targets.bloom.size() >= 2) {
     auto extract = targets.bloom.front();
     if (source) extract.bindings = effectTargets.filters[source];
-    fullscreen(extract);
-    for (size_t i = 1; i + 1 < targets.bloom.size(); ++i) fullscreen(targets.bloom[i]);
+    fullscreen(PassKind::BloomExtract, extract);
+    const size_t chain = targets.bloom.size() - 1;
+    const size_t downEnd = chain / 2;
+    for (size_t i = 1; i < chain; ++i)
+      fullscreen(i <= downEnd ? PassKind::BloomDown : PassKind::BloomUp, targets.bloom[i]);
   }
   if (targets.bloom.empty()) return source;
   auto composite = targets.bloom.back();
@@ -2919,12 +3337,12 @@ static void lensFrame(core::Vec4 (&out)[7], const core::Vec4& params, const std:
     source = alternate();
     composite.target = effectTargets.sources[source];
     composite.pipeline = post.grade;
-    fullscreen(composite, false, lut);
+    fullscreen(PassKind::Grade, composite, false, lut);
     applyEffects(true);
     if (temporal) return source;
-    fullscreen({offscreen ? post.ldr : post.canvas, effectTargets.filters[source], {}}, true);
+    fullscreen(PassKind::Present, {offscreen ? post.ldr : post.canvas, effectTargets.filters[source], {}}, true);
   } else {
-    fullscreen(composite, true, lut);
+    fullscreen(PassKind::Composite, composite, true, lut);
   }
   return source;
 }
@@ -2938,7 +3356,8 @@ void Renderer::drawDisplayLayer(const wgpu::CommandEncoder& encoder, const View&
   const uint32_t offset = 0;
   const auto& layer = displayTargets(targets);
   const auto pass = beginColor(encoder, layer.color, layer.resolve, targets.depth,
-      {.loadDepth = true, .keepDepth = retain}, {0, 0, 0, 0});
+      {.loadDepth = true, .keepDepth = retain}, {0, 0, 0, 0}, PassKind::Display,
+      beginPass(PassKind::Display, &stats.draws));
   pass.SetViewport(x, y, width, height, 0, 1);
   pass.SetScissorRect(x, y, width, height);
   pass.SetBindGroup(0, sceneBindings_[size_t(RenderPass::Main)], 1, &offset);
@@ -2954,7 +3373,9 @@ void Renderer::drawDisplayLayer(const wgpu::CommandEncoder& encoder, const View&
     }
   }
   pass.End();
-  const auto over = beginColor(encoder, output, {}, {}, {.loadColor = true});
+  endPass();
+  const auto over = beginColor(encoder, output, {}, {}, {.loadColor = true}, {0, 0, 0, 1},
+      PassKind::DisplayOver, beginPass(PassKind::DisplayOver, &stats.draws));
   over.SetViewport(x, y, width, height, 0, 1);
   over.SetScissorRect(x, y, width, height);
   over.SetPipeline(resources_.displayLayer);
@@ -2962,6 +3383,7 @@ void Renderer::drawDisplayLayer(const wgpu::CommandEncoder& encoder, const View&
   over.Draw(3);
   ++stats.draws;
   over.End();
+  endPass();
 }
 
 void Renderer::drawReflection(const wgpu::CommandEncoder& encoder, std::span<float> f,
@@ -2973,7 +3395,8 @@ void Renderer::drawReflection(const wgpu::CommandEncoder& encoder, std::span<flo
   f[192] = f[193] = 0;
   const uint32_t reflectionFrame = resources_.frameStride * (kFrameSlots - 1);
   resources_.device.GetQueue().WriteBuffer(resources_.frame, reflectionFrame, f.data(), f.size_bytes());
-  const auto pass = beginColor(encoder, lt.reflectionColor, {}, lt.reflectionDepth);
+  const auto pass = beginColor(encoder, lt.reflectionColor, {}, lt.reflectionDepth, {}, {0, 0, 0, 1},
+      PassKind::Reflect, beginPass(PassKind::Reflect, &stats.draws));
   pass.SetPipeline(environment.layout ? environment.reflectionSky : resources_.reflectionSky);
   pass.SetBindGroup(0, sceneBindings_[size_t(RenderPass::Reflection)], 1, &reflectionFrame);
   if (environment.layout) pass.SetBindGroup(2, lighting);
@@ -2989,6 +3412,7 @@ void Renderer::drawReflection(const wgpu::CommandEncoder& encoder, std::span<flo
     drawBatch(reflected, index, pipeline);
   }
   pass.End();
+  endPass();
 }
 
 // everything a camera with its own material sees, in one pass
@@ -3072,11 +3496,9 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
   float reflectionHeight = 0.f;
   float reflectionScale = 0.f;
   uint32_t reflectionLayers = 0;
-  if (mask && !plain && !camera.material) {
+  if (mask && !plain && !camera.material && column(now, schema_.planarReflection, 0)) {
     for (uint32_t i = 0; i < now.extent; ++i) {
-      if (present(mask, schema_.planarReflection, i) &&
-          present(mask, schema_.transform, i) && !present(mask, schema_.hidden, i) &&
-          !present(mask, schema_.inheritedHidden, i)) {
+      if (entityVisible(mask, schema_, schema_.planarReflection, i)) {
         const auto p = readInterpolatedPose(ticks, schema_, i, alpha);
         reflectionHeight = p.position.y;
         reflectionScale = scalar(column(now, schema_.planarReflection, 0), i);
@@ -3104,8 +3526,7 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
     effects = collectEffects(now, camera, eye, targets.linear);
   } else if (const auto ids = plain ? nullptr : column(now, schema_.effect, 0)) {
     for (uint32_t row = 0; row < now.extent; ++row)
-      if (present(mask, schema_.effect, row) && !present(mask, schema_.hidden, row) &&
-          !present(mask, schema_.inheritedHidden, row))
+      if (entityVisible(mask, schema_, schema_.effect, row, false))
         requestAsset(word(ids, row));
   }
   // kernels that run between this camera's opaque and blended surfaces
@@ -3184,10 +3605,9 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
   std::array<DirLightPacked, core::kMaxDirectionals> dirLights{};
   uint32_t dirCount = 0;
   const auto ids = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_ID);
-  if (mask && !data) {
+  if (mask && !data && column(now, schema_.directionalLight, 0)) {
     for (uint32_t i = 0; i < now.extent && dirCount < core::kMaxDirectionals; ++i) {
-      if (!present(mask, schema_.directionalLight, i) || !present(mask, schema_.transform, i) ||
-          present(mask, schema_.hidden, i) || present(mask, schema_.inheritedHidden, i)) continue;
+      if (!entityVisible(mask, schema_, schema_.directionalLight, i)) continue;
       if (!(word(column(now, schema_.directionalLight, 3), i) & camera.layers)) continue;
       auto& dl = dirLights[dirCount++];
       dl.id = word(ids, i);
@@ -3274,11 +3694,11 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
     }
     lightsScratch_.push_back(light);
   };
-  if (!data) for (uint32_t i = 0; i < now.extent; ++i) {
-    if (!present(mask, schema_.transform, i) || present(mask, schema_.hidden, i) ||
-        present(mask, schema_.inheritedHidden, i)) continue;
-    if (present(mask, schema_.pointLight, i)) addLocal(i, schema_.pointLight, false);
-    if (present(mask, schema_.spotLight, i)) addLocal(i, schema_.spotLight, true);
+  const bool hasPoint = !data && column(now, schema_.pointLight, 0) != nullptr;
+  const bool hasSpot = !data && column(now, schema_.spotLight, 0) != nullptr;
+  if (mask && (hasPoint || hasSpot)) for (uint32_t i = 0; i < now.extent; ++i) {
+    if (hasPoint && entityVisible(mask, schema_, schema_.pointLight, i)) addLocal(i, schema_.pointLight, false);
+    if (hasSpot && entityVisible(mask, schema_, schema_.spotLight, i)) addLocal(i, schema_.spotLight, true);
   }
   gpuLightsScratch_.resize(lightsScratch_.size());
   core::AtlasPackResult atlas{};
@@ -3453,7 +3873,7 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
   }
 
   auto lut = resources_.neutralLut;
-  {
+  if (!plain) {
     float lutWeight = 0;
     if (look.lut && look.lutWeight > 0.f) {
       const auto found = std::ranges::find(resources_.luts, look.lut, &ColorLut::id);
@@ -3490,14 +3910,15 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
 
   // GPU frustum light clustering compute pass
   if (localLightCount) {
-    const auto compute = encoder.BeginComputePass();
+    const auto compute = beginCompute(encoder, PassKind::Clusters);
     compute.SetPipeline(resources_.clusterPipeline);
     compute.SetBindGroup(0, clusterGroup_);
     compute.DispatchWorkgroups((kClusterCount + 63) / 64);
     compute.End();
+    endPass();
   }
 
-  culler_.measure(eye, orthoHeight > 0.f ? -2.f / orthoHeight : std::abs(projMat.m[5]));
+  culler_.measure(eye, orthoHeight > 0.f ? -2.f / std::max(orthoHeight, orthoHeight * aspect) : std::abs(projMat.m[5]));
   const auto beginCull = [&](RenderPass view, const Matrix& matrix, uint32_t layers) {
     culler_.beginFrame(view, matrix, batches_.draws[size_t(view)], alpha, reflectionHeight, layers);
   };
@@ -3520,10 +3941,13 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
     }
   }
   if (dirtyTiles) beginCull(RenderPass::Atlas, Matrix{}, camera.layers);
-  if (occlude && resources_.occlusion.hide)
+  if (occlude && !plain && resources_.occlusion.hide)
     hideOccluded(encoder, camera, toCore(eye), std::abs(projMat.m[5]) * viewportH / 2);
-  culler_.encode(encoder);
-  if (resources_.ocean.clock) encodeOcean(encoder, gameTime);
+  if (culler_.candidateCount()) {
+    culler_.encode(encoder, beginPass(PassKind::Cull));
+    endPass();
+  }
+  if (resources_.ocean.clock && !camera.survey) encodeOcean(encoder, gameTime);
   const uint32_t mainFrameOffset = 0;
 
   const auto drawShadows = [&](const wgpu::RenderPassEncoder& pass, RenderPass view,
@@ -3550,11 +3974,14 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
       depth.depthLoadOp = wgpu::LoadOp::Clear;
       depth.depthStoreOp = wgpu::StoreOp::Store;
       wgpu::RenderPassDescriptor descriptor{};
+      descriptor.label = passName(PassKind::Shadow);
       descriptor.depthStencilAttachment = &depth;
+      descriptor.timestampWrites = beginPass(PassKind::Shadow, &stats.draws);
       const auto pass = encoder.BeginRenderPass(&descriptor);
       pass.SetBindGroup(0, sceneBindings_[size_t(view)], 1, &mainFrameOffset);
       drawShadows(pass, view, camera.layers & sun->casters, cascade, resources_.shadows[cascade]);
       pass.End();
+      endPass();
     }
   }
 
@@ -3566,7 +3993,9 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
     depth.depthLoadOp = clear ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load;
     depth.depthStoreOp = wgpu::StoreOp::Store;
     wgpu::RenderPassDescriptor descriptor{};
+    descriptor.label = passName(PassKind::Atlas);
     descriptor.depthStencilAttachment = &depth;
+    descriptor.timestampWrites = beginPass(PassKind::Atlas, &stats.draws);
     const auto pass = encoder.BeginRenderPass(&descriptor);
     for (uint32_t i = 0; i < tiles.size(); ++i) {
       const auto& tile = tiles[i];
@@ -3587,10 +4016,16 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
       drawShadows(pass, RenderPass::Atlas, camera.layers & tile.casters, 4, resources_.atlasShadow);
     }
     pass.End();
+    endPass();
   }
 
   const auto& environment = resources_.environment;
-  const auto lighting = environment.layout ? bindEnvironment(now, camera, eye, *shadow) : shadow->bindings;
+  const auto lighting = environment.layout
+      ? (camera.survey && environmentGroup_ && boundShadow_.Get() == shadow->bindings.Get() &&
+            (!environment.volumes || boundVolume_.Get() == volumes_->irradianceView.Get())
+          ? environmentGroup_
+          : bindEnvironment(now, camera, eye, *shadow))
+      : shadow->bindings;
 
   if (volumes_ && !plain) relightProbes(encoder, *shadow, f[184]);
 
@@ -3618,13 +4053,14 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
       const auto& pipeline = camera.survey ? (skinned ? material.skin->survey : material.survey)
                                            : (skinned ? material.skin->scene : material.scene);
       if (!pipeline) continue;
+      const wgpu::BindGroup* group3 = nullptr;
       if (material.flags.liquid) {
         const auto& lt = *targets.liquidTarget;
-        scene.encoder.SetBindGroup(3, material.flags.ocean ? lt.oceanBindings : lt.liquidBindings);
+        group3 = &(material.flags.ocean ? lt.oceanBindings : lt.liquidBindings);
       } else if (material.flags.ssr && ssrGroup) {
-        scene.encoder.SetBindGroup(3, ssrGroup);
+        group3 = &ssrGroup;
       }
-      drawBatch(scene, index, pipeline);
+      drawBatch(scene, index, pipeline, false, group3);
       if (batch.direct) stats.instances += batch.drawn();
     }
   };
@@ -3651,6 +4087,10 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
         restoreGroup = restoreBindings(scratch.group, scratch.view);
       }
     }
+    const PassKind passKind = camera.survey ? PassKind::Survey
+        : mode == ScenePass::Opaque ? PassKind::Opaque
+        : mode == ScenePass::Liquid ? PassKind::Liquid
+        : PassKind::Blended;
     // depth effects sample the resolved scene without reloading its multisample color.
     const auto pass = beginColor(encoder, targets.color,
         transientMsaa ? (resolve ? resolve : targets.scene) : resolve, targets.depth, {
@@ -3658,7 +4098,7 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
         .loadDepth = transparent || (targets.depthRetained && (camera.clear == 3 || (!first && !full))),
         .keepColor = !transientMsaa && (keep || retain) && (transparent || !resolvedOverlay),
         .keepDepth = keep || retain || effectDepth,
-        .readDepth = readDepth}, camera.clearColor);
+        .readDepth = readDepth}, camera.clearColor, passKind, beginPass(passKind, &stats.draws));
     if (restore) {
       pass.SetPipeline(restorePipeline);
       pass.SetBindGroup(0, restoreGroup);
@@ -3693,6 +4133,7 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
       if (!transparent && blended && !separateBlending) drawScene(scene, ScenePass::Blended);
     }
     pass.End();
+    endPass();
   };
   const bool splitBlending = liquid && blendedDepthWrites;
   const std::array<uint32_t, 4> viewport{vx, vy, viewportW, viewportH};
@@ -3706,6 +4147,11 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
   scenePass(ScenePass::Opaque,
       (overlay && !transientMsaa && !resolvedOverlay) ? wgpu::TextureView{} : opaqueResolve,
       separateBlending || overlay);
+  // resolve sample-0 MSAA depth once into a 1x depth texture for AO, fog, SSR, liquid, occlusion, kernels and effects
+  if (resources_.resolvedDepth && targets.scene && !plain &&
+      (occludes || ao || fog || (kernels & KernelDepth) || liquid || ssr || opaqueEffects ||
+          (effects & EffectDepth) || depthOfField.y > 0.f || motionReady))
+    resolveDepth(encoder, targets, viewport, !first, stats);
   // a see-through surface in the depth image would hide what is behind it
   if (occludes && (separateBlending || !blendedDepthWrites))
     captureOccluders(encoder, targets, camera, viewport, cameraFrame.projection, toCore(eye));
@@ -3715,7 +4161,7 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
       const auto& volume = p.list[p.active];
       encoder.CopyBufferToBuffer(p.scratch, 0, p.field, volume.start * 4u, volume.cells * 4u);
     }
-    for (const auto& mip : targets.mips) drawFullscreen(encoder, mip, output, stats);
+    for (const auto& mip : targets.mips) drawFullscreen(encoder, mip, output, stats, PassKind::Mip);
     return encoder;
   }
   const auto& opaqueColor = opaqueResolve ? opaqueResolve : targets.color;
@@ -3757,24 +4203,35 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
   // without a blending pass the overlay exists only in the resolve. a later camera loads MSAA color.
   if (resolvedOverlay && !separateBlending && retain && targets.scene && !transientMsaa) {
     const auto& pipeline = ensureRestorePipeline(false, targets.hdr.GetFormat());
-    const auto pass = beginColor(encoder, targets.color, {}, {});
+    const auto pass = beginColor(encoder, targets.color, {}, {}, {}, {0, 0, 0, 1},
+        PassKind::Restore, beginPass(PassKind::Restore, &stats.draws));
     pass.SetPipeline(pipeline);
     pass.SetBindGroup(0, restoreBindings(targets.sceneRestore, targets.scene));
     pass.Draw(3);
     pass.End();
     ++stats.draws;
+    endPass();
   }
 
-  if (ssr) captureSsr(encoder, targets, camera, viewport, cameraFrame, projMat, viewProjMat, stats);
+  if (resources_.resolvedDepth && targets.scene && separateBlending && blendedDepthWrites &&
+      (ssr || (effects & EffectDepth) || depthOfField.y > 0.f || motionReady))
+    resolveDepth(encoder, targets, viewport, !first, stats);
+  if (ssr) {
+    captureSsr(encoder, targets, camera, viewport, cameraFrame, projMat, viewProjMat, stats);
+  }
   const auto motion = motionReady ? encodeMotion(encoder, ticks, targets, camera, viewport, cameraFrame, jitter, stats) : wgpu::BindGroup{};
   const bool bloom = look.bloomEnabled && look.bloomIntensity > 0.f;
   if (!temporal && effectsScratch_.empty() && depthOfField.y <= 0.f && !motion) {
     if (bloom && targets.bloom.size() >= 2) {
-      for (size_t i = 0; i + 1 < targets.bloom.size(); ++i)
-        drawFullscreen(encoder, targets.bloom[i], output, stats);
+      const size_t chain = targets.bloom.size() - 1;
+      const size_t downEnd = chain / 2;
+      for (size_t i = 0; i < chain; ++i)
+        drawFullscreen(encoder, targets.bloom[i], output, stats,
+            i == 0 ? PassKind::BloomExtract : i <= downEnd ? PassKind::BloomDown : PassKind::BloomUp);
     }
     if (!targets.bloom.empty())
-      drawFullscreen(encoder, targets.bloom.back(), output, stats, lut, first ? nullptr : &viewport);
+      drawFullscreen(encoder, targets.bloom.back(), output, stats, PassKind::Composite, lut,
+          first ? nullptr : &viewport);
   } else {
     const uint32_t graded = drawEffects(encoder, targets, output, viewport, !first, camera.target != 0, temporal,
         bloom, effects & EffectDisplay, gameTime, cameraFrame, projMat, depthOfField, look.motionBlur, motion, lut, *shadow, stats);
@@ -3784,7 +4241,7 @@ wgpu::CommandEncoder Renderer::drawCamera(const Ticks& ticks, const SceneSetting
           {0, look.grain.x, look.grain.y, gameTime}, !motion, !first, stats);
     }
   }
-  for (const auto& mip : targets.mips) drawFullscreen(encoder, mip, output, stats);
+  for (const auto& mip : targets.mips) drawFullscreen(encoder, mip, output, stats, PassKind::Mip);
   if (display && !temporal) drawDisplayLayer(encoder, camera, targets, output, viewport, retain, lighting, stats);
 
   return encoder;

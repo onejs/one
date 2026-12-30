@@ -56,13 +56,25 @@ export const gradientControls: Control[] = [
     standaloneLayer: {
       type: 'CAGradientLayer',
       clear: 'layer.colors = nil',
-      update: `let colors = model.colors.compactMap(oneNativeLinearGradientColor).map { UIColor($0).cgColor }
+      update: `var stops = oneNativeLinearGradient(model.colors, locations: model.locations).stops
+    var start = oneNativeLinearGradientPoint(model.startPoint, fallback: .top)
+    var end = oneNativeLinearGradientPoint(model.endPoint, fallback: .bottom)
+    if effectiveUserInterfaceLayoutDirection == .rightToLeft { start.x = 1 - start.x; end.x = 1 - end.x }
+    // a layer slants its bands in a box that is not square, where SwiftUI keeps them square to the line
+    let size = bounds.size
+    let across = (end.x - start.x) * size.width * size.width, down = (end.y - start.y) * size.height * size.height
+    let length = across * across + down * down
+    if length > 0 {
+      let reach = ((end.x - start.x) * across + (end.y - start.y) * down) / length
+      end = UnitPoint(x: start.x + across * reach, y: start.y + down * reach)
+      stops = oneNativeLinearGradientMix(stops)
+    } else {
+      stops = Array(stops.suffix(1))
+    }
     // a gradient layer draws nothing for one color, where SwiftUI fills with it
-    layer.colors = colors.count == 1 ? [colors[0], colors[0]] : colors
-    let positions = model.locations.data(using: .utf8).flatMap { try? JSONDecoder().decode([Double].self, from: $0) }
-    layer.locations = positions?.count == colors.count && colors.count > 1 ? positions!.map { NSNumber(value: $0) } : nil
-    let start = oneNativeLinearGradientPoint(model.startPoint, fallback: .top)
-    let end = oneNativeLinearGradientPoint(model.endPoint, fallback: .bottom)
+    if stops.count == 1 { stops.append(stops[0]) }
+    layer.colors = stops.map { UIColor($0.color).cgColor }
+    layer.locations = stops.map { NSNumber(value: $0.location) }
     layer.startPoint = CGPoint(x: start.x, y: start.y)
     layer.endPoint = CGPoint(x: end.x, y: end.y)`,
     },
@@ -84,6 +96,17 @@ private func oneNativeLinearGradient(_ values: [String], locations raw: String) 
     let positions = try? JSONDecoder().decode([Double].self, from: data),
     positions.count == colors.count, !positions.isEmpty else { return Gradient(colors: colors) }
   return Gradient(stops: zip(colors, positions).map { Gradient.Stop(color: $0.0, location: CGFloat($0.1)) })
+}
+
+// SwiftUI mixes colors perceptually and a layer in sRGB, so each pair gets three mixed stops between
+private func oneNativeLinearGradientMix(_ stops: [Gradient.Stop]) -> [Gradient.Stop] {
+  guard #available(iOS 18, *) else { return stops }
+  return stops.prefix(1) + zip(stops, stops.dropFirst()).flatMap { from, to in
+    [0.25, 0.5, 0.75].map { part in
+      Gradient.Stop(color: from.color.mix(with: to.color, by: part, in: .perceptual),
+        location: from.location + (to.location - from.location) * part)
+    } + [to]
+  }
 }
 
 private func oneNativeLinearGradientColor(_ value: String) -> Color? {

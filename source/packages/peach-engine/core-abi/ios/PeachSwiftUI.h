@@ -18,6 +18,8 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result);
 @class OneNativeGlassView;
 @interface PeachSwiftUI : NSObject <PeachContainer>
 @property(nonatomic, copy) void (^heightChanged)(CGFloat height);
+// a leaf measured empty before it was mounted now has a size
+@property(nonatomic, copy) void (^leafSized)(void);
 @property(nonatomic, copy) void (^slotContentLayout)(peach_node content, CGRect frame);
 @property(nonatomic, readonly) NSString* type;
 @property(nonatomic, readonly) BOOL intrinsicHeight;

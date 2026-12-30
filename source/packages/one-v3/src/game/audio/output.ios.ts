@@ -25,6 +25,7 @@ export function createOutput(world: World): AudioOutput | undefined {
     new Uint32Array([Source.id, Listener.id, GlobalTransform.id]),
   )
   return {
+    pending: [],
     setClip(id, bytes) {
       call(0, id, bytes)
     },

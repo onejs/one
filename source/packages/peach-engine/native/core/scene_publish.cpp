@@ -95,34 +95,6 @@ struct Records {
   uint32_t count = 0;
   bool valid = true;
 
-  void append(const void* data, size_t size) {
-    if (!size) return;
-    if (target) {
-      target->store(length, data, size);
-    } else {
-      std::memcpy(bytes.extend(size), data, size);
-    }
-    length += size;
-  }
-
-  [[gnu::noinline]] void addTarget(const peach_scene_record& head, const void* input,
-                                   size_t length, size_t pad) {
-    constexpr std::array<uint8_t, 7> padding{};
-    append(&head, sizeof head);
-    append(input, length);
-    append(padding.data(), pad);
-  }
-
-  [[gnu::noinline]] void addTargetPair(const peach_scene_record& head, const void* input,
-                                       size_t length, const void* tail, size_t tailLength,
-                                       size_t pad) {
-    constexpr std::array<uint8_t, 7> padding{};
-    append(&head, sizeof head);
-    append(input, length);
-    append(tail, tailLength);
-    append(padding.data(), pad);
-  }
-
   template <typename T>
   inline void addFixed(uint32_t op, peach_node node, const T& value) {
     static_assert(sizeof(T) % 8 == 0);
@@ -133,14 +105,10 @@ struct Records {
       return;
     }
     const peach_scene_record head{static_cast<uint16_t>(op), 0, static_cast<uint32_t>(size), node};
-    if (__builtin_expect(target != nullptr, 0)) {
-      addTarget(head, &value, sizeof value, 0);
-    } else {
-      uint8_t* dst = bytes.extend(size);
-      std::memcpy(dst, &head, sizeof head);
-      std::memcpy(dst + sizeof head, &value, sizeof value);
-      this->length += size;
-    }
+    uint8_t* dst = bytes.extend(size);
+    std::memcpy(dst, &head, sizeof head);
+    std::memcpy(dst + sizeof head, &value, sizeof value);
+    this->length += size;
     ++count;
   }
 
@@ -158,15 +126,11 @@ struct Records {
     }
     const peach_scene_record head{static_cast<uint16_t>(op), 0, static_cast<uint32_t>(size), node};
     const size_t pad = padded - length;
-    if (__builtin_expect(target != nullptr, 0)) {
-      addTarget(head, input, length, pad);
-    } else {
-      uint8_t* dst = bytes.extend(size);
-      std::memcpy(dst, &head, sizeof head);
-      if (length) std::memcpy(dst + sizeof head, input, length);
-      if (pad) std::memset(dst + sizeof head + length, 0, pad);
-      this->length += size;
-    }
+    uint8_t* dst = bytes.extend(size);
+    std::memcpy(dst, &head, sizeof head);
+    if (length) std::memcpy(dst + sizeof head, input, length);
+    if (pad) std::memset(dst + sizeof head + length, 0, pad);
+    this->length += size;
     ++count;
   }
 
@@ -204,23 +168,19 @@ struct Records {
     }
     const peach_scene_record head{static_cast<uint16_t>(op), 0, static_cast<uint32_t>(size), node};
     const size_t pad = padded - payload;
-    if (__builtin_expect(target != nullptr, 0)) {
-      addTargetPair(head, input, length, tail, tailLength, pad);
-    } else {
-      uint8_t* dst = bytes.extend(size);
-      std::memcpy(dst, &head, sizeof head);
-      dst += sizeof head;
-      if (length) {
-        std::memcpy(dst, input, length);
-        dst += length;
-      }
-      if (tailLength) {
-        std::memcpy(dst, tail, tailLength);
-        dst += tailLength;
-      }
-      if (pad) std::memset(dst, 0, pad);
-      this->length += size;
+    uint8_t* dst = bytes.extend(size);
+    std::memcpy(dst, &head, sizeof head);
+    dst += sizeof head;
+    if (length) {
+      std::memcpy(dst, input, length);
+      dst += length;
     }
+    if (tailLength) {
+      std::memcpy(dst, tail, tailLength);
+      dst += tailLength;
+    }
+    if (pad) std::memset(dst, 0, pad);
+    this->length += size;
     ++count;
   }
 
@@ -230,8 +190,9 @@ struct Records {
   }
 
   void writeHeader(const peach_scene_batch& header) {
-    if (target) target->store(0, &header, sizeof header);
-    else std::memcpy(bytes.data(), &header, sizeof header);
+    std::memcpy(bytes.data(), &header, sizeof header);
+    // flush once per packet instead of per record across the scene ring relay.
+    if (target) target->store(0, bytes.data(), length);
   }
 };
 
@@ -359,15 +320,13 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
   }
   const size_t capacity = target ? std::min<size_t>(source.packetByteLimit, target->capacity)
                                  : source.packetByteLimit;
-  if (!target) {
-    if (bytes_.capacity() > (8u << 20)) bytes_.release();
-    bytes_.clear();
-    if (full && !retire) {
-      const size_t est = std::min<size_t>(capacity, std::min<size_t>(table_.capacity() * 256, 8u << 20));
-      if (est > bytes_.capacity()) bytes_.reserve(est);
-    }
-    bytes_.extend(sizeof(peach_scene_batch));
+  if (bytes_.capacity() > (8u << 20)) bytes_.release();
+  bytes_.clear();
+  if (full && !retire) {
+    const size_t est = std::min<size_t>(capacity, std::min<size_t>(table_.capacity() * 256, 8u << 20));
+    if (est > bytes_.capacity()) bytes_.reserve(est);
   }
+  bytes_.extend(sizeof(peach_scene_batch));
   Records records{bytes_, target, capacity};
   // the layout animation configs this batch's transitions named, written once on its root
   std::vector<uint32_t> sentConfigs;
@@ -478,6 +437,7 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
     const auto projection = peach_paint::cssPaintProjection(slot);
     uint32_t hostFlags =
         (paintFacts.coreAnimationLayer ? kNodeHostCoreAnimationLayer : 0u) |
+        (source.isSwiftLayout && source.isSwiftLayout(slot) ? kNodeHostSwiftLayout : 0u) |
         (node->flags & kRotationUsesArrivingFrame ? kNodeHostRotationUsesArrivingFrame : 0u) |
         (node->flags & kReactAuthoredRecord ? kNodeHostReactAuthored : 0u) |
         (emitGuestView && source.isOneNode && source.isOneNode(slot) ? kNodeHostOne : 0u);
@@ -1237,6 +1197,9 @@ ScenePublisher::Result ScenePublisher::publishMetadata(
       active.sequence == std::numeric_limits<uint64_t>::max())
     return {PEACH_E_STATE};
   if (target.capacity < sizeof(peach_scene_batch)) return {PEACH_E_NO_MEMORY};
+  if (bytes_.capacity() > (8u << 20)) bytes_.release();
+  bytes_.clear();
+  bytes_.extend(sizeof(peach_scene_batch));
   Records records{bytes_, &target, target.capacity};
   if (!graph.empty()) {
     const int slot = table_.resolve(node);
@@ -1249,7 +1212,7 @@ ScenePublisher::Result ScenePublisher::publishMetadata(
   }
   const peach_scene_batch header{1, uint32_t(records.length), owner,
                                  active.sequence + 1, active.root, 0, records.count};
-  target.store(0, &header, sizeof(header));
+  records.writeHeader(header);
   active.sequence = header.sequence;
   return {PEACH_OK, nullptr, records.length, false, {}, {}, nullptr, {}, header.sequence};
 }

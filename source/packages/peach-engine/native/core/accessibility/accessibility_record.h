@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -19,6 +20,7 @@ inline constexpr size_t kRelationCounts[] = {16, 17, 18, 24, 25, 26};
 inline constexpr uint32_t kLiveOff = 1u << 16;
 inline constexpr uint32_t kHasLabelFor = 1u << 17;
 inline constexpr uint32_t kHtmlLabelShift = 18;
+inline constexpr uint32_t kInputLabels = 1u << 12;
 
 inline uint32_t word(const uint8_t* bytes, size_t index) {
   uint32_t value;
@@ -52,7 +54,7 @@ inline uint32_t htmlMetadata(const uint8_t* bytes, size_t len) {
 bool validUtf8(const uint8_t* bytes, size_t len);
 std::vector<uint8_t> accessibilityRecord(uint32_t flags, uint32_t role,
     std::string_view label, std::string_view hint, std::string_view identifier, std::string_view value = {},
-    bool container = false);
+    bool container = false, std::span<const std::string_view> inputLabels = {});
 
 peach_status validate(const uint8_t* bytes, size_t len);
 void decodeRecord(const uint8_t* bytes, size_t len, peach_accessibility_record* out);

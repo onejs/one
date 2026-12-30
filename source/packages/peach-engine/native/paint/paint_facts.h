@@ -89,6 +89,7 @@ struct PaintNodeFacts {
     bool clientInputs = false, backface = false;
     bool pixelSnapped : 1 = false;
     bool coreAnimationLayer : 1 = false;
+    bool swiftLayout : 1 = false;
     bool canvasOutline : 1 = false;
     bool webViewCapture : 1 = false;
     bool imageContents : 1 = false;

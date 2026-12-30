@@ -487,6 +487,11 @@ export function Trigger<Payload>({
       },
       onKeyDown: () => store.root?.touch(false),
       onClick: (event: MouseEvent<HTMLElement>) => {
+        // a trigger drawn as a link follows it, so only hovering opens its popup
+        if (event.currentTarget.hasAttribute('href')) {
+          store.root?.close()
+          return
+        }
         // WebKit light-dismisses before click even on a <button popovertarget>; don't reopen
         if (pressedOpen.take() && !open) {
           event.preventDefault()

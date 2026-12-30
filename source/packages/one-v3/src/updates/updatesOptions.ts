@@ -2,7 +2,14 @@ import { resolve } from 'node:path'
 import { oneCommandUsage, parseOneOptions } from '../cli/cliArguments'
 import type { OneUpdatesManifest } from './contract'
 
-export function parseUpdatesPublish(args: string[]) {
+export function parseUpdatesPublish(args: string[]): {
+  target: 'ios' | 'android'
+  root: string
+  out: string
+  signingKey: string
+  metadata: OneUpdatesManifest['metadata']
+  contract: string | undefined
+} {
   const { values } = parseOneOptions('updates', args)
   if (!values.out || !values['signing-key']) throw new Error(oneCommandUsage('updates'))
   const target = values.target ?? 'ios'

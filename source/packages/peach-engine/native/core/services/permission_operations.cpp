@@ -1,7 +1,6 @@
 #include "permission_operations.h"
 namespace peach::services {
 namespace {
-bool includes(const Value& array, const std::string& value) { for (const auto& item : array.items) if (item.text == value) return true; return false; }
 Value args(const Value& app, const std::string& kind = "") { return record({{"appId", app.get("appId")}, {"platform", app.get("platform")}, {"kind", kind}}); }
 Value storedKind(const Value& app, const Value& kind) { return app.get("platform").text == "android" ? androidRuntimeKind(kind.text) : kind; }
 Value unavailable(const Value& kind) { return record({{"kind", kind}, {"status", "unavailable"}, {"canAskAgain", false}, {"requested", false}}); }
@@ -36,42 +35,20 @@ Future PermissionOperations::requestPermission(Value app, Value permission) {
   auto self = shared_from_this();
   auto kind = storedKind(app, permission.get("kind"));
   if (!kind.truthy()) return resolved(unavailable(permission.get("kind")));
-  return call(PEACH_PERMISSION_CHECK, args(app, kind.text)).then([self, app, permission, kind](const Reply& checked) {
+  auto request = record({{"context", app}, {"kind", kind}, {"purpose", permission.get("purpose")}, {"presenter", host_.presenter}});
+  if (kind.text == "notifications") request.set("notificationOptions", permission.get("notificationOptions"));
+  if (kind.text != "photo-library") return call(PEACH_PERMISSION_REQUEST, std::move(request));
+  return call(PEACH_PERMISSION_CHECK, args(app, kind.text)).then([self, app, request, kind](const Reply& checked) {
     if (checked.error) return self->rejected(checked.error);
-    const auto state = checked.value;
-    const bool initial = state.get("status").text == "not-determined";
-    const bool notification = kind.text == "notifications";
-    const auto options = permission.get("notificationOptions");
-    Future requested = self->resolved();
-    if (notification && initial && includes(options, "provisional")) {
-      auto arguments = args(app, kind.text); arguments.set("mutation", record({{"status", "provisional"}}));
-      requested = self->call(PEACH_PERMISSION_SET, std::move(arguments));
-    } else if (notification && state.get("status").text == "provisional" && !includes(options, "provisional")) {
-      requested = self->host_.request(PermissionOperationIO::Present, record({{"app", app}, {"kind", kind}, {"purpose", permission.get("purpose")}})).then([self, app, kind](const Reply& reply) {
-        if (reply.error) return self->rejected(reply.error);
-        auto arguments = args(app, kind.text); arguments.set("mutation", reply.value);
+    auto state = self->call(PEACH_PERMISSION_REQUEST, request);
+    if (checked.value.get("status").text != "not-determined") return state;
+    return state.then([self, app, kind](const Reply& result) {
+      if (result.error) return self->rejected(result.error);
+      if (result.value.get("status").text != "limited") return self->resolved(result.value);
+      return self->host_.request(PermissionOperationIO::LimitedPhotos, app.get("appId")).then([self, app, kind](const Reply& picked) {
+        if (picked.error) return self->rejected(picked.error);
+        auto arguments = args(app, kind.text); arguments.set("mutation", record({{"status", "limited"}, {"limitedResourceIds", picked.value.kind == PEACH_SERVICE_NULL ? Value::array() : picked.value}}));
         return self->call(PEACH_PERMISSION_SET, std::move(arguments));
-      });
-    } else {
-      requested = self->call(PEACH_PERMISSION_REQUEST, record({{"context", app}, {"kind", kind}, {"purpose", permission.get("purpose")}, {"presenter", self->host_.presenter}}));
-    }
-    return requested.then([self, app, permission, kind, options, notification, initial](const Reply& reply) {
-      if (reply.error) return self->rejected(reply.error);
-      auto state = self->resolved(reply.value);
-      const auto status = reply.value.get("status").text;
-      if (notification && options.truthy() && (status == "authorized" || status == "provisional")) {
-        auto patch = record({{"authorizationStatus", status}, {"alerts", includes(options, "alert")}, {"badges", includes(options, "badge")}, {"sounds", includes(options, "sound")}, {"criticalAlerts", includes(options, "criticalAlert")}});
-        auto arguments = args(app); arguments.set("patch", std::move(patch));
-        state = self->call(PEACH_PERMISSION_PATCH_NOTIFICATIONS, std::move(arguments)).then([self, app, kind](const Reply& patched) { return patched.error ? self->rejected(patched.error) : self->call(PEACH_PERMISSION_CHECK, args(app, kind.text)); });
-      }
-      return state.then([self, app, kind, initial](const Reply& result) {
-        if (result.error) return self->rejected(result.error);
-        if (kind.text != "photo-library" || !initial || result.value.get("status").text != "limited") return self->resolved(result.value);
-        return self->host_.request(PermissionOperationIO::LimitedPhotos, app.get("appId")).then([self, app, kind](const Reply& picked) {
-          if (picked.error) return self->rejected(picked.error);
-          auto arguments = args(app, kind.text); arguments.set("mutation", record({{"status", "limited"}, {"limitedResourceIds", picked.value.kind == PEACH_SERVICE_NULL ? Value::array() : picked.value}}));
-          return self->call(PEACH_PERMISSION_SET, std::move(arguments));
-        });
       });
     });
   });

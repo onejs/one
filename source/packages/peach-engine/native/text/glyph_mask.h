@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace peach_text {
@@ -16,9 +17,14 @@ namespace peach_text {
 // core graphics flattens glyph curves before integrating 12-bit edge coverage.
 // keep variable outlines in font units until this transform; device-sized
 // freetype outlines have lost the fractions needed at shallow curve edges.
-struct Outline {
+inline float quantizeCoord(float value) {
+    return static_cast<float>(std::trunc(static_cast<double>(value) * 4096.0 + 0.5) / 4096.0);
+}
+
+template <typename Sink>
+struct Flattener {
     SkMatrix matrix;
-    SkPathBuilder path;
+    Sink sink;
     SkPoint current{};
     bool open = false;
 
@@ -27,8 +33,7 @@ struct Outline {
     }
 
     void line(SkPoint p) {
-        path.lineTo(static_cast<float>(std::trunc(p.x() * 4096.0 + 0.5) / 4096.0),
-                    static_cast<float>(std::trunc(p.y() * 4096.0 + 0.5) / 4096.0));
+        sink.lineTo(quantizeCoord(p.x()), quantizeCoord(p.y()));
     }
 
     void quadratic(SkPoint a, SkPoint b, SkPoint c) {
@@ -64,24 +69,23 @@ struct Outline {
 
     static void move(hb_draw_funcs_t*, void* context, hb_draw_state_t*,
                      float x, float y, void*) {
-        auto& self = *static_cast<Outline*>(context);
-        if (self.open) self.path.close();
+        auto& self = *static_cast<Flattener*>(context);
+        if (self.open) self.sink.close();
         self.current = self.point(x, y);
-        self.path.moveTo(static_cast<float>(std::trunc(self.current.x() * 4096.0 + 0.5) / 4096.0),
-                         static_cast<float>(std::trunc(self.current.y() * 4096.0 + 0.5) / 4096.0));
+        self.sink.moveTo(quantizeCoord(self.current.x()), quantizeCoord(self.current.y()));
         self.open = true;
     }
 
     static void lineTo(hb_draw_funcs_t*, void* context, hb_draw_state_t*,
                        float x, float y, void*) {
-        auto& self = *static_cast<Outline*>(context);
+        auto& self = *static_cast<Flattener*>(context);
         self.current = self.point(x, y);
         self.line(self.current);
     }
 
     static void conicTo(hb_draw_funcs_t*, void* context, hb_draw_state_t*,
                         float x, float y, float endX, float endY, void*) {
-        auto& self = *static_cast<Outline*>(context);
+        auto& self = *static_cast<Flattener*>(context);
         const SkPoint p = self.point(endX, endY);
         self.quadratic(self.current, self.point(x, y), p);
         self.current = p;
@@ -90,16 +94,30 @@ struct Outline {
     static void cubicTo(hb_draw_funcs_t*, void* context, hb_draw_state_t*,
                         float x1, float y1, float x2, float y2,
                         float endX, float endY, void*) {
-        auto& self = *static_cast<Outline*>(context);
+        auto& self = *static_cast<Flattener*>(context);
         const SkPoint p = self.point(endX, endY);
         self.cubic(self.current, self.point(x1, y1), self.point(x2, y2), p);
         self.current = p;
     }
 
     static void close(hb_draw_funcs_t*, void* context, hb_draw_state_t*, void*) {
-        auto& self = *static_cast<Outline*>(context);
-        self.path.close();
+        auto& self = *static_cast<Flattener*>(context);
+        self.sink.close();
         self.open = false;
+    }
+
+    static hb_draw_funcs_t* drawFuncs() {
+        static hb_draw_funcs_t* funcs = [] {
+            auto* result = hb_draw_funcs_create();
+            hb_draw_funcs_set_move_to_func(result, move, nullptr, nullptr);
+            hb_draw_funcs_set_line_to_func(result, lineTo, nullptr, nullptr);
+            hb_draw_funcs_set_quadratic_to_func(result, conicTo, nullptr, nullptr);
+            hb_draw_funcs_set_cubic_to_func(result, cubicTo, nullptr, nullptr);
+            hb_draw_funcs_set_close_path_func(result, close, nullptr, nullptr);
+            hb_draw_funcs_make_immutable(result);
+            return result;
+        }();
+        return funcs;
     }
 };
 
@@ -111,43 +129,110 @@ struct Edge {
     int32_t slope, inverse;
 };
 
+struct PathSink {
+    SkPathBuilder path;
+    void moveTo(float x, float y) { path.moveTo(x, y); }
+    void lineTo(float x, float y) { path.lineTo(x, y); }
+    void close() { path.close(); }
+};
+
+struct BoundsSink {
+    float left = 0, top = 0, right = 0, bottom = 0;
+    bool any = false;
+    void add(float x, float y) {
+        if (!any) {
+            left = right = x;
+            top = bottom = y;
+            any = true;
+            return;
+        }
+        if (x < left) left = x;
+        if (x > right) right = x;
+        if (y < top) top = y;
+        if (y > bottom) bottom = y;
+    }
+    void moveTo(float x, float y) { add(x, y); }
+    void lineTo(float x, float y) { add(x, y); }
+    void close() {}
+};
+
 inline SkPath outline(hb_font_t* font, SkGlyphID glyphID, SkMatrix matrix) {
-    Outline builder{matrix};
-    static hb_draw_funcs_t* funcs = [] {
-        auto* result = hb_draw_funcs_create();
-        hb_draw_funcs_set_move_to_func(result, Outline::move, nullptr, nullptr);
-        hb_draw_funcs_set_line_to_func(result, Outline::lineTo, nullptr, nullptr);
-        hb_draw_funcs_set_quadratic_to_func(result, Outline::conicTo, nullptr, nullptr);
-        hb_draw_funcs_set_cubic_to_func(result, Outline::cubicTo, nullptr, nullptr);
-        hb_draw_funcs_set_close_path_func(result, Outline::close, nullptr, nullptr);
-        hb_draw_funcs_make_immutable(result);
-        return result;
-    }();
-    hb_font_draw_glyph(font, glyphID, funcs, &builder);
-    if (builder.open) builder.path.close();
-    return builder.path.detach();
+    Flattener<PathSink> builder{matrix, {}};
+    hb_font_draw_glyph(font, glyphID, Flattener<PathSink>::drawFuncs(), &builder);
+    if (builder.open) builder.sink.close();
+    return builder.sink.path.detach();
+}
+
+inline SkRect outlineBounds(hb_font_t* font, SkGlyphID glyphID, SkMatrix matrix) {
+    Flattener<BoundsSink> builder{matrix, {}};
+    hb_font_draw_glyph(font, glyphID, Flattener<BoundsSink>::drawFuncs(), &builder);
+    return builder.sink.any
+        ? SkRect::MakeLTRB(builder.sink.left, builder.sink.top,
+                           builder.sink.right, builder.sink.bottom)
+        : SkRect::MakeEmpty();
 }
 
 using Contours = std::vector<std::vector<Point>>;
 
-// a flattened outline needs pathops only where its winding regions overlap.
-// edges sorted by their lowest y meet only the edges that start below their top.
-// touching or collinear edges also go through pathops, which can split or merge
-// them before band clipping.
-inline bool separateEdges(const Contours& contours) {
+struct ContourSink {
+    Contours& contours;
+    size_t& contourCount;
+    static Point fixed(float x, float y) {
+        return {static_cast<int32_t>(std::round(static_cast<double>(x) * 4096.0)),
+                static_cast<int32_t>(std::round(static_cast<double>(y) * 4096.0))};
+    }
+    void moveTo(float x, float y) {
+        if (contourCount == contours.size()) contours.emplace_back();
+        else contours[contourCount].clear();
+        contours[contourCount].push_back(fixed(x, y));
+        ++contourCount;
+    }
+    void lineTo(float x, float y) {
+        if (contourCount == 0) moveTo(0, 0);
+        contours[contourCount - 1].push_back(fixed(x, y));
+    }
+    void close() {
+        if (contourCount == 0) return;
+        auto& c = contours[contourCount - 1];
+        // match SkPath::Iter(path, /*forceClose=*/true): append closing point when open
+        if (!c.empty() && (c.back().x != c.front().x || c.back().y != c.front().y))
+            c.push_back(c.front());
+    }
+};
+
+struct RasterScratch {
     struct Span {
         Point a, b;
         int32_t low, high;
         size_t previous, next;
     };
+    Contours contours;
+    std::vector<Span> spans;
+    std::vector<size_t> order;
+    std::vector<std::vector<Edge>> bands;
+    std::vector<int32_t> delta;
+};
+
+inline RasterScratch& rasterScratch() {
+    static thread_local RasterScratch scratch;
+    return scratch;
+}
+
+// a flattened outline needs pathops only where its winding regions overlap.
+// edges sorted by their lowest y meet only the edges that start below their top.
+// touching or collinear edges also go through pathops, which can split or merge
+// them before band clipping.
+inline bool separateEdges(const Contours& contours, size_t contourCount, RasterScratch& scratch) {
     const auto apart = [](int64_t u, int64_t v) {
         return (u < 0 && v < 0) || (u > 0 && v > 0);
     };
     const auto side = [](Point a, Point b, Point p) {
         return int64_t(b.x - a.x) * (p.y - a.y) - int64_t(b.y - a.y) * (p.x - a.x);
     };
-    std::vector<Span> spans;
-    for (const auto& loop : contours) {
+    auto& spans = scratch.spans;
+    spans.clear();
+    for (size_t ci = 0; ci < contourCount; ++ci) {
+        const auto& loop = contours[ci];
         if (loop.size() < 4 || loop.front().x != loop.back().x || loop.front().y != loop.back().y)
             return false;
         const size_t base = spans.size(), count = loop.size() - 1;
@@ -159,7 +244,8 @@ inline bool separateEdges(const Contours& contours) {
                              base + (i + count - 1) % count, base + (i + 1) % count});
         }
     }
-    std::vector<size_t> order(spans.size());
+    auto& order = scratch.order;
+    order.resize(spans.size());
     for (size_t i = 0; i < order.size(); ++i) order[i] = i;
     std::sort(order.begin(), order.end(),
               [&](size_t u, size_t v) { return spans[u].low < spans[v].low; });
@@ -176,23 +262,15 @@ inline bool separateEdges(const Contours& contours) {
     return true;
 }
 
-inline bool readContours(const SkPath& path, Contours& contours, bool original) {
-    contours.clear();
-    SkPath::Iter iter(path, true);
-    SkPoint points[4];
-    for (auto verb = iter.next(points); verb != SkPath::kDone_Verb; verb = iter.next(points)) {
-        if (verb == SkPath::kMove_Verb) contours.emplace_back();
-        if (verb == SkPath::kMove_Verb || verb == SkPath::kLine_Verb) {
-            const SkPoint p = points[verb == SkPath::kMove_Verb ? 0 : 1];
-            contours.back().push_back({static_cast<int32_t>(std::round(p.x() * 4096.0)),
-                                       static_cast<int32_t>(std::round(p.y() * 4096.0))});
-        }
-    }
-    if (original && !separateEdges(contours)) return false;
+inline bool orientContours(Contours& contours, size_t contourCount,
+                           bool original, RasterScratch& scratch) {
+    if (original && !separateEdges(contours, contourCount, scratch)) return false;
     // nonzero winding and even-odd coverage agree when directions alternate
     // with nesting. simplify returns even-odd contours in arbitrary directions.
     bool reversed = false;
-    for (auto& contour : contours) {
+    bool anyValid = false;
+    for (size_t ci = 0; ci < contourCount; ++ci) {
+        auto& contour = contours[ci];
         if (contour.size() < 2) continue;
         int64_t area = 0;
         size_t edge = 0;
@@ -214,8 +292,9 @@ inline bool readContours(const SkPath& path, Contours& contours, bool original) 
         const double x = (static_cast<double>(a.x) + b.x) / 2;
         const double y = (static_cast<double>(a.y) + b.y) / 2;
         bool hole = false;
-        for (const auto& other : contours) {
-            if (&other == &contour) continue;
+        for (size_t oi = 0; oi < contourCount; ++oi) {
+            if (oi == ci) continue;
+            const auto& other = contours[oi];
             for (size_t i = 0; i < other.size(); ++i) {
                 const Point p = other[i], q = other[(i + 1) % other.size()];
                 if ((p.y > y) != (q.y > y) &&
@@ -225,11 +304,53 @@ inline bool readContours(const SkPath& path, Contours& contours, bool original) 
             }
         }
         const bool reverse = (area < 0) != hole;
-        if (original && &contour != &contours.front() && reverse != reversed) return false;
-        reversed = reverse;
-        if (reverse) std::reverse(contour.begin(), contour.end());
+        if (original) {
+            if (anyValid && reverse != reversed) return false;
+            reversed = reverse;
+            anyValid = true;
+        } else if (reverse) {
+            std::reverse(contour.begin(), contour.end());
+        }
+    }
+    if (original && reversed) {
+        for (size_t ci = 0; ci < contourCount; ++ci)
+            if (contours[ci].size() >= 2) std::reverse(contours[ci].begin(), contours[ci].end());
     }
     return true;
+}
+
+inline bool readContours(const SkPath& path, Contours& contours, size_t& contourCount,
+                         bool original, RasterScratch& scratch) {
+    contourCount = 0;
+    SkPath::Iter iter(path, true);
+    SkPoint points[4];
+    for (auto verb = iter.next(points); verb != SkPath::kDone_Verb; verb = iter.next(points)) {
+        if (verb == SkPath::kMove_Verb) {
+            if (contourCount == contours.size()) contours.emplace_back();
+            else contours[contourCount].clear();
+            ++contourCount;
+        }
+        if (verb == SkPath::kMove_Verb || verb == SkPath::kLine_Verb) {
+            const SkPoint p = points[verb == SkPath::kMove_Verb ? 0 : 1];
+            contours[contourCount - 1].push_back({static_cast<int32_t>(std::round(p.x() * 4096.0)),
+                                                  static_cast<int32_t>(std::round(p.y() * 4096.0))});
+        }
+    }
+    return orientContours(contours, contourCount, original, scratch);
+}
+
+inline SkPath contoursToPath(const Contours& contours, size_t contourCount) {
+    SkPathBuilder pb;
+    for (size_t ci = 0; ci < contourCount; ++ci) {
+        const auto& c = contours[ci];
+        if (c.empty()) continue;
+        pb.moveTo(c[0].x / 4096.0f, c[0].y / 4096.0f);
+        size_t end = c.size();
+        if (end > 1 && c.back().x == c.front().x && c.back().y == c.front().y) --end;
+        for (size_t i = 1; i < end; ++i) pb.lineTo(c[i].x / 4096.0f, c[i].y / 4096.0f);
+        pb.close();
+    }
+    return pb.detach();
 }
 
 inline void raster(hb_font_t* font, SkMatrix matrix,
@@ -239,55 +360,91 @@ inline void raster(hb_font_t* font, SkMatrix matrix,
     // rounding a downward endpoint before reflection changes half-grid ties.
     matrix.postScale(1, -1);
     matrix.postTranslate(0, glyph.height());
-    const auto path = outline(font, glyph.getGlyphID(), matrix);
-    Contours contours;
-    if (!readContours(path, contours, true)) {
+    auto& scratch = rasterScratch();
+    auto& contours = scratch.contours;
+    size_t contourCount = 0;
+    Flattener<ContourSink> builder{matrix, {contours, contourCount}};
+    hb_font_draw_glyph(font, glyph.getGlyphID(), Flattener<ContourSink>::drawFuncs(), &builder);
+    if (builder.open) builder.sink.close();
+    if (!orientContours(contours, contourCount, true, scratch)) {
+        const auto path = contoursToPath(contours, contourCount);
         const auto simplified = Simplify(path);
         if (!simplified) return;
-        readContours(*simplified, contours, false);
+        readContours(*simplified, contours, contourCount, false, scratch);
     }
     // core graphics clips the union into sixteen-row bands before deriving
     // scanline slopes; retain the fractional intersections until division.
-    std::vector<std::vector<Edge>> bands((glyph.height() + 15) / 16);
-    for (auto& contour : contours) {
-        for (size_t i = 0; i < contour.size(); ++i) {
-            Point a = contour[i], b = contour[(i + 1) % contour.size()];
+    const size_t bandCount = static_cast<size_t>((glyph.height() + 15) / 16);
+    auto& bands = scratch.bands;
+    if (bands.size() < bandCount) bands.resize(bandCount);
+    for (size_t i = 0; i < bandCount; ++i) bands[i].clear();
+    for (size_t ci = 0; ci < contourCount; ++ci) {
+        const auto& contour = contours[ci];
+        const size_t n = contour.size();
+        for (size_t i = 0; i < n; ++i) {
+            const Point a = contour[i], b = contour[i + 1 == n ? 0 : i + 1];
             if (a.y == b.y) continue;
             const int first = std::max(0, std::min(a.y, b.y) / 65536);
-            const int last = std::min(static_cast<int>(bands.size()) - 1,
+            const int last = std::min(static_cast<int>(bandCount) - 1,
                                       (std::max(a.y, b.y) - 1) / 65536);
+            if (first > last) continue;
             constexpr int64_t fraction = int64_t{1} << 32;
+            const int64_t dx = static_cast<int64_t>(b.x) - a.x;
+            const int64_t dy = static_cast<int64_t>(b.y) - a.y;
             for (int band = first; band <= last; ++band) {
                 const int low = band * 65536, high = low + 65536;
                 const int ay = std::clamp(a.y, low, high);
                 const int by = std::clamp(b.y, low, high);
-                const int64_t ax = static_cast<int64_t>(a.x) * fraction +
-                    static_cast<int64_t>((static_cast<__int128>(b.x - a.x) *
-                                           (ay - a.y) * fraction) / (b.y - a.y));
-                const int64_t bx = static_cast<int64_t>(a.x) * fraction +
-                    static_cast<int64_t>((static_cast<__int128>(b.x - a.x) *
-                                           (by - a.y) * fraction) / (b.y - a.y));
                 if (ay == by) continue;
-                int32_t slope = static_cast<int32_t>((static_cast<__int128>(bx - ax) *
-                                                       4096) / ((by - ay) * fraction));
-                int32_t inverse = ax == bx ? 0 : static_cast<int32_t>(
-                    (static_cast<__int128>(by - ay) * fraction * 4096) / (bx - ax));
-                Point start{static_cast<int32_t>(ax >> 32), ay};
-                Point end{static_cast<int32_t>(bx >> 32), by};
-                if (!slope) {
-                    start.x = end.x = (start.x + end.x) >> 1;
-                    slope = inverse = 0;
+                Point start, end;
+                int32_t slope, inverse;
+                if (ay == a.y && by == b.y) {
+                    start = a;
+                    end = b;
+                    slope = static_cast<int32_t>((dx * 4096) / dy);
+                    if (!slope) {
+                        start.x = end.x = (start.x + end.x) >> 1;
+                        inverse = 0;
+                    } else if (std::abs(dx) < 4090) {
+                        inverse = 0;
+                    } else {
+                        inverse = static_cast<int32_t>((dy * 4096) / dx);
+                    }
+                } else {
+                    const int64_t ax = ay == a.y ? (static_cast<int64_t>(a.x) * fraction)
+                        : static_cast<int64_t>(a.x) * fraction +
+                              static_cast<int64_t>((static_cast<__int128>(dx) *
+                                                    (ay - a.y) * fraction) / dy);
+                    const int64_t bx = by == b.y ? (static_cast<int64_t>(b.x) * fraction)
+                        : static_cast<int64_t>(a.x) * fraction +
+                              static_cast<int64_t>((static_cast<__int128>(dx) *
+                                                    (by - a.y) * fraction) / dy);
+                    slope = static_cast<int32_t>((static_cast<__int128>(bx - ax) *
+                                                  4096) / (static_cast<int64_t>(by - ay) * fraction));
+                    start = {static_cast<int32_t>(ax >> 32), ay};
+                    end = {static_cast<int32_t>(bx >> 32), by};
+                    if (!slope) {
+                        start.x = end.x = (start.x + end.x) >> 1;
+                        inverse = 0;
+                    } else if (std::abs(end.x - start.x) < 4090) {
+                        inverse = 0;
+                    } else {
+                        inverse = ax == bx ? 0 : static_cast<int32_t>(
+                            (static_cast<__int128>(by - ay) * fraction * 4096) / (bx - ax));
+                    }
                 }
                 bands[band].push_back({start, end, slope, inverse});
             }
         }
     }
-    std::vector<int32_t> delta(glyph.width() + 3);
+    const size_t deltaSize = static_cast<size_t>(glyph.width() + 3);
+    auto& delta = scratch.delta;
+    if (delta.size() < deltaSize) delta.resize(deltaSize);
     for (int y = 0; y < glyph.height(); ++y) {
-        std::fill(delta.begin(), delta.end(), 0);
+        std::memset(delta.data(), 0, deltaSize * sizeof(int32_t));
         const int row = y * 4096;
         auto add = [&](int x, int64_t value) {
-            if (x >= 0 && x < static_cast<int>(delta.size())) delta[x] += value;
+            if (x >= 0 && x < static_cast<int>(deltaSize)) delta[x] += value;
         };
         for (const auto& edge : bands[y / 16]) {
             int x1 = edge.a.x, x2 = edge.b.x;

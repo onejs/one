@@ -50,13 +50,30 @@ test('an empty inbox says so', async () => {
 })
 ```
 
-### iOS gestures and state
+### Touch gestures
 
-Only `one test --platform ios` (headless iOS) and `one test --target ios` (iOS Simulator) support `app.touch`, `drag`, `swipe`, `longPress` and `doubleTap`. The default headless run and Chromium support locator interactions such as `tap()` and `fill()`.
+`app.touch`, `drag`, `swipe`, `longPress` and `doubleTap` work in the iOS Simulator (`one test --target ios`), on Android (`one test --target android`) and in headless iOS runs (`one test --platform ios`). The default headless run and Chromium support locator interactions such as `tap()` and `fill()`.
 
-Use `test(name, run, { targets: ['headless', 'ios'] })` when running the suite in those two lanes. The `headless` target also matches the default run, so pass `--platform ios` for gesture tests. Omit the options to run a case on every target. Use `{ targets: ['ios'] }` when the assertion depends on UIKit.
+Use `test(name, run, { targets: ['ios', 'android'] })` for a gesture test that runs on both phones. Add `'headless'` to run it in headless iOS too. That target also matches the default headless run, so pass `--platform ios` there. Omit the options to run a case on every target.
 
 `app.touch(steps)` takes viewport points and times in milliseconds. Start with `down` at zero, add any `move` steps, and finish with `up` or `cancel`. A point can be `{ x, y }` or `{ locator, x?, y? }`, with offsets from the locator's top-left corner. Omit an offset to use the center on that axis. `drag` and `swipe` take two points and optional `durationMs` (300 and 150 ms by default). `longPress` takes a point and optional `durationMs` (600 ms). `doubleTap` takes a point and optional `intervalMs` (100 ms between taps).
+
+An element far off screen has no locator match on Android, so scroll with viewport points first:
+
+```ts fileName=tests/profile.one.test.ts
+import { open, test } from 'one/test'
+
+test('the profile button opens settings', async () => {
+  const app = await open('/')
+  await app.swipe({ x: 200, y: 690 }, { x: 200, y: 215 }, { durationMs: 450 })
+  await app.clock.settle()
+  await app.getByRole('button', { name: 'Open profile' }).tap()
+}, { targets: ['ios', 'android'] })
+```
+
+### iOS state and events
+
+`app.native()` and `app.events()` work in the iOS Simulator and in headless iOS runs. Use `{ targets: ['ios'] }` when the assertion depends on UIKit.
 
 ```ts tests/composer.one.test.ts
 import { expect, open, test } from 'one/test'

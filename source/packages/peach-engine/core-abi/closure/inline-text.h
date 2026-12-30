@@ -6,9 +6,7 @@
 #include "../core/css.h"
 #include "include/core/SkColor.h"
 #include "include/core/SkRect.h"
-#if defined(__linux__) && !defined(__ANDROID__)
 #include "include/core/SkFontMgr.h"
-#endif
 #if defined(SK_BUILD_FOR_IOS) || defined(SK_BUILD_FOR_MAC)
 #include <CoreText/CoreText.h>
 #endif
@@ -22,6 +20,8 @@ struct InlineTextInk {
   bool decorated = false;
 };
 void painterUseCoreText(peach_core* core);
+// the fonts the app brings, by the family names its css uses
+sk_sp<SkFontMgr> painterAppFonts(peach_core* core);
 // the CoreText font manager copies every family name from fontd, about 50 ms; a host starts it at launch
 void painterPrepareCoreText();
 // the host draws inline text from painterInlineGlyphs rather than recorded pictures

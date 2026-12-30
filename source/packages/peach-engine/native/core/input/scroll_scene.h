@@ -43,6 +43,7 @@ enum ScrollConfigWord : size_t {
   kScrollRecordOptions = 3,
   kScrollBounce = 6,
   kScrollRefreshDecoration = 18,
+  kScrollRefreshHasTitle = 20,
   kScrollJsHostFlags = 21,
   kScrollInsetTop = 34,
   kScrollAutomaticTop = 38,
@@ -88,8 +89,15 @@ ControllerState* const* controllerStateAddresses(size_t capacity);
 void configureController(int slot, const double* values, size_t count);
 void setNavigationInsets(peach_node node, double top, double bottom, bool reservedTitle = false,
                          double largeTitleHeight = 0);
+// the height a folded large title gives back when the reader returns to the top, 0 while it is open
+void setFoldedTitle(peach_node node, double height);
+// how much of it is still closed as its reader comes back, nullopt when nobody is
+struct TitleReturn { std::optional<double> closed; };
+TitleReturn titleReturn(peach_node node);
+// the content is no taller than the room it has
+bool fitsViewport(peach_node node);
 void setLargeTitle(peach_node node, double height, double topGap, double barInset, double opensPast = 0,
-                   double searchRow = 0);
+                   double searchRow = 0, double keptRow = 0);
 void setControllerBottomInset(peach_node node, double bottom);
 bool stageSwiftLayoutInsets(int slot, peach_swift::Insets insets);
 bool swiftLayoutInsetsChanged(const SceneController& controller);
@@ -100,6 +108,7 @@ bool runControllerCommand(int slot, const peach_scroll_command& command,
                           ScrollCommandSource source = ScrollCommandSource::scene,
                           std::optional<uint32_t> revision = std::nullopt);
 bool scrollToTopFromStatusBar(int slot);
+bool scrollToTopFromTab(int slot);
 void shiftController(int slot, bool horizontal, double delta);
 void scrollMountedReactView(peach_node node, double x, double y, bool animated, bool stopsMotion);
 void commitReactScrollProps(peach_node node, double automaticInsetShift = 0);
@@ -157,6 +166,10 @@ std::optional<std::array<double, 4>> reactKeyboardScrollInsets(peach_node scroll
 // uikit's adjustedContentInset as the controller resolved it: top, left, bottom, right
 std::array<double, 4> adjustedScrollInsets(peach_node scroll);
 double pinnedHeaderTop(peach_node scroll);
+double pinnedFooterBottom(peach_node scroll);
+double refreshBand(peach_node scroll);
+// the part of a scroll view's frame that reaches under bars and the window's edges: top, bottom
+std::array<double, 2> unsafeScrollInsets(peach_node scroll);
 // the insets swiftui reads: a closed large title no longer counts
 std::array<double, 4> reportedScrollInsets(peach_node scroll);
 std::vector<ControllerAnchor> mountedAnchorFrames(peach_node scroll);

@@ -286,9 +286,6 @@ static bool hasIndefiniteHeight(const yoga::Node* const node) {
   if (node == runningPass.root) return false;
   auto* const container = boxParent(node);
   if (!container) return true;
-  // the native viewport wraps each top-level css box
-  if (container->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto) &&
-      !height.isRelative() && !style.flexBasis().isPoints() && node->resolveFlexGrow() == 0) return true;
   const auto direction = container->getLayout().direction();
   if (style.positionType() == PositionType::Absolute) {
     return !height.isRelative() &&
@@ -297,6 +294,9 @@ static bool hasIndefiniteHeight(const yoga::Node* const node) {
          !style.isFlexEndPositionDefined(FlexDirection::Column, direction) ||
          style.isFlexEndPositionAuto(FlexDirection::Column, direction));
   }
+  // the native viewport wraps each top-level css box
+  if (container->hasErrata(Errata::MinSizeUndefinedInsteadOfAuto) &&
+      !height.isRelative() && !style.flexBasis().isPoints() && node->resolveFlexGrow() == 0) return true;
   if (container->style().display() == Display::Flex && isColumn(container->style().flexDirection())) {
     return !style.flexBasis().isPoints() && !container->getLayout().definiteHeight;
   }

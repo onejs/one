@@ -1,4 +1,4 @@
-var e=`
+var h=`
 struct DirLight {
   dirIlluminance: vec4f,
   colorAngular: vec4f,
@@ -42,78 +42,31 @@ struct Frame {
   casterMask: u32,
   reflectionEnabled: f32,
 }
-`,t=`
-fn sampleDirectionalShadow(world: vec3f, normal: vec3f) -> f32 {
-  let count = u32(frame.sunShadowParams.x);
-  if (count == 0u) { return 1.0; }
-  let shadowSize = max(frame.sunShadowMeta.x, 256.0);
-  let texel = 1.0 / shadowSize;
-  let filterKind = u32(frame.sunShadowMeta.y);
-  let softness = frame.sunShadowParams.w * texel * select(1.5, 1.0, filterKind == 2u);
-  let blend = clamp(frame.sunShadowMeta.z, 0.0, 1.0) * 0.5;
-  let inset = texel + select(0.0, softness, filterKind != 0u);
-  // keep filter taps outside the selection loop, which webkit leaves rolled.
-  var layer = count;
-  var next = count;
-  var inner = vec4f(0.0);
-  var outer = vec4f(0.0);
-  var fade = 0.0;
-  for (var index = 0u; index < count; index++) {
-    // one texel in world units, then in the depth range of this orthographic projection.
-    let ortho = frame.cascadeMats[index];
-    let x = vec3f(ortho[0].x, ortho[1].x, ortho[2].x);
-    let worldTexel = 2.0 * texel * inverseSqrt(dot(x, x));
-    let p = ortho * vec4f(world + normal * (frame.sunShadowParams.z * worldTexel), 1.0);
-    let ndc = p.xyz / p.w;
-    let uv = ndc.xy * vec2f(0.5, -0.5) + 0.5;
-    let last = index + 1u == count;
-    let border = abs(uv - 0.5);
-    let margin = 0.5 - max(border.x, border.y) - select(inset, 0.0, last);
-    if (margin < 0.0 || ndc.z < 0.0 || ndc.z > 1.0) { continue; }
-    let d = vec3f(ortho[0].z, ortho[1].z, ortho[2].z);
-    let depthTexel = worldTexel * length(d);
-    let coord = vec4f(uv, ndc.z - frame.sunShadowParams.y * depthTexel, depthTexel);
-    if (layer != count) {
-      next = index;
-      outer = coord;
-      break;
-    }
-    layer = index;
-    inner = coord;
-    if (last || margin >= blend) { break; }
-    fade = 1.0 - smoothstep(0.0, blend, margin);
-  }
-  if (layer == count) { return 1.0; }
-  let light = filterDirectionalShadow(layer, inner, filterKind, softness, shadowSize);
-  if (next == count) { return light; }
-  return mix(light, filterDirectionalShadow(next, outer, filterKind, softness, shadowSize), fade);
-}
-
-fn filterDirectionalShadow(layer: u32, coord: vec4f, filterKind: u32, softness: f32, shadowSize: f32) -> f32 {
-  let uv = coord.xy;
-  let z = coord.z;
-  let depthTexel = coord.w;
-  let texel = 1.0 / shadowSize;
-  let angle = frame.dirLights[0].colorAngular.w;
-  if (filterKind == 0u || softness <= 0.0 || (filterKind == 2u && angle <= 0.0)) {
-    return textureSampleCompareLevel(shadowMap, shadowSampler, uv, i32(layer), z);
-  }
-  if (filterKind == 2u) {
+`,d=`
     var radius = softness;
     // at one texel or less a blocker search cannot change the filter radius.
     if (softness > texel) {
-      var gaps = 0.0;
-      var hits = 0.0;
-      let offsets = array<vec2f, 5>(vec2f(0.0), vec2f(0.92, 0.38), vec2f(-0.92, -0.38), vec2f(-0.38, 0.92), vec2f(0.38, -0.92));
-      for (var i = 0; i < 5; i++) {
-        let at = clamp(uv + offsets[i] * softness, vec2f(0.0), vec2f(1.0 - texel));
-        let depth = textureLoad(shadowMap, vec2i(at * shadowSize), i32(layer), 0);
-        gaps += max(0.0, z - depth);
-        hits += select(0.0, 1.0, depth < z);
+      let center = uv * shadowSize;
+      let maxIdx = vec2i(i32(shadowSize) - 1);
+      let span = softness * shadowSize;
+      let o1 = vec2f(0.92, 0.38) * span;
+      let o2 = vec2f(-0.38, 0.92) * span;
+      let d0 = textureLoad(shadowMap, clamp(vec2i(center), vec2i(0), maxIdx), layerI, 0);
+      let d1 = textureLoad(shadowMap, clamp(vec2i(center + o1), vec2i(0), maxIdx), layerI, 0);
+      let d2 = textureLoad(shadowMap, clamp(vec2i(center - o1), vec2i(0), maxIdx), layerI, 0);
+      let d3 = textureLoad(shadowMap, clamp(vec2i(center + o2), vec2i(0), maxIdx), layerI, 0);
+      let d4 = textureLoad(shadowMap, clamp(vec2i(center - o2), vec2i(0), maxIdx), layerI, 0);
+      if (min(d0, min(min(d1, d2), min(d3, d4))) >= z) {
+        if (span >= 2.0) { return 1.0; }
+        return textureSampleCompareLevel(shadowMap, shadowSampler, uv, layerI, z);
       }
-      if (hits == 0.0) {
-        return textureSampleCompareLevel(shadowMap, shadowSampler, uv, i32(layer), z);
+      if (max(d0, max(max(d1, d2), max(d3, d4))) < z) {
+        if (span >= 2.0) { return 0.0; }
+        return textureSampleCompareLevel(shadowMap, shadowSampler, uv, layerI, z);
       }
+      let gaps = max(0.0, z - d0) + max(0.0, z - d1) + max(0.0, z - d2) + max(0.0, z - d3) + max(0.0, z - d4);
+      let hits = select(0.0, 1.0, d0 < z) + select(0.0, 1.0, d1 < z) + select(0.0, 1.0, d2 < z)
+        + select(0.0, 1.0, d3 < z) + select(0.0, 1.0, d4 < z);
       // angular diameter times mean blocker distance gives the penumbra width.
       let cone = gaps / hits * angle * 0.5 / depthTexel;
       radius = min(softness, texel * sqrt(1.0 + cone * cone));
@@ -121,25 +74,26 @@ fn filterDirectionalShadow(layer: u32, coord: vec4f, filterKind: u32, softness: 
     // these three pairs and the centre project to seven even steps on both texel axes.
     let u = vec2f(0.6, 0.2) * radius;
     let v = u.yx;
-    let taps = array<vec2f, 3>(u, v, v - u);
-    var sum = textureSampleCompareLevel(shadowMap, shadowSampler, uv, i32(layer), z);
-    for (var j = 0; j < 3; j++) {
-      sum += textureSampleCompareLevel(shadowMap, shadowSampler, uv + taps[j], i32(layer), z);
-      sum += textureSampleCompareLevel(shadowMap, shadowSampler, uv - taps[j], i32(layer), z);
-    }
-    return sum / 7.0;
-  }
-  let stepX = vec2f(softness, 0.0);
-  let stepY = vec2f(-stepX.y, stepX.x);
-  var sum = 0.0;
-  for (var x = -1; x <= 1; x++) {
-    for (var y = -1; y <= 1; y++) {
-      sum += textureSampleCompareLevel(shadowMap, shadowSampler, uv + f32(x) * stepX + f32(y) * stepY, i32(layer), z);
-    }
-  }
-  return sum / 9.0;
-}
-
+    let w = v - u;
+    let sum = textureSampleCompareLevel(shadowMap, shadowSampler, uv, layerI, z)
+      + textureSampleCompareLevel(shadowMap, shadowSampler, uv + u, layerI, z)
+      + textureSampleCompareLevel(shadowMap, shadowSampler, uv - u, layerI, z)
+      + textureSampleCompareLevel(shadowMap, shadowSampler, uv + v, layerI, z)
+      + textureSampleCompareLevel(shadowMap, shadowSampler, uv - v, layerI, z)
+      + textureSampleCompareLevel(shadowMap, shadowSampler, uv + w, layerI, z)
+      + textureSampleCompareLevel(shadowMap, shadowSampler, uv - w, layerI, z);
+    return sum * (1.0 / 7.0);`,c=`
+  let s = softness;
+  let sum = textureSampleCompareLevel(shadowMap, shadowSampler, uv + vec2f(-s, -s), layerI, z)
+    + textureSampleCompareLevel(shadowMap, shadowSampler, uv + vec2f(0.0, -s), layerI, z)
+    + textureSampleCompareLevel(shadowMap, shadowSampler, uv + vec2f(s, -s), layerI, z)
+    + textureSampleCompareLevel(shadowMap, shadowSampler, uv + vec2f(-s, 0.0), layerI, z)
+    + textureSampleCompareLevel(shadowMap, shadowSampler, uv, layerI, z)
+    + textureSampleCompareLevel(shadowMap, shadowSampler, uv + vec2f(s, 0.0), layerI, z)
+    + textureSampleCompareLevel(shadowMap, shadowSampler, uv + vec2f(-s, s), layerI, z)
+    + textureSampleCompareLevel(shadowMap, shadowSampler, uv + vec2f(0.0, s), layerI, z)
+    + textureSampleCompareLevel(shadowMap, shadowSampler, uv + vec2f(s, s), layerI, z);
+  return sum * (1.0 / 9.0);`,i=`
 fn sampleAtlasShadow(tileIdx: u32, world: vec3f, normal: vec3f) -> f32 {
   let tile = atlasTiles[tileIdx];
   let p = tile.viewProj * vec4f(world + normal * tile.filterParams.x * 16.0, 1.0);
@@ -175,4 +129,131 @@ fn cubeFaceIndex(d: vec3f) -> u32 {
   if (a.y >= a.x && a.y >= a.z) { return select(3u, 2u, d.y >= 0.0); }
   return select(5u, 4u, d.z >= 0.0);
 }
-`,a={structs:e,shadows:t};export{a as lightingWGSL};
+`;function u(e=7,a=4){if(e===0||a===0)return`
+fn sampleDirectionalShadow(world: vec3f, normal: vec3f) -> f32 { return 1.0; }
+${i}
+`;let o=e===1,s=e===2,n=e===4,f=o?"0u":s?"1u":n?"2u":"u32(frame.sunShadowMeta.y)",m=o?`
+fn filterDirectionalShadow(layer: u32, coord: vec4f, filterKind: u32, softness: f32, shadowSize: f32) -> f32 {
+  return textureSampleCompareLevel(shadowMap, shadowSampler, coord.xy, i32(layer), coord.z);
+}`:s?`
+fn filterDirectionalShadow(layer: u32, coord: vec4f, filterKind: u32, softness: f32, shadowSize: f32) -> f32 {
+  let uv = coord.xy;
+  let z = coord.z;
+  let layerI = i32(layer);
+  if (softness <= 0.0) {
+    return textureSampleCompareLevel(shadowMap, shadowSampler, uv, layerI, z);
+  }
+${c}
+}`:n?`
+fn filterDirectionalShadow(layer: u32, coord: vec4f, filterKind: u32, softness: f32, shadowSize: f32) -> f32 {
+  let uv = coord.xy;
+  let z = coord.z;
+  let depthTexel = coord.w;
+  let texel = 1.0 / shadowSize;
+  let angle = frame.dirLights[0].colorAngular.w;
+  let layerI = i32(layer);
+  if (softness <= 0.0 || angle <= 0.0) {
+    return textureSampleCompareLevel(shadowMap, shadowSampler, uv, layerI, z);
+  }
+${d}
+}`:`
+fn filterDirectionalShadow(layer: u32, coord: vec4f, filterKind: u32, softness: f32, shadowSize: f32) -> f32 {
+  let uv = coord.xy;
+  let z = coord.z;
+  let depthTexel = coord.w;
+  let texel = 1.0 / shadowSize;
+  let angle = frame.dirLights[0].colorAngular.w;
+  let layerI = i32(layer);
+  if (filterKind == 0u || softness <= 0.0 || (filterKind == 2u && angle <= 0.0)) {
+    return textureSampleCompareLevel(shadowMap, shadowSampler, uv, layerI, z);
+  }
+  if (filterKind == 2u) {
+${d}
+  }
+${c}
+}`,l=a>=2,t=a>=3,r=a>=4;return`
+struct ShadowCascadeHit {
+  coord: vec4f,
+  margin: f32,
+  ok: bool,
+}
+
+fn tryDirectionalCascade(
+  ortho: mat4x4f, world: vec3f, normal: vec3f, texel: f32, inset: f32, last: bool,
+) -> ShadowCascadeHit {
+  // one texel in world units, then in the depth range of this orthographic projection.
+  let x = vec3f(ortho[0].x, ortho[1].x, ortho[2].x);
+  let worldTexel = 2.0 * texel * inverseSqrt(dot(x, x));
+  let p = world + normal * (frame.sunShadowParams.z * worldTexel);
+  let ndc = ortho[0].xyz * p.x + ortho[1].xyz * p.y + ortho[2].xyz * p.z + ortho[3].xyz;
+  let margin = 0.5 - 0.5 * max(abs(ndc.x), abs(ndc.y)) - select(inset, 0.0, last);
+  if (margin < 0.0 || ndc.z < 0.0 || ndc.z > 1.0) {
+    return ShadowCascadeHit(vec4f(0.0), 0.0, false);
+  }
+  let uv = ndc.xy * vec2f(0.5, -0.5) + 0.5;
+  let d = vec3f(ortho[0].z, ortho[1].z, ortho[2].z);
+  let depthTexel = worldTexel * length(d);
+  return ShadowCascadeHit(vec4f(uv, ndc.z - frame.sunShadowParams.y * depthTexel, depthTexel), margin, true);
+}
+
+fn sampleDirectionalShadow(world: vec3f, normal: vec3f) -> f32 {
+  let count = u32(frame.sunShadowParams.x);
+  if (count == 0u) { return 1.0; }
+  let shadowSize = max(frame.sunShadowMeta.x, 256.0);
+  let texel = 1.0 / shadowSize;
+  let filterKind = ${f};
+  let softness = frame.sunShadowParams.w * texel * select(1.5, 1.0, filterKind == 2u);
+  let blend = clamp(frame.sunShadowMeta.z, 0.0, 1.0) * 0.5;
+  let inset = texel + select(0.0, softness, filterKind != 0u);
+  // constant cascade indices keep ortho matrices in uniform registers on Metal.
+  var layer = count;
+  var next = count;
+  var inner = vec4f(0.0);
+  var outer = vec4f(0.0);
+  var fade = 0.0;
+  let h0 = tryDirectionalCascade(frame.cascadeMats[0], world, normal, texel, inset, ${l?"count == 1u":"true"});
+  if (h0.ok) {
+    layer = 0u;
+    inner = h0.coord;${l?`
+    if (count > 1u && h0.margin < blend) {
+      fade = 1.0 - smoothstep(0.0, blend, h0.margin);
+      let h1 = tryDirectionalCascade(frame.cascadeMats[1], world, normal, texel, inset, ${t?"count == 2u":"true"});
+      if (h1.ok) { next = 1u; outer = h1.coord; }
+    }`:""}
+  }${l?` else if (count > 1u) {
+    let h1 = tryDirectionalCascade(frame.cascadeMats[1], world, normal, texel, inset, ${t?"count == 2u":"true"});
+    if (h1.ok) {
+      layer = 1u;
+      inner = h1.coord;${t?`
+      if (count > 2u && h1.margin < blend) {
+        fade = 1.0 - smoothstep(0.0, blend, h1.margin);
+        let h2 = tryDirectionalCascade(frame.cascadeMats[2], world, normal, texel, inset, ${r?"count == 3u":"true"});
+        if (h2.ok) { next = 2u; outer = h2.coord; }
+      }`:""}
+    }${t?` else if (count > 2u) {
+      let h2 = tryDirectionalCascade(frame.cascadeMats[2], world, normal, texel, inset, ${r?"count == 3u":"true"});
+      if (h2.ok) {
+        layer = 2u;
+        inner = h2.coord;${r?`
+        if (count > 3u && h2.margin < blend) {
+          fade = 1.0 - smoothstep(0.0, blend, h2.margin);
+          let h3 = tryDirectionalCascade(frame.cascadeMats[3], world, normal, texel, inset, true);
+          if (h3.ok) { next = 3u; outer = h3.coord; }
+        }`:""}
+      }${r?` else if (count > 3u) {
+        let h3 = tryDirectionalCascade(frame.cascadeMats[3], world, normal, texel, inset, true);
+        if (h3.ok) {
+          layer = 3u;
+          inner = h3.coord;
+        }
+      }`:""}
+    }`:""}
+  }`:""}
+  if (layer == count) { return 1.0; }
+  let light = filterDirectionalShadow(layer, inner, filterKind, softness, shadowSize);
+  if (next == count) { return light; }
+  return mix(light, filterDirectionalShadow(next, outer, filterKind, softness, shadowSize), fade);
+}
+${m}
+${i}
+`}var p=u(),v={structs:h,shadows:p,directionalShadows:u};export{v as lightingWGSL};

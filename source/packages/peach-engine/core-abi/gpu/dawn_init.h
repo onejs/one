@@ -34,6 +34,7 @@ inline constexpr wgpu::FeatureName kGraphiteFeatures[] = {
     wgpu::FeatureName::DawnPartialLoadResolveTexture,
     wgpu::FeatureName::MSAARenderToSingleSampled,
     wgpu::FeatureName::DawnMultiPlanarFormats,
+    wgpu::FeatureName::TimestampQuery,
 };
 
 inline void ensureDawnProcs() {

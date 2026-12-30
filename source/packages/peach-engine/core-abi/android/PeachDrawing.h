@@ -13,7 +13,7 @@ class Drawing {
   using Post = std::function<void(std::function<void()>)>;
 
   Drawing(JSGlobalContextRef context, Post post);
-  JSValueRef api(double density);
+  JSValueRef api(double density, peach_core* core);
   void picture(peach_node node, JSValueRef value);
   bool raster(JNIEnv* env, peach_node node, jobject bitmap, float density) const;
 

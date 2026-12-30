@@ -192,12 +192,16 @@ class SceneImports {
     size_t size_ = 0;
   };
   struct NodeDigest {
-    uint64_t a = 0;
-    uint64_t b = 0;
+    struct Part {
+      uint64_t a = 0;
+      uint64_t b = 0;
+      bool operator==(const Part&) const = default;
+    };
+    // lanes and style arrive alone in most deltas, which replace their part
+    Part rest, lanes, style;
     uint64_t records = 0;
-    bool operator==(const NodeDigest& other) const {
-      return a == other.a && b == other.b && records == other.records;
-    }
+    bool operator==(const NodeDigest&) const = default;
+    bool sameRest(const NodeDigest& other) const { return rest == other.rest && records == other.records; }
   };
   using NodeHandles = LocalHandles<peach_node>;
   struct Owner {
@@ -225,6 +229,8 @@ class SceneImports {
     bool positionMoveRecorded = false;
     bool hasUnsafeRemoteRef = false;
     bool stateUnchanged = false;
+    // a full batch repeats all but the node's lanes or style
+    bool restUnchanged = false;
     bool has(uint16_t type) const { return records & (uint64_t{1} << type); }
   };
   struct FreshChildrenRec {

@@ -303,6 +303,8 @@ struct Accumulator {
     std::vector<uint8_t> backdropPhases, lastBackdropPhases;
     std::vector<double> backdropReaches, lastBackdropReaches;
     bool backdropSamplesFinite = true, lastBackdropSamplesFinite = true;
+    // nodes that showed for the first time since the last frame, with no ink in the base yet
+    std::vector<uint64_t> revealing;
     // glass content in first-damage order, and whether any producer reached
     // it this frame, even with nothing to add
     std::vector<GlassContent> glassContents;

@@ -32,12 +32,13 @@ export type Cue = {
     bus: number;
 };
 export type AudioOutput = {
+    readonly pending: Cue[];
     setClip(id: number, bytes?: ArrayBuffer): void;
     setBus(gains: Float32Array): void;
     play(cue: Cue): void;
     close(): void;
     tick?(sources: readonly number[]): void;
-    unlock?(): void;
+    acceptCue?(): boolean;
 };
 export declare function gain(value: number): number;
 export declare function rate(value: number): number;

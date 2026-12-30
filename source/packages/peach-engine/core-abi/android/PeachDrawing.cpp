@@ -2,6 +2,7 @@
 #include "../drawing/DrawingAPI.h"
 #include "../native/JscApiLock.h"
 #include "../closure/android-text.h"
+#include "../closure/inline-text.h"
 #include "include/core/SkStream.h"
 #include "include/core/SkFontMgr.h"
 #include "PeachBitmap.h"
@@ -102,9 +103,10 @@ Drawing::Drawing(JSGlobalContextRef context, Post post)
       });
     }) {}
 
-JSValueRef Drawing::api(double density) {
-  jsi::Value api(drawing::drawingAPI(runtime_,
-      std::make_shared<DrawingContext>(runtime_, post_, density)));
+JSValueRef Drawing::api(double density, peach_core* core) {
+  const auto platform = std::make_shared<DrawingContext>(runtime_, post_, density);
+  platform->appFonts = [core] { return peach_core_impl::painterAppFonts(core); };
+  jsi::Value api(drawing::drawingAPI(runtime_, platform));
   return runtime_.ref(api);
 }
 

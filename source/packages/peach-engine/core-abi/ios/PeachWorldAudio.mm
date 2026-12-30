@@ -288,6 +288,12 @@ AVAudio3DPoint point(Vec3 value) { return AVAudioMake3DPoint(value.x, value.y, v
     _environment = [AVAudioEnvironmentNode new];
     [_engine attachNode:_environment];
     [_engine connect:_environment to:_engine.mainMixerNode format:nil];
+    // an environment without an input when the engine starts stays disconnected, and a
+    // player added to it later throws. a silent one keeps it in the graph.
+    AVAudioMixerNode* silence = [AVAudioMixerNode new];
+    [_engine attachNode:silence];
+    [_engine connect:silence to:_environment
+        format:[[AVAudioFormat alloc] initStandardFormatWithSampleRate:buffer.format.sampleRate channels:1]];
   }
   _environment.listenerVectorOrientation = AVAudioMake3DVectorOrientation(
       point(_listenerForward), point(_listenerUp));

@@ -319,13 +319,6 @@ export function assembleMacOSApp({
     ])
       codesign([...signingFlags, join(version, component)])
     codesign([...signingFlags, version])
-    inputs = [
-      ...inputs,
-      '-F' + swiftFrameworks,
-      '-framework',
-      'Sparkle',
-      ...(!dylibs.length ? ['-Wl,-rpath,@executable_path/../Frameworks'] : []),
-    ]
   }
   const linkStarted = performance.now()
   link(binary, inputs, deploymentTarget)

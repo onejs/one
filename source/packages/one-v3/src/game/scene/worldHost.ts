@@ -50,6 +50,8 @@ export function createWorldHost(
   const gpu = prepareDirectWebGpu(enums, webGpuClasses, false)
   // the world reader passes string literals at fixed addresses in this module.
   const propertyNames = new Map<number, string>()
+  const activePlayers = new Set<number>()
+  let profileDone: Function | undefined
   let memory: WebAssembly.Memory
   const instance = new WebAssembly.Instance(module, {
     env: {
@@ -79,6 +81,29 @@ export function createWorldHost(
       world_is_array: Array.isArray,
       world_invoke(callback: unknown) {
         if (typeof callback === 'function') callback()
+      },
+      world_read_timestamps(
+        buffer: GPUBuffer,
+        bytes: number,
+        outPtr: number,
+        player: number,
+        slot: number,
+      ) {
+        buffer.mapAsync(GPUMapMode.READ, 0, bytes).then(
+          () => {
+            if (activePlayers.has(player)) {
+              const mapped = new BigUint64Array(buffer.getMappedRange(0, bytes))
+              new BigUint64Array(memory.buffer, outPtr >>> 0, mapped.length).set(mapped)
+              buffer.unmap()
+              profileDone?.(player, slot, 1)
+            } else {
+              buffer.unmap()
+            }
+          },
+          () => {
+            if (activePlayers.has(player)) profileDone?.(player, slot, 0)
+          },
+        )
       },
       emscripten_resize_heap(bytes: number) {
         try {
@@ -136,6 +161,18 @@ export function createWorldHost(
   const ackFrame = method('peach_web_world_ack_frame')
   const inputWake = method('peach_web_world_input_wake')
   const assetRequests = method('peach_web_world_asset_requests')
+  const profileEnable =
+    typeof exports.peach_web_world_profile_enable === 'function'
+      ? exports.peach_web_world_profile_enable
+      : undefined
+  const profileRead =
+    typeof exports.peach_web_world_profile === 'function'
+      ? exports.peach_web_world_profile
+      : undefined
+  profileDone =
+    typeof exports.peach_web_world_profile_done === 'function'
+      ? exports.peach_web_world_profile_done
+      : undefined
   const event = method('peach_web_world_event')
   const browserPointer = method('peach_web_world_browser_pointer')
   const worldEvent = (owner: number, op: number, value = 0) =>
@@ -345,6 +382,7 @@ export function createWorldHost(
           ),
         ),
     )
+    activePlayers.add(owner)
     const attachment = attach(owner)
     if (producer?.maxInFlight) setFrameLimit(owner, uint(producer.maxInFlight))
     producer?.onBindAck?.((count) => {
@@ -371,6 +409,8 @@ export function createWorldHost(
     function call(op: 12, entity: number): Float32Array
     function call(op: 13): Uint32Array | undefined
     function call(op: 14): Float32Array
+    function call(op: 16, enabled: boolean): void
+    function call(op: 17): Float32Array
     function call(
       ...args:
         | [0, number, number, Targets]
@@ -386,12 +426,17 @@ export function createWorldHost(
         | [12, number]
         | [13]
         | [14]
+        | [16, boolean]
+        | [17]
     ): Float64Array | Float32Array | Uint32Array | boolean | void {
-      if (args[0] === 3) return attachment.close()
+      if (args[0] === 3) {
+        activePlayers.delete(owner)
+        return attachment.close()
+      }
       if (!attachment.active) {
         if (args[0] === 2 || args[0] === 7) return new Float64Array(0)
         if (args[0] === 11 && args[1]) return false
-        return args[0] === 9 || args[0] === 12 || args[0] === 14
+        return args[0] === 9 || args[0] === 12 || args[0] === 14 || args[0] === 17
           ? new Float32Array(0)
           : undefined
       }
@@ -465,6 +510,18 @@ export function createWorldHost(
         }
         case 14:
           return new Float32Array(0)
+        case 16:
+          profileEnable?.(owner, Number(args[1]))
+          return
+        case 17: {
+          if (!profileRead) return new Float32Array(0)
+          const count: number = profileRead(owner, 0)
+          if (!count) return new Float32Array(0)
+          return scratch(count * 4, (at) => {
+            profileRead(owner, at)
+            return new Float32Array(memory.buffer, at, count).slice()
+          })
+        }
       }
     }
     return call satisfies NativeScene

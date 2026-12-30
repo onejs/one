@@ -97,6 +97,7 @@ import {
   peachSimulatorSources,
   riveClientSources,
   usdClientSources,
+  isGuestEngineSource,
 } from './engineSources'
 import { engineExports, exportTableSource } from './exportTable'
 import {
@@ -1546,6 +1547,30 @@ if (syntaxOnly) {
           ...engineChecks,
           '-DPEACH_CORE_ABI',
           '-DPEACH_NO_SWIFT_LAYOUT',
+          '-fsyntax-only',
+        ],
+      })
+  // swift apps compile these files into their own engine
+  // they import nothing from the host, and only the presence of the hyphenation matters here
+  for (const header of ['peach_guest_host_imports.h', 'english_hyphenation.inc'])
+    writeFileSync(join(output, header), '')
+  for (const file of selected)
+    if (
+      unitKinds.get(file) === 'engine' &&
+      file.startsWith(native + sep) &&
+      isGuestEngineSource(relative(native, file), native)
+    )
+      syntaxUnits.push({
+        source: file,
+        args: [
+          ...flags,
+          ...engineChecks,
+          '-DPEACH_GUEST',
+          // this host's compiler has no wasm memory builtins
+          '-D__builtin_wasm_memory_size(memory)=0',
+          '-D__builtin_wasm_memory_grow(memory, pages)=0',
+          '-D__builtin_wasm_memory_atomic_wait32(address, expected, timeout)=0',
+          '-D__builtin_wasm_memory_atomic_notify(address, count)=0',
           '-fsyntax-only',
         ],
       })

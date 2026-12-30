@@ -1293,7 +1293,8 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
 #if PEACH_NATIVE_DRAWING
   else if (op == "drawingAPI") {
     auto& runtime = *static_cast<peach::JscRuntime*>(_nitro.get());
-    facebook::jsi::Value api(peach::drawingAPI(runtime, _scale));
+    facebook::jsi::Value api(peach::drawingAPI(runtime, _scale,
+      [core = _core] { return peach_core_impl::painterAppFonts(core); }));
     return runtime.ref(api);
   }
   else if (op == "drawingAttach") {

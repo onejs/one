@@ -49,7 +49,7 @@ import type { ContextMenuItem } from './nativeMenuTypes'
 
 type ItemProps = Omit<MenuItemProps, 'onClick'> & { onClick?: () => void }
 type Part =
-  | { kind: 'root'; props: object }
+  | { kind: 'root'; props: { children?: ReactNode } }
   | { kind: 'popup'; props: MenuPopupProps }
   | { kind: 'item'; props: ItemProps }
   | { kind: 'checkbox'; props: MenuCheckboxItemProps }
@@ -163,12 +163,11 @@ function markMounted(tree: MenuTree) {
   tree.mounted = true
 }
 
-function usePart<K extends Kind>(kind: K, props: PartOf<K>['props']) {
+function usePart(part: Part) {
   const root = use(RootContext)
   const parent = use(ParentContext)
   if (!root || !parent) throw new Error('a menu part must be inside its Root')
   const { tree, generation } = root
-  const part: Part = { kind, props }
   const [node] = useState<PartNode>(() => ({ part, children: [] }))
   const registered = useRef(false)
   useLayoutEffect(() => {
@@ -295,7 +294,7 @@ export function Root({ children, onOpenChange, onOpenChangeComplete }: MenuRootP
 
 // the system menu draws the popup; its parts render out of view to register
 export function Popup(props: MenuPopupProps) {
-  const node = usePart('popup', props)
+  const node = usePart({ kind: 'popup', props })
   const nested = use(OutOfViewContext)
   const parts = <ParentContext value={node}>{props.children}</ParentContext>
   if (nested) return parts
@@ -308,19 +307,19 @@ export function Popup(props: MenuPopupProps) {
 
 // the system reports a choice with no event, so onClick takes none
 export function Item(props: ItemProps) {
-  return <Parts node={usePart('item', props)}>{props.children}</Parts>
+  return <Parts node={usePart({ kind: 'item', props })}>{props.children}</Parts>
 }
 
 export function CheckboxItem(props: MenuCheckboxItemProps) {
-  return <Parts node={usePart('checkbox', props)}>{props.children}</Parts>
+  return <Parts node={usePart({ kind: 'checkbox', props })}>{props.children}</Parts>
 }
 
 export function RadioGroup(props: MenuRadioGroupProps) {
-  return <Parts node={usePart('radioGroup', props)}>{props.children}</Parts>
+  return <Parts node={usePart({ kind: 'radioGroup', props })}>{props.children}</Parts>
 }
 
 export function RadioItem(props: MenuRadioItemProps) {
-  return <Parts node={usePart('radio', props)}>{props.children}</Parts>
+  return <Parts node={usePart({ kind: 'radio', props })}>{props.children}</Parts>
 }
 
 // the system menu has no arrow
@@ -329,37 +328,37 @@ export function Arrow(_: MenuArrowProps) {
 }
 
 export function Group(props: MenuGroupProps) {
-  return <Parts node={usePart('group', props)}>{props.children}</Parts>
+  return <Parts node={usePart({ kind: 'group', props })}>{props.children}</Parts>
 }
 
 export function GroupLabel(props: MenuGroupProps) {
-  return <Parts node={usePart('groupLabel', props)}>{props.children}</Parts>
+  return <Parts node={usePart({ kind: 'groupLabel', props })}>{props.children}</Parts>
 }
 
 export function Separator(props: MenuGroupProps) {
-  usePart('separator', props)
+  usePart({ kind: 'separator', props })
   return null
 }
 
 // a SubmenuRoot is a child menu, titled by its SubmenuTrigger, with its
 // Popup's parts as items. UIKit reports no open or close of a child menu
 export function SubmenuRoot(props: MenuSubmenuRootProps) {
-  return <Parts node={usePart('submenu', props)}>{props.children}</Parts>
+  return <Parts node={usePart({ kind: 'submenu', props })}>{props.children}</Parts>
 }
 
 export function SubmenuTrigger(props: MenuSubmenuTriggerProps) {
-  return <Parts node={usePart('submenuTrigger', props)}>{props.children}</Parts>
+  return <Parts node={usePart({ kind: 'submenuTrigger', props })}>{props.children}</Parts>
 }
 
 // read by the item as its SF Symbol
 export function ItemIcon(props: MenuItemIconProps) {
-  usePart('icon', props)
+  usePart({ kind: 'icon', props })
   return null
 }
 
 // read by the item, or a GroupLabel, as its subtitle
 export function ItemSubtitle(props: MenuItemSubtitleProps) {
-  usePart('subtitle', props)
+  usePart({ kind: 'subtitle', props })
   return null
 }
 
@@ -391,7 +390,8 @@ function isKind<K extends Kind>(part: Part, kind: K): part is PartOf<K> {
 // the first registered part of a kind under node
 function find<K extends Kind>(node: PartNode, kind: K) {
   for (const child of node.children) {
-    if (isKind(child.part, kind)) return { node: child, props: child.part.props }
+    const { part } = child
+    if (isKind(part, kind)) return { node: child, part }
   }
 }
 
@@ -417,8 +417,8 @@ function action(
   return {
     id,
     title: props.label ?? textOf(props.children).trim(),
-    subtitle: subtitle ? textOf(subtitle.props.children).trim() : undefined,
-    systemImage: find(node, 'icon')?.props.ios?.name,
+    subtitle: subtitle ? textOf(subtitle.part.props.children).trim() : undefined,
+    systemImage: find(node, 'icon')?.part.props.ios?.name,
     state: extra.checked === undefined ? undefined : extra.checked ? 'on' : 'off',
     attributes: attributes.length ? attributes : undefined,
   }
@@ -490,8 +490,8 @@ function toItems(
       const members = toItems(node.children, `${id}.`, handlers, window)
       const only = members.length === 1 ? members[0] : undefined
       items.push({
-        title: label ? textOf(label.props.children).trim() : '',
-        subtitle: subtitle ? textOf(subtitle.props.children).trim() : undefined,
+        title: label ? textOf(label.part.props.children).trim() : '',
+        subtitle: subtitle ? textOf(subtitle.part.props.children).trim() : undefined,
         inline: true,
         // uikit drops the title of an inline menu that holds only another inline menu
         children: only?.inline && !only.title && only.children ? only.children : members,
@@ -502,7 +502,7 @@ function toItems(
       const { title, subtitle, systemImage, attributes } = action(
         id,
         trigger?.node ?? node,
-        trigger?.props ?? {},
+        trigger?.part.props ?? {},
         {},
       )
       items.push({

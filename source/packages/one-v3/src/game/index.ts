@@ -3,7 +3,9 @@ import * as input from './input'
 import * as math from './math'
 
 /** entities, components, schedules, plugins, hierarchy, states and time; runs anywhere including headless Bun tests */
+// @ts-expect-error the namespace and the type share a name
 export * as World from './worldExports'
+// @ts-expect-error
 export type { World } from './world'
 
 /** unified generational asset server, budgeted LRU pools and async loaders */

@@ -201,6 +201,8 @@ struct HostHeldImage : peach_image::HeldImage {
 };
 
 std::unordered_map<std::string, std::shared_ptr<peach_image::DeviceFrameSlot>> device_frames;
+// scoped keys handed out for a channel before anything presented to it
+std::unordered_map<std::string, std::unordered_set<std::string>> unpresented_scopes;
 
 const HostHeldImage* held_image(int id) { return static_cast<const HostHeldImage*>(cache().held_image(id)); }
 
@@ -446,7 +448,11 @@ std::string scoped_device_frame_key(int slot, std::string_view uri) {
   if (const auto* scope = peach_core_scene::remoteImageScope(slot)) {
     auto key = "live:" + peach_image::scopedLiveFrameChannel(*scope, uri.substr(5));
     // the app's WebGPU stream presents its canvases by their own channel
-    if (device_frames.contains(key) || !device_frames.contains(std::string(uri))) return key;
+    if (device_frames.contains(key)) return key;
+    if (!device_frames.contains(std::string(uri))) {
+      unpresented_scopes[std::string(uri)].insert(key);
+      return key;
+    }
   }
 #endif
   return {};
@@ -1906,7 +1912,16 @@ bool publishNativeLiveImage(std::string_view channel, SkImage* image,
   }
   peach_image::live_frames().apply(peach_image::LiveFrames::kPresent, key, 0);
   auto& frameSlot = device_frames[uri];
-  if (!frameSlot) frameSlot = std::make_shared<peach_image::DeviceFrameSlot>();
+  if (!frameSlot) {
+    frameSlot = std::make_shared<peach_image::DeviceFrameSlot>();
+    // views laid out before a stream's first frame wait under their scoped keys
+    if (const auto waiting = unpresented_scopes.extract(uri)) {
+      for (const auto& scoped : waiting.mapped()) {
+        if (device_frames.contains(scoped)) continue;
+        for (const int id : cache().holders(scoped)) cache().node_hold(id, uri, false, false);
+      }
+    }
+  }
   frameSlot->imagePort = imagePort;
   frameSlot->held = std::make_shared<HostHeldImage>(0, image, image_kit_version, image->hasMipmaps());
   frameSlot->drawn = false;

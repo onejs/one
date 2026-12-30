@@ -1559,7 +1559,8 @@ export function compileIOSAppImageTool(output: string) {
 // the contents of every file they name
 export function iosAppShellKey(app: NativeAppManifest | undefined, root: string) {
   const ios = app?.ios
-  const icon = app?.icon ?? {
+  type Icon = NonNullable<NativeAppManifest['icon']>
+  const icon: Pick<Icon, 'source'> & Partial<Icon> = app?.icon ?? {
     source: frameworkFile('packages/one-v3/src/build/one-icon.png'),
   }
   const alternates = app?.alternateIcons

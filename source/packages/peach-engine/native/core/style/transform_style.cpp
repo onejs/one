@@ -864,6 +864,7 @@ constexpr int kItemObjectInner = 8;
 constexpr int kItemHasFallback = 16;
 // a number item that is not finite: value[0] is its sign, 0 for NaN
 constexpr int kItemNonFinite = 32;
+constexpr int kItemPercent = 128;
 
 double finiteSign(double value) { return value > 0 ? 1 : value < 0 ? -1 : 0; }
 
@@ -880,7 +881,7 @@ const peach_style_entry* nextItem(const peach_style_entry* item, const peach_sty
 bool validOpItem(const peach_style_entry& item) {
   if (item.field != field("transform")) return false;
   if (!isIndex(item.value[1], 1e9) || !isIndex(item.value[2], kTKeyTranslatePair) ||
-      !isIndex(item.value[3], 127))
+      !isIndex(item.value[3], 255))
     return false;
   if (static_cast<int>(item.value[2]) == kTKeyTranslatePair) {
     return item.unit == PEACH_STYLE_NUMBER;
@@ -946,6 +947,7 @@ TransformOp opFromItem(const peach_style_entry& item) {
     op.num = (flags & kItemNonFinite) ? nonFinite(item.value[0]) : item.value[0];
     op.hasNumericVal = std::isfinite(op.num);
     op.hasFiniteNum = op.hasNumericVal;
+    op.isPercent = op.keyKind == kTKeyPerspective && (flags & kItemPercent);
   }
   if (op.keyKind == kTKeyTranslateX || op.keyKind == kTKeyTranslateY ||
       op.keyKind == kTKeyEmpty || op.keyKind == kTKeyNonObject) {

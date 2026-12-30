@@ -300,6 +300,11 @@ import {
   subscribeNativeStylesheets,
   type NativeStylesheet,
 } from '../one/native-stylesheets'
+import {
+  notifyReactRenderError,
+  onReactRenderError,
+  reportReactRenderError,
+} from './render-errors'
 import type { HostProps as ReactHostProps } from '../../../one-v3/src/react-runtime/hostContract'
 import type { SvgNode, SvgShape } from '../core/vector/svgContentContract'
 
@@ -2163,6 +2168,32 @@ function nativeFieldFocus(instance: PeachInstance, focused: boolean) {
     FocusOrigin.native,
   )
   if (!container.core.setFocusClient) dispatchFocusChange(container, change)
+}
+
+// assistive tech steps a slider the page draws with the arrow key toward its end, as in WebKit
+function dispatchDOMStep(instance: PeachInstance, forward: boolean) {
+  const vertical = instance.getAttribute('aria-orientation')?.toLowerCase() === 'vertical'
+  const { container, node } = instance
+  const rtl = container.core.computedValue?.(node, 'direction') === 'rtl'
+  const key = vertical
+    ? forward
+      ? 'ArrowUp'
+      : 'ArrowDown'
+    : forward !== rtl
+      ? 'ArrowRight'
+      : 'ArrowLeft'
+  const press = {
+    key,
+    code: key,
+    shiftKey: false,
+    ctrlKey: false,
+    altKey: false,
+    metaKey: false,
+    repeat: false,
+    isComposing: false,
+  }
+  dispatchKey(container, node, { ...press, type: 'keydown' })
+  dispatchKey(container, node, { ...press, type: 'keyup' })
 }
 
 // a key the core routed here because its path listens; returns whether the app prevented it
@@ -6800,18 +6831,8 @@ function createOneRenderer() {
   )
 }
 
-type RenderErrorListener = (error: unknown, caught: boolean) => void
-const renderErrorListeners = new Set<RenderErrorListener>()
+export { notifyReactRenderError, onReactRenderError }
 
-export function onReactRenderError(listener: RenderErrorListener) {
-  renderErrorListeners.add(listener)
-  return () => void renderErrorListeners.delete(listener)
-}
-
-function reportReactRenderError(error: unknown, caught: boolean) {
-  for (const listener of renderErrorListeners) listener(error, caught)
-  console.error(error)
-}
 const reportCaughtRenderError = (error: unknown) => reportReactRenderError(error, true)
 const reportUncaughtRenderError = (error: unknown) => reportReactRenderError(error, false)
 
@@ -7311,13 +7332,18 @@ function rootHandle(
                 parent.props.onChildListProjection?.(projection, instance),
               )
           } else if (event.type === EventType.accessibilityActionInvoked)
-            // the core offers an element's activation when it takes taps
+            // the core offers an element's activation when it takes taps, and a slider's steps
             handle(
               event,
               instance.dom
-                ? (invoked) =>
-                    invoked.action === AccessibilityAction.activate &&
-                    dispatchDOMClick(instance, invoked)
+                ? (invoked) => {
+                    if (invoked.action === AccessibilityAction.activate)
+                      dispatchDOMClick(instance, invoked)
+                    else if (invoked.action === AccessibilityAction.increment)
+                      dispatchDOMStep(instance, true)
+                    else if (invoked.action === AccessibilityAction.decrement)
+                      dispatchDOMStep(instance, false)
+                  }
                 : props.onAccessibilityAction,
             )
           else if (event.type === EventType.resourceLoaded) handle(event, props.onLoad)

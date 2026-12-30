@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 
 namespace peach::world {
 namespace {
@@ -38,6 +39,22 @@ wgpu::Buffer makeBuffer(const wgpu::Device& device, wgpu::BufferUsage usage, uin
   descriptor.usage = usage;
   descriptor.size = size;
   return device.CreateBuffer(&descriptor);
+}
+
+void read3(const Column* col, uint32_t row, float out[3]) {
+  out[0] = out[1] = out[2] = 0.f;
+  if (!col) return;
+  const size_t offset = size_t(row) * col->layout.stride;
+  if (offset + 12 <= col->bytes.size()) std::memcpy(out, col->bytes.data() + offset, 12);
+}
+
+void mix3(const Column* a, const Column* b, uint32_t row, float t, float out[3]) {
+  read3(a, row, out);
+  if (t == 1.f) return;
+  float bv[3];
+  read3(b, row, bv);
+  const float invT = 1.f - t;
+  for (int k = 0; k < 3; ++k) out[k] = bv[k] * invT + out[k] * t;
 }
 }
 
@@ -104,12 +121,11 @@ void Culler::prepareDirect(const Ticks& ticks, const RenderSchema& schema,
     if (!item.passes) continue;
     const uint32_t row = item.instance & 0xfffff;
     const float t = item.instance & kFresh ? 1.f : alpha;
-    const auto mix = [&](const Column* a, const Column* b, uint32_t axis) {
-      return scalar(a, row, axis) * (1.f - t) + scalar(b, row, axis) * t;
-    };
-    const float scale = std::max({std::abs(mix(s0, s, 0)), std::abs(mix(s0, s, 1)), std::abs(mix(s0, s, 2))});
-    direct_.push_back({item, mix(p0, p, 0), mix(p0, p, 1), mix(p0, p, 2),
-        item.radius * scale});
+    float pos[3], sc[3];
+    mix3(p, p0, row, t, pos);
+    mix3(s, s0, row, t, sc);
+    const float scale = std::max({std::abs(sc[0]), std::abs(sc[1]), std::abs(sc[2])});
+    direct_.push_back({item, pos[0], pos[1], pos[2], item.radius * scale});
   }
 }
 
@@ -122,23 +138,34 @@ void Culler::beginFrame(RenderPass pass, const Matrix& vp, std::span<const Indir
   const auto queue = device_.GetQueue();
   if (!direct_.empty()) {
     view.counts.assign(draws.size(), 0);
+    const uint32_t passMask = 1u << frame.pass;
+    uint32_t maxWritten = 0;
     for (const auto& bound : direct_) {
       const auto& item = bound.item;
-      if (!(item.passes & (1u << frame.pass)) || !(item.layers & layers)) continue;
+      if (!(item.passes & passMask) || !(item.layers & layers)) continue;
       const float y = pass == RenderPass::Reflection ? 2 * mirrorHeight - bound.y : bound.y;
       if (const uint32_t sizes = item.passes >> kSizeShift) {
-        const float reach = measure_[3] < 0 ? -1.f
-            : std::hypot(bound.x - measure_[0], bound.y - measure_[1], bound.z - measure_[2]);
-        const uint32_t size = sizeStep(std::abs(bound.radius) * measure_[3] / reach), upper = sizes >> 12;
+        uint32_t size = 0;
+        if (pass < RenderPass::MiddleShadow) {
+          const float dx = bound.x - measure_[0], dy = bound.y - measure_[1], dz = bound.z - measure_[2];
+          const float reach = measure_[3] < 0 ? -1.f : std::sqrt(dx * dx + dy * dy + dz * dz);
+          size = sizeStep(std::abs(bound.radius) * measure_[3] / reach);
+        }
+        const uint32_t upper = sizes >> 12;
         if (size < (sizes & kAnySize) || (upper != kAnySize && size >= upper)) continue;
       }
-      const bool ordered = pass == RenderPass::Main && item.order != UINT32_MAX;
-      if (!ordered && bound.radius >= 0 && std::ranges::any_of(frame.planes, [&](const auto& p) {
-            return p[0] * bound.x + p[1] * y + p[2] * bound.z + p[3] < -bound.radius;
-          })) continue;
-      entries_[item.offset + view.counts[item.batch]++] = item.instance & ~kFresh;
+      if (!(pass == RenderPass::Main && item.order != UINT32_MAX) && bound.radius >= 0) {
+        bool culled = false;
+        for (const auto& p : frame.planes) {
+          if (p[0] * bound.x + p[1] * y + p[2] * bound.z + p[3] < -bound.radius) { culled = true; break; }
+        }
+        if (culled) continue;
+      }
+      const uint32_t slot = item.offset + view.counts[item.batch]++;
+      entries_[slot] = item.instance & ~kFresh;
+      if (slot >= maxWritten) maxWritten = slot + 1;
     }
-    queue.WriteBuffer(view.instances, 0, entries_.data(), entries_.size() * sizeof(uint32_t));
+    if (maxWritten) queue.WriteBuffer(view.instances, 0, entries_.data(), size_t(maxWritten) * sizeof(uint32_t));
     // keep interpolation on the gpu, with no second writer to the compacted list.
     if (pass != RenderPass::Main) return;
     frame.layers = 0;
@@ -149,10 +176,14 @@ void Culler::beginFrame(RenderPass pass, const Matrix& vp, std::span<const Indir
   view.active = true;
 }
 
-void Culler::encode(const wgpu::CommandEncoder& encoder) {
+void Culler::encode(const wgpu::CommandEncoder& encoder,
+    const wgpu::PassTimestampWrites* timestamps) {
   if (!count_) return;
   device_.GetQueue().WriteBuffer(order_, uint64_t(slots_) * sizeof(uint32_t), measure_.data(), sizeof(measure_));
-  const auto compute = encoder.BeginComputePass();
+  wgpu::ComputePassDescriptor desc{};
+  desc.label = "world.cull";
+  desc.timestampWrites = timestamps;
+  const auto compute = encoder.BeginComputePass(&desc);
   compute.SetPipeline(pipeline_);
   for (auto& view : views_) {
     if (!view.active) continue;

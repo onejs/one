@@ -2,8 +2,12 @@
 #include "services/service_value.h"
 #include "utf.h"
 #include "../animation/value.h"
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <numeric>
+#include <string_view>
+#include <vector>
 #ifdef __wasm_simd128__
 #include <wasm_simd128.h>
 #endif
@@ -69,7 +73,15 @@ inline void appendString(std::string& out, const std::string& value) {
   out += '"';
 }
 
-inline void append(std::string& out, const Value& value) {
+// swift dictionaries can enumerate identical fields in different orders.
+inline std::vector<size_t> sortedKeyIndices(const Value& value) {
+  std::vector<size_t> order(value.keys.size());
+  std::iota(order.begin(), order.end(), size_t{0});
+  std::ranges::sort(order, {}, [&](size_t i) { return std::string_view(value.keys[i]); });
+  return order;
+}
+
+inline void append(std::string& out, const Value& value, bool sorted = false) {
   switch (value.kind) {
     case PEACH_SERVICE_BOOLEAN:
       out += value.truthy() ? "true" : "false";
@@ -84,21 +96,23 @@ inline void append(std::string& out, const Value& value) {
       out += '[';
       for (size_t i = 0; i < value.items.size(); ++i) {
         if (i) out += ',';
-        append(out, value.items[i]);
+        append(out, value.items[i], sorted);
       }
       out += ']';
       return;
     case PEACH_SERVICE_OBJECT: {
       out += '{';
       bool first = true;
-      for (size_t i = 0; i < value.keys.size(); ++i) {
+      const auto order = sorted ? sortedKeyIndices(value) : std::vector<size_t>{};
+      for (size_t at = 0; at < value.keys.size(); ++at) {
+        const size_t i = sorted ? order[at] : at;
         const auto& field = value.items[i];
         if (!field.defined() || field.kind == PEACH_SERVICE_RESOURCE) continue;
         if (!first) out += ',';
         first = false;
         appendString(out, value.keys[i]);
         out += ':';
-        append(out, field);
+        append(out, field, sorted);
       }
       out += '}';
       return;

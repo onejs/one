@@ -129,6 +129,9 @@ function frameStats(source: string) {
   return [...frames].sort(([a], [b]) => a - b)
 }
 
+// MotionEvent's actions
+const touchActions = { down: 0, up: 1, move: 2, cancel: 3 }
+
 const shellQuote = (part: string) => "'" + part.replaceAll("'", "'\\''") + "'"
 
 export async function androidTarget(
@@ -230,19 +233,54 @@ export async function androidTarget(
           String(Math.round(node.y + node.height / 2)),
         )
       }
+      const answer = (found: RegExpExecArray | null) => {
+        if (!found)
+          throw new Error(
+            `${bundleId} does not answer one test. Build it with this version of One`,
+          )
+        return found[1].trim()
+      }
+      // uiautomator and the input system measure in screen pixels, and tests in the page's
+      const density = async () =>
+        Number(answer(/^\s*one-density: (.*)$/m.exec(await report())))
       return {
         snapshot,
+        interactions: {
+          async touch(samples) {
+            const scale = await density()
+            const steps = samples.map(({ phase, atMs, x, y }) =>
+              [touchActions[phase], Math.round(atMs), x * scale, y * scale].join(),
+            )
+            await command(
+              executable,
+              [
+                '-s',
+                device,
+                'shell',
+                `CLASSPATH=$(pm path ${bundleId} | head -n 1 | cut -d: -f2) app_process / dev.peach.core.PeachTestInput '${steps.join(';')}'`,
+              ],
+              undefined,
+              undefined,
+              30_000 + samples[samples.length - 1].atMs,
+            )
+          },
+        },
+        async viewportBounds({ x, y, width, height }) {
+          const scale = await density()
+          return {
+            x: x / scale,
+            y: y / scale,
+            width: width / scale,
+            height: height / scale,
+          }
+        },
         tap,
         close,
         settle: (timeoutMs) =>
-          whenSettled(async () => {
-            const found = /^\s*one-unsettled: ?(.*)$/m.exec(await report())
-            if (!found)
-              throw new Error(
-                `${bundleId} does not answer one test. Build it with this version of One`,
-              )
-            return found[1].trim()
-          }, timeoutMs),
+          whenSettled(
+            async () => answer(/^\s*one-unsettled: ?(.*)$/m.exec(await report())),
+            timeoutMs,
+          ),
         async screenshot(file) {
           const image = temporary('png')
           await shell('screencap', '-p', image)

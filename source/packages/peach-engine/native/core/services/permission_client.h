@@ -41,7 +41,7 @@ class PermissionClient : public std::enable_shared_from_this<PermissionClient> {
  public:
   explicit PermissionClient(PermissionClientHost host) : host_(std::move(host)) {}
   Future call(unsigned operation, Value arguments);
-  Reply readStatus(std::string app, std::string kind);
+  Reply readStatus(std::string app, std::string kind, bool notificationSettings = false);
   Reply initialRoute();
   Reply startCapture() { return capture(); }
   Reply openRoute(Value route);

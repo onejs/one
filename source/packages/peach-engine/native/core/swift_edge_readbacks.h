@@ -92,6 +92,7 @@ bool tracksGeometrySafeArea();
 void geometryLayoutChanged(int32_t slot, peach_swift::LayoutGeometry, peach_swift::Insets);
 void restoreLayoutOrigin(peach_node node, int32_t slot, double* origin);
 void geometrySourceChanged(peach_node, bool topologyChanged = false);
+bool hasPendingGeometry();
 std::span<const peach_node> updateGeometryRoots();
 void finishLayoutPass();
 uint64_t layoutPassCount();

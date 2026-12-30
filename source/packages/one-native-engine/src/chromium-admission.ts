@@ -120,8 +120,8 @@ export function readChromiumQueue(
       process.kill(pid, 0)
       return true
     } catch (err) {
-      // EPERM: alive, owned by another user
-      return err instanceof Error && 'code' in err && err.code === 'EPERM'
+      // EPERM: alive, owned by another user. inside jest the error is of another realm
+      return Reflect.get(Object(err), 'code') === 'EPERM'
     }
   }
   const entries = fs.readdirSync(dir).map((entry) => {

@@ -31,6 +31,7 @@ export type NativeApp = {
   snapshot(): Promise<TestNode[]>
   settle(timeoutMs?: number): Promise<void>
   interactions?: Omit<Interactions, 'bounds'>
+  viewportBounds?(node: TestNode): Promise<TestRect>
   tap(node: TestNode): Promise<void>
   fill(node: TestNode, text: string): Promise<void>
   performance?(): Promise<PerformanceResult>
@@ -193,7 +194,13 @@ export function nativeDriver(app: NativeApp): Driver {
     accessibility: () => app.snapshot(),
     screenshot: app.screenshot,
     record: app.record,
-    interactions: app.interactions && { ...app.interactions, bounds: element },
+    interactions: app.interactions && {
+      ...app.interactions,
+      async bounds(selector) {
+        const node = await element(selector)
+        return app.viewportBounds ? app.viewportBounds(node) : node
+      },
+    },
     clock: {
       async advance(ms) {
         if (!Number.isFinite(ms) || ms < 0)

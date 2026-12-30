@@ -12,6 +12,8 @@
 #include "include/core/SkMaskFilter.h"
 #include "include/core/SkPath.h"
 #include "include/core/SkVertices.h"
+#include "include/effects/SkGradient.h"
+#include "include/effects/SkImageFilters.h"
 #include "include/effects/SkRuntimeEffect.h"
 #include "src/core/SkBase64.h"
 
@@ -178,6 +180,80 @@ inline void curl(SkCanvas* canvas, const sk_sp<SkImage>& image, double p,
         paint.setShader(texture);
         canvas->drawVertices(strip.detach(), back ? SkBlendMode::kDstOver : SkBlendMode::kSrc, paint);
     }
+}
+
+inline void backgroundExtension(SkCanvas* canvas, const sk_sp<SkImage>& image,
+                                const peach_paint::PaintValue& warp,
+                                double x, double y, double w, double h,
+                                double density, double left, double top,
+                                double devW, double devH,
+                                double devTop, double devLeft, double devBottom, double devRight) {
+    if (!(w > 0 && h > 0 && density > 0)) return;
+    const SkRect srcRect = SkRect::MakeXYWH(
+        static_cast<float>(x * density - left), static_cast<float>(y * density - top),
+        static_cast<float>(w * density), static_cast<float>(h * density));
+    const SkRect dstRect = SkRect::MakeXYWH(
+        static_cast<float>(x), static_cast<float>(y),
+        static_cast<float>(w), static_cast<float>(h));
+
+    // CR-7aea6ede: extend only edges with 0pt gap to an available safe-area inset (1pt gap extends nothing).
+    const SkRect devRect = canvas->getTotalMatrix().mapRect(dstRect);
+    const double sx0 = devRect.left() / density;
+    const double sy0 = devRect.top() / density;
+    const double sx1 = devRect.right() / density;
+    const double sy1 = devRect.bottom() / density;
+    const double inTop = std::max(devTop, warp.get("top").number);
+    const double inLeft = std::max(devLeft, warp.get("left").number);
+    const double inBottom = std::max(devBottom, warp.get("bottom").number);
+    const double inRight = std::max(devRight, warp.get("right").number);
+    const double extTop = (inTop > 0.5 && std::abs(sy0 - inTop) <= 0.5) ? inTop : 0.0;
+    const double extBottom = (inBottom > 0.5 && std::abs((devH - inBottom) - sy1) <= 0.5) ? inBottom : 0.0;
+    const double extLeft = (inLeft > 0.5 && std::abs(sx0 - inLeft) <= 0.5) ? inLeft : 0.0;
+    const double extRight = (inRight > 0.5 && std::abs((devW - inRight) - sx1) <= 0.5) ? inRight : 0.0;
+
+    if (extTop > 0 || extBottom > 0 || extLeft > 0 || extRight > 0) {
+        const SkMatrix invScale = SkMatrix::Translate(static_cast<float>(x - srcRect.left() / density),
+                                                      static_cast<float>(y - srcRect.top() / density))
+                                * SkMatrix::Scale(static_cast<float>(1.0 / density),
+                                                  static_cast<float>(1.0 / density));
+        auto mirrorShader = image->makeShader(SkTileMode::kMirror, SkTileMode::kMirror, kLinear, &invScale);
+        auto paintStrip = [&](SkRect strip, SkPoint seamPt, SkPoint farPt, double ext) {
+            if (strip.isEmpty()) return;
+            canvas->save();
+            canvas->clipRect(strip);
+            SkPaint sharp;
+            sharp.setShader(mirrorShader);
+            canvas->drawRect(strip, sharp);
+            // Progressive blur: sharp at the seam, progressively blurred farther into the safe area.
+            const float sigma = static_cast<float>(std::clamp(ext * 0.28, 4.0, 22.0));
+            const SkColor4f maskColors[2] = {SkColors::kTransparent, SkColors::kWhite};
+            const SkPoint pts[2] = {seamPt, farPt};
+            const SkGradient maskGrad({{maskColors, 2}, {}, SkTileMode::kClamp, nullptr}, {});
+            canvas->clipShader(SkShaders::LinearGradient(pts, maskGrad, nullptr));
+            SkPaint blurPaint;
+            blurPaint.setShader(mirrorShader);
+            blurPaint.setImageFilter(SkImageFilters::Blur(sigma, sigma, SkTileMode::kClamp, nullptr));
+            canvas->drawRect(strip.makeOutset(sigma * 2.0f, sigma * 2.0f), blurPaint);
+            canvas->restore();
+        };
+        const float fx = static_cast<float>(x), fy = static_cast<float>(y);
+        const float fw = static_cast<float>(w), fh = static_cast<float>(h);
+        const float ft = static_cast<float>(extTop), fb = static_cast<float>(extBottom);
+        const float fl = static_cast<float>(extLeft), fr = static_cast<float>(extRight);
+        if (extTop > 0)
+            paintStrip(SkRect::MakeXYWH(fx - fl, fy - ft, fw + fl + fr, ft),
+                       {fx, fy}, {fx, fy - ft * 0.75f}, extTop);
+        if (extBottom > 0)
+            paintStrip(SkRect::MakeXYWH(fx - fl, fy + fh, fw + fl + fr, fb),
+                       {fx, fy + fh}, {fx, fy + fh + fb * 0.75f}, extBottom);
+        if (extLeft > 0)
+            paintStrip(SkRect::MakeXYWH(fx - fl, fy, fl, fh),
+                       {fx, fy}, {fx - fl * 0.75f, fy}, extLeft);
+        if (extRight > 0)
+            paintStrip(SkRect::MakeXYWH(fx + fw, fy, fr, fh),
+                       {fx + fw, fy}, {fx + fw + fr * 0.75f, fy}, extRight);
+    }
+    canvas->drawImageRect(image, srcRect, dstRect, kLinear, nullptr, SkCanvas::kFast_SrcRectConstraint);
 }
 
 inline void draw(SkCanvas* canvas, const sk_sp<SkImage>& image, const peach_paint::PaintValue& warp,

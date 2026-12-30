@@ -15,6 +15,7 @@
 #include <optional>
 #include <span>
 #include <utility>
+#include <vector>
 
 namespace peach_swift {
 
@@ -86,6 +87,10 @@ struct CalendarGrid {
   double weekdayTop() const { return title + 32; }
   double daysTop() const { return weekdayTop() + weekday + 1; }
   double chromeHeight() const { return daysTop() + 9; }
+  // RAN, iOS 27.1: a single-date calendar on a duo has no margin under its days, open or closed
+  double singleDateChrome(uint32_t pose) const {
+    return chromeHeight() - (pose & PEACH_DUO_PRESENT ? margin : 0);
+  }
   static double maxWidth(double screenWidth, uint32_t pose) {
     if (pose & PEACH_DUO_COVER) return std::max(280.0, screenWidth - 48);
     return pose & PEACH_DUO_PRESENT ? 375 : 391;
@@ -157,6 +162,8 @@ constexpr double kFirstLine = -1;
 constexpr double kAppGuide = -100;
 constexpr double kFirstBaseline = -2;
 constexpr double kLastBaseline = -3;
+// midway between a view's first and last baselines, in a row whose views all have text
+constexpr double kMiddleBaseline = -4;
 struct Baselines { double first = NAN; double last = NAN; };
 
 constexpr int kCacheEntries = 8;
@@ -175,6 +182,8 @@ struct ListWindow {
   double safeTrailing = 0;
   bool inOpenDuoSheet = false;
   uint32_t duoPose = 0;
+  // One's host sizes a multi-date calendar once, before UIKit lays it out
+  bool calendarInOneHost = false;
 };
 
 // the safe area still ahead of a node on each side: what a view that ignores
@@ -208,6 +217,8 @@ struct Cache {
     Insets bleed{};
     Insets band{};
     ListMargins listMargins{};
+    // how far the sides are from the page's, up to the widest list margin; zero where margins ignore it
+    Size outerInsets{};
     bool rightToLeft = false;
     double x = 0;
     double y = 0;
@@ -216,6 +227,8 @@ struct Cache {
   Size sizes[kCacheEntries];
   Proposal contentProposals[4];
   Size contentSizes[4];
+  std::vector<std::pair<Proposal, Size>> overflow;
+  std::vector<std::pair<Proposal, Size>> contentOverflow;
   uint8_t count = 0;
   uint8_t next = 0;
   uint8_t contentCount = 0;
@@ -228,7 +241,13 @@ struct Cache {
   bool sizesFromContainer = false;
   PlacedState placed;
   std::shared_ptr<const Presentation> presentation;
-  void clear() { count = next = contentCount = contentNext = containerAxes = 0; guides = 0xff; placed.valid = false; }
+  void clear() {
+    count = next = contentCount = contentNext = containerAxes = 0;
+    overflow.clear();
+    contentOverflow.clear();
+    guides = 0xff;
+    placed.valid = false;
+  }
 };
 
 struct GridTrack {
@@ -258,6 +277,7 @@ class Tree {
  public:
   ListMargins listMargins;
   double outerLeadingInset = 0, outerTrailingInset = 0;
+  bool projectsListMargins = false;
   // the size a .containerRelativeFrame divides: a list cell's width, else the nearest scroll viewport
   // inside its content insets, else the window's safe region; NaN on an axis nothing has sized
   Size container{NAN, NAN};
@@ -305,18 +325,13 @@ class Tree {
 class ListMarginScope {
  public:
   ListMarginScope(Tree& tree, int32_t node, double viewportWidth);
-  ~ListMarginScope() {
-    tree_.listMargins = previous_;
-    tree_.outerLeadingInset = previousOuterLeading_;
-    tree_.outerTrailingInset = previousOuterTrailing_;
-  }
+  ~ListMarginScope() { tree_.listMargins = previous_; }
   ListMarginScope(const ListMarginScope&) = delete;
   ListMarginScope& operator=(const ListMarginScope&) = delete;
 
  private:
   Tree& tree_;
   ListMargins previous_;
-  double previousOuterLeading_ = 0, previousOuterTrailing_ = 0;
 };
 
 class ContainerScope {

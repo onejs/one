@@ -61,12 +61,6 @@ fn inRegion(uv: vec2f) -> bool {
   return all(uv >= post.region.xy) && all(uv < post.region.xy + post.region.zw);
 }
 
-fn clampRegion(uv: vec2f, margin: vec2f) -> vec2f {
-  let lo = post.region.xy + margin;
-  let hi = max(lo, post.region.xy + post.region.zw - margin);
-  return clamp(uv, lo, hi);
-}
-
 fn karisWeight(rgb: vec3f) -> f32 {
   let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
   return 1.0 / (1.0 + luma);
@@ -77,20 +71,21 @@ fn karisWeight(rgb: vec3f) -> f32 {
   if (!inRegion(in.uv)) { return vec4f(0.0); }
   let texel = 1.0 / vec2f(textureDimensions(scene));
   let step = texel * max(0.5, post.bloomRadius);
-  let margin = texel * 0.5;
-  let a = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0, -2.0) * step, margin), 0.0).rgb);
-  let b = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0, -2.0) * step, margin), 0.0).rgb);
-  let c = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0, -2.0) * step, margin), 0.0).rgb);
-  let d = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0, -1.0) * step, margin), 0.0).rgb);
-  let e = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0, -1.0) * step, margin), 0.0).rgb);
-  let f = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0,  0.0) * step, margin), 0.0).rgb);
-  let g = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv, margin), 0.0).rgb);
-  let h = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0,  0.0) * step, margin), 0.0).rgb);
-  let i = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0,  1.0) * step, margin), 0.0).rgb);
-  let j = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0,  1.0) * step, margin), 0.0).rgb);
-  let k = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0,  2.0) * step, margin), 0.0).rgb);
-  let l = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0,  2.0) * step, margin), 0.0).rgb);
-  let m = bright(textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0,  2.0) * step, margin), 0.0).rgb);
+  let lo = post.region.xy + texel * 0.5;
+  let hi = max(lo, post.region.xy + post.region.zw - texel * 0.5);
+  let a = bright(textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f(-2.0, -2.0) * step, lo, hi), 0.0).rgb);
+  let b = bright(textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 0.0, -2.0) * step, lo, hi), 0.0).rgb);
+  let c = bright(textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 2.0, -2.0) * step, lo, hi), 0.0).rgb);
+  let d = bright(textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f(-1.0, -1.0) * step, lo, hi), 0.0).rgb);
+  let e = bright(textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 1.0, -1.0) * step, lo, hi), 0.0).rgb);
+  let f = bright(textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f(-2.0,  0.0) * step, lo, hi), 0.0).rgb);
+  let g = bright(textureSampleLevel(scene, linearSampler, clamp(in.uv, lo, hi), 0.0).rgb);
+  let h = bright(textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 2.0,  0.0) * step, lo, hi), 0.0).rgb);
+  let i = bright(textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f(-1.0,  1.0) * step, lo, hi), 0.0).rgb);
+  let j = bright(textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 1.0,  1.0) * step, lo, hi), 0.0).rgb);
+  let k = bright(textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f(-2.0,  2.0) * step, lo, hi), 0.0).rgb);
+  let l = bright(textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 0.0,  2.0) * step, lo, hi), 0.0).rgb);
+  let m = bright(textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 2.0,  2.0) * step, lo, hi), 0.0).rgb);
 
   let q0 = (d + e + i + j) * 0.25;
   let q1 = (a + b + f + g) * 0.25;
@@ -110,20 +105,21 @@ fn karisWeight(rgb: vec3f) -> f32 {
 @fragment fn spread(in: Screen) -> @location(0) vec4f {
   let texel = 1.0 / vec2f(textureDimensions(scene));
   let step = texel * max(0.5, post.bloomRadius);
-  let margin = texel * 0.5;
-  let a = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0, -2.0) * step, margin), 0.0).rgb;
-  let b = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0, -2.0) * step, margin), 0.0).rgb;
-  let c = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0, -2.0) * step, margin), 0.0).rgb;
-  let d = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0, -1.0) * step, margin), 0.0).rgb;
-  let e = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0, -1.0) * step, margin), 0.0).rgb;
-  let f = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0,  0.0) * step, margin), 0.0).rgb;
-  let g = textureSampleLevel(scene, linearSampler, clampRegion(in.uv, margin), 0.0).rgb;
-  let h = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0,  0.0) * step, margin), 0.0).rgb;
-  let i = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0,  1.0) * step, margin), 0.0).rgb;
-  let j = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0,  1.0) * step, margin), 0.0).rgb;
-  let k = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-2.0,  2.0) * step, margin), 0.0).rgb;
-  let l = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0,  2.0) * step, margin), 0.0).rgb;
-  let m = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 2.0,  2.0) * step, margin), 0.0).rgb;
+  let lo = post.region.xy + texel * 0.5;
+  let hi = max(lo, post.region.xy + post.region.zw - texel * 0.5);
+  let a = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f(-2.0, -2.0) * step, lo, hi), 0.0).rgb;
+  let b = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 0.0, -2.0) * step, lo, hi), 0.0).rgb;
+  let c = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 2.0, -2.0) * step, lo, hi), 0.0).rgb;
+  let d = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f(-1.0, -1.0) * step, lo, hi), 0.0).rgb;
+  let e = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 1.0, -1.0) * step, lo, hi), 0.0).rgb;
+  let f = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f(-2.0,  0.0) * step, lo, hi), 0.0).rgb;
+  let g = textureSampleLevel(scene, linearSampler, clamp(in.uv, lo, hi), 0.0).rgb;
+  let h = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 2.0,  0.0) * step, lo, hi), 0.0).rgb;
+  let i = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f(-1.0,  1.0) * step, lo, hi), 0.0).rgb;
+  let j = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 1.0,  1.0) * step, lo, hi), 0.0).rgb;
+  let k = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f(-2.0,  2.0) * step, lo, hi), 0.0).rgb;
+  let l = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 0.0,  2.0) * step, lo, hi), 0.0).rgb;
+  let m = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 2.0,  2.0) * step, lo, hi), 0.0).rgb;
   let glow = (d + e + i + j) * 0.125 + (a + c + k + m) * 0.03125 + (b + f + h + l) * 0.0625 + g * 0.125;
   return vec4f(glow, 1.0);
 }
@@ -132,16 +128,17 @@ fn karisWeight(rgb: vec3f) -> f32 {
 @fragment fn upsample(in: Screen) -> @location(0) vec4f {
   let texel = 1.0 / vec2f(textureDimensions(scene));
   let step = texel * (1.15 * max(0.5, post.bloomRadius));
-  let margin = texel * 0.5;
-  let a = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0, -1.0) * step, margin), 0.0).rgb;
-  let b = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0, -1.0) * step, margin), 0.0).rgb;
-  let c = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0, -1.0) * step, margin), 0.0).rgb;
-  let d = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0,  0.0) * step, margin), 0.0).rgb;
-  let e = textureSampleLevel(scene, linearSampler, clampRegion(in.uv, margin), 0.0).rgb;
-  let f = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0,  0.0) * step, margin), 0.0).rgb;
-  let g = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f(-1.0,  1.0) * step, margin), 0.0).rgb;
-  let h = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 0.0,  1.0) * step, margin), 0.0).rgb;
-  let i = textureSampleLevel(scene, linearSampler, clampRegion(in.uv + vec2f( 1.0,  1.0) * step, margin), 0.0).rgb;
+  let lo = post.region.xy + texel * 0.5;
+  let hi = max(lo, post.region.xy + post.region.zw - texel * 0.5);
+  let a = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f(-1.0, -1.0) * step, lo, hi), 0.0).rgb;
+  let b = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 0.0, -1.0) * step, lo, hi), 0.0).rgb;
+  let c = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 1.0, -1.0) * step, lo, hi), 0.0).rgb;
+  let d = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f(-1.0,  0.0) * step, lo, hi), 0.0).rgb;
+  let e = textureSampleLevel(scene, linearSampler, clamp(in.uv, lo, hi), 0.0).rgb;
+  let f = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 1.0,  0.0) * step, lo, hi), 0.0).rgb;
+  let g = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f(-1.0,  1.0) * step, lo, hi), 0.0).rgb;
+  let h = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 0.0,  1.0) * step, lo, hi), 0.0).rgb;
+  let i = textureSampleLevel(scene, linearSampler, clamp(in.uv + vec2f( 1.0,  1.0) * step, lo, hi), 0.0).rgb;
   let tent = (a + c + g + i) * 0.0625 + (b + d + f + h) * 0.125 + e * 0.25;
   return vec4f(tent * 0.85, 1.0);
 }
@@ -156,7 +153,7 @@ fn agxDefaultContrastApprox(x: vec3f) -> vec3f {
   return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
 }
 
-fn tonemapAgx(val: vec3f) -> vec3f {
+fn agxDisplay(val: vec3f) -> vec3f {
   let agxMat = mat3x3f(
     vec3f(0.842479062253094, 0.0423282422610123, 0.0423756549057051),
     vec3f(0.0784335999999992, 0.878468636469772, 0.0784336),
@@ -168,13 +165,15 @@ fn tonemapAgx(val: vec3f) -> vec3f {
     vec3f(-0.0990297440797205, -0.0989611768448433, 1.15107367264116),
   );
   var v = agxMat * max(val, vec3f(0.0));
-  let minEv = -12.47393;
-  let maxEv = 4.026069;
-  v = clamp(log2(max(v, vec3f(1e-10))), vec3f(minEv), vec3f(maxEv));
-  v = (v - minEv) / (maxEv - minEv);
+  v = clamp(log2(max(v, vec3f(1e-10))), vec3f(-12.47393), vec3f(4.026069));
+  v = v * (1.0 / 16.499999) + (12.47393 / 16.499999);
   v = agxDefaultContrastApprox(v);
+  return clamp(agxMatInv * v, vec3f(0.0), vec3f(1.0));
+}
+
+fn tonemapAgx(val: vec3f) -> vec3f {
   // the sigmoid's output is display-encoded; grading and the output encode take linear
-  return pow(clamp(agxMatInv * v, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
+  return pow(agxDisplay(val), vec3f(2.2));
 }
 
 fn tonemapKhronos(color: vec3f) -> vec3f {
@@ -209,12 +208,29 @@ fn bloomAt(uv: vec2f) -> vec3f {
   return vec3f(0.0);
 }
 
+fn gradeLinear(rgb: vec3f) -> vec3f {
+  var balanced = rgb;
+  if (post.grade.x != 0.0 || post.grade.y != 0.0) {
+    let balance = vec3f(post.grade.x + post.grade.y * 0.3, -post.grade.y, -post.grade.x + post.grade.y * 0.3);
+    balanced *= exp2(balance);
+  }
+  var contrast = balanced;
+  if (post.grade.z != 1.0) {
+    let gray = dot(balanced, vec3f(0.2126, 0.7152, 0.0722));
+    contrast = mix(vec3f(gray), balanced, post.grade.z);
+  }
+  if (post.grade.w != 1.0) {
+    contrast = (contrast - 0.18) * post.grade.w + 0.18;
+  }
+  return max(contrast + post.lift.rgb, vec3f(0.0));
+}
+
 fn gradeColor(rgb: vec3f) -> vec3f {
-  let balance = vec3f(post.grade.x + post.grade.y * 0.3, -post.grade.y, -post.grade.x + post.grade.y * 0.3);
-  let balanced = rgb * exp2(balance);
-  let gray = dot(balanced, vec3f(0.2126, 0.7152, 0.0722));
-  let contrast = (mix(vec3f(gray), balanced, post.grade.z) - 0.18) * post.grade.w + 0.18;
-  let graded = pow(max(contrast + post.lift.rgb, vec3f(0.0)), 1.0 / max(post.gamma.rgb, vec3f(0.01))) * post.gain.rgb;
+  var lifted = gradeLinear(rgb);
+  if (any(post.gamma.rgb != vec3f(1.0))) {
+    lifted = pow(lifted, 1.0 / max(post.gamma.rgb, vec3f(0.01)));
+  }
+  let graded = lifted * post.gain.rgb;
   if (post.lift.w <= 0.0) { return graded; }
   let size = vec3f(textureDimensions(colorLut));
   let uvw = (clamp(graded, vec3f(0.0), vec3f(1.0)) * (size - 1.0) + 0.5) / size;
@@ -231,20 +247,46 @@ fn coverage(rgb: vec3f, alpha: f32) -> f32 {
 // shows the page behind the canvas
 fn displayColor(rgb: vec3f, uv: vec2f, alpha: f32) -> vec3f {
   let source = rgb / max(alpha, 1e-4);
-  let mapped = tonemap(source * post.exposure + bloomAt(uv), post.tonemapCurve);
+  let hdr = source * post.exposure + bloomAt(uv);
+  // agx is already display-encoded, so pure linear gain cancels both 2.2 powers.
+  if (
+    post.tonemapCurve == 1u &&
+    post.grade.x == 0.0 &&
+    post.grade.y == 0.0 &&
+    post.grade.z == 1.0 &&
+    post.grade.w == 1.0 &&
+    all(post.lift == vec4f(0.0)) &&
+    all(post.gamma.rgb == vec3f(1.0))
+  ) {
+    return agxDisplay(hdr) * pow(max(post.gain.rgb, vec3f(0.0)), vec3f(1.0 / 2.2));
+  }
+  let mapped = tonemap(hdr, post.tonemapCurve);
+  // without a 3d lut, gamma and display encoding fold into a single pow.
+  if (post.lift.w <= 0.0) {
+    let lifted = gradeLinear(mapped);
+    let encoded = pow(lifted, 1.0 / (max(post.gamma.rgb, vec3f(0.01)) * 2.2));
+    if (all(post.gain.rgb == vec3f(1.0))) { return encoded; }
+    return encoded * pow(max(post.gain.rgb, vec3f(0.0)), vec3f(1.0 / 2.2));
+  }
   return pow(max(gradeColor(mapped), vec3f(0.0)), vec3f(1.0 / 2.2));
 }
 
 fn finishDisplay(rgb: vec3f, uv: vec2f, pixel: vec2f) -> vec3f {
-  if (!inRegion(uv)) { return rgb; }
-  let local = (uv - post.region.xy) / post.region.zw;
-  let radius = length((local - 0.5) * 2.0);
-  let smoothness = max(0.005, post.grain.x);
-  let vignette = smoothstep(1.0 - smoothness, 1.0, radius) * post.vignette.w;
-  let color = mix(rgb, pow(max(post.vignette.rgb, vec3f(0.0)), vec3f(1.0 / 2.2)), clamp(vignette, 0.0, 1.0));
-  let cell = floor(pixel / max(0.5, post.grain.z));
-  let random = fract(sin(dot(cell, vec2f(12.9898, 78.233)) + floor(post.grain.w * 60.0)) * 43758.5453) - 0.5;
-  return color + random * post.grain.y;
+  if ((post.vignette.w <= 0.0 && post.grain.y <= 0.0) || !inRegion(uv)) { return rgb; }
+  var color = rgb;
+  if (post.vignette.w > 0.0) {
+    let local = (uv - post.region.xy) / post.region.zw;
+    let radius = length((local - 0.5) * 2.0);
+    let smoothness = max(0.005, post.grain.x);
+    let vignette = smoothstep(1.0 - smoothness, 1.0, radius) * post.vignette.w;
+    color = mix(color, pow(max(post.vignette.rgb, vec3f(0.0)), vec3f(1.0 / 2.2)), clamp(vignette, 0.0, 1.0));
+  }
+  if (post.grain.y > 0.0) {
+    let cell = floor(pixel / max(0.5, post.grain.z));
+    let random = fract(sin(dot(cell, vec2f(12.9898, 78.233)) + floor(post.grain.w * 60.0)) * 43758.5453) - 0.5;
+    color += random * post.grain.y;
+  }
+  return color;
 }
 
 @fragment fn composite(in: Screen) -> @location(0) vec4f {

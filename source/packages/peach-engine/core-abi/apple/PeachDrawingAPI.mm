@@ -80,7 +80,10 @@ private:
 };
 }
 
-facebook::jsi::Object drawingAPI(facebook::jsi::Runtime& runtime, double scale) {
-  return drawing::drawingAPI(runtime, std::make_shared<DrawingContext>(nativeCallInvoker(runtime), scale));
+facebook::jsi::Object drawingAPI(facebook::jsi::Runtime& runtime, double scale,
+    std::function<sk_sp<SkFontMgr>()> appFonts) {
+  auto context = std::make_shared<DrawingContext>(nativeCallInvoker(runtime), scale);
+  context->appFonts = std::move(appFonts);
+  return drawing::drawingAPI(runtime, context);
 }
 }

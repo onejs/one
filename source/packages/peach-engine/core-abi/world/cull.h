@@ -59,7 +59,8 @@ class Culler {
       std::span<const IndirectDraw> draws, float alpha, float mirrorHeight, uint32_t layers);
   void prepareDirect(const Ticks&, const RenderSchema&, std::span<const Candidate>, float alpha);
   uint32_t count(RenderPass pass, uint32_t index) const { return views_[size_t(pass)].counts[index]; }
-  void encode(const wgpu::CommandEncoder& encoder);
+  void encode(const wgpu::CommandEncoder& encoder,
+      const wgpu::PassTimestampWrites* timestamps = nullptr);
   const wgpu::Buffer& candidates() const { return candidates_; }
   uint32_t candidateCount() const { return count_; }
   const wgpu::Buffer& transforms() const { return transforms_; }

@@ -1354,7 +1354,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       if (!drawing && op != "drawingDetach")
         drawing = std::make_unique<peach::android::Drawing>(context,
             [this](auto task) { postHostTask(std::move(task)); });
-      if (op == "drawingAPI") return drawing->api(device.scale);
+      if (op == "drawingAPI") return drawing->api(device.scale, core);
       const auto target = node(1);
       if (*error) return result;
       if (op == "drawingDetach") {

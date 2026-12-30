@@ -1,3 +1,4 @@
+import { AppState } from '../../platform/appState'
 import { quatRotateVec, type Vec3Tuple } from '../math'
 import { GlobalTransform } from '../scene/components'
 import { gain, Listener, rate, Source, type AudioOutput, type Cue } from './contract'
@@ -47,14 +48,27 @@ export function createOutput(world: World): AudioOutput | undefined {
   let listenerGain = 1
   let bus: Float32Array = new Float32Array([1, 1, 1, 1, 1])
   let stamp = 0
+  let pending: Cue[] = []
   let closed = false
 
   function resume() {
-    if (context.state === 'suspended') void context.resume().catch(() => {})
+    if (context.state !== 'running' && AppState.current() !== 'background') {
+      void context.resume().catch(() => {})
+    }
   }
+  function suspend() {
+    // replacing the queue also invalidates cues still waiting for decode.
+    pending = []
+    void context.suspend().catch(() => {})
+  }
+  const unsubscribe = AppState.subscribe((state) => {
+    if (state === 'background') suspend()
+    else void context.resume().catch(() => {})
+  })
   window.addEventListener('pointerup', resume, { signal: gesture.signal, capture: true })
   window.addEventListener('keydown', resume, { signal: gesture.signal, capture: true })
-  if (navigator.userActivation?.isActive) resume()
+  if (AppState.current() === 'background') suspend()
+  else if (navigator.userActivation?.isActive) resume()
 
   function stop(voice: Voice) {
     voice.input.onended = null
@@ -121,8 +135,13 @@ export function createOutput(world: World): AudioOutput | undefined {
   }
 
   function play(cue: Cue) {
+    // the autoplay clock stays at zero until the first gesture. scheduling
+    // missed cues there would play them all at once on unlock.
+    if (context.state !== 'running' && !navigator.userActivation?.isActive) return
+    const queue = pending
     void clips.get(cue.clip)?.loading.then((buffer) => {
-      if (!buffer || closed) return
+      if (!buffer || closed || pending !== queue || AppState.current() === 'background')
+        return
       const voice: Voice = start(buffer, false, !!cue.position, () => cues.delete(voice))
       cues.set(voice, cue)
       configure(voice, cue.position ?? origin, cue.volume, cue.pitch, cue.bus)
@@ -229,6 +248,9 @@ export function createOutput(world: World): AudioOutput | undefined {
   }
 
   return {
+    get pending() {
+      return pending
+    },
     setClip(id, bytes) {
       if (!bytes) return void clips.delete(id)
       const clip: Clip = {
@@ -251,11 +273,15 @@ export function createOutput(world: World): AudioOutput | undefined {
     },
     play,
     tick,
-    unlock() {
+    acceptCue() {
+      // a hidden tab may not flush its queue until it returns.
+      if (AppState.current() === 'background') return false
       if (navigator.userActivation?.isActive) resume()
+      return true
     },
     close() {
       closed = true
+      unsubscribe()
       gesture.abort()
       for (const entry of sources.values()) if (entry.voice) stop(entry.voice)
       for (const voice of cues.keys()) stop(voice)

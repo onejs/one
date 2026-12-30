@@ -1,6 +1,7 @@
 #pragma once
 
 #include "uploads.h"
+#include <atomic>
 #include <limits>
 #include <memory>
 
@@ -46,6 +47,60 @@ struct FrameStats {
   CameraFrame camera;
   Camera primaryPose;
   std::span<const CameraFrame> views;
+};
+
+enum class PassKind : uint32_t {
+  Cull,
+  Clusters,
+  Levels,
+  Ocean,
+  Particles,
+  Compute,
+  Probes,
+  EnvMip,
+  OcclusionHide,
+  OcclusionCapture,
+  Shadow,
+  Atlas,
+  Reflect,
+  Opaque,
+  Survey,
+  Liquid,
+  Blended,
+  AoHalf,
+  Ao,
+  Fog,
+  AoFog,
+  EffectOpaque,
+  Restore,
+  SsrCapture,
+  SsrMip,
+  Motion,
+  MotionBlur,
+  DepthOfField,
+  EffectHdr,
+  EffectDisplay,
+  BloomExtract,
+  BloomDown,
+  BloomUp,
+  Composite,
+  Grade,
+  Present,
+  Mip,
+  Display,
+  DisplayOver,
+  TaaSurvey,
+  TaaResolve,
+  TaaPresent,
+  DepthResolve,
+  Count,
+};
+
+struct PassTiming {
+  float kind = 0.f;
+  float gpuMs = -1.f;
+  float cpuMs = 0.f;
+  float draws = 0.f;
 };
 
 struct Mesh {
@@ -108,6 +163,7 @@ struct EffectTargets : PassTextures {
   // reads the restore scratch, where an opaque effect finds the frame it writes over
   wgpu::BindGroup opaque;
   wgpu::Buffer uniforms;
+  wgpu::TextureView depth;
 };
 
 struct LayerTargets : PassTextures {
@@ -120,6 +176,16 @@ struct RestoreTarget {
   wgpu::TextureView view;
   wgpu::BindGroup group;
   ~RestoreTarget() {
+    if (texture) texture.Destroy();
+  }
+};
+
+struct DepthResolveTarget {
+  wgpu::Texture texture;
+  wgpu::TextureView view, source;
+  wgpu::BindGroup group;
+  uint32_t width = 0, height = 0;
+  ~DepthResolveTarget() {
     if (texture) texture.Destroy();
   }
 };
@@ -177,6 +243,7 @@ struct RenderTargets {
   mutable std::unique_ptr<EffectTargets> effectTargets;
   mutable std::unique_ptr<LayerTargets> motionTargets, displayTargets, surveyTargets;
   mutable std::unique_ptr<RestoreTarget> restoreTarget;
+  mutable std::unique_ptr<DepthResolveTarget> depthResolved;
   mutable std::unique_ptr<LiquidTarget> liquidTarget;
   bool depthRetained = true;
   bool linear = false;
@@ -327,8 +394,11 @@ struct RenderResources : RenderAssets {
   uint32_t maxCascades = 4;
   uint32_t atlasSize = 2048;
   bool sunShadow16 = false;
+  bool resolvedDepth = false;
   wgpu::TextureFormat hdrFormat = wgpu::TextureFormat::RGBA16Float;
   bool (*sameBinding)(const void*, const void*) = nullptr;
+  void (*readTimestamps)(WGPUBuffer, uint32_t bytes, uint64_t* out, void* ctx, uint32_t slot) = nullptr;
+  void* timestampContext = nullptr;
 };
 
 class Renderer {
@@ -341,6 +411,9 @@ class Renderer {
   // the scene changed, so 'taa' needs more frames after this one to finish its image
   void wake() { settling_ = resources_.effectPost.temporalResolve ? 32 : 0; }
   bool settling() const { return settling_; }
+  void setProfiling(bool enabled);
+  void completeProfileSlot(uint32_t slot, bool ok);
+  std::span<const PassTiming> profile() const;
   std::optional<FrameStats> draw(const Ticks& ticks, const SceneSettings& settings,
       const RenderTargets& targets, const wgpu::Texture& target,
       std::chrono::steady_clock::time_point time, Interaction& interaction);
@@ -405,6 +478,10 @@ class Renderer {
   RestoreTarget& copyToRestoreScratch(
       const wgpu::CommandEncoder& encoder, const RenderTargets& targets,
       const wgpu::Texture& source);
+  void ensureDepthResolvePipeline();
+  const wgpu::TextureView& resolvedDepthView(const RenderTargets& targets);
+  void resolveDepth(const wgpu::CommandEncoder& encoder, const RenderTargets& targets,
+      const std::array<uint32_t, 4>& viewport, bool load, FrameStats& stats);
   struct ShadowMap {
     uint32_t owner = 0;
     wgpu::Texture texture;
@@ -461,11 +538,14 @@ class Renderer {
     uint32_t& draws;
     WGPURenderPipeline pipeline = nullptr;
     const Mesh* mesh = nullptr;
+    WGPUBuffer attrs = nullptr;
     WGPUBindGroup group = nullptr;
+    WGPUBindGroup group3 = nullptr;
     const Material* material = nullptr;
   };
   void drawCameraMaterial(const wgpu::RenderPassEncoder& pass, const View& camera, bool data, FrameStats& stats);
-  void drawBatch(BatchPass& pass, uint32_t index, const wgpu::RenderPipeline& pipeline, bool materialShadow = false) const;
+  void drawBatch(BatchPass& pass, uint32_t index, const wgpu::RenderPipeline& pipeline, bool materialShadow = false,
+      const wgpu::BindGroup* group3 = nullptr) const;
 
   RenderResources resources_;
   RenderSchema schema_;
@@ -512,6 +592,8 @@ class Renderer {
   std::vector<std::pair<uint32_t, uint64_t>> tileCasters_;
   wgpu::BindGroupLayout restoreLayout_;
   std::array<wgpu::RenderPipeline, 2> restoreColor_{}, restoreColorNoDepth_{};
+  wgpu::BindGroupLayout depthResolveLayout_;
+  wgpu::RenderPipeline depthResolvePipeline_;
   uint64_t oceanEpoch_ = 0;
   float oceanTime_ = -1;
   bool oceanRequested_ = false;
@@ -603,6 +685,7 @@ class Renderer {
     };
     std::array<Camera, kFrameSlots> cameras{};
     std::vector<uint8_t> stationary, moving;
+    std::vector<uint32_t> visibleIds;
     wgpu::Buffer previous, ids, projection;
     wgpu::BindGroup vertices;
     uint64_t seen = 0;
@@ -630,6 +713,48 @@ class Renderer {
   std::vector<core::GpuAtlasTile> gpuTilesScratch_;
   std::vector<core::AtlasTileDesc> tileDescsScratch_;
   std::vector<uint32_t> sortScratch_;
+
+  struct PassProfiler {
+    static constexpr uint32_t kMaxPasses = 48;
+    struct MapFlag {
+      // bit 0: owner detached, bit 1: callback completed, bit 2: mapped ok
+      std::atomic<uint32_t> bits{0};
+    };
+    struct RingSlot {
+      wgpu::Buffer readback;
+      MapFlag* flag = nullptr;
+      std::array<PassTiming, kMaxPasses> pending;
+      std::array<uint64_t, kMaxPasses * 2> stamps;
+      uint32_t count = 0;
+    };
+    wgpu::QuerySet queries;
+    wgpu::Buffer resolve;
+    std::array<RingSlot, 4> slots;
+    std::array<PassTiming, kMaxPasses> current;
+    std::array<PassTiming, kMaxPasses> last;
+    uint32_t currentCount = 0;
+    uint32_t lastCount = 0;
+    uint32_t cursor = 0;
+    uint32_t pendingResolve = UINT32_MAX;
+    uint32_t pendingSlot = UINT32_MAX;
+    uint32_t activeSlot = UINT32_MAX;
+    const uint32_t* activeDraws = nullptr;
+    uint32_t activeStartDraws = 0;
+    std::chrono::steady_clock::time_point activeStart{};
+    wgpu::PassTimestampWrites activeWrites{};
+    bool hasTimestamps = false;
+    bool wroteTimestamps = false;
+  };
+  std::unique_ptr<PassProfiler> profiler_;
+  [[gnu::noinline]] const wgpu::PassTimestampWrites* beginPass(PassKind kind, const uint32_t* draws = nullptr);
+  [[gnu::noinline]] void endPass();
+  [[gnu::noinline]] wgpu::ComputePassEncoder beginCompute(const wgpu::CommandEncoder& encoder, PassKind kind);
+  void drawFullscreen(const wgpu::CommandEncoder& encoder, const FullscreenPass& effect,
+      const wgpu::TextureView& output, FrameStats& stats, PassKind kind,
+      const wgpu::BindGroup& extra = {}, const std::array<uint32_t, 4>* scissor = nullptr);
+  [[gnu::noinline]] void pollProfile();
+  [[gnu::noinline]] void finishProfile(const wgpu::CommandEncoder& encoder);
+  [[gnu::noinline]] void submitProfile();
 };
 
 }

@@ -317,6 +317,16 @@ NSString* computed(size_t (*read)(peach_core*, peach_node, char*, size_t), peach
 NSString* PeachAccessibilityLabel(peach_core* core, peach_node node) {
   return computed(peach_accessibility_label, core, node);
 }
+// the words of a box that holds only text, nil for a container of other elements
+NSString* PeachAccessibilityText(peach_core* core, peach_node node) {
+  const int slot = peach_core_impl::slotOf(core, node);
+  if (slot < 0) return nil;
+  auto& table = *core->table;
+  const int first = table.integers(slot)[peach_scene::kFirstChild];
+  for (int child = first; child >= 0; child = table.integers(child)[peach_scene::kNextSibling])
+    if (table.slot(child).kind != PEACH_NODE_TEXT) return nil;
+  return first >= 0 ? computed(peach_accessibility_text, core, node) : nil;
+}
 namespace {
 size_t formatDefaultIdentifier(peach_node node, char (&buf)[32]) {
   std::memcpy(buf, "peach-", 6);
