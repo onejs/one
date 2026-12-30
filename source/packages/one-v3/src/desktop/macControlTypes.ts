@@ -57,6 +57,8 @@ export type MacImageProps = ViewProps & {
 
 export type AppKitViewProps = Pick<ViewProps, 'style' | 'testID'> & {
   view: SDKHandle & { readonly $type: { 'c:objc(cs)NSView': true } }
+  // increase when the view's size changes to measure it again
+  measureRevision?: number
 }
 
 export type MacControls = Readonly<{

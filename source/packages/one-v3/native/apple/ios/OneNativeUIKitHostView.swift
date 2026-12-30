@@ -64,7 +64,7 @@ private struct OneNativeUIKitContent: View {
 }
 
 @objcMembers
-public final class OneNativeUIKitHostView: UIView, OneNativeComposable {
+public final class OneNativeUIKitHostView: UIView, OneNativeComposable, OneNativeDirectMeasure {
   private let model = OneNativeUIKitHostModel()
   private var composed = false
 
@@ -88,6 +88,30 @@ public final class OneNativeUIKitHostView: UIView, OneNativeComposable {
 
   private var hostedView: UIView? {
     (model.hosted as? UIView) ?? (model.hosted as? UIViewController)?.view
+  }
+
+  // an axis takes the hosted view's intrinsic size, else a bounded proposal, else its auto
+  // layout fitting size, as swiftui sizes a representable. measuring through
+  // PeachLeafMeasure's own SwiftUI host would make that host adopt the hosted view.
+  public func directSizeThatFits(_ size: CGSize) -> CGSize? {
+    guard let view = hostedView else { return .zero }
+    let intrinsic = view.intrinsicContentSize
+    let proposal = CGSize(
+      width: intrinsic.width == UIView.noIntrinsicMetric ? size.width : intrinsic.width,
+      height: intrinsic.height == UIView.noIntrinsicMetric ? size.height : intrinsic.height
+    )
+    let wide = proposal.width >= .greatestFiniteMagnitude
+    let tall = proposal.height >= .greatestFiniteMagnitude
+    guard wide || tall else { return proposal }
+    let fit = view.systemLayoutSizeFitting(
+      CGSize(width: wide ? 0 : proposal.width, height: tall ? 0 : proposal.height),
+      withHorizontalFittingPriority: wide ? .fittingSizeLevel : .required,
+      verticalFittingPriority: tall ? .fittingSizeLevel : .required
+    )
+    return CGSize(
+      width: wide ? fit.width : proposal.width,
+      height: tall ? fit.height : proposal.height
+    )
   }
 
   // standalone, the view fills this box and a controller joins the nearest controller
