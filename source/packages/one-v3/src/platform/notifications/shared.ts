@@ -1,3 +1,4 @@
+import { NotificationsPermissionError, oneError } from '../errors'
 import {
   DEFAULT_ACTION_IDENTIFIER,
   assertCategoryActions,
@@ -154,7 +155,10 @@ const presented = new Map<
 
 async function schedule(request: NotificationScheduleInput): Promise<string> {
   if (globalThis.Notification?.permission !== 'granted')
-    throw new Error('Notifications.schedule needs browser notification permission')
+    throw oneError(
+      'E_NOTIFICATIONS_PERMISSION',
+      'Notifications.schedule needs browser notification permission',
+    )
   if (request.trigger !== null)
     throw new Error('Notifications.schedule on web requires an immediate trigger')
   const identifier = request.identifier ?? crypto.randomUUID()
@@ -220,6 +224,7 @@ async function dismissAll(): Promise<void> {
 }
 
 export const Notifications = Object.freeze({
+  PermissionError: NotificationsPermissionError,
   getPermissions,
   requestPermissions,
   getBadgeCount,

@@ -29,8 +29,10 @@ import {
 import { nativeSubpaths, nativeVariant } from './subpaths'
 import type { IOSModuleUpdateBindings } from '../updates/iosModuleUpdates'
 
-const FILE_INPUT_PATTERN =
-  /type\s*=\s*["']file["']|type\s*:\s*["']file["']|\bshowPicker\b/
+const FILE_INPUT_PATTERN = /type\s*=\s*["']file["']|\bshowPicker\b/
+// `type: 'file'` alone is any object. it is a file input once an input takes its props from one
+const FILE_PROPS_PATTERN = /type\s*:\s*["']file["']/
+const INPUT_PROPS_PATTERN = /<input\b[\s\S]*\{\s*\.\.\.|["']input["']/
 const CLIPBOARD_ITEM_PATTERN = /\bClipboardItem\b/
 const NAVIGATOR_PATTERN = /\bnavigator\b/
 const CLIPBOARD_PROP_PATTERN = /\bclipboard\b/
@@ -51,6 +53,8 @@ function scanProjectWebFeatures(root: string): {
   clipboard: boolean
 } {
   let fileInput = false
+  let fileProps = false
+  let inputProps = false
   let clipboard = false
   const stack = [root]
   while (stack.length && !(fileInput && clipboard)) {
@@ -63,7 +67,11 @@ function scanProjectWebFeatures(root: string): {
       }
       if (!entry.isFile() || !/\.(?:[cm]?[jt]sx?)$/.test(entry.name)) continue
       const contents = readFileSync(join(directory, entry.name), 'utf8')
-      if (!fileInput && FILE_INPUT_PATTERN.test(contents)) fileInput = true
+      if (!fileInput) {
+        fileProps ||= FILE_PROPS_PATTERN.test(contents)
+        inputProps ||= INPUT_PROPS_PATTERN.test(contents)
+        fileInput = FILE_INPUT_PATTERN.test(contents) || (fileProps && inputProps)
+      }
       if (
         !clipboard &&
         (CLIPBOARD_ITEM_PATTERN.test(contents) ||
@@ -186,7 +194,7 @@ export async function generateNativeApp(
   if (apple) {
     const swiftPackages = new Set([
       projectRoot,
-      ...swiftPackageDirectories(projectRoot).values(),
+      ...swiftPackageDirectories(projectRoot, platform).values(),
     ])
     const swiftRoutes = bindings.filter((route) => route.language === 'swift')
     const iosPackage =
@@ -456,7 +464,7 @@ ${routes
   ${rootWrapper ? 'wrapper: RootWrapper,' : ''}
   ${warmStart ? 'restoreStorage: Storage,' : ''}
   linking: ${JSON.stringify(linking)},
-})${platform === 'linux' ? '.catch(globalThis.peachLinuxStartupFailed)' : platform === 'windows' ? '.catch(globalThis.peachWindowsStartupFailed)' : platform === 'android' && !defer ? ".catch((error) => console.error('One startup failed', error))" : ''}
+})${platform === 'linux' ? '.catch(globalThis.peachLinuxStartupFailed)' : platform === 'windows' ? '.catch(globalThis.peachWindowsStartupFailed)' : platform === 'android' && !defer ? ".catch((error) => { console.error('One startup failed', error); globalThis.__oneAndroidUpdates?.startupFailed() })" : ''}
 `
   const generated = androidUpdates
     ? [

@@ -125,8 +125,8 @@ below.
   through this prompt, so offer your own password or PIN screen.
 - **Call it from a tap.** The prompt covers the screen, so start it from
   a user action, not on mount or in the background.
-- **`false` means cancelled.** Return to a calm idle state. Branch on the
-  rejection's `code` for real failures.
+- **`false` means cancelled.** Return to a calm idle state. Real failures
+  throw, and their class says what went wrong.
 - **Branch on `available`, not on the kind.** Android never reports a
   specific kind.
 
@@ -180,10 +180,9 @@ function PayButton({ pay }: { pay: () => void }) {
       const ok = await One.LocalAuthentication.evaluatePolicy('Confirm this payment')
       if (ok) pay()
     } catch (error) {
-      const code = error instanceof Error && 'code' in error ? error.code : undefined
-      if (code === 'E_LOCAL_AUTH_LOCKOUT') {
+      if (error instanceof One.LocalAuthentication.LockoutError) {
         setMessage('Too many attempts. Biometrics are locked for now.')
-      } else if (code === 'E_LOCAL_AUTH_NOT_ENROLLED') {
+      } else if (error instanceof One.LocalAuthentication.NotEnrolledError) {
         setMessage('No biometrics are enrolled on this device.')
       } else {
         setMessage('Authentication failed. Try again.')
@@ -200,4 +199,5 @@ function PayButton({ pay }: { pay: () => void }) {
 }
 ```
 
-Each failure code gets its own message; a cancel does nothing.
+Each failure gets its own message, and a cancel does nothing. A device
+without a passcode throws `One.LocalAuthentication.PasscodeNotSetError`.

@@ -257,6 +257,7 @@ struct LayoutGeometry {
 class Tree {
  public:
   ListMargins listMargins;
+  double outerLeadingInset = 0, outerTrailingInset = 0;
   // the size a .containerRelativeFrame divides: a list cell's width, else the nearest scroll viewport
   // inside its content insets, else the window's safe region; NaN on an axis nothing has sized
   Size container{NAN, NAN};
@@ -304,13 +305,18 @@ class Tree {
 class ListMarginScope {
  public:
   ListMarginScope(Tree& tree, int32_t node, double viewportWidth);
-  ~ListMarginScope() { tree_.listMargins = previous_; }
+  ~ListMarginScope() {
+    tree_.listMargins = previous_;
+    tree_.outerLeadingInset = previousOuterLeading_;
+    tree_.outerTrailingInset = previousOuterTrailing_;
+  }
   ListMarginScope(const ListMarginScope&) = delete;
   ListMarginScope& operator=(const ListMarginScope&) = delete;
 
  private:
   Tree& tree_;
   ListMargins previous_;
+  double previousOuterLeading_ = 0, previousOuterTrailing_ = 0;
 };
 
 class ContainerScope {

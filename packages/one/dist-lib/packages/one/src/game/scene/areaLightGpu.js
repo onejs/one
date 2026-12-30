@@ -27,7 +27,7 @@ fn rectangleLight(light: GpuLight, world: vec3f, albedo: vec3f, n: vec3f, view: 
       let l = offset * inverseSqrt(distSq);
       let patchRoughness = pow(clamp(pow(roughness, 4.0) + 0.25 * patchRadiusSq / distSq, 0.0, 1.0), 0.25);
       let lux = flux * (facing * inverseSqrt(distSq) / (distSq + patchRadiusSq));
-      sum += evalBrdf(albedo, n, view, l, patchRoughness, metalness, lux);
+      sum += shadeLight(albedo, n, view, l, lux, 1.0, patchRoughness, metalness, world);
     }
   }
   return sum;

@@ -10,8 +10,16 @@ import type {
   AudioPlayerStatus,
   AudioSample,
   AudioRemoteCommandEvent,
+  MicrophoneEndReason,
 } from '../audio/contracts'
 import type { HybridObject } from 'react-native-nitro-modules'
+
+// what the microphone heard since the last read: 32-bit float samples
+export interface MicrophoneRead {
+  samples: ArrayBuffer
+  sampleRate: number
+  dropped: number
+}
 
 export interface OneAudio extends HybridObject<{ ios: 'swift'; android: 'kotlin' }> {
   getRecordingPermissionStatus(): Promise<AudioRecordingPermission>
@@ -27,6 +35,14 @@ export interface OneAudio extends HybridObject<{ ios: 'swift'; android: 'kotlin'
   pauseRecording(): Promise<AudioRecordingStatus>
   resumeRecording(): Promise<AudioRecordingStatus>
   stopRecording(): Promise<AudioRecordingResult>
+  // onReady means there is something to read, once until it is read. after
+  // onEnd or stopMicrophone the last samples can still be read.
+  startMicrophone(
+    onReady: () => void,
+    onEnd: (reason: MicrophoneEndReason) => void,
+  ): Promise<void>
+  readMicrophone(): MicrophoneRead
+  stopMicrophone(): Promise<void>
   addInterruptionListener(onEvent: (event: AudioInterruptionEvent) => void): () => void
   setNowPlayingInfo(info: AudioNowPlayingInfo): Promise<void>
   clearNowPlayingInfo(): Promise<void>

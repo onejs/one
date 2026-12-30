@@ -105,6 +105,17 @@ Failures reject with an `Error` whose `code` is `E_PROTECTED_STORE_CANCELLED`
 
 The policy is `userPresence` or `biometryCurrentSet`.
 
+Check failures with `instanceof`:
+
+| Class | Means |
+| --- | --- |
+| `One.ProtectedStore.CancelledError` | People closed the prompt |
+| `One.ProtectedStore.AuthenticationError` | They could not be verified |
+| `One.ProtectedStore.NotFoundError` | `updateItem` found no secret under that key |
+| `One.ProtectedStore.ExistsError` | `createItem` found one already |
+
+Every other failure is a `One.Error`. See [errors](../native.md#errors).
+
 ## Platform differences
 
 | | iOS, macOS | Web |
@@ -166,7 +177,7 @@ async function rotateToken(next: string) {
       'userPresence'
     )
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'E_PROTECTED_STORE_NOT_FOUND') {
+    if (error instanceof One.ProtectedStore.NotFoundError) {
       await One.ProtectedStore.createItem('api-token', next, 'userPresence')
       return
     }

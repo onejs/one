@@ -348,6 +348,9 @@ struct peach_core_impl::CssStyle {
   std::unordered_set<int> counterReaders, counterSources;
   std::unordered_set<int> inertNodes;
   std::unordered_set<int> skipTransitions;
+  // by slot, CssState::seen when its element was first styled. until that rises the element has no
+  // earlier style to change from
+  std::vector<uint32_t> firstStyled;
   std::vector<CssMotion> motionScratch;
   // the React handlers and host focus flags each HTML element's record last carried
   struct DomFacts {
@@ -1432,8 +1435,14 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
     }
     const bool vectorShape = !element->html && style->vectors.isShape(node.slot);
     bool transformAnimation = false;
+    auto& firstStyled = style->firstStyled;
+    if (!before && !starting) {
+      if (size_t(node.slot) >= firstStyled.size()) firstStyled.resize(size_t(node.slot) * 2 + 64);
+      firstStyled[node.slot] = host.state.seen;
+    }
     const bool skipTransition =
-        !style->skipTransitions.empty() && style->skipTransitions.contains(node.slot);
+        (before && size_t(node.slot) < firstStyled.size() && firstStyled[node.slot] == host.state.seen) ||
+        (!style->skipTransitions.empty() && style->skipTransitions.contains(node.slot));
     const bool changes = !vectorShape && style->animations.transition(node, context.now,
         skipTransition ? nullptr : starting ? starting : before, after,
         ancestorHidden || ancestorWasHidden || displayOf(&after) == PEACH_ENUM_display_none ||
@@ -2770,6 +2779,7 @@ size_t peach_core_impl::cssComputedValue(CssHost& host, int slot, const char* na
     if (out && capacity >= value.size()) std::memcpy(out, value.data(), value.size());
     return value.size();
   };
+  ++host.state.seen;
   if (raw.starts_with("--")) {
     host.settleLayout();
     const auto& style = *host.style;

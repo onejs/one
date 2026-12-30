@@ -50,6 +50,14 @@ inline void poseMaterial(const GlassMaterial& material, const double* fields, do
     v[120] = fields[kMaterialProgress];
 }
 
+// a texture a glass draws: its texel (0, 0) holds the surface's pixel (x, y)
+struct GlassTarget {
+    WGPUTexture texture = nullptr;
+    WGPUTextureView view = nullptr;
+    uint32_t width = 0, height = 0;
+    int x = 0, y = 0;
+};
+
 template <class Procs>
 class GlassRows {
  public:
@@ -62,7 +70,6 @@ class GlassRows {
     }
     ~GlassRows() {
         for (SharedBackdrop& bd : backdrops_) glass_.release(bd.under);
-        for (LayerScratch& scratch : layers_) releaseLayer(scratch);
         for (Slot& slot : slots_) releaseSlot(slot);
         procs_.queueRelease(queue_);
         procs_.deviceRelease(device_);
@@ -82,18 +89,6 @@ class GlassRows {
                 bd.idle = 0;
             }
         }
-        for (auto it = layers_.begin(); it != layers_.end();) {
-            if (it->used) {
-                it->used = false;
-                it->idle = 0;
-                ++it;
-            } else if (++it->idle >= kSlotIdleEncodes) {
-                releaseLayer(*it, true);
-                it = layers_.erase(it);
-            } else {
-                ++it;
-            }
-        }
         for (Slot& slot : slots_) {
             if (slot.used) {
                 slot.used = false;
@@ -108,41 +103,13 @@ class GlassRows {
     // the captures a frame's variable blurs sample are its own
     void frame() { captured_.clear(); }
 
-    // every material's backdrop, pyramids and scratch layer, made again when next drawn
+    // every material's backdrop and pyramids, made again when next drawn
     void trim(bool destroy = false) {
         for (SharedBackdrop& bd : backdrops_) glass_.release(bd.under, destroy);
         backdrops_.clear();
-        for (LayerScratch& scratch : layers_) releaseLayer(scratch, destroy);
-        layers_.clear();
         for (Slot& slot : slots_) releaseSlot(slot, destroy);
         slots_.clear();
         glass_.trim(destroy);
-    }
-
-    // the scratch target of translucent glasses of size `width` by `height`, reused sequentially
-    // across ops within a frame without reallocating views mid-encode
-    WGPUTextureView layer(uint32_t width, uint32_t height) {
-        for (LayerScratch& scratch : layers_) {
-            if (scratch.width == width && scratch.height == height) {
-                scratch.used = true;
-                return scratch.view;
-            }
-        }
-        LayerScratch made;
-        made.width = width;
-        made.height = height;
-        made.texture = texture(width, height);
-        made.view = procs_.textureCreateView(made.texture, nullptr);
-        made.used = true;
-        layers_.push_back(made);
-        return made.view;
-    }
-
-    WGPUTexture layerTexture(uint32_t width, uint32_t height) const {
-        for (const LayerScratch& scratch : layers_) {
-            if (scratch.width == width && scratch.height == height) return scratch.texture;
-        }
-        return nullptr;
     }
 
     // the pixels (left, top, right, bottom) of its `width` by `height` source a variable blur posed
@@ -202,17 +169,18 @@ class GlassRows {
         return true;
     }
 
-    // encodes material `ordinal` into `target`, or, when `layered`, into the shared scratch layer
-    // seeded from `target` in `area` (area()), the only pixels it draws; a capture's `area` is
-    // where its variable blurs sample it (crop()). `under` holds the composite under the level,
+    // encodes material `ordinal` into `target`, or into `scratch` seeded from `target` in `area`
+    // (area()), the only pixels it draws, which go back into `target` unless `layered` leaves them
+    // for the caller to draw; a capture's `area` is where its variable blurs sample it (crop()).
+    // `under` holds the composite under the level,
     // which `backdropSlot`'s shared pyramid captures again when `generation` moved; the encoder
     // reads it before anything later draws into it, so it needs no copy of its own; `affine` maps
     // layer pixels to target pixels (a, b, tx, c, d, ty) and `clip` bounds the draw
     void encode(WGPUCommandEncoder encoder, size_t ordinal, size_t backdropSlot, int minDepth,
                 uint64_t generation, const GlassMaterial& material,
                 const double* fields, const double* affine, const double* clip, WGPUTextureView under,
-                WGPUTexture underTexture, WGPUTexture target, WGPUTextureView targetView,
-                uint32_t width, uint32_t height, bool layered,
+                WGPUTexture underTexture, int underX, int underY, const GlassTarget& target,
+                uint32_t width, uint32_t height, const GlassTarget& scratch, bool layered,
                 const int* area) {
         if (material.capture) {
             Slot& slot = at(ordinal);
@@ -224,6 +192,7 @@ class GlassRows {
         if (!material.variable.empty()) {
             Slot& slot = at(ordinal);
             slot.used = true;
+            const GlassTarget into = enter(encoder, scratch, target, area);
             uint32_t sourceWidth = width, sourceHeight = height;
             if (const double group = material.variable[kVariableGroup]; group != 0) {
                 const auto found = captured_.find(static_cast<uint32_t>(group));
@@ -231,17 +200,14 @@ class GlassRows {
                 if (found == captured_.end()) return;
                 const Slot& captured = slots_[found->second];
                 underTexture = captured.capture;
+                underX = underY = 0;
                 generation = captured.under.generation;
                 sourceWidth = captured.captureWidth;
                 sourceHeight = captured.captureHeight;
             }
-            if (layered) {
-                WGPUTextureView scratchView = layer(width, height);
-                copy(encoder, target, layerTexture(width, height), area);
-                targetView = scratchView;
-            }
-            variable(encoder, slot, generation, material, fields, affine, clip, underTexture, targetView,
-                     width, height, sourceWidth, sourceHeight);
+            variable(encoder, slot, generation, material, fields, affine, clip, underTexture, underX, underY,
+                     into, sourceWidth, sourceHeight);
+            if (scratch.texture && !layered) leave(encoder, scratch, target, area);
             return;
         }
         SharedBackdrop& bd = backdropAt(backdropSlot);
@@ -252,19 +218,15 @@ class GlassRows {
             bd.under.height = height;
         }
         bd.under.generation = generation;
-        if (layered) {
-            WGPUTextureView scratchView = layer(width, height);
-            WGPUTexture scratchTex = layerTexture(width, height);
-            copy(encoder, target, scratchTex, area);
-            target = scratchTex;
-            targetView = scratchView;
-        }
+        const GlassTarget into = enter(encoder, scratch, target, area);
         GlassDraw draw;
         if (!pose(material, fields, affine, clip, width, height, draw)) return;
+        shift(draw.matrix, draw.clip, into);
         // the view is the caller's and lives for this encode only
         bd.under.view = under;
-        glass_.encode(encoder, target, targetView, width, height, draw, bd.under, minDepth);
+        glass_.encode(encoder, into.texture, into.view, into.width, into.height, draw, bd.under, minDepth);
         bd.under.view = nullptr;
+        if (scratch.texture && !layered) leave(encoder, scratch, target, area);
     }
 
     // a displacement group: `content`, its rows as drawn at `affine` (layer pixels to target
@@ -285,16 +247,32 @@ class GlassRows {
  private:
     static constexpr int kSlotIdleEncodes = 1800;
 
+    // where a glass draws: `scratch`, holding the target's pixels in `area` from its own corner on,
+    // or the target itself where there is none
+    GlassTarget enter(WGPUCommandEncoder encoder, GlassTarget scratch, const GlassTarget& target,
+                      const int* area) {
+        if (!scratch.texture) return target;
+        copy(encoder, target.texture, area[0] - target.x, area[1] - target.y, scratch.texture, 0, 0, area);
+        scratch.x = area[0];
+        scratch.y = area[1];
+        return scratch;
+    }
+
+    // the scratch's pixels back into the target
+    void leave(WGPUCommandEncoder encoder, const GlassTarget& scratch, const GlassTarget& target,
+               const int* area) {
+        copy(encoder, scratch.texture, 0, 0, target.texture, area[0] - target.x, area[1] - target.y, area);
+    }
+
+    // surface pixels to the pixels of the texture `into`
+    static void shift(double* matrix, double* clip, const GlassTarget& into) {
+        matrix[2] -= into.x;
+        matrix[5] -= into.y;
+        for (int i = 0; i < 4; i++) clip[i] -= i & 1 ? into.y : into.x;
+    }
+
     struct SharedBackdrop {
         GlassBackdrop under;
-        bool used = false;
-        int idle = 0;
-    };
-
-    struct LayerScratch {
-        uint32_t width = 0, height = 0;
-        WGPUTexture texture = nullptr;
-        WGPUTextureView view = nullptr;
         bool used = false;
         int idle = 0;
     };
@@ -393,11 +371,11 @@ class GlassRows {
         procs_.commandEncoderCopyTextureToTexture(encoder, &source, &destination, &extent);
     }
 
-    // a variable blur: its capture of `under` brought current, then drawn over `targetView`
+    // a variable blur: its capture of `under` brought current, then drawn over `into`
     void variable(WGPUCommandEncoder encoder, Slot& slot, uint64_t generation, const GlassMaterial& material,
                   const double* fields, const double* affine, const double* clip, WGPUTexture under,
-                  WGPUTextureView targetView, uint32_t width, uint32_t height,
-                  uint32_t sourceWidth, uint32_t sourceHeight) {
+                  int underX, int underY, const GlassTarget& into, uint32_t sourceWidth,
+                  uint32_t sourceHeight) {
         int crop[4];
         if (!under || !poseVariable(material, fields, affine, sourceWidth, sourceHeight, crop)) return;
         // the capture keeps a transparent margin, so its linear reads past the region fade as the
@@ -435,7 +413,7 @@ class GlassRows {
             procs_.renderPassEncoderRelease(cleared);
             WGPUTexelCopyTextureInfo source = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
             source.texture = under;
-            source.origin = {static_cast<uint32_t>(crop[0]), static_cast<uint32_t>(crop[1]), 0};
+            source.origin = {static_cast<uint32_t>(crop[0] - underX), static_cast<uint32_t>(crop[1] - underY), 0};
             WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
             destination.texture = slot.capture;
             destination.origin = {margin, margin, 0};
@@ -472,8 +450,11 @@ class GlassRows {
             const WGPUExtent3D extent = {1, 384, 1};
             procs_.queueWriteTexture(queue_, &destination, rgba.data(), rgba.size(), &layout, &extent);
         }
-        glass_.variableBlur(encoder, targetView, width, height, variableInput_.data(), variableMatrix_, clip,
-                            slot.under, margin, slot.maskView);
+        double bounds[4];
+        std::copy(clip, clip + 4, bounds);
+        shift(variableMatrix_, bounds, into);
+        glass_.variableBlur(encoder, into.view, into.width, into.height, variableInput_.data(), variableMatrix_,
+                            bounds, slot.under, margin, slot.maskView);
         slot.under.view = nullptr;
     }
 
@@ -508,32 +489,15 @@ class GlassRows {
         return slots_[ordinal];
     }
 
-    void releaseLayer(LayerScratch& scratch, bool destroy = false) {
-        if (scratch.view) procs_.textureViewRelease(scratch.view);
-        if (scratch.texture) {
-            if (destroy) procs_.textureDestroy(scratch.texture);
-            procs_.textureRelease(scratch.texture);
-        }
-        scratch = LayerScratch{};
-    }
-
-    WGPUTexture texture(uint32_t width, uint32_t height) {
-        WGPUTextureDescriptor descriptor = WGPU_TEXTURE_DESCRIPTOR_INIT;
-        descriptor.size = {width, height, 1};
-        descriptor.format = format_;
-        descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding |
-                           WGPUTextureUsage_CopySrc | WGPUTextureUsage_CopyDst;
-        return procs_.deviceCreateTexture(device_, &descriptor);
-    }
-
-    // `area` (left, top, right, bottom) of `from` into the same pixels of `to`
-    void copy(WGPUCommandEncoder encoder, WGPUTexture from, WGPUTexture to, const int* area) {
+    // `area`'s size (left, top, right, bottom) of pixels from one corner in `from` to another in `to`
+    void copy(WGPUCommandEncoder encoder, WGPUTexture from, uint32_t fromX, uint32_t fromY, WGPUTexture to,
+              uint32_t toX, uint32_t toY, const int* area) {
         WGPUTexelCopyTextureInfo source = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
         source.texture = from;
-        source.origin = {static_cast<uint32_t>(area[0]), static_cast<uint32_t>(area[1]), 0};
+        source.origin = {fromX, fromY, 0};
         WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
         destination.texture = to;
-        destination.origin = source.origin;
+        destination.origin = {toX, toY, 0};
         const WGPUExtent3D extent = {static_cast<uint32_t>(area[2] - area[0]), static_cast<uint32_t>(area[3] - area[1]), 1};
         procs_.commandEncoderCopyTextureToTexture(encoder, &source, &destination, &extent);
     }
@@ -559,7 +523,6 @@ class GlassRows {
     WGPUTextureFormat format_;
     GlassProgram<Procs> glass_;
     std::vector<SharedBackdrop> backdrops_;
-    std::vector<LayerScratch> layers_;
     std::vector<Slot> slots_;
     // each capture layer drawn so far this frame, by its id, at its slot
     std::map<uint32_t, size_t> captured_;

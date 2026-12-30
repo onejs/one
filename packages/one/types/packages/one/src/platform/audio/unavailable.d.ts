@@ -1,6 +1,9 @@
-import type { AudioPlaybackStatus, AudioPlayOptions, AudioRecordingPermission, AudioRecordingResult, AudioRecordingStatus, AudioInterruptionEvent, AudioNowPlayingInfo, AudioRemoteCommandEvent } from "./contracts.js";
-export type { AudioPlaybackState, AudioPlaybackStatus, AudioPlayOptions, AudioRecordingPermission, AudioRecordingResult, AudioRecordingState, AudioRecordingStatus, AudioInterruptionEvent, AudioInterruptionType, AudioNowPlayingInfo, AudioRemoteCommandEvent, AudioRemoteCommandType, } from "./contracts.js";
+import { AudioBusyError, AudioPermissionError } from "../errors.js";
+import type { AudioPlaybackStatus, AudioPlayOptions, AudioRecordingPermission, AudioRecordingResult, AudioRecordingStatus, AudioInterruptionEvent, AudioNowPlayingInfo, AudioRemoteCommandEvent, Microphone, MicrophoneOptions } from "./contracts.js";
+export type { AudioPlaybackState, AudioPlaybackStatus, AudioPlayOptions, AudioRecordingPermission, AudioRecordingResult, AudioRecordingState, AudioRecordingStatus, AudioInterruptionEvent, AudioInterruptionType, AudioNowPlayingInfo, AudioRemoteCommandEvent, AudioRemoteCommandType, Microphone, MicrophoneChunk, MicrophoneEndReason, MicrophoneOptions, } from "./contracts.js";
 export declare const Audio: Readonly<{
+    PermissionError: typeof AudioPermissionError;
+    BusyError: typeof AudioBusyError;
     getRecordingPermissionStatus: () => Promise<AudioRecordingPermission>;
     requestRecordingPermission: () => Promise<AudioRecordingPermission>;
     play: (_uri: string, _options?: AudioPlayOptions) => Promise<AudioPlaybackStatus>;
@@ -14,6 +17,7 @@ export declare const Audio: Readonly<{
     pauseRecording: () => Promise<AudioRecordingStatus>;
     resumeRecording: () => Promise<AudioRecordingStatus>;
     stopRecording: () => Promise<AudioRecordingResult>;
+    startMicrophone: (_options: MicrophoneOptions) => Promise<Microphone>;
     watchInterruptions: (onEvent: (event: AudioInterruptionEvent) => void) => (() => void);
     setNowPlayingInfo: (_info: AudioNowPlayingInfo) => Promise<void>;
     clearNowPlayingInfo: () => Promise<void>;

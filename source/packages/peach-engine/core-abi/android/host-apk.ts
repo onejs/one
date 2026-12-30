@@ -143,6 +143,7 @@ export function androidHostJavaSources({
     'PeachSpeech.java',
     'PeachSpeechSynthesis.java',
     'PeachAudio.java',
+    'PeachMicrophone.java',
     'PeachForegroundService.java',
     'PeachPasskeys.java',
     'PeachNotifications.java',
@@ -391,6 +392,7 @@ export async function packageAndroidHost({
       staging,
       activity,
       reactActivity,
+      !unsigned && !signing,
       devHost,
     )
     if (launcherSource) sources.push(launcherSource)

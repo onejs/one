@@ -36,6 +36,26 @@ export interface AudioRecordingResult {
   size: number
 }
 
+export type MicrophoneEndReason = 'stopped' | 'interrupted' | 'failed'
+
+export interface MicrophoneChunk {
+  // one channel, from -1 to 1
+  samples: Float32Array<ArrayBuffer>
+  // what the device really used, often 48000
+  sampleRate: number
+  // samples lost since the last chunk, because the app fell two seconds behind
+  dropped: number
+}
+
+export interface MicrophoneOptions {
+  onSamples: (chunk: MicrophoneChunk) => void
+  onEnd?: (reason: MicrophoneEndReason) => void
+}
+
+export interface Microphone {
+  stop(): void
+}
+
 export type AudioInterruptionType = 'began' | 'ended'
 
 export interface AudioInterruptionEvent {

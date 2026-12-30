@@ -1,25 +1,31 @@
 import { NSApplication, NSSharingServicePicker } from 'one/macos/AppKit'
 import { FileManager, NSError, NSURL, NSUserCancelledError } from 'one/macos/Foundation'
+import { oneError, type OneError } from '../errors'
+import type { OneErrorCode } from '../errorCodes'
 import type { ShareItem, ShareResult } from './contracts'
 import type { NSSharingService } from 'one/macos/AppKit'
 
 let busy = false
 
-function failure(code: string, detail: string): Error {
-  return Object.assign(new Error(`Share.share: ${detail}`), { code: `E_SHARE_${code}` })
+function failure(
+  code: Extract<OneErrorCode, `E_SHARE_${string}`>,
+  detail: string,
+): OneError {
+  return oneError(code, `Share.share: ${detail}`)
 }
 
 function itemsForPicker(items: ShareItem[]) {
-  if (!items.length) throw failure('ITEMS', 'at least one item is required')
+  if (!items.length) throw failure('E_SHARE_ITEMS', 'at least one item is required')
   return items.map(({ type, value }) => {
     if (type === 'text') {
-      if (!value.trim()) throw failure('ITEMS', 'text cannot be empty')
+      if (!value.trim()) throw failure('E_SHARE_ITEMS', 'text cannot be empty')
       return value
     }
-    if (type !== 'url' && type !== 'file') throw failure('ITEMS', 'invalid item type')
+    if (type !== 'url' && type !== 'file')
+      throw failure('E_SHARE_ITEMS', 'invalid item type')
     const url = NSURL.initString(value)
     if (!url?.scheme || url.isFileURL !== (type === 'file')) {
-      throw failure('URL', 'the item needs an absolute URL of its declared type')
+      throw failure('E_SHARE_URL', 'the item needs an absolute URL of its declared type')
     }
     if (type === 'file') {
       if (
@@ -27,23 +33,23 @@ function itemsForPicker(items: ShareItem[]) {
         url.query !== null ||
         url.fragment !== null
       )
-        throw failure('URL', 'a local file URL is required')
+        throw failure('E_SHARE_URL', 'a local file URL is required')
       const file = FileManager.default.fileExistsAtPathIsDirectory(url.path ?? '')
       if (!file.$ret || file.$out.isDirectory)
-        throw failure('FILE', 'the file does not exist or is a directory')
+        throw failure('E_SHARE_FILE', 'the file does not exist or is a directory')
     }
     return url
   })
 }
 
 async function share(items: ShareItem[]): Promise<ShareResult> {
-  if (busy) throw failure('BUSY', 'a share sheet is already open')
+  if (busy) throw failure('E_SHARE_BUSY', 'a share sheet is already open')
   busy = true
   try {
     const values = itemsForPicker(items)
     const app = await NSApplication.shared
     const view = await (await app.keyWindow)?.contentView
-    if (!view) throw failure('PRESENTATION', 'there is no active window')
+    if (!view) throw failure('E_SHARE_PRESENTATION', 'there is no active window')
     const bounds = await view.bounds
     const picker = NSSharingServicePicker.init(values)
     let selected: NSSharingService | undefined
@@ -65,7 +71,7 @@ async function share(items: ShareItem[]): Promise<ShareResult> {
                   native.code === NSUserCancelledError
                 )
                   resolve({ completed: false })
-                else reject(failure('FAILED', native.localizedDescription))
+                else reject(failure('E_SHARE_FAILED', native.localizedDescription))
               },
             }
           },

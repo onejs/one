@@ -22,6 +22,19 @@ export interface AudioRecordingResult {
     durationMs: number;
     size: number;
 }
+export type MicrophoneEndReason = 'stopped' | 'interrupted' | 'failed';
+export interface MicrophoneChunk {
+    samples: Float32Array<ArrayBuffer>;
+    sampleRate: number;
+    dropped: number;
+}
+export interface MicrophoneOptions {
+    onSamples: (chunk: MicrophoneChunk) => void;
+    onEnd?: (reason: MicrophoneEndReason) => void;
+}
+export interface Microphone {
+    stop(): void;
+}
 export type AudioInterruptionType = 'began' | 'ended';
 export interface AudioInterruptionEvent {
     type: AudioInterruptionType;

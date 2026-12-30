@@ -28,6 +28,8 @@ struct LayerBackdropCapture {
 };
 
 struct ShaderBackdrop {
+  // dawn drops a device's queue with the last handle to the device, and an open read ends on that queue.
+  wgpu::Device device;
   std::unique_ptr<std::remove_pointer_t<IOSurfaceRef>, decltype(&CFRelease)> pixels{nullptr, CFRelease};
   std::unique_ptr<std::remove_pointer_t<CGContextRef>, decltype(&CGContextRelease)> context{nullptr, CGContextRelease};
   wgpu::SharedTextureMemory memory;
@@ -61,6 +63,7 @@ struct ShaderBackdrop {
     }
 #endif
     reading = memory.BeginAccess(texture, &access) == wgpu::Status::Success;
+    this->device = device;
 #if !TARGET_OS_OSX
     drawnAt = 0;
 #endif

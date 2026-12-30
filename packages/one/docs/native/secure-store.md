@@ -219,7 +219,7 @@ async function readToken(): Promise<string | null> {
   try {
     return await One.SecureStore.getItem('session')
   } catch (error) {
-    if ((error as { code?: string }).code === 'E_SECURE_STORE_GET') {
+    if (error instanceof One.Error && error.code === 'E_SECURE_STORE_GET') {
       await One.SecureStore.deleteItem('session')
     }
     return null

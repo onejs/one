@@ -246,6 +246,8 @@ export function writeAndroidAppShell(
   output: string,
   activity: string,
   reactActivity: boolean,
+  // signed with the debug key, which no store accepts
+  testable: boolean,
   devHost?: string,
 ) {
   const android = app.android
@@ -537,6 +539,7 @@ public final class OneIconLauncherActivity extends Activity {
   ${hostQueries}
   <application android:label="@string/one_app_name" android:theme="@style/OneAppTheme" android:supportsRtl="true" android:appComponentFactory="dev.peach.core.PeachApplicationFactory" tools:replace="android:appComponentFactory" android:extractNativeLibs="${reactActivity}"${icon ? ` android:icon="${icon}"` : ''}${devHost ? ' android:networkSecurityConfig="@xml/one_dev_network"' : ''}>
     <profileable android:shell="true" />
+    ${testable ? '<meta-data android:name="one.testable" android:value="true" />' : ''}
     <activity android:name="${activity}" android:exported="true" android:launchMode="singleTask" android:screenOrientation="${orientation}" android:configChanges="fontScale|keyboard|keyboardHidden|layoutDirection|locale|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"${plain && app.pictureInPicture ? ' android:supportsPictureInPicture="true"' : ''} android:enableOnBackInvokedCallback="true">
       ${launcherSource ? '' : launcherFilter}
       ${[...schemes, ...appLinks, ...shareFilters].join('\n')}

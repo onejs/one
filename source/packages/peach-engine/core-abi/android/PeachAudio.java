@@ -179,6 +179,11 @@ final class PeachAudio {
   private long recordPauseBegin;
   private boolean recordPaused;
 
+  // kept after it stops, for the samples it still holds
+  private PeachMicrophone microphone;
+  private boolean microphoneOpen;
+  private AudioFocusRequest microphoneFocus;
+
   private boolean transientLoss;
   private AudioFocusRequest focusRequest;
   private final AudioManager.OnAudioFocusChangeListener focusListener = this::handleFocusChange;
@@ -243,6 +248,14 @@ final class PeachAudio {
         case "stopRecording":
           reply.accept(stopRecording().toString(), null);
           return;
+        case "startMicrophone":
+          startMicrophone();
+          reply.accept("null", null);
+          return;
+        case "stopMicrophone":
+          stopMicrophone();
+          reply.accept("null", null);
+          return;
         case "setNowPlayingInfo": {
           if (player == null) throw new Failure(E_STATE, "Audio.setNowPlayingInfo: the audio operation is not ready");
           JSONObject info = options.getJSONObject("info");
@@ -293,6 +306,9 @@ final class PeachAudio {
           value = id;
           break;
         }
+        case "readMicrophone":
+          value = microphone.read();
+          break;
         case "playerPlay":
           startManaged(managed(options.getString("playerId")));
           break;
@@ -407,6 +423,7 @@ final class PeachAudio {
     for (ManagedPlayer managed : managedPlayers.values()) releaseManaged(managed);
     managedPlayers.clear();
     teardownRecorder();
+    stopMicrophone();
     abandonFocus();
     syncService();
   }
@@ -675,15 +692,12 @@ final class PeachAudio {
       clearPlayer();
       abandonFocus();
     }
-    if (player != null || recorder != null)
+    if (player != null || recorder != null || microphoneOpen)
       throw new Failure(E_BUSY, "Audio.startRecording: stop the current audio operation first");
     File directory = new File(context.getCacheDir(), "one-native-audio");
     directory.mkdirs();
     File file = new File(directory, UUID.randomUUID() + ".m4a");
-    requestFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, new AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-        .build());
+    requestFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, speechAttributes());
     MediaRecorder fresh = new MediaRecorder(context);
     try {
       fresh.setAudioSource(MediaRecorder.AudioSource.MIC);
@@ -707,6 +721,35 @@ final class PeachAudio {
     recordPauseBegin = 0;
     recordPaused = false;
     return recordingStatus();
+  }
+
+  private void startMicrophone() throws Exception {
+    if (!isMicrophoneDeclared())
+      throw new Failure(E_MANIFEST, "Audio.startMicrophone: set native.app.audio.microphone");
+    if (!"granted".equals(permissionStatus()))
+      throw new Failure(E_PERMISSION, "Audio.startMicrophone: microphone permission is required");
+    if (recorder != null || microphoneOpen)
+      throw new Failure(E_BUSY, "Audio.startMicrophone: the microphone is already in use");
+    try {
+      microphone = new PeachMicrophone(main, event ->
+          emit.accept("@one/audio/microphone", JSONObject.quote(event)));
+    } catch (Exception failure) {
+      throw new Failure(E_FAILED, "Audio.startMicrophone: " + message(failure, "the microphone could not start"));
+    }
+    microphoneOpen = true;
+    // the app's own playback already holds the focus
+    if (focusRequest == null) {
+      requestFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, speechAttributes());
+      microphoneFocus = focusRequest;
+    }
+  }
+
+  private void stopMicrophone() {
+    if (!microphoneOpen) return;
+    microphoneOpen = false;
+    microphone.stop();
+    if (microphoneFocus != null && focusRequest == microphoneFocus) abandonFocus();
+    microphoneFocus = null;
   }
 
   private JSONObject pauseRecording() throws Exception {
@@ -767,6 +810,13 @@ final class PeachAudio {
     long now = SystemClock.elapsedRealtime();
     long paused = recordPausedTotal + (recordPaused ? now - recordPauseBegin : 0);
     return Math.max(0, now - recordBeginElapsed - paused);
+  }
+
+  private static AudioAttributes speechAttributes() {
+    return new AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build();
   }
 
   private void teardownRecorder() {
@@ -1076,6 +1126,8 @@ final class PeachAudio {
         } catch (Exception ignored) {
         }
       }
+      if (microphoneOpen && change != AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        emit.accept("@one/audio/microphone", JSONObject.quote("interrupted"));
       syncService();
       syncNowPlaying();
       emitEvent("interruption", "began", false);

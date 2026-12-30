@@ -1,3 +1,4 @@
+import { oneError, type OneError } from '../errors'
 import {
   Bundle,
   kLAErrorAppCancel,
@@ -10,6 +11,7 @@ import {
   LAContext,
   LAError,
 } from './sdk'
+import type { OneErrorCode } from '../errorCodes'
 import type { LocalAuthenticationStatus } from './contracts'
 
 const policy = 'deviceOwnerAuthenticationWithBiometrics'
@@ -26,10 +28,8 @@ function canEvaluatePolicy(): LocalAuthenticationStatus {
   }
 }
 
-function failure(code: string, detail: string): Error {
-  return Object.assign(new Error(`LocalAuthentication.evaluatePolicy: ${detail}`), {
-    code,
-  })
+function failure(code: OneErrorCode, detail: string, options?: ErrorOptions): OneError {
+  return oneError(code, `LocalAuthentication.evaluatePolicy: ${detail}`, options)
 }
 
 async function evaluatePolicy(reason: string): Promise<boolean> {
@@ -68,7 +68,11 @@ async function evaluatePolicy(reason: string): Promise<boolean> {
           : errorCode === kLAErrorPasscodeNotSet
             ? 'E_LOCAL_AUTH_PASSCODE_NOT_SET'
             : 'E_LOCAL_AUTH_FAILED'
-    throw failure(code, error instanceof Error ? error.message : 'authentication failed')
+    throw failure(
+      code,
+      error instanceof Error ? error.message : 'authentication failed',
+      { cause: error },
+    )
   }
 }
 

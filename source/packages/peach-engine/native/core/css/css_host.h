@@ -64,6 +64,9 @@ struct CssState {
   peach::css::ScaleFont scaleFont = nullptr;
   uint32_t colorTraits = 0;
   uint64_t generation = 0;
+  // rises when what is styled may have been seen: at a frame, at a read of style or layout, and at
+  // the first commit after React's layout effects
+  uint32_t seen = 1;
   bool reducedMotion = false;
   // peach_dom_capability flags
   uint32_t domCapabilities = 0;

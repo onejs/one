@@ -1,4 +1,5 @@
 import { callAndroidService, callAndroidServiceSync } from '../androidService'
+import { oneError } from '../errors'
 import { Calendar as unavailable, type CalendarEventInput } from './unavailable'
 import type {
   CalendarEvent,
@@ -32,11 +33,9 @@ export const Calendar = Object.freeze({
   listReminders: unavailable.listReminders,
   createReminder: (_input: ReminderInput): Promise<string> =>
     Promise.reject(
-      Object.assign(
-        new Error('Calendar.createReminder: Android has no reminders store'),
-        {
-          code: 'E_REMINDERS_UNAVAILABLE',
-        },
+      oneError(
+        'E_REMINDERS_UNAVAILABLE',
+        'Calendar.createReminder: Android has no reminders store',
       ),
     ),
   setReminderCompleted: unavailable.setReminderCompleted,

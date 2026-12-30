@@ -156,6 +156,7 @@ void updateReactKeyboardScroll(int rootSlot, peach_node editor, double keyboardT
 std::optional<std::array<double, 4>> reactKeyboardScrollInsets(peach_node scroll, bool client);
 // uikit's adjustedContentInset as the controller resolved it: top, left, bottom, right
 std::array<double, 4> adjustedScrollInsets(peach_node scroll);
+double pinnedHeaderTop(peach_node scroll);
 // the insets swiftui reads: a closed large title no longer counts
 std::array<double, 4> reportedScrollInsets(peach_node scroll);
 std::vector<ControllerAnchor> mountedAnchorFrames(peach_node scroll);

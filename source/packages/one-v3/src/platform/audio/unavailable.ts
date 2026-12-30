@@ -1,3 +1,4 @@
+import { AudioBusyError, AudioPermissionError } from '../errors'
 import { missingNativeBuild } from '../nativeError'
 import { validateCallback } from '../validateCallback'
 import type {
@@ -9,6 +10,8 @@ import type {
   AudioInterruptionEvent,
   AudioNowPlayingInfo,
   AudioRemoteCommandEvent,
+  Microphone,
+  MicrophoneOptions,
 } from './contracts'
 
 export type {
@@ -24,9 +27,15 @@ export type {
   AudioNowPlayingInfo,
   AudioRemoteCommandEvent,
   AudioRemoteCommandType,
+  Microphone,
+  MicrophoneChunk,
+  MicrophoneEndReason,
+  MicrophoneOptions,
 } from './contracts'
 
 export const Audio = Object.freeze({
+  PermissionError: AudioPermissionError,
+  BusyError: AudioBusyError,
   getRecordingPermissionStatus: (): Promise<AudioRecordingPermission> =>
     Promise.resolve('denied'),
   requestRecordingPermission: (): Promise<AudioRecordingPermission> =>
@@ -52,6 +61,10 @@ export const Audio = Object.freeze({
     Promise.resolve({ state: 'idle', durationMs: 0 }),
   stopRecording: (): Promise<AudioRecordingResult> =>
     Promise.reject(missingNativeBuild('Audio.stopRecording')),
+  startMicrophone: (_options: MicrophoneOptions): Promise<Microphone> =>
+    Promise.reject(
+      new Error('Audio.startMicrophone is available on iOS, Android and web'),
+    ),
   watchInterruptions: (
     onEvent: (event: AudioInterruptionEvent) => void,
   ): (() => void) => {

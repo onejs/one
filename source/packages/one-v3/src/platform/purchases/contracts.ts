@@ -36,6 +36,12 @@ export interface PurchaseTransaction {
 
 export type PurchaseStatus = 'purchased' | 'cancelled' | 'pending'
 
+export type PurchaseSyncStatus = 'synced' | 'cancelled'
+
+export interface PurchaseSyncResult {
+  status: PurchaseSyncStatus
+}
+
 export interface PurchaseResult {
   status: PurchaseStatus
   transaction?: PurchaseTransaction

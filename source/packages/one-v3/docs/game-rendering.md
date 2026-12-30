@@ -168,6 +168,8 @@ Scene.ReflectionProbe({ extent?: Vec3, blend?: number, intensity?: number,
 Scene.LightProbes({ counts?: Vec3, extent?: Vec3, blend?: number, intensity?: number,
   update?: 'once' | 'moved' | 'always', layers?: number })
 Scene.PlanarReflection({ scale?: number, layers?: number, clipBias?: number })
+Scene.ScreenSpaceReflections({ intensity?: number, maxDistance?: number, thickness?: number,
+  maxRoughness?: number, steps?: number })
 ```
 
 `Skybox` takes a cube texture. `rotation` is yaw in radians, and `intensity` scales its linear color. The camera's own skybox takes precedence over volumes. Otherwise the highest active volume priority selects the skybox, with weight breaking ties and blending it over the resolved sky.
@@ -201,6 +203,7 @@ Scene.material(options?: {
   color?: Vec4, colorTexture?: number,
   roughness?: number, metalness?: number,
   ormTexture?: number, normalTexture?: number, normalScale?: number,
+  detailNormalTexture?: number, detailScale?: number, detailStrength?: number,
   emissive?: Vec3, emissiveTexture?: number,
   clearcoat?: number, clearcoatRoughness?: number,
   transmission?: number, ior?: number, thickness?: number,
@@ -218,26 +221,41 @@ Scene.mesh(geometry: Geometry | (() => Promise<Geometry>), options?: AssetOption
   lods?: readonly { mesh: number, below: number }[] }): number
 Scene.setMaterial(id: number, update: Partial<MaterialUpdate>): void
 Scene.texture(source: TextureSource | (() => Promise<TextureSource>), options?: TextureOptions & AssetOptions): number
+Scene.writeTexture(id: number, source: TextureWriteSource): void
 Scene.textureSlot(kind?: '2d' | 'cube' | '3d'): TextureSlot
 Scene.Model({ mesh: number, material: number, color?: Vec4, emissive?: number, custom?: Vec4 })
 Scene.materials.water(options?: WaterOptions, asset?: AssetOptions): number
 Scene.materials.ocean(options?: WaterOptions & { ocean?: TgpuFn }, asset?: AssetOptions): number
 Scene.materials.volume(options: { volume: TgpuFn, color?: Vec4, sort?: number, vertex?: TgpuFn,
   doubleSided?: boolean, alpha?: 'blend' | 'premultiplied' | 'add' }, asset?: AssetOptions): number
+Scene.materials.decal(options?: DecalOptions, asset?: AssetOptions): number
+Scene.Decal({ material: number, color?: Vec4, emissive?: number, custom?: Vec4 })
+Scene.decalMesh(): number
 ```
 
 ```typescript
-type TextureSource = string | Uint8Array | { width: number; height: number; depth?: number; data: Uint8Array }
+type TextureExternalImage = ImageBitmap | HTMLCanvasElement | OffscreenCanvas | HTMLVideoElement
+type TextureSource =
+  | string
+  | Uint8Array
+  | TextureExternalImage
+  | { width: number; height: number; depth?: number; data?: ArrayBufferView }
+type TextureWriteSource =
+  | TextureExternalImage
+  | { width: number; height: number; data: ArrayBufferView }
 type TextureOptions = {
   kind?: '2d' | 'cube' | '3d'
   colorSpace?: 'linear' | 'srgb'
   mipmaps?: boolean
+  format?: TextureFormat
   sampler?: { addressModeU?, addressModeV?, addressModeW?, minFilter?, magFilter?, mipmapFilter? }
 }
 type TextureBinding = { slot: TextureSlot; texture: number }
 ```
 
-Texture strings are URLs. Bytes can contain a PNG or JPEG, and the object form accepts tightly packed RGBA8 pixels. `kind` defaults to `'2d'`. Cube textures use six consecutive square layers in `+X`, `-X`, `+Y`, `-Y`, `+Z`, `-Z` order. For 3D textures, `depth` is the number of slices. Mipmaps default on for 2D and cube textures. Sampler fields use WebGPU values.
+Texture strings are URLs. Bytes can contain a PNG or JPEG, and the object form accepts tightly packed pixels matching `format` (RGBA8 when omitted) or no `data` for an empty GPU texture. `kind` defaults to `'2d'`. Cube textures use six consecutive square layers in `+X`, `-X`, `+Y`, `-Y`, `+Z`, `-Z` order. For 3D textures, `depth` is the number of slices. Mipmaps default on for 2D and cube textures. Sampler fields use WebGPU values.
+
+`Scene.writeTexture` replaces an existing loaded, uncompressed 2D texture in place from pixels or an external image surface (recreating the GPU texture if its dimensions changed and rebuilding mipmaps when enabled). It keeps a reference to `source` until the texture uploads or re-uploads, so keep external images open and pixel buffers unchanged until the next write or asset release. Same-size writes do not wake a `present="on-demand"` view by themselves; call `world.requestRender()`. Canvas and video are web sources, while native targets accept `ImageBitmap` (IOSurface-backed on Apple platforms) and pixel buffers.
 
 A URL or bytes can also be a KTX2 file with Basis Universal data, and `Scene.glb` reads models that use them through `KHR_texture_basisu`. Such a texture stays compressed on the GPU, where it takes a quarter of the memory of a PNG or JPEG. Its width and height must divide by 4, and its mipmaps come from the file, so encode them in, for example with `basisu -ktx2 -uastc -mipmap texture.png`. The converter loads the first time a game uses such a file. KTX2 works on the web, iOS and Android. macOS and the browser simulator do not have the converter yet.
 
@@ -260,7 +278,57 @@ Color and emissive maps default to sRGB. ORM maps use occlusion, roughness and m
 
 The vertex hook receives world position and normal after hierarchy and billboard placement, the `local` position in the mesh's own space (after skinning), and the `transform` matrix that takes `local` to `world`, composed with any `Instances` placement. Displace `local` and multiply by `transform` to move a vertex in the model's own space. `instance` contains the model's `custom` value. Blended materials draw after opaque and masked geometry while testing depth. Depth writes default to off for blends, and lower `sort` values draw earlier within the transparent pass. Premultiplied output multiplies the shaded RGB by alpha before blending.
 
-The light hook replaces the built-in physically based response to each directional, point and spot light, like Godot's `light()` function or a three.js lighting model's `direct()`. It runs once per light per lit pixel and returns the light reflected toward the eye. `Scene.LightInput` holds the `albedo`, `normal`, `view` and `world` the surface hook produced, plus `roughness` and `metalness`. It also holds the `direction` toward the light, the light's `color` (intensity, distance and cone falloff included, shadowing not), and `shadow` from 0 to 1. Ambient, environment light, clearcoat and area lights keep the built-in response. Unlit materials ignore the hook, and materials without one compile exactly as before. A cartoon look, for example, bands `dot(normal, direction) * shadow` into flat steps.
+The `light` hook returns the direct light reflected toward the eye. It runs once per directional, point or spot light and once per sample of a rectangular area light. `Scene.LightInput` carries the surface's `albedo`, `normal`, `view`, `world`, `roughness` and `metalness`. The light's `direction` points toward it. Its `color` includes intensity, distance, cone falloff and sample weight. Multiply by `shadow` for visibility from 0 to 1. Area samples have `shadow = 1` and a roughness adjusted for the sample footprint. Ambient light, environment reflections, probe lighting and clearcoat keep their built-in responses. Unlit materials skip this hook.
+
+### Shading functions
+
+Pass functions from `Scene.shading` to a TypeGPU hook with `$uses`. Use unit vectors in the same coordinate space. `Scene.SurfaceInput.geometricNormal` is the interpolated world normal before the normal map. Lit materials flip it on back faces. Unlit materials keep the vertex orientation. `normal` includes the map.
+
+| Function | Result |
+| --- | --- |
+| `curvature(world, normal)` | Root mean square change of the normal per world unit. Call it in uniform control flow in `surface`, where screen derivatives are available. |
+| `diffuseProfile(cosine, width)` | RGB cosine response integrated over a parabolic diffusion profile. Widths clamp to 0–1. A zero width gives ordinary clamped cosine. |
+| `ggx(normal, view, light, roughness, f0)` | One specular lobe with RGB reflectance at normal incidence and perceptual roughness clamped to 0.04–1. Includes the light cosine. |
+
+For skin, use a longer diffusion distance for red light. Multiply the distances by curvature to soften the transition into shadow around a nose or ear. This local approximation keeps pores in the highlights. It does not blur across cast shadows or trace light through the mesh. A TypeGPU private variable carries each fragment's values from `surface` into its light loop.
+
+```ts
+import { GPU, Scene } from 'one/game'
+import tgpu from 'typegpu'
+
+const { curvature, diffuseProfile, ggx } = Scene.shading
+const geometric = tgpu.privateVar(GPU.vec3f)
+const width = tgpu.privateVar(GPU.vec3f)
+const detail = tgpu.privateVar(GPU.vec3f)
+
+const surface = GPU.fn([Scene.SurfaceInput], Scene.Surface)`(p: Input) -> Output {
+  geometric = p.geometricNormal;
+  let radius = vec3f(0.003, 0.00126, 0.00069);
+  width = radius * curvature(p.world, geometric);
+  detail = radius / (radius + 0.00065);
+  return Output(p.color, p.normal, p.roughness, p.metalness, p.emissive, p.occlusion);
+}`.$uses({ Input: Scene.SurfaceInput, Output: Scene.Surface, geometric, width, detail, curvature })
+
+const light = GPU.fn([Scene.LightInput], GPU.vec3f)`(p: Light) -> vec3f {
+  let n = p.normal;
+  let v = p.view;
+  let l = p.direction;
+  let cosine = mix(vec3f(dot(n, l)), vec3f(dot(geometric, l)), detail);
+  let f0 = vec3f(0.02777778);
+  let base = (1.0 - f0) * p.albedo * diffuseProfile(cosine, width) / 3.14159265;
+  let oil = ggx(n, v, l, max(0.12, p.roughness * 0.72), f0);
+  let tissue = ggx(n, v, l, p.roughness * 1.35, f0);
+  return (base + mix(tissue, oil, 0.28)) * p.color * p.shadow;
+}`.$uses({ Light: Scene.LightInput, geometric, width, detail, diffuseProfile, ggx })
+
+export function skin(colorTexture: number, normalTexture: number) {
+  return Scene.material({
+    surface, light, colorTexture, normalTexture, normalScale: 0.67, roughness: 0.45, ior: 1.4,
+  })
+}
+```
+
+### Material layers
 
 Clearcoat and transmission follow glTF's `KHR_materials_clearcoat`, `KHR_materials_transmission`, `KHR_materials_ior` and `KHR_materials_volume`, and `Scene.glb` imports them. `clearcoat` adds a dielectric layer with its own `clearcoatRoughness` over the base surface. `transmission` lets light through the surface: the material draws after opaque geometry and refracts what is behind it by `ior` over `thickness` world units, blurs it with roughness, and tints it toward `attenuationColor` once light has travelled `attenuationDistance` (unset means no tint). Transmission is independent of `alpha`, never writes depth (`depthWrite: true` throws), and sees only opaque and masked geometry, not other transparent surfaces. `specular` follows `KHR_materials_specular`'s `specularFactor`: it scales a non-metal's reflectance, which `ior` sets at normal incidence (0.04 at the default 1.5). `environmentIntensity` scales the environment light a material receives, diffuse and specular.
 
@@ -269,6 +337,16 @@ Set `tonemapped: false` for screens, UI and video inside a lit scene. Exposure s
 Water materials accept the surface, texture and vertex options of `Scene.material` and use alpha blending. They refract opaque color through the scene depth and sample a `PlanarReflection` when one is present. An optional `liquid(color: vec4f, world: vec3f, normal: vec3f, view: vec3f, time: f32, depth: f32) -> vec4f` hook tints the final water or adds foam. The ocean uses spectral displacement and takes an optional `ocean(world: vec3f, time: f32) -> vec3f` hook that returns swell scale, chop scale and additional height.
 
 Use a proxy mesh for a volumetric material. The `volume(color: vec4f, entry: vec3f, ray: vec3f, time: f32) -> vec4f` hook integrates the local-space ray from the proxy surface and returns linear color and opacity. Volumes default to alpha blending. Set `alpha: 'add'` for emissive light beams.
+
+### Projected decals, detail normals, SSR, and world motion
+
+`Scene.materials.decal` projects a material onto opaque geometry inside a unit box (`Scene.Decal({ material })` or `Scene.Instances({ mesh: Scene.decalMesh(), material })`) by reading opaque scene depth without z-fighting. `angleFade` fades projections on steep surfaces relative to the box `+Y` axis, and `edgeFade` softens the box edges. Decals participate in direct lights, shadows, GI, fog, and bloom.
+
+`detailNormalTexture` blends a tiled high-frequency normal map over the base normal using `detailScale` and `detailStrength`, fading automatically with screen-space derivatives so distant surfaces do not shimmer.
+
+`Scene.ScreenSpaceReflections` attaches to a camera or `Scene.Volume` to layer forward half-resolution screen-space reflections over reflection probes and sky IBL. Surfaces with roughness at or above `maxRoughness` skip raymarching, and rays that leave the screen fall back smoothly to reflection probes and environment light.
+
+`Scene.motion` exports composable TypeGPU helpers for living worlds: `windSway(world, weight, direction, strength, gustiness, time)`, `cloudShadow(world, sunDir, windOffset, coverage, softness)`, `waterCaustics(world, normal, sunDir, time, scale)`, `microGrain(world, normal, scale, strength)`, and `blendDetailNormal(base, detail, strength)`.
 
 ## Post-processing and GPU particles
 

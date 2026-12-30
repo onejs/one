@@ -425,6 +425,19 @@ export const PlanarReflection = renderComponent(
   'PlanarReflection',
 )
 
+/** forward screen-space reflections layered over reflection probes and sky IBL */
+export const ScreenSpaceReflections = renderComponent(
+  {
+    intensity: d.f32,
+    maxDistance: d.f32,
+    thickness: d.f32,
+    maxRoughness: d.f32,
+    steps: d.u32,
+  },
+  { intensity: 1, maxDistance: 16, thickness: 0.35, maxRoughness: 0.55, steps: 16 },
+  'ScreenSpaceReflections',
+)
+
 // picking and input targeting
 
 export const PickableRaw = renderComponent(
@@ -514,6 +527,12 @@ type MaterialTextures = {
   ormTexture?: number
   normalTexture?: number
   normalScale?: number
+  /** tiled high-frequency normal map blended over the base normal with automatic distance fade */
+  detailNormalTexture?: number
+  /** UV repeat scale for detailNormalTexture. default 8 */
+  detailScale?: number
+  /** normal blend weight for detailNormalTexture. default 0.35 */
+  detailStrength?: number
   emissiveTexture?: number
   textures?: readonly TextureBinding[]
   buffers?: readonly BufferBinding[]
@@ -556,7 +575,12 @@ export type MaterialOptions = MaterialTextures & {
   light?: TgpuFn
 }
 
-type MaterialHooks = { volume?: TgpuFn; liquid?: TgpuFn; ocean?: TgpuFn }
+type MaterialHooks = {
+  volume?: TgpuFn
+  liquid?: TgpuFn
+  ocean?: TgpuFn
+  decal?: { angleFade: number; edgeFade: number }
+}
 
 export type Material = MaterialTextures &
   MaterialHooks & {
@@ -761,6 +785,7 @@ function materialDependencies(mat: Material) {
     !mat.colorTexture &&
     !mat.ormTexture &&
     !mat.normalTexture &&
+    !mat.detailNormalTexture &&
     !mat.emissiveTexture &&
     !mat.gltf?.occlusion &&
     !mat.textures?.length &&
@@ -771,6 +796,7 @@ function materialDependencies(mat: Material) {
     if (mat.colorTexture) visit(mat.colorTexture)
     if (mat.ormTexture) visit(mat.ormTexture)
     if (mat.normalTexture) visit(mat.normalTexture)
+    if (mat.detailNormalTexture) visit(mat.detailNormalTexture)
     if (mat.emissiveTexture) visit(mat.emissiveTexture)
     if (mat.gltf?.occlusion) visit(mat.gltf.occlusion)
     if (mat.textures) for (const binding of mat.textures) visit(binding.texture)
@@ -811,6 +837,9 @@ export function registerMaterial(
     ormTexture: options.ormTexture,
     normalTexture: options.normalTexture,
     normalScale: options.normalScale,
+    detailNormalTexture: options.detailNormalTexture,
+    detailScale: options.detailScale,
+    detailStrength: options.detailStrength,
     emissiveTexture: options.emissiveTexture,
     textures: options.textures?.map(({ slot, texture }) => ({ slot, texture })),
     buffers: options.buffers?.map(({ slot, buffer }) => ({ slot, buffer })),
@@ -878,6 +907,9 @@ export function setMaterial(id: number, update: Partial<MaterialUpdate>) {
     ormTexture: update.ormTexture,
     normalTexture: update.normalTexture,
     normalScale: update.normalScale,
+    detailNormalTexture: update.detailNormalTexture,
+    detailScale: update.detailScale,
+    detailStrength: update.detailStrength,
     emissiveTexture: update.emissiveTexture,
     textures: update.textures?.map(({ slot, texture }) => ({ slot, texture })),
     buffers: update.buffers?.map(({ slot, buffer }) => ({ slot, buffer })),

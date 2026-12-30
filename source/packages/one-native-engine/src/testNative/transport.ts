@@ -108,12 +108,34 @@ export function string(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
-export function validateNativeOpen(options: OpenOptions) {
+// a script that answers the test's requests in the app and sends the others to the network
+export function fetchStubScript(stubs: NonNullable<OpenOptions['fetch']>) {
+  const answers = Object.fromEntries(
+    Object.entries(stubs).map(([key, answer]) => [
+      URL.canParse(key) ? new URL(key).href : key,
+      answer,
+    ]),
+  )
+  return `{
+  const answers = ${JSON.stringify(answers)}, network = globalThis.fetch
+  globalThis.fetch = Object.assign(async (input, init) => {
+    const href = input instanceof Request ? input.url : String(input)
+    const url = URL.canParse(href) && new URL(href)
+    const answer = url && (answers[url.href] ?? answers[url.pathname + url.search])
+    if (!answer) return network(input, init)
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
+    signal?.throwIfAborted()
+    return new Response(answer.body, answer)
+  }, network)
+}`
+}
+
+export function validateNativeOpen(options: OpenOptions, target: NativeTarget) {
   if (
     options.width !== undefined ||
     options.height !== undefined ||
     options.storage ||
-    options.fetch ||
+    (options.fetch && target !== 'ios' && target !== 'android') ||
     options.clipboard !== undefined ||
     options.confirm !== undefined ||
     options.prompt !== undefined

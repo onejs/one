@@ -1,17 +1,17 @@
+import { LocationPermissionError, LocationUnavailableError, type OneError } from "../errors.js";
 import type { LocationPermissionStatus, LocationPosition, LocationPlace, LocationRegion, RegionCenter, RegionState } from "./contracts.js";
 export type { LocationPermissionStatus, LocationPosition, LocationPlace, LocationRegion, RegionCenter, RegionState, };
-type LocationWatchError = Error & {
-    code: string;
-};
 export interface RegionSubscription {
     remove(): void;
 }
 declare function current(): Promise<LocationPosition>;
 export declare const Location: Readonly<{
+    PermissionError: typeof LocationPermissionError;
+    UnavailableError: typeof LocationUnavailableError;
     getPermissionStatus: () => LocationPermissionStatus;
     requestWhenInUsePermission: () => Promise<LocationPermissionStatus>;
     getCurrentPosition: typeof current;
-    watchPosition: (onPosition: (value: LocationPosition) => void, onError: (error: LocationWatchError) => void, options?: {
+    watchPosition: (onPosition: (value: LocationPosition) => void, onError: (error: OneError) => void, options?: {
         background?: boolean;
     }) => (() => void);
     geocodeAddress: (_address: string) => Promise<LocationPlace[]>;

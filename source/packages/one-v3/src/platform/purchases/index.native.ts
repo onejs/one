@@ -1,3 +1,4 @@
+import { PurchaseConnectionError } from '../errors'
 import { rethrowNativeError } from '../nativeError'
 import { createNativeService, isAndroid, isIOS } from '../serviceDriver.native'
 import { validateCallback } from '../validateCallback'
@@ -6,6 +7,7 @@ import type {
   PurchaseFinishOptions,
   PurchaseProduct,
   PurchaseResult,
+  PurchaseSyncResult,
   PurchaseTransaction,
   PurchaseUpdate,
 } from './contracts'
@@ -15,7 +17,9 @@ export type {
   PurchaseProduct,
   PurchaseProductType,
   PurchaseResult,
+  PurchaseSyncResult,
   PurchaseStatus,
+  PurchaseSyncStatus,
   PurchaseTransaction,
   PurchaseUpdate,
   PurchaseUpdateStatus,
@@ -61,8 +65,13 @@ function addTransactionListener(onUpdate: (update: PurchaseUpdate) => void): () 
   return native().addTransactionListener(onUpdate)
 }
 
-function sync(): Promise<void> {
-  return native().sync().catch(rethrowNativeError)
+function sync(): Promise<PurchaseSyncResult> {
+  return native()
+    .sync()
+    .then(
+      (cancelled) => ({ status: cancelled ? 'cancelled' : 'synced' }),
+      rethrowNativeError,
+    )
 }
 
 function showManageSubscriptions(): Promise<void> {
@@ -70,6 +79,7 @@ function showManageSubscriptions(): Promise<void> {
 }
 
 export const Purchases = Object.freeze({
+  ConnectionError: PurchaseConnectionError,
   getProducts,
   purchase,
   getCurrentEntitlements,

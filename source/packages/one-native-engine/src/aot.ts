@@ -765,6 +765,7 @@ export async function writeNativeAotGraph(
   await writeFile(
     entryFile,
     [
+      '// @ts-nocheck',
       ...graph.modules
         .filter(
           (module) =>

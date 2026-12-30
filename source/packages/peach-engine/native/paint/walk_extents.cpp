@@ -756,17 +756,18 @@ ExtentTables<RetainedExtent, 4> retainedExtents;
 InkExtent computePaintExtent(int slot, double x, double y, double w, double h,
                              bool skipPortalViews, bool subtree, bool transform,
                              bool includeChildren, double ancestors, bool applyFilter,
-                             bool skipPromoted) {
+                             bool skipPromoted, bool letters) {
     if (std::isnan(ancestors)) ancestors = ancestorGeneration(slot);
     return placePaintExtent(intrinsicPaintExtent(slot, w, h, subtree, ancestors), slot, x, y, w, h,
                             skipPortalViews, subtree, transform, includeChildren, ancestors,
-                            applyFilter, skipPromoted);
+                            applyFilter, skipPromoted, letters);
 }
 
 InkExtent placePaintExtent(const IntrinsicPaintExtent& record, int slot,
                            double x, double y, double w, double h, bool skipPortalViews,
                            bool subtree, bool transform, bool includeChildren,
-                           double ancestors, bool applyFilter, bool skipPromoted) {
+                           double ancestors, bool applyFilter, bool skipPromoted,
+                           bool letters) {
     const int flags = record.flags;
     const bool ancDep = (flags & kPaintExtentAncestors) != 0;
     const auto unknownExtent = [&](bool posDep = false, bool childAncDep = false) {
@@ -818,10 +819,19 @@ InkExtent placePaintExtent(const IntrinsicPaintExtent& record, int slot,
             if (vertical > top) top = vertical;
             if (vertical > bottom) bottom = vertical;
         }
-        const double pad = parameters[12];
-        const InkExtent box{true, x - left - pad, y - top - pad,
-                            x + w + right + pad, y + h + bottom + pad,
-                            parameters[14] != 0, false, ancDep};
+        // the pad reserves a font size on every side for glyphs past the line box
+        auto* text = letters && paintFieldSelection(slot) < 0 ? textRecord(slot) : nullptr;
+        if (text && !text->paragraph && !text->attributed) text = nullptr;
+        const double pad = text ? 0 : parameters[12];
+        InkExtent box{true, x - left - pad, y - top - pad,
+                      x + w + right + pad, y + h + bottom + pad,
+                      parameters[14] != 0, false, ancDep};
+        if (text) {
+            const SkRect& drawn = textLetters(*text);
+            if (!drawn.isEmpty())
+                box.join({true, x + drawn.fLeft - left, y + drawn.fTop - top,
+                          x + drawn.fRight + right, y + drawn.fBottom + bottom});
+        }
         if (parameters[19] != 0) extent.join(box);
         else extent = box;
     }
@@ -878,7 +888,7 @@ InkExtent placePaintExtent(const IntrinsicPaintExtent& record, int slot,
             const InkExtent ce = skipPromoted
                 ? computePaintExtent(child, childX + d[kX], childY + d[kY],
                                      d[kWidth], d[kHeight], skipPortalViews, true, true, true,
-                                     childAncestors, true, true)
+                                     childAncestors, true, true, letters)
                 : paintExtent(child, childX + d[kX], childY + d[kY],
                               d[kWidth], d[kHeight], skipPortalViews, true,
                               childAncestors);
@@ -1173,7 +1183,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_scene_paint_extent(
     if (slot < 0) return 0;
     const InkExtent extent = (subtree & 2)
         ? computePaintExtent(slot, x, y, w, h, skipPortalViews != 0, (subtree & 1) != 0, false,
-                             true, NAN, (subtree & 4) == 0, (subtree & 8) != 0)
+                             true, NAN, (subtree & 4) == 0, (subtree & 8) != 0,
+                             (subtree & 16) != 0)
         : paintExtent(slot, x, y, w, h, skipPortalViews != 0, subtree != 0);
     paintExtentOutput[0] = extent.left;
     paintExtentOutput[1] = extent.top;

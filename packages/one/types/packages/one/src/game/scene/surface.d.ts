@@ -19,6 +19,7 @@ export declare const SurfaceInput: d.WgslStruct<{
     world: d.Vec3f;
     local: d.Vec3f;
     normal: d.Vec3f;
+    geometricNormal: d.Vec3f;
     view: d.Vec3f;
     uv: d.Vec2f;
     custom: d.Vec4f;

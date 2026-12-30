@@ -1,3 +1,4 @@
+import { OneError } from "./errors.js";
 import { openShare } from "./open/index.js";
 export { useAudioPlayer, useAudioPlayerStatus, useAudioSampleListener, } from "./audio/hooks.js";
 export { useBatteryLevel, useBatteryState, useLowPowerMode, usePowerState, } from "./battery/index.js";
@@ -23,6 +24,8 @@ export declare const platformServices: {
         requestPermission: () => Promise<import("./app-tracking/contracts.js").AppTrackingPermissionStatus>;
     }>;
     Audio: Readonly<{
+        PermissionError: typeof import("./errors.js").AudioPermissionError;
+        BusyError: typeof import("./errors.js").AudioBusyError;
         getRecordingPermissionStatus: () => Promise<import("./audio/contracts.js").AudioRecordingPermission>;
         requestRecordingPermission: () => Promise<import("./audio/contracts.js").AudioRecordingPermission>;
         play: (uri: string, options?: import("./publicTypes.js").AudioPlayOptions) => Promise<import("./audio/contracts.js").AudioPlaybackStatus>;
@@ -32,6 +35,7 @@ export declare const platformServices: {
         seek: (positionMs: number) => Promise<import("./audio/contracts.js").AudioPlaybackStatus>;
         stop: () => Promise<void>;
         startRecording: () => Promise<import("./audio/contracts.js").AudioRecordingStatus>;
+        startMicrophone: (options: import("./publicTypes.js").MicrophoneOptions) => Promise<import("./publicTypes.js").Microphone>;
         getRecordingStatus: () => Promise<import("./audio/contracts.js").AudioRecordingStatus>;
         pauseRecording: () => Promise<import("./audio/contracts.js").AudioRecordingStatus>;
         resumeRecording: () => Promise<import("./audio/contracts.js").AudioRecordingStatus>;
@@ -94,6 +98,7 @@ export declare const platformServices: {
         }) => void) => import("./brightness/types.js").BrightnessSubscription;
     }>;
     Browser: Readonly<{
+        BlockedError: typeof import("./errors.js").BrowserBlockedError;
         open: (url: string, options?: import("./browser/types.js").BrowserOpenOptions) => Promise<import("./browser/types.js").BrowserResult>;
         dismiss: () => Promise<import("./browser/types.js").BrowserResult>;
         openAuthSession: (url: string, redirectUrl?: string | null, options?: import("./browser/types.js").BrowserAuthSessionOptions) => Promise<import("./browser/types.js").BrowserAuthSessionResult>;
@@ -143,7 +148,11 @@ export declare const platformServices: {
         getDocument: (options?: import("./document-picker/types.js").DocumentPickerOptions) => Promise<import("./document-picker/types.js").DocumentPickerResult>;
         getDirectory: typeof import("./document-picker/directory.js").getDirectory;
     }>;
+    Error: typeof OneError;
     FileSystem: Readonly<{
+        NotFoundError: typeof import("./errors.js").FileNotFoundError;
+        ExistsError: typeof import("./errors.js").FileExistsError;
+        PermissionError: typeof import("./errors.js").FilePermissionError;
         getDirectories: () => import("./file-system/contracts.js").FileDirectories;
         getInfo: (uri: string) => Promise<import("./file-system/contracts.js").FileInfo>;
         readDirectory: (uri: string) => Promise<import("./file-system/contracts.js").FileEntry[]>;
@@ -169,6 +178,7 @@ export declare const platformServices: {
         transform: (uri: string, options?: import("./image-manipulator/index.js").ImageManipulatorOptions) => Promise<import("./image-manipulator/contracts.js").ImageTransformResult>;
     }>;
     ImagePicker: Readonly<{
+        PermissionError: typeof import("./errors.js").ImagePickerPermissionError;
         launchLibrary: (options?: import("./image-picker/types.js").ImagePickerOptions) => Promise<import("./image-picker/types.js").ImagePickerResult>;
         launchCamera: (options?: import("./image-picker/types.js").ImagePickerOptions) => Promise<import("./image-picker/types.js").ImagePickerResult>;
         getCameraPermissions: () => Promise<import("./image-picker/types.js").ImagePickerPermissionResponse>;
@@ -191,17 +201,20 @@ export declare const platformServices: {
         }) => void) => import("./light-sensor/types.js").LightSensorSubscription;
     }>;
     LocalAuthentication: Readonly<{
+        LockoutError: typeof import("./errors.js").LocalAuthenticationLockoutError;
+        NotEnrolledError: typeof import("./errors.js").LocalAuthenticationNotEnrolledError;
+        PasscodeNotSetError: typeof import("./errors.js").LocalAuthenticationPasscodeNotSetError;
         canEvaluatePolicy: () => import("./publicTypes.js").LocalAuthenticationStatus;
         evaluatePolicy: (_reason: string) => Promise<boolean>;
     }>;
     Localization: import("./localization/types.js").Localization;
     Location: Readonly<{
+        PermissionError: typeof import("./errors.js").LocationPermissionError;
+        UnavailableError: typeof import("./errors.js").LocationUnavailableError;
         getPermissionStatus: () => import("./location/contracts.js").LocationPermissionStatus;
         requestWhenInUsePermission: () => Promise<import("./location/contracts.js").LocationPermissionStatus>;
         getCurrentPosition: () => Promise<import("./location/contracts.js").LocationPosition>;
-        watchPosition: (onPosition: (value: import("./location/contracts.js").LocationPosition) => void, onError: (error: Error & {
-            code: string;
-        }) => void, options?: {
+        watchPosition: (onPosition: (value: import("./location/contracts.js").LocationPosition) => void, onError: (error: OneError) => void, options?: {
             background?: boolean;
         }) => (() => void);
         geocodeAddress: (_address: string) => Promise<import("./location/contracts.js").LocationPlace[]>;
@@ -221,14 +234,16 @@ export declare const platformServices: {
         directions: (_origin: import("./map-services/contracts.js").MapCoordinate, _destination: import("./map-services/contracts.js").MapCoordinate, _transport?: import("./map-services/contracts.js").MapTransport) => Promise<import("./map-services/contracts.js").MapRoute>;
     }>;
     Motion: Readonly<{
+        PermissionError: typeof import("./errors.js").MotionPermissionError;
         getAvailability: () => import("./motion/contracts.js").MotionAvailability;
-        addListener: (sensor: import("./motion/contracts.js").MotionSensor, intervalMs: number, onReading: (reading: import("./motion/contracts.js").MotionReading) => void, onError: (code: string, message: string) => void) => (() => void);
+        addListener: (sensor: import("./motion/contracts.js").MotionSensor, intervalMs: number, onReading: (reading: import("./motion/contracts.js").MotionReading) => void, onError: (error: OneError) => void) => (() => void);
     }>;
     Network: Readonly<{
         getState: () => Promise<import("./publicTypes.js").NetworkState>;
         addStateListener: (listener: (state: import("./publicTypes.js").NetworkState) => void) => import("./network/types.js").NetworkStateSubscription;
     }>;
     Notifications: Readonly<{
+        PermissionError: typeof import("./errors.js").NotificationsPermissionError;
         getPermissions: () => Promise<import("./notifications/types.js").NotificationPermissionResponse>;
         requestPermissions: (_options?: import("./notifications/types.js").NotificationPermissionRequest) => Promise<import("./notifications/types.js").NotificationPermissionResponse>;
         getBadgeCount: () => Promise<number>;
@@ -272,6 +287,8 @@ export declare const platformServices: {
         requestPermissions: () => Promise<import("./pedometer/types.js").PedometerPermissionResponse>;
     }>;
     PhotoLibrary: Readonly<{
+        PermissionError: typeof import("./errors.js").PhotoLibraryPermissionError;
+        NotFoundError: typeof import("./errors.js").PhotoLibraryNotFoundError;
         getAddPermissionStatus: () => import("./photo-library/contracts.js").PhotoLibraryPermissionStatus;
         requestAddPermission: () => Promise<import("./photo-library/contracts.js").PhotoLibraryPermissionStatus>;
         getReadPermissionStatus: () => import("./photo-library/contracts.js").PhotoLibraryPermissionStatus;
@@ -304,19 +321,24 @@ export declare const platformServices: {
     }>;
     Profiler: import("./publicTypes.js").OneProfilerApi;
     ProtectedStore: Readonly<{
+        CancelledError: typeof import("./errors.js").ProtectedStoreCancelledError;
+        AuthenticationError: typeof import("./errors.js").ProtectedStoreAuthenticationError;
+        NotFoundError: typeof import("./errors.js").ProtectedStoreNotFoundError;
+        ExistsError: typeof import("./errors.js").ProtectedStoreExistsError;
         createItem: (_key: string, _value: string, _policy: import("./protected-store/contracts.js").ProtectedStorePolicy) => Promise<void>;
         getItem: (_key: string, _reason: string, _policy: import("./protected-store/contracts.js").ProtectedStorePolicy) => Promise<string | null>;
         updateItem: (_key: string, _value: string, _reason: string, _policy: import("./protected-store/contracts.js").ProtectedStorePolicy) => Promise<void>;
         deleteItem: (_key: string, _reason: string, _policy: import("./protected-store/contracts.js").ProtectedStorePolicy) => Promise<void>;
     }>;
     Purchases: Readonly<{
+        ConnectionError: typeof import("./errors.js").PurchaseConnectionError;
         getProducts: (_productIds: string[]) => Promise<import("./purchases/contracts.js").PurchaseProduct[]>;
         purchase: (_productId: string, _appAccountToken?: string) => Promise<import("./purchases/contracts.js").PurchaseResult>;
         getCurrentEntitlements: () => Promise<import("./purchases/contracts.js").PurchaseTransaction[]>;
         getUnfinishedTransactions: () => Promise<import("./purchases/contracts.js").PurchaseTransaction[]>;
         finishTransaction: (_transactionId: string, _options?: import("./purchases/contracts.js").PurchaseFinishOptions) => Promise<void>;
         addTransactionListener: (onUpdate: (update: import("./purchases/contracts.js").PurchaseUpdate) => void) => (() => void);
-        sync: () => Promise<void>;
+        sync: () => Promise<import("./purchases/contracts.js").PurchaseSyncResult>;
         showManageSubscriptions: () => Promise<void>;
     }>;
     QuickActions: Readonly<{

@@ -1,3 +1,4 @@
+import { ImagePickerPermissionError } from '../errors'
 import { rethrowNativeError } from '../nativeError'
 import { resolveCameraOptions, resolveImagePickerOptions } from './options'
 import type {
@@ -63,6 +64,7 @@ export function createNativeImagePicker(
   }
 
   return Object.freeze({
+    PermissionError: ImagePickerPermissionError,
     launchLibrary,
     launchCamera,
     getCameraPermissions,

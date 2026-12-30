@@ -1,3 +1,4 @@
+import { oneError, type OneError } from '../errors'
 import type { PitchCorrectionQuality } from './contracts'
 import type { AudioPlayerOptions, AudioSource } from './types'
 
@@ -121,11 +122,6 @@ export function assertFlag(value: unknown, owner: string): asserts value is bool
   if (typeof value !== 'boolean') throw new Error(`${owner}: expected a boolean`)
 }
 
-export function rateError(owner: string): Error {
-  return Object.assign(
-    new Error(`${owner}: playback rate is outside the platform range`),
-    {
-      code: 'E_AUDIO_RATE',
-    },
-  )
+export function rateError(owner: string): OneError {
+  return oneError('E_AUDIO_RATE', `${owner}: playback rate is outside the platform range`)
 }

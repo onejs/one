@@ -1,7 +1,12 @@
 import { callAndroidService, callAndroidServiceSync } from '../androidService'
+import { base64ToBytes } from '../crypto/bytes'
 import { listenToDeviceService } from '../deviceService'
 import type { OneAudio } from '../specs/OneAudio.nitro'
-import type { AudioInterruptionEvent, AudioRemoteCommandEvent } from './contracts'
+import type {
+  AudioInterruptionEvent,
+  AudioRemoteCommandEvent,
+  MicrophoneEndReason,
+} from './contracts'
 
 // player calls are synchronous on the main thread the app runs on
 function sync<T>(method: string, args: object): T {
@@ -25,6 +30,11 @@ const isRemoteCommand = (value: unknown): value is AudioRemoteCommandEvent =>
   'type' in value &&
   (value.type === 'play' || value.type === 'pause' || value.type === 'seek')
 
+const isMicrophoneEvent = (value: unknown): value is 'ready' | MicrophoneEndReason =>
+  value === 'ready' || value === 'interrupted' || value === 'failed'
+
+let stopListening: (() => void) | undefined
+
 type AudioDriver = Omit<OneAudio, '__type' | 'name' | 'toString' | 'equals' | 'dispose'>
 
 const driver: AudioDriver = {
@@ -41,6 +51,32 @@ const driver: AudioDriver = {
   pauseRecording: () => call('pauseRecording'),
   resumeRecording: () => call('resumeRecording'),
   stopRecording: () => call('stopRecording'),
+  startMicrophone: async (onReady, onEnd) => {
+    await call('startMicrophone')
+    stopListening = listenToDeviceService(
+      'audio/microphone',
+      isMicrophoneEvent,
+      (event) => (event === 'ready' ? onReady() : onEnd(event)),
+    )
+    // the first samples can be ready before anyone listens
+    onReady()
+  },
+  readMicrophone: () => {
+    const { samples, sampleRate, dropped } = sync<{
+      samples: string
+      sampleRate: number
+      dropped: number
+    }>('readMicrophone', {})
+    const heard = new Int16Array(base64ToBytes(samples, 'Audio.startMicrophone').buffer)
+    const values = new Float32Array(heard.length)
+    for (let index = 0; index < heard.length; index++)
+      values[index] = heard[index] / 32768
+    return { samples: values.buffer, sampleRate, dropped }
+  },
+  stopMicrophone: () => {
+    stopListening?.()
+    return call('stopMicrophone')
+  },
   addInterruptionListener: (onEvent) =>
     listenToDeviceService('audio/interruption', isInterruption, onEvent),
   setNowPlayingInfo: (info) => call('setNowPlayingInfo', { info }),

@@ -443,8 +443,11 @@ peach_image::RemoteImageHeaders image_source_headers(const peach_paint::PaintVal
 
 std::string scoped_device_frame_key(int slot, std::string_view uri) {
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
-  if (const auto* scope = peach_core_scene::remoteImageScope(slot))
-    return "live:" + peach_image::scopedLiveFrameChannel(*scope, uri.substr(5));
+  if (const auto* scope = peach_core_scene::remoteImageScope(slot)) {
+    auto key = "live:" + peach_image::scopedLiveFrameChannel(*scope, uri.substr(5));
+    // the app's WebGPU stream presents its canvases by their own channel
+    if (device_frames.contains(key) || !device_frames.contains(std::string(uri))) return key;
+  }
 #endif
   return {};
 }

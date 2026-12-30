@@ -12,6 +12,7 @@ import {
   oneCommandUsage,
   oneErrorMessage,
   parseOneArguments,
+  windowsBuildFlags,
 } from '../../one-v3/src/cli/cliArguments'
 import {
   requireAndroidCompilerHost,
@@ -170,18 +171,21 @@ async function runCommand(
         ? macBuildFlags
         : values.target === 'android' || values.target === 'android-x86_64'
           ? androidBuildFlags
-          : []
-  if (
-    (values['package-only'] !== undefined && releaseFlags !== macBuildFlags) ||
-    [...macBuildFlags, ...androidBuildFlags].some(
-      (name) =>
-        values[name] !== undefined &&
-        !releaseFlags.includes(name) &&
-        !(command === 'dev' && name === 'provisioning-profile'),
-    )
-  )
+          : values.target === 'windows'
+            ? windowsBuildFlags
+            : []
+  const misplaced =
+    values['package-only'] !== undefined && releaseFlags !== macBuildFlags
+      ? 'package-only'
+      : [...macBuildFlags, ...androidBuildFlags].find(
+          (name) =>
+            values[name] !== undefined &&
+            !releaseFlags.includes(name) &&
+            !(command === 'dev' && name === 'provisioning-profile'),
+        )
+  if (misplaced)
     throw new Error(
-      'signing and release options require one build --target macos or --target android',
+      `--${misplaced} does not apply to one ${command}${values.target ? ` --target ${values.target}` : ''}`,
     )
   const reactCompiler = values['react-compiler']
   if (reactCompiler !== undefined) {

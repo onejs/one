@@ -1,9 +1,19 @@
+import {
+  ProtectedStoreAuthenticationError,
+  ProtectedStoreCancelledError,
+  ProtectedStoreExistsError,
+  ProtectedStoreNotFoundError,
+} from '../errors'
 import { missingNativeBuild } from '../nativeError'
 import type { ProtectedStorePolicy } from './contracts'
 
 export type { ProtectedStorePolicy }
 
 export const ProtectedStore = Object.freeze({
+  CancelledError: ProtectedStoreCancelledError,
+  AuthenticationError: ProtectedStoreAuthenticationError,
+  NotFoundError: ProtectedStoreNotFoundError,
+  ExistsError: ProtectedStoreExistsError,
   createItem: (
     _key: string,
     _value: string,

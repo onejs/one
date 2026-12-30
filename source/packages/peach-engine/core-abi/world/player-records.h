@@ -132,10 +132,10 @@ template <typename Object>
   if (out.samples != 1 && out.samples != 4) return false;
   out.volumes = !input.get("emptyVolume").absent();
   if (!input.get("emptyVolume").gpu(out.emptyVolume, true)) return false;
-  if (const auto probes = input.get("lightProbes"); !probes.absent() &&
+  if (const auto probes = input.get("rayLighting"); !probes.absent() &&
       (!probes.get("input").gpu(out.probes.input) || !probes.get("output").gpu(out.probes.output) ||
        !probes.get("relight").gpu(out.probes.relight) || !probes.get("light").gpu(out.probes.light) ||
-       !probes.get("distance").gpu(out.probes.distance))) return false;
+       !probes.get("capture").gpu(out.probes.capture))) return false;
   const auto cubes = input.get("cubes");
   for (uint32_t i = 0, count = cubes.count(); i < count; ++i) {
     const auto source = cubes.at(i);
@@ -155,6 +155,7 @@ template <typename Object>
       !source.get("reflection").gpu(skin.reflection, true) ||
       !source.get("motion").gpu(skin.motion, true) ||
       !source.get("display").gpu(skin.display, true) ||
+      !source.get("survey").gpu(skin.survey, true) ||
       !source.get("layout").gpu(skin.layout)) return false;
   if (material.flags.shadows) {
     const auto shadows = source.get("shadows");
@@ -185,7 +186,9 @@ bool assets(const Object& input, RenderAssets& out) {
     if (const auto lods = item.get("lods"); !lods.absent())
       for (uint32_t j = 0, levels = lods.count(); j < levels; ++j)
         mesh.bounds.lods.push_back({lods.at(j).get("mesh").number(), lods.at(j).get("below").scalar()});
-    if (radius < 0 || uint64_t(mesh.bounds.indexCount) * 4 > mesh.indices.GetSize()) return false;
+    const bool index16 = item.get("index16").boolean();
+    mesh.indexFormat = index16 ? wgpu::IndexFormat::Uint16 : wgpu::IndexFormat::Uint32;
+    if (radius < 0 || uint64_t(mesh.bounds.indexCount) * (index16 ? 2 : 4) > mesh.indices.GetSize()) return false;
     out.meshes.push_back(std::move(mesh));
   }
   const auto materials = input.get("materials");
@@ -197,10 +200,12 @@ bool assets(const Object& input, RenderAssets& out) {
     material.id = item.get("id").number();
     material.flags = {material.id, item.get("opaque").boolean(), item.get("liquid").boolean(),
         item.get("ocean").boolean(), item.get("shadows").boolean(), item.get("displaced").boolean(),
-        item.get("defaultMaterial").boolean(), item.get("depthWrite").boolean()};
+        item.get("defaultMaterial").boolean(), item.get("depthWrite").boolean(), false, false,
+        item.get("ssr").boolean()};
     if (!item.get("scene").gpu(material.scene) || !item.get("reflection").gpu(material.reflection, true) ||
         !item.get("motion").gpu(material.motion, true) ||
         !item.get("display").gpu(material.display, true) ||
+        !item.get("survey").gpu(material.survey, true) ||
         !item.get("particles").gpu(material.particles, true) ||
         !item.get("uniform").gpu(material.uniform) || !item.get("layout").gpu(material.layout, true))
       return false;
@@ -230,11 +235,19 @@ bool assets(const Object& input, RenderAssets& out) {
   const auto overlay = [&](const Object& item, DepthOverlay& pass) {
     if (item.absent()) return true;
     pass.resolved = item.get("resolved").boolean();
-    return item.get("pipeline").gpu(pass.pipeline) && item.get("uniform").gpu(pass.uniform);
+    return item.get("pipeline").gpu(pass.pipeline) &&
+        item.get("halfPipeline").gpu(pass.halfPipeline, true) &&
+        item.get("uniform").gpu(pass.uniform);
   };
   const auto occlusion = input.get("occlusion");
   if (!occlusion.absent() && (!occlusion.get("cells").gpu(out.occlusion.cells) ||
       !occlusion.get("gather").gpu(out.occlusion.gather) || !occlusion.get("hide").gpu(out.occlusion.hide))) return false;
+  const auto ssr = input.get("ssr");
+  if (!ssr.absent() && (!ssr.get("layout").gpu(out.ssr.layout) ||
+      !ssr.get("capture").gpu(out.ssr.capture) || !ssr.get("mip").gpu(out.ssr.mip) ||
+      !ssr.get("sampler").gpu(out.ssr.sampler) || !ssr.get("emptyGroup").gpu(out.ssr.emptyGroup) ||
+      !ssr.get("frameUniform").gpu(out.ssr.frameUniform) ||
+      !ssr.get("captureUniform").gpu(out.ssr.captureUniform))) return false;
   if (!overlay(input.get("ao"), out.ao) || !overlay(input.get("volumetricFog"), out.volumetricFog) ||
       !input.get("displayLayer").gpu(out.displayLayer, true) ||
       !input.get("reflectionSky").gpu(out.reflectionSky, true)) return false;
@@ -291,6 +304,7 @@ bool resources(const Object& input, RenderResources& out) {
 
 template <typename Object>
 bool fullscreenPass(const Object& input, FullscreenPass& out, bool present = false) {
+  out.load = input.get("load").boolean();
   return input.get("pipeline").gpu(out.pipeline) && input.get("bindings").gpu(out.bindings) &&
       input.get("target").gpu(out.target, present);
 }
@@ -302,8 +316,13 @@ bool targets(const Object& input, RenderTargets& out) {
     return false;
   out.transientColor = input.get("transientColor").boolean();
   const auto bloom = input.get("bloom");
-  if (!bloom.absent()) for (size_t i = 0; i < out.bloom.size(); ++i)
-    if (!fullscreenPass(bloom.at(i), out.bloom[i], i + 1 == out.bloom.size())) return false;
+  if (!bloom.absent()) {
+    const uint32_t count = bloom.count();
+    if (count < 2 || count > 16) return false;
+    out.bloom.resize(count);
+    for (uint32_t i = 0; i < count; ++i)
+      if (!fullscreenPass(bloom.at(i), out.bloom[i], i + 1 == count)) return false;
+  }
   return true;
 }
 

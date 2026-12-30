@@ -1448,6 +1448,8 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
     .frameworkTurn = [](void* user, double timeMs) {
       PeachReactViewController* owner = (__bridge PeachReactViewController*)user;
       owner->_frameworkTurned = YES;
+      // scene ticks are published by the app frame callbacks. overlap rendering with the UI commit.
+      [owner->_mount advanceWorldsAt:timeMs / 1000];
       [owner->_runtime flushFrame:timeMs];
     },
     .frame = [](void* user, double timeMs) {
@@ -1527,7 +1529,13 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
   PeachInputView* root = static_cast<PeachInputView*>(self.view);
   const BOOL started = compiled ? [_runtime startCompiledWithDevice:_device]
     : update ? [_runtime startUpdate:source device:_device] : [_runtime start:source device:_device];
-  if (!started) { root.runtime = nil; _runtime = nil; _mount = nil; return; }
+  if (!started) {
+    root.runtime = nil;
+    _runtime = nil;
+    _mount = nil;
+    if (update && [OneV3Updates trialFailed]) [self reload];
+    return;
+  }
   _mount.text = _runtime.text;
   _mount.images = _runtime.images;
   _running = YES;

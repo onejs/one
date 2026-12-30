@@ -57,7 +57,8 @@ constexpr size_t stride = 12;
   X(interaction) \
   X(domListen) \
   X(remove) \
-  X(activityVisibility)
+  X(activityVisibility) \
+  X(seen)
 
 enum Op : uint32_t {
 #define PEACH_COMMIT_OP(name) name = peach_op_code(#name),
@@ -164,7 +165,7 @@ class BridgeCommit {
     switch (op) {
       case create: case createCssNode: case instantiateTemplate: case resource: case insert:
       case style: case text: case image: case observe: case accessibility: case vector:
-      case cssElement: case cssSheet: case interaction: case paragraph: case polyline:
+      case cssElement: case cssSheet: case interaction: case paragraph: case polyline: case seen:
         return true;
       default:
         return false;
@@ -482,6 +483,9 @@ class BridgeCommit {
       case vector: status_ = peach_txn_set_vector(txn_, node, bytes + row[9], row[10]); break;
       case accessibility: status_ = peach_txn_set_accessibility(txn_, node, bytes + row[9], row[10]); break;
       case interaction: status_ = peach_txn_set_interaction(txn_, node, row[11], bytes + row[9], row[10]); break;
+      case seen:
+        if constexpr (Host::kHasCss) Host::seen(core_);
+        break;
       case activityVisibility:
         if (row[11] > 1 || !node || row[10]) status_ = PEACH_E_INVALID;
         else if constexpr (requires { Host::stageActivityVisibility(txn_, node, row[11]); })

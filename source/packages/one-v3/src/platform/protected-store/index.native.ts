@@ -1,3 +1,9 @@
+import {
+  ProtectedStoreAuthenticationError,
+  ProtectedStoreCancelledError,
+  ProtectedStoreExistsError,
+  ProtectedStoreNotFoundError,
+} from '../errors'
 import { rethrowNativeError } from '../nativeError'
 import { protectedStoreNative as native } from './backend'
 import type { ProtectedStorePolicy } from './contracts'
@@ -40,6 +46,10 @@ function deleteItem(
 }
 
 export const ProtectedStore = Object.freeze({
+  CancelledError: ProtectedStoreCancelledError,
+  AuthenticationError: ProtectedStoreAuthenticationError,
+  NotFoundError: ProtectedStoreNotFoundError,
+  ExistsError: ProtectedStoreExistsError,
   createItem,
   getItem,
   updateItem,

@@ -25,7 +25,9 @@ test('the counter increments', async () => {
 
 - `path`, `width`, `height`, `appearance` (`'light' | 'dark'`)
 - `storage` (`Record<string, string>`), `clipboard`, `confirm`, `prompt`
-- `fetch` (`Record<string, { body?: string; status?: number; headers?: Record<string, string> }>`), keyed by URL or path. The headless target rejects any request without a stub.
+- `fetch` (`Record<string, { body?: string; status?: number; headers?: Record<string, string> }>`), keyed by URL or path. Headless runs reject any request without a stub. Every other target sends it to the network.
+
+Both headless targets and Chromium take every option. The iOS simulator and Android take `path`, `appearance` and `fetch`, and desktop targets take `path` and `appearance`. They throw when a test passes any other option. On iOS, Android and macOS a `path` other than `/` also needs `--scheme`.
 
 These locators each have `tap()`, `fill(text)`, `count()` and `text()`:
 - `app.getByRole(role, { name? })`
@@ -33,6 +35,20 @@ These locators each have `tap()`, `fill(text)`, `count()` and `text()`:
 - `app.getByText(text)`
 
 `expect(locator)` has `toExist()`, `toHaveCount(n)` and `toHaveText(str)`; `toBe` and `toEqual` compare values.
+
+In a native app `fetch` stubs answer the app's JavaScript `fetch` calls, not images, videos or web pages. A path such as `/api/items` matches that path on any server, since native apps request full URLs. The app starts again when a test's stubs differ from the last test's. On Android, build the app without `--signing-key`.
+
+```ts fileName=tests/inbox.one.test.ts
+import { expect, open, test } from 'one/test'
+
+test('an empty inbox says so', async () => {
+  const app = await open({
+    path: '/inbox',
+    fetch: { '/api/items': { body: '{"items":[]}' } },
+  })
+  await expect(app.getByText('Nothing here yet')).toExist()
+})
+```
 
 ### iOS gestures and state
 

@@ -10,6 +10,7 @@ import { packCssColor } from '@one/runtime/web/pack-ops'
 import { runtimeScheduler } from '../react-runtime/scheduler'
 import { headlessIOSKeyboard } from './headlessIOSKeyboard'
 import { headlessIOSServices } from './headlessIOSServices'
+import { headlessIOSSheets } from './headlessIOSSheets'
 import { mountHeadless, type HeadlessHost } from './headlessRuntime'
 import type { Work } from '../react-runtime/hostContract'
 import type { NativeState, TestEvent } from './types'
@@ -55,6 +56,7 @@ export function registerHeadlessIOS(
         const tree = Promise.withResolvers<ReactNode>()
         const keyboard = headlessIOSKeyboard(mount, device)
         keyboardFrame = keyboard.frame
+        const placeSheet = headlessIOSSheets(mount, device)
         globalThis.peachDevice = device
         const viewport = {
           width: device.width,
@@ -199,14 +201,22 @@ export function registerHeadlessIOS(
               case 'setAppleAppearance':
               case 'markdownPrefetch':
               case 'imagePrefetch':
-              case 'container':
               case 'swiftView':
               case 'scrollInsetAdjustment':
               case 'flashScrollIndicators':
               case 'holdLaunchScreen':
               case 'hideLaunchScreen':
               case 'firstRouteRendered':
+              case 'startupFailed':
                 return
+              case 'container': {
+                const [node, kind, record] = args
+                if (kind !== 'sheet') return
+                if (typeof node !== 'number' || !(record instanceof Uint8Array))
+                  throw new Error('Invalid headless iOS sheet')
+                placeSheet(node, record)
+                return
+              }
               case 'virtualKeyboardOverlaysContent':
                 return keyboard.overlay(Boolean(args[0]))
               case 'keyboardFocus':

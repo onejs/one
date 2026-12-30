@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { closeSync, mkdirSync, openSync } from 'node:fs'
+import { closeSync, constants, mkdirSync, openSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { terminateProcessGroup } from '../../packages/one-native-engine/src/process-group.ts'
 
@@ -13,9 +13,9 @@ const LOCK_PERL = `flock(STDIN, $ARGV[0]) or do {
   die "flock: $!";
 }`
 
-function openLock(file: string) {
-  mkdirSync(dirname(file), { recursive: true })
-  const fd = openSync(file, 'a')
+function openLock(file: string, existing?: 'directory') {
+  if (!existing) mkdirSync(dirname(file), { recursive: true })
+  const fd = openSync(file, existing ? constants.O_DIRECTORY | constants.O_NOFOLLOW : 'a')
   let open = true
   return {
     fd,
@@ -150,16 +150,20 @@ export function holdKernelLockSync(file: string, timeoutMs: number): () => void 
 }
 
 // a busy lock answers at once; the bound only covers starting the helper.
-export function tryHoldKernelLockSync(file: string): (() => void) | undefined {
-  return holdKernelLockSyncMode(file, 10_000, 'try')
+export function tryHoldKernelLockSync(
+  file: string,
+  existing?: 'directory',
+): (() => void) | undefined {
+  return holdKernelLockSyncMode(file, 10_000, 'try', existing)
 }
 
 function holdKernelLockSyncMode(
   file: string,
   timeoutMs: number,
   mode: 'wait' | 'try',
+  existing?: 'directory',
 ): (() => void) | undefined {
-  const lock = openLock(file)
+  const lock = openLock(file, existing)
   let held = false
   try {
     const result = spawnSync('perl', ['-e', LOCK_PERL, operation[mode]], {

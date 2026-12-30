@@ -1,3 +1,4 @@
+import { FileExistsError, FileNotFoundError, FilePermissionError } from '../errors'
 import { rethrowNativeError } from '../nativeError'
 import { Directory, File, FileHandle, FileMode, Paths } from './classes.native'
 import { fileSystemNative as native } from './nativeDriver'
@@ -47,6 +48,9 @@ function deleteFile(uri: string): Promise<void> {
 }
 
 export const FileSystem = Object.freeze({
+  NotFoundError: FileNotFoundError,
+  ExistsError: FileExistsError,
+  PermissionError: FilePermissionError,
   getDirectories,
   getInfo,
   readDirectory,

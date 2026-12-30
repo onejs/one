@@ -20,6 +20,7 @@ type Descriptor = NonNullable<ReturnType<typeof renderTargetStore.get>>
 
 export class RenderTargetGpu {
   private readonly targets = new Map<number, ReturnType<RenderTargetGpu['create']>>()
+  private readonly retired: ReturnType<RenderTargetGpu['create']>[] = []
   private readonly pipelines = new Map<string, GPURenderPipeline>()
 
   constructor(
@@ -52,8 +53,9 @@ export class RenderTargetGpu {
         entry.height !== height ||
         entry.native.data !== data
       ) {
-        entry?.dispose()
-        entry = this.create(width, height, descriptor, data)
+        const next = this.create(width, height, descriptor, data)
+        if (entry) this.retired.push(entry)
+        entry = next
         this.targets.set(id, entry)
         markUploaded(id, entry.bytes)
       }
@@ -63,11 +65,18 @@ export class RenderTargetGpu {
   }
 
   evict(id: number) {
-    this.targets.get(id)?.dispose()
+    const entry = this.targets.get(id)
+    if (entry) this.retired.push(entry)
     this.targets.delete(id)
   }
 
+  releaseRetired() {
+    for (const entry of this.retired) entry.dispose()
+    this.retired.length = 0
+  }
+
   dispose() {
+    this.releaseRetired()
     for (const entry of this.targets.values()) entry.dispose()
   }
 

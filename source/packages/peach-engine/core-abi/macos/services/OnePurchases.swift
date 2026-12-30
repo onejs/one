@@ -27,7 +27,7 @@ final class HybridMacOnePurchases: HybridOnePurchasesSpec {
 
   func addTransactionListener(onUpdate: @escaping (PurchaseUpdate) -> Void) throws -> () -> Void { {} }
 
-  func sync() throws -> Promise<Void> {
+  func sync() throws -> Promise<Bool> {
     Self.rejected("E_PURCHASE_SYNC", "sync: the App Store is unavailable")
   }
 

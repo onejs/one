@@ -1,3 +1,4 @@
+import { FileExistsError, FileNotFoundError, FilePermissionError } from '../errors'
 import { Directory, File, FileHandle, FileMode, Paths } from './classes'
 import { directories, entry, info, parent, parts, serial, transfer, write } from './opfs'
 import type { FileDirectories, FileEncoding, FileEntry, FileInfo } from './contracts'
@@ -71,6 +72,9 @@ const operations = Object.freeze({
 })
 
 export const FileSystem = Object.freeze({
+  NotFoundError: FileNotFoundError,
+  ExistsError: FileExistsError,
+  PermissionError: FilePermissionError,
   getDirectories: operations.getDirectories,
   getInfo: (uri: string) => serial(() => operations.getInfo(uri)),
   readDirectory: (uri: string) => serial(() => operations.readDirectory(uri)),

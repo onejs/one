@@ -1,11 +1,14 @@
-import { markUploaded, onAssetEvict, recordOf } from '../assets'
+import { markUploaded, onAssetEvict, recordOf, touchAsset } from '../assets'
 import { gpuBuffer } from './bufferGpu'
 import {
   filterable,
-  isImageBitmap,
+  isExternalImage,
   texelBytes,
+  textureDimensions,
+  textureGpu,
   textureStore,
   type TextureOptions,
+  type TextureWriteSource,
 } from './texture'
 import type { BlockImage } from './ktx2'
 import type { MaterialMap } from './materialTextures'
@@ -45,6 +48,10 @@ type TextureGpu = {
   view: GPUTextureView
   sampler: GPUSampler
   bytes: number
+  width: number
+  height: number
+  levels: number
+  format: GPUTextureFormat
 }
 
 export class TextureUploads {
@@ -55,6 +62,9 @@ export class TextureUploads {
   private colorMipModule?: GPUShaderModule
   private disposed = false
   private readonly filter: GPUSampler
+  private readonly onWrite = (id: number, source: TextureWriteSource) => {
+    this.write(id, source)
+  }
   private readonly unsubscribe = onAssetEvict(({ id }) => {
     const versions = this.textures.get(id)
     if (!versions) return
@@ -64,6 +74,7 @@ export class TextureUploads {
 
   constructor(private device: GPUDevice) {
     this.filter = device.createSampler({ minFilter: 'linear', magFilter: 'linear' })
+    textureGpu.flush.add(this.onWrite)
     // prewarm 2d mipmap render pipelines asynchronously so the first texture upload does not compile synchronously
     if (typeof device.createRenderPipelineAsync === 'function') {
       const module = (this.colorMipModule = device.createShaderModule({ code: colorMip }))
@@ -139,16 +150,64 @@ export class TextureUploads {
     return gpu
   }
 
+  private write(id: number, source: TextureWriteSource) {
+    if (this.disposed) return
+    const versions = this.textures.get(id)
+    if (!versions) return
+    const asset = textureStore.get(id)
+    if (!asset) return
+    const { width, height } = textureDimensions(source)
+    const external = isExternalImage(source)
+    const texel = texelBytes[asset.options.format ?? 'rgba8unorm']
+    const size = { width, height, depthOrArrayLayers: 1 }
+    let resized = false
+    for (const [srgb, entry] of versions) {
+      if (entry.width === width && entry.height === height) {
+        if (external) {
+          this.device.queue.copyExternalImageToTexture(
+            { source },
+            { texture: entry.texture },
+            size,
+          )
+        } else {
+          this.device.queue.writeTexture(
+            { texture: entry.texture },
+            source.data,
+            { bytesPerRow: width * texel, rowsPerImage: height },
+            size,
+          )
+        }
+        if (entry.levels > 1) {
+          const commands = this.device.createCommandEncoder()
+          for (let mip = 1; mip < entry.levels; mip++) {
+            this.colorMip(commands, entry.texture, mip, 0, entry.format)
+          }
+          this.device.queue.submit([commands.finish()])
+        }
+      } else {
+        entry.texture.destroy()
+        versions.set(srgb, this.upload(source, asset.options, srgb))
+        resized = true
+      }
+    }
+    if (resized) {
+      let bytes = 0
+      for (const version of versions.values()) bytes += version.bytes
+      markUploaded(id, bytes)
+      touchAsset(id)
+    }
+  }
+
   private upload(
     source: NonNullable<ReturnType<typeof textureStore.get>>['source'],
     options: NonNullable<ReturnType<typeof textureStore.get>>['options'],
     srgb: boolean,
   ): TextureGpu {
     if ('levels' in source) return this.uploadBlocks(source, options, srgb)
-    const { width, height } = source
+    const { width, height } = textureDimensions(source)
     const dimension = options.kind === '3d' ? '3d' : '2d'
-    const bitmap = isImageBitmap(source)
-    const depth = bitmap ? 1 : (source.depth ?? 1)
+    const external = isExternalImage(source)
+    const depth = external ? 1 : (source.depth ?? 1)
     const limit =
       dimension === '3d'
         ? this.device.limits.maxTextureDimension3D
@@ -177,11 +236,11 @@ export class TextureUploads {
         (options.format || (dimension === '3d' && levels > 1)
           ? GPUTextureUsage.STORAGE_BINDING
           : 0) |
-        (bitmap || (dimension === '2d' && !options.format)
+        (dimension === '2d' && options.format !== 'r32uint'
           ? GPUTextureUsage.RENDER_ATTACHMENT
           : 0),
     })
-    if (!bitmap) {
+    if (!external) {
       if (source.data)
         this.device.queue.writeTexture(
           { texture },
@@ -221,6 +280,10 @@ export class TextureUploads {
       view,
       sampler: this.sampler(options, dimension === '2d' && levels > 1),
       bytes,
+      width,
+      height,
+      levels,
+      format,
     }
   }
 
@@ -253,7 +316,16 @@ export class TextureUploads {
       bytes += data.byteLength
     })
     const view = texture.createView({ dimension: kind })
-    return { texture, view, sampler: this.sampler({ sampler }, used.length > 1), bytes }
+    return {
+      texture,
+      view,
+      sampler: this.sampler({ sampler }, used.length > 1),
+      bytes,
+      width,
+      height,
+      levels: used.length,
+      format,
+    }
   }
 
   private sampler(options: TextureOptions, mipmapped: boolean) {
@@ -370,6 +442,7 @@ export class TextureUploads {
 
   dispose() {
     this.disposed = true
+    textureGpu.flush.delete(this.onWrite)
     this.unsubscribe()
     for (const versions of this.textures.values())
       for (const { texture } of versions.values()) texture.destroy()

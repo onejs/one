@@ -1,6 +1,8 @@
+import { AudioBusyError, AudioPermissionError } from '../errors'
 import { rethrowNativeError } from '../nativeError'
 import { validateCallback } from '../validateCallback'
 import { audioNative as native, withAudioNative } from './hybrid'
+import { openMicrophone } from './microphone'
 import { AudioPlayer, createPlayer } from './player.native'
 import { nativeAudioUri } from './source'
 import type {
@@ -12,6 +14,8 @@ import type {
   AudioInterruptionEvent,
   AudioNowPlayingInfo,
   AudioRemoteCommandEvent,
+  Microphone,
+  MicrophoneOptions,
 } from './contracts'
 
 export type {
@@ -27,11 +31,17 @@ export type {
   AudioNowPlayingInfo,
   AudioRemoteCommandEvent,
   AudioRemoteCommandType,
+  Microphone,
+  MicrophoneChunk,
+  MicrophoneEndReason,
+  MicrophoneOptions,
   PitchCorrectionQuality,
 } from './contracts'
 export type * from './types'
 
 export const Audio = Object.freeze({
+  PermissionError: AudioPermissionError,
+  BusyError: AudioBusyError,
   getRecordingPermissionStatus: (): Promise<AudioRecordingPermission> =>
     withAudioNative((driver) => driver.getRecordingPermissionStatus()).catch(
       rethrowNativeError,
@@ -66,6 +76,19 @@ export const Audio = Object.freeze({
     withAudioNative((driver) => driver.resumeRecording()).catch(rethrowNativeError),
   stopRecording: (): Promise<AudioRecordingResult> =>
     withAudioNative((driver) => driver.stopRecording()).catch(rethrowNativeError),
+  startMicrophone: (options: MicrophoneOptions): Promise<Microphone> =>
+    openMicrophone(
+      {
+        start: (onReady, onEnd) =>
+          withAudioNative((driver) => driver.startMicrophone(onReady, onEnd)),
+        read: () => {
+          const { samples, sampleRate, dropped } = native().readMicrophone()
+          return { samples: new Float32Array(samples), sampleRate, dropped }
+        },
+        stop: () => native().stopMicrophone(),
+      },
+      options,
+    ).catch(rethrowNativeError),
   watchInterruptions: (
     onEvent: (event: AudioInterruptionEvent) => void,
   ): (() => void) => {

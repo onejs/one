@@ -1,4 +1,5 @@
 import { UTType } from 'one/macos/UniformTypeIdentifiers'
+import { oneError } from '../errors'
 import { cachePickedFiles, pickFiles } from '../filePicker.macos'
 import type { DocumentPickerNativeResult } from '../specs/OneDocumentPicker.nitro'
 import type { ResolvedDocumentPickerOptions } from './options'
@@ -39,14 +40,10 @@ async function getDocument(
     }))
     return { canceled: false, assets }
   } catch (error) {
-    throw Object.assign(
-      new Error(
-        `DocumentPicker.getDocument: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      ),
-      {
-        code: 'E_DOCUMENT_PICKER_FAILED',
-      },
+    throw oneError(
+      'E_DOCUMENT_PICKER_FAILED',
+      `DocumentPicker.getDocument: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
     )
   }
 }

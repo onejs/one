@@ -1,3 +1,4 @@
+import { BrowserBlockedError, type OneError, oneError } from '../errors'
 import {
   assertAuthOptions,
   assertBrowserUrl,
@@ -23,10 +24,10 @@ export type {
 
 // web entry. same signatures as the native entry: the published
 // declarations are built from this file and serve both platforms.
-function blocked(verb: string): Error {
-  return Object.assign(
-    new Error(`${verb}: the browser blocked the popup. Open it from a user gesture.`),
-    { code: 'E_BROWSER_BLOCKED' },
+function blocked(verb: string): OneError {
+  return oneError(
+    'E_BROWSER_BLOCKED',
+    `${verb}: the browser blocked the popup. Open it from a user gesture.`,
   )
 }
 
@@ -48,9 +49,7 @@ async function openPage(url: string): Promise<BrowserResult> {
     !destination ||
     (destination.protocol !== 'http:' && destination.protocol !== 'https:')
   )
-    throw Object.assign(new Error('Browser.open: requires an HTTP or HTTPS URL.'), {
-      code: 'E_BROWSER_URL',
-    })
+    throw oneError('E_BROWSER_URL', 'Browser.open: requires an HTTP or HTTPS URL.')
   const opened = window.open(destination.href, '_blank')
   if (!opened) throw blocked('Browser.open')
   opened.opener = null
@@ -86,6 +85,7 @@ function mayLaunchUrl(url: string, _browserPackage?: string): Promise<boolean> {
 }
 
 export const Browser = Object.freeze({
+  BlockedError: BrowserBlockedError,
   open,
   dismiss,
   openAuthSession,

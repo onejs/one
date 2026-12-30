@@ -190,6 +190,38 @@ R"(
 }
 )";
 
+// a quad every fragment of which kFrameShader would give full coverage and no cut or ink
+constexpr const char* kCopyShader = R"(
+struct Quad {
+  matrix: mat4x4f,
+  source: vec4f,
+  radii: vec4f,
+  size: vec2f,
+  continuous: f32,
+  opacity: f32,
+}
+@group(0) @binding(0) var<uniform> quad: Quad;
+@group(0) @binding(1) var backing: texture_2d<f32>;
+@group(0) @binding(2) var linear: sampler;
+
+struct Varyings {
+  @builtin(position) position: vec4f,
+  @location(0) at: vec2f,
+}
+
+@vertex fn vertexMain(@builtin(vertex_index) index: u32) -> Varyings {
+  let corner = vec2f(f32(index & 1u), f32(index >> 1u));
+  var out: Varyings;
+  out.position = quad.matrix * vec4f(corner * quad.size, 0.0, 1.0);
+  out.at = quad.source.xy + corner * quad.source.zw;
+  return out;
+}
+
+@fragment fn fragmentMain(in: Varyings) -> @location(0) vec4f {
+  return textureSample(backing, linear, in.at / vec2f(textureDimensions(backing))) * quad.opacity;
+}
+)";
+
 // one axis of a group's gaussian blur over its offscreen, two texels a sample through the linear
 // filter
 constexpr const char* kBlurShader = R"(
@@ -492,6 +524,7 @@ class FrameProgram {
     inkRows_.clear();
     displacementOps_.clear();
     colorMatrixOps_.clear();
+    releaseHeld();
     materials_ = &materials;
     layers_ = &layers;
     textures_ = &textures;
@@ -501,8 +534,10 @@ class FrameProgram {
     root_ = view;
     rootTexture_ = texture;
     // a group takes an offscreen the size of the surface where it or a group in it draws glass, a
-    // displacement or a color matrix, whose programs read and write surface-sized targets
+    // displacement or a color matrix, whose programs read and write surface-sized targets. a
+    // variable blur of what is under it reads only its own crop
     whole_.assign(layers.size(), false);
+    reading_.assign(layers.size(), false);
     noClipPass_.assign(layers.size(), false);
     std::vector<size_t> open;
     for (size_t i = 0; i < layers.size(); i++) {
@@ -513,8 +548,13 @@ class FrameProgram {
       if (kind == kGroupEnd && !open.empty()) open.pop_back();
       if (kind == kMaterialLayer ||
           (kind == kGroupLayer && (effect == kDisplacementGroup || effect == kUIMaterialGroup ||
-                                   effect == kBackdropFilterGroup || recolors(effect))))
-        for (size_t group : open) whole_[group] = true;
+                                   effect == kBackdropFilterGroup || recolors(effect)))) {
+        const bool cropped = kind == kMaterialLayer && readsCrop(layers[i]);
+        for (size_t group : open) {
+          reading_[group] = true;
+          if (!cropped) whole_[group] = true;
+        }
+      }
       if (kind == kGroupLayer && (effect == kDisplacementGroup || recolors(effect)))
         for (size_t group : open) noClipPass_[group] = true;
     }
@@ -551,27 +591,7 @@ class FrameProgram {
     }
     if (!staging_.empty()) procs_.queueWriteBuffer(queue_, uniforms_, 0, staging_.data(), staging_.size());
 
-    // merge consecutive plain draw passes that share the same target, switching scissor inline
-    // inside one render pass to avoid TBDR tile store/reload breaks across clipped subtrees
-    size_t outOps = 0;
-    for (size_t i = 0; i < ops_.size(); ++i) {
-      Op& op = ops_[i];
-      const bool plain = op.material < 0 && !op.seed && op.displacement < 0 && op.colorMatrix < 0 &&
-                         !op.blur && !op.mask && !op.recipe;
-      if (plain && op.draws.empty() && !op.clear) continue;
-      if (plain && !op.clear && outOps > 0) {
-        Op& prev = ops_[outOps - 1];
-        const bool prevPlain = prev.material < 0 && !prev.seed && prev.displacement < 0 &&
-                               prev.colorMatrix < 0 && !prev.blur && !prev.mask && !prev.recipe;
-        if (prevPlain && prev.target == op.target) {
-          prev.draws.insert(prev.draws.end(), op.draws.begin(), op.draws.end());
-          continue;
-        }
-      }
-      if (outOps != i) ops_[outOps] = std::move(op);
-      ++outOps;
-    }
-    ops_.resize(outOps);
+    mergePasses();
 
     for (const Op& op : ops_) {
       if (op.material >= 0) {
@@ -579,12 +599,14 @@ class FrameProgram {
         const int minDepth =
             m.backdropSlot < backdropMaxDepth_.size() ? backdropMaxDepth_[m.backdropSlot] : 0;
         glass_.encode(encoder, m.ordinal, m.backdropSlot, minDepth, m.generation, *m.material,
-                      layers[m.row].fields, m.affine, m.clip, m.under, m.underTexture, m.target,
-                      op.target, m.width, m.height, m.layered, m.material->capture ? m.reads : m.area);
+                      layers[m.row].fields, m.affine, m.clip, m.under, m.underTexture, m.underX,
+                      m.underY, m.into, m.width, m.height,
+                      {m.scratch.texture, m.scratch.view, m.scratch.width, m.scratch.height}, m.layered,
+                      m.material->capture ? m.reads : m.area);
         if (m.ink.texture) {
           WGPUTexelCopyTextureInfo source = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-          source.texture = m.layered ? glass_.layerTexture(m.width, m.height) : m.target;
-          source.origin = {m.ink.x, m.ink.y, 0};
+          source.texture = m.layered ? m.scratch.texture : m.target;
+          if (!m.layered) source.origin = {m.ink.x - m.into.x, m.ink.y - m.into.y, 0};
           WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
           destination.texture = m.ink.texture;
           WGPUExtent3D extent = {m.ink.width, m.ink.height, 1};
@@ -616,7 +638,6 @@ class FrameProgram {
       }
       const bool draws = !op.draws.empty();
       if (!draws && !op.clear) continue;
-      const auto pipeline = draws ? drawPipeline(op) : nullptr;
       WGPURenderPassColorAttachment attachment = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
       attachment.view = op.target;
       attachment.loadOp = op.clear ? WGPULoadOp_Clear : WGPULoadOp_Load;
@@ -632,9 +653,8 @@ class FrameProgram {
         procs_.renderPassEncoderSetScissorRect(pass, activeScissor[0], activeScissor[1], activeScissor[2],
                                                activeScissor[3]);
         scissorSet = true;
-      } else {
-        procs_.renderPassEncoderSetPipeline(pass, pipeline);
       }
+      WGPURenderPipeline activePipeline = nullptr;
       for (const Draw& draw : op.draws) {
         const uint32_t* sc = draw.hasScissor ? draw.scissor : op.scissor;
         if (sc[2] == 0 || sc[3] == 0) continue;
@@ -643,6 +663,10 @@ class FrameProgram {
           procs_.renderPassEncoderSetScissorRect(pass, activeScissor[0], activeScissor[1], activeScissor[2],
                                                  activeScissor[3]);
           scissorSet = true;
+        }
+        if (const auto pipeline = drawPipeline(op, draw); pipeline != activePipeline) {
+          activePipeline = pipeline;
+          procs_.renderPassEncoderSetPipeline(pass, pipeline);
         }
         const auto group = bindGroup(draw.texture, draw.ink ? draw.ink : draw.texture);
         procs_.renderPassEncoderSetBindGroup(pass, 0, group, 1, &draw.offset);
@@ -657,7 +681,40 @@ class FrameProgram {
   }
 
  private:
-  enum class QuadKind : size_t { plain, mask, blur, material };
+  enum class QuadKind : size_t { plain, mask, blur, material, copy };
+  static constexpr size_t kQuadKinds = 5;
+
+  // a tile gpu stores and reloads a target around every pass, so draws into a target join its last
+  // pass, scissors and all. that pass moves down to them, past offscreens that neither read the
+  // target nor redraw what it samples
+  void mergePasses() {
+    const auto reads = [](const Op& op, WGPUTextureView view) {
+      return std::any_of(op.draws.begin(), op.draws.end(),
+                         [&](const Draw& draw) { return draw.texture == view || draw.ink == view; });
+    };
+    for (size_t i = 1; i < ops_.size(); ++i) {
+      Op& op = ops_[i];
+      if (!op.plain() || op.clear || op.draws.empty()) continue;
+      for (size_t j = i; j-- > 0;) {
+        Op& prior = ops_[j];
+        if (prior.plain() && prior.draws.empty() && !prior.clear) continue;
+        if (prior.target == op.target) {
+          if (!prior.plain()) break;
+          bool redrawn = false;
+          for (size_t k = j + 1; k < i && !redrawn; ++k)
+            redrawn = (ops_[k].clear || !ops_[k].draws.empty()) && reads(prior, ops_[k].target);
+          if (redrawn) break;
+          prior.draws.insert(prior.draws.end(), op.draws.begin(), op.draws.end());
+          op.draws = std::move(prior.draws);
+          op.clear = prior.clear;
+          prior.draws.clear();
+          prior.clear = false;
+          break;
+        }
+        if (prior.fixed() || reads(prior, op.target)) break;
+      }
+    }
+  }
 
   bool fullBacking(const Layer& layer, WGPUTexture source, uint32_t width, uint32_t height) {
     if (!source) return false;
@@ -741,6 +798,8 @@ class FrameProgram {
     WGPUTextureView ink = nullptr;
     uint32_t scissor[4] = {0, 0, 0, 0};
     bool hasScissor = false;
+    // kCopyShader draws it
+    bool copy = false;
   };
   // a render pass: its target, whether it clears it, its scissor and its draws, or a material
   // row's glass (materialOps_[material]) drawn into its target
@@ -761,6 +820,9 @@ class FrameProgram {
     // a mask's dst-in draws or a material recipe's pass, in place of quads or a blur
     bool mask = false;
     bool recipe = false;
+    // reads or copies textures its draws do not name
+    bool fixed() const { return material >= 0 || seed || displacement >= 0 || colorMatrix >= 0; }
+    bool plain() const { return !fixed() && !blur && !mask && !recipe; }
   };
   struct ColorMatrixOp {
     WGPUTexture target;
@@ -782,6 +844,8 @@ class FrameProgram {
     uint32_t x = 0, y = 0, width = 0, height = 0;
     WGPUTextureView reads = nullptr;
     WGPUTexture readsTexture = nullptr;
+    // the surface pixel at the corner of the texture it reads
+    uint32_t readsX = 0, readsY = 0;
     // seeds_ entries filling this texture and the one it reads; -1 for one whole by construction
     int seed = -1, readsSeed = -1;
   };
@@ -797,8 +861,14 @@ class FrameProgram {
     uint32_t width, height;
     double affine[6], clip[4];
     bool layered;
-    // the target pixels the glass draws (left, top, right, bottom)
+    // the surface pixels the glass draws (left, top, right, bottom)
     int area[4];
+    // the target, and the surface pixel at the corner of what it samples
+    GlassTarget into;
+    int underX = 0, underY = 0;
+    // where it draws them instead, from area's corner on, when it is layered or they are a small
+    // part of the target
+    Target scratch;
     Target ink;
     // a capture's pixels of what is under it that its variable blurs sample
     int reads[4] = {0, 0, 0, 0};
@@ -816,6 +886,9 @@ class FrameProgram {
     // the seed filling the texture it copies from
     int parent;
     uint32_t width, height;
+    // where its corner falls in that texture, and that texture's size
+    int fromX, fromY;
+    uint32_t fromWidth, fromHeight;
     bool whole = false;
     int region[4] = {0, 0, 0, 0};
     std::vector<size_t> captures;
@@ -848,7 +921,6 @@ class FrameProgram {
              const Cut& cut = {}) {
     const std::array<uint32_t, 4> own = local(target, scissor);
     Op current{target.view, clear, false, {own[0], own[1], own[2], own[3]}, {}};
-    const size_t firstOp = ops_.size();
     const auto flush = [&] {
       if (current.draws.empty() && !current.clear) return;
       ops_.push_back(std::move(current));
@@ -861,13 +933,14 @@ class FrameProgram {
       if (kind == kBackingLayer && textures[at]) {
         quad(current, layer, textures[at], target, false, 0, 0, cut);
       } else if (kind == kMaterialLayer) {
+        releaseHeld();
         material(current, at, target, scissor, cut);
       } else if (kind == kGroupLayer) {
         const double effect = layer.fields[kTexture];
         if (effect == kBlurGroup && layer.fields[kEffectParams] <= 0.0 &&
             layer.fields[kOpacity] == 1.0 && layer.fields[kShadowSigma] == 0.0 &&
             layer.fields[kShadowColor + 3] == 0.0 && layer.fields[kRecolor + 10] <= 0.0 &&
-            (!whole_[at] || !target.reads || target.reads == target.view)) {
+            (!reading_[at] || !target.reads || target.reads == target.view)) {
           ++at;
           const bool passClear = current.clear && current.draws.empty();
           if (passClear) current.clear = false;
@@ -876,7 +949,7 @@ class FrameProgram {
           continue;
         }
         if (effect == kClipDifferenceGroup && !cut.active() && !noClipPass_[at] &&
-            (!whole_[at] || !target.reads || target.reads == target.view)) {
+            (!reading_[at] || !target.reads || target.reads == target.view)) {
           std::array<uint32_t, 4> childScissor{};
           Cut childCut{};
           if (passthroughClipDifferenceGroup(layer, scissor, target, childScissor, childCut)) {
@@ -898,20 +971,9 @@ class FrameProgram {
             continue;
           }
         }
-        if (effect == kPlainGroup && (!whole_[at] || !target.reads || target.reads == target.view)) {
-          Layer plainQuad = layer;
-          if (plainQuad.fields[kEffectParams + 2] > 0 && plainQuad.fields[kEffectParams + 3] > 0) {
-            const double ox = plainQuad.fields[kEffectParams], oy = plainQuad.fields[kEffectParams + 1];
-            const double s = plainQuad.fields[kScale], ax = plainQuad.fields[kAnchorX], ay = plainQuad.fields[kAnchorY];
-            const double lx = ox * s + ax - s * ax, ly = oy * s + ay - s * ay;
-            plainQuad.fields[kMatrix + 12] += plainQuad.fields[kMatrix] * lx + plainQuad.fields[kMatrix + 4] * ly;
-            plainQuad.fields[kMatrix + 13] += plainQuad.fields[kMatrix + 1] * lx + plainQuad.fields[kMatrix + 5] * ly;
-            plainQuad.fields[kAnchorX] = plainQuad.fields[kAnchorY] = 0;
-            plainQuad.fields[kWidth] = plainQuad.fields[kEffectParams + 2];
-            plainQuad.fields[kHeight] = plainQuad.fields[kEffectParams + 3];
-          }
+        if (effect == kPlainGroup && (!reading_[at] || !target.reads || target.reads == target.view)) {
           std::array<uint32_t, 4> childScissor{};
-          if (passthroughPlainGroup(plainQuad, scissor, childScissor)) {
+          if (passthroughPlainGroup(plainGroupQuad(layer), scissor, childScissor)) {
             ++at;
             if (childScissor[2] == 0 || childScissor[3] == 0) {
               int depth = 1;
@@ -930,9 +992,24 @@ class FrameProgram {
             continue;
           }
         }
-        // the first independent offscreen can draw before the backings below it. later
-        // draws may sample a pooled texture the next group reuses.
-        if (whole_[at] || ops_.size() != firstOp) flush();
+        if (reading_[at]) releaseHeld();
+        if (effect == kPlainGroup && !reading_[at] && !shadowed(layer)) {
+          size_t close = at + 1, only = 0, drawn = 0;
+          for (; close < end && layers[close].fields[kKind] == kBackingLayer; ++close)
+            if (textures[close] && (layers[close].fields[kOpacity] > 0 || shadowed(layers[close]))) {
+              only = close;
+              ++drawn;
+            }
+          if (close < end && layers[close].fields[kKind] == kGroupEnd && drawn <= 1) {
+            Layer row = layers[only];
+            if (!drawn || foldPlainGroup(plainGroupQuad(layer), row)) {
+              if (drawn) quad(current, row, textures[only], target, false, 0, 0, cut);
+              at = close;
+              continue;
+            }
+          }
+        }
+        flush();
         // a color matrix or displacement reads its target wherever it draws
         if (target.seed >= 0 && effect != kPlainGroup && effect != kMaskGroup && effect != kBlurGroup &&
             effect != kSurfaceGroup && effect != kBackdropFilterGroup && effect != kUIMaterialGroup &&
@@ -1003,17 +1080,7 @@ class FrameProgram {
                                       : effect == kUIMaterialGroup ? layer.fields[kEffectParams] : 0;
         const double sigmaY = effect == kBlurGroup ? layer.fields[kEffectParams] * blurScaleY : sigmaX;
         const double sigma = std::max(sigmaX, sigmaY);
-        Layer groupQuad = layer;
-        if (effect == kPlainGroup && groupQuad.fields[kEffectParams + 2] > 0 && groupQuad.fields[kEffectParams + 3] > 0) {
-          const double ox = groupQuad.fields[kEffectParams], oy = groupQuad.fields[kEffectParams + 1];
-          const double s = groupQuad.fields[kScale], ax = groupQuad.fields[kAnchorX], ay = groupQuad.fields[kAnchorY];
-          const double lx = ox * s + ax - s * ax, ly = oy * s + ay - s * ay;
-          groupQuad.fields[kMatrix + 12] += groupQuad.fields[kMatrix] * lx + groupQuad.fields[kMatrix + 4] * ly;
-          groupQuad.fields[kMatrix + 13] += groupQuad.fields[kMatrix + 1] * lx + groupQuad.fields[kMatrix + 5] * ly;
-          groupQuad.fields[kAnchorX] = groupQuad.fields[kAnchorY] = 0;
-          groupQuad.fields[kWidth] = groupQuad.fields[kEffectParams + 2];
-          groupQuad.fields[kHeight] = groupQuad.fields[kEffectParams + 3];
-        }
+        const Layer groupQuad = effect == kPlainGroup ? plainGroupQuad(layer) : layer;
         const std::array<uint32_t, 4> bounds = surface
             ? std::array<uint32_t, 4>{0, 0, static_cast<uint32_t>(layer.fields[kWidth]), static_cast<uint32_t>(layer.fields[kHeight])}
             : groupBounds(groupQuad, 3 * sigma + 1);
@@ -1021,7 +1088,8 @@ class FrameProgram {
         const bool masked = effect == kMaskGroup && at < end && layers[at].fields[kKind] == kBackingLayer;
         const size_t mask = masked ? at++ : 0;
         const bool tinted = layer.fields[kRecolor + 10] > 0;
-        Target content = surface ? take(bounds[2], bounds[3], 0, 0) : acquire(group, bounds, sigma);
+        Target content = surface ? take(bounds[2], bounds[3], 0, 0)
+                                 : acquire(group, reading_[group] ? withCrops(group, bounds) : bounds, sigma);
         const bool spared = sigma > 0 || recolors(effect) || effect == kUIMaterialGroup;
         const Target spare = !spared ? content
             : surface ? take(bounds[2], bounds[3], 0, 0)
@@ -1029,12 +1097,16 @@ class FrameProgram {
         // a group that holds a backdrop reader, or whose effect reads what is under it, starts as
         // that: its readers sample it as the rows before them leave it, as they would the root
         // target, and its quad puts the same pixels back wherever no row drew
-        const bool seeded = !surface && seeds(effect) && whole_[group];
+        const bool seeded = !surface && seeds(effect) && reading_[group];
         content.reads = surface || seeded ? content.view : target.reads;
         content.readsTexture = surface || seeded ? content.texture : target.readsTexture;
+        content.readsX = surface || seeded ? content.x : target.readsX;
+        content.readsY = surface || seeded ? content.y : target.readsY;
+        const int fromX = static_cast<int>(content.x) - static_cast<int>(target.x);
+        const int fromY = static_cast<int>(content.y) - static_cast<int>(target.y);
         if (seeded) {
           content.seed = static_cast<int>(seeds_.size());
-          seeds_.push_back({ops_.size(), target.seed, content.width, content.height});
+          seeds_.push_back({ops_.size(), target.seed, content.width, content.height, fromX, fromY, target.width, target.height});
           // its quad reads its bounds; a shadow or another effect reads past them
           const double* own = layers[group].fields;
           if ((effect == kPlainGroup || effect == kMaskGroup || effect == kClipDifferenceGroup) &&
@@ -1051,6 +1123,8 @@ class FrameProgram {
           Op seed{content.view, false, false, {0, 0, content.width, content.height}, {}};
           seed.seed = content.texture;
           seed.seedFrom = target.texture;
+          seed.seedOrigin[0] = fromX;
+          seed.seedOrigin[1] = fromY;
           ops_.push_back(std::move(seed));
         }
         // a surface's rows are in its own pixels: its groups size and clamp to it, not the frame
@@ -1108,11 +1182,87 @@ class FrameProgram {
           quad(current, groupQuad, content.view, target, true, static_cast<double>(target.x) - content.x,
                static_cast<double>(target.y) - content.y, outCut);
         }
-        release(content);
-        if (spared) release(spare);
+        hold(content);
+        if (spared) hold(spare);
       }
     }
     flush();
+  }
+
+  // a plain group's own rectangle, which its effect parameters can set apart from its layer's
+  static Layer plainGroupQuad(const Layer& layer) {
+    Layer out = layer;
+    double* f = out.fields;
+    if (!(f[kEffectParams + 2] > 0 && f[kEffectParams + 3] > 0)) return out;
+    const double s = f[kScale], ax = f[kAnchorX], ay = f[kAnchorY];
+    const double lx = f[kEffectParams] * s + ax - s * ax, ly = f[kEffectParams + 1] * s + ay - s * ay;
+    f[kMatrix + 12] += f[kMatrix] * lx + f[kMatrix + 4] * ly;
+    f[kMatrix + 13] += f[kMatrix + 1] * lx + f[kMatrix + 5] * ly;
+    f[kAnchorX] = f[kAnchorY] = 0;
+    f[kWidth] = f[kEffectParams + 2];
+    f[kHeight] = f[kEffectParams + 3];
+    return out;
+  }
+
+  struct Box {
+    double scale[2], from[2], to[2];
+  };
+  // an upright layer's edges in surface pixels; false when it turns, mirrors or has perspective
+  static bool upright(const Layer& layer, Box& out) {
+    const double* f = layer.fields;
+    const double* m = f + kMatrix;
+    if (m[1] != 0.0 || m[4] != 0.0 || m[3] != 0.0 || m[7] != 0.0 || m[15] != 1.0) return false;
+    for (int axis = 0; axis < 2; ++axis) {
+      const double base = m[axis * 5], anchor = f[kAnchorX + axis];
+      const double scale = base * f[kScale];
+      if (!(scale > 0.0)) return false;
+      out.scale[axis] = scale;
+      out.from[axis] = m[12 + axis] + base * anchor - scale * anchor + f[kTranslateX + axis];
+      out.to[axis] = out.from[axis] + scale * f[kWidth + axis];
+    }
+    return true;
+  }
+
+  static bool shadowed(const Layer& layer) {
+    return layer.fields[kShadowSigma] > 0 || layer.fields[kShadowColor + 3] > 0;
+  }
+
+  // a square cornered group around one backing is that backing at both opacities, trimmed to the
+  // group. where an edge of each falls in the same pixel their coverages multiply, so the group
+  // keeps its offscreen
+  static bool foldPlainGroup(const Layer& group, Layer& only) {
+    const auto square = [](const double* f) {
+      return f[kRadius] == 0.0 && f[kCornerRadii] == 0.0 && f[kCornerRadii + 1] == 0.0 && f[kCornerRadii + 2] == 0.0;
+    };
+    double* f = only.fields;
+    Box outer, inner;
+    if (!square(group.fields) || shadowed(only) || !upright(group, outer) || !upright(only, inner)) return false;
+    double from[2], to[2];
+    bool trimmed = false;
+    for (int axis = 0; axis < 2; ++axis) {
+      const auto whole = [](double edge) { return std::fabs(edge - std::round(edge)) < 1e-3; };
+      const double before = outer.from[axis] - inner.from[axis], after = inner.to[axis] - outer.to[axis];
+      if ((std::fabs(before) < 1.0 && !whole(outer.from[axis])) || (std::fabs(after) < 1.0 && !whole(outer.to[axis])))
+        return false;
+      from[axis] = std::max(inner.from[axis], outer.from[axis]);
+      to[axis] = std::min(inner.to[axis], outer.to[axis]);
+      trimmed = trimmed || before > 0.0 || after > 0.0;
+    }
+    f[kOpacity] *= to[0] > from[0] && to[1] > from[1] ? group.fields[kOpacity] : 0.0;
+    if (!trimmed || f[kOpacity] <= 0.0) return true;
+    if (!square(f) || f[kBackingSeam] != 0.0) return false;
+    for (int axis = 0; axis < 2; ++axis) {
+      const double size = f[kWidth + axis], perPixel = f[kSource + 2 + axis] / size;
+      const double kept = (to[axis] - from[axis]) / inner.scale[axis];
+      f[kSource + axis] += (from[axis] - inner.from[axis]) / inner.scale[axis] * perPixel;
+      f[kSource + 2 + axis] = kept * perPixel;
+      f[kWidth + axis] = kept;
+      f[kMatrix + axis * 5] = inner.scale[axis];
+      f[kMatrix + 12 + axis] = from[axis];
+      f[kTranslateX + axis] = f[kAnchorX + axis] = 0.0;
+    }
+    f[kScale] = 1.0;
+    return true;
   }
 
   // `scissor` (surface pixels: left, top, width, height) within `target`, in its pixels
@@ -1122,6 +1272,69 @@ class FrameProgram {
     const uint32_t r = std::clamp(scissor[0] + scissor[2], l, target.x + target.width);
     const uint32_t b = std::clamp(scissor[1] + scissor[3], t, target.y + target.height);
     return {l - target.x, t - target.y, r - l, b - t};
+  }
+
+  // whether a material samples only its own crop of what is under it
+  bool readsCrop(const Layer& layer) const {
+    const auto found = materials_->find(static_cast<uint32_t>(layer.fields[kTexture]));
+    return found != materials_->end() && !found->second->capture && !found->second->variable.empty() &&
+           found->second->variable[kVariableGroup] == 0;
+  }
+
+  // `bounds` (left, top, width, height) and what the variable blurs in `group` sample
+  std::array<uint32_t, 4> withCrops(size_t group, const std::array<uint32_t, 4>& bounds) {
+    if (whole_[group]) return bounds;
+    int all[4] = {static_cast<int>(bounds[0]), static_cast<int>(bounds[1]),
+                  static_cast<int>(bounds[0] + bounds[2]), static_cast<int>(bounds[1] + bounds[3])};
+    int depth = 1;
+    for (size_t at = group + 1; at < layers_->size() && depth > 0; ++at) {
+      const Layer& layer = (*layers_)[at];
+      const double kind = layer.fields[kKind];
+      if (kind == kGroupLayer) ++depth;
+      else if (kind == kGroupEnd) --depth;
+      else if (kind == kMaterialLayer && layer.fields[kOpacity] > 0 && readsCrop(layer)) {
+        double affine[6], clip[4];
+        int crop[4];
+        placement(layer, bounds, affine, clip);
+        if (glass_.crop(*materials_->find(static_cast<uint32_t>(layer.fields[kTexture]))->second, layer.fields,
+                        affine, spaceWidth_, spaceHeight_, crop))
+          grow(all, crop);
+      }
+    }
+    return {static_cast<uint32_t>(all[0]), static_cast<uint32_t>(all[1]),
+            static_cast<uint32_t>(all[2] - all[0]), static_cast<uint32_t>(all[3] - all[1])};
+  }
+
+  // an idle offscreen of at least `w` by `h` pixels, or a new one
+  Target pooled(uint32_t w, uint32_t h) {
+    const uint32_t width = spaceWidth_, height = spaceHeight_;
+    const auto bucket = [](uint32_t size, uint32_t limit) {
+      return std::min(limit, (std::max(1u, size) + kPoolBucket - 1) / kPoolBucket * kPoolBucket);
+    };
+    w = bucket(w, width);
+    h = bucket(h, height);
+    // a moving or scaling group exposes different sizes across frames; grow geometrically.
+    const uint32_t grownW = w > kPoolBucket ? std::min(width, std::bit_ceil(w)) : w;
+    const uint32_t grownH = h > kPoolBucket ? std::min(height, std::bit_ceil(h)) : h;
+    const uint64_t most = 4ull * grownW * grownH;
+    // reuse an idle offscreen that fits inside the surface so scaling cards do not accumulate one
+    // texture per intermediate bucket, but not one whose clear and store dwarf what it holds.
+    Pooled* best = nullptr;
+    uint64_t bestArea = UINT64_MAX;
+    for (Pooled& pooled : pool_) {
+      if (pooled.busy || pooled.width < w || pooled.height < h ||
+          pooled.width > width || pooled.height > height)
+        continue;
+      const uint64_t area = static_cast<uint64_t>(pooled.width) * pooled.height;
+      if (area <= most && area < bestArea) {
+        best = &pooled;
+        bestArea = area;
+        if (pooled.width == w && pooled.height == h) break;
+      }
+    }
+    if (!best) return take(grownW, grownH, 0, 0);
+    best->busy = best->used = true;
+    return {best->offscreen.texture, best->offscreen.view, 0, 0, best->width, best->height};
   }
 
   // a group's offscreen: its bounds with a cleared margin the blur and the linear filter read as
@@ -1134,37 +1347,10 @@ class FrameProgram {
     const double l = std::max(0.0, bounds[0] - pad), t = std::max(0.0, bounds[1] - pad);
     const double r = std::min<double>(width, bounds[0] + bounds[2] + pad);
     const double b = std::min<double>(height, bounds[1] + bounds[3] + pad);
-    const auto bucket = [](double size, uint32_t limit) {
-      const uint32_t whole = static_cast<uint32_t>(std::max(1.0, size));
-      return std::min(limit, (whole + kPoolBucket - 1) / kPoolBucket * kPoolBucket);
-    };
-    uint32_t w = bucket(r - l, width), h = bucket(b - t, height);
-    // reuse an idle offscreen that fits the group inside the surface so scaling cards
-    // do not accumulate one texture per intermediate bucket.
-    Pooled* best = nullptr;
-    uint64_t bestArea = UINT64_MAX;
-    for (Pooled& pooled : pool_) {
-      if (pooled.busy || pooled.width < w || pooled.height < h ||
-          pooled.width > width || pooled.height > height)
-        continue;
-      const uint64_t area = static_cast<uint64_t>(pooled.width) * pooled.height;
-      if (area < bestArea) {
-        best = &pooled;
-        bestArea = area;
-        if (pooled.width == w && pooled.height == h) break;
-      }
-    }
-    if (best) {
-      best->busy = best->used = true;
-      return {best->offscreen.texture, best->offscreen.view,
-              std::min(static_cast<uint32_t>(l), width - best->width),
-              std::min(static_cast<uint32_t>(t), height - best->height),
-              best->width, best->height};
-    }
-    // a moving or scaling group exposes different sizes across frames; grow geometrically.
-    if (w > kPoolBucket) w = std::min(width, std::bit_ceil(w));
-    if (h > kPoolBucket) h = std::min(height, std::bit_ceil(h));
-    return take(w, h, std::min(static_cast<uint32_t>(l), width - w), std::min(static_cast<uint32_t>(t), height - h));
+    Target out = pooled(static_cast<uint32_t>(r - l), static_cast<uint32_t>(b - t));
+    out.x = std::min(static_cast<uint32_t>(l), width - out.width);
+    out.y = std::min(static_cast<uint32_t>(t), height - out.height);
+    return out;
   }
 
   Target take(uint32_t w, uint32_t h, uint32_t x, uint32_t y) {
@@ -1181,6 +1367,46 @@ class FrameProgram {
   void release(const Target& target) {
     for (Pooled& pooled : pool_)
       if (pooled.offscreen.texture == target.texture) pooled.busy = false;
+  }
+
+  // a group's offscreen stays out of the pool while the pass that draws it can still move down
+  // past later groups (mergePasses), up to a surface of pixels and the small groups inside it
+  void hold(const Target& target) {
+    held_.push_back(target.texture);
+    heldPixels_ += static_cast<uint64_t>(target.width) * target.height;
+    if (4 * heldPixels_ > 5ull * offscreenWidth_ * offscreenHeight_) releaseHeld();
+  }
+
+  void releaseHeld() {
+    for (Pooled& pooled : pool_)
+      if (std::find(held_.begin(), held_.end(), pooled.offscreen.texture) != held_.end()) pooled.busy = false;
+    held_.clear();
+    heldPixels_ = 0;
+  }
+
+  // whether kCopyShader draws the quad: square, upright and uncut, each edge on a pixel, on a seam
+  // or off the target. a screen read's source becomes the pixels under it
+  static bool copies(QuadUniforms& u, const double* clip, const Target& target) {
+    if (u.cutRect[2] > 0 || u.radii[0] != 0 || u.radii[1] != 0 || u.radii[2] != 0 || u.radii[3] != 0 ||
+        clip[1] != 0 || clip[3] != 0 || clip[4] != 0 || clip[7] != 0 || clip[15] != 1 ||
+        !(clip[0] > 0) || !(clip[5] < 0))
+      return false;
+    const double left = (clip[12] + 1) / 2 * target.width, top = (1 - clip[13]) / 2 * target.height;
+    const double width = clip[0] * u.size[0] / 2 * target.width;
+    const double height = -clip[5] * u.size[1] / 2 * target.height;
+    const int seam = static_cast<int>(u.seam + 0.5);
+    const auto whole = [](double v) { return std::fabs(v - std::round(v)) < 1.0 / 1024; };
+    if (!((seam & 1) || left <= 0 || whole(left)) || !((seam & 4) || top <= 0 || whole(top)) ||
+        !((seam & 2) || left + width >= target.width || whole(left + width)) ||
+        !((seam & 8) || top + height >= target.height || whole(top + height)))
+      return false;
+    if (u.screen > 0) {
+      u.source[0] = static_cast<float>(left + u.shift[0]);
+      u.source[1] = static_cast<float>(top + u.shift[1]);
+      u.source[2] = static_cast<float>(width);
+      u.source[3] = static_cast<float>(height);
+    }
+    return true;
   }
 
   // one quad, its shadow first, sampling `texture` in its source rectangle or, for a group,
@@ -1237,8 +1463,9 @@ class FrameProgram {
         ink = crop.view;
       }
     }
+    const bool copy = !ink && copies(u, clip, target);
     op.draws.push_back({stage(&u, sizeof(u)), texture, ink,
-                        {op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]}, true});
+                        {op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]}, true, copy});
     if (!backdropTrackers_.empty()) {
       auto tracker = backdropTrackers_.find(target.texture);
       if (tracker != backdropTrackers_.end() && !tracker->second.dirtyAll) {
@@ -1328,10 +1555,12 @@ class FrameProgram {
         r[2] = w;
         r[3] = h;
       }
-      r[0] = std::clamp(r[0], 0, w);
-      r[1] = std::clamp(r[1], 0, h);
-      r[2] = std::clamp(r[2], r[0], w);
-      r[3] = std::clamp(r[3], r[1], h);
+      const int right = std::clamp(static_cast<int>(seed.fromWidth) - seed.fromX, 0, w);
+      const int bottom = std::clamp(static_cast<int>(seed.fromHeight) - seed.fromY, 0, h);
+      r[0] = std::clamp(r[0], std::clamp(-seed.fromX, 0, right), right);
+      r[1] = std::clamp(r[1], std::clamp(-seed.fromY, 0, bottom), bottom);
+      r[2] = std::clamp(r[2], r[0], right);
+      r[3] = std::clamp(r[3], r[1], bottom);
       uint32_t* scissor = ops_[seed.op].scissor;
       scissor[0] = r[0];
       scissor[1] = r[1];
@@ -1339,7 +1568,8 @@ class FrameProgram {
       scissor[3] = r[3] - r[1];
       if (seed.parent < 0) continue;
       if (seed.whole) seeds_[seed.parent].whole = true;
-      else grow(seeds_[seed.parent].region, r);
+      else if (r[2] > r[0] && r[3] > r[1])
+        sample(seed.parent, {r[0] + seed.fromX, r[1] + seed.fromY, r[2] + seed.fromX, r[3] + seed.fromY});
     }
   }
 
@@ -1368,19 +1598,23 @@ class FrameProgram {
     const uint64_t generation = prefixHash_;
     MaterialOp m{row, materialOps_.size(), 0, generation, found->second.get(), texture,
                  into.reads ? into.reads : root_, into.reads ? into.readsTexture : rootTexture_,
-                 into.width, into.height, {}, {},
+                 spaceWidth_, spaceHeight_, {}, {},
                  layer.fields[kOpacity] < 1, {}};
+    m.into = {texture, target, into.width, into.height, static_cast<int>(into.x), static_cast<int>(into.y)};
+    m.underX = static_cast<int>(into.readsX);
+    m.underY = static_cast<int>(into.readsY);
+    const std::array<uint32_t, 4> own = local(into, scissor);
     if (m.material->capture) {
       // a capture draws nothing: it keeps what is under it where the ops reach it
       m.layered = false;
       captureRows_[static_cast<uint32_t>(layer.fields[kMaterialId])] = m.ordinal;
       if (into.readsSeed >= 0) seeds_[into.readsSeed].captures.push_back(m.ordinal);
-      Op capture{target, false, false, {scissor[0], scissor[1], scissor[2], scissor[3]}, {}};
+      Op capture{target, false, false, {own[0], own[1], own[2], own[3]}, {}};
       capture.material = static_cast<int>(m.ordinal);
       materialOps_.push_back(m);
       ops_.push_back(std::move(current));
       ops_.push_back(std::move(capture));
-      current = Op{target, false, false, {scissor[0], scissor[1], scissor[2], scissor[3]}, {}};
+      current = Op{target, false, false, {own[0], own[1], own[2], own[3]}, {}};
       return;
     }
     placement(layer, scissor, m.affine, m.clip);
@@ -1426,7 +1660,7 @@ class FrameProgram {
     // what it samples: a variable blur its crop of its own target's reads or of its group's
     // capture, other glass the capture's whole pyramid; and the target where it draws, which its
     // layers and ink copy
-    sample(into.seed, {m.area[0], m.area[1], m.area[2], m.area[3]});
+    sample(into.seed, {m.area[0] - m.into.x, m.area[1] - m.into.y, m.area[2] - m.into.x, m.area[3] - m.into.y});
     if (m.material->variable.empty()) {
       if (into.readsSeed >= 0) seeds_[into.readsSeed].whole = true;
     } else if (const double group = m.material->variable[kVariableGroup]; group != 0) {
@@ -1437,24 +1671,27 @@ class FrameProgram {
         if (glass_.crop(*m.material, layer.fields, m.affine, capture.width, capture.height, crop)) grow(capture.reads, crop);
       }
     } else if (int crop[4]; glass_.crop(*m.material, layer.fields, m.affine, m.width, m.height, crop)) {
-      sample(into.readsSeed, {crop[0], crop[1], crop[2], crop[3]});
+      sample(into.readsSeed, {crop[0] - m.underX, crop[1] - m.underY, crop[2] - m.underX, crop[3] - m.underY});
     }
     const auto ink = inkRows_.find(found->first);
     if (ink != inkRows_.end() && m.material->values[peach_glass_input::kUIKitHasInk] == 1) {
-      const uint32_t w = m.area[2] - m.area[0], h = m.area[3] - m.area[1];
-      m.ink = take(w, h, m.area[0], m.area[1]);
+      m.ink = take(m.area[2] - m.area[0], m.area[3] - m.area[1], m.area[0], m.area[1]);
       ink->second = m.ordinal;
     }
-    Op glass{target, false, false, {scissor[0], scissor[1], scissor[2], scissor[3]}, {}};
+    const uint32_t drawnW = m.area[2] - m.area[0], drawnH = m.area[3] - m.area[1];
+    if (m.layered || (4ull * drawnW * drawnH <= static_cast<uint64_t>(into.width) * into.height &&
+                      (procs_.textureGetUsage(texture) & WGPUTextureUsage_CopyDst)))
+      m.scratch = pooled(drawnW, drawnH);
+    Op glass{target, false, false, {own[0], own[1], own[2], own[3]}, {}};
     glass.material = static_cast<int>(m.ordinal);
-    const bool layered = m.layered;
     materialOps_.push_back(m);
     ops_.push_back(std::move(current));
     ops_.push_back(std::move(glass));
-    current = Op{target, false, false, {scissor[0], scissor[1], scissor[2], scissor[3]}, {}};
-    if (!layered) return;
-    // the scratch layer where the glass drew, at its opacity
-    const int* area = materialOps_.back().area;
+    current = Op{target, false, false, {own[0], own[1], own[2], own[3]}, {}};
+    if (m.scratch.texture) hold(m.scratch);
+    if (!m.layered) return;
+    // the scratch where the glass drew, at its opacity
+    const int* area = m.area;
     Layer over;
     over.fields[kOpacity] = layer.fields[kOpacity];
     over.fields[kScale] = 1;
@@ -1463,7 +1700,7 @@ class FrameProgram {
     over.fields[kMatrix + 13] = area[1];
     over.fields[kWidth] = area[2] - area[0];
     over.fields[kHeight] = area[3] - area[1];
-    quad(current, over, glass_.layer(m.width, m.height), into, true, 0, 0, cut);
+    quad(current, over, m.scratch.view, into, true, m.into.x - area[0], m.into.y - area[1], cut);
   }
 
   // a color matrix group: what is drawn so far, the group's coverage through its shape and opacity
@@ -1532,8 +1769,8 @@ class FrameProgram {
     WGPUBindGroupLayout layout = nullptr;
     WGPUSampler sampler = nullptr;
     WGPUBindGroupLayout matrixLayout = nullptr;
-    std::array<WGPURenderPipeline, 4> quadPipelines{};
-    std::array<bool, 4> quadRequested{};
+    std::array<WGPURenderPipeline, kQuadKinds> quadPipelines{};
+    std::array<bool, kQuadKinds> quadRequested{};
     WGPURenderPipeline colorMatrixPipeline = nullptr;
     bool colorMatrixRequested = false;
 
@@ -1658,11 +1895,12 @@ class FrameProgram {
     WGPUPrimitiveTopology topology;
     const WGPUBlendState* blend;
   };
-  static constexpr std::array<QuadProgram, 4> kQuadPrograms{{
+  static constexpr std::array<QuadProgram, kQuadKinds> kQuadPrograms{{
       {kFrameShader, WGPUPrimitiveTopology_TriangleStrip, &kSourceOver},
       {kFrameShader, WGPUPrimitiveTopology_TriangleStrip, &kKeepByAlpha},
       {kBlurShader, WGPUPrimitiveTopology_TriangleList, nullptr},
       {kMaterialShader, WGPUPrimitiveTopology_TriangleList, nullptr},
+      {kCopyShader, WGPUPrimitiveTopology_TriangleStrip, &kSourceOver},
   }};
 
   WGPURenderPipeline quadPipeline(QuadKind kind) {
@@ -1683,11 +1921,11 @@ class FrameProgram {
     return cache_->quadPipelines[index];
   }
 
-  WGPURenderPipeline drawPipeline(const Op& op) {
+  WGPURenderPipeline drawPipeline(const Op& op, const Draw& draw) {
     if (op.blur) return quadPipeline(QuadKind::blur);
     if (op.recipe) return quadPipeline(QuadKind::material);
     if (op.mask) return quadPipeline(QuadKind::mask);
-    return quadPipeline(QuadKind::plain);
+    return quadPipeline(draw.copy ? QuadKind::copy : QuadKind::plain);
   }
 
   void prepareColorMatrixLayout() {
@@ -1731,7 +1969,7 @@ class FrameProgram {
   struct PendingPipeline {
     std::weak_ptr<SharedCache> cache;
     Procs procs;
-    int quadIndex;  // 0..3 for quadPipelines, -1 for colorMatrixPipeline
+    int quadIndex;  // a QuadKind for quadPipelines, -1 for colorMatrixPipeline
   };
 
   void warmPipelines() {
@@ -1916,11 +2154,13 @@ class FrameProgram {
                       {{stage(uniforms.data(), sizeof(uniforms)), from}}});
   }
 
-  // downsample large blurs into a pyramid so wide retina blurs stay bounded in gpu taps
+  // downsample large blurs into a pyramid so wide retina blurs stay bounded in gpu taps. a blur of
+  // few taps costs less than the pyramid's passes
   void blurRegion(const Target& src, const Target& scratch, const std::array<uint32_t, 4>& bounds,
                   double sigmaX, double sigmaY, bool normalize) {
     const uint32_t bw = bounds[2], bh = bounds[3];
-    if (std::min(sigmaX, sigmaY) <= 4.0 || bw < 16 || bh < 16) {
+    if (std::min(sigmaX, sigmaY) <= 4.0 || bw < 16 || bh < 16 ||
+        3.0 * std::max(sigmaX, sigmaY) * bw * bh <= kDirectBlurTaps) {
       blur(src.view, scratch.view, 1, 0, sigmaX, bounds, normalize);
       blur(scratch.view, src.view, 0, 1, sigmaY, bounds, normalize);
       return;
@@ -2226,9 +2466,14 @@ class FrameProgram {
   std::unordered_map<BindKey, Bound, BindKeyHash> matrixBound_;
   // group offscreens by size, each drawn by one group at a time
   std::vector<Pooled> pool_;
+  std::vector<WGPUTexture> held_;
+  uint64_t heldPixels_ = 0;
   static constexpr uint32_t kPoolBucket = 64;
   static constexpr int kPoolIdleEncodes = 1800;
-  // the groups this encode draws into a surface-sized offscreen, by row
+  static constexpr double kDirectBlurTaps = 1 << 20;
+  // the groups holding a reader of what is under it, and those of them this encode draws into a
+  // surface-sized offscreen, by row
+  std::vector<bool> reading_;
   std::vector<bool> whole_;
   std::vector<bool> noClipPass_;
   std::vector<Seed> seeds_;

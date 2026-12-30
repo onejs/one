@@ -6,37 +6,6 @@ import type { World } from '../world'
 /** what a camera with its own material draws a batch with, as Frame Core looks it up */
 type CameraMaterial = { camera: number; target: number; place: number; material: number }
 
-function edit(code: string, from: string, to: string) {
-  if (!code.includes(from)) throw new Error(`the material shader has no ${from}`)
-  return code.replace(from, to)
-}
-
-/** a data target takes the material's own values, where the scene's format needs them clamped */
-const dataOutput = (code: string) =>
-  edit(
-    code,
-    'let rgb = clamp(color.rgb, vec3f(0.0), vec3f(64512.0));',
-    'let rgb = color.rgb;',
-  )
-
-const uintOutput = (code: string) => {
-  const unlit = edit(
-    dataOutput(code),
-    '@fragment fn unlitMain(in: VertexOut) -> @location(0) vec4f',
-    'fn unlitColor(in: VertexOut) -> vec4f',
-  )
-  const lit = edit(
-    unlit,
-    '@fragment fn litMain(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4f',
-    'fn litColor(in: VertexOut, front: bool) -> vec4f',
-  )
-  return /* wgsl */ `${lit}
-@fragment fn unlitMain(in: VertexOut) -> @location(0) vec4u { return vec4u(unlitColor(in)); }
-@fragment fn litMain(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4u {
-  return vec4u(litColor(in, front));
-}`
-}
-
 /** a target every camera draws with its own material holds exactly what those materials write */
 export function dataTarget(world: World, target: number) {
   if (!renderTargetStore.get(target)?.format) return false
@@ -90,11 +59,7 @@ export class CameraMaterials {
       ...value,
       instances: placement?.instances,
       particles: placement?.particles,
-      cameraMaterial: {
-        source: camera,
-        format,
-        code: format && (format === 'r32uint' ? uintOutput : dataOutput),
-      },
+      cameraMaterial: { source: camera, format },
     }
     const id = materialStore.register(variant, {
       forEachDependency(visit) {

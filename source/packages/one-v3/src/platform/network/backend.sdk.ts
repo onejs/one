@@ -1,3 +1,4 @@
+import { oneError } from '../errors'
 import { DispatchQueue, NWPathMonitor, type NWPath } from './sdk'
 import type { NetworkState, NetworkStateType } from './types'
 
@@ -24,11 +25,9 @@ function getState(): Promise<NetworkState> {
       settled = true
       monitor.cancel()
       reject(
-        Object.assign(
-          new Error('Network.getState: timed out waiting for the network path.'),
-          {
-            code: 'E_NETWORK_TIMEOUT',
-          },
+        oneError(
+          'E_NETWORK_TIMEOUT',
+          'Network.getState: timed out waiting for the network path.',
         ),
       )
     }, 5000)

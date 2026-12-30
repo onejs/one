@@ -74,6 +74,11 @@ constexpr int kHoistHost = 4194304;
 // a vertical scroll view with invertStickyHeaders, whose sticky headers pin to
 // its viewport bottom
 constexpr int kStickyInverted = 8388608;
+// on a sticky header: a section header, which pins below the bar and leaves with its stack. alone: a view that
+// holds one, whose rows record apart from it
+constexpr int kStickySection = kStickyInverted;
+// how much of a plain list's header, its gap above the title, goes under the bar as it pins (RAN, iOS 27.0)
+constexpr double kListHeaderGap = 67.0 / 3;
 // project a source subtree after the ordinary window paint, retaining its
 // presentation transform and ancestor alpha without inheriting their clips.
 constexpr int kSourceLayerProjection = 1073741824;

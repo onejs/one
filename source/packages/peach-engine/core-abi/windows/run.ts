@@ -56,11 +56,11 @@ const appFile = dev
       ? built
       : undefined
 const bundleURL = dev?.href ?? (appFile ? pathToFileURL(appFile).href : '')
-const title =
-  requestedTitle ??
-  (appFile === built
-    ? JSON.parse(readFileSync(join(hostDirectory, 'app.json'), 'utf8')).name
-    : 'One')
+const app: { name: string; id?: string } =
+  appFile === built
+    ? JSON.parse(readFileSync(join(hostDirectory, 'app.json'), 'utf8'))
+    : { name: 'One' }
+const title = requestedTitle ?? app.name
 process.env.MICROSOFT_WINDOWSAPPRUNTIME_BASE_DIRECTORY = hostDirectory
 const host: WindowsHost = require(join(hostDirectory, 'peach-windows.node'))
 let frameRequested = false
@@ -172,9 +172,11 @@ try {
     const data = join(
       local,
       'One',
-      createHash('sha256')
-        .update(appFile ?? process.cwd())
-        .digest('hex'),
+      // an update moves a packaged app to a new folder, so its data goes by its id
+      app.id ??
+        createHash('sha256')
+          .update(appFile ?? process.cwd())
+          .digest('hex'),
     )
     mkdirSync(data, { recursive: true })
     storage = openDesktopStorage(data)

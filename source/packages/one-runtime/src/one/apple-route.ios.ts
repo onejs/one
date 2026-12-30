@@ -6,7 +6,7 @@ declare global {
     committed?: true,
     reloadUrl?: string,
   ): void
-  function __peachCall(op: 'firstRouteRendered'): void
+  function __peachCall(op: 'firstRouteRendered' | 'startupFailed'): void
 }
 
 // names the screen for stall, bridge and interaction records; native keeps the latest

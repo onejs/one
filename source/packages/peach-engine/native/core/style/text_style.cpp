@@ -3,6 +3,7 @@
 #include "style_policy.h"
 #include "style_store.h"
 #include "../scene_slots.h"
+#include "../../text/font_policy.h"
 #include "../../paint/boundary_policy.h"
 #include "../../paint/paint_facts.h"
 
@@ -249,13 +250,10 @@ void textStyleSet(DerivedStyleRecords* styles, const peach_style_entry* entry, s
     case field("fontVariant"):
       r.hasFontVariant = present;
       if (entry->unit == PEACH_STYLE_LIST) {
-        constexpr std::string_view names[] = {
-          "small-caps", "oldstyle-nums", "lining-nums", "tabular-nums", "proportional-nums", "cv09", "c2sc",
-        };
         r.fontVariantMask = 0;
         const auto* end = entry + count;
         for (const auto* item = entry + 1; item < end; item += styleSpan<false>(item, end - item)) {
-          const int bit = styleOrdinal(*item, names);
+          const int bit = styleOrdinal(*item, peach_text::kFontVariantNames);
           if (bit >= 0) r.fontVariantMask |= 1u << bit;
         }
       } else r.fontVariantMask = static_cast<uint32_t>(value);

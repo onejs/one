@@ -210,7 +210,7 @@ skia_wasm_lib("canvaskit") {
     sources += peach_headless_sources
   }
 
-  ldflags = []
+  ldflags = [ "-Wl,--wrap=_ZNSt3__220__d2fixed_buffered_nEPcS0_dj" ]
   if (is_debug) {
     ldflags += [
       "-O0",

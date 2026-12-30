@@ -3,6 +3,11 @@ import { copyFileSync, mkdirSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 
+// emscripten's bundled node cannot load the shell bundler's typescript preload.
+export function nativeBuildOptions(): ExecFileSyncOptions {
+  return { stdio: ['ignore', 2, 2], env: { ...process.env, NODE_OPTIONS: undefined } }
+}
+
 export type GameLibrary = {
   /** its folder here, and the name of its browser module */
   name: 'physics' | 'ktx2'
@@ -28,7 +33,7 @@ function library(
       const staged = join(directory, 'source')
       mkdirSync(staged, { recursive: true })
       for (const file of files) copyFileSync(join(source, file), join(staged, file))
-      const options: ExecFileSyncOptions = { stdio: ['ignore', 2, 2] }
+      const options = nativeBuildOptions()
       execFileSync(
         'cmake',
         [

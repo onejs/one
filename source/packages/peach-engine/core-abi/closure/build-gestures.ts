@@ -17,7 +17,12 @@ import { prepareWebGpuPort } from '../../scripts/canvaskit-webgpu-port.ts'
 import { worldFeatures, worldWasmSources } from '../../scripts/canvaskit-world-build.ts'
 import { cppChecks } from '../build/cpp-checks.ts'
 import { TIER1_GESTURES_BROTLI, WORLD_WASM_BROTLI } from '../web/tier-budgets.ts'
-import { ktx2, physics, type GameLibrary } from '../world/libraries.ts'
+import {
+  ktx2,
+  nativeBuildOptions,
+  physics,
+  type GameLibrary,
+} from '../world/libraries.ts'
 import { wasmSkiaTree } from './wasmSkia.ts'
 
 const here = import.meta.dirname
@@ -190,7 +195,7 @@ function linkBrowserWorld(cache: string, work: string) {
   execFileSync(
     process.execPath,
     [join(engine, 'scripts/canvaskit-world-build.ts'), compiler, headers, work],
-    { stdio: ['ignore', 2, 2] },
+    nativeBuildOptions(),
   )
   return compiler
 }
@@ -274,10 +279,7 @@ function linkKernel(
       '-o',
       binary,
     ],
-    {
-      stdio: ['ignore', 2, 2],
-      env: { ...process.env, NODE_OPTIONS: undefined },
-    },
+    nativeBuildOptions(),
   )
   checkBudget(binary, name, brotliBudget)
 }

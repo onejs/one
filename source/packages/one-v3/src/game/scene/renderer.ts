@@ -15,6 +15,7 @@ import {
   PerspectiveCamera,
   PlanarReflection,
   renderMaterial,
+  ScreenSpaceReflections,
   standard,
   VolumetricFog,
   type AlphaMode,
@@ -53,9 +54,11 @@ import type {
   materialLayoutEntries,
   materialTextures,
 } from './materialTextures'
+import type { NativeScene } from './nativeScene'
 import type { occlusionGpu } from './occlusionGpu'
 import type { OceanWaves } from './ocean'
 import type { RenderTargetGpu } from './renderTargetGpu'
+import type { SsrGpu } from './ssrGpu'
 import type { TextureUploads } from './textureGpu'
 
 // tonemapped: false materials draw here after post, sRGB-encoded and premultiplied
@@ -95,7 +98,8 @@ const frameFloatCount = 196
 
 // engines published before one of these refuse its id, so a scene names only what its world uses.
 // append new components here
-const laterComponents = [Compute, LightProbes]
+const laterComponents = [Compute, LightProbes, ScreenSpaceReflections]
+const optionalLighting = [Atmosphere, ReflectionProbe]
 
 const geometryShader = (
   material: Partial<Material>,
@@ -110,10 +114,10 @@ struct MaterialUniform {
   color: vec4f,
   emissive: vec4f,     // rgb, alphaCutoff
   pbr: vec4f,          // roughness, metalness, surface index, multiply
-  mapParams: vec4f,    // normal scale, glTF occlusion strength, clearcoat roughness
+  mapParams: vec4f,    // normal scale, glTF occlusion strength, clearcoat roughness, detailScale
   layers: vec4f,       // transmission, ior, thickness, clearcoat
   attenuation: vec4f,  // rgb, distance (0 when unattenuated)
-  response: vec4f,     // dielectric f0, environmentIntensity, specular
+  response: vec4f,     // dielectric f0, environmentIntensity, specular, detailStrength
 }
 
 struct Batch { offset: u32, tileIndex: u32 }
@@ -154,10 +158,17 @@ struct VertexOut {
   @location(1) normal: vec3f,
   @location(2) color: vec4f,
   @location(3) emissive: f32,
-  @location(4) local: vec3f,
+  ${
+    material.decal
+      ? `@location(4) @interpolate(flat) local: vec3f,
+  @location(5) @interpolate(flat) decalRow0: vec3f,
+  @location(6) @interpolate(flat) decalRow1: vec3f,
+  @location(7) @interpolate(flat) decalRow2: vec3f,`
+      : `@location(4) local: vec3f,
   @location(5) @interpolate(flat) localEye: vec3f,
   @location(6) oceanDomain: vec2f,
-  @location(7) @interpolate(flat) seaLevel: f32,
+  @location(7) @interpolate(flat) seaLevel: f32,`
+  }
   @location(8) uv: vec2f,
   @location(9) custom: vec4f,
   @location(10) @interpolate(flat) instanceCustom: vec4f,
@@ -207,7 +218,7 @@ fn place(position: vec3f, normal: vec3f, instance: u32) -> Placed {
     let facing = mat3x3f(right, up, cross(right, up));
     out.world = facing * (position * s) + p;
     out.normal = normalize(facing * (normal / max(abs(s), vec3f(1e-5))));
-    if (vertexHook) {
+    if (vertexHook || decalOutput) {
       out.local = position;
       out.transform = mat4x4f(vec4f(facing[0] * s.x, 0.0), vec4f(facing[1] * s.y, 0.0), vec4f(facing[2] * s.z, 0.0), vec4f(p, 1.0));
     }
@@ -217,7 +228,7 @@ fn place(position: vec3f, normal: vec3f, instance: u32) -> Placed {
   let q = vec4At(capacity * 3u, e);
   out.world = rotate(q, position * s) + p;
   out.normal = normalize(rotate(q, normal / max(abs(s), vec3f(1e-5))));
-  if (vertexHook) {
+  if (vertexHook || decalOutput) {
     out.local = position;
     out.transform = mat4x4f(
       vec4f(rotate(q, vec3f(s.x, 0.0, 0.0)), 0.0),
@@ -249,10 +260,23 @@ ${motion ? 'fn geometryVertex(in: VertexIn, instance: u32)' : '@vertex fn vertex
   let entTint = select(vec4f(tint[e * 4u], tint[e * 4u + 1u], tint[e * 4u + 2u], tint[e * 4u + 3u]), vec4f(1.0), generatedBatch);
   out.color = vec4f(in.color, 1.0 - in.oneMinusAlpha) * entTint * matUniform.color ${particle ? '* particle.color' : ''};
   out.emissive = select(tint[capacity * 4u + e], 0.0, generatedBatch);
-  out.local = in.position;
+  ${
+    material.decal
+      ? `let da = placed.transform[0].xyz;
+  let db = placed.transform[1].xyz;
+  let dc = placed.transform[2].xyz;
+  let det = dot(da, cross(db, dc));
+  let invDet = select(1.0 / det, 0.0, abs(det) < 1e-12);
+  out.decalRow0 = cross(db, dc) * invDet;
+  // carry the projector origin until projectDecal reconstructs the local hit.
+  out.local = placed.transform[3].xyz;
+  out.decalRow1 = cross(dc, da) * invDet;
+  out.decalRow2 = cross(da, db) * invDet;`
+      : `out.local = in.position;
   out.localEye = placed.localEye;
   out.oceanDomain = placed.world.xz;
-  out.seaLevel = placed.world.y;
+  out.seaLevel = placed.world.y;`
+  }
   out.uv = in.uv;
   out.uv1 = in.uv1;
   out.custom = vertex.custom;
@@ -297,15 +321,34 @@ fn shadowVertex(in: VertexIn, entity: u32, clip: vec4f) -> ShadowVertex {
 }
 `
 
+const readSurface = /* wgsl */ `let view = normalize(eyePosition() - in.world);
+  let screen = (in.clip.xy - frame.viewportOrigin.xy) / max(vec2f(frame.clusterParams.w, frame.viewportParams.x), vec2f(1.0));
+  let surf = evalSurface(in, n, view, screen);`
+
+// a data camera stores the surface value before entity glow, lighting or display conversion.
+function dataShader(format: GPUTextureFormat, lit: boolean) {
+  const type = format === 'r32uint' ? 'vec4u' : 'vec4f'
+  return /* wgsl */ `
+@fragment fn ${lit ? 'litMain' : 'unlitMain'}(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ${type} {
+  let n = normalize(in.normal)${lit ? ' * select(-1.0, 1.0, front)' : ''};
+  ${readSurface}
+  if (alphaMask && surf.color.a < matUniform.emissive.w) { discard; }
+  return ${type}(surf.color);
+}
+`
+}
+
 // EnvironmentLight lights with the sky gradient blurred over a cone (envLight), weighted by the
 // split-sum environment brdf in its analytic fit (Karis, "Physically Based Shading on Mobile")
 const lightingShader = (
   material: Partial<Material>,
   environment?: string,
   areaLight?: string,
+  ssr?: string,
 ) => /* wgsl */ `
 ${environment ?? ''}
 ${areaLight ?? ''}
+${ssr ?? ''}
 fn shadeLight(albedo: vec3f, n: vec3f, v: vec3f, l: vec3f, color: vec3f, shadow: f32, roughness: f32, metalness: f32, world: vec3f) -> vec3f {
   return ${
     material.light
@@ -330,14 +373,25 @@ fn filteredRoughness(roughness: f32, kernel: f32) -> f32 {
   return sqrt(sqrt(clamp(a * a + kernel, 0.0, 1.0)));
 }
 
-fn geometrySchlickGGX(ndv: f32, roughness: f32) -> f32 {
-  let r = roughness + 1.0;
-  let k = (r * r) / 8.0;
-  return ndv / (ndv * (1.0 - k) + k);
+fn envBrdf(ndv: f32, roughness: f32) -> vec2f {
+  let r = roughness * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04);
+  let a = min(r.x * r.x, exp2(-9.28 * ndv)) * r.x + r.y;
+  return vec2f(-1.04, 1.04) * a + r.zw;
 }
 
-fn geometrySmith(ndv: f32, ndl: f32, roughness: f32) -> f32 {
-  return geometrySchlickGGX(ndv, roughness) * geometrySchlickGGX(ndl, roughness);
+// Lagarde & de Rousiers specular occlusion: keeps unoccluded surfaces intact while
+// preventing shaded crevices and interiors from leaking bright outdoor sky reflections
+fn specularOcclusion(ndv: f32, ao: f32, roughness: f32) -> f32 {
+  return clamp(pow(ndv + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
+}
+
+// height-correlated Smith GGX visibility (includes the 1 / (4 * ndv * ndl) denominator)
+fn visSmithGGX(ndv: f32, ndl: f32, roughness: f32) -> f32 {
+  let a = roughness * roughness;
+  let a2 = max(a * a, 1e-5);
+  let v = ndl * sqrt(ndv * ndv * (1.0 - a2) + a2);
+  let l = ndv * sqrt(ndl * ndl * (1.0 - a2) + a2);
+  return 0.5 / max(v + l, 1e-5);
 }
 
 fn fresnelSchlick(cosTheta: f32, f0: vec3f) -> vec3f {
@@ -396,6 +450,23 @@ fn envLight(d: vec3f, spread: f32, world: vec3f) -> vec3f {
   }
 }
 
+// a screen hit already contains scene radiance. sky intensity only scales misses.
+fn reflectionLight(in: VertexOut, ray: vec3f, n: vec3f, view: vec3f, roughness: f32, reflected: vec4f) -> vec3f {
+  ${
+    ssr
+      ? `let hit = traceSsr(in.world, ray, n, view, roughness, in.clip.xy);
+  if (hit.a >= 1.0) { return hit.rgb; }`
+      : 'let hit = vec4f(0.0);'
+  }
+  let local = reflected * (1.0 - smoothstep(0.24, 0.62, roughness));
+  var light = local.rgb;
+  let gain = (1.0 - local.a) * frame.displayParams.z;
+  if (gain > 0.0) {
+    light += envLight(ray, min(1.3, roughness * roughness * 1.6), in.world) * gain;
+  }
+  return mix(light, hit.rgb, hit.a);
+}
+
 var<private> transmissionBase: vec3f;
 var<private> transmissionRoughness: f32;
 
@@ -405,7 +476,7 @@ fn coatSpecular(n: vec3f, v: vec3f, l: vec3f, roughness: f32, radiance: vec3f) -
   if (ndl <= 0.0) { return vec3f(0.0); }
   let ndv = max(dot(n, v), 0.001);
   let ndh = max(dot(n, normalize(v + l)), 0.0);
-  let spec = distributionGGX(ndh, roughness) * geometrySmith(ndv, ndl, roughness) / max(4.0 * ndv * ndl, 0.001);
+  let spec = distributionGGX(ndh, roughness) * visSmithGGX(ndv, ndl, roughness);
   return vec3f(spec) * radiance * ndl;
 }
 
@@ -420,8 +491,11 @@ fn evalBrdf(albedo: vec3f, n: vec3f, v: vec3f, l: vec3f, roughness: f32, metalne
   let f90 = mix(matUniform.response.z, 1.0, metalness);
   let f = f0 + (f90 - f0) * pow(clamp(1.0 - hdv, 0.0, 1.0), 5.0);
   let d = distributionGGX(ndh, roughness);
-  let g = geometrySmith(ndv, ndl, roughness);
-  let spec = (d * g * f) / max(4.0 * ndv * ndl, 0.001);
+  let vis = visSmithGGX(ndv, ndl, roughness);
+  // Turquin multi-scattering energy compensation restores rough-surface microfacet bounces
+  let dfg = envBrdf(ndv, roughness);
+  let energyComp = vec3f(1.0) + f0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0);
+  let spec = d * vis * f * energyComp;
   let kd = (vec3f(1.0) - f) * (1.0 - metalness);
   let diff = kd * albedo / PI;
   return (diff + spec) * radiance * ndl;
@@ -442,16 +516,22 @@ fn clusterIndexFor(clipPos: vec4f, world: vec3f) -> u32 {
   return cx + cy * ${CLUSTER_X}u + cz * ${CLUSTER_X * CLUSTER_Y}u;
 }
 
-@fragment fn litMain(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+@fragment fn litMain(inArg: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+  ${
+    material.decal
+      ? `let decalHit = projectDecal(inArg);
+  let in = decalHit.vertex;
+  var n = in.normal;`
+      : `let in = inArg;
   var n = normalize(in.normal);
-  if (!front) { n = -n; }
-  let view = normalize(eyePosition() - in.world);
-  let screen = (in.clip.xy - frame.viewportOrigin.xy) / max(vec2f(frame.clusterParams.w, frame.viewportParams.x), vec2f(1.0));
-  let surf = evalSurface(in, n, view, screen);
+  if (!front) { n = -n; }`
+  }
+  ${readSurface}
   let sn = normalize(surf.normal);
   let du = dpdx(sn);
   let dv = dpdy(sn);
   let normalKernel = min(0.3 * (dot(du, du) + dot(dv, dv)), 0.2);
+  ${material.decal ? 'if (!decalHit.valid || surf.color.a <= 0.001) { discard; }' : ''}
   if (alphaMask && surf.color.a < matUniform.emissive.w) { discard; }
   if (reflectionPass && in.world.y < frame.skyGround.w) { discard; }
   if (matUniform.pbr.w > 0.5) { return vec4f(surf.color.rgb * surf.color.a, surf.color.a); }
@@ -474,21 +554,39 @@ fn clusterIndexFor(clipPos: vec4f, world: vec3f) -> u32 {
   var radiance = albedo * (1.0 - metalness * 0.85) * hemiColor * (frame.ambient.w / PI) * surf.occlusion;
   ${
     environment?.includes('fn bouncedLight(')
-      ? `let bounced = bouncedLight(in.world, sn);
-  let outdoors = 1.0 - bounced.a;
-  radiance = radiance * outdoors + albedo * (1.0 - metalness) * bounced.rgb * (surf.occlusion / PI);`
-      : 'let outdoors = 1.0;'
+      ? `let glossy = roughness < 0.62 || (coat > 0.0 && coatRoughness < 0.62);
+  let indirect = bouncedLight(in.world, sn, vec4f(reflect(-view, sn), select(0.0, 1.0, glossy)));
+  let reflected = indirect.glossy;
+  let covered = indirect.coverage;
+  let bounced = indirect.diffuse.rgb / PI;
+  radiance *= 1.0 - indirect.diffuse.a;`
+      : 'let covered = 0.0; let reflected = vec4f(0.0); let bounced = vec3f(0.0);'
   }
 
-  if (frame.displayParams.y + frame.displayParams.z > 0.0) {
-    let r = roughness * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04);
-    let a = min(r.x * r.x, exp2(-9.28 * max(dot(sn, view), 0.0))) * r.x + r.y;
-    let ab = vec2f(-1.04, 1.04) * a + r.zw;
-    let spec = mix(vec3f(matUniform.response.x), albedo, metalness) * ab.x + ab.y * mix(matUniform.response.z, 1.0, metalness);
-    let environment = surf.occlusion * matUniform.response.y;
-    radiance += (albedo * (1.0 - metalness) * (1.0 - spec) * envLight(sn, 1.3, in.world) * frame.displayParams.y * outdoors + spec * envLight(reflect(-view, sn), min(1.3, roughness * roughness * 1.6), in.world) * frame.displayParams.z) * environment;
+  if (frame.displayParams.y + frame.displayParams.z + covered${ssr ? ' + ssrFrame.params.x' : ''} > 0.0) {
+    let ndv = max(dot(sn, view), 0.0);
+    let ab = envBrdf(ndv, roughness);
+    let f0 = mix(vec3f(matUniform.response.x), albedo, metalness);
+    let f90 = mix(matUniform.response.z, 1.0, metalness);
+    let fssEss = f0 * ab.x + ab.y * f90;
+    let ems = max(1.0 - (ab.x + ab.y), 0.0);
+    let fAvg = f0 + (1.0 - f0) / 21.0;
+    let fms = fssEss * fAvg / max(vec3f(1.0) - fAvg * ems, vec3f(0.05));
+    let fmsEms = fms * ems;
+    let kD = albedo * (1.0 - metalness) * max(vec3f(1.0) - fssEss - fmsEms, vec3f(0.0));
+    let reflDir = reflect(-view, sn);
+    let horizon = clamp(1.0 + dot(reflDir, n), 0.0, 1.0);
+    let diffOcc = surf.occlusion * matUniform.response.y;
+    let specOcc = specularOcclusion(ndv, surf.occlusion, roughness) * (horizon * horizon) * matUniform.response.y;
+    var envDiff = bounced;
+    let skyGain = (1.0 - covered) * frame.displayParams.y;
+    if (skyGain > 0.0) { envDiff += envLight(sn, 1.3, in.world) * skyGain; }
+    let envSpec = reflectionLight(in, reflDir, sn, view, roughness, reflected);
+    radiance += kD * envDiff * diffOcc + (fssEss * envSpec + fmsEms * envDiff) * specOcc;
     if (coat > 0.0) {
-      coated += envLight(reflect(-view, n), min(1.3, coatRoughness * coatRoughness * 1.6), in.world) * frame.displayParams.z * environment;
+      let coatRefl = reflect(-view, n);
+      let coatOcc = specularOcclusion(max(dot(n, view), 0.0), surf.occlusion, coatRoughness) * matUniform.response.y;
+      coated += reflectionLight(in, coatRefl, n, view, coatRoughness, reflected) * coatOcc;
     }
   }
 
@@ -570,19 +668,101 @@ fn clusterIndexFor(clipPos: vec4f, world: vec3f) -> u32 {
 }
 `
 
-const surfaceShader = /* wgsl */ `
+const surfaceShader = (decal?: Material['decal']) => /* wgsl */ `
 ${fogWGSL}
 fn mist(world: vec3f) -> f32 {
   let eye = eyePosition();
   return fogAmount(world - eye, eye, frame.fogColorNear.w, frame.fogParams, frame.camera.w);
 }
 
-fn finish(rgb: vec3f, world: vec3f) -> vec3f {
-  let fogRadiance = frame.fogColorNear.rgb * frame.displayParams.x;
-  return mix(rgb, fogRadiance, mist(world));
+fn fogRadianceFor(ray: vec3f) -> vec3f {
+  var base = frame.fogColorNear.rgb;
+  let scatter = max(frame.atlasParams.y, 0.0);
+  if (scatter > 0.0 && u32(frame.renderParams.z) > 0u) {
+    let sun = frame.dirLights[0];
+    let sunDir = sun.dirIlluminance.xyz;
+    let mu = max(dot(ray, sunDir), 0.0);
+    let sunGlow = (pow(mu, 8.0) * 0.65 + pow(mu, 2.0) * 0.18) * scatter * smoothstep(-0.08, 0.15, sunDir.y);
+    base += sun.colorAngular.rgb * sunGlow;
+  }
+  return base * frame.displayParams.x;
 }
 
-@fragment fn unlitMain(in: VertexOut) -> @location(0) vec4f {
+fn finish(rgb: vec3f, world: vec3f) -> vec3f {
+  let eye = eyePosition();
+  let offset = world - eye;
+  let amount = fogAmount(offset, eye, frame.fogColorNear.w, frame.fogParams, frame.camera.w);
+  if (amount <= 0.0) { return rgb; }
+  return mix(rgb, fogRadianceFor(normalize(offset)), amount);
+}
+
+${
+  decal
+    ? /* wgsl */ `
+struct DecalHit { vertex: VertexOut, valid: bool }
+
+fn projectDecal(in: VertexOut) -> DecalHit {
+  let viewport = max(vec2f(frame.clusterParams.w, frame.viewportParams.x), vec2f(1.0));
+  let size = vec2i(textureDimensions(opaqueDepth));
+  let at = clamp(vec2i(in.clip.xy), vec2i(0), size - 1);
+  let z = textureLoad(opaqueDepth, at, 0);
+  let ndc = ((in.clip.xy - frame.viewportOrigin.xy) / viewport) * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
+  let right = vec3f(frame.view[0].x, frame.view[1].x, frame.view[2].x);
+  let up = vec3f(frame.view[0].y, frame.view[1].y, frame.view[2].y);
+  let back = vec3f(frame.view[0].z, frame.view[1].z, frame.view[2].z);
+  let eye = eyePosition();
+  let vpX = vec3f(frame.viewProj[0].x, frame.viewProj[1].x, frame.viewProj[2].x);
+  let vpY = vec3f(frame.viewProj[0].y, frame.viewProj[1].y, frame.viewProj[2].y);
+  let vpZ = vec3f(frame.viewProj[0].z, frame.viewProj[1].z, frame.viewProj[2].z);
+  let px = dot(vpX, right);
+  let py = dot(vpY, up);
+  let ox = dot(vpX, back);
+  let oy = dot(vpY, back);
+  let pz = dot(vpZ, back);
+  let pw = (frame.viewProj * vec4f(eye, 1.0)).z;
+  let ortho = frame.atlasParams.z > 0.0;
+  let dist = select(
+    pw / min(z + pz, -1e-6),
+    (pw - z) / select(pz, -1e-6, abs(pz) < 1e-6),
+    ortho,
+  );
+  let vx = select((ndc.x + ox) / px * dist, ndc.x / px, ortho);
+  let vy = select((ndc.y + oy) / py * dist, ndc.y / py, ortho);
+  let worldPos = eye + right * vx + up * vy - back * dist;
+  let dpdxW = dpdx(worldPos);
+  let dpdyW = dpdy(worldPos);
+  let rel = worldPos - in.local;
+  let localPos = vec3f(dot(in.decalRow0, rel), dot(in.decalRow1, rel), dot(in.decalRow2, rel));
+  let valid = z < 1.0 && all(abs(localPos) <= vec3f(0.5));
+  let projUp = normalize(in.decalRow1);
+  let rawN = cross(dpdyW, dpdxW);
+  let rawLenSq = dot(rawN, rawN);
+  var surfN = select(projUp, rawN * inverseSqrt(max(rawLenSq, 1e-16)), rawLenSq > 1e-12);
+  if (dot(surfN, eye - worldPos) < 0.0) { surfN = -surfN; }
+  let angleMask = smoothstep(${decal.angleFade}, ${Math.min(decal.angleFade + 0.25, 0.99)}, abs(dot(surfN, projUp)));
+  let edgeBorder = ${Math.max(decal.edgeFade, 0.001)};
+  let boxEdge = max(abs(localPos.x), max(abs(localPos.y), abs(localPos.z)));
+  let edgeMask = smoothstep(0.5, 0.5 - edgeBorder, boxEdge);
+  var out = in;
+  out.world = worldPos;
+  out.local = localPos;
+  out.normal = surfN;
+  out.uv = localPos.xz + 0.5;
+  out.uv1 = out.uv;
+  out.color = vec4f(in.color.rgb, in.color.a * angleMask * edgeMask);
+  return DecalHit(out, valid);
+}
+`
+    : ''
+}
+
+@fragment fn unlitMain(inArg: VertexOut) -> @location(0) vec4f {
+  ${
+    decal
+      ? `let decalHit = projectDecal(inArg);
+  let in = decalHit.vertex;
+  let n = in.normal;`
+      : `let in = inArg;
   if (volumeOutput) {
     let ray = normalize(in.local - in.localEye);
     let integrated = volumeScatter(in.color, in.local, ray, frame.camera.w);
@@ -590,10 +770,10 @@ fn finish(rgb: vec3f, world: vec3f) -> vec3f {
     let scale = frame.displayParams.x;
     return blendColor(vec4f(integrated.rgb * scale, integrated.a * (1.0 - mist(in.world) * 0.72)));
   }
-  let n = normalize(in.normal);
-  let view = normalize(eyePosition() - in.world);
-  let screen = (in.clip.xy - frame.viewportOrigin.xy) / max(vec2f(frame.clusterParams.w, frame.viewportParams.x), vec2f(1.0));
-  let surf = evalSurface(in, n, view, screen);
+  let n = normalize(in.normal);`
+  }
+  ${readSurface}
+  ${decal ? 'if (!decalHit.valid || surf.color.a <= 0.001) { discard; }' : ''}
   if (alphaMask && surf.color.a < matUniform.emissive.w) { discard; }
   if (reflectionPass && in.world.y < frame.skyGround.w) { discard; }
   if (matUniform.pbr.w > 0.5) { return vec4f(surf.color.rgb * surf.color.a, surf.color.a); }
@@ -677,8 +857,7 @@ fn skyRadiance(ray: vec3f, drawDiscs: bool) -> vec3f {
   var rgb = skyRadiance(ray, true);
   if (frame.fogParams.y > 0.0 || frame.fogParams.x > frame.fogColorNear.w) {
     let air = mist(eyePosition() + ray * max(45.0, frame.fogParams.x));
-    let fogRadiance = frame.fogColorNear.rgb * frame.displayParams.x;
-    rgb = mix(rgb, fogRadiance, air * (1.0 - smoothstep(-0.02, 0.28, ray.y)));
+    rgb = mix(rgb, fogRadianceFor(ray), air * (1.0 - smoothstep(-0.02, 0.28, ray.y)));
   }
   let opacity = select(1.0, 0.0, reflectionPass);
   return vec4f(rgb, opacity);
@@ -931,12 +1110,12 @@ function hookSource(hook: TgpuFn | undefined) {
 }
 
 export class SurfaceSlots extends WeakMap<Material, SurfaceSlot> {
-  private readonly byCode = new Map<string, SurfaceSlot>()
+  private readonly byLight = new Map<Material['light'], Map<string, SurfaceSlot>>()
 
   collect(ids: ReadonlySet<number>) {
     const assets = []
     // earlier batches already have immutable pipelines.
-    const open = new Map<Material['light'], SurfacePair>()
+    const open = new Map<Material['light'], (SurfacePair | undefined)[]>()
     for (const id of ids) {
       if (recordOf(id)?.kind !== 'material') continue
       const asset = renderMaterial(id)
@@ -947,14 +1126,14 @@ export class SurfaceSlots extends WeakMap<Material, SurfaceSlot> {
         this.has(mat) ||
         mat.shading !== 'lit' ||
         mat.alpha !== 'opaque' ||
-        mat.doubleSided ||
         !mat.depthWrite ||
         !mat.tonemapped ||
-        mat.clearcoat ||
+        mat.transmission > 0 ||
         mat.cameraMaterial ||
         mat.volume ||
         mat.liquid ||
         mat.ocean ||
+        mat.decal ||
         mat.vertex ||
         mat.instances ||
         mat.particles ||
@@ -963,20 +1142,26 @@ export class SurfaceSlots extends WeakMap<Material, SurfaceSlot> {
         continue
       // pair surfaces before compiling so a draw can select either one uniformly.
       // larger groups drive up fragment cost on tile-based GPUs.
-      const code = `${hookSource(mat.light)}\0${hookSource(mat.surface)}`
-      let slot = this.byCode.get(code)
+      // a custom light and its surface can share per-fragment state.
+      let slots = this.byLight.get(mat.light)
+      if (!slots) this.byLight.set(mat.light, (slots = new Map()))
+      const group = Number(mat.doubleSided) + (mat.clearcoat ? 2 : 0)
+      const code = `${group}\0${hookSource(mat.surface)}`
+      let slot = slots.get(code)
       if (!slot) {
-        const pair = open.get(mat.light)
+        let pairs = open.get(mat.light)
+        if (!pairs) open.set(mat.light, (pairs = []))
+        const pair = pairs[group]
         const surface = mat.surface ?? defaultSurfaceHook
         if (pair) {
           pair.second = surface
-          open.delete(mat.light)
+          pairs[group] = undefined
           slot = { pair, index: 1 }
         } else {
           slot = { pair: { first: surface }, index: 0 }
-          open.set(mat.light, slot.pair)
+          pairs[group] = slot.pair
         }
-        this.byCode.set(code, slot)
+        slots.set(code, slot)
       }
       this.set(mat, slot)
     }
@@ -987,7 +1172,8 @@ export class SurfaceSlots extends WeakMap<Material, SurfaceSlot> {
 type RendererDeviceCache = {
   renderers: Set<Renderer>
   surfaces: SurfaceSlots
-  shaderModules: Map<string, GPUShaderModule>
+  shaderModules: Map<string, { id: number; module?: WeakRef<GPUShaderModule> }>
+  lightProbes?: Promise<LightProbesGpu>
   sharedLayout: GPUBindGroupLayout
   batchLayout: GPUBindGroupLayout
   shadowLayout: GPUBindGroupLayout
@@ -1004,6 +1190,7 @@ type RendererDeviceCache = {
   pipelineLayouts: Map<string, GPUPipelineLayout>
   pipelines: Map<string, GPURenderPipeline>
   pendingPipelines: Map<string, Promise<GPURenderPipeline>>
+  compiling: Promise<GPURenderPipeline>[]
   coreBase?: Promise<CoreBasePipelines>
   coreMsaa: Map<string, Promise<CoreMsaaPipelines>>
   reflectionSky: Map<GPUTextureFormat, Promise<GPURenderPipeline>>
@@ -1146,6 +1333,7 @@ function getRendererDeviceCache(device: GPUDevice): RendererDeviceCache {
     pipelineLayouts: new Map(),
     pipelines: new Map(),
     pendingPipelines: new Map(),
+    compiling: [],
     coreMsaa: new Map(),
     reflectionSky: new Map(),
     displayLayers: new Map(),
@@ -1169,6 +1357,8 @@ type ShaderOptions = {
   liquidShade?: string
   environment?: string
   areaLight?: string
+  survey?: string
+  ssr?: string
   display?: boolean
   pair?: SurfacePair
 }
@@ -1185,6 +1375,8 @@ function moduleCode(
     liquidShade = '',
     environment,
     areaLight,
+    survey = '',
+    ssr,
     display = false,
     pair,
   }: ShaderOptions = {},
@@ -1195,7 +1387,8 @@ function moduleCode(
     material = { vertex, particles, instances }
   }
   const ocean = Boolean(material.ocean)
-  const liquid = Boolean(material.liquid) || (material.transmission ?? 0) > 0
+  const decal = Boolean(material.decal)
+  const liquid = Boolean(material.liquid) || (material.transmission ?? 0) > 0 || decal
   // materialTextures puts an emitter's particles last
   const particles = material.particles && maps ? maps.maps.length - 1 : -1
   const placement =
@@ -1210,6 +1403,7 @@ const reflectionPass: bool = ${reflect};
 const generatedBatch: bool = ${Boolean(material.instances || material.particles)};
 const vertexHook: bool = ${Boolean(material.vertex)};
 const volumeOutput: bool = ${Boolean(material.volume)};
+const decalOutput: bool = ${Boolean(material.decal)};
 ${geometryShader(material, particles < 0 ? undefined : `Element${particles}`, skin, pass === 'motion')}
 fn placeVertex(in: VertexIn, instance: u32) -> Placed {
   ${skin ? 'let local = skinVertex(in, instance);' : ''}
@@ -1228,7 +1422,7 @@ fn placeVertex(in: VertexIn, instance: u32) -> Placed {
   let cofactors = mat3x3f(cross(b, c), cross(c, a), cross(a, b));
   let normal = normalize(cofactors * ${skin ? 'local.normal' : 'in.normal'} * sign(dot(a, cofactors[0])));
   var placed = place((m * vec4f(${skin ? 'local.position' : 'in.position'}, 1.0)).xyz, normal, instance);
-  if (vertexHook) {
+  if (vertexHook || decalOutput) {
     placed.local = ${skin ? 'local.position' : 'in.position'};
     placed.transform = placed.transform * m;
   }
@@ -1253,15 +1447,17 @@ fn shadowPosition(in: VertexIn, placed: Placed) -> vec3f {
 }
 ${(ocean && reflectionBound && spectralSurface) || 'fn spectralDisplace(world: vec3f) -> vec3f { return world; }'}
 `
-  const lit = material.shading !== 'unlit' || material.cameraMaterial || liquid
-  const template = pass
-    ? geometry
-    : /* wgsl */ `
-${geometry}
-${lit ? lightingShader(material, environment, areaLight) : ''}
-${surfaceShader}
+  const lit =
+    material.shading !== 'unlit' || material.cameraMaterial || (liquid && !decal)
+  const camera = material.cameraMaterial
+  const fragments = pass
+    ? ''
+    : camera?.format && !camera.code
+      ? dataShader(camera.format, material.shading === 'lit')
+      : /* wgsl */ `
+${lit ? lightingShader(material, environment, areaLight, ssr) : ''}
+${surfaceShader(material.decal)}
 ${!material.shading || ocean ? skyShader(environment) : ''}
-${maps?.normalFunction ?? ''}
 fn blendColor(color: vec4f) -> vec4f {
   ${
     display
@@ -1272,19 +1468,27 @@ fn blendColor(color: vec4f) -> vec4f {
   }
   return ${material.alpha === 'premultiplied' ? 'vec4f(rgb * color.a, color.a)' : 'vec4f(rgb, color.a)'};
 }
+${reflectionBound ? planarReflectionWGSL : ''}
+${reflectionBound && liquid ? liquidBindingsWGSL(multisampled) : ''}
+${reflectionBound && liquid && !decal ? (ocean ? oceanShadeWGSL : material.liquid ? liquidShade : transmissionShadeWGSL) : ordinaryShadeWGSL}
+`
+  const template = pass
+    ? geometry
+    : /* wgsl */ `
+${geometry}
+${fragments}
+${maps?.normalFunction ?? ''}
 fn evalSurface(in: VertexOut, n: vec3f, view: vec3f, screen: vec2f) -> Surface {
   ${maps?.orm ?? 'let orm = vec3f(1.0);'}
   let input = SurfaceInput(
-    ${maps?.color ?? 'in.color'}, in.world, in.local, ${maps?.normal ?? 'n'}, view, in.uv, in.custom,
+    ${maps?.color ?? 'in.color'}, in.world, in.local, ${maps?.normal ?? 'n'}, n, view, in.uv, in.custom,
     frame.camera.w, matUniform.pbr.x * orm.g, matUniform.pbr.y * orm.b,
     screen, in.instanceCustom, ${maps?.emission ?? 'matUniform.emissive.rgb'}, ${maps?.occlusion ?? '1.0'}
   );
   ${pair?.second ? 'if (matUniform.pbr.z == 1.0) { return secondSurface(input); }' : ''}
   return userSurface(input);
 }
-${reflectionBound ? planarReflectionWGSL : ''}
-${reflectionBound && liquid ? liquidBindingsWGSL(multisampled) : ''}
-${reflectionBound && liquid ? (ocean ? oceanShadeWGSL : material.liquid ? liquidShade : transmissionShadeWGSL) : ordinaryShadeWGSL}
+${survey}
 `
   // everything resolve reads besides the template, compared by identity
   const inputs = [
@@ -1411,15 +1615,33 @@ function shadowDescriptor(
   }
 }
 
+function packIndices(source: Uint32Array) {
+  for (let i = 0; i < source.length; i++) if (source[i]! > 0xffff) return source
+  // writeBuffer takes whole words even when the triangle count is odd.
+  const packed = new Uint16Array(source.length + (source.length % 2))
+  packed.set(source)
+  return packed
+}
+
 type MeshGpu = {
   vertices: GPUBuffer
   attrs: GPUBuffer
   indices: GPUBuffer
+  index16: boolean
   count: number
   radius: number
   skin?: GPUBuffer
   version: number
 }
+
+type MaterialPipelines<T> = [
+  scene: T,
+  reflection: T | undefined,
+  motion: T | undefined,
+  display: T | undefined,
+  survey: T | undefined,
+  ...shadows: T[],
+]
 
 type MaterialGpu = {
   version: number
@@ -1429,6 +1651,7 @@ type MaterialGpu = {
   reflectionPipeline?: GPURenderPipeline
   motion?: GPURenderPipeline
   displayPipeline?: GPURenderPipeline
+  survey?: GPURenderPipeline
   shadowVariants: GPURenderPipeline[]
   layout?: GPUBindGroupLayout
   maps?: MaterialMap[]
@@ -1437,6 +1660,7 @@ type MaterialGpu = {
     reflection?: GPURenderPipeline
     motion?: GPURenderPipeline
     display?: GPURenderPipeline
+    survey?: GPURenderPipeline
     shadows: GPURenderPipeline[]
     layout: GPUBindGroupLayout
   }
@@ -1468,6 +1692,7 @@ function needsTextures(mat: Material) {
     mat.colorTexture ||
     mat.ormTexture ||
     mat.normalTexture ||
+    mat.detailNormalTexture ||
     mat.emissiveTexture ||
     mat.gltf?.occlusion ||
     mat.textures?.length ||
@@ -1584,6 +1809,8 @@ export class Renderer {
   private loadingEnvironment?: Promise<void>
   private areaLight?: string
   private loadingAreaLights?: Promise<void>
+  private ssr?: { gpu: SsrGpu; wgsl: string }
+  private loadingSsr?: Promise<void>
   private readonly effectIds = new Set<number>()
   private readonly computeIds = new Set<number>()
   private readonly countBufferIds = new Set<number>()
@@ -1600,7 +1827,10 @@ export class Renderer {
   private quality: ResolvedQuality
   /** what the world used of the later components when this was made, and what it did not */
   readonly laterComponents: typeof laterComponents
-  readonly unusedComponents: typeof laterComponents
+  readonly unusedComponents: (
+    | (typeof laterComponents)[number]
+    | (typeof optionalLighting)[number]
+  )[]
 
   static async requestDevice() {
     if (!navigator.gpu) throw new Error('WebGPU is not available in this browser')
@@ -1651,6 +1881,7 @@ export class Renderer {
           renderer.loadEnvironment(),
         world.count(LightProbes) && renderer.loadLightProbes(),
         world.count(AreaLight) && renderer.loadAreaLights(),
+        world.count(ScreenSpaceReflections) && renderer.loadSsr(),
       ])
       renderer.loadingPost = PostStack.create(device, format, sceneFormat).then(
         (stack) => {
@@ -1695,7 +1926,10 @@ export class Renderer {
     this.msaaCount = q.msaa
     const used = laterComponents.findLastIndex((component) => world.count(component)) + 1
     this.laterComponents = laterComponents.slice(0, used)
-    this.unusedComponents = laterComponents.slice(used)
+    this.unusedComponents = [
+      ...laterComponents.slice(used),
+      ...optionalLighting.filter((component) => !world.count(component)),
+    ]
 
     const cache = getRendererDeviceCache(device)
     this.deviceCache = cache
@@ -1868,13 +2102,21 @@ export class Renderer {
     ))
   }
 
-  private shaderModule(code: string) {
+  private shaderSource(code: string) {
     const modules = this.deviceCache.shaderModules
-    let module = modules.get(code)
-    if (!module) {
-      module = this.device.createShaderModule({ code: unrollLoops(code) })
-      modules.set(code, module)
-    }
+    let entry = modules.get(code)
+    if (!entry) modules.set(code, (entry = { id: modules.size }))
+    return entry
+  }
+
+  private shaderModule(code: string) {
+    const entry = this.shaderSource(code)
+    const cached = entry.module?.deref()
+    if (cached) return cached
+    const module = this.device.createShaderModule({
+      code: globalThis.__peachStartWorldRenderer ? code : unrollLoops(code),
+    })
+    entry.module = new WeakRef(module)
     return module
   }
 
@@ -1886,8 +2128,12 @@ export class Renderer {
     if (ready) return Promise.resolve(ready)
     let pending = this.pendingPipelines.get(key)
     if (!pending) {
-      pending = this.device
-        .createRenderPipelineAsync(descriptor())
+      // a scene can request hundreds at once. only keep a worker's worth of
+      // metal descriptors and compiler intermediates in flight on each core.
+      const compiling = this.deviceCache.compiling
+      const previous = compiling.length >= 8 ? compiling.shift() : undefined
+      const start = () => this.device.createRenderPipelineAsync(descriptor())
+      pending = (previous ? previous.then(start, start) : start())
         .then((created) => {
           this.pipelines.set(key, created)
           this.pendingPipelines.delete(key)
@@ -1897,6 +2143,7 @@ export class Renderer {
           this.pendingPipelines.delete(key)
           throw error
         })
+      compiling.push(pending)
       this.pendingPipelines.set(key, pending)
     }
     return pending
@@ -1976,6 +2223,8 @@ export class Renderer {
         this.device,
         this.shadowEntries(),
         this.laterComponents.includes(LightProbes),
+        !this.unusedComponents.includes(Atmosphere),
+        !this.unusedComponents.includes(ReflectionProbe),
         this.sceneFormat,
       )
       if (this.disposed) {
@@ -2011,7 +2260,14 @@ export class Renderer {
       this.world.nativeWorld?.(6, 1),
       loadSceneLights(),
     ]).then(async ([{ LightProbesGpu, materialProbesWGSL }, , , lights]) => {
-      const probes = await LightProbesGpu.create(this.device, lights)
+      const cache = this.deviceCache
+      const probes = await (cache.lightProbes ??= LightProbesGpu.create(
+        this.device,
+        lights,
+      ).catch((error) => {
+        cache.lightProbes = undefined
+        throw error
+      }))
       if (this.disposed || !this.environment) return
       this.environment.gpu.shader += materialProbesWGSL
       this.lightProbes = probes
@@ -2027,13 +2283,25 @@ export class Renderer {
     }))
   }
 
+  private loadSsr() {
+    return (this.loadingSsr ??= Promise.all([
+      import('./ssrGpu'),
+      this.world.nativeWorld?.(6, 4),
+    ]).then(async ([{ ssrGpu, ssrWGSL }]) => {
+      const gpu = await ssrGpu(this.device, this.msaaCount, this.sceneFormat)
+      if (this.disposed) gpu.dispose()
+      else this.ssr = { gpu, wgsl: ssrWGSL }
+    }))
+  }
+
   private get materialFeatures() {
     return (
       Number(Boolean(this.environment)) |
       (Number(Boolean(this.areaLight)) << 1) |
       (Number(Boolean(this.effects?.postPipelines.motion)) << 2) |
       (Number(this.reflectionsEnabled) << 3) |
-      (Number(Boolean(this.lightProbes)) << 4)
+      (Number(Boolean(this.lightProbes)) << 4) |
+      (Number(Boolean(this.ssr)) << 5)
     )
   }
 
@@ -2182,30 +2450,16 @@ export class Renderer {
       ? this.materialPipelines(mat, textures, skinLayout, lookup, skin)
       : undefined
     const unwrapCached = (
-      list: [
-        GPURenderPipeline | undefined,
-        GPURenderPipeline | undefined,
-        GPURenderPipeline | undefined,
-        GPURenderPipeline | undefined,
-        ...(GPURenderPipeline | undefined)[],
-      ],
-    ):
-      | [
-          GPURenderPipeline,
-          GPURenderPipeline | undefined,
-          GPURenderPipeline | undefined,
-          GPURenderPipeline | undefined,
-          ...GPURenderPipeline[],
-        ]
-      | undefined => {
-      const [scene, reflection, motion, display, ...shadows] = list
+      list: MaterialPipelines<GPURenderPipeline | undefined>,
+    ): MaterialPipelines<GPURenderPipeline> | undefined => {
+      const [scene, reflection, motion, display, survey, ...shadows] = list
       if (!scene) return undefined
       const readyShadows: GPURenderPipeline[] = []
       for (const shadow of shadows) {
         if (!shadow) return undefined
         readyShadows.push(shadow)
       }
-      return [scene, reflection, motion, display, ...readyShadows]
+      return [scene, reflection, motion, display, survey, ...readyShadows]
     }
     const baseReady = allCached ? unwrapCached(baseCached) : undefined
     const skinReady = allCached && skinCached ? unwrapCached(skinCached) : undefined
@@ -2218,8 +2472,16 @@ export class Renderer {
         prior?.uniform,
       )
       if (skin && skinReady && skinLayout) {
-        const [scene, reflection, motion, display, ...shadows] = skinReady
-        gpu.skin = { scene, reflection, motion, display, shadows, layout: skinLayout }
+        const [scene, reflection, motion, display, survey, ...shadows] = skinReady
+        gpu.skin = {
+          scene,
+          reflection,
+          motion,
+          display,
+          survey,
+          shadows,
+          layout: skinLayout,
+        }
       }
       return gpu
     }
@@ -2241,8 +2503,16 @@ export class Renderer {
           this.materialGpus.get(id)?.uniform,
         )
         if (skinPipelines && skinLayout) {
-          const [scene, reflection, motion, display, ...shadows] = skinPipelines
-          gpu.skin = { scene, reflection, motion, display, shadows, layout: skinLayout }
+          const [scene, reflection, motion, display, survey, ...shadows] = skinPipelines
+          gpu.skin = {
+            scene,
+            reflection,
+            motion,
+            display,
+            survey,
+            shadows,
+            layout: skinLayout,
+          }
         }
       })
       .finally(() => {
@@ -2319,7 +2589,7 @@ export class Renderer {
     batchLayout: GPUBindGroupLayout | undefined,
     compile: (key: string, descriptor: () => GPURenderPipelineDescriptor) => T,
     skin?: SkinGpu,
-  ): [T, T | undefined, T | undefined, T | undefined, ...T[]] {
+  ): MaterialPipelines<T> {
     const buffers = [
       ...vertexBuffersLayout,
       ...(skin ? [skin.skinVertexLayout] : []),
@@ -2327,24 +2597,41 @@ export class Renderer {
     ]
     const environment = this.environment?.gpu
     const own = mat.cameraMaterial
-    const makePipeline = (reflect: boolean, display = false) => {
-      const liquid = !reflect && (Boolean(mat.liquid) || mat.transmission > 0)
-      const code = moduleCode(mat, {
-        reflectionBound: liquid,
+    const liquid = Boolean(mat.liquid || mat.decal) || mat.transmission > 0
+    const opaque = (mat.alpha === 'opaque' || mat.alpha === 'mask') && !liquid
+    const probes = opaque && !own && !mat.volume ? this.lightProbes : undefined
+    const reflection = opaque && !own && mat.shading === 'lit' ? this.ssr : undefined
+    const source = (reflect: boolean, display = false) =>
+      moduleCode(mat, {
+        reflectionBound: !reflect && liquid,
         reflect,
-        multisampled: this.msaaCount > 1,
+        multisampled: !reflect && !own?.format && this.msaaCount > 1,
         maps: textures,
         skin,
         liquidShade: this.liquidShade,
         environment: environment?.shader,
         areaLight: this.areaLight,
+        survey: !reflect && !display ? probes?.survey : undefined,
+        ssr: !reflect && !display ? reflection?.wgsl : undefined,
         display,
         pair: textures ? undefined : this.deviceCache.surfaces.get(mat)?.pair,
       })
-      const liquidBindings =
-        liquid && (mat.ocean ? this.oceanBindings().layout : this.liquidBindings)
-      const format = own?.format ?? (display ? displayFormat : this.sceneFormat)
-      const samples = reflect || own?.format ? 1 : this.msaaCount
+    const primary = source(false)
+    const makePipeline = (reflect: boolean, display = false, survey = false) => {
+      const code = reflect || display ? source(reflect, display) : primary
+      const decal = !reflect && Boolean(mat.decal)
+      const ssr = !reflect && !display && !survey ? reflection : undefined
+      const group3Layout = survey
+        ? probes!.pipelines.capture
+        : !reflect && liquid
+          ? mat.ocean
+            ? this.oceanBindings().layout
+            : this.liquidBindings
+          : ssr?.gpu.layout
+      const format = survey
+        ? 'r8uint'
+        : (own?.format ?? (display ? displayFormat : this.sceneFormat))
+      const samples = reflect || own?.format || survey ? 1 : this.msaaCount
       const key = [
         mat.alpha,
         mat.shading,
@@ -2352,22 +2639,24 @@ export class Renderer {
         display,
         format,
         mat.liquid,
+        decal,
+        Boolean(ssr),
         mat.depthWrite,
         mat.doubleSided,
         samples,
         layoutId(batchLayout ?? this.batchLayout),
         layoutId(environment?.layout ?? this.shadowLayout),
-        liquidBindings ? layoutId(liquidBindings) : 0,
-        code,
+        group3Layout ? layoutId(group3Layout) : 0,
+        this.shaderSource(code).id,
       ].join('/')
       return compile(key, () => {
         const layout =
-          batchLayout || liquidBindings || environment
+          batchLayout || group3Layout || environment
             ? this.pipelineLayout([
                 this.sharedLayout,
                 batchLayout ?? this.batchLayout,
                 environment?.layout ?? this.shadowLayout,
-                ...(liquidBindings ? [liquidBindings] : []),
+                ...(group3Layout ? [group3Layout] : []),
               ])
             : this.materialLayout
         const module = this.shaderModule(own?.code?.(code) ?? code)
@@ -2376,37 +2665,49 @@ export class Renderer {
           vertex: { module, entryPoint: 'vertexMain', buffers },
           fragment: {
             module,
-            entryPoint: mat.shading === 'lit' ? 'litMain' : 'unlitMain',
+            entryPoint: survey
+              ? mat.shading === 'lit'
+                ? 'captureLit'
+                : 'captureUnlit'
+              : mat.shading === 'lit'
+                ? 'litMain'
+                : 'unlitMain',
             targets: [
               {
                 format,
-                blend: own?.format ? undefined : blendForAlpha(mat.alpha),
+                blend: own?.format || survey ? undefined : blendForAlpha(mat.alpha),
               },
             ],
           },
           primitive: {
             topology: 'triangle-list',
-            cullMode: mat.doubleSided ? 'none' : 'back',
+            cullMode: survey
+              ? 'none'
+              : decal
+                ? 'front'
+                : mat.doubleSided
+                  ? 'none'
+                  : 'back',
             frontFace: reflect ? 'cw' : 'ccw',
           },
-          depthStencil: {
-            format: 'depth32float',
-            depthWriteEnabled: mat.depthWrite,
-            depthCompare: 'less',
-          },
+          depthStencil: survey
+            ? undefined
+            : {
+                format: 'depth32float',
+                depthWriteEnabled: decal ? false : mat.depthWrite,
+                depthCompare: decal ? 'greater-equal' : 'less',
+              },
           multisample: { count: samples },
         }
       })
     }
 
-    const opaque =
-      (mat.alpha === 'opaque' || mat.alpha === 'mask') && mat.transmission === 0
     const motion = this.effects?.postPipelines.motion
     let velocity: T | undefined
     if (motion && opaque && mat.depthWrite && !own) {
       const code = moduleCode(mat, { pass: 'motion', maps: textures, skin })
       velocity = compile(
-        `motion/${mat.doubleSided}/${this.msaaCount}/${layoutId(batchLayout ?? this.batchLayout)}/${code}`,
+        `motion/${mat.doubleSided}/${this.msaaCount}/${layoutId(batchLayout ?? this.batchLayout)}/${this.shaderSource(code).id}`,
         () =>
           motion.material(
             code,
@@ -2420,9 +2721,10 @@ export class Renderer {
     }
     return [
       makePipeline(false),
-      this.reflectionsEnabled && opaque && !mat.liquid ? makePipeline(true) : undefined,
+      this.reflectionsEnabled && opaque && !own ? makePipeline(true) : undefined,
       velocity,
       mat.tonemapped || own ? undefined : makePipeline(false, true),
+      probes ? makePipeline(false, false, true) : undefined,
       ...(!own &&
       (mat.alpha === 'mask' ||
         (mat.alpha === 'opaque' &&
@@ -2451,27 +2753,30 @@ export class Renderer {
       : this.deviceCache.atlasShadowLayout
     const batchId = layoutId(batchL)
     const makeShadow = (layer: number) =>
-      compile(`shadow/${mat.alpha}/${layer}/${batchId}/${code}`, () =>
-        shadowDescriptor(
-          (module ??= this.shaderModule(code)),
-          layer === 4 ? atlas : directional,
-          layer,
-          mat.alpha === 'mask',
-          buffers,
-        ),
+      compile(
+        `shadow/${mat.alpha}/${layer}/${batchId}/${this.shaderSource(code).id}`,
+        () =>
+          shadowDescriptor(
+            (module ??= this.shaderModule(code)),
+            layer === 4 ? atlas : directional,
+            layer,
+            mat.alpha === 'mask',
+            buffers,
+          ),
       )
     return [...this.directionalShadows(makeShadow), makeShadow(4)]
   }
 
   private installMaterialGpu(
     asset: RenderMaterial,
-    [scenePipeline, reflectionPipeline, motion, displayPipeline, ...shadowVariants]: [
-      GPURenderPipeline,
-      GPURenderPipeline | undefined,
-      GPURenderPipeline | undefined,
-      GPURenderPipeline | undefined,
-      ...GPURenderPipeline[],
-    ],
+    [
+      scenePipeline,
+      reflectionPipeline,
+      motion,
+      displayPipeline,
+      survey,
+      ...shadowVariants
+    ]: MaterialPipelines<GPURenderPipeline>,
     layout?: GPUBindGroupLayout,
     maps?: MaterialMap[],
     uniform = this.device.createBuffer({
@@ -2489,11 +2794,12 @@ export class Renderer {
       reflectionPipeline,
       motion,
       displayPipeline,
+      survey,
       shadowVariants,
       layout,
       maps,
       alpha: mat.alpha,
-      liquid: Boolean(mat.liquid) || mat.transmission > 0,
+      liquid: Boolean(mat.liquid) || mat.transmission > 0 || Boolean(mat.decal),
       ocean: Boolean(mat.ocean),
       sort: mat.sort,
     }
@@ -2518,6 +2824,7 @@ export class Renderer {
     data[12] = mat.normalScale ?? 1
     data[13] = mat.gltf?.strength ?? 1
     data[14] = mat.clearcoatRoughness
+    data[15] = mat.detailScale ?? 8
     data[16] = mat.transmission
     data[17] = mat.ior
     data[18] = mat.thickness
@@ -2530,6 +2837,7 @@ export class Renderer {
     data[24] = ((mat.ior - 1) / (mat.ior + 1)) ** 2 * mat.specular
     data[25] = mat.environmentIntensity
     data[26] = mat.specular
+    data[27] = mat.detailStrength ?? 0.35
     this.device.queue.writeBuffer(buffer, 0, data)
   }
 
@@ -2563,11 +2871,12 @@ export class Renderer {
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
     })
     this.device.queue.writeBuffer(vertices, 0, g.vertices)
+    const packed = this.world.nativeWorld?.index16 ? packIndices(g.indices) : g.indices
     const indices = this.device.createBuffer({
-      size: Math.max(4, g.indices.byteLength),
+      size: Math.max(4, packed.byteLength),
       usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
     })
-    this.device.queue.writeBuffer(indices, 0, g.indices)
+    this.device.queue.writeBuffer(indices, 0, packed)
 
     const packedAttrs = packVertexAttributes(g)
     let attrs = this.defaultAttrsBuffer
@@ -2581,12 +2890,12 @@ export class Renderer {
       attrsBytes = packedAttrs.byteLength
     }
 
-    const gpuBytes =
-      g.vertices.byteLength + g.indices.byteLength + attrsBytes + (skin?.size ?? 0)
+    const gpuBytes = g.vertices.byteLength + indices.size + attrsBytes + (skin?.size ?? 0)
     const gpu: MeshGpu = {
       vertices,
       attrs,
       indices,
+      index16: packed.BYTES_PER_ELEMENT === 2,
       count: g.indices.length,
       radius: g.radius,
       skin,
@@ -2726,7 +3035,7 @@ export class Renderer {
       if (kind === 'depthOfField') await effects.loadDepthOfField()
       else
         effects.postPipelines.motion = await import('./motionGpu').then(({ motionGpu }) =>
-          motionGpu(this.device, effects, this.quality.antialias === 'taa'),
+          motionGpu(this.device, effects, this.quality),
         )
     }))
   }
@@ -2769,7 +3078,7 @@ export class Renderer {
       } else if (id === 8) {
         this.load(this.loadCameraMaterials(), standard)
       } else if (id === 9) {
-        this.load(this.loadLightProbes(), standard)
+        if (!this.lightProbes) this.load(this.loadLightProbes(), standard)
       } else if (id === 10 && !this.occlusion) {
         this.load(
           Promise.all([import('./occlusionGpu'), this.world.nativeWorld?.(6, 4)])
@@ -2779,6 +3088,8 @@ export class Renderer {
             }),
           standard,
         )
+      } else if (id === 11 && !this.ssr) {
+        this.load(this.loadSsr(), standard)
       } else if (recordOf(id)?.kind === 'texture') {
         const environment = this.environment?.gpu
         if (environment) {
@@ -2810,6 +3121,7 @@ export class Renderer {
       vertices: GPUBuffer
       attrs: GPUBuffer
       indices: GPUBuffer
+      index16: boolean
       count: number
       radius: number
       lods?: ReturnType<typeof meshLods>
@@ -2824,6 +3136,7 @@ export class Renderer {
         vertices: gpu.vertices,
         attrs: gpu.attrs,
         indices: gpu.indices,
+        index16: gpu.index16,
         count: gpu.count,
         radius: gpu.radius,
         lods: meshLods(id),
@@ -2835,6 +3148,7 @@ export class Renderer {
       opaque: boolean
       liquid: boolean
       ocean: boolean
+      ssr: boolean
       depthWrite: boolean
       shadows: boolean
       displaced: boolean
@@ -2844,6 +3158,7 @@ export class Renderer {
       reflection?: GPURenderPipeline
       motion?: GPURenderPipeline
       display?: GPURenderPipeline
+      survey?: GPURenderPipeline
       shadowVariants: GPURenderPipeline[]
       skin?: MaterialGpu['skin']
       uniform: GPUBuffer
@@ -2851,17 +3166,11 @@ export class Renderer {
       maps?: ReturnType<TextureUploads['bind']>[]
       levels?: ReturnType<InstanceLevels['get']>
     }> = []
-    // only the current cameras and probes can keep this view's variants alive
+    // only the current cameras can keep this view's variants alive
     const variants = this.cameraMaterials?.variants
-    const surveys = this.lightProbes?.surveys
     if (variants) for (const id of variants.values()) this.nativeAssetIds.delete(id)
-    if (surveys) for (const id of surveys.values()) this.nativeAssetIds.delete(id)
-    const cameraMaterials = [
-      ...(this.cameraMaterials?.assets(this.world, this.nativeAssetIds) ?? []),
-      ...(this.lightProbes?.materials(this.nativeAssetIds) ?? []),
-    ]
+    const cameraMaterials = this.cameraMaterials?.assets(this.world, this.nativeAssetIds)
     releaseVariants(variants, this.nativeAssetIds)
-    releaseVariants(surveys, this.nativeAssetIds)
     const uploads = this.textures?.uploads
     const skin = meshes.some((mesh) => mesh.skin) ? this.skinGpu : undefined
     for (const { id, asset } of this.deviceCache.surfaces.collect(this.nativeAssetIds)) {
@@ -2891,6 +3200,7 @@ export class Renderer {
         opaque,
         liquid: gpu.liquid,
         ocean: gpu.ocean,
+        ssr: Boolean(opaque && mat.shading === 'lit' && !mat.cameraMaterial && this.ssr),
         depthWrite: mat.depthWrite,
         shadows: opaque && !mat.cameraMaterial,
         displaced: Boolean(mat.vertex),
@@ -2900,6 +3210,7 @@ export class Renderer {
         reflection: gpu.reflectionPipeline,
         motion: gpu.motion,
         display: gpu.displayPipeline,
+        survey: gpu.survey,
         shadowVariants: gpu.shadowVariants,
         skin: skin && gpu.skin,
         uniform: gpu.uniform,
@@ -2953,15 +3264,16 @@ export class Renderer {
         (id) => this.outputs?.view(id),
         (work, id) => this.load(work, id),
       ),
-      cameraMaterials: cameraMaterials.length ? cameraMaterials : undefined,
+      cameraMaterials: cameraMaterials?.length ? cameraMaterials : undefined,
       effectPost: this.effects?.postPipelines,
       displayLayer: this.displayLayer,
       occlusion: this.occlusion,
+      ssr: this.ssr?.gpu,
       reflectionSky: this.reflectionSky,
       areaLights: Boolean(this.areaLight),
       environment: this.environment && {
         ...this.environment.gpu.assets(uploads),
-        lightProbes: this.lightProbes?.pipelines,
+        rayLighting: this.lightProbes?.pipelines,
         sky: this.environment.sky,
         reflectionSky: this.environment.reflectionSky,
         samples: this.msaaCount,
@@ -3056,9 +3368,8 @@ export class Renderer {
   /** exports sized HDR/depth/reflection/post targets for Peach native AOT compositor */
   nativeTargets(width: number, height: number) {
     if (!this.backing || this.size[0] !== width || this.size[1] !== height) {
-      this.backing?.dispose()
-      this.size = [width, height]
       this.backing = this.post.createTargets(width, height, this.msaaCount)
+      this.size = [width, height]
       // a kernel's bindings name the targets it reads, and those follow this size
       if (this.computes && this.outputs) touchAsset(standard)
     }
@@ -3068,13 +3379,31 @@ export class Renderer {
     }
   }
 
+  publishTargets(
+    player: NativeScene,
+    width: number,
+    height: number,
+    size: [number, number],
+  ) {
+    const previous = this.backing
+    // the compositor can still be encoding with the old textures until this call returns.
+    player(0, width, height, this.nativeTargets(...size))
+    if (previous !== this.backing) previous?.dispose()
+    if (!this.computes) this.outputs?.releaseRetired()
+  }
+
+  publishAssets(player: NativeScene) {
+    player(6, this.nativeAssets())
+    // compute bindings can hold the old output views until the asset swap.
+    this.outputs?.releaseRetired()
+  }
+
   dispose() {
     this.disposed = true
     this.deviceCache.renderers.delete(this)
     this.unsubEvict()
     this.unsubAsset()
     releaseVariants(this.cameraMaterials?.variants)
-    releaseVariants(this.lightProbes?.surveys)
     this.textures?.uploads.dispose()
     for (const b of [
       this.frameBuffer,
@@ -3095,6 +3424,7 @@ export class Renderer {
     for (const overlay of Object.values(this.depthOverlays)) overlay.uniform.destroy()
     this.ocean?.dispose()
     this.oceanSurface?.dispose()
+    this.ssr?.gpu.dispose()
     this.environment?.gpu.neutral.destroy()
     this.backing?.dispose()
     this.outputs?.dispose()

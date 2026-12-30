@@ -34,11 +34,17 @@ export type TextureBinding = {
     }[TextureKind];
     readonly texture: number;
 };
-export type TextureSource = string | Uint8Array<ArrayBuffer> | ImageBitmap | {
+export type TextureExternalImage = ImageBitmap | HTMLCanvasElement | OffscreenCanvas | HTMLVideoElement;
+export type TextureSource = string | Uint8Array<ArrayBuffer> | TextureExternalImage | {
     width: number;
     height: number;
     depth?: number;
     data?: ArrayBufferView<ArrayBuffer>;
+};
+export type TextureWriteSource = TextureExternalImage | {
+    width: number;
+    height: number;
+    data: ArrayBufferView<ArrayBuffer>;
 };
 export type TextureOptions = {
     kind?: TextureKind;
@@ -55,6 +61,15 @@ type TextureAsset = {
     options: TextureOptions;
 };
 export declare function isImageBitmap(value: unknown): value is ImageBitmap;
+export declare function isExternalImage(value: unknown): value is TextureExternalImage;
+export declare function textureDimensions(source: Exclude<TextureSource, string | Uint8Array> | BlockImage): {
+    width: number;
+    height: number;
+};
+export declare const textureGpu: {
+    flush: Set<(id: number, source: TextureWriteSource) => void>;
+};
 export declare const textureStore: AssetStore<TextureAsset>;
 export declare function texture(source: TextureSource | (() => Promise<TextureSource>), options?: TextureOptions & AssetOptions): number;
+export declare function writeTexture(id: number, source: TextureWriteSource): void;
 export {};

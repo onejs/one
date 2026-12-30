@@ -14,7 +14,7 @@ export type { LocalAuthenticationStatus, LocalBiometryType, } from "./local-auth
 export type * from "./language-model/types.js";
 export type { OneInteractionTargetProps, OnePerfSpan, OnePerfSpanKind, OnePerfSpanTargetSource, OneProfileReport, OneProfilerApi, OneProfilerFunctionEntry, OneProfilerInteractions, OneProfilerJsTier, OneProfilerJsTiers, OneProfilerOverlayOptions, OneProfilerOverlayPosition, OneProfilerOverlayProps, OneProfilerPhases, OneProfilerReactComponentEntry, OneProfilerSnapshot, OneProfilerStartOptions, OneProfilerTelemetryFunctionEntry, } from "./profiler/types.js";
 export type { AudioEqualizer, AudioEvents, AudioSample, AudioSampleChannel, } from "./audio/types.js";
-export type { AudioPlayOptions, PitchCorrectionQuality } from "./audio/contracts.js";
+export type { AudioPlayOptions, Microphone, MicrophoneChunk, MicrophoneEndReason, MicrophoneOptions, PitchCorrectionQuality, } from "./audio/contracts.js";
 export type { NativeState } from "./syncNativeState.js";
 export type { PagerProps, PagerRef, PagerScrollEvent, PagerScrollStateEvent, PagerSelectedEvent, } from "./ui/pagerTypes.js";
 export type { PortalHostProps, PortalProps } from "./ui/portalTypes.js";

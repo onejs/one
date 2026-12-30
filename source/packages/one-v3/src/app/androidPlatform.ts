@@ -14,6 +14,7 @@ import { Crypto } from '../platform/crypto/plain.android'
 import { DeviceAttestation } from '../platform/device-attestation/plain.android'
 import { Device } from '../platform/device/index.native'
 import { DocumentPicker } from '../platform/document-picker/plain.android'
+import { OneError } from '../platform/errors'
 import { FileSystem } from '../platform/file-system/plain.android'
 import { Haptics } from '../platform/haptics/plain.android'
 import { ImageManipulator } from '../platform/image-manipulator/plain.android'
@@ -121,6 +122,7 @@ export const androidServices = /* @__PURE__ */ Object.freeze({
   Contacts,
   DeviceAttestation,
   DocumentPicker,
+  Error: OneError,
   FileSystem,
   Haptics,
   ImageManipulator,

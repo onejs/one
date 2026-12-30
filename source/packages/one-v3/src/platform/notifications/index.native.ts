@@ -1,3 +1,4 @@
+import { NotificationsPermissionError } from '../errors'
 import { rethrowNativeError } from '../nativeError'
 import { createNativeService, isAndroid } from '../serviceDriver.native'
 import { ForegroundHandler } from './handlerState'
@@ -500,6 +501,7 @@ async function dismissAll(): Promise<void> {
 }
 
 export const Notifications = Object.freeze({
+  PermissionError: NotificationsPermissionError,
   getPermissions,
   requestPermissions,
   getBadgeCount,

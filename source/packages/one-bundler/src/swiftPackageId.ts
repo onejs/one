@@ -1,5 +1,12 @@
 // ported from One 2, packages/vxrn/src/utils
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  type Dirent,
+} from 'node:fs'
 import {
   basename,
   dirname,
@@ -62,6 +69,15 @@ export const NON_SOURCE_DIRS: ReadonlySet<string> = new Set([
   'build',
 ])
 
+/** what a link leads to; nothing for a broken link or links that lead to each other. */
+export function linkTarget(file: string) {
+  try {
+    return statSync(file)
+  } catch {
+    return undefined
+  }
+}
+
 export function swiftPackageDirOf(file: string): string | undefined {
   for (let dir = dirname(file); dirname(dir) !== dir; dir = dirname(dir)) {
     if (existsSync(join(dir, 'Package.swift'))) return dir
@@ -72,11 +88,14 @@ export function swiftPackageDirOf(file: string): string | undefined {
 // javascript package whose own root holds Package.swift is a swift package of
 // this app; any other nested package.json marks another javascript package
 // (vendored or a fixture) whose inner swift belongs to it, not this app.
-export function swiftPackageDirectories(root: string): Map<string, string> {
+export function swiftPackageDirectories(
+  root: string,
+  platform: 'ios' | 'macos' = 'ios',
+): Map<string, string> {
   const packages = new Map<string, string>()
-  const add = (dir: string, importedAs?: string) => {
+  const visited = new Set<string>()
+  const add = (dir: string) => {
     const name = swiftPackageId(dir)
-    if (importedAs !== undefined && importedAs !== name) return
     const previous = packages.get(name)
     if (previous) {
       if (previous === dir || realpathSync(previous) === realpathSync(dir)) return
@@ -87,9 +106,24 @@ export function swiftPackageDirectories(root: string): Map<string, string> {
     packages.set(name, dir)
   }
   const walk = (dir: string) => {
+    let real: string
+    try {
+      real = realpathSync(dir)
+    } catch {
+      return
+    }
+    if (visited.has(real)) return
+    visited.add(real)
     const entries = readdirSync(dir, { withFileTypes: true })
+    const isFile = (entry: Dirent) =>
+      entry.isFile() ||
+      (entry.isSymbolicLink() && linkTarget(join(dir, entry.name))?.isFile() === true)
+    const isDirectory = (entry: Dirent) =>
+      entry.isDirectory() ||
+      (entry.isSymbolicLink() &&
+        linkTarget(join(dir, entry.name))?.isDirectory() === true)
     const has = (name: string) =>
-      entries.some((entry) => entry.isFile() && entry.name === name)
+      entries.some((entry) => entry.name === name && isFile(entry))
     if (has('Package.swift')) {
       add(dir)
       return
@@ -97,9 +131,9 @@ export function swiftPackageDirectories(root: string): Map<string, string> {
     if (dir !== root && has('package.json')) return
     for (const entry of entries) {
       if (
-        !entry.isDirectory() ||
         entry.name.startsWith('.') ||
-        NON_SOURCE_DIRS.has(entry.name)
+        NON_SOURCE_DIRS.has(entry.name) ||
+        !isDirectory(entry)
       )
         continue
       walk(join(dir, entry.name))
@@ -107,12 +141,15 @@ export function swiftPackageDirectories(root: string): Map<string, string> {
   }
   walk(root)
   // the source walk skips dependencies, nested projects and sibling packages.
-  const imports = join(root, '.one', 'swift-packages')
+  // a recorded import for this platform came from the bundler's resolver and wins
+  // over a same-named package walked under another platform's tree.
+  const imports = join(root, '.one', 'swift-packages', platform)
   if (existsSync(imports)) {
     for (const file of readdirSync(imports, { withFileTypes: true })) {
       if (!file.isFile() || file.name.startsWith('.')) continue
       const dir = resolve(root, readFileSync(join(imports, file.name), 'utf8'))
-      if (existsSync(join(dir, 'Package.swift'))) add(dir, file.name)
+      if (existsSync(join(dir, 'Package.swift')) && swiftPackageId(dir) === file.name)
+        packages.set(file.name, dir)
     }
   }
   return packages

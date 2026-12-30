@@ -83,7 +83,6 @@ bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
   size_t known = std::exchange(modelCount_, 0);
   levels = false;
   groups.clear();
-  direct_.clear();
   candidates.clear();
   missingAssets.clear();
   cameraBatches_.clear();
@@ -105,7 +104,12 @@ bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
   };
   if (!mask || !ids || (!meshIds && !instanceColumns[0] && !particleColumns[0])) return true;
 
-  pairs_.assign(meshes.size() * materials.size(), {});
+  byMesh_.assign(meshes.size(), UINT32_MAX);
+  byMaterial_.resize(materials.size());
+  for (auto& list : byMaterial_) {
+    list.first = UINT32_MAX;
+    list.direct.clear();
+  }
   const auto assetIndex = [&](AssetIndex& index, uint32_t id) {
     const auto found = index.lookup(id).index;
     if (found == UINT32_MAX && id && std::ranges::find(missingAssets, id) == missingAssets.end())
@@ -142,19 +146,20 @@ bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
       const uint32_t layers = layersOf(index);
       const bool shadows = materials[material].shadows && !present(mask, schema.noShadowCast, index);
       const auto entry = instanceEntry(index, particle ? schema.particles : schema.instances);
-      direct_.push_back({mesh, material, entry, count, layers,
+      auto& direct = byMaterial_[material].direct;
+      direct.push_back({mesh, material, entry, count, layers,
           shadows ? layers : 0u, true});
       if (!particle && materials[material].levels) {
         levels = true;
-        direct_.back().level = 0;
+        direct.back().level = 0;
         for (const auto& lod : meshes[mesh].lods) {
-          const uint32_t next = assetIndex(meshIndex_, lod.mesh), level = direct_.back().level + 1;
+          const uint32_t next = assetIndex(meshIndex_, lod.mesh), level = direct.back().level + 1;
           if (next == UINT32_MAX || level == kMaxLevels) continue;
-          auto batch = direct_.back();
+          auto batch = direct.back();
           batch.mesh = next;
           batch.level = level;
           batch.below = sizeStep(lod.below);
-          direct_.push_back(batch);
+          direct.push_back(batch);
         }
       }
       candidates.push_back({entry, 0, 0, UINT32_MAX, 0, 0.f, layers});
@@ -165,9 +170,8 @@ bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
       ++modelCount_;
       uint32_t level = mesh, upper = kAnySize;
       const auto place = [&](uint32_t sizes) {
-        auto& pair = pairs_[material * meshes.size() + level];
-        ++pair.count;
-        models_.push_back({index, &pair, sizes, meshes[mesh].radius});
+        models_.push_back({index, level, material, sizes, byMesh_[level], meshes[mesh].radius});
+        byMesh_[level] = uint32_t(models_.size() - 1);
       };
       // blended models keep one level, because their draw order is fixed before the size is known
       if (materials[material].opaque) for (const auto& lod : meshes[mesh].lods) {
@@ -183,28 +187,46 @@ bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
     }
   }
 
+  // prepend twice to keep entity order within each mesh. visiting meshes backwards
+  // gives every material its mesh order without a table of all possible pairs.
+  for (size_t mesh = byMesh_.size(); mesh > 0; --mesh) {
+    auto i = byMesh_[mesh - 1];
+    while (i != UINT32_MAX) {
+      auto& model = models_[i];
+      auto& first = byMaterial_[model.material].first;
+      const auto next = model.next;
+      model.next = first;
+      first = i;
+      i = next;
+    }
+  }
+
   uint32_t offset = 0;
   for (uint32_t material = 0; material < materials.size(); ++material) {
-    const auto& flags = materials[material];
-    for (uint32_t mesh = 0; mesh < meshes.size(); ++mesh) {
-      auto& pair = pairs_[material * meshes.size() + mesh];
-      if (!pair.count) continue;
-      pair.batch = uint32_t(groups.size());
-      groups.push_back({mesh, material, offset, pair.count});
-      offset += pair.count;
-      for (auto& records : draws) records.push_back({meshes[mesh].indexCount, 0});
-      if (!flags.opaque) draws[size_t(RenderPass::Main)].back().instances = pair.count;
+    const auto& list = byMaterial_[material];
+    uint32_t mesh = UINT32_MAX;
+    for (auto i = list.first; i != UINT32_MAX; i = models_[i].next) {
+      auto& model = models_[i];
+      if (mesh != model.mesh) {
+        mesh = model.mesh;
+        groups.push_back({mesh, material, offset, 0});
+        for (auto& records : draws) records.push_back({meshes[mesh].indexCount, 0});
+      }
+      model.batch = uint32_t(groups.size() - 1);
+      ++groups.back().count;
+      ++offset;
     }
-    for (const auto& direct : direct_) if (direct.material == material) {
+    for (const auto& direct : list.direct) {
       groups.push_back(direct);
       for (auto& records : draws) records.push_back({});
     }
   }
-
-  candidates.reserve(offset + direct_.size());
+  candidates.reserve(offset + candidates.size());
   hideable = 0;
-  for (const auto& [index, pair, sizes, radius] : models_) {
-    auto& batch = groups[pair->batch];
+  for (const auto& model : models_) {
+    auto& batch = groups[model.batch];
+    const uint32_t index = model.row, sizes = model.sizes;
+    const float radius = model.radius;
     const auto& flags = materials[batch.material];
     const uint32_t layers = layersOf(index);
     batch.layers |= layers;
@@ -221,7 +243,8 @@ bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
           passBit(RenderPass::FarShadow) | passBit(RenderPass::Cascade3Shadow) | passBit(RenderPass::Atlas);
       batch.shadowLayers |= layers;
     }
-    candidates.push_back({entry, pair->batch, batch.offset, flags.opaque ? UINT32_MAX : pair->next++,
+    candidates.push_back({entry, model.batch, batch.offset,
+        flags.opaque ? UINT32_MAX : draws[size_t(RenderPass::Main)][model.batch].instances++,
         passes | sizes << kSizeShift, flags.displaced ? -std::abs(radius) : radius, layers});
   }
   uncovered = known > modelCount_;

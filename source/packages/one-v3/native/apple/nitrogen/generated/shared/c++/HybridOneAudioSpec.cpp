@@ -27,6 +27,9 @@ namespace margelo::nitro::one {
       prototype.registerHybridMethod("pauseRecording", &HybridOneAudioSpec::pauseRecording);
       prototype.registerHybridMethod("resumeRecording", &HybridOneAudioSpec::resumeRecording);
       prototype.registerHybridMethod("stopRecording", &HybridOneAudioSpec::stopRecording);
+      prototype.registerHybridMethod("startMicrophone", &HybridOneAudioSpec::startMicrophone);
+      prototype.registerHybridMethod("readMicrophone", &HybridOneAudioSpec::readMicrophone);
+      prototype.registerHybridMethod("stopMicrophone", &HybridOneAudioSpec::stopMicrophone);
       prototype.registerHybridMethod("addInterruptionListener", &HybridOneAudioSpec::addInterruptionListener);
       prototype.registerHybridMethod("setNowPlayingInfo", &HybridOneAudioSpec::setNowPlayingInfo);
       prototype.registerHybridMethod("clearNowPlayingInfo", &HybridOneAudioSpec::clearNowPlayingInfo);

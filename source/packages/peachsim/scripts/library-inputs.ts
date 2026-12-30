@@ -165,72 +165,89 @@ export function libraryBuildEnvironmentDigest(output: 'dist-lib' | 'dist-cli'): 
 // a resident compiler hashes the same files for every graph and every rebuild. a file keeps
 // its digest while its identity (inode, size, both timestamps) is unchanged, and a file
 // rewritten while it was read is never remembered.
-const hashedFiles = new Map<string, { identity: string; hash: string }>()
-const FILE_HASH_CACHE_MAX_ENTRIES = 25_000
-const FILE_HASH_CACHE_PATH = join(
+// keep the checkout's working set hot even with dozens of other builders on the host.
+const FILE_HASH_SHARD_MAX_ENTRIES = 16_000
+const FILE_HASH_SHARD_DIR = join(
   homedir(),
-  '.cache/contrast-tasks/library-inputs-file-hash-v1.json',
+  '.cache/contrast-tasks/library-inputs-file-hash-v3',
 )
-let fileHashCacheLoaded = false
-let fileHashCacheDirty = false
-let fileHashCacheExitHooked = false
+const FILE_HASH_SHARD_TTL_MS = 24 * 60 * 60 * 1000
+const WORKSPACE_BUCKET_RE =
+  /^(.+?\/(?:builders\/ws|\.?worktrees|\.check-trees|actions-runner-[^/]+\/_work\/[^/]+|beast-work|\.beast-gate\/trees)\/[^/]+)(?:\/|$)/
 
-function loadFileHashCache(): void {
-  if (fileHashCacheLoaded) return
-  fileHashCacheLoaded = true
+type HashShard = {
+  file: string
+  entries: Map<string, { identity: string; hash: string }>
+  dirty: boolean
+}
+
+const loadedShards = new Map<string, HashShard>()
+
+function hashShard(path: string): HashShard | undefined {
   if (process.env.CONTRAST_NO_CHECK_CACHE === '1') return
+  const workspace = WORKSPACE_BUCKET_RE.exec(path)?.[1] ?? ''
+  const existing = loadedShards.get(workspace)
+  if (existing) return existing
+  const name = workspace ? contentHash(workspace).slice(0, 16) : 'shared'
+  const file = join(FILE_HASH_SHARD_DIR, `${name}.json`)
+  const shard: HashShard = { file, entries: new Map(), dirty: false }
+  if (loadedShards.size === 0) process.once('exit', flushFileHashCache)
+  loadedShards.set(workspace, shard)
+  let raw: unknown
   try {
-    const raw: unknown = JSON.parse(readFileSync(FILE_HASH_CACHE_PATH, 'utf8'))
-    if (!isRecord(raw)) return
+    raw = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    return shard
+  }
+  if (isRecord(raw)) {
     for (const [filePath, entry] of Object.entries(raw)) {
       if (
         Array.isArray(entry) &&
         entry.length === 2 &&
         typeof entry[0] === 'string' &&
-        typeof entry[1] === 'string'
-      ) {
-        if (!hashedFiles.has(filePath)) {
-          hashedFiles.set(filePath, { identity: entry[0], hash: entry[1] })
-        }
-      }
+        typeof entry[1] === 'string' &&
+        entry[1].length === 64
+      )
+        shard.entries.set(filePath, { identity: entry[0], hash: entry[1] })
     }
-  } catch {
-    // a concurrent writer may already have replaced this cache.
-    return
   }
+  return shard
 }
 
 function flushFileHashCache(): void {
-  if (!fileHashCacheDirty || process.env.CONTRAST_NO_CHECK_CACHE === '1') return
-  fileHashCacheDirty = false
-  const tmp = `${FILE_HASH_CACHE_PATH}.${process.pid}.${randomUUID()}.tmp`
-  try {
-    mkdirSync(dirname(FILE_HASH_CACHE_PATH), { recursive: true })
-    const entries: Record<string, [string, string]> = {}
-    const items = [...hashedFiles.entries()]
-    const start = Math.max(0, items.length - FILE_HASH_CACHE_MAX_ENTRIES)
-    for (let i = start; i < items.length; i++) {
-      const [filePath, entry] = items[i]!
-      entries[filePath] = [entry.identity, entry.hash]
+  if (process.env.CONTRAST_NO_CHECK_CACHE === '1') return
+  let pruned = false
+  for (const shard of loadedShards.values()) {
+    if (!shard.dirty) continue
+    const tmp = `${shard.file}.${process.pid}.${randomUUID()}.tmp`
+    try {
+      mkdirSync(FILE_HASH_SHARD_DIR, { recursive: true })
+      const entries: Record<string, [string, string]> = {}
+      const items = [...shard.entries]
+      for (const [key, entry] of items.slice(-FILE_HASH_SHARD_MAX_ENTRIES))
+        entries[key] = [entry.identity, entry.hash]
+      writeFileSync(tmp, JSON.stringify(entries), 'utf8')
+      renameSync(tmp, shard.file)
+      if (pruned) continue
+      pruned = true
+      const cutoff = Date.now() - FILE_HASH_SHARD_TTL_MS
+      for (const name of readdirSync(FILE_HASH_SHARD_DIR)) {
+        if (!/^[a-f0-9]{16}\.json$/.test(name)) continue
+        const full = join(FILE_HASH_SHARD_DIR, name)
+        const stat = statSync(full, { throwIfNoEntry: false })
+        if (stat?.isFile() && stat.mtimeMs < cutoff) rmSync(full, { force: true })
+      }
+    } catch {
+      rmSync(tmp, { force: true })
     }
-    writeFileSync(tmp, JSON.stringify(entries), 'utf8')
-    renameSync(tmp, FILE_HASH_CACHE_PATH)
-  } catch {
-    rmSync(tmp, { force: true })
   }
 }
 
-function rememberFileHash(key: string, identity: string, hash: string): void {
-  if (hashedFiles.has(key)) hashedFiles.delete(key)
-  hashedFiles.set(key, { identity, hash })
-  fileHashCacheDirty = true
-  if (!fileHashCacheExitHooked) {
-    fileHashCacheExitHooked = true
-    process.once('exit', flushFileHashCache)
-  }
+type FileStamp = {
+  key: string
+  identity: string
+  shard: HashShard | undefined
 }
-
-type FileStamp = { key: string; identity: string }
 
 function fileIdentity(stat: BigIntStats): string {
   return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
@@ -244,16 +261,15 @@ function fileStamp(path: string): FileStamp | null {
   return {
     key: stat.nlink > 1n ? `${stat.dev}:${stat.ino}` : path,
     identity: fileIdentity(stat),
+    shard: hashShard(path),
   }
 }
 
 export function fileHash(path: string): string | null {
-  loadFileHashCache()
   const stamp = fileStamp(path)
   if (!stamp) return null
-  const { key, identity } = stamp
-  const known = hashedFiles.get(key)
-  if (known?.identity === identity) return known.hash
+  const known = stamp.shard?.entries.get(stamp.key)
+  if (known?.identity === stamp.identity) return known.hash
   const fd = openSync(path, 'r')
   try {
     return hashReadFile(fd, stamp, readFileSync(fd))
@@ -264,13 +280,16 @@ export function fileHash(path: string): string | null {
 
 function hashReadFile(
   fd: number,
-  { key, identity }: FileStamp,
+  { key, identity, shard }: FileStamp,
   bytes: Uint8Array,
 ): string {
   const hash = contentHash(bytes)
   // the path can move away and back while a cache directory is published.
-  if (fileIdentity(fstatSync(fd, { bigint: true })) === identity)
-    rememberFileHash(key, identity, hash)
+  if (shard && fileIdentity(fstatSync(fd, { bigint: true })) === identity) {
+    shard.entries.delete(key)
+    shard.entries.set(key, { identity, hash })
+    shard.dirty = true
+  }
   return hash
 }
 
@@ -284,14 +303,12 @@ export function readVerifiedBuildOutput(path: string, expected: string): Buffer 
 const pendingFileHashes = new Map<string, { identity: string; hash: Promise<string> }>()
 
 export async function fileHashAsync(path: string): Promise<string | null> {
-  loadFileHashCache()
   const stamp = fileStamp(path)
   if (!stamp) return null
-  const { key, identity } = stamp
-  const known = hashedFiles.get(key)
-  if (known?.identity === identity) return known.hash
+  const known = stamp.shard?.entries.get(stamp.key)
+  if (known?.identity === stamp.identity) return known.hash
   const pending = pendingFileHashes.get(path)
-  if (pending?.identity === identity) return pending.hash
+  if (pending?.identity === stamp.identity) return pending.hash
   const hash = open(path, 'r').then(async (file) => {
     try {
       return hashReadFile(file.fd, stamp, await file.readFile())
@@ -299,7 +316,7 @@ export async function fileHashAsync(path: string): Promise<string | null> {
       await file.close()
     }
   })
-  pendingFileHashes.set(path, { identity, hash })
+  pendingFileHashes.set(path, { identity: stamp.identity, hash })
   try {
     return await hash
   } finally {

@@ -1,3 +1,4 @@
+import { nativeOneError } from '../errors'
 import { SDKHandle, type OneSDKHandle } from './handle'
 import type { WireHint } from './types'
 import type {
@@ -371,8 +372,7 @@ export function decodeSDKResult(result: OneSDKValue): unknown {
   if ('data' in result && Array.isArray(result.handles)) {
     const failure = result.data.$error
     if (failure && typeof failure === 'object' && !Array.isArray(failure)) {
-      throw Object.assign(new Error(String(failure.message)), {
-        code: failure.code,
+      throw Object.assign(nativeOneError(String(failure.code), String(failure.message)), {
         domain: failure.domain,
         nativeCode: failure.nativeCode,
       })

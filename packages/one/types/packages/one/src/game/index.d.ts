@@ -67,6 +67,7 @@ export type { ModelViewerPart, ModelViewerProps } from "./scene/ModelViewer.js";
 export type { FrameStats, Quality, ShadowAtlasStats } from "./scene/quality.js";
 export type { RenderTargetOptions } from "./scene/renderTarget.js";
 export type { PresentMode, ViewProps } from "./scene/react.js";
-export type { TextureBinding, TextureOptions, TextureSlot, TextureSource, } from "./scene/texture.js";
+export type { TextureBinding, TextureExternalImage, TextureOptions, TextureSlot, TextureSource, TextureWriteSource, } from "./scene/texture.js";
 export type { AlphaMode, Geometry, MaterialOptions, MaterialUpdate, PickableInit, } from "./scene/components.js";
+export type { DecalOptions } from "./scene/materials.js";
 export type { Bundle, Cursor, Plugin, Row, RunCondition, ScheduleName, Spawnable, State, System, SystemOptions, SystemSet, Vec2, Vec3, Vec4, WorldOptions, WorldSnapshot, } from "./world.js";

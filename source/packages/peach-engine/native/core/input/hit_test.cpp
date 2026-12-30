@@ -309,7 +309,7 @@ bool visit(Walk& walk, int slot, double px, double py, double parentX, double pa
   const double* d = doubles(slot);
   const double x = parentX + d[kX];
   double y = parentY + d[kY];
-  if (flags & kSticky) y += walk.host.stickyTranslateY(slot);
+  if (ints(slot)[kFlags] & peach_scene::kStickyHeader) y += walk.host.stickyTranslateY(slot);
   const double w = d[kWidth], h = d[kHeight];
   const Point local =
       inverseTransform(walk.host, walk.query.presenting, slot, flags, px, py, x, y);
@@ -518,7 +518,7 @@ Result local_point(Host& host, int slot, double x, double y, bool in_parent) {
     const uint32_t flags = get(at).flags;
     box_x += d[kX];
     box_y += d[kY];
-    if (flags & kSticky) box_y += host.stickyTranslateY(at);
+    if (ints(at)[kFlags] & peach_scene::kStickyHeader) box_y += host.stickyTranslateY(at);
     if (in_parent && at == slot) return {slot, point.x - box_x + d[kX], point.y - box_y + d[kY]};
     point = inverseTransform(host, true, at, flags, point.x, point.y, box_x, box_y);
     if (at == slot) return {slot, point.x - box_x, point.y - box_y};

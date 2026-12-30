@@ -16,6 +16,7 @@ export interface OnePurchases extends HybridObject<{ ios: 'swift'; android: 'kot
   getUnfinishedTransactions(): Promise<PurchaseTransaction[]>
   finishTransaction(transactionId: string, consume?: boolean): Promise<void>
   addTransactionListener(onUpdate: (update: PurchaseUpdate) => void): () => void
-  sync(): Promise<void>
+  // true when the person closed the sign in
+  sync(): Promise<boolean>
   showManageSubscriptions(): Promise<void>
 }

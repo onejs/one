@@ -25,6 +25,7 @@ const standardMaps = [
   'normalTexture',
   'emissiveTexture',
   'occlusion',
+  'detailNormalTexture',
 ] as const
 
 export type MaterialMap =
@@ -53,8 +54,13 @@ export function materialTextures(mat: Partial<Material>) {
     const id = key === 'occlusion' ? mat.gltf?.occlusion : mat[key]
     if (!id) return undefined
     const index = maps.length
-    maps.push({ id, kind: '2d', srgb: i === 0 || i === 3, normal: i === 2 })
-    const uv = mat.gltf?.uvSets[i] === 1 ? 'in.uv1' : 'in.uv'
+    maps.push({ id, kind: '2d', srgb: i === 0 || i === 3, normal: i === 2 || i === 5 })
+    const uv =
+      i === 5
+        ? '(in.uv * matUniform.mapParams.w)'
+        : mat.gltf?.uvSets[i] === 1
+          ? 'in.uv1'
+          : 'in.uv'
     return `textureSampleBias(map${index}, sample${index}, ${uv}, frame.renderParams.x)`
   })
   for (const { slot, texture } of mat.textures ?? []) {
@@ -69,17 +75,21 @@ export function materialTextures(mat: Partial<Material>) {
   if (!maps.length) return undefined
   readOnly(maps, 'Scene.material')
 
-  const [base, orm, normal, emission, occlusion] = samples
+  const [base, orm, normal, emission, occlusion, detailNormal] = samples
+  const normalUv = mat.gltf?.uvSets[2] === 1 ? 'in.uv1' : 'in.uv'
+  const mappedBase = normal ? `mapNormal(n, in.world, ${normalUv}, ${normal}.xyz)` : 'n'
+  const normalExpr = detailNormal
+    ? `mapDetailNormal(${mappedBase}, in.world, in.uv, ${detailNormal}.xyz)`
+    : mappedBase
   return {
     maps,
     ...textureShader(maps, 2),
     color: base ? `in.color * ${base}` : 'in.color',
     alpha: base ? `in.alpha * ${base}.a` : 'in.alpha',
-    normal: normal
-      ? `mapNormal(n, in.world, ${mat.gltf?.uvSets[2] === 1 ? 'in.uv1' : 'in.uv'}, ${normal}.xyz)`
-      : 'n',
-    normalFunction: normal
-      ? /* wgsl */ `
+    normal: normalExpr,
+    normalFunction: `${
+      normal
+        ? /* wgsl */ `
 fn mapNormal(n: vec3f, p: vec3f, uv: vec2f, texel: vec3f) -> vec3f {
   let px = dpdx(p);
   let py = dpdy(p);
@@ -95,7 +105,31 @@ fn mapNormal(n: vec3f, p: vec3f, uv: vec2f, texel: vec3f) -> vec3f {
   let mapped = (t * bump.x + b * bump.y) * matUniform.mapParams.x + n * bump.z;
   return select(n, normalize(mapped), lengthSq > 1e-20);
 }`
-      : '',
+        : ''
+    }${
+      detailNormal
+        ? /* wgsl */ `
+fn mapDetailNormal(n: vec3f, p: vec3f, uv: vec2f, texel: vec3f) -> vec3f {
+  let scaledUv = uv * matUniform.mapParams.w;
+  let foot = max(length(dpdx(scaledUv)), length(dpdy(scaledUv)));
+  let px = dpdx(p);
+  let py = dpdy(p);
+  let tx = dpdx(uv);
+  let ty = dpdy(uv);
+  let strength = matUniform.response.w * clamp(1.0 - smoothstep(0.25, 1.1, foot), 0.0, 1.0);
+  if (strength <= 0.001) { return n; }
+  let det = tx.x * ty.y - tx.y * ty.x;
+  let tangent = (px * ty.y - py * tx.y) * sign(det);
+  let ortho = tangent - n * dot(tangent, n);
+  let lengthSq = dot(ortho, ortho);
+  let t = ortho * inverseSqrt(max(lengthSq, 1e-20));
+  let b = cross(n, t) * sign(det * dot(cross(px, py), n));
+  let bump = texel * 2.0 - 1.0;
+  let mapped = (t * bump.x + b * bump.y) * strength + n * max(bump.z, 0.01);
+  return select(n, normalize(mapped), lengthSq > 1e-20);
+}`
+        : ''
+    }`,
     orm: orm ? `let orm = ${orm}.rgb;` : 'let orm = vec3f(1.0);',
     emission: emission
       ? `matUniform.emissive.rgb * ${emission}.rgb`

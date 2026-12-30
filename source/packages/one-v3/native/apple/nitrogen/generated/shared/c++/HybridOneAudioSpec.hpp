@@ -23,6 +23,10 @@ namespace margelo::nitro::one { struct AudioPlayOptions; }
 namespace margelo::nitro::one { struct AudioRecordingStatus; }
 // Forward declaration of `AudioRecordingResult` to properly resolve imports.
 namespace margelo::nitro::one { struct AudioRecordingResult; }
+// Forward declaration of `MicrophoneEndReason` to properly resolve imports.
+namespace margelo::nitro::one { enum class MicrophoneEndReason; }
+// Forward declaration of `MicrophoneRead` to properly resolve imports.
+namespace margelo::nitro::one { struct MicrophoneRead; }
 // Forward declaration of `AudioInterruptionEvent` to properly resolve imports.
 namespace margelo::nitro::one { struct AudioInterruptionEvent; }
 // Forward declaration of `AudioNowPlayingInfo` to properly resolve imports.
@@ -44,6 +48,8 @@ namespace margelo::nitro::one { struct AudioSample; }
 #include "AudioRecordingStatus.hpp"
 #include "AudioRecordingResult.hpp"
 #include <functional>
+#include "MicrophoneEndReason.hpp"
+#include "MicrophoneRead.hpp"
 #include "AudioInterruptionEvent.hpp"
 #include "AudioNowPlayingInfo.hpp"
 #include "AudioRemoteCommandEvent.hpp"
@@ -98,6 +104,9 @@ namespace margelo::nitro::one {
       virtual std::shared_ptr<Promise<AudioRecordingStatus>> pauseRecording() = 0;
       virtual std::shared_ptr<Promise<AudioRecordingStatus>> resumeRecording() = 0;
       virtual std::shared_ptr<Promise<AudioRecordingResult>> stopRecording() = 0;
+      virtual std::shared_ptr<Promise<void>> startMicrophone(const std::function<void()>& onReady, const std::function<void(MicrophoneEndReason /* reason */)>& onEnd) = 0;
+      virtual MicrophoneRead readMicrophone() = 0;
+      virtual std::shared_ptr<Promise<void>> stopMicrophone() = 0;
       virtual std::function<void()> addInterruptionListener(const std::function<void(const AudioInterruptionEvent& /* event */)>& onEvent) = 0;
       virtual std::shared_ptr<Promise<void>> setNowPlayingInfo(const AudioNowPlayingInfo& info) = 0;
       virtual std::shared_ptr<Promise<void>> clearNowPlayingInfo() = 0;

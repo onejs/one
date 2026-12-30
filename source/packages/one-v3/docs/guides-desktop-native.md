@@ -133,3 +133,17 @@ Run `one check --target macos`, `one check --target linux` or `one check --targe
 one build --target windows
 one test --target windows --app .\.one\native\windows\one-windows-host.exe
 ```
+
+## Windows packages and updates
+
+Pass a version and a signing certificate to get an installable MSIX package. With `--update-feed`, One also writes the file people open to install the app:
+
+```powershell
+one build --target windows --version 1.2.0 --signing-identity "My Company" --update-feed https://example.com/MyApp.appinstaller
+```
+
+This writes `MyApp.msix` and `MyApp.appinstaller` in `.one\native`. Upload both to the folder in the URL, and link to `MyApp.appinstaller` from your site. The server must send a `Content-Length` with both, `application/msix` as the type of the first and `application/appinstaller` as the type of the second. Without them Windows can refuse to install the app. To publish an update, build with a higher version and upload both files again. Windows checks the address each time the app starts, downloads a newer version in the background, and uses it the next time the app opens.
+
+`--signing-identity` is the name, full subject or thumbprint of a code signing certificate in the Windows certificate store. Windows installs a package only when the PC trusts its certificate, so use one from a public certificate authority for an app you distribute. Keep the same certificate subject and `native.app.ios.bundleId` across versions. Windows identifies the app by both, and treats a change as a different app.
+
+A packaged app keeps its saved data across updates. Windows deletes that data when the app is uninstalled. Data saved by an unpackaged build stays with that build. The app's name, icon and icon background come from `app` in `one.config.ts`.

@@ -1,5 +1,11 @@
 import { callAndroidService, callAndroidServiceSync } from '../androidService'
 import { listenToDeviceService } from '../deviceService'
+import {
+  LocationPermissionError,
+  LocationUnavailableError,
+  type OneError,
+  nativeOneError,
+} from '../errors'
 import { assertIdentifier, assertRegion, assertRegionListener } from './validation'
 import type {
   LocationPermissionStatus,
@@ -18,8 +24,6 @@ export type {
   RegionCenter,
   RegionState,
 }
-
-type LocationWatchError = Error & { code: string }
 
 export interface RegionSubscription {
   remove(): void
@@ -45,13 +49,13 @@ const isWatchEvent = (event: unknown): event is WatchEvent =>
 
 function watchPosition(
   onPosition: (position: LocationPosition) => void,
-  onError: (error: LocationWatchError) => void,
+  onError: (error: OneError) => void,
   options: { background?: boolean } = {},
 ): () => void {
   const id = ++nextWatch
   let active = true
   const fail = (code: string, message: string) => {
-    if (active) onError(Object.assign(new Error(message), { code }))
+    if (active) onError(nativeOneError(code, message))
   }
   const stop = listenToDeviceService(`Location/${id}`, isWatchEvent, (event) => {
     if (!active) return
@@ -107,6 +111,8 @@ function addRegionListener(
 }
 
 export const Location = Object.freeze({
+  PermissionError: LocationPermissionError,
+  UnavailableError: LocationUnavailableError,
   getPermissionStatus: (): LocationPermissionStatus =>
     callAndroidServiceSync('Location', 'getPermissionStatus'),
   requestWhenInUsePermission: () =>

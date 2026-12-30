@@ -1,3 +1,4 @@
+import { ContactsNotFoundError, ContactsPermissionError } from '../errors'
 import { missingNativeBuild } from '../nativeError'
 import type {
   ContactChanges,
@@ -18,6 +19,8 @@ export type {
 }
 
 export const Contacts = Object.freeze({
+  PermissionError: ContactsPermissionError,
+  NotFoundError: ContactsNotFoundError,
   getPermissionStatus: (): ContactsPermissionStatus => 'denied',
   requestPermission: (): Promise<ContactsPermissionStatus> => Promise.resolve('denied'),
   pickContact: (): Promise<ContactInfo | undefined> =>

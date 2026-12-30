@@ -1,5 +1,7 @@
 import { callAndroidService, callAndroidServiceSync } from '../platform/androidService'
-import type { UpdatesDriver } from '../platform/updates/nativeUpdates'
+import { oneError } from '../platform/errors'
+import type { OneErrorCode } from '../platform/errorCodes'
+import type { AndroidUpdatesDriver } from '../platform/updates/nativeUpdates'
 import type { OneUpdatesManifest } from './contract'
 
 // the binary's update configuration, written beside the compiled program by
@@ -59,8 +61,8 @@ function remove(uri: string) {
 const hash = (bytes: Uint8Array | string) =>
   new Bun.CryptoHasher('sha256').update(bytes).digest('base64url')
 
-function updatesError(code: string, message: string) {
-  return Object.assign(new Error(`${code}: ${message}`), { code })
+function updatesError(code: OneErrorCode, message: string) {
+  return oneError(code, `${code}: ${message}`)
 }
 
 function readConfig(): Config | undefined {
@@ -324,7 +326,7 @@ function createAndroidUpdates(config: Config) {
     return { type: 'fetched' as const, manifestJson: record.manifest }
   }
 
-  const driver: UpdatesDriver = {
+  const driver: AndroidUpdatesDriver = {
     isEnabled: true,
     runtimeVersion: config.runtimeVersion,
     get updateId() {
@@ -377,6 +379,12 @@ function createAndroidUpdates(config: Config) {
     // the update runs from the next process, so the app restarts
     async reload() {
       await callAndroidService('Updates', 'restart')
+    },
+    // the restarted app opens the version before an update that failed on trial
+    startupFailed() {
+      if (!running || state.launching !== running.id) return
+      launchFailed()
+      void callAndroidService('Updates', 'restart')
     },
     markLaunchSuccessful() {
       if (!running || state.launching !== running.id) return

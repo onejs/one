@@ -1,3 +1,4 @@
+import { ImagePickerPermissionError } from '../errors'
 import { pickFiles } from '../pickFiles'
 import { resolveCameraOptions, resolveImagePickerOptions } from './options'
 import type {
@@ -187,6 +188,7 @@ async function requestCameraPermissions(): Promise<ImagePickerPermissionResponse
 }
 
 export const ImagePicker = Object.freeze({
+  PermissionError: ImagePickerPermissionError,
   launchLibrary,
   launchCamera,
   getCameraPermissions,

@@ -3159,17 +3159,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         !peach_layout::collapsedTableBorders(slot) && !peach_paint::refreshShows(slot)) {
         const auto clipInsets = overflowClipInsets(slot, widths, (bits & kPaintClipBorderBox) != 0);
         if (clipInsets[0] >= 0 && clipInsets[1] >= 0 && clipInsets[2] >= 0 && clipInsets[3] >= 0) {
-            using peach_paint::CanvasNoteScale;
-            bool underCamera = false;
-            for (int p = ints(slot)[kParent]; p >= 0; p = ints(p)[kParent]) {
-                const auto role = peach_paint::nodeFacts(p).noteScale;
-                if (role == CanvasNoteScale::anchor) break;
-                if (role == CanvasNoteScale::camera) {
-                    underCamera = true;
-                    break;
-                }
-            }
-            if (underCamera) {
+            if (canvasAncestorScale(slot) == peach_paint::CanvasNoteScale::camera) {
                 bool deferrable = shape >= 0;
                 if (!deferrable && clipInsets[0] == 0 && clipInsets[1] == 0 &&
                     clipInsets[2] == 0 && clipInsets[3] == 0) {
@@ -4438,8 +4428,12 @@ void visit(Walk& walk, int slot, double childX, double childY, double txOffX, do
 
     walk.drawn++;
     const int unfinished = prewarmUnfinished;
-    if (kind != kKindSkip)
-        [[clang::always_inline]] paintBox(walk, slot, childX, childY, txOffX, txOffY, clip, pathGen, kind);
+    // a promoted container skips its parent backing, but its own backing still needs the children.
+    const bool prepareLayer = prewarm && (walk.flags & kWalkLiveHosts) && kind == kKindSkip &&
+            ints(slot)[kFirstChild] >= 0 && peach_paint::paintNodeSkips(slot) == 2;
+    if (kind != kKindSkip || prepareLayer)
+        [[clang::always_inline]] paintBox(walk, slot, childX, childY, txOffX, txOffY, clip, pathGen,
+                                          prepareLayer ? kKindBox : kind);
     if (prewarm && prewarmPass && !prewarmStopped && prewarmUnfinished == unfinished) {
         if (slot >= static_cast<int>(prewarmDone.size())) prewarmDone.resize(slot + 1);
         prewarmDone[slot] = {ints(slot)[kTag], prewarmPass};

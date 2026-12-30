@@ -1,27 +1,8 @@
 import { recordOf } from '../assets'
+import { cachedPostPipeline } from './post'
 import type { TextureUploads } from './textureGpu'
 
-export const environmentWGSL = /* wgsl */ `
-struct ProbeRegion {
-  centerGain: vec4f,
-  extentBlend: vec4f,
-  levels: vec4f,
-}
-
-struct EnvironmentFrame {
-  skybox: vec4f,
-  rayleigh: vec4f,
-  mie: vec4f,
-  ozone: vec4f,
-  ground: vec4f,
-  probes: array<ProbeRegion, 4>,
-}
-
-@group(2) @binding(4) var<uniform> environment: EnvironmentFrame;
-@group(2) @binding(5) var skyFaces: texture_cube<f32>;
-@group(2) @binding(6) var probeFaces: texture_2d_array<f32>;
-@group(2) @binding(7) var environmentSampler: sampler;
-
+const scatteringWGSL = /* wgsl */ `
 fn atmosphere(ray: vec3f) -> vec3f {
   let radius = environment.mie.z;
   let height = environment.mie.w;
@@ -65,13 +46,30 @@ fn atmosphere(ray: vec3f) -> vec3f {
   let ground = environment.ground.rgb * exp(-extinction) * max(0.05, dot(normalize(eye), sun));
   return max(vec3f(0.0), (scatter * 17.0 + select(vec3f(0.0), ground, hitsGround)) * tint * exposure);
 }
+`
+
+export const environmentSkyWGSL = (air: boolean) => /* wgsl */ `
+struct ProbeRegion {
+  centerGain: vec4f,
+  extentBlend: vec4f,
+  levels: vec4f,
+}
+
+struct EnvironmentFrame {
+  skybox: vec4f,
+  rayleigh: vec4f,
+  mie: vec4f,
+  ozone: vec4f,
+  ground: vec4f,
+  probes: array<ProbeRegion, 4>,
+}
+
+${air ? scatteringWGSL : ''}
 
 fn environmentSky(ray: vec3f, background: vec3f, spread: f32) -> vec3f {
   var rgb = background;
   let sky = environment.skybox;
-  if (sky.w < 1.0 && environment.rayleigh.w > 0.0) {
-    rgb = mix(rgb, atmosphere(ray), environment.rayleigh.w);
-  }
+  ${air ? 'if (sky.w < 1.0 && environment.rayleigh.w > 0.0) { rgb = mix(rgb, atmosphere(ray), environment.rayleigh.w); }' : ''}
   if (sky.w > 0.0) {
     let d = vec3f(sky.x * ray.x - sky.y * ray.z, ray.y, sky.y * ray.x + sky.x * ray.z);
     let lod = clamp(spread / 1.3, 0.0, 1.0) * f32(textureNumLevels(skyFaces) - 1u);
@@ -80,6 +78,9 @@ fn environmentSky(ray: vec3f, background: vec3f, spread: f32) -> vec3f {
   return rgb;
 }
 
+`
+
+const reflectionWGSL = /* wgsl */ `
 fn probeCoordinates(d: vec3f) -> vec3f {
   let a = abs(d);
   var face: f32;
@@ -121,6 +122,16 @@ fn probeLight(world: vec3f, ray: vec3f, spread: f32) -> vec4f {
 }
 `
 
+const environmentWGSL = (air: boolean, reflections: boolean) => /* wgsl */ `
+${environmentSkyWGSL(air)}
+@group(2) @binding(4) var<uniform> environment: EnvironmentFrame;
+@group(2) @binding(5) var skyFaces: texture_cube<f32>;
+@group(2) @binding(6) var probeFaces: texture_2d_array<f32>;
+@group(2) @binding(7) var environmentSampler: sampler;
+
+${reflections ? reflectionWGSL : 'fn probeLight(world: vec3f, ray: vec3f, spread: f32) -> vec4f { return vec4f(0.0); }'}
+`
+
 const mipShader = /* wgsl */ `
 struct Vertex { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -134,9 +145,22 @@ struct Vertex { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 }
 `
 
+// pipeline keys depend on layout identity. a new camera can reuse every
+// material on the device while keeping its textures and light probes local.
+const layouts = new WeakMap<
+  GPUDevice,
+  Map<
+    boolean,
+    {
+      layout: GPUBindGroupLayout
+      empty: GPUBindGroupLayout
+    }
+  >
+>()
+
 export class EnvironmentGpu {
   /** gains the light probe lookup once a scene has some */
-  shader = environmentWGSL
+  shader: string
   readonly layout: GPUBindGroupLayout
   readonly emptyLayout: GPUBindGroupLayout
   readonly sampler: GPUSampler
@@ -151,15 +175,25 @@ export class EnvironmentGpu {
     device: GPUDevice,
     shadowEntries: readonly GPUBindGroupLayoutEntry[],
     lightProbes: boolean,
+    air: boolean,
+    reflections: boolean,
     format: GPUTextureFormat = 'rgba16float',
   ) {
-    const module = device.createShaderModule({ code: mipShader })
-    const mip = await device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module, entryPoint: 'vertex' },
-      fragment: { module, entryPoint: 'fragment', targets: [{ format }] },
+    const mip = await cachedPostPipeline(device, `environment/mip/${format}`, () => {
+      const module = device.createShaderModule({ code: mipShader })
+      return {
+        layout: 'auto',
+        vertex: { module, entryPoint: 'vertex' },
+        fragment: { module, entryPoint: 'fragment', targets: [{ format }] },
+      }
     })
-    return new EnvironmentGpu(device, shadowEntries, lightProbes, mip)
+    return new EnvironmentGpu(
+      device,
+      shadowEntries,
+      lightProbes,
+      mip,
+      environmentWGSL(air, reflections),
+    )
   }
 
   private constructor(
@@ -167,29 +201,39 @@ export class EnvironmentGpu {
     shadowEntries: readonly GPUBindGroupLayoutEntry[],
     lightProbes: boolean,
     mip: GPURenderPipeline,
+    shader: string,
   ) {
-    const fragment = GPUShaderStage.FRAGMENT
-    this.layout = device.createBindGroupLayout({
-      entries: [
-        ...shadowEntries,
-        {
-          binding: 4,
-          visibility: fragment,
-          buffer: { type: 'uniform', minBindingSize: 272 },
-        },
-        { binding: 5, visibility: fragment, texture: { viewDimension: 'cube' } },
-        { binding: 6, visibility: fragment, texture: { viewDimension: '2d-array' } },
-        { binding: 7, visibility: fragment, sampler: { type: 'filtering' } },
-        ...(lightProbes
-          ? [
-              { binding: 8, visibility: fragment, buffer: { minBindingSize: 272 } },
-              { binding: 9, visibility: fragment, texture: {} },
-              { binding: 10, visibility: fragment, texture: {} },
-            ]
-          : []),
-      ],
-    })
-    this.emptyLayout = device.createBindGroupLayout({ entries: [] })
+    this.shader = shader
+    let cache = layouts.get(device)
+    if (!cache) layouts.set(device, (cache = new Map()))
+    let bindings = cache.get(lightProbes)
+    if (!bindings) {
+      const fragment = GPUShaderStage.FRAGMENT
+      const layout = device.createBindGroupLayout({
+        entries: [
+          ...shadowEntries,
+          {
+            binding: 4,
+            visibility: fragment,
+            buffer: { type: 'uniform', minBindingSize: 272 },
+          },
+          { binding: 5, visibility: fragment, texture: { viewDimension: 'cube' } },
+          { binding: 6, visibility: fragment, texture: { viewDimension: '2d-array' } },
+          { binding: 7, visibility: fragment, sampler: { type: 'filtering' } },
+          ...(lightProbes
+            ? [
+                { binding: 8, visibility: fragment, buffer: { minBindingSize: 272 } },
+                { binding: 9, visibility: fragment, texture: {} },
+                { binding: 10, visibility: fragment, texture: {} },
+              ]
+            : []),
+        ],
+      })
+      bindings = { layout, empty: device.createBindGroupLayout({ entries: [] }) }
+      cache.set(lightProbes, bindings)
+    }
+    this.layout = bindings.layout
+    this.emptyLayout = bindings.empty
     this.sampler = device.createSampler({
       minFilter: 'linear',
       magFilter: 'linear',

@@ -8,4 +8,5 @@
 + (BOOL)hasModuleSource;
 + (NSString*)sourceForModules;
 + (void)moduleUpdateFailed;
++ (BOOL)trialFailed;
 @end

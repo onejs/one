@@ -1,4 +1,5 @@
 import { callAndroidService, callAndroidServiceSync } from '../androidService'
+import { PhotoLibraryNotFoundError, PhotoLibraryPermissionError } from '../errors'
 import type {
   PhotoLibraryAlbum,
   PhotoLibraryAlbumPage,
@@ -13,6 +14,8 @@ const call = <Result>(method: string, options?: object) =>
   callAndroidService<Result>('PhotoLibrary', method, options)
 
 export const PhotoLibrary = Object.freeze({
+  PermissionError: PhotoLibraryPermissionError,
+  NotFoundError: PhotoLibraryNotFoundError,
   getAddPermissionStatus: () =>
     callAndroidServiceSync<PhotoLibraryPermissionStatus>(
       'PhotoLibrary',

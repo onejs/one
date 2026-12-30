@@ -1,5 +1,6 @@
 import { AppInfo } from '../platform/app-info/index.ts'
 import { Clipboard } from '../platform/clipboard/index.desktop'
+import { OneError } from '../platform/errors'
 import { Haptics } from '../platform/haptics/index.ts'
 import { Keyboard } from '../platform/keyboard.desktop'
 import { LaunchScreen } from '../platform/launchScreen/index.ts'
@@ -20,6 +21,7 @@ export const desktopServices = {
     },
   }),
   Clipboard,
+  Error: OneError,
   Haptics,
   Keyboard,
   LaunchScreen,

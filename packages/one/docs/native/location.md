@@ -216,7 +216,8 @@ The status is `notDetermined`, `restricted`, `denied`, `whenInUse`, or
   ]}
 />
 
-Failures carry an error `code`:
+Failures are a `One.Error` with a `code`. Missing permission is
+`One.Location.PermissionError` and no fix is `One.Location.UnavailableError`:
 
 | Code | Means |
 | --- | --- |
@@ -282,7 +283,7 @@ function DistanceTo({ target }: { target: { latitude: number; longitude: number 
         setProblem(null)
         setMeters(distanceMeters(position, target))
       },
-      (error) => setProblem(error.code === 'E_LOCATION_PERMISSION' ? 'Location is off' : 'Searching…')
+      (error) => setProblem(error instanceof One.Location.PermissionError ? 'Location is off' : 'Searching…')
     )
   }, [target])
   if (problem) return <span>{problem}</span>

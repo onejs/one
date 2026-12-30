@@ -1070,6 +1070,26 @@ export class PeachInstance extends ElementImage {
     return new DOMList(this.mounted.filter((child) => child.nodeType !== 3))
   }
 
+  get childElementCount() {
+    return this.children.length
+  }
+
+  get firstElementChild(): PeachInstance | null {
+    return this.children.item(0)
+  }
+
+  get lastElementChild(): PeachInstance | null {
+    return this.children.item(this.childElementCount - 1)
+  }
+
+  get previousElementSibling(): PeachInstance | null {
+    return elementSibling(this, -1)
+  }
+
+  get nextElementSibling(): PeachInstance | null {
+    return elementSibling(this, 1)
+  }
+
   get nodeType() {
     return this.dom?.tag === '#text' ? 3 : this.dom ? 1 : 0
   }
@@ -1910,6 +1930,15 @@ function domParent(node: PeachInstance): PeachInstance | null {
   return node.parent instanceof PeachInstance ? node.parent : null
 }
 
+function elementSibling(node: PeachInstance, step: 1 | -1) {
+  const siblings = domParent(node)?.mounted ?? []
+  let at = siblings.indexOf(node)
+  if (at < 0) return null
+  do at += step
+  while (siblings[at]?.nodeType === 3)
+  return siblings[at] ?? null
+}
+
 const nodeParent = (node: Parent) =>
   node instanceof PeachInstance ? (domParent(node) ?? node.parent) : null
 
@@ -2470,6 +2499,8 @@ type Container = {
   stateChanges?: DOMStateChange[]
   // focus changes the core made during a commit, dispatched once its handles resolve
   coreCommitting: boolean
+  // the layout effects of the last commit that created elements have run
+  seen: boolean
   focusChanges: PeachFocusChange[]
   focusListeners: Set<() => void>
   dirtyVectors: Set<PeachInstance>
@@ -2514,6 +2545,10 @@ function transaction(container: Container): Commit {
     container.txn = container.spareTxn ?? new Commit(container.core, container.surface)
     container.spareTxn = undefined
     container.txn.reset()
+    if (container.seen) {
+      container.seen = false
+      container.txn.seen()
+    }
   }
   return container.txn
 }
@@ -5759,6 +5794,13 @@ function flushCoreCommit(container: Container) {
       } finally {
         container.coreCommitting = false
       }
+      // layout effects run before the first microtask, and the renders they ask for before the second
+      if (txn.creates && container.nativeCSS)
+        queueMicrotask(() =>
+          queueMicrotask(() => {
+            container.seen = true
+          }),
+        )
       const css = container.nativeCSS
       if (css?.adoptHtml) {
         css.adoptHtml()
@@ -6808,6 +6850,7 @@ function makeContainer(
     dirtyContainerHosts: new Set(),
     presentationAnchors: new Map(),
     coreCommitting: false,
+    seen: false,
     focusChanges: [],
     focusListeners: new Set(),
   }
@@ -7288,7 +7331,10 @@ function rootHandle(
         (work?.[0] !== false || !container.core.resizeBox) &&
         deliverResizeObservations(container.core)
       if (delivered && work?.[1] !== false) deliverIntersections()
-      if (delivered || resized) flushSyncWork()
+      if (delivered || resized) {
+        flushValues()
+        flushSyncWork()
+      }
     },
     unmount() {
       container.nativeCSS?.releaseStylesheets?.()

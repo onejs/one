@@ -32,6 +32,10 @@ one build [options]
 
 # Android releases (also --version and --build-number)
 --signing-key <keystore>       # sign with this keystore and also write app.aab
+
+# Windows packages (also --version)
+--signing-identity <name>      # code signing certificate in the Windows certificate store
+--update-feed <url>            # where you host the package, an HTTPS URL ending in .appinstaller
 ```
 
 ## Web server build

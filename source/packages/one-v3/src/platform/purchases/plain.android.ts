@@ -1,4 +1,5 @@
 import { androidListener, callAndroidService } from '../androidService'
+import { PurchaseConnectionError } from '../errors'
 import { validateCallback } from '../validateCallback'
 import type { PurchaseUpdate } from './contracts'
 import type { Purchases as NativePurchases } from './index.native'
@@ -17,6 +18,7 @@ const listen = androidListener(
 )
 
 const purchases: typeof NativePurchases = {
+  ConnectionError: PurchaseConnectionError,
   getProducts: (productIds) => call('getProducts', { productIds }),
   purchase: (productId, appAccountToken) =>
     call('purchase', { productId, appAccountToken }),
@@ -24,7 +26,7 @@ const purchases: typeof NativePurchases = {
   getUnfinishedTransactions: () => call('getUnfinishedTransactions'),
   finishTransaction: (transactionId, options) =>
     call('finishTransaction', { transactionId, consume: options?.consume === true }),
-  sync: () => call('sync'),
+  sync: () => call('sync').then(() => ({ status: 'synced' })),
   showManageSubscriptions: () => call('showManageSubscriptions'),
   addTransactionListener(listener) {
     validateCallback(listener, 'Purchases.addTransactionListener requires a function')

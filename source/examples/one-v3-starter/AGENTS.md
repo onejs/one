@@ -18,7 +18,7 @@ One's documentation is in `.one/docs/`. Start with `.one/docs/README.md`. `one m
 ## Use one/ui and One
 
 - Import controls such as `import { Dialog } from 'one/ui'` and use `<Dialog.Root presentation="adaptive">`. See `.one/docs/app-model.md` for the catalog.
-- `One.*` holds device services: haptics, notifications, purchases, passkeys, storage, the clipboard, speech and more.
+- `One.*` holds device services: haptics, notifications, purchases, passkeys, storage, the clipboard, speech and more. They throw a `One.Error`, and failures worth handling have their own class: `catch (error) { if (error instanceof One.Purchases.ConnectionError) … }`. Closing a prompt or picker resolves with a status instead. See Errors in `.one/docs/native.md`.
 - For data, a route's `loader` export and `+api.ts` routes work with any backend, and `one/data` gives typed SQLite schemas and migrations. See `.one/docs/data.md`.
 - Drive continuous motion with `useValue` from `one/values` and the `motion` prop, and drags with `useGesture` from `one/gestures`. Neither re-renders React.
 - Move heavy work off the UI thread by starting a top-level `export async function` with `'use background'`.

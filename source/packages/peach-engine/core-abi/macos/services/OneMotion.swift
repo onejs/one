@@ -14,7 +14,7 @@ final class HybridMacOneMotion: HybridOneMotionSpec {
     onError: @escaping (String, String) -> Void
   ) throws -> () -> Void {
     DispatchQueue.main.async {
-      onError("E_MOTION_UNAVAILABLE", "Motion.addListener: \(sensor) is unavailable on this device")
+      onError("E_MOTION_UNAVAILABLE", "Motion.addListener: \(sensor.stringValue) is unavailable on this device")
     }
     return {}
   }

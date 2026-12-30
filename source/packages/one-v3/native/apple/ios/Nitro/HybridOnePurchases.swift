@@ -31,7 +31,7 @@ final class HybridOnePurchases: HybridOnePurchasesSpec {
         }
         promise.resolve(withResult: results)
       } catch {
-        promise.reject(withError: Self.error("E_PURCHASE_PRODUCTS", "Purchases.getProducts: \(error.localizedDescription)"))
+        promise.reject(withError: Self.storeError(error, "E_PURCHASE_PRODUCTS", "Purchases.getProducts"))
       }
     }
     return promise
@@ -82,7 +82,7 @@ final class HybridOnePurchases: HybridOnePurchasesSpec {
           promise.reject(withError: Self.error("E_PURCHASE_RESULT", "Purchases.purchase: unknown StoreKit result"))
         }
       } catch {
-        promise.reject(withError: Self.error("E_PURCHASE_FAILED", "Purchases.purchase: \(error.localizedDescription)"))
+        promise.reject(withError: Self.storeError(error, "E_PURCHASE_FAILED", "Purchases.purchase"))
       }
     }
     return promise
@@ -183,14 +183,16 @@ final class HybridOnePurchases: HybridOnePurchasesSpec {
     }
   }
 
-  func sync() throws -> Promise<Void> {
-    let promise = Promise<Void>()
+  func sync() throws -> Promise<Bool> {
+    let promise = Promise<Bool>()
     Task { @MainActor in
       do {
         try await AppStore.sync()
-        promise.resolve(withResult: ())
+        promise.resolve(withResult: false)
+      } catch StoreKitError.userCancelled {
+        promise.resolve(withResult: true)
       } catch {
-        promise.reject(withError: Self.error("E_PURCHASE_SYNC", "Purchases.sync: \(error.localizedDescription)"))
+        promise.reject(withError: Self.storeError(error, "E_PURCHASE_SYNC", "Purchases.sync"))
       }
     }
     return promise
@@ -245,6 +247,13 @@ final class HybridOnePurchases: HybridOnePurchasesSpec {
     case .autoRenewable: return .autorenewable
     default: return .other
     }
+  }
+
+  private static func storeError(_ error: Error, _ code: String, _ verb: String) -> RuntimeError {
+    if case StoreKitError.networkError = error {
+      return Self.error("E_PURCHASE_CONNECTION", "\(verb): \(error.localizedDescription)")
+    }
+    return Self.error(code, "\(verb): \(error.localizedDescription)")
   }
 
   private static func error(_ code: String, _ message: String) -> RuntimeError {

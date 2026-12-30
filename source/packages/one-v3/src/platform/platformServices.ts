@@ -15,6 +15,7 @@ import { Crypto } from './crypto/index'
 import { DeviceAttestation } from './device-attestation/index'
 import { Device } from './device/index'
 import { DocumentPicker } from './document-picker/index'
+import { OneError } from './errors'
 import { FileSystem } from './file-system/index'
 import { Haptics } from './haptics/index'
 import { ImageManipulator } from './image-manipulator/index'
@@ -87,6 +88,7 @@ export const platformServices = {
   Device,
   DeviceAttestation,
   DocumentPicker,
+  Error: OneError,
   FileSystem,
   Haptics,
   ImageManipulator,

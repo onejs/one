@@ -1,5 +1,5 @@
 import { realpathSync, statSync, watch } from 'node:fs'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, unlink, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { projectRouteKey } from '@one/route-manifest'
 import { matchRoute } from '@one/route-manifest/match'
@@ -106,6 +106,7 @@ export async function createDevSsr(options: {
   plugins?: readonly CompilerPlugin[]
   renderer?: string
   beforeBuild?: () => Promise<void>
+  pendingRequests: () => number
   onUpdate?: (
     affected: ReadonlySet<string>,
     routes: { refetch: string[]; reload: string[]; routeFilesChanged: boolean },
@@ -233,6 +234,7 @@ export async function createDevSsr(options: {
   globalThis.requestAnimationFrame ??= setTimeout
   // generations share output paths and the compiler’s input maps.
   let building = Promise.resolve()
+  const emitted = new Set<string>()
 
   function releaseModules(keep?: Set<string>) {
     // bun also registers dynamic imports in require.cache. reuse unchanged chunks.
@@ -291,6 +293,10 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
         define: { __DEV__: 'true', ...environment.define },
         external: [...(options.oneOptions.ssr?.external ?? [])],
       })
+      const keep = new Set(outputs.map((output) => modulePath(output.path)))
+      for (const path of keep) {
+        if (dirname(path) === outdir) emitted.add(path)
+      }
       const entry = outputs.find((output) => output.kind === 'entry-point')
       if (!entry) throw new Error('One development server bundle did not emit an entry')
       await Promise.all(
@@ -301,8 +307,21 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
             await writeFile(output.path, JSON.stringify(map))
           }),
       )
-      releaseModules(new Set(outputs.map((output) => modulePath(output.path))))
-      return import(pathToFileURL(entry.path).href)
+      releaseModules(keep)
+      const server = await import(pathToFileURL(entry.path).href)
+      // an overlapping request can still lazy-load chunks from an earlier build.
+      if (options.pendingRequests() === 1) {
+        // a busy file stays in the set for the next build.
+        await Promise.allSettled(
+          [...emitted]
+            .filter((path) => !keep.has(path))
+            .map(async (path) => {
+              await unlink(path)
+              emitted.delete(path)
+            }),
+        )
+      }
+      return server
     }
     let loaded: Promise<ServerGraph> | undefined
     function serverGraph() {

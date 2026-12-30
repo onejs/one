@@ -23,6 +23,7 @@ import {
 import {
   frameworkGeneratedHeader,
   linkedSwiftRouteBindings,
+  linkTarget,
   NON_SOURCE_DIRS,
   swiftPackageId,
 } from './swiftPackageId'
@@ -1921,25 +1922,35 @@ export function writeNativeSourceDeclaration(
 export function writeSwiftPackageArtifacts(
   packageDir: string,
   linkedPlatform?: 'ios' | 'macos',
-  appRoot?: string,
+  appImport?: { root: string; platform: 'ios' | 'macos' },
 ): SwiftPackageArtifacts {
   const linkedBindings =
     linkedPlatform && linkedSwiftRouteBindings(packageDir, linkedPlatform)
   const sources = new Map<string, NativeSourceContract>()
   const generated = new Set<string>()
   const tests = swiftTestFolders(packageDir)
+  const visited = new Set<string>()
   const visit = (dir: string) => {
     if (tests.has(resolve(dir))) return
+    let real: string
+    try {
+      real = realpathSync(dir)
+    } catch {
+      return
+    }
+    if (visited.has(real)) return
+    visited.add(real)
     const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
       a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
     )
     for (const entry of entries) {
       if (entry.name.startsWith('.') || NON_SOURCE_DIRS.has(entry.name)) continue
       const file = join(dir, entry.name)
-      if (entry.isDirectory()) visit(file)
+      const linkedStat = entry.isSymbolicLink() ? linkTarget(file) : undefined
+      if (entry.isDirectory() || linkedStat?.isDirectory()) visit(file)
       else if (
         // swiftpm compiles a linked source too
-        (entry.isFile() || entry.isSymbolicLink()) &&
+        (entry.isFile() || linkedStat?.isFile()) &&
         entry.name.endsWith('.swift') &&
         entry.name !== 'Package.swift'
       ) {
@@ -1958,10 +1969,10 @@ export function writeSwiftPackageArtifacts(
     const json = `${JSON.stringify({ generatedBy: 'one typegen', packageId, hash, files, modules, views, defaultViewFiles }, null, 2)}\n`
     writeGeneratedFile(glue, portable.glue)
     writeGeneratedFile(descriptor, json)
-    if (appRoot) {
-      const imports = join(appRoot, '.one', 'swift-packages')
+    if (appImport) {
+      const imports = join(appImport.root, '.one', 'swift-packages', appImport.platform)
       mkdirSync(imports, { recursive: true })
-      writeGeneratedFile(join(imports, packageId), relative(appRoot, packageDir))
+      writeGeneratedFile(join(imports, packageId), relative(appImport.root, packageDir))
     }
   } else if (
     existsSync(descriptor) &&

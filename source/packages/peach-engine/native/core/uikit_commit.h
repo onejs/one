@@ -3,6 +3,7 @@
 
 #include "peach_core.h"
 #include <cstddef>
+#include <memory>
 #include <optional>
 
 #include <span>
@@ -180,7 +181,11 @@ enum class EditorInput : uint32_t { replace, read, select, focus, blur, submit, 
 bool ownsEditor(peach_node node);
 void setClipboardText(peach_node node, std::string_view utf8);
 
-peach_node inputRoot(int hitSlot);
+// the views around an input root that could take its touch, nearest first
+using InputParents = std::shared_ptr<const std::vector<peach_node>>;
+peach_node inputRoot(int hitSlot, InputParents* parents = nullptr);
+// a touch outlives the view it landed in, such as a row that scrolls away and is reused
+peach_node liveInputRoot(peach_node root, const InputParents& parents);
 uint32_t inputScope(peach_node node);
 bool receivesInput(peach_node node);
 // has apps read the labels they left unread while drawing. a client connects; an inspection only reads, from apps that drew since the last read.

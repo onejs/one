@@ -644,6 +644,25 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
     return true;
 }
 
+// anchored vectors stay at screen size while the board moves. reuse a full-density
+// backing only while their own origin moves, then draw the exact path at rest.
+static bool drawMovingAnchor(Walk& walk, int slot, PictureRecord& record) {
+    if (!(walk.flags & kWalkGpuBacked) || (walk.flags & (kWalkRecording | kWalkPrewarm)) ||
+        walk.retaining || scrollRaster || tableRaster || record.fontGeneration >= 0 ||
+        canvasAncestorScale(slot) != peach_paint::CanvasNoteScale::anchor)
+        return false;
+    const auto matrix = walk.canvas->getTotalMatrix();
+    const SkPoint origin = {matrix.getTranslateX(), matrix.getTranslateY()};
+    const auto last = std::exchange(record.anchorOrigin, origin);
+    if ((walk.flags & kWalkAppMotion) && last.isFinite() && last != origin &&
+        !matrix.hasPerspective() && matrix.getMaxScale() <= walk.dpr &&
+        backingDraw(walk, slot, record.picture, record.picture->cullRect(), 0, 0))
+        return true;
+    if (backings.setMotion(walk.canvas, record.picture, walk.dpr, false))
+        peach_backdrop::bumpSubtreeDataGen(slot);
+    return false;
+}
+
 // a leaf draws from its record, published first when it is missing or stale,
 // and says whether it did; javascript draws a leaf it does not publish. kept
 // out of paintBox: inlined, its kilobytes of locals sit in every level of the
@@ -987,7 +1006,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                                                   static_cast<float>(y)));
         }
     } else if (kind == kKindPicture) {
-        const PictureRecord& record = pictures[slot];
+        PictureRecord& record = pictures[slot];
         const sk_sp<SkPicture>& picture = record.picture;
         if (record.painter && wireframe) {
             addInk(walk, SkRect::MakeXYWH(x, y, w, h));
@@ -1011,7 +1030,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
             } else if (walk.pathAlpha != 1) {
                 PathAlphaCanvas alpha(canvas, walk.pathAlpha, false);
                 picture->playback(&alpha);
-            } else {
+            } else if (canvas != walk.canvas || !drawMovingAnchor(walk, slot, record)) {
                 canvas->drawPicture(picture);
             }
             canvas->restore();

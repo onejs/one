@@ -45,6 +45,7 @@ inline constexpr int kStickyImmersive = 11;
 inline constexpr int kForegroundSurface = 12;  // PageSurfaceCode
 inline constexpr int kForegroundGeneration = 13;
 inline constexpr int kTopmostSurface = 14;  // PageSurfaceCode of the topmost visible surface
+inline constexpr int kDeferredSystemGestureEdges = 15;  // foreground UIKit UIRectEdge mask
 inline constexpr int kOverlayCount = 16;
 inline constexpr int kOverlayRects = 17;  // x, y, width, height
 inline constexpr int kOverlayCapacity = 16;

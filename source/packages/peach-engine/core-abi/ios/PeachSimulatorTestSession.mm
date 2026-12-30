@@ -211,6 +211,12 @@ void PeachSimulatorTestMenu(UIView* view, NSArray<UIMenuElement*>* items) {
   [objc_getAssociatedObject(view.window, &testSessionKey) menuItems:items source:view];
 }
 
+NSString* PeachSimulatorTestValue(NSString* name) {
+  if (![[NSBundle.mainBundle objectForInfoDictionaryKey:@"OneV3InternalDiagnostics"] boolValue] &&
+      ![NSBundle.mainBundle objectForInfoDictionaryKey:@"PeachBundleURL"]) return nil;
+  return NSProcessInfo.processInfo.environment[name];
+}
+
 @implementation PeachSimulatorTestSession {
   __weak UIWindow* _window;
   NSString* (^_pendingWork)(BOOL images);
@@ -226,16 +232,14 @@ void PeachSimulatorTestMenu(UIView* view, NSArray<UIMenuElement*>* items) {
   NSUInteger _touches[4];
   NSUInteger _settledFrames;
   BOOL _keyboardMoving;
+  BOOL _arrived;
 }
 
 @synthesize route = _route;
 
 - (instancetype)initWithWindow:(UIWindow*)window pendingWork:(NSString* (^)(BOOL images))pendingWork
                   keyboardFrame:(CGRect (^)(void))keyboardFrame {
-  NSProcessInfo* info = NSProcessInfo.processInfo;
-  if (![[NSBundle.mainBundle objectForInfoDictionaryKey:@"OneV3InternalDiagnostics"] boolValue] &&
-      ![NSBundle.mainBundle objectForInfoDictionaryKey:@"PeachBundleURL"]) return nil;
-  NSURL* url = [NSURL URLWithString:info.environment[@"ONE_SIMULATOR_TEST_URL"] ?: @""];
+  NSURL* url = [NSURL URLWithString:PeachSimulatorTestValue(@"ONE_SIMULATOR_TEST_URL") ?: @""];
   if (![url.scheme isEqualToString:@"ws"] || ![url.host isEqualToString:@"127.0.0.1"] || !url.port)
     return nil;
   if (!(self = [super init])) return nil;
@@ -262,6 +266,7 @@ void PeachSimulatorTestMenu(UIView* view, NSArray<UIMenuElement*>* items) {
 }
 
 - (void)setRoute:(NSString*)route {
+  _arrived = YES;
   if ([_route isEqualToString:route]) return;
   _route = [route copy];
   if (_route) [_events addObject:@{@"type": @"navigation", @"route": _route}];
@@ -332,6 +337,7 @@ void PeachSimulatorTestMenu(UIView* view, NSArray<UIMenuElement*>* items) {
       [self reply:identifier result:nil error:@"Invalid test deep link"];
       return;
     }
+    _arrived = NO;
     [NSNotificationCenter.defaultCenter postNotificationName:PeachURLReceivedNotification
       object:url userInfo:@{@"simulatorTestReset": @([params[@"reset"] boolValue])}];
     [self reply:identifier result:@YES error:nil];
@@ -386,6 +392,7 @@ void PeachSimulatorTestMenu(UIView* view, NSArray<UIMenuElement*>* items) {
       @"route": self.route ?: @"", @"element": element, @"unsettled": [self unsettled],
       @"keyboardFrame": !finiteRect(frame) || CGRectIsEmpty(frame) ? NSNull.null : rectangle(frame),
       @"menu": _menuSource.window ? @{@"items": _menuItems} : NSNull.null,
+      @"ranScript": @(PeachSimulatorTestValue(@"ONE_SIMULATOR_TEST_SCRIPT") != nil),
     } error:nil];
   } else if ([method isEqualToString:@"settle"]) {
     NSNumber* minimum = [params[@"afterCompletedTouches"] isKindOfClass:NSNumber.class]
@@ -426,7 +433,8 @@ void PeachSimulatorTestMenu(UIView* view, NSArray<UIMenuElement*>* items) {
   for (NSNumber* identifier in _fences.allKeys) {
     NSDictionary* fence = _fences[identifier];
     if ([fence[@"minimum"] unsignedIntegerValue] > completed) continue;
-    if (fence[@"route"] && ![self.route isEqualToString:fence[@"route"]]) continue;
+    // a page that redirects never rests at the route the test opened
+    if (fence[@"route"] && !_arrived && ![self.route isEqualToString:fence[@"route"]]) continue;
     [self reply:identifier result:@YES error:nil];
     [_fences removeObjectForKey:identifier];
   }

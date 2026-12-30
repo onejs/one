@@ -208,6 +208,11 @@ inline void blendLook(const VolumeInput& v, float w, ResolvedLook& out) {
     out.depthOfField.y = lerpf(out.depthOfField.y, s.depthOfField.y, w);
   }
   if (v.flags & 8192u) out.motionBlur = lerpf(out.motionBlur, s.motionBlur, w);
+  if (v.flags & 16384u) {
+    out.ssr = {lerpf(out.ssr.x, s.ssr.x, w), lerpf(out.ssr.y, s.ssr.y, w),
+        lerpf(out.ssr.z, s.ssr.z, w), lerpf(out.ssr.w, s.ssr.w, w)};
+    out.ssrSteps = lerpf(out.ssrSteps, s.ssrSteps, w);
+  }
   if (v.flags & 256u) {
     out.grade = {lerpf(out.grade.x, s.grade.x, w), lerpf(out.grade.y, s.grade.y, w),
         lerpf(out.grade.z, s.grade.z, w), lerpf(out.grade.w, s.grade.w, w)};
@@ -452,6 +457,8 @@ void resolveLookVolumes(const VolumeInput* volumes, uint32_t count, uint32_t cam
   out.vignette = {0.f, .5f};
   out.grain = {0.f, 1.f};
   out.volumetricFog.z = 16.f;
+  out.ssr = {0.f, 16.f, 0.35f, 0.55f};
+  out.ssrSteps = 16.f;
 
   if (cameraVolumeMask != 0 && volumes && count > 0) {
     // Volumes arrive pre-sorted or small count: simple insertion-order pass by priority

@@ -31,7 +31,7 @@ export async function prepareNative(
   return {
     async open(options) {
       if (active) throw new Error('Only one native app can be open at a time')
-      validateNativeOpen(options)
+      validateNativeOpen(options, target)
       active = true
       try {
         const app = await launch(options)

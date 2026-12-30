@@ -202,6 +202,13 @@ export declare const PlanarReflection: import("../world.js").DataComponent<{
     layers: d.U32;
     clipBias: d.F32;
 }>;
+export declare const ScreenSpaceReflections: import("../world.js").DataComponent<{
+    intensity: d.F32;
+    maxDistance: d.F32;
+    thickness: d.F32;
+    maxRoughness: d.F32;
+    steps: d.U32;
+}>;
 export declare const PickableRaw: import("../world.js").DataComponent<{
     shape: import("../world.js").EnumField<"box" | "cylinder" | "plane">;
     radius: d.F32;
@@ -265,6 +272,9 @@ type MaterialTextures = {
     ormTexture?: number;
     normalTexture?: number;
     normalScale?: number;
+    detailNormalTexture?: number;
+    detailScale?: number;
+    detailStrength?: number;
     emissiveTexture?: number;
     textures?: readonly TextureBinding[];
     buffers?: readonly BufferBinding[];
@@ -298,6 +308,10 @@ type MaterialHooks = {
     volume?: TgpuFn;
     liquid?: TgpuFn;
     ocean?: TgpuFn;
+    decal?: {
+        angleFade: number;
+        edgeFade: number;
+    };
 };
 export type Material = MaterialTextures & MaterialHooks & {
     shading: 'lit' | 'unlit';

@@ -1,3 +1,4 @@
+import { PhotoLibraryNotFoundError, PhotoLibraryPermissionError } from '../errors'
 import { missingNativeBuild } from '../nativeError'
 import type {
   PhotoLibraryAsset,
@@ -18,6 +19,8 @@ export type {
 }
 
 export const PhotoLibrary = Object.freeze({
+  PermissionError: PhotoLibraryPermissionError,
+  NotFoundError: PhotoLibraryNotFoundError,
   getAddPermissionStatus: (): PhotoLibraryPermissionStatus => 'denied',
   requestAddPermission: (): Promise<PhotoLibraryPermissionStatus> =>
     Promise.resolve('denied'),

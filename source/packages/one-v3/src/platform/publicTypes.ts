@@ -98,7 +98,14 @@ export type {
   AudioSample,
   AudioSampleChannel,
 } from './audio/types'
-export type { AudioPlayOptions, PitchCorrectionQuality } from './audio/contracts'
+export type {
+  AudioPlayOptions,
+  Microphone,
+  MicrophoneChunk,
+  MicrophoneEndReason,
+  MicrophoneOptions,
+  PitchCorrectionQuality,
+} from './audio/contracts'
 export type { NativeState } from './syncNativeState'
 export type {
   PagerProps,

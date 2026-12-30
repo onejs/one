@@ -31,7 +31,7 @@ import {
   oneLinkSetFile,
   oneServices,
 } from '../../../one-native-engine/src/serviceGraph'
-import { usdHeaders } from '../../scripts/canvaskit-build-utils'
+import { isNativeHeader, usdHeaders } from '../../scripts/canvaskit-build-utils'
 import { split } from '../../scripts/canvaskit-text-data'
 import {
   upstreamClientFlags,
@@ -1426,7 +1426,8 @@ if (syntaxOnly) {
       if (entry.name === 'third_party' || entry.name === '.git') continue
       const full = join(directory, entry.name)
       if (entry.isDirectory()) walkCpp(full)
-      else if (/\.(?:c|cc|cpp|h|hh|hpp|inc|inl)$/.test(entry.name)) graphFiles.push(full)
+      else if (isNativeHeader(entry.name) || /\.(?:c|cc|cpp)$/.test(entry.name))
+        graphFiles.push(full)
     }
   }
   walkCpp(native)
@@ -1549,7 +1550,7 @@ if (syntaxOnly) {
         ],
       })
   const repoHeaderLayout = graphFiles
-    .filter((file) => /\.(?:h|hpp|inc|inl)$/.test(file))
+    .filter(isNativeHeader)
     .map((file) => relative(repo, file))
     .sort()
   const layoutDigest = createHash('sha256')

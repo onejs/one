@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { framePerformance } from '../../../one-v3/src/testing/performance'
 import { androidDevTools, androidSdkLocation } from '../androidSdk'
 import { recorder } from './recorder'
-import { command, whenSettled } from './transport'
+import { command, fetchStubScript, whenSettled } from './transport'
 import type { OpenOptions } from '../../../one-v3/src/testing/types'
 import type { NativeApp, NativeOptions, TestNode } from './transport'
 
@@ -96,9 +96,13 @@ function androidNodes(xml: string, bundleId: string) {
     }
     nodes.push(node)
     if (node.text)
-      for (const container of around.slice(0, depth))
-        if (container && !container.text)
+      for (const container of around.slice(0, depth)) {
+        if (!container) continue
+        // a heading or button repeats its words as a label. text belongs to the innermost element
+        if (container.text === node.text) container.text = ''
+        if (!container.text)
           container.content = [container.content, node.text].filter(Boolean).join('\n')
+      }
     if (around.length > depth) around[depth] = node
   }
   return nodes
@@ -179,9 +183,12 @@ export async function androidTarget(
     }
     try {
       await shell('am', 'force-stop', bundleId)
+      const script = options.fetch
+        ? ['--es', 'one.test.script', fetchStubScript(options.fetch)]
+        : []
       const launch =
         path === '/'
-          ? await shell('am', 'start', '-W', '-n', component)
+          ? await shell('am', 'start', '-W', '-n', component, ...script)
           : await shell(
               'am',
               'start',
@@ -192,9 +199,15 @@ export async function androidTarget(
               `${config.scheme}://${path}`,
               '-p',
               bundleId,
+              ...script,
             )
       if (!/^Status: ok\s*$/m.test(launch))
         throw new Error(`Android launch failed: ${launch}`)
+      const report = () => shell('dumpsys', 'activity', bundleId, 'one-unsettled')
+      if (options.fetch && !(await report()).includes('one-ran-script: true'))
+        throw new Error(
+          `${bundleId} cannot take fetch responses. Build it with this version of One and without --signing-key`,
+        )
       const hierarchy = temporary('xml')
       const snapshot = async () => {
         const xml = await shell(
@@ -223,8 +236,7 @@ export async function androidTarget(
         close,
         settle: (timeoutMs) =>
           whenSettled(async () => {
-            const answer = await shell('dumpsys', 'activity', bundleId, 'one-unsettled')
-            const found = /^\s*one-unsettled: ?(.*)$/m.exec(answer)
+            const found = /^\s*one-unsettled: ?(.*)$/m.exec(await report())
             if (!found)
               throw new Error(
                 `${bundleId} does not answer one test. Build it with this version of One`,

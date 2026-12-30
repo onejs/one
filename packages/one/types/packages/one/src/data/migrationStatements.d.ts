@@ -24,8 +24,13 @@ export declare function changedColumn(sql: string): {
     column: string;
     drop: boolean;
 } | undefined;
-export declare function droppedTable(sql: string): string | null | undefined;
+export declare function droppedTable(sql: string): {
+    table: string;
+    schema: string | undefined;
+    operation: string | undefined;
+    next: () => string | undefined;
+} | null | undefined;
 export declare function renamedTable(sql: string): string | undefined;
-export declare function changesMain(sql: string): boolean;
+export declare function changesMain(sql: string, table: string): boolean;
 export declare function requireBreakpoints(sql: string, guarded: boolean): void;
 export declare function sqliteMigrationSql(sql: string): string;

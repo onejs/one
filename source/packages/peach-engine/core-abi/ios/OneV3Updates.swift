@@ -265,8 +265,19 @@ final class OneUpdatesLauncher: NSObject {
   }
 
   @objc static func moduleUpdateFailed() {
-    guard let config, let running, usesModules(running),
-      let date = dates.date(from: running.createdAt) else { return }
+    guard let running, usesModules(running) else { return }
+    discardRunning()
+  }
+
+  // an update still on trial failed while it started. a reload then opens the version before it.
+  @objc static func trialFailed() -> Bool {
+    guard let id = running?.id, state.launching == id else { return false }
+    discardRunning()
+    return true
+  }
+
+  private static func discardRunning() {
+    guard let config, let running, let date = dates.date(from: running.createdAt) else { return }
     var next = state
     next.failed[running.id] = date
     if next.launching == running.id { next.launching = nil }
@@ -276,7 +287,7 @@ final class OneUpdatesLauncher: NSObject {
       try save(next)
       try reap(config)
     } catch {
-      NSLog("One updates could not record a failed module update: %@", error.localizedDescription)
+      NSLog("One updates could not record a failed update: %@", error.localizedDescription)
     }
   }
 

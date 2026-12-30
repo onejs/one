@@ -1133,7 +1133,7 @@ public class PeachActivity extends PeachActivityBase {
     attach(root.getWidth() / density, root.getHeight() / density, windowHeight / density, density,
            safe.top / density, safe.right / density, safe.bottom / density, safe.left / density,
            dark, configuration.fontScale, hasHinge, hingeAngle, resumed, hasWindowFocus(),
-           reducedMotion, highContrast, getCacheDir().getAbsolutePath());
+           reducedMotion, highContrast, getCacheDir().getAbsolutePath(), attached ? null : testScript());
     boolean firstAttach = !attached;
     attached = true;
     if (firstAttach) {
@@ -1219,6 +1219,7 @@ public class PeachActivity extends PeachActivityBase {
     if (frames.insetsMoving()) left.add("the keyboard");
     if (PeachStack.transitions > 0) left.add("a screen transition");
     writer.println("one-unsettled: " + String.join(", ", left));
+    writer.println("one-ran-script: " + (testScript() != null));
   }
 
   private boolean finishDisplayFrame(double displayTime) {
@@ -2168,6 +2169,20 @@ public class PeachActivity extends PeachActivityBase {
     return Intent.ACTION_VIEW.equals(intent.getAction()) ? intent.getDataString() : null;
   }
 
+  // `one test` hands a debug-signed app a script to run before the app's own code
+  private String testScript() {
+    Intent intent = getIntent();
+    String script = intent == null ? null : intent.getStringExtra("one.test.script");
+    if (script == null) return null;
+    try {
+      Bundle data = getPackageManager()
+          .getApplicationInfo(getPackageName(), PackageManager.GET_META_DATA).metaData;
+      return data != null && data.getBoolean("one.testable") ? script : null;
+    } catch (PackageManager.NameNotFoundException error) {
+      throw new IllegalStateException(error);
+    }
+  }
+
   private String pendingLink() {
     if (!freshLink) return null;
     freshLink = false;
@@ -2752,7 +2767,7 @@ public class PeachActivity extends PeachActivityBase {
                              float top, float right, float bottom, float left, boolean dark,
                              float fontScale, boolean hasHingeSensor, float hingeAngle,
                              boolean resumed, boolean focused, boolean reducedMotion,
-                             boolean highContrast, String cacheDirectory);
+                             boolean highContrast, String cacheDirectory, String testScript);
   private native void requestDisplay();
   private static native int pageStyle(long core, int surface);
   private native String unsettled();
