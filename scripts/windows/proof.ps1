@@ -1,7 +1,7 @@
 param(
   [Parameter(Mandatory)][string]$HostDirectory,
   [Parameter(Mandatory)][string]$Output,
-  [Parameter(Mandatory)][ValidateSet('starter', 'team-machine', 'winui', 'webview', 'installed', 'dev', 'close')][string]$App,
+  [Parameter(Mandatory)][ValidateSet('starter', 'team-machine', 'winui', 'webview', 'installed', 'dev')][string]$App,
   [Parameter(Mandatory)][string]$Bundle
 )
 $ErrorActionPreference = 'Stop'
@@ -447,68 +447,6 @@ if ($App -eq 'installed') {
     Save-Window $window 'installed-reopened'
     Choose-Note
     # close the app while the WinRT picker is still open
-  }
-}
-
-if ($App -eq 'close') {
-  Add-Type -AssemblyName System.Windows.Forms
-  $dumps = Join-Path $Output 'dumps'
-  New-Item -ItemType Directory -Force $dumps | Out-Null
-  $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\one-windows-host.exe'
-  New-Item -Force $key | Out-Null
-  New-ItemProperty -Force $key DumpFolder -Value $dumps -PropertyType ExpandString | Out-Null
-  New-ItemProperty -Force $key DumpType -Value 1 -PropertyType DWord | Out-Null
-  New-ItemProperty -Force $key DumpCount -Value 40 -PropertyType DWord | Out-Null
-  foreach ($n in 1..40) {
-    $where = @('pages', 'typing', 'scroll and resize', 'reading')[$n % 4]
-    $process = Start-Process (Join-Path $HostDirectory 'one-windows-host.exe') -WorkingDirectory $HostDirectory -ArgumentList @('"One app"', '--software', '--app', "`"$Bundle`"") -RedirectStandardOutput "$Output\o.log" -RedirectStandardError "$Output\e.log" -PassThru
-    $null = $process.Handle
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    $window = [IntPtr]::Zero
-    while ($clock.ElapsedMilliseconds -lt 20000) {
-      $window = [Desktop]::FindWindowW([IntPtr]::Zero, 'One app')
-      if ($window -ne [IntPtr]::Zero -and (Find-Element $window 'Race page')) { break }
-      Start-Sleep -Milliseconds 30
-    }
-    [Desktop]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 0, 0, 0x0005) | Out-Null
-    function At($Name) {
-      foreach ($try in 1..100) {
-        $found = Find-Element $window $Name
-        if ($found -and -not $found.Current.IsOffscreen -and -not $found.Current.BoundingRectangle.IsEmpty) {
-          $b = $found.Current.BoundingRectangle
-          return [Desktop]::Click(($b.X + $b.Width / 2), ($b.Y + $b.Height / 2))
-        }
-        Start-Sleep -Milliseconds 20
-      }
-    }
-    if ($where -eq 'pages') { foreach ($k in 1..6) { At 'Open'; At 'Read'; Start-Sleep -Milliseconds 200; At 'Back'; Start-Sleep -Milliseconds 250 } }
-    if ($where -eq 'typing') {
-      At 'Message'; Start-Sleep -Milliseconds 200
-      [Windows.Forms.SendKeys]::SendWait('Pack my box with five dozen{TAB}'); Start-Sleep -Milliseconds 100
-      At 'Notes'; Start-Sleep -Milliseconds 100
-      [Windows.Forms.SendKeys]::SendWait('one~two~three{UP}{END} more'); Start-Sleep -Milliseconds 200
-    }
-    if ($where -eq 'scroll and resize') {
-      1..5 | ForEach-Object { [Desktop]::Wheel(520, 200, -1); Start-Sleep -Milliseconds 60 }
-      Start-Sleep -Milliseconds 300
-      1..12 | ForEach-Object { [Desktop]::Wheel(520, 200, 1); Start-Sleep -Milliseconds 40 }
-      [Desktop]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 640, 600, 0x0006) | Out-Null
-      Start-Sleep -Milliseconds 500
-    }
-    if ($where -eq 'reading') {
-      foreach ($k in 1..6) { [Windows.Automation.AutomationElement]::FromHandle($window).FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Out-Null }
-    }
-    Start-Sleep -Milliseconds 300
-    [Desktop]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
-    $ended = $process.WaitForExit(10000)
-    $code = if ($ended) { '0x{0:X8}' -f $process.ExitCode } else { 'still running' }
-    Write-Host "RESULT close $n $where $code"
-    if (-not $ended) { Stop-Process -Id $process.Id }
-  }
-  Start-Sleep -Seconds 2
-  $env:_NT_SYMBOL_PATH = "$HostDirectory;srv*$env:TEMP\symbols*https://msdl.microsoft.com/download/symbols"
-  Get-ChildItem $dumps -Filter *.dmp | Select-Object -First 3 | ForEach-Object {
-    & 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe' -z $_.FullName -c '.ecxr; kn 45; qd' 2>&1 | Tee-Object (Join-Path $Output "$($_.BaseName).txt") | Select-Object -Last 60
   }
 }
 

@@ -281,19 +281,6 @@ jobs:
         timeout-minutes: 3
         run: ../scripts/windows/proof.ps1 -HostDirectory "$env:RUNNER_TEMP/one-windows/host" -Output "$env:RUNNER_TEMP/one-windows-proof" -App webview -Bundle "$env:RUNNER_TEMP/one-windows-webview/app.js"
 
-      - name: Bundle the race page
-        if: steps.built.outputs.run == ''
-        run: |
-          Copy-Item -Recurse examples/one-v3-starter examples/race-app
-          Copy-Item ../trial/page.tsx examples/race-app/routes/index.tsx
-          & "$env:RUNNER_TEMP\one-bun\bun.exe" packages/peach-engine/core-abi/windows/bundle.ts --project examples/race-app --routes routes --out "$env:RUNNER_TEMP/one-windows-race"
-
-      - name: Race the page
-        if: steps.built.outputs.run == ''
-        shell: powershell
-        timeout-minutes: 6
-        run: ../scripts/windows/proof.ps1 -HostDirectory "$env:RUNNER_TEMP/one-windows/host" -Output "$env:RUNNER_TEMP/one-windows-proof" -App close -Bundle "$env:RUNNER_TEMP/one-windows-race/app.js"
-
       - name: Keep the runtime
         if: steps.built.outputs.run == ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
