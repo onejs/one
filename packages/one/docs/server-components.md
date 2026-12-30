@@ -7,7 +7,7 @@ A route `loader` can return JSX rendered on the server alongside plain data. `us
 
 - **Zero client JS for server components**: plain and `async` components rendered inside a loader run only on the server and are stripped from client and native bundles.
 - **Works across web and native**: the same server-rendered JSX tree revives on web, iOS, macOS, Android, and Linux.
-- **Interactive islands with `'use client'`**: mark interactive components with `'use client'` at the top of their file so the client hydrates only those pieces.
+- **Interactive islands with `'use client'`**: mark interactive components with `'use client'` at the top of their file so the client hydrates only those pieces. The convention is to suffix the name of such components with `*Island`, so they are immediately obvious from their usage sites.
 
 ## Returning JSX from a loader
 
@@ -16,7 +16,7 @@ Wrap a JSX tree in `renderJSX` inside any `+ssg` or `+ssr` loader, then render t
 ```tsx fileName=routes/reports/[id]+ssr.tsx
 import { renderJSX, useLoader, type LoaderProps } from 'one'
 import { SummaryCard } from '../../ui/SummaryCard'
-import { BookmarkButton } from '../../ui/BookmarkButton'
+import { BookmarkButtonIsland } from '../../ui/BookmarkButtonIsland'
 
 async function ReportBody({ id }: { id: string }) {
   const report = await loadReportFromDb(id)
@@ -24,7 +24,7 @@ async function ReportBody({ id }: { id: string }) {
     <article>
       <h1>{report.title}</h1>
       <SummaryCard metrics={report.metrics} />
-      <BookmarkButton reportId={id} />
+      <BookmarkButtonIsland reportId={id} />
     </article>
   )
 }
@@ -41,18 +41,18 @@ export default function ReportPage() {
 }
 ```
 
-In this example, `ReportBody` and `SummaryCard` execute on the server and ship no JavaScript to the browser or native app. Only `BookmarkButton` (marked with `'use client'`) ships client code.
+In this example, `ReportBody` and `SummaryCard` execute on the server and ship no JavaScript to the browser or native app. Only `BookmarkButtonIsland` (marked with `'use client'`) ships client code.
 
 ## Interactive islands (`'use client'`)
 
 Server components cannot call client-only React hooks such as `useState`, `useEffect`, or `useContext`. Put `'use client'` at the top of any file whose component needs local state, effects, or event handlers:
 
-```tsx fileName=ui/BookmarkButton.tsx
+```tsx fileName=ui/BookmarkButtonIsland.tsx
 'use client'
 
 import { useState } from 'react'
 
-export function BookmarkButton({ reportId }: { reportId: string }) {
+export function BookmarkButtonIsland({ reportId }: { reportId: string }) {
   const [saved, setSaved] = useState(false)
   return (
     <button type="button" onClick={() => setSaved((v) => !v)}>
