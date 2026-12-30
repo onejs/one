@@ -1,0 +1,296 @@
+diff --git a/packages/peach-engine/core-abi/windows/Controls.cpp b/packages/peach-engine/core-abi/windows/Controls.cpp
+index ce3842216234..3ddef8b41a06 100644
+--- a/packages/peach-engine/core-abi/windows/Controls.cpp
++++ b/packages/peach-engine/core-abi/windows/Controls.cpp
+@@ -7,7 +7,6 @@
+ #include <winrt/Windows.System.h>
+ #include <winrt/Windows.UI.h>
+ #include <winrt/Windows.UI.Text.h>
+-#include <winrt/Microsoft.UI.Composition.h>
+ #include <winrt/Microsoft.UI.Content.h>
+ #include <winrt/Microsoft.UI.Input.h>
+ #include <winrt/Microsoft.UI.Xaml.h>
+@@ -235,20 +234,12 @@ static void configureKeyboard(const auto& field, const Windows::Data::Json::Json
+   field.InputScope(scope);
+ }
+ 
+-void Controls::attach(const Composition& compositor, const ContentIsland& island,
+-    const Microsoft::UI::Composition::ContainerVisual& root, const Canvas& menuLayer,
+-    const ChildSiteLink& menuLink, Emit emit) {
+-  compositor_ = compositor;
++void Controls::attach(const ContentIsland& island, const Canvas& layer, const ChildSiteLink& link, Emit emit) {
+   island_ = island;
+-  root_ = root;
+-  menuLayer_ = menuLayer;
+-  menuLink_ = menuLink;
++  layer_ = layer;
++  link_ = link;
+   emit_ = std::move(emit);
+-  installFocusNavigation(menuLink_);
+-}
+-
+-void Controls::installFocusNavigation(const ChildSiteLink& link) {
+-  const auto navigation = islandInput::InputFocusNavigationHost::GetForSiteLink(link);
++  const auto navigation = islandInput::InputFocusNavigationHost::GetForSiteLink(link_);
+   navigation.DepartFocusRequested([this](const auto&, const auto& args) {
+     const bool moved = islandInput::InputFocusController::GetForIsland(island_).TrySetFocus();
+     args.Result(moved ? islandInput::FocusNavigationResult::Moved : islandInput::FocusNavigationResult::NotMoved);
+@@ -597,22 +588,12 @@ std::pair<Controls::Control&, bool> Controls::mount(peach_node node, const hstri
+         send(node, "size", event);
+       });
+     }
+-    if (kind == L"menu" || kind == L"checkbox" || kind == L"radio" || kind == L"spinner") {
+-      // the flyout needs the window-sized root. passive controls pass taps to its pointer grid.
+-      menuLayer_.Children().Append(control.slot);
+-      if (kind != L"menu") {
+-        control.slot.IsHitTestVisible(false);
+-        return {control, created};
+-      }
+-    } else {
+-      control.placement = compositor_.CreateContainerVisual();
+-      control.island = XamlIsland();
+-      control.island.Content(control.slot);
+-      root_.Children().InsertAtTop(control.placement);
+-      control.link = Content::ChildSiteLink::Create(island_, control.placement);
+-      control.link.AutomationOption(Content::ContentAutomationOptions::FrameworkBased);
+-      control.link.Connect(control.island.ContentIsland());
+-      installFocusNavigation(control.link);
++    // an island of its own takes clicks some frames after it shows; the page's root takes them at once.
++    layer_.Children().Append(control.slot);
++    if (kind == L"checkbox" || kind == L"radio" || kind == L"spinner") {
++      // passive controls pass taps to the pointer grid.
++      control.slot.IsHitTestVisible(false);
++      return {control, created};
+     }
+     control.element.GotFocus([this, node](const auto&, const auto&) {
+       const auto found = controls_.find(node);
+@@ -867,12 +848,10 @@ void Controls::composition(peach_node node, peach_dom_edit_kind phase, const hst
+ Windows::Foundation::Size Controls::measure(peach_node node) {
+   const auto& control = controls_.at(node);
+   control.element.as<Microsoft::UI::Xaml::Controls::Control>().ApplyTemplate();
+-  const auto measured = control.link && (!control.geometry || control.visible())
+-      ? control.slot.as<FrameworkElement>() : control.element;
+   const float infinity = std::numeric_limits<float>::infinity();
+-  measured.Measure({infinity, infinity});
+-  const auto size = measured.DesiredSize();
+-  measured.InvalidateMeasure();
++  control.element.Measure({infinity, infinity});
++  const auto size = control.element.DesiredSize();
++  control.element.InvalidateMeasure();
+   return size;
+ }
+ 
+@@ -955,45 +934,26 @@ void Controls::remove(peach_node node) {
+   if (found == controls_.end()) return;
+   auto control = std::move(found->second);
+   controls_.erase(found);
+-  if (!control.link) {
+-    uint32_t index = 0;
+-    const auto children = menuLayer_.Children();
+-    if (children.IndexOf(control.slot, index)) children.RemoveAt(index);
+-    return;
+-  }
+   if (control.web) {
+     control.web.reset();
+     control.element.as<WebView2>().Close();
+   }
+-  if (control.link) control.link.Close();
+-  if (control.island) control.island.Close();
+-  if (control.placement) root_.Children().Remove(control.placement);
++  uint32_t index = 0;
++  const auto children = layer_.Children();
++  if (children.IndexOf(control.slot, index)) children.RemoveAt(index);
+ }
+ 
+ winrt::com_ptr<IRawElementProviderFragmentRoot> Controls::automationProvider(peach_node node) const {
+   const auto found = controls_.find(node);
+   if (found == controls_.end() || !found->second.visible() || !found->second.interactive()) return nullptr;
+-  const auto link = found->second.link ? found->second.link : menuLink_;
+-  return link.AutomationProvider().try_as<IRawElementProviderFragmentRoot>();
++  return link_.AutomationProvider().try_as<IRawElementProviderFragmentRoot>();
+ }
+ 
+ std::vector<winrt::com_ptr<IRawElementProviderFragmentRoot>> Controls::automationProviders() const {
+-  std::vector<winrt::com_ptr<IRawElementProviderFragmentRoot>> providers;
+-  bool hasMenu = false;
+-  for (const auto& [node, control] : controls_) {
+-    if (!control.visible() || !control.interactive()) continue;
+-    if (!control.link) {
+-      hasMenu = true;
+-      continue;
+-    }
+-    if (auto provider = control.link.AutomationProvider().try_as<IRawElementProviderFragmentRoot>())
+-      providers.push_back(std::move(provider));
+-  }
+-  if (hasMenu) {
+-    if (auto provider = menuLink_.AutomationProvider().try_as<IRawElementProviderFragmentRoot>())
+-      providers.push_back(std::move(provider));
+-  }
+-  return providers;
++  for (const auto& [_, control] : controls_)
++    if (control.visible() && control.interactive())
++      if (auto provider = link_.AutomationProvider().try_as<IRawElementProviderFragmentRoot>()) return {std::move(provider)};
++  return {};
+ }
+ 
+ void Controls::updateFieldStyle(peach_core* core, peach_node node, Control& control, uint64_t generation) {
+@@ -1083,11 +1043,9 @@ void Controls::updateFieldStyle(peach_core* core, peach_node node, Control& cont
+   if (resourcesChanged) refreshThemeResources(ctrl);
+ }
+ 
+-void Controls::layout(peach_core* core, peach_surface surface, float scale) {
++void Controls::layout(peach_core* core, peach_surface surface) {
+   core_ = core;
+   surface_ = surface;
+-  const bool scaleChanged = scale_ != scale;
+-  scale_ = scale;
+   const auto generation = peach_css_generation(core);
+   std::vector<peach_node> removed;
+   for (auto& [node, control] : controls_) {
+@@ -1098,7 +1056,7 @@ void Controls::layout(peach_core* core, peach_surface surface, float scale) {
+     }
+     if (control.kind == L"text" || control.kind == L"password")
+       updateFieldStyle(core, node, control, generation);
+-    if (!scaleChanged && control.geometry == next) continue;
++    if (control.geometry == next) continue;
+     control.geometry = next;
+     control.slot.Visibility(control.visible() ? Visibility::Visible : Visibility::Collapsed);
+     if (!control.visible()) continue;
+@@ -1115,18 +1073,10 @@ void Controls::layout(peach_core* core, peach_surface surface, float scale) {
+     } else {
+       control.slot.Clip(nullptr);
+     }
+-    if (!control.link) {
+-      Canvas::SetLeft(control.slot, frame.x);
+-      Canvas::SetTop(control.slot, frame.y);
+-      control.slot.Width(frame.width);
+-      control.slot.Height(frame.height);
+-      continue;
+-    }
+-    control.placement.Offset({float(frame.x * scale), float(frame.y * scale), 0});
+-    control.placement.Size({float(frame.width * scale), float(frame.height * scale)});
+-    control.link.ActualSize({float(frame.width), float(frame.height)});
+-    control.link.LocalToParentTransformMatrix(Windows::Foundation::Numerics::make_float4x4_translation(
+-        float(frame.x), float(frame.y), 0));
++    Canvas::SetLeft(control.slot, frame.x);
++    Canvas::SetTop(control.slot, frame.y);
++    control.slot.Width(frame.width);
++    control.slot.Height(frame.height);
+   }
+   for (auto node : removed) remove(node);
+ }
+@@ -1163,8 +1113,7 @@ void Controls::focus(peach_node node, bool focused) {
+       found->second.focused == focused) return;
+   found->second.focused = focused;
+   if (focused) {
+-    const auto link = found->second.link ? found->second.link : menuLink_;
+-    const auto navigation = islandInput::InputFocusNavigationHost::GetForSiteLink(link);
++    const auto navigation = islandInput::InputFocusNavigationHost::GetForSiteLink(link_);
+     navigation.NavigateFocus(islandInput::FocusNavigationRequest::Create(islandInput::FocusNavigationReason::First));
+     found->second.focused = found->second.element.Focus(FocusState::Programmatic);
+   } else if (const auto control = found->second.element.try_as<Microsoft::UI::Xaml::Controls::Control>()) {
+diff --git a/packages/peach-engine/core-abi/windows/Controls.h b/packages/peach-engine/core-abi/windows/Controls.h
+index 07f8a7e523c5..3de5feef9702 100644
+--- a/packages/peach-engine/core-abi/windows/Controls.h
++++ b/packages/peach-engine/core-abi/windows/Controls.h
+@@ -35,11 +35,9 @@ bool translateWin32Key(unsigned virtualKey, unsigned scanCode, bool extended, Tr
+ class Controls {
+   using Element = winrt::Microsoft::UI::Xaml::FrameworkElement;
+   using ElementTheme = winrt::Microsoft::UI::Xaml::ElementTheme;
+-  using Composition = winrt::Microsoft::UI::Composition::Compositor;
+   using ContentIsland = winrt::Microsoft::UI::Content::ContentIsland;
+   using JsonObject = winrt::Windows::Data::Json::JsonObject;
+   using JsonValue = winrt::Windows::Data::Json::JsonValue;
+-  using XamlIsland = winrt::Microsoft::UI::Xaml::XamlIsland;
+   using Grid = winrt::Microsoft::UI::Xaml::Controls::Grid;
+   using Canvas = winrt::Microsoft::UI::Xaml::Controls::Canvas;
+   using ChildSiteLink = winrt::Microsoft::UI::Content::ChildSiteLink;
+@@ -56,9 +54,6 @@ class Controls {
+     winrt::hstring kind;
+     Element element{nullptr};
+     Grid slot{nullptr};
+-    winrt::Microsoft::UI::Composition::ContainerVisual placement{nullptr};
+-    ChildSiteLink link{nullptr};
+-    XamlIsland island{nullptr};
+     std::optional<peach_core_scene::ControlPlacement> geometry;
+     bool visible() const { return geometry && geometry->opacity > 0; }
+     bool interactive() const { return slot && slot.IsHitTestVisible(); }
+@@ -80,9 +75,7 @@ class Controls {
+  public:
+   using Emit = std::function<void(peach_node, std::string_view, const JsonObject&)>;
+ 
+-  void attach(const Composition& compositor, const ContentIsland& island,
+-      const winrt::Microsoft::UI::Composition::ContainerVisual& root,
+-      const Canvas& menuLayer, const ChildSiteLink& menuLink, Emit emit);
++  void attach(const ContentIsland& island, const Canvas& layer, const ChildSiteLink& link, Emit emit);
+ 
+   void configure(peach_node node, const winrt::hstring& kind, const JsonObject& props);
+   void checkable(peach_node node, const peach_container::DomCheckable& field);
+@@ -95,7 +88,7 @@ class Controls {
+   }
+   bool commandRole(std::string_view role, bool perform);
+   void remove(peach_node node);
+-  void layout(peach_core* core, peach_surface surface, float scale);
++  void layout(peach_core* core, peach_surface surface);
+   void focus(peach_node node, bool focused);
+   void testInput(peach_node node, const std::optional<std::string>& value);
+   void command(peach_node node, std::string_view command, const winrt::Windows::Data::Json::JsonArray& args);
+@@ -126,23 +119,19 @@ class Controls {
+   Element create(peach_node node, Control& control);
+   winrt::fire_and_forget startWebView(peach_node node, WebView2 view, std::weak_ptr<WebPage> pending);
+   static void showWebView(const WebView2& view, WebPage& page);
+-  void installFocusNavigation(const ChildSiteLink& link);
+   void updateFieldStyle(peach_core* core, peach_node node, Control& control, uint64_t generation);
+   void textChanged(peach_node node, winrt::hstring value);
+   void composition(peach_node node, peach_dom_edit_kind phase, const winrt::hstring& text, int start, int length);
+ 
+-  Composition compositor_{nullptr};
+   ContentIsland island_{nullptr};
+-  winrt::Microsoft::UI::Composition::ContainerVisual root_{nullptr};
+-  Canvas menuLayer_{nullptr};
++  Canvas layer_{nullptr};
+   ElementTheme theme_ = ElementTheme::Default;
+-  ChildSiteLink menuLink_{nullptr};
++  ChildSiteLink link_{nullptr};
+   std::map<peach_node, Control> controls_;
+   std::optional<winrt::Windows::Foundation::Size> switchSize_;
+   Emit emit_;
+   peach_core* core_ = nullptr;
+   peach_surface surface_ = 0;
+-  float scale_ = 0;
+ };
+ 
+ }  // namespace peach::windows_host
+diff --git a/packages/peach-engine/core-abi/windows/Host.cpp b/packages/peach-engine/core-abi/windows/Host.cpp
+index 951265a70c47..426019ab4224 100644
+--- a/packages/peach-engine/core-abi/windows/Host.cpp
++++ b/packages/peach-engine/core-abi/windows/Host.cpp
+@@ -194,8 +194,8 @@ class Host {
+     pointerGrid_ = xaml::Controls::Grid();
+     pointerGrid_.Background(xaml::Media::SolidColorBrush(winrt::Windows::UI::Color{}));
+     panel_.Children().Append(pointerGrid_);
+-    xaml::Controls::Canvas menuLayer;
+-    panel_.Children().Append(menuLayer);
++    xaml::Controls::Canvas controlLayer;
++    panel_.Children().Append(controlLayer);
+     renderIsland_ = xaml::XamlIsland();
+     renderIsland_.Content(panel_);
+     renderLink_ = content::ChildSiteLink::Create(island_, placement_);
+@@ -230,7 +230,7 @@ class Host {
+       return PEACH_OK;
+     }};
+     check(peach_core_set_leaf_measurer(core_, &leaves), "install the leaf measurer");
+-    controls_.attach(compositor_, island_, root_, menuLayer, renderLink_, [this](peach_node node, std::string_view name, const auto& props) {
++    controls_.attach(island_, controlLayer, renderLink_, [this](peach_node node, std::string_view name, const auto& props) {
+       emit(node, name, to_string(props.Stringify()));
+     });
+     check(peach_focus_set_native_handler(core_, [](void* user, peach_node node, uint32_t focused) {
+@@ -326,7 +326,7 @@ class Host {
+       swapchain_.Configure(&configuration);
+     }
+     check(peach_core_frame(core_, surface_, time), "frame");
+-    controls_.layout(core_, surface_, scale_);
++    controls_.layout(core_, surface_);
+     updateVirtualViews();
+     accessibility_.update(surface_, scale_);
+     uint32_t due = 0;

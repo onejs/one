@@ -1,7 +1,7 @@
 param(
   [Parameter(Mandatory)][string]$HostDirectory,
   [Parameter(Mandatory)][string]$Output,
-  [Parameter(Mandatory)][ValidateSet('starter', 'team-machine', 'winui', 'webview', 'installed', 'dev')][string]$App,
+  [Parameter(Mandatory)][ValidateSet('starter', 'team-machine', 'winui', 'webview', 'installed', 'dev', 'race')][string]$App,
   [Parameter(Mandatory)][string]$Bundle
 )
 $ErrorActionPreference = 'Stop'
@@ -445,6 +445,61 @@ if ($App -eq 'installed') {
     Save-Window $window 'installed-reopened'
     Choose-Note
     # close the app while the WinRT picker is still open
+  }
+}
+
+if ($App -eq 'race') {
+  Add-Type -AssemblyName System.Windows.Forms
+  function Tight($Name) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($clock.ElapsedMilliseconds -lt 5000) {
+      $element = Find-Element $window $Name
+      if ($element -and -not $element.Current.IsOffscreen -and -not $element.Current.BoundingRectangle.IsEmpty) { return $element }
+    }
+    throw "no $Name"
+  }
+  function Tap($Element) {
+    $b = $Element.Current.BoundingRectangle
+    [Desktop]::Click(($b.X + $b.Width / 2), ($b.Y + $b.Height / 2))
+  }
+  function Texts($Pattern) {
+    $all = [Windows.Automation.AutomationElement]::FromHandle($window).FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+    @($all | ForEach-Object { $_.Current.Name } | Where-Object { $_ -match $Pattern } | Select-Object -Unique) -join ','
+  }
+  function Focused { try { $f = [Windows.Automation.AutomationElement]::FocusedElement; "$($f.Current.Name)/$($f.Current.ControlType.ProgrammaticName)" } catch { 'error' } }
+  foreach ($n in 1..6) {
+    Measure-App "race$n" 'One app' $Bundle {
+      param($process, $window)
+      Tight 'Race page' | Out-Null
+      Start-Sleep -Milliseconds 400
+      Write-Host "RESULT $n open focus=$(Focused) $(Texts '^Focused')"
+      if ($n -eq 1) { Save-Window $window 'first' }
+      Tap (Tight 'Message')
+      Start-Sleep -Milliseconds 400
+      Write-Host "RESULT $n clicked focus=$(Focused) $(Texts '^Focused')"
+      if ($n -le 2) {
+        [Windows.Forms.SendKeys]::SendWait('hi')
+        foreach ($k in 1..7) {
+          [Windows.Forms.SendKeys]::SendWait('{TAB}')
+          Start-Sleep -Milliseconds 250
+          Write-Host "RESULT $n tab $k focus=$(Focused) $(Texts '^(Focused|Tabs|Entered)')"
+        }
+        Save-Window $window "tabbed$n"
+      }
+      foreach ($k in 1..8) {
+        Tap (Tight 'Open')
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $read = Tight 'Read'
+        Tap $read
+        $at = $clock.ElapsedMilliseconds
+        Start-Sleep -Milliseconds 500
+        Write-Host "RESULT $n race $k after ${at}ms $(Texts '^Pressed')"
+        if ($n -eq 1 -and $k -eq 1) { Save-Window $window 'second' }
+        Tap (Tight 'Back')
+        Tight 'Race page' | Out-Null
+        Start-Sleep -Milliseconds 300
+      }
+    }
   }
 }
 
