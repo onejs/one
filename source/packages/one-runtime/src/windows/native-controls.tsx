@@ -68,7 +68,21 @@ function Control({ spec, event, style, id }: ControlProps) {
     if (node.current === null) return
     resize(...__peachCall('windowsControl', node.current, spec.kind, encoded))
   }, [spec.kind, encoded, toggles])
-  return <div id={id} ref={anchor} style={{ ...size, ...style }} />
+  // the page's focus and the control's follow each other, so tab reaches it in page order
+  function focus(command: 'focus' | 'blur') {
+    if (node.current !== null)
+      __peachCall('textInputCommand', node.current, command, '[]')
+  }
+  return (
+    <div
+      id={id}
+      ref={anchor}
+      tabIndex={spec.kind === 'scroll' || spec.disabled ? undefined : 0}
+      onFocus={() => focus('focus')}
+      onBlur={() => focus('blur')}
+      style={{ outline: 'none', ...size, ...style }}
+    />
+  )
 }
 
 export const Button: WindowsControls['Button'] = ({

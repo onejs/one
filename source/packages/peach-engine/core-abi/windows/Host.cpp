@@ -194,8 +194,8 @@ class Host {
     pointerGrid_ = xaml::Controls::Grid();
     pointerGrid_.Background(xaml::Media::SolidColorBrush(winrt::Windows::UI::Color{}));
     panel_.Children().Append(pointerGrid_);
-    xaml::Controls::Canvas menuLayer;
-    panel_.Children().Append(menuLayer);
+    xaml::Controls::Canvas controlLayer;
+    panel_.Children().Append(controlLayer);
     renderIsland_ = xaml::XamlIsland();
     renderIsland_.Content(panel_);
     renderLink_ = content::ChildSiteLink::Create(island_, placement_);
@@ -230,7 +230,7 @@ class Host {
       return PEACH_OK;
     }};
     check(peach_core_set_leaf_measurer(core_, &leaves), "install the leaf measurer");
-    controls_.attach(compositor_, island_, root_, menuLayer, renderLink_, [this](peach_node node, std::string_view name, const auto& props) {
+    controls_.attach(island_, controlLayer, renderLink_, [this](peach_node node, std::string_view name, const auto& props) {
       emit(node, name, to_string(props.Stringify()));
     });
     check(peach_focus_set_native_handler(core_, [](void* user, peach_node node, uint32_t focused) {
@@ -238,8 +238,11 @@ class Host {
     }, this), "install native control focus");
     installPointer();
     keyboard_ = input::InputKeyboardSource::GetForIsland(island_);
-    keyboard_.KeyDown([this](auto const&, auto const& args) { key(PEACH_KEY_DOWN, args); });
-    keyboard_.KeyUp([this](auto const&, auto const& args) { key(PEACH_KEY_UP, args); });
+    keyboard_.KeyDown([this](auto const&, auto const& args) { key(PEACH_KEY_DOWN, args.VirtualKey(), args); });
+    keyboard_.KeyUp([this](auto const&, auto const& args) { key(PEACH_KEY_UP, args.VirtualKey(), args); });
+    // the page sees a native control's keys before the control does
+    panel_.PreviewKeyDown([this](auto const&, auto const& args) { key(PEACH_KEY_DOWN, args.Key(), args); });
+    panel_.PreviewKeyUp([this](auto const&, auto const& args) { key(PEACH_KEY_UP, args.Key(), args); });
     bridgeHwnd_ = winrt::Microsoft::UI::GetWindowFromWindowId(bridge_.WindowId());
     accessibility_.attach(core_, bridgeHwnd_, island_, controls_);
     bridge_.Show();
@@ -326,7 +329,7 @@ class Host {
       swapchain_.Configure(&configuration);
     }
     check(peach_core_frame(core_, surface_, time), "frame");
-    controls_.layout(core_, surface_, scale_);
+    controls_.layout(core_, surface_);
     updateVirtualViews();
     accessibility_.update(surface_, scale_);
     uint32_t due = 0;
@@ -471,12 +474,12 @@ class Host {
     });
   }
 
-  void key(peach_key_phase phase, const input::KeyEventArgs& args) {
+  void key(peach_key_phase phase, winrt::Windows::System::VirtualKey pressed, const auto& args) {
     if (!surface_) return;
     const auto status = args.KeyStatus();
     peach::windows_host::TranslatedKey translated;
     if (!peach::windows_host::translateWin32Key(
-            unsigned(args.VirtualKey()), status.ScanCode, status.IsExtendedKey, translated))
+            unsigned(pressed), status.ScanCode, status.IsExtendedKey, translated))
       return;
     const bool repeat = phase == PEACH_KEY_DOWN && status.WasKeyDown;
     peach_key_event event{phase, translated.modifiers, repeat, 0, translated.key.data(),
