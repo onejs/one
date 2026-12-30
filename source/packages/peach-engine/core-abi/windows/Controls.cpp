@@ -7,7 +7,6 @@
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.Text.h>
-#include <winrt/Microsoft.UI.Composition.h>
 #include <winrt/Microsoft.UI.Content.h>
 #include <winrt/Microsoft.UI.Input.h>
 #include <winrt/Microsoft.UI.Xaml.h>
@@ -235,20 +234,14 @@ static void configureKeyboard(const auto& field, const Windows::Data::Json::Json
   field.InputScope(scope);
 }
 
-void Controls::attach(const Composition& compositor, const ContentIsland& island,
-    const Microsoft::UI::Composition::ContainerVisual& root, const Canvas& menuLayer,
-    const ChildSiteLink& menuLink, Emit emit) {
-  compositor_ = compositor;
+void Controls::attach(const ContentIsland& island, const Canvas& layer, const ChildSiteLink& link, Emit emit) {
   island_ = island;
-  root_ = root;
-  menuLayer_ = menuLayer;
-  menuLink_ = menuLink;
+  layer_ = layer;
+  // holds focus when no control does; WinUI would hand it to the nearest field
+  layer_.IsTabStop(true);
+  link_ = link;
   emit_ = std::move(emit);
-  installFocusNavigation(menuLink_);
-}
-
-void Controls::installFocusNavigation(const ChildSiteLink& link) {
-  const auto navigation = islandInput::InputFocusNavigationHost::GetForSiteLink(link);
+  const auto navigation = islandInput::InputFocusNavigationHost::GetForSiteLink(link_);
   navigation.DepartFocusRequested([this](const auto&, const auto& args) {
     const bool moved = islandInput::InputFocusController::GetForIsland(island_).TrySetFocus();
     args.Result(moved ? islandInput::FocusNavigationResult::Moved : islandInput::FocusNavigationResult::NotMoved);
@@ -597,22 +590,13 @@ std::pair<Controls::Control&, bool> Controls::mount(peach_node node, const hstri
         send(node, "size", event);
       });
     }
-    if (kind == L"menu" || kind == L"checkbox" || kind == L"radio" || kind == L"spinner") {
-      // the flyout needs the window-sized root. passive controls pass taps to its pointer grid.
-      menuLayer_.Children().Append(control.slot);
-      if (kind != L"menu") {
-        control.slot.IsHitTestVisible(false);
-        return {control, created};
-      }
-    } else {
-      control.placement = compositor_.CreateContainerVisual();
-      control.island = XamlIsland();
-      control.island.Content(control.slot);
-      root_.Children().InsertAtTop(control.placement);
-      control.link = Content::ChildSiteLink::Create(island_, control.placement);
-      control.link.AutomationOption(Content::ContentAutomationOptions::FrameworkBased);
-      control.link.Connect(control.island.ContentIsland());
-      installFocusNavigation(control.link);
+    // off the page until its first layout. an island per control would take clicks only some frames after it shows.
+    Canvas::SetLeft(control.slot, -10000);
+    layer_.Children().Append(control.slot);
+    if (kind == L"checkbox" || kind == L"radio" || kind == L"spinner") {
+      // passive controls pass taps to the pointer grid.
+      control.slot.IsHitTestVisible(false);
+      return {control, created};
     }
     control.element.GotFocus([this, node](const auto&, const auto&) {
       const auto found = controls_.find(node);
@@ -867,12 +851,10 @@ void Controls::composition(peach_node node, peach_dom_edit_kind phase, const hst
 Windows::Foundation::Size Controls::measure(peach_node node) {
   const auto& control = controls_.at(node);
   control.element.as<Microsoft::UI::Xaml::Controls::Control>().ApplyTemplate();
-  const auto measured = control.link && (!control.geometry || control.visible())
-      ? control.slot.as<FrameworkElement>() : control.element;
   const float infinity = std::numeric_limits<float>::infinity();
-  measured.Measure({infinity, infinity});
-  const auto size = measured.DesiredSize();
-  measured.InvalidateMeasure();
+  control.element.Measure({infinity, infinity});
+  const auto size = control.element.DesiredSize();
+  control.element.InvalidateMeasure();
   return size;
 }
 
@@ -955,45 +937,27 @@ void Controls::remove(peach_node node) {
   if (found == controls_.end()) return;
   auto control = std::move(found->second);
   controls_.erase(found);
-  if (!control.link) {
-    uint32_t index = 0;
-    const auto children = menuLayer_.Children();
-    if (children.IndexOf(control.slot, index)) children.RemoveAt(index);
-    return;
-  }
   if (control.web) {
     control.web.reset();
     control.element.as<WebView2>().Close();
   }
-  if (control.link) control.link.Close();
-  if (control.island) control.island.Close();
-  if (control.placement) root_.Children().Remove(control.placement);
+  if (control.element.FocusState() != FocusState::Unfocused) layer_.Focus(FocusState::Programmatic);
+  uint32_t index = 0;
+  const auto children = layer_.Children();
+  if (children.IndexOf(control.slot, index)) children.RemoveAt(index);
 }
 
 winrt::com_ptr<IRawElementProviderFragmentRoot> Controls::automationProvider(peach_node node) const {
   const auto found = controls_.find(node);
   if (found == controls_.end() || !found->second.visible() || !found->second.interactive()) return nullptr;
-  const auto link = found->second.link ? found->second.link : menuLink_;
-  return link.AutomationProvider().try_as<IRawElementProviderFragmentRoot>();
+  return link_.AutomationProvider().try_as<IRawElementProviderFragmentRoot>();
 }
 
 std::vector<winrt::com_ptr<IRawElementProviderFragmentRoot>> Controls::automationProviders() const {
-  std::vector<winrt::com_ptr<IRawElementProviderFragmentRoot>> providers;
-  bool hasMenu = false;
-  for (const auto& [node, control] : controls_) {
-    if (!control.visible() || !control.interactive()) continue;
-    if (!control.link) {
-      hasMenu = true;
-      continue;
-    }
-    if (auto provider = control.link.AutomationProvider().try_as<IRawElementProviderFragmentRoot>())
-      providers.push_back(std::move(provider));
-  }
-  if (hasMenu) {
-    if (auto provider = menuLink_.AutomationProvider().try_as<IRawElementProviderFragmentRoot>())
-      providers.push_back(std::move(provider));
-  }
-  return providers;
+  for (const auto& [_, control] : controls_)
+    if (control.visible() && control.interactive())
+      if (auto provider = link_.AutomationProvider().try_as<IRawElementProviderFragmentRoot>()) return {std::move(provider)};
+  return {};
 }
 
 void Controls::updateFieldStyle(peach_core* core, peach_node node, Control& control, uint64_t generation) {
@@ -1083,11 +1047,9 @@ void Controls::updateFieldStyle(peach_core* core, peach_node node, Control& cont
   if (resourcesChanged) refreshThemeResources(ctrl);
 }
 
-void Controls::layout(peach_core* core, peach_surface surface, float scale) {
+void Controls::layout(peach_core* core, peach_surface surface) {
   core_ = core;
   surface_ = surface;
-  const bool scaleChanged = scale_ != scale;
-  scale_ = scale;
   const auto generation = peach_css_generation(core);
   std::vector<peach_node> removed;
   for (auto& [node, control] : controls_) {
@@ -1098,7 +1060,7 @@ void Controls::layout(peach_core* core, peach_surface surface, float scale) {
     }
     if (control.kind == L"text" || control.kind == L"password")
       updateFieldStyle(core, node, control, generation);
-    if (!scaleChanged && control.geometry == next) continue;
+    if (control.geometry == next) continue;
     control.geometry = next;
     control.slot.Visibility(control.visible() ? Visibility::Visible : Visibility::Collapsed);
     if (!control.visible()) continue;
@@ -1115,18 +1077,10 @@ void Controls::layout(peach_core* core, peach_surface surface, float scale) {
     } else {
       control.slot.Clip(nullptr);
     }
-    if (!control.link) {
-      Canvas::SetLeft(control.slot, frame.x);
-      Canvas::SetTop(control.slot, frame.y);
-      control.slot.Width(frame.width);
-      control.slot.Height(frame.height);
-      continue;
-    }
-    control.placement.Offset({float(frame.x * scale), float(frame.y * scale), 0});
-    control.placement.Size({float(frame.width * scale), float(frame.height * scale)});
-    control.link.ActualSize({float(frame.width), float(frame.height)});
-    control.link.LocalToParentTransformMatrix(Windows::Foundation::Numerics::make_float4x4_translation(
-        float(frame.x), float(frame.y), 0));
+    Canvas::SetLeft(control.slot, frame.x);
+    Canvas::SetTop(control.slot, frame.y);
+    control.slot.Width(frame.width);
+    control.slot.Height(frame.height);
   }
   for (auto node : removed) remove(node);
 }
@@ -1163,10 +1117,9 @@ void Controls::focus(peach_node node, bool focused) {
       found->second.focused == focused) return;
   found->second.focused = focused;
   if (focused) {
-    const auto link = found->second.link ? found->second.link : menuLink_;
-    const auto navigation = islandInput::InputFocusNavigationHost::GetForSiteLink(link);
-    navigation.NavigateFocus(islandInput::FocusNavigationRequest::Create(islandInput::FocusNavigationReason::First));
+    const auto navigation = islandInput::InputFocusNavigationHost::GetForSiteLink(link_);
     found->second.focused = found->second.element.Focus(FocusState::Programmatic);
+    navigation.NavigateFocus(islandInput::FocusNavigationRequest::Create(islandInput::FocusNavigationReason::Restore));
   } else if (const auto control = found->second.element.try_as<Microsoft::UI::Xaml::Controls::Control>()) {
     if (control.FocusState() != FocusState::Unfocused)
       islandInput::InputFocusController::GetForIsland(island_).TrySetFocus();

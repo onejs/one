@@ -35,11 +35,9 @@ bool translateWin32Key(unsigned virtualKey, unsigned scanCode, bool extended, Tr
 class Controls {
   using Element = winrt::Microsoft::UI::Xaml::FrameworkElement;
   using ElementTheme = winrt::Microsoft::UI::Xaml::ElementTheme;
-  using Composition = winrt::Microsoft::UI::Composition::Compositor;
   using ContentIsland = winrt::Microsoft::UI::Content::ContentIsland;
   using JsonObject = winrt::Windows::Data::Json::JsonObject;
   using JsonValue = winrt::Windows::Data::Json::JsonValue;
-  using XamlIsland = winrt::Microsoft::UI::Xaml::XamlIsland;
   using Grid = winrt::Microsoft::UI::Xaml::Controls::Grid;
   using Canvas = winrt::Microsoft::UI::Xaml::Controls::Canvas;
   using ChildSiteLink = winrt::Microsoft::UI::Content::ChildSiteLink;
@@ -56,9 +54,6 @@ class Controls {
     winrt::hstring kind;
     Element element{nullptr};
     Grid slot{nullptr};
-    winrt::Microsoft::UI::Composition::ContainerVisual placement{nullptr};
-    ChildSiteLink link{nullptr};
-    XamlIsland island{nullptr};
     std::optional<peach_core_scene::ControlPlacement> geometry;
     bool visible() const { return geometry && geometry->opacity > 0; }
     bool interactive() const { return slot && slot.IsHitTestVisible(); }
@@ -80,9 +75,7 @@ class Controls {
  public:
   using Emit = std::function<void(peach_node, std::string_view, const JsonObject&)>;
 
-  void attach(const Composition& compositor, const ContentIsland& island,
-      const winrt::Microsoft::UI::Composition::ContainerVisual& root,
-      const Canvas& menuLayer, const ChildSiteLink& menuLink, Emit emit);
+  void attach(const ContentIsland& island, const Canvas& layer, const ChildSiteLink& link, Emit emit);
 
   void configure(peach_node node, const winrt::hstring& kind, const JsonObject& props);
   void checkable(peach_node node, const peach_container::DomCheckable& field);
@@ -95,7 +88,7 @@ class Controls {
   }
   bool commandRole(std::string_view role, bool perform);
   void remove(peach_node node);
-  void layout(peach_core* core, peach_surface surface, float scale);
+  void layout(peach_core* core, peach_surface surface);
   void focus(peach_node node, bool focused);
   void testInput(peach_node node, const std::optional<std::string>& value);
   void command(peach_node node, std::string_view command, const winrt::Windows::Data::Json::JsonArray& args);
@@ -126,23 +119,19 @@ class Controls {
   Element create(peach_node node, Control& control);
   winrt::fire_and_forget startWebView(peach_node node, WebView2 view, std::weak_ptr<WebPage> pending);
   static void showWebView(const WebView2& view, WebPage& page);
-  void installFocusNavigation(const ChildSiteLink& link);
   void updateFieldStyle(peach_core* core, peach_node node, Control& control, uint64_t generation);
   void textChanged(peach_node node, winrt::hstring value);
   void composition(peach_node node, peach_dom_edit_kind phase, const winrt::hstring& text, int start, int length);
 
-  Composition compositor_{nullptr};
   ContentIsland island_{nullptr};
-  winrt::Microsoft::UI::Composition::ContainerVisual root_{nullptr};
-  Canvas menuLayer_{nullptr};
+  Canvas layer_{nullptr};
   ElementTheme theme_ = ElementTheme::Default;
-  ChildSiteLink menuLink_{nullptr};
+  ChildSiteLink link_{nullptr};
   std::map<peach_node, Control> controls_;
   std::optional<winrt::Windows::Foundation::Size> switchSize_;
   Emit emit_;
   peach_core* core_ = nullptr;
   peach_surface surface_ = 0;
-  float scale_ = 0;
 };
 
 }  // namespace peach::windows_host
