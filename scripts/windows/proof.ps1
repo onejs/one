@@ -1,7 +1,7 @@
 param(
   [Parameter(Mandatory)][string]$HostDirectory,
   [Parameter(Mandatory)][string]$Output,
-  [Parameter(Mandatory)][ValidateSet('starter', 'team-machine', 'winui', 'webview', 'installed', 'dev')][string]$App,
+  [Parameter(Mandatory)][ValidateSet('starter', 'team-machine', 'winui', 'webview', 'installed', 'dev', 'close')][string]$App,
   [Parameter(Mandatory)][string]$Bundle
 )
 $ErrorActionPreference = 'Stop'
@@ -447,6 +447,43 @@ if ($App -eq 'installed') {
     Save-Window $window 'installed-reopened'
     Choose-Note
     # close the app while the WinRT picker is still open
+  }
+}
+
+if ($App -eq 'close') {
+  $dumps = Join-Path $Output 'dumps'
+  New-Item -ItemType Directory -Force $dumps | Out-Null
+  $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\one-windows-host.exe'
+  New-Item -Force $key | Out-Null
+  New-ItemProperty -Force $key DumpFolder -Value $dumps -PropertyType ExpandString | Out-Null
+  New-ItemProperty -Force $key DumpType -Value 1 -PropertyType DWord | Out-Null
+  New-ItemProperty -Force $key DumpCount -Value 40 -PropertyType DWord | Out-Null
+  foreach ($n in 1..36) {
+    $where = @('page', 'field', 'corner')[$n % 3]
+    $process = Start-Process (Join-Path $HostDirectory 'one-windows-host.exe') -WorkingDirectory $HostDirectory -ArgumentList @('"One app"', '--software', '--app', "`"$Bundle`"") -RedirectStandardOutput "$Output\o.log" -RedirectStandardError "$Output\e.log" -PassThru
+    $null = $process.Handle
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $window = [IntPtr]::Zero
+    while ($clock.ElapsedMilliseconds -lt 20000) {
+      $window = [Desktop]::FindWindowW([IntPtr]::Zero, 'One app')
+      if ($window -ne [IntPtr]::Zero -and (Find-Element $window 'Race page')) { break }
+      Start-Sleep -Milliseconds 30
+    }
+    [Desktop]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 0, 0, 0x0005) | Out-Null
+    if ($where -eq 'page') { [Desktop]::Wheel(600, 400, -1) }
+    if ($where -eq 'field') { [Desktop]::Click(150, 160) }
+    if ($where -eq 'corner') { [Desktop]::Wheel(1000, 740, -1) }
+    Start-Sleep -Milliseconds 300
+    [Desktop]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    $ended = $process.WaitForExit(10000)
+    $code = if ($ended) { '0x{0:X8}' -f $process.ExitCode } else { 'still running' }
+    Write-Host "RESULT close $n $where $code"
+    if (-not $ended) { Stop-Process -Id $process.Id }
+  }
+  Start-Sleep -Seconds 2
+  $env:_NT_SYMBOL_PATH = "$HostDirectory;srv*$env:TEMP\symbols*https://msdl.microsoft.com/download/symbols"
+  Get-ChildItem $dumps -Filter *.dmp | Select-Object -First 3 | ForEach-Object {
+    & 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe' -z $_.FullName -c '.ecxr; kn 45; qd' 2>&1 | Tee-Object (Join-Path $Output "$($_.BaseName).txt") | Select-Object -Last 60
   }
 }
 
