@@ -61,6 +61,8 @@ jobs:
           if ('${{ matrix.variant }}' -eq 'new') { git -C .. apply --directory=source --ignore-whitespace trial/single-view.patch; if ($LASTEXITCODE) { exit 1 } }
           python ../trial/trace.py
           git diff --stat
+          git -c user.name=trial -c user.email=trial@localhost commit -qam 'trial host'
+          git status --short | Select-Object -First 5
 
       - name: Setup Bun
         if: steps.built.outputs.run == ''
