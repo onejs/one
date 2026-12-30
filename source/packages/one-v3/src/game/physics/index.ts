@@ -164,6 +164,10 @@ function physicsPlugin({ gravity = [0, -9.81, 0] }: { gravity?: Vec3 } = {}) {
           if (range) {
             const first = range % entityLimit
             const last = Math.floor(range / entityLimit) - 1
+            transform.changeSeq++
+            transform.dirtyOverflow = true
+            velocity.changeSeq++
+            velocity.dirtyOverflow = true
             transform.shared?.position.mark(first)
             transform.shared?.position.mark(last)
             transform.shared?.rotation.mark(first)

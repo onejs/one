@@ -23,7 +23,7 @@ function flush(world: World) {
   if (!count && !pool.shown) return
   shape ??= {
     mesh: mesh(boxGeometry({ size: [1, 1, 1] })),
-    material: material({ shading: 'unlit' }),
+    material: material({ shading: 'unlit', tonemapped: false }),
   }
   while (pool.ids.length < count)
     pool.ids.push(world.spawn(Transform(), Model({ ...shape }), NoShadowCast()))

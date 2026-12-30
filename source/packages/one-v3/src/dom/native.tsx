@@ -180,7 +180,7 @@ export function createDOMComponent(entryId: string, page: DOMPage) {
         target.dispose()
       }
     }, [scrollEnabled])
-    useImperativeHandle(ref, () => handle, [handle])
+    useImperativeHandle<Handle | null, Handle | null>(ref, () => handle, [handle])
     const fail = (error: DOMBridgeError) => {
       bridge.current?.dispose()
       report(error)

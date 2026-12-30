@@ -23,8 +23,15 @@ export type DecalOptions = Omit<
   edgeFade?: number
 }
 
-const liquidArgs = [d.vec4f, d.vec3f, d.vec3f, d.vec3f, d.f32, d.f32] as const
-const oceanArgs = [d.vec3f, d.f32] as const
+const liquidArgs: [d.Vec4f, d.Vec3f, d.Vec3f, d.Vec3f, d.F32, d.F32] = [
+  d.vec4f,
+  d.vec3f,
+  d.vec3f,
+  d.vec3f,
+  d.f32,
+  d.f32,
+]
+const oceanArgs: [d.Vec3f, d.F32] = [d.vec3f, d.f32]
 const volumeArgs = [d.vec4f, d.vec3f, d.vec3f, d.f32] as const
 
 const clearWater = /* @__PURE__ */ tgpu.fn(

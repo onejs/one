@@ -8,7 +8,7 @@
 #include "api/JsiSkMaskFilterFactory.h"
 #include "api/JsiSkMatrix.h"
 #include "api/JsiSkPaint.h"
-#include "api/JsiSkParagraphBuilderFactory.h"
+#include "api/JsiSkParagraphBuilder.h"
 #include "api/JsiSkPathBuilderFactory.h"
 #include "api/JsiSkPathEffectFactory.h"
 #include "api/JsiSkPathFactory.h"
@@ -24,6 +24,7 @@
 #include "api/JsiSkTypefaceFontProviderFactory.h"
 #include "include/core/SkColorSpace.h"
 #include <cmath>
+#include <functional>
 #include <stdexcept>
 
 namespace peach::drawing {
@@ -46,6 +47,31 @@ public:
   }
 
   virtual sk_sp<SkTypeface> systemTypeface(double size, double weight, bool italic) = 0;
+
+  // the fonts the app brings, looked up before the system's
+  std::function<sk_sp<SkFontMgr>()> appFonts;
+};
+
+class ParagraphBuilderFactory : public JsiSkNativeObject<ParagraphBuilderFactory> {
+public:
+  static constexpr const char* CLASS_NAME = "ParagraphBuilderFactory";
+
+  explicit ParagraphBuilderFactory(std::shared_ptr<PlatformContext> context)
+    : JsiSkNativeObject<ParagraphBuilderFactory>(context), context_(std::move(context)) {}
+
+  std::shared_ptr<JsiSkParagraphBuilder> Make(JsiOptional<para::ParagraphStyle> style) {
+    return std::make_shared<JsiSkParagraphBuilder>(context_,
+      style.has_value() ? *style : para::ParagraphStyle(), context_->appFonts());
+  }
+
+  static void definePrototype(jsi::Runtime& runtime, jsi::Object& prototype) {
+    installMethod(runtime, prototype, "Make", &ParagraphBuilderFactory::Make);
+  }
+
+  size_t getMemoryPressure() override { return kMinMemoryPressure; }
+
+private:
+  std::shared_ptr<PlatformContext> context_;
 };
 
 inline jsi::Object drawingAPI(jsi::Runtime& runtime, const std::shared_ptr<PlatformContext>& context) {
@@ -62,7 +88,7 @@ inline jsi::Object drawingAPI(jsi::Runtime& runtime, const std::shared_ptr<Platf
   addFactory.operator()<JsiSkImageFactory>("Image");
   addFactory.operator()<JsiSkImageFilterFactory>("ImageFilter");
   addFactory.operator()<JsiSkMaskFilterFactory>("MaskFilter");
-  addFactory.operator()<JsiSkParagraphBuilderFactory>("ParagraphBuilder");
+  addFactory.operator()<ParagraphBuilderFactory>("ParagraphBuilder");
   addFactory.operator()<JsiSkPathFactory>("Path");
   addFactory.operator()<JsiSkPathBuilderFactory>("PathBuilder");
   addFactory.operator()<JsiSkPathEffectFactory>("PathEffect");

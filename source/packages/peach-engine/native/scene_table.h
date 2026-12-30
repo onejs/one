@@ -79,6 +79,10 @@ constexpr int kStickyInverted = 8388608;
 constexpr int kStickySection = kStickyInverted;
 // how much of a plain list's header, its gap above the title, goes under the bar as it pins (RAN, iOS 27.0)
 constexpr double kListHeaderGap = 67.0 / 3;
+// kStickyHidden of a section footer: this, plus how far above the scroll view's bottom edge it rests
+constexpr double kStickyFooter = 1 << 20;
+// kStickyHidden of a section header or footer that does not pin, where its section's other one stops (RAN, iOS 27.0)
+constexpr double kStickyStill = 1 << 21;
 // project a source subtree after the ordinary window paint, retaining its
 // presentation transform and ancestor alpha without inheriting their clips.
 constexpr int kSourceLayerProjection = 1073741824;

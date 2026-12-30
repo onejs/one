@@ -1,3 +1,4 @@
+import { notifyReactRenderError } from '@one/runtime/web/react-client'
 import { Component, lazy, Suspense } from 'react'
 import { devMenuEnabled, useDevMenuOptions } from './config'
 import { recordDevError } from './errors'
@@ -25,6 +26,8 @@ class AppBoundary extends Component<{ children: ReactNode }, { failed: boolean }
   }
   componentDidCatch(error: unknown) {
     recordDevError(error)
+    // dev menu keeps its overlay alive, but the app itself crashed uncaught
+    notifyReactRenderError?.(error, false)
   }
   render() {
     return this.state.failed ? null : this.props.children
@@ -39,7 +42,7 @@ function ActiveDevMenuRoot({
   route: () => string
 }) {
   const options = useDevMenuOptions()
-  const Overlay = DefaultOverlay ?? getDevMenuOverlay()
+  const Overlay = getDevMenuOverlay() ?? DefaultOverlay
   if (!Overlay || !devMenuEnabled(options)) return children
   // the app sits outside the overlay's boundary: a lazy overlay suspending around it
   // would hide the first screen until react's fallback throttle passes

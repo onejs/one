@@ -2255,6 +2255,15 @@ static bool PeachScrollCanPrepareListRow(PeachScrollView* scroll, CGRect extent,
       if (!_glassControls) _glassControls = [NSHashTable weakObjectsHashTable];
       [_glassControls addObject:swift];
     } else [_glassControls removeObject:swift];
+    if (!swift.leafSized) {
+      __weak PeachMount* weakSelf = self;
+      swift.leafSized = ^{
+        PeachMount* mount = weakSelf;
+        if (!mount || !mount->_core) return;
+        peach_leaf_invalidate(mount->_core, node);
+        mount->_requestFrame();
+      };
+    }
     if (swift.measuresHeight && swift.intrinsicHeight) {
       if (!swift.heightChanged) {
         __weak PeachMount* weakSelf = self;

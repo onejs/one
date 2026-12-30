@@ -125,6 +125,7 @@ class ScenePublisher {
     std::vector<uint8_t> (*layerShader)(int) = nullptr;
     std::span<const uint8_t> (*hostMetadata)(peach_node) = nullptr;
     bool (*isOneNode)(int) = nullptr;
+    bool (*isSwiftLayout)(int) = nullptr;
     std::span<const uint8_t> (*oneAccessibility)(int) = nullptr;
     // the slot's own opacity where the reader presents another over it, nan for the one it shows
     double (*ownOpacity)(int) = nullptr;

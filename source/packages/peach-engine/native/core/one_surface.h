@@ -2,6 +2,7 @@
 
 #include "node_table.h"
 #include "peach_core.h"
+#include "peach_core_dom_text.h"
 #include "peach_core_gesture.h"
 #include "input/gesture_arena.h"
 
@@ -169,6 +170,8 @@ void applyPayload(peach_txn* txn, int slot, const peach_core_scene::Payload& pay
 peach_surface inputSurfaceForHit(int slot);
 enum class SlotInteraction : uint8_t { none, rawTouch, tap, textInput };
 SlotInteraction slotInteraction(int slot);
+// whether the hit slot or a parent of it acts on a pointer
+bool takesPointer(int slot);
 bool selectsRow(int slot);
 constexpr uint32_t inputPointerFromAux(uint32_t pointer) { return pointer + 1; }
 bool hasActiveInputDrag(peach_surface surface, uint32_t pointer);
@@ -181,6 +184,9 @@ bool hasTextControlSelection(peach_node node);
 std::optional<std::u16string> copyTextControlSelection(peach_node node);
 bool editTextControlSelection(peach_node node, std::u16string text, bool paste);
 bool replaceTextControlRange(peach_node node, uint32_t start, uint32_t end, std::u16string text);
+// one step of an input method's composition over a range of the focused field
+bool composeTextControl(peach_node node, peach_dom_edit_kind phase, uint32_t start, uint32_t end,
+                        const std::u16string& text);
 void queueTextFade(peach_surface surface, peach_node node, size_t start);
 bool hasTextSelection(int slot);
 void paintTextSelection(int slot, SkCanvas* canvas, double originX, double originY,

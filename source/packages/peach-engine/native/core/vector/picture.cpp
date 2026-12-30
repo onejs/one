@@ -19,6 +19,7 @@
 #include "include/core/SkPathMeasure.h"
 #include "include/core/SkPathUtils.h"
 #include "include/core/SkPictureRecorder.h"
+#include "include/core/SkRegion.h"
 #include "include/core/SkShader.h"
 #include "include/core/SkString.h"
 #include "include/effects/SkDashPathEffect.h"
@@ -388,7 +389,60 @@ private:
   mutable bool supported_ = true;
   Value paths_ = Value::array();
 };
+
+class PictureInk final : public SkPaintFilterCanvas {
+public:
+  static constexpr float kScale = 3;
+  explicit PictureInk(SkCanvas* target) : SkPaintFilterCanvas(target) {}
+
+  SkRegion region;
+  mutable bool pathsOnly = true;
+
+private:
+  bool onFilter(SkPaint&) const override {
+    pathsOnly = false;
+    return false;
+  }
+
+  void onDrawPath(const SkPath& path, const SkPaint& paint) override {
+    if (path.isEmpty() || !paint.getAlphaf()) return;
+    const auto matrix = getTotalMatrix();
+    SkPathBuilder outline;
+    if (matrix.hasPerspective() || path.isInverseFillType() ||
+        !skpathutils::FillPathWithPaint(path, paint, &outline, nullptr, matrix)) {
+      pathsOnly = false;
+      return;
+    }
+    const auto drawn = outline.detach().tryMakeTransform(SkMatrix::Concat(SkMatrix::Scale(kScale, kScale), matrix));
+    if (!drawn) return;
+    SkRegion ink;
+    if (ink.setPath(*drawn, SkRegion(drawn->getBounds().roundOut()))) region.op(ink, SkRegion::kUnion_Op);
+  }
+
+  void onDrawPicture(const SkPicture* picture, const SkMatrix* matrix, const SkPaint*) override {
+    SkAutoCanvasRestore restore(this, true);
+    if (matrix) concat(*matrix);
+    picture->playback(this);
+  }
+};
 }  // namespace
+
+std::vector<SkRect> peachPictureInk(const SkPicture& picture, size_t limit) {
+  SkNoDrawCanvas target(SkIRect::MakeLTRB(-1048576, -1048576, 1048576, 1048576));
+  PictureInk ink(&target);
+  picture.playback(&ink);
+  if (!ink.pathsOnly) return {picture.cullRect()};
+  const auto back = [](const SkIRect& box) {
+    return SkRect::MakeLTRB(box.fLeft / PictureInk::kScale, box.fTop / PictureInk::kScale,
+                            box.fRight / PictureInk::kScale, box.fBottom / PictureInk::kScale);
+  };
+  std::vector<SkRect> boxes;
+  for (SkRegion::Iterator at(ink.region); !at.done(); at.next()) {
+    if (boxes.size() == limit) return {back(ink.region.getBounds())};
+    boxes.push_back(back(at.rect()));
+  }
+  return boxes;
+}
 
 Value peachCaptureVectorPaths(const SkPicture& picture, double width, double height) {
   SkNoDrawCanvas target(SkIRect::MakeLTRB(-1048576, -1048576, 1048576, 1048576));

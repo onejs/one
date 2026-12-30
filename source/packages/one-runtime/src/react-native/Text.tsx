@@ -25,6 +25,20 @@ declare global {
   }
 }
 
+export type PressEvent = {
+  defaultPrevented: boolean
+  preventDefault(): void
+  stopPropagation(): void
+  nativeEvent: {
+    pageX: number
+    pageY: number
+    locationX: number
+    locationY: number
+    timestamp: number
+    identifier: number
+  }
+}
+
 export interface TextProps {
   style?: StyleProp<object>
   children?: ReactNode
@@ -33,7 +47,7 @@ export interface TextProps {
   allowFontScaling?: boolean
   maxFontSizeMultiplier?: number | null
   dynamicTypeRamp?: string
-  onPress?: () => void
+  onPress?(event: PressEvent): void
   testID?: string
   accessible?: boolean
   accessibilityLabel?: string

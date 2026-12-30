@@ -166,7 +166,7 @@ export function libraryBuildEnvironmentDigest(output: 'dist-lib' | 'dist-cli'): 
 // its digest while its identity (inode, size, both timestamps) is unchanged, and a file
 // rewritten while it was read is never remembered.
 // keep the checkout's working set hot even with dozens of other builders on the host.
-const FILE_HASH_SHARD_MAX_ENTRIES = 16_000
+const FILE_HASH_SHARD_MAX_ENTRIES = 48_000
 const FILE_HASH_SHARD_DIR = join(
   homedir(),
   '.cache/contrast-tasks/library-inputs-file-hash-v3',
@@ -1271,6 +1271,110 @@ export function parseViteBuildInputs(
     resolutions,
     commands,
   }
+}
+
+export type BuildInputsScanCache = {
+  files: Map<string, string | null>
+  dirs: Map<string, string | null>
+  commands: Map<string, string | null>
+  hotInputs: Set<string>
+  hotDirs: Set<string>
+}
+
+export function createBuildInputsScanCache(): BuildInputsScanCache {
+  return {
+    files: new Map(),
+    dirs: new Map(),
+    commands: new Map(),
+    hotInputs: new Set(),
+    hotDirs: new Set(),
+  }
+}
+
+export function isViteBuildInputsCurrent(
+  outDir: string,
+  recordName = 'peach-build-inputs.json',
+  scanCache?: BuildInputsScanCache,
+): boolean {
+  const path = join(outDir, '.vite', recordName)
+  let raw: unknown
+  try {
+    raw = JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return false
+  }
+  if (!isRecord(raw) || !isRecord(raw.inputs) || !isRecord(raw.directories)) return false
+  if (scanCache) {
+    for (const rel of scanCache.hotInputs) {
+      if (!Object.hasOwn(raw.inputs, rel)) continue
+      const expected = raw.inputs[rel]
+      const abs = resolve(repositoryRoot, rel)
+      const observed = scanCache.files.get(abs)
+      if (observed !== undefined && observed !== expected) return false
+    }
+    if (typeof raw.root === 'string' && !isAbsolute(raw.root)) {
+      const packageRoot = resolve(repositoryRoot, raw.root)
+      for (const rel of scanCache.hotDirs) {
+        if (!Object.hasOwn(raw.directories, rel)) continue
+        const expected = raw.directories[rel]
+        const abs = resolve(repositoryRoot, rel)
+        const key = `${packageRoot}\0${abs}`
+        const observed = scanCache.dirs.get(key)
+        if (observed !== undefined && observed !== expected) return false
+      }
+    }
+  }
+  let record: { root: string } & ProducerBuildInputs
+  try {
+    record = parseViteBuildInputs(raw, path)
+  } catch {
+    return false
+  }
+  const platformKey = `${process.platform}-${process.arch}`
+  for (const { command, cwd, resolved, platform, searchPath } of record.commands ?? []) {
+    if (platform !== platformKey) return false
+    const cmdKey = `${command}\0${cwd}\0${searchPath ?? ''}`
+    let selected = scanCache?.commands.get(cmdKey)
+    if (selected === undefined) {
+      selected = resolveBuildCommand(command, cwd, searchPath)
+      scanCache?.commands.set(cmdKey, selected)
+    }
+    if (selected !== resolved) return false
+  }
+  const portableKey = (abs: string) => {
+    const local = relative(repositoryRoot, abs)
+    return local === '..' || local.startsWith(`..${sep}`) || isAbsolute(local)
+      ? abs
+      : local || '.'
+  }
+  const inputs = Object.entries(record.inputs)
+  for (const dependencies of [false, true]) {
+    for (const [abs, hash] of inputs) {
+      if (abs.includes(`${sep}node_modules${sep}`) !== dependencies) continue
+      let observed = scanCache?.files.get(abs)
+      if (observed === undefined) {
+        observed = fileHash(abs)
+        scanCache?.files.set(abs, observed)
+      }
+      if (observed !== hash) {
+        scanCache?.hotInputs.add(portableKey(abs))
+        return false
+      }
+    }
+  }
+  for (const [abs, hash] of Object.entries(record.directories)) {
+    const key = `${record.root}\0${abs}`
+    let observed = scanCache?.dirs.get(key)
+    if (observed === undefined) {
+      observed = directoryHash(abs, record.root, repositoryRoot)
+      scanCache?.dirs.set(key, observed)
+    }
+    if (observed !== hash) {
+      scanCache?.hotDirs.add(portableKey(abs))
+      return false
+    }
+  }
+  return true
 }
 
 export function requireViteBuildInputs(

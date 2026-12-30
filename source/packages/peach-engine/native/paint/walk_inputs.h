@@ -8,10 +8,8 @@
 class SkCanvas;
 class SkSurface;
 
-#if defined(__ANDROID__)
 class SkPicture;
 const SkPicture* peach_scene_picture(int slot);
-#endif
 
 int peach_paint_walk(
     SkCanvas* canvas, SkSurface* surface, int slot, int self, double childX, double childY,

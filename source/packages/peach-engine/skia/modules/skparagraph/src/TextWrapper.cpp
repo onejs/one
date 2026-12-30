@@ -3,6 +3,7 @@
 #include "modules/skparagraph/src/TextWrapper.h"
 
 #include <optional>
+#include <string_view>
 
 namespace skia {
 namespace textlayout {
@@ -65,7 +66,8 @@ SkScalar TextWrapper::edgeLetterSpacing(const Cluster* first, const Cluster* end
 
 // Since we allow cluster clipping when they don't fit
 // we have to work with stretches - parts of clusters
-void TextWrapper::lookAhead(SkScalar& maxWidth, Cluster* endOfClusters, bool applyRoundingHack) {
+void TextWrapper::lookAhead(SkScalar& maxWidth, Cluster* endOfClusters, bool applyRoundingHack,
+                            bool allowSoftHyphenBackoff) {
 
     reset();
     fEndLine.metrics().clean();
@@ -76,6 +78,31 @@ void TextWrapper::lookAhead(SkScalar& maxWidth, Cluster* endOfClusters, bool app
     LineBreakerWithLittleRounding breaker(maxWidth, applyRoundingHack);
     Cluster* nextNonBreakingSpace = nullptr;
     SkScalar trailingSpaces = 0;
+    const auto paraText = fParagraph->text();
+    const bool trackSoftHyphens = fTrackSoftHyphens && allowSoftHyphenBackoff;
+    TextStretch lastFittingWords;
+    lastFittingWords.startFrom(fEndLine.startCluster(), fEndLine.startPos());
+    auto softHyphenAdvance = [&](const Cluster* c) -> SkScalar {
+        if (!c || !c->isSoftHyphen() || c->textRange().end >= paraText.size()) {
+            return 0;
+        }
+        return c->run().font().measureText("-", 1, SkTextEncoding::kUTF8);
+    };
+    auto recordFittingBreak = [&](TextStretch& stretch) {
+        if (!trackSoftHyphens || stretch.empty()) return;
+        const Cluster* last = stretch.endCluster();
+        if (!last->isSoftHyphen()) {
+            lastFittingWords = stretch;
+            return;
+        }
+        const SkScalar widthWithHyphen =
+                stretch.width() + softHyphenAdvance(last) -
+                this->edgeLetterSpacing(fEndLine.startCluster(), last + 1);
+        if (!breaker.breakLine(widthWithHyphen)) {
+            lastFittingWords = stretch;
+        }
+    };
+    bool brokeOnWidth = false;
     for (auto cluster = fEndLine.endCluster(); cluster < endOfClusters; ++cluster) {
         if (auto constraints = fParagraph->lineConstraints()) {
             maxWidth = constraints->advance(fEndLine.startCluster()->textRange().start,
@@ -93,17 +120,20 @@ void TextWrapper::lookAhead(SkScalar& maxWidth, Cluster* endOfClusters, bool app
                 fClusters.extend(cluster);
                 fMinIntrinsicWidth = std::max(fMinIntrinsicWidth, this->getClustersTrimmedWidth());
                 fWords.extend(fClusters);
+                recordFittingBreak(fWords);
                 continue;
             } else if (separateWord(cluster)) {
                 if (!fClusters.empty()) {
                     // Placeholder ends the previous word
                     fMinIntrinsicWidth = std::max(fMinIntrinsicWidth, this->getClustersTrimmedWidth());
                     fWords.extend(fClusters);
+                    recordFittingBreak(fWords);
                 }
 
                 if (cluster->width() - this->edgeLetterSpacing(cluster, cluster + 1) > maxWidth && fWords.empty()) {
                     if (fParagraph->paragraphStyle().keepOverlongWords()) {
                         fWords.extend(cluster);
+                        recordFittingBreak(fWords);
                         continue;
                     }
                     // Placeholder is the only text and it's longer than the line;
@@ -114,6 +144,7 @@ void TextWrapper::lookAhead(SkScalar& maxWidth, Cluster* endOfClusters, bool app
                 } else {
                     // Placeholder does not fit the line; it will be considered again on the next line
                 }
+                brokeOnWidth = true;
                 break;
             }
 
@@ -142,9 +173,11 @@ void TextWrapper::lookAhead(SkScalar& maxWidth, Cluster* endOfClusters, bool app
                     fMinIntrinsicWidth = std::max(fMinIntrinsicWidth, this->getClustersTrimmedWidth());
                     if (fClusters.endOfWord() && !fHardLineBreak) {
                         fWords.extend(fClusters);
+                        recordFittingBreak(fWords);
                         continue;
                     }
                 }
+                brokeOnWidth = true;
                 break;
             }
 
@@ -163,6 +196,7 @@ void TextWrapper::lookAhead(SkScalar& maxWidth, Cluster* endOfClusters, bool app
                     fClusters.extend(cluster);
                     fTooLongCluster = true;
                 }
+                brokeOnWidth = true;
                 break;
             }
             bool nonNegative = true;
@@ -202,11 +236,13 @@ void TextWrapper::lookAhead(SkScalar& maxWidth, Cluster* endOfClusters, bool app
                         fMinIntrinsicWidth = std::max(fMinIntrinsicWidth, nextShortWordLength -
                             this->edgeLetterSpacing(fClusters.startCluster(), nextNonBreakingSpace + 1));
                         fWords.extend(fClusters);
+                        recordFittingBreak(fWords);
                     } else {
                         // We can place the short word on the next line
                         fClusters.clean();
                     }
                     // Either way we are not in "word is too long" situation anymore
+                    brokeOnWidth = true;
                     break;
                 }
                 // If the word is too long we can break it right now and hope it's enough
@@ -228,6 +264,7 @@ void TextWrapper::lookAhead(SkScalar& maxWidth, Cluster* endOfClusters, bool app
                 fTooLongCluster = true;
                 fTooLongWord = true;
             }
+            brokeOnWidth = true;
             break;
         }
 
@@ -236,11 +273,13 @@ void TextWrapper::lookAhead(SkScalar& maxWidth, Cluster* endOfClusters, bool app
                 // Placeholder ends the previous word (placeholders are ignored in trimming)
                 fMinIntrinsicWidth = std::max(fMinIntrinsicWidth, getClustersTrimmedWidth());
                 fWords.extend(fClusters);
+                recordFittingBreak(fWords);
             }
 
             // Placeholder is separate word and its width now is counted in minIntrinsicWidth
             fMinIntrinsicWidth = std::max(fMinIntrinsicWidth, cluster->width() - this->edgeLetterSpacing(cluster, cluster + 1));
             fWords.extend(cluster);
+            recordFittingBreak(fWords);
         } else {
             fClusters.extend(cluster);
 
@@ -248,12 +287,27 @@ void TextWrapper::lookAhead(SkScalar& maxWidth, Cluster* endOfClusters, bool app
             if (fClusters.endOfWord() && !(cluster->run().isPlaceholder() && cluster->width() < 0)) {
                 fMinIntrinsicWidth = std::max(fMinIntrinsicWidth, getClustersTrimmedWidth());
                 fWords.extend(fClusters);
+                recordFittingBreak(fWords);
             }
         }
 
         if ((fHardLineBreak = cluster->isHardBreak())) {
             // Stop at the hard line break
             break;
+        }
+    }
+    if (trackSoftHyphens && brokeOnWidth && !fHardLineBreak && !fWords.empty()) {
+        const Cluster* last = fWords.endCluster();
+        if (last->isSoftHyphen()) {
+            const SkScalar widthWithHyphen =
+                    fWords.width() + softHyphenAdvance(last) -
+                    this->edgeLetterSpacing(fEndLine.startCluster(), last + 1);
+            if (breaker.breakLine(widthWithHyphen) && !lastFittingWords.empty()) {
+                fWords = lastFittingWords;
+                fClusters.clean();
+                fTooLongWord = false;
+                fTooLongCluster = false;
+            }
         }
     }
 }
@@ -369,6 +423,11 @@ void TextWrapper::breakTextIntoLines(ParagraphImpl* parent,
     if (span.empty()) {
         return;
     }
+    const auto paraText = parent->text();
+    fTrackSoftHyphens =
+            parent->paragraphStyle().getRenderSoftHyphens() &&
+            std::string_view(paraText.data(), paraText.size()).find("\xC2\xAD") !=
+                    std::string_view::npos;
     auto maxLines = parent->paragraphStyle().getMaxLines();
     auto align = parent->paragraphStyle().effective_align();
     auto unlimitedLines = maxLines == std::numeric_limits<size_t>::max();
@@ -432,10 +491,10 @@ void TextWrapper::breakTextIntoLines(ParagraphImpl* parent,
         SkScalar lineWidth = constraints ? constraints->width(lineStart, lineStart, 0) : maxWidth;
         bool lastLine;
         for (;;) {
-            if (constraints) constraints->startLine(lineStart);
-            this->lookAhead(lineWidth, end, parent->getApplyRoundingHack());
             lastLine = (hasEllipsis && unlimitedLines) || fLineNumber >= maxLines;
             needEllipsis = hasEllipsis && !endlessLine && lastLine;
+            if (constraints) constraints->startLine(lineStart);
+            this->lookAhead(lineWidth, end, parent->getApplyRoundingHack(), !needEllipsis);
             this->moveForward(needEllipsis);
             // a missing ligature can leave several glyph clusters in one grapheme.
             const auto continuesGrapheme = [&](Cluster* cluster) {

@@ -64,19 +64,67 @@ bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
         materialIndex_.lookup(0) = {0, i};
     }
   } else if (*lastTick == before.number && now.capacity == before.capacity &&
-      now.extent == before.extent && !fresh_ && missingAssets.empty()) {
+      now.extent == before.extent && !fresh_ && missingAssets.empty() &&
+      now.columns.size() == before.columns.size()) {
     // a new instance suppresses interpolation for just one tick. poses and
     // tints stream independently of batch membership.
-    const auto same = [&](const Column& col, const Column& previous) {
-      if (col.dirty.first >= col.dirty.end) return true;
+    const Column* instCounts = nullptr;
+    const Column* prevInstCounts = nullptr;
+    bool unchanged = true;
+    for (size_t c = 0; c < now.columns.size(); ++c) {
+      const auto& col = now.columns[c];
+      const auto& previous = before.columns[c];
+      if (col.dirty.first >= col.dirty.end) continue;
       const auto component = col.layout.component;
       const auto field = col.layout.field;
+      if (component == schema.instances && field == 2) {
+        instCounts = &col;
+        prevInstCounts = &previous;
+        continue;
+      }
       const bool affectsBatch = component == PEACH_WORLD_ENTITIES || component == schema.layers ||
           (component == schema.model && field < 2) ||
-          ((component == schema.instances || component == schema.particles) && field < 3);
-      return !affectsBatch || col.bytes == previous.bytes;
-    };
-    if (std::ranges::equal(now.columns, before.columns, same)) return false;
+          (component == schema.instances && field < 2) ||
+          (component == schema.particles && field < 3);
+      if (!affectsBatch) continue;
+      if (col.bytes.size() != previous.bytes.size()) {
+        unchanged = false;
+        break;
+      }
+      const size_t stride = col.layout.stride;
+      const size_t first = size_t(col.dirty.first) * stride;
+      const size_t end = std::min(size_t(std::min(col.dirty.end, now.extent)) * stride, col.bytes.size());
+      if (first < end && std::memcmp(col.bytes.data() + first, previous.bytes.data() + first, end - first)) {
+        unchanged = false;
+        break;
+      }
+    }
+    if (unchanged) {
+      if (!instCounts) return false;
+      const uint32_t end = std::min(instCounts->dirty.end, now.extent);
+      bool patchable = true;
+      for (uint32_t i = instCounts->dirty.first; i < end; ++i) {
+        const uint32_t nextCount = word(instCounts, i), prevCount = word(prevInstCounts, i);
+        if (nextCount != prevCount && (!nextCount || !prevCount)) {
+          patchable = false;
+          break;
+        }
+      }
+      if (patchable) {
+        const auto mask = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_MASK);
+        for (auto& batch : groups) {
+          const uint32_t row = batch.offset & 0xfffff;
+          if (!batch.direct || present(mask, schema.particles, row)) continue;
+          const uint32_t nextCount = word(instCounts, row);
+          if (batch.level != UINT32_MAX && nextCount != batch.count) {
+            patchable = false;
+            break;
+          }
+          batch.count = nextCount;
+        }
+        if (patchable) return false;
+      }
+    }
   }
   fresh_ = false;
   models_.clear();
@@ -126,7 +174,8 @@ bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
     if (present(mask, schema.billboard, index)) entry |= kBillboard;
     if (present(mask, schema.noShadowReceive, index)) entry |= kNoShadowReceive;
     if (word(ids, index) != word(lastIds, index) || !present(lastMask, schema.transform, index) ||
-        !present(lastMask, render, index)) {
+        !present(lastMask, render, index) ||
+        present(lastMask, schema.hidden, index) || present(lastMask, schema.inheritedHidden, index)) {
       entry |= kFresh;
       fresh_ = true;
     }

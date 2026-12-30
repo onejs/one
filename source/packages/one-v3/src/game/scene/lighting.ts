@@ -56,15 +56,29 @@ struct ClusterParams {
     maxP = vec3f(max(hi * zNear, hi * zFar) * slope, -zNear);
   }
 
+  let boxCenter = (minP + maxP) * 0.5;
+  let boxRadius = length(maxP - boxCenter) + 1e-4;
   let base = cid * params.maxPerCluster;
   var count = 0u;
   for (var i = 0u; i < params.lightCount; i++) {
-    let l = lights[i];
-    let vp = (params.view * vec4f(l.posRange.xyz, 1.0)).xyz;
-    let r = l.posRange.w;
+    let pr = lights[i].posRange;
+    let vp = (params.view * vec4f(pr.xyz, 1.0)).xyz;
+    let r = pr.w;
     let closest = clamp(vp, minP, maxP);
     let d = vp - closest;
     if (dot(d, d) <= r * r) {
+      let ok = lights[i].outerKindShadowLayers;
+      if (ok.y == 1u) {
+        let outerCos = bitcast<f32>(ok.x);
+        if (outerCos > 0.0) {
+          let vd = (params.view * vec4f(lights[i].dirInner.xyz, 0.0)).xyz;
+          let outerSin = sqrt(max(0.0, 1.0 - outerCos * outerCos));
+          let v = boxCenter - vp;
+          let v1Len = dot(v, vd);
+          let distClosest = outerCos * sqrt(max(dot(v, v) - v1Len * v1Len, 0.0)) - v1Len * outerSin;
+          if (distClosest > boxRadius || v1Len > boxRadius + r || v1Len < -boxRadius) { continue; }
+        }
+      }
       if (count < params.maxPerCluster) {
         clusterIndices[base + count] = i;
         count++;

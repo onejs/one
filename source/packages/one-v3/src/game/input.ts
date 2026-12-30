@@ -127,25 +127,19 @@ export function actions(map: ActionMap): Resource<Values> {
   return res
 }
 
+type ActivePad = { axes: number[]; triggers: number[]; buttons: number }
+
 const deadzone = (value: number, zone: number) => (Math.abs(value) < zone ? 0 : value)
 
 // folds this tick's Key and GamepadInput messages into keys, Gamepad and actions
 function update(world: World) {
-  let state = world.get(keys)
-  if (!(state instanceof KeyState) || state === keys.initial)
-    world.set(keys, (state = new KeyState()))
+  const held = world.get(keys)
+  const state = held instanceof KeyState && held !== keys.initial ? held : new KeyState()
+  if (state !== held) world.set(keys, state)
   state.down.clear()
   state.up.clear()
-  for (const { phase, code, repeat } of world.read(Key)) {
-    if (repeat) continue
-    if (phase === 'down') {
-      state.held.add(code)
-      state.down.add(code)
-    } else if (state.held.delete(code)) state.up.add(code)
-  }
-
   const samples = world.read(GamepadInput)
-  let pad: { axes: number[]; triggers: number[]; buttons: number } | undefined
+  let pad: ActivePad | undefined
   for (const row of world.query(Gamepad)) {
     const g = row.get(Gamepad)
     const sample = samples.find((s) => s.index === g.index)
@@ -158,6 +152,28 @@ function update(world: World) {
     if (sample && !pad) pad = { axes, triggers, buttons: g.buttons }
   }
 
+  // a whole tap can arrive between ticks. fold the bindings in event order
+  // so a second key for an already held action does not fire it again.
+  const events = world.read(Key)
+  for (let i = 0; i < Math.max(1, events.length); i++) {
+    const event = events[i]
+    if (event && !event.repeat) {
+      const { phase, code } = event
+      if (phase === 'down') {
+        state.held.add(code)
+        state.down.add(code)
+      } else if (state.held.delete(code)) state.up.add(code)
+    }
+    updateActions(world, state, pad, i === 0)
+  }
+}
+
+function updateActions(
+  world: World,
+  state: KeyState,
+  pad: ActivePad | undefined,
+  first: boolean,
+) {
   for (const { map, res } of actionMaps) {
     let values = world.get(res)
     if (values === res.initial) world.set(res, (values = structuredClone(values)))
@@ -184,8 +200,10 @@ function update(world: World) {
         const pressed =
           (action.keys ?? []).some((code) => state.pressed(code)) ||
           !!(pad && pad.buttons & bit)
-        button.justPressed = pressed && !button.pressed
-        button.justReleased = !pressed && button.pressed
+        button.justPressed =
+          (pressed && !button.pressed) || (!first && button.justPressed)
+        button.justReleased =
+          (!pressed && button.pressed) || (!first && button.justReleased)
         button.pressed = pressed
       }
     }

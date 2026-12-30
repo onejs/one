@@ -1220,18 +1220,20 @@ SkScalerContext_FreeType::SkScalerContext_FreeType(const SkTypeface_FreeType& re
     if ((fRec.fFlags & SkScalerContext::kIosTextMask_Flag) &&
         FT_IS_SCALABLE(fFaceRec->fFace)) {
         hb_font_t* source = fFaceRec->iosOutlineFont();
-        fOutlineFont = hb_font_create(hb_font_get_face(source));
-        hb_ot_font_set_funcs(fOutlineFont);
-        hb_font_set_scale(fOutlineFont, fFaceRec->fFace->units_per_EM * 64,
-                                       fFaceRec->fFace->units_per_EM * 64);
-        unsigned int count = 0;
-        const float* coords = hb_font_get_var_coords_design(source, &count);
-        hb_font_set_var_coords_design(fOutlineFont, coords, count);
         if (fRec.fFlags & SkScalerContext::kEmbolden_Flag) {
+            fOutlineFont = hb_font_create(hb_font_get_face(source));
+            hb_ot_font_set_funcs(fOutlineFont);
+            hb_font_set_scale(fOutlineFont, fFaceRec->fFace->units_per_EM * 64,
+                                           fFaceRec->fFace->units_per_EM * 64);
+            unsigned int count = 0;
+            const float* coords = hb_font_get_var_coords_design(source, &count);
+            hb_font_set_var_coords_design(fOutlineFont, coords, count);
             hb_font_set_synthetic_bold(fOutlineFont, 1.0f / SK_OUTLINE_EMBOLDEN_DIVISOR,
                                                     1.0f / SK_OUTLINE_EMBOLDEN_DIVISOR, true);
+            hb_font_make_immutable(fOutlineFont);
+        } else {
+            fOutlineFont = hb_font_reference(source);
         }
-        hb_font_make_immutable(fOutlineFont);
     }
     fFTSize = ftSize.release();
     fFace = fFaceRec->fFace.get();
@@ -1368,6 +1370,23 @@ SkScalerContext::GlyphMetrics SkScalerContext_FreeType::generateMetrics(const Sk
     SkAutoMutexExclusive  ac(f_t_mutex());
 
     GlyphMetrics mx(glyph.maskFormat());
+
+    if (fOutlineFont && fFTSize && fDoLinearMetrics && !this->isVertical() &&
+        mx.maskFormat == SkMask::kA8_Format &&
+        !FT_HAS_COLOR(fFace) && !FT_HAS_FIXED_SIZES(fFace) &&
+#ifdef FT_FACE_FLAG_SVG
+        !(fFace->face_flags & FT_FACE_FLAG_SVG) &&
+#endif
+        glyph.getGlyphID() < static_cast<uint32_t>(fFace->num_glyphs) &&
+        glyph.getGlyphID() < fFaceRec->fIosHorizontalAdvances.size()) {
+        const SkScalar advance = fFaceRec->fIosHorizontalAdvances[glyph.getGlyphID()] *
+                                 fScale.x() / fFace->units_per_EM;
+        mx.advance.fX = fMatrix22Scalar.getScaleX() * advance;
+        mx.advance.fY = fMatrix22Scalar.getSkewY() * advance;
+        mx.bounds = peach_text::outlineBounds(fOutlineFont, glyph.getGlyphID(),
+                                              this->iosOutlineMatrix(glyph));
+        return mx;
+    }
 
     if (this->setupSize()) {
         return mx;
@@ -1546,8 +1565,8 @@ SkScalerContext::GlyphMetrics SkScalerContext_FreeType::generateMetrics(const Sk
     }
 
     if (fOutlineFont && !haveLayers && mx.maskFormat == SkMask::kA8_Format) {
-        mx.bounds = peach_text::outline(fOutlineFont, glyph.getGlyphID(),
-                                        this->iosOutlineMatrix(glyph)).getBounds();
+        mx.bounds = peach_text::outlineBounds(fOutlineFont, glyph.getGlyphID(),
+                                              this->iosOutlineMatrix(glyph));
     }
 
 #ifdef ENABLE_GLYPH_SPEW
@@ -1558,6 +1577,16 @@ SkScalerContext::GlyphMetrics SkScalerContext_FreeType::generateMetrics(const Sk
 
 void SkScalerContext_FreeType::generateImage(const SkGlyph& glyph, void* imageBuffer) {
     SkAutoMutexExclusive  ac(f_t_mutex());
+
+    if (fOutlineFont && fFTSize && !this->isVertical() &&
+        glyph.maskFormat() == SkMask::kA8_Format &&
+        glyph.extraBits() != ScalerContextBits::COLRv0 &&
+        glyph.extraBits() != ScalerContextBits::COLRv1 &&
+        glyph.extraBits() != ScalerContextBits::SVG) {
+        sk_bzero(imageBuffer, glyph.imageSize());
+        peach_text::raster(fOutlineFont, this->iosOutlineMatrix(glyph), glyph, imageBuffer);
+        return;
+    }
 
     if (this->setupSize()) {
         sk_bzero(imageBuffer, glyph.imageSize());

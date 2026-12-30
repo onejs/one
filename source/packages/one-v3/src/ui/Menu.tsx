@@ -32,7 +32,7 @@ import { PopupSheet } from './popupSheet'
 import { changeDetails } from './primitives/changeDetails'
 import { useFlag } from './primitives/flag'
 import { tabbableBeside } from './primitives/focus'
-import { aimAt } from './primitives/hoverBridge'
+import { AIM_REST_MS, aimAt, createTimer } from './primitives/hoverBridge'
 import { listIndex, pageSize } from './primitives/listNavigation'
 import {
   placementStyle,
@@ -216,9 +216,6 @@ function useMenuEngine(
   )
 }
 
-// floating ui's safePolygon closes a submenu once the pointer stops this long short of it
-const AIM_REST_MS = 40
-
 function createSubmenuSlot(): SubmenuSlot {
   let current: { triggerId: string; close: () => void } | undefined
   let heading: ((x: number, y: number, t: number) => boolean) | undefined
@@ -391,6 +388,17 @@ export function Trigger({
         if (bar && !disabled && event.pointerType === 'mouse') {
           bar.switchTo(menu.triggerId, event)
         }
+      },
+      onPointerMove: (event: PointerEvent<HTMLElement>) => {
+        if (bar && !disabled && event.pointerType === 'mouse') {
+          bar.switchTo(menu.triggerId, event)
+        }
+      },
+      onPointerLeave: (event: PointerEvent<HTMLElement>) => {
+        if (!bar || event.pointerType !== 'mouse') return
+        const popup = menu.open ? document.getElementById(menu.popupId) : null
+        const { clientX: x, clientY: y, timeStamp } = event
+        bar.leave(popup ? aimAt({ x, y, timeStamp }, popup) : undefined)
       },
     },
     props,
@@ -828,18 +836,6 @@ export function SubmenuRoot({ children, ...props }: MenuSubmenuRootProps) {
       <MenuContext value={menu}>{children}</MenuContext>
     </ParentMenuContext>
   )
-}
-
-function createTimer() {
-  let timer: number | undefined
-  const cancel = () => clearTimeout(timer)
-  return {
-    start: (run: () => void, ms: number) => {
-      cancel()
-      timer = window.setTimeout(run, ms)
-    },
-    cancel,
-  }
 }
 
 // base ui's submenu trigger opens after the pointer rests on it for 100ms

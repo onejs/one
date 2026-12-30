@@ -198,6 +198,8 @@ type Results = {
   timer: number
   animationFrame: number
   socketOpen: number
+  passkeysCreate: Promise<string | null>
+  passkeysGet: Promise<string | null>
   resourceCreate: number
   platformValue: string
   addRecognizer: PeachRecognizer
@@ -211,6 +213,7 @@ type Value =
   | AnyHybridObject
   | bigint
   | string
+  | null
   | Uint8Array
   | ((update: MarkdownUpdate) => void)
   | typeof publishKeyboardEvent

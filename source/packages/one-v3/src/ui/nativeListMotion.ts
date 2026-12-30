@@ -16,6 +16,7 @@ export function nativeLayoutDriver(driver: LayoutDriver | null | undefined) {
     const { duration, easing = [0, 0, 1, 1] } = driver.config
     return [1, 0, 0, 1, duration, ...easing, 0]
   }
+  if (driver.kind === 'decay') throw new Error('a list layout cannot use a decay')
   const { stiffness, damping, mass, durationMs, velocity } = resolveSpring(
     0,
     1,

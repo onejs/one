@@ -110,7 +110,7 @@ using peach::apple::OffMainShaderDraw;
 @end
 
 @implementation PeachGPUView
-+ (Class)layerClass { return CAMetalLayer.class; }
++ (Class)layerClass { return PeachWorldLayer.class; }
 - (void)dealloc {
   if (diagnosticAnimated) PeachDiagnosticAnimation(false);
   shaderClock.stop();

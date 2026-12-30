@@ -18,6 +18,7 @@ std::optional<std::string> ClientListeners::publish(const Value& value) {
 void PermissionClient::retain(const Value& snapshot) {
   auto statuses = Value::object();
   for (const auto& permission : snapshot.get("permissions").items) statuses.set(permission.get("kind").text, permission.get("status"));
+  statuses.set("notificationSettings", snapshot.get("notifications"));
   statuses_.set(snapshot.get("platform").text + '\0' + snapshot.get("appId").text, std::move(statuses));
 }
 Reply PermissionClient::capture() {
@@ -56,9 +57,10 @@ Future PermissionClient::call(unsigned operation, Value args) {
   else return Future::rejected(host_.scheduler, "unknown app settings operation");
   return request(std::move(message), operation == 5 ? "completed" : "app-settings", operation == 5 ? "" : "snapshot");
 }
-Reply PermissionClient::readStatus(std::string app, std::string kind) {
+Reply PermissionClient::readStatus(std::string app, std::string kind, bool notificationSettings) {
   const auto statuses = statuses_.get(host_.platform() + '\0' + app);
   if (!statuses) return {{}, "system permission status snapshot has not been prepared"};
+  if (notificationSettings && kind == "notifications") return {statuses->get("notificationSettings"), {}};
   const auto& status = statuses->get(kind);
   if (status.defined() && status.kind != PEACH_SERVICE_NULL) return {status, {}};
   const auto entry = permissionCatalogEntry(kind);

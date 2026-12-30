@@ -3,12 +3,14 @@ import {
   accessibilityAction,
 } from '@one/runtime/native/accessibility'
 import { nativeRef } from '@one/runtime/native/ref'
+import { tagForInstance } from '@one/runtime/native/tags'
 import { nativeLayoutEvent } from '@one/runtime/native/view-host'
 import {
   DEFAULT_PARAGRAPH,
   Ellipsize,
   GestureState,
   RecognizerKind,
+  type PeachGestureEvent,
 } from '@one/runtime/web/coreContract'
 import { Text as CoreText, type PeachInstance } from '@one/runtime/web/react-client'
 import { forwardRef, useImperativeHandle, useRef } from 'react'
@@ -16,6 +18,31 @@ import { useNativeResponder } from './gesture-responder'
 import type { TextProps } from './Text'
 
 const tap = { kind: RecognizerKind.tap }
+
+function pressEvent(target: number | null, gesture?: PeachGestureEvent) {
+  let defaultPrevented = false
+  return {
+    target,
+    currentTarget: target,
+    nativeEvent: {
+      target,
+      identifier: 0,
+      locationX: gesture?.x ?? 0,
+      locationY: gesture?.y ?? 0,
+      pageX: gesture?.surfaceX ?? 0,
+      pageY: gesture?.surfaceY ?? 0,
+      timestamp: gesture?.timeMs ?? performance.now(),
+    },
+    get defaultPrevented() {
+      return defaultPrevented
+    },
+    preventDefault() {
+      defaultPrevented = true
+    },
+    stopPropagation() {},
+    persist() {},
+  }
+}
 
 export const NativeText = forwardRef<unknown, TextProps>(function NativeText(props, ref) {
   const instance = useRef<PeachInstance>(null)
@@ -25,7 +52,10 @@ export const NativeText = forwardRef<unknown, TextProps>(function NativeText(pro
   const { allowFontScaling, maxFontSizeMultiplier, dynamicTypeRamp } = props
   const accessibilityProps = {
     ...props,
-    onAccessibilityTap: props.onAccessibilityTap ?? props.onPress,
+    onAccessibilityTap:
+      props.onAccessibilityTap ??
+      (props.onPress &&
+        ((event: { target: number }) => props.onPress?.(pressEvent(event.target)))),
   }
   const paragraph =
     numberOfLines == null &&
@@ -87,7 +117,8 @@ export const NativeText = forwardRef<unknown, TextProps>(function NativeText(pro
         responder.recognizer
           ? undefined
           : (event) => {
-              if (event.state === GestureState.ended) props.onPress?.()
+              if (event.state === GestureState.ended && instance.current)
+                props.onPress?.(pressEvent(tagForInstance(instance.current), event))
             }
       }
     >

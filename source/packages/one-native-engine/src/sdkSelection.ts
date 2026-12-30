@@ -1598,7 +1598,14 @@ export function discoverOneSdkSelectionWithDiagnostics(
       })
     }
 
+    // functions on the way in, each with whether it called itself
+    const evaluating = new Map<FnNode, boolean>()
     const evalFunction = (fn: FnNode, parentScope: Scope) => {
+      if (evaluating.has(fn)) {
+        evaluating.set(fn, true)
+        return
+      }
+      evaluating.set(fn, false)
       let fnScope = mod.fnScopes.get(fn)
       if (!fnScope) {
         fnScope = makeScope(parentScope)
@@ -1621,6 +1628,7 @@ export function discoverOneSdkSelectionWithDiagnostics(
       }
       const ret = mod.fnReturnTaints.get(fn) ?? new Set<string>()
       mod.fnReturnTaints.set(fn, ret)
+      const known = ret.size
       if (fn.body) {
         if (fn.body.type === 'BlockStatement') {
           evalBlock(fn.body.body, fnScope, ret)
@@ -1629,6 +1637,9 @@ export function discoverOneSdkSelectionWithDiagnostics(
           if (mergeTaint(ret, exprTaint)) notifyImporters()
         }
       }
+      // the calls it made to itself saw only what it was known to return by then
+      if (evaluating.get(fn) && ret.size > known) enqueue(mod.module.id)
+      evaluating.delete(fn)
     }
 
     const notifyImporters = () => {

@@ -198,6 +198,7 @@
     "./web/portal": "./src/web/portal.tsx",
     "./web/react-client": "./src/web/react-client.ts",
     "./web/react-list": "./src/web/react-list.ts",
+    "./web/render-errors": "./src/web/render-errors.ts",
     "./web/rn-inline-style": "./src/web/rn-inline-style.ts",
     "./web/standalone-wasm-link": "./src/web/standalone-wasm-link.ts",
     "./web/text-contract": "./src/web/text-contract.ts",

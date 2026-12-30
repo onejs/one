@@ -109,6 +109,13 @@ const evictListeners = new Set<(record: AssetRecord) => void>()
 let notifyPending = false
 let sweepPending = false
 let frameCounter = 0
+let assetsRevision = 0
+let cachedRevision = -1
+let cachedStats: AssetMemoryStats | undefined
+const cachedWorldRefs: WeakRef<World>[] = []
+const cachedWorldEpochs: number[] = []
+let poolCpuTotals: number[] = []
+let poolGpuTotals: number[] = []
 
 const AssetEvent: Message<AssetEventPayload> = message<AssetEventPayload>()
 
@@ -145,12 +152,18 @@ export function attachWorldAssets(world: World) {
     worldRefs.set(world, ref)
     releasedWorlds.register(world, ref)
   }
-  attachedWorlds.add(ref)
+  if (!attachedWorlds.has(ref)) {
+    attachedWorlds.add(ref)
+    assetsRevision++
+  }
   return () => detachWorld(ref)
 }
 
 function detachWorld(ref: WeakRef<World>) {
-  if (attachedWorlds.delete(ref)) scheduleSweep()
+  if (attachedWorlds.delete(ref)) {
+    assetsRevision++
+    scheduleSweep()
+  }
 }
 
 // uses reflects the last sweep. count the current entities once for a batch of releases.
@@ -180,6 +193,7 @@ export function pool(budget: PoolBudget = {}): number {
     cpuBudget: budget.cpu ?? Infinity,
     gpuBudget: budget.gpu ?? Infinity,
   })
+  assetsRevision++
   return id
 }
 
@@ -250,6 +264,7 @@ export class AssetStore<T> {
         const current = () => settledRecord(id)?.state === 'loading' && attempt === latest
         record.state = 'loading'
         record.error = undefined
+        assetsRevision++
         try {
           const value = await dataOrLoader()
           if (!current()) return options.onDrop?.(value)
@@ -259,17 +274,20 @@ export class AssetStore<T> {
           if (!current()) return
           record.state = 'failed'
           record.error = error instanceof Error ? error.message : String(error)
+          assetsRevision++
           emitAssetEvent({ id, state: 'failed', error: record.error })
           return
         }
         record.state = 'ready'
         record.version++
         record.lastUsedFrame = frameCounter
+        assetsRevision++
         scheduleNotify()
         emitAssetEvent({ id, state: 'ready' })
       }
     }
     records[slot] = record
+    assetsRevision++
     return id
   }
 
@@ -327,6 +345,7 @@ export function ownAssets(owner: AssetRecord, ...ids: number[]) {
     child.owner = owner
     owned.add(child)
   }
+  assetsRevision++
 }
 
 export function hold(id: number) {
@@ -337,6 +356,7 @@ export function hold(id: number) {
   }
   if (rec.owner) hold(rec.owner.id)
   rec.holds++
+  assetsRevision++
   if (rec.state === 'evicted') void rec.load?.()
 }
 
@@ -344,6 +364,7 @@ export function release(id: number): void {
   const rec = lookup(id)
   if (!rec || rec.state === 'released') return
   if (rec.holds > 0) rec.holds--
+  assetsRevision++
   if (rec.owner) {
     if (rec.holds) return release(rec.owner.id)
     rec.owner.owned?.delete(rec)
@@ -394,6 +415,7 @@ export function markUploaded(id: number, gpuBytes: number, dropCpu = true) {
     rec.clearData()
     rec.cpu = 0
   }
+  assetsRevision++
 }
 
 /** @internal notifies renderers that an asset's contents mutated */
@@ -401,6 +423,7 @@ export function touchAsset(id: number) {
   const rec = lookup(id)
   if (!rec) return
   rec.version++
+  assetsRevision++
   scheduleNotify()
 }
 
@@ -411,6 +434,7 @@ function evictRecord(rec: AssetRecord) {
   rec.gpu = 0
   rec.state = wasLoader ? 'evicted' : 'released'
   rec.version++
+  assetsRevision++
   // uses are already counted, so retire the owner's assets before the next export
   if (rec.owned)
     for (const child of rec.owned) {
@@ -451,6 +475,30 @@ export function worldAssetStatus(world: World): { loading: boolean; failed?: str
  * pool budgets via LRU eviction.
  */
 export function syncAssetLifetimes(): AssetMemoryStats {
+  if (
+    !sweepPending &&
+    cachedStats &&
+    cachedRevision === assetsRevision &&
+    cachedWorldRefs.length === attachedWorlds.size
+  ) {
+    let clean = true
+    let i = 0
+    for (const ref of attachedWorlds) {
+      const world = ref.deref()
+      if (
+        !world ||
+        world.assetColumnsExposed ||
+        cachedWorldRefs[i] !== ref ||
+        cachedWorldEpochs[i] !== world.assetRefEpoch
+      ) {
+        clean = false
+        break
+      }
+      i++
+    }
+    if (clean) return cachedStats
+  }
+
   sweepPending = false
   frameCounter++
   for (const rec of records) if (rec) rec.uses = 0
@@ -458,24 +506,50 @@ export function syncAssetLifetimes(): AssetMemoryStats {
   const markUse = (id: number) => {
     const rec = lookup(id)
     if (!rec || rec.state === 'released') return
+    const first = rec.uses === 0
     rec.uses++
     rec.lastUsedFrame = frameCounter
-    if (rec.state === 'evicted') void rec.load?.()
-    if (rec.fallback && rec.state !== 'ready') markUse(rec.fallback)
-    rec.forEachDependency?.(markUse)
+    if (first) {
+      if (rec.state === 'evicted') void rec.load?.()
+      if (rec.fallback && rec.state !== 'ready') markUse(rec.fallback)
+      rec.forEachDependency?.(markUse)
+    }
   }
 
+  cachedWorldRefs.length = 0
+  cachedWorldEpochs.length = 0
   for (const ref of attachedWorlds) {
     const world = ref.deref()
-    if (world) world.forEachReferencedAsset(markUse)
-    else attachedWorlds.delete(ref)
+    if (world) {
+      cachedWorldRefs.push(ref)
+      cachedWorldEpochs.push(world.assetRefEpoch)
+      world.forEachReferencedAsset(markUse)
+    } else attachedWorlds.delete(ref)
   }
 
-  for (const rec of records) {
+  for (let i = 0; i < records.length; i++) {
+    const rec = records[i]
     if (!rec || rec.pool !== 0) continue
     if (rec.state !== 'ready' && !rec.releasing) continue
     if (rec.releasing) rec.releasing = false
     if (!rec.holds && !rec.uses) evictRecord(rec)
+  }
+
+  const poolCount = pools.length
+  if (poolCpuTotals.length < poolCount) {
+    poolCpuTotals = new Array(poolCount).fill(0)
+    poolGpuTotals = new Array(poolCount).fill(0)
+  } else {
+    for (let i = 0; i < poolCount; i++) {
+      poolCpuTotals[i] = 0
+      poolGpuTotals[i] = 0
+    }
+  }
+  for (let i = 0; i < records.length; i++) {
+    const rec = records[i]
+    if (!rec || rec.state !== 'ready') continue
+    poolCpuTotals[rec.pool]! += rec.cpu
+    poolGpuTotals[rec.pool]! += rec.gpu
   }
 
   const poolStats: PoolStats[] = []
@@ -483,23 +557,25 @@ export function syncAssetLifetimes(): AssetMemoryStats {
   let totalGpu = 0
   let anyOver = false
 
-  for (const p of pools) {
-    let cpu = 0
-    let gpu = 0
-    const evictable: AssetRecord[] = []
-    for (const rec of records) {
-      if (!rec || rec.pool !== p.id || rec.state !== 'ready') continue
-      cpu += rec.cpu
-      gpu += rec.gpu
-      if (rec.holds === 0 && rec.uses === 0) evictable.push(rec)
-    }
-    if ((cpu > p.cpuBudget || gpu > p.gpuBudget) && evictable.length) {
-      evictable.sort((a, b) => a.lastUsedFrame - b.lastUsedFrame)
-      for (const rec of evictable) {
-        if (cpu <= p.cpuBudget && gpu <= p.gpuBudget) break
-        cpu -= rec.cpu
-        gpu -= rec.gpu
-        evictRecord(rec)
+  for (let pi = 0; pi < poolCount; pi++) {
+    const p = pools[pi]!
+    let cpu = poolCpuTotals[pi]!
+    let gpu = poolGpuTotals[pi]!
+    if (cpu > p.cpuBudget || gpu > p.gpuBudget) {
+      const evictable: AssetRecord[] = []
+      for (let i = 0; i < records.length; i++) {
+        const rec = records[i]
+        if (rec && rec.pool === p.id && rec.state === 'ready' && !rec.holds && !rec.uses)
+          evictable.push(rec)
+      }
+      if (evictable.length) {
+        evictable.sort((a, b) => a.lastUsedFrame - b.lastUsedFrame)
+        for (const rec of evictable) {
+          if (cpu <= p.cpuBudget && gpu <= p.gpuBudget) break
+          cpu -= rec.cpu
+          gpu -= rec.gpu
+          evictRecord(rec)
+        }
       }
     }
     const overBudget = cpu > p.cpuBudget || gpu > p.gpuBudget
@@ -517,7 +593,9 @@ export function syncAssetLifetimes(): AssetMemoryStats {
     })
   }
 
-  return { cpu: totalCpu, gpu: totalGpu, overBudget: anyOver, pools: poolStats }
+  cachedStats = { cpu: totalCpu, gpu: totalGpu, overBudget: anyOver, pools: poolStats }
+  cachedRevision = assetsRevision
+  return cachedStats
 }
 
 export const Assets = Object.freeze({

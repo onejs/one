@@ -187,6 +187,7 @@ export function androidHostJavaSources({
     'PeachBackground.java',
     'PeachProgressBar.java',
     'PeachSwitch.java',
+    'PeachTestInput.java',
     'PeachStackToolbar.java',
     'PeachStack.java',
     'PeachWebView.java',

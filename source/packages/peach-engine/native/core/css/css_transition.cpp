@@ -385,29 +385,41 @@ void CssTransitions::TransformTween::stop(CssHost& host, int slot) {
   }
 }
 
-void CssTransitions::TransformTween::present(CssHost& host, int slot) {
+void CssTransitions::TransformTween::present(CssHost& host, int slot, double width, double height) {
   pending = false;
+  presentedBox.reset();
   const auto& timing = window.timing;
   if (interpolation.direct != interpolation.from.size() || interpolation.direct != interpolation.to.size() ||
       timing.duration <= 0 || timing.curve.stepped || !timing.curve.linear.empty() ||
       !host.canPresentCssLayerMotion()) return;
   LayerTransform layer;
+  struct Motion { peach_motion_property property; double from, to; };
+  std::vector<Motion> motions;
   for (size_t i = 0; i < interpolation.direct; ++i) {
-    const auto& from = interpolation.from[i];
-    const auto property = layer.append(from.unit);
+    const auto unit = interpolation.from[i].unit;
+    const auto property = layer.append(unit);
+    if (!property) return;
+    const auto extent = percentExtent(unit, width, height);
+    if (extent) presentedBox = {width, height};
+    auto motion = std::ranges::find(motions, *property, &Motion::property);
+    if (motion == motions.end()) motion = motions.insert(motion, {*property, 0, 0});
+    motion->from += interpolation.from[i].value[0] * extent.value_or(1);
+    motion->to += interpolation.to[i].value[0] * extent.value_or(1);
+  }
+  for (const auto& motion : motions) {
     const auto& curve = timing.curve.values;
     const double values[peach_motion::kLeafParams]{
-      window.anchor, from.value[0], interpolation.to[i].value[0], timing.duration,
+      window.anchor, motion.from, motion.to, timing.duration,
       curve[0], curve[1], curve[2], curve[3], 0,
     };
     const peach_kernel_instruction leaf{peach_kernel_ir::kLeaf, peach_motion::kTimed, 0, peach_kernel_ir::kTime, 0};
     const peach_kernel kernel{&leaf, 1, values, std::size(values)};
     const uint32_t output = 0;
-    if (!property || !host.presentMotion(slot, *property, &kernel, &output, 1)) {
+    if (!host.presentMotion(slot, motion.property, &kernel, &output, 1)) {
       stop(host, slot);
       return;
     }
-    presented = layer.channels;
+    presented |= 1u << motion.property;
   }
 }
 
@@ -681,11 +693,16 @@ bool CssTransitions::advance(CssHost& host, double time, std::vector<int>& trans
     for (auto& group : groups) {
       if (!group) continue;
       if (group->window.runs(time)) {
-        if (group->presented && !host.canPresentCssLayerMotion()) group->stop(host, slot);
-        if (group->pending && group->window.clock.settled()) group->present(host, slot);
-        // layout, hit testing and script reads need the current position even while the layer animates.
         const auto* box = host.doubles(slot);
-        group->sample(time, box[peach_scene::kWidth], box[peach_scene::kHeight]);
+        const double width = box[peach_scene::kWidth], height = box[peach_scene::kHeight];
+        if (group->presented && !host.canPresentCssLayerMotion()) group->stop(host, slot);
+        if (group->presented && group->presentedBox && *group->presentedBox != std::array{width, height}) {
+          group->stop(host, slot);
+          group->pending = true;
+        }
+        if (group->pending && group->window.clock.settled()) group->present(host, slot, width, height);
+        // layout, hit testing and script reads need the current position even while the layer animates.
+        group->sample(time, width, height);
         active = true;
       } else {
         group->stop(host, slot);

@@ -1,5 +1,6 @@
-import { type RefObject, type SyntheticEvent } from 'react';
+import { type PointerEvent, type RefObject, type SyntheticEvent } from 'react';
 import { type ChangeDetails } from "./primitives/changeDetails.js";
+import type { aimAt } from "./primitives/hoverBridge.js";
 import type { PopoverEngine, PopupAlign, PopupSide } from "./primitives/popover.js";
 import type { Orientation } from "./primitives/roving.js";
 import type { Typeahead } from "./primitives/typeahead.js";
@@ -39,7 +40,8 @@ export type MenubarContextValue = {
     disabled: boolean;
     register: (triggerId: string, menu: Pick<MenuContextValue, 'show' | 'close'>) => () => void;
     opened: (triggerId: string, open: boolean) => void;
-    switchTo: (triggerId: string, event: SyntheticEvent) => void;
+    switchTo: (triggerId: string, event: PointerEvent) => void;
+    leave: (aim?: ReturnType<typeof aimAt>) => void;
     step: (triggerId: string, by: 1 | -1, event: SyntheticEvent) => void;
 };
 export declare const MenubarContext: import("react").Context<MenubarContextValue | null>;

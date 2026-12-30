@@ -63,6 +63,27 @@ function pageControls(cdp: WebSession) {
 
 type Page = ReturnType<typeof pageControls>
 
+// chromium drops what a script was doing when another document replaces its page. run only waits
+// or reads, so it starts again there. a closed tab fails the next try with an error of its own
+async function acrossDocuments<Value>(run: () => Promise<Value>) {
+  const deadline = performance.now() + 30_000
+  while (true) {
+    try {
+      return await run()
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !/navigated or closed|context was destroyed|Cannot find (default execution )?context|Could not find object|No node with given id/.test(
+          error.message,
+        ) ||
+        performance.now() >= deadline
+      )
+        throw error
+      await sleep(25)
+    }
+  }
+}
+
 // resolves to what still moves or loads when the time is up, or to nothing once two frames in a row
 // are at rest. animations that repeat forever are left out
 export function whenPageSettled(page: Page, timeoutMs: number) {
@@ -284,32 +305,35 @@ function webLocators(cdp: WebSession) {
         parentId: node.parentId,
       }))
     },
-    count: async (selector: Selector) =>
-      'role' in selector
-        ? (await roleMatches(selector)).length
-        : (await select(selector, false)).value,
+    count: (selector: Selector) =>
+      acrossDocuments(async () =>
+        'role' in selector
+          ? (await roleMatches(selector)).length
+          : (await select(selector, false)).value,
+      ),
     async onElement<Value>(
       selector: Selector,
       action: (this: HTMLElement) => Value | Promise<Value>,
       timeout: string,
     ) {
       return waitFor(
-        async () => {
-          const objectId = await find(selector)
-          if (!objectId) return
-          try {
-            const result = await cdp.send<Evaluation<Value>>('Runtime.callFunctionOn', {
-              objectId,
-              functionDeclaration: action.toString(),
-              returnByValue: true,
-              awaitPromise: true,
-            })
-            const value = evaluated(result).value
-            return value === null ? undefined : { value }
-          } finally {
-            await cdp.send('Runtime.releaseObject', { objectId })
-          }
-        },
+        () =>
+          acrossDocuments(async () => {
+            const objectId = await find(selector)
+            if (!objectId) return
+            try {
+              const result = await cdp.send<Evaluation<Value>>('Runtime.callFunctionOn', {
+                objectId,
+                functionDeclaration: action.toString(),
+                returnByValue: true,
+                awaitPromise: true,
+              })
+              const value = evaluated(result).value
+              return value === null ? undefined : { value }
+            } finally {
+              await cdp.send('Runtime.releaseObject', { objectId })
+            }
+          }),
         5000,
         timeout,
       )
@@ -491,10 +515,12 @@ export async function openWebSuite(executable: string, url: URL, fps: boolean) {
       const errors: string[] = []
       try {
         await navigate(cdp, new URL(options.path ?? '/', url), options, errors)
-        await afterFrames(page, 2)
+        await acrossDocuments(() => afterFrames(page, 2))
         await waitFor(
           () =>
-            page.evaluate(() => !document.querySelector('[data-one-stage-mirror=""]')),
+            acrossDocuments(() =>
+              page.evaluate(() => !document.querySelector('[data-one-stage-mirror=""]')),
+            ),
           30_000,
           'Timed out waiting for the Stage to render',
         )
@@ -514,7 +540,10 @@ export async function openWebSuite(executable: string, url: URL, fps: boolean) {
               return sleep(ms)
             },
             async settle({ timeoutMs = 5000 }: { timeoutMs?: number } = {}) {
-              const left = await whenPageSettled(page, timeoutMs)
+              const deadline = Date.now() + timeoutMs
+              const left = await acrossDocuments(() =>
+                whenPageSettled(page, Math.max(0, deadline - Date.now())),
+              )
               if (left) throw new Error(settleTimeout(timeoutMs, left))
             },
           },
@@ -571,7 +600,7 @@ export async function openWebSuite(executable: string, url: URL, fps: boolean) {
               ...mouse,
               type: 'mouseReleased',
             })
-            await afterFrames(page, 2)
+            await acrossDocuments(() => afterFrames(page, 2))
           },
           async fill(selector: Selector, text: string) {
             await locator.onElement(
@@ -615,7 +644,7 @@ export async function openWebSuite(executable: string, url: URL, fps: boolean) {
               await cdp.send('Input.dispatchKeyEvent', { ...key, type: 'rawKeyDown' })
               await cdp.send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' })
             }
-            await afterFrames(page, 2)
+            await acrossDocuments(() => afterFrames(page, 2))
           },
           count: locator.count,
           text: async (selector: Selector) =>

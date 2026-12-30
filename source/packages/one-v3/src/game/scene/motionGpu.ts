@@ -1,6 +1,5 @@
 import { hdrFormat } from './post'
 import { viewPointWGSL } from './screenDepth'
-import { unrollLoops } from './unrollLoops'
 import { billboardBit, entityIndexMask } from './visibility'
 import type { EffectGpu } from './effectGpu'
 import type { ResolvedQuality } from './quality'
@@ -10,7 +9,7 @@ const motionFrameWGSL = (jittered: boolean) => /* wgsl */ `
 struct MotionFrame { previousViewProjection: mat4x4f, ${jittered ? 'jitter: vec4f' : ''} }
 fn cameraJitter() -> vec2f { return ${jittered ? 'motion.jitter.xy' : 'vec2f(0.0)'}; }`
 
-const motionVertexWGSL = (jittered: boolean, samples: number) => /* wgsl */ `
+const motionVertexWGSL = (jittered: boolean) => /* wgsl */ `
 ${motionFrameWGSL(jittered)}
 @group(3) @binding(0) var<uniform> motion: MotionFrame;
 @group(3) @binding(1) var<storage, read> previousPose: array<f32>;
@@ -53,24 +52,20 @@ struct MotionVertex {
 }
 
 // the movement itself, because a half float holds a position to a quarter of a pixel only
-@fragment fn motionVector(in: MotionVertex${samples > 1 ? ', @builtin(sample_index) sampleId: u32' : ''}) -> @location(0) vec4f {
+@fragment fn motionVector(in: MotionVertex) -> @location(0) vec4f {
   if (in.previousClip.w <= 0.00001) { return vec4f(0.0, 0.0, 0.0, 1.0); }
   let shift = in.previousClip.xy / in.previousClip.w - in.steadyClip.xy / in.steadyClip.w;
-  // alpha clears to one. the resolve averages one distinct bit per moving sample.
-  return vec4f(clamp(shift, vec2f(-4.0), vec2f(4.0)), 1.0, ${samples > 1 ? '1.0 + f32(1u << sampleId)' : '1.0'});
+  // alpha clears to one; hardware MSAA resolve averages moving coverage into z.
+  return vec4f(clamp(shift, vec2f(-4.0), vec2f(4.0)), 1.0, 1.0);
 }
 `
 
-const motionBlurWGSL = (jittered: boolean, samples: number) => /* wgsl */ `
+const motionBlurWGSL = (jittered: boolean) => /* wgsl */ `
 ${motionFrameWGSL(jittered)}
 @group(1) @binding(0) var<uniform> motion: MotionFrame;
 @group(1) @binding(1) var movement: texture_2d<f32>;
 
 ${viewPointWGSL}
-
-fn boundedPixel(pixel: vec2f) -> vec2i {
-  return vec2i(clamp(pixel, frame.region.xy, frame.region.xy + frame.region.zw - 1.0));
-}
 
 fn cameraShift(ndc: vec2f, depthValue: f32) -> vec2f {
   let z = vec4f(frame.eye.w, frame.right.w, frame.up.w, frame.forward.w);
@@ -81,33 +76,14 @@ fn cameraShift(ndc: vec2f, depthValue: f32) -> vec2f {
   return clip.xy / clip.w + cameraJitter() - ndc;
 }
 
-fn motionVectorAt(pixel: vec2f, depthValue: f32) -> vec2f {
-  let hit = textureLoad(movement, boundedPixel(pixel), 0);
+fn motionVectorAt(pixel: vec2f, at: vec2i, depthValue: f32) -> vec2f {
+  let hit = textureLoad(movement, at, 0);
   let viewport = frame.region.zw;
   let uv = (pixel - frame.region.xy) / viewport;
   let ndc = uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
   var shift = hit.xy;
   if (hit.z < 1.0) {
-    ${
-      samples > 1
-        ? `
-    let mask = u32((hit.w - 1.0) * 4.0);
-    let at = boundedPixel(pixel);
-    let depths = vec4f(depthValue, textureLoad(depth, at, 1), textureLoad(depth, at, 2), textureLoad(depth, at, 3));
-    if (all(depths == depths.xxxx)) {
-      shift += (1.0 - hit.z) * cameraShift(ndc, depthValue);
-    } else {
-      var coverage = hit.z;
-      for (var i = 0u; i < 4u; i++) {
-        if ((mask & (1u << i)) == 0u && depths[i] < 1.0) {
-          shift += 0.25 * cameraShift(ndc, depths[i]);
-          coverage += 0.25;
-        }
-      }
-      shift /= max(coverage, 0.25);
-    }`
-        : 'shift = cameraShift(ndc, depthValue);'
-    }
+    shift += (1.0 - hit.z) * cameraShift(ndc, depthValue);
   }
   let velocity = shift * viewport * vec2f(0.5, -0.5) * frame.params.w;
   let limit = min(32.0, 0.06 * min(viewport.x, viewport.y));
@@ -120,20 +96,53 @@ fn motionVectorAt(pixel: vec2f, depthValue: f32) -> vec2f {
   let center = textureLoad(source, pixel, 0);
   if (any(xy < frame.region.xy) || any(xy >= frame.region.xy + frame.region.zw)) { return center; }
   let depthValue = textureLoad(depth, pixel, 0);
-  let velocity = motionVectorAt(xy, depthValue);
+  let velocity = motionVectorAt(xy, pixel, depthValue);
   let radius = length(velocity);
   if (radius < 0.75) { return center; }
   let taps = min(12u, u32(ceil(radius)));
+  let invTaps = 1.0 / f32(taps + 1u);
+  let depthSpan = max(0.0001, (1.0 - depthValue) * 0.2);
+  let lo = frame.region.xy;
+  let hi = lo + frame.region.zw - 1.0;
+  let step = velocity * invTaps;
+  let invDepthSpan = 1.0 / depthSpan;
+  let halfInvTaps = 0.5 * invTaps;
   var sum = center;
   var weight = 1.0;
-  for (var i = 1u; i <= taps; i++) {
-    let t = f32(i) / f32(taps + 1u);
-    let at = boundedPixel(xy + velocity * t);
-    let sampleDepth = textureLoad(depth, at, 0);
-    let visible = 1.0 - smoothstep(0.0, max(0.0001, (1.0 - depthValue) * 0.2), abs(sampleDepth - depthValue));
-    let contribution = (1.0 - t * 0.5) * visible;
-    sum += contribution * textureLoad(source, at, 0);
-    weight += contribution;
+  var tWeight = 1.0;
+  var i = 1u;
+  for (; i + 1u <= taps; i += 2u) {
+    let at1 = vec2i(clamp(xy + step * f32(i), lo, hi));
+    let at2 = vec2i(clamp(xy + step * f32(i + 1u), lo, hi));
+    let d1 = textureLoad(depth, at1, 0);
+    let d2 = textureLoad(depth, at2, 0);
+    let w1 = tWeight - halfInvTaps;
+    tWeight = w1 - halfInvTaps;
+    let dd1 = abs(d1 - depthValue);
+    if (dd1 < depthSpan) {
+      let u = dd1 * invDepthSpan;
+      let contribution = w1 * (1.0 - u * u * (3.0 - 2.0 * u));
+      sum += contribution * textureLoad(source, at1, 0);
+      weight += contribution;
+    }
+    let dd2 = abs(d2 - depthValue);
+    if (dd2 < depthSpan) {
+      let u = dd2 * invDepthSpan;
+      let contribution = tWeight * (1.0 - u * u * (3.0 - 2.0 * u));
+      sum += contribution * textureLoad(source, at2, 0);
+      weight += contribution;
+    }
+  }
+  if (i <= taps) {
+    tWeight -= halfInvTaps;
+    let at = vec2i(clamp(xy + step * f32(i), lo, hi));
+    let dd = abs(textureLoad(depth, at, 0) - depthValue);
+    if (dd < depthSpan) {
+      let u = dd * invDepthSpan;
+      let contribution = tWeight * (1.0 - u * u * (3.0 - 2.0 * u));
+      sum += contribution * textureLoad(source, at, 0);
+      weight += contribution;
+    }
   }
   return sum / weight;
 }
@@ -171,30 +180,22 @@ export async function motionGpu(
       },
     ],
   })
-  const blur = await effects.postPipeline(
-    'motionBlur',
-    motionBlurWGSL(jittered, quality.msaa),
-    [input],
-  )
+  const blur = await effects.postPipeline('motionBlur', motionBlurWGSL(jittered), [input])
   return {
     blur,
     input,
     vertices,
+    empty,
+    vertexWGSL: motionVertexWGSL(jittered),
     material(
-      code: string,
-      scene: GPUBindGroupLayout,
-      batch: GPUBindGroupLayout,
+      module: GPUShaderModule,
+      layout: GPUPipelineLayout,
       buffers: GPUVertexState['buffers'],
       doubleSided: boolean,
       samples: number,
     ): GPURenderPipelineDescriptor {
-      const module = device.createShaderModule({
-        code: unrollLoops(code + motionVertexWGSL(jittered, samples)),
-      })
       return {
-        layout: device.createPipelineLayout({
-          bindGroupLayouts: [scene, batch, empty, vertices],
-        }),
+        layout,
         vertex: { module, entryPoint: 'motionVertex', buffers },
         fragment: {
           module,

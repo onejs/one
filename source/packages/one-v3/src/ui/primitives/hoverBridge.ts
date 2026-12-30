@@ -117,7 +117,23 @@ type Point = { x: number; y: number }
 const side = (p: Point, a: Point, b: Point) =>
   (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
 
-// safePolygon's aim: inside the triangle to the submenu's near edge, faster than 0.1px/ms
+export function createTimer() {
+  let timer: number | undefined
+  const cancel = () => clearTimeout(timer)
+  return {
+    start: (run: () => void, ms: number) => {
+      cancel()
+      timer = window.setTimeout(run, ms)
+    },
+    cancel,
+  }
+}
+
+// floating ui's safePolygon stops waiting once the pointer rests this long short of the popup
+export const AIM_REST_MS = 40
+
+// safePolygon's aim: inside the triangle to the submenu's near edge, and faster than
+// 0.1px/ms when the caller passes the time
 export function aimAt(from: Point & { timeStamp: number }, submenu: Element) {
   let rect: DOMRectReadOnly | undefined
   const observer = new IntersectionObserver(([entry]) => {
@@ -126,16 +142,16 @@ export function aimAt(from: Point & { timeStamp: number }, submenu: Element) {
   })
   observer.observe(submenu)
   let last = { x: from.x, y: from.y, t: from.timeStamp }
-  return (x: number, y: number, t: number) => {
+  return (x: number, y: number, t?: number) => {
     if (!rect) return true
     const toRight = from.x <= rect.left + rect.width / 2
     const edge = toRight ? rect.left : rect.right
     const apex = { x: from.x + (toRight ? -1 : 1), y: from.y }
     const top = { x: edge, y: rect.top }
     const bottom = { x: edge, y: rect.bottom }
-    const elapsed = t - last.t
+    const elapsed = t === undefined ? 0 : t - last.t
     const slow = elapsed > 0 && Math.hypot(x - last.x, y - last.y) < elapsed * 0.1
-    last = { x, y, t }
+    if (t !== undefined) last = { x, y, t }
     const p = { x, y }
     const [d1, d2, d3] = [side(p, apex, top), side(p, top, bottom), side(p, bottom, apex)]
     const inside = !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))

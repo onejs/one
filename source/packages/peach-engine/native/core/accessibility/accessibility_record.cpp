@@ -7,20 +7,41 @@ namespace peach::accessibility::wire {
 
 std::vector<uint8_t> accessibilityRecord(uint32_t flags, uint32_t role,
     std::string_view label, std::string_view hint, std::string_view identifier, std::string_view value,
-    bool container) {
+    bool container, std::span<const std::string_view> inputLabels) {
   const std::string_view strings[] = {label, hint, value, identifier};
-  uint32_t words[12] = {flags, role, container, 0};
-  uint32_t size = sizeof words;
+  const bool hasInputLabels = !inputLabels.empty();
+  const uint32_t headerFlags = hasInputLabels ? (flags | kExtended) : flags;
+  const uint32_t headerContainer = uint32_t(container) | (hasInputLabels ? kInputLabels : 0u);
+  const size_t headerWords = 12 + (hasInputLabels ? kExtensionBytes / 4 + inputLabels.size() * 2 : 0);
+  std::vector<uint32_t> words(headerWords, 0);
+  words[0] = headerFlags;
+  words[1] = role;
+  words[2] = headerContainer;
+  words[3] = 0;
+  uint32_t size = uint32_t(headerWords * sizeof(uint32_t));
   for (size_t index = 0; index < std::size(strings); ++index) {
     words[4 + index * 2] = size;
-    words[5 + index * 2] = strings[index].size();
-    size += strings[index].size();
+    words[5 + index * 2] = uint32_t(strings[index].size());
+    size += uint32_t(strings[index].size());
   }
-  std::vector<uint8_t> bytes(sizeof words);
-  std::memcpy(bytes.data(), words, sizeof words);
+  if (hasInputLabels) {
+    for (size_t index = 0; index < 3; ++index) words[12 + index * 2] = size;
+    words[12 + 19] = uint32_t(inputLabels.size());
+    size_t slot = 12 + kExtensionBytes / 4;
+    for (const auto item : inputLabels) {
+      words[slot] = size;
+      words[slot + 1] = uint32_t(item.size());
+      size += uint32_t(item.size());
+      slot += 2;
+    }
+  }
+  std::vector<uint8_t> bytes(headerWords * sizeof(uint32_t));
+  std::memcpy(bytes.data(), words.data(), bytes.size());
   bytes.reserve(size);
   for (const auto string : strings)
     bytes.insert(bytes.end(), string.begin(), string.end());
+  for (const auto item : inputLabels)
+    bytes.insert(bytes.end(), item.begin(), item.end());
   return bytes;
 }
 namespace {
@@ -57,7 +78,8 @@ peach_status validate(const uint8_t* bytes, size_t len) {
   const uint32_t count = word(bytes, 3);
   const uint32_t flags = word(bytes, 0);
   if ((flags & ~(kExtended | kSemantic | kPropsFlags)) ||
-      word(bytes, 1) > PEACH_ACCESSIBILITY_ROLE_PROGRESS_BAR || word(bytes, 2) > 7 ||
+      word(bytes, 1) > PEACH_ACCESSIBILITY_ROLE_PROGRESS_BAR ||
+      (word(bytes, 2) & ~(7u | (((flags & kExtended) && !(flags & kSemantic)) ? kInputLabels : 0u))) ||
       count > (len - 48) / 16)
     return PEACH_E_INVALID;
   const size_t base = 48 + size_t(count) * 16;
@@ -82,7 +104,14 @@ peach_status validate(const uint8_t* bytes, size_t len) {
       known |= state.mask << state.shift;
     }
     const uint32_t booleans = word(bytes, base / 4 + 19);
-    if ((states & ~known) || (!semantic && booleans)) return PEACH_E_INVALID;
+    const bool hasInputLabels = !semantic && (word(bytes, 2) & kInputLabels);
+    if (states & ~known) return PEACH_E_INVALID;
+    if (hasInputLabels) {
+      if (booleans > room - ids) return PEACH_E_INVALID;
+      ids += booleans;
+    } else if (!semantic && booleans) {
+      return PEACH_E_INVALID;
+    }
     if (semantic && ((booleans >> kHtmlLabelShift) > PEACH_ACCESSIBILITY_HTML_LABELABLE ||
                      (booleans & (booleans >> 1) & 0x5555u) ||
                      static_cast<int32_t>(word(bytes, base / 4 + 22)) < -1 ||

@@ -6,6 +6,7 @@
 #include "../core/scene_client.h"
 #include <emscripten/emscripten.h>
 #include <algorithm>
+#include <utility>
 #include <array>
 #include <vector>
 #include <unordered_map>
@@ -511,6 +512,33 @@ bool belongsToRoot(int slot, int root) {
   return under;
 }
 
+// one opaque color over the whole capture, drawn by this box or the only child it holds
+template <class Deps>
+bool solidPage(peach_scene::ScreenGeometry& geometry, Deps& deps, int at, const Rect& capture,
+               float (&color)[4], bool& cacheable) {
+  for (int depth=0; at>=0 && depth<4; ++depth) {
+    recordGeomDep(deps, at, false, true, cacheable, true);
+    recordQuadChainDeps(deps, at, cacheable);
+    if (policyNumber(at,peach_scene::kOpacity)<0.999 || (styleFacts(at).flags & kOpacityLane) ||
+        (styleFacts(at).policyBits & kPolicyOpacityDriven) || visibleAnimation(at) || paintHasRadius(at) ||
+        peach_gradient_layer_count(at)>0 ||
+        !peach_style_store::boxPaintsAtMostFill(at,at,at,at,at,policyContext.dark?32:0)) return false;
+    const auto box=bounds(geometry,at);
+    if (!(box[0]<=capture[0]+0.5 && box[1]<=capture[1]+0.5 && box[0]+box[2]>=capture[0]+capture[2]-0.5 &&
+          box[1]+box[3]>=capture[1]+capture[3]-0.5)) return false;
+    const auto& children=record(at)->children;
+    const auto paint=peach_style_store::borderBox(at, policyContext.dark);
+    if (children.empty()) {
+      if (paint.fill[3]<0.999) return false;
+      std::copy_n(paint.fill,4,color);
+      return true;
+    }
+    if (paint.fill[3]>0.001 || children.size()!=1) return false;
+    at=table().resolve(children.front());
+  }
+  return false;
+}
+
 Result synthesize(int slot, bool pixels) {
   const double clock2 = peach_scene_bookkeeping_clock()[2];
   const double visRev = peach_paint_visible_revision();
@@ -574,7 +602,7 @@ Result synthesize(int slot, bool pixels) {
     if (clips && (!contains || radius)) return finish({});
     if (!opaque) {
       const auto& bg=policyStyle(at,"backgroundColor");
-      if (bg.kind!=kNull && bg.kind!=kUndefined && !policyText(bg,"transparent")) {
+      if (!policyText(bg,"transparent")) {
         float color[4] = {};
         if (bg.kind == kString) {
           if (!peach_style_store::parseCssColor(bg.text, color) &&
@@ -587,6 +615,7 @@ Result synthesize(int slot, bool pixels) {
           color[2] = float(value & 255) / 255;
           color[3] = float(value >> 24) / 255;
         } else {
+          // a native view's color has no text
           const auto box = peach_style_store::borderBox(at, policyContext.dark);
           std::copy_n(box.fill, 4, color);
         }
@@ -604,7 +633,11 @@ Result synthesize(int slot, bool pixels) {
       recordGeomDep(entry.deps, above, false, true, cacheable);
       const double z=scalar(at,"zIndex",0);
       bool before=true;
+      // where the last solid page and the last other content under this one paint
+      std::pair<double,int> page{-1e300,-1}, content=page;
+      int order=0;
       for (const auto child:record(above)->children) {
+        ++order;
         const int sibling=table().resolve(child);
         if (sibling==at) { before=false; continue; }
         if (sibling<0) continue;
@@ -624,8 +657,15 @@ Result synthesize(int slot, bool pixels) {
           recordGeomDep(entry.deps, sibling, false, true, cacheable);
           continue;
         }
-        return finish({});
+        const std::pair<double,int> place{siblingZ,order};
+        // a color set behind a scroll view is a view of its own
+        float color[4];
+        if (solidPage(geometry, entry.deps, sibling, capture, color, cacheable)) {
+          if (place > page) { page=place; std::copy_n(color,4,out.begin()+5); }
+        } else if (place > content) content=place;
       }
+      if (content > page) return finish({});
+      opaque=page.second >= 0;
     }
   }
   if (reached && opaque) { out[0]=1; std::copy(capture.begin(),capture.end(),out.begin()+1); }

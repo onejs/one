@@ -396,6 +396,9 @@ struct peach_core_impl::Painter {
   peach::desktop::FontFamilies<std::string> linuxFonts;
 #endif
   sk_sp<SkFontMgr> customFonts;
+  // painterAppFonts as of a generation
+  sk_sp<SkFontMgr> appFonts;
+  uint64_t appFontsGeneration = 0;
 #if defined(SK_BUILD_FOR_IOS) || defined(SK_BUILD_FOR_MAC) || defined(__ANDROID__)
   // the host draws inline text from the engine's glyphs; a picture is recorded only for the
   // text a css effect or drawn scope's raster visits, and dropped at its next paint
@@ -452,6 +455,25 @@ const sk_sp<FontCollection>& surfaceFonts(peach_core* core) {
   const auto& surface = surfacePaint(core);
   return surface.fonts ? surface.fonts : core->painter->fonts;
 }
+// a family no manager knows falls to the first one with any font to give, which must be the system's
+class AppFonts final : public skia::textlayout::TypefaceFontProvider {
+  sk_sp<SkTypeface> onLegacyMakeTypeface(const char family[], SkFontStyle style) const override {
+    return family ? onMatchFamilyStyle(family, style) : nullptr;
+  }
+};
+void registerSurfaceFaces(const SurfacePaint& surface, skia::textlayout::TypefaceFontProvider& fonts) {
+  for (auto id = surface.cssFontOrder.rbegin(); id != surface.cssFontOrder.rend(); ++id) {
+    const auto& face = surface.cssFaces.at(*id);
+    if (face.typeface) fonts.registerTypeface(face.typeface, face.family);
+  }
+}
+void registerRuntimeFaces([[maybe_unused]] const Painter& painter,
+    [[maybe_unused]] skia::textlayout::TypefaceFontProvider& fonts) {
+#if defined(SK_BUILD_FOR_IOS) || defined(SK_BUILD_FOR_MAC)
+  for (const auto& [name, face] : painter.runtimeFaces)
+    fonts.registerTypeface(face, SkString(name.c_str()));
+#endif
+}
 sk_sp<FontCollection> makeFonts(Painter& painter, const SurfacePaint* surface = nullptr) {
   auto fonts = sk_make_sp<FontCollection>();
 #if defined(__ANDROID__)
@@ -460,16 +482,8 @@ sk_sp<FontCollection> makeFonts(Painter& painter, const SurfacePaint* surface = 
 #endif
   if (!painter.catalog) painter.catalog = std::make_unique<peach_text::FontCatalog>();
   auto dynamic = sk_make_sp<skia::textlayout::TypefaceFontProvider>();
-  if (surface) {
-    for (auto id = surface->cssFontOrder.rbegin(); id != surface->cssFontOrder.rend(); ++id) {
-      const auto& face = surface->cssFaces.at(*id);
-      if (face.typeface) dynamic->registerTypeface(face.typeface, face.family);
-    }
-  }
-#if defined(SK_BUILD_FOR_IOS) || defined(SK_BUILD_FOR_MAC)
-  for (const auto& [name, face] : painter.runtimeFaces)
-    dynamic->registerTypeface(face, SkString(name.c_str()));
-#endif
+  if (surface) registerSurfaceFaces(*surface, *dynamic);
+  registerRuntimeFaces(painter, *dynamic);
   if (dynamic->countFamilies()) fonts->setDynamicFontManager(std::move(dynamic));
   fonts->setAssetFontManager(painter.catalog->provider());
 #if defined(SK_BUILD_FOR_IOS) || defined(SK_BUILD_FOR_MAC)
@@ -2915,6 +2929,19 @@ bool painterCssFonts(peach_core* core, std::span<const CssFontSource> sources) {
   for (int slot = 0; slot < capacity(core); ++slot)
     if (surfaceOwns(core, slot) && live(core, slot)) peach_layout::inlineContentChanged(slot);
   return true;
+}
+
+sk_sp<SkFontMgr> painterAppFonts(peach_core* core) {
+  auto& painter = *core->painter;
+  if (painter.appFontsGeneration != painter.generation) {
+    auto fonts = sk_make_sp<AppFonts>();
+    for (const auto& [id, surface] : painter.surfaces) registerSurfaceFaces(surface, *fonts);
+    registerRuntimeFaces(painter, *fonts);
+    if (painter.catalog) painter.catalog->registerFaces(*fonts);
+    painter.appFonts = std::move(fonts);
+    painter.appFontsGeneration = painter.generation;
+  }
+  return painter.appFonts;
 }
 
 bool painterCompositesScroll(peach_core* core) {

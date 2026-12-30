@@ -17,7 +17,11 @@ bool sameTransforms(const std::shared_ptr<const peach::css::Records>&,
 
 std::optional<std::vector<peach::css::Records>> matchTransformChannels(std::span<const TransformRecords>);
 
+// the points one percent of the box moves, for an operation in percent
+std::optional<double> percentExtent(uint32_t unit, double width, double height);
+
 struct LayerTransform {
+  // translations of one axis add up, so a caller sums the values it gets one property for
   std::optional<peach_motion_property> append(uint32_t unit);
   uint16_t channels = 0;
   int rank = 0;

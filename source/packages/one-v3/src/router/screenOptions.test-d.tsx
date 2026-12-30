@@ -44,9 +44,9 @@ export function StackLayout() {
     >
       {/* @ts-expect-error a name no navigator reads */}
       <Stack.Screen name="index" options={{ notAnOption: true }} />
-      {/* @ts-expect-error a tab option, which the iOS native stack throws for */}
       <Stack.Screen
         name="feed"
+        // @ts-expect-error a tab option, which the iOS native stack throws for
         options={{ tabBarIcon: { type: 'sfSymbol', name: 'house' } }}
       />
       {/* @ts-expect-error an app's own option, which the iOS native stack throws for */}
@@ -63,9 +63,9 @@ export function StackLayout() {
       <Stack.Screen name="photo" options={{ animation: 'slide_from_top' }} />
       {/* @ts-expect-error a blur UIKit has no style for */}
       <Stack.Screen name="search" options={{ headerBlurEffect: 'frosted' }} />
-      {/* @ts-expect-error a blur UIKit has no style for */}
       <Stack.Screen
         name="filters"
+        // @ts-expect-error a blur UIKit has no style for
         options={{ sheetBackgroundEffect: { 0: 'frosted' } }}
       />
     </Stack>

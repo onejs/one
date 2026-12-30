@@ -94,12 +94,17 @@ bool parameters(const Value& v) {
     return isNull(p.get("resource"));
   }) <= 32;
 }
+bool barycentricMetadata(const Value& v) {
+  return object(v) && index(v["location"]) && v["location"].number < 16;
+}
 bool function(const Value& v) {
   if (!object(v) || !text(v.get("name")) || !text(v.get("qualifier")) || !text(v.get("returnType")) ||
       (v.has("wgslName") && (!text(v.get("wgslName")) || v.get("wgslName").text.empty())) ||
       !text(v.get("mslReturnType")) || (v.get("takesLayer").defined() && !yes(v.get("takesLayer"))) ||
       (v.has("viewportDepth") && (v.get("qualifier").text != "fragment" ||
         !oneOf(v.get("viewportDepth"), {"unused", "position"}))) ||
+      (v.has("barycentric") && (v.get("qualifier").text != "fragment" ||
+        !barycentricMetadata(v.get("barycentric")))) ||
       (v.has("pointEntry") && (v.get("qualifier").text != "vertex" ||
         !text(v.get("pointEntry")) || v.get("pointEntry").text.empty())) ||
       (v.has("pointRaster") && (v.get("qualifier").text != "vertex" || !yes(v.get("pointRaster")))) ||
@@ -205,7 +210,7 @@ bool msArrayEntry(const Value& v) {
 }
 bool msArrayMetadata(const Value& v) {
   return object(v) && index(v["group"]) && v["group"].number == 1 &&
-      index(v["binding"]) && v["binding"].number == 58 &&
+      index(v["binding"]) && (v["binding"].number == 58 || v["binding"].number == 64) &&
       every(v["textures"], msArrayEntry, 32);
 }
 bool atomicTextureEntry(const Value& v) {
@@ -214,12 +219,12 @@ bool atomicTextureEntry(const Value& v) {
 }
 bool atomicTexturesMetadata(const Value& v) {
   return object(v) && index(v["group"]) && v["group"].number == 1 &&
-      index(v["binding"]) && v["binding"].number == 59 &&
+      index(v["binding"]) && (v["binding"].number == 59 || v["binding"].number == 63) &&
       every(v["textures"], atomicTextureEntry, 8);
 }
 bool samplerCompareMetadata(const Value& v) {
   return object(v) && index(v["group"]) && v["group"].number == 1 &&
-      index(v["binding"]) && v["binding"].number == 60;
+      index(v["binding"]) && (v["binding"].number == 60 || v["binding"].number == 62);
 }
 bool accelStructEntry(const Value& v) {
   return object(v) && index(v["index"]) && index(v["group"]) && v["group"].number <= 2 &&
@@ -271,6 +276,8 @@ WireResult readMetalMetadata(const Value& value) {
     if (value.has(key) && !tensorsMetadata(value[key])) return {{}, kMalformedMetalMetadata};
   if (value.has("amplificationId") && !amplificationMetadata(value["amplificationId"]))
     return {{}, kMalformedMetalMetadata};
+  if (value.has("barycentric") && !barycentricMetadata(value["barycentric"]))
+    return {{}, kMalformedMetalMetadata};
   for (auto key : {"visibleFunctions", "intersectionFunctions"})
     if (value.has(key) && !every(value[key], text)) return {{}, kMalformedMetalMetadata};
   auto entries = Value::object();
@@ -286,7 +293,8 @@ WireResult readMetalMetadata(const Value& value) {
                    "msArray", "fragmentMsArray", "atomicTextures", "fragmentAtomicTextures",
                    "samplerCompare", "fragmentSamplerCompare",
                    "accelerationStructures", "fragmentAccelerationStructures",
-                   "tensors", "fragmentTensors", "amplificationId", "visibleFunctions", "intersectionFunctions"}) {
+                   "tensors", "fragmentTensors", "amplificationId", "barycentric",
+                   "visibleFunctions", "intersectionFunctions"}) {
     if (value.has(key)) metadata.set(key, value[key]);
   }
   return {std::move(metadata)};

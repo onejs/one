@@ -42,6 +42,26 @@ constexpr size_t kStats = 256;
 @implementation PeachWorldPan
 @end
 
+@implementation PeachWorldLayer {
+  id<CAMetalDrawable> _ready;
+}
+
+- (void)awaitDrawable {
+  if (!_ready) _ready = [super nextDrawable];
+}
+
+- (void)dropDrawable { _ready = nil; }
+
+- (id<CAMetalDrawable>)nextDrawable {
+  return _ready ? std::exchange(_ready, {}) : [super nextDrawable];
+}
+
+- (void)setDrawableSize:(CGSize)size {
+  if (!CGSizeEqualToSize(size, self.drawableSize)) _ready = nil;
+  [super setDrawableSize:size];
+}
+@end
+
 @implementation PeachWorldPlayer {
   peach_core* _core;
   peach_node _node;
@@ -52,6 +72,7 @@ constexpr size_t kStats = 256;
   std::unique_ptr<Renderer> _renderer;
   std::shared_ptr<Interaction> _interaction;
   PeachWorldPan* _pan;
+  PeachWorldLayer* _layer;
   std::mutex _resourceLock;
   RenderTargets _targets;
   void (^_requestFrame)(void);
@@ -70,6 +91,7 @@ constexpr size_t kStats = 256;
   std::mutex _publication;
   std::optional<SceneSettings> _settings;
   std::vector<uint32_t> _assetRequests;
+  std::vector<PassTiming> _profile;
   std::array<std::array<double, 9>, kStats> _stats;
   size_t _first, _end;
   double _last;
@@ -110,6 +132,7 @@ constexpr size_t kStats = 256;
   });
   _pan = [PeachWorldPan new];
   _pan.cancelsTouchesInView = NO;
+  _layer = static_cast<PeachWorldLayer*>(view.layer);
   view.userInteractionEnabled = YES;
   [view addGestureRecognizer:_pan];
   compositor();
@@ -174,6 +197,7 @@ constexpr size_t kStats = 256;
 }
 
 - (void)stopDisplay {
+  [_layer dropDrawable];
   if (_configuredWidth) _surface.Unconfigure();
   _configuredWidth = 0;
   _configuredHeight = 0;
@@ -192,16 +216,42 @@ constexpr size_t kStats = 256;
     _width = 0;
     _renderer.reset();
   }
+  {
+    const std::lock_guard lock(_publication);
+    _profile.clear();
+  }
   [self performSelector:@selector(stopDisplay) onThread:compositor() withObject:nil waitUntilDone:YES];
 }
 
 - (void)dealloc { peach_world_destroy(_world); }
 
 - (void)renderPendingFrame {
-  const double displayTime = _pendingFrameTime.exchange(0, std::memory_order_relaxed);
-  const std::lock_guard resources(_resourceLock);
-  if (!displayTime || !_renderer || !_width || !_height) return;
   @autoreleasepool {
+    std::unique_lock resources(_resourceLock);
+    if (!_renderer || !_width || !_height) {
+      _pendingFrameTime.store(0, std::memory_order_relaxed);
+      return;
+    }
+    if (_configuredWidth != _width || _configuredHeight != _height) {
+      wgpu::SurfaceConfiguration configuration;
+      configuration.device = _device;
+      configuration.format = _format;
+      configuration.usage = wgpu::TextureUsage::RenderAttachment;
+      configuration.width = _width;
+      configuration.height = _height;
+      configuration.presentMode = wgpu::PresentMode::Fifo;
+      configuration.alphaMode = wgpu::CompositeAlphaMode::Premultiplied;
+      _surface.Configure(&configuration);
+      _configuredWidth = _width;
+      _configuredHeight = _height;
+    }
+    resources.unlock();
+    [_layer awaitDrawable];
+    resources.lock();
+    // taken after the wait, so the display ticks that passed in it join this frame.
+    const double displayTime = _pendingFrameTime.exchange(0, std::memory_order_relaxed);
+    // stopped or resized meanwhile. a resize has already asked for its own frame.
+    if (!displayTime || !_renderer || _configuredWidth != _width || _configuredHeight != _height) return;
     const auto ticks = readTicks(_world);
     if (!ticks.current) return;
     std::optional<SceneSettings> maybeSettings;
@@ -217,19 +267,6 @@ constexpr size_t kStats = 256;
     const auto sample = std::chrono::steady_clock::now() +
         std::chrono::duration_cast<std::chrono::steady_clock::duration>(
             std::chrono::duration<double>(displayTime - CACurrentMediaTime()));
-    if (_configuredWidth != _width || _configuredHeight != _height) {
-      wgpu::SurfaceConfiguration configuration;
-      configuration.device = _device;
-      configuration.format = _format;
-      configuration.usage = wgpu::TextureUsage::RenderAttachment;
-      configuration.width = _width;
-      configuration.height = _height;
-      configuration.presentMode = wgpu::PresentMode::Fifo;
-      configuration.alphaMode = wgpu::CompositeAlphaMode::Premultiplied;
-      _surface.Configure(&configuration);
-      _configuredWidth = _width;
-      _configuredHeight = _height;
-    }
     wgpu::SurfaceTexture frame;
     _surface.GetCurrentTexture(&frame);
     if (frame.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal &&
@@ -245,10 +282,12 @@ constexpr size_t kStats = 256;
     const auto presented = std::chrono::duration<double, std::milli>(
         std::chrono::system_clock::now().time_since_epoch()).count();
     auto requests = _renderer->takeAssetRequests();
+    const auto passes = _renderer->profile();
     const std::lock_guard lock(_publication);
     const bool wake = !requests.empty() || _wakeOnStats.load(std::memory_order_relaxed);
     if (!requests.empty())
       _assetRequests = std::move(requests);
+    _profile.assign(passes.begin(), passes.end());
     _stats[_end++ % kStats] = {interval, encode, double(stats->draws), double(stats->instances),
         presented, std::atan2(-stats->camera.forward[0], -stats->camera.forward[2]),
         double(stats->tilesUsed), double(stats->lightsDropped), double(stats->cachedSkips)};
@@ -261,7 +300,7 @@ constexpr size_t kStats = 256;
 - (JSValueRef)call:(JSContextRef)context count:(size_t)count arguments:(const JSValueRef*)args
     exception:(JSValueRef*)exception {
   double op;
-  if (count && jsc::integer(context, args[0], 14, op)) {
+  if (count && jsc::integer(context, args[0], 17, op)) {
     switch (uint32_t(op)) {
       case 0: {
         double width, height;
@@ -414,6 +453,36 @@ constexpr size_t kStats = 256;
         const auto array = JSObjectMakeTypedArray(context, kJSTypedArrayTypeFloat32Array, values.size(), exception);
         if (array && !values.empty()) std::memcpy(JSObjectGetTypedArrayBytesPtr(context, array, exception),
             values.data(), values.size() * sizeof(float));
+        return array;
+      }
+      case 16: {
+        if (count != 2) break;
+        const bool enabled = JSValueToBoolean(context, args[1]);
+        {
+          const std::lock_guard lock(_resourceLock);
+          if (!_renderer) break;
+          _renderer->setProfiling(enabled);
+        }
+        if (!enabled) {
+          const std::lock_guard lock(_publication);
+          _profile.clear();
+        }
+        _dirty.store(true, std::memory_order_relaxed);
+        if (_displaying && _requestFrame) _requestFrame();
+        return JSValueMakeUndefined(context);
+      }
+      case 17: {
+        if (count != 1) break;
+        std::vector<PassTiming> passes;
+        {
+          const std::lock_guard lock(_publication);
+          passes = _profile;
+        }
+        const auto array = JSObjectMakeTypedArray(context, kJSTypedArrayTypeFloat32Array,
+            passes.size() * 4, exception);
+        if (array && !passes.empty())
+          std::memcpy(JSObjectGetTypedArrayBytesPtr(context, array, exception),
+              passes.data(), passes.size() * sizeof(PassTiming));
         return array;
       }
     }

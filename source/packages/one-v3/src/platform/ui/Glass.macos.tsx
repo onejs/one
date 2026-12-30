@@ -37,6 +37,7 @@ export function Glass({
     )
   }
   return (
+    // @ts-expect-error appkit clicks reach a div's handlers, which take mouse events
     <NativeContainerHost
       {...props}
       kind="macGlass"

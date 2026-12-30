@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises'
 import { Worker } from 'node:worker_threads'
 // relative, because CI's Bun setup runs this file before any package is installed
 import {
+  errorCode,
   heldRenameCodes,
   removeRetrying,
   removeRetryingSync,
@@ -65,7 +66,7 @@ export async function withRuntimeInstallLock<T>(
 }
 
 export function isErrnoCode(err: unknown, ...codes: string[]): boolean {
-  return err instanceof Error && 'code' in err && codes.includes(String(err.code))
+  return codes.includes(String(errorCode(err)))
 }
 
 /** the server answered, but not with the file. */

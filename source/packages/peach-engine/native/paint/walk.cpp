@@ -378,6 +378,12 @@ void effectOutsets(int slot, double w, double h, bool clips, bool elevation, dou
             const auto p = warp.get("progress").number;
             const auto pad = peach_core_animation_warp::Curl(p, w, h).outsets(w, h);
             reach.expand(pad[0], pad[1], pad[2], pad[3]);
+        } else if (warp.get("kind").text == "backgroundExtension") {
+            const auto& dev = peach_core_scene::sceneDevice();
+            reach.expand(std::max(dev.safe_left, warp.get("left").number),
+                         std::max(dev.safe_top, warp.get("top").number),
+                         std::max(dev.safe_right, warp.get("right").number),
+                         std::max(dev.safe_bottom, warp.get("bottom").number));
         }
     }
     if (ints(slot)[kPaintBits] & kPaintBorder) {
@@ -1957,8 +1963,15 @@ bool flattenGroup(Walk& walk, int slot, double parentX, double parentY, double p
     canvas->save();
     concat(canvas, matrix);
     if (warp) {
-        peach_core_animation_warp::draw(canvas, image, paintStyleValue(slot, "_coreAnimationWarp"),
-                                        x, y, w, h, density, left, top);
+        const auto& warpVal = paintStyleValue(slot, "_coreAnimationWarp");
+        if (warpVal.get("kind").text == "backgroundExtension") {
+            const auto& dev = peach_core_scene::sceneDevice();
+            peach_core_animation_warp::backgroundExtension(
+                canvas, image, warpVal, x, y, w, h, density, left, top,
+                dev.width, dev.height, dev.safe_top, dev.safe_left, dev.safe_bottom, dev.safe_right);
+        } else {
+            peach_core_animation_warp::draw(canvas, image, warpVal, x, y, w, h, density, left, top);
+        }
     } else {
         canvas->drawImageRect(
                 image, SkRect::MakeWH(static_cast<float>(width), static_cast<float>(height)),
@@ -5927,6 +5940,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_paint_node_set(
     facts.backface = previous.backface;
     facts.pixelSnapped = previous.pixelSnapped;
     facts.coreAnimationLayer = previous.coreAnimationLayer;
+    facts.swiftLayout = previous.swiftLayout;
     facts.imageContents = previous.imageContents;
     facts.canvasOutline = previous.canvasOutline;
     facts.flatten = previous.flatten;
@@ -6503,6 +6517,38 @@ inline bool paintLegacyShadow(int slot, bool ownClip) {
         (!ownClip || !peach_style_store::shadowCastsFromPath(slot, policyContext.dark) ||
          peach_style_store::borderHasShadowPath(slot));
 }
+// whether an image, an opaque gradient or an opaque color covers a clipping box edge to edge
+bool filledToClip(int root) {
+    using namespace peach_scene;
+    namespace store = peach_style_store;
+    const double width = policyNumber(root,kWidth), height = policyNumber(root,kHeight);
+    const auto opaque = [&](int slot) {
+        // a shadow is drawn before what casts it, so neither an image nor a gradient may be ready yet
+        if (policyKind(slot,"image") || store::borderBox(slot,policyContext.dark).fill[3] >= 1) return true;
+        if (paintGradientCount(slot) == 0) return false;
+        auto& gradient = ensureGradientPainter(slot);
+        gradient.set(slot,policyContext.dark);
+        return !gradient.tiled &&
+            std::any_of(gradient.layers.begin(), gradient.layers.end(), [](const auto& layer) {
+                return layer.colors.size() > 1 && std::all_of(layer.colors.begin(), layer.colors.end(),
+                    [](const SkColor4f& color) { return color.fA >= 1; });
+            });
+    };
+    const auto fills = [&](auto&& fills, int parent, double left, double top, int depth) -> bool {
+        for (int child = policyInteger(parent,kFirstChild); child >= 0; child = policyInteger(child,kNextSibling)) {
+            if (policyRawText(child) || policyNumber(child,kOpacity) < 1 || (policyInteger(child,kFlags) & kTransform)) continue;
+            const double x = left + policyNumber(child,kX), y = top + policyNumber(child,kY);
+            if (x > 0.5 || y > 0.5 || x + policyNumber(child,kWidth) < width - 0.5 ||
+                y + policyNumber(child,kHeight) < height - 0.5 || store::backdropSigma(child) > 0) continue;
+            if (opaque(child)) return true;
+            if (depth < 16 && fills(fills,child,x - policyNumber(child,kScrollX),y - policyNumber(child,kScrollY),depth + 1)) return true;
+        }
+        return false;
+    };
+    return width > 0 && height > 0 &&
+        (opaque(root) || fills(fills,root,-policyNumber(root,kScrollX),-policyNumber(root,kScrollY),0));
+}
+
 inline bool paintShadowSilhouette(int slot, std::vector<int>& links) {
     using namespace peach_scene;
     namespace store = peach_style_store;
@@ -6528,6 +6574,14 @@ inline bool paintShadowSilhouette(int slot, std::vector<int>& links) {
                 }
                 const bool clips = paintClips(child);
                 const auto& blend = policyStyle(child,"mixBlendMode");
+                // sizes settle after this, so the draw decides whether the clip or what is in it casts
+                if (clips && !store::effectRecord(child).clips() && !policyStyle(child,"_tenantBlur").truthy() &&
+                    !policyStyle(child,"_backdropColorMatrix").truthy() &&
+                    (!blend.truthy() || policyText(blend,"normal"))) {
+                    links.insert(links.end(),{child,depth,3});
+                    visit(visit,child,depth + 1);
+                    return true;
+                }
                 if (policyStyle(child,"experimental_backgroundImage").truthy() ||
                     policyStyle(child,"_squircle").truthy() || policyStyle(child,"_tenantBlur").truthy() ||
                     policyStyle(child,"_backdropColorMatrix").truthy() ||
@@ -6554,7 +6608,7 @@ inline bool paintShadowSilhouette(int slot, std::vector<int>& links) {
     };
     visit(visit,slot,1);
     bool valid = !omitted || material, member = false;
-    for (size_t i = 2; i < links.size(); i += 3) member |= links[i] != 0;
+    for (size_t i = 2; i < links.size(); i += 3) member |= links[i] == 1 || links[i] == 2;
     if (!valid || !member) links.clear();
     return valid && member;
 }

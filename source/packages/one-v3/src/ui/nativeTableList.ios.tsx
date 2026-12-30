@@ -5,7 +5,7 @@ import {
   Box,
   ListRow,
   runWithDiscreteEventPriority,
-  type PeachInstance,
+  PeachInstance,
 } from '@one/runtime/web/react-client'
 import {
   memo,
@@ -16,6 +16,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
   type Ref,
 } from 'react'
@@ -398,8 +399,9 @@ export function NativeTableList<T>({
   const pressStopped = useRef(false)
   useLayoutEffect(() => {
     const began = (event: Event) => {
-      const root = containerRef.current
-      if (!root || !(event.target instanceof Node) || !root.contains(event.target)) return
+      const { target } = event
+      if (!(target instanceof PeachInstance) || !containerRef.current?.contains(target))
+        return
       pressStopped.current = true
     }
     const clear = () => {

@@ -25,11 +25,6 @@ fn toLuma(c: vec4f) -> vec4f {
 fn historyPixel(at: vec2f) -> vec2f {
   return clamp(at, temporal.region.xy + 0.5, temporal.region.xy + temporal.region.zw - 0.5);
 }
-fn colorAt(pixel: vec2i) -> vec4f {
-  let low = vec2i(frame.region.xy);
-  let inside = clamp(pixel, low, low + vec2i(frame.region.zw) - 1);
-  return toLuma(clamp(textureLoad(source, inside, 0), vec4f(0.0), vec4f(1.0)));
-}
 `
 
 // once for each scene pixel: where it was a frame ago, and whether the gathered image still holds there
@@ -71,21 +66,22 @@ fn moved(pixel: vec2i, depthValue: f32) -> vec2f {
   let base = vec2i(at.xy);
   let low = vec2i(frame.region.xy);
   let high = low + vec2i(frame.region.zw) - 1;
-  var colors: array<vec4f, 9>;
   var mean = vec4f(0.0);
   var square = vec4f(0.0);
   var front = 2.0;
   var frontPixel = base;
-  for (var i = 0; i < 9; i++) {
-    let pixel = clamp(base + vec2i(i % 3, i / 3) - 1, low, high);
-    let color = colorAt(pixel);
-    colors[i] = color;
-    mean += color;
-    square += color * color;
-    let depthValue = textureLoad(depth, pixel, 0);
-    if (depthValue < front) {
-      front = depthValue;
-      frontPixel = pixel;
+  for (var dy = -1; dy <= 1; dy++) {
+    let py = clamp(base.y + dy, low.y, high.y);
+    for (var dx = -1; dx <= 1; dx++) {
+      let pixel = vec2i(clamp(base.x + dx, low.x, high.x), py);
+      let color = toLuma(clamp(textureLoad(source, pixel, 0), vec4f(0.0), vec4f(1.0)));
+      mean += color;
+      square += color * color;
+      let depthValue = textureLoad(depth, pixel, 0);
+      if (depthValue < front) {
+        front = depthValue;
+        frontPixel = pixel;
+      }
     }
   }
   mean /= 9.0;
@@ -101,22 +97,29 @@ fn moved(pixel: vec2i, depthValue: f32) -> vec2f {
   }
   // the gathered image says what each new sample should be. it stays while it is right about them,
   // even where they miss a thin line, and goes where something moved away or the light changed
-  var wrong = vec4f(0.0);
+  let invSize = 1.0 / temporal.size.zw;
+  let uvLo = (temporal.region.xy + 0.5) * invSize;
+  let uvHi = (temporal.region.xy + temporal.region.zw - 0.5) * invSize;
+  let uvPrior = prior * invSize;
+  let uvScale = scale * invSize;
   var expected = vec4f(0.0);
   var expectedSquare = vec4f(0.0);
-  for (var i = 0; i < 9; i++) {
-    let away = vec2f(vec2i(i % 3, i / 3) - 1) * scale;
-    let guess = toLuma(textureSampleLevel(history, linearSampler, historyPixel(prior + away) / temporal.size.zw, 0.0));
-    wrong += colors[i] - guess;
-    expected += guess;
-    expectedSquare += guess * guess;
+  for (var dy = -1; dy <= 1; dy++) {
+    let uy = clamp(uvPrior.y + f32(dy) * uvScale.y, uvLo.y, uvHi.y);
+    for (var dx = -1; dx <= 1; dx++) {
+      let ux = clamp(uvPrior.x + f32(dx) * uvScale.x, uvLo.x, uvHi.x);
+      let guess = toLuma(textureSampleLevel(history, linearSampler, vec2f(ux, uy), 0.0));
+      expected += guess;
+      expectedSquare += guess * guess;
+    }
   }
-  let texture = sqrt(max(expectedSquare / 9.0 - expected * expected / 81.0, vec4f(0.0)));
-  let miss = wrong / 9.0 / (0.35 * max(texture, spread) + 0.01);
+  let expectedMean = expected / 9.0;
+  let texture = sqrt(max(expectedSquare / 9.0 - expectedMean * expectedMean, vec4f(0.0)));
+  let miss = (mean - expectedMean) / (0.35 * max(texture, spread) + 0.01);
   let worst = max(max(abs(miss.x), abs(miss.y)), max(abs(miss.z), abs(miss.w)));
   // a sample that misses a thin line is wrong one way and then the other. a change stays on one side
   // and a large miss is something new, which counts at once
-  let before = textureSampleLevel(gathered, linearSampler, historyPixel(prior) / temporal.size.zw, 0.0).g;
+  let before = textureSampleLevel(gathered, linearSampler, clamp(uvPrior, uvLo, uvHi), 0.0).g;
   let drift = select(mix(before, clamp(miss.x, -2.0, 2.0), 0.25), 2.0, worst > 2.5);
   return Survey(vec4f(shift, min(worst, 2.0), drift), around);
 }
@@ -155,21 +158,26 @@ fn historyAt(at: vec2f) -> vec4f {
   let a = max(middle - 1.0, temporal.region.xy + 0.5) / size;
   let b = min(middle + w2 / w12, last) / size;
   let c = min(middle + 2.0, last) / size;
+  let s0 = textureSampleLevel(history, linearSampler, vec2f(b.x, a.y), 0.0);
+  let s1 = textureSampleLevel(history, linearSampler, vec2f(a.x, b.y), 0.0);
+  let s2 = textureSampleLevel(history, linearSampler, b, 0.0);
+  let s3 = textureSampleLevel(history, linearSampler, vec2f(c.x, b.y), 0.0);
+  let s4 = textureSampleLevel(history, linearSampler, vec2f(b.x, c.y), 0.0);
   let sum =
-    textureSampleLevel(history, linearSampler, vec2f(b.x, a.y), 0.0) * (w12.x * w0.y) +
-    textureSampleLevel(history, linearSampler, vec2f(a.x, b.y), 0.0) * (w0.x * w12.y) +
-    textureSampleLevel(history, linearSampler, b, 0.0) * (w12.x * w12.y) +
-    textureSampleLevel(history, linearSampler, vec2f(c.x, b.y), 0.0) * (w3.x * w12.y) +
-    textureSampleLevel(history, linearSampler, vec2f(b.x, c.y), 0.0) * (w12.x * w3.y);
+    s0 * (w12.x * w0.y) +
+    s1 * (w0.x * w12.y) +
+    s2 * (w12.x * w12.y) +
+    s3 * (w3.x * w12.y) +
+    s4 * (w12.x * w3.y);
   // the filter overshoots at edges, which would pile up into outlines
   let corner = vec2i(middle);
-  var least = textureLoad(history, corner, 0);
-  var most = least;
-  for (var i = 1; i < 4; i++) {
-    let texel = textureLoad(history, min(corner + vec2i(i & 1, i >> 1), vec2i(last)), 0);
-    least = min(least, texel);
-    most = max(most, texel);
-  }
+  let maxCorner = vec2i(last);
+  let c00 = textureLoad(history, corner, 0);
+  let c10 = textureLoad(history, min(corner + vec2i(1, 0), maxCorner), 0);
+  let c01 = textureLoad(history, min(corner + vec2i(0, 1), maxCorner), 0);
+  let c11 = textureLoad(history, min(corner + vec2i(1, 1), maxCorner), 0);
+  let least = min(min(c00, c10), min(c01, c11));
+  let most = max(max(c00, c10), max(c01, c11));
   return clamp(sum / (w12.x * (w0.y + w12.y + w3.y) + (w0.x + w3.x) * w12.y), least, most);
 }
 
@@ -212,15 +220,28 @@ const sharpness = 4.5;
   // with little to go on the samples are spread over the whole scene pixel
   let focus = mix(2.29 / (scale * scale), vec2f(sharpness), saturate(samples) * steady);
   let corner = vec2i(floor(point - 0.5));
-  var sum = vec4f(0.0);
-  var total = 0.0;
-  for (var i = 0; i < 4; i++) {
-    let pixel = corner + vec2i(i & 1, i >> 1);
-    let away = (vec2f(pixel) + 0.5 - point) * scale;
-    let weight = exp(-dot(focus * away, away));
-    sum += colorAt(pixel) * weight;
-    total += weight;
-  }
+  let low = vec2i(frame.region.xy);
+  let high = low + vec2i(frame.region.zw) - 1;
+  let p0 = clamp(corner, low, high);
+  let p1 = clamp(corner + vec2i(1, 1), low, high);
+  let t00 = textureLoad(source, p0, 0);
+  let t10 = textureLoad(source, vec2i(p1.x, p0.y), 0);
+  let t01 = textureLoad(source, vec2i(p0.x, p1.y), 0);
+  let t11 = textureLoad(source, p1, 0);
+  let d0 = (vec2f(corner) + 0.5 - point) * scale;
+  let d1 = d0 + scale;
+  let ex = exp(-focus.x * vec2f(d0.x * d0.x, d1.x * d1.x));
+  let ey = exp(-focus.y * vec2f(d0.y * d0.y, d1.y * d1.y));
+  let w00 = ex.x * ey.x;
+  let w10 = ex.y * ey.x;
+  let w01 = ex.x * ey.y;
+  let w11 = ex.y * ey.y;
+  let total = w00 + w10 + w01 + w11;
+  let sum =
+    toLuma(clamp(t00, vec4f(0.0), vec4f(1.0))) * w00 +
+    toLuma(clamp(t10, vec4f(0.0), vec4f(1.0))) * w10 +
+    toLuma(clamp(t01, vec4f(0.0), vec4f(1.0))) * w01 +
+    toLuma(clamp(t11, vec4f(0.0), vec4f(1.0))) * w11;
   let color = sum / max(total, 1e-20);
   let now = min(total, 1.0);
   let fresh = select(1.0, now / (samples + now), samples > 0.0);
@@ -237,28 +258,31 @@ ${temporalFrameWGSL}
   return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
 }
 
-fn at(pixel: vec2i) -> vec3f {
-  let low = vec2i(temporal.region.xy);
-  return textureLoad(history, clamp(pixel, low, low + vec2i(temporal.region.zw) - 1), 0).rgb;
-}
-
 // sharpens as far as the four neighbours allow without a halo, as in AMD's RCAS
 @fragment fn temporalPresent(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let pixel = vec2i(position.xy);
   let center = textureLoad(history, pixel, 0);
-  let n = at(pixel + vec2i(0, -1));
-  let s = at(pixel + vec2i(0, 1));
-  let w = at(pixel + vec2i(-1, 0));
-  let e = at(pixel + vec2i(1, 0));
-  let least = min(min(n, s), min(w, e));
-  let most = max(max(n, s), max(w, e));
-  let lobes = max(-least / max(4.0 * most, vec3f(1e-4)), (1.0 - most) / min(4.0 * least - 4.0, vec3f(-1e-4)));
+  var color = center.rgb;
   let upscale = saturate(2.0 - 2.0 * temporal.size.x / temporal.size.z);
-  let lobe = clamp(max(lobes.r, max(lobes.g, lobes.b)), -0.1875, 0.0) * upscale * 0.5;
-  let color = (center.rgb + lobe * (n + s + w + e)) / (1.0 + 4.0 * lobe);
-  let cell = floor(position.xy / max(0.5, temporal.grain.z));
-  let random = fract(sin(dot(cell, vec2f(12.9898, 78.233)) + floor(temporal.grain.w * 60.0)) * 43758.5453) - 0.5;
-  return vec4f(color + random * temporal.grain.y * center.a, center.a);
+  if (upscale > 0.0) {
+    let low = vec2i(temporal.region.xy);
+    let high = low + vec2i(temporal.region.zw) - 1;
+    let n = textureLoad(history, clamp(pixel + vec2i(0, -1), low, high), 0).rgb;
+    let s = textureLoad(history, clamp(pixel + vec2i(0, 1), low, high), 0).rgb;
+    let w = textureLoad(history, clamp(pixel + vec2i(-1, 0), low, high), 0).rgb;
+    let e = textureLoad(history, clamp(pixel + vec2i(1, 0), low, high), 0).rgb;
+    let least = min(min(n, s), min(w, e));
+    let most = max(max(n, s), max(w, e));
+    let lobes = max(-least / max(4.0 * most, vec3f(1e-4)), (1.0 - most) / min(4.0 * least - 4.0, vec3f(-1e-4)));
+    let lobe = clamp(max(lobes.r, max(lobes.g, lobes.b)), -0.1875, 0.0) * upscale * 0.5;
+    color = (color + lobe * (n + s + w + e)) / (1.0 + 4.0 * lobe);
+  }
+  if (temporal.grain.y != 0.0) {
+    let cell = floor(position.xy / max(0.5, temporal.grain.z));
+    let random = fract(sin(dot(cell, vec2f(12.9898, 78.233)) + floor(temporal.grain.w * 60.0)) * 43758.5453) - 0.5;
+    color += random * temporal.grain.y * center.a;
+  }
+  return vec4f(color, center.a);
 }
 `
 

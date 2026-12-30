@@ -1,5 +1,6 @@
 // shared Sparkle auto-update wrapper for macOS hosts (Peach Desktop, Duo, One Mac).
-// active when compiled with -DONE_SPARKLE=1; otherwise provides no-op stubs.
+// an app built with an update feed embeds Sparkle, loaded here at launch: a prebuilt
+// host is compiled before anyone knows whether its app has a feed.
 #import "PeachUpdates.h"
 #import <AppKit/AppKit.h>
 
@@ -9,11 +10,22 @@ void peachAppleSetUpdateCallback(PeachAppleUpdateCallback callback) {
   gUpdateCallback = [callback copy];
 }
 
-#if ONE_SPARKLE
-#import <Sparkle/Sparkle.h>
+@protocol PeachSparkleUpdater
+@property(nonatomic) BOOL automaticallyChecksForUpdates;
+- (BOOL)startUpdater:(NSError**)error;
+- (void)checkForUpdatesInBackground;
+@end
 
-@interface PeachAppleUpdater : NSObject <SPUUpdaterDelegate>
-@property(nonatomic, strong) SPUStandardUpdaterController* controller;
+@protocol PeachSparkleController
+@property(nonatomic, readonly) id<PeachSparkleUpdater> updater;
+- (instancetype)initWithStartingUpdater:(BOOL)start
+                        updaterDelegate:(id)updaterDelegate
+                     userDriverDelegate:(id)userDriverDelegate;
+- (void)checkForUpdates:(id)sender;
+@end
+
+@interface PeachAppleUpdater : NSObject
+@property(nonatomic, strong) id<PeachSparkleController> controller;
 @property(nonatomic, copy) void (^installBlock)(void);
 - (void)start;
 - (void)checkNow;
@@ -36,11 +48,18 @@ static PeachAppleUpdater* gUpdater = nil;
   NSString* pubKey = [bundle objectForInfoDictionaryKey:@"SUPublicEDKey"];
   if (production && (![pubKey isKindOfClass:NSString.class] || !pubKey.length)) return;
 
-  self.controller = [[SPUStandardUpdaterController alloc] initWithStartingUpdater:NO
-                                                                  updaterDelegate:self
-                                                               userDriverDelegate:nil];
-  if (!self.controller) return;
   NSError* error = nil;
+  NSBundle* sparkle = [NSBundle
+      bundleWithURL:[bundle.privateFrameworksURL URLByAppendingPathComponent:@"Sparkle.framework"]];
+  if (![sparkle loadAndReturnError:&error]) {
+    NSLog(@"[peach-updates] could not load Sparkle: %@", error);
+    return;
+  }
+  self.controller = [[NSClassFromString(@"SPUStandardUpdaterController") alloc]
+      initWithStartingUpdater:NO
+              updaterDelegate:self
+           userDriverDelegate:nil];
+  if (!self.controller) return;
   if (![self.controller.updater startUpdater:&error]) {
     NSLog(@"[peach-updates] updater configuration rejected: %@", error);
     self.controller = nil;
@@ -58,11 +77,11 @@ static PeachAppleUpdater* gUpdater = nil;
   [self.controller checkForUpdates:nil];
 }
 
-- (void)updater:(SPUUpdater*)updater didFindValidUpdate:(SUAppcastItem*)item {
+- (void)updater:(id)updater didFindValidUpdate:(id)item {
   if (gUpdateCallback) gUpdateCallback(@"update-available");
 }
 
-- (BOOL)updater:(SPUUpdater*)updater willInstallUpdateOnQuit:(SUAppcastItem*)item
+- (BOOL)updater:(id)updater willInstallUpdateOnQuit:(id)item
     immediateInstallationBlock:(void (^)(void))install {
   // only signal readiness once Sparkle has verified and prepared the installation.
   self.installBlock = install;
@@ -70,7 +89,7 @@ static PeachAppleUpdater* gUpdater = nil;
   return YES;
 }
 
-- (void)updater:(SPUUpdater*)updater didAbortWithError:(NSError*)error {
+- (void)updater:(id)updater didAbortWithError:(NSError*)error {
   self.installBlock = nil;
 }
 @end
@@ -93,12 +112,3 @@ BOOL peachAppleSupportsUpdates(void) {
   NSString* feedURL = [NSBundle.mainBundle objectForInfoDictionaryKey:@"SUFeedURL"];
   return [feedURL isKindOfClass:NSString.class] && feedURL.length > 0;
 }
-
-#else
-
-void peachAppleStartUpdates(void) {}
-void peachAppleCheckForUpdates(void) {}
-void peachAppleInstallUpdate(void) {}
-BOOL peachAppleSupportsUpdates(void) { return NO; }
-
-#endif

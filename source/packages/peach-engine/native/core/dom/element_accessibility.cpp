@@ -550,8 +550,11 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
 
   uint32_t flags = r.flags;
   const bool labelled = !r.label.empty() || !r.related[0].empty();
-  if (!nativeControl && !in(named, kExposesChildren) && (roleTrait || (labelled && !container)))
+  // an option has no trait of its own, but its children are presentational
+  if (!nativeControl && !in(named, kExposesChildren) &&
+      (roleTrait || named == "option" || (labelled && !container)))
     flags |= PEACH_ACCESSIBILITY_ELEMENT;
+  if (!nativeControl && named == "slider") flags |= PEACH_ACCESSIBILITY_ADJUST;
   if (text(facts.attribute("aria-modal")) == "true") flags |= PEACH_ACCESSIBILITY_MODAL;
   if (disabled.value_or(false)) flags |= PEACH_ACCESSIBILITY_DISABLED;
   if (selected.value_or(false)) flags |= PEACH_ACCESSIBILITY_SELECTED;

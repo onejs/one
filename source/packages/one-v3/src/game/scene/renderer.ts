@@ -7,15 +7,21 @@ import {
   AmbientOcclusion,
   AreaLight,
   Camera,
+  Cascades,
   ColorGrade,
   DepthOfField,
+  DirectionalLight,
   meshStore,
   MotionBlur,
   OrthographicCamera,
   PerspectiveCamera,
   PlanarReflection,
+  PointLight,
   renderMaterial,
   ScreenSpaceReflections,
+  Shadow,
+  ShadowBounds,
+  SpotLight,
   standard,
   VolumetricFog,
   type AlphaMode,
@@ -40,6 +46,7 @@ import {
   VertexInput,
   VertexOutput,
 } from './surface'
+import { textureStore } from './texture'
 import { unrollLoops } from './unrollLoops'
 import { billboardBit, entityIndexMask } from './visibility'
 import type { ambientOcclusionGpu } from './ambientOcclusionGpu'
@@ -60,6 +67,7 @@ import type { OceanWaves } from './ocean'
 import type { RenderTargetGpu } from './renderTargetGpu'
 import type { SsrGpu } from './ssrGpu'
 import type { TextureUploads } from './textureGpu'
+import type { volumetricFogGpu } from './volumetricFogGpu'
 
 // tonemapped: false materials draw here after post, sRGB-encoded and premultiplied
 const displayFormat: GPUTextureFormat = 'rgba8unorm'
@@ -106,8 +114,20 @@ const geometryShader = (
   // the element type of an emitter's particle buffer, when the material draws particles
   particle: string | undefined,
   skin?: SkinGpu,
-  motion = false,
-) => /* wgsl */ `
+  pass?: 'motion' | 'shadow',
+) => {
+  const motion = pass === 'motion'
+  const depthOnlyShadow = pass === 'shadow' && material.alpha !== 'mask'
+  const positionOnly = Boolean(
+    pass &&
+    (motion || depthOnlyShadow) &&
+    !material.vertex &&
+    !material.particles &&
+    !skin,
+  )
+  const includeShadows = pass === 'shadow' || (!pass && !material.shading)
+  const includeClear = !pass && !material.shading
+  return /* wgsl */ `
 ${lightingWGSL.structs}
 
 struct MaterialUniform {
@@ -123,7 +143,7 @@ struct MaterialUniform {
 struct Batch { offset: u32, tileIndex: u32 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
-@fragment fn cameraClear() -> @location(0) vec4f { return frame.clearColor; }
+${includeClear ? '@fragment fn cameraClear() -> @location(0) vec4f { return frame.clearColor; }' : ''}
 @group(0) @binding(1) var<storage, read> current: array<f32>;
 @group(0) @binding(3) var<storage, read> tint: array<f32>;
 @group(0) @binding(4) var<storage, read> instances: array<u32>;
@@ -141,18 +161,29 @@ struct Batch { offset: u32, tileIndex: u32 }
 
 struct VertexIn {
   @location(0) position: vec3f,
-  @location(1) normal: vec3f,
+  ${
+    positionOnly
+      ? ''
+      : `@location(1) normal: vec3f,
   @location(2) color: vec3f,
   @location(3) uv: vec2f,
   @location(4) custom: vec4f,
   @location(5) uv1: vec2f,
-  @location(6) oneMinusAlpha: f32,
+  @location(6) oneMinusAlpha: f32,`
+  }
   ${skin?.skinInputs ?? ''}
   ${material.instances?.levels ? '@location(9) slot: u32,' : ''}
 }
 ${particle ? `var<private> particle: ${particle};` : ''}
 
-struct VertexOut {
+${
+  motion && positionOnly
+    ? `struct VertexOut {
+  clip: vec4f,
+  world: vec3f,
+  entityFlags: u32,
+}`
+    : `struct VertexOut {
   @builtin(position) clip: vec4f,
   @location(0) world: vec3f,
   @location(1) normal: vec3f,
@@ -165,15 +196,15 @@ struct VertexOut {
   @location(6) @interpolate(flat) decalRow1: vec3f,
   @location(7) @interpolate(flat) decalRow2: vec3f,`
       : `@location(4) local: vec3f,
-  @location(5) @interpolate(flat) localEye: vec3f,
-  @location(6) oceanDomain: vec2f,
-  @location(7) @interpolate(flat) seaLevel: f32,`
+  ${material.volume ? '@location(5) @interpolate(flat) localEye: vec3f,' : ''}
+  ${material.ocean ? '@location(6) oceanDomain: vec2f,\n  @location(7) @interpolate(flat) seaLevel: f32,' : ''}`
   }
   @location(8) uv: vec2f,
   @location(9) custom: vec4f,
   @location(10) @interpolate(flat) instanceCustom: vec4f,
   @location(11) @interpolate(flat) entityFlags: u32,
   @location(12) uv1: vec2f,
+}`
 }
 
 fn rotate(q: vec4f, v: vec3f) -> vec3f {
@@ -217,7 +248,7 @@ fn place(position: vec3f, normal: vec3f, instance: u32) -> Placed {
     let up = normalize(vec3f(frame.view[0].y, frame.view[1].y, frame.view[2].y));
     let facing = mat3x3f(right, up, cross(right, up));
     out.world = facing * (position * s) + p;
-    out.normal = normalize(facing * (normal / max(abs(s), vec3f(1e-5))));
+    ${positionOnly ? '' : 'out.normal = normalize(facing * (normal / max(abs(s), vec3f(1e-5))));'}
     if (vertexHook || decalOutput) {
       out.local = position;
       out.transform = mat4x4f(vec4f(facing[0] * s.x, 0.0), vec4f(facing[1] * s.y, 0.0), vec4f(facing[2] * s.z, 0.0), vec4f(p, 1.0));
@@ -227,7 +258,7 @@ fn place(position: vec3f, normal: vec3f, instance: u32) -> Placed {
   }
   let q = vec4At(capacity * 3u, e);
   out.world = rotate(q, position * s) + p;
-  out.normal = normalize(rotate(q, normal / max(abs(s), vec3f(1e-5))));
+  ${positionOnly ? '' : 'out.normal = normalize(rotate(q, normal / max(abs(s), vec3f(1e-5))));'}
   if (vertexHook || decalOutput) {
     out.local = position;
     out.transform = mat4x4f(
@@ -243,7 +274,16 @@ fn place(position: vec3f, normal: vec3f, instance: u32) -> Placed {
 
 ${skin?.skinShader ?? ''}
 
-${motion ? 'fn geometryVertex(in: VertexIn, instance: u32)' : '@vertex fn vertexMain(in: VertexIn, @builtin(instance_index) instance: u32)'} -> VertexOut {
+${
+  pass === 'shadow'
+    ? ''
+    : motion && positionOnly
+      ? `fn geometryVertex(in: VertexIn, instance: u32) -> VertexOut {
+  let placed = placeVertex(in, instance);
+  let world = spectralDisplace(placed.world);
+  return VertexOut(frame.viewProj * vec4f(world, 1.0), world, placed.flags);
+}`
+      : `${motion ? 'fn geometryVertex(in: VertexIn, instance: u32)' : '@vertex fn vertexMain(in: VertexIn, @builtin(instance_index) instance: u32)'} -> VertexOut {
   let placed = placeVertex(in, instance);
   let custom = instanceCustom(placed.entity);
   let vertex = materialVertex(in, placed, custom);
@@ -273,9 +313,8 @@ ${motion ? 'fn geometryVertex(in: VertexIn, instance: u32)' : '@vertex fn vertex
   out.decalRow1 = cross(dc, da) * invDet;
   out.decalRow2 = cross(da, db) * invDet;`
       : `out.local = in.position;
-  out.localEye = placed.localEye;
-  out.oceanDomain = placed.world.xz;
-  out.seaLevel = placed.world.y;`
+  ${material.volume ? 'out.localEye = placed.localEye;' : ''}
+  ${material.ocean ? 'out.oceanDomain = placed.world.xz;\n  out.seaLevel = placed.world.y;' : ''}`
   }
   out.uv = in.uv;
   out.uv1 = in.uv1;
@@ -283,6 +322,7 @@ ${motion ? 'fn geometryVertex(in: VertexIn, instance: u32)' : '@vertex fn vertex
   out.instanceCustom = custom;
   out.entityFlags = placed.flags;
   return out;
+}`
 }
 
 fn instanceCustom(entity: u32) -> vec4f {
@@ -291,7 +331,31 @@ fn instanceCustom(entity: u32) -> vec4f {
   return vec4f(tint[c], tint[c + 1u], tint[c + 2u], tint[c + 3u]);
 }
 
-override shadowLayer: u32 = 0u;
+${
+  includeShadows
+    ? depthOnlyShadow
+      ? `override shadowLayer: u32 = 0u;
+
+fn shadowClip(clip: vec4f, skip: bool) -> vec4f {
+  let dropped = skip${particle ? ' || particle.positionSize.w <= 0.0' : ''};
+  return select(clip, vec4f(2.0, 2.0, 2.0, 1.0), dropped);
+}
+
+@vertex fn shadowMain(in: VertexIn, @builtin(instance_index) instance: u32) -> @builtin(position) vec4f {
+  let placed = placeVertex(in, instance);
+  let clip = frame.cascadeMats[shadowLayer] * vec4f(shadowPosition(in, placed), 1.0);
+  return shadowClip(clip, (placed.flags & ${noShadowCastBit}u) != 0u);
+}
+
+@vertex fn atlasShadowMain(in: VertexIn, @builtin(instance_index) instance: u32) -> @builtin(position) vec4f {
+  let placed = placeVertex(in, instance);
+  let layerOffset = u32(frame.renderParams.y) * 10u + placed.entity * 2u;
+  let layers = u32(current[layerOffset]) | (u32(current[layerOffset + 1u]) << 16u);
+  let clip = atlasTiles[u32(frame.atlasParams.w)].viewProj * vec4f(shadowPosition(in, placed), 1.0);
+  let skip = (placed.flags & ${noShadowCastBit}u) != 0u || (layers & frame.casterMask) == 0u;
+  return shadowClip(clip, skip);
+}`
+      : `override shadowLayer: u32 = 0u;
 
 struct ShadowVertex {
   @builtin(position) clip: vec4f,
@@ -318,8 +382,11 @@ fn shadowVertex(in: VertexIn, entity: u32, clip: vec4f) -> ShadowVertex {
   let clip = atlasTiles[u32(frame.atlasParams.w)].viewProj * vec4f(shadowPosition(in, placed), 1.0);
   let skip = (placed.flags & ${noShadowCastBit}u) != 0u || (layers & frame.casterMask) == 0u;
   return shadowVertex(in, placed.entity, select(clip, vec4f(2.0, 2.0, 2.0, 1.0), skip));
+}`
+    : ''
 }
 `
+}
 
 const readSurface = /* wgsl */ `let view = normalize(eyePosition() - in.world);
   let screen = (in.clip.xy - frame.viewportOrigin.xy) / max(vec2f(frame.clusterParams.w, frame.viewportParams.x), vec2f(1.0));
@@ -345,16 +412,78 @@ const lightingShader = (
   environment?: string,
   areaLight?: string,
   ssr?: string,
-) => /* wgsl */ `
-${environment ?? ''}
+  earlyDiscard = true,
+  probeMirror = true,
+  dielectric = false,
+  unitOcclusion = false,
+  matteSpread = false,
+  fullRough = false,
+  localShadows = true,
+  multiProbeVolumes = true,
+  skipZeroAlpha = false,
+  dirShadowMask = 7,
+  dirShadowCascades = 4,
+) => {
+  const drop = earlyDiscard ? 'discard; return vec4f(0.0);' : 'discard;'
+  if (
+    material.alpha === 'multiply' &&
+    material.shading === 'lit' &&
+    !material.liquid &&
+    !material.ocean &&
+    !(material.transmission ?? 0)
+  ) {
+    return /* wgsl */ `
+@fragment fn litMain(inArg: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+  ${
+    material.decal
+      ? `let decalHit = projectDecal(inArg);
+  let in = decalHit.vertex;
+  var n = in.normal;`
+      : `let in = inArg;
+  var n = normalize(in.normal);
+  if (!front) { n = -n; }`
+  }
+  ${readSurface}
+  ${material.decal ? `if (!decalHit.valid || surf.color.a <= 0.001) { ${drop} }` : ''}
+  if (reflectionPass && in.world.y < frame.skyGround.w) { ${drop} }
+  return vec4f(surf.color.rgb * surf.color.a, surf.color.a);
+}
+`
+  }
+  let envCode = environment ?? ''
+  if (!probeMirror && envCode.includes('let hasMirror = mirror.w > 0.0;')) {
+    envCode = envCode.replace('let hasMirror = mirror.w > 0.0;', 'let hasMirror = false;')
+  }
+  if (!multiProbeVolumes && envCode.includes('if (volumes > 1u && covered < 1.0)')) {
+    envCode = envCode.replaceAll(
+      'if (volumes > 1u && covered < 1.0)',
+      'if (false && covered < 1.0)',
+    )
+  }
+  return /* wgsl */ `
+${envCode}
 ${areaLight ?? ''}
 ${ssr ?? ''}
-fn shadeLight(albedo: vec3f, n: vec3f, v: vec3f, l: vec3f, color: vec3f, shadow: f32, roughness: f32, metalness: f32, world: vec3f) -> vec3f {
-  return ${
+${
+  areaLight
+    ? `fn shadeLight(albedo: vec3f, n: vec3f, v: vec3f, l: vec3f, color: vec3f, shadow: f32, roughness: f32, metalness: f32, world: vec3f) -> vec3f {
+  ${
     material.light
-      ? 'userLight(LightInput(albedo, n, v, l, color, shadow, roughness, metalness, world))'
-      : 'evalBrdf(albedo, n, v, l, roughness, metalness, color * shadow)'
-  };
+      ? 'return userLight(LightInput(albedo, n, v, l, color, shadow, roughness, metalness, world));'
+      : dielectric
+        ? `let ndv = max(dot(n, v), 0.0);
+  let a = roughness * roughness;
+  let bv = makeBrdfView(albedo, matUniform.response.x, matUniform.response.z, ndv, a * a, envBrdf(ndv, roughness));
+  return evalBrdf(bv, n, v, l, color * shadow);`
+        : `let ndv = max(dot(n, v), 0.0);
+  let a = roughness * roughness;
+  let f0 = mix(vec3f(matUniform.response.x), albedo, metalness);
+  let f90 = mix(matUniform.response.z, 1.0, metalness);
+  let bv = makeBrdfView(albedo, f0, f90, ndv, a * a, metalness, envBrdf(ndv, roughness));
+  return evalBrdf(bv, n, v, l, color * shadow);`
+  }
+}`
+    : ''
 }
 const PI: f32 = 3.14159265359;
 
@@ -382,6 +511,7 @@ fn envBrdf(ndv: f32, roughness: f32) -> vec2f {
 // Lagarde & de Rousiers specular occlusion: keeps unoccluded surfaces intact while
 // preventing shaded crevices and interiors from leaking bright outdoor sky reflections
 fn specularOcclusion(ndv: f32, ao: f32, roughness: f32) -> f32 {
+  if (ao >= 1.0) { return 1.0; }
   return clamp(pow(ndv + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
 }
 
@@ -395,13 +525,13 @@ fn visSmithGGX(ndv: f32, ndl: f32, roughness: f32) -> f32 {
 }
 
 fn fresnelSchlick(cosTheta: f32, f0: vec3f) -> vec3f {
-  return f0 + (1.0 - f0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+  let u = clamp(1.0 - cosTheta, 0.0, 1.0);
+  let u2 = u * u;
+  return f0 + (1.0 - f0) * (u2 * u2 * u);
 }
 
-fn skyWeights(y: vec3f) -> vec2f {
-  let ground = sqrt(clamp(-y, vec3f(0.0), vec3f(1.0)));
-  let sky = smoothstep(vec3f(0.0), vec3f(0.68), y);
-  return vec2f(dot(ground, vec3f(1.0)), dot(sky, vec3f(1.0)));
+fn skyWeight(y: f32) -> vec2f {
+  return vec2f(sqrt(clamp(-y, 0.0, 1.0)), smoothstep(0.0, 0.68, y));
 }
 
 fn skyColor(w: vec2f) -> vec3f {
@@ -409,33 +539,58 @@ fn skyColor(w: vec2f) -> vec3f {
   return horizon + w.x * (frame.skyGround.rgb - horizon) + w.y * (frame.skyZenith.rgb - horizon);
 }
 
-fn skyRing(y: f32, offsets: vec3f, angle: f32) -> vec2f {
-  let center = vec3f(y * cos(angle));
-  let delta = offsets * sin(angle);
-  return skyWeights(center + delta) + skyWeights(center - delta);
+fn filteredSkyRing(dy: f32, a: f32, sinH: f32, c: f32, sinF: f32, invNorm: f32) -> vec3f {
+  let center = skyWeight(dy);
+  let by = sqrt(max(0.0, 1.0 - dy * dy));
+  let sinHalf = by * sinH;
+  let sFull = (0.8660254 * sinF) * by;
+  let yA = dy * a;
+  let yC = dy * c;
+  let wInHalf = skyWeight(yA + 0.5 * sinHalf) + skyWeight(yA - 0.5 * sinHalf);
+  let wInFull = skyWeight(yA + sinHalf) + skyWeight(yA - sinHalf);
+  let wOutDiag = skyWeight(yC + sFull) + skyWeight(yC - sFull);
+  let weights = center
+    + (wInHalf * 2.0 + wInFull) * a
+    + (wOutDiag * 2.0 + skyWeight(yC) * 2.0) * c;
+  return skyColor(weights * invNorm);
 }
 
 fn filteredSky(d: vec3f, spread: f32) -> vec3f {
-  let center = skyWeights(vec3f(d.y, 0.0, 0.0));
   ${
     environment
       ? `
+  if (environment.skybox.w >= 1.0) {
+    return environmentSky(d, vec3f(0.0), spread);
+  }
   if (environment.skybox.w > 0.0 || environment.rayleigh.w > 0.0) {
-    return environmentSky(d, skyColor(center), spread);
+    return environmentSky(d, skyColor(skyWeight(d.y)), spread);
   }
   `
       : ''
   }
-  let t = normalize(cross(d, select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(d.y) > 0.9)));
-  let b = cross(d, t);
-  // the gradient only varies with height. pair opposite taps of each hexagon.
-  let s = 0.8660254;
-  let inner = vec3f(s * t.y + 0.5 * b.y, b.y, 0.5 * b.y - s * t.y);
-  let outer = vec3f(0.5 * t.y + s * b.y, s * b.y - 0.5 * t.y, t.y);
-  let a = cos(spread * 0.5);
-  let c = cos(spread);
-  let weights = center + skyRing(d.y, inner, spread * 0.5) * a + skyRing(d.y, outer, spread) * c;
-  return skyColor(weights / (1.0 + 6.0 * (a + c)));
+  // double-angle identities halve trig calls on the symmetry-collapsed hexagon rings.
+  let halfA = spread * 0.5;
+  let a = cos(halfA);
+  let sinH = sin(halfA);
+  let c = 2.0 * a * a - 1.0;
+  let sinF = 2.0 * sinH * a;
+  return filteredSkyRing(d.y, a, sinH, c, sinF, 1.0 / (1.0 + 6.0 * (a + c)));
+}
+
+fn filteredSkyDiffuse(d: vec3f) -> vec3f {
+  ${
+    environment
+      ? `
+  if (environment.skybox.w >= 1.0) {
+    return environmentSky(d, vec3f(0.0), 1.3);
+  }
+  if (environment.skybox.w > 0.0 || environment.rayleigh.w > 0.0) {
+    return environmentSky(d, skyColor(skyWeight(d.y)), 1.3);
+  }
+  `
+      : ''
+  }
+  return filteredSkyRing(d.y, 0.7960838, 0.6051864, 0.26749883, 0.9635582, 0.13547387);
 }
 
 fn envLight(d: vec3f, spread: f32, world: vec3f) -> vec3f {
@@ -450,21 +605,38 @@ fn envLight(d: vec3f, spread: f32, world: vec3f) -> vec3f {
   }
 }
 
-// a screen hit already contains scene radiance. sky intensity only scales misses.
-fn reflectionLight(in: VertexOut, ray: vec3f, n: vec3f, view: vec3f, roughness: f32, reflected: vec4f) -> vec3f {
+fn envLightDiffuse(d: vec3f, world: vec3f) -> vec3f {
   ${
-    ssr
-      ? `let hit = traceSsr(in.world, ray, n, view, roughness, in.clip.xy);
-  if (hit.a >= 1.0) { return hit.rgb; }`
-      : 'let hit = vec4f(0.0);'
+    environment
+      ? `
+  let probe = probeLight(world, d, 1.3);
+  if (probe.a >= 1.0) { return probe.rgb * frame.displayParams.x; }
+  return mix(filteredSkyDiffuse(d), probe.rgb, probe.a) * frame.displayParams.x;
+  `
+      : 'return filteredSkyDiffuse(d) * frame.displayParams.x;'
   }
-  let local = reflected * (1.0 - smoothstep(0.24, 0.62, roughness));
+}
+
+// a screen hit already contains scene radiance. sky intensity only scales misses.
+fn reflectionFromHit(in: VertexOut, ray: vec3f, roughness: f32, reflected: vec4f, hit: vec4f) -> vec3f {
+  if (hit.a >= 1.0) { return hit.rgb; }
+  ${
+    probeMirror
+      ? `let local = reflected * (1.0 - smoothstep(0.24, 0.62, roughness));
   var light = local.rgb;
-  let gain = (1.0 - local.a) * frame.displayParams.z;
+  let gain = (1.0 - local.a) * frame.displayParams.z;`
+      : `var light = vec3f(0.0);
+  let gain = frame.displayParams.z;`
+  }
   if (gain > 0.0) {
-    light += envLight(ray, min(1.3, roughness * roughness * 1.6), in.world) * gain;
+    light += ${matteSpread ? 'envLightDiffuse(ray, in.world)' : 'envLight(ray, min(1.3, roughness * roughness * 1.6), in.world)'} * gain;
   }
   return mix(light, hit.rgb, hit.a);
+}
+
+fn reflectionLight(in: VertexOut, ray: vec3f, n: vec3f, view: vec3f, roughness: f32, reflected: vec4f) -> vec3f {
+  let hit = ${ssr ? 'traceSsr(in.world, ray, n, view, roughness, in.clip.xy)' : 'vec4f(0.0)'};
+  return reflectionFromHit(in, ray, roughness, reflected, hit);
 }
 
 var<private> transmissionBase: vec3f;
@@ -480,35 +652,84 @@ fn coatSpecular(n: vec3f, v: vec3f, l: vec3f, roughness: f32, radiance: vec3f) -
   return vec3f(spec) * radiance * ndl;
 }
 
-fn evalBrdf(albedo: vec3f, n: vec3f, v: vec3f, l: vec3f, roughness: f32, metalness: f32, radiance: vec3f) -> vec3f {
-  let ndl = max(dot(n, l), 0.0);
-  if (ndl <= 0.0) { return vec3f(0.0); }
-  let ndv = max(dot(n, v), 0.001);
-  let h = normalize(v + l);
-  let ndh = max(dot(n, h), 0.0);
-  let hdv = max(dot(h, v), 0.0);
-  let f0 = mix(vec3f(matUniform.response.x), albedo, metalness);
-  let f90 = mix(matUniform.response.z, 1.0, metalness);
-  let f = f0 + (f90 - f0) * pow(clamp(1.0 - hdv, 0.0, 1.0), 5.0);
-  let d = distributionGGX(ndh, roughness);
-  let vis = visSmithGGX(ndv, ndl, roughness);
-  // Turquin multi-scattering energy compensation restores rough-surface microfacet bounces
-  let dfg = envBrdf(ndv, roughness);
-  let energyComp = vec3f(1.0) + f0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0);
-  let spec = d * vis * f * energyComp;
-  let kd = (vec3f(1.0) - f) * (1.0 - metalness);
-  let diff = kd * albedo / PI;
-  return (diff + spec) * radiance * ndl;
+struct BrdfView {
+  f0: ${dielectric ? 'f32' : 'vec3f'},
+  df: ${dielectric ? 'f32' : 'vec3f'},
+  ${fullRough ? '' : 'a2: f32,'}
+  ndv: f32,
+  ${fullRough ? '' : 'gvRoot: f32,'}
+  a2Scale: ${dielectric ? 'f32' : 'vec3f'},
+  diffBase: vec3f,
 }
 
-${lightingWGSL.shadows}
+${
+  dielectric
+    ? `fn makeBrdfView(albedo: vec3f, f0: f32, f90: f32, ndvRaw: f32, a2In: f32, ab: vec2f) -> BrdfView {
+  let ndv = max(ndvRaw, 0.001);
+  ${fullRough ? '' : 'let a2 = max(a2In, 1e-5);\n  let gvRoot = sqrt(ndv * ndv * (1.0 - a2) + a2);'}
+  let energyComp = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.05) - 1.0);
+  let diffBase = albedo * (1.0 / PI);
+  return BrdfView(f0, f90 - f0, ${fullRough ? '' : 'a2, '}ndv, ${fullRough ? '' : 'gvRoot, '}${fullRough ? '(0.5 / PI) * energyComp' : 'a2 * (0.5 / PI) * energyComp'}, diffBase);
+}
+
+fn evalBrdf(bv: BrdfView, n: vec3f, v: vec3f, l: vec3f, radiance: vec3f) -> vec3f {
+  let ndl = max(dot(n, l), 0.0);
+  if (ndl <= 0.0) { return vec3f(0.0); }
+  let h = normalize(v + l);
+  let hdv = max(dot(h, v), 0.0);
+  let u = clamp(1.0 - hdv, 0.0, 1.0);
+  let u2 = u * u;
+  let f = bv.f0 + bv.df * (u2 * u2 * u);
+  ${
+    fullRough
+      ? 'let spec = (bv.a2Scale * f) / max(ndl + bv.ndv, 1e-5);'
+      : `let ndh = max(dot(n, h), 0.0);
+  let denom = ndh * ndh * (bv.a2 - 1.0) + 1.0;
+  let gV = ndl * bv.gvRoot;
+  let gL = bv.ndv * sqrt(ndl * ndl * (1.0 - bv.a2) + bv.a2);
+  let spec = (bv.a2Scale * f) / (denom * denom * max(gV + gL, 1e-5));`
+  }
+  return (bv.diffBase * (1.0 - f) + vec3f(spec)) * (radiance * ndl);
+}`
+    : `fn makeBrdfView(albedo: vec3f, f0: vec3f, f90: f32, ndvRaw: f32, a2In: f32, metalness: f32, ab: vec2f) -> BrdfView {
+  let ndv = max(ndvRaw, 0.001);
+  ${fullRough ? '' : 'let a2 = max(a2In, 1e-5);\n  let gvRoot = sqrt(ndv * ndv * (1.0 - a2) + a2);'}
+  // Turquin multi-scattering energy compensation restores rough-surface microfacet bounces
+  let energyComp = vec3f(1.0) + f0 * (1.0 / max(ab.x + ab.y, 0.05) - 1.0);
+  let diffBase = albedo * ((1.0 - metalness) / PI);
+  return BrdfView(f0, vec3f(f90) - f0, ${fullRough ? '' : 'a2, '}ndv, ${fullRough ? '' : 'gvRoot, '}${fullRough ? '(0.5 / PI) * energyComp' : 'a2 * (0.5 / PI) * energyComp'}, diffBase);
+}
+
+fn evalBrdf(bv: BrdfView, n: vec3f, v: vec3f, l: vec3f, radiance: vec3f) -> vec3f {
+  let ndl = max(dot(n, l), 0.0);
+  if (ndl <= 0.0) { return vec3f(0.0); }
+  let h = normalize(v + l);
+  let hdv = max(dot(h, v), 0.0);
+  let u = clamp(1.0 - hdv, 0.0, 1.0);
+  let u2 = u * u;
+  let f = bv.f0 + bv.df * (u2 * u2 * u);
+  ${
+    fullRough
+      ? 'let spec = (bv.a2Scale * f) / max(ndl + bv.ndv, 1e-5);'
+      : `let ndh = max(dot(n, h), 0.0);
+  let denom = ndh * ndh * (bv.a2 - 1.0) + 1.0;
+  let gV = ndl * bv.gvRoot;
+  let gL = bv.ndv * sqrt(ndl * ndl * (1.0 - bv.a2) + bv.a2);
+  let spec = (bv.a2Scale * f) / (denom * denom * max(gV + gL, 1e-5));`
+  }
+  let diff = (vec3f(1.0) - f) * bv.diffBase;
+  return (diff + spec) * radiance * ndl;
+}`
+}
+
+${lightingWGSL.directionalShadows(dirShadowMask, dirShadowCascades)}
 
 fn clusterIndexFor(clipPos: vec4f, world: vec3f) -> u32 {
-  let vp = frame.view * vec4f(world, 1.0);
-  let depth = max(-vp.z, frame.clusterParams.x);
+  let vz = frame.view[0].z * world.x + frame.view[1].z * world.y + frame.view[2].z * world.z + frame.view[3].z;
+  let depth = max(-vz, frame.clusterParams.x);
   let near = max(frame.clusterParams.x, 0.001);
   let far = max(frame.clusterParams.y, near + 1.0);
-  let zNorm = clamp(log(depth / near) / log(far / near), 0.0, 0.9999);
+  let zNorm = clamp((log2(depth) - log2(near)) / log2(far / near), 0.0, 0.9999);
   let cz = u32(zNorm * f32(${CLUSTER_Z}));
   let xy = max(clipPos.xy - frame.viewportOrigin.xy, vec2f(0));
   let cx = min(u32((xy.x / max(frame.clusterParams.w, 1.0)) * f32(${CLUSTER_X})), ${CLUSTER_X - 1}u);
@@ -528,65 +749,122 @@ fn clusterIndexFor(clipPos: vec4f, world: vec3f) -> u32 {
   }
   ${readSurface}
   let sn = normalize(surf.normal);
-  let du = dpdx(sn);
+  ${
+    fullRough
+      ? ''
+      : `let du = dpdx(sn);
   let dv = dpdy(sn);
-  let normalKernel = min(0.3 * (dot(du, du) + dot(dv, dv)), 0.2);
-  ${material.decal ? 'if (!decalHit.valid || surf.color.a <= 0.001) { discard; }' : ''}
-  if (alphaMask && surf.color.a < matUniform.emissive.w) { discard; }
-  if (reflectionPass && in.world.y < frame.skyGround.w) { discard; }
-  if (matUniform.pbr.w > 0.5) { return vec4f(surf.color.rgb * surf.color.a, surf.color.a); }
+  let normalKernel = min(0.3 * (dot(du, du) + dot(dv, dv)), 0.2);`
+  }
+  ${material.decal ? `if (!decalHit.valid || surf.color.a <= 0.001) { ${drop} }` : ''}
+  if (alphaMask && surf.color.a < matUniform.emissive.w) { ${drop} }
+  ${skipZeroAlpha ? `if (surf.color.a <= 0.0) { ${drop} }` : ''}
+  if (reflectionPass && in.world.y < frame.skyGround.w) { ${drop} }
+  ${material.alpha === 'multiply' ? 'return vec4f(surf.color.rgb * surf.color.a, surf.color.a);' : ''}
 
   transmissionBase = surf.color.rgb;
   transmissionRoughness = surf.roughness;
   let albedo = surf.color.rgb * (1.0 - matUniform.layers.x);
-  let roughness = filteredRoughness(clamp(surf.roughness, 0.04, 1.0), normalKernel);
+  ${
+    fullRough
+      ? `let a2 = 1.0;
+  let roughness = 1.0;`
+      : `let r0 = clamp(surf.roughness, 0.04, 1.0);
+  let a0 = r0 * r0;
+  let a2 = clamp(a0 * a0 + normalKernel, 0.0, 1.0);
+  let roughness = sqrt(sqrt(a2));`
+  }
   let coat = ${material.clearcoat ? 'matUniform.layers.w' : '0.0'};
-  let coatRoughness = filteredRoughness(clamp(matUniform.mapParams.z, 0.04, 1.0), normalKernel);
+  let coatRoughness = ${material.clearcoat ? 'filteredRoughness(clamp(matUniform.mapParams.z, 0.04, 1.0), normalKernel)' : '1.0'};
   var coated = vec3f(0.0);
-  let metalness = clamp(surf.metalness, 0.0, 1.0);
+  let metalness = ${dielectric ? '0.0' : 'clamp(surf.metalness, 0.0, 1.0)'};
   let receivesShadow = (in.entityFlags & ${noShadowReceiveBit}u) == 0u;
 
+  let reflDir = reflect(-view, sn);
   let hemiColor = select(
     frame.ambient.rgb,
     mix(frame.skyGround.rgb, frame.skyZenith.rgb, sn.y * 0.5 + 0.5) * frame.ambient.rgb,
     frame.viewportParams.w > 0.5,
   );
-  var radiance = albedo * (1.0 - metalness * 0.85) * hemiColor * (frame.ambient.w / PI) * surf.occlusion;
+  var radiance = albedo * ${dielectric ? '' : '(1.0 - metalness * 0.85) * '}hemiColor * (frame.ambient.w / PI)${unitOcclusion ? '' : ' * surf.occlusion'};
   ${
     environment?.includes('fn bouncedLight(')
-      ? `let glossy = roughness < 0.62 || (coat > 0.0 && coatRoughness < 0.62);
-  let indirect = bouncedLight(in.world, sn, vec4f(reflect(-view, sn), select(0.0, 1.0, glossy)));
+      ? probeMirror
+        ? `let glossy = roughness < 0.62 || (coat > 0.0 && coatRoughness < 0.62);
+  let indirect = bouncedLight(in.world, sn, vec4f(reflDir, select(0.0, 1.0, glossy)));
   let reflected = indirect.glossy;
+  let covered = indirect.coverage;
+  let bounced = indirect.diffuse.rgb / PI;
+  radiance *= 1.0 - indirect.diffuse.a;`
+        : `let indirect = bouncedLightDiffuse(in.world, sn);
+  let reflected = vec4f(0.0);
   let covered = indirect.coverage;
   let bounced = indirect.diffuse.rgb / PI;
   radiance *= 1.0 - indirect.diffuse.a;`
       : 'let covered = 0.0; let reflected = vec4f(0.0); let bounced = vec3f(0.0);'
   }
 
+  let ndv = max(dot(sn, view), 0.0);
+  let ab = ${fullRough ? 'vec2f(0.4524, -0.0024)' : 'envBrdf(ndv, roughness)'};
+  ${
+    dielectric
+      ? `let f0 = matUniform.response.x;
+  let f90 = matUniform.response.z;
+  ${material.light ? '' : 'let brdfView = makeBrdfView(albedo, f0, f90, ndv, a2, ab);'}`
+      : `let f0 = mix(vec3f(matUniform.response.x), albedo, metalness);
+  let f90 = mix(matUniform.response.z, 1.0, metalness);
+  ${material.light ? '' : 'let brdfView = makeBrdfView(albedo, f0, f90, ndv, a2, metalness, ab);'}`
+  }
+
   if (frame.displayParams.y + frame.displayParams.z + covered${ssr ? ' + ssrFrame.params.x' : ''} > 0.0) {
-    let ndv = max(dot(sn, view), 0.0);
-    let ab = envBrdf(ndv, roughness);
-    let f0 = mix(vec3f(matUniform.response.x), albedo, metalness);
-    let f90 = mix(matUniform.response.z, 1.0, metalness);
-    let fssEss = f0 * ab.x + ab.y * f90;
+    ${
+      dielectric
+        ? `let fssEss = f0 * ab.x + ab.y * f90;
+    let ems = max(1.0 - (ab.x + ab.y), 0.0);
+    let fAvg = f0 + (1.0 - f0) / 21.0;
+    let fms = fssEss * fAvg / max(1.0 - fAvg * ems, 0.05);
+    let fmsEms = fms * ems;
+    let kD = albedo * max(1.0 - fssEss - fmsEms, 0.0);`
+        : `let fssEss = f0 * ab.x + ab.y * f90;
     let ems = max(1.0 - (ab.x + ab.y), 0.0);
     let fAvg = f0 + (1.0 - f0) / 21.0;
     let fms = fssEss * fAvg / max(vec3f(1.0) - fAvg * ems, vec3f(0.05));
     let fmsEms = fms * ems;
-    let kD = albedo * (1.0 - metalness) * max(vec3f(1.0) - fssEss - fmsEms, vec3f(0.0));
-    let reflDir = reflect(-view, sn);
+    let kD = albedo * (1.0 - metalness) * max(vec3f(1.0) - fssEss - fmsEms, vec3f(0.0));`
+    }
     let horizon = clamp(1.0 + dot(reflDir, n), 0.0, 1.0);
-    let diffOcc = surf.occlusion * matUniform.response.y;
-    let specOcc = specularOcclusion(ndv, surf.occlusion, roughness) * (horizon * horizon) * matUniform.response.y;
+    let diffOcc = ${unitOcclusion ? 'matUniform.response.y' : 'surf.occlusion * matUniform.response.y'};
+    let specOcc = ${unitOcclusion ? '(horizon * horizon) * matUniform.response.y' : 'specularOcclusion(ndv, surf.occlusion, roughness) * (horizon * horizon) * matUniform.response.y'};
     var envDiff = bounced;
     let skyGain = (1.0 - covered) * frame.displayParams.y;
-    if (skyGain > 0.0) { envDiff += envLight(sn, 1.3, in.world) * skyGain; }
-    let envSpec = reflectionLight(in, reflDir, sn, view, roughness, reflected);
+    if (skyGain > 0.0) { envDiff += envLightDiffuse(sn, in.world) * skyGain; }
+    ${
+      material.clearcoat && ssr
+        ? `var envSpec: vec3f;
+    var coatSpec = vec3f(0.0);
+    if (coat > 0.0 && dot(sn, n) > 0.9995 && roughness < ssrFrame.params.w && coatRoughness < ssrFrame.params.w) {
+      let ssrHit = traceSsrHit(in.world, reflDir, sn, view, min(roughness, coatRoughness), in.clip.xy);
+      envSpec = reflectionFromHit(in, reflDir, roughness, reflected, shadeSsrHit(ssrHit, roughness));
+      coatSpec = reflectionFromHit(in, reflDir, coatRoughness, reflected, shadeSsrHit(ssrHit, coatRoughness));
+    } else {
+      envSpec = reflectionLight(in, reflDir, sn, view, roughness, reflected);
+      if (coat > 0.0) {
+        let coatRefl = reflect(-view, n);
+        coatSpec = reflectionLight(in, coatRefl, n, view, coatRoughness, reflected);
+      }
+    }
+    radiance += kD * envDiff * diffOcc + (fssEss * envSpec + fmsEms * envDiff) * specOcc;
+    if (coat > 0.0) {
+      let coatOcc = ${unitOcclusion ? 'matUniform.response.y' : 'specularOcclusion(max(dot(n, view), 0.0), surf.occlusion, coatRoughness) * matUniform.response.y'};
+      coated += coatSpec * coatOcc;
+    }`
+        : `let envSpec = reflectionLight(in, reflDir, sn, view, roughness, reflected);
     radiance += kD * envDiff * diffOcc + (fssEss * envSpec + fmsEms * envDiff) * specOcc;
     if (coat > 0.0) {
       let coatRefl = reflect(-view, n);
-      let coatOcc = specularOcclusion(max(dot(n, view), 0.0), surf.occlusion, coatRoughness) * matUniform.response.y;
+      let coatOcc = ${unitOcclusion ? 'matUniform.response.y' : 'specularOcclusion(max(dot(n, view), 0.0), surf.occlusion, coatRoughness) * matUniform.response.y'};
       coated += reflectionLight(in, coatRefl, n, view, coatRoughness, reflected) * coatOcc;
+    }`
     }
   }
 
@@ -604,9 +882,16 @@ fn clusterIndexFor(clipPos: vec4f, world: vec3f) -> u32 {
       shadow = sampleDirectionalShadow(in.world, sn);
     }
     let color = dl.colorAngular.rgb * dl.dirIlluminance.w;
-    let lux = color * shadow;
-    radiance += shadeLight(albedo, sn, view, l, color, shadow, roughness, metalness, in.world);
-    if (coat > 0.0) { coated += coatSpecular(n, view, l, coatRoughness, lux); }
+    ${
+      material.light
+        ? `radiance += userLight(LightInput(albedo, sn, view, l, color, shadow, roughness, metalness, in.world));
+    if (coat > 0.0 && shadow > 0.0) { coated += coatSpecular(n, view, l, coatRoughness, color * shadow); }`
+        : `if (shadow > 0.0) {
+      let lux = color * shadow;
+      radiance += evalBrdf(brdfView, sn, view, l, lux);
+      if (coat > 0.0) { coated += coatSpecular(n, view, l, coatRoughness, lux); }
+    }`
+    }
   }
 
   let localCount = u32(frame.renderParams.w);
@@ -616,46 +901,83 @@ fn clusterIndexFor(clipPos: vec4f, world: vec3f) -> u32 {
     let base = cid * u32(frame.clusterParams.z);
     for (var k = 0u; k < count; k++) {
       let li = clusterIndices[base + k];
-      let light = lights[li];
       ${
         areaLight
-          ? `if (light.outerKindShadowLayers.y >= 2u) {
+          ? `let light = lights[li];
+      if (light.outerKindShadowLayers.y >= 2u) {
         radiance += rectangleLight(light, in.world, albedo, sn, view, roughness, metalness);
         continue;
-      }`
-          : ''
       }
-      let toL = light.posRange.xyz - in.world;
+      let pr = light.posRange;
+      let toL = pr.xyz - in.world;
       let distSq = dot(toL, toL);
-      let range = light.posRange.w;
-      if (distSq >= range * range) { continue; }
-      let dist = sqrt(max(distSq, 1e-4));
-      let l = toL / dist;
-      let win = clamp(1.0 - pow(dist / range, 4.0), 0.0, 1.0);
-      let atten = (win * win) / (distSq + 0.01);
-      var spot = 1.0;
+      let rangeSq = pr.w * pr.w;
+      if (distSq >= rangeSq) { continue; }
+      ${
+        material.light
+          ? ''
+          : 'if (dot(sn, toL) <= 0.0 && (coat <= 0.0 || dot(n, toL) <= 0.0)) { continue; }'
+      }
+      let ci = light.colorIntensity;
+      if (ci.w <= 0.0) { continue; }
+      let safeSq = max(distSq, 1e-4);
+      let l = toL * inverseSqrt(safeSq);
       let kind = light.outerKindShadowLayers.y;
+      var spot = 1.0;
       if (kind == 1u) {
         let cosAngle = dot(-l, light.dirInner.xyz);
         let outerCos = bitcast<f32>(light.outerKindShadowLayers.x);
         spot = smoothstep(outerCos, light.dirInner.w, cosAngle);
         if (spot <= 0.0) { continue; }
-      }
+      }`
+          : `let pr = lights[li].posRange;
+      let toL = pr.xyz - in.world;
+      let distSq = dot(toL, toL);
+      let rangeSq = pr.w * pr.w;
+      if (distSq >= rangeSq) { continue; }
       ${
         material.light
-          ? 'if (light.colorIntensity.w <= 0.0) { continue; }'
-          : 'if (light.colorIntensity.w <= 0.0 || (dot(sn, l) <= 0.0 && (coat <= 0.0 || dot(n, l) <= 0.0))) { continue; }'
+          ? ''
+          : 'if (dot(sn, toL) <= 0.0 && (coat <= 0.0 || dot(n, toL) <= 0.0)) { continue; }'
       }
-      var shadow = 1.0;
-      let shadowSlot = light.outerKindShadowLayers.z;
+      let ci = lights[li].colorIntensity;
+      if (ci.w <= 0.0) { continue; }
+      let safeSq = max(distSq, 1e-4);
+      let l = toL * inverseSqrt(safeSq);
+      let kind = lights[li].outerKindShadowLayers.y;
+      var spot = 1.0;
+      if (kind == 1u) {
+        let di = lights[li].dirInner;
+        let cosAngle = dot(-l, di.xyz);
+        let outerCos = bitcast<f32>(lights[li].outerKindShadowLayers.x);
+        spot = smoothstep(outerCos, di.w, cosAngle);
+        if (spot <= 0.0) { continue; }
+      }`
+      }
+      let r2 = safeSq / rangeSq;
+      let win = clamp(1.0 - r2 * r2, 0.0, 1.0);
+      let atten = (win * win) / (distSq + 0.01);
+      ${
+        localShadows
+          ? `var shadow = 1.0;
+      let shadowSlot = ${areaLight ? 'light' : 'lights[li]'}.outerKindShadowLayers.z;
       if (shadowSlot > 0u && receivesShadow) {
         let tileIdx = select(shadowSlot - 1u + cubeFaceIndex(-l), shadowSlot - 1u, kind == 1u);
         shadow = sampleAtlasShadow(tileIdx, in.world, sn);
+      }`
+          : 'let shadow = 1.0;'
       }
-      let color = light.colorIntensity.rgb * (light.colorIntensity.w / (4.0 * PI)) * atten * spot;
-      let lux = color * shadow;
-      radiance += shadeLight(albedo, sn, view, l, color, shadow, roughness, metalness, in.world);
-      if (coat > 0.0) { coated += coatSpecular(n, view, l, coatRoughness, lux); }
+      let color = ci.rgb * (ci.w / (4.0 * PI)) * atten * spot;
+      ${
+        material.light
+          ? `radiance += userLight(LightInput(albedo, sn, view, l, color, shadow, roughness, metalness, in.world));
+      if (coat > 0.0 && shadow > 0.0) { coated += coatSpecular(n, view, l, coatRoughness, color * shadow); }`
+          : `if (shadow > 0.0) {
+        let lux = color * shadow;
+        radiance += evalBrdf(brdfView, sn, view, l, lux);
+        if (coat > 0.0) { coated += coatSpecular(n, view, l, coatRoughness, lux); }
+      }`
+      }
     }
   }
 
@@ -667,8 +989,9 @@ fn clusterIndexFor(clipPos: vec4f, world: vec3f) -> u32 {
   return blendColor(shade(radiance, surf.color.a, in, sn, view));
 }
 `
+}
 
-const surfaceShader = (decal?: Material['decal']) => /* wgsl */ `
+const fogHelpersWGSL = /* wgsl */ `
 ${fogWGSL}
 fn mist(world: vec3f) -> f32 {
   let eye = eyePosition();
@@ -687,6 +1010,19 @@ fn fogRadianceFor(ray: vec3f) -> vec3f {
   }
   return base * frame.displayParams.x;
 }
+`
+
+const surfaceShader = (
+  decal?: Material['decal'],
+  includeUnlit = true,
+  earlyDiscard = true,
+  volume = false,
+  skipZeroAlpha = false,
+  multiply = false,
+) => {
+  const drop = earlyDiscard ? 'discard; return vec4f(0.0);' : 'discard;'
+  return /* wgsl */ `
+${fogHelpersWGSL}
 
 fn finish(rgb: vec3f, world: vec3f) -> vec3f {
   let eye = eyePosition();
@@ -756,37 +1092,61 @@ fn projectDecal(in: VertexOut) -> DecalHit {
     : ''
 }
 
-@fragment fn unlitMain(inArg: VertexOut) -> @location(0) vec4f {
+${
+  includeUnlit
+    ? `@fragment fn unlitMain(inArg: VertexOut) -> @location(0) vec4f {
   ${
     decal
       ? `let decalHit = projectDecal(inArg);
   let in = decalHit.vertex;
   let n = in.normal;`
-      : `let in = inArg;
-  if (volumeOutput) {
-    let ray = normalize(in.local - in.localEye);
-    let integrated = volumeScatter(in.color, in.local, ray, frame.camera.w);
-    if (reflectionPass && in.world.y < frame.skyGround.w) { discard; }
-    let scale = frame.displayParams.x;
-    return blendColor(vec4f(integrated.rgb * scale, integrated.a * (1.0 - mist(in.world) * 0.72)));
-  }
+      : volume
+        ? `let in = inArg;
+  let ray = normalize(in.local - in.localEye);
+  let integrated = volumeScatter(in.color, in.local, ray, frame.camera.w);
+  if (reflectionPass && in.world.y < frame.skyGround.w) { discard; }
+  let scale = frame.displayParams.x;
+  return blendColor(vec4f(integrated.rgb * scale, integrated.a * (1.0 - mist(in.world) * 0.72)));`
+        : `let in = inArg;
   let n = normalize(in.normal);`
   }
-  ${readSurface}
-  ${decal ? 'if (!decalHit.valid || surf.color.a <= 0.001) { discard; }' : ''}
-  if (alphaMask && surf.color.a < matUniform.emissive.w) { discard; }
-  if (reflectionPass && in.world.y < frame.skyGround.w) { discard; }
-  if (matUniform.pbr.w > 0.5) { return vec4f(surf.color.rgb * surf.color.a, surf.color.a); }
-  let scale = frame.displayParams.x;
-  return blendColor(shade((surf.color.rgb * (1.0 + in.emissive) + surf.emissive) * scale, surf.color.a, in, surf.normal, view));
+  ${
+    volume
+      ? ''
+      : `${readSurface}
+  ${decal ? `if (!decalHit.valid || surf.color.a <= 0.001) { ${drop} }` : ''}
+  if (alphaMask && surf.color.a < matUniform.emissive.w) { ${drop} }
+  ${skipZeroAlpha ? `if (surf.color.a <= 0.0) { ${drop} }` : ''}
+  if (reflectionPass && in.world.y < frame.skyGround.w) { ${drop} }
+  ${
+    multiply
+      ? 'return vec4f(surf.color.rgb * surf.color.a, surf.color.a);'
+      : `let scale = frame.displayParams.x;
+  return blendColor(shade((surf.color.rgb * (1.0 + in.emissive) + surf.emissive) * scale, surf.color.a, in, surf.normal, view));`
+  }`
+  }
+}`
+    : ''
 }
 `
+}
 
-const skyShader = (environment?: string) => /* wgsl */ `
+const depthClearVertexWGSL = /* wgsl */ `
 @vertex fn depthClearVertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
   return vec4f(p, 1.0, 1.0);
 }
+`
+
+const clearModuleCode = /* wgsl */ `
+${lightingWGSL.structs}
+@group(0) @binding(0) var<uniform> frame: Frame;
+${depthClearVertexWGSL}
+@fragment fn cameraClear() -> @location(0) vec4f { return frame.clearColor; }
+`
+
+const skyShader = (environment?: string) => /* wgsl */ `
+${depthClearVertexWGSL}
 
 struct SkyOut { @builtin(position) clip: vec4f, @location(0) ray: vec3f }
 @vertex fn skyVertex(@builtin(vertex_index) i: u32) -> SkyOut {
@@ -863,6 +1223,22 @@ fn skyRadiance(ray: vec3f, drawDiscs: bool) -> vec3f {
   return vec4f(rgb, opacity);
 }
 `
+
+function skyModuleCode(reflect: boolean, environment?: string) {
+  return /* wgsl */ `
+${lightingWGSL.structs}
+@group(0) @binding(0) var<uniform> frame: Frame;
+const reflectionPass: bool = ${reflect};
+fn eyePosition() -> vec3f {
+  var eye = frame.camera.xyz;
+  if (reflectionPass) { eye.y = 2.0 * frame.skyGround.w - eye.y; }
+  return eye;
+}
+${environment ?? ''}
+${fogHelpersWGSL}
+${skyShader(environment)}
+`
+}
 
 const planarReflectionWGSL = /* wgsl */ `
 @group(3) @binding(0) var reflectedColor: texture_2d<f32>;
@@ -1085,7 +1461,6 @@ type CoreBasePipelines = {
 }
 
 type CoreMsaaPipelines = {
-  sky: GPURenderPipeline
   clear: [GPURenderPipeline, GPURenderPipeline]
 }
 
@@ -1107,6 +1482,876 @@ function hookSource(hook: TgpuFn | undefined) {
     hookSources.set(hook, code)
   }
   return code
+}
+
+const stripWgslComments = (code: string) =>
+  code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+
+const hookHasDerivatives = (hook: TgpuFn | undefined) => {
+  if (!hook) return false
+  return /\b(?:dpdx|dpdy|fwidth)(?:Coarse|Fine)?\s*\(|\btextureSample(?:Bias|Compare)?\s*\(/.test(
+    stripWgslComments(hookSource(hook)),
+  )
+}
+
+function splitTopLevelArgs(argList: string): string[] {
+  const args: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < argList.length; i++) {
+    const ch = argList[i]
+    if (ch === '(' || ch === '[' || ch === '{') depth++
+    else if (ch === ')' || ch === ']' || ch === '}') depth--
+    else if (ch === ',' && depth === 0) {
+      args.push(argList.slice(start, i).trim())
+      start = i + 1
+    }
+  }
+  args.push(argList.slice(start).trim())
+  return args
+}
+
+// static bounds on a surface hook's returned roughness, metalness and occlusion.
+type Interval = readonly [number, number]
+const TOP: Interval = [-Infinity, Infinity]
+
+type SurfaceProfile = {
+  readonly minRoughness: (inputRoughness: number) => number
+  readonly preservesInput: boolean
+  readonly zeroMetalness: boolean
+  readonly preservesMetalness: boolean
+  readonly unitOcclusion: boolean
+  readonly preservesOcclusion: boolean
+}
+const fallbackSurfaceProfile: SurfaceProfile = {
+  minRoughness: () => 0,
+  preservesInput: false,
+  zeroMetalness: false,
+  preservesMetalness: false,
+  unitOcclusion: false,
+  preservesOcclusion: false,
+}
+const passthroughSurfaceProfile: SurfaceProfile = {
+  minRoughness: (r) => Math.max(0, Math.min(1, r)),
+  preservesInput: true,
+  zeroMetalness: false,
+  preservesMetalness: true,
+  unitOcclusion: false,
+  preservesOcclusion: true,
+}
+const surfaceProfiles = new WeakMap<TgpuFn, SurfaceProfile>()
+const surfaceProfilesUnorm = new WeakMap<TgpuFn, SurfaceProfile>()
+
+function parseWgslNonNegFloat(expr: string): number | undefined {
+  const match = expr.match(/^(?:(\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[fh]?)$/)
+  if (!match) return undefined
+  const value = Number(match[1])
+  return Number.isFinite(value) ? value : undefined
+}
+
+function iv(lo: number, hi: number): Interval {
+  return Number.isNaN(lo) || Number.isNaN(hi) || lo > hi ? TOP : [lo, hi]
+}
+function ivAdd(a: Interval, b: Interval): Interval {
+  return iv(a[0] + b[0], a[1] + b[1])
+}
+function ivSub(a: Interval, b: Interval): Interval {
+  return iv(a[0] - b[1], a[1] - b[0])
+}
+function ivNeg(a: Interval): Interval {
+  return iv(-a[1], -a[0])
+}
+function ivMul(a: Interval, b: Interval): Interval {
+  if (
+    (!Number.isFinite(a[0]) || !Number.isFinite(a[1])) &&
+    (b[0] === 0 || b[1] === 0 || (b[0] < 0 && b[1] > 0))
+  )
+    return TOP
+  if (
+    (!Number.isFinite(b[0]) || !Number.isFinite(b[1])) &&
+    (a[0] === 0 || a[1] === 0 || (a[0] < 0 && a[1] > 0))
+  )
+    return TOP
+  const p1 = a[0] * b[0]
+  const p2 = a[0] * b[1]
+  const p3 = a[1] * b[0]
+  const p4 = a[1] * b[1]
+  return iv(Math.min(p1, p2, p3, p4), Math.max(p1, p2, p3, p4))
+}
+function ivDiv(a: Interval, b: Interval): Interval {
+  if (b[0] > 0 || b[1] < 0) return ivMul(a, [1 / b[1], 1 / b[0]])
+  return TOP
+}
+function ivJoin(a: Interval, b: Interval): Interval {
+  return iv(Math.min(a[0], b[0]), Math.max(a[1], b[1]))
+}
+function ivClamp(x: Interval, lo: Interval, hi: Interval): Interval {
+  if (lo[1] <= hi[0]) {
+    return iv(
+      Math.max(lo[0], Math.min(hi[1], x[0])),
+      Math.min(hi[1], Math.max(lo[0], x[1])),
+    )
+  }
+  if (lo[0] <= hi[1]) return iv(Math.min(lo[0], hi[0]), Math.max(lo[1], hi[1]))
+  return TOP
+}
+function ivMix(a: Interval, b: Interval, t: Interval): Interval {
+  if (t[0] >= 0 && t[1] <= 1) {
+    if (t[0] === t[1]) return ivAdd(ivMul(a, [1 - t[0], 1 - t[0]]), ivMul(b, t))
+    return iv(Math.min(a[0], b[0]), Math.max(a[1], b[1]))
+  }
+  return ivAdd(a, ivMul(ivSub(b, a), t))
+}
+
+function stripOuterParens(expr: string): string {
+  let e = expr.trim()
+  while (e.startsWith('(') && e.endsWith(')')) {
+    let depth = 0
+    let wraps = true
+    for (let i = 0; i < e.length - 1; i++) {
+      if (e[i] === '(') depth++
+      else if (e[i] === ')') {
+        depth--
+        if (depth === 0) {
+          wraps = false
+          break
+        }
+      }
+    }
+    if (!wraps) break
+    e = e.slice(1, -1).trim()
+  }
+  return e
+}
+
+function findMatchingDelim(
+  src: string,
+  openIdx: number,
+  open: string,
+  close: string,
+): number {
+  let depth = 0
+  for (let i = openIdx; i < src.length; i++) {
+    const ch = src[i]
+    if (ch === open) depth++
+    else if (ch === close) {
+      depth--
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
+function findTopLevelBinary(e: string, ops: string): number {
+  let paren = 0
+  let bracket = 0
+  for (let i = e.length - 1; i >= 0; i--) {
+    const ch = e[i]!
+    if (ch === ')') paren++
+    else if (ch === '(') paren--
+    else if (ch === ']') bracket++
+    else if (ch === '[') bracket--
+    else if (paren === 0 && bracket === 0 && ops.includes(ch)) {
+      let j = i - 1
+      while (j >= 0 && /\s/.test(e[j]!)) j--
+      if (j < 0) continue
+      const prev = e[j]!
+      if ('(,[+-*/?:=<>!&|'.includes(prev)) continue
+      if (
+        (ch === '+' || ch === '-') &&
+        (prev === 'e' || prev === 'E') &&
+        j > 0 &&
+        /\d/.test(e[j - 1]!)
+      )
+        continue
+      return i
+    }
+  }
+  return -1
+}
+
+function evalWgslInterval(
+  raw: string,
+  env: ReadonlyMap<string, Interval>,
+  helpers: ReadonlyMap<string, Interval>,
+  inputRough: string,
+  inputRoughVal: number,
+  unormTex = false,
+  depth = 0,
+): Interval {
+  if (depth > 32) return TOP
+  const e = stripOuterParens(raw)
+  if (!e) return TOP
+  if (e === inputRough) return [inputRoughVal, inputRoughVal]
+  const addIdx = findTopLevelBinary(e, '+-')
+  if (addIdx > 0) {
+    const lhsRaw = stripOuterParens(e.slice(0, addIdx))
+    const rhsRaw = stripOuterParens(e.slice(addIdx + 1))
+    if (
+      e[addIdx] === '-' &&
+      ((/^\w+$/.test(lhsRaw) &&
+        /^\w+$/.test(rhsRaw) &&
+        env.has(`@floor:${rhsRaw}:${lhsRaw}`)) ||
+        rhsRaw === `floor(${lhsRaw})`)
+    ) {
+      return [0, 1]
+    }
+    const a = evalWgslInterval(
+      lhsRaw,
+      env,
+      helpers,
+      inputRough,
+      inputRoughVal,
+      unormTex,
+      depth + 1,
+    )
+    const b = evalWgslInterval(
+      rhsRaw,
+      env,
+      helpers,
+      inputRough,
+      inputRoughVal,
+      unormTex,
+      depth + 1,
+    )
+    return e[addIdx] === '+' ? ivAdd(a, b) : ivSub(a, b)
+  }
+  const mulIdx = findTopLevelBinary(e, '*/')
+  if (mulIdx > 0) {
+    const a = evalWgslInterval(
+      e.slice(0, mulIdx),
+      env,
+      helpers,
+      inputRough,
+      inputRoughVal,
+      unormTex,
+      depth + 1,
+    )
+    const b = evalWgslInterval(
+      e.slice(mulIdx + 1),
+      env,
+      helpers,
+      inputRough,
+      inputRoughVal,
+      unormTex,
+      depth + 1,
+    )
+    return e[mulIdx] === '*' ? ivMul(a, b) : ivDiv(a, b)
+  }
+  if (e[0] === '-')
+    return ivNeg(
+      evalWgslInterval(
+        e.slice(1),
+        env,
+        helpers,
+        inputRough,
+        inputRoughVal,
+        unormTex,
+        depth + 1,
+      ),
+    )
+  if (e[0] === '+')
+    return evalWgslInterval(
+      e.slice(1),
+      env,
+      helpers,
+      inputRough,
+      inputRoughVal,
+      unormTex,
+      depth + 1,
+    )
+  const lit = parseWgslNonNegFloat(e)
+  if (lit !== undefined) return [lit, lit]
+  if (/^\w+$/.test(e)) return env.get(e) ?? TOP
+  const comp = e.match(/^(\w+(?:\.\w+)?)\.[xyz]$/)
+  if (
+    comp &&
+    (env.get(`@unit:${comp[1]!}`) !== undefined ||
+      comp[1] === `${inputRough.slice(0, -10)}.normal` ||
+      comp[1] === `${inputRough.slice(0, -10)}.view`)
+  )
+    return [-1, 1]
+  if (unormTex) {
+    const tex = e.match(/^(?:textureSample(?:Level|Bias)?|textureLoad)\s*\(/)
+    if (tex) {
+      const close = findMatchingDelim(e, tex[0].length - 1, '(', ')')
+      if (close > 0 && /^(?:\.[rgbaxyzw])?$/.test(e.slice(close + 1).trim())) {
+        return [0, 1]
+      }
+    }
+  }
+  const call = e.match(/^(\w+)\s*\(/)
+  if (call && findMatchingDelim(e, call[0].length - 1, '(', ')') === e.length - 1) {
+    const fn = call[1]!
+    const parts = splitTopLevelArgs(e.slice(call[0].length, -1))
+    const arg = (i: number) =>
+      evalWgslInterval(
+        parts[i]!,
+        env,
+        helpers,
+        inputRough,
+        inputRoughVal,
+        unormTex,
+        depth + 1,
+      )
+    if (fn === 'f32' && parts.length === 1) return arg(0)
+    if ((fn === 'sin' || fn === 'cos') && parts.length === 1) return [-1, 1]
+    if (fn === 'fract' && parts.length === 1) return [0, 1]
+    if (fn === 'smoothstep' && parts.length === 3) return [0, 1]
+    if (fn === 'step' && parts.length === 2) return [0, 1]
+    if (fn === 'saturate' && parts.length === 1) return ivClamp(arg(0), [0, 0], [1, 1])
+    if (fn === 'abs' && parts.length === 1) {
+      const a = arg(0)
+      if (a[0] >= 0) return a
+      if (a[1] <= 0) return ivNeg(a)
+      return iv(0, Math.max(-a[0], a[1]))
+    }
+    if (fn === 'sqrt' && parts.length === 1) {
+      const a = arg(0)
+      return a[0] >= 0 ? iv(Math.sqrt(a[0]), Math.sqrt(a[1])) : TOP
+    }
+    if (fn === 'floor' && parts.length === 1) {
+      const a = arg(0)
+      return iv(Math.floor(a[0]), Math.floor(a[1]))
+    }
+    if (fn === 'ceil' && parts.length === 1) {
+      const a = arg(0)
+      return iv(Math.ceil(a[0]), Math.ceil(a[1]))
+    }
+    if (fn === 'round' && parts.length === 1) {
+      const a = arg(0)
+      return iv(Math.round(a[0]), Math.round(a[1]))
+    }
+    if (fn === 'clamp' && parts.length === 3) return ivClamp(arg(0), arg(1), arg(2))
+    if (fn === 'min' && parts.length === 2) {
+      const a = arg(0)
+      const b = arg(1)
+      return iv(Math.min(a[0], b[0]), Math.min(a[1], b[1]))
+    }
+    if (fn === 'max' && parts.length === 2) {
+      const a = arg(0)
+      const b = arg(1)
+      return iv(Math.max(a[0], b[0]), Math.max(a[1], b[1]))
+    }
+    if (fn === 'select' && parts.length === 3) return ivJoin(arg(0), arg(1))
+    if (fn === 'mix' && parts.length === 3) return ivMix(arg(0), arg(1), arg(2))
+    if (fn === 'pow' && parts.length === 2) {
+      const a = arg(0)
+      const b = arg(1)
+      if (a[0] >= 0 && Number.isFinite(b[0]) && b[0] === b[1] && b[0] > 0)
+        return iv(a[0] ** b[0], a[1] ** b[0])
+      return TOP
+    }
+    const helper = helpers.get(fn)
+    if (helper) return helper
+  }
+  return TOP
+}
+
+function widenMutatedVars(block: string, env: Map<string, Interval>) {
+  for (const m of block.matchAll(/\b(\w+)\s*(?:[+\-*/%&|^]?=(?!=)|\+\+|--)/g)) {
+    env.set(m[1]!, TOP)
+    env.delete(`@unit:${m[1]!}`)
+  }
+  for (const m of block.matchAll(/&\s*(\w+)\b/g)) {
+    env.set(m[1]!, TOP)
+    env.delete(`@unit:${m[1]!}`)
+  }
+}
+
+function joinEnvs(envs: Map<string, Interval>[]): Map<string, Interval> {
+  const out = new Map<string, Interval>()
+  const keys = new Set<string>()
+  for (const e of envs) for (const k of e.keys()) keys.add(k)
+  for (const k of keys) {
+    let acc: Interval | undefined
+    for (const e of envs) {
+      const v = e.get(k) ?? TOP
+      acc = acc ? ivJoin(acc, v) : v
+    }
+    out.set(k, acc ?? TOP)
+  }
+  return out
+}
+
+function walkWgslBlock(
+  src: string,
+  env: Map<string, Interval>,
+  helpers: ReadonlyMap<string, Interval>,
+  inputRough: string,
+  inputRoughVal: number,
+  onReturn: (expr: string, env: ReadonlyMap<string, Interval>) => void,
+  unormTex = false,
+): boolean {
+  let i = 0
+  const n = src.length
+  const skipWs = () => {
+    while (i < n && (/\s/.test(src[i]!) || src[i] === ';')) i++
+  }
+  const keywordAt = (kw: string) =>
+    src.startsWith(kw, i) && (i + kw.length >= n || !/\w/.test(src[i + kw.length]!))
+  while (true) {
+    skipWs()
+    if (i >= n) return false
+    if (src[i] === '{') {
+      const close = findMatchingDelim(src, i, '{', '}')
+      if (close < 0) return false
+      const sub = new Map(env)
+      const term = walkWgslBlock(
+        src.slice(i + 1, close),
+        sub,
+        helpers,
+        inputRough,
+        inputRoughVal,
+        onReturn,
+        unormTex,
+      )
+      for (const k of env.keys()) if (sub.has(k)) env.set(k, sub.get(k)!)
+      i = close + 1
+      if (term) return true
+      continue
+    }
+    if (keywordAt('if')) {
+      const branches: { body: string; cond: string }[] = []
+      let elseBody: string | undefined
+      let ok = true
+      while (true) {
+        const afterKw = i + 2
+        const openBrace = (() => {
+          let p = afterKw
+          let par = 0
+          while (p < n) {
+            const c = src[p]!
+            if (c === '(') par++
+            else if (c === ')') par--
+            else if (c === '{' && par === 0) return p
+            p++
+          }
+          return -1
+        })()
+        if (openBrace < 0) {
+          ok = false
+          break
+        }
+        const closeBrace = findMatchingDelim(src, openBrace, '{', '}')
+        if (closeBrace < 0) {
+          ok = false
+          break
+        }
+        branches.push({
+          cond: src.slice(afterKw, openBrace),
+          body: src.slice(openBrace + 1, closeBrace),
+        })
+        i = closeBrace + 1
+        while (i < n && /\s/.test(src[i]!)) i++
+        if (!keywordAt('else')) break
+        i += 4
+        while (i < n && /\s/.test(src[i]!)) i++
+        if (keywordAt('if')) continue
+        if (src[i] === '{') {
+          const eClose = findMatchingDelim(src, i, '{', '}')
+          if (eClose < 0) {
+            ok = false
+            break
+          }
+          elseBody = src.slice(i + 1, eClose)
+          i = eClose + 1
+        } else {
+          ok = false
+        }
+        break
+      }
+      if (!ok) {
+        widenMutatedVars(src.slice(i), env)
+        return false
+      }
+      const live: Map<string, Interval>[] = []
+      const base = new Map(env)
+      for (const br of branches) {
+        widenMutatedVars(br.cond, base)
+        const bEnv = new Map(base)
+        const term = walkWgslBlock(
+          br.body,
+          bEnv,
+          helpers,
+          inputRough,
+          inputRoughVal,
+          onReturn,
+          unormTex,
+        )
+        if (!term) live.push(bEnv)
+      }
+      if (elseBody !== undefined) {
+        const eEnv = new Map(base)
+        const term = walkWgslBlock(
+          elseBody,
+          eEnv,
+          helpers,
+          inputRough,
+          inputRoughVal,
+          onReturn,
+          unormTex,
+        )
+        if (!term) live.push(eEnv)
+      } else {
+        live.push(base)
+      }
+      if (!live.length) return true
+      const joined = joinEnvs(live)
+      for (const k of env.keys()) env.set(k, joined.get(k) ?? TOP)
+      continue
+    }
+    if (
+      keywordAt('for') ||
+      keywordAt('while') ||
+      keywordAt('loop') ||
+      keywordAt('switch')
+    ) {
+      let open = i
+      let par = 0
+      while (open < n) {
+        const c = src[open]!
+        if (c === '(') par++
+        else if (c === ')') par--
+        else if (c === '{' && par === 0) break
+        open++
+      }
+      const close = open < n ? findMatchingDelim(src, open, '{', '}') : -1
+      if (close < 0) {
+        widenMutatedVars(src.slice(i), env)
+        return false
+      }
+      const chunk = src.slice(i, close + 1)
+      widenMutatedVars(chunk, env)
+      // still inspect any return statements inside the loop with widened variables
+      for (const m of chunk.matchAll(/\breturn\s+([^;]+);/g)) onReturn(m[1]!.trim(), env)
+      i = close + 1
+      continue
+    }
+    // simple statement ending at ';'
+    let semi = i
+    let par = 0
+    let br = 0
+    while (semi < n) {
+      const c = src[semi]!
+      if (c === '(') par++
+      else if (c === ')') par--
+      else if (c === '{') br++
+      else if (c === '}') br--
+      else if (c === ';' && par === 0 && br === 0) break
+      semi++
+    }
+    const stmt = src.slice(i, semi).trim()
+    i = semi + 1
+    if (!stmt) continue
+    for (const m of stmt.matchAll(/&\s*(\w+)\b/g)) env.set(m[1]!, TOP)
+    if (/^return\b/.test(stmt)) {
+      onReturn(stmt.slice(6).trim(), env)
+      return true
+    }
+    if (stmt === 'discard') return true
+    const decl = stmt.match(
+      /^(?:let|var|const)\s+(\w+)(?:\s*:\s*[^=]+)?(?:\s*=\s*([\s\S]+))?$/,
+    )
+    if (decl) {
+      const rhs = decl[2]
+      const trimmed = rhs ? stripOuterParens(rhs) : ''
+      const baseParam = inputRough ? inputRough.slice(0, -10) : ''
+      const isUnit =
+        baseParam.length > 0 &&
+        (trimmed === `${baseParam}.normal` || trimmed === `${baseParam}.view`)
+      if (isUnit) {
+        env.set(`@unit:${decl[1]!}`, [-1, 1])
+        env.set(decl[1]!, TOP)
+      } else {
+        env.delete(`@unit:${decl[1]!}`)
+        const floorArg = trimmed.match(/^floor\(\s*(\w+)\s*\)$/)
+        if (floorArg) env.set(`@floor:${decl[1]!}:${floorArg[1]!}`, [0, 1])
+        env.set(
+          decl[1]!,
+          rhs
+            ? evalWgslInterval(rhs, env, helpers, inputRough, inputRoughVal, unormTex)
+            : TOP,
+        )
+      }
+      continue
+    }
+    const assign = stmt.match(/^(\w+)\s*([+\-*/])?=(?!=)\s*([\s\S]+)$/)
+    if (assign) {
+      const name = assign[1]!
+      env.delete(`@unit:${name}`)
+      const op = assign[2]
+      const rhs = evalWgslInterval(
+        assign[3]!,
+        env,
+        helpers,
+        inputRough,
+        inputRoughVal,
+        unormTex,
+      )
+      const cur = env.get(name) ?? TOP
+      env.set(
+        name,
+        op === '+'
+          ? ivAdd(cur, rhs)
+          : op === '-'
+            ? ivSub(cur, rhs)
+            : op === '*'
+              ? ivMul(cur, rhs)
+              : op === '/'
+                ? ivDiv(cur, rhs)
+                : rhs,
+      )
+      continue
+    }
+    const inc = stmt.match(/^(\w+)\s*(?:\+\+|--)$/)
+    if (inc) env.set(inc[1]!, TOP)
+  }
+}
+
+function extractScalarHelpers(prefix: string, unormTex = false): Map<string, Interval> {
+  const helpers = new Map<string, Interval>()
+  const fnRe = /\bfn\s+(\w+)\s*\([^)]*\)\s*->\s*f32\s*\{/g
+  let match: RegExpExecArray | null
+  while ((match = fnRe.exec(prefix)) !== null) {
+    const name = match[1]!
+    const open = match.index + match[0].length - 1
+    const close = findMatchingDelim(prefix, open, '{', '}')
+    if (close < 0) continue
+    let bound: Interval | undefined
+    walkWgslBlock(
+      prefix.slice(open + 1, close),
+      new Map(),
+      helpers,
+      '',
+      0,
+      (expr, env) => {
+        const val = evalWgslInterval(expr, env, helpers, '', 0, unormTex)
+        bound = bound ? ivJoin(bound, val) : val
+      },
+      unormTex,
+    )
+    if (bound && (Number.isFinite(bound[0]) || Number.isFinite(bound[1])))
+      helpers.set(name, bound)
+    fnRe.lastIndex = close + 1
+  }
+  return helpers
+}
+
+function surfaceProfile(
+  surface: TgpuFn | undefined,
+  textures?: ReturnType<typeof materialTextures>,
+  unormTex = false,
+): SurfaceProfile {
+  if (!surface) return passthroughSurfaceProfile
+  const cache = unormTex ? surfaceProfilesUnorm : surfaceProfiles
+  const cached = cache.get(surface)
+  if (cached) return cached
+  const code = textures?.config
+    ? tgpu.resolve([surface], { names: 'random', config: textures.config })
+    : hookSource(surface)
+  const profile = analyzeSurface(stripWgslComments(code), unormTex)
+  cache.set(surface, profile)
+  return profile
+}
+
+export function surfacePreservesRoughness(surface: TgpuFn | undefined): boolean {
+  return surfaceProfile(surface).preservesInput
+}
+
+export function surfaceMinRoughness(
+  surface: TgpuFn | undefined,
+  inputRoughness: number,
+  textures?: ReturnType<typeof materialTextures>,
+  unormTex = false,
+): number {
+  return surfaceProfile(surface, textures, unormTex).minRoughness(inputRoughness)
+}
+
+function analyzeSurface(clean: string, unormTex = false): SurfaceProfile {
+  const fnAt = clean.lastIndexOf('fn ')
+  if (fnAt < 0) return fallbackSurfaceProfile
+  const header = clean
+    .slice(fnAt)
+    .match(/^fn\s+\w+\s*\(\s*(\w+)\s*:\s*\w+\s*\)\s*->\s*(\w+)\s*\{/)
+  if (!header) return fallbackSurfaceProfile
+  const [, param, retType] = header
+  const bodyStart = fnAt + header[0].length
+  const bodyEnd = clean.lastIndexOf('}')
+  if (bodyEnd <= bodyStart) return fallbackSurfaceProfile
+  const body = clean.slice(bodyStart, bodyEnd)
+  const helpers = extractScalarHelpers(clean.slice(0, fnAt), unormTex)
+  const inputRough = `${param}.roughness`
+  const inputMetal = `${param}.metalness`
+  const inputOcc = `${param}.occlusion`
+
+  let valid = true
+  let sawReturn = false
+  let zeroMetalness = true
+  let preservesMetalness = true
+  let unitOcclusion = true
+  let preservesOcclusion = true
+  const evaluate = (inputRoughVal: number, checkMeta: boolean): number => {
+    let floor = 1
+    let count = 0
+    walkWgslBlock(
+      body,
+      new Map(),
+      helpers,
+      inputRough,
+      inputRoughVal,
+      (ret, env) => {
+        count++
+        const ctor = ret.match(/^(\w+)\s*\(([\s\S]*)\)$/)
+        if (!ctor || ctor[1] !== retType) {
+          valid = false
+          floor = 0
+          return
+        }
+        const args = splitTopLevelArgs(ctor[2]!)
+        if (args.length !== 6) {
+          valid = false
+          floor = 0
+          return
+        }
+        const roughIv = evalWgslInterval(
+          args[2]!,
+          env,
+          helpers,
+          inputRough,
+          inputRoughVal,
+          unormTex,
+        )
+        const lo = Number.isFinite(roughIv[0]) ? Math.max(0, Math.min(1, roughIv[0])) : 0
+        if (lo < floor) floor = lo
+        if (checkMeta) {
+          const metalExpr = stripOuterParens(args[3]!)
+          const metalLit = parseWgslNonNegFloat(metalExpr)
+          if (metalLit !== 0) zeroMetalness = false
+          if (metalExpr !== inputMetal && metalLit !== 0) preservesMetalness = false
+          const occExpr = stripOuterParens(args[5]!)
+          const occLit = parseWgslNonNegFloat(occExpr)
+          if (occLit === undefined || occLit < 1) unitOcclusion = false
+          if (occExpr !== inputOcc && (occLit === undefined || occLit < 1))
+            preservesOcclusion = false
+        }
+      },
+      unormTex,
+    )
+    if (checkMeta) sawReturn = count > 0
+    return count > 0 && valid ? floor : 0
+  }
+
+  const at0 = evaluate(0, true)
+  if (!sawReturn || !valid) return fallbackSurfaceProfile
+  const atHalf = evaluate(0.5, false)
+  const at1 = evaluate(1, false)
+  const preservesInput = at0 < 1 && atHalf >= 0.5 && at1 >= 1
+  const memo = new Map<number, number>([
+    [0, at0],
+    [0.5, atHalf],
+    [1, at1],
+  ])
+  return {
+    minRoughness: (inputRoughness: number) => {
+      const clamped = Math.max(0, Math.min(1, inputRoughness))
+      const hit = memo.get(clamped)
+      if (hit !== undefined) return hit
+      const value = evaluate(clamped, false)
+      if (memo.size < 32) memo.set(clamped, value)
+      return value
+    },
+    preservesInput,
+    zeroMetalness,
+    preservesMetalness,
+    unitOcclusion,
+    preservesOcclusion,
+  }
+}
+
+function materialAllUnormTextures(mat: Material): boolean {
+  if (!mat.textures?.length) return true
+  for (const binding of mat.textures) {
+    const asset = textureStore.get(binding.texture)
+    if (!asset || (asset.options.format && asset.options.format !== 'rgba8unorm'))
+      return false
+  }
+  return true
+}
+
+function materialMinRoughness(
+  mat: Material,
+  textures?: ReturnType<typeof materialTextures>,
+): number {
+  if (mat.ormTexture) return 0
+  if (!mat.surface) return mat.roughness
+  if (!textures && (mat.textures?.length || mat.buffers?.length || mat.particles))
+    return 0
+  return surfaceMinRoughness(
+    mat.surface,
+    mat.roughness,
+    textures,
+    materialAllUnormTextures(mat),
+  )
+}
+
+function materialNeedsProbeMirror(
+  mat: Material,
+  textures?: ReturnType<typeof materialTextures>,
+): boolean {
+  return (
+    materialMinRoughness(mat, textures) < 0.62 ||
+    (mat.clearcoat > 0 && mat.clearcoatRoughness < 0.62)
+  )
+}
+
+function materialIsDielectric(
+  mat: Material,
+  textures?: ReturnType<typeof materialTextures>,
+): boolean {
+  if (
+    mat.surface &&
+    !textures &&
+    (mat.textures?.length || mat.buffers?.length || mat.particles)
+  )
+    return false
+  const profile = surfaceProfile(mat.surface, textures)
+  if (profile.zeroMetalness) return true
+  return profile.preservesMetalness && !(mat.metalness > 0) && !mat.ormTexture
+}
+
+function materialHasUnitOcclusion(
+  mat: Material,
+  textures?: ReturnType<typeof materialTextures>,
+  pair?: SurfacePair,
+): boolean {
+  if (
+    mat.surface &&
+    !textures &&
+    (mat.textures?.length || mat.buffers?.length || mat.particles)
+  )
+    return false
+  const inputUnit = !mat.ormTexture && !mat.gltf?.occlusion
+  const check = (surface: TgpuFn | undefined) => {
+    const profile = surfaceProfile(surface, textures)
+    return profile.unitOcclusion || (inputUnit && profile.preservesOcclusion)
+  }
+  if (pair) return check(pair.first) && (!pair.second || check(pair.second))
+  return check(mat.surface)
+}
+
+function materialMatteSpread(
+  mat: Material,
+  textures?: ReturnType<typeof materialTextures>,
+): boolean {
+  return !mat.clearcoat && materialMinRoughness(mat, textures) >= 0.9014
+}
+
+function materialFullRough(
+  mat: Material,
+  textures?: ReturnType<typeof materialTextures>,
+): boolean {
+  return !mat.clearcoat && materialMinRoughness(mat, textures) >= 1
 }
 
 export class SurfaceSlots extends WeakMap<Material, SurfaceSlot> {
@@ -1145,8 +2390,22 @@ export class SurfaceSlots extends WeakMap<Material, SurfaceSlot> {
       // a custom light and its surface can share per-fragment state.
       let slots = this.byLight.get(mat.light)
       if (!slots) this.byLight.set(mat.light, (slots = new Map()))
-      const group = Number(mat.doubleSided) + (mat.clearcoat ? 2 : 0)
-      const code = `${group}\0${hookSource(mat.surface)}`
+      // separate discard-calling surfaces (TBDR early-Z/HSR), matte/spread tiers, and dielectrics
+      const source = hookSource(mat.surface)
+      const discards = /\bdiscard\s*;/.test(stripWgslComments(source))
+      const matte = !materialNeedsProbeMirror(mat)
+      const dielectric = materialIsDielectric(mat)
+      const matteSpread = matte && materialMatteSpread(mat)
+      const fullRough = matteSpread && materialFullRough(mat)
+      const group =
+        Number(mat.doubleSided) +
+        (mat.clearcoat ? 2 : 0) +
+        (discards ? 4 : 0) +
+        (matte ? 8 : 0) +
+        (dielectric ? 16 : 0) +
+        (matteSpread ? 32 : 0) +
+        (fullRough ? 64 : 0)
+      const code = `${group}\0${source}`
       let slot = slots.get(code)
       if (!slot) {
         let pairs = open.get(mat.light)
@@ -1193,6 +2452,7 @@ type RendererDeviceCache = {
   compiling: Promise<GPURenderPipeline>[]
   coreBase?: Promise<CoreBasePipelines>
   coreMsaa: Map<string, Promise<CoreMsaaPipelines>>
+  coreSky: Map<string, Promise<GPURenderPipeline>>
   reflectionSky: Map<GPUTextureFormat, Promise<GPURenderPipeline>>
   displayLayers: Map<GPUTextureFormat, Promise<GPURenderPipeline>>
 }
@@ -1335,6 +2595,7 @@ function getRendererDeviceCache(device: GPUDevice): RendererDeviceCache {
     pendingPipelines: new Map(),
     compiling: [],
     coreMsaa: new Map(),
+    coreSky: new Map(),
     reflectionSky: new Map(),
     displayLayers: new Map(),
   }
@@ -1359,6 +2620,15 @@ type ShaderOptions = {
   areaLight?: string
   survey?: string
   ssr?: string
+  probeMirror?: boolean
+  dielectric?: boolean
+  unitOcclusion?: boolean
+  matteSpread?: boolean
+  fullRough?: boolean
+  localShadows?: boolean
+  multiProbeVolumes?: boolean
+  dirShadowMask?: number
+  dirShadowCascades?: number
   display?: boolean
   pair?: SurfacePair
 }
@@ -1377,6 +2647,15 @@ function moduleCode(
     areaLight,
     survey = '',
     ssr,
+    probeMirror = true,
+    dielectric = false,
+    unitOcclusion = false,
+    matteSpread = false,
+    fullRough = false,
+    localShadows = true,
+    multiProbeVolumes = true,
+    dirShadowMask = 7,
+    dirShadowCascades = 4,
     display = false,
     pair,
   }: ShaderOptions = {},
@@ -1384,7 +2663,12 @@ function moduleCode(
   // depth and velocity depend on placement and the mask. surface finishes share those pipelines.
   if (pass) {
     const { vertex, particles, instances } = material
-    material = { vertex, particles, instances }
+    material = {
+      vertex,
+      particles,
+      instances,
+      alpha: pass === 'shadow' && material.alpha === 'mask' ? 'mask' : undefined,
+    }
   }
   const ocean = Boolean(material.ocean)
   const decal = Boolean(material.decal)
@@ -1396,6 +2680,17 @@ function moduleCode(
       ? undefined
       : `particle = data${particles}[instance];${material.particles?.placement}`
   const surface = pair?.first ?? material.surface
+  const depthOnlyShadow = pass === 'shadow' && material.alpha !== 'mask'
+  const positionOnly = Boolean(
+    pass &&
+    (pass === 'motion' || depthOnlyShadow) &&
+    !material.vertex &&
+    !material.particles &&
+    !skin,
+  )
+  const includeShadows = pass === 'shadow' || (!pass && !material.shading)
+  const includeMask =
+    (pass === 'shadow' && material.alpha === 'mask') || (!pass && !material.shading)
   const geometry = /* wgsl */ `
 // a uniform discard condition would disable early depth rejection even on opaque surfaces.
 const alphaMask: bool = ${material.alpha === 'mask'};
@@ -1404,7 +2699,7 @@ const generatedBatch: bool = ${Boolean(material.instances || material.particles)
 const vertexHook: bool = ${Boolean(material.vertex)};
 const volumeOutput: bool = ${Boolean(material.volume)};
 const decalOutput: bool = ${Boolean(material.decal)};
-${geometryShader(material, particles < 0 ? undefined : `Element${particles}`, skin, pass === 'motion')}
+${geometryShader(material, particles < 0 ? undefined : `Element${particles}`, skin, pass)}
 fn placeVertex(in: VertexIn, instance: u32) -> Placed {
   ${skin ? 'let local = skinVertex(in, instance);' : ''}
   ${
@@ -1414,7 +2709,12 @@ fn placeVertex(in: VertexIn, instance: u32) -> Placed {
           .replaceAll('in.normal', 'local.normal')
       : placement) ??
     (material.instances
-      ? `
+      ? positionOnly
+        ? `
+  let m = instancePlacement(${material.instances.levels ? 'in.slot' : 'instance'});
+  return place((m * vec4f(in.position, 1.0)).xyz, vec3f(0.0, 1.0, 0.0), instance);
+`
+        : `
   let m = instancePlacement(${material.instances.levels ? 'in.slot' : 'instance'});
   let a = m[0].xyz;
   let b = m[1].xyz;
@@ -1428,35 +2728,54 @@ fn placeVertex(in: VertexIn, instance: u32) -> Placed {
   }
   return placed;
 `
-      : `return place(${skin ? 'local.position, local.normal' : 'in.position, in.normal'}, instance);`)
+      : positionOnly
+        ? 'return place(in.position, vec3f(0.0, 1.0, 0.0), instance);'
+        : `return place(${skin ? 'local.position, local.normal' : 'in.position, in.normal'}, instance);`)
   }
 }
 ${maps?.declarations ?? ''}
-fn materialVertex(in: VertexIn, placed: Placed, custom: vec4f) -> VertexOutput {
+${
+  positionOnly
+    ? ''
+    : `fn materialVertex(in: VertexIn, placed: Placed, custom: vec4f) -> VertexOutput {
   return ${
     material.vertex
       ? 'userVertex(VertexInput(placed.world, placed.normal, placed.local, placed.transform, in.uv, in.custom, custom, frame.camera.w))'
       : 'VertexOutput(placed.world, placed.normal, in.custom)'
   };
+}`
 }
-fn shadowPosition(in: VertexIn, placed: Placed) -> vec3f {
+${
+  includeShadows
+    ? `fn shadowPosition(in: VertexIn, placed: Placed) -> vec3f {
   return ${material.vertex ? 'materialVertex(in, placed, instanceCustom(placed.entity)).world' : 'placed.world'};
+}`
+    : ''
 }
-@fragment fn shadowMask(in: ShadowVertex) {
+${
+  includeMask
+    ? `@fragment fn shadowMask(in: ShadowVertex) {
   if (${maps?.alpha ?? 'in.alpha'} < matUniform.emissive.w) { discard; }
+}`
+    : ''
 }
-${(ocean && reflectionBound && spectralSurface) || 'fn spectralDisplace(world: vec3f) -> vec3f { return world; }'}
+${pass === 'shadow' ? '' : (ocean && reflectionBound && spectralSurface) || 'fn spectralDisplace(world: vec3f) -> vec3f { return world; }'}
 `
   const lit =
     material.shading !== 'unlit' || material.cameraMaterial || (liquid && !decal)
   const camera = material.cameraMaterial
+  const skipZeroAlpha =
+    (material.alpha === 'blend' || material.alpha === 'premultiplied') &&
+    !liquid &&
+    !material.depthWrite
+  const litEarlyDiscard = !ocean && !hookHasDerivatives(material.light)
   const fragments = pass
     ? ''
     : camera?.format && !camera.code
       ? dataShader(camera.format, material.shading === 'lit')
       : /* wgsl */ `
-${lit ? lightingShader(material, environment, areaLight, ssr) : ''}
-${surfaceShader(material.decal)}
+${lit ? lightingShader(material, environment, areaLight, ssr, litEarlyDiscard, probeMirror, dielectric, unitOcclusion, matteSpread, fullRough, localShadows, multiProbeVolumes, skipZeroAlpha, dirShadowMask, dirShadowCascades) : ''}
+${surfaceShader(material.decal, material.shading !== 'lit', !ocean, Boolean(material.volume), skipZeroAlpha, material.alpha === 'multiply')}
 ${!material.shading || ocean ? skyShader(environment) : ''}
 fn blendColor(color: vec4f) -> vec4f {
   ${
@@ -1472,11 +2791,7 @@ ${reflectionBound ? planarReflectionWGSL : ''}
 ${reflectionBound && liquid ? liquidBindingsWGSL(multisampled) : ''}
 ${reflectionBound && liquid && !decal ? (ocean ? oceanShadeWGSL : material.liquid ? liquidShade : transmissionShadeWGSL) : ordinaryShadeWGSL}
 `
-  const template = pass
-    ? geometry
-    : /* wgsl */ `
-${geometry}
-${fragments}
+  const evalSurfaceCode = /* wgsl */ `
 ${maps?.normalFunction ?? ''}
 fn evalSurface(in: VertexOut, n: vec3f, view: vec3f, screen: vec2f) -> Surface {
   ${maps?.orm ?? 'let orm = vec3f(1.0);'}
@@ -1488,6 +2803,13 @@ fn evalSurface(in: VertexOut, n: vec3f, view: vec3f, screen: vec2f) -> Surface {
   ${pair?.second ? 'if (matUniform.pbr.z == 1.0) { return secondSurface(input); }' : ''}
   return userSurface(input);
 }
+`
+  const template = pass
+    ? geometry
+    : /* wgsl */ `
+${geometry}
+${fragments}
+${evalSurfaceCode}
 ${survey}
 `
   // everything resolve reads besides the template, compared by identity
@@ -1581,6 +2903,16 @@ const vertexBuffersLayout: GPUVertexBufferLayout[] = [
   },
 ]
 
+const positionOnlyBufferLayout: GPUVertexBufferLayout = {
+  arrayStride: 36,
+  attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }],
+}
+
+const emptyAttrsBufferLayout: GPUVertexBufferLayout = {
+  arrayStride: attributeStride,
+  attributes: [],
+}
+
 // the instances one level of a mesh draws
 const slotLayout: GPUVertexBufferLayout = {
   arrayStride: 4,
@@ -1588,12 +2920,20 @@ const slotLayout: GPUVertexBufferLayout = {
   attributes: [{ shaderLocation: 9, offset: 0, format: 'uint32' }],
 }
 
+function positionBuffers(levels: boolean): GPUVertexBufferLayout[] {
+  return levels
+    ? [positionOnlyBufferLayout, emptyAttrsBufferLayout, slotLayout]
+    : [positionOnlyBufferLayout]
+}
+
 function shadowDescriptor(
   module: GPUShaderModule,
   layout: GPUPipelineLayout,
   layer: number,
   mask = false,
-  buffers: GPUVertexState['buffers'] = vertexBuffersLayout,
+  buffers: GPUVertexState['buffers'] = mask
+    ? vertexBuffersLayout
+    : [positionOnlyBufferLayout],
 ): GPURenderPipelineDescriptor {
   return {
     layout,
@@ -1643,6 +2983,8 @@ type MaterialPipelines<T> = [
   ...shadows: T[],
 ]
 
+const materialUniformScratch = new Float32Array(28)
+
 type MaterialGpu = {
   version: number
   features: number
@@ -1667,6 +3009,7 @@ type MaterialGpu = {
   alpha: AlphaMode
   liquid: boolean
   ocean: boolean
+  ssr: boolean
   sort: number
 }
 
@@ -1771,7 +3114,7 @@ export class Renderer {
   private reflectionSky?: GPURenderPipeline
 
   private post!: PostStack
-  private loadingPost!: Promise<void>
+  private loadingPost?: Promise<void>
   private ocean?: OceanWaves
   private loadingOcean?: Promise<void>
   private oceanSurface?: ReturnType<typeof createOceanSurface>
@@ -1780,7 +3123,10 @@ export class Renderer {
   private loadingOutputs?: Promise<void>
   private needsOutputs = false
   private readonly depthOverlays: Partial<
-    Record<'ao' | 'volumetricFog', Awaited<ReturnType<typeof ambientOcclusionGpu>>>
+    Record<
+      'ao' | 'volumetricFog',
+      Awaited<ReturnType<typeof ambientOcclusionGpu | typeof volumetricFogGpu>>
+    >
   > = {}
   private readonly loadingDepthOverlays: Partial<
     Record<keyof Renderer['depthOverlays'], Promise<void>>
@@ -1811,6 +3157,12 @@ export class Renderer {
   private loadingAreaLights?: Promise<void>
   private ssr?: { gpu: SsrGpu; wgsl: string }
   private loadingSsr?: Promise<void>
+  private ssrRoughnessCeiling = 0
+  private ssrCeilingRevision = 0
+  private localShadows = false
+  private multiProbeVolumes = false
+  private dirShadowMask = 0
+  private dirShadowCascades = 0
   private readonly effectIds = new Set<number>()
   private readonly computeIds = new Set<number>()
   private readonly countBufferIds = new Set<number>()
@@ -1924,6 +3276,9 @@ export class Renderer {
   ) {
     this.quality = q
     this.msaaCount = q.msaa
+    this.localShadows = this.hasLocalLightShadow()
+    this.multiProbeVolumes = world.count(LightProbes) > 1
+    this.syncDirectionalShadowFeatures()
     const used = laterComponents.findLastIndex((component) => world.count(component)) + 1
     this.laterComponents = laterComponents.slice(0, used)
     this.unusedComponents = [
@@ -2023,7 +3378,7 @@ export class Renderer {
   }
 
   private createLiquidBindings(ocean: boolean) {
-    const key = `${ocean ? 1 : 0}:${this.msaaCount > 1 ? 1 : 0}`
+    const key = ocean ? '1' : '0'
     let layout = this.deviceCache.liquidBindings.get(key)
     if (layout) return layout
     const fragment = GPUShaderStage.FRAGMENT
@@ -2035,7 +3390,7 @@ export class Renderer {
       {
         binding: 3,
         visibility: fragment,
-        texture: { sampleType: 'depth', multisampled: this.msaaCount > 1 },
+        texture: { sampleType: 'depth', multisampled: false },
       },
     ]
     if (ocean)
@@ -2149,16 +3504,8 @@ export class Renderer {
     return pending
   }
 
-  private createSkyPipeline(
-    reflection: boolean,
-    environment?: EnvironmentGpu,
-    core?: GPUShaderModule,
-  ) {
-    const module =
-      core ??
-      this.shaderModule(
-        moduleCode({}, { reflect: reflection, environment: environment?.shader }),
-      )
+  private createSkyPipeline(reflection: boolean, environment?: EnvironmentGpu) {
+    const module = this.shaderModule(skyModuleCode(reflection, environment?.shader))
     return this.device.createRenderPipelineAsync({
       layout: environment
         ? this.pipelineLayout([
@@ -2283,15 +3630,83 @@ export class Renderer {
     }))
   }
 
+  private currentSsrRoughnessCeiling() {
+    let max = 0
+    for (const row of this.world.query(ScreenSpaceReflections)) {
+      const r = row.get(ScreenSpaceReflections).maxRoughness
+      if (r > max) max = r
+    }
+    return Math.min(1, Math.max(0.05, max || 0.55))
+  }
+
+  private usesSsr(
+    mat: Material,
+    opaque: boolean,
+    textures?: ReturnType<typeof materialTextures>,
+  ) {
+    if (!opaque || mat.shading !== 'lit' || mat.cameraMaterial || !this.ssr) return false
+    const ceiling = this.ssrRoughnessCeiling
+    return (
+      materialMinRoughness(mat, textures) < ceiling ||
+      (mat.clearcoat > 0 && mat.clearcoatRoughness < ceiling)
+    )
+  }
+
   private loadSsr() {
     return (this.loadingSsr ??= Promise.all([
       import('./ssrGpu'),
       this.world.nativeWorld?.(6, 4),
     ]).then(async ([{ ssrGpu, ssrWGSL }]) => {
-      const gpu = await ssrGpu(this.device, this.msaaCount, this.sceneFormat)
+      const gpu = await ssrGpu(this.device, 1, this.sceneFormat)
       if (this.disposed) gpu.dispose()
-      else this.ssr = { gpu, wgsl: ssrWGSL }
+      else {
+        this.ssrRoughnessCeiling = Math.max(
+          this.ssrRoughnessCeiling,
+          this.currentSsrRoughnessCeiling(),
+        )
+        this.ssr = { gpu, wgsl: ssrWGSL }
+      }
     }))
+  }
+
+  private hasLocalLightShadow() {
+    if (
+      this.world.count(Shadow) === 0 ||
+      (this.world.count(PointLight) === 0 && this.world.count(SpotLight) === 0)
+    )
+      return false
+    for (const row of this.world.query(Shadow)) {
+      if (this.world.has(row.id, PointLight) || this.world.has(row.id, SpotLight))
+        return true
+    }
+    return false
+  }
+
+  private syncDirectionalShadowFeatures(): boolean {
+    const cap = Math.min(4, this.quality.maxCascades)
+    if (
+      (this.dirShadowMask === 7 && this.dirShadowCascades >= cap) ||
+      this.world.count(Shadow) === 0 ||
+      this.world.count(DirectionalLight) === 0
+    )
+      return false
+    let mask = this.dirShadowMask
+    let cascades = this.dirShadowCascades
+    for (const row of this.world.query(Shadow)) {
+      if (!this.world.has(row.id, DirectionalLight)) continue
+      const filter = row.get(Shadow).filter
+      mask |= filter === 'pcss' ? 4 : filter === 'pcf' ? 2 : 1
+      let count = 3
+      if (this.world.has(row.id, ShadowBounds)) count = 3
+      else if (this.world.has(row.id, Cascades))
+        count = Math.max(1, Math.min(4, row.get(Cascades).count))
+      const capped = Math.min(count, cap)
+      if (capped > cascades) cascades = capped
+    }
+    if (mask === this.dirShadowMask && cascades === this.dirShadowCascades) return false
+    this.dirShadowMask = mask
+    this.dirShadowCascades = cascades
+    return true
   }
 
   private get materialFeatures() {
@@ -2301,7 +3716,12 @@ export class Renderer {
       (Number(Boolean(this.effects?.postPipelines.motion)) << 2) |
       (Number(this.reflectionsEnabled) << 3) |
       (Number(Boolean(this.lightProbes)) << 4) |
-      (Number(Boolean(this.ssr)) << 5)
+      (Number(Boolean(this.ssr)) << 5) |
+      (Number(this.localShadows) << 6) |
+      (Number(this.multiProbeVolumes) << 7) |
+      (this.dirShadowMask << 8) |
+      (this.dirShadowCascades << 11) |
+      (this.ssrCeilingRevision << 14)
     )
   }
 
@@ -2314,22 +3734,24 @@ export class Renderer {
 
   private async prepareCorePipelines() {
     const cache = this.deviceCache
-    let core: GPUShaderModule | undefined
-    const coreModule = () => (core ??= this.shaderModule(moduleCode({})))
+    let shadowMod: GPUShaderModule | undefined
+    let clearMod: GPUShaderModule | undefined
+    const shadowModule = () =>
+      (shadowMod ??= this.shaderModule(moduleCode({}, { pass: 'shadow' })))
+    const clearModule = () => (clearMod ??= this.shaderModule(clearModuleCode))
     const directional = this.directionalShadows((layer) =>
       this.compilePipelineAsync(`dir-shadow/${layer}`, () =>
-        shadowDescriptor(coreModule(), cache.dirShadowLayout, layer),
+        shadowDescriptor(shadowModule(), cache.dirShadowLayout, layer),
       ),
     )
     if (!cache.coreBase) {
-      const module = coreModule()
       cache.coreBase = Promise.all([
         this.device.createRenderPipelineAsync(
-          shadowDescriptor(module, cache.atlasShadowLayout, 4),
+          shadowDescriptor(shadowModule(), cache.atlasShadowLayout, 4),
         ),
         this.device.createRenderPipelineAsync({
           layout: 'auto',
-          vertex: { module, entryPoint: 'depthClearVertex' },
+          vertex: { module: clearModule(), entryPoint: 'depthClearVertex' },
           primitive: { topology: 'triangle-list' },
           depthStencil: {
             format: 'depth32float',
@@ -2359,7 +3781,7 @@ export class Renderer {
     const msaaKey = `${this.msaaCount}:${this.sceneFormat}`
     let msaaPromise = cache.coreMsaa.get(msaaKey)
     if (!msaaPromise) {
-      const module = coreModule()
+      const module = clearModule()
       const makeClear = (color: boolean) =>
         this.device.createRenderPipelineAsync({
           layout: cache.clearLayout,
@@ -2378,13 +3800,8 @@ export class Renderer {
           },
           multisample: { count: this.msaaCount },
         })
-      msaaPromise = Promise.all([
-        this.createSkyPipeline(false, undefined, module),
-        makeClear(false),
-        makeClear(true),
-      ])
-        .then(([sky, clearDepth, clearColor]): CoreMsaaPipelines => ({
-          sky,
+      msaaPromise = Promise.all([makeClear(false), makeClear(true)])
+        .then(([clearDepth, clearColor]): CoreMsaaPipelines => ({
           clear: [clearDepth, clearColor],
         }))
         .catch((error) => {
@@ -2393,16 +3810,28 @@ export class Renderer {
         })
       cache.coreMsaa.set(msaaKey, msaaPromise)
     }
-    const [base, msaa, shadows] = await Promise.all([
+    let skyPromise: Promise<GPURenderPipeline> | undefined
+    if (!this.environment) {
+      skyPromise = cache.coreSky.get(msaaKey)
+      if (!skyPromise) {
+        skyPromise = this.createSkyPipeline(false).catch((error) => {
+          cache.coreSky.delete(msaaKey)
+          throw error
+        })
+        cache.coreSky.set(msaaKey, skyPromise)
+      }
+    }
+    const [base, msaa, shadows, defaultSky] = await Promise.all([
       cache.coreBase,
       msaaPromise,
       Promise.all(directional),
+      skyPromise,
       this.reflectionsEnabled && this.loadReflectionSky(),
     ])
     this.shadowPipelines = shadows
     this.atlasShadowPipeline = base.atlasShadow
     this.atlasClearPipeline = base.atlasClear
-    this.skyPipeline = this.environment?.sky ?? msaa.sky
+    this.skyPipeline = this.environment?.sky ?? defaultSky!
     this.clearPipelines = msaa.clear
     this.clusterPipeline = base.cluster
   }
@@ -2468,7 +3897,7 @@ export class Renderer {
         resolved,
         baseReady,
         layout,
-        textures?.maps,
+        textures,
         prior?.uniform,
       )
       if (skin && skinReady && skinLayout) {
@@ -2499,7 +3928,7 @@ export class Renderer {
           resolved,
           pipelines,
           layout,
-          textures?.maps,
+          textures,
           this.materialGpus.get(id)?.uniform,
         )
         if (skinPipelines && skinLayout) {
@@ -2564,7 +3993,7 @@ export class Renderer {
           ),
         )
         if (this.currentMaterial(asset))
-          this.installMaterialGpu(asset, pipelines, layout, textures?.maps)
+          this.installMaterialGpu(asset, pipelines, layout, textures)
       }),
     ])
   }
@@ -2600,21 +4029,41 @@ export class Renderer {
     const liquid = Boolean(mat.liquid || mat.decal) || mat.transmission > 0
     const opaque = (mat.alpha === 'opaque' || mat.alpha === 'mask') && !liquid
     const probes = opaque && !own && !mat.volume ? this.lightProbes : undefined
-    const reflection = opaque && !own && mat.shading === 'lit' ? this.ssr : undefined
+    const reflection = this.usesSsr(mat, opaque, textures) ? this.ssr : undefined
+    const probeMirror = materialNeedsProbeMirror(mat, textures)
+    const pair = textures ? undefined : this.deviceCache.surfaces.get(mat)?.pair
+    const dielectric = materialIsDielectric(mat, textures)
+    const unitOcclusion = materialHasUnitOcclusion(mat, textures, pair)
+    const matteSpread = materialMatteSpread(mat, textures)
+    const fullRough = materialFullRough(mat, textures)
+    const earlySurveyBounds =
+      !textures &&
+      !needsTextures(mat) &&
+      !hookHasDerivatives(pair?.first ?? mat.surface) &&
+      !hookHasDerivatives(pair?.second)
     const source = (reflect: boolean, display = false) =>
       moduleCode(mat, {
         reflectionBound: !reflect && liquid,
         reflect,
-        multisampled: !reflect && !own?.format && this.msaaCount > 1,
+        multisampled: false,
         maps: textures,
         skin,
         liquidShade: this.liquidShade,
         environment: environment?.shader,
         areaLight: this.areaLight,
-        survey: !reflect && !display ? probes?.survey : undefined,
+        survey: !reflect && !display ? probes?.survey(earlySurveyBounds) : undefined,
         ssr: !reflect && !display ? reflection?.wgsl : undefined,
+        probeMirror,
+        dielectric,
+        unitOcclusion,
+        matteSpread,
+        fullRough,
+        localShadows: this.localShadows,
+        multiProbeVolumes: this.multiProbeVolumes,
+        dirShadowMask: this.dirShadowMask,
+        dirShadowCascades: this.dirShadowCascades,
         display,
-        pair: textures ? undefined : this.deviceCache.surfaces.get(mat)?.pair,
+        pair,
       })
     const primary = source(false)
     const makePipeline = (reflect: boolean, display = false, survey = false) => {
@@ -2632,23 +4081,32 @@ export class Renderer {
         ? 'r8uint'
         : (own?.format ?? (display ? displayFormat : this.sceneFormat))
       const samples = reflect || own?.format || survey ? 1 : this.msaaCount
-      const key = [
-        mat.alpha,
-        mat.shading,
-        reflect,
-        display,
-        format,
-        mat.liquid,
-        decal,
-        Boolean(ssr),
-        mat.depthWrite,
-        mat.doubleSided,
-        samples,
-        layoutId(batchLayout ?? this.batchLayout),
-        layoutId(environment?.layout ?? this.shadowLayout),
-        group3Layout ? layoutId(group3Layout) : 0,
-        this.shaderSource(code).id,
-      ].join('/')
+      const key = survey
+        ? [
+            'survey',
+            mat.shading,
+            layoutId(batchLayout ?? this.batchLayout),
+            layoutId(environment?.layout ?? this.shadowLayout),
+            layoutId(group3Layout!),
+            this.shaderSource(code).id,
+          ].join('/')
+        : [
+            mat.alpha,
+            mat.shading,
+            reflect,
+            display,
+            format,
+            mat.liquid,
+            decal,
+            Boolean(ssr),
+            mat.depthWrite,
+            mat.doubleSided,
+            samples,
+            layoutId(batchLayout ?? this.batchLayout),
+            layoutId(environment?.layout ?? this.shadowLayout),
+            group3Layout ? layoutId(group3Layout) : 0,
+            this.shaderSource(code).id,
+          ].join('/')
       return compile(key, () => {
         const layout =
           batchLayout || group3Layout || environment
@@ -2676,6 +4134,7 @@ export class Renderer {
               {
                 format,
                 blend: own?.format || survey ? undefined : blendForAlpha(mat.alpha),
+                ...(survey ? { writeMask: 0 } : undefined),
               },
             ],
           },
@@ -2705,15 +4164,29 @@ export class Renderer {
     const motion = this.effects?.postPipelines.motion
     let velocity: T | undefined
     if (motion && opaque && mat.depthWrite && !own) {
-      const code = moduleCode(mat, { pass: 'motion', maps: textures, skin })
+      const code =
+        moduleCode(mat, {
+          pass: 'motion',
+          maps: mat.vertex || mat.particles ? textures : undefined,
+          skin,
+        }) + motion.vertexWGSL
+      const batchL = batchLayout ?? this.batchLayout
+      const motionBuffers =
+        !mat.vertex && !mat.particles && !skin
+          ? positionBuffers(Boolean(mat.instances?.levels))
+          : buffers
       velocity = compile(
-        `motion/${mat.doubleSided}/${this.msaaCount}/${layoutId(batchLayout ?? this.batchLayout)}/${this.shaderSource(code).id}`,
+        `motion/${mat.doubleSided}/${this.msaaCount}/${layoutId(batchL)}/${this.shaderSource(code).id}`,
         () =>
           motion.material(
-            code,
-            this.sharedLayout,
-            batchLayout ?? this.batchLayout,
-            buffers,
+            this.shaderModule(code),
+            this.pipelineLayout([
+              this.sharedLayout,
+              batchL,
+              motion.empty,
+              motion.vertices,
+            ]),
+            motionBuffers,
             mat.doubleSided,
             this.msaaCount,
           ),
@@ -2742,7 +4215,11 @@ export class Renderer {
     buffers: GPUVertexState['buffers'],
     skin?: SkinGpu,
   ) {
-    const code = moduleCode(mat, { pass: 'shadow', maps: textures, skin })
+    const code = moduleCode(mat, {
+      pass: 'shadow',
+      maps: mat.alpha === 'mask' || mat.vertex || mat.particles ? textures : undefined,
+      skin,
+    })
     let module: GPUShaderModule | undefined
     const batchL = batch ?? this.batchLayout
     const directional = batch
@@ -2752,6 +4229,10 @@ export class Renderer {
       ? this.pipelineLayout([this.sharedLayout, batchL, this.atlasTileReadLayout])
       : this.deviceCache.atlasShadowLayout
     const batchId = layoutId(batchL)
+    const shadowBuffers =
+      mat.alpha !== 'mask' && !mat.vertex && !mat.particles && !skin
+        ? positionBuffers(Boolean(mat.instances?.levels))
+        : buffers
     const makeShadow = (layer: number) =>
       compile(
         `shadow/${mat.alpha}/${layer}/${batchId}/${this.shaderSource(code).id}`,
@@ -2761,7 +4242,7 @@ export class Renderer {
             layer === 4 ? atlas : directional,
             layer,
             mat.alpha === 'mask',
-            buffers,
+            shadowBuffers,
           ),
       )
     return [...this.directionalShadows(makeShadow), makeShadow(4)]
@@ -2778,13 +4259,15 @@ export class Renderer {
       ...shadowVariants
     ]: MaterialPipelines<GPURenderPipeline>,
     layout?: GPUBindGroupLayout,
-    maps?: MaterialMap[],
+    textures?: ReturnType<typeof materialTextures>,
     uniform = this.device.createBuffer({
       size: 112,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     }),
   ) {
     const mat = asset.value
+    const liquid = Boolean(mat.liquid) || mat.transmission > 0 || Boolean(mat.decal)
+    const opaque = (mat.alpha === 'opaque' || mat.alpha === 'mask') && !liquid
     this.writeMaterialUniform(uniform, mat)
     const gpu: MaterialGpu = {
       version: asset.version,
@@ -2797,10 +4280,11 @@ export class Renderer {
       survey,
       shadowVariants,
       layout,
-      maps,
+      maps: textures?.maps,
       alpha: mat.alpha,
-      liquid: Boolean(mat.liquid) || mat.transmission > 0 || Boolean(mat.decal),
+      liquid,
       ocean: Boolean(mat.ocean),
+      ssr: this.usesSsr(mat, opaque, textures),
       sort: mat.sort,
     }
     this.materialGpus.set(asset.id, gpu)
@@ -2808,7 +4292,7 @@ export class Renderer {
   }
 
   private writeMaterialUniform(buffer: GPUBuffer, mat: Material) {
-    const data = new Float32Array(28)
+    const data = materialUniformScratch
     data[0] = mat.color[0]
     data[1] = mat.color[1]
     data[2] = mat.color[2]
@@ -2901,6 +4385,12 @@ export class Renderer {
       skin,
       version: resolved.record.version,
     }
+    if (cached) {
+      cached.vertices.destroy()
+      if (cached.attrs !== this.defaultAttrsBuffer) cached.attrs.destroy()
+      cached.indices.destroy()
+      cached.skin?.destroy()
+    }
     this.meshBuffers.set(resolved.id, gpu)
     markUploaded(resolved.id, gpuBytes)
     return gpu
@@ -2949,7 +4439,7 @@ export class Renderer {
       this.world.nativeWorld?.(6, 2),
     ]).then(async ([{ ComputeGpu }, lights]) => {
       if (this.disposed) return
-      const computes = new ComputeGpu(this.device, this.msaaCount > 1, this.world, lights)
+      const computes = new ComputeGpu(this.device, false, this.world, lights)
       this.computes = computes
       if (!this.textures && computes.needsTextures(this.computeIds))
         await this.loadTextures()
@@ -2986,12 +4476,12 @@ export class Renderer {
       this.world.nativeWorld?.(6, 4),
       kind === 'ao'
         ? import('./ambientOcclusionGpu').then(({ ambientOcclusionGpu }) =>
-            ambientOcclusionGpu(this.device, this.msaaCount, this.sceneFormat),
+            ambientOcclusionGpu(this.device, 1, this.sceneFormat),
           )
         : import('./volumetricFogGpu').then(({ volumetricFogGpu }) =>
             volumetricFogGpu(
               this.device,
-              this.msaaCount,
+              1,
               moduleCode({}),
               this.sharedLayout,
               this.shadowLayout,
@@ -3016,7 +4506,7 @@ export class Renderer {
         this.device,
         this.post,
         this.outputFormat,
-        this.msaaCount > 1,
+        false,
         lights,
       )
       if (this.disposed) return
@@ -3057,6 +4547,25 @@ export class Renderer {
   }
 
   requestNativeAssets(ids?: Uint32Array) {
+    if (!this.localShadows && this.hasLocalLightShadow()) {
+      this.localShadows = true
+      this.assetsChanged = true
+    }
+    if (!this.multiProbeVolumes && this.world.count(LightProbes) > 1) {
+      this.multiProbeVolumes = true
+      this.assetsChanged = true
+    }
+    if (this.syncDirectionalShadowFeatures()) {
+      this.assetsChanged = true
+    }
+    if (this.ssr && this.world.count(ScreenSpaceReflections) > 0) {
+      const ceiling = this.currentSsrRoughnessCeiling()
+      if (ceiling > this.ssrRoughnessCeiling) {
+        this.ssrRoughnessCeiling = ceiling
+        this.ssrCeilingRevision++
+        this.assetsChanged = true
+      }
+    }
     if (!ids?.length) return this.assetsChanged
     let changed = this.assetsChanged
     for (const id of ids) {
@@ -3082,7 +4591,7 @@ export class Renderer {
       } else if (id === 10 && !this.occlusion) {
         this.load(
           Promise.all([import('./occlusionGpu'), this.world.nativeWorld?.(6, 4)])
-            .then(([{ occlusionGpu }]) => occlusionGpu(this.device, this.msaaCount > 1))
+            .then(([{ occlusionGpu }]) => occlusionGpu(this.device, false))
             .then((occlusion) => {
               this.occlusion = occlusion
             }),
@@ -3200,7 +4709,7 @@ export class Renderer {
         opaque,
         liquid: gpu.liquid,
         ocean: gpu.ocean,
-        ssr: Boolean(opaque && mat.shading === 'lit' && !mat.cameraMaterial && this.ssr),
+        ssr: gpu.ssr,
         depthWrite: mat.depthWrite,
         shadows: opaque && !mat.cameraMaterial,
         displaced: Boolean(mat.vertex),
@@ -3360,6 +4869,7 @@ export class Renderer {
       maxCascades: this.quality.maxCascades,
       atlasSize: this.quality.shadowAtlas,
       sunShadow16: true,
+      resolvedDepth: true,
       hdr11: this.sceneFormat === 'rg11b10ufloat',
       ...this.nativeAssets(),
     }

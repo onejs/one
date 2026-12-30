@@ -746,6 +746,17 @@ struct GraphiteDeviceContext {
     int unifiedQuietFrames = 0;
     int unifiedTargetTree = 0;
     int unifiedCoveredTrees[2] = {0, 0};
+    // canvases that hold one tree's picture and nothing else. a browser may replace a canvas
+    // texture once the compositor step returns, so they live only while one is open.
+    struct PresentedCanvas {
+        int tree = 0;
+        wgpu::Texture texture;
+    };
+    PresentedCanvas presentedCanvases[kMaxFrameBackings];
+    bool stepOpen = false;
+    void forgetPresentedCanvases() {
+        for (auto& canvas : presentedCanvases) canvas = {};
+    }
     int lastPresentCopies = 0;
     double frameResult[4];
     double frameStats[kGraphiteStatsFieldCount];
@@ -1809,6 +1820,7 @@ int encodePresentBatch(int mask, int visibleMask, double epochMs,
     if (!gFrameDevice || gFrameDevice->isDeviceLost()) {
         return -1;
     }
+    gFrameDevice->forgetPresentedCanvases();
     constexpr int kMax = GraphiteDeviceContext::kMaxFrameBackings;
     uint32_t treeFlagsArr[kMax] = {};
     bool paintedArr[kMax] = {};
@@ -2016,6 +2028,12 @@ int encodePresentBatch(int mask, int visibleMask, double epochMs,
             if (drew == 0) {
                 continue;
             }
+            constexpr uint32_t kDrewHome = 32u;
+            if (gFrameDevice->stepOpen &&
+                !(peach_browser_tree_flags(backing.browserTree, backing.width, backing.height) &
+                  kDrewHome)) {
+                gFrameDevice->presentedCanvases[index] = {backing.browserTree, dst};
+            }
         } else {
             wgpu::TexelCopyTextureInfo srcArgs;
             srcArgs.texture = backing.texture;
@@ -2059,6 +2077,7 @@ extern "C" int peach_frame_graphite_submit_and_present(
     if (present.presented >= 0 && present.commands && submission.submitted) {
         gFrameDevice->queue.Submit(1, &present.commands);
     }
+    if (present.presented < 0 || !submission.submitted) gFrameDevice->forgetPresentedCanvases();
     gFrameDevice->lastPresentCopies = (present.presented >= 0 && submission.submitted)
             ? present.copies : 0;
     if (outPresented) *outPresented = present.presented;
@@ -2078,6 +2097,21 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_frame_graphite_present_batch(
     }
     gFrameDevice->lastPresentCopies = copied;
     return presentedMask;
+}
+
+extern "C" void peach_frame_graphite_step(int open) {
+    if (!gFrameDevice) return;
+    gFrameDevice->stepOpen = open != 0;
+    gFrameDevice->forgetPresentedCanvases();
+}
+
+// borrowed until the step ends. null when the canvas shows more than this tree.
+extern "C" WGPUTexture peach_frame_graphite_presented_canvas(int tree) {
+    if (!gFrameDevice || !tree) return nullptr;
+    for (const auto& canvas : gFrameDevice->presentedCanvases) {
+        if (canvas.tree == tree) return canvas.texture.Get();
+    }
+    return nullptr;
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE int peach_frame_graphite_last_present_copies() {

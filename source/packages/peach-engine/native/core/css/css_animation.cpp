@@ -1028,6 +1028,12 @@ void CssAnimations::present(CssHost& host, int slot, NodeAnimations& next, const
       until = std::min(until, run.start + timing.delay + timing.duration * run.animation.iterations);
     return true;
   };
+  // a percentage plays in points of the box, summed with the length on its axis
+  const auto* box = host.doubles(slot);
+  const std::array size{box[peach_scene::kWidth], box[peach_scene::kHeight]};
+  std::array<std::vector<double>, 2> translations;
+  next.presentedBox.reset();
+  bool relative = false;
   const auto transforms = [&](Channels& channels) {
     if (next.transformTracks.empty()) return false;
     std::array<TransformTrack*, kTransformProperties.size()> byGroup{};
@@ -1042,12 +1048,37 @@ void CssAnimations::present(CssHost& host, int slot, NodeAnimations& next, const
         if (!transformEntries(style.transforms[group]).empty()) return false;
         continue;
       }
+      const size_t first = channels.size();
       for (size_t i = 0; i < track->entries.size(); ++i) {
-        const auto property = layer.append(track->entries[i].unit);
+        const auto unit = track->entries[i].unit;
+        const auto property = layer.append(unit);
         if (!property) return false;
-        channels.push_back({*property, startsWith(next.runs[track->run], track->components[i])});
+        const auto* values = startsWith(next.runs[track->run], track->components[i]);
+        const auto extent = percentExtent(unit, size[0], size[1]);
+        relative |= extent.has_value();
+        const auto channel = std::ranges::find(channels, *property, &Channels::value_type::first);
+        // only components of one track share the stops a sum needs
+        if (channel - channels.begin() < ptrdiff_t(first)) return false;
+        if (!extent && channel == channels.end()) {
+          channels.push_back({*property, values});
+          continue;
+        }
+        auto& sum = translations[*property == PEACH_MOTION_TRANSLATE_Y];
+        const double prior = channel == channels.end() ? 0 : 1;
+        if (channel == channels.end()) {
+          sum = *values;
+          channels.push_back({*property, &sum});
+        } else if (channel->second != &sum) {
+          sum = *channel->second;
+          channel->second = &sum;
+        }
+        for (size_t stop = 0; stop < size_t(sum[7]); ++stop) {
+          const size_t at = peach_motion::kCssKeyframeHeader + stop * peach_motion::kCssKeyframeStride + 1;
+          sum[at] = prior * sum[at] + (*values)[at] * extent.value_or(1);
+        }
       }
     }
+    if (relative) next.presentedBox = size;
     return true;
   };
   const auto opacity = [&](Channels& channels) {
@@ -1357,7 +1388,10 @@ bool CssAnimations::advance(CssHost& host, double time, std::vector<int>& transf
   const bool canPresent = presented_.empty() || host.canPresentCssLayerMotion();
   std::erase_if(presented_, [&](int slot) {
     auto& node = slots_.at(slot);
-    if (canPresent && time + 34 < node.presentedUntil) return false;
+    const auto* box = host.doubles(slot);
+    const bool resized = node.presentedBox &&
+        *node.presentedBox != std::array{box[peach_scene::kWidth], box[peach_scene::kHeight]};
+    if (canPresent && !resized && time + 34 < node.presentedUntil) return false;
     for (const auto property : node.presented) host.presentMotion(slot, property, nullptr, nullptr, 0);
     node.presented.clear();
     active_.insert(slot);

@@ -3,10 +3,6 @@ import type { PasskeyAssertion, PasskeyRegistration, PasskeysApi } from './types
 
 declare global {
   function __peachCall(op: 'passkeysAvailable'): boolean
-  function __peachCall(
-    op: 'passkeysCreate' | 'passkeysGet',
-    request: string,
-  ): Promise<string | null>
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

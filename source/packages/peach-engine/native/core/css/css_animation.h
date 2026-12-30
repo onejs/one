@@ -181,6 +181,8 @@ private:
     // reveal the CSS base value without flashing when the animation ends.
     std::vector<peach_motion_property> presented;
     double presentedUntil = 0;
+    // the box presented percentages were resolved against
+    std::optional<std::array<double, 2>> presentedBox;
     // the style the layer is asked with, held until the start of every run is settled
     std::shared_ptr<const peach::css::ComputedStyle> unsettled;
     bool presentsOpacity() const { return std::ranges::find(presented, PEACH_MOTION_OPACITY) != presented.end(); }

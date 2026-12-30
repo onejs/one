@@ -15,17 +15,20 @@ import {
 import { mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
 
+// inside jest node's own errors belong to another realm, so they are not of its Error
+export const errorCode = (error: unknown) =>
+  typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
+
 // a watched folder can disappear or become a file before the event is delivered
 function watchRead<T>(read: () => T) {
   try {
     return read()
   } catch (error) {
+    const code = errorCode(error)
     if (
-      error instanceof Error &&
-      'code' in error &&
-      (error.code === 'ENOENT' ||
-        error.code === 'ENOTDIR' ||
-        (process.platform === 'win32' && error.code === 'EPERM'))
+      code === 'ENOENT' ||
+      code === 'ENOTDIR' ||
+      (process.platform === 'win32' && code === 'EPERM')
     )
       return
     throw error
@@ -129,12 +132,8 @@ const retries: Retries = { attempts: 10, delay: 100 }
 export type RemoveOptions = { readonly recursive?: boolean; readonly force?: boolean }
 
 function isRetried(error: unknown, codes: ReadonlySet<string>) {
-  return (
-    error instanceof Error &&
-    'code' in error &&
-    typeof error.code === 'string' &&
-    codes.has(error.code)
-  )
+  const code = errorCode(error)
+  return typeof code === 'string' && codes.has(code)
 }
 
 export function retryingSync<T>(
@@ -179,9 +178,6 @@ const sleep = (milliseconds: number) =>
 export function removeRetryingSync(path: string, options?: RemoveOptions) {
   retryingSync(() => rmSync(path, options), block, heldRemoveCodes)
 }
-
-const errorCode = (error: unknown) =>
-  error instanceof Error && 'code' in error ? error.code : undefined
 
 // only a missing file is unlocked. an interrupted writer can leave an empty file.
 export function storeLockOwner(lock: string) {

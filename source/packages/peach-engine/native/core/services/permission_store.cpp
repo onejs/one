@@ -3,6 +3,16 @@
 
 namespace peach::services {
 namespace {
+constexpr struct { const char* option; const char* setting; int flag; } notificationFields[] = {
+  {"badge", "badges", 1}, {"sound", "sounds", 2}, {"alert", "alerts", 4}, {"criticalAlert", "criticalAlerts", 8},
+};
+
+int requestedOptions(const Value& state) {
+  const auto& bits = state.get("notifications").get("requestedOptions");
+  if (bits.kind == PEACH_SERVICE_NUMBER && bits.number >= 0 && bits.number <= 15) return static_cast<int>(bits.number);
+  return state.get("requested").truthy() ? 7 : 0;
+}
+
 Value array(std::initializer_list<Value> values) { auto result = Value::array(); result.items = values; return result; }
 Value merge(Value left, const Value& right) { for (size_t i = 0; i < right.keys.size() && i < right.items.size(); ++i) left.set(right.keys[i], right.items[i]); return left; }
 std::string keyOf(const Value& row) { return permissionKey(row.get("appId").text, row.get("platform").text, row.get("kind").text); }
@@ -167,8 +177,8 @@ Future PermissionStore::check(std::string app, std::string platform, std::string
     return self->resolved(std::move(state));
   });
 }
-Future PermissionStore::set(std::string app, std::string platform, std::string kind, Value mutation) {
-  return afterReady([self = shared_from_this(), app, platform, kind, mutation] {
+Future PermissionStore::set(std::string app, std::string platform, std::string kind, Value mutation, int notificationOptions) {
+  return afterReady([self = shared_from_this(), app, platform, kind, mutation, notificationOptions] {
     const auto key = permissionKey(app, platform, kind);
     const auto token = self->claim(key);
     const auto status = mutation.get("status").text;
@@ -182,6 +192,20 @@ Future PermissionStore::set(std::string app, std::string platform, std::string k
     const auto state = mutatedPermission(platform, kind, mutation);
     if (state.error) return self->rejected(state.error);
     auto row = merge(record({{"appId", app}, {"platform", platform}, {"updatedAt", self->host_.now_ms(self->host_.user)}, {"revision", 0.0}}), state.value);
+    if (notificationOptions >= 0) {
+      const auto prior = self->permissions_.get(key);
+      const bool unchanged = prior && prior->get("status").text == status;
+      auto settings = (unchanged ? *prior : row).get("notifications");
+      const int previous = prior ? requestedOptions(*prior) : 0;
+      const int requested = previous | notificationOptions;
+      settings.set("requestedOptions", requested);
+      for (const auto& field : notificationFields) {
+        // repeat requests must respect switches the user has turned off.
+        if (unchanged && (previous & field.flag)) continue;
+        settings.set(field.setting, (status == "authorized" || status == "ephemeral") && (requested & field.flag));
+      }
+      row.set("notifications", std::move(settings));
+    }
     const bool once = status == "authorized" && mutation.get("authorizationScope").text == "once";
     if (once) { self->permissions_.erase(key); self->session_.set(key, row); }
     else { self->session_.erase(key); self->permissions_.set(key, row); }
@@ -205,6 +229,8 @@ Future PermissionStore::request(Value args) {
   auto self = shared_from_this();
   auto pending = pending_.find(key);
   if (pending != pending_.end()) {
+    if (platform == "ios" && kind == "notifications")
+      return pending->second.then([self, args](const Reply& reply) { return reply.error ? self->rejected(reply.error) : self->request(args); });
     if (!location) return pending->second;
     return pending->second.then([self, app, platform, kind](const Reply& reply) { return reply.error ? self->rejected(reply.error) : self->check(app, platform, kind); });
   }
@@ -217,18 +243,36 @@ Future PermissionStore::request(Value args) {
       if (platform == "ios" && kind == "location-always" && status == "not-determined") return self->requestAlwaysLocation(args, state);
       const bool firstRequest = status == "not-determined";
       const bool calendarUpgrade = platform == "ios" && kind == "calendars" && status == "limited";
-      if (!calendarUpgrade && !firstRequest && !(platform == "android" && status == "denied" && state.get("canAskAgain").truthy())) return self->resolved(state);
-      return self->registerApp(context, false).then([self, app, platform, kind, args, context, firstRequest, calendarUpgrade](const Reply& registered) {
+      int notificationOptions = -1;
+      const bool notifications = platform == "ios" && kind == "notifications";
+      const auto& options = args.get("notificationOptions");
+      if (notifications && options.kind == PEACH_SERVICE_ARRAY) {
+        if (options.items.empty()) return self->resolved(state);
+        bool quiet = false;
+        notificationOptions = 0;
+        for (const auto& option : options.items) {
+          if (option.text == "provisional") quiet = true;
+          for (const auto& field : notificationFields)
+            if (option.text == field.option) notificationOptions |= field.flag;
+        }
+        if (firstRequest && quiet) return self->set(app, platform, kind, record({{"status", "provisional"}}), notificationOptions);
+        if (!firstRequest && (quiet || status != "provisional")) {
+          if (!(notificationOptions & ~requestedOptions(state))) return self->resolved(state);
+          return self->set(app, platform, kind, state, notificationOptions);
+        }
+      }
+      if (!calendarUpgrade && !firstRequest && !(notifications && status == "provisional") && !(platform == "android" && status == "denied" && state.get("canAskAgain").truthy())) return self->resolved(state);
+      return self->registerApp(context, false).then([self, app, platform, kind, args, context, firstRequest, calendarUpgrade, notificationOptions](const Reply& registered) {
         if (registered.error) return self->rejected(registered.error);
         auto prompt = record({{"app", context}, {"kind", kind}, {"purpose", args.get("purpose")}, {"presenter", args.get("presenter")}});
-        return self->io(PEACH_PERMISSION_PRESENT, prompt).then([self, app, platform, kind, firstRequest, calendarUpgrade](const Reply& presented) {
+        return self->io(PEACH_PERMISSION_PRESENT, prompt).then([self, app, platform, kind, firstRequest, calendarUpgrade, notificationOptions](const Reply& presented) {
           if (presented.error) return self->rejected(presented.error);
           auto mutation = presented.value;
           if (mutation.get("status").text == "denied") {
             if (calendarUpgrade) return self->check(app, platform, kind);
             if (platform == "android") mutation = record({{"status", "denied"}, {"canAskAgain", firstRequest}});
           }
-          return self->set(app, platform, kind, mutation);
+          return self->set(app, platform, kind, mutation, notificationOptions);
         });
       });
     });

@@ -59,12 +59,13 @@ export type Cue = {
 }
 
 export type AudioOutput = {
+  readonly pending: Cue[]
   setClip(id: number, bytes?: ArrayBuffer): void
   setBus(gains: Float32Array): void
   play(cue: Cue): void
   close(): void
   tick?(sources: readonly number[]): void
-  unlock?(): void
+  acceptCue?(): boolean
 }
 
 export function gain(value: number) {

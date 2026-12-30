@@ -24,7 +24,7 @@ export async function createListWindow(
   const { estimatedRowHeight, overscan = 2 } = options
   let heights = new ListHeights(options.count, estimatedRowHeight)
   let revision = 0
-  let mounted = new Uint32Array()
+  let mounted: Uint32Array = new Uint32Array()
   const window = new BrowserListWindow(core, viewport, (plan) => {
     if (plan.revision !== revision) return
     mounted = plan.rows

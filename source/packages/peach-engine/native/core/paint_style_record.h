@@ -325,8 +325,8 @@ inline bool valid(const uint8_t* bytes, size_t length) {
   for (uint32_t i = 0; i < names; ++i) if (!reader.skipText()) return false;
   return reader.at == reader.end;
 }
-inline bool affectsLayout(const PaintKey& key) {
-  switch (key.field) {
+inline bool fieldAffectsLayout(uint32_t field) {
+  switch (field) {
     case paintField("flexWrap"):
     case paintField("overflow"):
     case paintField("boxSizing"):
@@ -334,10 +334,11 @@ inline bool affectsLayout(const PaintKey& key) {
     case paintField("borderEndWidth"):
       return true;
     default:
-      return (peach_style_mutation::flags(key.field) & peach_style_mutation::kLayoutProp) ||
-          peach_style_store::layoutStyleOwns(key.field);
+      return (peach_style_mutation::flags(field) & peach_style_mutation::kLayoutProp) ||
+          peach_style_store::layoutStyleOwns(field);
   }
 }
+inline bool affectsLayout(const PaintKey& key) { return fieldAffectsLayout(key.field); }
 
 inline bool layoutChanged(const PaintStyleFacts& previous, const PaintStyleFacts& next) {
   constexpr auto inputFlags = kKeyAccessor | kKeyLive | kKeyLane | kKeyObject;

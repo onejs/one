@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useResource } from './scene/react'
+import { readWorldProfile, setWorldProfiling } from './scene/sceneProfile'
 import {
   Name,
   plugin,
@@ -40,6 +41,13 @@ const format = (value: unknown): string =>
 function Panel({ world }: { world: World }) {
   useResource(world, Refresh)
   const [selected, setSelected] = useState(0)
+  useEffect(() => {
+    setWorldProfiling(world, true)
+    return () => setWorldProfiling(world, false)
+  }, [world])
+  const passes = readWorldProfile(world)
+  const totalGpu = passes.reduce((sum, p) => sum + (p.gpuMs ?? 0), 0)
+  const hasGpu = passes.some((p) => p.gpuMs !== null)
   const ids = Array.from(world.query(), (row) => row.id)
   const label = (id: number) => {
     const name = world.has(id, Name) ? world.entity(id).get(Name) : undefined
@@ -64,8 +72,34 @@ function Panel({ world }: { world: World }) {
       }}
     >
       <header style={{ opacity: 0.7 }}>
-        tick {world.tick} · {ids.length} entities
+        tick {world.tick}, {ids.length} entities
+        {passes.length > 0
+          ? hasGpu
+            ? `, GPU ${totalGpu.toFixed(2)}ms`
+            : `, ${passes.length} passes`
+          : ''}
       </header>
+      {passes.length > 0 && (
+        <section style={{ marginTop: 6, marginBottom: 8 }}>
+          <strong>passes</strong>
+          {passes.map((p, index) => (
+            <div
+              key={`${p.name}-${index}`}
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                gap: 6,
+              }}
+            >
+              <span>{p.name.replace(/^world\./, '')}</span>
+              <span style={{ opacity: 0.8 }}>
+                {p.gpuMs !== null ? `${p.gpuMs.toFixed(2)}ms` : '—'} /{' '}
+                {p.cpuMs.toFixed(2)}ms{p.draws ? ` (${p.draws})` : ''}
+              </span>
+            </div>
+          ))}
+        </section>
+      )}
       <ul style={{ listStyle: 'none', margin: '6px 0', padding: 0 }}>
         {ids.map((id) => (
           <li key={id}>

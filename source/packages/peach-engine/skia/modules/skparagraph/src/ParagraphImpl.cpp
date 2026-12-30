@@ -851,7 +851,7 @@ void ParagraphImpl::breakShapedTextIntoLines(SkScalar maxWidth) {
                     line.createEllipsis(maxWidth, this->getEllipsis(), true);
                 }
                 if (this->paragraphStyle().getRenderSoftHyphens()) {
-                    line.createSoftHyphen();
+                    line.createSoftHyphen(maxWidth);
                 }
                 fLongestLine = std::max(fLongestLine, nearlyZero(line.width()) ? widthWithSpaces : line.width());
             });

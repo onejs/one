@@ -336,7 +336,7 @@ function Frame({ items, children, onError, onIndexChange }: MediaViewerProps) {
 }
 
 function Thumbnail({ index, children, style, ...props }: MediaViewerThumbnailProps) {
-  const node = useRef<PeachInstance>(null)
+  const node = useRef<HTMLDivElement>(null)
   const { open } = useMediaViewerThumbnail(index, node)
   return (
     <div

@@ -71,6 +71,7 @@ export function stageGPUCanvases(
           return context.unconfigure()
         },
         getConfiguration: () => context.getConfiguration(),
+        getPreferredFormat: () => navigator.gpu.getPreferredCanvasFormat(),
         getCurrentTexture() {
           if (output.width !== canvas.width) output.width = canvas.width
           if (output.height !== canvas.height) output.height = canvas.height

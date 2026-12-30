@@ -151,7 +151,7 @@ JSValueRef typed(JSContextRef context, JSTypedArrayType type, const void* bytes,
 
 JSValueRef Player::call(JSContextRef context, size_t count, const JSValueRef args[], JSValueRef* exception) {
   double op;
-  if (!count || !jsc::integer(context, args[0], 15, op))
+  if (!count || !jsc::integer(context, args[0], 17, op))
     return jsc::failure(context, exception, PEACH_E_INVALID);
   const auto undefined = JSValueMakeUndefined(context);
   switch (uint32_t(op)) {
@@ -281,6 +281,16 @@ JSValueRef Player::call(JSContextRef context, size_t count, const JSValueRef arg
       wakeInput();
       wake();
       return undefined;
+    }
+    case 16:
+      if (count != 2) break;
+      if (renderer) renderer->setProfiling(JSValueToBoolean(context, args[1]));
+      return undefined;
+    case 17: {
+      if (count != 1) break;
+      const auto passes = renderer ? renderer->profile() : std::span<const PassTiming>{};
+      return typed(context, kJSTypedArrayTypeFloat32Array, passes.data(), passes.size() * 4,
+          sizeof(float), exception);
     }
   }
   return *exception ? undefined : jsc::failure(context, exception, PEACH_E_INVALID);

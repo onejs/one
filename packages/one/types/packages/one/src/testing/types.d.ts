@@ -142,8 +142,8 @@ export type Interactions = {
     bounds(selector: Selector): TestRect | Promise<TestRect>;
     listRowPresentation?(selector: Selector): ListRowPresentation;
     touch(samples: readonly TouchSample[]): Promise<void>;
-    native(testId?: string): Promise<NativeState>;
-    events(): Promise<readonly TestEvent[]>;
+    native?(testId?: string): Promise<NativeState>;
+    events?(): Promise<readonly TestEvent[]>;
 };
 export type Driver = {
     clock: Clock;

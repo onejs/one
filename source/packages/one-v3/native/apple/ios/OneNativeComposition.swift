@@ -919,11 +919,14 @@ private struct OneNativeHostRoot: View {
     return nil
   }
 
-  // how far the box reaches into the home indicator's safe area, for a host in a sheet.
+  // how far the box reaches into the home indicator's safe area, for a host in a sheet. a sheet
+  // moves and scales in the window as it opens, so only its own view measures the same throughout.
   @nonobjc private func presentedSheetBottomOverlap() -> CGFloat {
-    guard !hostingScreenInsets, let window, presentingSheet != nil else { return 0 }
-    let inset = window.safeAreaInsets.bottom
-    let reach = convert(bounds, to: window).maxY - (window.bounds.maxY - inset)
+    guard !hostingScreenInsets, window != nil,
+      let sheet = presentingSheet?.presentedViewController.viewIfLoaded
+    else { return 0 }
+    let inset = sheet.safeAreaInsets.bottom
+    let reach = convert(bounds, to: sheet).maxY - (sheet.bounds.maxY - inset)
     return min(inset, max(0, reach))
   }
 
@@ -939,7 +942,10 @@ private struct OneNativeHostRoot: View {
     if controller == nil {
       pendingHostInsetBottom = nil
       if hostInsets.bottom != overlap { hostInsets.bottom = overlap }
-    } else if hostInsets.bottom != overlap, pendingHostInsetBottom != overlap {
+    } else if hostInsets.bottom == overlap {
+      // a resize first measures the old box in the new sheet. drop what that asked for.
+      pendingHostInsetBottom = nil
+    } else if pendingHostInsetBottom != overlap {
       pendingHostInsetBottom = overlap
       // avoid mutating @Published state synchronously inside layoutSubviews/AttributeGraph.
       DispatchQueue.main.async { [weak self] in

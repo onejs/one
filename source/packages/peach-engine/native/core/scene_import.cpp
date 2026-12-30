@@ -868,7 +868,22 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
   const bool trackFullDigests = full && trackDigests;
   const auto hashState = [](PacketNode& edit, const Record& record) {
     edit.digest.records |= uint64_t{1} << record.type;
-    mixRecordDigest(edit.digest.a, edit.digest.b, record.type, record.bytes, record.length);
+    auto& part = record.type == PEACH_SCENE_LANES ? edit.digest.lanes
+        : record.type == PEACH_SCENE_STYLE ? edit.digest.style : edit.digest.rest;
+    mixRecordDigest(part.a, part.b, record.type, record.bytes, record.length);
+  };
+  const auto digestDelta = [](Owner& owner, const PacketNode& edit) {
+    constexpr uint64_t lanes = uint64_t{1} << PEACH_SCENE_LANES, style = uint64_t{1} << PEACH_SCENE_STYLE;
+    const uint64_t changed = edit.records & ~(uint64_t{1} << PEACH_SCENE_CHILDREN);
+    const auto stored = changed ? owner.nodeDigests.find(edit.remote) : owner.nodeDigests.end();
+    if (stored == owner.nodeDigests.end()) return;
+    if (changed & ~(lanes | style)) {
+      owner.nodeDigests.erase(stored);
+      return;
+    }
+    if (changed & lanes) stored->second.lanes = edit.digest.lanes;
+    if (changed & style) stored->second.style = edit.digest.style;
+    stored->second.records |= changed;
   };
   size_t freshFrameCount = 0;
   if (freshTree && batch.operations > 64) {
@@ -1421,7 +1436,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
         if (edit.added || edit.hasUnsafeRemoteRef || !edit.old || table_.resolve(edit.old) < 0)
           continue;
         const auto prevIt = previous.nodeDigests.find(edit.remote);
-        if (prevIt == previous.nodeDigests.end() || !(prevIt->second == edit.digest))
+        if (prevIt == previous.nodeDigests.end() || !prevIt->second.sameRest(edit.digest))
           continue;
         if (edit.cssPaintParentBytes) {
           const auto proj = read<peach_scene_css_paint_parent_record>(edit.cssPaintParentBytes);
@@ -1429,7 +1444,8 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
               (proj.containing && resolveExisting(proj.containing) != oldNodes->get(proj.containing)))
             continue;
         }
-        edit.stateUnchanged = true;
+        edit.stateUnchanged = prevIt->second == edit.digest;
+        edit.restUnchanged = !edit.stateUnchanged;
         records[i].unchanged = 1;
       }
     }
@@ -1437,7 +1453,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
   for (uint32_t i : declarations_) {
     const auto& record = records[i];
     const auto& edit = packetNodes_[record.nodeIndex];
-    if (edit.stateUnchanged) continue;
+    if (edit.stateUnchanged || edit.restUnchanged) continue;
     const peach_node target = edit.added ? edit.added : edit.old;
     const int slot = edit.added ? -1 : table_.resolve(target);
     const uint32_t payloadFlags = (full ? kNodeFull : 0) | (edit.added ? kNodeCreated : 0) |
@@ -1565,12 +1581,13 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
     const uint16_t type = record.type;
     if (type == PEACH_SCENE_RELEASE) continue;
     auto& nodeEdit = packetNodes_[record.nodeIndex];
-    if (digestNewNodes && nodeEdit.added && type != PEACH_SCENE_CHILDREN &&
-        !isIncrementalFullEventRecord(type))
+    if (nodeEdit.added ? digestNewNodes && type != PEACH_SCENE_CHILDREN && !isIncrementalFullEventRecord(type)
+                       : !full && (type == PEACH_SCENE_LANES || type == PEACH_SCENE_STYLE))
       hashState(nodeEdit, record);
     if (type == PEACH_SCENE_NODE) continue;
-    if (nodeEdit.stateUnchanged && type != PEACH_SCENE_CHILDREN &&
-        !isIncrementalFullEventRecord(type)) {
+    if ((nodeEdit.stateUnchanged ||
+         (nodeEdit.restUnchanged && type != PEACH_SCENE_LANES && type != PEACH_SCENE_STYLE)) &&
+        type != PEACH_SCENE_CHILDREN && !isIncrementalFullEventRecord(type)) {
       record.unchanged = 1;
       continue;
     }
@@ -1720,6 +1737,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
           auto& facts = factsBase[slot];
           facts.tag = node.tag;
           facts.coreAnimationLayer = (node.hostFlags & kNodeHostCoreAnimationLayer) != 0;
+          facts.swiftLayout = (node.hostFlags & kNodeHostSwiftLayout) != 0;
           entry.values[kZoomScale] = 1.0;
           if (edit.frameBytes) {
             const auto frame = read<peach_rect>(edit.frameBytes);
@@ -1943,7 +1961,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
               record.type == PEACH_SCENE_FRAME ||
               record.type == PEACH_SCENE_ONE_TRANSFORM) continue;
           auto& edit = packetNodes_[record.nodeIndex];
-          if (!incrementalFull && classifyLayerMotion && edit.old &&
+          if ((!incrementalFull || edit.restUnchanged) && classifyLayerMotion && edit.old &&
               (record.type == PEACH_SCENE_LANES || record.type == PEACH_SCENE_STYLE ||
                record.type == PEACH_SCENE_SCROLL_POSITION || record.type == PEACH_SCENE_SCROLL ||
                record.type == PEACH_SCENE_SCROLL_PAINT || record.type == PEACH_SCENE_PAINT_PROPS)) {
@@ -1975,9 +1993,9 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
           }
           if (((record.type == PEACH_SCENE_FRAME && edit.positionOnlyFrame) ||
                record.type == PEACH_SCENE_ONE_TRANSFORM || record.layerMotionOnly) &&
-              edit.old && !edit.hasOtherVisual && !edit.has(PEACH_SCENE_NODE) &&
+              edit.old && !edit.hasOtherVisual && (edit.restUnchanged || !edit.has(PEACH_SCENE_NODE)) &&
               !edit.has(PEACH_SCENE_RELEASE) &&
-              (!edit.has(PEACH_SCENE_FRAME) || edit.positionOnlyFrame)) {
+              (edit.restUnchanged || !edit.has(PEACH_SCENE_FRAME) || edit.positionOnlyFrame)) {
             if (!edit.positionMoveRecorded) {
               const int slot = table_.resolve(edit.old);
               if (slot >= 0) {
@@ -2024,12 +2042,8 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
     const auto status = commit();
     if (status != PEACH_OK) return abandon(status);
     found->second.sequence = batch.sequence;
-    if (!found->second.nodeDigests.empty()) {
-      for (const auto& edit : packetNodes_) {
-        if (edit.records & ~(uint64_t{1} << PEACH_SCENE_CHILDREN))
-          found->second.nodeDigests.erase(edit.remote);
-      }
-    }
+    if (!found->second.nodeDigests.empty())
+      for (const auto& edit : packetNodes_) digestDelta(found->second, edit);
     for (peach_node handle : scrollUpdates) updateScrollIndex(found->second, handle);
     if (importedSceneCommittedObserver) importedSceneCommittedObserver();
     return {PEACH_OK, root, batch.operations};
@@ -2250,8 +2264,8 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
       if (digestNewNodes && edit.added && edit.kind != PEACH_NODE_SCROLL &&
           !(edit.digest.records & receiverState)) {
         owner.nodeDigests.emplace(edit.remote, edit.digest);
-      } else if (edit.records & ~(uint64_t{1} << PEACH_SCENE_CHILDREN)) {
-        owner.nodeDigests.erase(edit.remote);
+      } else {
+        digestDelta(owner, edit);
       }
     }
   }

@@ -21,6 +21,7 @@
 @property(nonatomic, readonly) BOOL peachAccessibilityElementsHidden;
 @property(nonatomic) uint32_t peachAccessibilityMask;
 @property(nonatomic) BOOL peachAccessibilityApplied;
+@property(nonatomic, readonly) NSString* text;
 - (void)resetForReuse;
 @end
 

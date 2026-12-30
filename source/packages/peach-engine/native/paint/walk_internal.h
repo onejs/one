@@ -452,6 +452,7 @@ void preparePaintFilter(int slot, bool dark);
 bool readPaintMaterial(int slot);
 bool preparePaintMaterial(int slot);
 void buildPaintInk(int slot);
+bool filledToClip(int root);
 }  // namespace peach_paint
 
 namespace peach_walk {
@@ -1086,6 +1087,8 @@ struct SilhouetteLink {
     bool member;
     // it samples what lies behind the caster, without the caster's own shadow
     bool material;
+    // it casts its own outline when what it clips covers it
+    bool clip;
 };
 extern std::vector<std::vector<SilhouetteLink>> silhouettes;
 constexpr int kSilhouetteCapacity = 64;
@@ -1541,6 +1544,7 @@ bool paintBounded(const Walk& walk, int slot, double ancestors = NAN);
 bool classificationCurrent(const Walk& walk, int slot, double pathGen);
 
 // Cross-unit declarations (extents, material, backdrop, damage, core walk)
+peach_gradient::Background& ensureGradientPainter(int slot);
 bool mirrorChildren(int slot);
 int findPaintMirrorSource(int mirror, double tag);
 bool externalPaintSubtree(int slot);

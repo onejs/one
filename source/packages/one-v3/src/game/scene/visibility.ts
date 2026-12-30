@@ -61,6 +61,8 @@ fn visible(position: vec3f, radius: f32) -> bool {
 @compute @workgroup_size(64) fn cull(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= frame.count) { return; }
   let item = candidates[id.x];
+  let live = (item.passes & (1u << frame.viewIndex)) != 0u && (item.layers & frame.layers) != 0u;
+  if (frame.viewIndex != 0u && (!live || (frame.viewIndex >= 3u && (item.passes & (4095u << 8u)) != 0u))) { return; }
   let e = item.instance & ${entityIndexMask}u;
   let flags = item.instance & ${billboardBit + freshInstanceBit + noShadowReceiveBit}u;
   let mixAmount = select(frame.alpha, 1.0, (flags & ${freshInstanceBit}u) != 0u);
@@ -87,7 +89,7 @@ fn visible(position: vec3f, radius: f32) -> bool {
     transforms[frame.capacity * 10u + e * 2u] = f32(item.layers & 65535u);
     transforms[frame.capacity * 10u + e * 2u + 1u] = f32(item.layers >> 16u);
   }
-  if ((item.passes & (1u << frame.viewIndex)) == 0u || (item.layers & frame.layers) == 0u) { return; }
+  if (!live) { return; }
   let entry = e | (flags & ${billboardBit + noShadowReceiveBit}u);
   if (frame.viewIndex == 0u && item.order != 0xffffffffu) {
     var order = item.order;
@@ -97,12 +99,16 @@ fn visible(position: vec3f, radius: f32) -> bool {
   }
   let bounds = abs(scale);
   let radius = item.radius * max(bounds.x, max(bounds.y, bounds.z));
-  // one level of a mesh draws between two shares of the view's height
+  // one level of a mesh draws between two shares of the view's height.
+  // far shadow cascades and atlas tiles use the coarsest level while near shadows keep camera detail.
   let sizes = item.passes >> 8u;
   if (sizes != 0u) {
-    let seen = measure();
-    let reach = select(distance(position, seen.xyz), -1.0, seen.w < 0.0);
-    let size = u32(clamp(abs(radius) * seen.w / reach, 0.0, 1.0) * 4095.0);
+    var size = 0u;
+    if (frame.viewIndex < 3u) {
+      let seen = measure();
+      let reach = select(distance(position, seen.xyz), -1.0, seen.w < 0.0);
+      size = u32(clamp(abs(radius) * seen.w / reach, 0.0, 1.0) * 4095.0);
+    }
     let upper = sizes >> 12u;
     if (size < (sizes & 4095u) || (upper != 4095u && size >= upper)) { return; }
   }

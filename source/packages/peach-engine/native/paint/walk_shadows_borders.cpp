@@ -79,6 +79,16 @@ void paintSilhouetteShadow(const Walk& walk, SkCanvas* canvas, int caster, doubl
         double x, y, alpha;
         bool saved;
     };
+    // a caster draws before what is in it, which learns its corners as it classifies. classifying
+    // one may grow the tables the caster's own links live in
+    std::vector<int> members;
+    for (const SilhouetteLink& link : silhouettes[caster]) members.push_back(link.slot);
+    for (const int member : members) {
+        double pathGen = 0;
+        for (int at = ints(member)[kParent]; at >= 0; at = ints(at)[kParent])
+            pathGen = std::max(pathGen, doubles(at)[kSelfGen]);
+        if (!classificationCurrent(walk, member, pathGen)) classifyNative(walk, member, pathGen);
+    }
     Level levels[16];
     const auto trace = [&](bool hole) {
         levels[0] = {caster, childX, childY, 1, false};
@@ -115,6 +125,20 @@ void paintSilhouetteShadow(const Walk& walk, SkCanvas* canvas, int caster, doubl
             }
             level.x = x - d[kScrollX];
             level.y = y - d[kScrollY];
+            const bool filled = link.clip && area && peach_paint::filledToClip(link.slot);
+            if (link.clip && area && !filled) {
+                if (!level.saved) canvas->save();
+                level.saved = true;
+                const SkVector corners[4] = {
+                    {static_cast<float>(d[kRadii]), static_cast<float>(d[kRadii])},
+                    {static_cast<float>(d[kRadii + 1]), static_cast<float>(d[kRadii + 1])},
+                    {static_cast<float>(d[kRadii + 2]), static_cast<float>(d[kRadii + 2])},
+                    {static_cast<float>(d[kRadii + 3]), static_cast<float>(d[kRadii + 3])}};
+                SkRRect clip;
+                clip.setRectRadii(SkRect::MakeXYWH(static_cast<float>(x), static_cast<float>(y),
+                                                   static_cast<float>(w), static_cast<float>(h)), corners);
+                canvas->clipRRect(clip, true);
+            }
             if (hole) {
                 // half a point inside its edge, so the two edges leave no seam
                 if (link.material && area && level.alpha >= 1 && w > 1 && h > 1)
@@ -123,11 +147,13 @@ void paintSilhouetteShadow(const Walk& walk, SkCanvas* canvas, int caster, doubl
                                    std::max(0.0, d[kRadii + 2] - 0.5), std::max(0.0, d[kRadii + 3] - 0.5),
                                    d[kFillShape], 1, static_cast<int>(SkBlendMode::kDstOut), nullptr,
                                    nullptr, 0, 1);
-            } else if (link.member && area && level.alpha > 0)
+            } else if ((link.member || filled) && area && level.alpha > 0)
                 peach_box_fill(canvas, 0, 0, 0, static_cast<float>(level.alpha), x, y, w, h,
                                d[kRadii], d[kRadii + 1], d[kRadii + 2], d[kRadii + 3],
                                link.material ? d[kFillShape] : d[kShape],
                                1, -1, nullptr, nullptr, 0, 1);
+            // the outline covers everything the clip holds
+            if (filled) level.alpha = 0;
         }
         for (; open > 0; open--)
             if (levels[open].saved) canvas->restore();
@@ -1749,15 +1775,19 @@ extern "C" int peach_scene_build_box(int slot, int borderSlot, int visualSlot,
     int bits = border ? kPaintBorder | (box.strokeCode << kPaintBorderStyleShift) |
                             (box.uniformColor ? kPaintBorderUniform : 0)
                       : 0;
+    // swiftui borders never use react native's RCTGetSolidBorderImage pixel rounding.
+    const bool swiftBorder = peach_paint::nodeFacts(slot).swiftLayout ||
+                             peach_style_store::layoutSwiftStyle(slot).present ||
+                             peach_paint::policyTrue(peach_paint::policyStyle(slot, "_swiftUILayout"));
     const double fillShape = store::borderSquircleShape(borderSlot, 0, box.radii, w, h, dark);
-    const double shape = border || clips ? store::borderSquircleShape(borderSlot, clips ? 2 : 1,
+    const double shape = border || clips ? store::borderSquircleShape(borderSlot, (clips || swiftBorder) ? 2 : 1,
                                                                       box.radii, w, h, dark)
                                          : fillShape;
     if (!paintsAndroid && clips && borderClip) bits |= kPaintClipBorderBox;
     if (!paintsAndroid && !cssRadii) {
         if (shape < 0 && peach_box::radiiCircular(box.radii, w, h)) bits |= kPaintCaRounded;
         if (border) {
-            if (!store::borderCoreAnimationDraws(borderSlot, clips, box.radii, w, h, dark))
+            if (!store::borderCoreAnimationDraws(borderSlot, clips || swiftBorder, box.radii, w, h, dark))
                 bits |= kPaintBorderImage;
             else if (clips)
                 bits |= kPaintBorderOver;
@@ -1960,7 +1990,7 @@ extern "C" int peach_scene_build_shadows(int slot, int shadowSlot,
     silhouette.clear();
     for (int i = 0; links > 0 && links <= kSilhouetteCapacity && i < links; i++) {
         const int* in = silhouetteInput + i * 3;
-        silhouette.push_back({in[0], in[1], in[2] != 0, in[2] == 2});
+        silhouette.push_back({in[0], in[1], in[2] == 1 || in[2] == 2, in[2] == 2, in[2] == 3});
     }
     shadows[slot] = std::move(built);
     return static_cast<int>(shadows[slot].size());

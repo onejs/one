@@ -927,7 +927,8 @@ uint32_t peach_core_impl::domTextComposition(FocusHost& host, int slot, peach_do
 
 bool peach_core_impl::domTextEditRange(FocusHost& host, peach_node node, uint32_t start,
                                       uint32_t end, std::u16string text) {
-  return edit(host, node, start, end, PEACH_DOM_EDIT_INSERT, std::move(text));
+  const auto kind = text.empty() ? PEACH_DOM_EDIT_BACKSPACE : PEACH_DOM_EDIT_INSERT;
+  return edit(host, node, start, end, kind, std::move(text));
 }
 
 bool peach_core_impl::domTextEditSelection(FocusHost& host, int slot, peach_dom_edit_kind kind,

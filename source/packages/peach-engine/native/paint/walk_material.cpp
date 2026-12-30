@@ -663,6 +663,20 @@ bool filledRoundedClip(int slot, FilledClip& clip) {
     return false;
 }
 
+// each corner's square of a clip whose box starts at x, y
+std::array<SkRect, 4> clipCornerZones(const FilledClip& clip, double x, double y, double scale) {
+    const double w = clip.w * scale, h = clip.h * scale;
+    std::array<SkRect, 4> zones;
+    for (int corner = 0; corner < 4; ++corner) {
+        const double reach = jsMin(clip.radii[corner] * scale * (clip.shape >= 0 ? 1.52866495 : 1),
+                                   jsMin(w, h) / 2);
+        const double zx = corner == 1 || corner == 2 ? x + w - reach : x;
+        const double zy = corner >= 2 ? y + h - reach : y;
+        zones[corner] = reach > 0 ? SkRect::MakeXYWH(zx, zy, reach, reach) : SkRect::MakeEmpty();
+    }
+    return zones;
+}
+
 // a variable blur over its box: the backdrop under the box inset by the
 // sample inset, or its group's recording, through the mip pyramid under the
 // material's radius mask and colour matrix
@@ -781,7 +795,8 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
     // the arcs leave transparent pixels, which the edge-normalized pyramid
     // drops instead of reading what lies behind the rounded clip
     FilledClip clip;
-    if (v.clipInset && !capture && filledRoundedClip(slot, clip)) {
+    const bool rounded = slot >= 0 && filledRoundedClip(slot, clip);
+    if (rounded && v.clipInset && !capture) {
         sk_sp<SkSurface> scratch = siblingSurface(surface, cropWidth, cropHeight);
         if (!scratch) peach_fatal("variable blur clip scratch unavailable");
         const double scale = std::hypot(matrix[0], matrix[3]);
@@ -790,14 +805,8 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
         // only each corner's zone loses what lies outside the clip's outline; past the
         // clip's straight edges the capture keeps what is behind
         SkIRect zones[4];
-        for (int corner = 0; corner < 4; ++corner) {
-            const double reach = jsMin(clip.radii[corner] * scale * (clip.shape >= 0 ? 1.52866495 : 1),
-                                       jsMin(w, h) / 2);
-            const double zx = corner == 1 || corner == 2 ? x + w - reach : x;
-            const double zy = corner >= 2 ? y + h - reach : y;
-            zones[corner] = reach > 0 ? SkRect::MakeXYWH(zx, zy, reach, reach).roundOut()
-                                      : SkIRect::MakeEmpty();
-        }
+        std::ranges::transform(clipCornerZones(clip, x, y, scale), zones,
+                               [](const SkRect& zone) { return zone.roundOut(); });
         SkCanvas* scratchCanvas = scratch->getCanvas();
         scratchCanvas->clear(SK_ColorTRANSPARENT);
         scratchCanvas->save();
@@ -872,9 +881,35 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
     in[19] = (v.fillRadius * deviceScale * 1.8) / factor;
     std::copy(appearance, appearance + 7, in + 20);
     std::copy(v.matrix, v.matrix + 20, in + 27);
-    if (!variableBlur.draw(canvas, surface, snapshot.get(), v.mask, minDepth, minMaxW, minMaxH,
-                           walk ? walk->pathAlpha : 1.0f, v.maskImage.get()))
-        peach_fatal("variable blur native draw failed");
+    const auto draw = [&] {
+        if (!variableBlur.draw(canvas, surface, snapshot.get(), v.mask, minDepth, minMaxW, minMaxH,
+                               walk ? walk->pathAlpha : 1.0f, v.maskImage.get()))
+            peach_fatal("variable blur native draw failed");
+    };
+    if (rounded && deviceScale > 0) {
+        // the clip's edge pixels already hold their coverage, and a second layer under the
+        // same clip would cover them twice, so the blur ends one pixel inside each arc
+        const double clipX = x + clip.x, clipY = y + clip.y, pixel = 1 / deviceScale;
+        const auto zones = clipCornerZones(clip, clipX, clipY, 1);
+        const SkRect box = SkRect::MakeXYWH(x, y, w, h);
+        canvas->save();
+        for (const SkRect& zone : zones) canvas->clipRect(zone, SkClipOp::kDifference, false);
+        draw();
+        canvas->restore();
+        for (const SkRect& zone : zones) {
+            if (!SkRect::Intersects(zone, box)) continue;
+            canvas->save();
+            canvas->clipRect(zone, SkClipOp::kIntersect, false);
+            peach_box_clip(canvas, clipX + pixel, clipY + pixel, clip.w - 2 * pixel,
+                           clip.h - 2 * pixel, jsMax(0, clip.radii[0] - pixel),
+                           jsMax(0, clip.radii[1] - pixel), jsMax(0, clip.radii[2] - pixel),
+                           jsMax(0, clip.radii[3] - pixel), clip.shape);
+            draw();
+            canvas->restore();
+        }
+    } else {
+        draw();
+    }
     if (walk && slot >= 0 && surface == glassPrograms.surface() && !walk->retaining &&
         !(walk->flags & kWalkRecording))
         frameVariableBlurImages[slot] = snapshot->uniqueID();

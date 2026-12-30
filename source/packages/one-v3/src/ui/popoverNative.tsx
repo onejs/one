@@ -303,7 +303,8 @@ export function Popup({
       role: 'dialog',
       'aria-labelledby': popover.labelled ? popover.titleId : undefined,
       'aria-describedby': popover.described ? popover.descriptionId : undefined,
-      onCancel: popover.outsidePress,
+      // react's types keep cancel to dialogs
+      ...{ onCancel: popover.outsidePress },
       onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
         if (event.key === 'Escape') popover.markEscape()
       },

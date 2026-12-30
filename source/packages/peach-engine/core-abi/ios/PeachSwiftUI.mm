@@ -8,8 +8,8 @@
 #include <vector>
 
 static NSDictionary* swiftUIControl(NSString* name) {
-  if (NSArray* generated = PeachSwiftUIControls()[name]) return generated[4];
-  return PeachSwiftUIContainers()[name][1];
+  const auto* entry = PeachSwiftUIControlNamed(name);
+  return entry ? PeachSwiftUILayout(entry->commands, entry->props, entry->fill) : nil;
 }
 
 template <typename Props>
@@ -96,6 +96,7 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
   UISemanticContentAttribute _rangeDirection;
   BOOL _composed;
   BOOL _coreMeasuredLeaf;
+  BOOL _measuredEmpty;
   BOOL _deferred;
   BOOL _measurementChanged;
   BOOL _splitColumnPending;
@@ -284,13 +285,13 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
   }
   if (!_kind) {
     _type = control;
-    NSArray* generated = PeachSwiftUIControls()[_type];
-    _kind = generated ? generated[0] : PeachSwiftUIContainers()[_type][0];
-    if (!_kind) [NSException raise:NSInvalidArgumentException format:@"SwiftUI control %@ is not linked", _type];
-    _generated = generated ? (PeachSwiftUIConfigure)[generated[1] pointerValue] : nil;
-    _nativeLayout = generated && [generated[2] boolValue];
-    _measuresHeight = generated && [generated[5] boolValue];
-    _respectsProposedHeight = generated && [generated[6] boolValue];
+    const auto* entry = PeachSwiftUIControlNamed(_type);
+    if (!entry) [NSException raise:NSInvalidArgumentException format:@"SwiftUI control %@ is not linked", _type];
+    _kind = entry->view();
+    _generated = entry->configure;
+    _nativeLayout = entry->nativeLayout;
+    _measuresHeight = entry->measuresHeight;
+    _respectsProposedHeight = entry->respectsProposedHeight;
   }
   NSAssert([_type isEqual:control], @"a SwiftUI control cannot change type");
   if (UIView* view = [self existingView]) {
@@ -350,6 +351,8 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
         owner->_initialHeightLaidOut = YES;
         owner->_measuredHeight = [payload[@"height"] doubleValue];
         if (owner.heightChanged) owner.heightChanged(owner->_measuredHeight);
+      } else if (!owner->_composed && owner->_measuredEmpty && [payload[@"height"] doubleValue] > 0) {
+        if (owner.leafSized) owner.leafSized();
       }
     } else if (owner->_emit) owner->_emit(name, payload);
   };
@@ -866,12 +869,14 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
   if (!view) return CGSizeZero;
   if (std::exchange(_intrinsicDirty, NO)) _intrinsic = nil;
   if (!_intrinsic) _intrinsic = [[PeachLeafMeasure alloc] initWithView:view];
-  return [_intrinsic sizeWithWidth:proposal.width height:proposal.height];
+  const CGSize size = [_intrinsic sizeWithWidth:proposal.width height:proposal.height];
+  _measuredEmpty = size.height <= 0;
+  return size;
 }
 - (BOOL)measurementChanged { return _measurementChanged; }
 - (void)command:(NSString*)name payload:(NSDictionary*)payload {
-  NSArray* generated = PeachSwiftUIControls()[_type];
-  auto run = generated ? (PeachSwiftUICommand)[generated[3] pointerValue] : nullptr;
+  const auto* entry = PeachSwiftUIControlNamed(_type);
+  const auto run = entry ? entry->command : nullptr;
   if (!run) [NSException raise:NSInvalidArgumentException format:@"%@ has no commands", _type];
   run([self realize], name, payload[@"args"]);
 }

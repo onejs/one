@@ -658,11 +658,17 @@ void TextLine::createEllipsis(SkScalar maxWidth, const SkString& ellipsis, bool)
     }
 }
 
-void TextLine::createSoftHyphen() {
-    if (fEllipsis) {
+void TextLine::createSoftHyphen(SkScalar maxWidth) {
+    if (fEllipsis || this->endsWithHardLineBreak()) {
         return;
     }
     if (fClusterRange.width() == 0) {
+        return;
+    }
+    if (fClusterRange.end != fGhostClusterRange.end) {
+        return;
+    }
+    if (fTextIncludingNewlines.end >= fOwner->text().size()) {
         return;
     }
 
@@ -672,10 +678,18 @@ void TextLine::createSoftHyphen() {
     }
 
     SkString hyphenStr("-");
-    fHyphen = this->shapeEllipsis(hyphenStr, &lastCluster, /*isHyphen=*/true);
-    if (fHyphen) {
-        fHyphen->fClusterStart = lastCluster.textRange().start;
+    auto hyphen = this->shapeEllipsis(hyphenStr, &lastCluster, /*isHyphen=*/true);
+    if (!hyphen) {
+        return;
     }
+    if (SkIsFinite(maxWidth) &&
+        this->widthWithoutEllipsis() + hyphen->fAdvance.fX -
+                fOwner->lineEdgeLetterSpacing(fClusterRange) >
+                maxWidth + 0.25f) {
+        return;
+    }
+    fHyphen = std::move(hyphen);
+    fHyphen->fClusterStart = lastCluster.textRange().start;
 }
 
 std::unique_ptr<Run> TextLine::shapeEllipsis(const SkString& ellipsis,

@@ -189,6 +189,8 @@ export async function auditWeb(
         overflows.push(overflow('page-overflow', offender, root))
       }
       for (const element of elements) {
+        // a box of one pixel hides its text from everyone but a screen reader
+        if (element.clientWidth <= 1 && element.clientHeight <= 1) continue
         const horizontal =
           element.clientWidth > 0 && element.scrollWidth > element.clientWidth + 1
         const vertical =

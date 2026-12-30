@@ -70,7 +70,7 @@ export function FaqSection() {
 
 ## `UI.Toolbar` and `UI.Menubar`
 
-`UI.Toolbar` is one tab stop whose arrow keys move between its `Button`, `Link` and `Input` parts, which `Group` and `Separator` arrange. `UI.Menubar` puts `Menu.Root`s in a row the same way; once one menu is open, hovering another trigger, or pressing an arrow key in the open menu, opens the next one in its place.
+`UI.Toolbar` is one tab stop whose arrow keys move between its `Button`, `Link` and `Input` parts, which `Group` and `Separator` arrange. `UI.Menubar` puts `Menu.Root`s in a row the same way; once one menu is open, hovering another trigger, or pressing an arrow key in the open menu, opens the next one in its place. A trigger the pointer only crosses on its way into the open menu leaves that menu open.
 
 ## `UI.Presence`
 

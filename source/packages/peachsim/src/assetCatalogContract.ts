@@ -663,3 +663,13 @@ export function readHeifPrimaryDimensions(
   if (!width || !height) return null
   return rotateSwap ? { width: height, height: width } : { width, height }
 }
+
+/** where NSDataAsset looks for a data asset beside its catalog. */
+export function dataAssetPath(name: string): string {
+  // the name is hex so it never meets a bundle file, a folder or a name that differs only
+  // by case. 127 bytes fit a component; the dash keeps a shared prefix distinct from a file.
+  const hex = Array.from(new TextEncoder().encode(name), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('')
+  return `Assets.car.data/${hex.replace(/.{254}(?=.)/g, '$&-/')}`
+}

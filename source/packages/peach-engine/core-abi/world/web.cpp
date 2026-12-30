@@ -28,6 +28,7 @@ bool world_boolean(Ref);
 bool world_absent(Ref);
 bool world_is_array(Ref);
 void world_invoke(Ref);
+void world_read_timestamps(Ref, uint32_t, uint64_t*, void*, uint32_t);
 }
 
 namespace {
@@ -245,6 +246,10 @@ EMSCRIPTEN_KEEPALIVE Player* peach_web_world_renderer(peach_world* world, const 
   const uint32_t interactionBase[]{renderSchema.transform, 0, renderSchema.hidden};
   auto player = std::make_unique<Player>(world, interactionBase, renderSchema.pickable,
       renderSchema.pointerTarget, renderSchema.pointerBackground, renderSchema.orbitController);
+  render.readTimestamps = [](WGPUBuffer buffer, uint32_t bytes, uint64_t* out, void* ctx, uint32_t slot) {
+    world_read_timestamps(peach_webgpu_ref(buffer), bytes, out, ctx, slot);
+  };
+  render.timestampContext = player.get();
   player->renderer = std::make_unique<Renderer>(std::move(render),
       renderSchema, wgpu::StringView(shader, shaderLength));
   player->canvas = retain(canvas);
@@ -363,6 +368,21 @@ EMSCRIPTEN_KEEPALIVE size_t peach_web_world_asset_requests(Player* player, uint3
     player->assetRequests.clear();
   }
   return length;
+}
+
+EMSCRIPTEN_KEEPALIVE void peach_web_world_profile_enable(Player* player, bool enabled) {
+  if (player->renderer) player->renderer->setProfiling(enabled);
+}
+
+EMSCRIPTEN_KEEPALIVE void peach_web_world_profile_done(Player* player, uint32_t slot, bool ok) {
+  if (player->renderer) player->renderer->completeProfileSlot(slot, ok);
+}
+
+EMSCRIPTEN_KEEPALIVE size_t peach_web_world_profile(Player* player, float* out) {
+  if (!player->renderer) return 0;
+  const auto passes = player->renderer->profile();
+  if (out && !passes.empty()) std::memcpy(out, passes.data(), passes.size_bytes());
+  return passes.size() * 4;
 }
 
 EMSCRIPTEN_KEEPALIVE void peach_web_world_browser_pointer(Player* player, peach_pointer_phase phase,

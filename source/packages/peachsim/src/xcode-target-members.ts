@@ -329,7 +329,7 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
           if (relative.split('/').some((segment) => BUNDLE_DIR.test(segment)))
             visit(file, 'resource')
           else visit(file, 'header', undefined, published.get(relative))
-        } else if (/\.(m|mm|c|cc|cpp|cxx|metal)$/i.test(file)) {
+        } else if (/\.(m|mm|c|cc|cpp|cxx|c\+\+|metal)$/i.test(file)) {
           visit(file, 'source', undefined, undefined, type)
         } else {
           const segments = relative.split('/')

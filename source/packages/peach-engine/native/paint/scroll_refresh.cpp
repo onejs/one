@@ -140,7 +140,6 @@ static bool renderRefresh(SkCanvas* canvas, int slot, double x, double y, double
     }
     const auto& props = nodeProps(slot);
     const auto& titleValue = props.get("__refreshTitle");
-    const bool hasTitle = titleValue.truthy();
     const auto& fontValue = props.get("__refreshTitleFontSize");
     const double rawFontSize =
             fontValue.defined() && fontValue.kind != kNull ? fontValue.numericValue() : kTitleFontSize;
@@ -150,6 +149,9 @@ static bool renderRefresh(SkCanvas* canvas, int slot, double x, double y, double
                      : sizeValue.kind == kNumber && sizeValue.number == 0 ? 2
                                                                           : 0;
     const auto* record = peach_core_scene::sceneSlots().record(node);
+    // a uikit control draws its own title and only asks for the room.
+    const bool hasTitle = titleValue.truthy() ||
+            (record && record->scrollConfig.size() > kScrollRefreshHasTitle && record->scrollConfig[kScrollRefreshHasTitle]);
     const double rawProgressOffset =
             record && record->scrollConfig.size() > kScrollRefreshProgressViewOffset
                     ? record->scrollConfig[kScrollRefreshProgressViewOffset]
@@ -224,7 +226,7 @@ static bool renderRefresh(SkCanvas* canvas, int slot, double x, double y, double
     const double cy = y + progressOffset - minOffset +
         refresh_hold_offset(scroll, hasTitle, fontSize, hasTitle ? scale : 1) / 2;
     if (bounds) {
-        if (hasTitle) *bounds = {x, y, x+w, y+h, false, false};
+        if (titleValue.truthy()) *bounds = {x, y, x+w, y+h, false, false};
         else if (holding || state.refresh_started || overscroll > kRefreshHiddenHeight)
             *bounds = {cx-16, cy-16, cx+16, cy+16, false, false};
         return false;
@@ -275,7 +277,7 @@ static bool renderRefresh(SkCanvas* canvas, int slot, double x, double y, double
             std::max(0.0, time - begin), .42, 0, .58, 1);
         petals(*canvas, paint, effectiveTint, cx, cy, 0, 0, reveal, 1, reveal - 1);
     }
-    if (hasTitle && titleValue.kind == kString && frame.text && frame.fonts) {
+    if (titleValue.kind == kString && titleValue.truthy() && frame.text && frame.fonts) {
         const double titleAlpha =
                 holding ? 1 : (maximum > 0 && std::isfinite(maximum) ? jmin(1, overscroll / maximum) : 0);
         drawTitle(*canvas, titleValue.text, fontSize, alpha(titleColor, titleAlpha), x,

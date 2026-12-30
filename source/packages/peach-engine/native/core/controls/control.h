@@ -122,7 +122,8 @@ const peach_device& device();
 
 bool valid(uint32_t kind, size_t fields);
 enum class PanAxis : uint8_t { horizontal, vertical, free };
-enum class SheetTouch : uint8_t { block, share, none };
+// cancel: the control tracks the finger until the sheet's pan begins and takes it
+enum class SheetTouch : uint8_t { block, share, none, cancel };
 
 struct GuestControl {
   uint32_t kind;
@@ -135,8 +136,8 @@ struct GuestControl {
   PanAxis panAxis = PanAxis::horizontal;
   bool (*canStartDeferredPan)(int slot, double translation) = nullptr;
   SheetTouch (*sheetTouch)(peach_node, double x, double y) = nullptr;
-  // whether its touch stays its own when the finger turns along a scroll view
-  bool (*keepsTouch)(peach_node) = nullptr;
+  // whether its touch stays its own when the finger turns along a scroll view, `age` ms after it landed
+  bool (*keepsTouch)(peach_node, double age) = nullptr;
   bool defersRemoval() const;
 };
 

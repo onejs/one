@@ -1,13 +1,5 @@
 import { AssetStore, onAssetEvict, recordOf, type AssetOptions } from './assets'
-import {
-  Bus,
-  buses,
-  gain,
-  rate,
-  Source,
-  type AudioOutput,
-  type Cue,
-} from './audio/contract'
+import { Bus, buses, gain, rate, Source, type AudioOutput } from './audio/contract'
 import { createOutput } from './audio/output'
 import { sceneHooks } from './scene/input'
 import type { PlayOptions } from './audio/contract'
@@ -29,7 +21,6 @@ type Playback = {
   output: AudioOutput
   prepared: Map<number, { resolved: number; version: number }>
   wanted: Set<number>
-  cues: Cue[]
   bus?: typeof Bus.initial
   evictions: number
 }
@@ -62,8 +53,8 @@ export function play(world: World, clip: number, options: PlayOptions = {}): num
   const id = (sequence.get(world) ?? 0) + 1
   sequence.set(world, id)
   const state = playback(world)
-  state?.output.unlock?.()
-  state?.cues.push({
+  if (state?.output.acceptCue?.() === false) return id
+  state?.output.pending.push({
     clip,
     position: options.at && [...options.at],
     volume: gain(options.volume ?? 1),
@@ -92,7 +83,6 @@ function playback(world: World) {
     output,
     prepared: new Map(),
     wanted: new Set(),
-    cues: [],
     evictions,
   }
   worlds.set(world, state)
@@ -108,7 +98,8 @@ function tick(world: World) {
   const sources = world.dense(Source)
   const state = worlds.get(world) ?? (sources.length ? playback(world) : undefined)
   if (!state) return
-  const { output, prepared, wanted, cues } = state
+  const { output, prepared, wanted } = state
+  const cues = output.pending
   if (state.evictions !== evictions) {
     state.evictions = evictions
     for (const [id, loaded] of prepared) {

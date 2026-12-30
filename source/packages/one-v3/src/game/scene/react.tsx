@@ -32,6 +32,7 @@ import {
   type Quality,
 } from './quality'
 import { asError, Renderer } from './renderer'
+import { registerProfileScene } from './sceneProfile'
 import type { Message, Resource, World } from '../world'
 
 class WorldViews {
@@ -263,6 +264,7 @@ export function View({
     })
     let unwatchWorld: (() => void) | undefined
     let unbindCameraReader: (() => void) | undefined
+    let unregisterProfile: (() => void) | undefined
     const fail = (error: Error) => {
       if (!live) return
       const report = latest.current.onError
@@ -317,6 +319,7 @@ export function View({
         scene.onError = fail
         nativeScene = player
         unbindCameraReader = bindSceneCameraReader(world, player)
+        unregisterProfile = registerProfileScene(world, player)
         views.players.add(player)
         if (!views.readInput)
           views.readInput = sceneHooks.native?.(world, views.input.signal)
@@ -470,6 +473,7 @@ export function View({
       }
       unwatchAssets()
       unbindCameraReader?.()
+      unregisterProfile?.()
       if (nativeScene) {
         views.players.delete(nativeScene)
         nativeScene(3)

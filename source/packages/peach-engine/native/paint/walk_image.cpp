@@ -1245,12 +1245,10 @@ extern "C" void peach_scene_set_picture_contents(int slot, double picture) {
     if (slot >= 0) pictures[slot].contentsOnly = true;
 }
 
-#if defined(__ANDROID__)
 const SkPicture* peach_scene_picture(int slot) {
     if (slot < 0 || slot >= static_cast<int>(pictures.size())) return nullptr;
     return pictures[slot].picture.get();
 }
-#endif
 
 // the adaptive glass a leaf takes its foreground ink from, by the glass's
 // slot and node id, or none for a glass slot of -1; else its label ink, or 0

@@ -134,6 +134,27 @@ one build --target windows
 one test --target windows --app .\.one\native\windows\one-windows-host.exe
 ```
 
+## Mac releases and updates
+
+A Mac app updates itself with [Sparkle](https://sparkle-project.org). Pass a version, a Developer ID certificate and the address where you will host the update feed:
+
+```bash
+one build --target macos --version 1.2.0 --build-number 3 --signing-identity "Developer ID Application: My Company (TEAMID)" --update-feed https://example.com/appcast.xml
+```
+
+Download a [Sparkle release](https://github.com/sparkle-project/Sparkle/releases), run its `bin/generate_keys` once to create your update key, and `bin/generate_keys -x sparkle.key` to export the private half. Set these before you build:
+
+| Variable | Value |
+| --- | --- |
+| `ONE_SPARKLE_DIR` | the folder you extracted Sparkle into |
+| `ONE_SPARKLE_PUBLIC_KEY` | the public key `generate_keys` printed |
+| `ONE_SPARKLE_PRIVATE_KEY_FILE` | the exported private key file |
+| `APPLE_API_KEY_FILE`, `APPLE_API_KEY`, `APPLE_API_ISSUER` | an App Store Connect API key, for notarization |
+
+One embeds Sparkle, signs and notarizes the app, and writes a disk image and a signed `appcast.xml` to `.one/native/macos/release/<build number>`. Upload both to the folder in the feed URL. To publish an update, build with a higher version and build number and upload the new files.
+
+The app needs no code for this. Sparkle asks the user for permission to check for updates, then checks the feed when the app starts, and installs a downloaded update when the app quits. Keep the private key safe and out of your repository. Installed apps accept only updates signed with it.
+
 ## Windows packages and updates
 
 Pass a version and a signing certificate to get an installable MSIX package. With `--update-feed`, One also writes the file people open to install the app:

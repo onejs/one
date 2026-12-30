@@ -5,6 +5,7 @@
 @class PeachBoxView;
 
 NSString* PeachAccessibilityLabel(peach_core* core, peach_node node);
+NSString* PeachAccessibilityText(peach_core* core, peach_node node);
 NSString* PeachAccessibilityDefaultIdentifier(peach_node node);
 NSArray* PeachAccessibilityFlattenContents(NSArray* children);
 NSArray* PeachAccessibilityChildren(UIView* view);

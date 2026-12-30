@@ -1,4 +1,3 @@
-import type { TextInputProps } from "../../platform/universal/TextInput/textInputTypes.js";
 export type KeyboardSubscription = {
     remove(): void;
 };
@@ -8,7 +7,7 @@ export type KeyboardEventData = {
     duration: number;
     timestamp: number;
     target: number;
-    type: NonNullable<TextInputProps['keyboardType']>;
+    type: 'default' | 'email-address' | 'numeric' | 'phone-pad' | 'number-pad' | 'decimal-pad' | 'url' | 'ascii-capable' | 'numbers-and-punctuation' | 'name-phone-pad' | 'twitter' | 'web-search' | 'ascii-capable-number-pad' | 'visible-password';
     appearance: 'dark' | 'light';
 };
 export type IKeyboardState = {
