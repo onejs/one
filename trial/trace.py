@@ -23,7 +23,7 @@ sub('Controls.cpp',[
 ('    control.element.LostFocus([this, node](const auto&, const auto&) {\n','    control.element.LostFocus([this, node](const auto&, const auto&) {\n      trace("lost focus %llu", (unsigned long long)node);\n'),
 ])
 sub('Host.cpp',[
-('    window_.Show();\n','    window_.Show();\n    peach::windows_host::trace("shown");\n'),
+('    bridge_.Show();\n','    bridge_.Show();\n    peach::windows_host::trace("shown");\n'),
 ('    if (phase == PEACH_POINTER_DOWN) {\n      if (point','    if (phase == PEACH_POINTER_DOWN) {\n      const auto hit = peach_mount_hit_test(core_, surface_, p.X, p.Y);\n      peach::windows_host::trace("page press %.0f %.0f hit %llu control %d", p.X, p.Y, (unsigned long long)hit, int(controls_.contains(hit)));\n      if (point'),
-('    const bool repeat = phase == PEACH_KEY_DOWN','    peach::windows_host::trace("page key %d %u", int(phase), unsigned(args.VirtualKey()));\n    const bool repeat = phase == PEACH_KEY_DOWN'),
+('    const bool repeat = phase == PEACH_KEY_DOWN','    peach::windows_host::trace("page key %d %u", int(phase), unsigned(status.ScanCode));\n    const bool repeat = phase == PEACH_KEY_DOWN'),
 ])

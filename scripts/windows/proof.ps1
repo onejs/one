@@ -474,6 +474,11 @@ if ($App -eq 'race') {
       Start-Sleep -Milliseconds 400
       Write-Host "RESULT $n open focus=$(Focused) $(Texts '^Focused')"
       if ($n -eq 1) { Save-Window $window 'first' }
+      if ($n -eq 3) {
+        [Windows.Forms.SendKeys]::SendWait('k{TAB}')
+        Start-Sleep -Milliseconds 300
+        Write-Host "RESULT $n first tab focus=$(Focused) $(Texts '^(Focused|Blurs|Entered|Keys)')"
+      }
       Tap (Tight 'Message')
       Start-Sleep -Milliseconds 400
       Write-Host "RESULT $n clicked focus=$(Focused) $(Texts '^Focused')"
@@ -482,9 +487,21 @@ if ($App -eq 'race') {
         foreach ($k in 1..7) {
           [Windows.Forms.SendKeys]::SendWait('{TAB}')
           Start-Sleep -Milliseconds 250
-          Write-Host "RESULT $n tab $k focus=$(Focused) $(Texts '^(Focused|Tabs|Entered)')"
+          Write-Host "RESULT $n tab $k focus=$(Focused) $(Texts '^(Focused|Tabs|Entered|Blurs|Keys)')"
         }
         Save-Window $window "tabbed$n"
+        Tap (Tight 'Message')
+        Start-Sleep -Milliseconds 300
+        Tap (Tight 'Race page')
+        Start-Sleep -Milliseconds 300
+        [Windows.Forms.SendKeys]::SendWait('zq')
+        Start-Sleep -Milliseconds 300
+        Write-Host "RESULT $n page click focus=$(Focused) $(Texts '^(Focused|Blurs|Entered|Keys)')"
+        Tap (Tight 'Message')
+        Start-Sleep -Milliseconds 300
+        [Windows.Forms.SendKeys]::SendWait('yo{BACKSPACE}{ENTER}')
+        Start-Sleep -Milliseconds 300
+        Write-Host "RESULT $n typed again focus=$(Focused) $(Texts '^(Focused|Blurs|Entered|Keys)')"
       }
       foreach ($k in 1..8) {
         Tap (Tight 'Open')

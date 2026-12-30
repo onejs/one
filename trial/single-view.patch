@@ -1,5 +1,5 @@
 diff --git a/packages/peach-engine/core-abi/windows/Controls.cpp b/packages/peach-engine/core-abi/windows/Controls.cpp
-index ce3842216234..3ddef8b41a06 100644
+index ce3842216234..43e5f7cb9b61 100644
 --- a/packages/peach-engine/core-abi/windows/Controls.cpp
 +++ b/packages/peach-engine/core-abi/windows/Controls.cpp
 @@ -7,7 +7,6 @@
@@ -35,7 +35,7 @@ index ce3842216234..3ddef8b41a06 100644
    navigation.DepartFocusRequested([this](const auto&, const auto& args) {
      const bool moved = islandInput::InputFocusController::GetForIsland(island_).TrySetFocus();
      args.Result(moved ? islandInput::FocusNavigationResult::Moved : islandInput::FocusNavigationResult::NotMoved);
-@@ -597,22 +588,12 @@ std::pair<Controls::Control&, bool> Controls::mount(peach_node node, const hstri
+@@ -597,22 +588,13 @@ std::pair<Controls::Control&, bool> Controls::mount(peach_node node, const hstri
          send(node, "size", event);
        });
      }
@@ -55,7 +55,8 @@ index ce3842216234..3ddef8b41a06 100644
 -      control.link.AutomationOption(Content::ContentAutomationOptions::FrameworkBased);
 -      control.link.Connect(control.island.ContentIsland());
 -      installFocusNavigation(control.link);
-+    // an island of its own takes clicks some frames after it shows; the page's root takes them at once.
++    // off the page until its first layout. an island per control would take clicks only some frames after it shows.
++    Canvas::SetLeft(control.slot, -10000);
 +    layer_.Children().Append(control.slot);
 +    if (kind == L"checkbox" || kind == L"radio" || kind == L"spinner") {
 +      // passive controls pass taps to the pointer grid.
@@ -64,7 +65,7 @@ index ce3842216234..3ddef8b41a06 100644
      }
      control.element.GotFocus([this, node](const auto&, const auto&) {
        const auto found = controls_.find(node);
-@@ -867,12 +848,10 @@ void Controls::composition(peach_node node, peach_dom_edit_kind phase, const hst
+@@ -867,12 +849,10 @@ void Controls::composition(peach_node node, peach_dom_edit_kind phase, const hst
  Windows::Foundation::Size Controls::measure(peach_node node) {
    const auto& control = controls_.at(node);
    control.element.as<Microsoft::UI::Xaml::Controls::Control>().ApplyTemplate();
@@ -80,8 +81,12 @@ index ce3842216234..3ddef8b41a06 100644
    return size;
  }
  
-@@ -955,45 +934,26 @@ void Controls::remove(peach_node node) {
+@@ -953,47 +933,30 @@ bool Controls::commandRole(std::string_view role, bool perform) {
+ void Controls::remove(peach_node node) {
+   const auto found = controls_.find(node);
    if (found == controls_.end()) return;
++  // WinUI hands a removed control's focus to the next field
++  if (found->second.focused) focus(node, false);
    auto control = std::move(found->second);
    controls_.erase(found);
 -  if (!control.link) {
@@ -134,7 +139,7 @@ index ce3842216234..3ddef8b41a06 100644
  }
  
  void Controls::updateFieldStyle(peach_core* core, peach_node node, Control& control, uint64_t generation) {
-@@ -1083,11 +1043,9 @@ void Controls::updateFieldStyle(peach_core* core, peach_node node, Control& cont
+@@ -1083,11 +1046,9 @@ void Controls::updateFieldStyle(peach_core* core, peach_node node, Control& cont
    if (resourcesChanged) refreshThemeResources(ctrl);
  }
  
@@ -147,7 +152,7 @@ index ce3842216234..3ddef8b41a06 100644
    const auto generation = peach_css_generation(core);
    std::vector<peach_node> removed;
    for (auto& [node, control] : controls_) {
-@@ -1098,7 +1056,7 @@ void Controls::layout(peach_core* core, peach_surface surface, float scale) {
+@@ -1098,7 +1059,7 @@ void Controls::layout(peach_core* core, peach_surface surface, float scale) {
      }
      if (control.kind == L"text" || control.kind == L"password")
        updateFieldStyle(core, node, control, generation);
@@ -156,7 +161,7 @@ index ce3842216234..3ddef8b41a06 100644
      control.geometry = next;
      control.slot.Visibility(control.visible() ? Visibility::Visible : Visibility::Collapsed);
      if (!control.visible()) continue;
-@@ -1115,18 +1073,10 @@ void Controls::layout(peach_core* core, peach_surface surface, float scale) {
+@@ -1115,18 +1076,10 @@ void Controls::layout(peach_core* core, peach_surface surface, float scale) {
      } else {
        control.slot.Clip(nullptr);
      }
@@ -179,16 +184,19 @@ index ce3842216234..3ddef8b41a06 100644
    }
    for (auto node : removed) remove(node);
  }
-@@ -1163,8 +1113,7 @@ void Controls::focus(peach_node node, bool focused) {
+@@ -1163,10 +1116,9 @@ void Controls::focus(peach_node node, bool focused) {
        found->second.focused == focused) return;
    found->second.focused = focused;
    if (focused) {
 -    const auto link = found->second.link ? found->second.link : menuLink_;
 -    const auto navigation = islandInput::InputFocusNavigationHost::GetForSiteLink(link);
+-    navigation.NavigateFocus(islandInput::FocusNavigationRequest::Create(islandInput::FocusNavigationReason::First));
 +    const auto navigation = islandInput::InputFocusNavigationHost::GetForSiteLink(link_);
-     navigation.NavigateFocus(islandInput::FocusNavigationRequest::Create(islandInput::FocusNavigationReason::First));
      found->second.focused = found->second.element.Focus(FocusState::Programmatic);
++    navigation.NavigateFocus(islandInput::FocusNavigationRequest::Create(islandInput::FocusNavigationReason::Restore));
    } else if (const auto control = found->second.element.try_as<Microsoft::UI::Xaml::Controls::Control>()) {
+     if (control.FocusState() != FocusState::Unfocused)
+       islandInput::InputFocusController::GetForIsland(island_).TrySetFocus();
 diff --git a/packages/peach-engine/core-abi/windows/Controls.h b/packages/peach-engine/core-abi/windows/Controls.h
 index 07f8a7e523c5..3de5feef9702 100644
 --- a/packages/peach-engine/core-abi/windows/Controls.h
@@ -262,7 +270,7 @@ index 07f8a7e523c5..3de5feef9702 100644
  
  }  // namespace peach::windows_host
 diff --git a/packages/peach-engine/core-abi/windows/Host.cpp b/packages/peach-engine/core-abi/windows/Host.cpp
-index 951265a70c47..426019ab4224 100644
+index 951265a70c47..1c3d7cae752e 100644
 --- a/packages/peach-engine/core-abi/windows/Host.cpp
 +++ b/packages/peach-engine/core-abi/windows/Host.cpp
 @@ -194,8 +194,8 @@ class Host {
@@ -285,7 +293,27 @@ index 951265a70c47..426019ab4224 100644
        emit(node, name, to_string(props.Stringify()));
      });
      check(peach_focus_set_native_handler(core_, [](void* user, peach_node node, uint32_t focused) {
-@@ -326,7 +326,7 @@ class Host {
+@@ -238,12 +238,17 @@ class Host {
+     }, this), "install native control focus");
+     installPointer();
+     keyboard_ = input::InputKeyboardSource::GetForIsland(island_);
+-    keyboard_.KeyDown([this](auto const&, auto const& args) { key(PEACH_KEY_DOWN, args); });
+-    keyboard_.KeyUp([this](auto const&, auto const& args) { key(PEACH_KEY_UP, args); });
++    keyboard_.KeyDown([this](auto const&, auto const& args) { key(PEACH_KEY_DOWN, args.VirtualKey(), args); });
++    keyboard_.KeyUp([this](auto const&, auto const& args) { key(PEACH_KEY_UP, args.VirtualKey(), args); });
++    // the page sees a native control's keys before the control does
++    panel_.PreviewKeyDown([this](auto const&, auto const& args) { key(PEACH_KEY_DOWN, args.Key(), args); });
++    panel_.PreviewKeyUp([this](auto const&, auto const& args) { key(PEACH_KEY_UP, args.Key(), args); });
+     bridgeHwnd_ = winrt::Microsoft::UI::GetWindowFromWindowId(bridge_.WindowId());
+     accessibility_.attach(core_, bridgeHwnd_, island_, controls_);
+     bridge_.Show();
+     window_.Show();
++    // otherwise WinUI focuses the first field
++    input::InputFocusController::GetForIsland(island_).TrySetFocus();
+   }
+ 
+   bool frame(double time) {
+@@ -326,7 +331,7 @@ class Host {
        swapchain_.Configure(&configuration);
      }
      check(peach_core_frame(core_, surface_, time), "frame");
@@ -294,3 +322,18 @@ index 951265a70c47..426019ab4224 100644
      updateVirtualViews();
      accessibility_.update(surface_, scale_);
      uint32_t due = 0;
+@@ -471,12 +476,12 @@ class Host {
+     });
+   }
+ 
+-  void key(peach_key_phase phase, const input::KeyEventArgs& args) {
++  void key(peach_key_phase phase, winrt::Windows::System::VirtualKey pressed, const auto& args) {
+     if (!surface_) return;
+     const auto status = args.KeyStatus();
+     peach::windows_host::TranslatedKey translated;
+     if (!peach::windows_host::translateWin32Key(
+-            unsigned(args.VirtualKey()), status.ScanCode, status.IsExtendedKey, translated))
++            unsigned(pressed), status.ScanCode, status.IsExtendedKey, translated))
+       return;
+     const bool repeat = phase == PEACH_KEY_DOWN && status.WasKeyDown;
+     peach_key_event event{phase, translated.modifiers, repeat, 0, translated.key.data(),
