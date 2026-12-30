@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [old, new]
+        variant: [new]
     timeout-minutes: 45
     outputs:
       run: ${{ steps.built.outputs.run || github.run_id }}

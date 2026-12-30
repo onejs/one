@@ -8,6 +8,7 @@ export default function Home() {
   const [focuses, setFocuses] = useState(0)
   const [tabs, setTabs] = useState(0)
   const [keys, setKeys] = useState('')
+  const [gone, setGone] = useState(false)
   const [blurs, setBlurs] = useState(0)
   useEffect(() => {
     const down = (event: KeyboardEvent) => setKeys((all) => (all + event.key).slice(-24))
@@ -29,6 +30,7 @@ export default function Home() {
       <p>{`Keys ${keys}`}</p>
       <Windows.Button label="Open" onPress={() => setOpen(true)} style={{ width: 140, height: 40 }} />
       <p>{`Entered ${text}`}</p>
+      {!gone && <Windows.Button label="Gone" onPress={() => setGone(true)} style={{ width: 140, height: 40 }} />}
     </main>
   )
 }

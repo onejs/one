@@ -467,13 +467,48 @@ if ($App -eq 'race') {
     @($all | ForEach-Object { $_.Current.Name } | Where-Object { $_ -match $Pattern } | Select-Object -Unique) -join ','
   }
   function Focused { try { $f = [Windows.Automation.AutomationElement]::FocusedElement; "$($f.Current.Name)/$($f.Current.ControlType.ProgrammaticName)" } catch { 'error' } }
-  foreach ($n in 1..6) {
+  foreach ($n in 1..10) {
     Measure-App "race$n" 'One app' $Bundle {
       param($process, $window)
       Tight 'Race page' | Out-Null
       Start-Sleep -Milliseconds 400
       Write-Host "RESULT $n open focus=$(Focused) $(Texts '^Focused')"
       if ($n -eq 1) { Save-Window $window 'first' }
+      if ($n -eq 1) {
+        $all = [Windows.Automation.AutomationElement]::FromHandle($window).FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+        $all | ForEach-Object { $c = $_.Current; Write-Host "RESULT tree $($c.ControlType.ProgrammaticName) '$($c.Name)' $($c.BoundingRectangle) $($c.IsKeyboardFocusable)" }
+      }
+      if ($n -eq 4) {
+        Tap (Tight 'Gone')
+        Start-Sleep -Milliseconds 400
+        Write-Host "RESULT $n removed focus=$(Focused) $(Texts '^(Focused|Blurs|Gone)')"
+        [Windows.Forms.SendKeys]::SendWait('g')
+        Start-Sleep -Milliseconds 200
+        Write-Host "RESULT $n removed key $(Texts '^(Entered|Keys)')"
+      }
+      if ($n -eq 5) {
+        Tap (Tight 'Notes')
+        Start-Sleep -Milliseconds 300
+        [Windows.Forms.SendKeys]::SendWait('{TAB}')
+        Start-Sleep -Milliseconds 300
+        Write-Host "RESULT $n tab to button focus=$(Focused)"
+        Save-Window $window 'button-focus'
+        [Windows.Forms.SendKeys]::SendWait('+{TAB}')
+        Start-Sleep -Milliseconds 300
+        Write-Host "RESULT $n shift tab focus=$(Focused)"
+        [Windows.Forms.SendKeys]::SendWait('{TAB}')
+        Start-Sleep -Milliseconds 300
+        [Windows.Forms.SendKeys]::SendWait(' ')
+        Tight 'Second page' | Out-Null
+        Start-Sleep -Milliseconds 300
+        Write-Host "RESULT $n space pressed the button focus=$(Focused)"
+        [Windows.Forms.SendKeys]::SendWait('{TAB}{TAB}')
+        Start-Sleep -Milliseconds 300
+        Write-Host "RESULT $n second page tabs focus=$(Focused)"
+        [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        Tight 'Race page' | Out-Null
+        Start-Sleep -Milliseconds 300
+      }
       if ($n -eq 3) {
         [Windows.Forms.SendKeys]::SendWait('k{TAB}')
         Start-Sleep -Milliseconds 300
@@ -503,7 +538,7 @@ if ($App -eq 'race') {
         Start-Sleep -Milliseconds 300
         Write-Host "RESULT $n typed again focus=$(Focused) $(Texts '^(Focused|Blurs|Entered|Keys)')"
       }
-      foreach ($k in 1..8) {
+      foreach ($k in 1..5) {
         Tap (Tight 'Open')
         $clock = [Diagnostics.Stopwatch]::StartNew()
         $read = Tight 'Read'
