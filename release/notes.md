@@ -2,6 +2,6 @@
 
 ### Fixes
 
-- Give Windows controls their clicks, keys and tab order from the first frame
+- Stop a Windows app crashing as it closes
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.30.0...v3.30.1
+**Full changelog**: https://github.com/onejs/one/compare/v3.30.1...v3.30.2
