@@ -8,6 +8,7 @@ export default function Home() {
   const [focuses, setFocuses] = useState(0)
   const [tabs, setTabs] = useState(0)
   const [keys, setKeys] = useState('')
+  const [scrolled, setScrolled] = useState(0)
   const [gone, setGone] = useState(false)
   const [blurs, setBlurs] = useState(0)
   useEffect(() => {
@@ -30,6 +31,11 @@ export default function Home() {
       <p>{`Keys ${keys}`}</p>
       <Windows.Button label="Open" onPress={() => setOpen(true)} style={{ width: 140, height: 40 }} />
       <p>{`Entered ${text}`}</p>
+      <p>{`Scrolled ${scrolled}`}</p>
+      <div onScroll={(event) => setScrolled(Math.round(event.currentTarget.scrollTop))}
+        style={{ position: 'absolute', left: 420, top: 40, width: 200, height: 300, overflowY: 'auto', border: '1px solid #888' }}>
+        {Array.from({ length: 200 }, (_, row) => <div key={row} style={{ height: 32 }}>{`Row ${row}`}</div>)}
+      </div>
       {!gone && <Windows.Button label="Gone" onPress={() => setGone(true)} style={{ width: 140, height: 40 }} />}
     </main>
   )

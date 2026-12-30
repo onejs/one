@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [old, new]
+        variant: [islands, current]
     timeout-minutes: 45
     outputs:
       run: ${{ steps.built.outputs.run || github.run_id }}
@@ -58,7 +58,7 @@ jobs:
 
       - name: Change the host
         run: |
-          if ('${{ matrix.variant }}' -eq 'new') { python ../trial/fix.py }
+          if ('${{ matrix.variant }}' -eq 'islands') { Copy-Item ../trial/islands/* packages/peach-engine/core-abi/windows/ }
           Add-Content packages/peach-engine/core-abi/windows/README.md ''
           git diff --stat
           git -c user.name=trial -c user.email=trial@localhost commit -qam 'trial host'
